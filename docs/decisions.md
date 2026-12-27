@@ -4,6 +4,28 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Thin clients: a + tab for an address, and Ask admin to allow (owner, 27 December 2026)
+
+- **Decided (owner, 27 December 2026: "can we allow user to add another tab like a regular browser and type the url. he
+  gets blocked msg and build a 'ask admin to allow' button so that the address and any other info will be shared to
+  admin", then "yes, build the + tab and ask admin button"; the hint "Type or paste a website address": "yes, those words
+  are fine"):** the Web app's tab strip gets a + at the end of its row; it opens a tab with a box for an address, and an
+  allowed address opens in that tab. An address the policy refuses, typed there or reached by a link inside an allowed
+  site (the page itself), shows our page in that tab in place of Chromium's error page: "This site is not on our list.
+  Why do you need it?", the full address, a reason (at most 300 characters), "Ask admin to allow" / "Cancel". The ask
+  carries the full address (without the part after "#"), the page the link came from and the reason to the ERP with the
+  Work session's ticket (`web_sites_api.ask_from_pc`, shared contract section 16); the page shows the answer: "Sent to
+  your administrator.", "This site is not allowed." or the too-many text. Our logs hold the host only.
+- **Changes** the 10 December 2026 decision "no address bar" ("The Web app on thin clients, the Desk's side (P219)"): the
+  person types an address in a tab of our own strip, never in an address bar of Chromium's. **Replaces** the separate
+  "Ask for a website" button, proposed and never built, and, for a tab that showed a page, going back from a refused page
+  (P198, 25 December 2026).
+- **Why:** the full address and the reason let the admin decide at once (allow or refuse, with the other permissions on
+  the admin page); a long address is easier to reach by the link that leads there than to type.
+- **Where:** `integrations/thinclient/rootfs/usr/share/thinclient/web-extension/` (`background.js`, `blocked.html`,
+  `blocked.js`, `tabs.js`), `tcask.py`, `thinclient-web-bt-host`, `thinclient-web-ctl`, `tcwindow.py`; guide
+  [Thin clients](guides/thin-clients.md), section 23d.
+
 ### Get help: a plain attempt counter replaces the one-time secret, in this build (P198, P347, owner, 27 December 2026)
 
 - **Decided (owner, 27 December 2026: "no, in this build only"; the shared contract

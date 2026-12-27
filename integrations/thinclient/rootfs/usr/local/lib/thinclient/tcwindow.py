@@ -79,8 +79,15 @@ STRIP_APP = 'lhoaaknafkhmaobgejemdbnnmagkahfd'      # tcsettings.WEB_EXTENSION_I
 # 20 December 2026: a sixth word, "SEQ", counts the presses in the Web windows that ask for the Desk (Ctrl+` since
 # 25 December 2026; Ctrl+Tab, Alt+Tab before): a new number hides the Web window (thinclient-web-ctl), so the Desk
 # page's own switching between apps takes over. "-": none yet.
-STRIP_TITLE = re.compile(r'^tcweb-tabs (-|[a-z][a-z0-9-]{0,31}) ([0-9]{1,4}) (-|([a-z][a-z0-9-]{0,31}):([0-9]{1,9}))'
-                         r'(?: (-|([0-9]{1,9}):([A-Za-z0-9_-]{1,2800})))?(?: (-|[0-9]{1,9}))?$')
+# 27 December 2026 (owner: "yes, build the + tab and ask admin button"): a tab the person opened with the + is "+N" (never
+# a site's id, which starts with a letter); ACTIVE may be one. A seventh word, "SEQ:+N:URL" (URL in base64url), asks for
+# an address the person typed there and the Web extension found allowed: thinclient-web-ctl opens it as its own window
+# (once per SEQ), which belongs to that tab. "-" or no seventh word: nothing asked.
+STRIP_TITLE = re.compile(r'^tcweb-tabs (-|[a-z][a-z0-9-]{0,31}|\+[0-9]{1,6}) ([0-9]{1,4}) '
+                         r'(-|([a-z][a-z0-9-]{0,31}):([0-9]{1,9}))'
+                         r'(?: (-|([0-9]{1,9}):([A-Za-z0-9_-]{1,2800})))?(?: (-|[0-9]{1,9}))?'
+                         r'(?: (-|([0-9]{1,9}):(\+[0-9]{1,6}):([A-Za-z0-9_-]{1,2800})))?$')
+ADDRESS_MAX = 2000        # the longest typed address handed over from the strip (CONTRACT section 16)
 DESK_PATH_MAX = 2000      # the longest Desk address (path, query and fragment) handed over from the Web browser
 STRIP_MIN, STRIP_MAX = 24, 200      # the row's height in screen pixels (out of range: clamped)
 PENDING_SECONDS = 60      # a site's window that thinclient-web-ctl opened is expected for this long
@@ -98,6 +105,26 @@ def app_host(app_id):
         return ''
     host = app_id[len('chrome-'):].split('__', 1)[0]
     return host if re.fullmatch(r'[A-Za-z0-9.-]{1,253}', host) else ''
+
+
+def typed_address(encoded):
+    """27 December 2026: the address typed in a + tab (base64url in the strip's title): an http or https address of at
+    most ADDRESS_MAX characters without spaces or control characters, or None."""
+    import base64
+    try:
+        url = base64.urlsafe_b64decode(encoded + '=' * (-len(encoded) % 4)).decode('utf-8')
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if len(url) > ADDRESS_MAX or not re.match(r'^https?://[^/?#\s]', url) or \
+            any(ord(c) < 33 or ord(c) == 127 for c in url):
+        return None
+    return url
+
+
+def address_host(url):
+    """The host of a typed address (lower case), to know its window by its app id; '' when there is none."""
+    m = re.match(r'^https?://(?:[^/?#@]*@)?([^/?#:]+)', url or '')
+    return m.group(1).lower() if m else ''
 
 
 def desk_path(encoded):
@@ -144,6 +171,7 @@ class Compositor:
     on_open = None
     on_desk = None      # P276: an address of the Desk a Web page asked for (thinclient-web-ctl opens it in the Desk)
     on_switch = None    # 20 December 2026: Ctrl+` in a Web window (thinclient-web-ctl hides the Web window)
+    on_address = None   # 27 December 2026: an address typed in a + tab (thinclient-web-ctl opens its window)
 
     def activate(self, site):
         return False
@@ -313,6 +341,12 @@ class Sway(Compositor):
         self.switch_seq = None
         self.switch_wanted = False
         self.on_switch = None
+        # 27 December 2026: an address typed in a + tab (the strip's title), handed to thinclient-web-ctl once; its window,
+        # expected by its host, belongs to that tab
+        self.address_seq = None
+        self.address_wanted = None      # (tab, url)
+        self.pending_address = {}       # tab "+N" -> (when, host)
+        self.on_address = None
         self.log = log
         self.labels = {}                # con id -> what the window is, for the log ("desk", "web site tax", ...)
         self.lock_state = tclock.STATE  # the session lock's state file (thinclient-lock, root)
@@ -475,7 +509,14 @@ class Sway(Compositor):
         now = self.clock()
         for site in [s for s, t in self.pending.items() if now - t > PENDING_SECONDS]:
             del self.pending[site]
-        if same:
+        for tab in [t for t, (w, _h) in self.pending_address.items() if now - w > PENDING_SECONDS]:
+            del self.pending_address[tab]
+        typed = [t for t, (_w, h) in self.pending_address.items() if h and h == app_host(app_id).lower()]
+        if typed:
+            # a typed address's window, known by its host (before "same": it may be a listed site's address too)
+            del self.pending_address[typed[0]]
+            self.groups[cid] = typed[0]
+        elif same:
             self.groups[cid] = same[0]
         elif self.pending:
             site = min(self.pending, key=self.pending.get)
@@ -488,6 +529,12 @@ class Sway(Compositor):
         """20 December 2026: True once after Ctrl+` in a Web window asked for the Desk."""
         with self.lock:
             wanted, self.switch_wanted = self.switch_wanted, False
+            return wanted
+
+    def take_address(self):
+        """27 December 2026: the (tab, address) typed in a + tab since the last call, or None."""
+        with self.lock:
+            wanted, self.address_wanted = self.address_wanted, None
             return wanted
 
     def take_desk_link(self):
@@ -517,6 +564,13 @@ class Sway(Compositor):
             # P276: a Web page tried to open an address of the Desk: it goes to the Desk (once per request)
             self.desk_seq = m.group(7)
             self.desk_link = desk_path(m.group(8))
+        if m.group(11) and m.group(11) != self.address_seq:
+            # 27 December 2026: an address typed in a + tab: its window (once per request)
+            self.address_seq = m.group(11)
+            url = typed_address(m.group(13))
+            if url:
+                self.pending_address[m.group(12)] = (self.clock(), address_host(url))
+                self.address_wanted = (m.group(12), url)
         if m.group(4) and m.group(5) != self.open_seq:
             self.open_seq = m.group(5)
             site = m.group(4)
@@ -538,6 +592,8 @@ class Sway(Compositor):
             self.strip, self.active, self.strip_px, self.open_seq = None, '', 0, None
             self.desk_seq = self.desk_link = None
             self.switch_seq, self.switch_wanted = None, False
+            self.address_seq = self.address_wanted = None
+            self.pending_address.clear()
             self.groups.clear()
             self.app_ids.clear()
             self.pending.clear()
@@ -926,6 +982,13 @@ class Sway(Compositor):
                                 self.on_switch()        # Ctrl+`: thinclient-web-ctl hides the Web window
                             except Exception:           # noqa: BLE001 - the watch must go on
                                 self.log('switch: the Web window could not be hidden for Ctrl+`')
+                        typed = self.take_address() if change == 'title' else None
+                        if typed and self.on_address:
+                            try:
+                                self.on_address(typed[1])   # thinclient-web-ctl opens the typed address's window
+                            except Exception:           # noqa: BLE001 - the watch must go on
+                                with self.lock:
+                                    self.pending_address.pop(typed[0], None)
                         link = self.take_desk_link() if change == 'title' else None
                         if link and self.on_desk:
                             try:

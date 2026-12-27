@@ -26,6 +26,11 @@ handover folder and the internet. This service owns everything around it:
   "Web sites on thin clients";
 - P374 (owner, 26 December 2026): downloads per site; while no site may download, a file that lands in the handover
   folder anyway is deleted, never offered to the Desk (the Web extension cancels downloads per site);
+- owner, 27 December 2026 ("yes, build the + tab and ask admin button"): an address the person typed in a + tab of the
+  strip that the Web extension found allowed is opened here as an app window of its own (through the strip's title, as
+  a site's); the person's "Ask admin to allow" on our page for a refused address is taken from the Web browser's
+  runtime folder every second and sent to the ERP with the Work session's ticket, and the answer written back for the
+  page (tcask.py). Our log holds the host name only, never the address or the reason;
 - the end: the Desk's sign-out, idle (no input in the Web window for web.idle_minutes), the Web browser ending by
   itself (its last window closed), and every kiosk start. There is no Close button (owner, 12 December 2026).
 
@@ -56,6 +61,7 @@ import time
 
 sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
 sys.dont_write_bytecode = True
+import tcask  # noqa: E402
 import tcblocked  # noqa: E402  P374
 import tcsettings  # noqa: E402
 import tcweb  # noqa: E402
@@ -328,12 +334,15 @@ class Ctl:
         self.window.on_open = self.open_from_strip
         # P276: a Web page tried to open an address of the Desk: it opens in the Desk
         self.window.on_desk = self.open_in_desk
+        # 27 December 2026: an address typed in a + tab, found allowed by the Web extension: its own window
+        self.window.on_address = self.open_address
         # 20 December 2026: Ctrl+` in a Web window (Ctrl+Tab 24-25 December 2026, Alt+Tab before) goes to the Desk,
         # whose page owns the switching between apps
         self.switched = 0           # how many times; /web/status "switched", for the Desk page
         self.window.on_switch = self.switch_to_desk
         self.desk_origin = desk_origin
         self.blocked = tcblocked.Reporter(threading.Lock())    # P374: what a site's page needed and was refused
+        self.asker = tcask.Asker(log)   # 27 December 2026: "Ask admin to allow"
 
     def _reset(self):
         self.ledger = {}            # id -> {'name', 'ino', 'mtime_ns', 'kind' ('in' or 'download'), 'size', 'time',
@@ -571,6 +580,29 @@ class Ctl:
             if self.browser and self.system.unit_active():
                 self.system.open_url(url)
 
+    def open_address(self, url):
+        """27 December 2026: an address the person typed in a + tab (tcwindow read it from the strip's title; the Web
+        extension found it on the allowed list): its own app window, if the Web browser runs. Only http and https; the
+        browser's policy stays the wall. Logged with the host only."""
+        clean = tcask.clean_url(url)
+        if not clean:
+            log('address: a typed address was refused (not an http or https address)')
+            return False
+        with self.lock:
+            if not (self.browser and self.system.unit_active()):
+                return False
+            log(f'address: a typed address opens in its own tab ({tcask.host_of(clean)})')
+            return self.system.open_url(clean)
+
+    def answer_asks(self, ticket_fn, origin):
+        """27 December 2026: the person's asks from the Web browser's runtime folder, each sent to the ERP and answered
+        (tcask.py). Nothing while there is no session."""
+        with self.lock:
+            if not self.has_session():
+                return 0
+            folder = os.path.join(self.session, 'run')
+        return self.asker.run_once(folder, ticket_fn, origin, (self.web_uid, self.web_gid))
+
     def open_in_desk(self, path):
         """P276: an address of the Desk (a path on the Desk's own site, checked by tcwindow) that a Web page tried to
         open: the Web window is hidden and the address opens in the Desk. Logged with the host only."""
@@ -785,6 +817,23 @@ def serve(ctl, system):
                 log(f'blocked addresses not sent: {type(exc).__name__}')
 
     threading.Thread(target=blocked_reports, daemon=True).start()
+
+    def asks():
+        """27 December 2026: every tcask.POLL_SECONDS, the person's asks to the ERP with the Work session's ticket."""
+        profile = tcweb.Client(PROFILE_SOCK)
+
+        def ticket():
+            answer, _ = profile.call('work-ticket')
+            return answer.get('ticket') if isinstance(answer, dict) else ''
+
+        while True:
+            time.sleep(tcask.POLL_SECONDS)
+            try:
+                ctl.answer_asks(ticket, desk_origin())
+            except Exception as exc:   # noqa: BLE001 - the next round
+                log(f'asks not answered: {type(exc).__name__}')
+
+    threading.Thread(target=asks, daemon=True).start()
     ctl.window.users(system.web.pw_uid, system.kiosk.pw_uid)
     # Every new window where it belongs, by the user its program runs as (tcwindow; nothing to do with cage).
     threading.Thread(target=ctl.window.watch, args=(system.web.pw_uid, system.kiosk.pw_uid, threading.Event()),

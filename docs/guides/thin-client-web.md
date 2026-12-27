@@ -51,6 +51,16 @@ an ×. A tile opens the site as a new tab; a click on a tab switches to it, and 
 (no reload); the × closes that site. The Desk's own menu (below) still works: a site there opens as a new tab, or
 brings its tab to the front when it is open.
 
+**A + tab and "Ask admin to allow" (owner, 27 December 2026: "yes, build the + tab and ask admin button"; thin client
+side):** a + at the end of the tab row opens a tab with a box to type or paste an address ("Type or paste a website
+address"); an allowed address opens in that tab. An address that is not allowed, typed there or reached by a link inside
+an allowed site, shows the thin client's own page in that tab: "This site is not on our list. Why do you need it?", the
+full address, a reason, "Ask admin to allow" and "Cancel". The ask goes to the ERP with the Work session's ticket
+(`web_sites_api.ask_from_pc`); the admin decides on **Web sites on thin clients**. This changes the 10 December 2026
+rule "no address bar" (the person types in our tab, never in an address bar of Chromium's) and replaces the separate
+"Ask for a website" button that was never built. The texts, the rules and the code are in [Thin clients](thin-clients.md),
+section 23d.
+
 **Its menu:** pressing **Web** while the web window is in front opens a menu:
 - one row per site: the web window shows that site (its tab; a new tab when it is not open, P257);
 - **Add a file from Drive…**;
@@ -111,6 +121,7 @@ ahead, the Desk tells the thin client to end the web session (the window closes,
 | **Web** pressed while the web window is in front opens its menu (the sites, "Add a file from Drive"). | Design (P231): the menu needs a place, and the button already shows the window. | same |
 | Open sites are tabs in the web window (a row like the Desk bar, an × on each); switching keeps every site loaded. A site from the Desk's menu opens as a tab, or comes to the front when open. Replaces switching sites with the menu alone, which reloaded the one window. Built on the thin client only: the Desk's calls and menu are unchanged. | Owner, 15 December 2026 (P257): "can you keep the tabbed view so a user can switch tabs? pl add this in your next delta". | "Thin client: the Web app's tabs (P257)" |
 | The web window is hidden while a Desk menu or dialog is open. | Design (P231): it would cover them. | same |
+| A + at the end of the tab row opens a tab for an address; a refused address (typed, or a link inside an allowed site) shows the thin client's page with "Ask admin to allow", which sends the full address, the page it came from and the reason to the admin. Changes "no address bar" (10 December 2026); replaces the never-built "Ask for a website" button. | Owner, 27 December 2026: "can we allow user to add another tab like a regular browser and type the url. he gets blocked msg and build a 'ask admin to allow' button so that the address and any other info will be shared to admin", then "yes, build the + tab and ask admin button". | "Thin clients: a + tab for an address, and Ask admin to allow" |
 | A session that ends without the Desk's own sign-out ends the web window as the Desk page leaves (`public/session.js` marks that leave with `__cloudSessionEnded`); a reload of the Desk ends nothing. | P172 (owner, 24 December 2026, one computer session per person): what this guide already said, built; before, only a sign-out the Desk started ended it. | "One computer session per person (P172)" |
 | The sites and the addresses each needs are kept by the admin on the ERP page **Web sites on thin clients** (System Manager), not in a file by hand; a save reaches the thin clients within a minute (signed on the settings server, then the LS_broadcast nudge). | Owner, 23 December 2026 (P374): "make the allow-list in admin configuration. so they can hand managed. and make the change quicker. like almost immediately"; 24 December 2026: "1-9, go as recommended". | "Thin clients: the web sites list in the admin panel, signed within seconds, sent at once (P374)" |
 | A site's other addresses are shown indented beneath it. An address a listed site's own page asked for and the policy refused is counted by the Web window's own extension and shown beneath that site, marked "Blocked", with Add and Ignore; the alert inbox gets one line per new address. Only the address, the site, how many times and when: never a page the person typed or followed off the site, never a person's name. The person sees nothing new. | Owner, 24 December 2026: "sites need to be added because of dependance will be shown beneath the main site with an indent"; "if the site is blocked on user for want of dependent site, its captured and shown on admin panel so admin can add it", then "go". | same |

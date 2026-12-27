@@ -796,6 +796,16 @@ SMB share or the office network.
   page goes back (or to the site's own address). Closing the strip (Ctrl+W in it) closes every window, so the Web
   browser ends as when its last window closes. Which window is which site, the site in front and the last request are
   kept in the extension's session storage (in memory), which the strip draws itself from.
+- **A + tab and "Ask admin to allow"** (owner, 27 December 2026: "yes, build the + tab and ask admin button"; changes
+  "no address bar"): a + at the end of the strip's row opens a tab `+N` with a box for an address ("Type or paste a
+  website address"); an allowed address opens as that tab's own app window (the strip's title's seventh word
+  `SEQ:+N:URL`, `thinclient-web-ctl` `open_address`). A refused address, typed there or reached by a link inside an
+  allowed site (the top frame), shows our page (`blocked.html`, `blocked.js`) in that tab in place of Chromium's error
+  page (since then a tab that showed a page no longer goes back): the full address, a reason, "Ask admin to allow". The
+  ask goes from the extension to `thinclient-web-bt-host` (`asks.json`), `thinclient-web-ctl` sends it to the ERP with
+  the Work session's ticket (`web_sites_api.ask_from_pc`) and writes the answer to `answers.json` (`tcask.py`). Our log
+  holds the host only. The texts and the whole flow: guide [Thin clients](../../docs/guides/thin-clients.md), section
+  23d.
 - **The window side** is behind one small interface, `tcwindow.py` (`show_desk`, `show_web(top)`, `web_running`,
   `web_shown`, `web_focused`, `users`, `sandbox_socket`, `watch`); the image names its compositor in
   `/etc/thinclient/build.json`. With **sway** (owner, 11 December 2026; labwc was the alternative; P231, owner,

@@ -15,6 +15,16 @@
 // owner's Ctrl+PageUp / Ctrl+PageDown of 20 December 2026 and P276's Alt+PageUp / Alt+PageDown before them). keys.js
 // (in the sites' pages and the strip's page) reads the keys and asks for "step".
 //
+// + tabs and "Ask admin to allow" (owner, 27 December 2026: "can we allow user to add another tab like a regular browser
+// and type the url. he gets blocked msg and build a 'ask admin to allow' button so that the address and any other info
+// will be shared to admin"; "yes, build the + tab and ask admin button"): the + at the end of the strip opens a tab
+// "+N" with a box for an address (drawn by the strip's own page). An allowed address opens as an app window of its own
+// (thinclient-web-ctl, through the strip's title), which is that tab. An address the policy refuses, typed there or
+// reached by a link inside an allowed site (the top frame), shows our page (blocked.html, blocked.js) in that tab in
+// place of Chromium's error page: the full address, a reason, "Ask admin to allow". The ask goes to the native helper,
+// thinclient-web-ctl sends it to the ERP with the Work session's ticket, and the answer comes back the same way
+// (tcask.py). Replaces the 10 December 2026 rule "no address bar".
+//
 // The state (which window is which site, the site in front, the last request to open a site) is kept in session
 // storage, in memory: the strip draws itself from it, and the worker may be stopped and started again at any time.
 // The browser's policy is the wall for where a page may go; this extension decides only which windows stay.
@@ -48,9 +58,11 @@ setInterval(reloadSites, SITES_SECONDS * 1000);
 function never(h) { return (cfg.never || []).some((d) => h === d || h.endsWith('.' + d)); }
 
 function stripUrl() { return cfg.strip || chrome.runtime.getURL('tabs.html'); }
+function blockedPage() { return chrome.runtime.getURL('blocked.html'); }
 
 function allowed(url) {
   try {
+    if (url.startsWith(blockedPage())) return true;     // our own page for a refused address
     const u = new URL(url);
     if (u.protocol === 'file:') return !!cfg.tiles && url.startsWith(cfg.tiles.replace(/[^/]*$/, ''));
     if (u.protocol !== 'https:') return false;
@@ -77,13 +89,19 @@ function siteFor(url) {
 }
 
 function known(site) { return (cfg.sites || []).some((s) => s.id === site); }
+function isPlus(site) { return /^\+[0-9]{1,6}$/.test(site || ''); }
 
 // st.tabs: [{site, win, tab}] in the order they were opened (win null while the site's window is on its way);
 // st.active: the site in front ('' : the tiles); st.second: {win, tab, site}; st.open: {site, seq}, the last request
 // to open a site, which tcwindow reads from the strip's title and hands to thinclient-web-ctl.
 // st.desk: {seq, path}, the last address of the Desk a page here tried to open (P276), for thinclient-web-ctl.
 // st.sw: how many times Ctrl+Tab here asked to go to the Desk (20 December 2026), for thinclient-web-ctl (the title).
-let st = {strip: null, tabs: [], active: '', second: null, open: null, seq: 0, desk: null, dseq: 0, sw: 0};
+// 27 December 2026: a + tab is {site: '+N', win, tab, plus: true, view, text, url, host}: view 'box' (the address box),
+// 'blocked' (our page, drawn by the strip while the tab has no window) or '' (its own window); st.nplus numbers them;
+// st.addr: {seq, tab, url}, the last allowed address typed there, for thinclient-web-ctl (the title); st.pages: {tab id:
+// address}, the last page each tab showed (for "the page it came from"), in memory only.
+let st = {strip: null, tabs: [], active: '', second: null, open: null, seq: 0, desk: null, dseq: 0, sw: 0,
+          nplus: 0, addr: null, aseq: 0, pages: {}};
 const waiting = new Set();   // new tabs whose address is not known yet
 
 function save() { chrome.storage.session.set({st}); }
@@ -190,7 +208,20 @@ function closeSite(site) {
   for (const w of wins) chrome.windows.remove(w, () => void chrome.runtime.lastError);
 }
 
+// 27 December 2026: the window of an address typed in a + tab: the oldest + tab waiting for a window with the same host.
+function plusWaiting(url) {
+  const host = hostOf(url);
+  return st.tabs.find((t) => t.plus && t.win === null && t.view === '' && t.host && t.host === host);
+}
+
 function adopt(tab, url, type) {
+  const typed = type === 'app' ? plusWaiting(url) : null;
+  if (typed) {
+    Object.assign(typed, {win: tab.windowId, tab: tab.id});
+    st.active = typed.site;
+    save();
+    return;
+  }
   const site = siteFor(url);
   if (!site || type !== 'app') {
     // Not one of thinclient-web-ctl's site windows (an address handed over as a plain tab): closed; a site's address
@@ -211,7 +242,8 @@ function adopt(tab, url, type) {
   save();
 }
 
-function decide(tab, url) {
+function decide(tab, given) {
+  let url = given;
   if (st.strip && (tab.id === st.strip.tab)) return;
   if (st.tabs.some((t) => t.tab === tab.id) || (st.second && tab.id === st.second.tab)) return;
   if (toDesk(url)) { closeTab(tab.id); return; }   // P276: our own ERP opens in the Desk
@@ -223,6 +255,12 @@ function decide(tab, url) {
   if (tab.openerTabId === undefined && (!url || url === 'about:blank' || !allowed(url))) { closeTab(tab.id); return; }
   if (!url || url === 'about:blank') { waiting.add(tab.id); return; }   // its address comes with the next update
   waiting.delete(tab.id);
+  const openerEntry = tab.openerTabId === undefined ? null : st.tabs.find((t) => t.tab === tab.openerTabId);
+  if (!allowed(url) && openerEntry && !st.second && !deskPath(url)) {
+    // 27 December 2026: a link of a site (or a + tab's page) to a new window with a refused address: that window shows
+    // our page (it becomes the site's second window, as any window a site opens)
+    url = showBlocked(tab.id, url, pageOf(openerEntry.tab));
+  }
   if (!allowed(url)) { closeTab(tab.id); tellBlocked(url, true); return; }   // P374: the Desk may let the person ask
   if (tab.openerTabId === undefined) {
     // From outside: thinclient-web-ctl opened a site (the Desk's menu, or a tile or tab of the strip).
@@ -260,11 +298,14 @@ chrome.tabs.onUpdated.addListener((tabId, change, tab) => ready.then(() => {
     chrome.tabs.goBack(tabId, () => void chrome.runtime.lastError);
     return;
   }
-  // The second window may only stay on the allowed sites.
+  // The second window may only stay on the allowed sites (27 December 2026: a refused address shows our page there).
   if (st.second && tabId === st.second.tab && change.url && change.url !== 'about:blank' && !allowed(change.url)) {
-    closeTab(tabId);
-    tellBlocked(change.url, true);     // P374
+    if (deskPath(change.url)) closeTab(tabId);
+    else showBlocked(tabId, change.url, fromFor(tabId));
   }
+  // A + tab's window: its name is its page's host.
+  const typed = change.url && st.tabs.find((t) => t.plus && t.tab === tabId);
+  if (typed && /^https?:/.test(change.url) && typed.host !== hostOf(change.url)) { typed.host = hostOf(change.url); save(); }
 }));
 chrome.windows.onRemoved.addListener((id) => ready.then(() => {
   if (st.strip && id === st.strip.win) {
@@ -318,6 +359,10 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     askBluetooth(msg.ask, sender, reply);
     return true;   // the answer comes later
   }
+  if (msg.cmd === 'ask') {        // 27 December 2026: "Ask admin to allow" on our page (blocked.js)
+    askAdmin(msg, reply);
+    return true;                 // the answer comes later
+  }
   if (FILE_CMDS.has(msg.cmd)) {   // P374: files.js in a site's page
     ready.then(() => reply(fileMessage(msg, sender)));
     return true;
@@ -328,6 +373,10 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     else if (msg.cmd === 'close' && typeof msg.site === 'string') closeSite(msg.site);
     else if (msg.cmd === 'step' && (msg.by === 1 || msg.by === -1)) step(msg.by);   // Ctrl+Shift+Tab / Ctrl+Tab
     else if (msg.cmd === 'to-desk') { st.sw = (st.sw || 0) + 1; save(); }   // Ctrl+`: to the Desk (thinclient-web-ctl)
+    else if (msg.cmd === 'new') newPlus();                                        // the + (27 December 2026)
+    else if (msg.cmd === 'go' && typeof msg.site === 'string') { reply(go(msg.site, msg.text)); return; }
+    else if (msg.cmd === 'box' && typeof msg.site === 'string') toBox(msg.site);  // Cancel on our page in the strip
+    else if (msg.cmd === 'blocked-cancel' && sender.tab) cancelBlocked(sender.tab.id);
     reply({ok: true});
   });
   return true;
@@ -343,6 +392,10 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
 // title (st.desk), thinclient-web-ctl brings the Desk to the front and hands the path to the kiosk browser, whose
 // extension never loads it: it tells the Desk ({source: 'thinclient', type: 'blocked'}, when the Desk announced
 // "blocked"; the Desk shows "That page is not allowed on this thin client.").
+// Changed on 27 December 2026 (owner: "yes, build the + tab and ask admin button"): a + tab, a site's tab that already
+// showed a page and a site's second window show our page for the refused address (showBlocked) instead of going back or
+// closing, and the Desk is not told; what is left above holds for an address of the Desk, a site's tab that never showed
+// a page and any other window.
 const BLOCKED_PATH = '/.thinclient/blocked';   // the consent extension's mark (consent-extension/background.js)
 const SHOWN_MAX = 100;                         // tabs remembered as having shown a page; the oldest are dropped
 chrome.webNavigation.onCommitted.addListener((e) => ready.then(() => {
@@ -350,6 +403,11 @@ chrome.webNavigation.onCommitted.addListener((e) => ready.then(() => {
   const list = (st.shown || []).filter((id) => id !== e.tabId);
   list.push(e.tabId);
   st.shown = list.slice(-SHOWN_MAX);
+  // 27 December 2026: the page this tab shows, the "page it came from" when a link of it leads to a refused address
+  const pages = {};
+  for (const id of st.shown) if ((st.pages || {})[id]) pages[id] = st.pages[id];
+  pages[e.tabId] = e.url;
+  st.pages = pages;
   save();
 }));
 
@@ -432,6 +490,13 @@ chrome.webNavigation.onErrorOccurred.addListener((e) => ready.then(() => {
   const handed = toDesk(e.url);      // P276: refused because it is the Desk's: it opens in the Desk
   const wasShown = (st.shown || []).includes(e.tabId);
   const entry = st.tabs.find((t) => t.tab === e.tabId);
+  const second = !!st.second && e.tabId === st.second.tab;
+  // 27 December 2026: our page in that tab, in place of Chromium's error page: a + tab's window, a site's tab that
+  // showed a page (a link inside the site), a site's second window. The Desk is not told (the person asks here).
+  if (!handed && ((entry && (entry.plus || wasShown)) || second)) {
+    showBlocked(e.tabId, e.url, fromFor(e.tabId));
+    return;
+  }
   // P374: the Desk hears of every refused page with its host (it may let the person ask for the site); every case but
   // a site's tab that closes (the one told before) is marked extra.
   if (!handed) tellDeskBlocked(e.url, !(entry && !wasShown));
@@ -608,4 +673,133 @@ function tellDownloaded(item) {
   const name = cleanName(item.filename);
   const size = [item.fileSize, item.totalBytes, item.bytesReceived].find((n) => Number.isSafeInteger(n) && n >= 0);
   if (site && name && size !== undefined) deskMessage({type: 'download', site: site.id, name, size: String(size)});
+}
+
+// ---------- + tabs and "Ask admin to allow" (owner, 27 December 2026) ----------
+const ADDRESS_MAX = 2000;          // characters of an address (CONTRACT section 16)
+const ASK_WAIT_SECONDS = 30;       // how long our page waits for the ERP's answer (thinclient-web-ctl waits 10 s for it)
+const PLUS_MAX = 20;               // + tabs open at once
+
+function pageOf(tabId) {
+  const page = (st.pages || {})[tabId];
+  return typeof page === 'string' && /^https:/.test(page) ? page : '';
+}
+
+// The page a link to a refused address came from: the tab's own last page, or for a second window that showed none,
+// its site's page.
+function fromFor(tabId) {
+  const own = pageOf(tabId);
+  if (own || !st.second || st.second.tab !== tabId) return own;
+  const opener = st.tabs.find((t) => t.site === st.second.site);
+  return opener ? pageOf(opener.tab) : '';
+}
+
+// What the person typed, as an address: https:// when there is no scheme; only http and https, a host, no user name or
+// password, no spaces, at most ADDRESS_MAX characters. '' when it is not such an address.
+function typedUrl(text) {
+  let t = typeof text === 'string' ? text.trim() : '';
+  if (!t || /\s/.test(t)) return '';
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(t)) t = 'https://' + t;
+  try {
+    const u = new URL(t);
+    if ((u.protocol !== 'https:' && u.protocol !== 'http:') || !u.hostname || u.username || u.password) return '';
+    return u.href.length <= ADDRESS_MAX ? u.href : '';
+  } catch (e) {
+    return '';
+  }
+}
+
+function newPlus() {
+  if (st.tabs.filter((t) => t.plus).length >= PLUS_MAX) return;
+  st.nplus = (st.nplus || 0) + 1;
+  const site = '+' + st.nplus;
+  st.tabs.push({site, win: null, tab: null, plus: true, view: 'box', text: '', url: '', host: ''});
+  st.active = site;
+  save();
+}
+
+// Enter in a + tab's box: an allowed address opens as the tab's own window; a refused one shows our page in the tab; an
+// address of the Desk opens in the Desk (P276); anything else leaves the box as it is.
+function go(site, text) {
+  const entry = st.tabs.find((t) => t.site === site && t.plus);
+  if (!entry || entry.win !== null) return {ok: false};
+  const url = typedUrl(text);
+  if (!url) return {ok: false};
+  if (toDesk(url)) return {ok: true};
+  Object.assign(entry, {text: String(text).slice(0, ADDRESS_MAX), url, host: hostOf(url)});
+  if (allowed(url)) {
+    entry.view = '';
+    st.aseq = (st.aseq || 0) + 1;
+    st.addr = {seq: st.aseq, tab: site, url};
+  } else {
+    entry.view = 'blocked';
+  }
+  save();
+  return {ok: true};
+}
+
+function toBox(site) {
+  const entry = st.tabs.find((t) => t.site === site && t.plus && t.win === null);
+  if (entry) { entry.view = 'box'; save(); }
+}
+
+// Our page for a refused address in a tab: the full address and the page it came from travel in its fragment (never
+// sent anywhere; blocked.js reads them). Returns the page's address. One update per tab and address within 3 seconds
+// (the new address and the error both report it).
+const lastBlocked = new Map();
+function blockedUrl(url, from) {
+  const q = new URLSearchParams({u: String(url).slice(0, ADDRESS_MAX)});
+  if (from) q.set('f', String(from).slice(0, ADDRESS_MAX));
+  return blockedPage() + '#' + q.toString();
+}
+
+function showBlocked(tabId, url, from) {
+  const page = blockedUrl(url, from);
+  const was = lastBlocked.get(tabId);
+  const now = Date.now();
+  if (!(was && was.page === page && now - was.at < 3000)) {
+    lastBlocked.set(tabId, {page, at: now});
+    if (lastBlocked.size > 100) lastBlocked.delete(lastBlocked.keys().next().value);
+    chrome.tabs.update(tabId, {url: page}, () => void chrome.runtime.lastError);
+  }
+  return page;
+}
+
+// Cancel on our page with no page to go back to: the tab closes (a + tab, a site's tab with its site, the second
+// window).
+function cancelBlocked(tabId) {
+  const entry = st.tabs.find((t) => t.tab === tabId);
+  if (entry) closeSite(entry.site);
+  else if (st.second && st.second.tab === tabId) closeTab(tabId);
+}
+
+function askId() {
+  const b = new Uint8Array(8);
+  crypto.getRandomValues(b);
+  return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+}
+
+// "Ask admin to allow": to the native helper, then its answer, asked for every second (tcask.py). The page gets
+// {state}, {error} or {result: 'unknown' | 'failed'}.
+function askAdmin(msg, reply) {
+  const url = typeof msg.url === 'string' ? msg.url.slice(0, ADDRESS_MAX) : '';
+  const from = typeof msg.from === 'string' ? msg.from.slice(0, ADDRESS_MAX) : '';
+  const reason = typeof msg.reason === 'string' ? msg.reason.slice(0, 300) : '';
+  if (!/^https?:/.test(url)) { reply({result: 'failed'}); return; }
+  const id = askId();
+  const native = (m, cb) => chrome.runtime.sendNativeMessage('in.unformat.thinclient_webbt', m, (a) => {
+    void chrome.runtime.lastError;
+    cb(a);
+  });
+  native({type: 'ask', id, url, from_url: from || null, reason}, (a) => {
+    if (!a || a.ok !== true) { reply({result: 'failed'}); return; }
+    let tries = 0;
+    const poll = () => native({type: 'ask-answer', id}, (b) => {
+      if (b && b.answer && typeof b.answer === 'object') { reply(b.answer); return; }
+      tries += 1;
+      if (tries >= ASK_WAIT_SECONDS) { reply({result: 'failed'}); return; }
+      setTimeout(poll, 1000);
+    });
+    setTimeout(poll, 1000);
+  });
 }

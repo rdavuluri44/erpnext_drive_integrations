@@ -1,0 +1,119 @@
+// Our page for an address the Web window may not open, and the + tab's address box (owner, 27 December 2026: "can we
+// allow user to add another tab like a regular browser and type the url. he gets blocked msg and build a 'ask admin to
+// allow' button so that the address and any other info will be shared to admin"; "yes, build the + tab and ask admin
+// button"). Drawn in a site's window (blocked.html, in place of Chromium's error page) and in the strip's page for a +
+// tab that has no window of its own (tabs.js). Every text the person sees is in TEXTS, word for word the agreed table;
+// everything else is put in as text, never as HTML.
+// Written with AI assistance (Claude).
+(() => {
+  const TEXTS = {
+    hint: 'Type or paste a website address',              // the box's hint (owner, 27 December 2026: "yes, those words are fine")
+    ask: 'This site is not on our list. Why do you need it?',
+    askButton: 'Ask admin to allow',
+    cancel: 'Cancel',
+    sent: 'Sent to your administrator.',
+    never: 'This site is not allowed.',
+    tooMany: 'You have asked for many sites today. Try again tomorrow, or talk to your administrator.',
+    // TODO(owner): not in the agreed table yet. Until the owner agrees a text, these stay empty and the page stays as it
+    // was (the button can be pressed again): the ask did not reach the administrator (no answer, nobody signed in to
+    // Work, a server error), the ERP found the address not usable, the site was allowed meanwhile.
+    failed: '',
+    notAddress: '',
+    allowed: '',
+  };
+  const REASON_MAX = 300;
+
+  // P374: the never-allowed list covers the host and everything below it (sites.json "never").
+  function never(url, list) {
+    let host = '';
+    try { host = new URL(url).hostname.toLowerCase(); } catch (e) { return false; }
+    return (list || []).some((d) => host === d || host.endsWith('.' + d));
+  }
+
+  function el(tag, cls, text) {
+    const x = document.createElement(tag);
+    if (cls) x.className = cls;
+    if (text !== undefined) x.textContent = text;
+    return x;
+  }
+
+  function only(box, text) {
+    box.replaceChildren(el('p', 'tcb-lead', text));
+  }
+
+  // The text for the ERP's answer, or '' when the page stays as it is.
+  function textFor(answer) {
+    const a = answer && typeof answer === 'object' ? answer : {};
+    if (a.state === 'sent' || a.state === 'waiting') return TEXTS.sent;
+    if (a.state === 'never') return TEXTS.never;
+    if (a.state === 'allowed') return TEXTS.allowed;
+    if (a.error === 'too_many') return TEXTS.tooMany;
+    if (a.error === 'not_address') return TEXTS.notAddress;
+    if (a.result === 'failed') return TEXTS.failed;
+    return '';           // 'unknown' (the ERP has no such call yet, or refused the ticket), 'no_reason': as it was
+  }
+
+  // info: {url, from, never: [hosts]}; hooks: {send(msg, cb), cancel()}.
+  function draw(box, info, hooks) {
+    box.replaceChildren();
+    if (never(info.url, info.never)) { only(box, TEXTS.never); return; }
+    const lead = el('p', 'tcb-lead', TEXTS.ask);
+    lead.id = 'tcb-lead';
+    const address = el('p', 'tcb-address', info.url);
+    const why = el('textarea', 'tcb-why');
+    why.rows = 3;
+    why.maxLength = REASON_MAX;
+    why.setAttribute('aria-labelledby', 'tcb-lead');
+    const acts = el('div', 'tcb-acts');
+    const go = el('button', 'tcb-main', TEXTS.askButton);
+    go.type = 'button';
+    go.disabled = true;
+    const cancel = el('button', '', TEXTS.cancel);
+    cancel.type = 'button';
+    acts.append(go, cancel);
+    box.append(lead, address, why, acts);
+    why.addEventListener('input', () => { go.disabled = !why.value.trim(); });
+    cancel.addEventListener('click', () => hooks.cancel());
+    go.addEventListener('click', () => {
+      go.disabled = cancel.disabled = why.disabled = true;
+      hooks.send({cmd: 'ask', url: info.url, from: info.from || '', reason: why.value.trim().slice(0, REASON_MAX)},
+        (answer) => {
+          const text = textFor(answer);
+          if (text) { only(box, text); return; }
+          cancel.disabled = why.disabled = false;
+          go.disabled = !why.value.trim();
+        });
+    });
+    setTimeout(() => why.focus(), 0);
+  }
+
+  // The + tab's box: Enter hands the text to `go`.
+  function drawBox(box, text, go) {
+    box.replaceChildren();
+    const input = el('input', 'tcb-box');
+    input.type = 'text';
+    input.placeholder = TEXTS.hint;
+    input.setAttribute('aria-label', TEXTS.hint);
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+    input.maxLength = 2000;
+    input.value = text || '';
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && input.value.trim()) { e.preventDefault(); go(input.value); }
+    });
+    box.append(input);
+    setTimeout(() => input.focus(), 0);
+  }
+
+  globalThis.tcBlocked = {TEXTS, never, textFor, draw, drawBox};
+
+  // blocked.html in a site's window: the address and the page it came from are in the page's fragment.
+  const page = document.getElementById('tcb-page');
+  if (!page) return;
+  const q = new URLSearchParams(location.hash.slice(1));
+  const url = q.get('u') || '';
+  const send = (msg, cb) => chrome.runtime.sendMessage(msg, (a) => { void chrome.runtime.lastError; cb && cb(a); });
+  const cancel = () => { if (history.length > 1) history.back(); else send({cmd: 'blocked-cancel'}); };
+  fetch(chrome.runtime.getURL('sites.json'), {cache: 'no-store'}).then((r) => r.json()).catch(() => ({}))
+    .then((cfg) => draw(page, {url, from: q.get('f') || '', never: (cfg && cfg.never) || []}, {send, cancel}));
+})();

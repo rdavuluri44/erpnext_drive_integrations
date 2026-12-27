@@ -8,6 +8,10 @@
 // OPEN: "SITE:SEQ", the last request to open a site (thinclient-web-ctl opens its window once per SEQ), or "-".
 // P276: then DESK: "SEQ:PATH" (PATH in base64url), the last address of the Desk a page here tried to open
 // (thinclient-web-ctl opens it in the Desk, once per SEQ), or "-".
+// 27 December 2026 (owner: "yes, build the + tab and ask admin button"): then ADDR: "SEQ:+N:URL" (URL in base64url), the
+// last allowed address typed in the + tab +N (thinclient-web-ctl opens it as that tab's window, once per SEQ), or "-".
+// The + at the end of the row opens such a tab; while it has no window of its own, this page draws its address box, or
+// our page for a refused address (blocked.js), below the row. ACTIVE may be "+N".
 // tcwindow believes this title only from this window (found by its app id, which a site cannot take).
 // Written with AI assistance (Claude).
 (() => {
@@ -15,6 +19,9 @@
   const strip = document.getElementById('tabs');
   const home = document.getElementById('home');
   const tiles = document.getElementById('tiles');
+  const page = document.getElementById('page');
+  const pageBox = document.getElementById('page-box');
+  let pageKey = '';
   let cfg = {sites: []};
   let st = {tabs: [], active: '', open: null};
 
@@ -40,7 +47,9 @@
     const open = st.open && siteOf(st.open.site) ? `${st.open.site}:${st.open.seq}` : '-';
     const desk = st.desk && st.desk.path ? `${st.desk.seq}:${b64url(st.desk.path)}` : '-';
     const sw = Number.isInteger(st.sw) && st.sw > 0 ? String(st.sw) : '-';   // Ctrl+` asked for the Desk (20 Dec 2026)
-    const text = `tcweb-tabs ${st.active || '-'} ${h} ${open} ${desk} ${sw}`;
+    const addr = st.addr && st.addr.url && /^\+[0-9]{1,6}$/.test(st.addr.tab || '')
+      ? `${st.addr.seq}:${st.addr.tab}:${b64url(st.addr.url)}` : '-';               // a typed address (27 Dec 2026)
+    const text = `tcweb-tabs ${st.active || '-'} ${h} ${open} ${desk} ${sw} ${addr}`;
     if (document.title !== text) document.title = text;
   }
 
@@ -51,9 +60,61 @@
     return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   }
 
+  function plusIcon() {
+    const box = document.createElement('span');
+    box.className = 'icon plus';
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 20 20');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', 'M10 2a8 8 0 1 0 0 16a8 8 0 1 0 0-16M2 10h16M10 2c3 3 3 13 0 16M10 2c-3 3-3 13 0 16');
+    svg.append(path);
+    box.append(svg);
+    return box;
+  }
+
+  // A + tab (27 December 2026): its page's host as its name (none while the box is empty).
+  function plusTab(t) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'tab';
+    b.setAttribute('role', 'tab');
+    b.setAttribute('aria-selected', String(st.active === t.site));
+    b.dataset.site = t.site;
+    if (t.host) b.title = t.host;
+    const name = document.createElement('span');
+    name.className = 'name';
+    name.textContent = t.host || '';
+    const x = document.createElement('span');
+    x.className = 'close';
+    x.textContent = '×';
+    x.dataset.close = t.site;
+    b.append(plusIcon(), name, x);
+    return b;
+  }
+
+  // Below the row: the tiles, or a + tab's box or our page while it has no window of its own.
+  function renderPage() {
+    const t = (st.tabs || []).find((x) => x.site === st.active && x.plus && x.win === null);
+    const key = t ? `${t.site} ${t.view} ${t.url}` : '';
+    page.hidden = !t || !t.view;
+    tiles.hidden = !!t;
+    if (key === pageKey) return;
+    pageKey = key;
+    if (!t || !t.view) { pageBox.replaceChildren(); return; }
+    if (t.view === 'box') {
+      tcBlocked.drawBox(pageBox, t.text, (text) => send({cmd: 'go', site: t.site, text}));
+    } else {
+      tcBlocked.draw(pageBox, {url: t.url, from: '', never: cfg.never || []},
+        {send: (msg, cb) => chrome.runtime.sendMessage(msg, (a) => { void chrome.runtime.lastError; cb && cb(a); }),
+         cancel: () => send({cmd: 'box', site: t.site})});
+    }
+  }
+
   function render() {
     strip.replaceChildren();
     for (const t of st.tabs || []) {
+      if (t.plus) { strip.append(plusTab(t)); continue; }
       const site = siteOf(t.site);
       if (!site) continue;
       const b = document.createElement('button');
@@ -74,7 +135,15 @@
       b.append(icon(site, 'icon'), name, x);
       strip.append(b);
     }
+    const plus = document.createElement('button');   // the + at the end of the row (27 December 2026)
+    plus.type = 'button';
+    plus.className = 'tab new';
+    plus.dataset.new = '1';
+    plus.setAttribute('aria-label', 'New tab');
+    plus.textContent = '+';
+    strip.append(plus);
     home.setAttribute('aria-selected', String(!st.active));
+    renderPage();
     title();
   }
 
@@ -106,6 +175,7 @@
   }
 
   strip.addEventListener('click', (e) => {
+    if (e.target.closest('[data-new]')) { send({cmd: 'new'}); return; }
     const x = e.target.closest('[data-close]');
     if (x) { e.stopPropagation(); send({cmd: 'close', site: x.dataset.close}); return; }
     const b = e.target.closest('[data-site]');

@@ -2,9 +2,12 @@
 <!-- The Web app's tab strip (P257; owner, 15 December 2026): the Web browser's first window. A row of tabs, one per open
      site (its icon and name, an x to close it), and below it the sites' tiles, shown while no site is in front (the grid icon: no word since 15 December 2026, P257 follow-up).
      tcwindow places this window under the Desk bar and each site's own window under the row. Colours as the Desk bar.
+     27 December 2026 (owner: "yes, build the + tab and ask admin button"): a + at the end of the row opens a tab with a
+     box for an address; a refused address shows our page there (blocked.js, in the main area below the row).
      Written with AI assistance (Claude). -->
 <meta charset="utf-8">
-<title>tcweb-tabs - 0 - - -</title>
+<title>tcweb-tabs - 0 - - - -</title>
+<link rel="stylesheet" href="blocked.css">
 <link rel="stylesheet" href="tabs.css">
 <nav id="row" aria-label="Open sites">
   <button id="home" type="button" class="tab home" title="Sites" aria-label="Sites">
@@ -13,5 +16,7 @@
   <div id="tabs" role="tablist"></div>
 </nav>
 <main id="tiles"></main>
+<main id="page" class="tcb-area" hidden><div id="page-box" class="tcb"></div></main>
 <script src="keys.js"></script>
+<script src="blocked.js"></script>
 <script src="tabs.js"></script>

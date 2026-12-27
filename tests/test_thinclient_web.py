@@ -1052,9 +1052,10 @@ class Definitions(unittest.TestCase):
         self.assertEqual(policy['NativeMessagingAllowlist'], ['in.unformat.thinclient_webbt'])
         self.assertEqual(policy['NativeMessagingBlocklist'], ['*'])
         background = (ext / 'background.js').read_text()
-        # the passkey's ask (P310) and the counts of refused addresses (P374), both to that one helper
-        self.assertEqual(background.count('sendNativeMessage('), 2)
-        self.assertEqual(background.count("sendNativeMessage('in.unformat.thinclient_webbt'"), 2)
+        # the passkey's ask (P310), the counts of refused addresses (P374) and "Ask admin to allow" (27 December 2026),
+        # all to that one helper
+        self.assertEqual(background.count('sendNativeMessage('), 3)
+        self.assertEqual(background.count("sendNativeMessage('in.unformat.thinclient_webbt'"), 3)
         self.assertNotIn('connectNative', background)
         self.assertFalse((ext / 'sites.json').exists())        # written from the signed settings only
 
@@ -1219,6 +1220,7 @@ const summary = (st) => ({tabs: st.tabs.map((t) => [t.site, t.win]), active: st.
                                                  error: 'net::ERR_BLOCKED_BY_ADMINISTRATOR'});
     await settle();
     out.desk3 = w.store.st.desk;
+    out.page3 = w.T.get(2).url;
   } else if (scenario === 'p198-blocked') {
     // P198 (owner, 25 December 2026): a refused top-level page closes a tab that never showed an allowed page (a site's
     // tab with its site, and the Desk is told through the strip's title); one that showed a page goes back.
@@ -1248,7 +1250,7 @@ const summary = (st) => ({tabs: st.tabs.map((t) => [t.site, t.win]), active: st.
     refuse({tabId: 3, url: 'https://other.example/'});                  // the second window showed a page: back
     await settle();
     out.shown = {removed: w.removed.slice(), back: w.wentBack.slice(), tabs: summary(w.store.st).tabs,
-                 second: w.store.st.second, desk: w.store.st.desk};
+                 second: w.store.st.second, desk: w.store.st.desk, pages: [w.T.get(2).url, w.T.get(3).url]};
     w.history.delete(3);
     refuse({tabId: 3, url: 'https://other.example/'});                  // nothing to go back to: closed
     await settle();
@@ -1404,10 +1406,11 @@ class WebExtensionWindows(unittest.TestCase):
         self.assertTrue(out['closed5'])
         self.assertEqual(out['desk2'], {'seq': 2, 'path': '/desk/sales-invoice/X?a=1'})
         self.assertEqual(out['tabsAfter'], [['tax', 2], ['gst', 3]])
-        # P374: another host is not the Desk: the Desk is told the page was refused, with its host only; the tab had shown
-        # a page (it goes back), a case today's Desk was never told of: marked extra (desk-link.js gates it)
-        self.assertEqual(out['desk3'], {'seq': 3, 'path': '/.thinclient/blocked#type=blocked&host=erp.example.com.evil.example'
-                                                          '&extra=1'})
+        # another host is not the Desk: the tab had shown a page, so it shows our page for the refused address (owner, 27
+        # December 2026, "yes, build the + tab and ask admin button"); the Desk is not told (the person asks there)
+        self.assertEqual(out['desk3'], out['desk2'])
+        self.assertEqual(out['page3'], 'chrome-extension://x/blocked.html#u=https%3A%2F%2Ferp.example.com.evil.example%2Fx'
+                                       '&f=https%3A%2F%2Fwww.tax.example.org%2Fx')
 
     def test_p198_refused_pages_close_or_go_back(self):
         out = self.run_scenario('p198-blocked')
@@ -1418,12 +1421,17 @@ class WebExtensionWindows(unittest.TestCase):
         self.assertEqual(out['never']['removed'], [4])
         self.assertEqual(out['never']['tabs'], [['tax', 2]])
         self.assertEqual(out['never']['desk'], told)
-        # showed a page: back, nothing closed (P374: the Desk is told too, one message per 1.2 s, so the next one waits
-        # behind the first and the same host again within 10 s is told once: see WebFiles)
-        self.assertEqual(out['shown'], {'removed': [4], 'back': [2, 3], 'tabs': [['tax', 2]],
-                                        'second': {'win': 3, 'tab': 3, 'site': 'tax'}, 'desk': told})
-        self.assertEqual(out['noHistory'], {'removed': [4, 3], 'second': None, 'desk': told})
-        self.assertEqual(out['second'], {'removed': [4, 3, 6], 'desk': told})
+        # showed a page (a link inside the site): our page for the refused address in that tab, with the page it came
+        # from, in place of Chromium's error page; nothing closed, nothing goes back, the Desk is not told (owner, 27
+        # December 2026: "yes, build the + tab and ask admin button"; until then it went back)
+        page = 'chrome-extension://x/blocked.html#u=https%3A%2F%2Fother.example%2F&f='
+        self.assertEqual(out['shown'], {'removed': [4], 'back': [], 'tabs': [['tax', 2]],
+                                        'second': {'win': 3, 'tab': 3, 'site': 'tax'}, 'desk': told,
+                                        'pages': [page + 'https%3A%2F%2Fwww.tax.example.org%2Fx',
+                                                  page + 'https%3A%2F%2Fpay.example.net%2Fp']})
+        # the same with no page to go back to: the second window stays on our page (Cancel closes it)
+        self.assertEqual(out['noHistory'], {'removed': [4], 'second': {'win': 3, 'tab': 3, 'site': 'tax'}, 'desk': told})
+        self.assertEqual(out['second'], {'removed': [4, 6], 'desk': told})   # one second window at most, as before
         self.assertEqual(out['deskAddress'], {'tabs': [['tax', 2]], 'desk': {'seq': 2, 'path': '/desk/todo'}})
         # the mark is the one the consent extension knows
         consent = (RFS / 'usr/share/thinclient/consent-extension/background.js').read_text(encoding='utf-8')
@@ -1518,11 +1526,12 @@ class StripPage(unittest.TestCase):
         page = (self.EXT / 'tabs.js').read_text()
         self.assertNotIn('innerHTML', page)
         self.assertNotIn('insertAdjacentHTML', page)
-        self.assertIn("tcweb-tabs ${st.active || '-'} ${h} ${open} ${desk} ${sw}", page)
+        self.assertIn("tcweb-tabs ${st.active || '-'} ${h} ${open} ${desk} ${sw} ${addr}", page)
         html = (self.EXT / 'tabs.html').read_text()
-        self.assertIn('<title>tcweb-tabs - 0 - - -</title>', html)
+        self.assertIn('<title>tcweb-tabs - 0 - - - -</title>', html)
         self.assertNotIn('<script>', html)                 # no inline script (the extension's page policy)
-        self.assertRegex('tcweb-tabs - 0 - - -', tcwindow.STRIP_TITLE)
+        self.assertRegex('tcweb-tabs - 0 - - - -', tcwindow.STRIP_TITLE)
+        self.assertRegex('tcweb-tabs - 0 - - -', tcwindow.STRIP_TITLE)         # an older strip's title still reads
         self.assertEqual(tcwindow.STRIP_APP, tcsettings.WEB_EXTENSION_ID)
         self.assertEqual(tcsettings.WEB_STRIP, f'chrome-extension://{tcsettings.WEB_EXTENSION_ID}/tabs.html')
         launcher = (RFS / 'usr/local/bin/thinclient-web-browser').read_text()

@@ -12,6 +12,11 @@ P374 (owner, 24 December 2026): it also takes the extension's counts of addresse
 the policy refused ({"type": "blocked", "items": [{site, host, count, last}]}) and adds them to blocked.json in the Web
 browser's runtime folder (XDG_RUNTIME_DIR, in the session's memory), where thinclient-web-ctl collects them for the ERP
 (tcblocked.py). The answer is {"type": "blocked", "ok": true}.
+
+Owner, 27 December 2026 ("yes, build the + tab and ask admin button"): it also carries the person's "Ask admin to allow"
+({"type": "ask", "id", "url", "from_url", "reason"}) into asks.json in the same folder, answered {"type": "ask", "ok"};
+thinclient-web-ctl sends it to the ERP and writes the answer to answers.json, which {"type": "ask-answer", "id"} reads:
+{"type": "ask-answer", "answer": {state} | {error} | {result} | null (not yet)} (tcask.py).
 Written with AI assistance (Claude Code).
 """
 import json
@@ -22,6 +27,7 @@ import sys
 
 sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
 sys.dont_write_bytecode = True
+import tcask  # noqa: E402
 import tcblocked  # noqa: E402
 
 SOCK = os.environ.get('THINCLIENT_WEB_BT_SOCK', '/run/thinclient-webbt/desk-bt.sock')
@@ -63,6 +69,27 @@ def blocked(msg, folder=None):
     return {'type': 'blocked', 'ok': True}
 
 
+def runtime(folder=None):
+    folder = folder or os.environ.get('XDG_RUNTIME_DIR', '')
+    return folder if folder and os.path.isdir(folder) else ''
+
+
+def ask(msg, folder=None):
+    """The person's ask, added to asks.json for thinclient-web-ctl (tcask.py)."""
+    folder = runtime(folder)
+    try:
+        ok = bool(folder) and tcask.add_ask(folder, msg)
+    except OSError:
+        ok = False
+    return {'type': 'ask', 'ok': ok}
+
+
+def ask_answer(msg, folder=None):
+    """The answer to one ask, once thinclient-web-ctl has written it (null until then)."""
+    folder = runtime(folder)
+    return {'type': 'ask-answer', 'answer': tcask.read_answer(folder, msg.get('id')) if folder else None}
+
+
 def read_native(stream):
     head = stream.read(4)
     if len(head) < 4:
@@ -89,6 +116,10 @@ def main():
             return 0
         if isinstance(msg, dict) and msg.get('type') == 'blocked':
             write_native(sys.stdout.buffer, blocked(msg))
+        elif isinstance(msg, dict) and msg.get('type') == 'ask':
+            write_native(sys.stdout.buffer, ask(msg))
+        elif isinstance(msg, dict) and msg.get('type') == 'ask-answer':
+            write_native(sys.stdout.buffer, ask_answer(msg))
         else:
             write_native(sys.stdout.buffer, answer(msg))
 

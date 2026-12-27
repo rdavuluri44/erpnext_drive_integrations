@@ -1240,6 +1240,10 @@ Drive's "Use in the web browser") has its own guide; this part is what the thin 
   tabs or an address bar of Chromium's own. A link to our own ERP, from a site or from a Desk application's "open in
   new tab", opens in the Desk (the Desk loads that place; any app open there starts again), never in a second window
   and never in the Web browser.
+- **A + tab for an address (owner, 27 December 2026: "yes, build the + tab and ask admin button"):** a + at the end of
+  the tab row opens a tab with a box to type or paste an address; an allowed address opens in that tab, a refused one
+  (typed, or reached by a link inside an allowed site) shows our page with "Ask admin to allow". Section 23d. This
+  changes "no address bar" below: the person types in our own tab, never in an address bar of Chromium's.
 - **Passkeys by phone on a site (owner, 20 December 2026):** when a site in the Web app (or a page in the Desk) asks
   for a passkey, Chromium's own prompt offers "Use a phone or tablet": it shows a QR code, the person scans it with the
   phone that holds the passkey, the phone must be near (Bluetooth), and the site goes on. A site that does not ask for
@@ -4950,6 +4954,90 @@ in the repository at the build, with at least one host (else the build stops); (
 both ticks (an upload and a download as before, `uploaded` and `download` reach the Desk), a site with both off (chooser, drop, paste,
 download, Ctrl+S refused, the Desk shows its texts), an unlisted link (`blocked` with its host), a never-allowed host
 under a listed domain (refused).
+
+## 23d. A + tab for an address, our page for a refused one, and "Ask admin to allow" (27 December 2026)
+
+**State:** code on branch `tc/next-1226-plustab` (27 December 2026), unit-tested on a laptop; not yet on the test site,
+in an update or on a PC. The ERP's call (`web_sites_api.ask_from_pc`) is being added on the ERP side at the same time;
+until it is there the thin client gets a 404 and the page stays as it is. Decided by the owner, 27 December 2026: "can we
+allow user to add another tab like a regular browser and type the url. he gets blocked msg and build a 'ask admin to
+allow' button so that the address and any other info will be shared to admin", then "yes, build the + tab and ask admin
+button"; the box's hint the same day: "yes, those words are fine". Written with AI assistance (Claude).
+
+**This changes** the 10 December 2026 decision "no address bar" (section 7): the person may now type an address, in a
+tab of our own strip, never in an address bar of Chromium's. It **replaces** the separate "Ask for a website" button on
+the Desk, which was proposed and never built.
+
+### Workflow
+
+| Situation | What the person sees | Next step |
+|:--|:--|:--|
+| A + at the end of the Web app's tab row | A new tab with a box to type or paste an address (hint: "Type or paste a website address") | Enter |
+| The address is allowed | The site opens in that tab | — |
+| Not allowed, or a link inside an allowed site leads to one (the page itself, not a picture or a frame in it) | "This site is not on our list. Why do you need it?", the full address, a box for the reason (at most 300 characters) | "Ask admin to allow" (pressable once a reason is typed) / "Cancel" |
+| After Ask | "Sent to your administrator." | — |
+| Refused by the admin, or never allowed | "This site is not allowed." | — |
+| Too many asks today | "You have asked for many sites today. Try again tomorrow, or talk to your administrator." | — |
+
+- **The + tab:** the + is the last thing in the strip's row. It opens a tab (a globe icon, no name yet) with the box;
+  the tab has an × like any other and Ctrl+Tab / Ctrl+Shift+Tab step through it. What the person types is taken as an
+  address: `https://` is put in front when there is no scheme; only http and https count; an address with a space, a
+  user name or a password, or over 2,000 characters is not taken (the box stays as it is). An address of our own ERP
+  opens in the Desk, as every link to it does (P276). Once its page is open, the tab's name is the page's host.
+- **Our page:** in a + tab whose address is refused, the strip draws it below the row. When a link inside an allowed
+  site (or inside a page a + tab opened) leads to a refused address, the tab shows our page in place of Chromium's error
+  page: the site's own tab, its second window, and a new window a site's link opens (it becomes that site's second
+  window). "Cancel" goes back to the page before (or to the box, in a + tab; a window with nothing to go back to
+  closes). An address on the never-allowed list (section 23c) shows only "This site is not allowed.".
+- **Ask admin to allow** sends the full address (without the part after "#"), the page the link came from (only when a
+  link led there) and the reason. The page then shows the answer's sentence from the table. The Desk is not told of
+  these refusals any more (the person asks on our page); a site's tab that never showed a page (a site from the Desk's
+  menu that is refused) still closes and the Desk is told, as before.
+- **Admin:** sees the request on the ERP's page **Web sites on thin clients** and decides there (ERP side, the shared
+  contract section 16); an allowed site reaches the thin clients within a minute (section 23a).
+
+**Texts not agreed yet** (they stay empty, so the page stays as it was and "Ask admin to allow" can be pressed again;
+waiting for the owner's word): the ask did not reach the administrator (nobody signed in to Work, no answer within 30
+seconds, a server error); the ERP found the address not usable (`not_address`); the site was allowed meanwhile
+(`allowed`). Also not shown: the + button's tooltip (it has only the screen reader's name "New tab"), the page the link
+came from (it is sent to the admin, not shown), and a name on a + tab whose box is still empty.
+
+### Logic
+
+| Rule | Who decided, when, why |
+|:--|:--|
+| A + at the end of the tab row opens a tab with a box for an address; an allowed address opens there. | Owner, 27 December 2026 ("yes, build the + tab and ask admin button"). Changes "no address bar" (10 December 2026). |
+| A refused page (the top frame) shows our page with the full address, a reason and "Ask admin to allow", in place of Chromium's error page; the address and any other information go to the admin. | Owner, 27 December 2026 (same words). Replaces going back (P198, 25 December 2026) for a tab that showed a page and closing a site's second window. |
+| The texts are the agreed table; the hint "Type or paste a website address". | Owner, 27 December 2026 ("yes, those words are fine"). |
+| The address sent: http or https, at most 2,000 characters, no user name or password, without the part after "#"; the ERP takes the host from it. | Shared contract section 16 (27 December 2026). |
+| Our logs hold the host only: never the address's path, its "?" or "#" part, or the reason. | Design, as P374's counts (no person's page in a log). |
+| Nothing is sent before the person presses "Ask admin to allow" (no look-up of the address on its own). | Design: P374's rule "never a page the person typed or followed" holds until the person asks. |
+| A 404 (the ERP has no such call yet), a 403 (the ticket refused or the account switched off) or an answer we do not know keeps the page as it is. | Shared contract section 16. |
+
+### Code
+
+- The Web extension: `background.js` (`newPlus`, `go`, `typedUrl`, `toBox`, `showBlocked`, `blockedUrl`, `fromFor`,
+  `cancelBlocked`, `askAdmin`, `plusWaiting` in `adopt`; `st.pages` remembers each tab's last page in memory, for "the
+  page it came from"); `blocked.html`, `blocked.js` (every text in `TEXTS`, the hint in one place; `draw`, `drawBox`,
+  `textFor`), `blocked.css`; `tabs.js` (`plusTab`, `renderPage`, the + button) and `tabs.html`.
+- The strip's title has a seventh word: `SEQ:+N:URL` (URL in base64url), the last allowed address typed in the + tab
+  `+N`; ACTIVE may be `+N` (`tcwindow.STRIP_TITLE`, `typed_address`, `take_address`; its window is known by its host,
+  `pending_address`, before an open site's window of the same app). thinclient-web-ctl `open_address` opens it as an app
+  window (http and https only; the browser's policy stays the wall).
+- The ask: the extension sends `{"type": "ask", id, url, from_url, reason}` to `thinclient-web-bt-host`, which adds it to
+  `asks.json` in the Web browser's runtime folder (at most 5 waiting); thinclient-web-ctl (`asks`, every second;
+  `answer_asks`) takes them, gets the Work session's ticket from thinclient-profile-ctl (`work-ticket`) and calls the
+  ERP once per ask (`tcask.post`, the one place of the call): `web_sites_api.ask_from_pc`, POST, fields `ticket`, `url`,
+  `from_url` (only when a link led there), `client` `"thin"`, `reason`. It writes the answer to `answers.json` (the
+  newest 20, written under a new name and moved in place, never through a link); the extension asks
+  `{"type": "ask-answer", id}` every second, for at most 30 seconds. Answers: `{state}` (`sent`, `waiting`, `allowed`,
+  `never`), `{error}` (`no_reason`, `too_many`, `not_address`), `{result: "unknown"}` (404, 403, an unknown answer: the
+  page stays), `{result: "failed"}` (no ticket, no answer, a server error). In `tcask.py`.
+- Tests: `tests/test_thinclient_web_plustab.py`; the changed cases in `tests/test_thinclient_web.py` (refused pages,
+  the strip's title) and `tests/test_thinclient_web_files.py`.
+- **Not checked:** on a PC or the test site (how the + tab and our page look, the keyboard focus in the box, Chromium
+  loading our page in a site's app window, the window of a typed address taking its place in the strip), and against
+  the ERP's call (not on the ERP yet).
 
 ## 24. The locale: India by default; dates as dd-MMM-yy (owner, 22 December 2026)
 
