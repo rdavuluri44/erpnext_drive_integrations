@@ -138,7 +138,10 @@ class Reporter:
 
     def _run(self):
         _sent, left = self.journal.send(lambda item: ls.post_report(self.origin(), item))
-        if left and any(i.get('ticket') for i in list(self.journal.items)):
+        if self.journal.last_ended:
+            # 403 tc_session_ended: the next try after the next beat, which reopens a session only silence closed
+            self.failures, self.next_send = 0, time.monotonic() + ls.REPORT_ENDED_WAIT_SECONDS
+        elif left and any(i.get('ticket') for i in list(self.journal.items)):
             self.failures += 1
             waits = ls.REPORT_SEND_SECONDS
             self.next_send = time.monotonic() + waits[min(self.failures - 1, len(waits) - 1)]

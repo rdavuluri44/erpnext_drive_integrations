@@ -74,6 +74,13 @@ REPORT_API = '/api/method/erpnext_drive_integrations.thinclient_sessions.localse
 REPORTS_MAX = 2000              # reports kept while the ERP does not answer; the oldest go first
 REPORT_DAYS = 30                # a report not sent within this many days is dropped
 REPORT_SEND_SECONDS = (15, 30, 60, 120, 300)   # the wait before the next try while the ERP does not answer
+# 403 `tc_session_ended` (the ERP closed the session after 30 minutes without hearing from it, for example during a
+# network cut; its next beat with the session's own ticket reopens it, the ERP side, 27 December 2026): the report is
+# kept and sent again after the next beat (a beat's interval, tcsession.BEAT_SECONDS), for at most 2 hours from its
+# first such refusal: long enough for a cut and the beats that reopen the session, short enough not to carry reports of
+# a session the ERP really ended. REPORTS_MAX still holds.
+REPORT_ENDED_WAIT_SECONDS = 300
+REPORT_ENDED_KEEP_SECONDS = 2 * 3600
 REFUSED_PER_MINUTE = 20         # refused offers recorded per sender address a minute; more are only counted
 # An offer refused before the person is asked, as the record's result (coordinator, 20 December 2026, on the owner's
 # "who sent whom and what").
@@ -1489,6 +1496,8 @@ class Journal:
         self.path = os.path.join(folder, 'reports.json')
         self.lock = threading.Lock()
         self.dropped = 0
+        self.ended = {}             # report id -> its first `tc_session_ended` (in memory: a restart starts it again)
+        self.last_ended = False     # the last round met `tc_session_ended`: the next waits for the next beat
         try:
             with open(self.path, encoding='utf-8') as handle:
                 items = json.load(handle)
@@ -1532,21 +1541,34 @@ class Journal:
             return len(self.items)
 
     def send(self, post):
-        """Send the ready reports in order until one fails. post(item) returns 'ok', 'drop' (refused for good) or
-        'retry'. Returns (sent, still waiting)."""
+        """Send the ready reports in order until one fails. post(item) returns 'ok', 'drop' (refused for good),
+        'ended' (403 `tc_session_ended`: kept for after the next beat, REPORT_ENDED_KEEP_SECONDS at most; the other
+        reports of that ticket wait with it this round) or 'retry'. Returns (sent, still waiting)."""
         sent = 0
-        cutoff = self.wall() - REPORT_DAYS * 86400
+        now = self.wall()
+        cutoff = now - REPORT_DAYS * 86400
+        self.last_ended = False
+        held = set()                # tickets refused as ended in this round
         with self.lock:
             before = len(self.items)
             self.items = [i for i in self.items if i.get('at', 0) >= cutoff]
             self.dropped += before - len(self.items)
             ready = [i for i in self.items if i.get('ticket')]
         for item in ready:
+            if item['ticket'] in held:
+                continue
             outcome = post(item)
             if outcome == 'retry':
                 break
+            if outcome == 'ended':
+                first = self.ended.setdefault(item['id'], now)
+                if now - first < REPORT_ENDED_KEEP_SECONDS:
+                    held.add(item['ticket'])
+                    self.last_ended = True
+                    continue
             with self.lock:
                 self.items = [i for i in self.items if i['id'] != item['id']]
+                self.ended.pop(item['id'], None)
                 sent += 1
         with self.lock:
             if sent or len(self.items) != before:
@@ -1554,9 +1576,16 @@ class Journal:
             return sent, len(self.items)
 
 
+def _refusal_error(data):
+    message = data.get('message') if isinstance(data, dict) else None
+    error = message.get('error') if isinstance(message, dict) else None
+    return error if isinstance(error, str) else ''
+
+
 def post_report(origin, item, timeout=10, opener=None):
-    """One report to the ERP: 'ok', 'drop' (refused for good: a bad or old ticket, another person, a bad value) or
-    'retry' (no answer, a server error, too many requests)."""
+    """One report to the ERP: 'ok', 'drop' (refused for good: a bad or old ticket, another person, a bad value),
+    'ended' (403 `tc_session_ended`: the session is closed there for now) or 'retry' (no answer, a server error, too
+    many requests)."""
     if not origin:
         return 'retry'
     request = urllib.request.Request(origin + REPORT_API, data=json.dumps(item).encode('utf-8'), method='POST',
@@ -1565,8 +1594,17 @@ def post_report(origin, item, timeout=10, opener=None):
         with (opener or urllib.request.urlopen)(request, timeout=timeout) as answer:
             data = json.loads(answer.read(65536).decode('utf-8') or '{}')
     except urllib.error.HTTPError as exc:
+        if exc.code == 403:
+            try:
+                refusal = json.loads(exc.read(65536).decode('utf-8') or '{}')
+            except (OSError, ValueError, AttributeError):
+                refusal = {}
+            if _refusal_error(refusal) == 'tc_session_ended':
+                return 'ended'
         return 'drop' if exc.code in (400, 403, 404, 409, 410, 417) else 'retry'
     except (OSError, ValueError):
         return 'retry'
     message = data.get('message') if isinstance(data, dict) else None
-    return 'ok' if isinstance(message, dict) and message.get('ok') else 'drop'
+    if isinstance(message, dict) and message.get('ok'):
+        return 'ok'
+    return 'ended' if _refusal_error(data) == 'tc_session_ended' else 'drop'
