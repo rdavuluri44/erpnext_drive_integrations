@@ -297,7 +297,7 @@ class SharedSound(unittest.TestCase):
     | Any card | dmix on card 0, device 0 (shared) | dsnoop on device 0 (shared) |
     | SOF laptop, nothing in the jack | the same | the built-in digital microphones (DMIC, device 6) |
     | SOF laptop, a headset plugged in | the same | device 0 (the headset), for streams opened from then on |
-    | Personal | may play (control and playback devices, the timer) | never (no recording device in its unit) |
+    | Personal (Guest) | no sound, as before (the owner's choice open; B: silent) | never |
     """
 
     def setUp(self):
@@ -323,12 +323,11 @@ class SharedSound(unittest.TestCase):
         self.assertEqual(tcsound.SOUND_RUN, '/run/thinclient-sound')
 
     def test_every_sandbox_sees_the_microphone_file(self):
-        # the Web window and Personal hide /run/thinclient; the file lives in a folder of its own
-        for unit in ('thinclient-web.service', 'thinclient-personal.service'):
-            text = (RFS / 'etc/systemd/system' / unit).read_text(encoding='utf-8')
-            hidden = ' '.join(line for line in text.splitlines() if line.startswith('InaccessiblePaths='))
-            self.assertNotIn('/run/thinclient-sound', hidden, unit)
-            self.assertIn('SupplementaryGroups=audio', text, unit)
+        # the Web window hides /run/thinclient; the file lives in a folder of its own
+        text = (RFS / 'etc/systemd/system/thinclient-web.service').read_text(encoding='utf-8')
+        hidden = ' '.join(line for line in text.splitlines() if line.startswith('InaccessiblePaths='))
+        self.assertNotIn('/run/thinclient-sound', hidden)
+        self.assertIn('SupplementaryGroups=audio', text)
         service = (RFS / 'etc/systemd/system/thinclient-sound.service').read_text(encoding='utf-8')
         self.assertIn('RuntimeDirectory=thinclient-sound\n', service)
         self.assertIn('RuntimeDirectoryMode=0755\n', service)
@@ -358,71 +357,82 @@ class SharedSound(unittest.TestCase):
         self.assertFalse(tcsound.write_asound(six, folder))        # unchanged: not written again
         self.assertEqual(Path(folder, 'asound.conf').read_text(encoding='utf-8'), six)
 
-    def test_personal_may_play_but_never_record(self):
-        dev = Path(self.tmp) / 'snd'
-        dev.mkdir()
-        for name in ('controlC0', 'controlC1', 'pcmC0D0p', 'pcmC0D0c', 'pcmC0D3p', 'pcmC0D6c', 'pcmC1D0p', 'pcmC1D0c',
-                     'timer', 'seq', 'hwC0D0', 'by-path'):
-            (dev / name).write_text('')
-        nodes = tcsound.playback_nodes(str(dev))
-        self.assertEqual([os.path.basename(n) for n in nodes],
-                         ['controlC0', 'controlC1', 'pcmC0D0p', 'pcmC0D3p', 'pcmC1D0p', 'timer'])
-        cmd = tcsound.personal_devices_command(nodes)
-        self.assertEqual(cmd[:5], ['systemctl', 'set-property', '--runtime', 'thinclient-personal.service',
-                                   'DeviceAllow='])
-        self.assertEqual(cmd[5], 'DeviceAllow=char-drm rw')
-        self.assertFalse(any(c.endswith('c rw') or 'char-alsa' in c or 'video4linux' in c for c in cmd))
+    def test_personal_gets_no_sound_device(self):
+        # coordinator's review, 28 December 2026 (choice B, the owner's question open): Guest stays silent as today
         unit = (RFS / 'etc/systemd/system/thinclient-personal.service').read_text(encoding='utf-8')
         self.assertIn('DevicePolicy=closed\n', unit)
         self.assertEqual([line for line in unit.splitlines() if line.startswith('DeviceAllow=')],
-                         ['DeviceAllow=' + d for d in tcsound.PERSONAL_DEVICES])
-        self.assertEqual(tcsound.playback_nodes(os.path.join(self.tmp, 'none')), [])
+                         ['DeviceAllow=char-drm rw'])
+        self.assertFalse([line for line in unit.splitlines() if line.startswith('SupplementaryGroups=')])
+        self.assertNotIn('char-alsa', unit)
+        self.assertNotIn('/dev/snd', unit)
+        customize = (MODULE / 'customize.sh').read_text(encoding='utf-8')
+        line = next(x for x in customize.splitlines() if x.lstrip().startswith('--groups') and 'tcpersonal' in x)
+        self.assertNotIn('audio', line)
+        # nothing in the sound service sets the personal profile's devices
+        code = (LIB / 'tcsound.py').read_text(encoding='utf-8') + \
+            (RFS / 'usr/local/sbin/thinclient-sound').read_text(encoding='utf-8')
+        self.assertNotIn('set-property', code)
+        self.assertNotIn('thinclient-personal', code)
 
-    def test_share_writes_and_sets_only_what_changed(self):
+    def test_share_writes_only_what_changed(self):
         card_folder(self.tmp, {0: 'HDA Analog (*)', 6: 'DMIC Raw (*)'})
-        dev = Path(self.tmp) / 'snd'
-        dev.mkdir()
-        for name in ('controlC0', 'pcmC0D0p', 'pcmC0D0c', 'timer'):
-            (dev / name).write_text('')
-        runs, logs = [], []
+        logs = []
         folder = os.path.join(self.tmp, 'run')
-        share = tcsound.Share(folder=folder, dev=str(dev), proc=self.tmp, jacks=FakeJacks,
-                              run=lambda cmd: runs.append(cmd) or True, log=logs.append)
+        share = tcsound.Share(folder=folder, proc=self.tmp, jacks=FakeJacks, log=logs.append)
         share()
-        self.assertIn('device 6', Path(folder, 'asound.conf').read_text(encoding='utf-8'))
-        self.assertEqual(len(runs), 1)
+        path = Path(folder, 'asound.conf')
+        self.assertIn('device 6', path.read_text(encoding='utf-8'))
+        first = path.stat().st_mtime_ns
         share()
-        self.assertEqual(len(runs), 1)                              # nothing changed: nothing run again
+        self.assertEqual(path.stat().st_mtime_ns, first)            # nothing changed: not written again
+        self.assertEqual(len(logs), 1)
         FakeJacks.plugged = {'Headset Mic Jack'}                    # a headset comes in
         share()
-        self.assertNotIn('pcm.', Path(folder, 'asound.conf').read_text(encoding='utf-8'))
-        (dev / 'pcmC1D0p').write_text('')                           # a USB headset's playback device
-        (dev / 'controlC1').write_text('')
+        self.assertNotIn('pcm.', path.read_text(encoding='utf-8'))
+        FakeJacks.plugged = set()                                   # and goes again
         share()
-        self.assertEqual(len(runs), 2)
-        self.assertIn('DeviceAllow=' + str(dev / 'pcmC1D0p') + ' rw', runs[1])
+        self.assertIn('device 6', path.read_text(encoding='utf-8'))
         self.assertTrue(any('microphone: device 6' in line for line in logs))
-
-    def test_share_tries_again_when_systemd_did_not_take_it(self):
-        dev = Path(self.tmp) / 'snd'
-        dev.mkdir()
-        (dev / 'controlC0').write_text('')
-        answers = [False, True]
-        runs = []
-        share = tcsound.Share(folder=os.path.join(self.tmp, 'run'), dev=str(dev), proc=self.tmp, jacks=FakeJacks,
-                              run=lambda cmd: runs.append(cmd) or answers.pop(0))
-        share()
-        share()
-        share()
-        self.assertEqual(len(runs), 2)
 
     def test_no_card_no_jack_reading(self):
         FakeJacks.opened = 0
-        share = tcsound.Share(folder=os.path.join(self.tmp, 'run'), dev=os.path.join(self.tmp, 'none'),
-                              proc=self.tmp, jacks=FakeJacks, run=lambda cmd: True)
+        share = tcsound.Share(folder=os.path.join(self.tmp, 'run'), proc=self.tmp, jacks=FakeJacks)
         share()
         self.assertEqual(FakeJacks.opened, 0)                       # no DMIC: the jacks are not read
         self.assertIn('Device 0', Path(self.tmp, 'run', 'asound.conf').read_text(encoding='utf-8'))
+
+    def test_share_survives_any_error(self):
+        # review of bd3df34d4: its thread also sets the level again when a card comes, so no error may end it
+        card_folder(self.tmp, {0: 'HDA Analog (*)', 6: 'DMIC Raw (*)'})
+
+        class Broken:
+            def __init__(self):
+                raise ValueError('odd card')
+        logs = []
+        share = tcsound.Share(folder=os.path.join(self.tmp, 'run'), proc=self.tmp, jacks=Broken, log=logs.append)
+        share()
+        share()
+        self.assertEqual(logs, ['microphone file: ValueError'] * 2)
+
+    def test_the_library_is_loaded_once(self):
+        loads = []
+
+        class Lib:
+            def __getattr__(self, name):
+                fn = lambda *a: 0               # noqa: E731
+                setattr(self, name, fn)
+                return fn
+        real_cdll, real_cache = tcsound.ctypes.CDLL, list(tcsound._CTL_LIB)
+        tcsound._CTL_LIB.clear()
+        tcsound.ctypes.CDLL = lambda name: loads.append(name) or Lib()
+        try:
+            first = tcsound.ctl_lib()
+            self.assertIs(tcsound.ctl_lib(), first)
+            self.assertEqual(len(loads), 1)
+        finally:
+            tcsound.ctypes.CDLL = real_cdll
+            tcsound._CTL_LIB[:] = real_cache
 
     def test_the_watch_runs_share_every_round(self):
         calls = []

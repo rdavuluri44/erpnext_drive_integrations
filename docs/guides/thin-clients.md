@@ -4832,9 +4832,9 @@ Alt+tab rotation along with other apps". The Desk page's half (the bar, the cale
   second sound, even from the same browser, failed. Now `/etc/alsa/conf.d/60-thinclient-shared.conf` makes "default"
   shared on every card: playing through dmix on card 0, device 0 (speaker and headphones; the codec switches between
   them itself), recording through dsnoop, and "plug" around both. Its shared state belongs to the group `audio`,
-  mode 0660; the kiosk user (the Desk, its lock window, a call in its chat), the Web browser's user and the personal
-  profile's user are in that group. Which devices each may open is still its unit's (`DeviceAllow`): the Web window
-  only while a site has the "Camera and microphone" tick (P374, unchanged), Personal for playing only (below).
+  mode 0660; the kiosk user (the Desk, its lock window, a call in its chat) and the Web browser's user are in that
+  group. Which devices each may open is still its unit's (`DeviceAllow`): the Web window only while a site has the
+  "Camera and microphone" tick (P374, unchanged); Personal none (below).
 - **The microphone "default" records from.** On an SOF laptop the built-in microphones are a recording device of their
   own ("DMIC Raw", usually device 6; `alsa-ucm-conf` names it so in `ucm2/Intel/sof-hda-dsp/HiFi.conf`), which
   "default" (device 0) did not reach. `thinclient-sound` looks every 5 seconds: while card 0 has such a device and no
@@ -4844,15 +4844,19 @@ Alt+tab rotation along with other apps". The Desk page's half (the bar, the cale
   microphone: a call already running keeps the microphone it opened. It also switches the built-in microphones on
   (`Dmic0`, or `PGA10.0 10 Master` with SOF's older firmware) with the other capture controls. Without a sound server
   there is no echo cancelling for the PC as a whole: Chromium cancels the echo of what it plays itself in a call, not
-  the sound of another program (a video in the Web window or Personal) coming out of the speaker; a headset avoids it.
-- **Personal plays sound, and never records** (28 December 2026). Before, its unit opened no sound device at all
-  (`DevicePolicy=closed`, the screen only), so a video in Personal was silent. Now `thinclient-sound` gives
-  `thinclient-personal.service` each card's control and playback devices and the timer (dmix needs it), at once
-  (`systemctl set-property --runtime`) whenever the devices change, also before Personal starts; never a recording
-  device or a camera, so Personal still has no microphone and no camera (as decided on 22 December 2026, above).
-  What sharing costs: every program that plays writes into one buffer of the card (dmix), so a program that plays can
-  also read what the others play; a broken-into Personal browser could, in principle, hear the far side of a Desk call
-  (never the microphone). A sound server would not change this by itself (its own rules would have to forbid it).
+  the sound of another program (a video in the Web window) coming out of the speaker; a headset avoids it.
+- **Personal (Guest) has no sound, as before.** Its unit opens no sound device (`DevicePolicy=closed`, the screen
+  only) and its user is not in `audio`, so a video in Guest is silent and Guest has no microphone and no camera (the
+  last two as decided on 22 December 2026, above). Whether Guest gets sound is the owner's choice, still open; until
+  then it stays as it is (choice B of the review of 28 December 2026). A build of 28 December (bd3df34d4) that gave
+  Guest playing was taken back the same day, before any image carried it.
+- **Known limit of the shared sound** (review of 28 December 2026). dmix keeps the mix of everything being played in
+  shared memory of the group `audio`, and the Web browser's user is always in that group (its unit), with a ticked site
+  or without one. A web page cannot reach it; a program that broke out of Chromium's sandbox in the Web window could
+  hear the far side of a Desk call, block the Desk's sound or feed it wrong sound. Never the microphone: recording
+  needs the recording device, which the Web window has only with a tick. Giving the Web window the group only with a
+  tick would close this, but a new tick would then give an open Web window no sound until it is opened again (against
+  "within a minute", P374): the owner's choice, not made.
   - On a PC without desks: the PC's own card.
   - In a desk VM: the desk's own card. Desk 1 has the PC's own sound as an emulated Intel HD Audio card (QEMU's
     `-audiodev alsa` with `hda-duplex`: speaker and microphone); QEMU scales the desk's sound by the desk's own level
@@ -4899,10 +4903,9 @@ Alt+tab rotation along with other apps". The Desk page's half (the bar, the cale
 ### Code
 
 - `rootfs/usr/local/lib/thinclient/tcsound.py` (the level, the mixer, the store, the watch; since 28 December 2026
-  `Share`: `dmic_device`, `mic_plugged` (`Jacks`), `mic_device`, `asound_conf`, `write_asound`, `playback_nodes`,
-  `personal_devices_command`), `rootfs/etc/alsa/conf.d/60-thinclient-shared.conf` (the shared "default"), the link
-  `/etc/asound.conf` (made in `customize.sh`), `thinclient-sound.service` (`RuntimeDirectory=thinclient-sound`),
-  `thinclient-personal.service` (`SupplementaryGroups=audio`),
+  `Share`: `dmic_device`, `mic_plugged` (`Jacks`), `mic_device`, `asound_conf`, `write_asound`),
+  `rootfs/etc/alsa/conf.d/60-thinclient-shared.conf` (the shared "default"), the link `/etc/asound.conf` (made in
+  `customize.sh`), `thinclient-sound.service` (`RuntimeDirectory=thinclient-sound`),
   `rootfs/usr/local/sbin/thinclient-sound` (`serve`, `apply`), `rootfs/etc/systemd/system/thinclient-sound.service`
   (enabled in `customize.sh`; the kiosk user joins `audio` there).
 - `thinclient-consent-host` (`volume_answer`), the consent extension's `background.js` (`volumeWaiters`, the Desk's
@@ -4916,16 +4919,16 @@ Alt+tab rotation along with other apps". The Desk page's half (the bar, the cale
   microphone's level (80) are constants in `tcsound.py` for now.
 - Tests: `tests/test_thinclient_sound.py` (levels, mute, the store, a card that comes later, the helper, the
   extension's check, the drivers and the laptop microphones' driver and firmware, the policy; `SharedSound`: the shared
-  "default", the file every sandbox reads, the SOF microphones and the headset, Personal's playing-only devices);
+  "default", the file every sandbox reads, the SOF microphones and the headset, Personal without any sound device);
   a trial in a throwaway virtual PC on the build machine (28 December 2026; the 20261224-39b87bb image's kernel,
   ALSA and Chromium 156, read-only, QEMU's Intel HD Audio with `hda-duplex`, the speaker recorded to a file): before the
   change the bare device took one stream and refused the second ("Device or resource busy"), and Personal's user
-  today opened no sound at all; with it, four programs as three users (kiosk twice, the Web browser's user, the
-  personal profile's user, the last two with the group `audio`) played at once for 8.2 s and all four tones were in the
-  speaker's recording together, while the kiosk and the Web browser's user recorded at the same time; four headless
-  Chromiums (the Desk with a call's microphone, a second kiosk window, the Web window with its microphone, Personal)
-  played together for 10.3 s, both microphones live, no "PcmOpen" error; the link to the missing file left "default"
-  working; a microphone file naming device 6 was read (recording then failed on that card, as it has none). Not tried
+  opened no sound at all (as it still does); with it, four programs as three users (kiosk twice, the Web browser's
+  user, and, for that trial only, the personal profile's user given the group `audio`) played at once for 8.2 s and
+  all four tones were in the speaker's recording together, while the kiosk and the Web browser's user recorded at the same time; four headless
+  Chromiums (the Desk with a call's microphone, a second kiosk window, the Web window with its microphone, a fourth
+  user, as above) played together for 10.3 s, both microphones live, no "PcmOpen" error; the link to the missing
+  file left "default" working; a microphone file naming device 6 was read (recording then failed on that card, as it has none). Not tried
   there: the units' device lists (no systemd in that trial), an SOF card, a jack;
   `tests/test_thinclient.py` (the module check with the new default).
 

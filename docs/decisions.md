@@ -9,20 +9,25 @@ discussion that led to a decision is not repeated here.
 - **The fault:** the owner's laptop logged "PcmOpen: default, Device or resource busy" from the Desk's browser four times
   on 28 December 2026. ALSA has no definition for the SOF audio DSP of newer laptops (`sof-hda-dsp`), so its "default"
   was the bare device: one stream at a time, so a second sound, even from the same browser, failed.
-- **Decided** (the coordinator's order of 28 December 2026 for this build: "the fix so all of them can play at once,
-  including Personal's sandbox"; agreed between the sessions: "dmix/dsnoop shared by all users, no new package, as the
-  first step ... PipeWire later (for screen sharing)"): ALSA's "default" is shared on every card
+- **Decided** (agreed between the sessions on 28 December 2026 for this build: "dmix/dsnoop shared by all users, no new
+  package, as the first step ... PipeWire later (for screen sharing)"; the review of that night: "YES to the shared
+  sound once Guest's part is out"): ALSA's "default" is shared on every card
   (`/etc/alsa/conf.d/60-thinclient-shared.conf`: dmix for playing, dsnoop for recording, group `audio`, mode 0660);
-  `thinclient-sound` records from an SOF laptop's built-in microphones ("DMIC", device 6) while no headset is in, and
-  gives Personal the cards' playback devices only (it had no sound at all before). The Web window's devices stay as
-  P374 set them.
+  `thinclient-sound` records from an SOF laptop's built-in microphones ("DMIC", device 6) while no headset is in. The
+  Web window's devices stay as P374 set them. Personal (Guest) has no sound, as before: the owner's choice is open,
+  and until then it stays silent (review of 28 December 2026, choice B; the first build of that day gave it playing
+  and was taken back before any image carried it).
+- **Known limit:** the mix of everything played sits in shared memory of the group `audio`, and the Web browser's user
+  is always in that group; a program that broke out of the Web window's browser sandbox could hear or disturb a Desk
+  call's sound (not the microphone). Closing it (the group only with a ticked site) costs the "within a minute" of a new
+  tick: the owner's choice, not made.
 - **Why not a sound server now:**
 
   | | Shared ALSA (built) | PipeWire with WirePlumber |
   |:--|:--|:--|
   | New packages | none (dmix, dsnoop are in `libasound2`) | `pipewire`, `pipewire-alsa`, `wireplumber`, `alsa-ucm-conf` (and their libraries) |
   | Several programs at once | yes, every user in `audio` | yes |
-  | Personal's and the Web window's sandboxes | the unit lists the devices (playing only for Personal) | a socket into each sandbox; who may record decided by its access rules, not by the device list |
+  | The Web window's sandbox (Personal has no sound) | the unit lists the devices | a socket into the sandbox; who may record decided by its access rules, not by the device list |
   | SOF microphones, headset jack | device 6 or 0 chosen every 5 s; a running call keeps its microphone | UCM profiles, switched at once |
   | Echo cancelling across programs | none (Chromium cancels only its own sound) | possible (its echo-cancel module) |
   | Screen sharing (P140) | no | needed for it |

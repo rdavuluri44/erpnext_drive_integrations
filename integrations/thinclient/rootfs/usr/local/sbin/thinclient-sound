@@ -3,8 +3,7 @@
 volume ctrl with zero as mute"). The rules are in tcsound.py.
 
   thinclient-sound serve    the service: sets the stored level at the start and whenever a sound card comes or goes,
-                            keeps the shared sound's microphone file and the personal profile's sound devices up
-                            to date (tcsound.Share), and answers the kiosk's consent helper on
+                            keeps the shared sound's microphone file up to date (tcsound.Share), and answers the kiosk's consent helper on
                             /run/thinclient/sound.sock (the kiosk user and root only): one JSON line in
                             ({"get": true} or {"set": N}), one JSON line out
   thinclient-sound apply    sets the stored level once (for a check by hand)
@@ -79,7 +78,7 @@ def serve():
         def apply(self, fresh=False):
             with lock:
                 return sound.apply(fresh)
-    # 28 December 2026: the shared sound's moving parts (the microphone's file, Personal's devices), in the same rounds
+    # 28 December 2026: the shared sound's moving parts (the microphone's file), in the same rounds
     threading.Thread(target=tcsound.watch, args=(Locked(),), kwargs={'share': tcsound.Share(log=log)},
                      daemon=True).start()
     log(f'level {sound.level}, listening')
