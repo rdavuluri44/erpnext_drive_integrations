@@ -1,0 +1,54 @@
+// The Desk's keys in every frame of the kiosk browser (P198, the owner's points of 28 December 2026, "build all of it,
+// with picture B"; the Windows client's CONTRACT lines 1 and 2 of that day). Runs at document start in every frame of
+// every page (the Desk's own page, its applications' frames, other sites' frames, windows the Desk opened).
+// - Ctrl+` and Ctrl+Tab (Shift too; Ctrl+` by the key's place, KeyboardEvent.code "Backquote") are left to the page as
+//   before (the Desk page and our own applications' pages read them); this script only tells the background that one
+//   was pressed, so the Ctrl release that follows reaches the Desk whatever page has the keyboard then.
+// - Ctrl let go after one of them ("Control" up, or any key up without Ctrl): the background tells the Desk "ctrl-up",
+//   once for that press. A Ctrl+` in the Web window arms it too (the background hears it from thinclient-web-ctl): the
+//   Desk then gets the keyboard with Ctrl still held.
+// - From that press until Ctrl is let go, the arrow keys, Enter and Esc with Ctrl held are taken here (no page sees
+//   them) and the Desk gets the words "left", "right", "up", "down", "enter" and "cancel" (Esc) instead; only while the
+//   Desk said it takes them ("keys-1228" in its hello's can; the background knows it). A Desk page from before that
+//   gets the keys as before.
+// Only real key presses count (isTrusted). The background tells every frame when a press elsewhere armed it, and when
+// it is over. Written with AI assistance (Claude).
+(() => {
+  const WORDS = {ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', Enter: 'enter', Escape: 'cancel'};
+  let armed = false;      // a press of Ctrl+` or Ctrl+Tab is waiting for Ctrl to be let go
+  let words = false;      // the Desk takes the words
+  const tell = (msg) => { try { chrome.runtime.sendMessage(Object.assign({type: 'desk-keys'}, msg), () => void chrome.runtime.lastError); } catch (e) { /* reloaded */ } };
+
+  window.addEventListener('keydown', (e) => {
+    if (!e.isTrusted) return;
+    if (e.ctrlKey && !e.altKey && !e.metaKey && (e.code === 'Backquote' || e.key === 'Tab')) {
+      armed = true;
+      if (!e.repeat) tell({what: 'press'});
+      return;
+    }
+    if (armed && words && e.ctrlKey && WORDS[e.key]) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      tell({what: 'word', word: WORDS[e.key]});
+    }
+  }, true);
+
+  window.addEventListener('keyup', (e) => {
+    if (!e.isTrusted || !armed) return;
+    if (e.key === 'Control' || !e.ctrlKey) {
+      armed = false;
+      tell({what: 'up'});
+    }
+  }, true);
+
+  chrome.runtime.onMessage.addListener((msg, sender) => {
+    if (!msg || msg.type !== 'desk-keys-armed' || sender.id !== chrome.runtime.id) return false;
+    armed = msg.on === true;
+    words = msg.words === true;
+    return false;
+  });
+  chrome.runtime.sendMessage({type: 'desk-keys', what: 'hello'}, (a) => {
+    void chrome.runtime.lastError;
+    if (a && typeof a === 'object') { words = a.words === true; armed = armed || a.on === true; }
+  });
+})();

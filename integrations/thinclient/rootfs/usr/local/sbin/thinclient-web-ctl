@@ -46,6 +46,12 @@ handover folder and the internet. This service owns everything around it:
   box above the Web window with the keyboard, and thinclient-web-over (as the kiosk user) keeps a see-through layer
   over the rest of the Web window's area, so no click reaches the website; a click there, the window closing, another
   window taking the keyboard or the Web window going away ends it;
+- the Desk's keys over the two windows (P198, the owner's points of 28 December 2026; the Windows client's CONTRACT
+  lines 1 and 2 of that day): Ctrl+` in a Web window hides it (as before) and is told to the Desk at once as the key
+  "app-next", and Ctrl let go in a Web window after it (before the window was hidden) as "ctrl-up". They go to every
+  listener of the request "keys" (thinclient-consent-host, the kiosk user's helper of our consent extension, which hands
+  them to the Desk's own page), one JSON line each, {"type": "key", "key": ...}, and {"type": "ping"} every
+  KEYS_PING_SECONDS so a listener that is gone is found; nothing is kept for a listener that comes later;
 - the end: the Desk's sign-out, idle (no input in the Web window for web.idle_minutes), the Web browser ending by
   itself (its last window closed), and every kiosk start. There is no Close button (owner, 12 December 2026).
 
@@ -55,6 +61,7 @@ peer credentials). The Desk reaches it through thinclient-web-helper (127.0.0.1:
     thinclient-web-ctl serve          the service
     thinclient-web-ctl kiosk-start    at every kiosk start (root): wipe the last session, a new token for the Desk
     thinclient-web-ctl call VERB [JSON]   one request
+    request "keys" (kiosk user, on the socket)   the Desk's keys from the Web windows, one line each, until it hangs up
     thinclient-web-ctl seat idle SECONDS | seat active    swayidle's hooks (no key or mouse for SECONDS; back)
 
 The window side (show or hide the Web window) is behind tcwindow's small interface. Written with AI
@@ -104,6 +111,9 @@ ASK_END_SECONDS = 5         # how long the sign-out waits for the ERP's answer t
 LOOK_ASK_SECONDS = 2        # P198: how long thinclient-profile-ctl is asked for the open Work session, for the colour
 ASK_END_TOTAL = 15          # the sign-out's last round of asks in all (tcweb.Client waits 60 s for the sign-out)
 SEAT_SECONDS_MAX = 600      # the idle hook says how long the seat had been idle already (swayidle's timeout)
+KEYS_PING_SECONDS = 20      # 28 December 2026: a line to every "keys" listener at least this often
+KEYS_LISTENERS_MAX = 4      # more listeners than this: the oldest is let go (one consent helper per kiosk browser)
+DESK_KEYS = ('app-next', 'ctrl-up')     # what the Web windows tell the Desk (CONTRACT section 9 words)
 ROOT_ONLY = {'kiosk-start', 'wipe'}
 O_NOFOLLOW = getattr(os, 'O_NOFOLLOW', 0)
 O_NONBLOCK = getattr(os, 'O_NONBLOCK', 0)
@@ -249,6 +259,48 @@ class System:
         return subprocess.Popen([OVER_BIN], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env, text=True,
                                 bufsize=1, user=self.kiosk.pw_uid, group=self.kiosk.pw_gid, extra_groups=[],
                                 cwd=self.kiosk.pw_dir)
+
+
+class DeskKeys:
+    """28 December 2026: the Desk's keys from the Web windows, to every listener of the request "keys"."""
+
+    def __init__(self):
+        import queue
+        self.queue = queue
+        self.lock = threading.Lock()
+        self.listeners = []
+
+    def tell(self, key):
+        if key not in DESK_KEYS:
+            return
+        with self.lock:
+            for q in self.listeners:
+                q.put(key)
+
+    def listen(self, sock, stop=None):
+        """One listener: a line per key until it hangs up (or `stop` is set, in the tests)."""
+        q = self.queue.Queue(maxsize=64)
+        with self.lock:
+            self.listeners.append(q)
+            while len(self.listeners) > KEYS_LISTENERS_MAX:
+                self.listeners.pop(0).put(None)     # the oldest: let go
+        try:
+            while stop is None or not stop.is_set():
+                try:
+                    key = q.get(timeout=KEYS_PING_SECONDS if stop is None else 0.05)
+                except self.queue.Empty:
+                    if stop is None:
+                        tcweb.send_header(sock, {'type': 'ping'})
+                    continue
+                if key is None:
+                    return
+                tcweb.send_header(sock, {'type': 'key', 'key': key})
+        except OSError:
+            return                  # the listener went away
+        finally:
+            with self.lock:
+                if q in self.listeners:
+                    self.listeners.remove(q)
 
 
 def work_session(path=None, timeout=LOOK_ASK_SECONDS):
@@ -411,6 +463,9 @@ class Ctl:
         # whose page owns the switching between apps
         self.switched = 0           # how many times; /web/status "switched", for the Desk page
         self.window.on_switch = self.switch_to_desk
+        # 28 December 2026: Ctrl let go in a Web window after Ctrl+`, and the press itself, told to the Desk at once
+        self.keys = DeskKeys()
+        self.window.on_ctrl_up = self.ctrl_up
         self.desk_origin = desk_origin
         self.blocked = tcblocked.Reporter(threading.Lock())    # P374: what a site's page needed and was refused
         self.asker = tcask.Asker(log)   # 27 December 2026: "Ask admin to allow"
@@ -780,7 +835,16 @@ class Ctl:
                 return False
             self.window.show_desk()
             self.switched += 1
+        self.keys.tell('app-next')          # 28 December 2026: the Desk hears the press at once (after the hiding)
         log('switch: Ctrl+` in the Web window: the Desk is in front')
+        return True
+
+    def ctrl_up(self):
+        """28 December 2026: Ctrl let go in a Web window after Ctrl+` (keys.js, through the strip's title): the Desk
+        hears it ("ctrl-up"), as it hears a release in its own window."""
+        if not self.browser:
+            return False
+        self.keys.tell('ctrl-up')
         return True
 
     def show(self, site=None, top=None):
@@ -1018,6 +1082,10 @@ def make_handler(ctl, allowed_uids):
                 if uid not in allowed_uids:
                     raise CtlError('not-allowed', 'only the kiosk user and root', 403)
                 header = tcweb.read_header(self.rfile)
+                if header.get('verb') == 'keys':    # 28 December 2026: a listener, held open until it hangs up
+                    tcweb.send_header(self.request, {'ok': True})
+                    ctl.keys.listen(self.request)
+                    return
                 answer, stream = ctl.dispatch(uid, header, self.rfile)
             except CtlError as exc:
                 tcweb.send_header(self.request, {'ok': False, 'status': exc.status, **exc.body()})

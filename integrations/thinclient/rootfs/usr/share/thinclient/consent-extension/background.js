@@ -137,6 +137,7 @@ function connect() {
       if (msg.ok) askUpdate();
       return;
     }
+    if (msg && msg.type === 'desk-key') { deskKeyFromWeb(msg.key); return; }   // 28 December 2026: the Web window's keys
     if (msg && DESK_ONLY.includes(msg.type)) { toDeskPage(msg); return; }   // Get help: the Desk's page only
     if (!msg || !SCREEN.includes(msg.type)) return;   // nothing else reaches a page
     if (msg.type === 'strip') {
@@ -167,6 +168,7 @@ function connect() {
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (!sender.tab || sender.id !== chrome.runtime.id) return;
+  if (msg && deskKeysMessage(msg, sender, reply)) return;   // 28 December 2026: the Desk's keys (below)
   if (msg && msg.type === 'hello') { reply(last); return; }
   if (msg && msg.type === 'update-hello') { reply(update); askUpdate(); return; }   // P258
   if (msg && msg.type === 'update-later') { if (port) port.postMessage({type: 'update-later'}); return; }
@@ -648,3 +650,66 @@ chrome.tabs.onCreated.addListener((tab) => deskReady.then(() => toDesk(tab, tab.
 chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
   if (change.url) deskReady.then(() => toDesk(tab, change.url));
 });
+
+// The Desk's keys over the windows (P198, the owner's points of 28 December 2026; the Windows client's CONTRACT lines 1
+// and 2 of that day). After Ctrl+` or Ctrl+Tab (desk-keys.js in any frame of any page here, or Ctrl+` in the Web window,
+// which thinclient-web-ctl tells the helper: "app-next"), the Desk's own page gets "ctrl-up" once, when Ctrl is let go,
+// whatever page has the keyboard; meanwhile, while the Desk said it takes them ("keys-1228" in its hello's can,
+// desk-link.js tells us), the words for the arrows, Enter and Esc with Ctrl held. Every frame is told when it is armed
+// and when not (desk-keys.js takes the keys only then). Armed for DESK_KEYS_ARMED_MS at most: a release nobody saw
+// (the keyboard between two windows) leaves nothing taken for long; the Desk's own fallback switches by itself.
+const DESK_KEYS_ARMED_MS = 10000;
+const DESK_KEY_WORDS = ['left', 'right', 'up', 'down', 'enter', 'cancel'];
+const deskKeys = {armed: false, words: false, timer: 0};
+function deskKeysTell() {
+  const msg = {type: 'desk-keys-armed', on: deskKeys.armed, words: deskKeys.words};
+  chrome.tabs.query({}, (tabs) => (tabs || []).forEach((t) => chrome.tabs.sendMessage(t.id, msg, () => void chrome.runtime.lastError)));
+}
+function deskKeysArm(on) {
+  clearTimeout(deskKeys.timer);
+  deskKeys.armed = on;
+  if (on) deskKeys.timer = setTimeout(() => deskKeysArm(false), DESK_KEYS_ARMED_MS);
+  deskKeysTell();
+}
+// To the Desk's own page (its top frame); desk-link.js posts it to the page as {source: 'thinclient', type: 'key', key}.
+function deskKeyToDesk(key) {
+  deskReady.then(() => {
+    if (!deskOrigin) return;
+    chrome.tabs.query({}, (tabs) => (tabs || []).forEach((t) => {
+      if (!(t.url || '').startsWith(deskOrigin + '/') && t.url !== deskOrigin) return;
+      chrome.tabs.sendMessage(t.id, {type: 'desk-key', origin: deskOrigin, key}, {frameId: 0}, () => void chrome.runtime.lastError);
+    }));
+  });
+}
+function deskKeyUp() {
+  if (!deskKeys.armed) return;
+  deskKeysArm(false);
+  deskKeyToDesk('ctrl-up');
+}
+function deskKeyFromWeb(key) {
+  if (key === 'app-next') { deskKeysArm(true); deskKeyToDesk('app-next'); }
+  else if (key === 'ctrl-up') deskKeyUp();
+}
+// The frames' and the Desk's messages for it (from the one message listener above, which hands them here). True when
+// the message was one of these.
+function deskKeysMessage(msg, sender, reply) {
+  if (msg.type === 'desk-keys') {
+    if (msg.what === 'hello') reply({on: deskKeys.armed, words: deskKeys.words});
+    else if (msg.what === 'press') deskKeysArm(true);
+    else if (msg.what === 'up') deskKeyUp();
+    else if (msg.what === 'word' && deskKeys.armed && deskKeys.words && DESK_KEY_WORDS.includes(msg.word)) deskKeyToDesk(msg.word);
+    return true;
+  }
+  if (msg.type === 'desk-can') {
+    // desk-link.js, from the Desk's own page and its top frame only (the same check as the token's)
+    let origin = sender.origin || '';
+    try { origin = origin || new URL(sender.url).origin; } catch (e) { origin = ''; }
+    deskReady.then(() => {
+      if (!deskOrigin || origin !== deskOrigin || sender.frameId !== 0) return;
+      deskKeys.words = msg.words === true;
+      deskKeysTell();
+    });
+    return true;
+  }
+  return false;
+}

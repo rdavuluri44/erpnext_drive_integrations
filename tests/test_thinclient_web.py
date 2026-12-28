@@ -1457,7 +1457,7 @@ KEYS_HARNESS = r"""
 const fs = require('fs'), vm = require('vm');
 const sent = [], listeners = [];
 const window = {addEventListener: (type, f, capture) => { if (type === 'keydown' && capture) listeners.push(f); }};
-const chrome = {runtime: {lastError: undefined, sendMessage: (m, cb) => { sent.push(m); cb && cb(); }}};
+const chrome = {runtime: {lastError: undefined, sendMessage: (m, cb) => { sent.push(m); cb && cb(); }, onMessage: {addListener: () => {}}}};
 vm.runInNewContext(fs.readFileSync(process.argv[2], 'utf8'), {window, chrome});
 const press = (o) => { const e = Object.assign({isTrusted: true, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false,
   stopped: 0, preventDefault() { this.stopped++; }, stopImmediatePropagation() { this.stopped++; }}, o);
@@ -1508,7 +1508,8 @@ class WebKeys(unittest.TestCase):
                                           0, 0, 0, 0,
                                           2, 2, 2, 0, 0, 0, 0,
                                           0, 0, 0, 0, 0, 0])
-        self.assertEqual(out['sent'], [{'cmd': 'step', 'by': 1}, {'cmd': 'step', 'by': -1}, {'cmd': 'step', 'by': 1},
+        # 28 December 2026: Ctrl+Tab opens the tabs popup ("tab-key", tabswitch.js; tests/test_thinclient_keys_1228.py)
+        self.assertEqual(out['sent'], [{'cmd': 'tab-key', 'by': 1}, {'cmd': 'tab-key', 'by': -1}, {'cmd': 'tab-key', 'by': 1},
                                        {'cmd': 'to-desk'},     # a held Ctrl+` (repeat) asks once
                                        {'cmd': 'to-desk'}])    # the key above Tab on another layout
 
