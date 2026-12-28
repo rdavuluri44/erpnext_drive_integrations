@@ -937,10 +937,13 @@ class Sway(Compositor):
         sign (_gtk_window). sway sends "new" before it floats the window (sway 1.10.1, view_map; the event says "con"),
         so the floating comes from sway's tree, read here, after that: GTK's dialogs name their parent window
         (xdg-foreign, which this sway offers) or ask for a fixed size, and sway floats exactly those (seen in the
-        virtual PC, 28 December 2026: Guest's and the Desk's file chooser). Our own windows are never floated before
-        they are placed, and a window placed before (self.seen) never counts. True when it is one."""
+        virtual PC, 28 December 2026: Guest's and the Desk's file chooser). A window placed before (self.seen) never
+        counts, nor one Chromium names as its own (OWN_APP_IDS: a site's or Guest's window), asked before the tree: our
+        own placing (_apply, keep_desk_alone) can float such a window before its "new" event is read. True when it is
+        one."""
         cid = con.get('id')
-        if not isinstance(cid, int) or self.is_lock_window(con.get('pid')) or cid in self.seen:
+        if not isinstance(cid, int) or self.is_lock_window(con.get('pid')) or cid in self.seen or \
+                str(con.get('app_id') or '').startswith(OWN_APP_IDS):
             return False
         props = con.get('window_properties') or {}
         floating = con.get('type') == 'floating_con' or props.get('window_type') in DIALOG_TYPES or \
@@ -957,7 +960,9 @@ class Sway(Compositor):
 
     def _gtk_window(self, cid, con, views):
         """The second sign: sway did not float the Web app's file chooser (seen in the virtual PC, 28 December 2026: tiled
-        at its "new" event; why sway saw no parent there is not known). Chromium names its own windows: its --class
+        at its "new" event). Likely timing (from reading, not proven): Chromium shows the dialog without waiting for its
+        parent's handle, and sway decides once; so any of the three (Desk, Web, Guest) can come tiled, and both signs
+        hold for all. Chromium names its own windows: its --class
         ("thinclient-...") or "chrome-..." for an app window; GTK's dialogs inside it carry another name ("chromium").
         So a window of one of our browsers whose name is neither, while the same program already has a window with
         another name, is a dialog."""

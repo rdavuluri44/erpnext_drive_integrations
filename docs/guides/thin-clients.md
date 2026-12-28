@@ -6838,11 +6838,14 @@ own window and need nothing of ours (a notification question was seen working in
 - sway sends its "new" event before it floats a window (sway 1.10.1; the event says "con"), so the watch reads sway's
   tree right after the event. A window sway floats by itself is a dialog: GTK's dialogs name their parent window
   (xdg-foreign, which our sway offers), and sway floats those (seen for Guest's and the Desk's file chooser).
-- The second sign: sway did not float the Web app's file chooser (why sway saw no parent there is not known).
+- The second sign: sway did not float the Web app's file chooser (likely timing, from reading, not proven: Chromium
+  shows the dialog without waiting for its parent's handle, and sway decides once; so both signs hold for all three).
   Chromium names its own windows by its `--class` ("thinclient-...") or "chrome-..." for an app window; GTK's dialogs
   carry another name ("chromium"). A window of one of our browsers with neither name, while the same program has a
   window with another name, is a dialog. An X11 window's type or "transient for" counts too (our sway runs without
   X11).
+- A window Chromium names as its own (`chrome-...`, `thinclient-...`) is never a dialog, asked before sway's tree: our
+  own placing can float such a window before its "new" event is read.
 - A window the watch placed before never counts (a new sway after a kiosk restart numbers its windows from 1 again:
   the list is emptied then).
 - A dialog is marked in sway (`tc-dialog-<id>`), so a restarted window service knows it again.
