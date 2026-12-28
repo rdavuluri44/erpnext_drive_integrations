@@ -209,10 +209,11 @@ class PC:
         return self.box.inner('vars', self.name, 'delete', *names).stdout.strip()
 
     def boot_lines(self):
-        """The stick's systemd-boot entries as they are on it now, its partitions' own IDs, and the entries' dates
-        (PC off): {'entries': {name: text}, 'part_ids': [...], 'dates': [...]}."""
+        """The stick's systemd-boot entries and GRUB menus as they are on it now, its partitions' own IDs, and the
+        entries' dates (PC off; the stick's copy is made first when the PC has not started yet): {'entries': {name:
+        text}, 'grub': {path: text}, 'part_ids': [...], 'dates': [...]}."""
         self.require_off('its stick is read')
-        return json.loads(self.box.inner('bootlines', self.name).stdout)
+        return json.loads(self.box.inner('bootlines', self.name, self.stick_file or '').stdout)
 
     def labels(self, disk=None):
         self.require_off('its disks are read')
@@ -597,6 +598,18 @@ def inner_addon(spec, drives):
               + ('' if serial or mode != 'on' else ' (no serial console: the release options)'))
 
 
+def stick_overlay(run, stick_file=None):
+    """The PC's stick: a qcow2 over the version folder's stick (stick_file, else stick.img), made at its first use (the
+    first power-on, or a read of its boot lines before it); the stick image itself is never written."""
+    stick = f'/w/disks/stick-{run}.qcow2'
+    if not os.path.exists(stick):
+        base = '/new/' + os.path.basename(stick_file or 'stick.img')
+        if not os.path.exists(base):
+            raise SystemExit(f'no {os.path.basename(base)} in the version folder')
+        subprocess.run(['qemu-img', 'create', '-q', '-f', 'qcow2', '-b', base, '-F', 'raw', stick], check=True)
+    return stick
+
+
 def inner_start(spec):
     run, fw, boot, disk, extra = spec['run'], spec['fw'], spec['boot'], spec['disk'], spec['extra']
     tpm = f'/var/lib/swtpm/tc/{run}-tpm'
@@ -630,12 +643,7 @@ def inner_start(spec):
     sb, db = (1, 2) if boot == 'stick' else (2, 1)
     drives = []
     if boot == 'stick':
-        stick = f'/w/disks/stick-{run}.qcow2'
-        if not os.path.exists(stick):
-            base = '/new/' + os.path.basename(spec.get('stick_file') or 'stick.img')
-            if not os.path.exists(base):
-                raise SystemExit(f'no {os.path.basename(base)} in the version folder')
-            subprocess.run(['qemu-img', 'create', '-q', '-f', 'qcow2', '-b', base, '-F', 'raw', stick], check=True)
+        stick = stick_overlay(run, spec.get('stick_file'))
         drives.append(('stick', stick))
     if disk != '-':
         drives.append(('disk', drive_path(disk)))
@@ -765,15 +773,16 @@ def inner_ocr(run, label):
     print(out)
 
 
-def inner_bootlines(run):
-    """The stick's boot lines (systemd-boot entries), the unique IDs of its partitions (a stick's first good start gives
+def inner_bootlines(run, stick_file=''):
+    """The stick's boot lines (systemd-boot entries, GRUB's menus), the unique IDs of its partitions (a stick's first good start gives
     it its own, then rewrites its boot lines) and the entries' dates, as JSON (read only)."""
     sys.path.insert(0, '/m')
     import test_addon as ta
-    stick = f'/w/disks/stick-{run}.qcow2'
+    stick = stick_overlay(run, stick_file)   # before the first start too: made here as a start would
     with raw_view(stick) as raw:
         esp = ta.Esp(raw)
         entries = {n: (esp.read(f'{ta.SD_ENTRIES}/{n}') or b'').decode(errors='replace') for n in ta._entries(esp)}
+        grub = {m: esp.read(m).decode(errors='replace') for m in ta.GRUB_MENUS if esp.read(m) is not None}
         r = esp._m('mdir', '-i', esp.image, f'::{ta.SD_ENTRIES}', check=False)
         dates = [' '.join(line.split()) for line in r.stdout.decode(errors='replace').splitlines() if 'conf' in line]
         with open(raw, 'rb') as f:
@@ -783,7 +792,7 @@ def inner_bootlines(run):
             f.seek(lba * 512)
             table = f.read(count * size)
     ids = [table[i * size + 16:i * size + 32].hex() for i in range(count) if table[i * size:i * size + 16] != bytes(16)]
-    print(json.dumps({'entries': entries, 'part_ids': ids, 'dates': dates}))
+    print(json.dumps({'entries': entries, 'grub': grub, 'part_ids': ids, 'dates': dates}))
 
 
 def inner(argv):
@@ -803,7 +812,7 @@ def inner(argv):
     elif op == 'ocr':
         inner_ocr(rest[0], rest[1])
     elif op == 'bootlines':
-        inner_bootlines(rest[0])
+        inner_bootlines(rest[0], rest[1] if len(rest) > 1 else '')
     else:
         sys.exit(f'unknown inner op {op}')
 

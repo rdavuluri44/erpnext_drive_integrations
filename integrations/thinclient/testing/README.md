@@ -105,8 +105,11 @@ the screen only.
 | `later-addon` | quick and full | The test stick with the add-on laid on for its first start only, as the owner's stick of 28 December 2026: the first start reaches the page; its boot lines then hold no add-on line (read with the PC off); the 2 later ones run without the add-on (the rewrite took it off) and are refused by design. Each refusal must be read on the screen ("Neither version on this stick passed its check"), never only the start line, and the PC must turn itself off within 200 s |
 
 Every hp case (`untouched*`, `later*`) keeps the release's own options on its boot lines: the add-on is laid on
-without the serial console there, and at the end the case compares the stick's slot lines with the version folder's
-`stick-cmdline.txt` (`tccases.line_problems`); a difference fails the case. So a text the start shows on the screen is
+without the serial console there, and at the end the case checks the stick's boot lines (`tccases.line_problems`):
+systemd-boot's slot lines equal to the version folder's `stick-cmdline.txt`, GRUB's kernel lines holding every word of
+it, and, absolutely, no serial console (`console=ttyS`) on any of them nor in `stick-cmdline.txt` itself, so an image
+built with a profile that has `boot.serial_log` on fails although its lines match its own `stick-cmdline.txt`. The
+stick's copy is made at the first read when the PC has not started yet (`tcpc.stick_overlay`). So a text the start shows on the screen is
 seen by these cases as a person would see it.
 
 Before 28 December 2026 every case laid the add-on on again before each power-on (`tcpc.inner_addon`), so no round
@@ -357,8 +360,8 @@ through the add-on, one build for both. Taking the add-on off removes it again.
   TC_DATA): the add-on goes on TC_DATA (`EFI/thinclient/test/tc-test-addon.img`, on the entry's own partition) and into
   our entries there (`test_addon.sd_with_addon`).
 - **The release state:** a case sets `addon = 'off'` and the add-on is taken off every disk before the power-on
-  (`test_addon.py remove`); `addon-off` uses it and reads the refusal from the screen (the release line has no serial
-  console). By hand: `tc-round.sh addon status|remove|apply DISK`.
+  (`test_addon.py remove`); `addon-off` uses it and reads the refusal from the screen and waits for the PC to turn
+  itself off (the release line has no serial console, so nothing is read from the serial port). By hand: `tc-round.sh addon status|remove|apply DISK`.
 - **A boot line written while the PC runs** (the staged update: the installed version starts, writes the new slot's
   line and restarts into it) has no add-on, and the production key rightly refuses the test-signed list from it. The
   `update` case catches that restart ("reboot: Restarting system"), powers the PC off and on, and so lays the add-on

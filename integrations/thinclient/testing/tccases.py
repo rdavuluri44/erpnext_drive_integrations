@@ -672,8 +672,9 @@ def q1_stick_start(run, case='q1-stick-start'):
 def addon_off(run, case='addon-off'):
     """Build once, the other side: the same test stick with the add-on taken off (the release files and the
     test-signed list only). The production-keyed image must refuse the test key's list and start nothing: the
-    refusal on the screen, the PC off by itself, no test shell. Read from the screen (28 December 2026): without the
-    add-on the boot lines are the release's, which has no serial console (serial_log off)."""
+    refusal on the screen and the PC off by itself. Read from the screen (28 December 2026): without the add-on the
+    boot lines are the release's, which has no serial console (serial_log off), so nothing is read from the serial
+    port (the test shell's absence there would prove nothing)."""
     if not run.addon:
         raise tclib.NotRun('no test add-on in this version folder (built before build once)')
     p = _pc(run, case, 'uefi', 'stick', 'blank')
@@ -686,13 +687,10 @@ def addon_off(run, case='addon-off'):
             time.sleep(5)
         if stop and not p.alive():
             off = round(time.monotonic() - t1)
-        shell = p.console.find(marker('shell'), p.mark)
-        add = p.console.find(marker('addon'), p.mark)
-        run.result(case, PASS if stop and off is not None and not shell and not add else FAIL,
+        run.result(case, PASS if stop and off is not None else FAIL,
                    f"add-on {p.addon_report or '?'}; screen: "
                    f"{'the refusal shown' if stop else f'no refusal in 240 s (shots/{case}-refused.png)'}; "
-                   f"{f'off by itself after {off} s' if off is not None else 'not off by itself'}; "
-                   f"{'TEST SHELL STARTED' if shell else 'no test shell'}{'; ADD-ON LOADED' if add else ''}")
+                   f"{f'off by itself after {off} s' if off is not None else 'not off by itself'}")
     finally:
         if p.alive():
             p.off()
@@ -837,19 +835,32 @@ def slot_lines(lines):
 
 
 def line_problems(run, lines, addon=None):
-    """What is wrong with the stick's slot lines (boot_lines()) for an hp case (28 December 2026): their options must
-    be the release's own (the version folder's stick-cmdline.txt; never the test's serial console), and with addon
-    True or False the add-on's initrd line must be there or not. [] when all is right."""
+    """What is wrong with the stick's boot lines (boot_lines()) for an hp case (28 December 2026). systemd-boot's slot
+    lines: their options the release's own (the version folder's stick-cmdline.txt), and with addon True or False the
+    add-on's initrd line there or not. GRUB's kernel lines: every word of the release's own options there. Both, and
+    stick-cmdline.txt itself: no serial console at all (console=ttyS), so a profile with serial_log on fails here even
+    though its stick-cmdline.txt matches. [] when all is right."""
     sd = _sdboot()
     with open(os.path.join(run.version_dir, 'stick-cmdline.txt'), encoding='utf-8') as handle:
         own = sd.base_cmdline(handle.read())
     ours = slot_lines(lines)
     if not ours:
         return ['no slot line on the stick']
-    bad = []
+    bad = ['stick-cmdline.txt names a serial console (a profile with boot.serial_log on)'] if 'console=ttyS' in own else []
+    for path, text in sorted(lines.get('grub', {}).items()):
+        for line in text.splitlines():
+            if 'linux /' not in line or 'vmlinuz' not in line:
+                continue
+            if 'console=ttyS' in line:
+                bad.append(f'{path}: a kernel line with a serial console')
+            missing = sorted(set(own.split()) - set(line.split()))
+            if missing:
+                bad.append(f'{path}: a kernel line without the release options {" ".join(missing)}')
     for name, text in sorted(ours.items()):
         options = next((line[len('options '):] for line in text.splitlines() if line.startswith('options ')), '')
         got = sd.base_cmdline(options)
+        if 'console=ttyS' in got:
+            bad.append(f'{name}: a serial console on the line')
         if got != own:
             more, less = sorted(set(got.split()) - set(own.split())), sorted(set(own.split()) - set(got.split()))
             bad.append(f'{name}: not the release options (more: {" ".join(more) or "-"}; less: {" ".join(less) or "-"})')

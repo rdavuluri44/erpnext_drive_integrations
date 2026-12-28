@@ -687,6 +687,52 @@ class CasesTest(unittest.TestCase):
         serial = {'entries': {k: test_addon.sd_with_serial(v) for k, v in on['entries'].items()}}
         self.assertIn('more: console=tty0 console=ttyS0,115200n8', ' '.join(tccases.line_problems(run, serial)))
         self.assertEqual(tccases.line_problems(run, {'entries': {}}), ['no slot line on the stick'])
+        # GRUB's menu: every word of the release options on each kernel line, no serial console
+        menu = (MODULE / 'templates' / 'stick-grub.cfg').read_text().replace('@CMDLINE@', own)
+        self.assertEqual(tccases.line_problems(run, dict(lines, grub={'menu.cfg': menu})), [])
+        self.assertIn('menu.cfg: a kernel line with a serial console', tccases.line_problems(
+            run, dict(lines, grub={'menu.cfg': test_addon.grub_with_serial(menu)})))
+        self.assertIn('menu.cfg: a kernel line without the release options quiet', tccases.line_problems(
+            run, dict(lines, grub={'menu.cfg': menu.replace(' quiet ', ' ')})))
+        # absolute (review of a35f32e3f): a profile with serial_log on fails even when its stick-cmdline.txt matches
+        built_on = own + ' console=tty0 console=ttyS0,115200n8 systemd.journald.forward_to_console=1'
+        (d / 'stick-cmdline.txt').write_text(built_on + '\n')
+        same = sd.stick_entries({'slot': 'A'}, {'A': sd.base_cmdline(built_on)}, 'Thin Client', versions={'A': '1'})
+        problems = tccases.line_problems(run, {'entries': {f'{k}.conf': v[1] for k, v in same.items()}})
+        self.assertIn('stick-cmdline.txt names a serial console (a profile with boot.serial_log on)', problems)
+        self.assertTrue(any('a serial console on the line' in b for b in problems), problems)
+
+    def test_the_boot_lines_are_read_before_the_first_start(self):
+        """Review of a35f32e3f: "later" reads the stick's boot lines before its first power-on, when the stick's copy
+        (a qcow2 over the version folder's stick) did not exist yet. The read makes it, as a start would, from the
+        case's own stick file."""
+        made = []
+
+        def fake_run(args, check=False, **kw):
+            made.append(args)
+            return mock.Mock(returncode=0, stdout=b'', stderr=b'')
+
+        def exists(path):
+            return path.startswith('/new/') or path in [a[-1] for a in made]
+
+        with mock.patch.object(tccases.tcpc.subprocess, 'run', side_effect=fake_run), \
+                mock.patch.object(tccases.tcpc.os.path, 'exists', side_effect=exists):
+            self.assertEqual(tccases.tcpc.stick_overlay('later', 'stick-nolist.img'), '/w/disks/stick-later.qcow2')
+            self.assertEqual(made, [['qemu-img', 'create', '-q', '-f', 'qcow2', '-b', '/new/stick-nolist.img', '-F',
+                                     'raw', '/w/disks/stick-later.qcow2']])
+            tccases.tcpc.stick_overlay('later', 'stick-nolist.img')   # made once only
+            self.assertEqual(len(made), 1)
+        src = Path(tccases.tcpc.__file__).read_text(encoding='utf-8')
+        read = src[src.index('def inner_bootlines'):]
+        read = read[:read.index('\ndef ')]
+        self.assertLess(read.index('stick_overlay(run, stick_file)'), read.index('raw_view('))
+        run = self.run_with()
+        p = run.pc('later', 'later', 'uefi', 'stick', '-')
+        p.stick_file = tccases.tcpc.NOLIST_STICK
+        with mock.patch.object(p.pc.box, 'inner', return_value=mock.Mock(stdout='{"entries": {}}')) as inner, \
+                mock.patch.object(p.pc, 'alive', return_value=False):
+            p.boot_lines()
+        self.assertEqual(inner.call_args.args, ('bootlines', p.pc.name, 'stick-nolist.img'))
 
     def test_addon_off_is_in_the_full_round_and_needs_the_addon(self):
         self.assertIn('addon-off', tccases.expand(tccases.FULL_ORDER))
