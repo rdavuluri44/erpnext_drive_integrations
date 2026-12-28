@@ -50,6 +50,11 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 PrivateDevices=no
 DevicePolicy=closed
 DeviceAllow=char-drm rw
+# Sound (28 December 2026): playing only. thinclient-sound adds each card's control and playback devices and the timer
+# at once (systemctl set-property --runtime, tcsound.personal_devices_command), never a recording device or a camera.
+# The audio group opens nothing by itself (DevicePolicy=closed); it lets this user join the shared sound's state
+# (/etc/alsa/conf.d/60-thinclient-shared.conf: group audio, mode 0660).
+SupplementaryGroups=audio
 BindPaths=/run/thinclient-personal/session/home:/home/tcpersonal
 BindPaths=/run/thinclient-personal/session/run:/home/tcpersonal/.run
 BindReadOnlyPaths=/run/thinclient-personal/session/wayland:/home/tcpersonal/.wayland

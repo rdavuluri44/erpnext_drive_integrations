@@ -4824,6 +4824,35 @@ Alt+tab rotation along with other apps". The Desk page's half (the bar, the cale
 
 - **Where the sound goes.** No sound server runs: Chromium plays to and records from ALSA's "default" card itself, so
   the kiosk user is in the `audio` group (and, as before, `video` for `/dev/video*`).
+- **One card for every program at once** (28 December 2026). The fault: on the owner's laptop the Desk's browser logged
+  "PcmOpen: default, Device or resource busy" four times on 28 December (19:25, 20:29, 20:33, 21:14), once 4 s after a
+  Ctrl+` switch. ALSA's "default" is the card's own definition when ALSA has one (HDA-Intel and USB-Audio: shared
+  through dmix), and the bare device when it has none: the image has no definition for the SOF audio DSP of newer
+  laptops (`sof-hda-dsp`; no `alsa-ucm-conf`, no `/etc/asound.conf`), so there one stream at a time could play, and a
+  second sound, even from the same browser, failed. Now `/etc/alsa/conf.d/60-thinclient-shared.conf` makes "default"
+  shared on every card: playing through dmix on card 0, device 0 (speaker and headphones; the codec switches between
+  them itself), recording through dsnoop, and "plug" around both. Its shared state belongs to the group `audio`,
+  mode 0660; the kiosk user (the Desk, its lock window, a call in its chat), the Web browser's user and the personal
+  profile's user are in that group. Which devices each may open is still its unit's (`DeviceAllow`): the Web window
+  only while a site has the "Camera and microphone" tick (P374, unchanged), Personal for playing only (below).
+- **The microphone "default" records from.** On an SOF laptop the built-in microphones are a recording device of their
+  own ("DMIC Raw", usually device 6; `alsa-ucm-conf` names it so in `ucm2/Intel/sof-hda-dsp/HiFi.conf`), which
+  "default" (device 0) did not reach. `thinclient-sound` looks every 5 seconds: while card 0 has such a device and no
+  microphone is in a jack (`Headset Mic Jack`, `Headphone Mic Jack`, `Mic Jack` and the front and rear ones), recording
+  uses it; with a headset in, device 0. It writes the choice to `/run/thinclient-sound/asound.conf`
+  (`/etc/asound.conf` links to it; every sandbox can read that folder), and each program reads it when it opens the
+  microphone: a call already running keeps the microphone it opened. It also switches the built-in microphones on
+  (`Dmic0`, or `PGA10.0 10 Master` with SOF's older firmware) with the other capture controls. Without a sound server
+  there is no echo cancelling for the PC as a whole: Chromium cancels the echo of what it plays itself in a call, not
+  the sound of another program (a video in the Web window or Personal) coming out of the speaker; a headset avoids it.
+- **Personal plays sound, and never records** (28 December 2026). Before, its unit opened no sound device at all
+  (`DevicePolicy=closed`, the screen only), so a video in Personal was silent. Now `thinclient-sound` gives
+  `thinclient-personal.service` each card's control and playback devices and the timer (dmix needs it), at once
+  (`systemctl set-property --runtime`) whenever the devices change, also before Personal starts; never a recording
+  device or a camera, so Personal still has no microphone and no camera (as decided on 22 December 2026, above).
+  What sharing costs: every program that plays writes into one buffer of the card (dmix), so a program that plays can
+  also read what the others play; a broken-into Personal browser could, in principle, hear the far side of a Desk call
+  (never the microphone). A sound server would not change this by itself (its own rules would have to forbid it).
   - On a PC without desks: the PC's own card.
   - In a desk VM: the desk's own card. Desk 1 has the PC's own sound as an emulated Intel HD Audio card (QEMU's
     `-audiodev alsa` with `hda-duplex`: speaker and microphone); QEMU scales the desk's sound by the desk's own level
@@ -4863,10 +4892,17 @@ Alt+tab rotation along with other apps". The Desk page's half (the bar, the cale
   microphone (`AudioCaptureAllowed`/`VideoCaptureAllowed` false in the Web window).
 - **No package is added.** ALSA's library (`libasound.so.2`, already there for Chromium and QEMU) is called through
   `ctypes`; `alsa-utils` (amixer, alsactl) is not in the image.
+  The shared sound adds none either: dmix and dsnoop are part of ALSA's library. A sound server (PipeWire with
+  WirePlumber and `alsa-ucm-conf`) was compared and left for later, when screen sharing needs it (see the decision log,
+  28 December 2026).
 
 ### Code
 
-- `rootfs/usr/local/lib/thinclient/tcsound.py` (the level, the mixer, the store, the watch),
+- `rootfs/usr/local/lib/thinclient/tcsound.py` (the level, the mixer, the store, the watch; since 28 December 2026
+  `Share`: `dmic_device`, `mic_plugged` (`Jacks`), `mic_device`, `asound_conf`, `write_asound`, `playback_nodes`,
+  `personal_devices_command`), `rootfs/etc/alsa/conf.d/60-thinclient-shared.conf` (the shared "default"), the link
+  `/etc/asound.conf` (made in `customize.sh`), `thinclient-sound.service` (`RuntimeDirectory=thinclient-sound`),
+  `thinclient-personal.service` (`SupplementaryGroups=audio`),
   `rootfs/usr/local/sbin/thinclient-sound` (`serve`, `apply`), `rootfs/etc/systemd/system/thinclient-sound.service`
   (enabled in `customize.sh`; the kiosk user joins `audio` there).
 - `thinclient-consent-host` (`volume_answer`), the consent extension's `background.js` (`volumeWaiters`, the Desk's
@@ -4879,7 +4915,18 @@ Alt+tab rotation along with other apps". The Desk page's half (the bar, the cale
   `media_urls`) and `thinclient.py` (`DEFAULTS`, `operational`, `leave_out_defaults`). `DEFAULT_LEVEL` (70) and the
   microphone's level (80) are constants in `tcsound.py` for now.
 - Tests: `tests/test_thinclient_sound.py` (levels, mute, the store, a card that comes later, the helper, the
-  extension's check, the drivers and the laptop microphones' driver and firmware, the policy);
+  extension's check, the drivers and the laptop microphones' driver and firmware, the policy; `SharedSound`: the shared
+  "default", the file every sandbox reads, the SOF microphones and the headset, Personal's playing-only devices);
+  a trial in a throwaway virtual PC on the build machine (28 December 2026; the 20261224-39b87bb image's kernel,
+  ALSA and Chromium 156, read-only, QEMU's Intel HD Audio with `hda-duplex`, the speaker recorded to a file): before the
+  change the bare device took one stream and refused the second ("Device or resource busy"), and Personal's user
+  today opened no sound at all; with it, four programs as three users (kiosk twice, the Web browser's user, the
+  personal profile's user, the last two with the group `audio`) played at once for 8.2 s and all four tones were in the
+  speaker's recording together, while the kiosk and the Web browser's user recorded at the same time; four headless
+  Chromiums (the Desk with a call's microphone, a second kiosk window, the Web window with its microphone, Personal)
+  played together for 10.3 s, both microphones live, no "PcmOpen" error; the link to the missing file left "default"
+  working; a microphone file naming device 6 was read (recording then failed on that card, as it has none). Not tried
+  there: the units' device lists (no systemd in that trial), an SOF card, a jack;
   `tests/test_thinclient.py` (the module check with the new default).
 
 ### What only a real PC shows (not checked)
@@ -4887,11 +4934,12 @@ Alt+tab rotation along with other apps". The Desk page's half (the bar, the cale
 - That the PC's own card plays and records at the levels set (the card's control names vary: the volume is the first of
   Master, PCM, Speaker, Headphone, Headset).
 - Newer laptops whose sound goes through the audio DSP (`sound/soc`, `firmware-sof-signed`): that the driver loads,
-  that the speaker plays and that the built-in microphone records. On such laptops the built-in microphone is often a
-  separate recording device of the card (Intel: "DMIC", usually device 6) or a card of its own (AMD: `acp6x`), while
-  Chromium and desk 1's QEMU record from ALSA's "default" (the first card's first device), and no sound server picks
-  the microphone. Not checked whether the default then reaches the built-in microphone; if it does not, making it the
-  default is a further change for the owner.
+  that the speaker plays and that the built-in microphone records. ~~Not checked whether the default then reaches the
+  built-in microphone; if it does not, making it the default is a further change for the owner.~~ (28 December 2026:
+  "default" now records from Intel's "DMIC" device while no headset is in; on the owner's laptop still to be tried:
+  the speaker and the headphones, two sounds at once, a call while the Web window plays, the built-in microphones and a
+  headset's microphone, and the microphone's level.) An AMD laptop whose microphones are a card of their own
+  (`acp6x`, card 1) still records from card 0: not covered.
 - A USB headset on a desk 2 seat: the level inside the desk, and the microphone.
 - Desk 1: the PC's microphone through QEMU, and that QEMU's level follows the desk's.
 - A USB webcam on a PC without desks, in a Desk call; ~~and on a PC with desks, that it stays with the PC~~ (replaced

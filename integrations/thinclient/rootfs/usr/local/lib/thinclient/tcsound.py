@@ -20,6 +20,19 @@ before it reaches the PC's card (QEMU's mixing engine; its ALSA output has no vo
 own level. The PC under its desks keeps its own card at its stored level (DEFAULT_LEVEL until one is stored; nobody sets
 it from a page there).
 
+One sound card for every program at once (28 December 2026; /etc/alsa/conf.d/60-thinclient-shared.conf): ALSA's
+"default" is shared (dmix for playing, dsnoop for recording), so the Desk, its lock window, a call, the Web window and
+Personal play at the same time. This service adds the parts that change while the PC runs:
+  - the microphone: on a laptop whose sound goes through Intel's audio DSP (SOF) the built-in microphones are a
+    recording device of their own ("DMIC", usually device 6), which "default" did not reach. While the card has one and
+    no microphone is plugged into a jack (a headset), recording uses it; with a headset in, device 0 (the jack), as on
+    every other card. Written to /run/thinclient-sound/asound.conf (/etc/asound.conf links to it), read by each program
+    when it opens the sound; a call already running keeps the microphone it opened;
+  - the personal profile's sound: its unit opens no device of its own (DevicePolicy=closed). It may play: the cards'
+    control and playback devices and the timer (dmix needs it), never a recording device or a camera
+    (personal_devices_command, set on the unit at once with `systemctl set-property --runtime` whenever the devices
+    change, also before Personal starts).
+
 No package is added: ALSA's library (libasound.so.2) is already in the image (Chromium and QEMU need it); it is called
 through ctypes. Written with AI assistance (Claude).
 """
@@ -27,6 +40,8 @@ import ctypes
 import ctypes.util
 import json
 import os
+import re
+import subprocess
 import time
 
 DATA = os.environ.get('THINCLIENT_DATA', '/run/thinclient-data')
@@ -37,8 +52,22 @@ STATE_FILE = 'sound.json'
 DEFAULT_LEVEL = 70          # the level until the person sets one on this PC (about -10 dB on a typical card)
 MAIN = ('Master', 'PCM', 'Speaker', 'Headphone', 'Headset')   # the first one the card has is "the volume"
 OTHERS = ('PCM', 'Speaker', 'Headphone', 'Front', 'Headset')   # turned on at 0 dB at a (re)start, if not the main one
-CAPTURE = ('Capture', 'Mic', 'Headset')                         # the microphone: switched on at a (re)start
+# the microphone: switched on at a (re)start. Dmic0 (and "PGA10.0 10 Master" with SOF's older firmware): an SOF
+# laptop's built-in microphones (alsa-ucm-conf, ucm2/Intel/sof-hda-dsp/HiFi.conf, CaptureMixerElem).
+CAPTURE = ('Capture', 'Mic', 'Headset', 'Dmic0', 'PGA10.0 10 Master')
 CAPTURE_LEVEL = 80
+
+SOUND_RUN = os.environ.get('THINCLIENT_SOUND_RUN', '/run/thinclient-sound')   # every sandbox sees it (read only)
+ASOUND_FILE = 'asound.conf'
+PROC_ASOUND = os.environ.get('THINCLIENT_PROC_ASOUND', '/proc/asound')
+DEV_SND = os.environ.get('THINCLIENT_DEV_SND', '/dev/snd')
+CARD = 0                     # the card "default" uses (ALSA's defaults.pcm.card, as before)
+MIC_IPC_KEY = 5678300        # 60-thinclient-shared.conf's thinclient_mic (dsnoop); one key per device below
+# A microphone in a jack (HDA codecs' jack controls, interface CARD): any of these "on" means record from device 0.
+MIC_JACKS = ('Headset Mic Jack', 'Headphone Mic Jack', 'Mic Jack', 'Front Mic Jack', 'Rear Mic Jack')
+PERSONAL_UNIT = 'thinclient-personal.service'
+PERSONAL_DEVICES = ('char-drm rw',)          # the unit's own DeviceAllow line (thinclient-personal.service)
+PLAYBACK_NODE = re.compile(r'(controlC\d+|pcmC\d+D\d+p|timer)')
 
 
 def clamp(level):
@@ -276,8 +305,188 @@ class Sound:
         return dict(self.get(), ok=True)
 
 
-def watch(sound, every=5.0, sleep=time.sleep, cards=cards_seen, rounds=None):
-    """Sets the level again whenever the set of sound cards changes (also the first time a card appears)."""
+def dmic_device(card=CARD, proc=None):
+    """The card's built-in digital microphones' recording device (SOF's "DMIC Raw", usually 6), or None. Read from the
+    kernel's list of the card's devices (/proc/asound/cardN/pcmXc/info: their id and name)."""
+    base = os.path.join(proc or PROC_ASOUND, f'card{card}')
+    try:
+        names = os.listdir(base)
+    except OSError:
+        return None
+    found = []
+    for name in names:
+        m = re.fullmatch(r'pcm(\d+)c', name)
+        if not m:
+            continue
+        try:
+            with open(os.path.join(base, name, 'info'), encoding='utf-8', errors='replace') as handle:
+                text = handle.read()
+        except OSError:
+            continue
+        ident = ' '.join(line.split(':', 1)[1] for line in text.splitlines()
+                         if line.split(':', 1)[0].strip() in ('id', 'name') and ':' in line)
+        if 'dmic' in ident.lower():
+            found.append(int(m.group(1)))
+    return min(found) if found else None
+
+
+def mic_device(dmic, plugged):
+    """The device "default" records from: the built-in digital microphones while there are some and no microphone is
+    in a jack; else device 0 (the jack, or the card's only microphone input)."""
+    return dmic if dmic is not None and dmic != 0 and not plugged else 0
+
+
+def asound_conf(device):
+    """/run/thinclient-sound/asound.conf: device 0 is 60-thinclient-shared.conf's own choice (only a note); another
+    device replaces thinclient_mic, the same dsnoop on that device (its own key: never the state of another device)."""
+    head = ('# Written by thinclient-sound (tcsound.asound_conf); /etc/asound.conf links here. The microphone "default"\n'
+            '# records from; the rest is /etc/alsa/conf.d/60-thinclient-shared.conf.\n')
+    if not device:
+        return head + '# Device 0: the choice of 60-thinclient-shared.conf.\n'
+    return (head + f'# Device {int(device)}: the built-in digital microphones (no microphone in a jack).\n'
+            'pcm.!thinclient_mic {\n'
+            '\ttype dsnoop\n'
+            f'\tipc_key {MIC_IPC_KEY + int(device)}\n'
+            '\tipc_gid audio\n'
+            '\tipc_perm 0660\n'
+            '\tslave {\n'
+            f'\t\tpcm {{\n\t\t\ttype hw\n\t\t\tcard {CARD}\n\t\t\tdevice {int(device)}\n\t\t}}\n'
+            '\t\trate 48000\n'
+            '\t\tperiod_size 1024\n'
+            '\t\tperiods 16\n'
+            '\t}\n'
+            '}\n')
+
+
+def write_asound(text, folder=None):
+    """Writes the file when it changed (programs read it at every open). True when it was written."""
+    path = os.path.join(folder or SOUND_RUN, ASOUND_FILE)
+    try:
+        with open(path, encoding='utf-8') as handle:
+            if handle.read() == text:
+                return False
+    except OSError:
+        pass
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + '.new'
+    with open(tmp, 'w', encoding='utf-8', newline='\n') as handle:
+        handle.write(text)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
+    return True
+
+
+def playback_nodes(dev=None):
+    """The sound devices Personal may open: each card's control and playback devices, and the timer (dmix paces itself
+    with it). Never a recording device (pcmC*D*c), the sequencer or a camera."""
+    dev = dev or DEV_SND
+    try:
+        names = os.listdir(dev)
+    except OSError:
+        return []
+    return sorted(os.path.join(dev, n) for n in names if PLAYBACK_NODE.fullmatch(n))
+
+
+def personal_devices_command(nodes):
+    """The personal profile's devices: the screen (the unit's own line) and the nodes, at once for a running Personal
+    and for its next start (`--runtime`: until the PC starts again). DeviceAllow= first empties the list."""
+    return (['systemctl', 'set-property', '--runtime', PERSONAL_UNIT, 'DeviceAllow=']
+            + [f'DeviceAllow={d}' for d in PERSONAL_DEVICES] + [f'DeviceAllow={n} rw' for n in nodes])
+
+
+class Jacks:
+    """The card's jack controls (interface CARD), through libasound's control interface. Opened for one read."""
+
+    def __init__(self, lib=None, card=CARD):
+        if lib is None:
+            name = ctypes.util.find_library('asound') or 'libasound.so.2'
+            try:
+                lib = ctypes.CDLL(name)
+            except OSError as exc:
+                raise AlsaError('no ALSA library') from exc
+            vp = ctypes.c_void_p
+            for fname, args in (('snd_ctl_open', [ctypes.POINTER(vp), ctypes.c_char_p, ctypes.c_int]),
+                                ('snd_ctl_close', [vp]), ('snd_ctl_elem_value_malloc', [ctypes.POINTER(vp)]),
+                                ('snd_ctl_elem_value_free', [vp]), ('snd_ctl_elem_read', [vp, vp]),
+                                ('snd_ctl_elem_value_get_boolean', [vp, ctypes.c_uint])):
+                getattr(lib, fname).argtypes = args
+                getattr(lib, fname).restype = ctypes.c_int
+            lib.snd_ctl_elem_value_set_interface.argtypes = [vp, ctypes.c_int]
+            lib.snd_ctl_elem_value_set_interface.restype = None
+            lib.snd_ctl_elem_value_set_name.argtypes = [vp, ctypes.c_char_p]
+            lib.snd_ctl_elem_value_set_name.restype = None
+        self.lib = lib
+        self.handle = ctypes.c_void_p()
+        if lib.snd_ctl_open(ctypes.byref(self.handle), f'hw:{card}'.encode(), 0) < 0:
+            raise AlsaError('no sound card')
+
+    def close(self):
+        self.lib.snd_ctl_close(self.handle)
+
+    def on(self, name):
+        """True when the jack control exists and reports something plugged in."""
+        value = ctypes.c_void_p()
+        if self.lib.snd_ctl_elem_value_malloc(ctypes.byref(value)) < 0:
+            return False
+        try:
+            self.lib.snd_ctl_elem_value_set_interface(value, 0)    # SND_CTL_ELEM_IFACE_CARD
+            self.lib.snd_ctl_elem_value_set_name(value, name.encode())
+            if self.lib.snd_ctl_elem_read(self.handle, value) < 0:
+                return False
+            return bool(self.lib.snd_ctl_elem_value_get_boolean(value, 0))
+        finally:
+            self.lib.snd_ctl_elem_value_free(value)
+
+
+def mic_plugged(jacks=Jacks):
+    """True when a microphone is in one of the card's jacks (a headset). False without a card or jack controls."""
+    try:
+        j = jacks()
+    except AlsaError:
+        return False
+    try:
+        return any(j.on(name) for name in MIC_JACKS)
+    finally:
+        j.close()
+
+
+class Share:
+    """What the shared sound needs while the PC runs (watch calls it every round): the microphone's file and
+    Personal's devices, each written only when it changed. Nothing here stops the service."""
+
+    def __init__(self, folder=None, dev=None, proc=None, jacks=Jacks, run=None, log=None):
+        self.folder, self.dev, self.proc, self.jacks = folder, dev, proc, jacks
+        self.run = run or (lambda cmd: subprocess.run(cmd, capture_output=True, timeout=30).returncode == 0)
+        self.log = log or (lambda text: None)
+        self.mic = None
+        self.nodes = None
+
+    def __call__(self):
+        try:
+            dmic = dmic_device(proc=self.proc)
+            mic = mic_device(dmic, mic_plugged(self.jacks) if dmic is not None else False)
+            if mic != self.mic:
+                write_asound(asound_conf(mic), self.folder)
+                self.log(f'microphone: device {mic}' + (' (built-in digital microphones)' if mic else ''))
+                self.mic = mic
+        except OSError as exc:
+            self.log(f'microphone file: {type(exc).__name__}')
+        nodes = playback_nodes(self.dev)
+        if nodes != self.nodes:
+            try:
+                took = self.run(personal_devices_command(nodes))
+            except (OSError, subprocess.SubprocessError):
+                took = False
+            if took:
+                self.nodes = nodes
+                self.log(f'personal profile: {len(nodes)} sound devices for playing')
+            else:
+                self.log('personal profile: its sound devices were not set (tried again in a moment)')
+
+
+def watch(sound, every=5.0, sleep=time.sleep, cards=cards_seen, rounds=None, share=None):
+    """Sets the level again whenever the set of sound cards changes (also the first time a card appears); share (a
+    Share) keeps the microphone's file and Personal's devices up to date in the same rounds."""
     seen = None
     n = 0
     while rounds is None or n < rounds:
@@ -285,5 +494,7 @@ def watch(sound, every=5.0, sleep=time.sleep, cards=cards_seen, rounds=None):
         if now != seen:
             if not now or sound.apply(fresh=True):
                 seen = now
+        if share is not None:
+            share()
         n += 1
         sleep(every)

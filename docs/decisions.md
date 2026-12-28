@@ -4,6 +4,35 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Thin clients: one sound card for every program at once, without a sound server (28 December 2026)
+
+- **The fault:** the owner's laptop logged "PcmOpen: default, Device or resource busy" from the Desk's browser four times
+  on 28 December 2026. ALSA has no definition for the SOF audio DSP of newer laptops (`sof-hda-dsp`), so its "default"
+  was the bare device: one stream at a time, so a second sound, even from the same browser, failed.
+- **Decided** (the coordinator's order of 28 December 2026 for this build: "the fix so all of them can play at once,
+  including Personal's sandbox"; agreed between the sessions: "dmix/dsnoop shared by all users, no new package, as the
+  first step ... PipeWire later (for screen sharing)"): ALSA's "default" is shared on every card
+  (`/etc/alsa/conf.d/60-thinclient-shared.conf`: dmix for playing, dsnoop for recording, group `audio`, mode 0660);
+  `thinclient-sound` records from an SOF laptop's built-in microphones ("DMIC", device 6) while no headset is in, and
+  gives Personal the cards' playback devices only (it had no sound at all before). The Web window's devices stay as
+  P374 set them.
+- **Why not a sound server now:**
+
+  | | Shared ALSA (built) | PipeWire with WirePlumber |
+  |:--|:--|:--|
+  | New packages | none (dmix, dsnoop are in `libasound2`) | `pipewire`, `pipewire-alsa`, `wireplumber`, `alsa-ucm-conf` (and their libraries) |
+  | Several programs at once | yes, every user in `audio` | yes |
+  | Personal's and the Web window's sandboxes | the unit lists the devices (playing only for Personal) | a socket into each sandbox; who may record decided by its access rules, not by the device list |
+  | SOF microphones, headset jack | device 6 or 0 chosen every 5 s; a running call keeps its microphone | UCM profiles, switched at once |
+  | Echo cancelling across programs | none (Chromium cancels only its own sound) | possible (its echo-cancel module) |
+  | Screen sharing (P140) | no | needed for it |
+  | Run and upkeep | one file and a small part of an existing service | a per-user daemon (one per sandbox user) or a system-wide one, Debian's defaults to undo |
+
+  PipeWire comes with screen sharing (P140), through "Choosing a tool".
+- **Where:** guide [thin clients](guides/thin-clients.md), section 23, "One card for every program at once";
+  [Work and Personal](guides/thin-client-personal.md); `tests/test_thinclient_sound.py` (`SharedSound`); register
+  THINCLIENT-27.
+
 ### Thin clients: the Desk's colour themes on our own parts (P198; owner, 28 December 2026)
 
 - **Decided** (owner, 28 December 2026: "i asked other session to give coloured themes to wc.

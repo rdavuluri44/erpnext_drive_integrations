@@ -85,6 +85,9 @@ screen with the next ERP release; the thin client's part with the next thin-clie
 - Before a planned end the bar shows "Personal ends in N min": five minutes before restricted hours begin, one minute
   before a short session ends.
 - Downloads go to the session's own Downloads folder, in memory, and go with it.
+- Sound plays (28 December 2026; before, Personal had no sound device and a video in it was silent), at the same
+  time as the Desk, a call in its chat and the Web window: the PC's sound is shared. Personal never gets a microphone or
+  a camera.
 
 ### Ending
 
@@ -118,6 +121,7 @@ memory folder (profile, extensions, cache, downloads) is unmounted and removed, 
 | A public block list (adult, gambling, malware) in a DNS filter | owner, 13 December 2026; DNS filter and list chosen in the decision log | the company's connection and name |
 | Extensions: every Web Store extension by default; the admin may allow only some or block some | owner, 13 December 2026 | "a full Chromium" |
 | One log for both profiles; never what the person does; kept 90 days by default (30 to 365) | owner, 13 December 2026 | time spent, not surveillance |
+| Sound: playing only, shared with the Desk and the Web window; never a microphone or a camera (its unit lists no recording device and no camera) | coordinator's order of 28 December 2026 relaying the owner's sound fault ("all of them can play at once, including Personal"); "no camera, no microphone" from 22 December 2026 kept | a video in Personal is not silent; a personal browser never listens |
 | The ERP decides; the thin client only carries out | design, 13 December 2026 | roles, sites and hours are kept where the people are |
 | A session ticket lasts 24 hours (admin setting `ticket_max_hours`, 1 to 24: shorter, never longer), counted from the time signed inside it (the session's start), with 5 minutes' allowance for a clock ahead; older, too far ahead or without a signed time: refused (`tc_old_ticket`, `tc_bad_ticket`), no grace for an older format. A Work session still open after 24 hours is no longer heard from and is closed as `unknown` at the first run of the hourly job once it has been silent for 30 minutes; its LocalSend reports after that are refused. The next sign-in gets a fresh ticket | MD, 21 December 2026 ("ok go with private network and 24 hours"); owner agreed (P350) | an old ticket can no longer add sessions or LocalSend records for its person |
 
@@ -187,7 +191,8 @@ Machine settings in the signed thin-client settings (operator):
   filter; only `personal.ports` to the internet; never this machine, RFC 1918, link-local, CGNAT and the tailnet range,
   the company's own addresses), the DNS filter (the block list and the company's names, by suffix), the Chromium
   policy (the company's names blocked, `DnsOverHttpsMode` off so the filter is not bypassed, extensions, no printing),
-  the sandbox (user `tcpersonal`, no kiosk, Web, settings, vault or printer files).
+  the sandbox (user `tcpersonal`, no kiosk, Web, settings, vault or printer files; sound for playing only, its devices
+  set by `thinclient-sound`, `tcsound.personal_devices_command`).
 - Helper refusals of `/session/begin` (Personal): `not-offered`, `busy`, `not-available`, `no-answer` (the ERP did not
   take the start; Personal never opens without it), `not-allowed`, `failed`, `bad-request`.
 

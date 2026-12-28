@@ -264,5 +264,178 @@ class TheImage(unittest.TestCase):
         self.assertEqual(out['media'], {'hosts': ['chat.example.com']})
 
 
+class FakeJacks:
+    plugged = set()
+    opened = 0
+
+    def __init__(self):
+        FakeJacks.opened += 1
+
+    def on(self, name):
+        return name in FakeJacks.plugged
+
+    def close(self):
+        pass
+
+
+def card_folder(root, devices):
+    """/proc/asound/card0 with the recording devices given: {number: id}."""
+    for number, ident in devices.items():
+        d = Path(root) / 'card0' / f'pcm{number}c'
+        d.mkdir(parents=True)
+        (d / 'info').write_text(f'card: 0\ndevice: {number}\nsubdevice: 0\nstream: CAPTURE\nid: {ident}\n'
+                                f'name: \n', encoding='utf-8')
+    (Path(root) / 'card0' / 'pcm0p').mkdir(parents=True, exist_ok=True)
+
+
+class SharedSound(unittest.TestCase):
+    """28 December 2026: one sound card for every program at once. The fault: on the owner's laptop the Desk's
+    browser logged "PcmOpen: default, Device or resource busy"; ALSA has no definition for the SOF card
+    (sof-hda-dsp), so "default" was the bare device, one stream at a time.
+
+    | Situation | "default" plays to | records from |
+    | Any card | dmix on card 0, device 0 (shared) | dsnoop on device 0 (shared) |
+    | SOF laptop, nothing in the jack | the same | the built-in digital microphones (DMIC, device 6) |
+    | SOF laptop, a headset plugged in | the same | device 0 (the headset), for streams opened from then on |
+    | Personal | may play (control and playback devices, the timer) | never (no recording device in its unit) |
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        FakeJacks.plugged = set()
+
+    def test_default_is_shared_for_every_user_of_the_audio_group(self):
+        conf = (RFS / 'etc/alsa/conf.d/60-thinclient-shared.conf').read_text(encoding='utf-8')
+        self.assertIn('pcm.!default {\n\ttype asym\n\tplayback.pcm "thinclient_out"\n\tcapture.pcm "thinclient_in"', conf)
+        speaker = conf.split('pcm.thinclient_speaker {', 1)[1].split('\n}\n', 1)[0]
+        mic = conf.split('pcm.thinclient_mic {', 1)[1].split('\n}\n', 1)[0]
+        self.assertIn('type dmix', speaker)
+        self.assertIn('type dsnoop', mic)
+        for part in (speaker, mic):
+            self.assertIn('ipc_gid audio', part)
+            self.assertIn('ipc_perm 0660', part)
+            self.assertIn('card 0\n', part)
+            self.assertIn('device 0\n', part)
+        self.assertIn('ipc_key 5678293', speaker)
+        self.assertIn(f'ipc_key {tcsound.MIC_IPC_KEY}', mic)
+        text = (MODULE / 'customize.sh').read_text(encoding='utf-8')
+        self.assertIn('ln -sfn /run/thinclient-sound/asound.conf "$root/etc/asound.conf"', text)
+        self.assertEqual(tcsound.SOUND_RUN, '/run/thinclient-sound')
+
+    def test_every_sandbox_sees_the_microphone_file(self):
+        # the Web window and Personal hide /run/thinclient; the file lives in a folder of its own
+        for unit in ('thinclient-web.service', 'thinclient-personal.service'):
+            text = (RFS / 'etc/systemd/system' / unit).read_text(encoding='utf-8')
+            hidden = ' '.join(line for line in text.splitlines() if line.startswith('InaccessiblePaths='))
+            self.assertNotIn('/run/thinclient-sound', hidden, unit)
+            self.assertIn('SupplementaryGroups=audio', text, unit)
+        service = (RFS / 'etc/systemd/system/thinclient-sound.service').read_text(encoding='utf-8')
+        self.assertIn('RuntimeDirectory=thinclient-sound\n', service)
+        self.assertIn('RuntimeDirectoryMode=0755\n', service)
+        self.assertIn('RuntimeDirectoryPreserve=yes\n', service)
+
+    def test_the_built_in_microphones_of_an_sof_laptop(self):
+        card_folder(self.tmp, {0: 'HDA Analog (*)', 6: 'DMIC Raw (*)', 7: 'DMIC16kHz (*)'})
+        self.assertEqual(tcsound.dmic_device(proc=self.tmp), 6)
+        self.assertEqual(tcsound.mic_device(6, plugged=False), 6)
+        self.assertEqual(tcsound.mic_device(6, plugged=True), 0)
+        self.assertEqual(tcsound.mic_device(None, plugged=False), 0)
+        other = tempfile.mkdtemp()
+        card_folder(other, {0: 'ALC892 Analog'})
+        self.assertIsNone(tcsound.dmic_device(proc=other))
+        self.assertIsNone(tcsound.dmic_device(proc=os.path.join(self.tmp, 'none')))
+
+    def test_the_file_replaces_the_microphone_only_for_another_device(self):
+        zero = tcsound.asound_conf(0)
+        self.assertNotIn('pcm.', zero)
+        six = tcsound.asound_conf(6)
+        self.assertIn('pcm.!thinclient_mic {\n\ttype dsnoop\n', six)
+        self.assertIn(f'ipc_key {tcsound.MIC_IPC_KEY + 6}\n', six)
+        self.assertIn('\t\t\tcard 0\n\t\t\tdevice 6\n', six)
+        self.assertIn('ipc_gid audio\n\tipc_perm 0660\n', six)
+        folder = os.path.join(self.tmp, 'run')
+        self.assertTrue(tcsound.write_asound(six, folder))
+        self.assertFalse(tcsound.write_asound(six, folder))        # unchanged: not written again
+        self.assertEqual(Path(folder, 'asound.conf').read_text(encoding='utf-8'), six)
+
+    def test_personal_may_play_but_never_record(self):
+        dev = Path(self.tmp) / 'snd'
+        dev.mkdir()
+        for name in ('controlC0', 'controlC1', 'pcmC0D0p', 'pcmC0D0c', 'pcmC0D3p', 'pcmC0D6c', 'pcmC1D0p', 'pcmC1D0c',
+                     'timer', 'seq', 'hwC0D0', 'by-path'):
+            (dev / name).write_text('')
+        nodes = tcsound.playback_nodes(str(dev))
+        self.assertEqual([os.path.basename(n) for n in nodes],
+                         ['controlC0', 'controlC1', 'pcmC0D0p', 'pcmC0D3p', 'pcmC1D0p', 'timer'])
+        cmd = tcsound.personal_devices_command(nodes)
+        self.assertEqual(cmd[:5], ['systemctl', 'set-property', '--runtime', 'thinclient-personal.service',
+                                   'DeviceAllow='])
+        self.assertEqual(cmd[5], 'DeviceAllow=char-drm rw')
+        self.assertFalse(any(c.endswith('c rw') or 'char-alsa' in c or 'video4linux' in c for c in cmd))
+        unit = (RFS / 'etc/systemd/system/thinclient-personal.service').read_text(encoding='utf-8')
+        self.assertIn('DevicePolicy=closed\n', unit)
+        self.assertEqual([line for line in unit.splitlines() if line.startswith('DeviceAllow=')],
+                         ['DeviceAllow=' + d for d in tcsound.PERSONAL_DEVICES])
+        self.assertEqual(tcsound.playback_nodes(os.path.join(self.tmp, 'none')), [])
+
+    def test_share_writes_and_sets_only_what_changed(self):
+        card_folder(self.tmp, {0: 'HDA Analog (*)', 6: 'DMIC Raw (*)'})
+        dev = Path(self.tmp) / 'snd'
+        dev.mkdir()
+        for name in ('controlC0', 'pcmC0D0p', 'pcmC0D0c', 'timer'):
+            (dev / name).write_text('')
+        runs, logs = [], []
+        folder = os.path.join(self.tmp, 'run')
+        share = tcsound.Share(folder=folder, dev=str(dev), proc=self.tmp, jacks=FakeJacks,
+                              run=lambda cmd: runs.append(cmd) or True, log=logs.append)
+        share()
+        self.assertIn('device 6', Path(folder, 'asound.conf').read_text(encoding='utf-8'))
+        self.assertEqual(len(runs), 1)
+        share()
+        self.assertEqual(len(runs), 1)                              # nothing changed: nothing run again
+        FakeJacks.plugged = {'Headset Mic Jack'}                    # a headset comes in
+        share()
+        self.assertNotIn('pcm.', Path(folder, 'asound.conf').read_text(encoding='utf-8'))
+        (dev / 'pcmC1D0p').write_text('')                           # a USB headset's playback device
+        (dev / 'controlC1').write_text('')
+        share()
+        self.assertEqual(len(runs), 2)
+        self.assertIn('DeviceAllow=' + str(dev / 'pcmC1D0p') + ' rw', runs[1])
+        self.assertTrue(any('microphone: device 6' in line for line in logs))
+
+    def test_share_tries_again_when_systemd_did_not_take_it(self):
+        dev = Path(self.tmp) / 'snd'
+        dev.mkdir()
+        (dev / 'controlC0').write_text('')
+        answers = [False, True]
+        runs = []
+        share = tcsound.Share(folder=os.path.join(self.tmp, 'run'), dev=str(dev), proc=self.tmp, jacks=FakeJacks,
+                              run=lambda cmd: runs.append(cmd) or answers.pop(0))
+        share()
+        share()
+        share()
+        self.assertEqual(len(runs), 2)
+
+    def test_no_card_no_jack_reading(self):
+        FakeJacks.opened = 0
+        share = tcsound.Share(folder=os.path.join(self.tmp, 'run'), dev=os.path.join(self.tmp, 'none'),
+                              proc=self.tmp, jacks=FakeJacks, run=lambda cmd: True)
+        share()
+        self.assertEqual(FakeJacks.opened, 0)                       # no DMIC: the jacks are not read
+        self.assertIn('Device 0', Path(self.tmp, 'run', 'asound.conf').read_text(encoding='utf-8'))
+
+    def test_the_watch_runs_share_every_round(self):
+        calls = []
+
+        class S:
+            def apply(self, fresh=False):
+                return True
+        tcsound.watch(S(), sleep=lambda s: None, cards=lambda: 'card', rounds=3, share=lambda: calls.append(1))
+        self.assertEqual(len(calls), 3)
+
+    def test_the_built_in_microphones_are_switched_on(self):
+        self.assertIn('Dmic0', tcsound.CAPTURE)
+
+
 if __name__ == '__main__':
     unittest.main()

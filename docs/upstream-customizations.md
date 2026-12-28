@@ -4689,3 +4689,26 @@ Found on 26 November 2026 and reported to the owner; none of them is changed by 
 - **Upstream issue:** none (documented behaviour).
 - **Workaround to retire:** no.
 
+### THINCLIENT-27 ALSA's "default" made shared (dmix and dsnoop) on every card, and the SOF laptops' microphone chosen by us
+
+- **What and why (28 December 2026):** the image runs no sound server; ALSA's own definitions make "default" shared only
+  for cards it knows (HDA-Intel, USB-Audio) and leave it the bare device for the rest, among them Intel's SOF audio DSP
+  (`sof-hda-dsp`), where only one stream could play ("Device or resource busy"). We override `pcm.default` for card 0:
+  dmix (playing) and dsnoop (recording), group `audio`, mode 0660, and replace the recording device with the built-in
+  microphones ("DMIC Raw", device 6, as `alsa-ucm-conf`'s `ucm2/Intel/sof-hda-dsp/HiFi.conf` names it) while no
+  microphone is in a jack. We rely on alsa-lib's dmix and dsnoop sharing their state between users of one group (SysV
+  shared memory and semaphores with `ipc_gid`, `ipc_perm`), on its `@hooks` load of `/etc/asound.conf` skipping a
+  missing file (the link before `thinclient-sound` wrote it), and on the SOF topology's device and control names
+  (`Dmic0`, or `PGA10.0 10 Master` with older firmware).
+- **How:** `integrations/thinclient/rootfs/etc/alsa/conf.d/60-thinclient-shared.conf`; the link `/etc/asound.conf` ->
+  `/run/thinclient-sound/asound.conf` (`customize.sh`); `tcsound.py` (`Share`). Guide: `docs/guides/thin-clients.md`,
+  section 23.
+- **Upstream version:** alsa-lib 1.2.14 (Debian 13, `libasound2t64`), SOF firmware and topologies of
+  `firmware-sof-signed` 2025.01-1, kernel 6.12 (Debian 13).
+- **Upgrade:** **re-check** at every alsa-lib, kernel or `firmware-sof-signed` upgrade: two programs and two users play
+  at once, recording works next to playing, the DMIC device's name and number on an SOF laptop.
+- **Test:** `tests/test_thinclient_sound.py` (`SharedSound`). In a virtual PC (Intel HD Audio): two users and two
+  streams play and record at once. On an SOF laptop: the speaker, the headphones, the built-in microphones, a headset.
+- **Upstream issue:** none (documented configuration).
+- **Workaround to retire:** when a sound server comes (with screen sharing, P140), this file goes and the server's UCM
+  handling takes over.
