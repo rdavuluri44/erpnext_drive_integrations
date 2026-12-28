@@ -1248,8 +1248,12 @@ Drive's "Use in the web browser") has its own guide; this part is what the thin 
   circle), built like the x"; then "build all of it"):** on the left of every site's tab and every + tab, three small
   pictures: an arrow back, an arrow forward, and a circle with an arrow. Their names (tooltip and screen reader) are
   exactly "Back", "Forward", "Reload"; no other word. They are greyed out when there is nowhere to go (nothing behind,
-  nothing ahead, or a + tab without a window of its own yet); a click on a greyed one is a click on the tab. While the
-  page loads, Reload shows a cross and stops the page; its name stays "Reload". On a tab narrower than 180 pixels only
+  nothing ahead, or a + tab without a window of its own yet; opacity 0.35); a click on a greyed one is a click on the
+  tab. While the page loads, the Reload picture turns, once a second (still when the person asked for less motion,
+  `prefers-reduced-motion`), and a click stops the page; its name stays "Reload". Drawn exactly as the Windows client's
+  tabs: one path each (Back `M12 4 6 10l6 6`, Forward `m8 4 6 6-6 6`, Reload
+  `M4 10a6 6 0 0 1 10.6-3.9L16 8M16 3.5V8h-4.5`) in a 20 by 20 box, 16 by 16 pixels in a 24 by 24 button with rounded
+  corners (6), lines 1.8 wide with round ends, no fill, the row's muted colour. On a tab narrower than 180 pixels only
   the tab in front shows them (without its icon, never narrower than 150 pixels); the x stays on the right. A click on
   them in a tab that is not in front also brings that tab to the front. They act on the window the person sees in that
   tab: the site's second window (a payment or sign-in page) while it is open, else the site's own. On our page for a

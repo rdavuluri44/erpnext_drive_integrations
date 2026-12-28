@@ -369,6 +369,7 @@ const tabsNow = () => ids.tabs.children.filter((b) => b.dataset.site).map((b) =>
   return {site: b.dataset.site, has: b.className.split(' ').includes('has-nav'), first: b.children[0].className,
           last: b.children[b.children.length - 1].className,
           nav: nav ? nav.children.map((n) => ({title: n.title, label: n.getAttribute('aria-label'), act: n.dataset.nav,
+            cls: n.className,
             off: n.getAttribute('aria-disabled') === 'true', role: n.getAttribute('role'),
             icon: n.children[0].children[0].getAttribute('d')})) : null};
 });
@@ -486,6 +487,8 @@ class TheButtonsInTheStrip(unittest.TestCase):
             self.assertEqual([n['title'] for n in t['nav']], ['Back', 'Forward', 'Reload'])
             self.assertEqual([n['label'] for n in t['nav']], ['Back', 'Forward', 'Reload'])
             self.assertEqual({n['role'] for n in t['nav']}, {'button'})
+        self.assertEqual([n['icon'] for n in tabs['tax']['nav']],      # the Windows client's own paths
+                         ['M12 4 6 10l6 6', 'm8 4 6 6-6 6', 'M4 10a6 6 0 0 1 10.6-3.9L16 8M16 3.5V8h-4.5'])
         self.assertEqual([n['off'] for n in tabs['tax']['nav']], [False, True, False])
         self.assertEqual([n['off'] for n in tabs['gst']['nav']], [True, True, False])
         self.assertEqual([n['off'] for n in tabs['+1']['nav']], [True, True, True])   # no window of its own yet
@@ -498,7 +501,10 @@ class TheButtonsInTheStrip(unittest.TestCase):
         out = self.run_strip(STRIP_STATE)
         tax = next(t for t in out['loading'] if t['site'] == 'tax')
         self.assertEqual((tax['nav'][2]['title'], tax['nav'][2]['act']), ('Reload', 'stop'))
-        self.assertNotEqual(tax['nav'][2]['icon'], next(t for t in out['tabs'] if t['site'] == 'tax')['nav'][2]['icon'])
+        idle = next(t for t in out['tabs'] if t['site'] == 'tax')['nav'][2]
+        self.assertEqual(tax['nav'][2]['icon'], idle['icon'])           # no cross: the same picture, turning
+        self.assertIn('busy', tax['nav'][2]['cls'].split())
+        self.assertNotIn('busy', idle['cls'].split())
         self.assertEqual(out['sentLoading'], [{'cmd': 'nav', 'site': 'tax', 'act': 'stop'}])
 
     def test_the_second_window_while_it_is_open(self):
@@ -525,6 +531,16 @@ class TheButtonsInTheStrip(unittest.TestCase):
         self.assertNotRegex(rules, r'#[0-9a-fA-F]{3,6}\b')       # the theme's own colours only (colours.css)
         for var in ('var(--muted)', 'var(--line)', 'var(--text)'):
             self.assertIn(var, rules)
+        # the Windows client's sizes: 24 by 24 buttons, rounded 6, 16 by 16 pictures, lines 1.8 with round ends, no fill
+        self.assertIn('.tab .navb{width:24px;height:24px;display:grid;place-items:center;border-radius:6px;'
+                      'color:var(--muted)}', rules)
+        self.assertIn('.tab .navb svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;'
+                      'stroke-linecap:round;stroke-linejoin:round}', rules)
+        self.assertIn('.tab .navb.off{opacity:.35;', rules)
+        self.assertIn('.tab .navb.busy svg{animation:tcb-turn 1s linear infinite}', rules)
+        self.assertIn('@keyframes tcb-turn{to{transform:rotate(360deg)}}', rules)
+        self.assertIn('@media (prefers-reduced-motion:reduce){.tab .navb.busy svg{animation:none}}', rules)
+        self.assertNotIn('M5.5 5.5l9 9', (EXT / 'tabs.js').read_text(encoding='utf-8'))   # no cross
 
     def test_the_guides_say_so(self):
         for name in ('thin-clients.md', 'thin-client-web.md'):
