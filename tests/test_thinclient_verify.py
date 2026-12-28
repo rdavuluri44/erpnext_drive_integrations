@@ -223,7 +223,9 @@ class StartUpImage(unittest.TestCase):
                 .replace('> /dev/kmsg', f'>> {root}/kmsg'))
         step = root / 'step'
         step.write_text(text, encoding='utf-8', newline='\n')
-        script = ('mount () { return 1; }; umount () { :; }; sync () { :; }; sleep () { :; }; '
+        # sleep: the long waits skipped, the short ones (Tc_say's tenths of a second for the screen) kept
+        script = ('mount () { return 1; }; umount () { :; }; sync () { :; }; '
+                  'sleep () { case "$1" in 0.*) command sleep "$1" ;; esac; }; '
                   'reboot () { echo REBOOT; exit 0; }; poweroff () { echo POWEROFF; exit 0; }; '
                   '. "$1"; Verify_checksums "$2"; echo "rc=$?"')
         keep = {k: v for k, v in os.environ.items()
