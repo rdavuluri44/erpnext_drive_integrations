@@ -16218,3 +16218,30 @@ check themselves in keep their existing workflows.
   `thinclient-tpm-reprove.timer`, `thinclient-tailnet-new-code.service`; tests
   `tests/test_thinclient_session_proof.py`, `tests/test_thinclient_desk_screens.py`. No manual step for people; the
   switch is the owner's. AI-assisted by Claude Code.
+
+### Thin clients: Bitwarden ready in Personal, its server the hosted Vaultwarden (28 December 2026)
+
+- **Decided:** the owner, 28 December 2026 ("build"): Bitwarden ready in Personal by default, Personal only (Work stays
+  without it); its server set to the hosted Vaultwarden (`https://vault.vaultwarden.com`), each person free to pick
+  another; opened with "Log in with passkey" by a second scan of the phone, the master password only the fallback;
+  everything wiped at the end as before; an admin's lists of allowed or blocked extensions still win. **Replaces**, for
+  Personal, the owner's "remove bitwarden extension" of 20 December 2026.
+- **What:** the image carries Bitwarden's open-source build (GPL-3.0-only, unchanged) from one pinned release, packed
+  as a CRX with a fixed key made from a seed (same ID and file at every build, no private key to keep; the image's
+  signature is what is trusted); Chromium's policy installs it from the image at every start, Bitwarden's managed
+  storage sets the server once at the install (setting `personal.bitwarden_server`), Chromium's own password saving is
+  off while it is there, and the personal sandbox reaches BlueZ (and nothing else) on the system bus so the phone can
+  be found. Tried first with the image's own Chromium 156 (guide `docs/guides/thin-client-personal.md`, section 7).
+- **Alternatives considered:** the Web Store's copy forced in by `ExtensionInstallForcelist` (about 35 MB fetched at
+  every Personal start, and it is the build with the Bitwarden-licensed parts); our copy loaded as a folder
+  (`--load-extension`: Bitwarden then counts as a developer's install and opens its welcome page on bitwarden.com at
+  every start); the Web Store's CRX kept in the image with its own ID (the Bitwarden-licensed build again, not ours to
+  redistribute under an open-source licence); the whole system bus opened to Personal as for the Web app (more than
+  Bluetooth needs; BlueZ-only by policy instead).
+- **Where:** guide `docs/guides/thin-client-personal.md`, section 4a; register THINCLIENT-26; code
+  `integrations/thinclient/bitwarden.py`, `bitwarden-lock.json`, `build.sh`, `customize.sh`,
+  `rootfs/usr/local/lib/thinclient/tcpersonal.py`, `tcsettings.py`, `rootfs/etc/systemd/system/thinclient-personal.service`,
+  `rootfs/etc/dbus-1/system.d/thinclient-personal.conf`; `deployment/thinclient-bitwarden/build-files.json` and the
+  upstream watch's `bitwarden-browser` (`tag_prefix` in `tools/upstream_watch.py`); tests
+  `tests/test_thinclient_bitwarden.py`, `tests/test_thinclient_personal.py`. No manual step for people. AI-assisted by
+  Claude Code.

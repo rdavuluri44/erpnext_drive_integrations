@@ -156,6 +156,15 @@ def release_tag(tag):
     return prefix in ('', 'v', 'version', 'release', 'rel')
 
 
+def ours_tag(tag, tag_prefix=''):
+    """The tag's own part when it belongs to the app we pin: in a repository of several apps whose tags carry the app's
+    name (bitwarden/clients: browser-v2026.11.2, desktop-v..., cli-v...), only the tags with our app's prefix
+    (spec "tag_prefix"); None for the others."""
+    if not tag_prefix:
+        return tag
+    return tag[len(tag_prefix):] if tag.startswith(tag_prefix) else None
+
+
 def licence_rank(policy, spdx):
     """Position of a licence in the policy's groups (0 permissive ... 3 network copyleft); None = not suitable."""
     for rank, group in enumerate((policy.get('suitable') or {}).values()):
@@ -338,16 +347,18 @@ def check(watch, c, today, kev, licences, licence_due, policy=None):
             item['notes'].append('check whether this retires our workaround: ' + c['workaround'])
 
     def releases():
+        prefix = c.get('tag_prefix') or ''
         found = [r for r in watch.github('/repos/' + c['github'] + '/releases?per_page=50')
-                 if not r.get('draft') and not r.get('prerelease') and not PRE.search(r['tag_name'])]
+                 if not r.get('draft') and not r.get('prerelease') and not PRE.search(r['tag_name'])
+                 and ours_tag(r['tag_name'], prefix) is not None]
         tags = [(vkey(r['tag_name']), r['tag_name'], r.get('html_url'), r.get('body') or '') for r in found]
         if not tags:
             refs = [x['ref'].rsplit('/', 1)[-1] for x in watch.github('/repos/' + c['github'] + '/git/matching-refs/tags')]
             tags = [(vkey(n), n, 'https://github.com/' + c['github'] + '/releases/tag/' + n, '') for n in refs
-                    if not PRE.search(n)]
+                    if not PRE.search(n) and ours_tag(n, prefix) is not None]
         tags = [t for t in tags if t[0]]
         newer = [t for t in tags if t[0] > ours]
-        own = [t for t in newer if release_tag(t[1])]
+        own = [t for t in newer if release_tag(ours_tag(t[1], prefix))]
         if own:  # the licence check reads the app's own newest release, not a sub-module's tag
             newest['tag'] = max(own)[1]
         same = [t for t in newer if line(t[0]) == line(ours)]

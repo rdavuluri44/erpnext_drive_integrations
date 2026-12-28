@@ -94,6 +94,11 @@ class WatchLicenceTests(unittest.TestCase):
             self.assertTrue(uw.release_tag(tag), tag)
         for tag in ('module/banner/v2.2.0', '@scope/pkg@1.0.0', 'helm-chart-1.0', 'docs-v3'):
             self.assertFalse(uw.release_tag(tag), tag)
+        # a repository of several apps (bitwarden/clients): only our app's tags count, by their prefix
+        self.assertEqual(uw.ours_tag('browser-v2026.12.0', 'browser-v'), '2026.12.0')
+        self.assertTrue(uw.release_tag(uw.ours_tag('browser-v2026.12.0', 'browser-v')))
+        self.assertIsNone(uw.ours_tag('desktop-v2026.12.1', 'browser-v'))
+        self.assertEqual(uw.ours_tag('v1.2.3'), 'v1.2.3')
 
     def test_pinned_commit_is_the_reference(self):
         c = component(version=None, commit='c' * 40, branch='develop')

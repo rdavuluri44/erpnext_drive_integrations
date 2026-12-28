@@ -159,6 +159,9 @@ DEFAULTS = {
         # How long the start page waits for the ERP's answer on Personal before it goes on to Work (seconds; 0: no
         # wait). A later answer still shows the choice while nobody has signed in (single update, 13 December 2026).
         'offer_wait_seconds': 20,
+        # Bitwarden in Personal (owner, 28 December 2026): the server the image's Bitwarden starts on ("its server set
+        # to vaultwarden.com"); each person may pick another in Bitwarden itself. "" = Bitwarden's own default.
+        'bitwarden_server': 'https://vault.vaultwarden.com',
     },
     # P247 (owner, 14 December 2026): touchpads behave as on Windows. sway's libinput defaults were never set, so on a
     # laptop a tap did not click and two-finger scrolling went the other way. Mice are never touched (only sway's
@@ -1011,6 +1014,8 @@ def web_errors(s):
 
 
 EXTENSION_SOURCE = re.compile(r'^https://(\*\.)?[a-z0-9.-]{1,200}(/[A-Za-z0-9._~*/-]{0,200})?$')
+BITWARDEN_SERVER = re.compile(r'^(?=.{9,200}$)https://[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}'
+                              r'[a-z0-9])?)+(:\d{1,5})?(/[A-Za-z0-9._~/-]*)?$')
 
 
 def personal_errors(s):
@@ -1030,6 +1035,10 @@ def personal_errors(s):
             not isinstance(x, str) or not EXTENSION_SOURCE.match(x) for x in sources):
         errors.append(f'personal.extension_sources: at most {high} https:// address patterns (Chromium\'s '
                       'ExtensionInstallSources)')
+    server = p['bitwarden_server']
+    if not isinstance(server, str) or (server and not BITWARDEN_SERVER.match(server)):
+        errors.append('personal.bitwarden_server: "" or an https:// address (a host name, an optional port and path; '
+                      'at most 200 characters)')
     return errors
 
 

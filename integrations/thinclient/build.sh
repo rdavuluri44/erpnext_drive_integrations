@@ -59,6 +59,10 @@ trap cleanup EXIT
 python3 "$here/thinclient.py" render --profile "$profile" --out "$work/render" --version "$version"
 # P236: the personal profile's block list (adult, gambling, malware), from the pinned release, each file checked.
 python3 "$here/blocklist.py" build --dest "$work/render/rootfs/usr/share/thinclient/personal/blocklist"
+# Bitwarden in Personal (owner, 28 December 2026): the extension's open-source build from the pinned release, checked,
+# packed for Chromium's policy install from the image (TC_BITWARDEN_FROM: a folder with the two files already fetched).
+python3 "$here/bitwarden.py" build --dest "$work/render/rootfs/usr/share/thinclient/personal/bitwarden" \
+  ${TC_BITWARDEN_FROM:+--from "$TC_BITWARDEN_FROM"}
 # shellcheck disable=SC1091
 . "$work/render/build.env"
 

@@ -1813,6 +1813,19 @@
       ]
     },
     {
+      "name": "Bitwarden browser extension (bitwarden/clients)",
+      "repo": "https://github.com/bitwarden/clients",
+      "licence": "GPL-3.0-only",
+      "used_in": [
+        "thinclient"
+      ],
+      "status": "adopted",
+      "note": "Bitwarden in the thin client's Personal (owner, 28 December 2026): the extension's open-source build (oss-dist-chrome, without the Bitwarden-licensed parts) at a pinned release, unchanged, packed as a CRX and installed by policy from the image (integrations/thinclient/bitwarden-lock.json, bitwarden.py); its licence, notice and source link in the image's bitwarden folder; our own copy of the build and its source (deployment/thinclient-bitwarden/build-files.json); register THINCLIENT-26",
+      "watch": [
+        "bitwarden-browser"
+      ]
+    },
+    {
       "name": "hagezi/dns-blocklists",
       "repo": "https://github.com/hagezi/dns-blocklists",
       "licence": "GPL-3.0",

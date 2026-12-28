@@ -4689,3 +4689,32 @@ Found on 26 November 2026 and reported to the owner; none of them is changed by 
 - **Upstream issue:** none (documented behaviour).
 - **Workaround to retire:** no.
 
+
+### THINCLIENT-26 Bitwarden in Personal relies on Chromium's policy install from a local file and on Bitwarden's managed environment
+
+- **What and why (owner, 28 December 2026, "build": Bitwarden ready in Personal by default, its server the hosted
+  Vaultwarden, each person free to pick another, the admin's lists still winning):** the image carries the Bitwarden
+  browser extension's open-source build (bitwarden/clients `oss-dist-chrome`, GPL-3.0-only), **unchanged**, as a CRX
+  signed with our fixed key. We rely on: (1) Chromium installing a `force_installed` extension from a `file://` update
+  manifest and CRX (`ExtensionSettings`) with no Web Store fetch; (2) Bitwarden showing no welcome page for an
+  administrator's install (`chrome.management` install type `admin`; it does for a folder loaded with
+  `--load-extension`); (3) Bitwarden reading `chrome.storage.managed` `environment.base` once, on `onInstalled`
+  `install`, and setting its server to self-hosted with it, while its server choice stays free; (4) Bitwarden's "Log in
+  with passkey" in Chromium (the extension asserts for the vault's host name; on Linux in a pop-out window) and
+  Chromium on Linux offering the phone (hybrid) when it finds a Bluetooth adapter through BlueZ; (5) Chromium
+  installing a policy-installed extension even when `ExtensionInstallBlocklist` names it, which is why the admin's
+  lists are applied in `tcpersonal.policy`.
+- **How:** `integrations/thinclient/bitwarden.py`, `bitwarden-lock.json` (the build), `tcpersonal.py` (`policy`,
+  `bitwarden_id`, `bitwarden_wanted`), `tcsettings.py` (`personal.bitwarden_server`),
+  `rootfs/etc/dbus-1/system.d/thinclient-personal.conf` and `thinclient-personal.service` (the system bus, BlueZ only).
+  Guide: `docs/guides/thin-client-personal.md`, section 4a.
+- **Upstream version:** Bitwarden browser extension 2026.11.2 (`browser-v2026.11.2`); Chromium 156.0.8078.159
+  (Debian 13); BlueZ 5.82; dbus 1.16.6.
+- **Upgrade:** **re-check** at every Bitwarden or Chromium upgrade, with the image's Chromium: installed from the image
+  with no fetch and no welcome page; the server set from the managed storage at the install and still changeable;
+  "Log in with passkey" still offered; a block list naming its Web Store ID leaves it out; `manifest.json` still
+  declares `storage.managed_schema` (`bitwarden.py` refuses a build without it).
+- **Test:** `tests/test_thinclient_bitwarden.py`, `tests/test_thinclient_personal.py`; the trial of 28 December 2026
+  (guide, section 7). On a thin client with Bluetooth: Personal, Bitwarden, "Log in with passkey", the phone's code.
+- **Upstream issue:** none (documented behaviour: Bitwarden's managed `environment`; Chromium's `ExtensionSettings`).
+- **Workaround to retire:** no.

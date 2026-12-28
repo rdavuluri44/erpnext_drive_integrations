@@ -1,0 +1,19 @@
+{
+  "_comment": "Bitwarden in Personal (owner, 28 December 2026): the publisher's files the thin-client image's Bitwarden extension is made from (integrations/thinclient/bitwarden.py, register THINCLIENT-26): the open-source build of the browser extension and its source, each with its publisher URL and SHA-256. Written by \"bitwarden.py pin\" from integrations/thinclient/bitwarden-lock.json (a test checks they agree); read by tools/upstream_copies.py, which keeps our own copy of each file, and by the upstream watch (pins).",
+  "files": [
+    {
+      "name": "oss-dist-chrome-2026.11.2.zip",
+      "url": "https://github.com/bitwarden/clients/releases/download/browser-v2026.11.2/oss-dist-chrome-2026.11.2.zip",
+      "sha256": "cc2b928a0eb132266b60f495a672e3f3e46b5900b0033ce13546beb49004c28d",
+      "size": 34209839,
+      "licence": "GPL-3.0-only"
+    },
+    {
+      "name": "oss-browser-source-2026.11.2.zip",
+      "url": "https://github.com/bitwarden/clients/releases/download/browser-v2026.11.2/oss-browser-source-2026.11.2.zip",
+      "sha256": "58d04ae8b965c81ba70237684f640a9c04cbd684edfe1938f4254d309ddf3609",
+      "size": 21560335,
+      "licence": "GPL-3.0-only"
+    }
+  ]
+}

@@ -88,6 +88,13 @@ mkdir -p "$root/etc/thinclient-personal/policy.d"
 if [ ! -s "$root/usr/share/thinclient/personal/blocklist/adult.txt" ]; then
   echo "customize.sh: the personal profile's block list is missing (blocklist.py build)" >&2; exit 1
 fi
+# Bitwarden in Personal (owner, 28 December 2026): the extension the personal browser's policy puts in, read by the
+# personal user (and nothing else) from this read-only folder.
+bw="$root/usr/share/thinclient/personal/bitwarden"
+if [ ! -s "$bw/bitwarden.crx" ] || [ ! -s "$bw/updates.xml" ] || [ ! -s "$bw/id" ]; then
+  echo "customize.sh: the personal profile's Bitwarden is missing (bitwarden.py build)" >&2; exit 1
+fi
+chmod 755 "$bw"; chmod 644 "$bw"/*
 in_root systemctl enable thinclient-profile-ctl.service
 
 echo "== the session lock: Lock in the menu, the lock after the idle time, unlocked by the person's passkey"

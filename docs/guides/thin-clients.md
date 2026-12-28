@@ -1448,7 +1448,8 @@ Drive's "Use in the web browser") has its own guide; this part is what the thin 
   phone and the PC meet through the phone maker's tunnel server over `wss` on 443, one of the Web app's ports. On a PC
   shared by several desks (P281) the desk has the PC's Bluetooth only while its own sign-in page borrows it; a site in
   the Web app borrows it the same way since P328 (owner, 20 December 2026; see "The PC's Bluetooth, lent to one desk at
-  a time"). Bitwarden is not in the image (P306's Bitwarden branch is not used).
+  a time"). Bitwarden is not in the Web app or Work (P306's Bitwarden branch is not used); since 28 December 2026
+  (owner) it is ready in Personal only (thin-client-personal.md, "Bitwarden in Personal").
 - Copy and paste works both ways (owner, 10 December 2026).
 - The Web browser connects through its own Wayland socket with a security context, so it cannot take screenshots, type
   into the Desk or read the clipboard in the background; part of the first version (owner, 10 December 2026).

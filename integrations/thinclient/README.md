@@ -301,6 +301,7 @@ default (in `thinclient.py`, `DEFAULTS`) and a range checked before anything is 
 | `personal.ports` | `[80, 443]` | 1 to 10 different ports from 1 to 65535: the outside ports the personal browser may reach, over TCP and UDP. Everything else, this machine, the office networks, the private network and the company's own hosts are refused by its firewall rule (in the file). |
 | `personal.extension_sources` | `[]` | 0 to 10 `https://` address patterns (Chromium's `ExtensionInstallSources`) an extension may also be installed from; `[]`: the Chrome Web Store only (in the file). |
 | `personal.offer_wait_seconds` | `20` | 0 to 60: how long the start page waits for the ERP's answer on Personal ("Getting your options") before it goes on to Work; a later offer still brings the choice while nobody has signed in (single update, 13 December 2026). |
+| `personal.bitwarden_server` | `https://vault.vaultwarden.com` | `""` or an `https://` address (host name, optional port and path, at most 200 characters): the server the image's Bitwarden starts on in Personal (owner, 28 December 2026: "its server set to vaultwarden.com"); each person may pick another in Bitwarden itself (bitwarden.com, bitwarden.eu or their own) for that session. `""`: Bitwarden's own default. Set through the extension's managed storage (Chromium's `3rdparty` policy), which Bitwarden reads once, when it is put in at the session's start (in the file; left out at its default, so older images still take it). |
 | `touchpad.tap` | `true` | P247 (owner, 14 December 2026): `true`: a tap on a laptop's touchpad clicks, as on Windows (a two-finger tap is a right click); `false`: only pressing the pad clicks. Touchpads only: mice keep libinput's own behaviour. The touchpad is always ignored while typing (not a setting). In the signed file; a running thin client sets it at once in sway (`tctouchpad`), without a restart. Left out of the file at its default, so older images still take it. |
 | `touchpad.scroll` | `natural` | `natural`: two fingers move the page the way they move, as on Windows; `traditional`: the other way (libinput's own default, which felt reversed on a laptop). Touchpads only. In the signed file, applied at once like `touchpad.tap`. |
 | `power.screen_off_minutes` | `10` | 0 to 120; 0 = never (P251, in the signed file): minutes with no key, mouse or touchpad input before the monitor goes off (DPMS), on the sign-in page and in a session alike. Any input brings it back at once and the session carries on. Applied within seconds of a new signed file, without restarting the kiosk. |
@@ -1035,12 +1036,26 @@ sites visited, page titles or anything typed. The guide is `docs/guides/thin-cli
   removes the folder; then the kiosk starts again on the start screen.
 - **Work:** unchanged. With Personal offered, a Work sign-out brings the start screen back after a few seconds so the
   next person can choose; without it, the Desk's sign-in page stays as before.
+- **Bitwarden in Personal** (owner, 28 December 2026; Work has none): the image carries the Bitwarden extension's
+  open-source build (`bitwarden.py`, `bitwarden-lock.json`; GPL-3.0-only, unchanged) in
+  `/usr/share/thinclient/personal/bitwarden` as a CRX with our fixed key (ID `albhgegaefdkjkplcfadmglgdpeidmcj`).
+  `tcpersonal.policy` puts it in at every start (`ExtensionSettings`, `force_installed`, its `update_url` the folder's
+  `updates.xml`: nothing comes from the Web Store), sets its server from `personal.bitwarden_server` (the `3rdparty`
+  policy; Bitwarden reads it once, when it is put in; the person may pick another), and turns Chromium's own password
+  saving off (`PasswordManagerEnabled`). An admin's ERP lists win: a block list naming Bitwarden (its Web Store ID
+  `nngceckbapebfimnlniiiahkandclblb`, or ours), or an allow list naming neither, leaves it out (Chromium itself would
+  put a policy-installed extension in regardless). For "Log in with passkey" by the phone's scan, Chromium reaches
+  Bluetooth through BlueZ: the personal sandbox sees the system bus, and its policy
+  (`/etc/dbus-1/system.d/thinclient-personal.conf`) lets `tcpersonal` call BlueZ and the bus only. Wiped with
+  everything else at the end. A new release: `python3 bitwarden.py pin --tag browser-vX.Y.Z` in a pull request.
 
 | File | What it does |
 |:--|:--|
 | `rootfs/usr/local/sbin/thinclient-profile-ctl` (+ `thinclient-profile-ctl.service`, root) | The offer, the choice, the session log, the personal session and its wipe; `/run/thinclient/profile-ctl.sock` for the kiosk user and root |
 | `rootfs/usr/local/lib/thinclient/tcsession.py` | The thin client's name, its time zone, the queue and the open sessions, the ERP's calls |
-| `rootfs/usr/local/lib/thinclient/tcpersonal.py` | The firewall rule, the policy and flags, the block list's matching, the DNS packets |
+| `rootfs/usr/local/lib/thinclient/tcpersonal.py` | The firewall rule, the policy and flags (Bitwarden's install and server), the block list's matching, the DNS packets |
+| `bitwarden.py`, `bitwarden-lock.json` (the build) | Bitwarden's open-source build at the pinned release, checked and packed for the image's `personal/bitwarden` folder |
+| `rootfs/etc/dbus-1/system.d/thinclient-personal.conf` | On the system bus, the personal user may call BlueZ and the bus only |
 | `rootfs/usr/local/sbin/thinclient-personal-dns` (+ `thinclient-personal-dns.service`) | The DNS filter (127.0.0.1:5353, its own user) |
 | `rootfs/etc/systemd/system/thinclient-personal.service`, `rootfs/usr/local/bin/thinclient-personal-browser` | The sandbox (user `tcpersonal`, its home and policy from the session, no kiosk, Web, settings or printer files) |
 | `rootfs/usr/local/lib/thinclient/tcpersonal-bar`, `sway/config` (`bar personal`) | The "Personal" bar: the notice, the time left, "End Personal" |

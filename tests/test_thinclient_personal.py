@@ -64,16 +64,23 @@ class Settings(unittest.TestCase):
     def test_defaults_ranges_and_left_out_of_the_signed_file(self):
         s = tcsettings.check({'desk_url': DESK})
         self.assertEqual(s['personal'], {'memory_max_mb': 1500, 'session_mb': 1024, 'ports': [80, 443],
-                                         'extension_sources': [], 'offer_wait_seconds': 20})
+                                         'extension_sources': [], 'offer_wait_seconds': 20,
+                                         'bitwarden_server': 'https://vault.vaultwarden.com'})
         for bad in ({'offer_wait_seconds': -1}, {'offer_wait_seconds': 61}, {'offer_wait_seconds': True},
                     {'memory_max_mb': 399}, {'memory_max_mb': 4001}, {'session_mb': 255}, {'session_mb': 4097},
                     {'ports': []}, {'ports': [443, 443]}, {'ports': [70000]}, {'extension_sources': ['http://x.example']},
-                    {'extension_sources': ['https://x.example/*'] * 11}, {'colour': 'red'}):
+                    {'extension_sources': ['https://x.example/*'] * 11}, {'colour': 'red'},
+                    {'bitwarden_server': 'http://vault.example.org'}, {'bitwarden_server': 'https://vault'},
+                    {'bitwarden_server': 'https://vault.example.org/?x=1'}, {'bitwarden_server': None},
+                    {'bitwarden_server': 'https://' + 'a' * 200 + '.example'}):
             with self.assertRaises(tcsettings.SettingsError, msg=bad):
                 tcsettings.check({'desk_url': DESK, 'personal': bad})
         ok = tcsettings.check({'personal': {'memory_max_mb': 4000, 'session_mb': 256, 'ports': [443],
                                             'extension_sources': ['https://ext.example.net/*']}})
         self.assertEqual(ok['personal']['ports'], [443])
+        for server in ('', 'https://vault.example.org', 'https://pw.example.org:8443/vault'):
+            self.assertEqual(tcsettings.check({'personal': {'bitwarden_server': server}})['personal']['bitwarden_server'],
+                             server)
         self.assertNotIn('personal', tc.settings_file(tc.check_profile({}), 3))     # older images still take it
         signed = tc.settings_file(tc.check_profile({'personal': {'session_mb': 512}}), 3)
         self.assertEqual(signed['personal'], {'session_mb': 512})
@@ -776,6 +783,52 @@ class Seal(unittest.TestCase):
         self.assertEqual((p['PrintingEnabled'], p['FullscreenAllowed'], p['BlockExternalExtensions']),
                          (False, False, True))
         self.assertNotIn('ExtensionInstallBlocklist', tcpersonal.policy(s, {}, []))   # by default every extension
+        self.assertNotIn('ExtensionSettings', p)                            # an image without Bitwarden
+        self.assertNotIn('PasswordManagerEnabled', p)
+
+    def bitwarden_folder(self, tmp, ext_id='c' * 32, files=('bitwarden.crx', 'updates.xml')):
+        folder = Path(tmp, 'bitwarden')
+        folder.mkdir()
+        Path(folder, 'id').write_text(ext_id + '\n')
+        for f in files:
+            Path(folder, f).write_text('x')
+        return str(folder)
+
+    def test_bitwarden_is_ready_unless_the_admin_leaves_it_out(self):
+        # owner, 28 December 2026: Bitwarden ready in Personal by default, its server set, the person may pick another;
+        # Chromium's own password saving off; the admin's extension lists win
+        s = {'language': 'en-US', 'display_scale': 1.0, 'personal': dict(tcsettings.DEFAULTS['personal'])}
+        store, ours = tcpersonal.BITWARDEN_STORE_ID, 'c' * 32
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = self.bitwarden_folder(tmp)
+            p = tcpersonal.policy(s, {}, [], bitwarden_folder=folder)
+            self.assertEqual(p['ExtensionSettings'], {ours: {'installation_mode': 'force_installed',
+                                                             'update_url': 'file://' + folder + '/updates.xml'}})
+            self.assertEqual(p['3rdparty'], {'extensions': {ours: {'environment': {
+                'base': 'https://vault.vaultwarden.com'}}}})
+            self.assertIs(p['PasswordManagerEnabled'], False)
+            self.assertIn('file://' + tcpersonal.PAGES, p['URLAllowlist'])        # its folder is under the pages
+            self.assertTrue(folder.startswith(tmp))
+            # the server setting empty: Bitwarden's own default
+            s2 = dict(s, personal=dict(s['personal'], bitwarden_server=''))
+            self.assertNotIn('3rdparty', tcpersonal.policy(s2, {}, [], bitwarden_folder=folder))
+            # the admin's lists, by Bitwarden's Web Store ID or by our copy's
+            for erp, there in (({'extensions_blocked': [store]}, False), ({'extensions_blocked': [ours]}, False),
+                               ({'extensions_blocked': ['b' * 32]}, True),
+                               ({'extensions_allowed': ['b' * 32]}, False),
+                               ({'extensions_allowed': ['b' * 32, store]}, True),
+                               ({'extensions_allowed': [ours]}, True)):
+                p = tcpersonal.policy(s, erp, [], bitwarden_folder=folder)
+                self.assertEqual('ExtensionSettings' in p, there, erp)
+                self.assertEqual('3rdparty' in p, there, erp)
+                self.assertEqual('PasswordManagerEnabled' in p, there, erp)
+        with tempfile.TemporaryDirectory() as tmp:                      # an incomplete folder or a bad ID: none
+            self.assertNotIn('ExtensionSettings', tcpersonal.policy(
+                s, {}, [], bitwarden_folder=self.bitwarden_folder(tmp, files=('bitwarden.crx',))))
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertNotIn('ExtensionSettings', tcpersonal.policy(
+                s, {}, [], bitwarden_folder=self.bitwarden_folder(tmp, ext_id='not-an-id')))
+        self.assertEqual(tcpersonal.BITWARDEN_DIR, '/usr/share/thinclient/personal/bitwarden')
 
     def test_the_block_list(self):
         names = tcpersonal.parse_list('# c\n0.0.0.0 casino.example\n0.0.0.0 0.0.0.0\n127.0.0.1 localhost\n'
@@ -1035,6 +1088,16 @@ class Definitions(unittest.TestCase):
         for hidden in ('/run/thinclient ', '/run/thinclient-web', '/etc/thinclient ', '/run/thinclient-data',
                        '/run/thinclient-vault', '/etc/chromium/native-messaging-hosts', 'io.systemd.Resolve'):
             self.assertIn(hidden, unit.replace('\n', ' ') + ' ')
+        # Bitwarden in Personal (owner, 28 December 2026): the system bus for Bluetooth (the phone's scan), and on it
+        # BlueZ and the bus only
+        self.assertNotIn('/run/dbus', unit)
+        bus = self.read('etc/dbus-1/system.d/thinclient-personal.conf')
+        for rule in ('<policy user="tcpersonal">', '<deny own="*"/>', '<deny send_type="method_call"/>',
+                     '<deny send_type="signal"/>', '<allow send_destination="org.bluez"/>',
+                     '<allow send_destination="org.freedesktop.DBus" send_interface="org.freedesktop.DBus"/>'):
+            self.assertIn(rule, bus)
+        self.assertLess(bus.index('<deny send_type="method_call"/>'), bus.index('<allow send_destination="org.bluez"/>'))
+        self.assertEqual(bus.count('<allow '), 2)
         self.assertNotIn('[Install]', unit)                                 # started by the root service only
         self.assertIn('Requires=thinclient-personal-dns.service', unit.splitlines())
         self.assertNotIn('Requires=thinclient-profile-ctl', unit)           # its stop must not end Personal first

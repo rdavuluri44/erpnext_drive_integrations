@@ -28,6 +28,9 @@ PUBLIC_HOSTS = {'snapshot.debian.org', 'pkgs.tailscale.com', 'deb.debian.org', '
                 'dl.google.com',
                 # THINCLIENT-24: Debian's packaging repository, named in our tpm2-tss source package (Vcs-Git)
                 'salsa.debian.org',
+                # Bitwarden in Personal (owner, 28 December 2026): the public hosted Vaultwarden, Bitwarden's default
+                # server (personal.bitwarden_server)
+                'vault.vaultwarden.com',
                 'www.w3.org'}   # the SVG namespace in the built-in logo
 DOC_NETS = [ipaddress.IPv4Network(n) for n in ('192.0.2.0/24', '198.51.100.0/24', '203.0.113.0/24', '127.0.0.0/8',
                                                 '0.0.0.0/32', '255.255.255.0/24', '1.1.1.1/32')]
@@ -166,6 +169,8 @@ class RenderedFiles(unittest.TestCase):
                     found = [f for f in found if f != '0.0.1.0']
                 if path.name in ('install-thinclient.ps1', 'autounattend.xml.in'):  # Windows XML namespaces are names, not hosts
                     found = [f for f in found if f != 'schemas.microsoft.com']
+                if path.name == 'bitwarden.py':  # the update manifest's XML namespace (Chromium's update protocol)
+                    found = [f for f in found if f != 'www.google.com']
                 self.assertEqual(found, [], f'{path.name} names a real address')
 
     def test_profile_values_reach_the_image(self):

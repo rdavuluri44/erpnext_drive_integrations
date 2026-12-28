@@ -27,6 +27,11 @@ CATEGORIES = ('adult', 'gambling', 'malware')
 DNS_ADDRESS, DNS_PORT = '127.0.0.1', 5353     # the DNS filter; the personal user's lookups are sent there
 TABLE = 'thinclient_personal'
 EXTENSION_ID = re.compile(r'^[a-p]{32}$')
+# Bitwarden in Personal (owner, 28 December 2026): the image's own copy of the Bitwarden extension (bitwarden.py), put
+# in by policy at every start from this read-only folder, nothing fetched from the Web Store. An admin names Bitwarden
+# by its Web Store ID (BITWARDEN_STORE_ID) in the ERP's extension lists; that name counts for our copy too.
+BITWARDEN_DIR = PAGES + '/bitwarden'
+BITWARDEN_STORE_ID = 'nngceckbapebfimnlniiiahkandclblb'
 NOTICE = 'Nothing is saved.'   # P236 follow-up (15 December 2026): the time-record notice is no longer shown
 # The warning before a planned end (owner, 13 December 2026): restricted hours starting get a 5-minute warning, a short
 # session during restricted hours a 1-minute one. The ERP says which with each answer; these are the fallbacks.
@@ -155,10 +160,35 @@ def ids(value):
     return [x for x in (value or []) if isinstance(x, str) and EXTENSION_ID.match(x)]
 
 
-def policy(s, erp=None, company=()):
+def bitwarden_id(folder=BITWARDEN_DIR):
+    """The ID of the image's Bitwarden copy, or None when the image has none (or it is incomplete)."""
+    try:
+        with open(os.path.join(folder, 'id'), encoding='utf-8') as handle:
+            ext_id = handle.read().strip()
+    except OSError:
+        return None
+    if not EXTENSION_ID.match(ext_id):
+        return None
+    if not all(os.path.isfile(os.path.join(folder, f)) for f in ('bitwarden.crx', 'updates.xml')):
+        return None
+    return ext_id
+
+
+def bitwarden_wanted(ext_id, allowed, blocked):
+    """Whether the admin's extension lists leave Bitwarden in (owner, 28 December 2026: the admin's lists win). Chromium
+    itself would put in a policy-installed extension even when the lists block it (tried, 28 December 2026), so the
+    lists are applied here: an allow list that names neither Bitwarden's Web Store ID nor our copy's leaves it out, and
+    so does a block list that names either."""
+    names = {BITWARDEN_STORE_ID, ext_id}
+    if allowed and not names & set(allowed):
+        return False
+    return not names & set(blocked)
+
+
+def policy(s, erp=None, company=(), bitwarden_folder=BITWARDEN_DIR):
     """The personal browser's Chromium policy. erp: the company's settings for this session as the ERP sent them
     (extensions_allowed, extensions_blocked: Chrome Web Store IDs). The fixed part keeps the company out and nothing
-    kept; the rest is a normal browser."""
+    kept; the rest is a normal browser, with Bitwarden ready unless the admin's lists leave it out."""
     erp = erp or {}
     allowed, blocked = ids(erp.get('extensions_allowed')), ids(erp.get('extensions_blocked'))
     personal = s.get('personal') or {}
@@ -198,6 +228,17 @@ def policy(s, erp=None, company=()):
     if sources:
         p['ExtensionInstallSources'] = list(sources)
         p['ExtensionAllowedTypes'] = ['extension', 'theme']
+    ext_id = bitwarden_id(bitwarden_folder) if bitwarden_folder else None
+    if ext_id and bitwarden_wanted(ext_id, allowed, blocked):
+        # Put in by policy from the image (an administrator's install: no welcome page, the person cannot remove it);
+        # its server is set once, at the install, from the managed storage, and the person may pick another in
+        # Bitwarden itself. Chromium's own password saving is off, so there are not two password managers.
+        p['ExtensionSettings'] = {ext_id: {'installation_mode': 'force_installed',
+                                           'update_url': 'file://' + bitwarden_folder + '/updates.xml'}}
+        server = personal.get('bitwarden_server')
+        if server:
+            p['3rdparty'] = {'extensions': {ext_id: {'environment': {'base': server}}}}
+        p['PasswordManagerEnabled'] = False
     return p
 
 

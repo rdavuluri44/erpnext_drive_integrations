@@ -1,0 +1,20 @@
+{
+  "_comment": "Bitwarden in Personal (owner, 28 December 2026): the Bitwarden browser extension's open-source build (GPL-3.0-only, the 'oss' build without the Bitwarden-licensed parts) from one pinned GitHub release of bitwarden/clients, each file checked against its SHA-256 at the build (bitwarden.py). The source archive is the Corresponding Source of what the image carries. Refreshed with \"python3 bitwarden.py pin --tag browser-v<version>\" in a pull request; crx_id is our copy's extension ID (a fixed key, see bitwarden.py) and never changes.",
+  "repository": "https://github.com/bitwarden/clients",
+  "tag": "browser-v2026.11.2",
+  "version": "2026.11.2",
+  "licence": "GPL-3.0-only",
+  "crx_id": "albhgegaefdkjkplcfadmglgdpeidmcj",
+  "files": [
+    {
+      "role": "extension",
+      "url": "https://github.com/bitwarden/clients/releases/download/browser-v2026.11.2/oss-dist-chrome-2026.11.2.zip",
+      "sha256": "cc2b928a0eb132266b60f495a672e3f3e46b5900b0033ce13546beb49004c28d"
+    },
+    {
+      "role": "source",
+      "url": "https://github.com/bitwarden/clients/releases/download/browser-v2026.11.2/oss-browser-source-2026.11.2.zip",
+      "sha256": "58d04ae8b965c81ba70237684f640a9c04cbd684edfe1938f4254d309ddf3609"
+    }
+  ]
+}
