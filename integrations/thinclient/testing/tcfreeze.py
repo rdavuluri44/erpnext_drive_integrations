@@ -21,6 +21,8 @@ Commands:
     move XF YF             the pointer to a place, no click
     shot LABEL             a screenshot (shots/freeze-LABEL.png)
     ocr LABEL              a screenshot and its reading
+    push TARGZ             a tar.gz on the build machine unpacked into the PC's test folder (product files under
+                           test, laid over the image with "sh cp -a"; the PC's root is in its memory, gone at power off)
     sleep SECONDS
     watch SECONDS EVERY    "tcf state" and "tcf procs" every EVERY seconds for SECONDS (no input meanwhile)
     quit                   power off and end the case
@@ -89,6 +91,10 @@ def one(p, line, log):
         return p.shot(rest or 'x')
     if word == 'ocr':
         return p.read_screen(rest or 'x')
+    if word == 'push':
+        with open(rest.strip(), 'rb') as f:
+            tcbrowser.push(p, base64.b64encode(f.read()).decode())
+        return 'pushed'
     if word == 'sleep':
         time.sleep(float(rest or 1))
         return 'slept'
