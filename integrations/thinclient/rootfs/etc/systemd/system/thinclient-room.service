@@ -1,0 +1,22 @@
+# The open room (item 203; design: docs/guides/thin-client-personal.md, section 9): made once by the thin client itself
+# in the free space after its own partitions, made again when a start was cut off while making it, checked and mounted
+# at every start. Before the stick's "good" mark, the build VM's and the desks' checks: they change the partition table
+# too, and the room keeps their space free in front of it. Never stops the start: without a room Guest keeps nothing.
+[Unit]
+Description=Thin client: the open room
+After=local-fs.target systemd-udev-trigger.service thinclient-journal.service
+Before=thinclient-profile-ctl.service thinclient-stick-good.service thinclient-buildvm-check.service thinclient-host-mode.service
+ConditionPathExists=!/run/thinclient-menu
+ConditionKernelCommandLine=!tc_mode=install
+ConditionKernelCommandLine=!tc_mode=remove
+ConditionKernelCommandLine=!tc_mode=makestick
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=900
+ExecStart=/usr/local/sbin/thinclient-room start
+ExecStop=/usr/local/sbin/thinclient-room stop
+
+[Install]
+WantedBy=multi-user.target

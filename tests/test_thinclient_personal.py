@@ -60,6 +60,8 @@ TICKET = 'v1.' + 'e' * 40 + '.' + 's' * 43
 
 # ---------- the machine settings ----------
 
+GUEST_SIGNIN = 'https://desk.example.com/api/method/erpnext_drive_integrations.portal.sso.start_signin?guest=1'
+
 class Settings(unittest.TestCase):
     def test_defaults_ranges_and_left_out_of_the_signed_file(self):
         s = tcsettings.check({'desk_url': DESK})
@@ -272,10 +274,13 @@ class ErpCalls(unittest.TestCase):
     def test_get_offer_says_no_unless_the_erp_says_yes(self):
         ok = lambda r, timeout: self.Answer({'message': {'personal': True, 'until': 99}})   # noqa: E731
         self.assertEqual(tcsession.get_offer(ORIGIN, 'tc-1', 'UTC', opener=ok),   # P394: and the proof switch
-                         {'personal': True, 'until': 99, 'answered': True, 'ticket_proof': 'off'})
-        odd = lambda r, timeout: self.Answer({'message': {'personal': 'yes', 'until': True}})   # noqa: E731
+                         {'personal': True, 'until': 99, 'answered': True, 'ticket_proof': 'off', 'keep': False})
+        odd = lambda r, timeout: self.Answer(   # noqa: E731
+            {'message': {'personal': 'yes', 'until': True, 'keep': 'yes'}})
         self.assertEqual(tcsession.get_offer(ORIGIN, 'tc-1', 'UTC', opener=odd),
-                         {'personal': False, 'until': None, 'answered': True, 'ticket_proof': 'off'})
+                         {'personal': False, 'until': None, 'answered': True, 'ticket_proof': 'off', 'keep': False})
+        keeps = lambda r, timeout: self.Answer({'message': {'personal': True, 'keep': True}})   # noqa: E731
+        self.assertTrue(tcsession.get_offer(ORIGIN, 'tc-1', 'UTC', opener=keeps)['keep'])   # item 203: contract 2b
 
         def down(request, timeout):
             raise OSError('down')
@@ -413,12 +418,98 @@ class CtlCase(unittest.TestCase):
         return self.ctl.begin(sid, TICKET, 'personal', 'ana@example.com')
 
 
+class FakeBoxes:
+    """Item 203: the room and its boxes, faked (tcroom's own tests are in test_thinclient_room)."""
+
+    def __init__(self, keep=True, fresh=True):
+        self.keep, self.fresh_answer = keep, fresh
+        self.opened, self.closed, self.deleted, self.fresh_asked, self.reports = [], [], [], [], 0
+
+    def room(self):
+        return object()
+
+    def open(self, person, home, uid, gid, session=None):
+        self.opened.append((person, session))
+        return {'keep': True, 'box': 'b' * 32, 'why': ''} if self.keep else {'keep': False, 'why': 'off'}
+
+    def close(self, home):
+        self.closed.append(home)
+        return 'b' * 32 if self.keep else ''
+
+    def fresh(self, session):
+        self.fresh_asked.append(session)
+        return self.fresh_answer
+
+    def delete(self, box):
+        self.deleted.append(box)
+        return True
+
+    def report(self):
+        self.reports += 1
+
+
+class GuestBox(CtlCase):
+    """Item 203, box-key contract sections 3 and 4, as thinclient-profile-ctl uses them."""
+
+    def use(self, boxes):
+        self.ctl.boxes = boxes
+        return boxes
+
+    def test_the_box_is_asked_for_with_this_sessions_ticket_and_closed_at_the_end(self):
+        boxes = self.use(FakeBoxes())
+        self.personal()
+        person, session = boxes.opened[0]
+        self.assertEqual((person, session), ('ana@example.com', {'sid': SID, 'ticket': TICKET,
+                                                                 'device': 'thinclient-abcdef'}))
+        self.assertTrue(self.ctl.status()['personal']['keep'])
+        self.ctl.end('sign-out')
+        self.assertEqual(len(boxes.closed), 1)
+        self.assertEqual(boxes.reports, 1, 'section 5: a report after each Guest session')
+
+    def test_start_fresh_deletes_only_after_the_servers_yes_and_only_in_a_session_given_a_box(self):
+        boxes = self.use(FakeBoxes(fresh=False))
+        self.personal()
+        with self.assertRaises(tcweb.CtlError) as caught:
+            self.ctl.start_fresh()
+        self.assertEqual(caught.exception.code, 'failed')
+        self.assertEqual(boxes.deleted, [], 'no answer: nothing deleted')
+        self.assertTrue(self.ctl.personal, 'and Guest goes on')
+        boxes.fresh_answer = True
+        self.assertEqual(self.ctl.start_fresh(), {'deleted': True})
+        self.assertEqual(boxes.deleted, ['b' * 32])
+        self.assertFalse(self.ctl.personal, 'Guest ended')
+        self.assertEqual(boxes.fresh_asked[-1]['ticket'], TICKET)
+
+    def test_no_box_no_start_fresh(self):
+        boxes = self.use(FakeBoxes(keep=False))
+        self.personal()
+        self.assertFalse(self.ctl.status()['personal']['keep'])
+        with self.assertRaises(tcweb.CtlError) as caught:
+            self.ctl.start_fresh()
+        self.assertEqual(caught.exception.code, 'not-open')
+        self.assertEqual(boxes.fresh_asked, [])
+
+    def test_keeps_here_only_when_the_site_keeps_and_there_is_a_room(self):
+        self.use(FakeBoxes())
+        self.assertFalse(self.ctl.keeps_here(), 'the offer has no keep')
+        self.offer = {'personal': True, 'until': None, 'keep': True}
+        self.ctl.refresh_offer()
+        original = ctl_mod.tcroom.box_allowed
+        try:
+            ctl_mod.tcroom.box_allowed = lambda tc_run=None: (True, '')
+            self.assertTrue(self.ctl.keeps_here())
+            ctl_mod.tcroom.box_allowed = lambda tc_run=None: (False, 'no vault')
+            self.assertFalse(self.ctl.keeps_here())
+        finally:
+            ctl_mod.tcroom.box_allowed = original
+
+
 class Choice(CtlCase):
     def test_the_sign_and_the_choice_follow_the_offer(self):
         sign = Path(self.ctl.offer_sign)
         self.assertTrue(sign.exists())
-        self.assertEqual(self.ctl.choose('personal'), {'chosen': 'personal',
-                                                       'next': 'https://desk.example.com/?thinclient=1'})
+        # item 203, box-key contract 2c: Guest always signs in anew (the passkey), not at the Desk's address
+        self.assertEqual(self.ctl.choose('personal'), {'chosen': 'personal', 'next': GUEST_SIGNIN})
         self.offer = {'personal': False, 'until': None}
         self.ctl.refresh_offer()
         self.assertFalse(sign.exists())                              # the start page goes straight to the Desk
@@ -505,7 +596,8 @@ class Choice(CtlCase):
     def test_status_carries_what_the_desk_needs(self):
         st = self.ctl.status()
         self.assertEqual(set(st), {'available', 'device', 'was', 'tz', 'chosen', 'offered', 'current', 'next_id',
-                                   'personal'})   # was: P394
+                                   'personal', 'keeps'})   # was: P394; keeps: item 203
+        self.assertFalse(st['keeps'], 'no room on this PC: "Nothing is saved on this PC."')
         self.assertEqual((st['device'], st['tz'], st['current']), ('thinclient-abcdef', 'Asia/Kolkata', None))
         self.assertRegex(st['next_id'], r'^[0-9a-f]{32}$')
 
@@ -891,7 +983,7 @@ class Helper(CtlCase):
 
     def test_choose_from_the_start_page(self):
         status, _, headers = self.ask('GET', '/choose?profile=personal', origin=None, token=None)
-        self.assertEqual((status, headers['Location']), (303, 'https://desk.example.com/?thinclient=1'))
+        self.assertEqual((status, headers['Location']), (303, GUEST_SIGNIN))
         self.assertEqual(self.ctl.chosen, 'personal')
         self.assertEqual(self.ask('GET', '/choose?profile=root', origin=None, token=None)[0], 400)
         self.assertEqual(self.ask('GET', '/choose?profile=work', origin=None, token=None,

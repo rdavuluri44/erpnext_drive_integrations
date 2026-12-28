@@ -67,7 +67,7 @@ BindReadOnlyPaths=/etc/thinclient-web/hosts:/etc/hosts
 # OnBluetoothAdapterEnumerated; Chromium 156 in a Debian 13 container, 20 December 2026: with the bus hidden the prompt
 # went to "no available transports", with it the QR code showed and the Bluetooth scan started). So the system bus
 # stays visible. Debian's BlueZ lets any user on the bus use it (no group needed); the rest of the bus keeps its own rules.
-InaccessiblePaths=-/run/thinclient -/run/thinclient-sway -/run/user -/run/cups -/run/thinclient-data -/run/thinclient-vault -/run/thinclient-personal
+InaccessiblePaths=-/run/thinclient -/run/thinclient-sway -/run/user -/run/cups -/run/thinclient-data -/run/thinclient-vault -/run/thinclient-personal -/run/thinclient-room -/run/thinclient-room-state
 InaccessiblePaths=-/var/lib/thinclient -/media -/mnt -/etc/thinclient
 # P310 (owner, 20 December 2026: lend the PC's Bluetooth to the desk whose website asks for a passkey): the kiosk's
 # helpers stay out of sight; in their place the Web app's own folder, with one helper (thinclient-web-bt-host), which

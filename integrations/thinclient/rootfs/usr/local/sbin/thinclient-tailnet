@@ -1305,6 +1305,16 @@ def wait_for_approval(base, server=''):
     return status().get('BackendState') == 'Running'
 
 
+def session_kept():
+    """Item 203, box-key contract 2a: how this start's session key is kept (tcguest.kept_word: `tpm`, `vault`,
+    `clear` or `memory`; a key written anywhere outside a vault says `clear`, also with a TPM)."""
+    try:
+        import tcguest
+        return tcguest.kept_word(tcproof.read_state().get('key'))
+    except Exception:  # noqa: BLE001 - left out: the server reads it as `clear`
+        return ''
+
+
 def announcer(get_code, name, every=tcwaiting.ANNOUNCE_SECONDS, get_tpm=None):
     """P234: while the PC waits, tell the ERP once a minute (and at once when the code changes) that it is waiting,
     so the admin's page lists it with its code (P366: and the TPM's six characters, get_tpm). In its own thread: the
@@ -1326,7 +1336,7 @@ def announcer(get_code, name, every=tcwaiting.ANNOUNCE_SECONDS, get_tpm=None):
                     extra = {'tpm': tpm} if tpm else {}
                     # P394: this start's session key, in every message, with or without the TPM's six
                     ok = tcwaiting.announce(desk, code, tcwaiting.machine_key_fingerprint(state_file()), name,
-                                            renew_key=session_public(), **extra)
+                                            renew_key=session_public(), kept=session_kept(), **extra)
                 except Exception:  # noqa: BLE001 - the next minute tries again; the wait goes on
                     ok = False
                 if ok and code + tpm != sent[0]:

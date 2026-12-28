@@ -54,7 +54,7 @@ BindPaths=/run/thinclient-personal/session/home:/home/tcpersonal
 BindPaths=/run/thinclient-personal/session/run:/home/tcpersonal/.run
 BindReadOnlyPaths=/run/thinclient-personal/session/wayland:/home/tcpersonal/.wayland
 BindReadOnlyPaths=/run/thinclient-personal/session/policy:/etc/chromium/policies/managed
-InaccessiblePaths=-/run/thinclient -/run/thinclient-sway -/run/user -/run/cups -/run/dbus -/run/thinclient-data -/run/thinclient-vault -/run/thinclient-web
+InaccessiblePaths=-/run/thinclient -/run/thinclient-sway -/run/user -/run/cups -/run/dbus -/run/thinclient-data -/run/thinclient-vault -/run/thinclient-web -/run/thinclient-room -/run/thinclient-room-state
 InaccessiblePaths=-/var/lib/thinclient -/media -/mnt -/etc/thinclient -/etc/thinclient-web -/etc/chromium/native-messaging-hosts
 # systemd-resolved's own socket: names go the plain way (resolv.conf, port 53), which the firewall sends to the filter
 InaccessiblePaths=-/run/systemd/resolve/io.systemd.Resolve -/run/systemd/resolve/io.systemd.Resolve.Monitor

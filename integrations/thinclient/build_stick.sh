@@ -2,7 +2,7 @@
 # Make the USB stick image (P166, decided 6 December 2026): a built thin-client system (build.sh's VERSION folder)
 # on a stick that boots any PC, with Secure Boot left on.
 #
-#   sudo ./build_stick.sh --out DIR --version VERSION [--slot-mb 2560] [--wifi-name NAME] [--authkey-file FILE]
+#   sudo ./build_stick.sh --out DIR --version VERSION [--slot-mb 3072] [--wifi-name NAME] [--authkey-file FILE]
 #                         [--menu-seconds 5] [--install-mb N] [--signed-list DIR] [--pmbr-active] [--xz]
 #                         [--bundle-only] [--no-xz]
 #
@@ -44,6 +44,9 @@
 # still fits when an update refreshes it (256 to 4096).
 # --slot-mb (P222, owner 11 December 2026): each slot's size, 2560 by default (1536 before: a slot holds the system and
 # the install bundle, about 1.4 GB in December 2026, and Chromium grows). The whole image must fit an 8 GB stick.
+# Item 203 (the plan "a bigger thin client that remembers", 29 December 2026): 3072 by default, TC_DATA 512 MB,
+# TC_INSTALL at least 1792 MB; the image (about 8.5 GiB) is for sticks of 16 GB or more, and the stick's first start
+# makes the open room (TC_ROOM) in the rest of it (thinclient-room). An 8 GB stick keeps its old layout.
 # boot.tar (P222): the stick's boot files as a set (shim, grub, the menus, the first menu file), published with the
 # update and kept in the slot, so sticks in use take new boot files once the new version has started well.
 #
@@ -69,6 +72,8 @@
 #                     GPT attribute 60 (read-only) so Windows does not write to it. The thin client never starts from
 #                     it or reads it at a normal start; only the stick's install mode and its refresh after an update
 #                     touch it. Nothing of the stick's identity is on it (no vault, no node state, no Wi-Fi name).
+#   8 TC_ROOM  ext4   (item 203) not in the image: the open room, made by the stick itself at its first start in the
+#                     rest of the stick (thinclient-room), for Guest's locked boxes and later uses.
 # The PC reads the system from the stick as it runs (no toram since 7 December 2026: a faster start), so the stick
 # stays in while the thin client runs; pulling it stops the thin client.
 # Slot choice: grubenv says which slot is good ("slot"); an update writes the idle slot and sets "trial" and "tries",
@@ -76,7 +81,7 @@
 # by its own boot counting on UEFI PCs, P223; GRUB by grubenv's tries on BIOS PCs).
 set -euo pipefail
 die() { echo "build_stick.sh: $*" >&2; exit 1; }
-out='' version='' slot_mb=2560 wifi='' authkey='' seconds=5 install_mb='' signed_list='' pmbr_active='' xz='' bundle_only='' no_xz=''
+out='' version='' slot_mb=3072 install_set='' wifi='' authkey='' seconds=5 install_mb='' signed_list='' pmbr_active='' xz='' bundle_only='' no_xz=''
 while [ $# -gt 0 ]; do
   case "$1" in
     --out) out=$2; shift 2 ;;
@@ -85,7 +90,7 @@ while [ $# -gt 0 ]; do
     --wifi-name) wifi=$2; shift 2 ;;
     --authkey-file) authkey=$2; shift 2 ;;
     --menu-seconds) seconds=$2; shift 2 ;;
-    --install-mb) install_mb=$2; shift 2 ;;
+    --install-mb) install_mb=$2; install_set=1; shift 2 ;;
     --signed-list) signed_list=$2; shift 2 ;;
     --pmbr-active) pmbr_active=1; shift ;;
     --xz) xz=1; shift ;;
@@ -134,17 +139,21 @@ printf '%s' "$boot_name" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9 ._()+-]{0,31}$' || d
   tar --format=ustar --owner=0 --group=0 --numeric-owner --mtime=@315532800 -cf "$src/install.tar" -T "$work/install.list" )
 bundle_mb=$(du -sm "$work/install" | cut -f1)
 if [ -z "$install_mb" ]; then install_mb=$(( (bundle_mb * 5 / 4 + 64 + 63) / 64 * 64 )); fi
+# item 203: TC_EFI and TC_INSTALL about 2 GB together (room for a bundle twice today's size), as thinclient-make-stick
+if [ -z "$install_set" ] && [ "$install_mb" -lt 1792 ]; then install_mb=1792; fi
 case "$install_mb" in ''|*[!0-9]*) die "--install-mb: a whole number from 256 to 4096" ;; esac
 [ "$install_mb" -ge 256 ] && [ "$install_mb" -le 4096 ] || die "--install-mb: 256 to 4096"
 [ "$install_mb" -ge $((bundle_mb + 16)) ] || die "--install-mb: the bundle needs $((bundle_mb + 16)) MB"
-efi_mb=200 data_mb=64 vault_mb=64
+# item 203 (the plan "a bigger thin client that remembers", 29 December 2026): TC_DATA 512 MB for logs and reports
+efi_mb=200 data_mb=512 vault_mb=64
 img="$src/stick.img"
 [ -z "$bundle_only" ] || img="$work/stick.img"   # P303: no stick image in the version folder (an earlier one stays)
-case "$slot_mb" in ''|*[!0-9]*) die "--slot-mb: a whole number from 1024 to 3072" ;; esac
-[ "$slot_mb" -ge 1024 ] && [ "$slot_mb" -le 3072 ] || die "--slot-mb: 1024 to 3072"
+case "$slot_mb" in ''|*[!0-9]*) die "--slot-mb: a whole number from 1024 to 4096" ;; esac
+[ "$slot_mb" -ge 1024 ] && [ "$slot_mb" -le 4096 ] || die "--slot-mb: 1024 to 4096"
 total=$((1 + efi_mb + 2 * slot_mb + data_mb + vault_mb + install_mb + 2))
-# An 8 GB stick holds about 7450 MiB; keep room for a stick that is a little smaller (P222).
-[ "$total" -le 7300 ] || die "the image needs $total MiB: more than an 8 GB stick holds (lower --slot-mb or --install-mb)"
+# Item 203: the image is for sticks of 16 GB or more (at least 14,000,000,000 bytes, 13351 MiB); at least 1 GB of it
+# stays free for the open room, which the stick makes at its first start (thinclient-room).
+[ "$total" -le 12327 ] || die "the image needs $total MiB: a 16 GB stick would keep no open room (lower --slot-mb or --install-mb)"
 rm -f "$img" "$img.sha256" "$img.xz" "$img.xz.sha256" "$img.xz.part"; truncate -s "${total}M" "$img"
 sgdisk -o -n "1:1M:+${efi_mb}M" -t 1:ef00 -c 1:TC_EFI \
        -n "2:0:+${slot_mb}M" -t 2:8300 -c 2:TC_A \

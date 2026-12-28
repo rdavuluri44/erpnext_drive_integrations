@@ -136,6 +136,9 @@ printf '127.0.0.1\tlocalhost\n127.0.1.1\tthinclient\n::1\tlocalhost ip6-localhos
 echo "== services"
 # P296: the log kept across restarts on TC_DATA (thinclient-journal), at a normal start and in the menu's tool modes
 in_root systemctl enable thinclient-journal.service
+# Item 203: the open room, made and mounted at the start; its boxes reported to the company's server every hour
+chmod 755 "$root/usr/local/sbin/thinclient-room"
+in_root systemctl enable thinclient-room.service thinclient-room-report.timer
 # P309: USB ports for keyboards, mice, printers, sound, network and Bluetooth only (sticks blocked), early in every
 # start (the menu's tool modes too) and again just before the session; the udev rule decides each new device.
 # Its program must be executable: without this line it came out 0644 (cp -a keeps the rendered mode), so the

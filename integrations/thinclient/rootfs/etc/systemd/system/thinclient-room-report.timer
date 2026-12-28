@@ -1,0 +1,14 @@
+# The room's report (contract section 5): five minutes after the start, then every hour.
+[Unit]
+Description=Thin client: report the room's boxes every hour
+ConditionKernelCommandLine=!tc_mode=install
+ConditionKernelCommandLine=!tc_mode=remove
+ConditionKernelCommandLine=!tc_mode=makestick
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=1h
+RandomizedDelaySec=2min
+
+[Install]
+WantedBy=timers.target

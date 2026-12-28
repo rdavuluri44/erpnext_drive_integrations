@@ -76,6 +76,8 @@ sys.dont_write_bytecode = True
 import tcpersonal  # noqa: E402
 import tcpower  # noqa: E402  P258: what writes an update (never restart under it)
 import tcproof  # noqa: E402  P394: the session proof (CONTRACT.md section 14)
+import tcguest  # noqa: E402  item 203: the box-key contract (open_box, start_fresh)
+import tcroom  # noqa: E402  item 203: the open room and Guest's locked boxes
 import tcsession  # noqa: E402
 import tcsettings  # noqa: E402
 import tcupdate  # noqa: E402  P258
@@ -112,6 +114,7 @@ SEAT_SECONDS_MAX = 600
 # P394: a PC that only hosts desks (thinclient-host's mode file, tchost.MODE_FILE): nobody signs in on it
 HOST_MODE_FILE = os.environ.get('THINCLIENT_HOST_MODE_FILE', '/run/thinclient/host/mode.json')
 NEW_CODE_UNIT = 'thinclient-tailnet-new-code.service'
+CACHE_MB = 512                 # item 203: the browser's cache, in memory, under a box
 RESTART_AFTER_SIGNOUT = 8      # seconds: the Desk's sign-out request goes first, then the start screen comes back
 
 
@@ -177,6 +180,99 @@ def forget_signin_note():
         pass
     except OSError as error:
         log(f'the sign-in note was not removed: {error}')
+
+
+class Boxes:
+    """Item 203: the person's locked box in the open room, for one Guest session (tcroom, tcguest: the box-key
+    contract, version 4; design: docs/guides/thin-client-personal.md, section 9). Without a room, a vault, the server's
+    key or anything else, open() keeps nothing; nothing here ever stops Guest from opening. The key and the seal's
+    private half live only in this process's memory, for the moment the box is opened."""
+
+    def __init__(self, room=None, ask=None, fresh=None):
+        self._room = room
+        self._ask = ask        # tests: ask(room, session, free) in place of the server
+        self._fresh = fresh    # tests: fresh(room, session) in place of the server
+
+    def room(self):
+        if self._room is not None:
+            return self._room
+        state = tcroom.status()
+        if not state.get('room') or not os.path.ismount(tcroom.MOUNT):
+            return None
+        return tcroom.Room(medium=state.get('medium') or 'stick')
+
+    def _server(self, room):
+        """(origin, device) when the room belongs to this server (contract section 1), else ('', '')."""
+        origin = tcproof.site(tcsession.desk_origin())
+        device = tcproof.node_device()
+        if not origin or not device or not room.belongs_to(origin):
+            return '', ''
+        return origin, device
+
+    def ask(self, room, session, free):
+        if self._ask is not None:
+            return self._ask(room, session, free)
+        stand_in = tcroom.stand_in_answer(session.get('user', ''))   # tests and the virtual PC only (a seed in /run)
+        if stand_in is not None:
+            return stand_in
+        origin, device = self._server(room)
+        if not origin or device != session.get('device'):
+            return {'keep': False, 'reason': 'the room belongs to another server, or no device name'}
+        kept = tcguest.kept_word(tcproof.read_state().get('key'))
+        return tcguest.open_box(origin, session['ticket'], session['sid'], device, room.number(), room.medium, free,
+                                kept, tcproof.sign_with_session_key)
+
+    def open(self, person, home, uid, gid, session=None):
+        room = self.room()
+        if room is None:
+            return {'keep': False, 'why': 'no room on this PC'}
+        session = dict(session or {}, user=person)
+        if not session.get('ticket') or not session.get('sid'):
+            return {'keep': False, 'why': 'no ticket'}
+        return tcroom.open_for(room, home, uid, gid, lambda free: self.ask(room, session, free),
+                               refresh=self._ask is None and self.refresh or None)
+
+    @staticmethod
+    def refresh():
+        """Contract section 6: the `boxes` report asked first, when a new box would not fit (at most 30 seconds)."""
+        try:
+            subprocess.run(['/usr/local/sbin/thinclient-room', 'report'], capture_output=True, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    def close(self, home):
+        """The cache in memory first, then the box. Returns the box that was open ('' when none)."""
+        room = self.room()
+        if room is None or not room.open_box():
+            return ''
+        cache = os.path.join(home, '.cache')
+        if os.path.ismount(cache):
+            if subprocess.run(['umount', cache], capture_output=True).returncode:
+                subprocess.run(['umount', '-l', cache], capture_output=True)
+        return tcroom.close_for(room, home)
+
+    def fresh(self, session):
+        """Contract section 4: True only when the server answered that its key is gone."""
+        room = self.room()
+        if room is None:
+            return False
+        if self._fresh is not None:
+            return self._fresh(room, session)
+        origin, device = self._server(room)
+        if not origin or device != session.get('device'):
+            return False
+        return tcguest.start_fresh(origin, session['ticket'], session['sid'], device, room.number(),
+                                   tcproof.sign_with_session_key)
+
+    def delete(self, box):
+        room = self.room()
+        if room is None:
+            return False
+        with tcroom.locked(room.run_dir):
+            return room.delete(box)
+
+    def report(self):
+        subprocess.run(['systemctl', 'start', '--no-block', 'thinclient-room-report.service'], capture_output=True)
 
 
 class System:
@@ -274,8 +370,9 @@ class System:
 class Ctl:
     def __init__(self, system, window, sessions, clock=time.time, post=None, offer=None, base=BASE,
                  settings_path=SETTINGS, company_path=COMPANY_HOSTS, offer_sign=OFFER_SIGN, device=None, zone=None,
-                 update=None):
+                 update=None, boxes=None):
         self.system, self.window, self.log_, self.clock = system, window, sessions, clock
+        self.boxes = boxes or Boxes()   # item 203: the person's locked box in the open room (keeps nothing without one)
         self.post = post or (lambda event: tcsession.post_event(tcsession.desk_origin(), event))
         self.get_offer = offer or (lambda: tcsession.get_offer(tcsession.desk_origin(), self.device, self.zone,
                                                                was=self.was()))
@@ -305,7 +402,8 @@ class Ctl:
         self.new_code(offer.get('ticket_proof', 'off'))
         restart = False
         with self.lock:
-            self.offered = {'personal': offer['personal'], 'until': offer.get('until')}
+            self.offered = {'personal': offer['personal'], 'until': offer.get('until'),
+                            'keep': offer.get('keep') is True}
             self._write_sign(offer['personal'])
             if offer.get('answered', True):
                 self.answered = True
@@ -341,6 +439,17 @@ class Ctl:
                 os.unlink(path)
         except OSError as exc:
             log(f'the start page sign: {exc.__class__.__name__}')
+
+    def keeps_here(self):
+        """Item 203, box-key contract 2b: True when the start screen may say "Kept on this PC, only for you.": the site
+        keeps things in Guest (`keep` in the offer) and this PC has an open room and an open vault. Otherwise the
+        screen says "Nothing is saved on this PC."."""
+        if self.offered.get('keep') is not True:
+            return False
+        try:
+            return self.boxes.room() is not None and tcroom.box_allowed()[0]
+        except Exception:   # noqa: BLE001
+            return False
 
     def offered_now(self):
         until = self.offered.get('until')
@@ -418,7 +527,8 @@ class Ctl:
             current = {'session_id': sid, 'profile': entry['profile'], 'user': entry.get('user', '')} if sid else None
             return {'available': True, 'device': self.device, 'was': self.was(), 'tz': self.zone,
                     'chosen': self.chosen,
-                    'offered': self.offered_now(), 'current': current, 'next_id': self.next_id,
+                    'offered': self.offered_now(), 'keeps': self.keeps_here(), 'current': current,
+                    'next_id': self.next_id,
                     'personal': self._personal_state()}
 
     def work_ticket(self):
@@ -445,7 +555,7 @@ class Ctl:
         ends_at = self.personal['ends_at']
         left = None if ends_at is None else max(0, int(ends_at - self.clock()))
         return {'ends_at': ends_at, 'warning': left is not None and left <= self.personal['warn'], 'left': left,
-                'reason': self.personal['end_reason']}
+                'reason': self.personal['end_reason'], 'keep': bool(self.personal.get('keep'))}
 
     def choose(self, profile, late=False):
         """The start page's choice. late: it waited for the ERP's answer on Personal and went on to Work without it;
@@ -461,6 +571,9 @@ class Ctl:
                 elif self.offered_now():        # the answer came just after the page gave up
                     restart = True
             answer = {'chosen': self.chosen, 'next': tcsettings.desk_start_url(self._desk_url())}
+            if self.chosen == 'personal':
+                # item 203, box-key contract 2c: Guest always signs in anew, with the person's passkey
+                answer['next'] = tcguest.guest_signin_url(tcproof.site(self._desk_url())) or answer['next']
         if restart:
             self.system.restart_kiosk(delay=2)
         return answer
@@ -525,13 +638,13 @@ class Ctl:
             self.log_.end(sid, 'sign-out')
             raise CtlError('not-allowed', 'Personal is not open to you here now', 403)
         try:
-            self._prepare(sid, policy)
+            self._prepare(sid, policy, user, ticket)
         except CtlError:
             self.log_.end(sid, 'unknown')
             raise
         return {'session_id': sid, 'profile': 'personal'}
 
-    def _prepare(self, sid, policy):
+    def _prepare(self, sid, policy, user='', ticket=''):
         p = personal_settings(self.settings_path)
         s = dict(kiosk_look(), personal=p)
         sys_ = self.system
@@ -543,6 +656,19 @@ class Ctl:
             path = os.path.join(self.session, sub)
             os.makedirs(path, exist_ok=True)
             self._own(path, owner, gid if sub == 'wayland' else (gid if owner else 0), mode)
+        # item 203: the person's locked box becomes the home (profile, history, logins, extensions, Downloads); what
+        # is temporary (the cache) stays in memory. Whatever goes wrong, Guest opens and keeps nothing.
+        home = os.path.join(self.session, 'home')
+        kept = self.boxes.open(user, home, uid, gid, {'sid': sid, 'ticket': ticket, 'device': self.device})
+        if kept.get('keep'):
+            cache = os.path.join(home, '.cache')
+            os.makedirs(cache, exist_ok=True)
+            if not sys_.mount_tmpfs(cache, CACHE_MB, uid, gid, '0700'):
+                log('the cache could not be put in memory: the box is closed, nothing is kept this time')
+                self.boxes.close(home)
+                kept = {'keep': False, 'why': 'no cache in memory'}
+        log('Guest keeps ' + ('the person\'s things in their box' if kept.get('keep') else
+                              f"nothing this time ({kept.get('why') or 'no box'})"))
         for sub in ('Downloads', '.run', '.wayland'):        # (.run and .wayland: where the unit mounts the two)
             os.makedirs(os.path.join(self.session, 'home', sub), exist_ok=True)
             self._own(os.path.join(self.session, 'home', sub), uid, gid, 0o700)
@@ -568,7 +694,8 @@ class Ctl:
         ends_at, reason, warn = tcpersonal.plan(policy)
         self.personal = {'sid': sid, 'ends_at': ends_at, 'end_reason': reason, 'warn': warn or tcpersonal.WARN_SECONDS,
                          'idle': clamp_idle(policy.get('idle_minutes')), 'warned': False, 'sandbox': sandbox,
-                         'running': False}
+                         'running': False, 'keep': bool(kept.get('keep')), 'box': kept.get('box') or '',
+                         'ticket': ticket, 'user': user}
         if not sys_.start(UNIT):
             self.wipe(None, restart=False)
             raise CtlError('failed', 'the personal browser did not start', 500)
@@ -634,6 +761,8 @@ class Ctl:
                     pass
             self.system.stop(UNIT)
             self.system.kill_user()
+            # item 203: the box closes first (synced, unmounted, locked), then the rest is wiped as before
+            closed = self.boxes.close(os.path.join(self.session, 'home'))
             self.system.stop(DNS_UNIT)
             self.system.unfirewall()
             self.system.umount(self.session)
@@ -642,11 +771,32 @@ class Ctl:
                 self.window.end_personal()
                 if reason:
                     self.log_.end(p['sid'], reason)
-                    log(f'the personal session ended ({reason}); nothing of it is left')
+                    log(f'the personal session ended ({reason}); '
+                        + ('its box is closed, nothing else of it is left' if closed else 'nothing of it is left'))
         if p and reason:
             self.spawn(self.send)
+        if closed:
+            self.spawn(self.boxes.report)   # contract section 5: after each Guest session
         if p and restart:
             self.system.restart_kiosk()
+
+    def start_fresh(self):
+        """Item 203, contract section 4: the person's Delete under "Delete everything you kept on this PC?". Only in a
+        session that was given a box; only after the server answered that its key is gone are Guest ended and the
+        box's file deleted. No answer: nothing is deleted (CtlError `failed`; the same request may be sent again)."""
+        with self.lock:
+            p = self.personal
+            if not p or not p.get('box'):
+                raise CtlError('not-open', 'this Guest session was given no box', 409)
+            session = {'sid': p['sid'], 'ticket': p['ticket'], 'device': self.device, 'user': p.get('user', '')}
+            box = p['box']
+        if not self.boxes.fresh(session):
+            raise CtlError('failed', "the company's server did not answer; nothing was deleted", 503)
+        self.wipe('sign-out', restart=False)
+        deleted = self.boxes.delete(box)
+        log('Start fresh: the server deleted the key; the box ' + ('is deleted' if deleted else 'was already gone'))
+        self.system.restart_kiosk()
+        return {'deleted': True}
 
     def kiosk_start(self):
         """Every kiosk start: what was open ended with the kiosk (a restart); Personal never outlives it. The offer
@@ -835,6 +985,8 @@ class Ctl:
                     return {'ended': False}
                 self.wipe('sign-out')
             return {'ended': True}
+        if verb == 'start-fresh':           # item 203: "Delete everything you kept on this PC?" / Delete
+            return self.start_fresh()
         if verb == 'update':                # P258: the notice's state (the kiosk's extension asks)
             return self.update.status()
         if verb == 'update-later':

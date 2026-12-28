@@ -220,7 +220,8 @@ def get_offer(origin, device, zone, timeout=8, opener=None, was=''):
     when it could not be reached, so the start page knows whether to wait for it. was (P394, CONTRACT.md section 14):
     the old name made from the network card when it differs from the node's name (`device`), so a site or hours set
     under the old name still count; not signed. 'ticket_proof' (P394): the ERP's switch, read by `proof_switch`, in an
-    answer of the ERP's (missing = "off")."""
+    answer of the ERP's (missing = "off"). 'keep' (item 203, box-key contract 2b): whether this site keeps things in
+    Guest (missing, an older ERP: False)."""
     if not origin:
         return {'personal': False, 'until': None, 'answered': True}
     from urllib.parse import urlencode
@@ -244,7 +245,7 @@ def get_offer(origin, device, zone, timeout=8, opener=None, was=''):
     until = message.get('until')
     return {'personal': message.get('personal') is True, 'answered': True,
             'until': until if isinstance(until, int) and not isinstance(until, bool) else None,
-            'ticket_proof': proof_switch(message)}
+            'ticket_proof': proof_switch(message), 'keep': message.get('keep') is True}
 
 
 PROOF_SWITCH = ('off', 'on')

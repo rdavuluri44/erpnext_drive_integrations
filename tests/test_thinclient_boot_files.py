@@ -455,8 +455,8 @@ class LoaderAndBuild(unittest.TestCase):
 
     def test_the_stick_build_has_larger_slots_fits_8_gb_and_ships_the_boot_set(self):
         text = (MODULE / 'build_stick.sh').read_text(encoding='utf-8')
-        self.assertIn("slot_mb=2560", text)
-        self.assertIn('[ "$total" -le 7300 ]', text)
+        self.assertIn("slot_mb=3072", text)   # item 203: 3 GB slots, for sticks of 16 GB or more
+        self.assertIn('[ "$total" -le 12327 ]', text)
         self.assertIn('-cf "$src/boot.tar" SHA256SUMS $boot_files', text)
         self.assertIn('cp "$src/boot.tar" "$work/a/boot.tar"', text)
         self.assertIn('mcopy -i "$work/p1.img" "$work/boot/loader.cfg" ::EFI/debian/grub.cfg', text)
@@ -469,8 +469,8 @@ class LoaderAndBuild(unittest.TestCase):
                         text.index('cp "$work/core.img" "$work/boot/i386-pc'))
         installs = re.search(r'install_mb=\$\(\( \(bundle_mb \* 5 / 4 \+ 64 \+ 63\) / 64 \* 64 \)\)', text)
         self.assertTrue(installs)
-        # the size of today's image with 2.5 GiB slots: well inside an 8 GB stick (about 7450 MiB)
-        self.assertLessEqual(1 + 200 + 2 * 2560 + 64 + 64 + 960 + 2, 7300)
+        # item 203: the image with 3 GiB slots leaves a 16 GB stick (13351 MiB at the least) 1 GB or more of open room
+        self.assertLessEqual(1 + 200 + 2 * 3072 + 512 + 64 + 1792 + 2, 12327)
         if subprocess.run(['bash', '-n', str(MODULE / 'build_stick.sh')], capture_output=True).returncode:
             self.fail('build_stick.sh does not parse')
 

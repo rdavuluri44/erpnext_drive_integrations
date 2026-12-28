@@ -1,0 +1,14 @@
+# The box-key contract's section 5 (`boxes`): which boxes are here, and which the server says may go. Started by its
+# timer (a few minutes after the start, then every hour) and by thinclient-profile-ctl after each Guest session.
+[Unit]
+Description=Thin client: report the room's boxes to the company's server
+After=thinclient-room.service network-online.target
+ConditionPathIsMountPoint=/run/thinclient-room
+ConditionKernelCommandLine=!tc_mode=install
+ConditionKernelCommandLine=!tc_mode=remove
+ConditionKernelCommandLine=!tc_mode=makestick
+
+[Service]
+Type=oneshot
+TimeoutStartSec=300
+ExecStart=/usr/local/sbin/thinclient-room report

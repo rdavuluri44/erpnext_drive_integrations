@@ -62,7 +62,14 @@ VERIFY_SLOT = os.environ.get('THINCLIENT_VERIFY_SLOT', os.path.join(LIB, 'tc-ver
 EFIVARS = os.environ.get('THINCLIENT_EFIVARS', '/sys/firmware/efi/efivars')
 BUILD_INFO = os.environ.get('THINCLIENT_BUILD_INFO', '/etc/thinclient/build.json')
 MIB = 1048576
-EFI_MB, SLOT_MB, DATA_MB, VAULT_MB = 200, 2560, 64, 64   # as build_stick.sh
+# Item 203 (the plan "a bigger thin client that remembers", the owner's "build" of 29 December 2026): the layout of a
+# stick from 16 GB: slots of 3 GB (2.5 before), TC_DATA 512 MB for logs and reports (64 MB before), TC_EFI and
+# TC_INSTALL about 2 GB together; the rest becomes the open room at the stick's first start (thinclient-room). A PC's
+# own disk ("Erase this PC") gets slots of 4 GB: "8 GB for our system twice".
+EFI_MB, SLOT_MB, DATA_MB, VAULT_MB = 200, 3072, 512, 64  # as build_stick.sh
+DISK_SLOT_MB = 4096
+INSTALL_MIN_MB = 1792                                    # TC_EFI and TC_INSTALL about 2 GB together
+MIN_STICK_BYTES = 14000000000   # "at least 16 GB": what a stick sold as 16 GB holds at the least
 BIOS_FIRST, BIOS_LAST = 34, 2047                         # TC_BIOS, the gap before partition 1 (P221)
 NODE_TRIES, NODE_PAUSE = 40, 0.25   # P296: up to 10 s for the partitions' device nodes to come (back) after a change
 MOUNT_TRIES = 5                     # P296: a mount that found no device node is tried again, after that wait
@@ -137,10 +144,11 @@ def value(line, key):
 # ---------- sizes ----------
 
 def install_mb_for(bundle_bytes):
-    """TC_INSTALL's size as build_stick.sh picks it: the bundle plus a quarter and 64 MB, in steps of 64, 256 to 4096."""
+    """TC_INSTALL's size as build_stick.sh picks it: the bundle plus a quarter and 64 MB, in steps of 64, at least
+    INSTALL_MIN_MB (item 203: room for a bundle twice today's size), at most 4096."""
     bundle_mb = -(-bundle_bytes // MIB)
     size = (bundle_mb * 5 // 4 + 64 + 63) // 64 * 64
-    return max(256, min(4096, size))
+    return max(INSTALL_MIN_MB, min(4096, size))
 
 
 def universal(path=None):
@@ -163,8 +171,16 @@ def first_start_text(who, universal_client):
     return f'At its first start {who} shows its own approval code.'
 
 
-def total_mb(install_mb):
-    return 1 + EFI_MB + 2 * SLOT_MB + DATA_MB + VAULT_MB + install_mb + 2
+def total_mb(install_mb, slot_mb=SLOT_MB):
+    return 1 + EFI_MB + 2 * slot_mb + DATA_MB + VAULT_MB + install_mb + 2
+
+
+def need_bytes(install_mb, case='stick'):
+    """What a target must hold (item 203): a stick at least MIN_STICK_BYTES ("16 GB or more"); a PC's own disk the
+    layout with its 4 GB slots."""
+    if case == 'disk':
+        return total_mb(install_mb, DISK_SLOT_MB) * MIB
+    return max(total_mb(install_mb) * MIB, MIN_STICK_BYTES)
 
 
 # ---------- the source: this thin client's good slot ----------
@@ -638,6 +654,7 @@ def write_stick(disk, info, src, code, case=None):
     if src['kind'] == 'stick' and src['disk'] and not os.path.exists(src['disk']):
         raise Refused('the stick this PC started from was taken out')
     case = case or target_case(disk)
+    slot_mb = DISK_SLOT_MB if case == 'disk' else SLOT_MB
     step('Clearing the disk...')
     release(disk)
     for child in block_devices(disk)[0].get('children') or []:
@@ -646,8 +663,8 @@ def write_stick(disk, info, src, code, case=None):
     run(['sgdisk', '--zap-all', disk], check=False)
     step('Making the partitions...')
     run(['sgdisk', '-o', '-n', f'1:1M:+{EFI_MB}M', '-t', '1:ef00', '-c', '1:TC_EFI',
-         '-n', f'2:0:+{SLOT_MB}M', '-t', '2:8300', '-c', '2:TC_A',
-         '-n', f'3:0:+{SLOT_MB}M', '-t', '3:8300', '-c', '3:TC_B',
+         '-n', f'2:0:+{slot_mb}M', '-t', '2:8300', '-c', '2:TC_A',
+         '-n', f'3:0:+{slot_mb}M', '-t', '3:8300', '-c', '3:TC_B',
          '-n', f'4:0:+{DATA_MB}M', '-t', '4:8300', '-c', '4:TC_DATA',
          '-n', f'5:0:+{VAULT_MB}M', '-t', '5:8309', '-c', '5:TC_VAULT',
          '-n', f'6:0:+{install_mb}M', '-t', '6:0700', '-c', '6:TC_INSTALL', disk])
@@ -782,10 +799,12 @@ def note(src, text):
 BOLD, PLAIN = '\033[1m', '\033[0m'
 CLEAR = '\033[2J\033[H'
 TEXTS = {
-    'start': (f'{BOLD}Make a new thin-client stick.{PLAIN} Plug in the USB stick you want to make (at least 8 GB). '
+    # item 203 (agreed texts of 28 December 2026): "Plug in a USB stick of at least 16 GB." replaces the sentence
+    # "Plug in the USB stick you want to make (at least 8 GB)."; the rest of the line is P264's
+    'start': (f'{BOLD}Make a new thin-client stick.{PLAIN} Plug in a USB stick of at least 16 GB. '
               'Everything on it will be erased.', 'Enter: look for it · Q: back'),
     'none': ('No new USB stick found. Plug one in and press Enter.', 'Enter: look again · Q: back'),
-    'small': ('This stick is too small ({size}). Plug in one with at least 8 GB and press Enter.',
+    'small': ('This stick is too small. Use 16 GB or more.',   # item 203, agreed 28 December 2026
               'Enter: look again · Q: back'),
     'one': (f'Found: {BOLD}{{name}}.{PLAIN} Make the new stick on it? Everything on it will be erased.',
             'YES: go ahead · Enter: stop'),
@@ -887,7 +906,7 @@ def make(src, sources, started, at_start, stick_start):
                     show('failed')
                     state = 'start'
             continue
-        need = total_mb(info['install_mb']) * MIB
+        need = need_bytes(info['install_mb'])
         if state == 'look':
             fit, small, hidden = look(sources, started, at_start, need, stick_start)
             seen = looked(fit, small, hidden)
@@ -905,7 +924,7 @@ def make(src, sources, started, at_start, stick_start):
                 elif answer.isdigit() and 1 <= int(answer) <= len(fit):
                     chosen, state = fit[int(answer) - 1], 'confirm'
                 continue
-            answer = show('small', size=gb(max(int(d.get('size') or 0) for d in small))) if small else show('none')
+            answer = show('small') if small else show('none')
             if answer.lower() == 'q':
                 state = 'start'
             continue

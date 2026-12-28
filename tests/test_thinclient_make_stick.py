@@ -148,15 +148,22 @@ class Targets(unittest.TestCase):
         self.assertNotIn('/dev/', self.mod.name_of(dev))
         self.assertNotIn('S1', self.mod.name_of(dev))
 
-    def test_the_stick_fits_an_8_gb_stick_as_build_stick_sh_allows(self):
-        self.assertEqual(self.mod.install_mb_for(200 * 1048576), 320)
-        self.assertEqual(self.mod.install_mb_for(10), 256)
-        self.assertEqual(self.mod.total_mb(self.mod.install_mb_for(700 * 1048576)), 6411, "the stick of 12 December")
-        self.assertLessEqual(self.mod.total_mb(self.mod.install_mb_for(1100 * 1048576)), 7300)
+    def test_the_new_layout_needs_a_16_gb_stick_and_leaves_it_an_open_room(self):
+        # item 203 (29 December 2026): slots of 3 GB, TC_DATA 512 MB, TC_EFI and TC_INSTALL about 2 GB together
+        self.assertEqual(self.mod.install_mb_for(200 * 1048576), 1792)
+        self.assertEqual(self.mod.install_mb_for(10), 1792)
+        self.assertEqual(self.mod.install_mb_for(1600 * 1048576), 2112)
+        self.assertEqual(self.mod.total_mb(1792), 8715)
+        self.assertEqual(self.mod.need_bytes(1792), self.mod.MIN_STICK_BYTES, 'a stick: 16 GB or more')
+        self.assertEqual(self.mod.need_bytes(1792, 'disk'), (8715 + 2 * 1024) * self.mod.MIB, 'a disk: 4 GB slots')
+        # a stick sold as 16 GB (at least 14,000,000,000 bytes) keeps at least 1 GB for the open room
+        self.assertGreaterEqual(14000000000 // self.mod.MIB - self.mod.total_mb(1792), 1024)
         build = (MODULE / 'build_stick.sh').read_text(encoding='utf-8')
-        self.assertIn('slot_mb=2560', build)
-        self.assertIn('efi_mb=200 data_mb=64 vault_mb=64', build)
-        self.assertEqual((self.mod.EFI_MB, self.mod.SLOT_MB, self.mod.DATA_MB, self.mod.VAULT_MB), (200, 2560, 64, 64))
+        self.assertIn('slot_mb=3072', build)
+        self.assertIn('efi_mb=200 data_mb=512 vault_mb=64', build)
+        self.assertIn('[ "$total" -le 12327 ]', build)
+        self.assertEqual((self.mod.EFI_MB, self.mod.SLOT_MB, self.mod.DATA_MB, self.mod.VAULT_MB), (200, 3072, 512, 64))
+        self.assertEqual(self.mod.DISK_SLOT_MB, 4096)
 
 
 class TheNewStick(unittest.TestCase):
@@ -615,10 +622,11 @@ class TheAgreedScreens(unittest.TestCase):
     the floppy are never shown; any failure ends on "Failed", never a traceback; paths and serials only in the report."""
 
     AGREED = {
-        'start': 'Make a new thin-client stick. Plug in the USB stick you want to make (at least 8 GB). Everything on it '
-                 'will be erased.',
+        # item 203: the agreed texts of 28 December 2026 ("Plug in a USB stick of at least 16 GB.", "This stick is too
+        # small. Use 16 GB or more.")
+        'start': 'Make a new thin-client stick. Plug in a USB stick of at least 16 GB. Everything on it will be erased.',
         'none': 'No new USB stick found. Plug one in and press Enter.',
-        'small': 'This stick is too small (4 GB). Plug in one with at least 8 GB and press Enter.',
+        'small': 'This stick is too small. Use 16 GB or more.',
         'one': 'Found: SanDisk Cruzer, 16 GB. Make the new stick on it? Everything on it will be erased.',
         'several': 'Which stick should become the new one?',
         'writing': "Making the new stick… about 5 minutes. Don't remove any stick.",

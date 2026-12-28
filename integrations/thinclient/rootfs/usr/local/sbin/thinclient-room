@@ -1,0 +1,365 @@
+#!/usr/bin/python3
+"""The open room (item 203; the owner's "build" of 29 December 2026; design: docs/guides/thin-client-personal.md,
+section 9).
+
+  thinclient-room start    at every start (thinclient-room.service): make the room when this device may have one and
+                           has none yet (or finish one a cut-off start left unfinished), check and mount it at
+                           /run/thinclient-room, delete unfinished boxes, write the start's status for the session
+  thinclient-room report   contract section 5 (`boxes`): what boxes are here, and what the server says may go; at the
+                           start, after each Guest session and every hour (thinclient-room-report.timer). Only the PC
+                           itself, never a desk; only with this start's session key counted; never for a room of
+                           another server's address
+  thinclient-room status   the start's status (no secret in it)
+  thinclient-room stop     unmount at shutdown (an open box is closed by thinclient-profile-ctl first)
+
+Never stops the start: on any failure Guest keeps nothing and the reason goes to the log and the support report.
+Nothing is shown on the screen.
+
+Written with AI assistance (Claude Code).
+"""
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
+import tcown  # noqa: E402
+import tcroom  # noqa: E402
+
+CMDLINE = os.environ.get('THINCLIENT_CMDLINE', '/proc/cmdline')
+SYS_BLOCK = tcown.SYS_BLOCK
+API = '/api/method/erpnext_drive_integrations.thinclient_sessions.guest_box.'
+MENU_MARK = '/run/thinclient-menu'
+MIB = tcroom.MIB
+
+
+def log(text):
+    print('thinclient-room: ' + text, flush=True)
+
+
+def run(command, data=None, timeout=300, check=False):   # check: as subprocess.run, unused (tcothers passes it)
+    try:
+        done = subprocess.run(command, input=data, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return subprocess.CompletedProcess(command, 127, '', str(exc))
+    return done
+
+
+def ok(command, timeout=300):
+    done = run(command, timeout=timeout)
+    if done.returncode:
+        log(f'{" ".join(command[:2])}: exit {done.returncode}: {(done.stderr or done.stdout).strip()[-200:]}')
+    return done.returncode == 0
+
+
+def cmdline_value(line, key):
+    for word in line.split():
+        if word == key:
+            return ''
+        if word.startswith(key + '='):
+            return word[len(key) + 1:]
+    return None
+
+
+def size_mb(device):
+    name = os.path.basename(os.path.realpath(device)) if device else ''
+    try:
+        with open(os.path.join(SYS_BLOCK, name, 'size'), encoding='ascii') as handle:
+            return int(handle.read().strip()) * 512 // MIB
+    except (OSError, ValueError):
+        return 0
+
+
+def removable(disk):
+    entry = os.path.join(SYS_BLOCK, os.path.basename(disk))
+    try:
+        with open(os.path.join(entry, 'removable'), encoding='ascii') as handle:
+            if handle.read().strip() == '1':
+                return True
+    except OSError:
+        return True
+    return '/usb' in os.path.realpath(entry)
+
+
+def part_device(disk, number):
+    return f"{disk}{'p' if disk[-1:].isdigit() else ''}{number}"
+
+
+def fs_label(device):
+    done = run(['blkid', '-p', '-o', 'value', '-s', 'LABEL', device])
+    return done.stdout.strip() if done.returncode == 0 else ''
+
+
+def wait_node(device, tries=40):
+    for _ in range(tries):
+        run(['udevadm', 'settle', '--timeout=5'])
+        if os.path.exists(device):
+            return True
+        time.sleep(0.25)
+    return False
+
+
+# ---------- where ----------
+
+def device_facts():
+    """{'kind', 'disk', 'data', 'desk', 'mode'}: the device this start came from."""
+    try:
+        with open(CMDLINE, encoding='utf-8', errors='replace') as handle:
+            line = handle.read()
+    except OSError:
+        line = ''
+    facts = {'desk': cmdline_value(line, 'tc_desk') is not None,
+             'mode': cmdline_value(line, 'tc_mode') is not None or os.path.exists(MENU_MARK)}
+    if cmdline_value(line, 'tc_route') == 'desktop':
+        uuid = cmdline_value(line, 'tc_data') or ''
+        data = f'/dev/disk/by-uuid/{uuid}' if uuid else ''
+        disk = tcown.disk_of(data) if data and os.path.exists(data) else ''
+        facts.update(kind='desktop', disk=f'/dev/{disk}' if disk else '', data=data)
+    else:
+        disk = tcown.own_disk()
+        facts.update(kind='stick' if disk else '', disk=disk,
+                     data=tcown.partitions(os.path.basename(disk)).get('TC_DATA', '') if disk else '')
+    return facts
+
+
+def other_systems():
+    """How many other systems are on the PC (an office desktop next to Windows or Linux). Unreadable: counted as one,
+    so nothing new is made next to a system that could not be looked at."""
+    try:
+        import tcothers
+        devices = json.loads(run(tcothers.LSBLK).stdout)['blockdevices']
+        return len(tcothers.find(devices, run))
+    except Exception as exc:   # noqa: BLE001
+        log(f'the other systems could not be looked at ({exc.__class__.__name__}): no room next to them')
+        return 1
+
+
+def reserve_for(case, gap_mb, names):
+    """What a PC's own disk keeps free for the build VM and the desks (tcroom.disk_reserve_mb)."""
+    if case != 'disk':
+        return 0
+    try:
+        import tcbuildvm
+        import tchost
+        import tcsettings
+        builds = tcbuildvm.settings()
+        host = tchost.settings(tcsettings.HOST_FILE)
+        kvm = os.path.exists(tcbuildvm.KVM)
+        laptop = tcbuildvm.is_laptop(tcbuildvm.chassis_type())
+        return tcroom.disk_reserve_mb(case, gap_mb, builds['enabled'], builds['disk_gb'], 'TC_BUILD' in names,
+                                      host['enabled'], 'TC_DESKS' in names, kvm and not laptop, kvm)
+    except Exception as exc:   # noqa: BLE001 - unreadable: keep the default room for both
+        log(f'the build VM and desk settings could not be read ({exc.__class__.__name__}): their room is kept')
+        return tcroom.disk_reserve_mb(case, gap_mb)
+
+
+# ---------- the room ----------
+
+def find_or_make(facts):
+    """(device of TC_ROOM, medium) or ('', why)."""
+    disk = facts['disk']
+    is_removable = removable(disk)
+    medium = 'stick' if is_removable else 'disk'
+    sector = tcown.sector_size(os.path.basename(disk))
+    table = tcroom.read_table(disk, sector)
+    others = other_systems() if facts['kind'] == 'desktop' else 0
+    allowed, why = tcroom.may_have_room(facts['kind'], is_removable, size_mb(facts['data']), others, facts['desk'],
+                                        facts['mode'], table is not None)
+    if not allowed:
+        return '', why
+    number = table['names'].get(tcroom.ROOM_LABEL)
+    if not number:
+        disk_sectors = size_mb(disk) * MIB // sector
+        if table['backup'] + 1 < disk_sectors - 8:
+            # the image is smaller than the stick: its backup table is not at the end yet; move it there first
+            log(f'moving the backup partition table of {disk} to its end')
+            if not ok(['sgdisk', '-e', disk]):
+                return '', 'the backup partition table could not be moved to the end'
+            table = tcroom.read_table(disk, sector)
+            if not table:
+                return '', 'the partition table could not be read after moving its backup'
+        gap = tcroom.last_gap(table['usable'], table['used'], sector)
+        gap_mb = (gap[1] - gap[0]) // MIB if gap else 0
+        reserve = reserve_for(medium, gap_mb, table['names'])
+        plan = tcroom.plan_room(gap, reserve, sector)
+        if not plan:
+            return '', f'not enough free space for a room ({gap_mb} MB free, {reserve} MB kept for what comes first)'
+        first, last = plan
+        log(f'making {tcroom.ROOM_LABEL} on {disk}: sectors {first} to {last} '
+            f'({(last - first + 1) * sector // MIB} MB; {reserve} MB kept free in front); '
+            'no other partition is touched')
+        if not ok(['sgdisk', f'--new=0:{first}:{last}', f'--change-name=0:{tcroom.ROOM_LABEL}',
+                   f'--typecode=0:{tcroom.ROOM_TYPE}', disk]):
+            return '', 'the partition could not be added'
+        number = (tcroom.read_table(disk, sector) or {'names': {}})['names'].get(tcroom.ROOM_LABEL)
+        if not number:
+            return '', 'the new partition is not in the table'
+        run(['partx', '--add', '--nr', str(number), disk])
+    device = part_device(disk, number)
+    if not os.path.exists(device):
+        run(['partx', '--add', '--nr', str(number), disk])
+    if not wait_node(device):
+        return '', f'the kernel does not show {device} yet (next start)'
+    return device, medium
+
+
+def make_fs(device):
+    """A new room's file system, its folders and its number; the label TC_ROOM only once all of it is written."""
+    if not ok(['mkfs.ext4', '-q', '-F', '-m', '0', '-L', tcroom.NEW_LABEL, device]):
+        return False
+    os.makedirs(tcroom.MOUNT, mode=0o700, exist_ok=True)
+    if not ok(['mount', '-t', 'ext4', '-o', 'nosuid,nodev,noexec,noatime', device, tcroom.MOUNT]):
+        return False
+    try:
+        os.chmod(tcroom.MOUNT, 0o700)
+        os.makedirs(os.path.join(tcroom.MOUNT, tcroom.GUEST), mode=0o700, exist_ok=True)
+        info = os.path.join(tcroom.MOUNT, tcroom.INFO)
+        if not tcroom.read_json(info, {}).get('room'):
+            tcroom.write_json(info, {'room': os.urandom(16).hex(), 'made': int(time.time())})
+        run(['sync'])
+    finally:
+        ok(['umount', tcroom.MOUNT])
+    return ok(['e2label', device, tcroom.ROOM_LABEL])
+
+
+def mount(device):
+    done = run(['e2fsck', '-p', device], timeout=900)
+    if done.returncode not in (0, 1):
+        log(f'e2fsck -p on the room: exit {done.returncode}; trying it once more with -y')
+        done = run(['e2fsck', '-y', device], timeout=1800)
+        if done.returncode not in (0, 1):
+            return False
+    os.makedirs(tcroom.MOUNT, mode=0o700, exist_ok=True)
+    if not ok(['mount', '-t', 'ext4', '-o', 'nosuid,nodev,noexec,noatime', device, tcroom.MOUNT]):
+        return False
+    os.chmod(tcroom.MOUNT, 0o700)
+    return True
+
+
+def start():
+    if os.path.ismount(tcroom.MOUNT):
+        return 0
+    facts = device_facts()
+    status = {'room': False, 'medium': '', 'why': '', 'at': int(time.time())}
+    try:
+        if not facts.get('disk'):
+            status['why'] = 'the device this start came from is not known'
+        else:
+            device, medium = find_or_make(facts)
+            if not device:
+                status['why'] = medium
+            else:
+                status['medium'] = medium
+                label = fs_label(device)
+                if label != tcroom.ROOM_LABEL:
+                    # never finished (or never begun): nothing can be in it yet
+                    log(f'{device}: making the room\'s file system (label {label or "none"} until now)')
+                    if not make_fs(device):
+                        status['why'] = 'the room\'s file system could not be made'
+                if not status['why']:
+                    if not mount(device):
+                        status['why'] = 'the room could not be checked or mounted (kept as it is; nothing is kept)'
+                    else:
+                        room = tcroom.Room(medium=medium)
+                        gone = room.clean_unfinished()
+                        if gone:
+                            log(f'{len(gone)} unfinished box(es) removed')
+                        status.update(room=room.ready(), mb=room.room_mb(), share_mb=room.share_mb(),
+                                      boxes=len(room.boxes()), free_mb=room.free_mb())
+                        if not status['room']:
+                            status['why'] = 'the room has no number'
+    except Exception as exc:   # noqa: BLE001 - never stops the start
+        status['why'] = f'{exc.__class__.__name__}: {exc}'
+    log('room: ' + (f"{status.get('mb')} MB on the {status['medium']}, Guest's share {status.get('share_mb')} MB, "
+                    f"{status.get('boxes')} box(es)" if status['room'] else 'none: ' + status['why']))
+    tcroom.write_status(status)
+    return 0
+
+
+def stop():
+    if os.path.ismount(tcroom.MOUNT):
+        run(['sync'])
+        if not ok(['umount', tcroom.MOUNT]):
+            ok(['umount', '-l', tcroom.MOUNT])
+    return 0
+
+
+# ---------- contract section 5: `boxes` ----------
+
+def post(origin, name, body, timeout=15):
+    request = urllib.request.Request(origin + API + name, data=json.dumps(body).encode('utf-8'), method='POST',
+                                     headers={'Content-Type': 'application/json', 'Accept': 'application/json'})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as answer:
+            data = json.loads(answer.read(262144).decode('utf-8') or '{}')
+    except urllib.error.HTTPError as exc:
+        try:
+            data = json.loads(exc.read(65536).decode('utf-8') or '{}')
+        except (OSError, ValueError):
+            return None
+    except (OSError, ValueError):
+        return None
+    message = data.get('message', data) if isinstance(data, dict) else None
+    return message if isinstance(message, dict) else None
+
+
+def report():
+    if not tcroom.status().get('room') or not os.path.ismount(tcroom.MOUNT):
+        log('report: no room')
+        return 0
+    import tcproof
+    import tcsession
+    origin = tcproof.site(tcsession.desk_origin())
+    device = tcproof.node_device()
+    room = tcroom.Room(medium=tcroom.status().get('medium') or 'stick')
+    if not origin or not device or not room.ready():
+        log('report: no server address or device name yet')
+        return 0
+    if not room.belongs_to(origin):
+        log('report: the room belongs to another server address; nothing reported, nothing deleted')
+        return 0
+    at = int(time.time())
+    for _attempt in range(2):
+        with tcroom.locked():
+            text = tcroom.report_text(room.boxes())
+        try:
+            signed = tcproof.sign_with_session_key(tcroom.boxes_signed_text(origin, device, room.number(), at, text))
+        except tcproof.Refused as exc:
+            log(f'report: not sent ({exc.code}: the session key is not counted yet)')
+            return 0
+        answer = post(origin, 'boxes', {'device': device, 'room': room.number(), 'at': at, 'boxes': text,
+                                         'key': signed['key'], 'signature': signed['signature']})
+        if isinstance(answer, dict) and answer.get('ok') is False and answer.get('code') == 'clock' \
+                and isinstance(answer.get('now'), int) and not isinstance(answer.get('now'), bool):
+            at = answer['now']
+            continue
+        break
+    if not tcroom.answer_ok(answer):
+        log('report: no answer with both lists; nothing deleted')
+        return 0
+    with tcroom.locked():
+        gone = room.take_answer(answer)
+    log(f"report: {len(answer['delete'])} to delete, {len(answer['unknown'])} unknown; {len(gone)} deleted now")
+    return 0
+
+
+def main(argv):
+    command = argv[1] if len(argv) > 1 else ''
+    if command == 'start':
+        return start()
+    if command == 'stop':
+        return stop()
+    if command == 'report':
+        return report()
+    if command == 'status':
+        print(json.dumps(tcroom.status(), indent=2))
+        return 0
+    print('usage: thinclient-room start|stop|report|status', file=sys.stderr)
+    return 2
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

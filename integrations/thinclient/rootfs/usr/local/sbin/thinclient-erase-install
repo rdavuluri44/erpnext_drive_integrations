@@ -563,7 +563,7 @@ def main():
             say('Everything on the disk you choose is erased: Windows or Linux, programs, files. Back it up first.')
             say('Written: a fresh thin client of this version. Never written: the stick\'s approval, private-network '
                 'identity, saved Wi-Fi, settings or enrolment. ' + ms.first_start_text('the PC', ms.universal()))
-            need = ms.total_mb(info['install_mb']) * ms.MIB
+            need = ms.need_bytes(info['install_mb'], 'disk')   # item 203: 4 GB slots on a PC's own disk
             dev = choose_disk(block_devices(), sources, need)
             if dev is None:
                 say('Stopped. Nothing was changed.')
