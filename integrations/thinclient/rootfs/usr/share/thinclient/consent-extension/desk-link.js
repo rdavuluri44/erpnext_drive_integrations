@@ -27,6 +27,10 @@
 //       after Ctrl+` or Ctrl+Tab, whatever page had the keyboard) or, for the arrows, Enter and Esc with Ctrl held
 //       meanwhile, "left", "right", "up", "down", "enter", "cancel"; each only when the Desk's can has "keys-1228". When
 //       it has, this script tells the background, which then takes those keys from the pages (desk-keys.js).
+//   28 December 2026 (tcabove.py): when the Desk's hello names "over-1228" (it shows its popups over the Web window in a
+//       window of their own, asking first), this script tells the background, so Ctrl+` in the Web window no longer
+//       hides it: the Desk decides (a popup over it, or another app). Told at every hello, so a Desk without it is told
+//       false.
 // A message counts only when it comes from this window (event.source) and from the Desk's origin (event.origin).
 // Written with AI assistance (Claude).
 (() => {
@@ -54,6 +58,7 @@
     if (d.type === 'hello' && Array.isArray(d.can)) {
       can = d.can.filter((x) => typeof x === 'string').slice(0, 50);
       chrome.runtime.sendMessage({type: 'desk-can', words: can.includes('keys-1228')}, () => void chrome.runtime.lastError);
+      chrome.runtime.sendMessage({type: 'desk-over', on: can.includes('over-1228')}, () => void chrome.runtime.lastError);
     } else if (d.type === 'open-link' && typeof d.ok === 'boolean') {
       const answer = waiting.shift();
       if (answer) answer(d.ok, true);

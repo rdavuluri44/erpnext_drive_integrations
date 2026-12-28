@@ -1486,6 +1486,73 @@ clients: sway's renderer on their graphics (the virtual PC uses the processor), 
 
 Tests: `tests/test_thinclient_web.py`, `tests/test_thinclient_sway.py`; the Desk's side `tests/test_desk_web_app.py`.
 
+### A Desk popup over the Web window, without the flip (28 December 2026)
+
+The owner's points of 28 December 2026 ("whatever we agree here also goes to tc"; "build all of it, with picture B"):
+Alt+Space (the Desk's command box), the app popup (Ctrl+`) and the tabs popup (Ctrl+Tab) show over the Web window
+without the screen flipping to the Desk. The website stays drawn in place below, gets no key and no click meanwhile, a
+click outside the popup closes it, and the thin client goes back by itself when the Desk does not finish it. The
+Windows client does it in one window (its interface line 3, `over-web`); the thin client has two Chromium windows under
+sway, so it does it this way:
+
+**Workflow.**
+1. The Desk (its hello names `over-1228`, and the thin client's `can` has `over-1228`) asks before it shows a popup
+   while the Web window is in front: `window.postMessage({type: 'thinclient-over-ask', id, on: true, box: {x, y, width,
+   height}}, location.origin)`, the popup's box in CSS pixels of its page.
+2. The answer comes back as `{type: 'thinclient-over', id, ok: true}`, or `{..., ok: false, code: 'not_now'}` (no Web
+   window in front, the screen locked, no Web app, the layer could not be put up). On `not_now` the Desk does what it did
+   before: it hides the Web window (`POST /web/hide`) and shows the popup in its own page.
+3. After `ok`, within 3 seconds, the Desk opens one same-origin window, `window.open('', name, 'popup,width=W,height=H')`
+   (about:blank), and draws only the popup into it, with its keys. The thin client floats it at the box above the Web
+   window and gives it the keyboard.
+4. The popup ends: the Desk closes its window (Esc, a choice) and posts `{type: 'thinclient-over-ask', id, on: false}`;
+   or the thin client ends it by itself (a click or touch outside the popup, another window takes the keyboard such as
+   the Desk bar clicked or the lock, the Web window hidden or ended, the Desk's page loading again, no window within 3
+   seconds) and closes the popup's window: the Desk sees its window close and treats it as a cancel (no switch). No other
+   message comes back.
+5. With `over-1228` in the Desk's hello, Ctrl+` in the Web window no longer hides it: the Desk is told (`app-next`) and
+   decides (a popup over the Web window, or another app, which hides it as before). A Desk without it keeps the old way.
+
+**Logic.**
+- Chromium on Wayland draws a page's transparent background on the window's own white, so the Desk's whole window cannot
+  lie over the Web window (checked: no supported way found). A still picture of the Web window was set aside: the Web
+  window's security context forbids screen capture, the image has no capture tool, and a picture of an outside site
+  inside the ERP's page would hand that site's contents to the ERP's page. Moving or resizing the Desk's own window was
+  set aside: its frames reflow and the Desk bar goes.
+- So the popup has a window of its own, the first new kiosk window after the ask (never the Desk's window, never a window
+  found when the watch reconnects), floating at the box: sway draws a focused floating window above the other floating
+  windows, so it lies above the Web window, which keeps its place and its pages but loses the keyboard.
+- The clicks: a layer of our own on sway's "top" layer over the Web window's area (below the Desk bar), drawn all
+  see-through, whose input region is that area less the popup's box. A click or touch on it reaches no website and ends
+  the popup; inside the box the clicks fall through to the popup's window. It never takes the keyboard. It binds no
+  screen capture and holds nothing of any page. With sway 1.9 or later it asks for the ordinary arrow as the pointer's
+  picture over it (cursor-shape protocol), else the pointer may show no picture there.
+- The Desk opens that window after a key pressed in the Web window, which Chromium's pop-up blocker would refuse (no
+  click or key in the Desk's own page): the kiosk policy `PopupsAllowedForUrls` lists the Desk's own origin, only when
+  the Web app has sites. Every other page keeps the blocker.
+- No new text a person reads: the layer draws nothing; the popup is the Desk's.
+
+**Code.** `tcabove.py` (the capability `over-1228`, the box's check, thinclient-web-ctl's side of the layer:
+`READY_SECONDS` 1.0, `RESPAWN_SECONDS` 10); `thinclient-web-over` (the layer, as the kiosk user, on sway's main socket;
+it uses thinclient-web-mark's Wayland connection); `tcwindow.py` (`over_begin`, `over_claim`, `over_event`, `over_end`;
+`OVER_WAIT_SECONDS` 3, `OVER_MIN` 20 of sway's pixels); `thinclient-web-ctl` (requests `over` {on, box} answered
+{over: true|false}, and `desk-over` {on}); `thinclient-consent-host` (`over` answered {type: 'over', ok, code?};
+`desk-over`; `can`); the consent extension's `content.js` (the page's asks; the box times devicePixelRatio),
+`background.js` (the Desk's top frame only; a new document in its tab ends it) and `desk-link.js` (the hello's
+`over-1228`); `tcsettings.chromium_policy` (`PopupsAllowedForUrls`). No setting. Tests:
+`tests/test_thinclient_web_over.py`.
+
+**What needs a real screen (the virtual PC or a PC; not covered by the unit tests):** with the Web window in front and a
+Desk that names `over-1228`: (1) the popup's window appears at its box above the website with no browser bar, title bar
+or border, and the website stays drawn; (2) typing and the arrows go to the popup, nothing to the website; (3) a click on
+the website closes the popup and the website gets no click; a click in the popup works; a click on the Desk bar closes
+it and works on the bar; (4) Ctrl+` held then let go: the Desk hears the release in the popup's window (the
+consent extension's `desk-keys.js` there, or the Desk's own keyup); (5) the pointer keeps its arrow over the website
+meanwhile; (6) Esc closes it and the website has the keyboard again; (7) the journal shows "over: ..." lines only, with no
+address.
+
+**Setup checklist.** Nothing to set.
+
 ## 8. The Universal Client: one image for every company (P235)
 
 The owner, 13 December 2026: one thin-client image for every company, enrolled at its first start, built "along with"

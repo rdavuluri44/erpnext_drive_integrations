@@ -251,6 +251,18 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     });
     return true;   // the answer comes later
   }
+  if (msg && msg.type === 'desk-over') {
+    // 28 December 2026 (tcabove.py): the Desk's hello named "over-1228" or not (desk-link.js), from the Desk's own page
+    // and its top frame only; to the helper and so to thinclient-web-ctl (Ctrl+` in the Web window then leaves it shown).
+    let origin = sender.origin || '';
+    try { origin = origin || new URL(sender.url).origin; } catch (e) { origin = ''; }
+    deskReady.then(() => {
+      if (port && deskOrigin && origin === deskOrigin && sender.frameId === 0 && typeof msg.on === 'boolean') {
+        port.postMessage({type: 'desk-over', on: msg.on});
+      }
+    });
+    return;
+  }
   if (msg && msg.type === 'tc-name') {
     // The session lock: the Desk's full name and user, from the Desk's own page only (the same check as the token's).
     let origin = sender.origin || '';
@@ -351,6 +363,7 @@ function withinThree(tabId) {
 const shown = new Set();
 chrome.webNavigation.onCommitted.addListener((e) => {
   if (e.frameId === 0) supportGone(e.tabId);   // Get help: a new document in the Desk's tab, whatever its address
+  if (e.frameId === 0) overGone(e.tabId);      // 28 December 2026: a popup over the Web window ends with its page
   if (e.frameId === 0 && lastLook && lastLook.tab === e.tabId) lastLook = null;   // P198
   if (e.frameId !== 0 || !/^https?:/.test(e.url || '')) return;
   shown.delete(e.tabId);
@@ -366,9 +379,7 @@ function overGone(tabId) {
   overWaiters.push(() => {});
   port.postMessage({type: 'over', on: false});
 }
-chrome.webNavigation.onCommitted.addListener((e) => { if (e.frameId === 0) overGone(e.tabId); });
-chrome.tabs.onRemoved.addListener((tabId) => overGone(tabId));
-chrome.tabs.onRemoved.addListener((tabId) => { if (lastLook && lastLook.tab === tabId) lastLook = null; supportGone(tabId); shown.delete(tabId); backs.delete(tabId); leftAlone.delete(tabId); });
+chrome.tabs.onRemoved.addListener((tabId) => { if (lastLook && lastLook.tab === tabId) lastLook = null; supportGone(tabId); overGone(tabId); shown.delete(tabId); backs.delete(tabId); leftAlone.delete(tabId); });
 
 // The Desk's own window: the kiosk's first (its lowest id) ordinary or app window. Pop-ups (print view, sign-in) and
 // later windows are windows the Desk opened.

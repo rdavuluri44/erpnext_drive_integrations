@@ -657,6 +657,21 @@ class WebCtlOver(unittest.TestCase):
         self.assertEqual(self.window.ends[-1], 'wipe')
         self.assertEqual(self.system.overs[0].returncode, -15, 'the layer program ends with the Web browser')
 
+    def test_ctrl_backtick_leaves_the_web_window_when_the_desk_does_popups_over_it(self):
+        told = []
+        self.ctl.keys.tell = told.append
+        self.ctl.show()
+        self.assertTrue(self.ctl.switch_to_desk())
+        self.assertEqual((self.window.front, told, self.ctl.switched), ('desk', ['app-next'], 1), 'an older Desk: as before')
+        self.ctl.show()
+        self.ctl.dispatch(self.system.kiosk.pw_uid, {'verb': 'desk-over', 'args': {'on': True}}, None)
+        self.assertTrue(self.ctl.switch_to_desk())
+        self.assertEqual((self.window.front, told, self.ctl.switched), ('web', ['app-next'] * 2, 1), 'the Desk decides')
+        self.ctl.dispatch(0, {'verb': 'kiosk-start', 'args': {}}, None)
+        self.assertFalse(self.ctl.desk_over, 'a new Desk page says it again')
+        self.ctl.dispatch(self.system.kiosk.pw_uid, {'verb': 'desk-over', 'args': {'on': 'yes'}}, None)
+        self.assertFalse(self.ctl.desk_over)
+
     def test_a_wrong_request_is_refused(self):
         self.ctl.show()
         for args in ({'on': 'yes'}, {'on': True}, {'on': True, 'box': [1, 2, 3]}, {'on': True, 'box': [0, 0, 0, 9]}):
@@ -692,6 +707,13 @@ class Host(unittest.TestCase):
         def down(verb, args):
             raise host_mod.tcweb.CtlError('not-running', 'no service', 503)
         self.assertEqual(host_mod.over_answer({'on': True, 'box': [1, 2, 300, 200]}, down), not_now)
+
+
+    def test_the_desks_hello_goes_on(self):
+        calls = []
+        self.assertTrue(host_mod.desk_over({'type': 'desk-over', 'on': True}, lambda v, a: calls.append((v, a))))
+        self.assertFalse(host_mod.desk_over({'type': 'desk-over', 'on': 1}, lambda v, a: calls.append((v, a))))
+        self.assertEqual(calls, [('desk-over', {'on': True})])
 
 
 class Policy(unittest.TestCase):
@@ -846,6 +868,13 @@ class BackgroundRoute(unittest.TestCase):
                       "page({type: 'over', on: true, box: [1, 2, 3]})")
         self.assertEqual(out['native'], [])
         self.assertEqual(out['replies'], [None, None, None, {'ok': False, 'code': 'not_now'}])
+
+    def test_the_desks_hello_from_its_top_frame_only(self):
+        out = self.bg("page({type: 'desk-over', on: true})", "page({type: 'desk-over', on: true}, {frameId: 1})",
+                      "page({type: 'desk-over', on: 'yes'})",
+                      "page({type: 'desk-over', on: true}, {origin: 'https://files.example.com', url: 'https://files.example.com/'})",
+                      "page({type: 'desk-over', on: false})")
+        self.assertEqual(out['native'], [{'type': 'desk-over', 'on': True}, {'type': 'desk-over', 'on': False}])
 
     def test_the_desks_page_loading_again_or_closing_ends_it(self):
         out = self.bg("page({type: 'over', on: true, box: [1, 2, 300, 200]})", "gate({type: 'over', ok: true})",

@@ -54,7 +54,8 @@ The Desk's popups over the Web window (28 December 2026; tcabove.py): "over" {on
 screen's pixels relative to the Desk's page) or {on: false}, from the Desk's own page and its top frame only (the
 extension checks), goes to thinclient-web-ctl (its request "over") and comes back as {"type": "over", "ok": true} or
 {"type": "over", "ok": false, "code": "not_now"}; a Web app service that is not there is "not_now". "can" carries
-"over-1228" (tcabove.CAPABILITY).
+"over-1228" (tcabove.CAPABILITY). "desk-over" {on}: whether the Desk's hello named "over-1228" (it shows its popups
+over the Web window itself), to thinclient-web-ctl's request "desk-over"; nothing comes back.
 The Desk's keys over the two windows (P198, the owner's points of 28 December 2026; the Windows client's CONTRACT lines 1
 and 2 of that day): this helper listens to thinclient-web-ctl's request "keys" (its socket, the kiosk user's group) and
 hands each key to the extension as {"type": "desk-key", "key": "app-next" | "ctrl-up"}: Ctrl+` pressed in a Web window
@@ -270,6 +271,18 @@ def over_answer(msg, call=None):
     return not_now
 
 
+def desk_over(msg, call=None):
+    """28 December 2026: the Desk's hello named "over-1228" or not, for thinclient-web-ctl. True when it took it."""
+    if not isinstance(msg.get('on'), bool):
+        return False
+    call = call or (lambda verb, a: tcweb.Client().call(verb, a))
+    try:
+        call('desk-over', {'on': msg['on']})
+    except (tcweb.CtlError, OSError):
+        return False
+    return True
+
+
 def lock_answer(call=None):
     """P198: Lock in the person's menu, as Win+L (thinclient-lock "now")."""
     call = call or (lambda verb, args: tcweb.Client(LOCK_SOCK).call(verb, args)[0])
@@ -483,6 +496,8 @@ def main():
             write_native(out, volume_answer(msg), lock)
         elif isinstance(msg, dict) and msg.get('type') == 'over':      # 28 December 2026: a Desk popup over the Web window
             write_native(out, over_answer(msg), lock)
+        elif isinstance(msg, dict) and msg.get('type') == 'desk-over':   # 28 December 2026: the Desk can do it
+            desk_over(msg)
         elif isinstance(msg, dict) and msg.get('type') == 'lock':      # P198: Lock in the person's menu
             write_native(out, lock_answer(), lock)
         elif isinstance(msg, dict) and msg.get('type') == 'switch-off':   # P198: Switch off in the person's menu

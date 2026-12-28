@@ -491,6 +491,10 @@ class Ctl:
         # website, and the window side's end of a popup (its window closed, another window took the keyboard, ...)
         self.over_layer = tcabove.Catcher(getattr(system, 'spawn_over', None), on_outside=self.over_outside)
         self.window.on_over_end = self.over_ended
+        # whether the Desk's page shows its popups over the Web window itself (its hello named "over-1228"): then Ctrl+`
+        # in a Web window leaves the Web window shown and the Desk decides; False until the Desk says so, and at every
+        # kiosk start
+        self.desk_over = False
 
     def _reset(self):
         self.ledger = {}            # id -> {'name', 'ino', 'mtime_ns', 'kind' ('in' or 'download'), 'size', 'time',
@@ -833,6 +837,11 @@ class Ctl:
         with self.lock:
             if not self.browser:
                 return False
+            if self.desk_over:
+                # 28 December 2026 (tcabove.py): the Desk shows its popup over the Web window, or hides it itself
+                self.keys.tell('app-next')
+                log('switch: Ctrl+` in the Web window: told to the Desk, the Web window stays')
+                return True
             self.window.show_desk()
             self.switched += 1
         self.keys.tell('app-next')          # 28 December 2026: the Desk hears the press at once (after the hiding)
@@ -1052,6 +1061,9 @@ class Ctl:
             return {}, None
         if verb == 'over':          # 28 December 2026: a Desk popup over the Web window (the consent extension)
             return self.over(args.get('on'), args.get('box')), None
+        if verb == 'desk-over':     # 28 December 2026: the Desk's hello named "over-1228" (or not)
+            self.desk_over = args.get('on') is True
+            return {}, None
         if verb == 'seat':
             return self.seat(args.get('idle'), args.get('seconds', 0)), None
         if verb == 'look':          # P198: the person's colour, from the Desk's own page (the consent extension)
@@ -1060,6 +1072,7 @@ class Ctl:
             self.forget_look()
             if verb == 'kiosk-start':
                 self.mark.forget()
+                self.desk_over = False      # a new Desk page says it again
             self.wipe()
             if verb == 'kiosk-start':
                 self.rotate_token()
