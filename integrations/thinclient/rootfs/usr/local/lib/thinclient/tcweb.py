@@ -162,7 +162,7 @@ class Client:
             sock.connect(self.path)
         except OSError:
             sock.close()
-            raise CtlError('not-running', 'the Web app is not running on this thin client', 503) from None
+            raise CtlError('not-running', 'the Browser is not running on this thin client', 503) from None
         send_header(sock, {'verb': verb, 'args': args or {}, 'size': size})
         left = size
         while left > 0:
@@ -177,7 +177,7 @@ class Client:
         except CtlError:
             stream.close()
             sock.close()
-            raise CtlError('not-running', 'the Web app did not answer', 503) from None
+            raise CtlError('not-running', 'the Browser did not answer', 503) from None
         if not header.get('ok'):
             stream.close()
             sock.close()

@@ -433,7 +433,7 @@ class Ctl:
         w = self.settings()
         sys_ = self.system
         if not sys_.mount_tmpfs(self.session, w['memory_max_mb']):
-            raise CtlError('failed', 'the Web app could not prepare its folder', 500)
+            raise CtlError('failed', 'the Browser could not prepare its folder', 500)
         for sub, mode in (('profile', 0o700), ('run', 0o700)):
             path = os.path.join(self.session, sub)
             os.makedirs(path, mode=mode, exist_ok=True)
@@ -450,13 +450,13 @@ class Ctl:
         if not sys_.mount_tmpfs(self.files_dir, w['handover_mb'], self.web_uid, self.web_gid, '0700') or \
                 not sys_.firewall(w['ports']):
             self.wipe(show_desk=False)      # never a half-made session, and never the browser without its firewall
-            raise CtlError('failed', 'the Web app could not prepare its folder or its firewall rule', 500)
+            raise CtlError('failed', 'the Browser could not prepare its folder or its firewall rule', 500)
         try:
             self.sandbox = self.window.sandbox_socket(os.path.join(wl, 'wayland-web'), self.web_gid)
         except tcwindow.NotAvailable as exc:
             log(f'the Web window could not be prepared: {exc}')
             self.wipe(show_desk=False)      # never the Web browser on the Desk's own Wayland socket
-            raise CtlError('failed', 'the Web window could not be prepared', 500)
+            raise CtlError('failed', 'the Browser window could not be prepared', 500)
         self.last_input = self.clock()
 
     # ---------- the person's colour (P198) ----------
@@ -632,11 +632,11 @@ class Ctl:
         """A file from Drive into the Web browser's folder: never over a file already there, never a link."""
         clean = tcweb.safe_name(name)
         if clean is None:
-            raise CtlError('bad-name', 'not a file name the Web app accepts', 400)
+            raise CtlError('bad-name', 'not a file name the Browser accepts', 400)
         if not isinstance(size, int) or size < 0:
             raise CtlError('bad-request', 'the size is missing', 400)
         if size > tcweb.HANDOVER_MAX:
-            raise CtlError('too-large', 'files over 100 MB cannot be handed to the Web app', 413)
+            raise CtlError('too-large', 'files over 100 MB cannot be handed to the Browser', 413)
         with self.lock:
             self.ensure_session()
             self.scan()
@@ -761,7 +761,7 @@ class Ctl:
         and show it under the Desk bar. top: the Desk bar's height in the screen's pixels, as the Desk measured it
         (tcwindow keeps the last one; out of range: clamped)."""
         if not self.available():
-            raise CtlError('not-available', 'the Web app is not available on this thin client', 409)
+            raise CtlError('not-available', 'the Browser is not available on this thin client', 409)
         url = self.site_url(site) if site else None
         with self.lock:
             self.ensure_session()
@@ -773,7 +773,7 @@ class Ctl:
             else:
                 self._write_env(tcsettings.WEB_STRIP + (f'#open={site}' if site else ''))
                 if not self.system.start_unit():
-                    raise CtlError('failed', 'the Web browser did not start', 500)
+                    raise CtlError('failed', 'the Browser did not start', 500)
                 self.browser = True
             self.window.show_web(top)
             self.mark_top = self.web_area_top()
@@ -956,7 +956,7 @@ def make_handler(ctl, allowed_uids):
             except Exception as exc:   # a failure must answer, never hang the Desk
                 log(f'request failed: {type(exc).__name__}')
                 tcweb.send_header(self.request, {'ok': False, 'status': 500, 'error': 'failed',
-                                                 'message': 'the Web app could not do this'})
+                                                 'message': 'the Browser could not do this'})
                 return
             tcweb.send_header(self.request, {'ok': True, **answer})
             if stream is not None:

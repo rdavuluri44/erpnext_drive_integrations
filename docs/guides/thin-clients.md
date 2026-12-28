@@ -1224,6 +1224,12 @@ Drive's "Use in the web browser") has its own guide; this part is what the thin 
   bar, like any other app; it has no bar or buttons of its own. The
   Desk bar stays visible and clickable: another app hides the Web window, which keeps its pages, and "Web" shows it
   again as it was.
+- **Its name, "Browser" (owner, 28 December 2026: "lets call this browser app, not web app"; "remove 'Web' above the
+  tiles"):** wherever a person reads the app's name on the thin client it says "Browser": the messages the helper
+  gives the Desk to show (`thinclient-web-ctl`, `thinclient-web-helper`, `tcweb.py`: "the Browser did not start", "files
+  over 100 MB cannot be handed to the Browser", ...) and the extension's name. The tiles have no heading above them.
+  Code names, file names, settings keys and log lines keep "web" (`tcweb`, `web.sites`, "the Web app is ready" in
+  the log); this guide keeps calling it the Web app. The Desk's own button and menus are the Desk's texts.
 - **Tabs (P257):** the top of the Web window is a row of tabs, like the Desk bar: the grid icon (no word since 15 December
   2026, owner: drop "Sites", keep the icon; the name stays as the tooltip) for the tiles of every allowed
   site), then one tab per open site with its icon and name and an ×. A tile, or a site in the Desk's Web menu, opens

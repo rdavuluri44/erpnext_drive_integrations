@@ -274,9 +274,9 @@ class Handler(BaseHTTPRequestHandler):
                 name = (parse_qs(split.query).get('name') or [''])[0]
                 length = self._length()
                 if tcweb.safe_name(name) is None:
-                    raise CtlError('bad-name', 'not a file name the Web app accepts', 400)
+                    raise CtlError('bad-name', 'not a file name the Browser accepts', 400)
                 if length > tcweb.HANDOVER_MAX:
-                    raise CtlError('too-large', 'files over 100 MB cannot be handed to the Web app', 413)
+                    raise CtlError('too-large', 'files over 100 MB cannot be handed to the Browser', 413)
                 answer, _ = self.ctl.call('handover', {'name': name}, body=self.rfile, size=length)
                 return self._json(200, {k: answer[k] for k in ('id', 'name', 'size')})
             if path == '/web/show':

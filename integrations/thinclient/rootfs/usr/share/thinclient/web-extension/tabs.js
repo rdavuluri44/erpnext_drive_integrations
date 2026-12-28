@@ -153,13 +153,13 @@
     title();
   }
 
+  // The tiles, without a heading above them (owner, 28 December 2026: "remove 'Web' above the tiles"; the app is called
+  // "Browser" where a person reads its name).
   function renderTiles() {
     tiles.replaceChildren();
-    const h1 = document.createElement('h1');
-    h1.textContent = 'Web';
     const grid = document.createElement('div');
     grid.className = 'grid';
-    tiles.append(h1, grid);
+    tiles.append(grid);
     if (!(cfg.sites || []).length) {
       const p = document.createElement('p');
       p.className = 'empty';
