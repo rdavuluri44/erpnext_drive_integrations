@@ -45,6 +45,12 @@ HERE = '/run/tc-test'
 EVENTS = HERE + '/events.jsonl'
 CERT, KEY = HERE + '/cert.pem', HERE + '/key.pem'
 DESK_HOST = 'desk.tcdesk.example'
+DESK_REAL = HERE + '/desk-real.html'
+# An app's upload button for the dialog cases: the title says what came back (picked N / cancel).
+UPLOAD_PAGE = """<!doctype html><meta charset=utf-8><title>Upload</title><body style="font:20px sans-serif">
+<p>Upload stand-in</p><input type=file id=f style="font-size:20px">
+<script>f.onchange = () => { document.title = 'Upload picked ' + f.files.length + ' ' + (f.files[0] || {}).name; };
+f.oncancel = () => { document.title = 'Upload cancel'; };</script>"""
 LETTERS = 'abcdefgh'
 NAMES = ['Site Alpha', 'Site Bravo', 'Site Charlie', 'Site Delta', 'Site Echo', 'Site Foxtrot', 'Site Golf',
          'Site Hotel']
@@ -174,8 +180,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         host = (self.headers.get('Host') or '').split(':')[0]
         path = self.path.split('?', 1)[0].split('#', 1)[0]      # the Desk's start address carries a marker query
+        if host == DESK_HOST and path == '/' and os.path.exists(DESK_REAL):
+            return self._send(200, open(DESK_REAL, encoding='utf-8').read())     # our real Desk page (tcend_try render)
         if host == DESK_HOST and path == '/':
             return self._send(200, DESK_PAGE % {'word': FIND_WORD, 'can': json.dumps(DESK_CAN)})
+        if path == '/upload':
+            return self._send(200, UPLOAD_PAGE)
         if path in ('/', '/p1', '/p2'):
             title = host + (' page 2' if path == '/p2' else '')
             return self._send(200, PAGE % {'title': title, 'word': FIND_WORD})
