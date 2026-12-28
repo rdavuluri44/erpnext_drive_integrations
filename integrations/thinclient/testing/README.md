@@ -145,6 +145,8 @@ Browser on `home` as the Desk does. Keys go in through QMP (pressed and let go o
 | `browser over click-outside` | a click on the website closes the popup's window and reaches no site (~5 s) |
 | `browser over end` | the Desk closes its popup window: gone, the website has the keyboard again (~10 s) |
 | `browser ctrl-up` | in the Desk window: with Ctrl+` held the arrows come to the Desk as words, one `ctrl-up` when Ctrl is let go; once after Ctrl+Tab too (~10 s) |
+| `browser desk-tabs WHERE` | P369: the Desk names `tab-keys-1228`; Ctrl+Tab / Ctrl+Shift+Tab with the keyboard in the Desk page, another site's frame, a sandboxed text frame (a mail's text) or a sandboxed frame of the Desk's address: the Desk hears `tab-next` / `tab-previous` once per press (quick and held), the words and one `ctrl-up` after; no page gets the key. `LOOK` on an image from before P369 (~60 s) |
+| `browser desk-tabs old-desk` | a Desk page without `tab-keys-1228`: Ctrl+Tab reaches the page as before (~10 s) |
 | `browser mark` | the name over the Browser as picture B: no mail address, strength 1, the tile's size from the agreed numbers (~5 s) |
 | `browser key WINDOW KEY` | the Desk window and the Browser: Ctrl+F shows the find bar and Esc closes it; Ctrl+plus, Ctrl+0, Ctrl+minus zoom; Ctrl+P: nothing in the Browser, the print preview or a print job in the Desk window, as the policies say (~100 s for all ten) |
 

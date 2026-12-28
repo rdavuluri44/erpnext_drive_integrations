@@ -38,6 +38,11 @@ Result lines (case "browser"; about 7 minutes in all, one virtual PC with 3 GB):
                            Ctrl is let go; the same once after Ctrl+Tab (~10 s)
   browser mark             the name over the Browser as picture B: no mail address, strength 1, the tile's size
                            from the agreed numbers (~5 s)
+  browser desk-tabs WHERE  P369: with the Desk naming "tab-keys-1228", Ctrl+Tab / Ctrl+Shift+Tab pressed with the
+                           keyboard in the Desk page, another site's frame, a sandboxed text frame (a mail's text) or
+                           a sandboxed frame of the Desk's own address: the Desk hears tab-next / tab-previous once per
+                           press (quick and held), the words and one ctrl-up after; no page gets the key (~60 s)
+  browser desk-tabs old-desk   a Desk page without "tab-keys-1228": Ctrl+Tab reaches the page as before (~10 s)
   browser key WINDOW KEY   in the Desk window and in the Browser: Ctrl+F shows the find bar and Esc closes it,
                            Ctrl+plus, Ctrl+0, Ctrl+minus zoom, Ctrl+P (the Browser: nothing; the Desk: the print
                            preview or a print job, as the policy says) (~100 s for all ten)
@@ -101,6 +106,22 @@ FIND_CLEAR = 'getSelection().removeAllRanges(); document.hasFocus()'
 PRINT_PREVIEW = r'Destination|Save as PDF|Print preview|Pages per sheet'
 
 NEEDS_DESK = 'needs the Desk page'
+TAB_KEYS = 'tab-keys-1228'          # P369: the Desk's hello word for Ctrl+Tab -> tab-next / tab-previous
+TAB_KEYS_FILE = '/usr/share/thinclient/consent-extension/desk-link.js'   # the image has it when this file names it
+# The frames the Desk tab part lays into the Desk stand-in, by where the keyboard is: another site's page, a mail's text
+# (a sandboxed frame without scripts, its text editable) and a frame of the Desk's own address, sandboxed but same-origin.
+DESK_FRAMES = '''(() => {
+  document.querySelectorAll('.tcf').forEach((f) => f.remove());
+  const mk = (id, sandbox, attrs) => { const f = document.createElement('iframe'); f.className = 'tcf'; f.id = id;
+    if (sandbox !== null) f.setAttribute('sandbox', sandbox); Object.assign(f, attrs);
+    f.style.cssText = 'display:block;width:480px;height:120px;margin:6px 40px;border:1px solid #888'; document.body.append(f); };
+  const text = '<p contenteditable style="font:18px sans-serif;min-height:80px;margin:4px">mail text</p>';
+  mk('site', null, {src: %(site)s});
+  mk('mail', '', {srcdoc: text});
+  mk('own', 'allow-same-origin', {srcdoc: text});
+  return true; })()'''
+FRAME_AT = '''(() => { const f = document.getElementById(%s); if (!f) return null; const r = f.getBoundingClientRect();
+  return {x: r.left + 60, y: r.top + 40}; })()'''
 
 
 # ---------------------------------------------------------------------------------------------------- plumbing
@@ -754,6 +775,96 @@ class Browser:
                                      f"after Ctrl+Tab: {', '.join(second) or 'nothing'}",
                                      f'the Desk finishing its switch on it: {NEEDS_DESK}']))
 
+    # ------------------------------------------------------------ 5b the Desk's tabs: Ctrl+Tab to the Desk (P369)
+    def desk_hello(self, port, page, can):
+        js(self.p, port, page, f"window.postMessage({{source: 'desk', type: 'hello', can: {json.dumps(can)}}}, "
+                               "location.origin); true")
+        time.sleep(1.0)
+
+    def desk_tabs(self):
+        """P369 (agreed with the Desk side for this build, 28 December 2026): with the Desk's hello naming
+        tab-keys-1228, Ctrl+Tab and Ctrl+Shift+Tab never reach a page of the Desk's tab, whatever frame has the keyboard,
+        and the Desk hears tab-next / tab-previous once per press; a Desk without the word leaves the key to the page."""
+        p = self.p
+        if 'yes' not in p.sh(f'grep -q {TAB_KEYS} {TAB_KEYS_FILE} && echo yes', 20):
+            self.result('desk-tabs', LOOK, f'this image has no {TAB_KEYS} (its consent extension is from before P369)')
+            return
+        port, page = self.front('desk')
+        site = f'https://{self.site_page(self.sites[0]["id"])}/p1'
+        js(p, port, page, DESK_FRAMES % {'site': json.dumps(site)})
+        wait_js(p, port, page,
+                "document.getElementById('site') && document.getElementById('site').contentWindow ? true : false",
+                lambda v: v is True, 20)
+        time.sleep(3)                                   # the frames' pages and their content scripts
+        can = list(self.h.DESK_CAN)
+        self.desk_hello(port, page, can + [TAB_KEYS])
+        presses = (('quick', ['down:ctrl', 'tap:tab', 'up:ctrl'], ['tab-next', 'ctrl-up']),
+                   ('held', ['down:ctrl', 'down:tab', 'sleep:1.6', 'up:tab', 'sleep:0.3', 'up:ctrl'],
+                    ['tab-next', 'ctrl-up']),
+                   ('shift', ['down:ctrl', 'down:shift', 'tap:tab', 'up:shift', 'up:ctrl'], ['tab-previous', 'ctrl-up']),
+                   ('words', ['down:ctrl', 'tap:tab', 'sleep:0.4', 'tap:right', 'up:ctrl'],
+                    ['tab-next', 'right', 'ctrl-up']))
+        try:
+            for where in ('desk', 'site', 'mail', 'own'):
+                self.desk_tabs_in(port, page, where, presses)
+            self.desk_hello(port, page, can)            # a Desk page from before
+            self.desk_tabs_old(port, page)
+        finally:
+            js(p, port, page, "document.querySelectorAll('.tcf').forEach((f) => f.remove()); true")
+            self.desk_hello(port, page, can)
+
+    def desk_place(self, port, page, where):
+        if where == 'desk':
+            pcj(self.p, 'click', port, page, 600, 30)   # the Desk page's own text, above the frames
+            return True
+        at = js(self.p, port, page, FRAME_AT % json.dumps(where))
+        if not at:
+            return False
+        pcj(self.p, 'click', port, page, at['x'], at['y'])
+        return True
+
+    def desk_tabs_in(self, port, page, where, presses):
+        p, why, heard = self.p, [], []
+        if not self.desk_place(port, page, where):
+            self.result(f'desk-tabs {where}', LOOK, f'harness: no frame {where!r} in the Desk stand-in')
+            return
+        time.sleep(1.0)
+        for name, keys, want in presses:
+            m = ev_mark(p)
+            p.key_events(keys + ['sleep:1.2'])
+            evs, _ = events_since(p, m)
+            got = self.desk_words(evs)
+            seen = [e for e in evs if e.get('key') == 'Tab' and (e.get('kind') == 'key' or
+                                                                (e.get('kind') == 'desk' and e.get('type') == 'keydown'))]
+            heard.append(f"{name}: {', '.join(got) or 'nothing'}")
+            if got != want:
+                why.append(f'{name}: the Desk heard {got}, wanted {want}')
+            if seen:
+                why.append(f'{name}: a page got Tab ({len(seen)}x)')
+        p.shot(f'desk-tabs-{where}')
+        sees = 'the site frame and the Desk page record keys' if where in ('desk', 'site') else \
+            'this frame runs no script of its own, so its page cannot be asked'
+        self.result(f'desk-tabs {where}', FAIL if why else PASS,
+                    '; '.join(why + heard) + f' ({sees}; shots/{self.case}-desk-tabs-{where}.png)')
+
+    def desk_tabs_old(self, port, page):
+        p, why = self.p, []
+        self.desk_place(port, page, 'site')
+        time.sleep(1.0)
+        m = ev_mark(p)
+        p.key_events(['down:ctrl', 'tap:tab', 'up:ctrl', 'sleep:1.2'])
+        evs, _ = events_since(p, m)
+        got = self.desk_words(evs)
+        seen = [e for e in site_keys(evs) if e.get('key') == 'Tab' and e.get('ctrl')]
+        if any(w.startswith('tab-') for w in got):
+            why.append(f'the Desk heard {got}')
+        if not seen:
+            why.append('the site frame did not get Ctrl+Tab' + ('' if self.recording else
+                                                                 " (the sites' recording was not proved)"))
+        self.result('desk-tabs old-desk', FAIL if why else PASS,
+                    '; '.join(why) or f"a Desk without {TAB_KEYS}: the site frame got Ctrl+Tab, the Desk heard "
+                                      f"{', '.join(got) or 'nothing'}")
+
     # ------------------------------------------------------------ 6 the name over the Browser
     def mark(self):
         r = pcj(self.p, 'mark')
@@ -898,7 +1009,8 @@ def browser(run, case, shell_line, kiosk_line):
         for name, fn in (('name', b.name), ('buttons', b.buttons), ('ctrl-tab', b.ctrl_tab),
                          ('ctrl-backquote', b.ctrl_backquote), ('alt-space', b.alt_space), ('alt-home', b.alt_home), ('alt-backquote', b.alt_backquote),
                          ('over', b.over),
-                         ('ctrl-up', b.ctrl_up), ('mark', b.mark), ('keys', b.keys), ('narrow', b.narrow)):
+                         ('ctrl-up', b.ctrl_up), ('desk-tabs', b.desk_tabs), ('mark', b.mark), ('keys', b.keys),
+                         ('narrow', b.narrow)):
             b.part(name, fn)
     finally:
         p.off()
