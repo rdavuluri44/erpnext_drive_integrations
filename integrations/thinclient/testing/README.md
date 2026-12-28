@@ -101,6 +101,13 @@ the screen only.
 | `untouched-many` | full | 10 untouched starts on the same stick, the second ended by the power cut |
 | `untouched-release` | full | 2 untouched starts with the add-on taken off: the release files alone. Not run on a test stick (its list is signed with the test key, which only the add-on brings; `addon-off` checks that refusal); runs on a version folder whose stick is signed with the production key |
 | `untouched-gpu` | full | 2 untouched starts with `tc-test-addon-gpu.img` in place of the usual add-on (`test_addon.py build --no-software-render`): the kiosk's renderer is not forced to software. Not run without that file |
+| `later` | quick and full | The stick as a person gets it: `stick-nolist.img` (the same release files with no signed list, so no release mark, no add-on, no test key; the release image starts it "unverified"), never touched by the add-on. The first start, held on the page 150 s so its rewrite of the boot lines is done, then 5 later starts (power key and power cuts): the page each time |
+| `later-addon` | quick and full | The test stick with the add-on laid on for its first start only, as the owner's stick of 28 December 2026: the first start reaches the page; the 2 later ones run without the add-on (the rewrite took it off) and are refused by design. Each refusal must be read on the screen ("Neither version on this stick passed its check"), never only the start line, and the PC must turn itself off within 200 s |
+
+Before 28 December 2026 every case laid the add-on on again before each power-on (`tcpc.inner_addon`), so no round
+ever started a test stick after its first good start had rewritten the boot lines without the add-on; `later` and
+`later-addon` start sticks as they are between starts (`PC.addon = 'keep'`). `tc-round.sh build` writes
+`stick-nolist.img` beside the test stick for `later`.
 
 What QEMU cannot be: Intel graphics (on the laptop i915 takes over from the firmware's screen while the start-up image
 runs), the laptop's own firmware, TPM, I2C touchpad and Wi-Fi, an enrolled PC (the virtual PC has no server to enrol

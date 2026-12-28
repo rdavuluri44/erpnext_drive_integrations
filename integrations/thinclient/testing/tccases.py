@@ -94,6 +94,8 @@ SCREEN = {
     'reset_done': ('Done. The PC restarts now', 'rootfs/usr/local/sbin/thinclient-reset'),
     # a stick's start screen (P313): still on the screen at the deadline of an untouched start = the start hung there
     'start_line': ('Starting the thin client', 'rootfs/usr/local/sbin/thinclient-start-key'),
+    # the image check's refusal when neither version passes (Table 5: "as today")
+    'refused': ('Neither version on this stick passed its check', 'rootfs/usr/lib/live/boot/0031-thinclient-verify'),
 }
 # The erase and install prompts (most advanced first): what to type, or a state word.
 PROMPTS = [('takeout', r'take the stick out', None), ('notdone', r'not done', None), ('done', r'^done\.', None),
@@ -875,6 +877,86 @@ def untouched(run, case):
             p.off()
     status, detail = untouched_verdict(results)
     run.result(case, status, f'hp profile, {starts} start(s): {detail} (shots/{case}-startN.png)')
+
+
+# ---------------------------------------------------------------------------------------------------- later starts
+# 28 December 2026: the stick that hung was a test stick (its list signed with the test key, the add-on on its boot
+# line). Its first good start rewrote the boot lines from the release's own (thinclient-stick-boot), which have no
+# add-on line, so every later start ran the release image alone, which refused the test-signed list; the refusal went
+# to the serial console only and the screen kept the start line until the PC turned off. The rounds never saw it: they
+# lay the add-on on again before every power-on (inner_addon). These cases start a stick as a person gets it: the
+# add-on laid on once at most, never again; no serial port (the hp profile); read from the screen only.
+#   later        the stick with no signed list (tc-round.sh build: NOLIST_STICK; no release mark, no add-on, no test
+#                key): the release image starts it "unverified"; every start, the first and LATER_STARTS after it,
+#                ended by the power key and by power cuts, must reach the page
+#   later-addon  the test stick, the add-on laid on for its first start only: the first start reaches the page, the
+#                later ones are refused by design, and the refusal must be READ on the screen (never only the start
+#                line), and the PC must then turn itself off
+LATER_STARTS = 5            # starts after the first good one (its rewrite of the boot lines comes about 1 min in)
+LATER_ADDON_STARTS = 2
+LATER_GOOD_WAIT = 150       # s on the page at the first start, so the rewrite (stick-good, then stick-boot) is done
+LATER_OFF_DEADLINE = 200    # s from the refusal on the screen to the PC off by itself (0031: 120 s)
+
+
+def later_plan(later):
+    """How each start ends, the first included: the power key, and a power cut at every second later start."""
+    return ['key'] + ['cut' if i % 2 else 'key' for i in range(later)]
+
+
+def later(run, case):
+    """The later starts of a stick as a person gets it (see above)."""
+    if case == 'later' and not os.path.isfile(os.path.join(run.version_dir, tcpc.NOLIST_STICK)):
+        raise tclib.NotRun(f'no {tcpc.NOLIST_STICK} in the version folder (a build from before 28 December 2026)')
+    if case == 'later-addon' and not run.addon:
+        raise tclib.NotRun('no add-on in the version folder')
+    p = _pc(run, case, 'uefi', 'stick', 'win')
+    p.profile = 'hp'
+    if case == 'later':
+        p.stick_file = tcpc.NOLIST_STICK
+        p.addon = 'keep'
+        plan = later_plan(LATER_STARTS)
+    else:
+        plan = later_plan(LATER_ADDON_STARTS)
+    page, line, refused = SCREEN['first_start'][0], SCREEN['start_line'][0], SCREEN['refused'][0]
+    results, bad = [], []
+    try:
+        for n, end in enumerate(plan, 1):
+            if case == 'later-addon':
+                p.addon = 'on' if n == 1 else 'keep'
+            p.start()
+            t0 = time.monotonic()
+            want = page if (case == 'later' or n == 1) else refused
+            got = p.wait_screen_any([want], UNTOUCHED_DEADLINE, f'start{n}', every=5.0)
+            secs = round(time.monotonic() - t0) if got else None
+            if not got:
+                text = p.read_screen(f'start{n}-end')
+                seen = ('only the start screen' if tclib.ocr_match(text, [line])[0]
+                        else ('screen: ' + ' '.join(text.split())[:80]) if text.strip() else 'an empty screen')
+                bad.append(f'start {n}: no "{want}" in {UNTOUCHED_DEADLINE} s ({seen})')
+            results.append(f'start {n}: ' + (f'"{want[:30]}" in {secs} s' if got else 'NOT SHOWN'))
+            if n == 1 and got:
+                time.sleep(LATER_GOOD_WAIT)   # the first good start's rewrite of the boot lines
+            if case == 'later-addon' and n > 1 and got:
+                t1 = time.monotonic()
+                while p.alive() and time.monotonic() - t1 < LATER_OFF_DEADLINE:
+                    time.sleep(5)
+                if p.alive():
+                    bad.append(f'start {n}: still on {LATER_OFF_DEADLINE} s after the refusal')
+                    p.off()
+                else:
+                    results[-1] += f', off by itself after {round(time.monotonic() - t1)} s'
+                continue
+            p.say(results[-1] + f'; then the {"power key" if end == "key" else "power cut"}')
+            if end == 'key':
+                if not p.power_key():
+                    p.say(f'start {n}: the power key did not turn it off in time; the power was cut')
+            else:
+                p.off()
+    finally:
+        if p.alive():
+            p.off()
+    run.result(case, FAIL if bad else PASS, 'hp profile, ' + '; '.join(results)
+               + (' | ' + '; '.join(bad) if bad else '') + f' (shots/{case}-startN.png)')
 
 
 def early(run, case):
@@ -1921,6 +2003,7 @@ CASES = {
     'nokey-stick': (nokey, NEED),
     'nokey-disk': (nokey, NEED),
     **{c: (untouched, NEED) for c in UNTOUCHED_STARTS},
+    'later': (later, NEED), 'later-addon': (later, NEED),
     **{f'menu-{c}': (menu, NEED) for c in MENU_CASES},
     **{c: (early, NEED) for c in ('early-stick-uefi', 'early-stick-bios', 'early-disk-uefi', 'early-disk-bios')},
     'journal-disk': (journal, NEED),
@@ -1952,7 +2035,7 @@ CASES = {
 OWN_MEMORY = {'browser': tcbrowser.MEMORY_MB}
 # The names the tier table uses (tiers.json "cases"), as groups of the cases above.
 GROUPS = {
-    'quick': ['q1-stick-start', 'q2-menu-uefi', 'q3-nokey-disk', 'untouched'],
+    'quick': ['q1-stick-start', 'q2-menu-uefi', 'q3-nokey-disk', 'untouched', 'later', 'later-addon'],
     'untouchedfull': ['untouched-many', 'untouched-release', 'untouched-gpu'],
     'menu': [f'menu-{c}' for c in MENU_CASES] + ['nokey-stick', 'nokey-disk'],
     'early': ['early-stick-uefi', 'early-stick-bios', 'early-disk-uefi', 'early-disk-bios'],
@@ -2004,6 +2087,7 @@ DEFAULT_SECS = {
     'menu-stick-tc-newer': 58, 'menu-stick-tc-same': 55, 'menu-bios-stick-blank': 43, 'menu-bios-stick-mbrwin': 43,
     'menu-bios-disk': 38, 'nokey-stick': 64, 'nokey-disk': 67,
     'untouched': 300, 'untouched-many': 1000, 'untouched-release': 200, 'untouched-gpu': 200,   # estimates (28 Dec)
+    'later': 900, 'later-addon': 900,   # estimates (28 Dec): six starts; three starts with two waits for the switching off
     'early-stick-uefi': 135, 'early-stick-bios': 195, 'early-disk-uefi': 233, 'early-disk-bios': 275,
     'journal-disk': 284, 'journal-stick': 235, 'update': 372, 'install-full': 119, 'bios-install-title': 71,
     'erase-uefi-heading': 165, 'erase-abort': 100, 'install-texts': 66, 'erase-bios': 147,

@@ -132,6 +132,19 @@ build(){   # REF [--fresh-base]
   GNUPGHOME=$TC_GNUPGHOME gpg --batch --export "$TC_GPG_KEY" > "$tv/test-public.gpg"
   python3 -I "$MODULE/test_addon.py" build --test-keyring "$tv/test-public.gpg" --out "$tv/tc-test-addon.img" | sed 's/^/   /'
   addon apply "$tv/stick.img" "$tv/tc-test-addon.img" | sed 's/^/   /'
+  # 28 December 2026: the stick as a person gets it, with nothing of the tests on it (the later-starts case): the same
+  # release files written with no signed list, so no release mark and no add-on; the release image starts it
+  # "unverified" at every start, and its first good start's rewrite of the boot lines changes nothing it needs
+  local N=$TC_WORK/nolist; local nv=$N/$v
+  log "the stick with no signed list (no test part on it)"
+  rm -rf "${nv:?}"; mkdir -p "$nv"
+  for f in "$rel"/*; do case "${f##*/}" in
+    vmlinuz|initrd.img|filesystem.squashfs) ln "$f" "$nv/" 2>/dev/null || cp "$f" "$nv/" ;;
+    *) cp "$f" "$nv/" ;; esac; done
+  (cd "$src" && $L integrations/thinclient/stick_in_container.sh --out "$N" --version "$v" "${raw[@]}") > "$TC_WORK/stick-nolist-$v.log" 2>&1 < /dev/null \
+    || die "stick with no signed list (log $TC_WORK/stick-nolist-$v.log)"
+  fallocate -d "$nv/stick.img" 2>/dev/null || true
+  mv "$nv/stick.img" "$tv/stick-nolist.img"; rm -rf "${nv:?}"
   echo "$rel" > "$tv/release-dir"; cp "$sumsf" "$tv/tested.sha256"
   python3 -I "$MODULE/release_scan.py" compare "$rel" "$sumsf" >/dev/null || die "a test step wrote into the release folder $rel"
   echo "$sha" > "$tv/source-sha"

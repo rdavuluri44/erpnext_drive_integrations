@@ -38,6 +38,8 @@ OVMF_CODE = '/usr/share/OVMF/OVMF_CODE_4M.secboot.fd'
 OVMF_VARS = '/usr/share/OVMF/OVMF_VARS_4M.ms.fd'   # Microsoft's keys enrolled, as a PC ships
 SHELL_MARK = 'Started singletest-shell'             # the test shell (the test add-on's unit) is up
 ADDON_FILE = 'tc-test-addon.img'                    # in the version folder (test_addon.ADDON_NAME; a test checks)
+NOLIST_STICK = 'stick-nolist.img'   # tc-round.sh build: the same release files on a stick with no signed list, no
+#                                     release mark and no add-on (the release image starts it "unverified")
 DESKTOP_ADDON = '/tc-test-addon.img'                # on an office desktop's TC_DATA, next to its slots
 DESKTOP_INITRD = re.compile(r'initrd (/\$tc\w+/initrd\.img)(?! /tc-test-addon\.img)')
 # The "hp" profile (28 December 2026: a stick that hung at its start screen on a laptop with Windows beside it, while
@@ -120,7 +122,10 @@ class PC:
         self.started = False
         self.started_at = time.time()
         self.factor = 1.0   # TC_DEADLINE_FACTOR: every deadline stretched on a loaded machine
-        self.addon = 'on'   # 'on': the test add-on laid on before every power-on; 'off': taken off (release state)
+        self.addon = 'on'   # 'on': the test add-on laid on before every power-on; 'off': taken off (release state);
+        # 'keep': the boot lines left as the stick has them (the add-on laid on once, then kept only as long as the
+        # thin client keeps it: a person's stick between its starts)
+        self.stick_file = ''   # another stick of the version folder, e.g. NOLIST_STICK
         self.heads = 1      # monitors the graphics can drive (2: virtio-vga with two outputs, as a desks PC needs)
         self.profile = ''   # '' the rounds' usual virtual PC; 'hp': shaped like a laptop with Windows beside it
         self.addon_file = ''   # another add-on file of the version folder (e.g. one built --no-software-render)
@@ -139,7 +144,8 @@ class PC:
         p = self.box.inner('start', json.dumps({'run': self.name, 'fw': self.fw, 'boot': self.boot, 'disk': self.disk,
                                                 'extra': self.extra, 'mem': self.memory_mb, 'cpus': self.cpus,
                                                 'stamp': stamp, 'addon': self.addon, 'heads': self.heads,
-                                                'profile': self.profile, 'addon_file': self.addon_file}),
+                                                'profile': self.profile, 'addon_file': self.addon_file,
+                                                'stick_file': self.stick_file}),
                            timeout=300)
         self.addon_report = '; '.join(line for line in p.stdout.splitlines() if line.startswith('test add-on'))
         if self.addon_report:
@@ -571,6 +577,9 @@ def inner_addon(spec, drives):
         return
     addon = open(src, 'rb').read()
     mode = spec.get('addon') or 'on'
+    if mode == 'keep':
+        print('test add-on: the boot lines left as they are (keep)')
+        return
     for role, path in drives:
         print(f'test add-on: {role} {addon_disk(path, mode, addon)}')
 
@@ -610,8 +619,10 @@ def inner_start(spec):
     if boot == 'stick':
         stick = f'/w/disks/stick-{run}.qcow2'
         if not os.path.exists(stick):
-            subprocess.run(['qemu-img', 'create', '-q', '-f', 'qcow2', '-b', '/new/stick.img', '-F', 'raw', stick],
-                           check=True)
+            base = '/new/' + os.path.basename(spec.get('stick_file') or 'stick.img')
+            if not os.path.exists(base):
+                raise SystemExit(f'no {os.path.basename(base)} in the version folder')
+            subprocess.run(['qemu-img', 'create', '-q', '-f', 'qcow2', '-b', base, '-F', 'raw', stick], check=True)
         drives.append(('stick', stick))
     if disk != '-':
         drives.append(('disk', drive_path(disk)))

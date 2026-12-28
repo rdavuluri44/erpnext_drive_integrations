@@ -74,13 +74,15 @@ class TiersTest(unittest.TestCase):
         menu = d('integrations/thinclient/rootfs/usr/local/sbin/thinclient-menu')
         self.assertEqual(menu['tier'], 'quick')
         self.assertEqual(menu['cases'],
-                         ['q1-stick-start', 'q2-menu-uefi', 'q3-nokey-disk', 'untouched', 'menu', 'grub'])
+                         ['q1-stick-start', 'q2-menu-uefi', 'q3-nokey-disk', 'untouched', 'later', 'later-addon', 'menu',
+                          'grub'])
         self.assertIn('windows', d('integrations/thinclient/windows/install-thinclient.ps1')['cases'])
         self.assertIn('installfull', d('integrations/thinclient/linux/install-thinclient.sh')['cases'])
         self.assertEqual(d('integrations/thinclient/rootfs/usr/local/sbin/thinclient-journal')['cases'][-1],
                          'journal')
         self.assertEqual(d('integrations/thinclient/rootfs/usr/local/sbin/thinclient-printers')['cases'],
-                         ['q1-stick-start', 'q2-menu-uefi', 'q3-nokey-disk', 'untouched'])
+                         ['q1-stick-start', 'q2-menu-uefi', 'q3-nokey-disk', 'untouched', 'later',
+                          'later-addon'])
         self.assertEqual(d('integrations/thinclient/rootfs/usr/local/lib/thinclient/tc-verify-slot')['tier'],
                          'full+release')
         self.assertEqual(d('integrations/thinclient/rootfs/usr/lib/live/boot/0031-thinclient-verify')['tier'],
@@ -435,7 +437,8 @@ class CasesTest(unittest.TestCase):
         self.assertEqual(tccases.line_number(text, t['UPDATE'], known), 4)
 
     def test_groups(self):
-        self.assertEqual(tccases.expand(['quick']), ['q1-stick-start', 'q2-menu-uefi', 'q3-nokey-disk', 'untouched'])
+        self.assertEqual(tccases.expand(['quick']), ['q1-stick-start', 'q2-menu-uefi', 'q3-nokey-disk', 'untouched', 'later',
+                          'later-addon'])
         self.assertEqual(len(tccases.expand(tccases.FULL_ORDER)), len(set(tccases.expand(tccases.FULL_ORDER))))
         with self.assertRaises(SystemExit):
             tccases.expand(['nonsense'])
@@ -629,6 +632,37 @@ class CasesTest(unittest.TestCase):
         p = run.pc('untouched', 'untouched', 'uefi', 'stick', '-')
         p.profile, p.addon_file = 'hp', 'tc-test-addon-gpu.img'
         self.assertEqual((p.pc.profile, p.pc.addon_file), ('hp', 'tc-test-addon-gpu.img'))
+
+    def test_later_starts_are_in_every_round(self):
+        # 28 December 2026: a test stick's later starts ran without its add-on and were refused unseen; the rounds
+        # laid the add-on on again before every power-on, so they never started a stick as a person has it
+        quick = tccases.expand(['quick'])
+        self.assertIn('later', quick)
+        self.assertIn('later-addon', quick)
+        for case in ('later', 'later-addon'):
+            self.assertIs(tccases.CASES[case][0], tccases.later)
+        self.assertEqual(tccases.later_plan(0), ['key'])
+        self.assertEqual(tccases.later_plan(5), ['key', 'key', 'cut', 'key', 'cut', 'key'])
+        self.assertGreaterEqual(tccases.LATER_STARTS, 5)
+
+    def test_the_refusal_text_is_the_codes_own(self):
+        text, source = tccases.SCREEN['refused']
+        path = Path(tccases.__file__).resolve().parents[1] / source
+        self.assertIn(text, path.read_text(encoding='utf-8'))
+
+    def test_later_without_the_nolist_stick_or_the_addon_is_not_run(self):
+        run = self.run_with()
+        with self.assertRaises(tclib.NotRun):
+            tccases.later(run, 'later')
+        run.addon = False
+        with self.assertRaises(tclib.NotRun):
+            tccases.later(run, 'later-addon')
+
+    def test_the_stick_choice_and_keep_reach_the_pc(self):
+        run = self.run_with()
+        p = run.pc('later', 'later', 'uefi', 'stick', '-')
+        p.stick_file, p.addon = tccases.tcpc.NOLIST_STICK, 'keep'
+        self.assertEqual((p.pc.stick_file, p.pc.addon), ('stick-nolist.img', 'keep'))
 
     def test_addon_off_is_in_the_full_round_and_needs_the_addon(self):
         self.assertIn('addon-off', tccases.expand(tccases.FULL_ORDER))

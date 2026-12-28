@@ -1,7 +1,7 @@
 {
   "_comment": "Which tests a thin-client change needs, by the files it touches (design P303 4.2). The first match that asks most wins: every touched file is matched against the rows in order and takes the first row it matches; the change needs the most any of its files needs. A file under integrations/thinclient/ that matches no row other than the catch-all takes the full round, and the unit test fails so the pull request adds a row. Patterns are paths from the repository root; ** is any number of folders, * any name part. Written with AI assistance (Claude Code).",
   "needs_order": ["unit", "quick", "full", "full+release", "base+full"],
-  "quick_cases": ["q1-stick-start", "q2-menu-uefi", "q3-nokey-disk", "untouched"],
+  "quick_cases": ["q1-stick-start", "q2-menu-uefi", "q3-nokey-disk", "untouched", "later", "later-addon"],
   "full_when": {"files_over": 10, "rows_over": 3},
   "rows": [
     {
