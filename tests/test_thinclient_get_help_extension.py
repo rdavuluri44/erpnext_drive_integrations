@@ -94,7 +94,9 @@ const chrome = {runtime: {id: 'x', lastError: undefined,
   sendMessage: (m, cb) => { sent.push(m); },
   onMessage: {addListener: (f) => extListeners.push(f)}}};
 const window = {addEventListener: () => {}, postMessage: () => {}};
-vm.runInNewContext(fs.readFileSync(script, 'utf8'),
+// colours.js runs before content.js in the same world (the manifest)
+vm.runInNewContext(fs.readFileSync(require('path').join(require('path').dirname(script), 'colours.js'), 'utf8') + '\n' +
+  fs.readFileSync(script, 'utf8'),
   {window, document, chrome, location: {origin: 'https://desk.example.com'}, MutationObserver, setTimeout: () => 0,
    clearTimeout: () => {}, console});
 const host = () => document.body.children.find((c) => c.shadow) || document.documentElement.children.find((c) => c.shadow) || null;

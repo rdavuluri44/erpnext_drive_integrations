@@ -1,0 +1,76 @@
+"""The person's colour and mode for the Web window (P198; owner, 27 December 2026: six colour themes, chosen by each
+person; 28 December 2026: "i need the same look in both places. so get it here on tc").
+
+The way: the Desk's own page -> the consent extension (desk-look.js) -> thinclient-consent-host ("tc-look") ->
+thinclient-web-ctl (the request "look", kept in memory only) -> look.json in the Web browser's runtime folder (in the
+session's memory, wiped with it) -> thinclient-web-bt-host ("look") -> the Web extension, whose pages put the name in
+<html data-colour> and the mode in <html data-theme>; web-extension/colours.css holds the values.
+
+Only a name and light or dark travel, never a value. A name is a short word of small letters; which names exist is the
+pages' own list (an unknown one gives the default there). thinclient-web-ctl forgets the look at the Desk's sign-out
+("end") and at every kiosk start or wipe, so before the sign-in and after the sign-out the default counts; its own idle
+end of the Web window keeps it, because the person is still signed in. Written with AI assistance (Claude).
+"""
+import json
+import os
+import re
+import secrets
+import stat
+
+LOOK_FILE = 'look.json'
+NAME = re.compile(r'^[a-z]{1,20}$')
+FILE_MAX = 256
+
+
+def clean(colour, dark):
+    """{'colour', 'dark'} when both have the agreed shape, else None."""
+    if not isinstance(colour, str) or not NAME.match(colour) or not isinstance(dark, bool):
+        return None
+    return {'colour': colour, 'dark': dark}
+
+
+def write(folder, look, owner=None):
+    """thinclient-web-ctl: the look into the runtime folder (a new file moved in place, never over a link); None removes
+    it. `owner` (uid, gid): the Web user reads it."""
+    path = os.path.join(folder, LOOK_FILE)
+    if look is None:
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        return
+    tmp = f'{path}.{secrets.token_hex(6)}.new'
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), 0o644)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+            json.dump({'colour': look['colour'], 'dark': look['dark']}, handle)
+            if owner is not None and hasattr(os, 'fchown'):
+                os.fchown(handle.fileno(), owner[0], owner[1])
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def read(folder):
+    """thinclient-web-bt-host: the look, or None (none written, not ours, or not of the agreed shape)."""
+    if not folder:
+        return None
+    flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
+    try:
+        fd = os.open(os.path.join(folder, LOOK_FILE), flags)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(fd)
+        data = os.read(fd, FILE_MAX + 1) if stat.S_ISREG(info.st_mode) and info.st_size <= FILE_MAX else b''
+    finally:
+        os.close(fd)
+    try:
+        got = json.loads(data.decode('utf-8'))
+    except (UnicodeDecodeError, ValueError):
+        return None
+    return clean(got.get('colour'), got.get('dark')) if isinstance(got, dict) else None

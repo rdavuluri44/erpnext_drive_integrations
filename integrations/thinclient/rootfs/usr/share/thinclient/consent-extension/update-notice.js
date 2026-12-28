@@ -53,7 +53,14 @@
     note = document.createElement('small'); note.hidden = true;
     card.append(p, note, button('now', 'Restart now', restart),
       button('later', 'Later', () => { clear(); chrome.runtime.sendMessage({type: 'update-later'}); }));
-    root.append(style, card);
+    // The person's colours (P198; colours.js): the card in the bar's colour, Later as a plain button; Restart now stays
+    // amber. The default before the sign-in and outside the Desk.
+    const paint = document.createElement('style');
+    const dress = () => { const c = tcLook.values(); paint.textContent = `.card{background:${c.bar};color:${c.barText}}` +
+      `.later{background:${c.hover};color:${c.text}}`; };
+    dress();
+    tcLook.on(() => { if (paint.isConnected) dress(); });
+    root.append(style, paint, card);
     (document.body || document.documentElement).append(host);
   }
 

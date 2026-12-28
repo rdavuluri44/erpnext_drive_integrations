@@ -34,6 +34,11 @@ handover folder and the internet. This service owns everything around it:
 - the name and the time over the Web window (owner, 27 December 2026; tcmark.py): asked from the ERP with the Work
   session's ticket, and drawn by thinclient-web-mark (as the kiosk user) in a layer of its own above the Web window,
   never inside a page; shown only while the Web window is;
+- the person's colour and mode (P198; owner, 28 December 2026: "i need the same look in both places"; tclook.py): the
+  request "look" {colour, dark} from the kiosk user (the consent extension, from the Desk's own page) is kept in memory
+  and written to look.json in the Web browser's runtime folder, where the Web extension reads it; forgotten at the
+  Desk's sign-out and at every kiosk start or wipe, kept over the Web window's own idle end (the person is still signed
+  in);
 - the end: the Desk's sign-out, idle (no input in the Web window for web.idle_minutes), the Web browser ending by
   itself (its last window closed), and every kiosk start. There is no Close button (owner, 12 December 2026).
 
@@ -66,6 +71,7 @@ sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient')
 sys.dont_write_bytecode = True
 import tcask  # noqa: E402
 import tcblocked  # noqa: E402  P374
+import tclook  # noqa: E402  P198: the person's colour for the Web window
 import tcmark  # noqa: E402  the name and the time over the Web window
 import tcsettings  # noqa: E402
 import tcweb  # noqa: E402
@@ -377,6 +383,10 @@ class Ctl:
         self.mark_overlay = tcmark.Overlay(getattr(system, 'spawn_mark', None))
         self.mark_top = tcwindow.TOP_DEFAULT
         self.mark_locked = tcmark.screen_locked
+        # P198: the person's colour and mode ({colour, dark} or None: the default). Its own small lock, never the session's:
+        # a "look" must not wait for a Web window that is starting or ending.
+        self.look = None
+        self.look_lock = threading.Lock()
 
     def _reset(self):
         self.ledger = {}            # id -> {'name', 'ino', 'mtime_ns', 'kind' ('in' or 'download'), 'size', 'time',
@@ -405,6 +415,7 @@ class Ctl:
             path = os.path.join(self.session, sub)
             os.makedirs(path, mode=mode, exist_ok=True)
             self._own(path, self.web_uid, self.web_gid, mode)
+        self._write_look()              # P198: the person's colour, before the Web browser starts
         # The Web browser's Wayland socket (with its security context) is made here, in a folder only root writes and
         # only the Web user's group reads.
         wl = os.path.join(self.session, 'wayland')
@@ -421,6 +432,33 @@ class Ctl:
             self.wipe(show_desk=False)      # never the Web browser on the Desk's own Wayland socket
             raise CtlError('failed', 'the Web window could not be prepared', 500)
         self.last_input = self.clock()
+
+    # ---------- the person's colour (P198) ----------
+
+    def set_look(self, colour, dark):
+        """The kiosk user's "look": the person's colour name and light or dark, from the Desk's own page."""
+        look = tclook.clean(colour, dark)
+        if look is None:
+            raise CtlError('bad-request', 'a colour name and light or dark', 400)
+        with self.look_lock:
+            self.look = look
+            self._write_look()
+        return {}
+
+    def forget_look(self):
+        """The sign-out and every kiosk start or wipe: the default again, for the next person."""
+        with self.look_lock:
+            self.look = None
+            self._write_look()
+
+    def _write_look(self):
+        run = os.path.join(self.session, 'run')
+        if not os.path.isdir(run):
+            return                      # no Web session: the next one gets it when it is made
+        try:
+            tclook.write(run, self.look, (self.web_uid, self.web_gid))
+        except OSError as exc:
+            log(f'the colour for the Web window was not written: {type(exc).__name__}')
 
     def _own(self, path, uid, gid, mode):
         if hasattr(os, 'chown') and uid is not None:
@@ -718,6 +756,7 @@ class Ctl:
                 except Exception as exc:   # noqa: BLE001 - the sign-out goes ahead all the same
                     log(f'asks not sent at the sign-out: {type(exc).__name__}')
             self.mark.forget()
+            self.forget_look()
             self.wipe()
         finally:
             self.ask_lock.release()
@@ -845,7 +884,10 @@ class Ctl:
             return {}, None
         if verb == 'seat':
             return self.seat(args.get('idle'), args.get('seconds', 0)), None
+        if verb == 'look':          # P198: the person's colour, from the Desk's own page (the consent extension)
+            return self.set_look(args.get('colour'), args.get('dark')), None
         if verb in ('kiosk-start', 'wipe'):
+            self.forget_look()
             if verb == 'kiosk-start':
                 self.mark.forget()
             self.wipe()

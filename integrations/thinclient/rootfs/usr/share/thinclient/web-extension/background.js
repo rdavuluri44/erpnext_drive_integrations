@@ -432,7 +432,29 @@ function askBluetooth(ask, sender, reply) {
   });
 }
 
-const OWN_PAGE_CMDS = new Set(['ask', 'go', 'new', 'box', 'open-allowed', 'blocked-cancel', 'blocked-back']);
+// P198 (owner, 27 December 2026: six colour themes; 28 December 2026: "i need the same look in both places"): the person's
+// colour and mode, a name and light or dark, which thinclient-web-ctl wrote from the Desk's own page (tclook.py), read
+// from the native helper at the start, every LOOK_SECONDS and when our page comes to the front ({cmd: 'look'}); kept in
+// session storage as `look` for our pages (look.js; colours.css holds the values). colour '' is the default. An answer
+// not of that shape changes nothing.
+const LOOK_SECONDS = 5;
+let lookText = '';
+function readLook() {
+  chrome.runtime.sendNativeMessage('in.unformat.thinclient_webbt', {type: 'look'}, (a) => {
+    void chrome.runtime.lastError;
+    if (!a || a.type !== 'look' || typeof a.colour !== 'string' || !/^[a-z]{0,20}$/.test(a.colour) ||
+        typeof a.dark !== 'boolean') return;
+    const look = {colour: a.colour, dark: a.dark};
+    const text = JSON.stringify(look);
+    if (text === lookText) return;
+    lookText = text;
+    chrome.storage.session.set({look});
+  });
+}
+readLook();
+setInterval(readLook, LOOK_SECONDS * 1000);
+
+const OWN_PAGE_CMDS = new Set(['ask', 'go', 'new', 'box', 'open-allowed', 'blocked-cancel', 'blocked-back', 'look']);
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (sender.id !== chrome.runtime.id || !msg || typeof msg !== 'object') return false;
   // the + tab and the ask: only from our own pages (the strip, our page for a refused address), never from a script
@@ -446,6 +468,11 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (!sender.tab || (msg.ask !== 'want' && msg.ask !== 'done')) { reply(null); return false; }
     askBluetooth(msg.ask, sender, reply);
     return true;   // the answer comes later
+  }
+  if (msg.cmd === 'look') {       // P198: our page came to the front: the colour read now
+    readLook();
+    reply({ok: true});
+    return false;
   }
   if (msg.cmd === 'ask') {        // 27 December 2026: "Ask admin to allow" on our page (blocked.js)
     askAdmin(msg, reply);

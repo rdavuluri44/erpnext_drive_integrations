@@ -1052,10 +1052,10 @@ class Definitions(unittest.TestCase):
         self.assertEqual(policy['NativeMessagingAllowlist'], ['in.unformat.thinclient_webbt'])
         self.assertEqual(policy['NativeMessagingBlocklist'], ['*'])
         background = (ext / 'background.js').read_text()
-        # the passkey's ask (P310), the counts of refused addresses (P374) and "Ask admin to allow" (27 December 2026),
-        # all to that one helper
-        self.assertEqual(background.count('sendNativeMessage('), 3)
-        self.assertEqual(background.count("sendNativeMessage('in.unformat.thinclient_webbt'"), 3)
+        # the passkey's ask (P310), the counts of refused addresses (P374), "Ask admin to allow" (27 December 2026) and
+        # the person's colour (P198, 28 December 2026), all to that one helper
+        self.assertEqual(background.count('sendNativeMessage('), 4)
+        self.assertEqual(background.count("sendNativeMessage('in.unformat.thinclient_webbt'"), 4)
         self.assertNotIn('connectNative', background)
         self.assertFalse((ext / 'sites.json').exists())        # written from the signed settings only
 
@@ -1291,7 +1291,7 @@ const summary = (st) => ({tabs: st.tabs.map((t) => [t.site, t.win]), active: st.
     w.tick();
     out.native = w.native;
     w.tick();
-    out.again = w.native.length;
+    out.again = w.native.filter((n) => n[1].type !== 'look').length;   // P198: the colour is read on every tick too
   } else if (scenario === 'sites-change') {
     // P374: sites.json written again while the Web window is open: read within 30 seconds, an old tiles page loaded
     // again, a site's own page never.
@@ -1354,7 +1354,7 @@ class WebExtensionWindows(unittest.TestCase):
 
     def test_p374_a_sites_refused_addresses_are_counted_and_nothing_else(self):
         out = self.run_scenario('blocked')
-        [[host, msg]] = out['native']
+        [[host, msg]] = [n for n in out['native'] if n[1].get('type') != 'look']     # P198: the colour is read too
         self.assertEqual(host, 'in.unformat.thinclient_webbt')
         self.assertEqual(msg['type'], 'blocked')
         got = {(i['site'], i['host']): i['count'] for i in msg['items']}

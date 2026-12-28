@@ -6520,3 +6520,45 @@ nobody at the screen), `ended_person` (**End now**, or `support-close`), `time_l
 relay's connection and tag, wayvnc's real picture through the proxy into a real viewer, the speed of Raw pictures over
 the private network, sway's real focus events, and the short moment between another window appearing and its event
 (a picture taken in that moment may show the other window before it is covered).
+
+## Colour themes (P198; owner, 28 December 2026)
+
+The Desk's six colour themes (Unformat, Ocean, Forest, Plum, Brick, Graphite, each light and dark; the Desk's guide
+[the Desk](desk-portal.md), "The colour themes", on the ERP branch) reach the thin client's own parts too, as in the Windows
+client. Owner, 28 December 2026: "i asked other session to give coloured themes to wc. i need the same look in both
+places. so get it here on tc".
+
+**Workflow.** The person picks a colour or a mode in the Desk's person menu. While they are signed in, the Web window's
+row of tabs, its tiles, the + tab's box and our page for a refused address follow it (within 5 seconds, at once when our
+page comes to the front), and so do the Get help question and the update notice over the Desk. Before the sign-in
+(start, enrolment, Wi-Fi, the sign-in page) and after the sign-out the default (Unformat) counts, so nobody sees whose PC
+it was. The session lock's page keeps its own look.
+
+**Logic.**
+
+| Rule | Who decided, when, why |
+|:--|:--|
+| The same look on the thin client as on the Windows client. | Owner, 28 December 2026. |
+| Only the name and light or dark travel; a name that is not in the list gives the default; nothing of a message reaches a style. | The Desk's rule of 27 December 2026. |
+| Red, green and amber stay (Allow, End now, the strip, Restart now); a site's own icon keeps its white. | The Desk's rule of 27 December 2026. |
+| The default before the sign-in and after the sign-out (and after the session's idle end or a sign-out elsewhere, which restart the kiosk). The Web window's own idle end keeps the colour: the person is still signed in. | As the Windows client (27 December 2026). |
+
+**Code.**
+- The way: the Desk's own page (top frame, its origin) -> `consent-extension/desk-look.js` (the Desk's message
+  `{source: 'desk', type: 'look', colour, dark}` on its own window; until the first one, `<html data-colour>` and
+  `<html data-theme>`, with the browser's light or dark for "auto") -> `consent-extension/background.js` (`tc-look`, the
+  Desk's top frame only) -> `thinclient-consent-host` -> `thinclient-web-ctl` (request `look`, kept in memory; written to
+  `look.json` in the Web browser's runtime folder) -> `thinclient-web-bt-host` (`look`) -> `web-extension/background.js`
+  (session storage `look`) -> `web-extension/look.js` (`<html data-colour>`, `<html data-theme>`). `tclook.py` holds
+  the shape and the file. `thinclient-web-ctl` forgets the look at `end` (the Desk's sign-out), `kiosk-start` and `wipe`.
+- The values: `web-extension/colours.css` and the block in `consent-extension/colours.js`, between `DESK-COLOURS-BEGIN`
+  and `DESK-COLOURS-END`, in the form `tools/desk_colours.py` writes. Until the ERP branch's tool writes them too,
+  `tests/test_thinclient_colours.py` checks them against `tests/fixtures/thinclient_desk_colours.json` (a copy of
+  `portal/colours.json` and its values). When the release joins the branches, `tools/desk_colours.py` adds the thin
+  client's two files and that fixture goes.
+- A live change of colour needs the Desk to post its `look` message to its own window on a thin client (one line beside
+  the Windows client's `desktopClient.look`); without it the thin client takes the colour the page came with.
+- Numbers (constants): the Web extension reads the look every 5 seconds (`LOOK_SECONDS`). No setting: each person chooses
+  their colour in the Desk.
+
+**Setup checklist.** Nothing to set. Tests: `tests/test_thinclient_colours.py`.

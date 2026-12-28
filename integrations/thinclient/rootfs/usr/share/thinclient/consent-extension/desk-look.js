@@ -1,0 +1,60 @@
+// The person's colour and mode, from the Desk's own page (P198; owner, 27 December 2026: six colour themes; 28 December
+// 2026: "i need the same look in both places. so get it here on tc"). Runs after colours.js in the top frame of every
+// page; it acts only in the Desk's own page (the background says which origin that is, as for desk-link.js).
+//
+// What counts, only the name and light or dark, never a value:
+//   the Desk's message on its own window {source: 'desk', type: 'look', colour, dark} (the same as the Windows client's
+//       desktopClient.look(name, dark)), each time the person changes the colour or the mode;
+//   until the first such message: the page's own <html data-colour> (the colour kept with the person, in the page from
+//       the server) and <html data-theme> (light, dark, or auto: then this browser's light or dark).
+// A name that is not in the list gives the default (colours.js). The look goes to our drawings in this page (tcLook) and
+// to the background, which hands it to the thin client for the Web window (thinclient-consent-host, thinclient-web-ctl).
+// Nothing is sent from any other page, so before the sign-in and after the sign-out the default counts; the thin client
+// forgets the look at the sign-out and at every kiosk start. Written with AI assistance (Claude).
+(() => {
+  if (window.top !== window) return;
+  let said = null;      // the Desk's last look message: {colour, dark}
+  let sent = '';
+  let desk = false;
+
+  const dark = () => {
+    if (said) return said.dark;
+    const theme = document.documentElement.getAttribute('data-theme');
+    if (theme === 'dark') return true;
+    if (theme === 'light') return false;
+    return typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches;
+  };
+  const colour = () => (said ? said.colour : document.documentElement.getAttribute('data-colour'));
+
+  function tell() {
+    if (!desk) return;
+    tcLook.set(colour(), dark());
+    const now = tcLook.get();
+    const key = now.colour + (now.dark ? ' dark' : ' light');
+    if (key === sent) return;
+    sent = key;
+    chrome.runtime.sendMessage({type: 'tc-look', colour: now.colour, dark: now.dark}, () => void chrome.runtime.lastError);
+  }
+
+  window.addEventListener('message', (e) => {
+    const d = e.data;
+    if (e.source !== window || e.origin !== location.origin || !d || typeof d !== 'object' || d.source !== 'desk' ||
+        d.type !== 'look' || typeof d.colour !== 'string' || d.colour.length > 20 || typeof d.dark !== 'boolean') return;
+    said = {colour: d.colour, dark: d.dark};
+    tell();
+  });
+
+  chrome.runtime.sendMessage({type: 'is-desk'}, (reply) => {
+    void chrome.runtime.lastError;
+    if (!reply || reply.desk !== true || reply.origin !== location.origin) return;
+    desk = true;
+    tell();
+    if (typeof MutationObserver === 'function') {
+      new MutationObserver(tell).observe(document.documentElement, {attributes: true, attributeFilter: ['data-colour', 'data-theme']});
+    }
+    if (typeof matchMedia === 'function') {
+      const scheme = matchMedia('(prefers-color-scheme: dark)');
+      if (scheme && typeof scheme.addEventListener === 'function') scheme.addEventListener('change', tell);
+    }
+  });
+})();

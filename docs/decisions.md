@@ -4,6 +4,20 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Thin clients: the Desk's colour themes on our own parts (P198; owner, 28 December 2026)
+
+- **Decided** (owner, 28 December 2026: "i asked other session to give coloured themes to wc.
+  i need the same look in both places. so get it here on tc"): the six colour themes of the Desk (decided 27 December 2026, P198; the entry
+  "Six colour themes for the Desk, chosen by each person" on the ERP branch) colour the thin client's own parts while the
+  person is signed in: the Web window's row of tabs, tiles, + tab and our page for a refused address, and the Get help
+  question and the update notice over the Desk. Before the sign-in and after the sign-out the default counts, as in the
+  Windows client. Only the name and light or dark travel; red, green and amber stay.
+- **Why:** the same look in both places.
+- **How:** the Desk's own page -> the consent extension -> `thinclient-web-ctl` (in memory, forgotten at the sign-out and
+  every kiosk start) -> the Web extension's pages. The values stand in the thin client's copies in the generator's form,
+  checked against a copy of the Desk's list until the ERP branch's `tools/desk_colours.py` writes them.
+- **Where:** guide [thin clients](guides/thin-clients.md), "Colour themes"; `tests/test_thinclient_colours.py`.
+
 ### Thin clients: a + tab for an address, and Ask admin to allow (owner, 27 December 2026)
 
 - **Decided (owner, 27 December 2026: "can we allow user to add another tab like a regular browser and type the url. he

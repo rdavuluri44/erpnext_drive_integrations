@@ -54,6 +54,7 @@ global.chrome = {runtime: {lastError: undefined, id: 'x', getURL: (p) => p,
     if (a === 'error') { chrome.runtime.lastError = {message: 'gone'}; cb(undefined); chrome.runtime.lastError = undefined; return; }
     cb(a);
   }}};
+require('vm').runInThisContext(require('fs').readFileSync(%s, 'utf8') + '\n;globalThis.tcLook = tcLook;');   // colours.js runs first (the manifest)
 require(%s);
 for (let i = 0; i < 40; i++) {
   const t = timers.find((x) => x.fn);
@@ -61,7 +62,7 @@ for (let i = 0; i < 40; i++) {
   const fn = t.fn; t.fn = null; waits.push(t.ms); fn();
 }
 console.log(JSON.stringify({asks, waits, posted: posted.filter((m) => m.type === 'thinclient-info')}));
-""" % (json.dumps(answers), json.dumps(str(EXT / 'content.js')))
+""" % (json.dumps(answers), json.dumps(str(EXT / 'colours.js')), json.dumps(str(EXT / 'content.js')))
         return node(code)
 
     def test_asked_again_until_answered(self):

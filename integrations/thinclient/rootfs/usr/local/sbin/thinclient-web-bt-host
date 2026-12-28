@@ -17,6 +17,9 @@ Owner, 27 December 2026 ("yes, build the + tab and ask admin button"): it also c
 ({"type": "ask", "id", "url", "from_url", "reason"}) into asks.json in the same folder, answered {"type": "ask", "ok"};
 thinclient-web-ctl sends it to the ERP and writes the answer to answers.json, which {"type": "ask-answer", "id"} reads:
 {"type": "ask-answer", "answer": {state} | {error} | {result} | null (not yet)} (tcask.py).
+P198 (owner, 28 December 2026: "i need the same look in both places"): {"type": "look"} reads look.json in the same
+folder, which thinclient-web-ctl writes from the Desk's own page: {"type": "look", "colour": name, "dark": bool}, or
+colour "" (the default) when there is none (tclook.py).
 Written with AI assistance (Claude Code).
 """
 import json
@@ -29,6 +32,7 @@ sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient')
 sys.dont_write_bytecode = True
 import tcask  # noqa: E402
 import tcblocked  # noqa: E402
+import tclook  # noqa: E402
 
 SOCK = os.environ.get('THINCLIENT_WEB_BT_SOCK', '/run/thinclient-webbt/desk-bt.sock')
 STATES = ('ready', 'wait', 'busy', 'unavailable', 'done')
@@ -90,6 +94,13 @@ def ask_answer(msg, folder=None):
     return {'type': 'ask-answer', 'answer': tcask.read_answer(folder, msg.get('id')) if folder else None}
 
 
+def look(folder=None):
+    """P198: the person's colour and mode for the Web window's pages; colour "" (the default) when none was written."""
+    got = tclook.read(runtime(folder))
+    return {'type': 'look', 'colour': got['colour'], 'dark': got['dark']} if got else {'type': 'look', 'colour': '',
+                                                                                      'dark': False}
+
+
 def read_native(stream):
     head = stream.read(4)
     if len(head) < 4:
@@ -120,6 +131,8 @@ def main():
             write_native(sys.stdout.buffer, ask(msg))
         elif isinstance(msg, dict) and msg.get('type') == 'ask-answer':
             write_native(sys.stdout.buffer, ask_answer(msg))
+        elif isinstance(msg, dict) and msg.get('type') == 'look':
+            write_native(sys.stdout.buffer, look())
         else:
             write_native(sys.stdout.buffer, answer(msg))
 

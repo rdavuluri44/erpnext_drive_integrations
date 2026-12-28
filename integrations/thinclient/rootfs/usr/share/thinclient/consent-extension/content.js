@@ -61,6 +61,13 @@
     else if (msg.type === 'ended' || msg.type === 'withdrawn') clear();
   }
   const style = document.createElement('style'); style.textContent = css; root.append(style);
+  // The person's colours (P198; colours.js, set by desk-look.js in the Desk's own page; the default anywhere else): the
+  // question's card and Decline. Allow, End now and the strip keep their green and red.
+  const paint = document.createElement('style'); root.append(paint);
+  const dress = () => { const c = tcLook.values(); paint.textContent = `.card{background:${c.surface};color:${c.text}}` +
+    `.no{background:${c.hover};color:${c.text};box-shadow:inset 0 0 0 1px ${c.edge}}`; };
+  dress();
+  tcLook.on(dress);
   parent().append(host);
   // A page's script cannot take the prompt or the strip away: removed, it is put back; its style changed, it is reset.
   // (Every Chromium has MutationObserver; the check only keeps the script running in the tests' smaller fake pages.)

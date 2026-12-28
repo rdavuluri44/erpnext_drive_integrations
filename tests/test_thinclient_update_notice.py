@@ -482,7 +482,9 @@ const chrome = {runtime: {lastError: undefined, onMessage: {addListener: (f) => 
   sendMessage: (m, cb) => { sent.push(m); if (m.type === 'update-hello' && cb) cb({type: 'update', show: true, text: 'An update is ready. Restart to finish it.'});
                             if (m.type === 'update-restart') restartReply = cb; }}};
 const win = {}; win.top = win; win.opener = null;
-vm.runInNewContext(fs.readFileSync(script, 'utf-8'), {chrome, document, window: win});
+// colours.js runs before update-notice.js in the same world (the manifest)
+vm.runInNewContext(fs.readFileSync(require('path').join(require('path').dirname(script), 'colours.js'), 'utf-8') + '\n' +
+  fs.readFileSync(script, 'utf-8'), {chrome, document, window: win});
 const find = (n, text) => { if (n.textContent === text) return n; for (const c of (n.children || []).concat(n.shadow ? [n.shadow] : [])) { const f = find(c, text); if (f) return f; } return null; };
 const press = (b, trusted) => { const md = {defaultPrevented: false, preventDefault() { md.defaultPrevented = true; }};
   (b.listeners.mousedown || []).forEach((f) => f(md)); (b.listeners.click || []).forEach((f) => f({isTrusted: trusted})); return md.defaultPrevented; };

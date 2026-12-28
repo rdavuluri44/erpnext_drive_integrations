@@ -45,6 +45,11 @@ page only (its origin, as for the token); a page of any other origin never reach
   new keys of 25 December 2026 are in this image). An older image sends no "can".
 The texts are the Desk's; the PC shows none.
 
+The person's colour (P198; owner, 28 December 2026: "i need the same look in both places"): "tc-look" {colour, dark},
+from the Desk's own page only (the extension checks its origin and top frame), goes to thinclient-web-ctl (its request
+"look", tclook.py) for the Web window. Only a name's shape and light or dark; nothing comes back, and a Web app service
+that is not there changes nothing.
+
 "Get help" (owner, 26 December 2026; CONTRACT section 17). The question and the strip are drawn by our extension, with
 the ERP's helper name; the Desk's page never draws them. Beside the answer and "End now", the extension passes three
 messages from the Desk's own page (its address and top frame only) to the gate, and this helper checks their shape
@@ -63,6 +68,7 @@ import time
 
 sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
 sys.dont_write_bytecode = True
+import tclook  # noqa: E402  P198: the person's colour for the Web window
 import tcshort  # noqa: E402  the short number (tc_version)
 import tcweb  # noqa: E402  P258: thinclient-profile-ctl's socket
 
@@ -200,6 +206,20 @@ def lock_name(msg, call=None):
     call = call or (lambda verb, args: tcweb.Client(LOCK_SOCK).call(verb, args))
     try:
         call('name', {'user': user, 'name': name})
+    except tcweb.CtlError:
+        return False
+    return True
+
+
+def web_look(msg, call=None):
+    """P198: the person's colour and mode, handed to thinclient-web-ctl for the Web window (tclook.py). True when it took
+    it; nothing goes back to the page."""
+    look = tclook.clean(msg.get('colour'), msg.get('dark'))
+    if look is None:
+        return False
+    call = call or (lambda verb, args: tcweb.Client().call(verb, args))
+    try:
+        call('look', look)
     except tcweb.CtlError:
         return False
     return True
@@ -375,6 +395,8 @@ def main():
             write_native(out, {'type': 'web-token', 'token': web_token()}, lock)
         elif isinstance(msg, dict) and msg.get('type') == 'tc-name':   # the session lock's first name
             lock_name(msg)
+        elif isinstance(msg, dict) and msg.get('type') == 'tc-look':   # P198: the person's colour, for the Web window
+            web_look(msg)
         elif isinstance(msg, dict) and msg.get('type') == 'tc-info':   # the Desk page's user menu (20 December 2026)
             write_native(out, tc_info(), lock)
         elif isinstance(msg, dict) and msg.get('type') == 'volume':    # the Desk bar's speaker (22 December 2026)

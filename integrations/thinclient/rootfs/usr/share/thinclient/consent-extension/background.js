@@ -228,6 +228,19 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     });
     return;
   }
+  if (msg && msg.type === 'tc-look') {
+    // P198 (28 December 2026): the person's colour and mode, from the Desk's own page and its top frame only (desk-look.js);
+    // only a name's shape and light or dark go on, to the helper and so to the Web window. Any other page is dropped.
+    let origin = sender.origin || '';
+    try { origin = origin || new URL(sender.url).origin; } catch (e) { origin = ''; }
+    deskReady.then(() => {
+      if (port && deskOrigin && origin === deskOrigin && sender.frameId === 0 && typeof msg.colour === 'string' &&
+          /^[a-z]{1,20}$/.test(msg.colour) && typeof msg.dark === 'boolean') {
+        port.postMessage({type: 'tc-look', colour: msg.colour, dark: msg.dark});
+      }
+    });
+    return;
+  }
   if (msg && msg.type === 'is-desk') {
     // P198: desk-link.js greets the Desk only in the Desk's own page (the same origin check as the token's).
     let origin = sender.origin || '';
