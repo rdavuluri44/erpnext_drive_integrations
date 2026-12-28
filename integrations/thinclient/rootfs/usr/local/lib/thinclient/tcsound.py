@@ -27,7 +27,8 @@ play at the same time. This service adds the part that changes while the PC runs
     recording device of their own ("DMIC", usually device 6), which "default" did not reach. While the card has one and
     no microphone is plugged into a jack (a headset), recording uses it; with a headset in, device 0 (the jack), as on
     every other card. Written to /run/thinclient-sound/asound.conf (/etc/asound.conf links to it), read by each program
-    when it opens the sound; a call already running keeps the microphone it opened.
+    when it opens the sound; a call already running keeps the microphone it opened. Each user has a microphone memory
+    of their own: while one user records, another user's recording is refused on a card with one recording stream.
 Personal (Guest) has no sound, as before: its unit opens no sound device (DevicePolicy=closed, the screen only), and
 nothing here changes that (whether Guest gets sound is the owner's choice, open).
 
@@ -58,7 +59,7 @@ SOUND_RUN = os.environ.get('THINCLIENT_SOUND_RUN', '/run/thinclient-sound')   # 
 ASOUND_FILE = 'asound.conf'
 PROC_ASOUND = os.environ.get('THINCLIENT_PROC_ASOUND', '/proc/asound')
 CARD = 0                     # the card "default" uses (ALSA's defaults.pcm.card, as before)
-MIC_IPC_KEY = 5678300        # 60-thinclient-shared.conf's thinclient_mic (dsnoop); one key per device below
+MIC_IPC_KEY = 5678300        # 60-thinclient-shared.conf's thinclient_mic (dsnoop); one key per device and user
 # A microphone in a jack (HDA codecs' jack controls, interface CARD): any of these "on" means record from device 0.
 MIC_JACKS = ('Headset Mic Jack', 'Headphone Mic Jack', 'Mic Jack', 'Front Mic Jack', 'Rear Mic Jack')
 
@@ -331,7 +332,8 @@ def mic_device(dmic, plugged):
 
 def asound_conf(device):
     """/run/thinclient-sound/asound.conf: device 0 is 60-thinclient-shared.conf's own choice (only a note); another
-    device replaces thinclient_mic, the same dsnoop on that device (its own key: never the state of another device)."""
+    device replaces thinclient_mic, the same dsnoop on that device (its own key: never the state of another device; and,
+    as there, a microphone memory of each user's own)."""
     head = ('# Written by thinclient-sound (tcsound.asound_conf); /etc/asound.conf links here. The microphone "default"\n'
             '# records from; the rest is /etc/alsa/conf.d/60-thinclient-shared.conf.\n')
     if not device:
@@ -340,8 +342,8 @@ def asound_conf(device):
             'pcm.!thinclient_mic {\n'
             '\ttype dsnoop\n'
             f'\tipc_key {MIC_IPC_KEY + int(device)}\n'
-            '\tipc_gid audio\n'
-            '\tipc_perm 0660\n'
+            '\tipc_key_add_uid yes\n'
+            '\tipc_perm 0600\n'
             '\tslave {\n'
             f'\t\tpcm {{\n\t\t\ttype hw\n\t\t\tcard {CARD}\n\t\t\tdevice {int(device)}\n\t\t}}\n'
             '\t\trate 48000\n'
@@ -439,12 +441,14 @@ def mic_plugged(jacks=Jacks):
 
 class Share:
     """What the shared sound needs while the PC runs (watch calls it every round): the microphone's file, written only
-    when it changed. Nothing here stops the service or the watch: every error is logged and tried again next round."""
+    when it changed. Nothing here stops the service or the watch: every error is tried again next round, and logged
+    when it differs from the last round's (a lasting one once, not every 5 seconds)."""
 
     def __init__(self, folder=None, proc=None, jacks=Jacks, log=None):
         self.folder, self.proc, self.jacks = folder, proc, jacks
         self.log = log or (lambda text: None)
         self.mic = None
+        self.error = None
 
     def __call__(self):
         try:
@@ -454,8 +458,12 @@ class Share:
                 write_asound(asound_conf(mic), self.folder)
                 self.log(f'microphone: device {mic}' + (' (built-in digital microphones)' if mic else ''))
                 self.mic = mic
+            self.error = None
         except Exception as exc:     # never ends the thread: it also sets the level again when a card comes
-            self.log(f'microphone file: {type(exc).__name__}')
+            error = f'microphone file: {type(exc).__name__}'
+            if error != self.error:
+                self.log(error)
+                self.error = error
 
 
 def watch(sound, every=5.0, sleep=time.sleep, cards=cards_seen, rounds=None, share=None):

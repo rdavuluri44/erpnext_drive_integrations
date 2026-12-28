@@ -294,7 +294,7 @@ class SharedSound(unittest.TestCase):
     (sof-hda-dsp), so "default" was the bare device, one stream at a time.
 
     | Situation | "default" plays to | records from |
-    | Any card | dmix on card 0, device 0 (shared) | dsnoop on device 0 (shared) |
+    | Any card | dmix on card 0, device 0 (shared by the group audio) | dsnoop on device 0, a memory per user |
     | SOF laptop, nothing in the jack | the same | the built-in digital microphones (DMIC, device 6) |
     | SOF laptop, a headset plugged in | the same | device 0 (the headset), for streams opened from then on |
     | Personal (Guest) | no sound, as before (the owner's choice open; B: silent) | never |
@@ -304,7 +304,7 @@ class SharedSound(unittest.TestCase):
         self.tmp = tempfile.mkdtemp()
         FakeJacks.plugged = set()
 
-    def test_default_is_shared_for_every_user_of_the_audio_group(self):
+    def test_playing_is_shared_by_the_audio_group_recording_per_user(self):
         conf = (RFS / 'etc/alsa/conf.d/60-thinclient-shared.conf').read_text(encoding='utf-8')
         self.assertIn('pcm.!default {\n\ttype asym\n\tplayback.pcm "thinclient_out"\n\tcapture.pcm "thinclient_in"', conf)
         speaker = conf.split('pcm.thinclient_speaker {', 1)[1].split('\n}\n', 1)[0]
@@ -312,10 +312,14 @@ class SharedSound(unittest.TestCase):
         self.assertIn('type dmix', speaker)
         self.assertIn('type dsnoop', mic)
         for part in (speaker, mic):
-            self.assertIn('ipc_gid audio', part)
-            self.assertIn('ipc_perm 0660', part)
             self.assertIn('card 0\n', part)
             self.assertIn('device 0\n', part)
+        self.assertIn('ipc_gid audio', speaker)
+        self.assertIn('ipc_perm 0660', speaker)
+        # review of 78004d75c: each user has a microphone memory of their own (no group, mode 0600)
+        self.assertNotIn('ipc_gid', mic)
+        self.assertIn('ipc_key_add_uid yes', mic)
+        self.assertIn('ipc_perm 0600', mic)
         self.assertIn('ipc_key 5678293', speaker)
         self.assertIn(f'ipc_key {tcsound.MIC_IPC_KEY}', mic)
         text = (MODULE / 'customize.sh').read_text(encoding='utf-8')
@@ -351,7 +355,8 @@ class SharedSound(unittest.TestCase):
         self.assertIn('pcm.!thinclient_mic {\n\ttype dsnoop\n', six)
         self.assertIn(f'ipc_key {tcsound.MIC_IPC_KEY + 6}\n', six)
         self.assertIn('\t\t\tcard 0\n\t\t\tdevice 6\n', six)
-        self.assertIn('ipc_gid audio\n\tipc_perm 0660\n', six)
+        self.assertIn('ipc_key_add_uid yes\n\tipc_perm 0600\n', six)
+        self.assertNotIn('ipc_gid', six)
         folder = os.path.join(self.tmp, 'run')
         self.assertTrue(tcsound.write_asound(six, folder))
         self.assertFalse(tcsound.write_asound(six, folder))        # unchanged: not written again
@@ -364,6 +369,7 @@ class SharedSound(unittest.TestCase):
         self.assertEqual([line for line in unit.splitlines() if line.startswith('DeviceAllow=')],
                          ['DeviceAllow=char-drm rw'])
         self.assertFalse([line for line in unit.splitlines() if line.startswith('SupplementaryGroups=')])
+        self.assertIn('\nPrivateIPC=yes\n', unit)        # its own System V memory: never the others' shared sound
         self.assertNotIn('char-alsa', unit)
         self.assertNotIn('/dev/snd', unit)
         customize = (MODULE / 'customize.sh').read_text(encoding='utf-8')
@@ -413,7 +419,16 @@ class SharedSound(unittest.TestCase):
         share = tcsound.Share(folder=os.path.join(self.tmp, 'run'), proc=self.tmp, jacks=Broken, log=logs.append)
         share()
         share()
-        self.assertEqual(logs, ['microphone file: ValueError'] * 2)
+        self.assertEqual(logs, ['microphone file: ValueError'])     # a lasting error: logged once, not every 5 s
+        Broken.__init__ = lambda self: (_ for _ in ()).throw(OSError('gone'))
+        share()
+        self.assertEqual(logs, ['microphone file: ValueError', 'microphone file: OSError'])   # a new one is logged
+        share.jacks = FakeJacks                                     # it works again
+        share()
+        self.assertTrue(logs[-1].startswith('microphone: device 6'))
+        share.jacks = Broken
+        share()
+        self.assertEqual(logs[-1], 'microphone file: OSError')     # after a good round, the same error is new again
 
     def test_the_library_is_loaded_once(self):
         loads = []

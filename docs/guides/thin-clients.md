@@ -4831,10 +4831,14 @@ Alt+tab rotation along with other apps". The Desk page's half (the bar, the cale
   laptops (`sof-hda-dsp`; no `alsa-ucm-conf`, no `/etc/asound.conf`), so there one stream at a time could play, and a
   second sound, even from the same browser, failed. Now `/etc/alsa/conf.d/60-thinclient-shared.conf` makes "default"
   shared on every card: playing through dmix on card 0, device 0 (speaker and headphones; the codec switches between
-  them itself), recording through dsnoop, and "plug" around both. Its shared state belongs to the group `audio`,
-  mode 0660; the kiosk user (the Desk, its lock window, a call in its chat) and the Web browser's user are in that
-  group. Which devices each may open is still its unit's (`DeviceAllow`): the Web window only while a site has the
-  "Camera and microphone" tick (P374, unchanged); Personal none (below).
+  them itself), recording through dsnoop, and "plug" around both. Playing: its shared state belongs to the group
+  `audio`, mode 0660; the kiosk user (the Desk, its lock window, a call in its chat) and the Web browser's user are in
+  that group, so they play at once. Recording: each user has a microphone memory of their own (`ipc_key_add_uid`,
+  mode 0600, no group; review of 28 December 2026): the Desk, its lock window and a call (one user) record at once,
+  but while one user records, another user's recording is refused on a card with one recording stream: the Desk and a
+  ticked site do not record at the same time, the second is refused. Playing together stays. Which devices each may
+  open is still its unit's (`DeviceAllow`): the Web window only while a site has the "Camera and microphone" tick
+  (P374, unchanged); Personal none, and its own shared memory (`PrivateIPC=yes`; below).
 - **The microphone "default" records from.** On an SOF laptop the built-in microphones are a recording device of their
   own ("DMIC Raw", usually device 6; `alsa-ucm-conf` names it so in `ucm2/Intel/sof-hda-dsp/HiFi.conf`), which
   "default" (device 0) did not reach. `thinclient-sound` looks every 5 seconds: while card 0 has such a device and no
@@ -4852,11 +4856,12 @@ Alt+tab rotation along with other apps". The Desk page's half (the bar, the cale
   Guest playing was taken back the same day, before any image carried it.
 - **Known limit of the shared sound** (review of 28 December 2026). dmix keeps the mix of everything being played in
   shared memory of the group `audio`, and the Web browser's user is always in that group (its unit), with a ticked site
-  or without one. A web page cannot reach it; a program that broke out of Chromium's sandbox in the Web window could
-  hear the far side of a Desk call, block the Desk's sound or feed it wrong sound. Never the microphone: recording
-  needs the recording device, which the Web window has only with a tick. Giving the Web window the group only with a
-  tick would close this, but a new tick would then give an open Web window no sound until it is opened again (against
-  "within a minute", P374): the owner's choice, not made.
+  or without one. A web page cannot reach it; a program that got out of Chromium's sandbox in the Web window could
+  hear, disturb, and possibly attack the Desk's sound process. The microphone is not part of this limit: each user has
+  a microphone memory of their own (the repair of the second review, 28 December 2026), and the recording device
+  itself needs the tick. Giving the Web window the group only with a tick would close the playing part, but a new tick
+  would then give an open Web window no sound until it is opened again (against "within a minute", P374): the owner's
+  choice, not made. Personal shares no memory with anyone (`PrivateIPC=yes`).
   - On a PC without desks: the PC's own card.
   - In a desk VM: the desk's own card. Desk 1 has the PC's own sound as an emulated Intel HD Audio card (QEMU's
     `-audiodev alsa` with `hda-duplex`: speaker and microphone); QEMU scales the desk's sound by the desk's own level
@@ -4925,7 +4930,9 @@ Alt+tab rotation along with other apps". The Desk page's half (the bar, the cale
   change the bare device took one stream and refused the second ("Device or resource busy"), and Personal's user
   opened no sound at all (as it still does); with it, four programs as three users (kiosk twice, the Web browser's
   user, and, for that trial only, the personal profile's user given the group `audio`) played at once for 8.2 s and
-  all four tones were in the speaker's recording together, while the kiosk and the Web browser's user recorded at the same time; four headless
+  all four tones were in the speaker's recording together, while the kiosk and the Web browser's user recorded at the
+  same time (that first design shared the microphone through the group too; since the repair a second user's
+  recording is refused); four headless
   Chromiums (the Desk with a call's microphone, a second kiosk window, the Web window with its microphone, a fourth
   user, as above) played together for 10.3 s, both microphones live, no "PcmOpen" error; the link to the missing
   file left "default" working; a microphone file naming device 6 was read (recording then failed on that card, as it has none). Not tried

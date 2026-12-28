@@ -190,7 +190,8 @@ Machine settings in the signed thin-client settings (operator):
   filter; only `personal.ports` to the internet; never this machine, RFC 1918, link-local, CGNAT and the tailnet range,
   the company's own addresses), the DNS filter (the block list and the company's names, by suffix), the Chromium
   policy (the company's names blocked, `DnsOverHttpsMode` off so the filter is not bypassed, extensions, no printing),
-  the sandbox (user `tcpersonal`, no kiosk, Web, settings, vault or printer files, no sound device).
+  the sandbox (user `tcpersonal`, no kiosk, Web, settings, vault or printer files, no sound device, shared memory of
+  its own: `PrivateIPC=yes`, so the other users' shared sound is out of its reach).
 - Helper refusals of `/session/begin` (Personal): `not-offered`, `busy`, `not-available`, `no-answer` (the ERP did not
   take the start; Personal never opens without it), `not-allowed`, `failed`, `bad-request`.
 

@@ -34,6 +34,9 @@ MemorySwapMax=0
 ProtectSystem=strict
 ProtectHome=tmpfs
 PrivateTmp=yes
+# Guest's own shared memory and semaphores (System V): the other users' shared sound (60-thinclient-shared.conf) is
+# out of its reach, and nothing of Guest's can stand in its way (28 December 2026).
+PrivateIPC=yes
 NoNewPrivileges=yes
 ProtectProc=invisible
 ProtectKernelTunables=yes
