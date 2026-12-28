@@ -27,7 +27,13 @@
 # "Starting the thin client… Press Space for the start menu" from the first second, init-top/thinclient-start-key): it
 # goes to the kernel log (the journal kept on TC_DATA has it) and to a serial console when the start line names one
 # (the virtual PC's test rounds read it there). A refusal ends that start screen first, so its texts stay readable.
+# The refusal's texts (unchanged, Table 5: "as today") go to the start line's console and, when that console is not the
+# PC's screen (the line names a serial port last: a build with boot.serial_log), to the screen as well (Tc_say;
+# 28 December 2026: on a laptop with no serial port, a refused stick showed only the start line until it turned off,
+# because every text went to the serial console alone).
 # Written with AI assistance (Claude).
+
+TC_SCREEN_DEV=${TC_SCREEN_DEV:-/dev/tty1}   # the PC's screen (the tests give a file)
 
 # The check's own line: the log, and a serial console named on the start line; never the PC's screen.
 Tc_log ()
@@ -58,8 +64,41 @@ Tc_screen_free ()
 			# settings again, before any text or shell needs them.
 			stty sane 2>/dev/null < /dev/tty1 || true
 			printf '\033[2J\033[H\033[?25h' > /dev/console
+			if Tc_screen_elsewhere
+			then
+				printf '\033[2J\033[H\033[?25h' 2>/dev/null >> "${TC_SCREEN_DEV}" || true
+			fi
 			;;
 	esac
+}
+
+# True when the PC's screen is not where /dev/console writes: /dev/console is the last console= of the start line,
+# and here that names a serial port. The kernel's own messages reach every console named; what this step writes to
+# /dev/console reaches only that last one.
+Tc_screen_elsewhere ()
+{
+	_TC_LAST=''
+	for _TC_C in $(cat /proc/cmdline)
+	do
+		case "${_TC_C}" in
+			console=*) _TC_LAST="${_TC_C#console=}" ;;
+		esac
+	done
+	case "${_TC_LAST%%,*}" in
+		''|tty|tty[0-9]*) return 1 ;;
+	esac
+	return 0
+}
+
+# A line for the person at the PC: on the console, and once more on the screen when the console is elsewhere (never
+# twice on one screen).
+Tc_say ()
+{
+	printf '%s\n' "${1}" > /dev/console
+	if Tc_screen_elsewhere
+	then
+		printf '%s\n' "${1}" 2>/dev/null >> "${TC_SCREEN_DEV}" || true
+	fi
 }
 
 Tc_value ()
@@ -103,9 +142,9 @@ Tc_get_env ()
 Tc_stop ()
 {
 	Tc_screen_free
-	echo "${1}" > /dev/console
-	echo "" > /dev/console
-	echo "This PC is not started from it. Write the stick again from the current download, or ask IT." > /dev/console
+	Tc_say "${1}"
+	Tc_say ""
+	Tc_say "This PC is not started from it. Write the stick again from the current download, or ask IT."
 	sleep 120
 	poweroff -f
 }
@@ -192,7 +231,7 @@ Verify_checksums ()
 		0|10|11) return 0 ;;
 	esac
 	Tc_screen_free
-	echo "The system in slot ${_TC_SLOT} was not started: ${_TC_OUT#refused }." > /dev/console
+	Tc_say "The system in slot ${_TC_SLOT} was not started: ${_TC_OUT#refused }."
 
 	# Where the boot state lives: the stick's TC_EFI, or the desktop's TC_DATA (the medium itself).
 	if [ "${_TC_ROUTE}" = desktop ]
@@ -216,12 +255,12 @@ Verify_checksums ()
 	then
 		# A slot an update just wrote: give it up now (the good slot is still marked good).
 		Tc_set_env "${_TC_ENV}" trial= tries=0
-		echo "Going back to the version before." > /dev/console
+		Tc_say "Going back to the version before."
 	elif /usr/local/lib/thinclient/tc-verify-slot check "${_TC_OTHER_DIR}" "${_TC_OTHER_IMAGE}" ${_TC_RELEASE} \
 		> /run/thinclient-verify-other
 	then
 		Tc_set_env "${_TC_ENV}" slot="${_TC_OTHER}" trial= tries=0
-		echo "Starting the other version on this stick ($(cut -d ' ' -f 2 /run/thinclient-verify-other))." > /dev/console
+		Tc_say "Starting the other version on this stick ($(cut -d ' ' -f 2 /run/thinclient-verify-other))."
 	else
 		sync
 		Tc_stop "Neither version on this stick passed its check."

@@ -228,11 +228,13 @@ class StartUpImage(unittest.TestCase):
                   '. "$1"; Verify_checksums "$2"; echo "rc=$?"')
         keep = {k: v for k, v in os.environ.items()
                 if k not in ('MODULE', 'PERSISTENCE', 'FETCH', 'MODULETORAM', 'PLAIN_ROOT')}
+        keep['TC_SCREEN_DEV'] = str(root / 'screen')
         done = subprocess.run([SH, '-c', script, 'sh', str(step), str(medium)], capture_output=True, text=True,
                               env=keep)
         console = (root / 'console').read_text(encoding='utf-8') if (root / 'console').exists() else ''
         kmsg = (root / 'kmsg').read_text(encoding='utf-8') if (root / 'kmsg').exists() else ''
         self.last_console = console
+        self.last_screen = (root / 'screen').read_text(encoding='utf-8') if (root / 'screen').exists() else ''
         return console.splitlines() + kmsg.splitlines() + done.stdout.split(), \
             (medium / 'grubenv').read_text(encoding='utf-8')
 
@@ -268,6 +270,30 @@ class StartUpImage(unittest.TestCase):
         # tc_check counts only in a tool's start
         out, _ = self.run_check(f'{base} tc_check=A', bad=('live',))
         self.assertEqual(out, ['rc=0'])
+
+    @unittest.skipUnless(SH and os.name != 'nt', 'needs a POSIX sh')
+    def test_a_refusal_reaches_the_screen_whatever_the_console_and_never_twice(self):
+        # 28 December 2026: a stick whose line names the serial port last (boot.serial_log) was refused on a laptop
+        # with no serial port; every text went to /dev/console, the serial port, and the screen kept the start line
+        # until the PC turned off. The texts are Table 5's "as today"; only where they go is new.
+        texts = ('The system in slot A was not started: file.', 'Neither version on this stick passed its check.',
+                 'This PC is not started from it. Write the stick again from the current download, or ask IT.')
+        base = 'boot=live verify-checksums toram tc_route=desktop live-media-path=/live tc_data=1A2B tc_slot=A'
+        for consoles, on_screen in (('console=tty0 console=ttyS0,115200n8', True),   # serial last: the screen too
+                                    ('console=ttyS0,115200n8 console=tty0', False),  # the screen is the console
+                                    ('', False)):                                     # no console= at all
+            with self.subTest(consoles=consoles):
+                out, _ = self.run_check(f'{base} {consoles}'.strip(), bad=('live', 'live-b'))
+                self.assertIn('POWEROFF', out)
+                for text in texts:
+                    self.assertEqual(self.last_console.count(text), 1, self.last_console)   # as before
+                    self.assertEqual(self.last_screen.count(text), 1 if on_screen else 0, self.last_screen)
+                # the check's own line stays off the screen (Table 5)
+                self.assertNotIn('Image check', self.last_screen)
+        # the other slot taking over is said on the screen too
+        out, _ = self.run_check(f'{base} console=tty0 console=ttyS0,115200n8', bad=('live',))
+        self.assertIn('REBOOT', out)
+        self.assertIn('Starting the other version on this stick', self.last_screen)
 
     def test_the_hook_carries_the_script_gpgv_and_every_update_keyring(self):
         text = HOOK.read_text(encoding='utf-8')

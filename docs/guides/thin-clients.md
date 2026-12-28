@@ -4631,13 +4631,19 @@ eight screens and option a": Tables 5 and 7 and Decision 4).
   when the start line names one (the virtual PC's test rounds read it there). The screen is shown only where the
   running system's screen is: a line with `tc_slot=` and `tc_keywait=` above 0, never with `tc_mode=`, `tc_menu=`,
   `tc_desk` or `tc_route=desktop`.
+  28 December 2026: a refusal's texts (unchanged) reach the screen whatever the start line's `console=` says. They
+  went only to `/dev/console`, which is the last `console=` named; with `boot.serial_log` that is the serial port, so
+  on a laptop with no serial port a refused stick showed only the start line until it turned off. Now `Tc_say`
+  writes each text to `/dev/console` and, when that is a serial port, once more to the screen (`/dev/tty1`); the
+  check's own line stays off the screen.
 - **Code:** `rootfs/etc/initramfs-tools/scripts/init-top/thinclient-start-key` (new: draws the line, a background
   helper reads the keyboard with busybox's `read -s -n 1 -t 1`, redraws every second, and on Space writes
   `/run/thinclient-start-key.space`, kept into the running system), `init-bottom/thinclient-start-key` (new: ends the
   helper before the running system starts), `rootfs/usr/lib/live/boot/0031-thinclient-verify` (`Tc_log`,
-  `Tc_screen_free`), `rootfs/usr/local/sbin/thinclient-start-key` (`EARLY`, `WAITING`, `draw`, `space_within(tick=)`),
-  `customize.sh` (the two steps executable). Tests: `tests/test_thinclient_start_key.py` (`FromTheFirstSecond`,
-  `WhenItShows`), `tests/test_thinclient_verify.py`.
+  `Tc_screen_free`, `Tc_screen_elsewhere`, `Tc_say`), `rootfs/usr/local/sbin/thinclient-start-key` (`EARLY`,
+  `WAITING`, `draw`, `space_within(tick=)`), `customize.sh` (the two steps executable). Tests:
+  `tests/test_thinclient_start_key.py` (`FromTheFirstSecond`, `WhenItShows`), `tests/test_thinclient_verify.py`
+  (`test_a_refusal_reaches_the_screen_whatever_the_console_and_never_twice`).
 - **Not proven on a real PC yet:** how soon a laptop's own keyboard and a USB keyboard answer in the start-up image,
   and whether the console font draws "…" (the start-up image has no font of its own; the running system's line had
   the same character).
