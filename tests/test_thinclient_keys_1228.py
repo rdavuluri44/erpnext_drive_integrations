@@ -952,6 +952,41 @@ class KioskKeys(unittest.TestCase):
         source = (WEBEXT / 'keys.js').read_text(encoding='utf-8')
         self.assertNotIn('console.', source)
 
+    def test_the_tab_keys_stay_the_pages_in_every_frame(self):
+        # P369 steps 3-5 (the Desk's tabs in Chat, Mail and the ERP, "build the tabs", 28 December 2026): Ctrl+Tab and
+        # Ctrl+Shift+Tab move between the tabs of the application in front, and the page inside the Desk's frame
+        # passes them on to the Desk itself (the shared session script, the chat's module, the webmail's guard). The
+        # kiosk's script in that frame only arms the release; it never takes them, not even while the Desk takes the
+        # words, and Ctrl+PageUp / Ctrl+PageDown (the editor's own again since 25 December 2026) are never touched.
+        out = self.frame("key('keydown', {ctrlKey: true, shiftKey: true, key: 'Tab', code: 'Tab'})",
+                         "key('keyup', {key: 'Control', shiftKey: true})",
+                         "tell({type: 'ctrl-words-armed', on: true, words: true})",
+                         "key('keydown', {ctrlKey: true, key: 'Tab', code: 'Tab'})",
+                         "key('keydown', {ctrlKey: true, key: 'Tab', code: 'Tab', repeat: true})",
+                         "key('keydown', {ctrlKey: true, shiftKey: true, key: 'Tab', code: 'Tab'})",
+                         "key('keydown', {ctrlKey: true, key: 'PageDown', code: 'PageDown'})",
+                         "key('keydown', {ctrlKey: true, key: 'PageUp', code: 'PageUp'})",
+                         "key('keydown', {ctrlKey: true, key: 'ArrowDown'})",          # the Desk's popup: a word
+                         "key('keyup', {key: 'Control'})")
+        self.assertEqual(out['out'], [0, 0, None, 0, 0, 0, 0, 0, 2, 0])
+        self.assertEqual([m.get('word') or m['what'] for m in out['sent']],
+                         ['hello', 'press', 'up', 'press', 'press', 'down', 'up'])
+
+    def test_no_kiosk_script_takes_a_right_click(self):
+        # P369 step 3: a right-click on a link in an ERP page opens the Desk's own menu ("Open in a new tab"); the page
+        # must get the event. Nothing of ours in the kiosk listens to it or to the mouse's buttons, and neither the
+        # policy nor the flags turn Chromium's context menu off (the page's handler runs first either way).
+        for path in sorted(CONSENT.glob('*.js')):
+            source = path.read_text(encoding='utf-8')
+            for word in ('contextmenu', 'auxclick'):
+                self.assertNotIn(word, source, f'{path.name} listens to {word}')
+            # the update notice's own buttons keep the focus on a press; nothing listens on the page itself
+            self.assertNotRegex(source, r"(window|document|documentElement|body)\s*\.\s*addEventListener\(\s*"
+                                        r"['\"](mouse|pointer)(down|up)", path.name)
+        for s in (web.tcsettings.check({'desk_url': web.DESK}), web.settings()):   # without and with the Web app
+            self.assertNotIn('context', ' '.join(web.tcsettings.chromium_flags(s)).lower())
+            self.assertFalse([k for k in web.tcsettings.chromium_policy(s) if 'context' in k.lower()])
+
     def test_desk_keys_runs_in_every_frame_at_document_start(self):
         manifest = json.loads((CONSENT / 'manifest.json').read_text(encoding='utf-8'))
         entry = [cs for cs in manifest['content_scripts'] if cs['js'] == ['ctrl-words.js']]
