@@ -105,7 +105,16 @@ Windows: one desk", since desks next to Windows were removed on 23 December 2026
 private case script run in a chroot of the image) and the Windows PC (`TC_WINDOWS_CMD`) run from the settings; without
 them they FAIL, naming the setting (see "No silent skips"). The multi-desk PC (`hpc`) runs `TC_HPC_CMD` when it is given;
 without it, the built-in full-size PC: only the thin client, UEFI, 8 GB (`TC_DESKWIN_MEMORY_MB`), 4 processors, two
-outputs, started from its own disk with this version installed, with a start line and the host-or-native and desks-up lines (desks three virtual-PC levels deep are "not run" here and checked on a real PC).
+outputs, started from its own disk with this version installed, with a start line, the host-or-native line, the desks-up
+line and the spare-screen line. An 8 GB PC is a host with desk 1 only (owner, 21 December 2026: "if 8gb, one desk and
+one buildvm with the desk priority rule, if 16gb, second desk is available"; `host.second_desk_memory_gb`, 16 by
+default): the case reads the desks the host starts from its mode file (`"desks"`) and waits for those only, so `hpc
+desks up` passes with "desk 1 running; desk 2 held back by memory" when desk 1 runs and `thinclient-desk@2` stays
+inactive (desks three virtual-PC levels deep are "not run" here and checked on a real PC; a missing mode line is
+"needs a look"). `hpc spare screen` reads a screenshot of the second output, which has no desk: it must show "A second
+desk needs 16 GB of memory in this PC. Ask IT." (owner, 22 December 2026; the host screen's `spare` bar, text from
+`tchost.py`). When it does not, the line says what was read and what the PC has for it: the bar's outputs in the host
+screen's configuration, whether its text command runs, the outputs sway drives and the host screen's unit.
 
 The nightly runner (`tc-nightly.sh`) builds `TC_NIGHTLY_REF` with a fresh base and runs the full round on it.
 
