@@ -19,6 +19,7 @@ read.
 | `tc-round.sh` | The entry: `image`, `build`, `addon`, `quick`, `full`, `run`, `results`, `list`, `clean`, `install-timer` |
 | `tccases.py` | The cases and their runner (places, resource check, results) |
 | `tcbrowser.py`, `tcbrowser_pc.py` | The browser case (the Web app's window, "Browser"): the case on the build machine, and its helper copied into the started PC (the stand-in sites and Desk, DevTools, the sites' key recording) |
+| `tcfreeze.py`, `tcfreeze_pc.py` | The freeze look (28 December 2026), run by name only (`run VERSION_DIR freeze`): one PC driven step by step from command files dropped into the run's `freeze/cmd` folder (shell, helper, keys, clicks, screenshots), for up to `TC_FREEZE_MINUTES`; the helper adds a stand-in for Personal's ERP calls, a heavy page, sway and process state, thread wait channels and a page/browser answer probe |
 | `tcpc.py` | One virtual PC: QEMU in the tools container, the test add-on laid on before every power-on, its monitor, console, test shell, screenshots |
 | `tclib.py` | The pure parts: settings, results lines, locks, firmware variables, GRUB environment, console waits, screen reading |
 | `tcdisk.sh` | Throwaway disks (blank, stand-in Windows, old BIOS Windows, office desktop with GRUB, installed thin client, old stick) |
