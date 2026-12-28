@@ -78,26 +78,11 @@ bar {
   }
 }
 
-# P236 (owner, 13 December 2026): the personal profile has its own workspace, "personal", and this bar, hidden until
-# thinclient-profile-ctl shows it with the personal session ("bar personal mode dock") and hides it at the end. It
-# says "Personal", the notice, the time left before restricted hours or a short session end, and has "End Personal". No modifier key shows it.
-bar {
-  id personal
-  mode invisible
-  hidden_state hide
-  modifier none
-  position top
-  workspace_buttons no
-  binding_mode_indicator no
-  tray_output none
-  font pango:DejaVu Sans 12
-  status_command /usr/local/lib/thinclient/tcpersonal-bar
-  colors {
-    background #6a1b9a
-    statusline #ffffff
-    separator #ce93d8
-  }
-}
+# P236 (owner, 13 December 2026): the personal profile has its own workspace, "personal". Items 177-177c (owner,
+# 28 December 2026: "lets just keep End only"): its purple bar ("bar personal", 13 December 2026) is gone; the person
+# sees the personal browser's own tab row only, with our red "End" over its right end, drawn by its own program as a
+# layer surface while a personal session runs (tcpersonal-end says how). sway starts it, and again whenever it ends.
+exec sh -c 'while :; do /usr/local/lib/thinclient/tcpersonal-end; sleep 2; done'
 
 # P281 (owner's agreed texts, 17 December 2026): on a host, "This PC" on the PC's own first-start and approval pages
 # (thinclient-desk show-label shows it only there). It floats over the page ("overlay"), takes no room and no input.

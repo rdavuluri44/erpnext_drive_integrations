@@ -48,7 +48,7 @@ this SOP must not be used to look for more.
    30). Turn **Allow short personal sessions during restricted hours** off to offer nothing during those hours.
 3. Save. A refusal names what to correct (`tc_bad_time`, `tc_bad_days`, `tc_bad_level`, `tc_setting_out_of_range`).
 4. Check on one thin client of the site, inside the hours: without short sessions it shows only Work; with them,
-   Personal opens with "Personal ends in" on its bar one minute before its end.
+   Guest (Personal) opens, and its red End reads "End (1 min)" one minute before its end.
 5. Normal sessions open when restricted hours begin get the five-minute warning and end at their start; hours added
    while a session runs give it five minutes from the next beat.
 

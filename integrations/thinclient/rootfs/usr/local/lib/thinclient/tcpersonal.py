@@ -27,7 +27,17 @@ CATEGORIES = ('adult', 'gambling', 'malware')
 DNS_ADDRESS, DNS_PORT = '127.0.0.1', 5353     # the DNS filter; the personal user's lookups are sent there
 TABLE = 'thinclient_personal'
 EXTENSION_ID = re.compile(r'^[a-p]{32}$')
-NOTICE = 'Nothing is saved.'   # P236 follow-up (15 December 2026): the time-record notice is no longer shown
+# Items 177-177c (owner, 28 December 2026: "lets just keep End only"): the personal browser shows one row, its own tab
+# row, with our red End over the right end (thinclient-personal-end). The purple bar and its notice ("Nothing is saved.",
+# P236 follow-up of 15 December 2026) are gone; the notice is on the first page only.
+# Our extension that keeps the browser to one window (a page's popup and any new window become tabs, their link to the
+# page that opened them kept): loaded from the image, its ID fixed by the key in its manifest.
+ONE_WINDOW_DIR = '/usr/share/thinclient/personal-extension'
+ONE_WINDOW_ID = 'kjllaljgcidmihekehlcppelbdehchmb'
+# GTK's order of the window's own buttons, written into the profile (items 177-177c): Chromium keeps the right end of
+# its tab row free for these three, and End lies exactly over them. Fixed here, so the free width never depends on a
+# default of GTK's or Chromium's (the trial of 28 December 2026: ":close" leaves about 90 px at scale 1, "" about 58 px).
+GTK_LAYOUT = ':minimize,maximize,close'
 # The warning before a planned end (owner, 13 December 2026): restricted hours starting get a 5-minute warning, a short
 # session during restricted hours a 1-minute one. The ERP says which with each answer; these are the fallbacks.
 ENDS = {'restricted-hours': 300, 'short-session': 60}
@@ -145,10 +155,18 @@ def blocked_for_personal(address, company_v4=(), company_v6=()):
 
 def flags(s):
     """The personal browser's flags: a normal Chromium window (tabs and the address bar), its own window name, the
-    profile in memory."""
+    profile in memory, and our one-window extension (Chromium 156 loads a --load-extension only with this feature
+    off, as the kiosk and the Web browser do)."""
     return ['--class=thinclient-personal', '--ozone-platform=wayland', '--no-first-run', '--no-default-browser-check',
             '--noerrdialogs', '--disable-session-crashed-bubble', '--password-store=basic',
+            '--disable-features=DisableLoadExtensionCommandLineSwitch', '--load-extension=' + ONE_WINDOW_DIR,
             f"--lang={s['language']}", f"--force-device-scale-factor={s['display_scale']}"]
+
+
+def gtk_settings():
+    """The profile's GTK settings file (XDG_CONFIG_HOME/gtk-3.0 and gtk-4.0/settings.ini): the window's own buttons in
+    a fixed order, so Chromium keeps the same free corner for End to lie over."""
+    return f'[Settings]\ngtk-decoration-layout={GTK_LAYOUT}\n'
 
 
 def ids(value):
@@ -181,7 +199,7 @@ def policy(s, erp=None, company=()):
         'DefaultBrowserSettingEnabled': False,
         'MetricsReportingEnabled': False,
         'PrintingEnabled': False,           # no office printer can be reached
-        'FullscreenAllowed': False,         # the "Personal" bar stays on the screen
+        'FullscreenAllowed': False,         # the tab row and End over it stay on the screen (items 177-177c)
         'DownloadDirectory': HOME + '/Downloads',
         'DownloadRestrictions': 1,          # known-dangerous downloads are refused
         'SafeBrowsingProtectionLevel': 1,
@@ -190,10 +208,11 @@ def policy(s, erp=None, company=()):
         'BlockExternalExtensions': True,    # only from the Web Store (or the sources below), never placed by a program
     }
     if allowed:
+        # our one-window extension stays allowed: Chromium refuses a --load-extension under a blocklist of "*"
         p['ExtensionInstallBlocklist'] = ['*']
-        p['ExtensionInstallAllowlist'] = allowed
+        p['ExtensionInstallAllowlist'] = allowed + [ONE_WINDOW_ID]
     elif blocked:
-        p['ExtensionInstallBlocklist'] = blocked
+        p['ExtensionInstallBlocklist'] = [x for x in blocked if x != ONE_WINDOW_ID]
     sources = personal.get('extension_sources') or []
     if sources:
         p['ExtensionInstallSources'] = list(sources)

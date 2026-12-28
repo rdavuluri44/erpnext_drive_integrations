@@ -6819,3 +6819,38 @@ the Desk as words and no page sees them. A Desk page that does not say so gets t
   quickly after Alt+Space show in the Desk's command box, in order, within the 4 seconds).
 
 **Setup checklist.** Nothing to set: no setting (the numbers above are constants of the key handling).
+
+## Dialog windows stay above their window (owner, 28 December 2026)
+
+**Why.** A Chromium dialog (the "Open File" chooser of a site's upload button, Save as, the print dialog) is a window of
+its own. In Guest it was placed as a sway tab beside the browser; one click on the browser's tab hid it, and the
+browser took no input until the dialog closed, with no way back but End (found on 28 December 2026). The rule agreed
+the same day: every dialog floats above its window, centred, with the keyboard, in Guest, the Desk kiosk and the Web
+app's windows, and is never hidden behind or beside it.
+
+**Workflow.** Nothing changes for the person but that the dialog is always in front: a click on the window behind it
+gives the keyboard back to the dialog; Ctrl+` hides a Web dialog with the Web window and brings it back in front with
+it; after the lock screen it is in front again. Bubbles inside the browser ("Leave site?", a site asking to notify or
+to know the place) are part of the browser's own window and need nothing of ours.
+
+**Logic.**
+- A dialog is a window sway floats by itself when it opens: GTK's dialogs name their parent window (through
+  xdg-foreign, which our sway offers) or ask for a fixed size, and sway floats exactly those; Chromium's own windows
+  never float when they open. An X11 window says so in its properties (window type dialog, or "transient for").
+- It is moved to its program's workspace (the Desk's, or Guest's), never full screen, floating, never larger than the
+  screen, centred, with the keyboard. While another window of the same program gets the keyboard, the newest dialog
+  of that program takes it back (and sway raises it).
+- A Web dialog is not a site's window: it is never resized as one, goes to the scratchpad with the Web windows and
+  comes back last, in front.
+- The Desk's popup over the Web window (tcabove) never takes a dialog as its window.
+
+**Code.** `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcwindow.py`: `note_dialog` (sway's "new" event),
+`is_dialog`, `_dialog_commands`, `front_dialog` (sway's "focus" event), `forget_dialog` (its "close"),
+`_layout_dialogs` (the Web app). Tests: `tests/test_thinclient_sway.py` (`Dialogs`); the virtual PC
+(`testing/tcend_try.py`, `testing/tcend_pc.py`: a stand-in page with a file input, a page that opens the chooser
+again and again, "Leave site?", permission questions).
+
+**Known limit.** sway lets a person drag a floating window part way off the screen by its title; the dialog comes back
+centred the next time it is placed (a new dialog, Ctrl+` and back).
+
+**Setup checklist.** Nothing to set.

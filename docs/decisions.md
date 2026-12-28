@@ -4,6 +4,50 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Thin clients: Guest shows one row, its tabs, with a red End (items 177-177c; owner, 28 December 2026)
+
+- **Decided** (owner, 28 December 2026: "go, build" for items 177-177c; then "lets just keep End only", all other rows
+  gone; texts as agreed that day, word for word): in the personal profile the person sees one row only, the personal
+  browser's own tab row, with a red **End** at its right end; "End (5 min)" counting down before a planned end (five
+  minutes before restricted hours, one minute before a short session's end). The person sees **Guest** wherever the
+  thin client's screens said Personal; internal names stay (`profile=personal`, the role, the codes).
+- **Replaces** the purple "Personal" bar of 13 December 2026 (P236: "Personal", "Nothing is saved.", "End Personal",
+  and "Personal ends in N min (...)"), sway's tabbed title row and the browser's own minimise, maximise and close
+  buttons; the start screen's "Personal" / "A private browser for your own use, after your company sign-in. Nothing
+  is saved." and the first page's notice and list.
+- **How, and why so:**
+  - **End is its own program** (`tcpersonal-end`, the kiosk user, a wlr-layer-shell surface on sway's top layer at the
+    top right corner), never part of the browser: it is drawn and pressed while the browser hangs (tried with every
+    browser process stopped). It calls `thinclient-profile-ctl`'s `personal-end`, the kiosk user's right the bar had;
+    the personal browser's socket still has no layer shell, so no page can cover End or take its press.
+  - **Over the browser's three window buttons:** Chromium keeps the right end of its tab row free for them; End lies
+    exactly there, so tabs get narrower and never go under it (measured with 1, 30 and 60 tabs). Their order is fixed
+    in the profile (`gtk-decoration-layout=:minimize,maximize,close`): the widest free corner of the layouts tried
+    (an empty layout left about 58 px, ":close" about 90 px, all three about 100 px).
+  - **On the press**, not the release: in the trial sway's first press on a newly shown surface re-arranged the
+    screen and lost the release.
+  - **Full screen stays refused** (P236): a full-screen page lies under End and could paint around it.
+  - **One window, always tabs** (the owner's choice (c) that day, with the condition that a page keeps its link to the
+    page that opened it, or sign-ins with Google and bank payments would break): our extension in the personal browser
+    opens a page's new window as a tab (`window.open` without its size words; the opener link stays) and moves stray
+    windows' tabs into the first. A window it cannot move floats over the first, the whole screen, so End still covers
+    its buttons. Sway's tabbed layout is gone, so there is no title row.
+  - **Dialogs float above their window** (the Guest freeze found on 28 December 2026: Chromium's "Open File" dialog
+    is a window of its own; placed as a sway tab, one click on the browser's tab hid it and the browser took no input
+    until the dialog closed; the rule agreed the same day): every dialog window (file chooser, save, print; sway's
+    own sign of a dialog: a parent window or a fixed size) floats above its window, centred, inside the screen, with
+    the keyboard, in Guest, the Desk kiosk and the Web app's windows alike.
+  - **The lock screen above End:** End is on the top layer, the lock window is full screen on every monitor, which
+    sway draws above it; End is also taken away while the screen is locked.
+- **Alternatives set aside:** End inside the browser (an extension's toolbar button or page: hangs with the browser, a
+  page could imitate it); End on the overlay layer (would lie above the lock screen); a bar or reserved strip beside
+  the tab row (a second row, against "keep End only"); Chromium's own title bar off without client-side decorations
+  (sway's title row comes back); several windows side by side (the left window's buttons stay visible).
+- **Where:** guide `docs/guides/thin-client-personal.md` (section 3a); `integrations/thinclient/` (`tcpersonal-end`,
+  `personal-extension/`, `tcpersonal.py`, `thinclient-profile-ctl`, `tcwindow.py`, `sway/config`, the two start
+  pages); register entry P236 in `docs/upstream-customizations.md`; `tests/test_thinclient_personal.py`,
+  `tests/test_thinclient_sway.py`; the virtual-PC tools `testing/tcend_try.py`, `testing/tcend_pc.py`.
+
 ### Thin clients: the Desk's colour themes on our own parts (P198; owner, 28 December 2026)
 
 - **Decided** (owner, 28 December 2026: "i asked other session to give coloured themes to wc.
@@ -12646,6 +12690,8 @@ check themselves in keep their existing workflows.
 - **Alternatives set aside:** the setting in the thin clients' signed settings (cannot follow a person's role); the
   person's own Desk session kept in Personal (would carry the company's cookies); a URL policy for the block list (the
   1000-entry limit); a second sway output (one screen per PC; a workspace and its own bar suffice).
+- **Replaced in part** (28 December 2026, items 177-177c): the "Personal" bar, sway's tabbed layout for its windows and
+  the start screens' Personal texts; see "Guest shows one row, its tabs, with a red End".
 - **Where:** guide `docs/guides/thin-client-personal.md`; SOP `docs/sop/thin-client-personal.md`;
   `erpnext_drive_integrations/thinclient_sessions/`, its doctypes, `www/thin-client-sessions.html`, the Desk page's
   "P236" block in `www/place_holder.html`; `integrations/thinclient/` (`thinclient-profile-ctl`, `tcsession.py`,

@@ -4324,7 +4324,18 @@ read from the trial server that day).
     person's own Google sign-in), `ExtensionInstallBlocklist`, `ExtensionInstallAllowlist`, `ExtensionInstallSources`,
     `BlockExternalExtensions`, `PrintingEnabled`, `FullscreenAllowed`, `DownloadRestrictions`,
     `SafeBrowsingProtectionLevel`, `DownloadDirectory`; and the Web Store installing into `--user-data-dir`;
-  - swaybar's i3bar protocol with `click_events` (`tcpersonal-bar`) and the IPC command `bar <id> mode dock|invisible`;
+  - (items 177-177c, owner, 28 December 2026, replacing swaybar's i3bar protocol and `bar personal` of 13 December
+    2026) wlr-layer-shell on sway's top layer for our red End (`tcpersonal-end`: anchored top and right, no exclusive
+    zone, no keyboard; `wp_cursor_shape_v1` for the hand), drawn over the right end of Chromium's tab row; Chromium
+    on Wayland drawing its own title bar (client-side decorations) with its tab strip stopping short of its three window
+    buttons, whose order and width follow GTK's `gtk-decoration-layout` (`:minimize,maximize,close`, written into the
+    session's `.config/gtk-3.0` and `gtk-4.0`); sway's scene order, which draws a full-screen-global window (our lock)
+    above the top layer;
+  - Chromium's `--load-extension` (with `--disable-features=DisableLoadExtensionCommandLineSwitch`, which the pinned Chromium
+    (156) needs; tried 28 December 2026) for our MV3 extension `personal-extension` (its id fixed by the key in its manifest, kept in
+    `ExtensionInstallAllowlist` and out of the admin's blocklist): a content script in the page's own world wraps
+    `window.open` so a popup opens as a tab (opener kept), and `chrome.tabs.move` moves a stray window's tabs into the
+    first;
   - systemd-resolved's stub at 127.0.0.53:53, to which the personal user's lookups are sent before the `nat output`
     chain moves them to the filter at 127.0.0.1:5353; nftables' `meta skuid` in `output` and `nat` chains;
   - systemd's `BindPaths`, `BindReadOnlyPaths`, `InaccessiblePaths`, `ProtectHome=tmpfs`, `MemoryMax` and
@@ -4335,17 +4346,23 @@ read from the trial server that day).
 - **How:** `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcpersonal.py` (`policy`, `flags`,
   `firewall_rules`), `rootfs/usr/local/sbin/thinclient-profile-ctl`, `thinclient-personal-dns`,
   `rootfs/etc/systemd/system/thinclient-personal.service`, `thinclient-personal-dns.service`,
-  `rootfs/usr/local/lib/thinclient/tcpersonal-bar`, `rootfs/usr/share/thinclient/sway/config` (`bar personal`).
+  `rootfs/usr/local/lib/thinclient/tcpersonal-end`, `rootfs/usr/share/thinclient/personal-extension/`,
+  `rootfs/usr/share/thinclient/sway/config` (`exec ... tcpersonal-end`).
 - **Upgrade:** **re-check** at every move of `debian.snapshot` that changes chromium, sway, systemd or nftables, on the
   virtual PC: a blocked name does not open in Personal; the Desk's address and an office address do not open;
   `chrome://policy` lists the policies above with no errors; an extension installs from the Web Store (or the test
-  source); the bar's "End Personal" ends the session. Read Chromium's release notes for policy deprecations
+  source); with one tab and with 60 tabs, at display scale 1, 1.25 and 1.5, End covers the three window buttons and
+  no tab's close mark (`testing/tcend_try.py`, screenshots); End ends the session while every browser process is
+  stopped (SIGSTOP); a page's sign-in popup and a payment popup open as tabs and post back to their opener; the lock
+  screen covers End. **Silent:** a Chromium whose tab strip ran under the window buttons, or ignored the GTK layout,
+  would put End over a tab with no error; a Chromium that dropped `--load-extension` would let popups open as
+  windows again (floating over the first, End over them): the screenshots are the only guard. Read Chromium's release notes for policy deprecations
   (`DnsOverHttpsMode`, `BrowserSignin`, the extension policies). **Silent:** a Chromium that ignored
   `DnsOverHttpsMode` would bypass the block list with no error; the virtual-PC check of a blocked name is the only
   guard.
 - **Retire:** none.
-- **Tests:** `tests/test_thinclient_personal.py` (the policy, the flags, the firewall rule, the DNS filter, the bar's
-  protocol); the virtual PC in the pull request.
+- **Tests:** `tests/test_thinclient_personal.py` (the policy, the flags, the firewall rule, the DNS filter, End's
+  words, size and drawing); the virtual PC in the pull request (`testing/tcend_try.py`, `testing/tcend_pc.py`).
 
 ### HEADSCALE-1 The Devices page relies on Headscale's REST API
 

@@ -75,23 +75,71 @@ screen with the next ERP release; the thin client's part with the next thin-clie
    normal session; during them a **short session**, if short sessions are on, the person has not had the day's number
    of them, and the last one ended long enough ago. If they may, the Desk signs itself out at once (the personal
    browser gets nothing from that sign-in: no cookies, no tokens; it is another Linux user with its own empty profile)
-   and the personal browser opens on its own screen with the **Personal** bar: "Personal", the notice, the time left
-   near a planned end, and **End Personal**. If they may not, the Desk says why and offers to continue to Work.
+   and the personal browser opens on its own screen: one row only, the browser's own tab row, with a red **End** at
+   its right end (section 3a). If they may not, the Desk says why and offers to continue to Work.
 
 ### During
 
 - Every five minutes the thin client tells the ERP the session is still open (a "beat"). The answer can move or remove
   a planned end, or end Personal at once when the admin has switched the site off or taken the person's role away.
-- Before a planned end the bar shows "Personal ends in N min": five minutes before restricted hours begin, one minute
-  before a short session ends.
+- Before a planned end End counts down: "End (5 min)", "End (4 min)" ... five minutes before restricted hours begin,
+  "End (1 min)" one minute before a short session ends (177c, replacing the bar's "Personal ends in N min").
 - Downloads go to the session's own Downloads folder, in memory, and go with it.
+
+### 3a. What the person sees (items 177-177c; owner, 28 December 2026)
+
+The owner's order of 28 December 2026 ("go, build" for items 177-177c; then "lets just keep End only", all other rows
+gone) replaces the purple **Personal** bar of 13 December 2026 (P236), its notice, sway's title row and the browser's
+own minimise, maximise and close buttons. The person sees **Guest** wherever the screens used to say Personal (the
+texts agreed with the owner on 28 December 2026, word for word); the internal names stay (`profile=personal`, the role
+"Personal profile on thin clients", the codes, the log's "Personal").
+
+| Situation | What the person sees | What they can do |
+|:--|:--|:--|
+| The start screen, Guest offered | **Guest** / "Your own browsing. Sign in first. Nothing is saved on this PC." | pick it, or Work |
+| The browser's first page | **Guest** / "Nothing is saved on this PC." / "Press **End** when you finish." | browse; press End |
+| During the session | one row: the tabs, "+", and a red **End** at the right end | press End: it ends at once |
+| Five minutes before restricted hours begin | **End (5 min)**, counting down a minute at a time | press End, or let it end |
+| One minute before a short session ends | **End (1 min)** | press End, or let it end |
+| Many tabs | the tabs get narrower; never under End | |
+| A page opens a sign-in or payment window, or a link opens in a new window | a new tab in the same window, still linked to the page that opened it | finish there; it may close itself |
+| A website asks for full screen | nothing happens (refused, as since 13 December 2026) | |
+| A site's upload button, Save as | the file chooser over the browser, in the middle, End above it | pick a file or Cancel; a click on the browser behind brings the chooser back in front |
+| The screen is locked | the lock screen; End is not shown over it | unlock |
+
+How it holds:
+
+- **End is not part of the browser.** It is its own small program (`tcpersonal-end`, the kiosk user, started by sway
+  and started again whenever it ends) drawing a layer surface at the screen's top right corner. It is drawn and pressed
+  while the browser hangs (tried with every browser process stopped, 28 December 2026). It asks
+  `thinclient-profile-ctl` for `personal-end`, the kiosk user's right the bar had; the personal browser gets no new
+  right.
+- **No page can cover it or take its press:** the personal browser's own Wayland socket has no layer shell, and its
+  full screen stays refused (the policy `FullscreenAllowed` false and `tcwindow`), so End always lies over the
+  browser's own tab row, which no page can draw on. A page can draw a red box inside its own area, never in that row.
+- **Where exactly:** Chromium keeps the right end of its tab row free for the window's three buttons; End lies over
+  them (104 x 40 at display scale 1, times the browser's display scale; wider when "End (5 min)" needs it). Their order
+  is written into the profile (`gtk-decoration-layout=:minimize,maximize,close`), so the free width never depends on a
+  default.
+- **On the press:** End acts when the button goes down (the trial of 28 December 2026: sway's first press on a new
+  surface could lose its release).
+- **One window:** our extension in the personal browser (`personal-extension`) opens a page's sign-in or payment
+  window as a tab (window.open without the size words; "noopener" and "noreferrer" kept), and moves any tab that lands
+  in another window into the first. The page keeps its link to the page that opened it (`window.opener`,
+  `postMessage`, closing itself). A window it cannot make a tab floats over the first, the whole screen, so End lies
+  over its buttons too; closing it shows the first again.
+- **Dialogs:** a dialog window (the file chooser, Save as) floats over the browser, centred, with the keyboard, and
+  comes back in front when the browser behind it is clicked (guide [thin clients](thin-clients.md), "Dialog windows
+  stay above their window"; the Guest freeze of 28 December 2026). End stays above it.
+- **The lock screen lies above End:** End is on sway's "top" layer and the lock window is full screen on every monitor
+  (drawn above that layer); while the screen is locked End is taken away as well.
 
 ### Ending
 
 | How it ends | Reason in the log | What happens |
 |:--|:--|:--|
 | Work: Sign out on the Desk | `sign-out` | the start screen again when Personal is offered here; else the sign-in page, as before |
-| Personal: **End Personal**, or its last window closed | `sign-out` | wiped; the start screen |
+| Personal: **End** (on its press), or its last window closed | `sign-out` | wiped; the start screen |
 | Personal: no key or mouse for the idle time | `idle` | wiped; the start screen |
 | Personal: restricted hours begin | `restricted-hours` ("restricted hours") | warning five minutes before; wiped at their start |
 | Personal: a short session's time is up | `short-session` ("short session ended") | warning one minute before; wiped |
@@ -205,8 +253,8 @@ a pull request with an image update.
 - [ ] Sites with a weak connection switched off (SOP).
 - [ ] Restricted hours and short sessions as the owner decided (SOP).
 - [ ] The role taken from people the owner named (SOP).
-- [ ] Checked on one thin client: Work and Personal shown; Personal opens with its bar and notice; the office
-      network and the Desk do not open in Personal; End Personal returns to the start screen; the session shows on the
+- [ ] Checked on one thin client: Work and Guest shown; Guest opens with one row (its tabs and the red End) and its
+      first page; the office network and the Desk do not open in it; End returns to the start screen; the session shows on the
       admin page.
 
 ## 7. Tests
@@ -219,7 +267,7 @@ a pull request with an image update.
   offered, the session log (resend without duplicates, every end reason, sessions left open), the personal session's
   start, idle, restricted hours (five-minute warning then wipe), a short session (one-minute warning then wipe), the
   site switched off or the role taken away while open, restart, the firewall rule, the policy, the block list, the DNS
-  filter, the helper's routes, the bar.
+  filter, the helper's routes, End's words and size (177-177c).
 - The virtual PC (on the test VM, with stand-ins for "the internet" and for the Desk and ERP running the branch's own
   `rules.py`): results in the pull request.
 

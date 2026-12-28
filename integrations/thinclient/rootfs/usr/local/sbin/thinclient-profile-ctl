@@ -16,7 +16,8 @@ sealed Chromium for the person's own use. This service owns:
   (sign-out, idle, restart, short-session, restricted-hours, unknown), queued and sent again until the ERP has it;
 - the personal session: its folder in memory (/run/thinclient-personal/session: profile, extensions, downloads), its
   firewall rule (the internet only), its DNS filter, its Chromium policy, its own Wayland socket with a security
-  context, its workspace and its "Personal" bar; the end at "End Personal" on the bar, its last window closed, idle
+  context, its workspace and the red "End" over its tab row (items 177-177c, 28 December 2026, replacing the
+  "Personal" bar of 13 December 2026); the end at "End", its last window closed, idle
   (the ERP's idle_minutes), the start of restricted hours (a warning five minutes before), the end of a short session
   during restricted hours (a warning one minute before), and every restart; after the
   wipe no process of the personal user is left and the kiosk starts again on the start screen.
@@ -29,7 +30,7 @@ client's next session with this start's session key (tcproof), for the Desk's `P
 device is the node's name.
 
 It listens on /run/thinclient/profile-ctl.sock for the kiosk user and root (peer credentials). The Desk reaches it
-through thinclient-web-helper (127.0.0.1:8768), the "Personal" bar directly.
+through thinclient-web-helper (127.0.0.1:8768), the End button (thinclient-personal-end) directly.
 
     thinclient-profile-ctl serve          the service
     thinclient-profile-ctl kiosk-start    at every kiosk start (root): open sessions end as "restart", Personal is wiped
@@ -444,8 +445,9 @@ class Ctl:
             return None
         ends_at = self.personal['ends_at']
         left = None if ends_at is None else max(0, int(ends_at - self.clock()))
+        # scale: the personal browser's display scale, for End's size over the browser's tab row (items 177-177c)
         return {'ends_at': ends_at, 'warning': left is not None and left <= self.personal['warn'], 'left': left,
-                'reason': self.personal['end_reason']}
+                'reason': self.personal['end_reason'], 'scale': self.personal.get('scale', 1.0)}
 
     def choose(self, profile, late=False):
         """The start page's choice. late: it waited for the ERP's answer on Personal and went on to Work without it;
@@ -543,9 +545,15 @@ class Ctl:
             path = os.path.join(self.session, sub)
             os.makedirs(path, exist_ok=True)
             self._own(path, owner, gid if sub == 'wayland' else (gid if owner else 0), mode)
-        for sub in ('Downloads', '.run', '.wayland'):        # (.run and .wayland: where the unit mounts the two)
+        for sub in ('Downloads', '.run', '.wayland', '.config', '.config/gtk-3.0', '.config/gtk-4.0'):
+            # (.run and .wayland: where the unit mounts the two; .config: the GTK settings below)
             os.makedirs(os.path.join(self.session, 'home', sub), exist_ok=True)
             self._own(os.path.join(self.session, 'home', sub), uid, gid, 0o700)
+        for gtk in ('gtk-3.0', 'gtk-4.0'):
+            # items 177-177c: the window's own buttons in a fixed order, so End lies exactly over them
+            path = os.path.join(self.session, 'home', '.config', gtk, 'settings.ini')
+            self._write(path, tcpersonal.gtk_settings())
+            self._own(path, uid, gid, 0o644)
         hosts = tcpersonal.company_hosts(self.company_path, self._settings_url())
         self._write(os.path.join(self.base, 'company-names'), '\n'.join(hosts) + '\n')   # the DNS filter reads it
         v4, v6 = tcpersonal.split_addresses(sys_.resolve(hosts))
@@ -568,7 +576,7 @@ class Ctl:
         ends_at, reason, warn = tcpersonal.plan(policy)
         self.personal = {'sid': sid, 'ends_at': ends_at, 'end_reason': reason, 'warn': warn or tcpersonal.WARN_SECONDS,
                          'idle': clamp_idle(policy.get('idle_minutes')), 'warned': False, 'sandbox': sandbox,
-                         'running': False}
+                         'running': False, 'scale': s['display_scale']}
         if not sys_.start(UNIT):
             self.wipe(None, restart=False)
             raise CtlError('failed', 'the personal browser did not start', 500)
@@ -599,7 +607,7 @@ class Ctl:
         os.chmod(path, mode)
 
     def end(self, reason, note=None):
-        """The Desk's sign-out (Work), or "End Personal" on the bar. P172: `note` "other-computer" (the ERP ended the
+        """The Desk's sign-out (Work). P172: `note` "other-computer" (the ERP ended the
         Work session because the person signed in on another computer) is kept for the next kiosk start."""
         if reason not in tcsession.REASONS:
             raise CtlError('bad-request', 'reason: ' + ', '.join(tcsession.REASONS), 400)
@@ -829,7 +837,7 @@ class Ctl:
             return self.begin(args.get('session_id'), args.get('ticket'), args.get('profile'), args.get('user', ''))
         if verb == 'end':
             return self.end(args.get('reason', 'sign-out'), args.get('note'))
-        if verb == 'personal-end':          # "End Personal" on the bar
+        if verb == 'personal-end':          # "End" over the personal browser's tab row (thinclient-personal-end)
             with self.lock:
                 if not self.personal:
                     return {'ended': False}
@@ -879,7 +887,7 @@ def make_handler(ctl, allowed_uids):
             try:
                 tcweb.send_header(self.request, {'ok': True, **answer})
             except (BrokenPipeError, ConnectionResetError):
-                pass        # "End Personal" on the bar: the bar is restarted with the wipe and does not wait for the answer
+                pass        # "End": the person's press does not wait for the answer
     return Handler
 
 

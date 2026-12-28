@@ -1,0 +1,391 @@
+#!/usr/bin/python3
+"""The red "End" of the personal browser (items 177-177c; owner, 28 December 2026: "lets just keep End only"; it
+replaces the purple "Personal" bar of 13 December 2026, P236).
+
+The person sees one row only, the personal browser's own tab row, with a red "End" at its right end. Chromium keeps
+the right end of its tab row free for the window's own three buttons (minimise, maximise, close; their order fixed in
+the profile, tcpersonal.GTK_LAYOUT); End lies exactly over them, so the tabs get narrower and never go under it, and
+the three buttons are never seen or reached. In the minutes before a planned end it says "End (5 min)", counting down
+(restricted hours: five minutes; a short session: one minute; the ERP's warn_seconds).
+
+- **Where it lives:** its own program (this one), as the kiosk user on sway's main socket, started by sway (its
+  configuration starts it again whenever it ends). Never inside the personal browser: it is drawn and clicked while
+  the browser hangs. A wlr-layer-shell surface on sway's "top" layer, anchored to the screen's top right corner, no
+  exclusive zone, never the keyboard. The personal browser's own Wayland socket (a security context) has no layer
+  shell, so no page can draw over it or take its click. Its full screen stays refused (the policy and tcwindow), so the
+  tab row is always there.
+- **The lock screen lies above it:** the lock window is full screen on every monitor ("fullscreen enable global"),
+  which sway draws above the top layer; and while the screen is locked (tclock) the surface is taken away anyway.
+- **When:** while a personal session runs (thinclient-profile-ctl's status, asked every second), and the screen is
+  not locked.
+- **The press:** End acts on the press of the button, not its release (the trial of 28 December 2026: sway's first
+  press on a new surface arranged the screen again and the release was lost). It asks thinclient-profile-ctl for
+  "personal-end" on its socket, as the bar did: the kiosk user's right of P236, nothing new for the personal browser.
+- **Its size:** 104 x 40 at display scale 1 (the browser's tab row is 40 px high and its three buttons about 100 px
+  wide), times the personal browser's display scale (the status says it), wider when the countdown needs it.
+
+Written with AI assistance (Claude Code).
+"""
+import math
+import mmap
+import os
+import select
+import socket
+import struct
+import sys
+import time
+
+sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
+sys.dont_write_bytecode = True
+import tcmark  # noqa: E402
+import tcweb  # noqa: E402
+from tcwayland import _string, message, parse_string  # noqa: E402
+
+SOCK = os.environ.get('THINCLIENT_PROFILE_SOCK', os.path.join(tcweb.RUN, 'profile-ctl.sock'))
+# The words the person sees: here only (the owner may rename things; 177c: "End (5 min)").
+LABEL = 'End'
+LABEL_SOON = 'End ({} min)'
+WIDTH, HEIGHT = 104, 40         # at display scale 1: over the browser's three window buttons, its tab row's height
+FONT_PX = 15
+PAD = 14                        # each side of the words, when the countdown makes them wider than WIDTH
+RED = (0xc6, 0x28, 0x28)        # the red of "End Personal" on the bar it replaces (#c62828)
+ASK_SECONDS = 1.0
+ASK_TIMEOUT = 3.0                # the longest End waits for thinclient-profile-ctl
+PRESS_PAUSE = 3.0               # a second press within this does not ask again
+NAMESPACE = 'thinclient-personal-end'
+TOP_LAYER = 2                   # zwlr_layer_shell_v1.layer: background 0, bottom 1, top 2, overlay 3
+TOP_RIGHT = 1 | 8               # anchor: top 1, bottom 2, left 4, right 8
+LEFT_BUTTON = 0x110             # BTN_LEFT
+POINTER_SHAPE = 4               # wp_cursor_shape_device_v1.shape: pointer (a hand)
+ARGB8888 = 0
+SCALE_RANGE = (0.5, 3.0)
+
+
+def log(text):
+    print(f'thinclient-personal-end: {text}', file=sys.stderr, flush=True)
+
+
+# ---------- what is shown (pure) ----------
+
+def label(state):
+    """The words on End for the personal state of thinclient-profile-ctl's status; None: nothing is shown."""
+    if not isinstance(state, dict):
+        return None
+    left = state.get('left')
+    if state.get('warning') and isinstance(left, int) and not isinstance(left, bool):
+        return LABEL_SOON.format(max(1, math.ceil(left / 60)))
+    return LABEL
+
+
+def scale_of(state):
+    value = state.get('scale') if isinstance(state, dict) else None
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and SCALE_RANGE[0] <= value <= SCALE_RANGE[1]:
+        return float(value)
+    return 1.0
+
+
+def size(text_width, scale):
+    """End's size in sway's pixels: over the three window buttons at the browser's scale, wider for longer words."""
+    return (max(round(WIDTH * scale), math.ceil(text_width + 2 * PAD * scale)), round(HEIGHT * scale))
+
+
+def picture(font, text, width, height, scale):
+    """The red button with the words in white, centred: rows of premultiplied ARGB8888 (B, G, R, A)."""
+    size_px = FONT_PX * scale
+    edges = tcmark.text_edges(font, text, size_px, width / 2, height / 2 + size_px * 0.36, angle=0)
+    cover = tcmark.rasterize(edges, width, height)
+    rows = []
+    for crow in cover:
+        out = bytearray(4 * width)
+        for i, c in enumerate(crow):
+            r, g, b = (int(round(v * (1 - c) + 255 * c)) for v in RED)
+            out[4 * i:4 * i + 4] = bytes((b, g, r, 255))
+        rows.append(bytes(out))
+    return rows
+
+
+def text_width(font, text, scale):
+    return font.layout(text)[1] * FONT_PX * scale / font.units
+
+
+# ---------- thinclient-profile-ctl ----------
+
+def call(verb, path=None, timeout=ASK_TIMEOUT):
+    """One request to thinclient-profile-ctl (tcweb's header protocol), never waiting long: End keeps drawing and
+    hearing presses whatever happens elsewhere. {} when it does not answer."""
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    sock.settimeout(timeout)
+    try:
+        sock.connect(path or SOCK)
+        tcweb.send_header(sock, {'verb': verb, 'args': {}, 'size': 0})
+        with sock.makefile('rb') as stream:
+            answer = tcweb.read_header(stream)
+        return answer if answer.get('ok') else {}
+    except (OSError, tcweb.CtlError):
+        return {}
+    finally:
+        sock.close()
+
+
+def screen_locked():
+    return tcmark.screen_locked()
+
+
+# ---------- the Wayland side ----------
+
+class WireError(RuntimeError):
+    """The compositor refused a request or closed the connection."""
+
+
+class Button:
+    """One layer surface and the pointer. Requests go out at once; events come back through `event()`."""
+
+    def __init__(self, sock):
+        self.sock, self.buffer, self.next_id = sock, b'', 2
+        self.registry = self.compositor = self.shm = self.shell = self.seat = None
+        self.pointer = self.shape_manager = self.shape_device = None
+        self.globals = {}
+        self.outputs = {}
+        self.surface = self.layer = self.buffer_id = None
+        self.size = None            # what was asked (width, height)
+        self.configured = None      # what sway gave
+        self.text = None
+        self.pending_sync, self.synced = None, False
+        self.pressed = None         # a press on End: True once, taken by take_press()
+
+    # wire
+    def new_id(self):
+        oid = self.next_id
+        self.next_id += 1
+        return oid
+
+    def send(self, data, fds=()):
+        if fds:
+            socket.send_fds(self.sock, [data], list(fds))
+        else:
+            self.sock.sendall(data)
+
+    def read(self):
+        chunk = self.sock.recv(65536)
+        if not chunk:
+            raise WireError('the compositor closed the connection')
+        self.buffer += chunk
+        out = []
+        while len(self.buffer) >= 8:
+            obj, word = struct.unpack_from('=II', self.buffer)
+            n = word >> 16
+            if n < 8:
+                raise WireError('a message this program cannot read')
+            if len(self.buffer) < n:
+                break
+            out.append((obj, word & 0xffff, self.buffer[8:n]))
+            self.buffer = self.buffer[n:]
+        return out
+
+    # set-up
+    def start(self):
+        self.registry = self.new_id()
+        self.send(message(1, 1, struct.pack('=I', self.registry)))
+        self.sync()
+
+    def sync(self):
+        self.pending_sync, self.synced = self.new_id(), False
+        self.send(message(1, 0, struct.pack('=I', self.pending_sync)))
+
+    def bind(self, interface, version):
+        name, offered = self.globals[interface]
+        oid = self.new_id()
+        self.send(message(self.registry, 0, struct.pack('=I', name) + _string(interface) +
+                          struct.pack('=II', min(version, offered), oid)))
+        return oid
+
+    def ready(self):
+        for need in ('wl_compositor', 'wl_shm', 'zwlr_layer_shell_v1'):
+            if need not in self.globals:
+                log(f'the compositor has no {need}: End cannot be shown')
+                return False
+        self.compositor = self.bind('wl_compositor', 3)
+        self.shm = self.bind('wl_shm', 1)
+        self.shell = self.bind('zwlr_layer_shell_v1', 3)
+        if 'wl_seat' in self.globals:
+            self.seat = self.bind('wl_seat', 1)
+        if 'wp_cursor_shape_manager_v1' in self.globals:
+            self.shape_manager = self.bind('wp_cursor_shape_manager_v1', 1)
+        return True
+
+    def output_scale(self):
+        return max([s for s in self.outputs.values() if isinstance(s, int) and s > 0] or [1])
+
+    # the surface
+    def show(self, text, width, height):
+        if self.layer is not None and self.size == (width, height):
+            if text != self.text:
+                self.text = text
+                return 'draw'
+            return None
+        self.hide()
+        self.text, self.size, self.configured = text, (width, height), None
+        self.surface = self.new_id()
+        self.send(message(self.compositor, 0, struct.pack('=I', self.surface)))
+        self.layer = self.new_id()
+        self.send(message(self.shell, 0, struct.pack('=III', self.layer, self.surface, 0) +
+                          struct.pack('=I', TOP_LAYER) + _string(NAMESPACE)))
+        self.send(message(self.layer, 0, struct.pack('=II', width, height)))      # set_size
+        self.send(message(self.layer, 1, struct.pack('=I', TOP_RIGHT)))           # set_anchor
+        self.send(message(self.layer, 2, struct.pack('=i', 0)))                   # exclusive zone: none
+        self.send(message(self.layer, 4, struct.pack('=I', 0)))                   # keyboard: never
+        self.send(message(self.surface, 6))                                       # commit
+        return None
+
+    def hide(self):
+        if self.layer is not None:
+            self.send(message(self.layer, 7))
+            self.send(message(self.surface, 0))
+        if self.buffer_id is not None:
+            self.send(message(self.buffer_id, 0))
+        self.layer = self.surface = self.buffer_id = self.size = self.configured = self.text = None
+
+    def draw(self, font, ui_scale):
+        if self.layer is None or self.configured is None or not self.text:
+            return False
+        k = self.output_scale()
+        width, height = self.configured[0] * k, self.configured[1] * k
+        if width <= 0 or height <= 0:
+            return False
+        rows = picture(font, self.text, width, height, ui_scale * k)
+        stride = width * 4
+        total = stride * height
+        fd = os.memfd_create(NAMESPACE, getattr(os, 'MFD_CLOEXEC', 1))
+        try:
+            os.ftruncate(fd, total)
+            with mmap.mmap(fd, total) as mem:
+                mem[:total] = b''.join(rows)
+            pool = self.new_id()
+            self.send(message(self.shm, 0, struct.pack('=I', pool) + struct.pack('=i', total)), fds=(fd,))
+            buffer_id = self.new_id()
+            self.send(message(pool, 0, struct.pack('=IiiiiI', buffer_id, 0, width, height, stride, ARGB8888)))
+            self.send(message(pool, 1))
+        finally:
+            os.close(fd)
+        self.send(message(self.surface, 8, struct.pack('=i', k)))                       # set_buffer_scale
+        self.send(message(self.surface, 1, struct.pack('=Iii', buffer_id, 0, 0)))       # attach
+        self.send(message(self.surface, 2, struct.pack('=iiii', 0, 0, 0x7fffffff, 0x7fffffff)))   # damage
+        self.send(message(self.surface, 6))                                             # commit
+        if self.buffer_id is not None:
+            self.send(message(self.buffer_id, 0))
+        self.buffer_id = buffer_id
+        return True
+
+    # events
+    def event(self, obj, opcode, payload):
+        """One event. Returns 'configure', 'press', 'synced', 'closed' or None."""
+        if obj == 1 and opcode == 0:
+            _o, code = struct.unpack_from('=II', payload)
+            text, _ = parse_string(payload, 8)
+            raise WireError(f'the compositor refused a request (error {code}: {text[:120]})')
+        if obj == self.registry and opcode == 0:
+            (name,) = struct.unpack_from('=I', payload)
+            interface, offset = parse_string(payload, 4)
+            (version,) = struct.unpack_from('=I', payload, offset)
+            if interface == 'wl_output':
+                oid = self.new_id()
+                self.send(message(self.registry, 0, struct.pack('=I', name) + _string(interface) +
+                                  struct.pack('=II', min(version, 2), oid)))
+                self.outputs[oid] = 1
+            else:
+                self.globals.setdefault(interface, (name, version))
+            return None
+        if obj == self.pending_sync and opcode == 0:
+            self.pending_sync, self.synced = None, True
+            return 'synced'
+        if obj in self.outputs and opcode == 3:
+            (k,) = struct.unpack_from('=i', payload)
+            self.outputs[obj] = k
+            return 'configure' if self.configured else None
+        if self.seat is not None and obj == self.seat and opcode == 0:                 # capabilities
+            (caps,) = struct.unpack_from('=I', payload)
+            if caps & 1 and self.pointer is None:
+                self.pointer = self.new_id()
+                self.send(message(self.seat, 0, struct.pack('=I', self.pointer)))
+                if self.shape_manager is not None:
+                    self.shape_device = self.new_id()
+                    self.send(message(self.shape_manager, 1, struct.pack('=II', self.shape_device, self.pointer)))
+            return None
+        if self.pointer is not None and obj == self.pointer:
+            if opcode == 0 and self.shape_device is not None:                          # enter: a hand
+                (serial,) = struct.unpack_from('=I', payload)
+                self.send(message(self.shape_device, 1, struct.pack('=II', serial, POINTER_SHAPE)))
+            elif opcode == 3:                                                           # button
+                _serial, _time, button, state = struct.unpack_from('=IIII', payload)
+                if button == LEFT_BUTTON and state == 1 and self.layer is not None:
+                    return 'press'
+            return None
+        if self.layer is not None and obj == self.layer:
+            if opcode == 0:
+                serial, width, height = struct.unpack_from('=III', payload)
+                self.send(message(self.layer, 6, struct.pack('=I', serial)))          # ack_configure
+                self.configured = (width, height)
+                return 'configure'
+            if opcode == 1:
+                self.hide()
+                return 'closed'
+        return None
+
+
+def main():
+    display = os.environ.get('WAYLAND_DISPLAY', '')
+    runtime = os.environ.get('XDG_RUNTIME_DIR', '')
+    path = display if display.startswith('/') else os.path.join(runtime, display or 'wayland-1')
+    try:
+        font = tcmark.Font.load()
+    except tcmark.FontError as exc:
+        log(f'no font ({exc})')
+        return 2
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        sock.connect(path)
+    except OSError as exc:
+        log(f'sway does not answer ({type(exc).__name__})')
+        return 2
+    b = Button(sock)
+    ui_scale = 1.0
+    last_press = 0.0
+    try:
+        b.start()
+        while not b.synced:
+            for ev in b.read():
+                b.event(*ev)
+        if not b.ready():
+            return 2
+        b.sync()
+        next_ask = 0.0
+        while True:
+            now = time.monotonic()
+            if now >= next_ask:
+                next_ask = now + ASK_SECONDS
+                state = call('status').get('personal')
+                text = None if screen_locked() else label(state)
+                if text is None:
+                    b.hide()
+                else:
+                    ui_scale = scale_of(state)
+                    if b.show(text, *size(text_width(font, text, ui_scale), ui_scale)) == 'draw':
+                        b.draw(font, ui_scale)
+            readable, _, _ = select.select([sock], [], [], max(0.05, next_ask - time.monotonic()))
+            if readable:
+                for ev in b.read():
+                    what = b.event(*ev)
+                    if what == 'configure':
+                        b.draw(font, ui_scale)
+                    elif what == 'press' and time.monotonic() - last_press >= PRESS_PAUSE:
+                        last_press = time.monotonic()
+                        log('End pressed')
+                        call('personal-end')
+                        next_ask = 0.0
+    except (WireError, OSError) as exc:
+        log(f'stopped: {exc if isinstance(exc, WireError) else type(exc).__name__}')
+        return 3
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

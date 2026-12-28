@@ -14,8 +14,11 @@ talks to the compositor except through this interface:
     sandbox_socket(path, gid)   the Web browser's own Wayland socket, with a security context; returns what keeps it
                     accepting (close it at the wipe), or None where the compositor has none
     watch(web_uid, kiosk_uid, stop)   keep every window where it belongs, for as long as the service runs
-    show_personal() / end_personal()  P236: the personal profile's workspace and its "Personal" bar, shown at its start
-                    and taken away at its end (thinclient-profile-ctl)
+    show_personal() / end_personal()  P236: the personal profile's workspace, shown at its start and taken away at its
+                    end (thinclient-profile-ctl); its End is a program of its own (tcpersonal-end, items 177-177c)
+    note_dialog(con) / front_dialog(con)  28 December 2026: a program's dialog window (the file chooser, save, print)
+                    floats above its window, centred, inside the screen, with the keyboard; it comes back in front
+                    whenever another window of the same program gets the keyboard
     over_begin(box) / over_end(reason)  28 December 2026 (tcabove.py): a Desk popup over the Web window without the
                     flip: the next new kiosk window floats at the box above the Web window with the keyboard; ended by
                     the Desk, by the window closing or by another window taking the keyboard (on_over_end is told)
@@ -63,8 +66,9 @@ import tcwayland
 
 SWAYSOCK = os.environ.get('THINCLIENT_SWAYSOCK', '/run/thinclient-sway/ipc.sock')   # thinclient-kiosk.service
 DESK = 'desk'               # the Desk's workspace (sway config)
-PERSONAL = 'personal'       # P236: the personal profile's own workspace, with the "Personal" bar (sway config)
+PERSONAL = 'personal'       # P236: the personal profile's own workspace (items 177-177c: End over its tab row)
 PERSONAL_USER = 'tcpersonal'
+DIALOG_TYPES = ('dialog', 'utility', 'toolbar', 'splash')     # X11 window types sway floats too
 SCRATCH = '__i3_scratch'    # sway's scratchpad, where a hidden Web window waits
 IPC_MAGIC = b'i3-ipc'
 RUN_COMMAND, GET_WORKSPACES, SUBSCRIBE, GET_OUTPUTS, GET_TREE = 0, 1, 2, 3, 4
@@ -415,6 +419,7 @@ class Sway(Compositor):
         # 28 December 2026 (tcabove.py): the Desk's popup over the Web window: None, or {'box': (x, y, width, height)
         # in sway's pixels, 'window': its con id once it is there, 'token'}
         self.over = None
+        self.dialogs = {}               # con id -> pid: a program's dialog window (file chooser, save, print), above its own
         self.on_over_end = None
 
     def users(self, web_uid, kiosk_uid):
@@ -719,7 +724,30 @@ class Sway(Compositor):
         """Every Web window where it belongs. With the strip: the strip under the Desk bar (all of the area on the tiles,
         its row only while a site is in front), the site in front under the row, every other site in the scratchpad
         with its pages. Without it: every Web window under the Desk bar, as before P257."""
-        web = self._web(views)
+        everything = self._web(views)
+        with self.lock:
+            dialogs = [v for v in everything if v['id'] in self.dialogs]
+        web = [v for v in everything if v not in dialogs]
+        return self._layout_sites(web, focus) + self._layout_dialogs(dialogs, focus)
+
+    def _layout_dialogs(self, dialogs, focus):
+        """28 December 2026: the Web app's dialogs, after its windows: hidden with them, or shown over them, centred,
+        the newest with the keyboard."""
+        cmds = []
+        for view in dialogs:
+            c = f"[con_id={view['id']}]"
+            if not self.shown:
+                if view['workspace'] != SCRATCH:
+                    cmds.append(f'{c} move scratchpad')
+                continue
+            if view['workspace'] == SCRATCH:
+                cmds.append(f'{c} scratchpad show')
+            cmds += [f'{c} floating enable', f'{c} move position center']
+        if self.shown and dialogs and focus:
+            cmds.append(f"[con_id={dialogs[-1]['id']}] focus")
+        return cmds
+
+    def _layout_sites(self, web, focus):
         area = self.area()
         cmds = []
         strip = [v for v in web if v['id'] == self.strip]
@@ -854,11 +882,9 @@ class Sway(Compositor):
         if not isinstance(cid, int) or self.is_lock_window(container.get('pid')):
             return None
         c = f'[con_id={cid}]'
-        if self.personal_uid is not None and uid == self.personal_uid:
-            # P236: on its own workspace, as tabs (one window per tab title), never full screen (the bar stays)
-            cmd = (f'{c} move container to workspace {PERSONAL}; {c} fullscreen disable; {c} floating disable; '
-                   f'{c} layout tabbed; {c} focus')
-        elif uid == web_uid:
+        if self.personal_uid is not None and uid == self.personal_uid and not self.is_dialog(cid):
+            cmd = '; '.join(self._personal_commands(cid))
+        elif uid == web_uid and not self.is_dialog(cid):
             with self.lock:
                 self._assign(cid, container.get('app_id'), str(container.get('name') or ''))
                 if self.strip is None:
@@ -877,6 +903,8 @@ class Sway(Compositor):
                         cmd = ''
         elif uid == kiosk_uid and self.is_over_window(cid):
             cmd = self._over_commands(cid, container)       # 28 December 2026: the Desk's popup over the Web window
+        elif self.is_dialog(cid) and uid is not None and uid in (web_uid, kiosk_uid, self.personal_uid):
+            cmd = '; '.join(self._dialog_commands(cid, uid, container, web_uid))
         elif uid == kiosk_uid:
             cmd = f'{c} move container to workspace {DESK}'
             desk = self.desk_window()
@@ -894,6 +922,94 @@ class Sway(Compositor):
         except IpcError:
             pass
         return cmd
+
+    # ---------- 28 December 2026: dialog windows ----------
+
+    def note_dialog(self, con):
+        """A new window (sway's "new" event only) that sway floated by itself is a program's dialog: GTK's file chooser,
+        save and print dialogs name their parent window (xdg-foreign, which this sway offers) or ask for a fixed size,
+        and sway floats exactly those. An X11 window says so in its properties. Chromium's own windows never float when
+        they open (seen in the virtual PC, 28 December 2026). True when it is one."""
+        cid = con.get('id')
+        if not isinstance(cid, int) or self.is_lock_window(con.get('pid')):
+            return False
+        props = con.get('window_properties') or {}
+        if con.get('type') != 'floating_con' and props.get('window_type') not in DIALOG_TYPES and \
+                not props.get('transient_for'):
+            return False
+        with self.lock:
+            self.dialogs[cid] = con.get('pid')
+        return True
+
+    def is_dialog(self, cid):
+        with self.lock:
+            return cid in self.dialogs
+
+    def forget_dialog(self, cid):
+        with self.lock:
+            return self.dialogs.pop(cid, None) is not None
+
+    def _dialog_commands(self, cid, uid, container, web_uid):
+        """A dialog: on its program's workspace, never full screen, floating, no larger than the screen, centred, with
+        the keyboard (sway raises a focused floating window above every other window of the workspace). A Web dialog
+        while the Web app is hidden waits in the scratchpad with the Web windows."""
+        c = f'[con_id={cid}]'
+        if uid == web_uid and not self.shown:
+            return [f'{c} move scratchpad']
+        cmds = [f'{c} move container to workspace {PERSONAL if uid == self.personal_uid else DESK}']
+        if container.get('fullscreen_mode'):
+            cmds.append(f'{c} fullscreen disable')
+        cmds.append(f'{c} floating enable')
+        rect = container.get('rect') or {}
+        screen = self._screen()
+        if screen is not None and isinstance(rect.get('width'), int) and isinstance(rect.get('height'), int):
+            width, height, _scale = screen
+            if rect['width'] > width or rect['height'] > height:
+                cmds.append(f"{c} resize set width {min(rect['width'], width)} px "
+                            f"height {min(rect['height'], height)} px")
+        return cmds + [f'{c} move position center', f'{c} focus']
+
+    def front_dialog(self, con):
+        """Another window of a program with an open dialog got the keyboard (a click on the window behind it, the
+        lock's end, Ctrl+` back): the dialog gets it back and comes in front. Returns the command, or None."""
+        cid, pid = con.get('id'), con.get('pid')
+        if not isinstance(cid, int) or not pid:
+            return None
+        with self.lock:
+            if cid in self.dialogs:
+                return None
+            mine = [d for d, p in self.dialogs.items() if p == pid]
+        if not mine:
+            return None
+        here = {v['id']: v for v in self.views()}
+        mine = [d for d in mine if d in here and here[d]['workspace'] != SCRATCH]
+        if not mine:
+            return None
+        cmd = f'[con_id={max(mine)}] focus'           # the newest: a dialog over a dialog
+        try:
+            self.command(cmd)
+        except IpcError:
+            return None
+        return cmd
+
+    def _personal_commands(self, cid):
+        """P236, items 177-177c (owner, 28 December 2026: "lets just keep End only"): a personal window goes to its own
+        workspace, never full screen (its tab row and End over it stay). The first fills the workspace without sway's
+        title row (no tabbed layout, replacing P236's "layout tabbed" of 13 December 2026): the person sees the
+        browser's own tab row only. Our extension makes every further window a tab of the first; a window it cannot
+        (a page's popup-type window) floats over the first, the screen's whole size, so End lies over its window
+        buttons too, and closing it shows the first again."""
+        c = f'[con_id={cid}]'
+        cmds = [f'{c} move container to workspace {PERSONAL}', f'{c} fullscreen disable']
+        others = [v for v in self.views() if v['uid'] == self.personal_uid and v['id'] != cid]
+        screen = self._screen() if others else None
+        if screen is None:
+            cmds.append(f'{c} floating disable')
+        else:
+            width, height, _scale = screen
+            cmds += [f'{c} floating enable', f'{c} resize set width {width} px height {height} px',
+                     f'{c} move position 0 0']
+        return cmds + [f'{c} focus']
 
     def _under_bar(self, cid):
         """P276: a kiosk window other than the Desk floats under the Desk bar, the screen's full width (as the Web
@@ -961,6 +1077,8 @@ class Sway(Compositor):
         if not isinstance(cid, int) or self.is_lock_window(container.get('pid')):
             return None
         uid = owner_uid(container.get('pid'), self.proc)
+        if self.is_dialog(cid):
+            return self.place(container, web_uid, kiosk_uid) if container.get('fullscreen_mode') else None
         if uid == kiosk_uid and kiosk_uid is not None and self.is_over_window(cid):
             # 28 December 2026: the Desk's popup over the Web window stays a small floating window at its box
             return self.place(container, web_uid, kiosk_uid) if container.get('fullscreen_mode') else None
@@ -1049,7 +1167,7 @@ class Sway(Compositor):
                 self.is_lock_window(con.get('pid')):
             return False
         with self.lock:
-            if self.over is None or self.over['window'] is not None:
+            if self.over is None or self.over['window'] is not None or cid in self.dialogs:
                 return False
             desk = self.desk_window()
             if desk is None or desk['id'] == cid:
@@ -1118,16 +1236,16 @@ class Sway(Compositor):
         return True
 
     def show_personal(self):
-        """P236: the personal workspace in front and the "Personal" bar shown (the Desk's workspace stays behind it,
-        signed out)."""
+        """P236: the personal workspace in front (the Desk's workspace stays behind it, signed out). Items 177-177c:
+        no bar any more; End shows itself while the session runs (tcpersonal-end)."""
         try:
-            self.command(f'workspace {PERSONAL}; bar personal mode dock')
+            self.command(f'workspace {PERSONAL}')
         except IpcError as exc:
             raise NotAvailable(str(exc)) from None
 
     def end_personal(self):
         try:
-            self.command(f'bar personal mode invisible; workspace {DESK}')
+            self.command(f'workspace {DESK}')
         except IpcError:
             pass                    # no sway: the kiosk is starting again anyway
 
@@ -1177,6 +1295,7 @@ class Sway(Compositor):
                     con = event.get('container') or {}
                     change = event.get('change')
                     if change == 'new':
+                        self.note_dialog(con)               # 28 December 2026: a dialog window, before anything else
                         self.over_claim(con, kiosk_uid)     # 28 December 2026: the Desk's popup window, if asked
                         if self.place(con, web_uid, kiosk_uid) and (owner_uid(con.get('pid'), self.proc) == web_uid
                                                                      or self.is_over_window(con.get('id'))):
@@ -1188,6 +1307,9 @@ class Sway(Compositor):
                         self.over_event(change, con)    # 28 December 2026: the popup over the Web window
                         if change == 'close':
                             self._log_close(con)
+                            self.forget_dialog(con.get('id'))
+                        elif change == 'focus':
+                            self.front_dialog(con)      # 28 December 2026: an open dialog stays in front
                         site = self.on_event(change, con)
                         if site and self.on_open:
                             try:
