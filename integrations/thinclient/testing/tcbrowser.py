@@ -27,6 +27,7 @@ Result lines (case "browser"; about 7 minutes in all, one virtual PC with 3 GB):
                            (~10 s)
   browser alt-home         Alt+Home in a site: the Desk hears "home", the site gets no key, the thin client does not
                            hide the Browser itself; after the Desk's POST /web/hide it is hidden (~15 s)
+  browser alt-backquote    Alt+` in a site: the Desk hears "home" as for Alt+Home, the site gets no key (~5 s)
   browser over             a Desk popup over the Browser (over-1228, guide section 7): the ask answered ok; the
                            popup's window opens although window.open comes after the answer, not from a key press;
                            it floats at its box with the keyboard; the Browser keeps its place; a key goes to the
@@ -553,6 +554,17 @@ class Browser:
                     '; '.join(why + why2 + [note, f"the Desk heard: {', '.join(words + words2) or 'nothing'}",
                                             'the Browser stayed until the Desk hid it' if not (why or why2) else '']))
 
+    def alt_backquote(self):
+        """Alt+` (owner, 28 December 2026: "ya build it"): the same word "home" as Alt+Home, the site gets no key, the
+        thin client does not hide the Browser itself."""
+        js(self.p, KIOSK_PORT, self.h.DESK_HOST, 'window.tcHideOnHome = false; 1')
+        f, _e, status, note, words, why = self.alt_key('grave_accent', HOME_WORD)
+        js(self.p, KIOSK_PORT, self.h.DESK_HOST, 'window.tcHideOnHome = true; 1')
+        if not f.get('web_visible'):
+            why.append('the thin client hid the Browser itself')
+        self.result('alt-backquote', FAIL if (why or status == FAIL) else status,
+                    '; '.join(why + [note, f"the Desk heard: {', '.join(words) or 'nothing'}"]))
+
     # ------------------------------------------------------------ a Desk popup over the Browser (over-1228)
     def web_rects(self, wins):
         return sorted(tuple(w['rect']) for w in wins if w['who'] == 'tcweb' and not w['scratch'] and w['visible'])
@@ -818,7 +830,7 @@ def browser(run, case, shell_line, kiosk_line):
                    + ("a key typed into a site reached its recording" if rec else
                       "a key typed into a site did NOT reach its recording: the 'site got no key' checks are void"))
         for name, fn in (('name', b.name), ('buttons', b.buttons), ('ctrl-tab', b.ctrl_tab),
-                         ('ctrl-backquote', b.ctrl_backquote), ('alt-space', b.alt_space), ('alt-home', b.alt_home),
+                         ('ctrl-backquote', b.ctrl_backquote), ('alt-space', b.alt_space), ('alt-home', b.alt_home), ('alt-backquote', b.alt_backquote),
                          ('over', b.over),
                          ('ctrl-up', b.ctrl_up), ('mark', b.mark), ('keys', b.keys), ('narrow', b.narrow)):
             b.part(name, fn)
