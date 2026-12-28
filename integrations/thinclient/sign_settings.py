@@ -85,6 +85,10 @@ def sign(settings, key_id, out, gnupghome=None, name='settings.json'):
     if done.returncode != 0:
         os.unlink(tmp)
         raise SystemExit('gpg could not sign: ' + (done.stderr.strip().splitlines() or ['no message'])[-1])
+    # Published files: the web server reads them under another user. mkstemp makes 0600, so without this the first
+    # signing by a publisher running as root answered 403 until somebody set the mode (test site, 28 December 2026).
+    os.chmod(tmp, 0o644)
+    os.chmod(sig, 0o644)
     os.replace(tmp, out / name)
     os.replace(sig, out / f'{name}.sig')
     return out / name
