@@ -1355,6 +1355,8 @@ class WebExtensionWindows(unittest.TestCase):
     def test_p374_a_sites_refused_addresses_are_counted_and_nothing_else(self):
         out = self.run_scenario('blocked')
         [[host, msg]] = [n for n in out['native'] if n[1].get('type') != 'look']     # P198: the colour is read too
+        looks = [n for n in out['native'] if n[1].get('type') == 'look']
+        self.assertTrue(looks and all(n == ['in.unformat.thinclient_webbt', {'type': 'look'}] for n in looks), looks)
         self.assertEqual(host, 'in.unformat.thinclient_webbt')
         self.assertEqual(msg['type'], 'blocked')
         got = {(i['site'], i['host']): i['count'] for i in msg['items']}

@@ -48,6 +48,9 @@ const MAX_COORD = 100000;
 // covers everything and ends the view, so the next page in that tab is never seen. desk-support.js also sends it on
 // pagehide; whichever comes first counts, and a second one changes nothing.
 const supportTabs = new Set();
+// P198: the Desk page's last look ({tab, look}), sent again when the helper reconnects; forgotten when its tab gets a new
+// document or closes (the next page sends its own), so an old page's look never comes back after the sign-out.
+let lastLook = null;
 function supportGone(tabId) {
   if (!supportTabs.delete(tabId)) return;
   if (port) port.postMessage({type: 'support-close'});
@@ -147,6 +150,7 @@ function connect() {
     switchWaiters.splice(0).forEach((reply) => reply({ok: false, error: 'failed'}));
     setTimeout(connect, 5000);
   });
+  if (lastLook) port.postMessage(lastLook.look);   // P198: a look that came while the helper was away
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
@@ -231,12 +235,14 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (msg && msg.type === 'tc-look') {
     // P198 (28 December 2026): the person's colour and mode, from the Desk's own page and its top frame only (desk-look.js);
     // only a name's shape and light or dark go on, to the helper and so to the Web window. Any other page is dropped.
+    // The last one is kept for its tab while that tab's page stays, and sent again when the helper reconnects.
     let origin = sender.origin || '';
     try { origin = origin || new URL(sender.url).origin; } catch (e) { origin = ''; }
     deskReady.then(() => {
-      if (port && deskOrigin && origin === deskOrigin && sender.frameId === 0 && typeof msg.colour === 'string' &&
+      if (deskOrigin && origin === deskOrigin && sender.frameId === 0 && typeof msg.colour === 'string' &&
           /^[a-z]{1,20}$/.test(msg.colour) && typeof msg.dark === 'boolean') {
-        port.postMessage({type: 'tc-look', colour: msg.colour, dark: msg.dark});
+        lastLook = {tab: sender.tab && sender.tab.id, look: {type: 'tc-look', colour: msg.colour, dark: msg.dark}};
+        if (port) port.postMessage(lastLook.look);
       }
     });
     return;
@@ -312,12 +318,13 @@ function withinThree(tabId) {
 const shown = new Set();
 chrome.webNavigation.onCommitted.addListener((e) => {
   if (e.frameId === 0) supportGone(e.tabId);   // Get help: a new document in the Desk's tab, whatever its address
+  if (e.frameId === 0 && lastLook && lastLook.tab === e.tabId) lastLook = null;   // P198
   if (e.frameId !== 0 || !/^https?:/.test(e.url || '')) return;
   shown.delete(e.tabId);
   shown.add(e.tabId);
   if (shown.size > 500) shown.delete(shown.values().next().value);
 });
-chrome.tabs.onRemoved.addListener((tabId) => { supportGone(tabId); shown.delete(tabId); backs.delete(tabId); leftAlone.delete(tabId); });
+chrome.tabs.onRemoved.addListener((tabId) => { if (lastLook && lastLook.tab === tabId) lastLook = null; supportGone(tabId); shown.delete(tabId); backs.delete(tabId); leftAlone.delete(tabId); });
 
 // The Desk's own window: the kiosk's first (its lowest id) ordinary or app window. Pop-ups (print view, sign-in) and
 // later windows are windows the Desk opened.

@@ -220,7 +220,7 @@ def web_look(msg, call=None):
     call = call or (lambda verb, args: tcweb.Client().call(verb, args))
     try:
         call('look', look)
-    except tcweb.CtlError:
+    except (tcweb.CtlError, OSError):    # the Web app's service ended mid-call: Get help and the token go on
         return False
     return True
 

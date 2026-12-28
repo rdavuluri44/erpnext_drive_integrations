@@ -36,9 +36,10 @@ handover folder and the internet. This service owns everything around it:
   never inside a page; shown only while the Web window is;
 - the person's colour and mode (P198; owner, 28 December 2026: "i need the same look in both places"; tclook.py): the
   request "look" {colour, dark} from the kiosk user (the consent extension, from the Desk's own page) is kept in memory
-  and written to look.json in the Web browser's runtime folder, where the Web extension reads it; forgotten at the
-  Desk's sign-out and at every kiosk start or wipe, kept over the Web window's own idle end (the person is still signed
-  in);
+  only while a Work session is open, with that session's id, and written to look.json in the Web browser's runtime
+  folder, where the Web extension reads it; forgotten at the Desk's sign-out and at every kiosk start or wipe (a look
+  that was on its way then is dropped), and never written into a session of another Work session (review of 28 December
+  2026: nobody sees whose PC it was); kept over the Web window's own idle end (the person is still signed in);
 - the end: the Desk's sign-out, idle (no input in the Web window for web.idle_minutes), the Web browser ending by
   itself (its last window closed), and every kiosk start. There is no Close button (owner, 12 December 2026).
 
@@ -92,6 +93,7 @@ MARK_BIN = os.environ.get('THINCLIENT_WEB_MARK', '/usr/local/sbin/thinclient-web
 MARK_DATA_SECONDS = 5       # how often the Work session is looked at (the ERP itself is asked about once a minute)
 MARK_SCREEN_SECONDS = 0.5   # how often the drawing is matched to the screen (the Web window shown, the lock)
 ASK_END_SECONDS = 5         # how long the sign-out waits for the ERP's answer to each ask still waiting
+LOOK_ASK_SECONDS = 2        # P198: how long thinclient-profile-ctl is asked for the open Work session, for the colour
 ASK_END_TOTAL = 15          # the sign-out's last round of asks in all (tcweb.Client waits 60 s for the sign-out)
 SEAT_SECONDS_MAX = 600      # the idle hook says how long the seat had been idle already (swayidle's timeout)
 ROOT_ONLY = {'kiosk-start', 'wipe'}
@@ -224,6 +226,22 @@ class System:
         return subprocess.Popen([MARK_BIN], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, env=env, text=True,
                                 user=self.kiosk.pw_uid, group=self.kiosk.pw_gid, extra_groups=[],
                                 cwd=self.kiosk.pw_dir)
+
+
+def work_session(path=None, timeout=LOOK_ASK_SECONDS):
+    """P198: the open Work session's id from thinclient-profile-ctl ("work-ticket"), or '' when none is open or it did
+    not answer in time. Only the id is kept; the ticket is not."""
+    try:
+        with socket.socket(getattr(socket, 'AF_UNIX', 1), socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout)
+            sock.connect(path or PROFILE_SOCK)
+            tcweb.send_header(sock, {'verb': 'work-ticket', 'args': {}, 'size': 0})
+            with sock.makefile('rb') as stream:
+                header = tcweb.read_header(stream)
+    except (OSError, CtlError):
+        return ''
+    sid = header.get('session_id') if header.get('ok') else ''
+    return sid if isinstance(sid, str) else ''
 
 
 def desk_origin(path=DESK_ORIGIN):
@@ -383,10 +401,14 @@ class Ctl:
         self.mark_overlay = tcmark.Overlay(getattr(system, 'spawn_mark', None))
         self.mark_top = tcwindow.TOP_DEFAULT
         self.mark_locked = tcmark.screen_locked
-        # P198: the person's colour and mode ({colour, dark} or None: the default). Its own small lock, never the session's:
-        # a "look" must not wait for a Web window that is starting or ending.
+        # P198: the person's colour and mode ({colour, dark} or None: the default), the Work session it belongs to, and a
+        # count raised at every sign-out and kiosk start (a look begun before it is dropped). Its own small lock, never the
+        # session's: a "look" must not wait for a Web window that is starting or ending.
         self.look = None
+        self.look_session = ''
+        self.look_gen = 0
         self.look_lock = threading.Lock()
+        self.work_session = work_session
 
     def _reset(self):
         self.ledger = {}            # id -> {'name', 'ino', 'mtime_ns', 'kind' ('in' or 'download'), 'size', 'time',
@@ -415,7 +437,10 @@ class Ctl:
             path = os.path.join(self.session, sub)
             os.makedirs(path, mode=mode, exist_ok=True)
             self._own(path, self.web_uid, self.web_gid, mode)
-        self._write_look()              # P198: the person's colour, before the Web browser starts
+        with self.look_lock:            # P198: the person's colour, before the Web browser starts; not while a look is set
+            if self.look is not None and self.work_session() != self.look_session:
+                self.look, self.look_session = None, ''     # another Work session, or none: the default
+            self._write_look()
         # The Web browser's Wayland socket (with its security context) is made here, in a folder only root writes and
         # only the Web user's group reads.
         wl = os.path.join(self.session, 'wayland')
@@ -436,19 +461,28 @@ class Ctl:
     # ---------- the person's colour (P198) ----------
 
     def set_look(self, colour, dark):
-        """The kiosk user's "look": the person's colour name and light or dark, from the Desk's own page."""
+        """The kiosk user's "look": the person's colour name and light or dark, from the Desk's own page. Kept only while
+        a Work session is open, and only when no sign-out or kiosk start came meanwhile. {'kept': bool}."""
         look = tclook.clean(colour, dark)
         if look is None:
             raise CtlError('bad-request', 'a colour name and light or dark', 400)
         with self.look_lock:
-            self.look = look
+            gen = self.look_gen
+        sid = self.work_session()       # outside the lock: thinclient-profile-ctl may take a moment
+        with self.look_lock:
+            if not sid or gen != self.look_gen:
+                log('the colour for the Web window was not kept: no Work session open')
+                return {'kept': False}
+            self.look, self.look_session = look, sid
             self._write_look()
-        return {}
+        return {'kept': True}
 
     def forget_look(self):
-        """The sign-out and every kiosk start or wipe: the default again, for the next person."""
+        """The sign-out and every kiosk start or wipe: the default again, for the next person; a look on its way is
+        dropped."""
         with self.look_lock:
-            self.look = None
+            self.look, self.look_session = None, ''
+            self.look_gen += 1
             self._write_look()
 
     def _write_look(self):

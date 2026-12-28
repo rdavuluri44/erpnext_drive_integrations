@@ -6529,8 +6529,8 @@ client. Owner, 28 December 2026: "i asked other session to give coloured themes 
 places. so get it here on tc".
 
 **Workflow.** The person picks a colour or a mode in the Desk's person menu. While they are signed in, the Web window's
-row of tabs, its tiles, the + tab's box and our page for a refused address follow it (within 5 seconds, at once when our
-page comes to the front), and so do the Get help question and the update notice over the Desk. Before the sign-in
+row of tabs, its tiles, the + tab's box and our page for a refused address follow it (when our page comes to the front or
+is shown, else within a minute), and so do the Get help question and the update notice over the Desk. Before the sign-in
 (start, enrolment, Wi-Fi, the sign-in page) and after the sign-out the default (Unformat) counts, so nobody sees whose PC
 it was. The session lock's page keeps its own look.
 
@@ -6546,9 +6546,13 @@ it was. The session lock's page keeps its own look.
 **Code.**
 - The way: the Desk's own page (top frame, its origin) -> `consent-extension/desk-look.js` (the Desk's message
   `{source: 'desk', type: 'look', colour, dark}` on its own window; until the first one, `<html data-colour>` and
-  `<html data-theme>`, with the browser's light or dark for "auto") -> `consent-extension/background.js` (`tc-look`, the
-  Desk's top frame only) -> `thinclient-consent-host` -> `thinclient-web-ctl` (request `look`, kept in memory; written to
-  `look.json` in the Web browser's runtime folder) -> `thinclient-web-bt-host` (`look`) -> `web-extension/background.js`
+  `<html data-theme>`, with the browser's light or dark for "auto", only when that name is in the list: a page of the
+  Desk's address without one, as a print view, says nothing; sent again when the page is shown again) ->
+  `consent-extension/background.js` (`tc-look`, the Desk's top frame only; the last one sent again when the helper
+  reconnects, forgotten when the Desk's tab gets a new page or closes) -> `thinclient-consent-host` ->
+  `thinclient-web-ctl` (request `look`, answered `{kept}`: kept in memory only while a Work session is open, with that
+  session's id from `thinclient-profile-ctl`, and dropped when a sign-out or kiosk start came meanwhile; written to
+  `look.json` in the Web browser's runtime folder, never into a Web session of another Work session) -> `thinclient-web-bt-host` (`look`) -> `web-extension/background.js`
   (session storage `look`) -> `web-extension/look.js` (`<html data-colour>`, `<html data-theme>`). `tclook.py` holds
   the shape and the file. `thinclient-web-ctl` forgets the look at `end` (the Desk's sign-out), `kiosk-start` and `wipe`.
 - The values: `web-extension/colours.css` and the block in `consent-extension/colours.js`, between `DESK-COLOURS-BEGIN`
@@ -6558,7 +6562,8 @@ it was. The session lock's page keeps its own look.
   client's two files and that fixture goes.
 - A live change of colour needs the Desk to post its `look` message to its own window on a thin client (one line beside
   the Windows client's `desktopClient.look`); without it the thin client takes the colour the page came with.
-- Numbers (constants): the Web extension reads the look every 5 seconds (`LOOK_SECONDS`). No setting: each person chooses
+- Numbers (constants): the Web extension reads the look at most once a minute by itself (`LOOK_SECONDS` 60; each read
+  starts the native helper); `thinclient-web-ctl` asks for the Work session for at most 2 seconds (`LOOK_ASK_SECONDS`). No setting: each person chooses
   their colour in the Desk.
 
 **Setup checklist.** Nothing to set. Tests: `tests/test_thinclient_colours.py`.

@@ -6,8 +6,12 @@
 //   the Desk's message on its own window {source: 'desk', type: 'look', colour, dark} (the same as the Windows client's
 //       desktopClient.look(name, dark)), each time the person changes the colour or the mode;
 //   until the first such message: the page's own <html data-colour> (the colour kept with the person, in the page from
-//       the server) and <html data-theme> (light, dark, or auto: then this browser's light or dark).
-// A name that is not in the list gives the default (colours.js). The look goes to our drawings in this page (tcLook) and
+//       the server) and <html data-theme> (light, dark, or auto: then this browser's light or dark), but only when that
+//       name is in the list. A page of the Desk's address that carries no such name (a print view, a page of the business
+//       system in a window of its own) says nothing, so it never puts the Desk's colour back to the default (review of
+//       28 December 2026); the sign-out resets it in thinclient-web-ctl.
+// A name that is not in the list, in the Desk's own message, gives the default (colours.js). When the page comes to the
+// front again, the look is sent again (another page of the same address may have spoken meanwhile). The look goes to our drawings in this page (tcLook) and
 // to the background, which hands it to the thin client for the Web window (thinclient-consent-host, thinclient-web-ctl).
 // Nothing is sent from any other page, so before the sign-in and after the sign-out the default counts; the thin client
 // forgets the look at the sign-out and at every kiosk start. Written with AI assistance (Claude).
@@ -27,7 +31,7 @@
   const colour = () => (said ? said.colour : document.documentElement.getAttribute('data-colour'));
 
   function tell() {
-    if (!desk) return;
+    if (!desk || (!said && !tcLook.has(colour()))) return;
     tcLook.set(colour(), dark());
     const now = tcLook.get();
     const key = now.colour + (now.dark ? ' dark' : ' light');
@@ -55,6 +59,9 @@
     if (typeof matchMedia === 'function') {
       const scheme = matchMedia('(prefers-color-scheme: dark)');
       if (scheme && typeof scheme.addEventListener === 'function') scheme.addEventListener('change', tell);
+    }
+    if (typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { sent = ''; tell(); } });
     }
   });
 })();

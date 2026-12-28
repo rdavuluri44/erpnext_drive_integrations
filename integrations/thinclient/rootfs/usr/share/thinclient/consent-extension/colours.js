@@ -36,5 +36,6 @@ const tcLook = (() => {
     },
     on: (f) => { told.push(f); },
     known,
+    has: (name) => typeof name === 'string' && Object.prototype.hasOwnProperty.call(DESK_COLOURS, name),
   };
 })();

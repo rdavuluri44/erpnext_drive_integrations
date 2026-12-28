@@ -2,13 +2,14 @@
 person; 28 December 2026: "i need the same look in both places. so get it here on tc").
 
 The way: the Desk's own page -> the consent extension (desk-look.js) -> thinclient-consent-host ("tc-look") ->
-thinclient-web-ctl (the request "look", kept in memory only) -> look.json in the Web browser's runtime folder (in the
+thinclient-web-ctl (the request "look", kept in memory only, and only while a Work session is open) -> look.json in the Web browser's runtime folder (in the
 session's memory, wiped with it) -> thinclient-web-bt-host ("look") -> the Web extension, whose pages put the name in
 <html data-colour> and the mode in <html data-theme>; web-extension/colours.css holds the values.
 
 Only a name and light or dark travel, never a value. A name is a short word of small letters; which names exist is the
 pages' own list (an unknown one gives the default there). thinclient-web-ctl forgets the look at the Desk's sign-out
-("end") and at every kiosk start or wipe, so before the sign-in and after the sign-out the default counts; its own idle
+("end") and at every kiosk start or wipe, drops a look that was on its way then, and never writes one into a Web session
+of another Work session, so before the sign-in and after the sign-out the default counts; its own idle
 end of the Web window keeps it, because the person is still signed in. Written with AI assistance (Claude).
 """
 import json

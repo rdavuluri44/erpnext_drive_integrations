@@ -185,11 +185,16 @@ class NameOnly(unittest.TestCase):
 class WebCtl(web.CtlCase):
     """thinclient-web-ctl keeps the look in memory, writes it for the Web browser, forgets it at the sign-out."""
 
+    def setUp(self):
+        super().setUp()
+        self.sid = 'work-1'                       # the open Work session, as thinclient-profile-ctl says
+        self.ctl.work_session = lambda: self.sid
+
     def run_folder(self):
         return Path(self.tmp.name) / 'session' / 'run'
 
     def test_the_look_reaches_the_web_browsers_folder(self):
-        self.assertEqual(self.kiosk('look', {'colour': 'forest', 'dark': True})[0], {})
+        self.assertEqual(self.kiosk('look', {'colour': 'forest', 'dark': True})[0], {'kept': True})
         self.assertFalse(self.run_folder().exists(), 'no Web session yet: nothing written')
         self.kiosk('show')
         self.assertEqual(tclook.read(str(self.run_folder())), {'colour': 'forest', 'dark': True})
@@ -214,6 +219,34 @@ class WebCtl(web.CtlCase):
         self.assertIsNone(self.ctl.look)
         self.kiosk('look', {'colour': 'plum', 'dark': True})
         self.ctl.dispatch(0, {'verb': 'wipe', 'args': {}}, None)
+        self.assertIsNone(self.ctl.look)
+
+    def test_without_a_work_session_nothing_is_kept(self):
+        self.sid = ''
+        self.assertEqual(self.kiosk('look', {'colour': 'plum', 'dark': True})[0], {'kept': False})
+        self.kiosk('show')
+        self.assertIsNone(self.ctl.look)
+        self.assertIsNone(tclook.read(str(self.run_folder())))
+
+    def test_a_late_look_from_the_old_page_never_reaches_the_next_person(self):
+        """Review of 28 December 2026: a look that arrives after the sign-out, while the old Work session is still
+        listed for a moment, is dropped when the next person's Web session is made."""
+        self.kiosk('look', {'colour': 'plum', 'dark': True})
+        self.kiosk('show')
+        self.kiosk('end')
+        self.kiosk('look', {'colour': 'plum', 'dark': True})      # late, the old session still listed
+        self.assertEqual(self.ctl.look, {'colour': 'plum', 'dark': True})
+        self.sid = 'work-2'                                           # the next person signed in
+        self.kiosk('show')
+        self.assertIsNone(self.ctl.look)
+        self.assertIsNone(tclook.read(str(self.run_folder())))
+
+    def test_a_look_on_its_way_at_the_sign_out_is_dropped(self):
+        def meanwhile():
+            self.ctl.forget_look()           # the sign-out came while thinclient-profile-ctl was being asked
+            return 'work-1'
+        self.ctl.work_session = meanwhile
+        self.assertEqual(self.kiosk('look', {'colour': 'brick', 'dark': False})[0], {'kept': False})
         self.assertIsNone(self.ctl.look)
 
     def test_the_web_windows_own_idle_end_keeps_it(self):
@@ -245,6 +278,10 @@ class Helpers(unittest.TestCase):
             raise web.tcweb.CtlError('not-running', '', 503)
         self.assertFalse(host.web_look({'type': 'tc-look', 'colour': 'plum', 'dark': True}, gone))
 
+        def died(verb, args):
+            raise ConnectionResetError('the service ended mid-call')
+        self.assertFalse(host.web_look({'type': 'tc-look', 'colour': 'plum', 'dark': True}, died))
+
 
 # desk-look.js after colours.js in a fake page. Each case: is the page the Desk, its <html> attributes, the browser's
 # dark, and steps: ['post', data, fromSelf, origin] (a message on the window), ['attr', name, value], ['scheme', dark].
@@ -255,7 +292,9 @@ const c = JSON.parse(caseJson);
 const ORIGIN = 'https://desk.example.com';
 const attrs = Object.assign({}, c.attrs), listeners = [], sent = [], observers = [], schemes = [];
 let dark = !!c.dark;
-const document = {documentElement: {getAttribute: (n) => (n in attrs ? attrs[n] : null)}};
+const shows = [];
+const document = {documentElement: {getAttribute: (n) => (n in attrs ? attrs[n] : null)}, visibilityState: 'visible',
+                  addEventListener: (e, f) => { if (e === 'visibilitychange') shows.push(f); }};
 class MutationObserver { constructor(f) { this.f = f; } observe() { observers.push(this.f); } }
 const matchMedia = () => ({get matches() { return dark; }, addEventListener: (e, f) => schemes.push(f)});
 const window = {addEventListener: (e, f) => { if (e === 'message') listeners.push(f); }};
@@ -274,6 +313,7 @@ const settle = () => new Promise((r) => setImmediate(r));
     if (s[0] === 'post') listeners.forEach((f) => f({data: s[1], source: s[2] === false ? {} : window, origin: s[3] || ORIGIN}));
     if (s[0] === 'attr') { attrs[s[1]] = s[2]; observers.forEach((f) => f([])); }
     if (s[0] === 'scheme') { dark = s[1]; schemes.forEach((f) => f()); }
+    if (s[0] === 'shown') shows.forEach((f) => f());
     await settle();
   }
   console.log(JSON.stringify({sent, look: ctx.tcLook.get(), bar: ctx.tcLook.values().bar}));
@@ -327,8 +367,17 @@ class DeskLook(unittest.TestCase):
             out = self.run_case(desk=True, attrs={'data-colour': 'ocean'},
                                 steps=[['post', {'source': 'desk', 'type': 'look', 'colour': name, 'dark': True}]])
             self.assertEqual(out['sent'], [{'type': 'tc-look', 'colour': 'ocean', 'dark': False}], name)
-        out = self.run_case(desk=True, attrs={})
-        self.assertEqual(out['sent'], [{'type': 'tc-look', 'colour': 'unformat', 'dark': False}], 'a Desk without colours')
+    def test_a_page_without_a_known_colour_says_nothing(self):
+        """Review of 28 December 2026: a print view or a page of the business system in its own window has the Desk's
+        address but no colour; it must not put the Desk's colour back to the default."""
+        for attrs in ({}, {'data-theme': 'dark'}, {'data-colour': 'pink', 'data-theme': 'dark'}, {'data-colour': ''}):
+            out = self.run_case(desk=True, attrs=attrs, steps=[['shown'], ['scheme', True]])
+            self.assertEqual(out['sent'], [], attrs)
+            self.assertEqual(out['look'], {'colour': 'unformat', 'dark': False}, attrs)
+
+    def test_shown_again_it_says_its_look_again(self):
+        out = self.run_case(desk=True, attrs={'data-colour': 'forest', 'data-theme': 'light'}, steps=[['shown'], ['shown']])
+        self.assertEqual(out['sent'], [{'type': 'tc-look', 'colour': 'forest', 'dark': False}] * 3)
 
     def test_the_manifest_runs_it_after_the_values_in_the_top_frame(self):
         manifest = json.loads((SHARE / 'consent-extension/manifest.json').read_text(encoding='utf-8'))
@@ -355,6 +404,36 @@ class ConsentBackground(unittest.TestCase):
         self.assertEqual([m for m in out['native'] if m['type'] == 'tc-look'],
                          [{'type': 'tc-look', 'colour': 'ocean', 'dark': True}, {'type': 'tc-look', 'colour': 'forest', 'dark': False}])
 
+    def reconnecting(self, *steps):
+        """The harness of test_thinclient_get_help_extension with the helper's port that can drop and come back."""
+        import test_thinclient_get_help_extension as helpext
+        harness = helpext.BACKGROUND_HARNESS.replace('process.argv.slice(1)', 'process.argv.slice(2)')
+        for old, new in (("let fromNative = null,", "let drop = null; const later = []; let fromNative = null,"),
+                         ("onDisconnect: ev(),", "onDisconnect: {addListener: (f) => { drop = f; }},"),
+                         ("setTimeout: () => 0,", "setTimeout: (f, ms) => { if (ms === 5000) later.push(f); return 0; },"),
+                         ("{gate, page, hello, commit, closeTab}", "{gate, page, hello, commit, closeTab, drop: () => drop(), back: () => later.splice(0).forEach((f) => f())}")):
+            self.assertEqual(harness.count(old), 1, old)
+            harness = harness.replace(old, new)
+        out = node(harness, str(SHARE / 'consent-extension/background.js'), json.dumps(list(steps)))
+        return [m for m in out['native'] if m['type'] == 'tc-look']
+
+    def test_a_look_sent_while_the_helper_is_away_is_sent_when_it_is_back(self):
+        """Review of 28 December 2026: the last look is kept for its tab and sent again on reconnect."""
+        ocean = {'type': 'tc-look', 'colour': 'ocean', 'dark': True}
+        brick = {'type': 'tc-look', 'colour': 'brick', 'dark': False}
+        self.assertEqual(self.reconnecting("page({type: 'tc-look', colour: 'ocean', dark: true})", 'drop()',
+                                           "page({type: 'tc-look', colour: 'brick', dark: false})", 'back()'), [ocean, brick])
+        self.assertEqual(self.reconnecting("page({type: 'tc-look', colour: 'ocean', dark: true})", 'drop()', 'back()'),
+                         [ocean, ocean], 'sent again after a reconnect')
+
+    def test_a_new_page_in_the_desks_tab_or_its_closing_forgets_it(self):
+        ocean = {'type': 'tc-look', 'colour': 'ocean', 'dark': True}
+        for gone in ('commit(1)', 'closeTab(1)'):
+            self.assertEqual(self.reconnecting("page({type: 'tc-look', colour: 'ocean', dark: true})", gone, 'drop()', 'back()'),
+                             [ocean], gone)
+        self.assertEqual(self.reconnecting("page({type: 'tc-look', colour: 'ocean', dark: true})", 'commit(1, 4)', 'drop()', 'back()'),
+                         [ocean, ocean], 'a frame inside the page changes nothing')
+
 
 # The Web extension's background (test_thinclient_web's harness): the look from the native helper into session storage.
 WEB_LOOK_SCENARIO = r"""
@@ -365,12 +444,13 @@ WEB_LOOK_SCENARIO = r"""
                    {type: 'look', colour: 'plum', dark: 'yes'}, undefined, {type: 'look', colour: '', dark: false}];
   const seen = [];
   let asked = 0;
-  w.chrome.runtime.sendNativeMessage = (host, msg, cb) => { asked += msg.type === 'look' ? 1 : 0; cb(answers.shift()); };
+  const shapes = [];
+  w.chrome.runtime.sendNativeMessage = (host, msg, cb) => { asked += msg.type === 'look' ? 1 : 0; shapes.push([host, msg]); cb(answers.shift()); };
   for (let i = 0; i < 6; i++) { w.tick(); await settle(); seen.push(w.store.look === undefined ? null : w.store.look); }
   const front = async (url) => { const before = asked; answers.push({type: 'look', colour: '', dark: false});
     w.chrome.runtime.onMessage.fire({cmd: 'look'}, {id: 'x', url}, () => {}); await settle(); return asked - before; };
   const onFront = await front('chrome-extension://x/tabs.html'), fromSite = await front('https://www.tax.example.org/login');
-  console.log(JSON.stringify({seen, onFront, fromSite}));
+  console.log(JSON.stringify({seen, onFront, fromSite, shapes: shapes.filter((x) => x[1].type === 'look'), all: shapes.length}));
 })();
 """
 
@@ -387,6 +467,16 @@ class WebExtension(unittest.TestCase):
                          'only an answer of the agreed shape changes it; the default again when the session forgot it')
         self.assertEqual(out['onFront'], 1, 'read again when our page comes to the front')
         self.assertEqual(out['fromSite'], 0, "a site's page cannot ask")
+        self.assertEqual(out['shapes'], [['in.unformat.thinclient_webbt', {'type': 'look'}]] * len(out['shapes']))
+        self.assertEqual(len(out['shapes']), out['all'], 'nothing else asked of the helper meanwhile')
+
+    def test_the_helper_is_started_at_most_once_a_minute_by_itself(self):
+        background = (SHARE / 'web-extension/background.js').read_text(encoding='utf-8')
+        self.assertIn('const LOOK_SECONDS = 60;', background)
+        self.assertEqual(background.count('setInterval(readLook'), 1)
+        look = (SHARE / 'web-extension/look.js').read_text(encoding='utf-8')
+        self.assertIn("window.addEventListener('focus', ask);", look)
+        self.assertIn("if (document.visibilityState === 'visible') ask();", look)
 
     def test_the_pages_put_only_a_name_in_html(self):
         script = r"""

@@ -434,10 +434,11 @@ function askBluetooth(ask, sender, reply) {
 
 // P198 (owner, 27 December 2026: six colour themes; 28 December 2026: "i need the same look in both places"): the person's
 // colour and mode, a name and light or dark, which thinclient-web-ctl wrote from the Desk's own page (tclook.py), read
-// from the native helper at the start, every LOOK_SECONDS and when our page comes to the front ({cmd: 'look'}); kept in
-// session storage as `look` for our pages (look.js; colours.css holds the values). colour '' is the default. An answer
+// from the native helper when this worker starts and when our page comes to the front or is shown ({cmd: 'look'}, from
+// look.js), and at most once a minute besides (each read starts the helper, so no faster: review of 28 December 2026);
+// kept in session storage as `look` for our pages (colours.css holds the values). colour '' is the default. An answer
 // not of that shape changes nothing.
-const LOOK_SECONDS = 5;
+const LOOK_SECONDS = 60;
 let lookText = '';
 function readLook() {
   chrome.runtime.sendNativeMessage('in.unformat.thinclient_webbt', {type: 'look'}, (a) => {
