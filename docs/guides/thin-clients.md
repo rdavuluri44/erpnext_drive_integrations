@@ -4634,8 +4634,10 @@ eight screens and option a": Tables 5 and 7 and Decision 4).
   28 December 2026: a refusal's texts (unchanged) reach the screen whatever the start line's `console=` says. They
   went only to `/dev/console`, which is the last `console=` named; with `boot.serial_log` that is the serial port, so
   on a laptop with no serial port a refused stick showed only the start line until it turned off. Now `Tc_say`
-  writes each text to `/dev/console` and, when that is a serial port, once more to the screen (`/dev/tty1`); the
-  check's own line stays off the screen.
+  writes each text to `/dev/console` and, when that is a serial port, once more to the screen (`/dev/tty1`), which it
+  clears once before the first line; the check's own line stays off the screen. The screen's write is given 2 s at
+  most, and `Tc_stop` sets the switching off going (120 s) before its first text, so a screen that does not answer
+  can hold up neither. A failure of live-boot's own ("no medium", no system image) leaves the screen as it is.
 - **Code:** `rootfs/etc/initramfs-tools/scripts/init-top/thinclient-start-key` (new: draws the line, a background
   helper reads the keyboard with busybox's `read -s -n 1 -t 1`, redraws every second, and on Space writes
   `/run/thinclient-start-key.space`, kept into the running system), `init-bottom/thinclient-start-key` (new: ends the

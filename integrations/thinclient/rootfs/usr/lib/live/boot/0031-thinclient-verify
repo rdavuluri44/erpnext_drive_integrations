@@ -64,10 +64,6 @@ Tc_screen_free ()
 			# settings again, before any text or shell needs them.
 			stty sane 2>/dev/null < /dev/tty1 || true
 			printf '\033[2J\033[H\033[?25h' > /dev/console
-			if Tc_screen_elsewhere
-			then
-				printf '\033[2J\033[H\033[?25h' 2>/dev/null >> "${TC_SCREEN_DEV}" || true
-			fi
 			;;
 	esac
 }
@@ -91,14 +87,31 @@ Tc_screen_elsewhere ()
 }
 
 # A line for the person at the PC: on the console, and once more on the screen when the console is elsewhere (never
-# twice on one screen).
+# twice on one screen). Only a refusal's texts come here, so the screen is cleared there once, before its first line
+# (the start line's helper has stopped by then, Tc_screen_free); a failure of live-boot's own (9991) leaves the screen
+# alone. The screen's write runs apart and is given TC_SCREEN_WAIT tenths of a second, so a screen that does not answer
+# never holds up the check (a slot given up, the switching off).
+TC_SCREEN_WAIT=${TC_SCREEN_WAIT:-20}
+_TC_SCREEN_USED=''
 Tc_say ()
 {
 	printf '%s\n' "${1}" > /dev/console
-	if Tc_screen_elsewhere
+	Tc_screen_elsewhere || return 0
+	_TC_SAY_TEXT="${1}"
+	if [ -z "${_TC_SCREEN_USED}" ]
 	then
-		printf '%s\n' "${1}" 2>/dev/null >> "${TC_SCREEN_DEV}" || true
+		_TC_SCREEN_USED=1
+		_TC_SAY_TEXT="$(printf '\033[2J\033[H\033[?25h')${1}"
 	fi
+	( printf '%s\n' "${_TC_SAY_TEXT}" >> "${TC_SCREEN_DEV}" ) 2>/dev/null &
+	_TC_SAY_PID=$!
+	_TC_SAY_I=0
+	while kill -0 "${_TC_SAY_PID}" 2>/dev/null && [ "${_TC_SAY_I}" -lt "${TC_SCREEN_WAIT}" ]
+	do
+		sleep 0.1
+		_TC_SAY_I=$((_TC_SAY_I + 1))
+	done
+	kill "${_TC_SAY_PID}" 2>/dev/null || true
 }
 
 Tc_value ()
@@ -141,11 +154,13 @@ Tc_get_env ()
 
 Tc_stop ()
 {
+	# The switching off is set going first, so nothing below (a screen that does not answer) can hold it up.
+	( sleep 120; poweroff -f ) &
 	Tc_screen_free
 	Tc_say "${1}"
 	Tc_say ""
 	Tc_say "This PC is not started from it. Write the stick again from the current download, or ask IT."
-	sleep 120
+	wait
 	poweroff -f
 }
 

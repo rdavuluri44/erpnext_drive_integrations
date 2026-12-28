@@ -196,7 +196,7 @@ class StartUpImage(unittest.TestCase):
                 self.assertEqual(release(), 'rc=0')
                 (root / place).unlink()
 
-    def run_check(self, line, bad=()):
+    def run_check(self, line, bad=(), screen_fifo=False):
         """Verify_checksums on an office desktop's TC_DATA (no mounts), with a stand-in for tc-verify-slot that refuses
         a slot folder holding a file named bad. Returns (console and stand-in output lines, grubenv text)."""
         root = Path(tempfile.mkdtemp())
@@ -229,8 +229,12 @@ class StartUpImage(unittest.TestCase):
         keep = {k: v for k, v in os.environ.items()
                 if k not in ('MODULE', 'PERSISTENCE', 'FETCH', 'MODULETORAM', 'PLAIN_ROOT')}
         keep['TC_SCREEN_DEV'] = str(root / 'screen')
+        if screen_fifo:   # a named pipe nobody reads: opening it blocks, as a screen that does not answer
+            os.mkfifo(root / 'screen')
         done = subprocess.run([SH, '-c', script, 'sh', str(step), str(medium)], capture_output=True, text=True,
-                              env=keep)
+                              env=keep, timeout=60)
+        if screen_fifo:
+            (root / 'screen').unlink()
         console = (root / 'console').read_text(encoding='utf-8') if (root / 'console').exists() else ''
         kmsg = (root / 'kmsg').read_text(encoding='utf-8') if (root / 'kmsg').exists() else ''
         self.last_console = console
@@ -288,12 +292,21 @@ class StartUpImage(unittest.TestCase):
                 for text in texts:
                     self.assertEqual(self.last_console.count(text), 1, self.last_console)   # as before
                     self.assertEqual(self.last_screen.count(text), 1 if on_screen else 0, self.last_screen)
-                # the check's own line stays off the screen (Table 5)
+                # the check's own line stays off the screen (Table 5); the screen is cleared once, before its first
+                # line, so the second text never wipes the first
                 self.assertNotIn('Image check', self.last_screen)
+                self.assertEqual(self.last_screen.count('\033[2J'), 1 if on_screen else 0)
+                self.assertTrue(self.last_screen.startswith('\033[2J') if on_screen else True)
         # the other slot taking over is said on the screen too
         out, _ = self.run_check(f'{base} console=tty0 console=ttyS0,115200n8', bad=('live',))
         self.assertIn('REBOOT', out)
         self.assertIn('Starting the other version on this stick', self.last_screen)
+        # a screen that never answers (a write that blocks) holds up neither the texts on the console nor the
+        # switching off
+        out, _ = self.run_check(f'{base} console=tty0 console=ttyS0,115200n8', bad=('live', 'live-b'),
+                                screen_fifo=True)
+        self.assertIn('POWEROFF', out)
+        self.assertEqual(self.last_console.count(texts[2]), 1, self.last_console)
 
     def test_the_hook_carries_the_script_gpgv_and_every_update_keyring(self):
         text = HOOK.read_text(encoding='utf-8')
