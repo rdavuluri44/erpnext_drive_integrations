@@ -11,12 +11,16 @@
 //       system in a window of its own) says nothing, so it never puts the Desk's colour back to the default (review of
 //       28 December 2026); the sign-out resets it in thinclient-web-ctl.
 // A name that is not in the list, in the Desk's own message, gives the default (colours.js). When the page comes to the
-// front again, the look is sent again (another page of the same address may have spoken meanwhile). The look goes to our drawings in this page (tcLook) and
+// front again, the look is sent again, but only once the Desk's own message has come (the page's attribute may be old).
+// A window of its own (<html class="ph-own">) or any window another page opened never speaks: the Desk sends it no
+// look message, so its colour is the one it loaded with (recheck of 28 December 2026).
+// With the look goes the page's signed-in user (the Desk's #ph-tc-data, as for the lock's name), so the thin client can
+// drop a look that is not the open Work session's person's; it is compared there and kept nowhere. The look goes to our drawings in this page (tcLook) and
 // to the background, which hands it to the thin client for the Web window (thinclient-consent-host, thinclient-web-ctl).
 // Nothing is sent from any other page, so before the sign-in and after the sign-out the default counts; the thin client
 // forgets the look at the sign-out and at every kiosk start. Written with AI assistance (Claude).
 (() => {
-  if (window.top !== window) return;
+  if (window.top !== window || window.opener) return;
   let said = null;      // the Desk's last look message: {colour, dark}
   let sent = '';
   let desk = false;
@@ -29,15 +33,23 @@
     return typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches;
   };
   const colour = () => (said ? said.colour : document.documentElement.getAttribute('data-colour'));
+  const own = () => !!(document.documentElement.classList && document.documentElement.classList.contains('ph-own'));
+  function user() {
+    let data = null;
+    try { data = JSON.parse((document.getElementById('ph-tc-data') || {}).textContent || 'null'); } catch (e) { data = null; }
+    const u = data && typeof data.user === 'string' ? data.user.trim() : '';
+    return u.length <= 254 ? u : '';
+  }
 
   function tell() {
-    if (!desk || (!said && !tcLook.has(colour()))) return;
+    if (!desk || own() || (!said && !tcLook.has(colour()))) return;
     tcLook.set(colour(), dark());
     const now = tcLook.get();
+    const who = user();
     const key = now.colour + (now.dark ? ' dark' : ' light');
-    if (key === sent) return;
+    if (key === sent || !who) return;
     sent = key;
-    chrome.runtime.sendMessage({type: 'tc-look', colour: now.colour, dark: now.dark}, () => void chrome.runtime.lastError);
+    chrome.runtime.sendMessage({type: 'tc-look', colour: now.colour, dark: now.dark, user: who}, () => void chrome.runtime.lastError);
   }
 
   window.addEventListener('message', (e) => {
@@ -61,7 +73,7 @@
       if (scheme && typeof scheme.addEventListener === 'function') scheme.addEventListener('change', tell);
     }
     if (typeof document.addEventListener === 'function') {
-      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { sent = ''; tell(); } });
+      document.addEventListener('visibilitychange', () => { if (said && document.visibilityState === 'visible') { sent = ''; tell(); } });
     }
   });
 })();

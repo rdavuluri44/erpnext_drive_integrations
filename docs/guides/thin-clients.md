@@ -6547,11 +6547,14 @@ it was. The session lock's page keeps its own look.
 - The way: the Desk's own page (top frame, its origin) -> `consent-extension/desk-look.js` (the Desk's message
   `{source: 'desk', type: 'look', colour, dark}` on its own window; until the first one, `<html data-colour>` and
   `<html data-theme>`, with the browser's light or dark for "auto", only when that name is in the list: a page of the
-  Desk's address without one, as a print view, says nothing; sent again when the page is shown again) ->
+  Desk's address without one, as a print view, says nothing; a window of its own (`ph-own`) or one another page opened
+  never speaks; sent again when the page is shown again, only after the Desk's own message; with the page's signed-in
+  user from `#ph-tc-data`) ->
   `consent-extension/background.js` (`tc-look`, the Desk's top frame only; the last one sent again when the helper
   reconnects, forgotten when the Desk's tab gets a new page or closes) -> `thinclient-consent-host` ->
-  `thinclient-web-ctl` (request `look`, answered `{kept}`: kept in memory only while a Work session is open, with that
-  session's id from `thinclient-profile-ctl`, and dropped when a sign-out or kiosk start came meanwhile; written to
+  `thinclient-web-ctl` (request `look`, answered `{kept}`: kept in memory only while a Work session is open and its
+  person is the page's user (compared without regard to capitals, then not kept or logged), with that session's id
+  from `thinclient-profile-ctl`, and dropped when a sign-out or kiosk start came meanwhile; written to
   `look.json` in the Web browser's runtime folder, never into a Web session of another Work session) -> `thinclient-web-bt-host` (`look`) -> `web-extension/background.js`
   (session storage `look`) -> `web-extension/look.js` (`<html data-colour>`, `<html data-theme>`). `tclook.py` holds
   the shape and the file. `thinclient-web-ctl` forgets the look at `end` (the Desk's sign-out), `kiosk-start` and `wipe`.

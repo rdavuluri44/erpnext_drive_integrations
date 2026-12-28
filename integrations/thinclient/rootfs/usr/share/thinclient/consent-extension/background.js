@@ -49,7 +49,8 @@ const MAX_COORD = 100000;
 // pagehide; whichever comes first counts, and a second one changes nothing.
 const supportTabs = new Set();
 // P198: the Desk page's last look ({tab, look}), sent again when the helper reconnects; forgotten when its tab gets a new
-// document or closes (the next page sends its own), so an old page's look never comes back after the sign-out.
+// document or closes (the next page sends its own; the Desk's sign-out loads the sign-in page in that tab), so an old
+// page's look never comes back after the sign-out.
 let lastLook = null;
 function supportGone(tabId) {
   if (!supportTabs.delete(tabId)) return;
@@ -234,14 +235,17 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   }
   if (msg && msg.type === 'tc-look') {
     // P198 (28 December 2026): the person's colour and mode, from the Desk's own page and its top frame only (desk-look.js);
-    // only a name's shape and light or dark go on, to the helper and so to the Web window. Any other page is dropped.
+    // only a name's shape, light or dark and the page's user go on, to the helper and so to thinclient-web-ctl, which
+    // keeps the look only for that person's open Work session. Any other page is dropped.
     // The last one is kept for its tab while that tab's page stays, and sent again when the helper reconnects.
     let origin = sender.origin || '';
     try { origin = origin || new URL(sender.url).origin; } catch (e) { origin = ''; }
     deskReady.then(() => {
       if (deskOrigin && origin === deskOrigin && sender.frameId === 0 && typeof msg.colour === 'string' &&
-          /^[a-z]{1,20}$/.test(msg.colour) && typeof msg.dark === 'boolean') {
-        lastLook = {tab: sender.tab && sender.tab.id, look: {type: 'tc-look', colour: msg.colour, dark: msg.dark}};
+          /^[a-z]{1,20}$/.test(msg.colour) && typeof msg.dark === 'boolean' && typeof msg.user === 'string' &&
+          msg.user.trim() && msg.user.length <= 254) {
+        lastLook = {tab: sender.tab && sender.tab.id,
+                    look: {type: 'tc-look', colour: msg.colour, dark: msg.dark, user: msg.user.trim()}};
         if (port) port.postMessage(lastLook.look);
       }
     });

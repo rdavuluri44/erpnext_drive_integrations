@@ -187,18 +187,18 @@ class WebCtl(web.CtlCase):
 
     def setUp(self):
         super().setUp()
-        self.sid = 'work-1'                       # the open Work session, as thinclient-profile-ctl says
-        self.ctl.work_session = lambda: self.sid
+        self.sid, self.person = 'work-1', 'A@Example.com'   # the open Work session and its person (thinclient-profile-ctl)
+        self.ctl.work_session = lambda: (self.sid, self.person if self.sid else '')
 
     def run_folder(self):
         return Path(self.tmp.name) / 'session' / 'run'
 
     def test_the_look_reaches_the_web_browsers_folder(self):
-        self.assertEqual(self.kiosk('look', {'colour': 'forest', 'dark': True})[0], {'kept': True})
+        self.assertEqual(self.kiosk('look', {'colour': 'forest', 'dark': True, 'user': 'a@example.com'})[0], {'kept': True})
         self.assertFalse(self.run_folder().exists(), 'no Web session yet: nothing written')
         self.kiosk('show')
         self.assertEqual(tclook.read(str(self.run_folder())), {'colour': 'forest', 'dark': True})
-        self.kiosk('look', {'colour': 'brick', 'dark': False})
+        self.kiosk('look', {'colour': 'brick', 'dark': False, 'user': 'a@example.com'})
         self.assertEqual(tclook.read(str(self.run_folder())), {'colour': 'brick', 'dark': False})
 
     def test_only_a_name_and_light_or_dark(self):
@@ -208,22 +208,22 @@ class WebCtl(web.CtlCase):
         self.assertIsNone(self.ctl.look)
 
     def test_the_sign_out_and_a_kiosk_start_forget_it(self):
-        self.kiosk('look', {'colour': 'plum', 'dark': True})
+        self.kiosk('look', {'colour': 'plum', 'dark': True, 'user': 'a@example.com'})
         self.kiosk('show')
         self.kiosk('end')
         self.assertIsNone(self.ctl.look)
         self.kiosk('show')
         self.assertIsNone(tclook.read(str(self.run_folder())), 'the next person gets the default')
-        self.kiosk('look', {'colour': 'plum', 'dark': True})
+        self.kiosk('look', {'colour': 'plum', 'dark': True, 'user': 'a@example.com'})
         self.ctl.dispatch(0, {'verb': 'kiosk-start', 'args': {}}, None)
         self.assertIsNone(self.ctl.look)
-        self.kiosk('look', {'colour': 'plum', 'dark': True})
+        self.kiosk('look', {'colour': 'plum', 'dark': True, 'user': 'a@example.com'})
         self.ctl.dispatch(0, {'verb': 'wipe', 'args': {}}, None)
         self.assertIsNone(self.ctl.look)
 
     def test_without_a_work_session_nothing_is_kept(self):
         self.sid = ''
-        self.assertEqual(self.kiosk('look', {'colour': 'plum', 'dark': True})[0], {'kept': False})
+        self.assertEqual(self.kiosk('look', {'colour': 'plum', 'dark': True, 'user': 'a@example.com'})[0], {'kept': False})
         self.kiosk('show')
         self.assertIsNone(self.ctl.look)
         self.assertIsNone(tclook.read(str(self.run_folder())))
@@ -231,10 +231,10 @@ class WebCtl(web.CtlCase):
     def test_a_late_look_from_the_old_page_never_reaches_the_next_person(self):
         """Review of 28 December 2026: a look that arrives after the sign-out, while the old Work session is still
         listed for a moment, is dropped when the next person's Web session is made."""
-        self.kiosk('look', {'colour': 'plum', 'dark': True})
+        self.kiosk('look', {'colour': 'plum', 'dark': True, 'user': 'a@example.com'})
         self.kiosk('show')
         self.kiosk('end')
-        self.kiosk('look', {'colour': 'plum', 'dark': True})      # late, the old session still listed
+        self.kiosk('look', {'colour': 'plum', 'dark': True, 'user': 'a@example.com'})      # late, the old session still listed
         self.assertEqual(self.ctl.look, {'colour': 'plum', 'dark': True})
         self.sid = 'work-2'                                           # the next person signed in
         self.kiosk('show')
@@ -244,13 +244,28 @@ class WebCtl(web.CtlCase):
     def test_a_look_on_its_way_at_the_sign_out_is_dropped(self):
         def meanwhile():
             self.ctl.forget_look()           # the sign-out came while thinclient-profile-ctl was being asked
-            return 'work-1'
+            return 'work-1', 'a@example.com'
         self.ctl.work_session = meanwhile
-        self.assertEqual(self.kiosk('look', {'colour': 'brick', 'dark': False})[0], {'kept': False})
+        self.assertEqual(self.kiosk('look', {'colour': 'brick', 'dark': False, 'user': 'a@example.com'})[0], {'kept': False})
         self.assertIsNone(self.ctl.look)
 
+    def test_only_the_open_sessions_person(self):
+        """Recheck of 28 December 2026: a window of the last person, still open after a plain sign-out, speaks again after
+        the next person signed in: its look is dropped. The user is compared without regard to capitals, kept nowhere."""
+        self.person = 'b@example.com'                     # B signed in; the look comes from A's page
+        self.assertEqual(self.kiosk('look', {'colour': 'plum', 'dark': True, 'user': 'a@example.com'})[0], {'kept': False})
+        self.assertIsNone(self.ctl.look)
+        self.assertEqual(self.kiosk('look', {'colour': 'plum', 'dark': True, 'user': ' B@example.com '})[0], {'kept': True})
+        self.assertNotIn('example.com', json.dumps([self.ctl.look, self.ctl.look_session]))
+        self.kiosk('show')
+        self.assertEqual(json.loads((self.run_folder() / tclook.LOOK_FILE).read_text()), {'colour': 'plum', 'dark': True})
+        for args in ({'colour': 'plum', 'dark': True}, {'colour': 'plum', 'dark': True, 'user': ''},
+                     {'colour': 'plum', 'dark': True, 'user': 'x' * 255}, {'colour': 'plum', 'dark': True, 'user': 5}):
+            with self.assertRaises(web.tcweb.CtlError):
+                self.kiosk('look', args)
+
     def test_the_web_windows_own_idle_end_keeps_it(self):
-        self.kiosk('look', {'colour': 'graphite', 'dark': False})
+        self.kiosk('look', {'colour': 'graphite', 'dark': False, 'user': 'a@example.com'})
         self.kiosk('show')
         self.ctl.wipe(show_desk=False)          # as the idle end of the Web window does; the person is still signed in
         self.kiosk('show')
@@ -268,19 +283,22 @@ class Helpers(unittest.TestCase):
     def test_the_consent_helper_hands_it_to_the_web_app(self):
         host = web.load('tc_consent_look', RFS / 'usr/local/sbin/thinclient-consent-host')
         calls = []
-        self.assertTrue(host.web_look({'type': 'tc-look', 'colour': 'plum', 'dark': False}, lambda v, a: calls.append((v, a))))
-        self.assertEqual(calls, [('look', {'colour': 'plum', 'dark': False})])
-        self.assertFalse(host.web_look({'type': 'tc-look', 'colour': '#5b2a57', 'dark': False}, lambda v, a: calls.append(1)))
+        self.assertTrue(host.web_look({'type': 'tc-look', 'colour': 'plum', 'dark': False, 'user': 'a@example.com'}, lambda v, a: calls.append((v, a))))
+        self.assertEqual(calls, [('look', {'colour': 'plum', 'dark': False, 'user': 'a@example.com'})])
+        self.assertFalse(host.web_look({'type': 'tc-look', 'colour': '#5b2a57', 'dark': False, 'user': 'a@example.com'}, lambda v, a: calls.append(1)))
         self.assertFalse(host.web_look({'type': 'tc-look', 'colour': 'plum'}, lambda v, a: calls.append(1)))
+        for user in (None, '', '  ', 'x' * 255, 7):
+            self.assertFalse(host.web_look({'type': 'tc-look', 'colour': 'plum', 'dark': True, 'user': user},
+                                           lambda v, a: calls.append(1)), user)
         self.assertEqual(len(calls), 1)
 
         def gone(verb, args):
             raise web.tcweb.CtlError('not-running', '', 503)
-        self.assertFalse(host.web_look({'type': 'tc-look', 'colour': 'plum', 'dark': True}, gone))
+        self.assertFalse(host.web_look({'type': 'tc-look', 'colour': 'plum', 'dark': True, 'user': 'a@example.com'}, gone))
 
         def died(verb, args):
             raise ConnectionResetError('the service ended mid-call')
-        self.assertFalse(host.web_look({'type': 'tc-look', 'colour': 'plum', 'dark': True}, died))
+        self.assertFalse(host.web_look({'type': 'tc-look', 'colour': 'plum', 'dark': True, 'user': 'a@example.com'}, died))
 
 
 # desk-look.js after colours.js in a fake page. Each case: is the page the Desk, its <html> attributes, the browser's
@@ -293,12 +311,16 @@ const ORIGIN = 'https://desk.example.com';
 const attrs = Object.assign({}, c.attrs), listeners = [], sent = [], observers = [], schemes = [];
 let dark = !!c.dark;
 const shows = [];
-const document = {documentElement: {getAttribute: (n) => (n in attrs ? attrs[n] : null)}, visibilityState: 'visible',
+const tcData = {textContent: JSON.stringify(c.user === undefined ? {user: 'a@example.com'} : {user: c.user})};
+const document = {documentElement: {getAttribute: (n) => (n in attrs ? attrs[n] : null),
+                                    classList: {contains: (k) => k === 'ph-own' && !!c.own}},
+                  getElementById: (id) => (id === 'ph-tc-data' ? tcData : null), visibilityState: 'visible',
                   addEventListener: (e, f) => { if (e === 'visibilitychange') shows.push(f); }};
 class MutationObserver { constructor(f) { this.f = f; } observe() { observers.push(this.f); } }
 const matchMedia = () => ({get matches() { return dark; }, addEventListener: (e, f) => schemes.push(f)});
 const window = {addEventListener: (e, f) => { if (e === 'message') listeners.push(f); }};
 window.top = window;
+window.opener = c.opener ? {} : null;
 const chrome = {runtime: {lastError: undefined, sendMessage: (m, cb) => {
   if (m.type === 'is-desk') { setImmediate(() => cb(c.desk ? {desk: true, origin: ORIGIN} : null)); return; }
   sent.push(m); cb && cb(); }}};
@@ -336,13 +358,13 @@ class DeskLook(unittest.TestCase):
 
     def test_the_desks_page_from_load_on(self):
         out = self.run_case(desk=True, attrs={'data-colour': 'plum', 'data-theme': 'dark'})
-        self.assertEqual(out['sent'], [{'type': 'tc-look', 'colour': 'plum', 'dark': True}])
+        self.assertEqual(out['sent'], [{'type': 'tc-look', 'colour': 'plum', 'dark': True, 'user': 'a@example.com'}])
         self.assertEqual(out['bar'], TABLE['plum']['dark']['bar'])
         out = self.run_case(desk=True, attrs={'data-colour': 'ocean', 'data-theme': 'auto'}, dark=True,
                             steps=[['scheme', False], ['attr', 'data-theme', 'dark']])
-        self.assertEqual(out['sent'], [{'type': 'tc-look', 'colour': 'ocean', 'dark': True},
-                                       {'type': 'tc-look', 'colour': 'ocean', 'dark': False},
-                                       {'type': 'tc-look', 'colour': 'ocean', 'dark': True}])
+        self.assertEqual(out['sent'], [{'type': 'tc-look', 'colour': 'ocean', 'dark': True, 'user': 'a@example.com'},
+                                       {'type': 'tc-look', 'colour': 'ocean', 'dark': False, 'user': 'a@example.com'},
+                                       {'type': 'tc-look', 'colour': 'ocean', 'dark': True, 'user': 'a@example.com'}])
 
     def test_the_desks_message_counts_and_nothing_else(self):
         out = self.run_case(desk=True, attrs={'data-colour': 'plum', 'data-theme': 'light'}, steps=[
@@ -353,8 +375,8 @@ class DeskLook(unittest.TestCase):
             ['post', {'source': 'desk', 'type': 'look', 'colour': 'forest', 'dark': 'no'}],
             ['post', {'source': 'page', 'type': 'look', 'colour': 'forest', 'dark': False}],
             ['attr', 'data-colour', 'graphite']])     # after the Desk's own message, the message counts
-        self.assertEqual(out['sent'], [{'type': 'tc-look', 'colour': 'plum', 'dark': False},
-                                       {'type': 'tc-look', 'colour': 'brick', 'dark': True}])
+        self.assertEqual(out['sent'], [{'type': 'tc-look', 'colour': 'plum', 'dark': False, 'user': 'a@example.com'},
+                                       {'type': 'tc-look', 'colour': 'brick', 'dark': True, 'user': 'a@example.com'}])
 
     def test_a_name_that_is_not_ours_gives_the_default(self):
         for name in [n for n in ODD[1:] if len(n) <= 20]:
@@ -362,11 +384,11 @@ class DeskLook(unittest.TestCase):
                                 steps=[['post', {'source': 'desk', 'type': 'look', 'colour': 'ocean', 'dark': True}],
                                        ['post', {'source': 'desk', 'type': 'look', 'colour': name, 'dark': True}]])
             self.assertEqual(out['look'], {'colour': 'unformat', 'dark': True}, name)
-            self.assertEqual(out['sent'][-1], {'type': 'tc-look', 'colour': 'unformat', 'dark': True}, name)
+            self.assertEqual(out['sent'][-1], {'type': 'tc-look', 'colour': 'unformat', 'dark': True, 'user': 'a@example.com'}, name)
         for name in [n for n in ODD if len(n) > 20]:      # longer than any name: the message is dropped
             out = self.run_case(desk=True, attrs={'data-colour': 'ocean'},
                                 steps=[['post', {'source': 'desk', 'type': 'look', 'colour': name, 'dark': True}]])
-            self.assertEqual(out['sent'], [{'type': 'tc-look', 'colour': 'ocean', 'dark': False}], name)
+            self.assertEqual(out['sent'], [{'type': 'tc-look', 'colour': 'ocean', 'dark': False, 'user': 'a@example.com'}], name)
     def test_a_page_without_a_known_colour_says_nothing(self):
         """Review of 28 December 2026: a print view or a page of the business system in its own window has the Desk's
         address but no colour; it must not put the Desk's colour back to the default."""
@@ -375,9 +397,28 @@ class DeskLook(unittest.TestCase):
             self.assertEqual(out['sent'], [], attrs)
             self.assertEqual(out['look'], {'colour': 'unformat', 'dark': False}, attrs)
 
-    def test_shown_again_it_says_its_look_again(self):
+    def test_shown_again_it_says_its_look_again_only_after_the_desks_message(self):
+        """Recheck of 28 December 2026: the page's attribute may be old; only the Desk's own message is said again."""
         out = self.run_case(desk=True, attrs={'data-colour': 'forest', 'data-theme': 'light'}, steps=[['shown'], ['shown']])
-        self.assertEqual(out['sent'], [{'type': 'tc-look', 'colour': 'forest', 'dark': False}] * 3)
+        self.assertEqual(out['sent'], [{'type': 'tc-look', 'colour': 'forest', 'dark': False, 'user': 'a@example.com'}])
+        out = self.run_case(desk=True, attrs={'data-colour': 'forest', 'data-theme': 'light'}, steps=[
+            ['post', {'source': 'desk', 'type': 'look', 'colour': 'brick', 'dark': True}], ['shown'], ['shown']])
+        forest = {'type': 'tc-look', 'colour': 'forest', 'dark': False, 'user': 'a@example.com'}
+        brick = {'type': 'tc-look', 'colour': 'brick', 'dark': True, 'user': 'a@example.com'}
+        self.assertEqual(out['sent'], [forest, brick, brick, brick])
+
+    def test_a_window_of_its_own_or_one_another_page_opened_never_speaks(self):
+        for case in ({'own': True}, {'opener': True}):
+            out = self.run_case(desk=True, attrs={'data-colour': 'plum', 'data-theme': 'dark'}, steps=[
+                ['post', {'source': 'desk', 'type': 'look', 'colour': 'brick', 'dark': True}], ['shown']], **case)
+            self.assertEqual(out['sent'], [], case)
+
+    def test_the_pages_user_goes_with_it_and_without_one_nothing(self):
+        for user in ('', '   ', 'x' * 255):
+            out = self.run_case(desk=True, attrs={'data-colour': 'plum'}, user=user)
+            self.assertEqual(out['sent'], [], user)
+        out = self.run_case(desk=True, attrs={'data-colour': 'plum'}, user='  b@example.com ')
+        self.assertEqual(out['sent'], [{'type': 'tc-look', 'colour': 'plum', 'dark': False, 'user': 'b@example.com'}])
 
     def test_the_manifest_runs_it_after_the_values_in_the_top_frame(self):
         manifest = json.loads((SHARE / 'consent-extension/manifest.json').read_text(encoding='utf-8'))
@@ -395,14 +436,17 @@ class ConsentBackground(unittest.TestCase):
         import test_thinclient_get_help_extension as helpext
         out = node(helpext.BACKGROUND_HARNESS.replace('process.argv.slice(1)', 'process.argv.slice(2)'),
                    str(SHARE / 'consent-extension/background.js'), json.dumps([
-                       "page({type: 'tc-look', colour: 'ocean', dark: true})",
-                       "page({type: 'tc-look', colour: 'forest', dark: true}, {frameId: 3})",
-                       "page({type: 'tc-look', colour: 'forest', dark: true}, {origin: 'https://files.example.com', url: 'https://files.example.com/'})",
-                       "page({type: 'tc-look', colour: 'Forest', dark: true})",
-                       "page({type: 'tc-look', colour: 'forest', dark: 1})",
-                       "page({type: 'tc-look', colour: 'forest', dark: false, extra: 'x'})"]))
+                       "page({type: 'tc-look', colour: 'ocean', dark: true, user: 'a@example.com'})",
+                       "page({type: 'tc-look', colour: 'forest', dark: true, user: 'a@example.com'}, {frameId: 3})",
+                       "page({type: 'tc-look', colour: 'forest', dark: true, user: 'a@example.com'}, {origin: 'https://files.example.com', url: 'https://files.example.com/'})",
+                       "page({type: 'tc-look', colour: 'Forest', dark: true, user: 'a@example.com'})",
+                       "page({type: 'tc-look', colour: 'forest', dark: 1, user: 'a@example.com'})",
+                       "page({type: 'tc-look', colour: 'forest', dark: false})",
+                       "page({type: 'tc-look', colour: 'forest', dark: false, user: ''})",
+                       "page({type: 'tc-look', colour: 'forest', dark: false, user: 5})",
+                       "page({type: 'tc-look', colour: 'forest', dark: false, extra: 'x', user: 'a@example.com'})"]))
         self.assertEqual([m for m in out['native'] if m['type'] == 'tc-look'],
-                         [{'type': 'tc-look', 'colour': 'ocean', 'dark': True}, {'type': 'tc-look', 'colour': 'forest', 'dark': False}])
+                         [{'type': 'tc-look', 'colour': 'ocean', 'dark': True, 'user': 'a@example.com'}, {'type': 'tc-look', 'colour': 'forest', 'dark': False, 'user': 'a@example.com'}])
 
     def reconnecting(self, *steps):
         """The harness of test_thinclient_get_help_extension with the helper's port that can drop and come back."""
@@ -419,19 +463,19 @@ class ConsentBackground(unittest.TestCase):
 
     def test_a_look_sent_while_the_helper_is_away_is_sent_when_it_is_back(self):
         """Review of 28 December 2026: the last look is kept for its tab and sent again on reconnect."""
-        ocean = {'type': 'tc-look', 'colour': 'ocean', 'dark': True}
-        brick = {'type': 'tc-look', 'colour': 'brick', 'dark': False}
-        self.assertEqual(self.reconnecting("page({type: 'tc-look', colour: 'ocean', dark: true})", 'drop()',
-                                           "page({type: 'tc-look', colour: 'brick', dark: false})", 'back()'), [ocean, brick])
-        self.assertEqual(self.reconnecting("page({type: 'tc-look', colour: 'ocean', dark: true})", 'drop()', 'back()'),
+        ocean = {'type': 'tc-look', 'colour': 'ocean', 'dark': True, 'user': 'a@example.com'}
+        brick = {'type': 'tc-look', 'colour': 'brick', 'dark': False, 'user': 'a@example.com'}
+        self.assertEqual(self.reconnecting("page({type: 'tc-look', colour: 'ocean', dark: true, user: 'a@example.com'})", 'drop()',
+                                           "page({type: 'tc-look', colour: 'brick', dark: false, user: 'a@example.com'})", 'back()'), [ocean, brick])
+        self.assertEqual(self.reconnecting("page({type: 'tc-look', colour: 'ocean', dark: true, user: 'a@example.com'})", 'drop()', 'back()'),
                          [ocean, ocean], 'sent again after a reconnect')
 
     def test_a_new_page_in_the_desks_tab_or_its_closing_forgets_it(self):
-        ocean = {'type': 'tc-look', 'colour': 'ocean', 'dark': True}
+        ocean = {'type': 'tc-look', 'colour': 'ocean', 'dark': True, 'user': 'a@example.com'}
         for gone in ('commit(1)', 'closeTab(1)'):
-            self.assertEqual(self.reconnecting("page({type: 'tc-look', colour: 'ocean', dark: true})", gone, 'drop()', 'back()'),
+            self.assertEqual(self.reconnecting("page({type: 'tc-look', colour: 'ocean', dark: true, user: 'a@example.com'})", gone, 'drop()', 'back()'),
                              [ocean], gone)
-        self.assertEqual(self.reconnecting("page({type: 'tc-look', colour: 'ocean', dark: true})", 'commit(1, 4)', 'drop()', 'back()'),
+        self.assertEqual(self.reconnecting("page({type: 'tc-look', colour: 'ocean', dark: true, user: 'a@example.com'})", 'commit(1, 4)', 'drop()', 'back()'),
                          [ocean, ocean], 'a frame inside the page changes nothing')
 
 

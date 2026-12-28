@@ -45,7 +45,7 @@ page only (its origin, as for the token); a page of any other origin never reach
   new keys of 25 December 2026 are in this image). An older image sends no "can".
 The texts are the Desk's; the PC shows none.
 
-The person's colour (P198; owner, 28 December 2026: "i need the same look in both places"): "tc-look" {colour, dark},
+The person's colour (P198; owner, 28 December 2026: "i need the same look in both places"): "tc-look" {colour, dark, user},
 from the Desk's own page only (the extension checks its origin and top frame), goes to thinclient-web-ctl (its request
 "look", tclook.py) for the Web window. Only a name's shape and light or dark; nothing comes back, and a Web app service
 that is not there changes nothing.
@@ -214,9 +214,10 @@ def lock_name(msg, call=None):
 def web_look(msg, call=None):
     """P198: the person's colour and mode, handed to thinclient-web-ctl for the Web window (tclook.py). True when it took
     it; nothing goes back to the page."""
-    look = tclook.clean(msg.get('colour'), msg.get('dark'))
-    if look is None:
+    look, user = tclook.clean(msg.get('colour'), msg.get('dark')), msg.get('user')
+    if look is None or not isinstance(user, str) or not user.strip() or len(user) > 254:
         return False
+    look = dict(look, user=user.strip())   # for thinclient-web-ctl's comparison with the Work session's person only
     call = call or (lambda verb, args: tcweb.Client().call(verb, args))
     try:
         call('look', look)
