@@ -642,6 +642,18 @@ class PersonalSessions(CtlCase):
         self.ctl.tick()
         self.assert_wiped('idle')
 
+    def test_idle_ends_a_session_begun_while_the_seat_was_idle(self):
+        # 28 December 2026: swayidle says "idle" once; a session begun without input after it must still end for idleness
+        self.ctl.seat(True, 30)
+        self.answers[SID] = None
+        self.personal(idle_minutes=2)
+        self.clock.now += 119
+        self.ctl.tick()
+        self.assertIsNotNone(self.ctl.personal)                           # counted from the start: not yet
+        self.clock.now += 2
+        self.ctl.tick()
+        self.assert_wiped('idle')
+
     def test_idle_is_kept_within_its_range(self):
         self.assertEqual(ctl_mod.clamp_idle(1), 2)
         self.assertEqual(ctl_mod.clamp_idle(90), 60)

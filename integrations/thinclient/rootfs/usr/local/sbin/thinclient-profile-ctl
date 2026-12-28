@@ -573,7 +573,10 @@ class Ctl:
             self.wipe(None, restart=False)
             raise CtlError('failed', 'the personal browser did not start', 500)
         self.personal['running'] = True
-        self.last_input, self.seat_idle = self.clock(), False
+        # 28 December 2026: the idle time counts from the start, and the seat's state is kept as swayidle last told it:
+        # swayidle says "idle" only once, so a session begun while the seat was already idle (no input after the
+        # start) was never ended for idleness when this was reset to "not idle" here.
+        self.last_input = self.clock()
         self.window.show_personal()
         log('a personal session started')
 
