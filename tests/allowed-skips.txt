@@ -7,5 +7,3 @@ test_custom_hr_face_engine.LiveEngine | needs OpenCV and the face models (265 MB
 test_thinclient_desktop.WindowsFlows | Windows only: Windows PowerShell and its file locks
 test_thinclient_desktop.FirstStartList.test_windows_a_new_setup_writes_the_whole_list | Windows only: the installer writes paths with a backslash
 test_thinclient_desktop.FirstStartList.test_windows_an_upgrade_points_the_tools_at_the_good_slot_b | Windows only: the installer writes paths with a backslash
-test_thinclient_testing.AddonWiringTest.test_next_to_windows_xbootldr | mtools, mkfs.vfat or sgdisk is missing on GitHub's runner
-test_thinclient_testing.AddonWiringTest.test_on_a_real_stick_layout | mtools, mkfs.vfat or sgdisk is missing on GitHub's runner

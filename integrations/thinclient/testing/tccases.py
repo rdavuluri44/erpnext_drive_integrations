@@ -2143,7 +2143,7 @@ GROUPS = {
     'usbblock': ['usb-block'],
     'browser': ['browser'],
 }
-FULL_ORDER = ['untouchedfull', 'menu', 'early', 'journal', 'update', 'resetold', 'bootscreen', 'snakeoil', 'usbblock', 'installfull', 'biosinstall',
+FULL_ORDER = ['untouched', 'later', 'later-addon', 'untouchedfull', 'menu', 'early', 'journal', 'update', 'resetold', 'bootscreen', 'snakeoil', 'usbblock', 'installfull', 'biosinstall',
               'eraseheading', 'eraseabort', 'texts', 'grub', 'owndev', 'addonoff', 'browser', 'desk', 'deskwin', 'hpc',
               'windows']
 

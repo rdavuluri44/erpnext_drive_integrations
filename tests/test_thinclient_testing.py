@@ -639,6 +639,9 @@ class CasesTest(unittest.TestCase):
         quick = tccases.expand(['quick'])
         self.assertIn('later', quick)
         self.assertIn('later-addon', quick)
+        full = tccases.expand(tccases.FULL_ORDER)   # the full round too, as the README says
+        for case in ('later', 'later-addon', 'untouched'):
+            self.assertIn(case, full)
         for case in ('later', 'later-addon'):
             self.assertIs(tccases.CASES[case][0], tccases.later)
         self.assertEqual(tccases.later_plan(0), ['key'])
