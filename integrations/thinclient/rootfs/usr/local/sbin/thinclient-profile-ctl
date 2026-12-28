@@ -113,6 +113,12 @@ SEAT_SECONDS_MAX = 600
 # P394: a PC that only hosts desks (thinclient-host's mode file, tchost.MODE_FILE): nobody signs in on it
 HOST_MODE_FILE = os.environ.get('THINCLIENT_HOST_MODE_FILE', '/run/thinclient/host/mode.json')
 NEW_CODE_UNIT = 'thinclient-tailnet-new-code.service'
+# Items 177-177c (owner, 28 December 2026: the Guest texts agreed that day, word for word): what the Desk shows when
+# Guest cannot start. The codes stay; only these words reach the person. The word "Guest" is here only.
+GUEST = 'Guest'
+TEXT_OFF = GUEST + ' is off on this computer.'
+TEXT_CLOSED = GUEST + ' is closed at this hour.'
+TEXT_NOT_YOURS = GUEST + ' is not open to you. Ask your administrator.'
 RESTART_AFTER_SIGNOUT = 8      # seconds: the Desk's sign-out request goes first, then the start screen comes back
 
 
@@ -507,7 +513,11 @@ class Ctl:
         if not self.offered_now():
             self.refresh_offer()
             if not self.offered_now():
-                raise CtlError('not-offered', 'Personal is not offered on this computer now', 409)
+                # The offer went at its "until" (restricted hours began); otherwise the ERP offers none here (the
+                # site's switch off, or restricted hours without short sessions: the thin client cannot tell which)
+                until = self.offered.get('until')
+                closed = bool(self.offered.get('personal')) and until is not None and self.clock() >= until
+                raise CtlError('not-offered', TEXT_CLOSED if closed else TEXT_OFF, 409)
         if self.personal:
             raise CtlError('busy', 'a personal session is already open', 409)
         if not getattr(self.window, 'supports_web', False):
@@ -525,7 +535,7 @@ class Ctl:
             raise CtlError('no-answer', "the company's server did not answer; try again", 503)
         if policy.get('allowed') is False:
             self.log_.end(sid, 'sign-out')
-            raise CtlError('not-allowed', 'Personal is not open to you here now', 403)
+            raise CtlError('not-allowed', TEXT_NOT_YOURS, 403)
         try:
             self._prepare(sid, policy)
         except CtlError:

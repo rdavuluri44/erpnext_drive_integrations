@@ -130,7 +130,7 @@ How it holds:
   over its buttons too; closing it shows the first again.
 - **Dialogs:** a dialog window (the file chooser, Save as) floats over the browser, centred, with the keyboard, and
   comes back in front when the browser behind it is clicked (guide [thin clients](thin-clients.md), "Dialog windows
-  stay above their window"; the Guest freeze of 28 December 2026). End stays above it.
+  stay above their window"). End stays above it.
 - **The lock screen lies above End:** End is on sway's "top" layer and the lock window is full screen on every monitor
   (drawn above that layer); while the screen is locked End is taken away as well.
 
@@ -237,7 +237,12 @@ Machine settings in the signed thin-client settings (operator):
   policy (the company's names blocked, `DnsOverHttpsMode` off so the filter is not bypassed, extensions, no printing),
   the sandbox (user `tcpersonal`, no kiosk, Web, settings, vault or printer files).
 - Helper refusals of `/session/begin` (Personal): `not-offered`, `busy`, `not-available`, `no-answer` (the ERP did not
-  take the start; Personal never opens without it), `not-allowed`, `failed`, `bad-request`.
+  take the start; Personal never opens without it), `not-allowed`, `failed`, `bad-request`. Items 177-177c (texts
+  agreed 28 December 2026, word for word): `not-offered` says "Guest is closed at this hour." when the offer went at its
+  `until`, otherwise "Guest is off on this computer." (the ERP offers none: the site's switch off, or restricted hours
+  without short sessions; the thin client cannot tell which); `not-allowed` says "Guest is not open to you. Ask your
+  administrator." (the ERP's policy says `allowed: false`: the role removed or the site switched off). The Desk shows
+  them after its own words ("Personal could not start: ", ERP side, `www/place_holder.html`).
 
 **The block list:** StevenBlack/hosts at a pinned release (`integrations/thinclient/blocklist-lock.json`), only its
 sources whose licence allows commercial use (MIT, CC BY 4.0, CC BY-SA 4.0), each file checked by SHA-256 at the build.

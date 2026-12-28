@@ -610,11 +610,18 @@ class PersonalSessions(CtlCase):
         with self.assertRaises(tcweb.CtlError) as e:
             self.personal()
         self.assertEqual(e.exception.code, 'not-offered')
+        self.assertEqual(e.exception.message, 'Guest is off on this computer.')     # the agreed Guest texts
+        self.offer = {'personal': True, 'until': self.clock.now - 1}               # restricted hours began
+        self.ctl.refresh_offer()
+        with self.assertRaises(tcweb.CtlError) as e:
+            self.personal()
+        self.assertEqual((e.exception.code, e.exception.message), ('not-offered', 'Guest is closed at this hour.'))
         self.offer = {'personal': True, 'until': None}
         self.ctl.refresh_offer()
         with self.assertRaises(tcweb.CtlError) as e:
             self.personal(allowed=False)
         self.assertEqual(e.exception.code, 'not-allowed')
+        self.assertEqual(e.exception.message, 'Guest is not open to you. Ask your administrator.')
         self.personal(SID2)
         with self.assertRaises(tcweb.CtlError) as e:
             self.personal('c' * 32)
