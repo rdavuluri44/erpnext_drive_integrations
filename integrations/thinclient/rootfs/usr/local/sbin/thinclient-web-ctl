@@ -1079,17 +1079,17 @@ class Ctl:
                 if not self.web_on_screen():
                     return {'raised': False}
                 if support is True or self.mark_locked() or not self.window.desk_in_front():
-                    log(f'box: a {kind} box in the Desk while the Web window is in front: not now (lock, Guest or '
+                    log(f'box: {kind} box in the Desk while the Web window is in front: not now (lock, Guest or '
                         f'support); it waits in the Desk')
                     return {'raised': False}
                 if not self.box_raises.may_raise():
-                    log(f'box: a {kind} box in the Desk: noted only (boxes one after another)')
+                    log(f'box: {kind} box in the Desk: noted only (boxes one after another)')
                     return {'raised': False}
                 if not self.window.box_front(tcbox.KEYS_OFF_SECONDS):
                     return {'raised': False}
                 self.box_raises.raised()
                 self.box_raised = True
-            log(f'box: a {kind} box in the Desk: the Desk is in front')
+            log(f'box: {kind} box in the Desk: the Desk is in front')
             return {'raised': True}
         if open_ is False:
             with self.lock:
