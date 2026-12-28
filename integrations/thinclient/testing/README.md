@@ -118,8 +118,9 @@ stand-in for both, in the started PC's memory only (`tcbrowser_pc.py`, copied in
 address written through the image's own `tcsettings`, and Chromium's DevTools port in both browsers (the Browser 9222,
 the kiosk 9223; DevTools allowed and the Browser's unit allowed 127.0.0.1 for this start only, an nftables rule marked
 `tc-test`). The sites' pages record every key and click; a key typed into a site first proves the recording, or every
-"the site got no key" is "needs a look". The stand-in Desk greets the thin client with `keys-1228` in its `can` and
-records the words posted to it. Keys go in through QMP (pressed and let go one by one, so Ctrl can be held).
+"the site got no key" is "needs a look". The stand-in Desk greets the thin client with `keys-1228` and `over-1228` in
+its `can`, records the words posted to it, opens a stand-in popup window when the case asks (`tcOver`), and hides the
+Browser on `home` as the Desk does. Keys go in through QMP (pressed and let go one by one, so Ctrl can be held).
 
 | Line | What it checks (time) |
 |---|---|
@@ -128,9 +129,12 @@ records the words posted to it. Keys go in through QMP (pressed and let go one b
 | `browser buttons` | Back, Forward, Reload in the active tab with these exact titles; greyed out with nowhere to go; Back and Forward work; "Reload" right after a click (~40 s) |
 | `browser narrow` | eight tabs: only the active one shows the three; every tab keeps its x (~30 s) |
 | `browser ctrl-tab` | the Browser's own tabs popup: a quick press opens the tab used before; held, the popup shows the administrator's names, Down and Enter open the marked tab, Esc changes nothing, letting go opens the marked one; the site gets no key (~45 s) |
-| `browser ctrl-backquote` | Ctrl+` in a site: the site gets no key; the Desk hears `app-next`, then one `ctrl-up` (~10 s) |
-| `browser alt-space` | Alt+Space in a site: the site gets no key (~10 s) |
-| `browser over` | the request that lays the Desk over the Browser: the Browser stays drawn, the Desk has the keyboard, the site gets no key and no click; after "off" it gets keys again (~25 s) |
+| `browser ctrl-backquote` | Ctrl+` in a site: the site gets no key; the Desk hears `app-next`, then one `ctrl-up`; the Browser stays on the screen (~10 s) |
+| `browser alt-space` | Alt+Space in a site: the Desk hears `commands`, the site gets no key, the Browser stays (~10 s) |
+| `browser alt-home` | Alt+Home in a site: the Desk hears `home`, the site gets no key, the thin client does not hide the Browser itself; after the Desk's `POST /web/hide` it is hidden (~15 s) |
+| `browser over` | a Desk popup over the Browser (`over-1228`, thin-clients guide section 7): the ask is answered ok; the popup's window opens although `window.open` comes after the answer and not from a key press (`PopupsAllowedForUrls`); it floats at its box with the keyboard; the Browser keeps its place (sway's tree); a key goes to the popup, none to the site (~15 s) |
+| `browser over click-outside` | a click on the website closes the popup's window and reaches no site (~5 s) |
+| `browser over end` | the Desk closes its popup window: gone, the website has the keyboard again (~10 s) |
 | `browser ctrl-up` | in the Desk window: with Ctrl+` held the arrows come to the Desk as words, one `ctrl-up` when Ctrl is let go; once after Ctrl+Tab too (~10 s) |
 | `browser mark` | the name over the Browser as picture B: no mail address, strength 1, the tile's size from the agreed numbers (~5 s) |
 | `browser key WINDOW KEY` | the Desk window and the Browser: Ctrl+F shows the find bar and Esc closes it; Ctrl+plus, Ctrl+0, Ctrl+minus zoom; Ctrl+P: nothing in the Browser, the print preview or a print job in the Desk window, as the policies say (~100 s for all ten) |
