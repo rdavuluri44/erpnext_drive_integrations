@@ -12,6 +12,10 @@ picture B"; the Windows client's CONTRACT lines 1 and 2 of that day).
 - Alt+Space and Alt+Home in the Web window reach the Desk as "commands" and "home", only while the Desk takes them
   (desk-over {keys} -> thinclient-web-ctl -> desk.json -> the Web extension), by the strip's ninth title word; for
   "commands" the Web window is hidden first unless the Desk shows its popups over it ("over-1228").
+- The letters typed after Alt+Space, before the Desk's box has the keyboard, go to that box once the Web window's page
+  loses the keyboard, exactly once for each Alt+Space, also when none were typed (text "") (keys.js "typed" -> the
+  strip's tenth title word -> tcwindow -> thinclient-web-ctl "keys" {"type": "typed"} -> thinclient-consent-host
+  "desk-typed" -> desk-link.js {type: 'typed', text}); never logged, never carried across a sign-out.
 Chromium is not run: the image's own files are run in Node against small fakes. Written with AI assistance (Claude).
 """
 import io
@@ -54,6 +58,7 @@ PAGE_HARNESS = r"""
 const fs = require('fs'), vm = require('vm');
 const [script, top, own, height, stepsJson, deskOn] = process.argv.slice(2);
 const sent = [], on = {keydown: [], keyup: [], keypress: [], blur: []}, heard = [];
+const clock = {now: 1000000};   // Date.now for keys.js; later(ms) moves it on
 let doc = null;
 class El {
   constructor(tag) { this.tag = tag; this.kids = []; this.attrs = {}; this.props = {}; this.style = {cssText: '',
@@ -77,7 +82,8 @@ const chrome = {runtime: {id: 'x', lastError: undefined,
   onMessage: {addListener: (f) => heard.push(f)}},
   tabs: {getCurrent: (cb) => cb({id: 5})}};
 vm.runInNewContext(fs.readFileSync(script, 'utf8'), {window, chrome, document: doc,
-  location: {protocol: own === '1' ? 'chrome-extension:' : 'https:'}, Object, String, Array, Number});
+  location: {protocol: own === '1' ? 'chrome-extension:' : 'https:'}, Object, String, Array, Number,
+  Date: {now: () => clock.now}});
 const key = (type, o) => { const e = Object.assign({isTrusted: true, ctrlKey: false, altKey: false, shiftKey: false,
   metaKey: false, repeat: false, stopped: 0, preventDefault() { this.stopped++; }, stopImmediatePropagation() { this.stopped++; }}, o);
   on[type].forEach((f) => f(e)); return e.stopped; };
@@ -86,7 +92,8 @@ const host = () => doc.body.kids.find((k) => k.shadow);
 const box = () => host() && host().shadow.kids.find((k) => k.attrs.role === 'listbox');
 const out = {steps: []};
 for (const s of JSON.parse(stepsJson || '[]')) {
-  const r = vm.runInNewContext(s, {key, tell, blur: () => on.blur.forEach((f) => f({})), host, box, doc, before});
+  const r = vm.runInNewContext(s, {key, tell, blur: () => on.blur.forEach((f) => f({})), host, box, doc, before,
+    later: (ms) => { clock.now += ms; }});
   out.steps.push(r === undefined ? null : r);
 }
 out.sent = sent.filter((m) => m.cmd !== 'desk-words');
@@ -125,8 +132,8 @@ class WebKeys(unittest.TestCase):
         self.assertEqual(out['asked'], 1)                   # asked when the page loads (and at every focus)
         out['steps'] = out['steps'][::2]
         self.assertEqual(out['steps'], [2, 2, 2, 0, 0, 0, 0, 0, 0, 2, 0, 0])
-        self.assertEqual(out['sent'], [{'cmd': 'desk-word', 'word': 'commands'}, {'cmd': 'desk-word', 'word': 'home'},
-                                       {'cmd': 'desk-word', 'word': 'home'}])
+        self.assertEqual(out['sent'], [{'cmd': 'desk-word', 'word': 'commands'}, {'cmd': 'typed', 'text': ''},
+                                       {'cmd': 'desk-word', 'word': 'home'}, {'cmd': 'desk-word', 'word': 'home'}])
 
     def test_without_the_desk_taking_them_they_stay_the_pages(self):
         out = self.page(*self.ALT_KEYS)
@@ -135,7 +142,7 @@ class WebKeys(unittest.TestCase):
 
     def test_keys_typed_before_the_box_has_the_keyboard_never_reach_the_site(self):
         # Alt+Space, then "dr" quickly: kept from the page; the Desk's keys still work; after the page lost the
-        # keyboard, a key is the page's again (the hold of 3 seconds at most ends at the blur)
+        # keyboard, a key is the page's again (the hold of 4 seconds at most ends at the blur)
         steps = ["key('keydown', {altKey: true, key: ' ', code: 'Space'})",
                  "key('keydown', {key: 'd', code: 'KeyD'})", "key('keypress', {key: 'd', code: 'KeyD'})",
                  "key('keyup', {key: 'd', code: 'KeyD'})", "key('keydown', {key: 'r', code: 'KeyR'})",
@@ -145,6 +152,83 @@ class WebKeys(unittest.TestCase):
         self.assertEqual(out['steps'][:6], [2, 2, 2, 2, 2, 2])
         self.assertEqual(out['steps'][7], 0)
         self.assertEqual(out['sent'], [{'cmd': 'desk-word', 'word': 'commands'}, {'cmd': 'desk-word', 'word': 'home'}])
+
+    ALT_SPACE = "key('keydown', {altKey: true, key: ' ', code: 'Space'})"
+
+    @staticmethod
+    def typing(text):
+        return [f"key('keydown', {{key: {json.dumps(c)}, code: 'Key'}})" for c in text]
+
+    def test_the_hold_is_4_seconds(self):
+        source = (WEBEXT / 'keys.js').read_text(encoding='utf-8')
+        self.assertIn('const HOLD_MS = 4000;', source)
+        out = self.page(self.ALT_SPACE, 'later(3900)', "key('keydown', {key: 'd', code: 'KeyD'})", 'later(200)',
+                        "key('keydown', {key: 'r', code: 'KeyR'})", desk=True)
+        self.assertEqual((out['steps'][2], out['steps'][4]), (2, 0))    # held until 4 seconds, then the page's
+
+    def test_letters_after_alt_space_go_to_the_desk_once_in_order_when_the_page_loses_the_keyboard(self):
+        steps = [self.ALT_SPACE, *self.typing('dr'),
+                 "key('keydown', {shiftKey: true, key: 'I', code: 'KeyI'})",          # Shift: a letter as typed
+                 "key('keydown', {key: 'Enter', code: 'Enter'})",                      # named keys: dropped
+                 "key('keydown', {key: 'Tab', code: 'Tab'})",
+                 "key('keydown', {key: 'Escape', code: 'Escape'})",
+                 "key('keydown', {key: 'Shift', code: 'ShiftLeft'})",
+                 "key('keydown', {ctrlKey: true, key: 'a', code: 'KeyA'})",             # with Ctrl, Alt or Win: dropped
+                 "key('keydown', {altKey: true, key: 'b', code: 'KeyB'})",
+                 "key('keydown', {metaKey: true, key: 'c', code: 'KeyC'})",
+                 "key('keydown', {isTrusted: false, key: 'x', code: 'KeyX'})",          # not a real key: nothing
+                 *self.typing('ve '), 'later(1000)', 'blur()', 'blur()',
+                 "key('keydown', {key: 'z', code: 'KeyZ'})", 'blur()']
+        out = self.page(*steps, desk=True)
+        self.assertEqual(out['steps'][1:12], [2] * 10 + [0])
+        self.assertEqual(out['sent'], [{'cmd': 'desk-word', 'word': 'commands'}, {'cmd': 'typed', 'text': 'drIve '}])
+
+    def test_no_letters_after_alt_home_alt_backquote_or_ctrl_backquote(self):
+        for first in ("key('keydown', {altKey: true, key: 'Home', code: 'Home'})",
+                      "key('keydown', {altKey: true, key: '`', code: 'Backquote'})",
+                      "key('keydown', {ctrlKey: true, key: '`', code: 'Backquote'})"):
+            out = self.page(first, "key('keyup', {key: 'Control', code: 'ControlLeft'})", *self.typing('drive'),
+                            'blur()', desk=True)
+            self.assertEqual(out['steps'][2:7], [2] * 5, first)            # still kept from the page
+            self.assertFalse([m for m in out['sent'] if m['cmd'] == 'typed'], first)
+        # Alt+Space, then Alt+Home before the box: the letters are for the home page's way, not the box: dropped
+        out = self.page(self.ALT_SPACE, *self.typing('dr'), "key('keydown', {altKey: true, key: 'Home', code: 'Home'})",
+                        *self.typing('iv'), 'blur()', desk=True)
+        self.assertFalse([m for m in out['sent'] if m['cmd'] == 'typed'])
+
+    def test_at_most_100_letters(self):
+        out = self.page(self.ALT_SPACE, *self.typing('abcdefghij' * 11), 'blur()', desk=True)
+        self.assertEqual(out['sent'][-1], {'cmd': 'typed', 'text': 'abcdefghij' * 10})
+        self.assertEqual(out['steps'][1:111], [2] * 110)                    # all kept from the page
+
+    def test_letters_are_dropped_when_the_hold_ends_without_the_page_losing_the_keyboard(self):
+        out = self.page(self.ALT_SPACE, *self.typing('dr'), 'later(4001)', 'blur()', desk=True)
+        self.assertEqual(out['sent'], [{'cmd': 'desk-word', 'word': 'commands'}])
+        out = self.page(self.ALT_SPACE, *self.typing('dr'), 'later(4001)', *self.typing('x'), 'blur()', desk=True)
+        self.assertEqual(out['sent'], [{'cmd': 'desk-word', 'word': 'commands'}])
+        self.assertEqual(out['steps'][4], 0)                                # the page's again
+        out = self.page(self.ALT_SPACE, 'later(4001)', 'blur()', desk=True)  # nothing typed, the hold ended: nothing
+        self.assertEqual(out['sent'], [{'cmd': 'desk-word', 'word': 'commands'}])
+
+    def test_nothing_typed_still_sends_one_empty_text_on_the_blur(self):
+        out = self.page(self.ALT_SPACE, "key('keydown', {key: 'Enter', code: 'Enter'})", 'blur()', 'blur()', desk=True)
+        self.assertEqual(out['sent'], [{'cmd': 'desk-word', 'word': 'commands'}, {'cmd': 'typed', 'text': ''}])
+
+    def test_one_typed_for_each_alt_space(self):
+        out = self.page(self.ALT_SPACE, *self.typing('a'), 'blur()', 'blur()',
+                        self.ALT_SPACE, "key('keydown', {altKey: true, key: ' ', code: 'Space', repeat: true})",
+                        'blur()', 'blur()', desk=True)
+        self.assertEqual(out['sent'], [{'cmd': 'desk-word', 'word': 'commands'}, {'cmd': 'typed', 'text': 'a'},
+                                       {'cmd': 'desk-word', 'word': 'commands'}, {'cmd': 'typed', 'text': ''}])
+
+    def test_a_second_alt_space_before_the_blur_drops_the_first_letters(self):
+        out = self.page(self.ALT_SPACE, *self.typing('ab'), self.ALT_SPACE, *self.typing('c'), 'blur()', desk=True)
+        self.assertEqual(out['sent'], [{'cmd': 'desk-word', 'word': 'commands'}, {'cmd': 'desk-word', 'word': 'commands'},
+                                       {'cmd': 'typed', 'text': 'c'}])
+
+    def test_without_the_desk_taking_alt_space_no_letters_are_taken(self):
+        out = self.page(self.ALT_SPACE, *self.typing('dr'), 'blur()')
+        self.assertEqual((out['steps'][:3], out['sent']), ([0, 0, 0], []))
 
     def test_ctrl_backquote_holds_the_keys_too(self):
         out = self.page("key('keydown', {ctrlKey: true, key: '`', code: 'Backquote'})",
@@ -301,7 +385,7 @@ class TabsPopup(unittest.TestCase):
         self.assertIn("if (typeof importScripts === 'function') importScripts('tabswitch.js');", background)
         self.assertIn("else if (msg.cmd === 'ctrl-up') { st.up = (st.up || 0) + 1; save(); }", background)
         tabs = (WEBEXT / 'tabs.js').read_text(encoding='utf-8')
-        self.assertIn("${both ? '-' : addr} ${up} ${word}`", tabs)
+        self.assertIn("${both ? '-' : addr} ${up} ${word} ${typed}`", tabs)
 
     def test_the_background_counts_alt_keys_only_while_the_desk_takes_them(self):
         background = (WEBEXT / 'background.js').read_text(encoding='utf-8')
@@ -310,6 +394,21 @@ class TabsPopup(unittest.TestCase):
                       background)
         self.assertIn("if (msg.cmd === 'desk-words') {", background)
         self.assertIn("reply({on: deskWords});", background)
+
+    def test_the_background_keeps_the_letters_after_alt_space_for_a_few_seconds_only_while_the_desk_takes_them(self):
+        background = (WEBEXT / 'background.js').read_text(encoding='utf-8')
+        self.assertIn("else if (msg.cmd === 'typed' && deskWords && typedOk(msg.text)) deskTyped(msg.text);", background)
+        self.assertIn('const TYPED_MAX = 100;', background)
+        self.assertIn('const TYPED_KEEP_MS = 5000;', background)
+        self.assertIn('if (st.typed && st.typed.seq === seq) { st.typed = null; save(); }', background)
+        # a worker that starts again (a lost timer, a new session) never hands on letters typed earlier
+        self.assertIn('if (st.typed) { st.typed = null; save(); }', background)
+        self.assertIn("return typeof text === 'string' && text.length <= TYPED_MAX &&", background)
+        self.assertNotRegex(background, r'console\.[a-z]+\([^)]*typed')
+        tabs = (WEBEXT / 'tabs.js').read_text(encoding='utf-8')
+        self.assertIn('const TYPED_B64_MAX = 400;', tabs)
+        self.assertIn("const typed = letters !== null && letters.length <= TYPED_B64_MAX ? `${st.typed.seq}:${letters}` "
+                      ": '-';", tabs)
 
 
 class StripTitleRelease(unittest.TestCase):
@@ -370,6 +469,79 @@ class StripTitleRelease(unittest.TestCase):
         self.assertNotRegex('tcweb-tabs tax 40 tax:3 - 12 - 9 7:home x', tcwindow.STRIP_TITLE)
         self.sway.reset_tabs()
         self.assertEqual((self.sway.word_seq, self.sway.word_wanted), (None, None))
+
+    @staticmethod
+    def b64(text):
+        import base64
+        return base64.urlsafe_b64encode(text.encode('utf-8')).decode('ascii').rstrip('=')
+
+    def test_the_tenth_word_hands_the_letters_once_after_the_word_and_not_the_start_value(self):
+        order = []
+        self.sway.on_word = lambda w: order.append(('word', w))
+        self.sway.on_typed = lambda t: order.append(('typed', t))
+        self.sway.shown = True
+        self.fake.answers[tcwindow.GET_TREE] = sw.tree(tiled=[sw.view(5, sw.DESK_PID, 'chrome-desk')],
+                                                       floating=[sw.view(7, sw.WEB_PID, self.STRIP)])
+        b = self.b64
+        self.fake.events = [{'change': 'new', 'container': {'id': 7, 'pid': sw.WEB_PID, 'app_id': self.STRIP,
+                                                            'name': ''}},
+                            self.title(f'tcweb-tabs - 40 - - - - - - 1:{b("old")}'),        # the start value: nothing
+                            self.title('tcweb-tabs - 40 - - - - - - -'),                    # cleared
+                            self.title(f'tcweb-tabs - 40 - - - - - 3:commands 2:{b("drive")}'),
+                            self.title(f'tcweb-tabs - 40 - - - - - 3:commands 2:{b("drive")}'),   # the same: nothing
+                            self.title('tcweb-tabs - 40 - - - - - 3:commands -'),
+                            self.title(f'tcweb-tabs - 40 - - - - - 3:commands 3:{b("a" * 101)}'),  # too long: nothing
+                            self.title(f'tcweb-tabs - 40 - - - - - 3:commands 4:{b("a" + chr(9) + "b")}'),  # a tab
+                            self.title(f'tcweb-tabs - 40 - - - - - 3:commands 5:{b("Mähler 2")}'),
+                            self.title('tcweb-tabs - 40 - - - - - 4:commands 6:'),            # nothing typed: once
+                            self.title('tcweb-tabs - 40 - - - - - 4:commands 6:'),
+                            self.title('tcweb-tabs - 40 - - - - - 3:commands 7:!!')]           # not ours: nothing
+        self.sway.watch(sw.WEB_UID, sw.KIOSK_UID, self.fake.stop, retry_seconds=0)
+        self.assertEqual(order, [('word', 'commands'), ('typed', 'drive'), ('typed', 'Mähler 2'), ('word', 'commands'),
+                                 ('typed', '')])
+        self.assertEqual(tcwindow.typed_text(''), '')
+        self.assertRegex(f'tcweb-tabs tax 40 tax:3 - 12 - 9 7:home 8:{b("x" * 100)}', tcwindow.STRIP_TITLE)
+        self.assertNotRegex(f'tcweb-tabs tax 40 tax:3 - 12 - 9 7:home 8:{"A" * 401}', tcwindow.STRIP_TITLE)
+        self.assertNotRegex('tcweb-tabs tax 40 tax:3 - 12 - 9 7:home - x', tcwindow.STRIP_TITLE)
+        self.assertEqual(tcwindow.typed_text(b('中' * 100)), '中' * 100)    # 300 bytes: 400 in base64url, the most
+        self.assertIsNone(tcwindow.typed_text('%%%'))
+        self.sway.reset_tabs()
+        self.assertEqual((self.sway.typed_seq, self.sway.typed_wanted), (None, None))
+
+    def test_nothing_typed_is_carried_across_a_sign_out(self):
+        got = []
+        self.sway.on_typed = got.append
+        self.sway.shown = True
+        self.fake.answers[tcwindow.GET_TREE] = sw.tree(tiled=[sw.view(5, sw.DESK_PID, 'chrome-desk')],
+                                                       floating=[sw.view(7, sw.WEB_PID, self.STRIP)])
+        self.fake.events = [{'change': 'new', 'container': {'id': 7, 'pid': sw.WEB_PID, 'app_id': self.STRIP,
+                                                            'name': ''}},
+                            self.title('tcweb-tabs - 40 - - - - - - -'),
+                            self.title(f'tcweb-tabs - 40 - - - - - - 1:{self.b64("first")}')]
+        self.sway.watch(sw.WEB_UID, sw.KIOSK_UID, self.fake.stop, retry_seconds=0)
+        self.assertEqual(got, ['first'])
+        # the sign-out wipes the session (thinclient-web-ctl wipe -> reset_tabs); a late title of the old strip, with
+        # a new number, is only a start value: nothing of the old session is handed on
+        self.sway.reset_tabs()
+        self.assertIsNone(self.sway._strip_title(f'tcweb-tabs - 40 - - - - - - 2:{self.b64("late")}'))
+        self.assertIsNone(self.sway.take_typed())
+        self.sway._strip_title(f'tcweb-tabs - 40 - - - - - - 3:{self.b64("next")}')   # the next session's: once
+        self.assertEqual(self.sway.take_typed(), 'next')
+
+    def test_the_letters_are_never_logged_by_the_watch(self):
+        logged = []
+        self.sway.log = logged.append
+        self.sway.on_typed = lambda t: (_ for _ in ()).throw(RuntimeError(t))   # fails, with the text in the error
+        self.sway.shown = True
+        self.fake.answers[tcwindow.GET_TREE] = sw.tree(tiled=[sw.view(5, sw.DESK_PID, 'chrome-desk')],
+                                                       floating=[sw.view(7, sw.WEB_PID, self.STRIP)])
+        self.fake.events = [{'change': 'new', 'container': {'id': 7, 'pid': sw.WEB_PID, 'app_id': self.STRIP,
+                                                            'name': ''}},
+                            self.title('tcweb-tabs - 40 - - - - - - -'),
+                            self.title(f'tcweb-tabs - 40 - - - - - - 1:{self.b64("secretword")}')]
+        self.sway.watch(sw.WEB_UID, sw.KIOSK_UID, self.fake.stop, retry_seconds=0)
+        self.assertIn('keys: the letters typed in the Web window could not be passed on', logged)
+        self.assertFalse([x for x in logged if 'secretword' in str(x) or self.b64('secretword') in str(x)])
 
 
 class FakeSock:
@@ -446,6 +618,47 @@ class WebCtlKeys(web.CtlCase):
                                       {'type': 'key', 'key': 'home'}, {'type': 'key', 'key': 'home'}])
         self.assertEqual(self.ctl.status()['switched'], 0)
 
+    def test_the_letters_after_alt_space_go_to_the_listener_and_are_never_logged(self):
+        sock, stop, listener = self.listen()
+        logged = []
+        try:
+            with mock.patch.object(web.ctl_mod, 'log', logged.append):
+                self.assertFalse(self.window.on_typed('drive'))     # no Web browser: nothing
+                self.kiosk('show')
+                self.assertEqual(self.window.front, 'web')
+                self.desk_over(True, True)                          # the Desk shows its box over the Web window
+                self.assertTrue(self.window.on_word('commands'))
+                self.assertTrue(self.window.on_typed('drive'))
+                self.assertEqual(self.window.front, 'web')          # nothing hidden or shown for the letters
+                self.assertFalse(self.window.on_typed('a' * 101))
+                self.assertFalse(self.window.on_typed('a\nb'))
+                self.assertFalse(self.window.on_typed(7))
+                self.ctl.keys.tell_typed('x' * 101)                 # the stream checks again
+                self.assertTrue(self.window.on_typed(''))           # Alt+Space and nothing typed: told as well
+                self.ctl.wipe(show_desk=False)                      # a sign-out: nothing of the session after it
+                self.assertFalse(self.window.on_typed('late'))
+            for _ in range(200):
+                if len(sock.lines) >= 3:
+                    break
+                threading.Event().wait(0.01)
+        finally:
+            stop.set()
+            listener.join(5)
+        self.assertEqual(sock.lines, [{'type': 'key', 'key': 'commands'}, {'type': 'typed', 'text': 'drive'},
+                                      {'type': 'typed', 'text': ''}])
+        self.assertFalse([x for x in logged if 'drive' in str(x) or 'late' in str(x)])
+        self.assertIn('keys: typed: 5 characters in the Web window: told to the Desk', logged)
+
+    def test_the_letters_are_never_put_in_a_log_line_or_an_error(self):
+        source = (RFS / 'usr/local/sbin/thinclient-web-ctl').read_text(encoding='utf-8')
+        parts = [source[source.index(f'    def {name}('):] for name in ('tell_typed', 'listen', 'desk_typed')]
+        parts = [p[:p.index('\n    def ', 10)] if '\n    def ' in p[10:] else p for p in parts]
+        for part in parts:
+            for line in part.splitlines():
+                if 'log(' in line or 'raise' in line or 'Error' in line:
+                    self.assertNotRegex(line.replace('len(text)', ''), r'\btext\b|key\[1\]', line)
+        self.assertIn("log(f'keys: typed: {len(text)} characters in the Web window: told to the Desk')", source)
+
     def test_the_desk_taking_alt_keys_is_written_for_the_web_window(self):
         run = Path(self.tmp.name) / 'session' / 'run'
         self.desk_over(False, True)                         # before any Web session: kept for the next one
@@ -499,6 +712,24 @@ class ConsentHostKeys(unittest.TestCase):
                          [{'type': 'desk-key', 'key': 'app-next'}, None, None, None,
                           {'type': 'desk-key', 'key': 'ctrl-up'}, {'type': 'desk-key', 'key': 'commands'},
                           {'type': 'desk-key', 'key': 'home'}])
+
+    def test_the_letters_after_alt_space_pass_checked_again(self):
+        lines = [b'{"type": "typed", "text": "drive"}\n', b'{"type": "typed", "text": ""}\n',
+                 b'{"type": "typed", "text": "a\\u0007b"}\n', b'{"type": "typed", "text": 5}\n',
+                 ('{"type": "typed", "text": "%s"}\n' % ('x' * 101)).encode(), b'{"type": "typed"}\n',
+                 '{"type": "typed", "text": "M\u00e4hler 2"}\n'.encode('utf-8')]
+        self.assertEqual([consent_host.desk_key(x) for x in lines],
+                         [{'type': 'desk-typed', 'text': 'drive'}, {'type': 'desk-typed', 'text': ''}, None, None,
+                          None, None,
+                          {'type': 'desk-typed', 'text': 'Mähler 2'}])
+
+    def test_the_letters_are_never_logged(self):
+        source = (RFS / 'usr/local/sbin/thinclient-consent-host').read_text(encoding='utf-8')
+        start = source.index('def desk_key(line):')
+        end = source.index('\ndef connect():')
+        part = source[start:end]
+        self.assertNotIn('log', part.replace('logged', ''))
+        self.assertNotIn('print(', part)
 
     def test_the_desk_taking_alt_keys_goes_to_thinclient_web_ctl(self):
         calls = []
@@ -576,14 +807,16 @@ const OTHER = {tab: {id: 2}, id: 'x', origin: 'https://files.example.com', url: 
 const replies = [];
 const page = (m, s) => onMsg(m, s || OTHER, (r) => replies.push(r));
 const web = (key) => fromNative({type: 'desk-key', key});
+const typed = (text) => fromNative({type: 'desk-typed', text});
 (async () => {
   for (const s of JSON.parse(stepsJson)) {
-    vm.runInNewContext(s, {page, web, DESK_TOP, OTHER});
+    vm.runInNewContext(s, {page, web, typed, DESK_TOP, OTHER});
     for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
   }
   const desk = toTabs.filter(([, m]) => m.type === 'desk-key').map(([id, m, o]) => [id, m.key, m.origin, o]);
   const armed = toTabs.filter(([, m]) => m.type === 'ctrl-words-armed').map(([id, m]) => [id, m.on, m.words]);
-  console.log(JSON.stringify({desk, armed, replies}));
+  const letters = toTabs.filter(([, m]) => m.type === 'desk-typed').map(([id, m, o]) => [id, m.text, m.origin, o]);
+  console.log(JSON.stringify({desk, armed, replies, letters}));
 })();
 """
 
@@ -599,7 +832,7 @@ vm.runInNewContext(fs.readFileSync(script, 'utf8'), {window, chrome, location: {
 const desk = (d) => fromPage.forEach((f) => f({source: window, origin: 'https://desk.example.com', data: Object.assign({source: 'desk'}, d)}));
 const bg = (m) => fromBg.forEach((f) => f(Object.assign({origin: 'https://desk.example.com'}, m), {id: 'x'}, () => {}));
 for (const s of JSON.parse(stepsJson)) vm.runInNewContext(s, {desk, bg});
-console.log(JSON.stringify({posted: posted.filter((m) => m.type === 'key'), toBg: toBg.filter((m) => m.type === 'desk-can'),
+console.log(JSON.stringify({posted: posted.filter((m) => m.type === 'key' || m.type === 'typed'), toBg: toBg.filter((m) => m.type === 'desk-can'),
   over: toBg.filter((m) => m.type === 'desk-over')}));
 """
 
@@ -682,6 +915,32 @@ class KioskKeys(unittest.TestCase):
         self.assertEqual(after['posted'], [{'source': 'thinclient', 'type': 'key', 'key': 'commands'},
                                            {'source': 'thinclient', 'type': 'key', 'key': 'home'}])
         self.assertEqual(after['over'], [{'type': 'desk-over', 'on': False, 'keys': True}])
+
+    def test_the_letters_after_alt_space_reach_a_desk_that_takes_the_keys(self):
+        out = self.bg("web('commands')", "typed('drive')", "typed('')", "typed('a\\nb')", "typed(5)",
+                      "typed('x'.repeat(101))", "typed('Mähler 2')")
+        origin, top = 'https://desk.example.com', {'frameId': 0}
+        self.assertEqual(out['letters'], [[1, 'drive', origin, top], [1, '', origin, top], [1, 'Mähler 2', origin, top]])
+        self.assertEqual(out['desk'], [[1, 'commands', origin, top]])
+        self.assertEqual(out['armed'], [])
+        before = self.link("bg({type: 'desk-typed', text: 'drive'})",
+                           "desk({type: 'hello', can: ['over-1228']})", "bg({type: 'desk-typed', text: 'drive'})")
+        self.assertEqual(before['posted'], [])
+        after = self.link("desk({type: 'hello', can: ['keys-1228']})", "bg({type: 'desk-key', key: 'commands'})",
+                          "bg({type: 'desk-typed', text: 'drive'})", "bg({type: 'desk-typed', text: ''})",
+                          "bg({type: 'desk-typed', text: 'a\\u0000b'})", "bg({type: 'desk-typed', text: ['x']})",
+                          "bg({type: 'desk-typed', text: 'x'.repeat(101)})",
+                          "bg({type: 'desk-typed', text: 'drive', origin: 'https://evil.example'})")
+        self.assertEqual(after['posted'], [{'source': 'thinclient', 'type': 'key', 'key': 'commands'},
+                                           {'source': 'thinclient', 'type': 'typed', 'text': 'drive'},
+                                           {'source': 'thinclient', 'type': 'typed', 'text': ''}])
+
+    def test_the_kiosk_extension_never_logs_the_letters(self):
+        for name in ('background.js', 'desk-link.js'):
+            source = (CONSENT / name).read_text(encoding='utf-8')
+            self.assertNotRegex(source, r'console\.[a-z]+\([^)]*text', name)
+        source = (WEBEXT / 'keys.js').read_text(encoding='utf-8')
+        self.assertNotIn('console.', source)
 
     def test_desk_keys_runs_in_every_frame_at_document_start(self):
         manifest = json.loads((CONSENT / 'manifest.json').read_text(encoding='utf-8'))

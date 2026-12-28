@@ -27,7 +27,8 @@
 //   "desk-word" "commands" (the Desk's command box) or "home" (the Desk's home page), which the strip's title
 //   carries to thinclient-web-ctl (its ninth word) and so to the Desk. A held key asks once. Without it they stay
 //   the page's, as before. Only with Alt alone (no Ctrl, Shift or the Windows key), by the key's place
-//   (KeyboardEvent.code).
+//   (KeyboardEvent.code). The letters typed after Alt+Space before the Desk's box has the keyboard go to that box
+//   ("typed", the strip's tenth title word; see "Between the key and the box" below).
 // Chromium gives keys to the page first in an app window (--app), and every Web window is one; the key is taken here,
 // before the site's own script sees it. Only a real key press counts (isTrusted). F5 and Ctrl+R are never taken: a
 // site can be reloaded.
@@ -59,11 +60,20 @@
   // Between the key and the box (28 December 2026; as the Windows client, CONTRACT section 9): after Alt+Space,
   // Alt+`/Alt+Home or Ctrl+` the Desk's box takes the keyboard a moment later, so every key typed meanwhile is kept from
   // the page ("drive" typed quickly after Alt+Space never lands in a form of the website), until this page loses the
-  // keyboard, HOLD_MS at most.
-  const HOLD_MS = 3000;
+  // keyboard, HOLD_MS at most (4 seconds: the Desk waits 2.5 seconds for the answer to its ask, and the keyboard takes
+  // about 1 second more to reach its box).
+  // After Alt+Space only (not after Alt+`, Alt+Home or Ctrl+`), the letters typed meanwhile go to the Desk's command box:
+  // single characters (Shift allowed; no Ctrl, Alt or the Windows key), in order, TYPED_MAX at most; Enter, Tab, Esc and
+  // the other named keys are dropped. Exactly one {cmd: 'typed', text} for each Alt+Space, sent first when this page
+  // loses the keyboard within the hold, also with no letters (text ''): the Desk makes Enter wait for it. A second
+  // Alt+Space before that starts a new collection (the earlier one is dropped, never sent); Alt+`, Alt+Home or Ctrl+`
+  // meanwhile drop it too. When the hold ends without the page losing the keyboard, nothing is sent. Never logged.
+  const HOLD_MS = 4000;
+  const TYPED_MAX = 100;
   let holdUntil = 0;
+  let typed = null;       // the letters collected since Alt+Space (null: no Alt+Space to answer)
   const holding = () => holdUntil > 0 && Date.now() < holdUntil;
-  const hold = () => { holdUntil = Date.now() + HOLD_MS; };
+  const hold = (collect) => { holdUntil = Date.now() + HOLD_MS; typed = collect ? [] : null; };
 
   window.addEventListener('keypress', (e) => { if (e.isTrusted && holding()) stop(e); }, true);
 
@@ -79,18 +89,20 @@
     if (tabHeld && e.ctrlKey && MOVES[e.key]) { stop(e); ask({cmd: 'tab-move', key: MOVES[e.key]}); return; }
     if (deskWords && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && ALT_WORDS[e.code]) {
       stop(e);
-      if (!e.repeat) { hold(); ask({cmd: 'desk-word', word: ALT_WORDS[e.code]}); }
+      if (!e.repeat) { hold(ALT_WORDS[e.code] === 'commands'); ask({cmd: 'desk-word', word: ALT_WORDS[e.code]}); }
       return;
     }
     // a key typed while the Desk's box is coming: kept from the page (our own keys above and below still work)
     if (holding() && !(e.ctrlKey && !e.altKey && !e.metaKey && (e.code === 'Backquote' || e.key === 'Tab'))) {
       stop(e);
+      if (typed && typed.length < TYPED_MAX && typeof e.key === 'string' && e.key.length === 1 && !e.ctrlKey &&
+          !e.altKey && !e.metaKey) typed.push(e.key);      // after Alt+Space: for the Desk's command box
       return;
     }
     if (!e.ctrlKey || e.altKey || e.metaKey) return;
     if (!e.shiftKey && e.code === 'Backquote') {
       stop(e);
-      if (!e.repeat) { appHeld = true; hold(); ask({cmd: 'to-desk'}); }
+      if (!e.repeat) { appHeld = true; hold(false); ask({cmd: 'to-desk'}); }
       return;
     }
     if (e.key !== 'Tab') return;
@@ -115,8 +127,14 @@
     if ((tabHeld || pop) && up) { tabHeld = false; ask({cmd: 'tab-up'}); }
   }, true);
 
-  // The keyboard went to another window or frame: what was held here is no longer known here.
-  window.addEventListener('blur', () => { appHeld = false; tabHeld = false; holdUntil = 0; });
+  // The keyboard went to another window or frame: what was held here is no longer known here. The letters typed after
+  // Alt+Space go to the Desk's command box first, if the hold has not ended (once, also when there are none).
+  window.addEventListener('blur', () => {
+    const text = typed && holding() ? typed.join('') : null;
+    typed = null;
+    if (text !== null) ask({cmd: 'typed', text});
+    appHeld = false; tabHeld = false; holdUntil = 0;
+  });
 
   // ---------- the popup (top frame only) ----------
   if (window.top !== window) return;

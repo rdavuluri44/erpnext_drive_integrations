@@ -1470,7 +1470,7 @@ vm.runInNewContext(fs.readFileSync(process.argv[2], 'utf8'), {window, chrome});
 const press = (o) => { const e = Object.assign({isTrusted: true, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false,
   stopped: 0, preventDefault() { this.stopped++; }, stopImmediatePropagation() { this.stopped++; }}, o);
   listeners.forEach((f) => f(e)); blurs.forEach((f) => f({})); return e.stopped; };   // each key on its own: the page
-// loses the keyboard after it (28 December 2026: a Desk key holds the next keys until then, 3 s at most)
+// loses the keyboard after it (28 December 2026: a Desk key holds the next keys until then, 4 s at most)
 const out = {stopped: [
   // tab keys (P198, 25 December 2026): Ctrl+Tab next, Ctrl+Shift+Tab previous, held keys step on
   press({ctrlKey: true, key: 'Tab', code: 'Tab'}), press({ctrlKey: true, shiftKey: true, key: 'Tab', code: 'Tab'}),

@@ -55,7 +55,11 @@ handover folder and the internet. This service owns everything around it:
   and Alt+Home in a Web window (keys.js, only when the Desk's hello named "keys-1228", which the request "desk-over"
   {keys} says and desk.json in the Web browser's runtime folder tells the Web extension) go the same way as "commands"
   (the Desk's command box: the Web window is hidden first unless the Desk's hello named "over-1228") and "home" (the
-  Desk hides the Web window itself and shows its home page);
+  Desk hides the Web window itself and shows its home page). The letters typed in the Web window after Alt+Space before
+  the Desk's box had the keyboard (keys.js, the strip's tenth title word; CONTRACT section 9) go the same way as one line
+  {"type": "typed", "text": ...}, 0 to TYPED_MAX printable characters (one for each Alt+Space, "" when none), for the
+  Desk's command box; nothing is hidden or shown for it, and the text is never written to the journal (only how many
+  characters); nothing is told without a Web browser (a sign-out wipes it first);
 - the end: the Desk's sign-out, idle (no input in the Web window for web.idle_minutes), the Web browser ending by
   itself (its last window closed), and every kiosk start. There is no Close button (owner, 12 December 2026).
 
@@ -118,6 +122,7 @@ SEAT_SECONDS_MAX = 600      # the idle hook says how long the seat had been idle
 KEYS_PING_SECONDS = 20      # 28 December 2026: a line to every "keys" listener at least this often
 KEYS_LISTENERS_MAX = 4      # more listeners than this: the oldest is let go (one consent helper per kiosk browser)
 CTRL_WORDS = ('app-next', 'ctrl-up', 'commands', 'home')     # what the Web windows tell the Desk (CONTRACT section 9)
+TYPED_MAX = 100             # the most letters typed after Alt+Space handed to the Desk's box (tcwindow.TYPED_MAX)
 ROOT_ONLY = {'kiosk-start', 'wipe'}
 O_NOFOLLOW = getattr(os, 'O_NOFOLLOW', 0)
 O_NONBLOCK = getattr(os, 'O_NONBLOCK', 0)
@@ -281,6 +286,14 @@ class DeskKeys:
             for q in self.listeners:
                 q.put(key)
 
+    def tell_typed(self, text):
+        """28 December 2026: the letters typed after Alt+Space in a Web window, for the Desk's command box."""
+        if not typed_ok(text):
+            return
+        with self.lock:
+            for q in self.listeners:
+                q.put(('typed', text))
+
     def listen(self, sock, stop=None):
         """One listener: a line per key until it hangs up (or `stop` is set, in the tests)."""
         q = self.queue.Queue(maxsize=64)
@@ -298,13 +311,21 @@ class DeskKeys:
                     continue
                 if key is None:
                     return
-                tcweb.send_header(sock, {'type': 'key', 'key': key})
+                if isinstance(key, tuple):
+                    tcweb.send_header(sock, {'type': 'typed', 'text': key[1]})
+                else:
+                    tcweb.send_header(sock, {'type': 'key', 'key': key})
         except OSError:
             return                  # the listener went away
         finally:
             with self.lock:
                 if q in self.listeners:
                     self.listeners.remove(q)
+
+
+def typed_ok(text):
+    """28 December 2026: whether a text may go to the Desk's command box: 0 to TYPED_MAX printable characters."""
+    return isinstance(text, str) and len(text) <= TYPED_MAX and text.isprintable()
 
 
 def work_session(path=None, timeout=LOOK_ASK_SECONDS):
@@ -471,6 +492,7 @@ class Ctl:
         self.keys = DeskKeys()
         self.window.on_ctrl_up = self.ctrl_up
         self.window.on_word = self.desk_word     # 28 December 2026: Alt+Space, Alt+Home in a Web window
+        self.window.on_typed = self.desk_typed   # 28 December 2026: the letters typed after Alt+Space there
         self.desk_origin = desk_origin
         self.blocked = tcblocked.Reporter(threading.Lock())    # P374: what a site's page needed and was refused
         self.asker = tcask.Asker(log)   # 27 December 2026: "Ask admin to allow"
@@ -890,6 +912,21 @@ class Ctl:
                 self.window.show_desk()
         self.keys.tell(word)
         log(f'keys: {word} in the Web window: told to the Desk')
+        return True
+
+    def desk_typed(self, text):
+        """28 December 2026 (CONTRACT section 9, "Between the key and the box"): the letters typed in a Web window after
+        Alt+Space before the Desk's box had the keyboard (keys.js, through the strip's title): told to the Desk, for its
+        command box, one for each Alt+Space ('' when none). Nothing is hidden or shown here. Under the lock, as
+        desk_word: a sign-out's wipe ends the Web browser first, so nothing of a session is told after it. The text is
+        never written to the journal: only how many characters."""
+        if not typed_ok(text):
+            return False
+        with self.lock:
+            if not self.browser:
+                return False
+        self.keys.tell_typed(text)
+        log(f'keys: typed: {len(text)} characters in the Web window: told to the Desk')
         return True
 
     def show(self, site=None, top=None):
