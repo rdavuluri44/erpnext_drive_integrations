@@ -705,6 +705,19 @@ class CasesTest(unittest.TestCase):
         self.assertIn('stick-cmdline.txt names a serial console (a profile with boot.serial_log on)', problems)
         self.assertTrue(any('a serial console on the line' in b for b in problems), problems)
 
+    def test_later_needs_own_partition_ids_not_rewritten_entries(self):
+        """Round of 28 December 2026: on the stick with no signed list the first good start gave the stick its own
+        partition IDs and kept its entries (tcsdboot.plan keeps an entry whose text is the same). That is right; the
+        IDs must change."""
+        built = {'entries': {}, 'part_ids': ['a', 'b'], 'dates': ['x']}
+        p = mock.Mock()
+        with mock.patch.object(tccases, 'line_problems', return_value=[]):
+            p.boot_lines.return_value = dict(built, part_ids=['c', 'd'])
+            self.assertEqual(tccases.later_rewritten(mock.Mock(), p, built), [])
+            p.boot_lines.return_value = dict(built)
+            self.assertEqual(tccases.later_rewritten(mock.Mock(), p, built),
+                             ['after start 1: the first good start did not give the stick its own partition IDs'])
+
     def test_the_boot_lines_are_read_before_the_first_start(self):
         """Review of a35f32e3f: "later" reads the stick's boot lines before its first power-on, when the stick's copy
         (a qcow2 over the version folder's stick) did not exist yet. The read makes it, as a start would, from the

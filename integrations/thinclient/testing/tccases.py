@@ -961,19 +961,24 @@ def later_plan(later):
 
 
 def later_rewritten(run, p, built):
-    """After the first good start (PC off): the stick's boot lines were rewritten (the stick got its own partition IDs
-    and its entries were written again) and hold no add-on and the release's own options. Problems, [] when right."""
+    """After the first good start (PC off): the stick got its own partition IDs (the first good start's step, P274, after
+    which it writes its boot lines again) and its lines hold no add-on and the release's own options. Problems, []
+    when right.
+
+    The entries themselves are written again only where their text changes: tcsdboot.plan keeps an entry whose text
+    is the same (found in the round of 28 December 2026: on the stick with no signed list, which carries no add-on,
+    the first good start leaves its entries as built). So "later" proves the later starts after the first good start's
+    changes; that the rewrite drops an add-on line (the owner's stick) is proven by "later-addon", where the text does
+    change."""
     now = p.boot_lines()
     bad = [f'after start 1: {b}' for b in line_problems(run, now, addon=False)]
     if built is not None:
         ids = built.get('part_ids') != now.get('part_ids')
         entries = (slot_lines(built), built.get('dates')) != (slot_lines(now), now.get('dates'))
         p.say(f'after start 1: partition IDs {"changed" if ids else "UNCHANGED"}; boot entries '
-              f'{"written again" if entries else "UNCHANGED"}')
-        if not (ids and entries):
-            bad.append('after start 1: the first good start did not rewrite the boot lines '
-                       f'(partition IDs {"changed" if ids else "unchanged"}, entries '
-                       f'{"written again" if entries else "unchanged"})')
+              f'{"written again" if entries else "as built (the same text: kept, tcsdboot.plan)"}')
+        if not ids:
+            bad.append('after start 1: the first good start did not give the stick its own partition IDs')
     else:
         p.say(f'after start 1: add-on line {"still there" if any("tc-test-addon.img" in t for t in slot_lines(now).values()) else "gone"}')
     return bad
