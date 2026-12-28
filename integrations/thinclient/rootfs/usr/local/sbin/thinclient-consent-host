@@ -87,6 +87,7 @@ import time
 sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
 sys.dont_write_bytecode = True
 import tcabove  # noqa: E402  the Desk's popups over the Web window
+import tcbox  # noqa: E402  28 December 2026: a box in the Desk
 import tclook  # noqa: E402  P198: the person's colour for the Web window
 import tcshort  # noqa: E402  the short number (tc_version)
 import tcweb  # noqa: E402  P258: thinclient-profile-ctl's socket
@@ -285,6 +286,22 @@ def desk_over(msg, call=None):
     try:
         call('desk-over', {'on': msg['on'], 'keys': msg.get('keys') is True})
     except (tcweb.CtlError, OSError):
+        return False
+    return True
+
+
+def box_tell(msg, call=None):
+    """28 December 2026 (tcbox.py): a message box opened or closed in the Desk's window (its kind only), for
+    thinclient-web-ctl; the extension sent only the Desk window's marks. True when it was told."""
+    if not isinstance(msg.get('open'), bool):
+        return False
+    args = {'open': msg['open']}
+    if msg['open']:
+        args.update(kind=tcbox.kind_of(msg.get('kind')), support=msg.get('support') is True)
+    call = call or (lambda verb, a: tcweb.Client().call(verb, a))
+    try:
+        call('box', args)
+    except (tcweb.CtlError, OSError, ValueError):
         return False
     return True
 
@@ -512,6 +529,8 @@ def main():
             write_native(out, over_answer(msg), lock)
         elif isinstance(msg, dict) and msg.get('type') == 'desk-over':   # 28 December 2026: the Desk can do it
             desk_over(msg)
+        elif isinstance(msg, dict) and msg.get('type') == 'box':      # 28 December 2026 (tcbox.py): a box in the Desk
+            box_tell(msg)
         elif isinstance(msg, dict) and msg.get('type') == 'lock':      # P198: Lock in the person's menu
             write_native(out, lock_answer(), lock)
         elif isinstance(msg, dict) and msg.get('type') == 'switch-off':   # P198: Switch off in the person's menu

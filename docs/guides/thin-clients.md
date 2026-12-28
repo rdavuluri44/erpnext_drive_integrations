@@ -1619,6 +1619,53 @@ popup window has no focus about 1 second after it opened, the Desk closes it and
 
 **Setup checklist.** Nothing to set.
 
+### A message box of the Desk is never left behind the Web window (28 December 2026)
+
+**Why.** A JavaScript box (alert, confirm, prompt, or the browser's "Leave site?" question) is drawn inside the window
+of the page that asked for it, never as a window of its own, and it stops that page until it is answered. When the Desk
+raised one while the Web window was in front, the box sat behind the Web window (a virtual PC, 28 December 2026: only its
+top edge showed above the Web window): the Desk stood still and nobody could see why. This is one of the likely causes
+of the freezes of 28 December 2026; it is repaired, and the hang recorder is on board to tell the others apart.
+
+**Workflow.** Nothing for the person to do. When a page of the Desk (any frame, also a sandboxed frame from another site)
+opens a box while the Web window is in front:
+
+| Situation | What happens |
+|:--|:--|
+| The Web window in front, nothing else in the way | The Desk comes to the front at once (the Web windows go to sway's scratchpad, as with Ctrl+\`). For about 1 second Enter, Space, Esc and Tab do nothing, so a key meant for the website cannot answer a box nobody read. When the box is answered, the Web window comes back. |
+| The screen is locked, Guest is in front, or a support question is on the Desk's page | Nothing moves. The box waits in the Desk; it is there when the person goes back to the Desk. |
+| A page opens box after box | After 3 raises within a minute, boxes are only noted for 5 minutes: the Web window stays, the Desk bar, Lock and Sign out keep working by mouse. |
+| The Desk is already in front | Nothing moves (the box is already in sight). |
+
+**Logic.**
+- Agreed on 28 December 2026 between the thin-client and Windows-client windows, as the conditions for the repair: no key
+  meant for the Web window answers the box (none for about the first second, none held down); never over the lock,
+  Guest or a support question; the window in front before comes back; a page that opens box after box does not take
+  the Web window away for good.
+- A key already held down when the Desk gets the keyboard reaches no page: Wayland hands the new window only the list
+  of keys that are down, and Chromium makes no key press of them.
+- Only the box's kind is passed on and logged, never its text, the page's address or a title.
+
+**Code.**
+- `consent-extension/box-main.js` (the page's own world, every frame, before the page's scripts) wraps `alert`,
+  `confirm`, `prompt` and the window's `beforeunload` handlers and marks "open" with the kind and "closed";
+  `box.js` (the extension's world) hands the marks to `background.js`, which passes on only those of tabs whose top page
+  is the Desk's own (`deskOrigin`), with `support: true` while a support question is shown; a new page in the tab ends
+  the mark.
+- `thinclient-consent-host` (`box_tell`) passes `{open, kind, support}` to thinclient-web-ctl's request `box`.
+- `thinclient-web-ctl` (`box`) decides; `tcwindow.Sway.box_front` puts sway in the mode `thinclient-box` (sway config:
+  its keys bound to `nop`), moves the Web windows away, and returns to the default mode after `KEYS_OFF_SECONDS`; never
+  while locked. `status` names the open box's kind (for the hang recorder).
+- `tcbox.py`: the kinds and the numbers: `KEYS_OFF_SECONDS` 1, `RAISES_MAX` 3 within `RAISES_WINDOW_SECONDS` 60, then
+  `QUIET_SECONDS` 300. Fixed in code (no setting).
+- Tests: `tests/test_thinclient_box.py`.
+
+**Not covered.** Chromium shows "Leave site?" only after the person touched the page; when it does not show it, the Desk
+may come forward for a moment and go back at the next page. A box from a sandboxed frame without `allow-modals` is not
+shown by Chromium; the Desk comes forward and the Web window comes back at once (counted as a raise).
+
+**Setup checklist.** Nothing to set.
+
 ## 8. The Universal Client: one image for every company (P235)
 
 The owner, 13 December 2026: one thin-client image for every company, enrolled at its first start, built "along with"

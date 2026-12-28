@@ -66,7 +66,9 @@ class Config(unittest.TestCase):
     def test_no_key_binding_reload_exit_or_mode(self):
         # P198, 25 December 2026: Alt+F4 and Ctrl+N bound to do nothing (Win+L's lock binding of 22 December 2026 is
         # gone), and the session lock's mode, whose bindings do nothing (tests/test_thinclient_lock.py). Nothing else.
-        lock = ('bindsym --to-code Mod1+F4 nop', 'bindsym --to-code Ctrl+n nop', 'mode "thinclient-lock" {')
+        # 28 December 2026 (tcbox.py): and the mode "thinclient-box", whose bindings do nothing (tests/test_thinclient_box.py)
+        lock = ('bindsym --to-code Mod1+F4 nop', 'bindsym --to-code Ctrl+n nop', 'mode "thinclient-lock" {',
+                'mode "thinclient-box" {')
         for line in config_lines(top_level=True):
             word = line.split()[0]
             if line in lock:

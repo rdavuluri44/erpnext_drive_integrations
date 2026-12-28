@@ -58,6 +58,7 @@ import struct
 import threading
 import time
 
+import tcbox
 import tclock
 import tcwayland
 
@@ -246,6 +247,14 @@ class Compositor:
 
     def end_personal(self):
         """Nothing to take away."""
+
+    def desk_in_front(self):
+        """28 December 2026 (tcbox.py): the Desk's workspace is the one on the screen (not Guest's, not the lock's)."""
+        return True
+
+    def box_front(self, keys_off_seconds):
+        """28 December 2026 (tcbox.py): the Desk to the front for a message box. False: nothing to move."""
+        return False
 
 
 class Cage(Compositor):
@@ -817,6 +826,34 @@ class Sway(Compositor):
                 self.command('; '.join(cmds))
         except IpcError:
             pass                        # no sway (the kiosk is starting): the Desk is all there is
+
+    def desk_in_front(self):
+        """28 December 2026 (tcbox.py): the Desk's workspace is the focused one (not Guest's, not the lock's)."""
+        try:
+            return any(ws.get('focused') and ws.get('name') == DESK for ws in self._query(GET_WORKSPACES))
+        except IpcError:
+            return False
+
+    def box_front(self, keys_off_seconds):
+        """28 December 2026 (tcbox.py): a message box of the Desk is open while the Web window is in front. sway first
+        goes into the mode in which the keys that answer a box do nothing, then the Web windows go to the scratchpad
+        (the Desk gets the keyboard); after keys_off_seconds sway is back in its default mode. While the screen is
+        locked every "mode" command is left out (command()), so neither step can touch the lock's mode."""
+        if self.locked() is not None:
+            return False
+        try:
+            self.command('mode ' + tcbox.MODE)
+        except IpcError:
+            return False
+        self.show_desk()
+        self.later(keys_off_seconds, self._box_keys_on)
+        return True
+
+    def _box_keys_on(self):
+        try:
+            self.command('mode default')
+        except IpcError:
+            pass                        # no sway: the kiosk is starting again
 
     def show_web(self, top=None):
         top = clamp_top(top)

@@ -23,6 +23,10 @@ const switchWaiters = [];
 // order. overTab: the Desk's tab whose popup is over the Web window, so a new document there ends it.
 const overWaiters = [];
 let overTab = null;
+// 28 December 2026 (tcbox.py): the message boxes open in the Desk's window, by tab (box.js in any frame); the helper is
+// told when the first opens and when the last closes, with the kind only.
+const boxTabs = new Map();
+const BOX_KINDS = ['alert', 'confirm', 'prompt', 'leave'];
 const MENU_ERRORS = ['not-signed-in', 'other-desk-signed-in', 'busy', 'kept-on', 'failed'];
 function menuAnswer(msg) {
   if (msg.ok === true) return {ok: true};
@@ -252,6 +256,25 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     });
     return true;   // the answer comes later
   }
+  if (msg && msg.type === 'box') {
+    // 28 December 2026 (tcbox.py): a box in any frame of a tab whose top page is the Desk's own; any other tab: nothing.
+    // "support": a support question is on the Desk's page now (the Desk is then not brought forward).
+    const tab = sender.tab;
+    deskReady.then(() => {
+      let top = '';
+      try { top = tab && tab.url ? new URL(tab.url).origin : ''; } catch (e) { top = ''; }
+      if (!port || !deskOrigin || top !== deskOrigin || typeof msg.open !== 'boolean' || !BOX_KINDS.includes(msg.kind)) return;
+      const open = boxTabs.get(tab.id) || 0;
+      if (msg.open) {
+        boxTabs.set(tab.id, open + 1);
+        if (!open) port.postMessage({type: 'box', open: true, kind: msg.kind, support: !!(last && last.type === 'request')});
+      } else if (open) {
+        if (open > 1) boxTabs.set(tab.id, open - 1);
+        else { boxTabs.delete(tab.id); port.postMessage({type: 'box', open: false}); }
+      }
+    });
+    return;
+  }
   if (msg && msg.type === 'desk-over') {
     // 28 December 2026 (tcabove.py): the Desk's hello named "over-1228" or not (desk-link.js), from the Desk's own page
     // and its top frame only; to the helper and so to thinclient-web-ctl (Ctrl+` in the Web window then leaves it shown).
@@ -365,6 +388,7 @@ const shown = new Set();
 chrome.webNavigation.onCommitted.addListener((e) => {
   if (e.frameId === 0) supportGone(e.tabId);   // Get help: a new document in the Desk's tab, whatever its address
   if (e.frameId === 0) overGone(e.tabId);      // 28 December 2026: a popup over the Web window ends with its page
+  if (e.frameId === 0) boxGone(e.tabId);       // 28 December 2026 (tcbox.py): a box ends with its page
   if (e.frameId === 0 && lastLook && lastLook.tab === e.tabId) lastLook = null;   // P198
   if (e.frameId !== 0 || !/^https?:/.test(e.url || '')) return;
   shown.delete(e.tabId);
@@ -380,7 +404,14 @@ function overGone(tabId) {
   overWaiters.push(() => {});
   port.postMessage({type: 'over', on: false});
 }
-chrome.tabs.onRemoved.addListener((tabId) => { if (lastLook && lastLook.tab === tabId) lastLook = null; supportGone(tabId); overGone(tabId); shown.delete(tabId); backs.delete(tabId); leftAlone.delete(tabId); });
+// 28 December 2026 (tcbox.py): the page of a tab with a box open loads again or goes ("Leave site?" answered "Leave"):
+// the box is over.
+function boxGone(tabId) {
+  if (!boxTabs.has(tabId)) return;
+  boxTabs.delete(tabId);
+  if (port) port.postMessage({type: 'box', open: false});
+}
+chrome.tabs.onRemoved.addListener((tabId) => { if (lastLook && lastLook.tab === tabId) lastLook = null; supportGone(tabId); overGone(tabId); boxGone(tabId); shown.delete(tabId); backs.delete(tabId); leftAlone.delete(tabId); });
 
 // The Desk's own window: the kiosk's first (its lowest id) ordinary or app window. Pop-ups (print view, sign-in) and
 // later windows are windows the Desk opened.

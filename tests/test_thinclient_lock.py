@@ -767,7 +767,10 @@ class SwayConfigTest(unittest.TestCase):
         # review, 22 December 2026: in the lock's mode the keys that close or quit Chromium do nothing either
         closing = ['bindsym --to-code ' + key + ' nop' for key in
                    ('Mod4+l', 'Ctrl+w', 'Ctrl+Shift+w', 'Ctrl+F4', 'Ctrl+q', 'Ctrl+Shift+q', 'Mod1+F4')]
-        self.assertEqual(binds, ['bindsym --to-code Mod1+F4 nop', 'bindsym --to-code Ctrl+n nop'] + closing)
+        # 28 December 2026 (tcbox.py): the box mode's keys do nothing for a second (tests/test_thinclient_box.py)
+        boxing = ['bindsym ' + key + ' nop' for key in
+                  ('Return', 'KP_Enter', 'space', 'Escape', 'Tab', 'Shift+Tab', 'Shift+Return', 'Ctrl+Return')]
+        self.assertEqual(binds, ['bindsym --to-code Mod1+F4 nop', 'bindsym --to-code Ctrl+n nop'] + closing + boxing)
         self.assertNotIn('thinclient-lock now', '\n'.join(lines))
         self.assertTrue(all(line.endswith(' nop') for line in binds), 'no key binding acts')
         start = lines.index('mode "thinclient-lock" {')

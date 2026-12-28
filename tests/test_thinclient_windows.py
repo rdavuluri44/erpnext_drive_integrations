@@ -244,7 +244,10 @@ class Policy(unittest.TestCase):
         self.assertEqual(re.findall(r'(?m)^\s*bind(?:sym|code).*$', config),
                          ['bindsym --to-code Mod1+F4 nop', 'bindsym --to-code Ctrl+n nop'] +
                          ['  bindsym --to-code ' + key + ' nop' for key in
-                          ('Mod4+l', 'Ctrl+w', 'Ctrl+Shift+w', 'Ctrl+F4', 'Ctrl+q', 'Ctrl+Shift+q', 'Mod1+F4')])
+                          ('Mod4+l', 'Ctrl+w', 'Ctrl+Shift+w', 'Ctrl+F4', 'Ctrl+q', 'Ctrl+Shift+q', 'Mod1+F4')] +
+                         # 28 December 2026 (tcbox.py): the keys that answer a box do nothing for a second
+                         ['  bindsym ' + key + ' nop' for key in
+                          ('Return', 'KP_Enter', 'space', 'Escape', 'Tab', 'Shift+Tab', 'Shift+Return', 'Ctrl+Return')])
 
 
 class LinkLog(unittest.TestCase):

@@ -178,5 +178,20 @@ mode "thinclient-lock" {
   bindsym --to-code Mod1+F4 nop
 }
 
+# 28 December 2026 (tcbox.py): for about a second after the Desk is brought in front of the Web window because one of
+# its pages opened a message box, thinclient-web-ctl puts sway in the mode "thinclient-box": the keys that answer a box
+# (Enter, Space, Esc, Tab) do nothing then, so a key the person meant for the Web window cannot answer a box they have
+# not read. Then sway is back in its default mode. Never used while the screen is locked.
+mode "thinclient-box" {
+  bindsym Return nop
+  bindsym KP_Enter nop
+  bindsym space nop
+  bindsym Escape nop
+  bindsym Tab nop
+  bindsym Shift+Tab nop
+  bindsym Shift+Return nop
+  bindsym Ctrl+Return nop
+}
+
 # The kiosk browser, as before. When it ends, sway ends, and thinclient-kiosk.service starts both again.
 exec sh -c '/usr/local/bin/thinclient-browser; swaymsg exit'

@@ -4,6 +4,21 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Thin clients: a message box of the Desk comes to the front; a seat "idle" does not outlive a new session (28 December 2026)
+
+- **Decided:** when a page of the Desk opens a message box (alert, confirm, prompt, "Leave site?") while the Web window is
+  in front, the Desk comes to the front at once, the keys that answer a box do nothing for about 1 second, and the Web
+  window comes back when the box closes; never over the lock, Guest or a support question; after 3 raises within a
+  minute, 5 minutes of noting only. Personal's (Guest's) and the Web app's idle end count from the session's start or
+  the kiosk's start, not from a seat "idle" that came before it.
+- **Why:** the freezes of 28 December 2026. A box drawn inside the Desk's window sat behind the Web window and stopped
+  the Desk unseen; and Personal never ended for idleness when it began while the seat was already idle (the seat's
+  "active" never came, so its idle timer never ran). Conditions agreed between the thin-client and Windows-client
+  windows the same day. These are likely causes, repaired; the hang recorder is on board for the rest.
+- **Where:** `tcbox.py`, `consent-extension/box-main.js` and `box.js`, `thinclient-web-ctl` (`box`, `kiosk-start`),
+  `thinclient-profile-ctl` (`_prepare`, `kiosk_start`), the sway config (mode `thinclient-box`); guide section 7, "A
+  message box of the Desk is never left behind the Web window".
+
 ### Thin clients: the Desk's colour themes on our own parts (P198; owner, 28 December 2026)
 
 - **Decided** (owner, 28 December 2026: "i asked other session to give coloured themes to wc.
