@@ -4,6 +4,23 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Thin clients: Ctrl+Tab in the Desk goes to the Desk as tab-next / tab-previous (P369, 28 December 2026)
+
+- **Decided** (coordinator, 28 December 2026, agreed with the Desk side for the build of the Desk's tabs in Chat, Mail and
+  the ERP, P369 steps 3 to 5): when the Desk's hello names `tab-keys-1228`, the kiosk takes Ctrl+Tab and Ctrl+Shift+Tab
+  in the Desk's own tab, in every frame, before the page sees them, and the Desk gets `{source: "thinclient", type: "key",
+  key: "tab-next" | "tab-previous"}`, the same message as `app-next`; `ctrl-up`, the arrows, `enter` and `cancel`
+  follow as after `app-next`. One word per press (a held key's repeats are swallowed). Without `tab-keys-1228` the key
+  stays the page's, as before. Not in the Browser window and not in the Personal profile, whose Ctrl+Tab is their own
+  tabs' (they are browsers without the kiosk's extension).
+- **Why:** until now the page inside the Desk's frame passed Ctrl+Tab on itself, so a frame with no relay of its own (a
+  mail's text, a site's frame inside an app, the editor's inner frames) made Ctrl+Tab do nothing; taking it before the
+  page also keeps a page's relay from sending it a second time. The word is asked for by the Desk, so a Desk page from
+  before keeps a working Ctrl+Tab.
+- **Where:** guide [thin clients](guides/thin-clients.md), "The keys of 28 December 2026" (the Desk's tabs);
+  `consent-extension/ctrl-words.js`, `background.js` (`tabsTab`), `desk-link.js` (`TAB_WORDS`);
+  `tests/test_thinclient_keys_1228.py`.
+
 ### Thin clients: the Desk's colour themes on our own parts (P198; owner, 28 December 2026)
 
 - **Decided** (owner, 28 December 2026: "i asked other session to give coloured themes to wc.
