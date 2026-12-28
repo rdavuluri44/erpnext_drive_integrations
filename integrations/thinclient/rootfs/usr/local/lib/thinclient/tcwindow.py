@@ -69,6 +69,9 @@ DESK = 'desk'               # the Desk's workspace (sway config)
 PERSONAL = 'personal'       # P236: the personal profile's own workspace (items 177-177c: End over its tab row)
 PERSONAL_USER = 'tcpersonal'
 DIALOG_TYPES = ('dialog', 'utility', 'toolbar', 'splash')     # X11 window types sway floats too
+OWN_APP_IDS = ('chrome-', 'thinclient-')    # the names Chromium gives its own windows: an app window, its --class
+DIALOG_MARK = 'tc-dialog-'  # sway's mark on a dialog window (with its id: a mark names one window only), so a
+                            # restarted window service knows it again
 SCRATCH = '__i3_scratch'    # sway's scratchpad, where a hidden Web window waits
 IPC_MAGIC = b'i3-ipc'
 RUN_COMMAND, GET_WORKSPACES, SUBSCRIBE, GET_OUTPUTS, GET_TREE = 0, 1, 2, 3, 4
@@ -420,6 +423,7 @@ class Sway(Compositor):
         # in sway's pixels, 'window': its con id once it is there, 'token'}
         self.over = None
         self.dialogs = {}               # con id -> pid: a program's dialog window (file chooser, save, print), above its own
+        self.seen = set()               # con ids placed already (the sweep): a "new" event never names one of them
         self.on_over_end = None
 
     def users(self, web_uid, kiosk_uid):
@@ -477,7 +481,9 @@ class Sway(Compositor):
                             'app_id': str(node.get('app_id') or ''), 'workspace': ws,
                             'focused': bool(node.get('focused')), 'fullscreen': bool(node.get('fullscreen_mode')),
                             'app': str(node.get('app_id') or '').startswith('chrome-'),
-                            'title': str(node.get('name') or ''), 'floating': floating})
+                            'title': str(node.get('name') or ''), 'floating': floating,
+                            'marks': [m for m in node.get('marks') or [] if isinstance(m, str)],
+                            'rect': node.get('rect') or {}})
             for child in reversed(node.get('floating_nodes', [])):
                 stack.append((child, ws, True))
             for child in reversed(node.get('nodes', [])):
@@ -741,8 +747,7 @@ class Sway(Compositor):
                     cmds.append(f'{c} move scratchpad')
                 continue
             if view['workspace'] == SCRATCH:
-                cmds.append(f'{c} scratchpad show')
-            cmds += [f'{c} floating enable', f'{c} move position center']
+                cmds += [f'{c} scratchpad show', f'{c} floating enable', f'{c} move position center']
         if self.shown and dialogs and focus:
             cmds.append(f"[con_id={dialogs[-1]['id']}] focus")
         return cmds
@@ -925,21 +930,53 @@ class Sway(Compositor):
 
     # ---------- 28 December 2026: dialog windows ----------
 
-    def note_dialog(self, con):
-        """A new window (sway's "new" event only) that sway floated by itself is a program's dialog: GTK's file chooser,
-        save and print dialogs name their parent window (xdg-foreign, which this sway offers) or ask for a fixed size,
-        and sway floats exactly those. An X11 window says so in its properties. Chromium's own windows never float when
-        they open (seen in the virtual PC, 28 December 2026). True when it is one."""
+    def note_dialog(self, con, views=None):
+        """A new window (sway's "new" event only) is a program's dialog when sway floats it by itself, or by the second
+        sign (_gtk_window). sway sends "new" before it floats the window (sway 1.10.1, view_map; the event says "con"),
+        so the floating comes from sway's tree, read here, after that: GTK's dialogs name their parent window
+        (xdg-foreign, which this sway offers) or ask for a fixed size, and sway floats exactly those (seen in the
+        virtual PC, 28 December 2026: Guest's and the Desk's file chooser). Our own windows are never floated before
+        they are placed, and a window placed before (self.seen) never counts. True when it is one."""
         cid = con.get('id')
-        if not isinstance(cid, int) or self.is_lock_window(con.get('pid')):
+        if not isinstance(cid, int) or self.is_lock_window(con.get('pid')) or cid in self.seen:
             return False
         props = con.get('window_properties') or {}
-        if con.get('type') != 'floating_con' and props.get('window_type') not in DIALOG_TYPES and \
-                not props.get('transient_for'):
+        floating = con.get('type') == 'floating_con' or props.get('window_type') in DIALOG_TYPES or \
+            bool(props.get('transient_for'))
+        views = self.views() if views is None else views
+        if not floating:
+            here = [v for v in views if v['id'] == cid]
+            floating = bool(here and here[0]['floating'])
+        if not floating and not self._gtk_window(cid, con, views):
             return False
         with self.lock:
             self.dialogs[cid] = con.get('pid')
         return True
+
+    def _gtk_window(self, cid, con, views):
+        """The second sign: sway did not float the Web app's file chooser (seen in the virtual PC, 28 December 2026: tiled
+        at its "new" event; why sway saw no parent there is not known). Chromium names its own windows: its --class
+        ("thinclient-...") or "chrome-..." for an app window; GTK's dialogs inside it carry another name ("chromium").
+        So a window of one of our browsers whose name is neither, while the same program already has a window with
+        another name, is a dialog."""
+        app_id = str(con.get('app_id') or '')
+        uid = owner_uid(con.get('pid'), self.proc)
+        if not app_id or app_id.startswith(OWN_APP_IDS) or uid is None or \
+                uid not in (self.web_uid, self.kiosk_uid, self.personal_uid):
+            return False
+        return any(v['pid'] == con.get('pid') and v['id'] != cid and v['app_id'] and v['app_id'] != app_id
+                   for v in views)
+
+    def known_dialogs(self, views=None):
+        """After a restart of the window service: the dialogs it marked before (sway keeps a window's marks), so a
+        dialog open then stays a dialog."""
+        found = []
+        for v in (self.views() if views is None else views):
+            if any(m.startswith(DIALOG_MARK) for m in v.get('marks', ())):
+                with self.lock:
+                    self.dialogs[v['id']] = v['pid']
+                found.append(v['id'])
+        return found
 
     def is_dialog(self, cid):
         with self.lock:
@@ -947,6 +984,7 @@ class Sway(Compositor):
 
     def forget_dialog(self, cid):
         with self.lock:
+            self.seen.discard(cid)
             return self.dialogs.pop(cid, None) is not None
 
     def _dialog_commands(self, cid, uid, container, web_uid):
@@ -956,28 +994,47 @@ class Sway(Compositor):
         c = f'[con_id={cid}]'
         if uid == web_uid and not self.shown:
             return [f'{c} move scratchpad']
-        cmds = [f'{c} move container to workspace {PERSONAL if uid == self.personal_uid else DESK}']
+        space = PERSONAL if uid == self.personal_uid else DESK
+        cmds = [f'{c} mark --add {DIALOG_MARK}{cid}', f'{c} move container to workspace {space}']
         if container.get('fullscreen_mode'):
             cmds.append(f'{c} fullscreen disable')
         cmds.append(f'{c} floating enable')
-        rect = container.get('rect') or {}
-        screen = self._screen()
-        if screen is not None and isinstance(rect.get('width'), int) and isinstance(rect.get('height'), int):
-            width, height, _scale = screen
+        # its size from sway's tree: the "new" event's own rect is not yet the window's (seen in the virtual PC,
+        # 28 December 2026: width 0, height -25 for GTK's file chooser, then 1124 by 822 on an 800-pixel screen)
+        here = [v for v in self.views() if v['id'] == cid]
+        rect = here[0]['rect'] if here else (container.get('rect') or {})
+        room = self._room(space)
+        if room is not None and isinstance(rect.get('width'), int) and isinstance(rect.get('height'), int):
+            width, height = room
             if rect['width'] > width or rect['height'] > height:
                 cmds.append(f"{c} resize set width {min(rect['width'], width)} px "
                             f"height {min(rect['height'], height)} px")
-        return cmds + [f'{c} move position center', f'{c} focus']
+        cmds.append(f'{c} move position center')
+        with self.lock:
+            newest = max([d for d, p in self.dialogs.items() if p == self.dialogs.get(cid)] or [cid])
+        return cmds + ([f'{c} focus'] if newest == cid else [])
+
+    def _room(self, name):
+        """A workspace's own size in sway's pixels (Guest's is smaller than the screen by its bar), or None."""
+        try:
+            for ws in self._query(GET_WORKSPACES):
+                rect = ws.get('rect') or {}
+                if ws.get('name') == name and isinstance(rect.get('width'), int) and rect['width'] > 0 and \
+                        isinstance(rect.get('height'), int) and rect['height'] > 0:
+                    return rect['width'], rect['height']
+        except IpcError:
+            pass
+        screen = self._screen()
+        return (screen[0], screen[1]) if screen else None
 
     def front_dialog(self, con):
-        """Another window of a program with an open dialog got the keyboard (a click on the window behind it, the
-        lock's end, Ctrl+` back): the dialog gets it back and comes in front. Returns the command, or None."""
+        """Another window of a program with an open dialog got the keyboard (a click on the window behind it or on an
+        older dialog, the lock's end, Ctrl+` back): its newest dialog gets it back and comes in front. Returns the
+        command, or None."""
         cid, pid = con.get('id'), con.get('pid')
         if not isinstance(cid, int) or not pid:
             return None
         with self.lock:
-            if cid in self.dialogs:
-                return None
             mine = [d for d, p in self.dialogs.items() if p == pid]
         if not mine:
             return None
@@ -985,12 +1042,48 @@ class Sway(Compositor):
         mine = [d for d in mine if d in here and here[d]['workspace'] != SCRATCH]
         if not mine:
             return None
-        cmd = f'[con_id={max(mine)}] focus'           # the newest: a dialog over a dialog
+        newest = max(mine)
+        self.later(REPLACE_SECONDS, lambda: self.keep_inside(newest))
+        if cid == newest:
+            return None
+        # the newest: a question over a dialog ("Replace the file?" over Save as) waits for nothing, the older one does
+        cmd = f'[con_id={newest}] focus'
         try:
             self.command(cmd)
         except IpcError:
             return None
         return cmd
+
+    def keep_inside(self, cid):
+        """A dialog that grew past its workspace or out of it (GTK's file chooser asks for 822 pixels again when it gets
+        the keyboard back, on an 800-pixel screen; seen in the virtual PC, 28 December 2026) is made to fit and centred
+        again. Returns the command, or None when it fits."""
+        here = [v for v in self.views() if v['id'] == cid and v['workspace'] != SCRATCH]
+        if not here or not self.is_dialog(cid):
+            return None
+        rect, room = here[0]['rect'], self._room(here[0]['workspace'])
+        if room is None or not all(isinstance(rect.get(k), int) for k in ('x', 'y', 'width', 'height')):
+            return None
+        ws = [w for w in self._workspaces() if w.get('name') == here[0]['workspace']]
+        left, top = ((ws[0].get('rect') or {}).get('x', 0), (ws[0].get('rect') or {}).get('y', 0)) if ws else (0, 0)
+        width, height = room
+        if rect['width'] <= width and rect['height'] <= height and rect['x'] >= left and rect['y'] >= top and \
+                rect['x'] + rect['width'] <= left + width and rect['y'] + rect['height'] <= top + height:
+            return None
+        c = f'[con_id={cid}]'
+        cmd = (f"{c} resize set width {min(rect['width'], width)} px height {min(rect['height'], height)} px; "
+               f'{c} move position center')
+        try:
+            self.command(cmd)
+        except IpcError:
+            return None
+        return cmd
+
+    def _workspaces(self):
+        try:
+            return self._query(GET_WORKSPACES)
+        except IpcError:
+            return []
 
     def _personal_commands(self, cid):
         """P236, items 177-177c (owner, 28 December 2026: "lets just keep End only"): a personal window goes to its own
@@ -998,10 +1091,11 @@ class Sway(Compositor):
         title row (no tabbed layout, replacing P236's "layout tabbed" of 13 December 2026): the person sees the
         browser's own tab row only. Our extension makes every further window a tab of the first; a window it cannot
         (a page's popup-type window) floats over the first, the screen's whole size, so End lies over its window
-        buttons too, and closing it shows the first again."""
+        buttons too, and closing it shows the first again. A dialog is not one of these (see note_dialog)."""
         c = f'[con_id={cid}]'
         cmds = [f'{c} move container to workspace {PERSONAL}', f'{c} fullscreen disable']
-        others = [v for v in self.views() if v['uid'] == self.personal_uid and v['id'] != cid]
+        others = [v for v in self.views() if v['uid'] == self.personal_uid and v['id'] != cid and
+                  not self.is_dialog(v['id'])]
         screen = self._screen() if others else None
         if screen is None:
             cmds.append(f'{c} floating disable')
@@ -1116,7 +1210,8 @@ class Sway(Compositor):
         return None
 
     def settle(self, container, web_uid, kiosk_uid):
-        """A Web window is placed once more a moment later: Chromium sets its own size again just after it opens and
+        """A Web window (and a dialog: GTK's file chooser grew to 1124 by 822 on an 800-pixel screen after it opened,
+        seen in the virtual PC, 28 December 2026) is placed once more a moment later: Chromium sets its own size again just after it opens and
         after it leaves full screen, and sway keeps what a floating window's program asks for (seen in the virtual PC,
         12 December 2026: a new Web window 640 by 800, and as high as the screen after a refused full screen)."""
         again = {'id': container.get('id'), 'pid': container.get('pid')}
@@ -1253,8 +1348,10 @@ class Sway(Compositor):
         """Every window already there is placed as if it were new: windows made while the watch was not connected
         (sway and the kiosk browser start together, and a kiosk restart starts both again; seen in the virtual PC,
         12 December 2026: the Desk stayed full screen)."""
+        views = self.views()
+        self.seen.update(v['id'] for v in views)
         return [self.place({'id': v['id'], 'pid': v['pid'], 'app_id': v['app_id'], 'name': v.get('title', ''),
-                            'fullscreen_mode': 1 if v['fullscreen'] else 0}, web_uid, kiosk_uid) for v in self.views()]
+                            'fullscreen_mode': 1 if v['fullscreen'] else 0}, web_uid, kiosk_uid) for v in views]
 
     def _log_new(self, con, web_uid, kiosk_uid):
         """P276: who opened a window, for the support report (never its title or path)."""
@@ -1284,6 +1381,10 @@ class Sway(Compositor):
                 ipc = self.connect()
                 if not ipc.request(SUBSCRIBE, json.dumps(['window'])).get('success'):
                     raise IpcError('sway refused the subscription')
+                with self.lock:                     # a new sway (a kiosk restart) numbers its windows from 1 again
+                    self.seen.clear()
+                    self.dialogs.clear()
+                self.known_dialogs()                # 28 December 2026: dialogs marked before a restart
                 self.sweep(web_uid, kiosk_uid)
                 self.keep_desk_alone(web_uid, kiosk_uid)
                 while not stop.is_set():
@@ -1298,7 +1399,8 @@ class Sway(Compositor):
                         self.note_dialog(con)               # 28 December 2026: a dialog window, before anything else
                         self.over_claim(con, kiosk_uid)     # 28 December 2026: the Desk's popup window, if asked
                         if self.place(con, web_uid, kiosk_uid) and (owner_uid(con.get('pid'), self.proc) == web_uid
-                                                                     or self.is_over_window(con.get('id'))):
+                                                                     or self.is_over_window(con.get('id'))
+                                                                     or self.is_dialog(con.get('id'))):
                             self.settle(con, web_uid, kiosk_uid)
                         self._log_new(con, web_uid, kiosk_uid)
                     elif change == 'fullscreen_mode':

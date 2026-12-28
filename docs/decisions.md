@@ -32,11 +32,8 @@ discussion that led to a decision is not repeated here.
     opens a page's new window as a tab (`window.open` without its size words; the opener link stays) and moves stray
     windows' tabs into the first. A window it cannot move floats over the first, the whole screen, so End still covers
     its buttons. Sway's tabbed layout is gone, so there is no title row.
-  - **Dialogs float above their window** (the Guest freeze found on 28 December 2026: Chromium's "Open File" dialog
-    is a window of its own; placed as a sway tab, one click on the browser's tab hid it and the browser took no input
-    until the dialog closed; the rule agreed the same day): every dialog window (file chooser, save, print; sway's
-    own sign of a dialog: a parent window or a fixed size) floats above its window, centred, inside the screen, with
-    the keyboard, in Guest, the Desk kiosk and the Web app's windows alike.
+  - **Dialogs** (the file chooser, Save as) float above the Guest window, under End: see "Dialog windows stay above
+    their window" below.
   - **The lock screen above End:** End is on the top layer, the lock window is full screen on every monitor, which
     sway draws above it; End is also taken away while the screen is locked.
 - **Alternatives set aside:** End inside the browser (an extension's toolbar button or page: hangs with the browser, a
@@ -47,6 +44,26 @@ discussion that led to a decision is not repeated here.
   `personal-extension/`, `tcpersonal.py`, `thinclient-profile-ctl`, `tcwindow.py`, `sway/config`, the two start
   pages); register entry P236 in `docs/upstream-customizations.md`; `tests/test_thinclient_personal.py`,
   `tests/test_thinclient_sway.py`; the virtual-PC tools `testing/tcend_try.py`, `testing/tcend_pc.py`.
+
+### Thin clients: dialog windows stay above their window (owner, 28 December 2026)
+
+- **Decided** (28 December 2026; the rule agreed that day): every dialog window (the file chooser of a site's upload
+  button, Save as) floats above its window, centred, inside its workspace, with the keyboard, in Guest, the Desk kiosk
+  and the Web app's windows, and is never hidden behind or beside it.
+- **Why:** Chromium's "Open File" dialog is a window of its own. Guest placed it as a sway tab beside the browser
+  ("layout tabbed"); one click on the browser's tab hid it, and the browser took no input until the dialog closed
+  (reproduced in the virtual PC on 28 December 2026; that this caused the Guest freeze reported that day is not
+  proven). The Desk placed such a window full screen under its bar, and the Web app as one of its sites' windows.
+- **How:** sway sends "new" before it floats a window, so the watch reads sway's tree after the event: a window sway
+  floats by itself is a dialog (seen for Guest's and the Desk's chooser). Second sign, for the Web app's chooser that
+  sway left tiled: a window of our browsers named neither by the browser's `--class` nor "chrome-..." while the
+  program has a window with another name. Dialogs are marked in sway for a restarted window service; the newest
+  dialog of a program takes the keyboard back; a dialog that grows past its workspace is made to fit again. A Web
+  dialog hides and comes back with the Web windows; the Desk's popup never takes one.
+- **Replaces:** Guest's dialogs as tabs ("layout tabbed" for every personal window, P236, 13 December 2026), and the
+  Desk's and the Web app's placing of a dialog as one of their own windows.
+- **Where:** guide [thin clients](guides/thin-clients.md), "Dialog windows stay above their window";
+  `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcwindow.py`; `tests/test_thinclient_sway.py` (`Dialogs`).
 
 ### Thin clients: the Desk's colour themes on our own parts (P198; owner, 28 December 2026)
 

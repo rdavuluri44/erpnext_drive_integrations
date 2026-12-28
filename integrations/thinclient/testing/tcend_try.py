@@ -65,9 +65,11 @@ def push(p):
     with tarfile.open(fileobj=buf, mode='w:gz') as tar:
         for f in FILES:
             src, dst = (f, f) if isinstance(f, str) else f
-            tar.add(os.path.join(HERE, src), dst)
+            if os.path.exists(os.path.join(HERE, src)):
+                tar.add(os.path.join(HERE, src), dst)
         for rel in ROOTFS:
-            tar.add(os.path.join(HERE, '..', 'rootfs', rel), 'rootfs/' + rel)
+            if os.path.exists(os.path.join(HERE, '..', 'rootfs', rel)):     # a branch without End has fewer
+                tar.add(os.path.join(HERE, '..', 'rootfs', rel), 'rootfs/' + rel)
     text = base64.b64encode(buf.getvalue()).decode()
     p.sh(f'mkdir -p {IN_PC}; chmod 755 {IN_PC}; : > {IN_PC}/b.b64', 30)
     for i in range(0, len(text), 2000):
