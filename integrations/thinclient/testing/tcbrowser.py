@@ -231,6 +231,11 @@ NAME_STATE = '''(() => {
 })()''' % {'old': json.dumps(OLD_LABEL)}
 
 
+# The site page's own link to its second page, where a person would click it (CSS pixels of the page).
+NEXT_LINK = '''(() => { const a = document.getElementById('next'); if (!a) return null;
+  const r = a.getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()'''
+
+
 def tabs(p):
     return js(p, WEB_PORT, STRIP, NAV_STATE) or []
 
@@ -393,7 +398,13 @@ class Browser:
             if nav['Reload']['off']:
                 why.append('Reload greyed out')
         if not missing:
-            js(p, WEB_PORT, self.site_page(b), "location.href = '/p2'; 1")
+            # The second page as a person reaches it: a click on the page's link. Chromium's history skips a page that
+            # a script left without the person's click or key (its back-button intervention), so a location.href from
+            # DevTools left nothing behind for Back (round 20261224-39b87bb: "Back did not go back (page /p2)").
+            link = js(p, WEB_PORT, self.site_page(b), NEXT_LINK) or {}
+            if not link:
+                raise RuntimeError("the site page has no link to its second page")
+            pcj(p, 'click', WEB_PORT, self.site_page(b), link['x'], link['y'])
             time.sleep(3)
             n2 = (active_tab(tabs(p)) or {}).get('nav') or {}
             if not (n2.get('Back') and not n2['Back']['off'] and n2.get('Forward') and n2['Forward']['off']):
