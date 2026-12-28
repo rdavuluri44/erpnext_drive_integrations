@@ -67,6 +67,7 @@ mkdir -p "$root/home/kiosk/Downloads"; in_root chown kiosk:kiosk /home/kiosk/Dow
 echo "== the Web app (P219): its own user, no home, no shell; its services (off while the settings list no sites)"
 chmod 755 "$root/usr/local/sbin/thinclient-web-ctl" "$root/usr/local/sbin/thinclient-web-helper" "$root/usr/local/sbin/thinclient-web-mark" \
   "$root/usr/local/bin/thinclient-web-browser"
+chmod 755 "$root/usr/local/sbin/thinclient-web-over"   # 28 December 2026: the layer under a Desk popup over the Web window
 chmod 644 "$root/usr/share/thinclient/sway/config"
 chmod 755 "$root/usr/local/lib/thinclient/tctouchpad"   # P247: sway and thinclient-settings set the touchpad with it
 in_root useradd --system --user-group --no-create-home --home-dir /home/tcweb --shell /usr/sbin/nologin \

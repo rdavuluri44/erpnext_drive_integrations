@@ -1142,6 +1142,12 @@ def chromium_policy(s, wifi=False, consent=True):
     if s['desk_url']:
         policy.update({'HomepageLocation': s['desk_url'], 'RestoreOnStartup': 4,
                        'RestoreOnStartupURLs': [s['desk_url']]})
+    if s['desk_url'] and (s.get('web') or {}).get('sites'):
+        # 28 December 2026 (tcabove.py): a Desk popup over the Web window is a window the Desk's page opens when a key
+        # was pressed in the Web window (no click or key in the Desk's own page, which Chromium's pop-up blocker asks
+        # for). The Desk's own origin only, and only with the Web app; every other page keeps the blocker.
+        desk = urlsplit(s['desk_url'])
+        policy['PopupsAllowedForUrls'] = [f'{desk.scheme}://{desk.netloc}']
     if consent:
         policy['ExtensionInstallAllowlist'] = [CONSENT_EXTENSION_ID]
         policy['NativeMessagingAllowlist'] = ['in.unformat.thinclient_consent']

@@ -50,6 +50,12 @@ from the Desk's own page only (the extension checks its origin and top frame), g
 "look", tclook.py) for the Web window. Only a name's shape and light or dark; nothing comes back, and a Web app service
 that is not there changes nothing.
 
+The Desk's popups over the Web window (28 December 2026; tcabove.py): "over" {on: true, box: [x, y, width, height]} (the
+screen's pixels relative to the Desk's page) or {on: false}, from the Desk's own page and its top frame only (the
+extension checks), goes to thinclient-web-ctl (its request "over") and comes back as {"type": "over", "ok": true} or
+{"type": "over", "ok": false, "code": "not_now"}; a Web app service that is not there is "not_now". "can" carries
+"over-1228" (tcabove.CAPABILITY). "desk-over" {on}: whether the Desk's hello named "over-1228" (it shows its popups
+over the Web window itself), to thinclient-web-ctl's request "desk-over"; nothing comes back.
 The Desk's keys over the two windows (P198, the owner's points of 28 December 2026; the Windows client's CONTRACT lines 1
 and 2 of that day): this helper listens to thinclient-web-ctl's request "keys" (its socket, the kiosk user's group) and
 hands each key to the extension as {"type": "desk-key", "key": "app-next" | "ctrl-up"}: Ctrl+` pressed in a Web window
@@ -75,6 +81,7 @@ import time
 
 sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
 sys.dont_write_bytecode = True
+import tcabove  # noqa: E402  the Desk's popups over the Web window
 import tclook  # noqa: E402  P198: the person's colour for the Web window
 import tcshort  # noqa: E402  the short number (tc_version)
 import tcweb  # noqa: E402  P258: thinclient-profile-ctl's socket
@@ -118,6 +125,8 @@ CAN = ('lock', 'switch-off', 'keys-1225', 'support', 'keys-1228')
 WEB_SOCK = os.environ.get('THINCLIENT_WEB_SOCK', '/run/thinclient/web-ctl.sock')   # thinclient-web-ctl (28 December 2026)
 KEYS_RETRY_SECONDS = 5
 DESK_KEYS = ('app-next', 'ctrl-up')
+# 28 December 2026: the Desk's popups over the Web window without the flip (tcabove.py)
+CAN = CAN + (tcabove.CAPABILITY,)
 SWITCH_OFF_ERRORS = ('not-signed-in', 'other-desk-signed-in', 'busy', 'kept-on', 'failed')   # = tcpower's
 SWITCH_OFF_ANSWER_SECONDS = 15    # = tcpower's: a later yes is no yes (the Desk gives up at 20 s)
 
@@ -234,6 +243,42 @@ def web_look(msg, call=None):
     try:
         call('look', look)
     except (tcweb.CtlError, OSError):    # the Web app's service ended mid-call: Get help and the token go on
+        return False
+    return True
+
+
+def over_answer(msg, call=None):
+    """28 December 2026 (tcabove.py): the Desk asks to show a popup over the Web window, or says it is gone. The shape
+    is checked again here; thinclient-web-ctl decides. Anything else, or no service: not now."""
+    not_now = {'type': 'over', 'ok': False, 'code': 'not_now'}
+    on = msg.get('on')
+    if on is True:
+        box = tcabove.clean_box(msg.get('box'))
+        if box is None:
+            return not_now
+        args = {'on': True, 'box': list(box)}
+    elif on is False:
+        args = {'on': False}
+    else:
+        return not_now
+    call = call or (lambda verb, a: tcweb.Client().call(verb, a)[0])
+    try:
+        answer = call('over', args)
+    except (tcweb.CtlError, OSError, ValueError):
+        return not_now
+    if on is False or (isinstance(answer, dict) and answer.get('over') is True):
+        return {'type': 'over', 'ok': True}
+    return not_now
+
+
+def desk_over(msg, call=None):
+    """28 December 2026: the Desk's hello named "over-1228" or not, for thinclient-web-ctl. True when it took it."""
+    if not isinstance(msg.get('on'), bool):
+        return False
+    call = call or (lambda verb, a: tcweb.Client().call(verb, a))
+    try:
+        call('desk-over', {'on': msg['on']})
+    except (tcweb.CtlError, OSError):
         return False
     return True
 
@@ -449,6 +494,10 @@ def main():
             write_native(out, tc_info(), lock)
         elif isinstance(msg, dict) and msg.get('type') == 'volume':    # the Desk bar's speaker (22 December 2026)
             write_native(out, volume_answer(msg), lock)
+        elif isinstance(msg, dict) and msg.get('type') == 'over':      # 28 December 2026: a Desk popup over the Web window
+            write_native(out, over_answer(msg), lock)
+        elif isinstance(msg, dict) and msg.get('type') == 'desk-over':   # 28 December 2026: the Desk can do it
+            desk_over(msg)
         elif isinstance(msg, dict) and msg.get('type') == 'lock':      # P198: Lock in the person's menu
             write_native(out, lock_answer(), lock)
         elif isinstance(msg, dict) and msg.get('type') == 'switch-off':   # P198: Switch off in the person's menu

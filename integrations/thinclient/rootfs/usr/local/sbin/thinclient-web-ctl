@@ -41,6 +41,11 @@ handover folder and the internet. This service owns everything around it:
   folder, where the Web extension reads it; forgotten at the Desk's sign-out and at every kiosk start or wipe (a look
   that was on its way then is dropped), and never written into a session of another Work session (review of 28 December
   2026: nobody sees whose PC it was); kept over the Web window's own idle end (the person is still signed in);
+- the Desk's popups over the Web window without the flip (28 December 2026; tcabove.py): the request "over" {on, box}
+  from the kiosk user (the consent extension, from the Desk's own page): tcwindow floats the Desk's next window at the
+  box above the Web window with the keyboard, and thinclient-web-over (as the kiosk user) keeps a see-through layer
+  over the rest of the Web window's area, so no click reaches the website; a click there, the window closing, another
+  window taking the keyboard or the Web window going away ends it;
 - the Desk's keys over the two windows (P198, the owner's points of 28 December 2026; the Windows client's CONTRACT
   lines 1 and 2 of that day): Ctrl+` in a Web window hides it (as before) and is told to the Desk at once as the key
   "app-next", and Ctrl let go in a Web window after it (before the window was hidden) as "ctrl-up". They go to every
@@ -78,6 +83,7 @@ import time
 
 sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
 sys.dont_write_bytecode = True
+import tcabove  # noqa: E402  the Desk's popups over the Web window
 import tcask  # noqa: E402
 import tcblocked  # noqa: E402  P374
 import tclook  # noqa: E402  P198: the person's colour for the Web window
@@ -98,6 +104,7 @@ DESK_ORIGIN = os.environ.get('THINCLIENT_DESK_ORIGIN', '/etc/thinclient/desk-ori
 PROFILE_SOCK = os.environ.get('THINCLIENT_PROFILE_SOCK', '/run/thinclient/profile-ctl.sock')   # P374: the Work ticket
 KIOSK_FLAGS = os.environ.get('THINCLIENT_KIOSK_FLAGS', '/etc/thinclient/browser-flags')
 MARK_BIN = os.environ.get('THINCLIENT_WEB_MARK', '/usr/local/sbin/thinclient-web-mark')   # the name over the Web window
+OVER_BIN = os.environ.get('THINCLIENT_WEB_OVER', '/usr/local/sbin/thinclient-web-over')   # the layer under a Desk popup
 MARK_DATA_SECONDS = 5       # how often the Work session is looked at (the ERP itself is asked about once a minute)
 MARK_SCREEN_SECONDS = 0.5   # how often the drawing is matched to the screen (the Web window shown, the lock)
 ASK_END_SECONDS = 5         # how long the sign-out waits for the ERP's answer to each ask still waiting
@@ -236,6 +243,21 @@ class System:
                'PATH': '/usr/bin:/bin', 'THINCLIENT_LIB': os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient')}
         return subprocess.Popen([MARK_BIN], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, env=env, text=True,
                                 user=self.kiosk.pw_uid, group=self.kiosk.pw_gid, extra_groups=[],
+                                cwd=self.kiosk.pw_dir)
+
+    def spawn_over(self):
+        """28 December 2026: thinclient-web-over as the kiosk user, on sway's main Wayland socket, told on its standard
+        input and read on its standard output (tcabove.Catcher). None when sway is not there."""
+        runtime = f'/run/user/{self.kiosk.pw_uid}'
+        display = tcwindow.wayland_display(runtime)
+        if not display:
+            log('over: no layer (no Wayland display)')
+            return None
+        env = {'HOME': self.kiosk.pw_dir, 'XDG_RUNTIME_DIR': runtime, 'WAYLAND_DISPLAY': os.path.basename(display),
+               'PATH': '/usr/bin:/bin', 'THINCLIENT_LIB': os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'),
+               'THINCLIENT_WEB_MARK': MARK_BIN}
+        return subprocess.Popen([OVER_BIN], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env, text=True,
+                                bufsize=1, user=self.kiosk.pw_uid, group=self.kiosk.pw_gid, extra_groups=[],
                                 cwd=self.kiosk.pw_dir)
 
 
@@ -465,6 +487,14 @@ class Ctl:
         self.look_gen = 0
         self.look_lock = threading.Lock()
         self.work_session = work_session
+        # 28 December 2026 (tcabove.py): the Desk's popups over the Web window: the layer that keeps clicks off the
+        # website, and the window side's end of a popup (its window closed, another window took the keyboard, ...)
+        self.over_layer = tcabove.Catcher(getattr(system, 'spawn_over', None), on_outside=self.over_outside)
+        self.window.on_over_end = self.over_ended
+        # whether the Desk's page shows its popups over the Web window itself (its hello named "over-1228"): then Ctrl+`
+        # in a Web window leaves the Web window shown and the Desk decides; False until the Desk says so, and at every
+        # kiosk start
+        self.desk_over = False
 
     def _reset(self):
         self.ledger = {}            # id -> {'name', 'ino', 'mtime_ns', 'kind' ('in' or 'download'), 'size', 'time',
@@ -583,6 +613,8 @@ class Ctl:
             self.window.reset_tabs()
             if show_desk:
                 self.window.show_desk()
+            self.window.over_end('wipe', refocus=False)     # no popup over a Web window that is gone
+            self.over_layer.stop()
             self.mark_sync()            # no Web browser: the name's drawing program ends with it
 
     def rotate_token(self, path=None):
@@ -805,6 +837,11 @@ class Ctl:
         with self.lock:
             if not self.browser:
                 return False
+            if self.desk_over:
+                # 28 December 2026 (tcabove.py): the Desk shows its popup over the Web window, or hides it itself
+                self.keys.tell('app-next')
+                log('switch: Ctrl+` in the Web window: told to the Desk, the Web window stays')
+                return True
             self.window.show_desk()
             self.switched += 1
         self.keys.tell('app-next')          # 28 December 2026: the Desk hears the press at once (after the hiding)
@@ -842,6 +879,7 @@ class Ctl:
             self.window.show_web(top)
             self.mark_top = self.web_area_top()
             self.mark_sync()            # the name over the Web window, as it comes to the front
+            self.over_layer.start()     # ready ahead, so a Desk popup over the Web window does not wait for it
             return {'open': True}
 
     def end(self):
@@ -896,6 +934,8 @@ class Ctl:
                 return
             self.blocked.collect(os.path.join(self.session, 'run'))    # P374
             now = self.clock()
+            if not self.web_on_screen():
+                self.window.over_end('no web window', refocus=False)
             if self.browser and not self.system.unit_active():
                 self.browser = False           # its last window was closed (Ctrl+W), or the browser stopped
                 self.window.show_desk()
@@ -917,6 +957,42 @@ class Ctl:
                 elif self.ending['reason'] == 'idle' and now >= self.ending['deadline']:
                     if self._wipe_after_asks(show_desk=False):
                         log('idle: the Web session is wiped; unsaved downloads are deleted')
+
+    # ---------- 28 December 2026: the Desk's popups over the Web window (tcabove.py) ----------
+
+    def over(self, on, box=None):
+        """The request "over" from the Desk's page (the consent extension): on true with the popup's box ([x, y,
+        width, height], the screen's pixels relative to the Desk's page) before the Desk opens the popup's window; on
+        false when the popup is gone. {"over": true}, or {"over": false}: not now (no Web window on the screen, the screen
+        locked, no layer; the Desk then hides the Web window as before). The consent host turns it into the Desk's
+        {ok} or {ok: false, code: "not_now"}."""
+        if on is False:
+            self.window.over_end('asked')
+            return {'over': False}
+        if on is not True:
+            raise CtlError('bad-request', 'on must be true or false', 400)
+        clean = tcabove.clean_box(box)
+        if clean is None:
+            raise CtlError('bad-request', 'box must be four whole numbers of screen pixels', 400)
+        not_now = {'over': False}
+        if not self.web_on_screen() or self.mark_locked():
+            return not_now
+        placed = self.window.over_begin(clean)
+        if placed is None:
+            return not_now
+        if not self.over_layer.show(self.web_area_top(), placed):
+            self.window.over_end('no layer', refocus=False)
+            return not_now
+        log('over: a Desk popup over the Web window')
+        return {'over': True}
+
+    def over_outside(self):
+        """A click or touch on the layer, outside the popup: the popup ends (its window closes; the Desk cancels)."""
+        self.window.over_end('outside')
+
+    def over_ended(self, _reason):
+        """The window side ended the popup: the layer goes, and every click reaches the Web window again."""
+        self.over_layer.hide()
 
     # ---------- the name and the time over the Web window ----------
 
@@ -983,6 +1059,11 @@ class Ctl:
         if verb == 'desk':          # hide the Web window: another app on the Desk bar, a Desk menu or dialog
             self.window.show_desk()
             return {}, None
+        if verb == 'over':          # 28 December 2026: a Desk popup over the Web window (the consent extension)
+            return self.over(args.get('on'), args.get('box')), None
+        if verb == 'desk-over':     # 28 December 2026: the Desk's hello named "over-1228" (or not)
+            self.desk_over = args.get('on') is True
+            return {}, None
         if verb == 'seat':
             return self.seat(args.get('idle'), args.get('seconds', 0)), None
         if verb == 'look':          # P198: the person's colour, from the Desk's own page (the consent extension)
@@ -991,6 +1072,7 @@ class Ctl:
             self.forget_look()
             if verb == 'kiosk-start':
                 self.mark.forget()
+                self.desk_over = False      # a new Desk page says it again
             self.wipe()
             if verb == 'kiosk-start':
                 self.rotate_token()
