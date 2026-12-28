@@ -18,7 +18,21 @@ user on sway's main socket, and the tools to look: DevTools on 127.0.0.1:9333, t
     tcend_pc.py button W H [LABEL] [tcend_layer options]   the prototype End button (again)
     tcend_pc.py buttonlog        its lines
     tcend_pc.py stop | cont      SIGSTOP / SIGCONT every process of the personal browser
+    tcend_pc.py serve            stand-in sites on 127.0.0.1:8001, localhost:8002 and 127.0.0.1:8003 (an opener page,
+                                 a sign-in popup that posts back and closes, a payment popup that goes to a third
+                                 address and posts back from there)
+    tcend_pc.py shiftclick MATCH X Y   a left click with Shift held at X,Y (CSS pixels) in that page (DevTools)
     tcend_pc.py hold PATH GID    (the sandboxed socket's holder, run as a transient unit by begin)
+  begin also takes --ext DIR (our extension loaded, as the image's flags do), --loopback (the test policy lets the
+  pages reach 127.0.0.1, for the stand-in sites only) and --scale S (the browser's display scale).
+    tcend_pc.py install          the branch's files (pushed to /run/tc-test/rootfs) bound over the image's, in this
+                                 start's memory only; thinclient-web-ctl (the window watch) started again
+    tcend_pc.py endreal          the real End (tcpersonal-end) as the kiosk user, asking a stand-in of
+                                 thinclient-profile-ctl (tcend_pc.py ctl) whose answer is /run/tc-test/ctl.json
+    tcend_pc.py ctlset JSON      the stand-in's personal state (e.g. '{"warning": true, "left": 300, "scale": 1.25}'
+                                 or 'null'); its "personal-end" stops the test browser and is logged
+    tcend_pc.py evalp PORT MATCH EXPR / clickp PORT MATCH X Y   as eval and a click, in any browser's DevTools port
+                                 (the stand-in Desk 9223, the Web app 9222, the personal browser 9333)
 Prints one JSON object per command. Written with AI assistance (Claude Code).
 """
 import json
@@ -108,10 +122,13 @@ def begin(args):
         with open(p, 'w') as f:
             f.write(PAGE % (f'Tab {i}', f'Test page {i}'))
         own(p, uid, gid, 0o644)
-    look = {'language': 'en-US', 'display_scale': 1.0}
+    look = {'language': 'en-US', 'display_scale': float(args[args.index('--scale') + 1]) if '--scale' in args else 1.0}
     policy = tcpersonal.policy(dict(look, personal={}), {}, [])
     if '--fullscreen-ok' in args:
         policy['FullscreenAllowed'] = True
+    if '--loopback' in args:
+        for k in ('LocalNetworkAccessBlockedForUrls', 'LocalNetworkBlockedForUrls', 'LoopbackNetworkBlockedForUrls'):
+            policy.pop(k, None)
     with open(os.path.join(SESSION, 'policy', 'personal.json'), 'w') as f:
         json.dump(policy, f, indent=2)
     os.chmod(os.path.join(SESSION, 'policy', 'personal.json'), 0o644)
@@ -121,7 +138,21 @@ def begin(args):
         if args[i] == '--flag':
             flags.append(args[i + 1])
             i += 1
+        elif args[i] in ('--scale', '--layout'):
+            i += 1
+        elif args[i] == '--ext':
+            flags = [f for f in flags if not f.startswith('--load-extension=') and
+                     f != '--disable-features=DisableLoadExtensionCommandLineSwitch']
+            flags += ['--disable-features=DisableLoadExtensionCommandLineSwitch', '--load-extension=' + args[i + 1]]
+            i += 1
         i += 1
+    if hasattr(tcpersonal, 'gtk_settings'):
+        for v in ('gtk-3.0', 'gtk-4.0'):
+            p = os.path.join(home, '.config', v, 'settings.ini')
+            if not os.path.exists(p):
+                with open(p, 'w') as f:
+                    f.write(tcpersonal.gtk_settings())
+                own(p, uid, gid, 0o644)
     with open(os.path.join(SESSION, 'env'), 'w') as f:
         f.write('TCPERSONAL_FLAGS=' + ' '.join(flags) + '\n')
     # the sandboxed Wayland socket, as thinclient-profile-ctl makes it (tcwindow.Sway.sandbox_socket), held open
@@ -159,6 +190,7 @@ def wait_devtools(deadline):
 
 def end():
     run(['systemctl', 'stop', UNIT, 'tcend-wl', 'tcend-btn'])
+    run(['systemctl', 'reset-failed', UNIT, 'tcend-wl', 'tcend-btn'])
     swaymsg('bar personal mode invisible; workspace desk')
     shutil.rmtree(SESSION, ignore_errors=True)
     if os.path.exists(UNIT_FILE):
@@ -197,9 +229,9 @@ def window():
     return out({'window': r.get('targetId')})
 
 
-def evaluate(match, expr):
+def evaluate(match, expr, port=PORT):
     import tcb
-    t = tcb.page(PORT, match)
+    t = tcb.page(port, match)
     if not t:
         return out({'error': 'no-page', 'match': match})
     ws = tcb.WS(t['webSocketDebuggerUrl'])
@@ -258,6 +290,176 @@ def signal(sig):
     return out({'signal': sig, 'main': pids, 'states': states})
 
 
+WWW = os.path.join(HERE, 'www')
+SITES = {
+    'opener.html': """<!doctype html><meta charset=utf-8><title>Opener</title><body style="font:20px sans-serif">
+<p>Stand-in site (opener)</p>
+<button id=auth onclick="w=window.open('http://localhost:8002/auth.html','auth','width=500,height=600,left=100')">Sign in</button>
+<button id=pay onclick="w=window.open('http://localhost:8002/pay.html','pay','popup')">Pay</button>
+<a id=link href="http://localhost:8002/auth.html" target="_blank" rel="opener">Link</a>
+<script>var w=null; window.got=[]; addEventListener('message', e => { got.push({origin: e.origin, data: e.data});
+ document.title = 'Opener got ' + got.map(g => g.data.kind).join(','); });
+function state(){ return {got: got, handle: !!w, closed: w ? w.closed : null}; }</script>""",
+    'auth.html': """<!doctype html><meta charset=utf-8><title>Sign-in</title><body style="font:20px sans-serif">
+<p>Stand-in sign-in page</p><script>document.title = 'Sign-in opener=' + !!window.opener;
+setTimeout(() => { if (window.opener) window.opener.postMessage({kind: 'auth', from: location.origin}, '*');
+ setTimeout(() => window.close(), 500); }, 2500);</script>""",
+    'dialogs.html': """<!doctype html><meta charset=utf-8><title>Dialogs</title><body style="font:20px sans-serif">
+<p>Stand-in site (dialogs)</p>
+<input type=file id=f> <button id=again onclick="again()">Open again and again</button>
+<button id=leave onclick="window.leave = true">Ask before leaving</button>
+<button id=perm onclick="Notification.requestPermission().then(r => document.title = 'notify ' + r)">Ask to notify</button>
+<button id=geo onclick="navigator.geolocation.getCurrentPosition(() => document.title = 'geo yes',
+ e => document.title = 'geo ' + e.code)">Ask where</button>
+<script>var opened = 0, refused = 0; const f = document.getElementById('f');
+f.addEventListener('cancel', () => document.title = 'Dialogs cancel');
+f.addEventListener('change', () => document.title = 'Dialogs picked ' + f.files.length);
+function again() { opened++; f.click(); f.oncancel = () => setTimeout(() => {
+  try { f.showPicker(); opened++; } catch (e) { refused++; document.title = 'Dialogs refused ' + e.name; } }, 300); }
+addEventListener('beforeunload', e => { if (window.leave) { e.preventDefault(); e.returnValue = ''; } });</script>""",
+    'pay.html': """<!doctype html><meta charset=utf-8><title>Bank</title><body style="font:20px sans-serif">
+<p>Stand-in bank page</p><script>setTimeout(() => location.replace('http://127.0.0.1:8003/return.html'), 2000);</script>""",
+    'return.html': """<!doctype html><meta charset=utf-8><title>Return</title><body style="font:20px sans-serif">
+<p>Stand-in return page</p><script>document.title = 'Return opener=' + !!window.opener;
+setTimeout(() => { if (window.opener) window.opener.postMessage({kind: 'pay', from: location.origin}, '*');
+ setTimeout(() => window.close(), 500); }, 2000);</script>""",
+}
+
+
+def serve():
+    os.makedirs(WWW, exist_ok=True)
+    os.chmod(WWW, 0o755)
+    for name, text in SITES.items():
+        with open(os.path.join(WWW, name), 'w') as f:
+            f.write(text)
+        os.chmod(os.path.join(WWW, name), 0o644)
+    for port in (8001, 8002, 8003):
+        run(['systemctl', 'stop', f'tcend-www{port}'])
+        run(['systemd-run', f'--unit=tcend-www{port}', '--collect', sys.executable, '-m', 'http.server', str(port),
+             '--bind', '127.0.0.1', '--directory', WWW], check=True)
+    time.sleep(1)
+    return out({'serve': 'ok'})
+
+
+def shiftclick(match, x, y, port=PORT, modifiers=8):
+    import tcb
+    t = tcb.page(port, match)
+    if not t:
+        return out({'error': 'no-page', 'match': match})
+    ws = tcb.WS(t['webSocketDebuggerUrl'])
+    for kind in ('mouseMoved', 'mousePressed', 'mouseReleased'):
+        ws.call('Input.dispatchMouseEvent', {'type': kind, 'x': float(x), 'y': float(y), 'button': 'left',
+                                             'modifiers': modifiers, 'clickCount': 0 if kind == 'mouseMoved' else 1})
+    return out({'click': [x, y], 'modifiers': modifiers})
+
+
+ROOTFS = os.path.join(HERE, 'rootfs')
+
+
+def install():
+    """The branch's files bound over the image's (read-only, in this start only), then the window watch again."""
+    done = []
+    for top, _dirs, files in os.walk(ROOTFS):
+        for name in files:
+            src = os.path.join(top, name)
+            dst = '/' + os.path.relpath(src, ROOTFS)
+            if '__pycache__' in dst:
+                continue
+            if not os.path.exists(dst):
+                try:
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    open(dst, 'a').close()
+                except OSError as exc:      # a read-only /usr: begin --ext names the pushed copy instead
+                    done.append((dst, type(exc).__name__))
+                    continue
+            if run(['findmnt', '-n', dst]).returncode == 0:
+                run(['umount', dst])
+            os.chmod(src, 0o755 if os.access(dst, os.X_OK) or name in ('tcpersonal-end',) else 0o644)
+            r = run(['mount', '--bind', src, dst])
+            done.append((dst, r.returncode))
+    run(['systemctl', 'restart', 'thinclient-web-ctl'])
+    return out({'install': done, 'web-ctl': run(['systemctl', 'is-active', 'thinclient-web-ctl']).stdout.strip()})
+
+
+CTL_SOCK = '/run/tc-test/ctl/profile-ctl.sock'
+CTL_STATE = '/run/tc-test/ctl.json'
+CTL_LOG = '/run/tc-test/ctl.log'
+
+
+def ctl():
+    """The stand-in of thinclient-profile-ctl for End: status from CTL_STATE; personal-end logged, the browser stopped."""
+    import socket
+    import tcweb
+    os.makedirs(os.path.dirname(CTL_SOCK), exist_ok=True)
+    os.chmod(os.path.dirname(CTL_SOCK), 0o755)
+    if os.path.exists(CTL_SOCK):
+        os.unlink(CTL_SOCK)
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    srv.bind(CTL_SOCK)
+    os.chmod(CTL_SOCK, 0o666)
+    srv.listen(8)
+    while True:
+        conn, _ = srv.accept()
+        with conn, conn.makefile('rb') as stream:
+            try:
+                verb = tcweb.read_header(stream).get('verb')
+            except tcweb.CtlError:
+                continue
+            with open(CTL_LOG, 'a') as f:
+                f.write(f'{time.monotonic():.3f} {verb}\n')
+            if verb == 'personal-end':
+                with open(CTL_STATE, 'w') as f:
+                    f.write('null')
+                tcweb.send_header(conn, {'ok': True, 'ended': True})
+                run(['systemctl', 'stop', UNIT])
+                with open(CTL_LOG, 'a') as f:
+                    f.write(f'{time.monotonic():.3f} stopped\n')
+                continue
+            try:
+                state = json.load(open(CTL_STATE))
+            except (OSError, ValueError):
+                state = None
+            tcweb.send_header(conn, {'ok': True, 'personal': state})
+
+
+def endreal():
+    import tcwindow
+    kiosk = pwd.getpwnam('kiosk')
+    runtime = f'/run/user/{kiosk.pw_uid}'
+    for unit in ('tcend-ctl', 'tcend-end'):
+        run(['systemctl', 'stop', unit])
+        run(['systemctl', 'reset-failed', unit])
+    if not os.path.exists(CTL_STATE):
+        with open(CTL_STATE, 'w') as f:
+            f.write('{"warning": false, "left": null, "scale": 1.0}')
+    run(['systemd-run', '--unit=tcend-ctl', sys.executable, '-u', os.path.abspath(__file__), 'ctl'], check=True)
+    time.sleep(1)
+    p = run(['systemd-run', '--unit=tcend-end', f'--uid={kiosk.pw_uid}', f'--gid={kiosk.pw_gid}',
+             f'--setenv=XDG_RUNTIME_DIR={runtime}', f'--setenv=WAYLAND_DISPLAY={tcwindow.wayland_display(runtime)}',
+             f'--setenv=THINCLIENT_PROFILE_SOCK={CTL_SOCK}', '-p', 'Type=exec',
+             '/usr/local/lib/thinclient/tcpersonal-end'])
+    time.sleep(3)
+    return out({'end': p.returncode, 'err': p.stderr.strip()[-200:], 'log': end_log()})
+
+
+def end_log():
+    lines = run(['journalctl', '-u', 'tcend-end', '--no-pager', '-o', 'cat', '-n', '20']).stdout.strip().splitlines()
+    try:
+        ctl_lines = open(CTL_LOG).read().splitlines()
+    except OSError:
+        ctl_lines = []
+    return {'end': lines, 'ctl': [ln for ln in ctl_lines if 'status' not in ln][-10:],
+            'asked': sum(1 for ln in ctl_lines if 'status' in ln)}
+
+
+def ctlset(text):
+    json.loads(text)
+    with open(CTL_STATE, 'w') as f:
+        f.write(text)
+    time.sleep(2)
+    return out({'state': text, 'log': end_log()})
+
+
 def main(argv):
     cmd = argv[1] if len(argv) > 1 else ''
     if cmd == 'begin':
@@ -272,8 +474,26 @@ def main(argv):
         return window()
     if cmd == 'eval':
         return evaluate(argv[2], argv[3])
+    if cmd == 'serve':
+        return serve()
+    if cmd == 'shiftclick':
+        return shiftclick(argv[2], argv[3], argv[4])
     if cmd == 'tree':
         return tree()
+    if cmd == 'install':
+        return install()
+    if cmd == 'ctl':
+        return ctl()
+    if cmd == 'endreal':
+        return endreal()
+    if cmd == 'endlog':
+        return out(end_log())
+    if cmd == 'ctlset':
+        return ctlset(argv[2])
+    if cmd == 'evalp':
+        return evaluate(argv[3], argv[4], int(argv[2]))
+    if cmd == 'clickp':
+        return shiftclick(argv[3], argv[4], argv[5], int(argv[2]), 0)
     if cmd == 'button':
         return button(argv[2:])
     if cmd == 'buttonlog':

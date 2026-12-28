@@ -32,7 +32,15 @@ import tcpc  # noqa: E402
 NAME = 'end'
 MEMORY_MB = 3072
 IN_PC = '/run/tc-test'
-FILES = ('tcend_pc.py', 'tcend_layer.py', ('tcbrowser_pc.py', 'tcb.py'))
+FILES = ('tcend_pc.py', 'tcend_layer.py', ('tcbrowser_pc.py', 'tcb.py'),
+         ('../rootfs/usr/share/thinclient/personal-extension', 'personal-extension'))
+# the branch's files for tcend_pc.py install (bound over the image's in the PC's memory)
+ROOTFS = ('usr/local/lib/thinclient/tcpersonal-end', 'usr/local/lib/thinclient/tcwindow.py',
+          'usr/local/lib/thinclient/tcpersonal.py', 'usr/local/sbin/thinclient-profile-ctl',
+          'usr/share/thinclient/pages/start.html', 'usr/share/thinclient/personal/start.html',
+          'usr/share/thinclient/personal-extension/manifest.json',
+          'usr/share/thinclient/personal-extension/background.js',
+          'usr/share/thinclient/personal-extension/open-as-tab.js')
 
 
 def state_path(work):
@@ -57,12 +65,17 @@ def push(p):
     with tarfile.open(fileobj=buf, mode='w:gz') as tar:
         for f in FILES:
             src, dst = (f, f) if isinstance(f, str) else f
-            tar.add(os.path.join(HERE, src), dst)
+            if os.path.exists(os.path.join(HERE, src)):
+                tar.add(os.path.join(HERE, src), dst)
+        for rel in ROOTFS:
+            if os.path.exists(os.path.join(HERE, '..', 'rootfs', rel)):     # a branch without End has fewer
+                tar.add(os.path.join(HERE, '..', 'rootfs', rel), 'rootfs/' + rel)
     text = base64.b64encode(buf.getvalue()).decode()
     p.sh(f'mkdir -p {IN_PC}; chmod 755 {IN_PC}; : > {IN_PC}/b.b64', 30)
     for i in range(0, len(text), 2000):
         p.sh(f"printf %s '{text[i:i + 2000]}' >> {IN_PC}/b.b64", 30)
-    return p.sh(f'base64 -d {IN_PC}/b.b64 | tar -xz -C {IN_PC} && rm -f {IN_PC}/b.b64 && echo unpacked', 60)
+    return p.sh(f'base64 -d {IN_PC}/b.b64 | tar -xz --no-same-owner -C {IN_PC} && rm -f {IN_PC}/b.b64 && '
+                f'chmod -R a+rX {IN_PC} && echo unpacked', 60)
 
 
 def png_size(path):

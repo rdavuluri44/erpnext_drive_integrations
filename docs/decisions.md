@@ -4,6 +4,25 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Thin clients: dialog windows stay above their window (owner, 28 December 2026)
+
+- **Decided** (28 December 2026, after the Guest freeze; the rule agreed that day): every dialog window (the file
+  chooser of a site's upload button, Save as, the print dialog) floats above its window, centred, inside the screen,
+  with the keyboard, in Guest, the Desk kiosk and the Web app's windows, and is never hidden behind or beside it.
+- **Why:** Chromium's "Open File" dialog is a window of its own. Guest placed it as a sway tab beside the browser
+  ("layout tabbed"); one click on the browser's tab hid it, and the browser took no input until the dialog closed, with
+  no way back but ending Guest. The Desk placed a second kiosk window full screen, and the Web app resized every new
+  window as a site's: the same trap.
+- **How:** a window sway floats by itself when it opens is a dialog (GTK's dialogs name their parent through
+  xdg-foreign, which our sway offers, or ask for a fixed size); an X11 window's type or "transient for" too. tcwindow
+  keeps it floating, centred, never full screen, never larger than the screen, with the keyboard; when another window
+  of the same program gets the keyboard, the newest dialog takes it back. A Web dialog hides and comes back with the
+  Web windows, last, in front, and is never a site's window. The Desk's popup over the Web window never takes a dialog.
+- **Replaces:** Guest's dialogs as tabs ("layout tabbed" for every personal window, P236, 13 December 2026), and the
+  Desk's and the Web app's placing of a dialog as one of their own windows.
+- **Where:** guide [thin clients](guides/thin-clients.md), "Dialog windows stay above their window";
+  `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcwindow.py`; `tests/test_thinclient_sway.py` (`Dialogs`).
+
 ### Thin clients: the Desk's colour themes on our own parts (P198; owner, 28 December 2026)
 
 - **Decided** (owner, 28 December 2026: "i asked other session to give coloured themes to wc.
