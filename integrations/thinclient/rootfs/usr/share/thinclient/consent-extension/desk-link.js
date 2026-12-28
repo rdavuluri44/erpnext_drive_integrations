@@ -22,10 +22,16 @@
 //       A "blocked" the background marks extra (a page that went back, a site's second window, a page's new window: the
 //       cases today's Desk was never told of) is posted only when the Desk's can has "upload-off", so a Desk from before
 //       P374 shows exactly what it showed before (coordinator, 26 December 2026). Posted without the mark.
+//   28 December 2026 (P198; the Windows client's CONTRACT lines 1 and 2 of that day): {source: 'thinclient', type: 'key',
+//       key} with key "app-next" (Ctrl+` in the Web window, which the thin client has just hidden), "ctrl-up" (Ctrl let go
+//       after Ctrl+` or Ctrl+Tab, whatever page had the keyboard) or, for the arrows, Enter and Esc with Ctrl held
+//       meanwhile, "left", "right", "up", "down", "enter", "cancel"; each only when the Desk's can has "keys-1228". When
+//       it has, this script tells the background, which then takes those keys from the pages (desk-keys.js).
 // A message counts only when it comes from this window (event.source) and from the Desk's origin (event.origin).
 // Written with AI assistance (Claude).
 (() => {
   const OPEN_LINK_MS = 2000;   // how long the Desk has to answer an open-link
+  const DESK_KEYS = ['app-next', 'ctrl-up', 'left', 'right', 'up', 'down', 'enter', 'cancel'];   // 28 December 2026
   let can = null;              // what the Desk announced in its hello; null before it
   const waiting = [];          // open-link answers awaited, oldest first
   const post = (msg) => window.postMessage(Object.assign({source: 'thinclient'}, msg), location.origin);
@@ -47,6 +53,7 @@
     if (e.source !== window || e.origin !== location.origin || !d || typeof d !== 'object' || d.source !== 'desk') return;
     if (d.type === 'hello' && Array.isArray(d.can)) {
       can = d.can.filter((x) => typeof x === 'string').slice(0, 50);
+      chrome.runtime.sendMessage({type: 'desk-can', words: can.includes('keys-1228')}, () => void chrome.runtime.lastError);
     } else if (d.type === 'open-link' && typeof d.ok === 'boolean') {
       const answer = waiting.shift();
       if (answer) answer(d.ok, true);
@@ -80,6 +87,10 @@
       waiting.push(answer);
       post(msg.site === undefined ? {type: 'open-link', path: msg.path} : {type: 'open-link', site: msg.site, path: msg.path});
       return true;   // the answer comes later
+    }
+    if (msg.type === 'desk-key') {
+      if (can && can.includes('keys-1228') && DESK_KEYS.includes(msg.key)) post({type: 'key', key: msg.key});
+      return false;
     }
     if (msg.type === 'desk-blocked') {
       const info = webInfo(msg.info);
