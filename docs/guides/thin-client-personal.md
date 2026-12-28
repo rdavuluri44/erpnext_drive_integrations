@@ -233,9 +233,8 @@ a pull request with an image update.
 
 **State:** design and first build on the branch `tc/next-1226-room` (the owner's "build" of 29 December 2026 for the
 plan "a bigger thin client that remembers"), built to the box-key contract's version 4 (final, 28 December 2026):
-the key is asked from the company's server for each Guest session (9.9). Until the server's side and its test values
-exist, the tests use a clearly marked **test stand-in** of the server. Development is assisted by AI agents (Claude
-Code).
+the key is asked from the company's server for each Guest session (9.9). The tests check it against the server side's
+fixed test values (`tests/guest_box_example.json`). Development is assisted by AI agents (Claude Code).
 
 Guest is the name the screens give the Personal profile (item 203). Internal names stay: `profile=personal`, the role
 "Personal profile on thin clients", the codes.
@@ -396,11 +395,10 @@ Only one box is open on a PC at a time (one personal session); the box is marked
 The key is never written on the PC: no file, no command line, no environment, no log. Every reason the server gives
 looks the same to the person: "Nothing is saved on this PC." A desk (VM) sends nothing of this yet (9.11).
 
-**Test stand-in:** `integrations/thinclient/testing/guest_box_standin.py` plays the server for the tests (X25519 in
-plain Python, against RFC 7748). For a trial in a virtual PC without the server's side, root may put a seed into memory
-(`/run/thinclient-room-state/test-stand-in-seed`, never on a disk): `tcroom.stand_in_answer` then gives a box and key
-from it and the server is not asked. Both go when the server's side and its test values
-(`tests/guest_box_example.json`) come.
+**Tests:** `tests/test_thinclient_room.py` checks the signed text, the session key's signature, X25519 (also against
+RFC 7748), HKDF (also against RFC 5869), the tag and the box's key against the fixed values the server's side made
+(`tests/guest_box_example.json`), so both sides prove the same bytes. There is no stand-in of the server on the thin
+client: without the server's key, Guest keeps nothing.
 
 ### 9.10 Screen texts this uses (the agreed texts of 28 December 2026 only)
 

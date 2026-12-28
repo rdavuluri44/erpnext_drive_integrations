@@ -212,9 +212,6 @@ class Boxes:
     def ask(self, room, session, free):
         if self._ask is not None:
             return self._ask(room, session, free)
-        stand_in = tcroom.stand_in_answer(session.get('user', ''))   # tests and the virtual PC only (a seed in /run)
-        if stand_in is not None:
-            return stand_in
         origin, device = self._server(room)
         if not origin or device != session.get('device'):
             return {'keep': False, 'reason': 'the room belongs to another server, or no device name'}

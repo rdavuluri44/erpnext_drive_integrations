@@ -3,8 +3,9 @@ box-key contract, version 4). Which device gets a room and where it goes (an 8 G
 Windows never, the build VM's and the desks' space first), Guest's share and first come first served, the boxes' life
 with a faked cryptsetup (made whole, never overwritten, `new: false` without a file makes one, the key only through a
 pipe), which boxes go and when (only on the server's word and in the server's time), the contract's texts and its seal
-(HKDF against RFC 5869, X25519 against RFC 7748 in the stand-in, the tag checked first), open_box and start_fresh
-against the test stand-in, the "no box without a vault" rule, and the image's wiring. The image's own modules are
+(HKDF against RFC 5869, X25519 against RFC 7748, the tag checked first, all against the ERP side's fixed test values
+in tests/guest_box_example.json), open_box and start_fresh with the server's answers faked, the "no box without a
+vault" rule, and the image's wiring. The image's own modules are
 imported for real; disks and the server are faked. Tests marked Linux-only use openssl through pipes.
 
 Written with AI assistance (Claude Code)."""
@@ -25,10 +26,8 @@ RFS = MODULE / 'rootfs'
 LIB = RFS / 'usr/local/lib/thinclient'
 UNITS = RFS / 'etc/systemd/system'
 sys.path.insert(0, str(LIB))
-sys.path.insert(0, str(MODULE / 'testing'))
 sys.dont_write_bytecode = True
 os.environ['THINCLIENT_LIB'] = str(LIB)
-import guest_box_standin as standin  # noqa: E402
 import tcguest  # noqa: E402
 import tcroom  # noqa: E402
 
@@ -438,8 +437,29 @@ class Boxes(unittest.TestCase):
         self.assertEqual(self.room.info()['room'], 'e' * 32)
 
 
-class Seal(unittest.TestCase):
-    """Section 3's crypto: HKDF (RFC 5869), X25519 (RFC 7748, in the stand-in), the tag checked first."""
+EXAMPLE = json.loads((ROOT / 'tests' / 'guest_box_example.json').read_text(encoding='utf-8'))
+ORIGIN = 'https://erp.example.com'      # the origin in the example's open_text
+PKCS8_X25519 = bytes.fromhex('302e020100300506032b656e04220420')
+
+
+def x25519_pem(raw_hex):
+    """A raw 32-byte X25519 private key from the example as PEM (the header built from pieces, as tcproof does)."""
+    import base64
+    body = base64.encodebytes(PKCS8_X25519 + bytes.fromhex(raw_hex)).decode('ascii')
+    label = 'PRIVATE' + ' KEY'
+    return ('-----BEGIN ' + label + '-----\n' + body + '-----END ' + label + '-----\n').encode('ascii')
+
+
+def example_answer(**change):
+    got = {'ok': True, 'keep': True, 'box': EXAMPLE['box'], 'new': EXAMPLE['new'], 'space_mb': EXAMPLE['space_mb'],
+           'sealed': dict(EXAMPLE['sealed'])}
+    got.update(change)
+    return got
+
+
+class Texts(unittest.TestCase):
+    """The signed texts and the pure crypto, against the ERP side's fixed test values (tests/guest_box_example.json,
+    from the server's side) and RFC 5869."""
 
     def test_hkdf_rfc_5869_case_1(self):
         okm = tcguest.hkdf(bytes.fromhex('0b' * 22), bytes.fromhex('000102030405060708090a0b0c'),
@@ -447,46 +467,21 @@ class Seal(unittest.TestCase):
         self.assertEqual(okm.hex(), '3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf'
                                     '34007208d5b887185865')
 
-    def test_x25519_rfc_7748(self):
-        scalar = bytes.fromhex('a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4')
-        u = bytes.fromhex('e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c')
-        self.assertEqual(standin.x25519(scalar, u).hex(),
-                         'c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552')
-        alice = bytes.fromhex('77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a')
-        self.assertEqual(standin.public(alice).hex(),
-                         '8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a')
+    def test_the_open_text_is_the_servers_byte_for_byte(self):
+        e = EXAMPLE
+        text = tcguest.open_text(ORIGIN, e['device'], e['session_id'], e['room'], 'stick', True, 'vault',
+                                 e['seal_public'], e['ticket'])
+        self.assertEqual(text, e['open_text'].encode('utf-8'))
+        self.assertFalse(text.endswith(b'\n'))
 
-    def sealed(self, new=True, space=500):
-        private = os.urandom(32)
-        seal_hex = standin.public(private).hex()
-        key = os.urandom(32)
-        sealed = standin.seal(seal_hex, '1' * 32, 'office-7', 'e' * 32, BOX_A, new, space, key)
-        shared = standin.x25519(private, bytes.fromhex(sealed['key']))
-        return shared, seal_hex, {'box': BOX_A, 'new': new, 'space_mb': space, 'sealed': sealed}, key
-
-    def test_the_key_comes_out_only_with_a_matching_tag(self):
-        shared, seal_hex, got, key = self.sealed()
-        self.assertEqual(tcguest.unseal(shared, seal_hex, got, '1' * 32, 'office-7', 'e' * 32), key)
-        for change in ({'new': False}, {'space_mb': 501}, {'box': BOX_B}):
-            with self.assertRaises(tcguest.Failed):
-                tcguest.unseal(shared, seal_hex, dict(got, **change), '1' * 32, 'office-7', 'e' * 32)
-        for wrong in (('2' * 32, 'office-7', 'e' * 32), ('1' * 32, 'office-8', 'e' * 32),
-                      ('1' * 32, 'office-7', 'f' * 32)):
-            with self.assertRaises(tcguest.Failed):
-                tcguest.unseal(shared, seal_hex, got, *wrong)
-
-    def test_the_signed_texts_line_by_line(self):
-        ticket = 'v1.' + '1' * 32 + '.' + 's' * 30
-        text = tcguest.open_text('https://erp.example.com', 'office-7', '1' * 32, 'e' * 32, 'stick', True, 'vault',
-                                 '5' * 64, ticket).decode()
-        self.assertEqual(text.split('\n'), ['tc-guest-open-v2', 'https://erp.example.com', 'office-7', '1' * 32,
-                                            'e' * 32, 'stick', '1', 'vault', '5' * 64,
-                                            hashlib.sha256(ticket.encode()).hexdigest()])
-        fresh = tcguest.fresh_text('https://erp.example.com', 'office-7', '1' * 32, 'e' * 32, ticket).decode()
-        self.assertEqual(fresh.split('\n')[0], 'tc-guest-fresh-v2')
-        self.assertEqual(len(fresh.split('\n')), 6)
-        self.assertEqual(tcguest.answer_text('1' * 32, 'd', 'e' * 32, BOX_A, False, 500).decode().split('\n'),
-                         ['tc-guest-answer-v2', '1' * 32, 'd', 'e' * 32, BOX_A, '0', '500'])
+    def test_the_other_texts_line_by_line(self):
+        e = EXAMPLE
+        fresh = tcguest.fresh_text(ORIGIN, e['device'], e['session_id'], e['room'], e['ticket']).decode()
+        self.assertEqual(fresh.split('\n'), ['tc-guest-fresh-v2', ORIGIN, e['device'], e['session_id'], e['room'],
+                                             hashlib.sha256(e['ticket'].encode()).hexdigest()])
+        self.assertEqual(tcguest.answer_text(e['session_id'], e['device'], e['room'], e['box'], True, 500).decode()
+                         .split('\n'), ['tc-guest-answer-v2', e['session_id'], e['device'], e['room'], e['box'], '1',
+                                        '500'])
 
     def test_how_the_session_key_is_kept(self):
         here = [('/', 'squashfs'), ('/run', 'tmpfs'), ('/run/thinclient-data', 'ext4'),
@@ -505,97 +500,135 @@ class Seal(unittest.TestCase):
         self.assertEqual(tcguest.worse('tpm', 'nonsense'), 'clear')
 
 
-class Calls(unittest.TestCase):
-    """open_box and start_fresh against the test stand-in (the seal made in plain Python where openssl cannot take
-    keys through pipes)."""
+@unittest.skipUnless(LINUX, 'Linux only: openssl with keys through pipes (/dev/stdin, /dev/fd)')
+class Seal(unittest.TestCase):
+    """Section 3's seal through openssl, against RFC 7748 and the ERP side's fixed test values."""
 
-    TICKET = 'v1.' + '1' * 32 + '.' + 's' * 30
+    def test_x25519_rfc_7748(self):
+        alice = '77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a'
+        bob_public = 'de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f'
+        self.assertEqual(tcguest.shared_secret(x25519_pem(alice), bob_public).hex(),
+                         '4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742')
+        with self.assertRaises(tcguest.Failed):
+            tcguest.shared_secret(x25519_pem(alice), '00' * 32)
+
+    def test_the_public_halves_are_the_examples(self):
+        der = tcguest._openssl(['pkey', '-in', '/dev/stdin', '-pubout', '-outform', 'DER'],
+                               data=x25519_pem(EXAMPLE['seal_private']))
+        self.assertEqual(der[-32:].hex(), EXAMPLE['seal_public'])
+        der = tcguest._openssl(['pkey', '-in', '/dev/stdin', '-pubout', '-outform', 'DER'],
+                               data=x25519_pem(EXAMPLE['server_private']))
+        self.assertEqual(der[-32:].hex(), EXAMPLE['sealed']['key'], 'sealed.key: the server\'s half')
+
+    def shared(self):
+        return tcguest.shared_secret(x25519_pem(EXAMPLE['seal_private']), EXAMPLE['sealed']['key'])
+
+    def test_the_examples_key_comes_out(self):
+        e = EXAMPLE
+        key = tcguest.unseal(self.shared(), e['seal_public'], example_answer(), e['session_id'], e['device'], e['room'])
+        self.assertEqual(key.hex(), e['box_key'])
+
+    def test_nothing_comes_out_when_anything_the_tag_covers_differs(self):
+        e, shared = EXAMPLE, self.shared()
+        for change in ({'new': not e['new']}, {'space_mb': e['space_mb'] + 1}, {'box': 'c' * 32},
+                       {'sealed': dict(e['sealed'], data='00' * 32)}, {'sealed': dict(e['sealed'], tag='00' * 32)}):
+            with self.assertRaises(tcguest.Failed, msg=change):
+                tcguest.unseal(shared, e['seal_public'], example_answer(**change), e['session_id'], e['device'],
+                               e['room'])
+        for sid, device, room in (('c' * 32, e['device'], e['room']), (e['session_id'], 'thinclient-other', e['room']),
+                                  (e['session_id'], e['device'], '2' * 32)):
+            with self.assertRaises(tcguest.Failed):
+                tcguest.unseal(shared, e['seal_public'], example_answer(), sid, device, room)
+
+    def test_the_session_key_signs_the_open_text_as_the_server_expects(self):
+        import tcproof
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'session-key.pem')
+            with open(path, 'wb') as handle:
+                handle.write(tcproof.pem_from_raw(bytes.fromhex(EXAMPLE['thin_client_private'])))
+            self.assertEqual(tcproof.public_key(path), EXAMPLE['thin_client_public'])
+            self.assertEqual(tcproof.sign(path, EXAMPLE['open_text'].encode('utf-8')), EXAMPLE['open_signature'])
+
+
+class Calls(unittest.TestCase):
+    """open_box and start_fresh with the server's answers faked; the seal is the example's (Linux: through openssl),
+    elsewhere a placeholder for the answers that carry no key."""
 
     def setUp(self):
-        self.server = standin.StandIn()
-        self.private = os.urandom(32)
-        self._new, self._shared = tcguest.new_seal, tcguest.shared_secret
-        if not LINUX:
-            tcguest.new_seal = lambda: (self.private, standin.public(self.private).hex())
-            tcguest.shared_secret = lambda private, peer: standin.x25519(private, bytes.fromhex(peer))
+        self._new = tcguest.new_seal
+        tcguest.new_seal = lambda: (x25519_pem(EXAMPLE['seal_private']), EXAMPLE['seal_public'])
+        self.calls = []
 
     def tearDown(self):
-        tcguest.new_seal, tcguest.shared_secret = self._new, self._shared
+        tcguest.new_seal = self._new
 
     def sign(self, data):
         self.signed = data
-        return {'key': '7' * 64, 'signature': '8' * 128}
+        return {'key': EXAMPLE['thin_client_public'], 'signature': EXAMPLE['open_signature']}
 
-    def ask(self, send=None, free=True, kept='vault'):
-        return tcguest.open_box('https://erp.example.com', self.TICKET, '1' * 32, 'office-7', 'e' * 32, 'stick', free,
-                                kept, self.sign, send or self.server.send)
+    def server(self, *answers):
+        answers = list(answers)
 
-    def test_a_key_the_first_time_the_same_box_and_key_the_next(self):
-        first = self.ask()
-        self.assertEqual((len(first['key']), first['new'], first['space_mb']), (32, True, 500))
-        name, body = self.server.calls[0]
+        def send(origin, name, body):
+            self.calls.append((name, body))
+            return answers.pop(0) if answers else None
+        return send
+
+    def ask(self, send, free=True, kept='vault'):
+        e = EXAMPLE
+        return tcguest.open_box(ORIGIN, e['ticket'], e['session_id'], e['device'], e['room'], 'stick', free, kept,
+                                self.sign, send)
+
+    @unittest.skipUnless(LINUX, 'Linux only: openssl with keys through pipes')
+    def test_the_examples_request_and_its_key(self):
+        got = self.ask(self.server(example_answer()))
+        self.assertEqual((got['box'], got['key'].hex(), got['new'], got['space_mb']),
+                         (EXAMPLE['box'], EXAMPLE['box_key'], True, 500))
+        name, body = self.calls[0]
         self.assertEqual(name, 'open_box')
-        self.assertEqual(set(body), {'ticket', 'device', 'room', 'medium', 'free', 'kept', 'seal', 'key', 'signature'})
-        self.assertEqual(self.signed.decode().split('\n')[0], 'tc-guest-open-v2')
-        self.assertNotIn(first['key'].hex(), json.dumps(self.server.calls))
-        again = self.ask()
-        self.assertEqual((again['box'], again['key'], again['new']), (first['box'], first['key'], False))
+        self.assertEqual(body, {'ticket': EXAMPLE['ticket'], 'device': EXAMPLE['device'], 'room': EXAMPLE['room'],
+                                'medium': 'stick', 'free': 1, 'kept': 'vault', 'seal': EXAMPLE['seal_public'],
+                                'key': EXAMPLE['thin_client_public'], 'signature': EXAMPLE['open_signature']})
+        self.assertEqual(self.signed, EXAMPLE['open_text'].encode('utf-8'))
+        self.assertNotIn(EXAMPLE['box_key'], json.dumps(self.calls))
 
-    def test_every_reason_keeps_nothing(self):
+    @unittest.skipUnless(LINUX, 'Linux only: openssl with keys through pipes')
+    def test_no_answer_sends_the_very_same_request_once_more(self):
+        got = self.ask(self.server(None, example_answer()))
+        self.assertEqual(len(self.calls), 2)
+        self.assertIs(self.calls[0][1], self.calls[1][1])
+        self.assertEqual(got['key'].hex(), EXAMPLE['box_key'])
+
+    @unittest.skipUnless(LINUX, 'Linux only: openssl with keys through pipes')
+    def test_a_changed_answer_gives_no_key(self):
+        self.assertEqual(self.ask(self.server(example_answer(space_mb=5000)))['keep'], False)
+
+    def test_every_reason_and_refusal_keeps_nothing_and_is_not_asked_again(self):
         for reason in tcguest.REASONS:
-            got = self.ask(standin.StandIn(keep=False, reason=reason).send)
-            self.assertEqual(got, {'keep': False, 'reason': reason})
-        self.assertEqual(self.ask(kept='clear')['reason'], 'key_in_clear')
-        self.assertEqual(self.ask(free=False)['reason'], 'no_room')
-        self.assertEqual(self.ask(lambda o, n, b: {'ok': False, 'code': 'too_late'})['reason'], 'refused:too_late')
+            self.calls = []
+            self.assertEqual(self.ask(self.server({'ok': True, 'keep': False, 'reason': reason})),
+                             {'keep': False, 'reason': reason})
+            self.assertEqual(len(self.calls), 1)
+        self.calls = []
+        self.assertEqual(self.ask(self.server({'ok': False, 'code': 'too_late'}))['reason'], 'refused:too_late')
+        self.assertEqual(len(self.calls), 1, 'never again after a refusal')
+        self.assertEqual(self.ask(self.server(None, None)), {'keep': False, 'reason': 'no_answer'})
         self.assertEqual(tcguest.NOTHING_SAVED, 'Nothing is saved on this PC.')
 
-    def test_no_answer_sends_the_very_same_request_once_more(self):
-        bodies = []
-
-        def send(origin, name, body):
-            bodies.append(body)
-            return None if len(bodies) == 1 else self.server.send(origin, name, body)
-        got = self.ask(send)
-        self.assertEqual(len(bodies), 2)
-        self.assertIs(bodies[0], bodies[1])
-        self.assertIn('key', got)
-        self.assertEqual(self.ask(lambda o, n, b: None), {'keep': False, 'reason': 'no_answer'})
-
-    def test_a_forged_answer_gives_no_key(self):
-        def send(origin, name, body):
-            got = self.server.send(origin, name, body)
-            got['space_mb'] = 5000
-            return got
-        self.assertFalse(self.ask(send).get('box'))
-
     def test_start_fresh_only_with_the_servers_yes(self):
-        self.ask()
-        self.assertTrue(tcguest.start_fresh('https://erp.example.com', self.TICKET, '1' * 32, 'office-7', 'e' * 32,
-                                            self.sign, self.server.send))
+        e = EXAMPLE
+        self.assertTrue(tcguest.start_fresh(ORIGIN, e['ticket'], e['session_id'], e['device'], e['room'], self.sign,
+                                            self.server({'ok': True})))
         self.assertEqual(self.signed.decode().split('\n')[0], 'tc-guest-fresh-v2')
-        self.assertFalse(tcguest.start_fresh('https://erp.example.com', self.TICKET, '1' * 32, 'office-7', 'e' * 32,
-                                             self.sign, lambda o, n, b: None))
-        other = 'v1.' + '2' * 32 + '.' + 's' * 30
-        self.assertFalse(tcguest.start_fresh('https://erp.example.com', other, '2' * 32, 'office-7', 'e' * 32,
-                                             self.sign, self.server.send), 'a session given no box: not_open')
+        self.assertEqual(set(self.calls[0][1]), {'ticket', 'device', 'room', 'key', 'signature'})
+        for answer in (None, {'ok': False, 'code': 'not_open'}):
+            self.assertFalse(tcguest.start_fresh(ORIGIN, e['ticket'], e['session_id'], e['device'], e['room'],
+                                                 self.sign, self.server(answer)))
 
     def test_the_guest_signin_address(self):
-        self.assertEqual(tcguest.guest_signin_url('https://erp.example.com'), 'https://erp.example.com'
+        self.assertEqual(tcguest.guest_signin_url(ORIGIN), ORIGIN +
                          '/api/method/erpnext_drive_integrations.portal.sso.start_signin?guest=1')
         self.assertEqual(tcguest.guest_signin_url(''), '')
-
-
-@unittest.skipUnless(LINUX, 'Linux only: openssl with keys through pipes (/dev/stdin, /dev/fd)')
-class OpensslOnLinux(unittest.TestCase):
-    def test_x25519_through_openssl_agrees_with_rfc_7748(self):
-        private, seal_hex = tcguest.new_seal()
-        self.assertEqual(len(seal_hex), 64)
-        other = os.urandom(32)
-        shared = tcguest.shared_secret(private, standin.public(other).hex())
-        self.assertEqual(shared, standin.x25519(other, bytes.fromhex(seal_hex)))
-        with self.assertRaises(tcguest.Failed):
-            tcguest.shared_secret(private, '00' * 32)
 
 
 class Wiring(unittest.TestCase):

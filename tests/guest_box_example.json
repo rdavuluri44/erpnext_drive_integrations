@@ -1,0 +1,23 @@
+{
+ "note": "Fixed values for tests only; no key here is used anywhere.",
+ "session_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+ "device": "thinclient-a1b2c3",
+ "room": "11111111111111111111111111111111",
+ "box": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+ "new": true,
+ "space_mb": 500,
+ "ticket": "v1.example.ticket",
+ "seal_private": "0101010101010101010101010101010101010101010101010101010101010101",
+ "seal_public": "a4e09292b651c278b9772c569f5fa9bb13d906b46ab68c9df9dc2b4409f8a209",
+ "server_private": "0202020202020202020202020202020202020202020202020202020202020202",
+ "box_key": "0404040404040404040404040404040404040404040404040404040404040404",
+ "thin_client_private": "0303030303030303030303030303030303030303030303030303030303030303",
+ "thin_client_public": "ed4928c628d1c2c6eae90338905995612959273a5c63f93636c14614ac8737d1",
+ "open_text": "tc-guest-open-v2\nhttps://erp.example.com\nthinclient-a1b2c3\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n11111111111111111111111111111111\nstick\n1\nvault\na4e09292b651c278b9772c569f5fa9bb13d906b46ab68c9df9dc2b4409f8a209\n32a3bd2640ddf1de64eb69cb4add5efbce5688c83b361fe7bfb07c565201403a",
+ "open_signature": "fa3e203b255c732ce74350c883d206d76b1f4965d4c36906ed36efdb4fd154c08e6940cc5b2338d6e4d475fd16c5f0de0b658bb7ea695376c24a3185b21a4002",
+ "sealed": {
+  "key": "ce8d3ad1ccb633ec7b70c17814a5c76ecd029685050d344745ba05870e587d59",
+  "data": "abbface8266886b857245aa1cde9f2d8f962c5497b5bd2335cb5e6fa03afaaa7",
+  "tag": "cb8d69d9e1d9ea588f630981994d9d60f208280e28da6a8b8ea1704f6437b53c"
+ }
+}

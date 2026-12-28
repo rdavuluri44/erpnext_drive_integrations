@@ -18,7 +18,6 @@ Written with AI assistance (Claude Code).
 """
 import contextlib
 import hashlib
-import hmac
 import json
 import os
 import re
@@ -280,29 +279,6 @@ def boxes_signed_text(origin, device, room, at, text):
     """Section 5's signed bytes: six lines, UTF-8, none at the end."""
     return '\n'.join(('tc-guest-boxes-v2', origin, device, room, str(int(at)),
                       hashlib.sha256(text.encode('utf-8')).hexdigest())).encode('utf-8')
-
-
-# ---------- a test stand-in for the server's key (tests and the virtual PC only) ----------
-
-STAND_IN_SEED = 'test-stand-in-seed'
-
-
-def stand_in_answer(person, run_dir=None):
-    """TEST STAND-IN, NOT FOR USE: an answer shaped like open_box's ({'box', 'key', 'new', 'space_mb'}) made from a
-    seed that root put into memory for a test (RUN/test-stand-in-seed: tmpfs, never a disk); None without the seed,
-    and then the real server is asked (tcguest.open_box). For trying the room and its boxes in a virtual PC before the
-    ERP's side exists."""
-    folder = run_dir or RUN
-    try:
-        with open(os.path.join(folder, STAND_IN_SEED), 'rb') as handle:
-            seed = handle.read(256).strip()
-    except OSError:
-        return None
-    if len(seed) < 16 or not isinstance(person, str) or not person:
-        return None
-    box = hmac.new(seed, b'box\n' + person.encode('utf-8'), hashlib.sha256).hexdigest()[:32]
-    key = hmac.new(seed, b'key\n' + person.encode('utf-8'), hashlib.sha256).digest()
-    return {'box': box, 'key': key, 'new': False, 'space_mb': None}
 
 
 # ---------- files ----------
@@ -628,8 +604,8 @@ class Room:
 
 
 def open_for(room, where, uid, gid, ask, tc_run=None, refresh=None):
-    """Guest's start (contract section 3): the person's box opened at where. ask(free) asks the server (or the test
-    stand-in) and gives {'box', 'key', 'new', 'space_mb'} or {'keep': False, 'reason'}. `new: true` never overwrites a
+    """Guest's start (contract section 3): the person's box opened at where. ask(free) asks the server (tcguest.open_box)
+    and gives {'box', 'key', 'new', 'space_mb'} or {'keep': False, 'reason'}. `new: true` never overwrites a
     file that is there (then nothing is kept); `new: false` without a file makes one with this key; a new file only
     when this request said `free` = 1 and after section 6's deletions left room. A thin client that said it has no
     room keeps nothing, whatever key comes (the key is dropped, nothing written or deleted). refresh(): section 6's `boxes` report, asked first when a new box would not
