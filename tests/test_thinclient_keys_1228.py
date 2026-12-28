@@ -1043,7 +1043,7 @@ class KioskKeys(unittest.TestCase):
     def test_a_background_that_starts_again_frees_the_key_and_asks_the_desk_again(self):
         # Review of 28 December 2026: a worker that starts again knows no Desk tab; the pages must not go on taking
         # Ctrl+Tab. At its start every page hears tabs false, and only the Desk's own top frame is asked for its hello.
-        out = self.bg()
+        out = self.bg('0')                                      # one step: the desk.json reading settles
         self.assertEqual(out['tabsFlag'], [[1, False], [2, False]])
         self.assertEqual(out['again'], [[1, 'https://desk.example.com', {'frameId': 0}]])
         link = self.link("desk({type: 'hello', can: ['keys-1228', 'tab-keys-1228']})",

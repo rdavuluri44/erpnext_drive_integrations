@@ -43,6 +43,11 @@ Result lines (case "browser"; about 7 minutes in all, one virtual PC with 3 GB):
                            a sandboxed frame of the Desk's own address: the Desk hears tab-next / tab-previous once per
                            press (quick and held), the words and one ctrl-up after; no page gets the key (~60 s)
   browser desk-tabs old-desk   a Desk page without "tab-keys-1228": Ctrl+Tab reaches the page as before (~10 s)
+  browser desk-real CASE   only when our real Desk page was rendered into this folder (desk-real.html, tcend_try.py
+                           render): the kiosk opens it in place of the stand-in, and on its Home tabs: a quick Ctrl+Tab
+                           switches to the other tab and back again with no popup left open ("quick"); Ctrl+Tab pressed
+                           in the Desk and let go in the Browser: the popup is gone 5 seconds later ("away"); with a
+                           Desk dialog open Ctrl+Tab does nothing ("dialog") (~60 s)
   browser key WINDOW KEY   in the Desk window and in the Browser: Ctrl+F shows the find bar and Esc closes it,
                            Ctrl+plus, Ctrl+0, Ctrl+minus zoom, Ctrl+P (the Browser: nothing; the Desk: the print
                            preview or a print job, as the policy says) (~100 s for all ten)
@@ -120,6 +125,12 @@ DESK_FRAMES = '''(() => {
   mk('mail', '', {srcdoc: text});
   mk('own', 'allow-same-origin', {srcdoc: text});
   return true; })()'''
+# Our real Desk page (desk-real.html beside this file, rendered by tcend_try.py render): pushed under another name, laid
+# in place (the stand-in then serves it as the Desk, tcbrowser_pc.py DESK_REAL) only during the desk-real part.
+DESK_REAL_HERE = os.path.join(HERE, 'desk-real.html')
+DESK_REAL_STATE = '''(() => { const v = document.getElementById('ph-homeview'), b = document.getElementById('ph-tabswitch');
+  return {tab: v ? v.dataset.tab || '' : null, popup: !!b && !b.hidden,
+          dialog: [...document.querySelectorAll('dialog[open]')].map((d) => d.id)}; })()'''
 FRAME_AT = '''(() => { const f = document.getElementById(%s); if (!f) return null; const r = f.getBoundingClientRect();
   return {x: r.left + 60, y: r.top + 40}; })()'''
 
@@ -193,6 +204,8 @@ def bundle(cert_dir):
         tar.add(PC_HELPER, 'tcb.py')
         tar.add(os.path.join(cert_dir, 'cert.pem'), 'cert.pem')
         tar.add(os.path.join(cert_dir, 'key.pem'), 'key.pem')
+        if os.path.exists(DESK_REAL_HERE):
+            tar.add(DESK_REAL_HERE, 'desk-real-page.html')
     return base64.b64encode(buf.getvalue()).decode()
 
 
@@ -865,6 +878,117 @@ class Browser:
                     '; '.join(why) or f"a Desk without {TAB_KEYS}: the site frame got Ctrl+Tab, the Desk heard "
                                       f"{', '.join(got) or 'nothing'}")
 
+    # ------------------------------------------------------------ 5c the Desk's tabs on our real Desk page (P369)
+    def desk_real(self):
+        """Review of 28 December 2026: the tab keys on our real Desk page (its Home tabs: Home, Approvals, Tasks)."""
+        p = self.p
+        if 'yes' not in p.sh(f'test -f {IN_PC}/desk-real-page.html && echo yes', 20):
+            self.result('desk-real', LOOK, 'no real Desk page was rendered for this run (tcend_try.py render): skipped')
+            return
+        p.sh(f'cp {IN_PC}/desk-real-page.html {IN_PC}/desk-real.html', 20)
+        host = self.h.DESK_HOST
+        try:
+            ctl(p, 'desk')
+            js(p, KIOSK_PORT, host, "location.replace('/?thinclient=1'); true")
+            state = wait_js(p, KIOSK_PORT, host, DESK_REAL_STATE, lambda v: bool(v) and v.get('tab') == 'home', 60)
+            if not state or state.get('tab') != 'home':
+                p.shot('desk-real')
+                self.result('desk-real', LOOK, f'harness: the real Desk page did not show its Home tabs in 60 s '
+                                               f'({state}; {WAIT_ERROR.get(host, "")}; shots/{self.case}-desk-real.png)')
+                return
+            time.sleep(3)                               # its hello and our answer
+            pcj(p, 'click', KIOSK_PORT, host, 640, 400)  # the Home page, the keyboard in the Desk
+            time.sleep(1.0)
+            for name, fn in (('quick', self.desk_real_quick), ('away', self.desk_real_away),
+                             ('dialog', self.desk_real_dialog)):
+                try:
+                    fn(host)
+                except Exception as exc:   # noqa: BLE001
+                    self.result(f'desk-real {name}', LOOK, f'harness error: {tclib.one_line(str(exc))[:240]}')
+        finally:
+            p.sh(f'rm -f {IN_PC}/desk-real.html', 20)
+            try:
+                ctl(p, 'desk')
+                js(p, KIOSK_PORT, host, "location.replace('/'); true")
+            except Exception:   # noqa: BLE001
+                pass
+
+    def real_state(self, host):
+        return js(self.p, KIOSK_PORT, host, DESK_REAL_STATE)
+
+    def desk_real_quick(self, host):
+        p, seen, why = self.p, [], []
+        start = self.real_state(host)
+        for _ in range(3):
+            p.key_events(['down:ctrl', 'tap:tab', 'up:ctrl', 'sleep:1.0'])
+            seen.append(self.real_state(host))
+        tabs = [start['tab']] + [s['tab'] for s in seen]
+        if tabs[1] == tabs[0]:
+            why.append('the first quick press did not switch the tab')
+        if tabs[2] != tabs[0] or tabs[3] != tabs[1]:
+            why.append('quick presses did not swap the last two tabs')
+        if any(s['popup'] for s in seen):
+            why.append('the popup was still open after the release')
+        p.shot('desk-real-quick')
+        self.result('desk-real quick', FAIL if why else PASS,
+                    '; '.join(why + [f"Home tabs: {' -> '.join(tabs)}",
+                                     f"popup after each release: {[s['popup'] for s in seen]}"]))
+
+    def desk_real_away(self, host):
+        p, why = self.p, []
+        before = self.real_state(host)
+        p.key_events(['down:ctrl', 'tap:tab', 'sleep:0.8'])
+        held = self.real_state(host)
+        a = self.sites[0]['id']
+        self.show(a)                                    # the Browser in front, Ctrl still held
+        t0 = time.time()
+        time.sleep(0.5)
+        p.key_events(['up:ctrl'])
+        p.shot('desk-real-away')
+        gone = wait_js(p, KIOSK_PORT, host, DESK_REAL_STATE, lambda v: bool(v) and not v.get('popup'), 12)
+        took = time.time() - t0
+        if not held['popup']:
+            why.append('the popup was not open while Ctrl was held in the Desk')
+        if not gone or gone.get('popup'):
+            why.append('the popup was still open 12 s after the Browser came in front')
+        elif took > 8 * p.factor:
+            why.append(f'the popup closed only after {took:.0f} s')
+        self.result('desk-real away', FAIL if why else PASS,
+                    '; '.join(why + [f'popup held: {held["popup"]}', f'closed about {took:.0f} s after the Browser came '
+                                     f'in front', f"Home tab {before['tab']} -> {(gone or {}).get('tab')}",
+                                     f'shots/{self.case}-desk-real-away.png']))
+        ctl(p, 'desk')
+        time.sleep(1.5)
+        pcj(p, 'click', KIOSK_PORT, host, 640, 400)
+        time.sleep(1.0)
+
+    def desk_real_dialog(self, host):
+        p, why = self.p, []
+        opened = js(p, KIOSK_PORT, host, "(() => { const d = document.getElementById('ph-about'); "
+                                         "if (!d || !d.showModal) return false; d.showModal(); return true; })()")
+        if not opened:
+            self.result('desk-real dialog', LOOK, 'harness: no About dialog in this Desk page')
+            return
+        time.sleep(0.8)
+        before = self.real_state(host)
+        p.key_events(['down:ctrl', 'tap:tab', 'up:ctrl', 'sleep:0.8', 'down:ctrl', 'tap:tab', 'sleep:0.8'])
+        held = self.real_state(host)
+        p.key_events(['up:ctrl', 'sleep:1.0'])
+        after = self.real_state(host)
+        p.shot('desk-real-dialog')
+        if after['tab'] != before['tab']:
+            why.append(f"the tab changed ({before['tab']} -> {after['tab']})")
+        if held['popup'] or after['popup']:
+            why.append('a popup opened')
+        if 'ph-about' not in after['dialog']:
+            why.append('the dialog closed')
+        js(p, KIOSK_PORT, host, "(() => { const d = document.getElementById('ph-about'); if (d && d.open) d.close(); "
+                                "return true; })()")
+        self.result('desk-real dialog', FAIL if why else PASS,
+                    '; '.join(why + [f"Home tab {before['tab']} -> {after['tab']}, popup {held['popup']}/"
+                                     f"{after['popup']}, dialogs open {after['dialog']}",
+                                     f'shots/{self.case}-desk-real-dialog.png']))
+
     # ------------------------------------------------------------ 6 the name over the Browser
     def mark(self):
         r = pcj(self.p, 'mark')
@@ -1009,7 +1133,8 @@ def browser(run, case, shell_line, kiosk_line):
         for name, fn in (('name', b.name), ('buttons', b.buttons), ('ctrl-tab', b.ctrl_tab),
                          ('ctrl-backquote', b.ctrl_backquote), ('alt-space', b.alt_space), ('alt-home', b.alt_home), ('alt-backquote', b.alt_backquote),
                          ('over', b.over),
-                         ('ctrl-up', b.ctrl_up), ('desk-tabs', b.desk_tabs), ('mark', b.mark), ('keys', b.keys),
+                         ('ctrl-up', b.ctrl_up), ('desk-tabs', b.desk_tabs),
+                         ('desk-real', b.desk_real), ('mark', b.mark), ('keys', b.keys),
                          ('narrow', b.narrow)):
             b.part(name, fn)
     finally:
