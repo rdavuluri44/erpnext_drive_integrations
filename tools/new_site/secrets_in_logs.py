@@ -7,6 +7,7 @@ that word is found, the password would have been found too.
 
 Run by trial.py, which hands over the words and the sign-in.
 """
+import base64
 import contextlib
 import json
 import os
@@ -27,6 +28,8 @@ def tried(check, user, password):
              'header': secrets.token_hex(20), 'header_unhidden': secrets.token_hex(20), 'code': 'c' + secrets.token_hex(9),
              'address': f'{secrets.token_hex(9)}@mail.example', 'signup_id': 's' + secrets.token_hex(24), 'install_id': 'i' + secrets.token_hex(16),
              'signup_unhidden': 's' + secrets.token_hex(24)}
+    # As the new phone sends it: the document, encoded, holds the signup_id once more.
+    words['proof'] = base64.urlsafe_b64encode(json.dumps({'signup_id': words['signup_id'], 'key_pk': 'k-1'}).encode()).decode().rstrip('=')
     done = subprocess.run([sys.executable, '-u', __file__, 'run'], capture_output=True, text=True, timeout=1200,
                           input=json.dumps(dict(words, user=user, sign_in=password)))
     for line in done.stdout.splitlines():
@@ -38,7 +41,7 @@ def tried(check, user, password):
     check('no line of the console has the password', words['password'] not in done.stdout + done.stderr)
     check('no line of the console has the header of the signature', words['header'] not in done.stdout + done.stderr)
     check('no line of the console has a code, an address or what names a request',
-          not any(words[each] in done.stdout + done.stderr for each in ('code', 'address', 'signup_id', 'install_id')))
+          not any(words[each] in done.stdout + done.stderr for each in ('code', 'address', 'signup_id', 'install_id', 'proof')))
     if done.returncode or 'ALL TRIED' not in done.stdout:
         text = done.stdout[-1500:] + done.stderr[-6000:]
         for word in (*words.values(), password):
@@ -162,7 +165,7 @@ def main():
     phone_calls = CALL.replace('custom_hr.owner_api', 'phone_app.mobile_signup')
     for path, module, name in ((CALL + 'owner_recover_code', owner_recovery, '_request'), (CALL + 'owner_recover_state', owner_recovery, '_request'),
                                (phone_calls + 'status', signup, 'status'), (phone_calls + 'rekey_cue', signup, 'rekey_cue')):
-        sent = every if path.startswith(CALL) else phone
+        sent = every if path.startswith(CALL) else dict(phone, key_pk='k-1', key_proof=given['proof'] + '.c2lnbmF0dXJl')
         for where, what in ((module, name), (administrators, 'check_request')):
             with mock.patch.object(where, what, breaks):
                 status, text = post(path, **body(**sent))
@@ -178,7 +181,7 @@ def main():
         post(CALL + 'owner_recover_password', signature=header_unhidden, **body(master_password=unhidden, signup_id='x' * 48, install_id='y' * 36))
     recorded(False)
 
-    found = places([password, known, unhidden, header, header_unhidden, given['signup_unhidden'], *every.values()])
+    found = places([password, known, unhidden, header, header_unhidden, given['signup_unhidden'], given['proof'], *every.values()])
     print('found the word nobody hides in: ' + ', '.join(sorted(found[known])))
     everywhere = ' '.join(found[known])
     check('the search sees what the Recorder kept', 'recorder-requests' in everywhere, everywhere)
@@ -191,7 +194,7 @@ def main():
     kept = ' '.join(found[given['signup_unhidden']])
     check('without what hides it the Error Log keeps what names a request', 'Error Log' in kept, kept)
     check('and a file of the logs keeps it', 'file ' in kept, kept)
-    for each, value in every.items():
+    for each, value in dict(every, key_proof=given['proof']).items():
         check(f'{each} lies nowhere', not found[value], sorted(found[value]))
     print('ALL TRIED')
 

@@ -291,7 +291,7 @@ def quietly(check, *password_and_more):
 # What the calls of owner_api.py are sent and no log may keep (`ownership.hide_secrets`).
 SECRET_FIELDS = ('master_password', 'code', 'address')
 # Together they open the request of a new phone; also of the calls of phone_app/mobile_signup.py.
-REQUEST_FIELDS = ('signup_id', 'install_id')
+REQUEST_FIELDS = ('signup_id', 'install_id', 'key_proof')     # the proof holds the signup_id again, encoded
 
 
 # ---------- the recovery email ----------

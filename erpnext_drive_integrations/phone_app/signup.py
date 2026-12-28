@@ -2094,8 +2094,9 @@ def _may_have_key(existing, account):
 
 
 def before_rekey(account):
-    """What `_approve_rekey` asks about the account, long before it. Without an answer of the sign-in service only what is known here counts."""
-    from erpnext_drive_integrations.custom_hr import full_rights
+    """What `_approve_rekey` asks about the account, long before it. Without an answer of the sign-in service only what is known here counts;
+    so too when it shows us nobody at all, because then it is our own account there that may see nobody."""
+    from erpnext_drive_integrations.custom_hr import administrators, full_rights
     if full_rights.administers(account):
         refuse(SIGNIN_ADMIN, 'signin_admin_account', frappe.PermissionError)
     try:
@@ -2103,7 +2104,8 @@ def before_rekey(account):
     except (authentik.SigninServiceError, frappe.ValidationError):
         quiet()
         return
-    _may_have_key(existing, account)
+    if existing or administrators._sees_somebody(account):
+        _may_have_key(existing, account)
 
 
 def signin_administrator(account):

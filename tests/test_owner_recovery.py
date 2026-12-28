@@ -474,6 +474,7 @@ class RecoveryMail(Site):
     def test_without_an_active_account_there_no_way_begins(self):
         self.phone()
         there = SERVICE[0].users.pop(OWNER)
+        SERVICE[0].users[ADMINS[1]] = {'pk': 91, 'username': ADMINS[1], 'is_active': True}
         for users in ({}, {OWNER: dict(there, is_active=False)}):
             SERVICE[0].users.update(users)
             for call, more in ((owner_api.owner_recover_password, [PASSWORD]), (owner_api.owner_recover_code_send, []),
@@ -481,6 +482,11 @@ class RecoveryMail(Site):
                 self.assertEqual(self.refused(call, *more), 'no_signin_account', call.__name__)
         self.assertEqual((self.mails, self.notices('asked'), self.notices('vote')), ([], [], []))
         self.assertIsNone(ownership.current()['recovery'])
+
+    def test_a_sign_in_service_that_shows_us_nobody_delays_no_first_step(self):
+        self.phone()
+        SERVICE[0].users.clear()
+        self.assertEqual(self.new(owner_api.owner_recover_password, PASSWORD)['state'], 'waiting')
 
     def test_a_sign_in_service_that_is_away_delays_no_first_step(self):
         self.phone()
@@ -550,9 +556,9 @@ class NothingSecretInALog(Site):
         self.assertIn('erpnext_drive_integrations.custom_hr.ownership.hide_secrets', owner_hooks.after_request)
         for call, hidden in (('custom_hr.owner_api.owner_recover_state', True), ('phone_app.mobile_signup.rekey_face', True),
                              ('phone_app.mobile_signup.status', True), ('other.call', False)):
-            fake.local.form_dict = {'signup_id': 's', 'install_id': 'i', 'code': 'c'}
+            fake.local.form_dict = {'signup_id': 's', 'install_id': 'i', 'code': 'c', 'key_proof': 'p'}
             ownership.hide_secrets(response=None, request=types.SimpleNamespace(path='/api/method/erpnext_drive_integrations.' + call))
-            self.assertEqual([fake.local.form_dict[each] for each in ('signup_id', 'install_id')], ['********'] * 2 if hidden else ['s', 'i'], call)
+            self.assertEqual([fake.local.form_dict[each] for each in ('signup_id', 'install_id', 'key_proof')], ['********'] * 3 if hidden else ['s', 'i', 'p'], call)
             self.assertEqual(fake.local.form_dict['code'], '********' if 'owner_api' in call else 'c')
 
     def test_an_error_before_the_call_begins_writes_none_of_it(self):

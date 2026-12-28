@@ -229,11 +229,12 @@ larger number of administrators, of the start and of now, so removing people doe
   their end (28 December 2026), also when the last vote came late: the owner has that day for the face check. Nobody can vote for a request that has ended.
 - An owner who also administers the sign-in service gets no new phone key by these ways (`signin_admin_account`). That is said at the first step of every way, not after the 24 hours,
   and `owner_state` says it at any time (`signin_administrator`: true, false, or null when that service was not reached). While it does not answer, a way begins all the same and it is asked again at the end.
-  An owner without an active account there under their mail address is refused at the first step in the same way (`no_signin_account`).
+  An owner without an active account there under their mail address is refused at the first step in the same way (`no_signin_account`),
+  but only while that service shows us the account of another administrator: else it may be our own access there that fails, and the way begins.
 - The master password, a code and the recovery address are taken out of what Frappe keeps of the request as soon as the call has them, and after every request: its Recorder keeps
-  every field as it was sent, and its logs hide a field by its name only. The same goes for `signup_id` and `install_id`, which name the request of a new phone, in these calls and in all of
+  every field as it was sent, and its logs hide a field by its name only. The same goes for `signup_id`, `install_id` and `key_proof`, which name the request of a new phone, in these calls and in all of
   `phone_app/mobile_signup.py`. An error before the call began is covered where Frappe makes the row of its Error Log and the line of its log files (`ownership.quiet_logs`). A check of the password that breaks says only the kind of the error. The check "New site" makes such calls fail
-  and then searches the database, Redis, the log files and the console for the password, the code, the address and both names (`tools/new_site/secrets_in_logs.py`).
+  and then searches the database, Redis, the log files and the console for the password, the code, the address and these names (`tools/new_site/secrets_in_logs.py`).
 - Who stopped a request is always shown, so nobody stops the owner unseen.
 - The server itself means a command on the server. A request or a background job never counts as that.
 - Frappe's setup wizard runs on a new site only.

@@ -3514,7 +3514,7 @@ not away). The owner's own calls do not hang on them, so nobody can lock the own
    `owner_recover_vote_ask`: the administrators are asked; enough votes start the 24 hours. From the start of the 24 hours the request
    lives until a day after their end (`accepted_from`), also when that is later than the `expires_at` of `rekey_request` or `status`: go by `owner_recover_state`. An
    owner who also administers the sign-in service is refused at the first step of every way: `signin_admin_account` (28 December 2026); so is one
-   without an active account there under their mail address: `no_signin_account`. While that service does not answer, the way begins. After a lost answer the app
+   without an active account there under their mail address: `no_signin_account`. While that service does not answer, or shows us nobody at all, the way begins. After a lost answer the app
    asks `owner_recover_state` first and never sends a password or a code again by itself.
 4. **An administrator, or the owner's old phone:** `owner_recovery_pending` (GET): `running`, `state`, `text`,
    `accepted_from`, `votes`, `needed`, `may_vote`, `may_stop`, and always `stops`, the last ten stops, newest first
