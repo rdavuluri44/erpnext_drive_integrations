@@ -31,6 +31,9 @@ user on sway's main socket, and the tools to look: DevTools on 127.0.0.1:9333, t
                                  thinclient-profile-ctl (tcend_pc.py ctl) whose answer is /run/tc-test/ctl.json
     tcend_pc.py ctlset JSON      the stand-in's personal state (e.g. '{"warning": true, "left": 300, "scale": 1.25}'
                                  or 'null'); its "personal-end" stops the test browser and is logged
+    tcend_pc.py record           sway's window events as they come (a transient unit), each "new" with sway's tree
+                                 node of that window read at once after it: /run/tc-test/rec.jsonl
+    tcend_pc.py recdump [N]      the last N recorded lines
     tcend_pc.py evalp PORT MATCH EXPR / clickp PORT MATCH X Y   as eval and a click, in any browser's DevTools port
                                  (the stand-in Desk 9223, the Web app 9222, the personal browser 9333)
 Prints one JSON object per command. Written with AI assistance (Claude Code).
@@ -381,6 +384,71 @@ def install():
     return out({'install': done, 'web-ctl': run(['systemctl', 'is-active', 'thinclient-web-ctl']).stdout.strip()})
 
 
+REC = '/run/tc-test/rec.jsonl'
+KEEP = ('id', 'type', 'pid', 'app_id', 'name', 'shell', 'rect', 'geometry', 'window_rect', 'fullscreen_mode',
+        'floating', 'marks', 'focused', 'visible', 'window_properties', 'max_render_time', 'inhibit_idle')
+
+
+def _trim(node):
+    return {k: node.get(k) for k in KEEP if k in node} if isinstance(node, dict) else node
+
+
+def _find(tree, cid):
+    stack = [(tree, None, False)]
+    while stack:
+        node, ws, floating = stack.pop()
+        if node.get('type') == 'workspace':
+            ws = node.get('name')
+        if node.get('id') == cid:
+            return node, ws, floating
+        for child in node.get('floating_nodes', []):
+            stack.append((child, ws, True))
+        for child in node.get('nodes', []):
+            stack.append((child, ws, floating))
+    return None, None, None
+
+
+def record():
+    """Every window event, and for "new" sway's own tree node of the window, read at once (as tcwindow would)."""
+    import tcb
+    import tcwindow
+    ipc = tcwindow.SwayIPC(tcwindow.SWAYSOCK)
+    ipc.request(tcwindow.SUBSCRIBE, json.dumps(['window']))
+    while True:
+        if not ipc.wait(1.0):
+            continue
+        _kind, event = ipc.receive()
+        if not isinstance(event, dict):
+            continue
+        con = event.get('container') or {}
+        line = {'t': round(time.time(), 3), 'change': event.get('change'), 'who': tcb.user_of(con.get('pid')),
+                'event': _trim(con)}
+        if event.get('change') in ('new', 'focus', 'floating'):
+            q = tcwindow.SwayIPC(tcwindow.SWAYSOCK)
+            try:
+                node, ws, floating = _find(q.request(tcwindow.GET_TREE), con.get('id'))
+            finally:
+                q.close()
+            line['tree'] = {'node': _trim(node), 'workspace': ws, 'in_floating_nodes': floating}
+        with open(REC, 'a') as f:
+            f.write(json.dumps(line) + '\n')
+
+
+def start_record():
+    run(['systemctl', 'stop', 'tcend-rec'])
+    run(['systemctl', 'reset-failed', 'tcend-rec'])
+    r = run(['systemd-run', '--unit=tcend-rec', sys.executable, '-u', os.path.abspath(__file__), 'record-run'])
+    return out({'record': r.returncode, 'err': r.stderr.strip()[-200:]})
+
+
+def recdump(n):
+    try:
+        lines = open(REC).read().splitlines()[-n:]
+    except OSError:
+        lines = []
+    return out({'lines': [json.loads(x) for x in lines]})
+
+
 CTL_SOCK = '/run/tc-test/ctl/profile-ctl.sock'
 CTL_STATE = '/run/tc-test/ctl.json'
 CTL_LOG = '/run/tc-test/ctl.log'
@@ -482,6 +550,12 @@ def main(argv):
         return tree()
     if cmd == 'install':
         return install()
+    if cmd == 'record':
+        return start_record()
+    if cmd == 'record-run':
+        return record()
+    if cmd == 'recdump':
+        return recdump(int(argv[2]) if len(argv) > 2 else 20)
     if cmd == 'ctl':
         return ctl()
     if cmd == 'endreal':

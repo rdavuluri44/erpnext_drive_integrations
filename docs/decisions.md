@@ -6,18 +6,19 @@ discussion that led to a decision is not repeated here.
 
 ### Thin clients: dialog windows stay above their window (owner, 28 December 2026)
 
-- **Decided** (28 December 2026, after the Guest freeze; the rule agreed that day): every dialog window (the file
-  chooser of a site's upload button, Save as, the print dialog) floats above its window, centred, inside the screen,
-  with the keyboard, in Guest, the Desk kiosk and the Web app's windows, and is never hidden behind or beside it.
+- **Decided** (28 December 2026; the rule agreed that day): every dialog window (the file chooser of a site's upload
+  button, Save as) floats above its window, centred, inside its workspace, with the keyboard, in Guest, the Desk kiosk
+  and the Web app's windows, and is never hidden behind or beside it.
 - **Why:** Chromium's "Open File" dialog is a window of its own. Guest placed it as a sway tab beside the browser
-  ("layout tabbed"); one click on the browser's tab hid it, and the browser took no input until the dialog closed, with
-  no way back but ending Guest. The Desk placed a second kiosk window full screen, and the Web app resized every new
-  window as a site's: the same trap.
-- **How:** a window sway floats by itself when it opens is a dialog (GTK's dialogs name their parent through
-  xdg-foreign, which our sway offers, or ask for a fixed size); an X11 window's type or "transient for" too. tcwindow
-  keeps it floating, centred, never full screen, never larger than the screen, with the keyboard; when another window
-  of the same program gets the keyboard, the newest dialog takes it back. A Web dialog hides and comes back with the
-  Web windows, last, in front, and is never a site's window. The Desk's popup over the Web window never takes a dialog.
+  ("layout tabbed"); one click on the browser's tab hid it, and the browser took no input until the dialog closed
+  (reproduced in the virtual PC on 28 December 2026; that this caused the Guest freeze reported that day is not
+  proven). The Desk placed such a window full screen under its bar, and the Web app as one of its sites' windows.
+- **How:** sway sends "new" before it floats a window, so the watch reads sway's tree after the event: a window sway
+  floats by itself is a dialog (seen for Guest's and the Desk's chooser). Second sign, for the Web app's chooser that
+  sway left tiled: a window of our browsers named neither by the browser's `--class` nor "chrome-..." while the
+  program has a window with another name. Dialogs are marked in sway for a restarted window service; the newest
+  dialog of a program takes the keyboard back; a dialog that grows past its workspace is made to fit again. A Web
+  dialog hides and comes back with the Web windows; the Desk's popup never takes one.
 - **Replaces:** Guest's dialogs as tabs ("layout tabbed" for every personal window, P236, 13 December 2026), and the
   Desk's and the Web app's placing of a dialog as one of their own windows.
 - **Where:** guide [thin clients](guides/thin-clients.md), "Dialog windows stay above their window";

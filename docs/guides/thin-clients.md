@@ -6822,35 +6822,49 @@ the Desk as words and no page sees them. A Desk page that does not say so gets t
 
 ## Dialog windows stay above their window (owner, 28 December 2026)
 
-**Why.** A Chromium dialog (the "Open File" chooser of a site's upload button, Save as, the print dialog) is a window of
-its own. In Guest it was placed as a sway tab beside the browser; one click on the browser's tab hid it, and the
-browser took no input until the dialog closed, with no way back but End (found on 28 December 2026). The rule agreed
-the same day: every dialog floats above its window, centred, with the keyboard, in Guest, the Desk kiosk and the Web
-app's windows, and is never hidden behind or beside it.
+**Why.** A Chromium dialog (the "Open File" chooser of a site's upload button, Save as) is a window of its own. Guest
+placed it as a sway tab beside the browser; one click on the browser's tab hid it, and the browser took no input
+until the dialog closed (reproduced in the virtual PC on 28 December 2026). Whether this was the cause of the Guest
+freeze reported that day is not proven. The Desk placed such a window full screen under its bar, and the Web app as
+one of its sites' windows. The rule agreed the same day: every dialog floats above its window, centred, with the
+keyboard, in Guest, the Desk kiosk and the Web app's windows, and is never hidden behind or beside it.
 
 **Workflow.** Nothing changes for the person but that the dialog is always in front: a click on the window behind it
 gives the keyboard back to the dialog; Ctrl+` hides a Web dialog with the Web window and brings it back in front with
-it; after the lock screen it is in front again. Bubbles inside the browser ("Leave site?", a site asking to notify or
-to know the place) are part of the browser's own window and need nothing of ours.
+it. Bubbles inside the browser ("Leave site?", a site asking to notify or to know the place) are part of the browser's
+own window and need nothing of ours (a notification question was seen working in Guest).
 
 **Logic.**
-- A dialog is a window sway floats by itself when it opens: GTK's dialogs name their parent window (through
-  xdg-foreign, which our sway offers) or ask for a fixed size, and sway floats exactly those; Chromium's own windows
-  never float when they open. An X11 window says so in its properties (window type dialog, or "transient for").
-- It is moved to its program's workspace (the Desk's, or Guest's), never full screen, floating, never larger than the
-  screen, centred, with the keyboard. While another window of the same program gets the keyboard, the newest dialog
-  of that program takes it back (and sway raises it).
+- sway sends its "new" event before it floats a window (sway 1.10.1; the event says "con"), so the watch reads sway's
+  tree right after the event. A window sway floats by itself is a dialog: GTK's dialogs name their parent window
+  (xdg-foreign, which our sway offers), and sway floats those (seen for Guest's and the Desk's file chooser).
+- The second sign: sway did not float the Web app's file chooser (why sway saw no parent there is not known).
+  Chromium names its own windows by its `--class` ("thinclient-...") or "chrome-..." for an app window; GTK's dialogs
+  carry another name ("chromium"). A window of one of our browsers with neither name, while the same program has a
+  window with another name, is a dialog. An X11 window's type or "transient for" counts too (our sway runs without
+  X11).
+- A window the watch placed before never counts (a new sway after a kiosk restart numbers its windows from 1 again:
+  the list is emptied then).
+- A dialog is marked in sway (`tc-dialog-<id>`), so a restarted window service knows it again.
+- It goes to its program's workspace (the Desk's, or Guest's), never full screen, floating, never larger than that
+  workspace, centred, with the keyboard, and is placed once more half a second later. It is made to fit again
+  whenever it grows past its workspace (GTK's chooser asks for 822 pixels again on an 800-pixel screen when it gets
+  the keyboard back).
+- While another window of the same program, or an older dialog of it, gets the keyboard, the newest dialog of that
+  program takes it back (a question over Save as waits for nothing; Save as waits for the question).
 - A Web dialog is not a site's window: it is never resized as one, goes to the scratchpad with the Web windows and
-  comes back last, in front.
+  comes back last, in front, centred; on the screen already, it is left where the person put it.
 - The Desk's popup over the Web window (tcabove) never takes a dialog as its window.
 
-**Code.** `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcwindow.py`: `note_dialog` (sway's "new" event),
-`is_dialog`, `_dialog_commands`, `front_dialog` (sway's "focus" event), `forget_dialog` (its "close"),
-`_layout_dialogs` (the Web app). Tests: `tests/test_thinclient_sway.py` (`Dialogs`); the virtual PC
-(`testing/tcend_try.py`, `testing/tcend_pc.py`: a stand-in page with a file input, a page that opens the chooser
-again and again, "Leave site?", permission questions).
+**Code.** `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcwindow.py`: `note_dialog` and `_gtk_window`
+(sway's "new" event), `known_dialogs` (the marks, at every connection), `is_dialog`, `_dialog_commands`, `_room`,
+`front_dialog` (sway's "focus" event), `keep_inside`, `forget_dialog` (its "close"), `_layout_dialogs` (the Web app).
+Tests: `tests/test_thinclient_sway.py` (`Dialogs`, with sway's events and tree as recorded in the virtual PC); the
+virtual PC (`testing/tcend_try.py`, `testing/tcend_pc.py`: `record` writes sway's events and tree; a stand-in page
+with a file input, a page that opens the chooser again and again, "Leave site?", permission questions).
 
-**Known limit.** sway lets a person drag a floating window part way off the screen by its title; the dialog comes back
-centred the next time it is placed (a new dialog, Ctrl+` and back).
+**Known limits.** sway lets a person drag a floating window part way off the screen by its title; it is made to fit
+again the next time it, or a window of its program, gets the keyboard. All sites of the Web app are one program: a
+dialog of one site takes the keyboard back from another site's window until it is closed.
 
 **Setup checklist.** Nothing to set.
