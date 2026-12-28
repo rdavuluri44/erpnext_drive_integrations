@@ -138,6 +138,7 @@ function connect() {
       return;
     }
     if (msg && msg.type === 'desk-key') { deskKeyFromWeb(msg.key); return; }   // 28 December 2026: the Web window's keys
+    if (msg && msg.type === 'desk-typed') { deskTypedFromWeb(msg.text); return; }   // and the letters after Alt+Space
     if (msg && DESK_ONLY.includes(msg.type)) { toDeskPage(msg); return; }   // Get help: the Desk's page only
     if (!msg || !SCREEN.includes(msg.type)) return;   // nothing else reaches a page
     if (msg.type === 'strip') {
@@ -701,6 +702,26 @@ function deskKeyFromWeb(key) {
   if (key === 'app-next') { ctrlWordsArm(true); deskKeyToDesk('app-next'); }
   else if (key === 'commands' || key === 'home') deskKeyToDesk(key);   // Alt+Space, Alt+Home in the Web window
   else if (key === 'ctrl-up') deskKeyUp();
+}
+// 28 December 2026 (CONTRACT section 9, "Between the key and the box"): the letters typed in the Web window after
+// Alt+Space before the Desk's box had the keyboard, to the Desk's own page (its top frame), for its command box;
+// desk-link.js posts them as {source: 'thinclient', type: 'typed', text}. 0 to TYPED_MAX characters without control
+// characters ('' when none: one for each Alt+Space); never logged.
+const TYPED_MAX = 100;
+function typedOk(text) {
+  return typeof text === 'string' && text.length <= TYPED_MAX &&
+    !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(text);
+}
+function deskTypedFromWeb(text) {
+  if (!typedOk(text)) return;
+  deskReady.then(() => {
+    if (!deskOrigin) return;
+    chrome.tabs.query({}, (tabs) => (tabs || []).forEach((t) => {
+      if (!(t.url || '').startsWith(deskOrigin + '/') && t.url !== deskOrigin) return;
+      chrome.tabs.sendMessage(t.id, {type: 'desk-typed', origin: deskOrigin, text}, {frameId: 0},
+                              () => void chrome.runtime.lastError);
+    }));
+  });
 }
 // The frames' and the Desk's messages for it (from the one message listener above, which hands them here). True when
 // the message was one of these.

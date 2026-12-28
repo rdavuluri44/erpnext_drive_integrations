@@ -61,7 +61,10 @@ The Desk's keys over the two windows (P198, the owner's points of 28 December 20
 and 2 of that day): this helper listens to thinclient-web-ctl's request "keys" (its socket, the kiosk user's group) and
 hands each key to the extension as {"type": "desk-key", "key": "app-next" | "ctrl-up" | "commands" | "home"}: Ctrl+`
 pressed in a Web window (which thinclient-web-ctl has just hidden), Ctrl let go there, and Alt+Space and Alt+Home
-there. The extension tells the Desk's own page. When the Web app is off there is no such socket: it tries again every
+there. The letters typed there after Alt+Space before the Desk's box had the keyboard (CONTRACT section 9) come as
+{"type": "typed", "text": ...} and go to the extension as {"type": "desk-typed", "text": ...}, checked again (0 to
+TYPED_MAX printable characters; "" when none); the text is never written to a log. The extension tells the Desk's own page.
+When the Web app is off there is no such socket: it tries again every
 KEYS_RETRY_SECONDS. "tc-info"'s "can" has "keys-1228" (this
 image tells the Desk these keys, and ctrl-up and the arrow words of its own window, ctrl-words.js).
 
@@ -127,6 +130,7 @@ CAN = ('lock', 'switch-off', 'keys-1225', 'support', 'keys-1228')
 WEB_SOCK = os.environ.get('THINCLIENT_WEB_SOCK', '/run/thinclient/web-ctl.sock')   # thinclient-web-ctl (28 December 2026)
 KEYS_RETRY_SECONDS = 5
 CTRL_WORDS = ('app-next', 'ctrl-up', 'commands', 'home')
+TYPED_MAX = 100     # 28 December 2026: the most letters typed after Alt+Space handed to the Desk's box
 # 28 December 2026: the Desk's popups over the Web window without the flip (tcabove.py)
 CAN = CAN + (tcabove.CAPABILITY,)
 SWITCH_OFF_ERRORS = ('not-signed-in', 'other-desk-signed-in', 'busy', 'kept-on', 'failed')   # = tcpower's
@@ -410,14 +414,22 @@ def write_native(stream, msg, lock):
 
 
 def desk_key(line):
-    """28 December 2026: one line of thinclient-web-ctl's "keys" as the extension's message, or None."""
+    """28 December 2026: one line of thinclient-web-ctl's "keys" as the extension's message, or None: a key
+    ("desk-key"), or the letters typed after Alt+Space ("desk-typed", never logged)."""
     try:
         msg = json.loads(line.decode('utf-8'))
     except (UnicodeDecodeError, ValueError):
         return None
     if isinstance(msg, dict) and msg.get('type') == 'key' and msg.get('key') in CTRL_WORDS:
         return {'type': 'desk-key', 'key': msg['key']}
+    if isinstance(msg, dict) and msg.get('type') == 'typed' and typed_ok(msg.get('text')):
+        return {'type': 'desk-typed', 'text': msg['text']}
     return None
+
+
+def typed_ok(text):
+    """28 December 2026: whether a text may go to the Desk's command box: 0 to TYPED_MAX printable characters."""
+    return isinstance(text, str) and len(text) <= TYPED_MAX and text.isprintable()
 
 
 def keys_from_web(send, path=None, retry=KEYS_RETRY_SECONDS, rounds=None):

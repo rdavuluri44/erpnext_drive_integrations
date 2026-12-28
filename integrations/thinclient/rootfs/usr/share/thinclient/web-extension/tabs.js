@@ -15,7 +15,10 @@
 // 28 December 2026: then UP: how many times Ctrl was let go in a Web window after Ctrl+` (keys.js), or "-":
 // thinclient-web-ctl tells the Desk once per new number. Then WORD: "SEQ:commands" (Alt+Space) or "SEQ:home"
 // (Alt+Home), the last of those keys pressed in a Web window while the Desk takes them (keys.js), or "-":
-// thinclient-web-ctl tells the Desk the word once per new SEQ.
+// thinclient-web-ctl tells the Desk the word once per new SEQ. Then TYPED: "SEQ:TEXT" (TEXT in base64url), the letters
+// typed in a Web window after Alt+Space before the Desk's box had the keyboard (keys.js; 0 to 100 characters, "SEQ:"
+// when none, at most TYPED_B64_MAX in base64url, about 140 for 100 plain letters), or "-": thinclient-web-ctl hands
+// them to the Desk's command box once per new SEQ, also when empty; the background clears it after a few seconds.
 // tcwindow believes this title only from this window (found by its app id, which a site cannot take).
 // Written with AI assistance (Claude).
 (() => {
@@ -47,6 +50,7 @@
   }
 
   const TITLE_LONG_MAX = 3000;
+  const TYPED_B64_MAX = 400;    // 100 characters of 3 bytes each in UTF-8 (tcwindow's STRIP_TITLE allows no more)
   function title() {
     const h = Math.max(1, Math.ceil(row.getBoundingClientRect().height * (window.devicePixelRatio || 1)));
     const open = st.open && siteOf(st.open.site) ? `${st.open.site}:${st.open.seq}` : '-';
@@ -60,7 +64,10 @@
     const up = Number.isInteger(st.up) && st.up > 0 ? String(st.up) : '-';   // Ctrl let go after Ctrl+` (28 Dec 2026)
     const word = st.word && Number.isInteger(st.word.seq) && (st.word.word === 'commands' || st.word.word === 'home')
       ? `${st.word.seq}:${st.word.word}` : '-';                               // Alt+Space, Alt+Home (28 Dec 2026)
-    const text = `tcweb-tabs ${st.active || '-'} ${h} ${open} ${desk} ${sw} ${both ? '-' : addr} ${up} ${word}`;
+    const letters = st.typed && Number.isInteger(st.typed.seq) && typeof st.typed.text === 'string'
+      ? b64url(st.typed.text) : null;
+    const typed = letters !== null && letters.length <= TYPED_B64_MAX ? `${st.typed.seq}:${letters}` : '-';  // Alt+Space
+    const text = `tcweb-tabs ${st.active || '-'} ${h} ${open} ${desk} ${sw} ${both ? '-' : addr} ${up} ${word} ${typed}`;
     if (document.title !== text) document.title = text;
   }
 

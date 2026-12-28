@@ -122,12 +122,16 @@ function isPlus(site) { return /^\+[0-9]{1,6}$/.test(site || ''); }
 // word): the Desk then hears the release, also when the Web window was not hidden yet.
 // st.word: {seq, word}, the last Alt+Space ("commands") or Alt+Home ("home") here while the Desk takes them
 // (28 December 2026), for thinclient-web-ctl (the title's ninth word), which tells the Desk.
+// st.typed: {seq, text}, the letters typed in a Web window after Alt+Space before the Desk's box had the keyboard
+// (keys.js, 28 December 2026; CONTRACT section 9), for thinclient-web-ctl (the title's tenth word), which hands them to
+// the Desk's command box (text '' when none: one for each Alt+Space); cleared after TYPED_KEEP_MS, as st.addr, and
+// when this worker starts (a timer lost with the worker; a session that ended); st.tseq numbers them. Never logged.
 // 27 December 2026: a + tab is {site: '+N', win, tab, plus: true, view, text, url, host}: view 'box' (the address box),
 // 'blocked' (our page, drawn by the strip while the tab has no window) or '' (its own window); st.nplus numbers them;
 // st.addr: {seq, tab, url}, the last allowed address typed there, for thinclient-web-ctl (the title); st.pages: {tab id:
 // address}, the last page each tab showed (for "the page it came from"), in memory only.
 let st = {strip: null, tabs: [], active: '', second: null, open: null, seq: 0, desk: null, dseq: 0, sw: 0,
-          nplus: 0, addr: null, aseq: 0, pages: {}};
+          nplus: 0, addr: null, aseq: 0, pages: {}, typed: null, tseq: 0};
 const waiting = new Set();   // new tabs whose address is not known yet
 
 function save() { chrome.storage.session.set({st}); }
@@ -135,6 +139,7 @@ function save() { chrome.storage.session.set({st}); }
 const ready = loaded.then(() => new Promise((resolve) => {
   chrome.storage.session.get(['st'], (got) => {
     if (got && got.st) st = Object.assign(st, got.st);
+    if (st.typed) { st.typed = null; save(); }   // 28 December 2026: letters typed earlier are never handed on later
     chrome.tabs.query({}, (tabs) => {
       const strip = (tabs || []).find((t) => (t.url || t.pendingUrl || '').startsWith(stripUrl()));
       if (strip && !st.strip) { st.strip = {win: strip.windowId, tab: strip.id}; save(); }
@@ -289,6 +294,24 @@ function askWindow(entry) {
     const now = st.tabs.find((t) => t.site === entry.site && t.plus);
     if (now && now.win === null && now.view === '' && now.url === entry.url) { now.view = 'blocked'; save(); }
   }), PLUS_WAIT_MS);
+}
+
+// 28 December 2026: the letters typed after Alt+Space (keys.js {cmd: 'typed'}), only while the Desk takes the keys of
+// 28 December: a text of 0 to TYPED_MAX characters without control characters ('' : Alt+Space, then nothing typed). The title carries them for TYPED_KEEP_MS.
+const TYPED_MAX = 100;
+const TYPED_KEEP_MS = 5000;
+function typedOk(text) {
+  return typeof text === 'string' && text.length <= TYPED_MAX &&
+    !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(text);
+}
+function deskTyped(text) {
+  st.tseq = (st.tseq || 0) + 1;
+  const seq = st.tseq;
+  st.typed = {seq, text};
+  save();
+  setTimeout(() => ready.then(() => {
+    if (st.typed && st.typed.seq === seq) { st.typed = null; save(); }
+  }), TYPED_KEEP_MS);
 }
 
 function adopt(tab, url, type) {
@@ -510,6 +533,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     else if (msg.cmd === 'desk-word' && deskWords && (msg.word === 'commands' || msg.word === 'home')) {
       st.word = {seq: ((st.word && st.word.seq) || 0) + 1, word: msg.word}; save();   // Alt+Space, Alt+Home (28 Dec)
     }
+    else if (msg.cmd === 'typed' && deskWords && typedOk(msg.text)) deskTyped(msg.text);   // after Alt+Space (28 Dec)
     else if (msg.cmd === 'new') newPlus();                                        // the + (27 December 2026)
     else if (msg.cmd === 'go' && typeof msg.site === 'string') { reply(go(msg.site, msg.text)); return; }
     else if (msg.cmd === 'box' && typeof msg.site === 'string') toBox(msg.site);  // Cancel on our page in the strip

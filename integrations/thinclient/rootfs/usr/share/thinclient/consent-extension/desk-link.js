@@ -28,7 +28,11 @@
 //       meanwhile, "left", "right", "up", "down", "enter", "cancel"; each only when the Desk's can has "keys-1228". When
 //       it has, this script tells the background, which then takes those keys from the pages (ctrl-words.js). With the
 //       same capability, "commands" (Alt+Space in the Web window) and "home" (Alt+Home there): the Web window's
-//       extension takes them from the sites only then (desk-over {keys} below).
+//       extension takes them from the sites only then (desk-over {keys} below). With the same capability,
+//       {source: 'thinclient', type: 'typed', text}: the letters typed in the Web window after Alt+Space before the
+//       Desk's box had the keyboard (CONTRACT section 9, "Between the key and the box"), in order, 0 to TYPED_MAX
+//       characters without control characters, for the Desk's command box: one for each Alt+Space, text '' when none.
+//       A Desk that does not know the type ignores it.
 //   28 December 2026 (tcabove.py): when the Desk's hello names "over-1228" (it shows its popups over the Web window in a
 //       window of their own, asking first), this script tells the background, so Ctrl+` in the Web window no longer
 //       hides it: the Desk decides (a popup over it, or another app). Told at every hello, so a Desk without it is told
@@ -39,6 +43,9 @@
   const OPEN_LINK_MS = 2000;   // how long the Desk has to answer an open-link
   // 28 December 2026 (commands, home: Alt+Space, Alt+Home in the Web window)
   const CTRL_WORDS = ['app-next', 'ctrl-up', 'left', 'right', 'up', 'down', 'enter', 'cancel', 'commands', 'home'];
+  const TYPED_MAX = 100;       // 28 December 2026: the letters typed after Alt+Space in the Web window
+  const typedOk = (text) => typeof text === 'string' && text.length <= TYPED_MAX &&
+    !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(text);
   let can = null;              // what the Desk announced in its hello; null before it
   const waiting = [];          // open-link answers awaited, oldest first
   const post = (msg) => window.postMessage(Object.assign({source: 'thinclient'}, msg), location.origin);
@@ -99,6 +106,10 @@
     }
     if (msg.type === 'desk-key') {
       if (can && can.includes('keys-1228') && CTRL_WORDS.includes(msg.key)) post({type: 'key', key: msg.key});
+      return false;
+    }
+    if (msg.type === 'desk-typed') {
+      if (can && can.includes('keys-1228') && typedOk(msg.text)) post({type: 'typed', text: msg.text});
       return false;
     }
     if (msg.type === 'desk-blocked') {

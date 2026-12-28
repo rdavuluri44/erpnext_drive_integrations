@@ -1599,9 +1599,17 @@ meanwhile; (6) Esc closes it and the website has the keyboard again; (7) the jou
 address.
 
 **Between the key and the box.** After Alt+Space, Alt+\`, Alt+Home or Ctrl+\` in the Web window, `keys.js` keeps every
-further key from the website until its page loses the keyboard (the Desk's box has it), 3 seconds at most (`HOLD_MS`),
-as the Windows client (its CONTRACT section 9, "Between the key and the box"): "drive" typed quickly after Alt+Space
-never lands in a form of the website. The Desk's own keys (Ctrl+\`, Ctrl+Tab, the Alt words) still work meanwhile.
+further key from the website until its page loses the keyboard (the Desk's box has it), 4 seconds at most (`HOLD_MS`;
+the Desk waits 2.5 seconds for the answer to its ask, and the keyboard takes about 1 second more to reach its box), as
+the Windows client (its CONTRACT section 9, "Between the key and the box"): "drive" typed quickly after Alt+Space never
+lands in a form of the website. The Desk's own keys (Ctrl+\`, Ctrl+Tab, the Alt words) still work meanwhile. After
+Alt+Space the letters typed meanwhile are not lost: they go to the Desk's command box in the order typed, up to 100,
+when the page loses the keyboard (Shift counts; Enter, Tab, Esc and keys with Ctrl, Alt or the Windows key are dropped).
+The Desk is told exactly once for each Alt+Space, also when nothing was typed (an empty text), so it can let Enter wait
+for it (up to 0.5 seconds). A second Alt+Space before the page loses the keyboard starts again: the letters before it
+are dropped. After Alt+\`, Alt+Home, Ctrl+\` and Ctrl+Tab they are dropped. When the 4 seconds end before the page
+loses the keyboard, nothing is sent. Nothing typed is kept across a sign-out. The letters are never written to a log or
+the journal (only how many there were).
 
 **Timing.** The Desk waits 1.5 seconds for the answer to its ask; without one it takes today's way (`POST /web/hide`, the
 box in its own page) and posts `on: false`, which takes a late layer down again. The thin client waits 3 seconds for the
@@ -6722,6 +6730,12 @@ Alt+Space, Alt+\` and Alt+Home are taken from the websites only while the Desk's
 (`keys-1228`); with a Desk page that does not, they stay the website's, as before. Alt with Ctrl, Shift or the Windows
 key is not taken.
 
+Between the key and the box (as the Windows client, its CONTRACT section 9): the keys typed after Alt+Space, Alt+\`,
+Alt+Home or Ctrl+\`, before the Desk's box has the keyboard, never reach the website (4 seconds at most). The letters
+typed after Alt+Space go to the Desk's command box, in order, up to 100 ("drive" typed quickly after Alt+Space shows
+in the box), told once for each Alt+Space, also when nothing was typed; after Alt+\`, Alt+Home, Ctrl+\` and Ctrl+Tab
+they are dropped.
+
 A tab is named as the row of tabs names it: the site's name from the administrator's list; a + tab by its page's host,
 or "New tab" while it has none (both texts are the row's, from 27 December 2026). Never the website's own title. The
 popup is the Desk's apps popup's look (icons and names in a box, the marked one framed) in the person's colours. While it
@@ -6743,6 +6757,7 @@ the Desk as words and no page sees them. A Desk page that does not say so gets t
 | left, right, up, down, enter, cancel for those keys with Ctrl held, from the press until ctrl-up | CONTRACT line 2 (28 December 2026) |
 | Only for a Desk that says "keys-1228" in its hello; the image says "keys-1228" in tc-info's can | The Desk page ships before the image (coordinator, 28 December 2026) |
 | Alt+Space -> `commands`, Alt+Home -> `home`, on the same path as Ctrl+\` and only after the Desk named `keys-1228`; the thin client hides the Web window for `commands` only when the Desk did not name `over-1228`, never for `home` (the Desk hides it over `/web/hide`) | Coordinator, 28 December 2026 (the agreed list; the Windows client uses the same words) |
+| The keys between a Desk key and its box are held 4 seconds at most (was 3); the letters typed after Alt+Space go to the Desk's command box, in order, up to 100; exactly one `typed` for each Alt+Space, also empty, sent first when the page loses the keyboard (the Desk lets Enter wait up to 0.5 s for it); a second Alt+Space before that drops the first letters; dropped after the other keys and when the hold ends first; never logged; nothing carried across a sign-out | Agreed with the Windows client's side, 28 December 2026 (its CONTRACT section 9, "Between the key and the box"); the Desk waits 2.5 seconds for its answer plus about 1 second for the keyboard; one `typed` per Alt+Space, also empty, from the Desk side's review of the same day. **Replaces** "3 seconds at most" of the same day |
 
 **Code.**
 - The tabs popup: `web-extension/keys.js` (the keys in every Web window and frame, `tab-key`, `tab-move`, `tab-up`,
@@ -6772,16 +6787,34 @@ the Desk as words and no page sees them. A Desk page that does not say so gets t
   (`tabs.js`) -> `tcwindow.py` (`take_word`, `on_word`; the first value seen is only the start) ->
   `thinclient-web-ctl` (`desk_word`; `CTRL_WORDS` has `commands`, `home`) -> `thinclient-consent-host` (`CTRL_WORDS`)
   -> `consent-extension/background.js` (`deskKeyFromWeb`, not armed) -> `desk-link.js` (`CTRL_WORDS`) -> the Desk.
+- The letters typed after Alt+Space: `keys.js` (`HOLD_MS` 4000, `TYPED_MAX` 100; collected only after `commands`, a
+  new Alt+Space starts again; sent once, first, on the page's `blur` within the hold as `typed`, also empty) ->
+  `background.js` (`typed`, only while `deskWords`, 0 to 100 characters without control characters; `st.typed` {seq,
+  text}, numbered by `st.tseq`, cleared after `TYPED_KEEP_MS` 5 s as `st.addr`, and when the worker starts) -> the
+  strip's tenth title word `SEQ:TEXT` (TEXT in base64url, empty when nothing was typed, at most `TYPED_B64_MAX` 400,
+  about 140 for 100 plain letters), or `-` (`tabs.js`) -> `tcwindow.py` (`typed_text`, `take_typed`, `on_typed`, after
+  `on_word`; 0 to `TYPED_MAX` 100 printable characters; once per SEQ, also empty; the first value seen is only the
+  start, also after `reset_tabs` at a wipe, so a late title of a signed-out session is never handed on) ->
+  `thinclient-web-ctl` (`desk_typed`, under its lock as `desk_word`, only with a Web browser; `DeskKeys.tell_typed`:
+  the line `{"type": "typed", "text": ...}` on the request `keys`; nothing hidden or shown; the journal says only
+  "keys: typed: N characters") -> `thinclient-consent-host`
+  (`desk_key`, checked again: `desk-typed`) -> `consent-extension/background.js` (`deskTypedFromWeb`, to the Desk's top
+  frame) -> `desk-link.js` (checked again, only after the hello named `keys-1228`) -> the Desk.
 - What the Desk page must accept (sent to the Desk's window, 28 December 2026): on its own window, from its own origin,
   `{source: 'thinclient', type: 'key', key}` with key `ctrl-up`, `app-next`, `left`, `right`, `up`, `down`, `enter`,
   `cancel`; it announces `keys-1228` in its hello's `can`, and reads `keys-1228` in `thinclientInfo.can`. With it, the
   rise of `/web/status` `switched` that follows an `app-next` is not a second press. Also `commands` (Alt+Space in the
   Web window: open the command box; with `over-1228` the Web window is still shown and the Desk asks
   `thinclient-over-ask` as for its other popups) and `home` (Alt+Home there: the Desk hides the Web window over
-  `/web/hide` and shows its home page); `switched` does not rise for either.
+  `/web/hide` and shows its home page); `switched` does not rise for either. Also `{source: 'thinclient', type:
+  'typed', text}` (the letters typed in the Web window after Alt+Space before its box had the keyboard, 0 to 100
+  characters, in order; exactly one after each `commands` key, `text` empty when nothing was typed; none when the
+  hold ended first): put them in the command box. A Desk that does not know the
+  type ignores it, so there is no new capability word.
 - Tests: `tests/test_thinclient_keys_1228.py`; `tests/test_thinclient_web.py` (`WebKeys`).
 - Not tested: a real keyboard on a real thin client (that Chromium delivers the Ctrl release to the window that got the
   keyboard with Ctrl held, and in which order the Web window's release and its hiding arrive; that Chromium in an app
-  window lets the page's script cancel Alt+Home, its own key for the home page, and Alt+Space).
+  window lets the page's script cancel Alt+Home, its own key for the home page, and Alt+Space; that the letters typed
+  quickly after Alt+Space show in the Desk's command box, in order, within the 4 seconds).
 
 **Setup checklist.** Nothing to set: no setting (the numbers above are constants of the key handling).
