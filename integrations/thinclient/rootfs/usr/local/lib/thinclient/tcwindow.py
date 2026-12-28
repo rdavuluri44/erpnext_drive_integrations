@@ -83,10 +83,13 @@ STRIP_APP = 'lhoaaknafkhmaobgejemdbnnmagkahfd'      # tcsettings.WEB_EXTENSION_I
 # a site's id, which starts with a letter); ACTIVE may be one. A seventh word, "SEQ:+N:URL" (URL in base64url), asks for
 # an address the person typed there and the Web extension found allowed: thinclient-web-ctl opens it as its own window
 # (once per SEQ), which belongs to that tab. "-" or no seventh word: nothing asked.
+# 28 December 2026 (P198, the owner's points of 28 December 2026): an eighth word, "SEQ", counts the times Ctrl was let go
+# in a Web window after Ctrl+` (a quick press, before the Web window was hidden): a new number tells thinclient-web-ctl,
+# which tells the Desk ("ctrl-up"). "-" or no eighth word: none yet.
 STRIP_TITLE = re.compile(r'^tcweb-tabs (-|[a-z][a-z0-9-]{0,31}|\+[0-9]{1,6}) ([0-9]{1,4}) '
                          r'(-|([a-z][a-z0-9-]{0,31}):([0-9]{1,9}))'
                          r'(?: (-|([0-9]{1,9}):([A-Za-z0-9_-]{1,2800})))?(?: (-|[0-9]{1,9}))?'
-                         r'(?: (-|([0-9]{1,9}):(\+[0-9]{1,6}):([A-Za-z0-9_-]{1,2800})))?$')
+                         r'(?: (-|([0-9]{1,9}):(\+[0-9]{1,6}):([A-Za-z0-9_-]{1,2800})))?(?: (-|[0-9]{1,9}))?$')
 ADDRESS_MAX = 2000        # the longest typed address handed over from the strip (CONTRACT section 16)
 DESK_PATH_MAX = 2000      # the longest Desk address (path, query and fragment) handed over from the Web browser
 STRIP_MIN, STRIP_MAX = 24, 200      # the row's height in screen pixels (out of range: clamped)
@@ -172,6 +175,7 @@ class Compositor:
     on_desk = None      # P276: an address of the Desk a Web page asked for (thinclient-web-ctl opens it in the Desk)
     on_switch = None    # 20 December 2026: Ctrl+` in a Web window (thinclient-web-ctl hides the Web window)
     on_address = None   # 27 December 2026: an address typed in a + tab (thinclient-web-ctl opens its window)
+    on_ctrl_up = None   # 28 December 2026: Ctrl let go in a Web window after Ctrl+` (thinclient-web-ctl tells the Desk)
 
     def activate(self, site):
         return False
@@ -347,6 +351,10 @@ class Sway(Compositor):
         self.address_wanted = None      # (tab, url)
         self.pending_address = {}       # tab "+N" -> (when, host)
         self.on_address = None
+        # 28 December 2026: Ctrl let go in a Web window after Ctrl+` (the strip's title), handed on once
+        self.up_seq = None
+        self.up_wanted = False
+        self.on_ctrl_up = None
         self.log = log
         self.labels = {}                # con id -> what the window is, for the log ("desk", "web site tax", ...)
         self.lock_state = tclock.STATE  # the session lock's state file (thinclient-lock, root)
@@ -531,6 +539,12 @@ class Sway(Compositor):
             wanted, self.switch_wanted = self.switch_wanted, False
             return wanted
 
+    def take_ctrl_up(self):
+        """28 December 2026: True once after Ctrl was let go in a Web window after Ctrl+`."""
+        with self.lock:
+            wanted, self.up_wanted = self.up_wanted, False
+            return wanted
+
     def take_address(self):
         """27 December 2026: the (tab, address) typed in a + tab since the last call, or None."""
         with self.lock:
@@ -560,6 +574,11 @@ class Sway(Compositor):
         if m.group(9) and m.group(9) != '-' and m.group(9) != self.switch_seq:
             self.switch_seq = m.group(9)         # Ctrl+` in a Web window: to the Desk (once per press)
             self.switch_wanted = True
+        if m.group(14) and m.group(14) != self.up_seq:
+            # Ctrl let go after Ctrl+` (once per release); the first title seen only gives the start value
+            if self.up_seq is not None and m.group(14) != '-':
+                self.up_wanted = True
+            self.up_seq = m.group(14)
         if m.group(7) and m.group(7) != self.desk_seq:
             # P276: a Web page tried to open an address of the Desk: it goes to the Desk (once per request)
             self.desk_seq = m.group(7)
@@ -592,6 +611,7 @@ class Sway(Compositor):
             self.strip, self.active, self.strip_px, self.open_seq = None, '', 0, None
             self.desk_seq = self.desk_link = None
             self.switch_seq, self.switch_wanted = None, False
+            self.up_seq, self.up_wanted = None, False
             self.address_seq = self.address_wanted = None
             self.pending_address.clear()
             self.groups.clear()
@@ -982,6 +1002,11 @@ class Sway(Compositor):
                                 self.on_switch()        # Ctrl+`: thinclient-web-ctl hides the Web window
                             except Exception:           # noqa: BLE001 - the watch must go on
                                 self.log('switch: the Web window could not be hidden for Ctrl+`')
+                        if change == 'title' and self.take_ctrl_up() and self.on_ctrl_up:
+                            try:
+                                self.on_ctrl_up()       # after the switch above: the Desk hears the press first
+                            except Exception:           # noqa: BLE001 - the watch must go on
+                                self.log('switch: the Ctrl release could not be passed on')
                         typed = self.take_address() if change == 'title' else None
                         if typed and self.on_address:
                             try:

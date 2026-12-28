@@ -1,16 +1,25 @@
-// Keys in every window of the Web app (its sites' pages, in every frame, and the tab strip's own page, tabs.html).
+// Keys in every window of the Web app (its sites' pages, in every frame, and our own pages: the tab strip, tabs.html,
+// and our page for a refused address, blocked.html).
 // The keys of 25 December 2026 (P198, the agreed list of 25 December 2026, section 1; the same keys as the Windows
-// client), replacing the shared keys of 24 December 2026 and the tab keys of 20 December 2026:
-// - Ctrl+Tab moves to the next tab of the strip, Ctrl+Shift+Tab to the previous one (the tiles first, then the sites in
-//   their order, round). Replaces Ctrl+PageDown / Ctrl+PageUp (owner, 20 December 2026: "keep Ctrl+Pg.up/down on image
-//   to change between tabs of one app"), which are no longer taken here: they are left to the pages (the editor's
-//   previous / next sheet). Alt+PageUp / Alt+PageDown: no job from us either.
+// client), with the tabs popup and the Ctrl release of 28 December 2026 (P198, the owner's points of 28 December 2026,
+// "build all of it, with picture B"; the Windows client's CONTRACT lines 1 and 2 of that day):
+// - Ctrl+Tab / Ctrl+Shift+Tab open the tabs popup of the Web window: its tabs, most recently used first, in a box in the
+//   lower half of the window (the Desk's apps popup is above the middle; never both open). Holding Ctrl, each press marks
+//   the next (with Shift the one before), round the end; the arrow keys move the mark, Enter opens the marked tab, Esc
+//   closes the popup without switching, letting go of Ctrl opens the marked tab, a click on a tab opens it and a click
+//   beside the box closes it. A quick press and release opens the tab used before this one, without the popup showing
+//   (as the Desk's quick Ctrl+`). Replaces the plain step to the next tab of the strip (25 December 2026). The popup and
+//   its order are the background's (tabswitch.js); this script only reports the keys and draws the box when the
+//   background says so, in the top frame of the window that has the keyboard, in a closed shadow root (the page's own
+//   script cannot reach it). A tab is named as the strip names it: the site's name from the admin's list, or for a +
+//   tab its page's host, "New tab" while it has none; never the website's own title.
+//   Ctrl+PageUp / Ctrl+PageDown and Alt+PageUp / Alt+PageDown are not taken here: they are left to the pages.
 // - Ctrl+` switches apps (by the key's place, the one above Tab: KeyboardEvent.code "Backquote", whatever the keyboard
-//   layout types there). Replaces Ctrl+Tab of 24 December 2026 (Alt+Tab of 20 December 2026 before it). The Web window
-//   is the app in front, and the Desk page owns the rotation: here the key asks for "to-desk", which the strip's title
-//   carries to thinclient-web-ctl (its sixth word). It hides the Web window, the Desk gets the keyboard with Ctrl still
-//   held, and the Desk page (which sees /web/status "switched" go up) goes on with its rotation there. A held key
-//   (repeat) asks once. Ctrl+Shift+` and Alt+Tab are not taken.
+//   layout types there). The Web window is the app in front, and the Desk page owns the rotation: here the key asks for
+//   "to-desk", which the strip's title carries to thinclient-web-ctl (its sixth word). It hides the Web window, the Desk
+//   gets the keyboard with Ctrl still held, and the Desk page goes on with its rotation there. A held key (repeat) asks
+//   once. Ctrl+Shift+` and Alt+Tab are not taken. When Ctrl is let go here before the Web window is hidden (a quick
+//   press), the release asks for "ctrl-up" (the title's eighth word), once, so the Desk still hears it (28 December 2026).
 // Chromium gives keys to the page first in an app window (--app), and every Web window is one; the key is taken here,
 // before the site's own script sees it. Only a real key press counts (isTrusted). F5 and Ctrl+R are never taken: a
 // site can be reloaded.
@@ -20,18 +29,32 @@
 // Written with AI assistance (Claude).
 (() => {
   const ask = (msg) => { try { chrome.runtime.sendMessage(msg, () => void chrome.runtime.lastError); } catch (e) { /* reloaded */ } };
+  const MOVES = {ArrowLeft: 'left', ArrowUp: 'up', ArrowRight: 'right', ArrowDown: 'down', Enter: 'enter', Escape: 'cancel'};
+  let appHeld = false;    // Ctrl+` was pressed in this frame and Ctrl is not up yet
+  let tabHeld = false;    // Ctrl+Tab was pressed in this frame and Ctrl is not up yet
+  let pop = null;         // the tabs popup, while this frame draws it
+  const stop = (e) => { e.preventDefault(); e.stopImmediatePropagation(); };
+
   window.addEventListener('keydown', (e) => {
-    if (!e.isTrusted || !e.ctrlKey || e.altKey || e.metaKey) return;
+    if (!e.isTrusted) return;
+    if (pop) {
+      // the popup has the keyboard: the page behind gets no key meanwhile
+      stop(e);
+      if (e.key === 'Tab' && e.ctrlKey && !e.altKey && !e.metaKey) ask({cmd: 'tab-key', by: e.shiftKey ? -1 : 1});
+      else if (MOVES[e.key]) ask({cmd: 'tab-move', key: MOVES[e.key]});
+      return;
+    }
+    if (tabHeld && e.ctrlKey && MOVES[e.key]) { stop(e); ask({cmd: 'tab-move', key: MOVES[e.key]}); return; }
+    if (!e.ctrlKey || e.altKey || e.metaKey) return;
     if (!e.shiftKey && e.code === 'Backquote') {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      if (!e.repeat) ask({cmd: 'to-desk'});
+      stop(e);
+      if (!e.repeat) { appHeld = true; ask({cmd: 'to-desk'}); }
       return;
     }
     if (e.key !== 'Tab') return;
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    ask({cmd: 'step', by: e.shiftKey ? -1 : 1});
+    stop(e);
+    tabHeld = true;
+    ask({cmd: 'tab-key', by: e.shiftKey ? -1 : 1});
   }, true);
   try {
     if (window === window.top && chrome.runtime && chrome.runtime.onMessage) {
@@ -41,4 +64,119 @@
       });
     }
   } catch (e) { /* a frame of another site: window.top cannot be compared; not the top frame */ }
+
+  window.addEventListener('keyup', (e) => {
+    if (!e.isTrusted) return;
+    const up = e.key === 'Control' || !e.ctrlKey;
+    if (pop) stop(e);
+    if (appHeld && up) { appHeld = false; ask({cmd: 'ctrl-up'}); }
+    if ((tabHeld || pop) && up) { tabHeld = false; ask({cmd: 'tab-up'}); }
+  }, true);
+
+  // The keyboard went to another window or frame: what was held here is no longer known here.
+  window.addEventListener('blur', () => { appHeld = false; tabHeld = false; });
+
+  // ---------- the popup (top frame only) ----------
+  if (window.top !== window) return;
+
+  const NS = 'http://www.w3.org/2000/svg';
+  const CSS = `
+    .catch{position:fixed;inset:0;background:transparent}
+    .box{position:fixed;left:50%;top:72%;transform:translate(-50%,-50%);display:flex;flex-wrap:wrap;justify-content:center;
+      gap:8px;max-width:min(92vw,960px);max-height:44vh;overflow:auto;padding:14px;box-sizing:border-box;
+      border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--text);
+      box-shadow:0 18px 60px #10264055;outline:none;font:14px system-ui,"Segoe UI",sans-serif}
+    button{display:flex;flex-direction:column;align-items:center;gap:6px;width:96px;padding:10px 6px;margin:0;
+      border:2px solid transparent;border-radius:10px;background:transparent;color:inherit;font:inherit;cursor:pointer}
+    button[aria-selected=true]{border-color:var(--button);background:var(--hover)}
+    .icon{width:32px;height:32px;display:grid;place-items:center;border-radius:8px;overflow:hidden;background:var(--hover);
+      font:600 18px/1 system-ui,sans-serif}
+    .icon img{width:100%;height:100%;object-fit:contain;background:#fff}
+    .icon svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.6}
+    .name{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}`;
+  const VAR = /^--[a-zA-Z]{1,20}$/;
+  const COLOUR = /^#[0-9a-fA-F]{3,8}$/;
+  let before = null;      // what had the keyboard in this page before the popup took it
+
+  function icon(item) {
+    const box = document.createElement('span');
+    box.className = 'icon';
+    if (item.plus) {
+      const svg = document.createElementNS(NS, 'svg');
+      svg.setAttribute('viewBox', '0 0 20 20');
+      svg.setAttribute('aria-hidden', 'true');
+      const path = document.createElementNS(NS, 'path');
+      path.setAttribute('d', 'M10 2a8 8 0 1 0 0 16a8 8 0 1 0 0-16M2 10h16M10 2c3 3 3 13 0 16M10 2c-3 3-3 13 0 16');
+      svg.append(path);
+      box.append(svg);
+    } else if (typeof item.icon === 'string' && /^data:image\//.test(item.icon)) {
+      const img = document.createElement('img');
+      img.src = item.icon;
+      img.alt = '';
+      box.append(img);
+    } else {
+      box.textContent = (String(item.name || '?').trim().charAt(0) || '?').toUpperCase();
+    }
+    return box;
+  }
+
+  function close() {
+    if (!pop) return;
+    pop.host.remove();
+    pop = null;
+    const b = before;
+    before = null;
+    if (b && b.isConnected && typeof b.focus === 'function') { try { b.focus({preventScroll: true}); } catch (e) { /* gone */ } }
+  }
+
+  function draw(msg) {
+    if (!Array.isArray(msg.items) || !msg.items.length) { close(); return; }
+    if (window.innerHeight < 160) return;     // the strip's row alone: no room (the keys still switch)
+    if (!pop) {
+      const host = document.createElement('div');
+      host.style.cssText = 'all:initial;position:fixed;inset:0;z-index:2147483647';
+      const root = host.attachShadow({mode: 'closed'});
+      const style = document.createElement('style');
+      style.textContent = CSS;
+      const catcher = document.createElement('div');
+      catcher.className = 'catch';
+      catcher.addEventListener('pointerdown', (e) => { if (e.isTrusted) { e.preventDefault(); ask({cmd: 'tab-cancel'}); } });
+      const box = document.createElement('div');
+      box.className = 'box';
+      box.setAttribute('role', 'listbox');
+      box.tabIndex = -1;
+      root.append(style, catcher, box);
+      before = document.activeElement;
+      (document.body || document.documentElement).append(host);
+      pop = {host, box};
+    }
+    const colours = msg.colours && typeof msg.colours === 'object' ? msg.colours : {};
+    for (const [k, v] of Object.entries(colours)) if (VAR.test(k) && typeof v === 'string' && COLOUR.test(v)) pop.box.style.setProperty(k, v);
+    pop.box.replaceChildren();
+    msg.items.forEach((item, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.tabIndex = -1;
+      b.setAttribute('role', 'option');
+      b.setAttribute('aria-selected', String(i === msg.at));
+      const name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = String(item.name || '').slice(0, 80);
+      b.title = name.textContent;
+      b.append(icon(item), name);
+      b.addEventListener('pointerdown', (e) => { if (e.isTrusted) { e.preventDefault(); ask({cmd: 'tab-pick', at: i}); } });
+      pop.box.append(b);
+    });
+    pop.box.focus({preventScroll: true});
+  }
+
+  const own = location.protocol === 'chrome-extension:';
+  let myTab = null;       // our own pages: the tab this page is in (the background names it)
+  if (own && chrome.tabs && chrome.tabs.getCurrent) chrome.tabs.getCurrent((t) => { void chrome.runtime.lastError; myTab = t ? t.id : null; });
+  chrome.runtime.onMessage.addListener((msg, sender) => {
+    if (!msg || msg.type !== 'tabs-popup' || sender.id !== chrome.runtime.id) return false;
+    if (own && msg.tab !== myTab) return false;     // our pages hear every message of the background: only ours
+    draw(msg);
+    return false;
+  });
 })();

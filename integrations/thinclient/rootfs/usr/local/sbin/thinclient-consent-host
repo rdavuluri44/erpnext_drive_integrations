@@ -50,6 +50,13 @@ from the Desk's own page only (the extension checks its origin and top frame), g
 "look", tclook.py) for the Web window. Only a name's shape and light or dark; nothing comes back, and a Web app service
 that is not there changes nothing.
 
+The Desk's keys over the two windows (P198, the owner's points of 28 December 2026; the Windows client's CONTRACT lines 1
+and 2 of that day): this helper listens to thinclient-web-ctl's request "keys" (its socket, the kiosk user's group) and
+hands each key to the extension as {"type": "desk-key", "key": "app-next" | "ctrl-up"}: Ctrl+` pressed in a Web window
+(which thinclient-web-ctl has just hidden) and Ctrl let go there. The extension tells the Desk's own page. When the Web
+app is off there is no such socket: it tries again every KEYS_RETRY_SECONDS. "tc-info"'s "can" has "keys-1228" (this
+image tells the Desk these keys, and ctrl-up and the arrow words of its own window, desk-keys.js).
+
 "Get help" (owner, 26 December 2026; CONTRACT section 17). The question and the strip are drawn by our extension, with
 the ERP's helper name; the Desk's page never draws them. Beside the answer and "End now", the extension passes three
 messages from the Desk's own page (its address and top frame only) to the gate, and this helper checks their shape
@@ -105,7 +112,12 @@ MAX_BOXES = 32
 MAX_COORD = 100000
 # P198: what this image's PC side can do, for the Desk's menu; "support" (Get help, CONTRACT section 17, 26 December
 # 2026): this image carries the question, the strip and the road to the gate, so the Desk shows "Get help"
-CAN = ('lock', 'switch-off', 'keys-1225', 'support')
+# "keys-1228" (28 December 2026): the Desk gets "ctrl-up" after Ctrl+` or Ctrl+Tab and, while it says it takes them, the
+# words "left", "right", "up", "down", "enter", "cancel" for those keys with Ctrl held (desk-keys.js, desk-link.js)
+CAN = ('lock', 'switch-off', 'keys-1225', 'support', 'keys-1228')
+WEB_SOCK = os.environ.get('THINCLIENT_WEB_SOCK', '/run/thinclient/web-ctl.sock')   # thinclient-web-ctl (28 December 2026)
+KEYS_RETRY_SECONDS = 5
+DESK_KEYS = ('app-next', 'ctrl-up')
 SWITCH_OFF_ERRORS = ('not-signed-in', 'other-desk-signed-in', 'busy', 'kept-on', 'failed')   # = tcpower's
 SWITCH_OFF_ANSWER_SECONDS = 15    # = tcpower's: a later yes is no yes (the Desk gives up at 20 s)
 
@@ -350,6 +362,40 @@ def write_native(stream, msg, lock):
         stream.flush()
 
 
+def desk_key(line):
+    """28 December 2026: one line of thinclient-web-ctl's "keys" as the extension's message, or None."""
+    try:
+        msg = json.loads(line.decode('utf-8'))
+    except (UnicodeDecodeError, ValueError):
+        return None
+    if isinstance(msg, dict) and msg.get('type') == 'key' and msg.get('key') in DESK_KEYS:
+        return {'type': 'desk-key', 'key': msg['key']}
+    return None
+
+
+def keys_from_web(send, path=None, retry=KEYS_RETRY_SECONDS, rounds=None):
+    """28 December 2026: listen to thinclient-web-ctl's "keys" for as long as this helper runs (rounds: the tests)."""
+    n = 0
+    while rounds is None or n < rounds:
+        n += 1
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+                conn.connect(path or WEB_SOCK)
+                tcweb.send_header(conn, {'verb': 'keys', 'args': {}, 'size': 0})
+                with conn.makefile('rb') as stream:
+                    first = stream.readline(4096)
+                    if not first or not json.loads(first.decode('utf-8')).get('ok'):
+                        raise OSError('refused')
+                    for line in stream:
+                        msg = desk_key(line)
+                        if msg:
+                            send(msg)
+        except (OSError, ValueError, UnicodeDecodeError):
+            pass
+        if rounds is None or n < rounds:
+            time.sleep(retry)
+
+
 def connect():
     while True:
         try:
@@ -380,6 +426,7 @@ def main():
                     pass
 
     threading.Thread(target=from_gate, daemon=True).start()
+    threading.Thread(target=keys_from_web, args=(lambda msg: write_native(out, msg, lock),), daemon=True).start()
     while True:
         msg = read_native(sys.stdin.buffer)
         if msg is None:

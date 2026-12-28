@@ -10,10 +10,11 @@
 // P276 (owner, 16 December 2026): the second window is never an ordinary browser window with tabs and an address bar
 // of Chromium's own: a page's link to a new window from an app window opens one, and its tab is moved into a window
 // of its own without tabs. An address of the Desk (our own ERP) never opens here (the policy refuses its host): the
-// strip's title asks thinclient-web-ctl to open it in the Desk. Ctrl+Tab / Ctrl+Shift+Tab move to the next / previous
-// tab of the strip (the tiles first, then the sites in their order, round; 25 December 2026, P198, replacing the
-// owner's Ctrl+PageUp / Ctrl+PageDown of 20 December 2026 and P276's Alt+PageUp / Alt+PageDown before them). keys.js
-// (in the sites' pages and the strip's page) reads the keys and asks for "step".
+// strip's title asks thinclient-web-ctl to open it in the Desk. Ctrl+Tab / Ctrl+Shift+Tab open the tabs popup, most
+// recently used first (28 December 2026, P198; tabswitch.js, loaded at the end of this file); they moved to the next /
+// previous tab of the strip from 25 December 2026, replacing the owner's Ctrl+PageUp / Ctrl+PageDown of 20 December
+// 2026 and P276's Alt+PageUp / Alt+PageDown before them ("step" is still taken). keys.js (in the sites' pages and our
+// own pages) reads the keys.
 //
 // + tabs and "Ask admin to allow" (owner, 27 December 2026: "can we allow user to add another tab like a regular browser
 // and type the url. he gets blocked msg and build a 'ask admin to allow' button so that the address and any other info
@@ -117,6 +118,8 @@ function isPlus(site) { return /^\+[0-9]{1,6}$/.test(site || ''); }
 // to open a site, which tcwindow reads from the strip's title and hands to thinclient-web-ctl.
 // st.desk: {seq, path}, the last address of the Desk a page here tried to open (P276), for thinclient-web-ctl.
 // st.sw: how many times Ctrl+Tab here asked to go to the Desk (20 December 2026), for thinclient-web-ctl (the title).
+// st.up: how many times Ctrl was let go here after Ctrl+` (28 December 2026), for thinclient-web-ctl (the title's eighth
+// word): the Desk then hears the release, also when the Web window was not hidden yet.
 // 27 December 2026: a + tab is {site: '+N', win, tab, plus: true, view, text, url, host}: view 'box' (the address box),
 // 'blocked' (our page, drawn by the strip while the tab has no window) or '' (its own window); st.nplus numbers them;
 // st.addr: {seq, tab, url}, the last allowed address typed there, for thinclient-web-ctl (the title); st.pages: {tab id:
@@ -493,6 +496,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     else if (msg.cmd === 'close' && typeof msg.site === 'string') closeSite(msg.site);
     else if (msg.cmd === 'step' && (msg.by === 1 || msg.by === -1)) step(msg.by);   // Ctrl+Shift+Tab / Ctrl+Tab
     else if (msg.cmd === 'to-desk') { st.sw = (st.sw || 0) + 1; save(); }   // Ctrl+`: to the Desk (thinclient-web-ctl)
+    else if (msg.cmd === 'ctrl-up') { st.up = (st.up || 0) + 1; save(); }   // Ctrl let go after Ctrl+` (28 Dec 2026)
     else if (msg.cmd === 'new') newPlus();                                        // the + (27 December 2026)
     else if (msg.cmd === 'go' && typeof msg.site === 'string') { reply(go(msg.site, msg.text)); return; }
     else if (msg.cmd === 'box' && typeof msg.site === 'string') toBox(msg.site);  // Cancel on our page in the strip
@@ -1318,3 +1322,5 @@ chrome.webNavigation.onReferenceFragmentUpdated.addListener((e) => ready.then(()
 chrome.tabs.onUpdated.addListener((tabId, change) => ready.then(() => {
   if (change.status === 'loading' || change.status === 'complete') navLoading(tabId, change.status === 'loading');
 }));
+// The tabs popup (28 December 2026): its own file, in this worker (the tests run this file without it).
+if (typeof importScripts === 'function') importScripts('tabswitch.js');

@@ -6610,3 +6610,71 @@ it was. The session lock's page keeps its own look.
   their colour in the Desk.
 
 **Setup checklist.** Nothing to set. Tests: `tests/test_thinclient_colours.py`.
+
+## The keys of 28 December 2026: the Web window's tabs popup, and Ctrl let go told to the Desk (P198)
+
+The owner's points of 28 December 2026 ("build all of it, with picture B"; "whatever we agree here also goes to tc"),
+with the Windows client's CONTRACT lines 1 and 2 of that day. **Replaces** in section 18.12.6: "Ctrl+Tab / Ctrl+Shift+Tab:
+the next / previous tab ... in the Web window, its tab strip" (25 December 2026) -> the Web window's tabs popup below.
+Desk popups shown over the Web window without the screen going to the Desk are built separately, not here.
+
+**Workflow.**
+
+| Keys | In the Web window (the thin client's browser) |
+|:--|:--|
+| Ctrl+Tab, held | The tabs popup opens in the lower half of the window: the Web window's tabs, most recently used first, the one used before the tab in front marked. Each further Ctrl+Tab marks the next, Ctrl+Shift+Tab the one before, round the end |
+| Ctrl+Tab, quick press and release | The tab used before this one opens, without the popup showing |
+| Arrow keys (Ctrl held) | Left and Up mark the one before, Right and Down the next |
+| Enter | Opens the marked tab |
+| Esc | Closes the popup; nothing changes |
+| Letting go of Ctrl | Opens the marked tab |
+| A click on a tab in the popup / beside it | Opens that tab / closes the popup; nothing changes |
+| Ctrl+\` | As before: the Web window goes away and the Desk's apps popup takes over |
+
+A tab is named as the row of tabs names it: the site's name from the administrator's list; a + tab by its page's host,
+or "New tab" while it has none (both texts are the row's, from 27 December 2026). Never the website's own title. The
+popup is the Desk's apps popup's look (icons and names in a box, the marked one framed) in the person's colours. While it
+is open the website gets no key; a click on the website closes the popup.
+
+The Desk (all windows): after Ctrl+\` or Ctrl+Tab, the Desk's page hears once when Ctrl is let go, whatever window or
+page had the keyboard (the Desk, a frame of another site, a window the Desk opened, the Web window), so its popup
+switches at once. Meanwhile, while the Desk's page says it takes them, the arrow keys, Enter and Esc with Ctrl held go to
+the Desk as words and no page sees them. A Desk page that does not say so gets the keys as before.
+
+**Logic.**
+
+| Rule | Who decided, when, why |
+|:--|:--|
+| Ctrl+Tab: a popup of the app's tabs, most recently used first, below the middle; the apps popup above it; never both open; quick press swaps the last two | Owner, 28 December 2026 (points of that day, table A) |
+| The Web window draws its own tabs popup (in the top frame of the window that has the keyboard, in a closed shadow root, so the site's script cannot reach it) | The Desk's view cannot be laid over the Web window here today (a separate piece of work); the coordinator's note of 28 December 2026 allows our own popup with the same behaviour |
+| The tab's name: the administrator's site name, or the + tab's host / "New tab"; never the website's title or an address | CONTRACT line 7 (28 December 2026) |
+| ctrl-up once per release after an app or tab key, whatever page had the keyboard; the Desk's own 5-second fallback stays as a net | CONTRACT line 1 (28 December 2026) |
+| left, right, up, down, enter, cancel for those keys with Ctrl held, from the press until ctrl-up | CONTRACT line 2 (28 December 2026) |
+| Only for a Desk that says "keys-1228" in its hello; the image says "keys-1228" in tc-info's can | The Desk page ships before the image (coordinator, 28 December 2026) |
+
+**Code.**
+- The tabs popup: `web-extension/keys.js` (the keys in every Web window and frame, `tab-key`, `tab-move`, `tab-up`,
+  `tab-pick`, `tab-cancel`; draws `tabs-popup` in the top frame), `web-extension/tabswitch.js` (loaded by
+  `background.js` with `importScripts`: the order in session storage `tabsUsed`, the popup's state, `TABS_QUICK_MS` 150
+  before it shows, the colours resolved from `colours.css` for the person's look, then `activate` as a click on the row).
+  `step` (the old Ctrl+Tab) is still taken but no key sends it.
+- The Desk's keys from the kiosk browser: `consent-extension/desk-keys.js` (every frame, document start: tells the press
+  and the release; takes the arrows, Enter and Esc only while armed and while the Desk takes words),
+  `consent-extension/background.js` (`deskKeysMessage`, `deskKeyFromWeb`; armed at most `DESK_KEYS_ARMED_MS` 10 s; every
+  frame told `desk-keys-armed`), `consent-extension/desk-link.js` (posts `{source: 'thinclient', type: 'key', key}` to
+  the Desk's own window only when its hello's `can` has `keys-1228`; tells the background `desk-can`).
+- From the Web window: `keys.js` asks `ctrl-up` when Ctrl is let go there after Ctrl+\` -> `background.js` `st.up` ->
+  the strip's eighth title word (`tabs.js`) -> `tcwindow.py` (`STRIP_TITLE`, `take_ctrl_up`, `on_ctrl_up`, after
+  `on_switch`) -> `thinclient-web-ctl` (`ctrl_up`; `switch_to_desk` also tells `app-next`; `DeskKeys`, the request
+  `keys`: one JSON line per key, a ping every `KEYS_PING_SECONDS` 20, at most `KEYS_LISTENERS_MAX` 4 listeners) ->
+  `thinclient-consent-host` (`keys_from_web`, retried every `KEYS_RETRY_SECONDS` 5; `desk-key`; `CAN` has `keys-1228`)
+  -> the consent extension -> the Desk.
+- What the Desk page must accept (sent to the Desk's window, 28 December 2026): on its own window, from its own origin,
+  `{source: 'thinclient', type: 'key', key}` with key `ctrl-up`, `app-next`, `left`, `right`, `up`, `down`, `enter`,
+  `cancel`; it announces `keys-1228` in its hello's `can`, and reads `keys-1228` in `thinclientInfo.can`. With it, the
+  rise of `/web/status` `switched` that follows an `app-next` is not a second press.
+- Tests: `tests/test_thinclient_keys_1228.py`; `tests/test_thinclient_web.py` (`WebKeys`).
+- Not tested: a real keyboard on a real thin client (that Chromium delivers the Ctrl release to the window that got the
+  keyboard with Ctrl held, and in which order the Web window's release and its hiding arrive).
+
+**Setup checklist.** Nothing to set: no setting (the numbers above are constants of the key handling).

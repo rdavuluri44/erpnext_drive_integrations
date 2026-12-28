@@ -12,6 +12,8 @@
 // last allowed address typed in the + tab +N (thinclient-web-ctl opens it as that tab's window, once per SEQ), or "-".
 // The + at the end of the row opens such a tab; while it has no window of its own, this page draws its address box, or
 // our page for a refused address (blocked.js), below the row. ACTIVE may be "+N".
+// 28 December 2026: then UP: how many times Ctrl was let go in a Web window after Ctrl+` (keys.js), or "-":
+// thinclient-web-ctl tells the Desk once per new number.
 // tcwindow believes this title only from this window (found by its app id, which a site cannot take).
 // Written with AI assistance (Claude).
 (() => {
@@ -53,7 +55,8 @@
     // the two long words together stay well under 4 KB (review, 27 December 2026): a typed address waits while a long
     // Desk address is asked for (both are cleared after a few seconds)
     const both = desk.length + addr.length > TITLE_LONG_MAX;
-    const text = `tcweb-tabs ${st.active || '-'} ${h} ${open} ${desk} ${sw} ${both ? '-' : addr}`;
+    const up = Number.isInteger(st.up) && st.up > 0 ? String(st.up) : '-';   // Ctrl let go after Ctrl+` (28 Dec 2026)
+    const text = `tcweb-tabs ${st.active || '-'} ${h} ${open} ${desk} ${sw} ${both ? '-' : addr} ${up}`;
     if (document.title !== text) document.title = text;
   }
 
