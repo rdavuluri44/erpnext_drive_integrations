@@ -19,6 +19,7 @@ read.
 | `tc-round.sh` | The entry: `image`, `build`, `addon`, `quick`, `full`, `run`, `results`, `list`, `clean`, `install-timer` |
 | `tccases.py` | The cases and their runner (places, resource check, results) |
 | `tcbrowser.py`, `tcbrowser_pc.py` | The browser case (the Web app's window, "Browser"): the case on the build machine, and its helper copied into the started PC (the stand-in sites and Desk, DevTools, the sites' key recording) |
+| `tcend_try.py`, `tcend_pc.py`, `tcend_layer.py` | A try, not a round case (items 177-177c, step 1): one virtual PC kept on between commands, a personal browser as `thinclient-profile-ctl` starts it (no ERP, no filter), and a prototype of the red "End" as our own layer-shell surface, to see where it can live in the tab row |
 | `tcpc.py` | One virtual PC: QEMU in the tools container, the test add-on laid on before every power-on, its monitor, console, test shell, screenshots |
 | `tclib.py` | The pure parts: settings, results lines, locks, firmware variables, GRUB environment, console waits, screen reading |
 | `tcdisk.sh` | Throwaway disks (blank, stand-in Windows, old BIOS Windows, office desktop with GRUB, installed thin client, old stick) |
