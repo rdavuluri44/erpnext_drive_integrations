@@ -40,6 +40,19 @@ SHELL_MARK = 'Started singletest-shell'             # the test shell (the test a
 ADDON_FILE = 'tc-test-addon.img'                    # in the version folder (test_addon.ADDON_NAME; a test checks)
 DESKTOP_ADDON = '/tc-test-addon.img'                # on an office desktop's TC_DATA, next to its slots
 DESKTOP_INITRD = re.compile(r'initrd (/\$tc\w+/initrd\.img)(?! /tc-test-addon\.img)')
+# The "hp" profile (28 December 2026: a stick that hung at its start screen on a laptop with Windows beside it, while
+# every virtual PC of the rounds started): a virtual PC shaped like such a laptop, as far as QEMU goes.
+#   - no serial port at ttyS0 (the laptop has none; a stick's line names console=ttyS0, so /dev/console is a port
+#     with no chip behind it); the test shell stays on ttyS1 (COM2) when the add-on is laid on;
+#   - the hardware clock in local time, as Windows keeps it (India, +05:30; a POSIX zone, so no zone files needed);
+#   - the panel's size (1920x1080) on the standard VGA card, with EDID; Secure Boot, a TPM 2.0, a PS/2 keyboard (QEMU's
+#     q35 default), the stick on USB and a disk with Windows' partitions (tcdisk.sh "win") as every UEFI case has.
+# Read from the screen only: a case on this profile has no serial log to wait on.
+# What QEMU cannot be: Intel graphics (i915 taking over from the firmware's screen during the start-up image), the
+# laptop's own firmware and TPM, its I2C touchpad, its Wi-Fi, a real USB stick's speed.
+PROFILES = ('', 'hp')
+HP_TZ = 'IST-5:30'
+HP_PANEL = (1920, 1080)
 
 
 def log(msg):
@@ -109,6 +122,8 @@ class PC:
         self.factor = 1.0   # TC_DEADLINE_FACTOR: every deadline stretched on a loaded machine
         self.addon = 'on'   # 'on': the test add-on laid on before every power-on; 'off': taken off (release state)
         self.heads = 1      # monitors the graphics can drive (2: virtio-vga with two outputs, as a desks PC needs)
+        self.profile = ''   # '' the rounds' usual virtual PC; 'hp': shaped like a laptop with Windows beside it
+        self.addon_file = ''   # another add-on file of the version folder (e.g. one built --no-software-render)
         self.addon_report = ''
         self.note = log     # where the add-on's line goes (tccases: the case's own log)
 
@@ -123,7 +138,9 @@ class PC:
         stamp = time.strftime('%m%dT%H%M%S', time.gmtime())
         p = self.box.inner('start', json.dumps({'run': self.name, 'fw': self.fw, 'boot': self.boot, 'disk': self.disk,
                                                 'extra': self.extra, 'mem': self.memory_mb, 'cpus': self.cpus,
-                                                'stamp': stamp, 'addon': self.addon, 'heads': self.heads}), timeout=300)
+                                                'stamp': stamp, 'addon': self.addon, 'heads': self.heads,
+                                                'profile': self.profile, 'addon_file': self.addon_file}),
+                           timeout=300)
         self.addon_report = '; '.join(line for line in p.stdout.splitlines() if line.startswith('test add-on'))
         if self.addon_report:
             self.note(self.addon_report)
@@ -132,7 +149,8 @@ class PC:
         self.mark = 0
         self.started = True
         self.started_at = time.time()
-        if self.fw == 'uefi':   # under load OVMF can miss the USB stick ("No bootable option"): reset, twice at most
+        if self.fw == 'uefi' and self.profile != 'hp':   # the hp profile has no serial log to read this from
+            # under load OVMF can miss the USB stick ("No bootable option"): reset, twice at most
             for attempt in (1, 2):
                 got = self.console.wait(r'BdsDxe: starting|No bootable option', 60, since=self.mark)
                 if not got or 'No bootable option' not in got:
@@ -144,6 +162,15 @@ class PC:
 
     def alive(self):
         return self.box.inner('alive', self.name, check=False).returncode == 0
+
+    def power_key(self, deadline=120):
+        """The power key, as a person turns the PC off (ACPI); True when the PC turned itself off within deadline.
+        Then, or when it did not, QEMU is stopped as off() does."""
+        with contextlib.suppress(OSError, RuntimeError):
+            self.hmp('system_powerdown')
+        gone = tclib.wait_for(lambda: not self.alive(), deadline * self.factor, every=1.0) is True
+        self.off()
+        return gone
 
     def off(self, deadline=60):
         """Quit QEMU and wait until its process is gone (only then are its disks and firmware file read)."""
@@ -536,7 +563,9 @@ def xbootldr_addon(ta, part, mode, addon):
 
 def inner_addon(spec, drives):
     """Before a power-on: the add-on on (or off) every disk of the PC that holds thin-client boot lines."""
-    src = '/new/' + ADDON_FILE
+    # addon_file: another add-on of the version folder in its place (one built --no-software-render: the kiosk then
+    # takes the renderer it finds, as on a real PC, instead of the software one the usual add-on sets)
+    src = '/new/' + os.path.basename(spec.get('addon_file') or ADDON_FILE)
     if not os.path.exists(src):
         print('test add-on: none in this version folder (nothing laid on)')
         return
@@ -600,16 +629,39 @@ def inner_start(spec):
     for f in (f'/w/run/{run}.mon', f'/w/run/{run}.sh', f'/w/run/{run}.qmp'):
         if os.path.exists(f):
             os.unlink(f)
-    heads = int(spec.get('heads') or 1)
-    gfx = ['-vga', 'none', '-device', f'virtio-vga,id=video0,max_outputs={heads}'] if heads > 1 else ['-vga', 'std']
-    args += ['-netdev', 'user,id=n0,restrict=on', '-device', 'e1000,netdev=n0'] + gfx + ['-display', 'none',
-             '-serial', f'file:{logf}', '-serial', f'unix:/w/run/{run}.sh,server=on,wait=off',
+    shape, zone = profile_args(spec, logf)
+    args += ['-netdev', 'user,id=n0,restrict=on', '-device', 'e1000,netdev=n0'] + shape + ['-display', 'none',
              '-monitor', f'unix:/w/run/{run}.mon,server=on,wait=off',
              # QMP: keys pressed and let go one by one (a held Ctrl), and clicks at a place (the browser case)
              '-qmp', f'unix:/w/run/{run}.qmp,server=on,wait=off', '-pidfile', f'/w/run/{run}.pid', '-daemonize',
              '-name', run]
-    subprocess.run(args, check=True)
-    print(f'{run} started ({fw}, from {boot}, disk {disk}, extra {extra}, {spec.get("mem", 2048)} MB)')
+    if zone:   # QEMU reads its local time (-rtc base=localtime) from TZ
+        subprocess.run(['env', f'TZ={zone}'] + args, check=True)
+    else:
+        subprocess.run(args, check=True)
+    print(f'{run} started ({fw}, from {boot}, disk {disk}, extra {extra}, {spec.get("mem", 2048)} MB'
+          + (f', profile {spec["profile"]}' if spec.get('profile') else '') + ')')
+
+
+def profile_args(spec, logf):
+    """(QEMU arguments for the screen, the serial ports and the clock; the time zone QEMU runs in, or '') for the PC's
+    profile. The usual PC: the serial console in logf (ttyS0) and the test shell (ttyS1), the clock in UTC. The hp
+    profile (PROFILES): no port at ttyS0, the test shell alone at ttyS1, the clock in local time, the panel's size."""
+    run = spec['run']
+    heads = int(spec.get('heads') or 1)
+    shell = f'/w/run/{run}.sh'
+    hp = spec.get('profile') == 'hp'
+    if heads > 1:
+        gfx = ['-vga', 'none', '-device', f'virtio-vga,id=video0,max_outputs={heads}']
+    elif hp:
+        gfx = ['-vga', 'none', '-device', f'VGA,id=video0,edid=on,xres={HP_PANEL[0]},yres={HP_PANEL[1]}']
+    else:
+        gfx = ['-vga', 'std']
+    if hp:
+        return gfx + ['-serial', 'none', '-chardev', f'socket,id=tcshell,path={shell},server=on,wait=off',
+                      '-device', 'isa-serial,chardev=tcshell,index=1',
+                      '-rtc', 'base=localtime,clock=host'], HP_TZ
+    return gfx + ['-serial', f'file:{logf}', '-serial', f'unix:{shell},server=on,wait=off'], ''
 
 
 def inner_vars(run, action, rest):

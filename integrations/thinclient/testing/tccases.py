@@ -92,6 +92,8 @@ SCREEN = {
     'update_done': ('The new version starts', 'rootfs/usr/local/sbin/thinclient-menu'),
     'reset_word': ('(capital letters) to go ahead', 'rootfs/usr/local/sbin/thinclient-reset'),
     'reset_done': ('Done. The PC restarts now', 'rootfs/usr/local/sbin/thinclient-reset'),
+    # a stick's start screen (P313): still on the screen at the deadline of an untouched start = the start hung there
+    'start_line': ('Starting the thin client', 'rootfs/usr/local/sbin/thinclient-start-key'),
 }
 # The erase and install prompts (most advanced first): what to type, or a state word.
 PROMPTS = [('takeout', r'take the stick out', None), ('notdone', r'not done', None), ('done', r'^done\.', None),
@@ -798,6 +800,81 @@ def nokey(run, case):
 
 def q3_nokey_disk(run, case='q3-nokey-disk'):
     nokey(run, case)
+
+
+# ---------------------------------------------------------------------------------------------------- untouched starts
+# 28 December 2026: a stick started with no key at all hung at its start screen on a laptop with Windows beside it,
+# while every round passed: the rounds' sticks always started on a PC with a serial port, a UTC clock, a blank disk
+# and only once. Here the stick starts untouched on the hp profile (tcpc.PROFILES: no serial port at ttyS0, the clock
+# in local time, a disk with Windows' partitions, the panel's size), again and again on the same stick (its vault made
+# at the first start, used at the later ones, as at a person's desk), turned off by the power key and once by cutting
+# the power. Every result is read from the screen: the page must show within UNTOUCHED_DEADLINE s of each power-on.
+UNTOUCHED_DEADLINE = 300   # s from power-on to the page (the laptop took 47 s; a virtual PC on a busy machine is slower)
+UNTOUCHED_STARTS = {'untouched': 3, 'untouched-many': 10, 'untouched-release': 2, 'untouched-gpu': 2}
+UNTOUCHED_GPU_ADDON = 'tc-test-addon-gpu.img'   # test_addon.py build ... --no-software-render, in the version folder
+
+
+def untouched_plan(starts):
+    """How each start ends: 'key' (the power key, as a person turns the PC off) or 'cut' (the power cut, as a stick
+    pulled or a battery run flat); the second start of three or more ends with the cut, so the next start follows a
+    start that never shut down."""
+    return ['cut' if i == 1 and starts >= 3 else 'key' for i in range(starts)]
+
+
+def untouched_verdict(results):
+    """(status, detail) from [(start number, seconds or None, what the screen showed at the end)]."""
+    hung = [r for r in results if r[1] is None]
+    parts = [f'start {n}: ' + (f'page in {secs} s' if secs is not None else f'NO PAGE ({seen})') for n, secs, seen in
+             results]
+    return (FAIL if hung or not results else PASS), '; '.join(parts)
+
+
+def untouched(run, case):
+    """A stick started with no key, UNTOUCHED_STARTS[case] times on the same stick, on the hp profile, read from the
+    screen only. untouched-release: the add-on taken off, the release files alone. A stick whose list is signed with
+    the production key (a release stick in the version folder) starts; a test stick is refused by design (addon-off
+    checks that), read from the screen as "not run: a test stick". untouched-gpu: the add-on built
+    --no-software-render (the kiosk's renderer not forced to software)."""
+    starts = UNTOUCHED_STARTS[case]
+    if case == 'untouched-release' and run.addon:
+        # a test build's stick: its list is signed with the test key, which only the add-on brings
+        raise tclib.NotRun('a test stick: without its add-on the release image refuses it by design (addon-off); '
+                           'this case runs on a version folder whose stick is signed with the production key')
+    if case == 'untouched-gpu' and not os.path.isfile(os.path.join(run.version_dir, UNTOUCHED_GPU_ADDON)):
+        raise tclib.NotRun(f'no {UNTOUCHED_GPU_ADDON} in the version folder (test_addon.py build '
+                           '--no-software-render)')
+    p = _pc(run, case, 'uefi', 'stick', 'win')
+    p.profile = 'hp'
+    if case == 'untouched-release':
+        p.addon = 'off'
+    if case == 'untouched-gpu':
+        p.addon_file = UNTOUCHED_GPU_ADDON
+    page, line = SCREEN['first_start'][0], SCREEN['start_line'][0]
+    results = []
+    try:
+        for n, end in enumerate(untouched_plan(starts), 1):
+            p.start()
+            t0 = time.monotonic()
+            got = p.wait_screen_any([page], UNTOUCHED_DEADLINE, f'start{n}', every=5.0)
+            secs = round(time.monotonic() - t0) if got else None
+            seen = ''
+            if not got:
+                text = p.read_screen(f'start{n}-end')
+                seen = ('the start screen still shown' if tclib.ocr_match(text, [line])[0]
+                        else ('screen: ' + ' '.join(text.split())[:80]) if text.strip() else 'an empty screen')
+            results.append((n, secs, seen))
+            p.say(f'start {n}: ' + (f'page in {secs} s' if got else f'no page in {UNTOUCHED_DEADLINE} s ({seen})')
+                  + f'; then the {"power key" if end == "key" else "power cut"}')
+            if end == 'key':
+                if not p.power_key():
+                    p.say(f'start {n}: the power key did not turn it off in time; the power was cut')
+            else:
+                p.off()
+    finally:
+        if p.alive():
+            p.off()
+    status, detail = untouched_verdict(results)
+    run.result(case, status, f'hp profile, {starts} start(s): {detail} (shots/{case}-startN.png)')
 
 
 def early(run, case):
@@ -1843,6 +1920,7 @@ CASES = {
     'addon-off': (addon_off, NEED),
     'nokey-stick': (nokey, NEED),
     'nokey-disk': (nokey, NEED),
+    **{c: (untouched, NEED) for c in UNTOUCHED_STARTS},
     **{f'menu-{c}': (menu, NEED) for c in MENU_CASES},
     **{c: (early, NEED) for c in ('early-stick-uefi', 'early-stick-bios', 'early-disk-uefi', 'early-disk-bios')},
     'journal-disk': (journal, NEED),
@@ -1874,7 +1952,8 @@ CASES = {
 OWN_MEMORY = {'browser': tcbrowser.MEMORY_MB}
 # The names the tier table uses (tiers.json "cases"), as groups of the cases above.
 GROUPS = {
-    'quick': ['q1-stick-start', 'q2-menu-uefi', 'q3-nokey-disk'],
+    'quick': ['q1-stick-start', 'q2-menu-uefi', 'q3-nokey-disk', 'untouched'],
+    'untouchedfull': ['untouched-many', 'untouched-release', 'untouched-gpu'],
     'menu': [f'menu-{c}' for c in MENU_CASES] + ['nokey-stick', 'nokey-disk'],
     'early': ['early-stick-uefi', 'early-stick-bios', 'early-disk-uefi', 'early-disk-bios'],
     'journal': ['journal-disk', 'journal-stick'],
@@ -1897,7 +1976,7 @@ GROUPS = {
     'usbblock': ['usb-block'],
     'browser': ['browser'],
 }
-FULL_ORDER = ['menu', 'early', 'journal', 'update', 'resetold', 'bootscreen', 'snakeoil', 'usbblock', 'installfull', 'biosinstall',
+FULL_ORDER = ['untouchedfull', 'menu', 'early', 'journal', 'update', 'resetold', 'bootscreen', 'snakeoil', 'usbblock', 'installfull', 'biosinstall',
               'eraseheading', 'eraseabort', 'texts', 'grub', 'owndev', 'addonoff', 'browser', 'desk', 'deskwin', 'hpc',
               'windows']
 
@@ -1924,6 +2003,7 @@ DEFAULT_SECS = {
     'menu-disk-nostick': 160, 'menu-disk-stickin': 50, 'menu-stick-blank': 55, 'menu-stick-windows': 58,
     'menu-stick-tc-newer': 58, 'menu-stick-tc-same': 55, 'menu-bios-stick-blank': 43, 'menu-bios-stick-mbrwin': 43,
     'menu-bios-disk': 38, 'nokey-stick': 64, 'nokey-disk': 67,
+    'untouched': 300, 'untouched-many': 1000, 'untouched-release': 200, 'untouched-gpu': 200,   # estimates (28 Dec)
     'early-stick-uefi': 135, 'early-stick-bios': 195, 'early-disk-uefi': 233, 'early-disk-bios': 275,
     'journal-disk': 284, 'journal-stick': 235, 'update': 372, 'install-full': 119, 'bios-install-title': 71,
     'erase-uefi-heading': 165, 'erase-abort': 100, 'install-texts': 66, 'erase-bios': 147,
@@ -2014,7 +2094,7 @@ def quick_cases(base=None, head='HEAD', extra=None):
         import tiers
         d = tiers.decide(tiers.changed_files(base, head, cwd=os.path.join(MODULE, '..', '..')), tiers.load())
         print(f"tier: {d['tier']}; rows: {', '.join(d['rows']) or '-'}", flush=True)
-        names += [c for c in d['cases'] if c not in ('q1-stick-start', 'q2-menu-uefi', 'q3-nokey-disk', 'full')]
+        names += [c for c in d['cases'] if c not in GROUPS['quick'] + ['full']]
         if d['tier'] in ('full', 'full+release', 'base+full'):
             print('the table asks for the full round: the quick check alone does not clear this change', flush=True)
     names += list(extra or [])

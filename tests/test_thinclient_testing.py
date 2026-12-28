@@ -73,13 +73,14 @@ class TiersTest(unittest.TestCase):
         self.assertEqual(d('README.md')['tier'], 'none')
         menu = d('integrations/thinclient/rootfs/usr/local/sbin/thinclient-menu')
         self.assertEqual(menu['tier'], 'quick')
-        self.assertEqual(menu['cases'], ['q1-stick-start', 'q2-menu-uefi', 'q3-nokey-disk', 'menu', 'grub'])
+        self.assertEqual(menu['cases'],
+                         ['q1-stick-start', 'q2-menu-uefi', 'q3-nokey-disk', 'untouched', 'menu', 'grub'])
         self.assertIn('windows', d('integrations/thinclient/windows/install-thinclient.ps1')['cases'])
         self.assertIn('installfull', d('integrations/thinclient/linux/install-thinclient.sh')['cases'])
         self.assertEqual(d('integrations/thinclient/rootfs/usr/local/sbin/thinclient-journal')['cases'][-1],
                          'journal')
         self.assertEqual(d('integrations/thinclient/rootfs/usr/local/sbin/thinclient-printers')['cases'],
-                         ['q1-stick-start', 'q2-menu-uefi', 'q3-nokey-disk'])
+                         ['q1-stick-start', 'q2-menu-uefi', 'q3-nokey-disk', 'untouched'])
         self.assertEqual(d('integrations/thinclient/rootfs/usr/local/lib/thinclient/tc-verify-slot')['tier'],
                          'full+release')
         self.assertEqual(d('integrations/thinclient/rootfs/usr/lib/live/boot/0031-thinclient-verify')['tier'],
@@ -434,7 +435,7 @@ class CasesTest(unittest.TestCase):
         self.assertEqual(tccases.line_number(text, t['UPDATE'], known), 4)
 
     def test_groups(self):
-        self.assertEqual(tccases.expand(['quick']), ['q1-stick-start', 'q2-menu-uefi', 'q3-nokey-disk'])
+        self.assertEqual(tccases.expand(['quick']), ['q1-stick-start', 'q2-menu-uefi', 'q3-nokey-disk', 'untouched'])
         self.assertEqual(len(tccases.expand(tccases.FULL_ORDER)), len(set(tccases.expand(tccases.FULL_ORDER))))
         with self.assertRaises(SystemExit):
             tccases.expand(['nonsense'])
@@ -577,6 +578,57 @@ class CasesTest(unittest.TestCase):
         for text in (tccases.DESKWIN_SYSTEM, tccases.DESKWIN_PROBE.format(accel='kvm')):
             self.assertIn('k=/run/thinclient/host/system/vmlinuz; [ -e $k ] || k=/run/live/medium/vmlinuz;', text)
         self.assertIn('-kernel $k ', tccases.DESKWIN_PROBE)
+
+    def test_untouched_starts_are_in_every_round(self):
+        # 28 December 2026: a stick started with no key hung on a laptop while every round passed
+        self.assertIn('untouched', tccases.expand(['quick']))
+        self.assertEqual(tiers.load()['quick_cases'], tccases.GROUPS['quick'])
+        full = tccases.expand(tccases.FULL_ORDER)
+        for case in ('untouched-many', 'untouched-release', 'untouched-gpu'):
+            self.assertIn(case, full)
+        self.assertEqual(tccases.UNTOUCHED_STARTS['untouched'], 3)
+        self.assertEqual(tccases.UNTOUCHED_STARTS['untouched-many'], 10)
+        for case in tccases.UNTOUCHED_STARTS:
+            self.assertIs(tccases.CASES[case][0], tccases.untouched)
+            self.assertIn(case, tccases.DEFAULT_SECS)
+        # the quick check never adds a quick case twice when the tier table also names it
+        self.assertEqual(tccases.quick_cases(extra=['untouched']).count('untouched'), 1)
+
+    def test_untouched_plan_cuts_the_power_once(self):
+        self.assertEqual(tccases.untouched_plan(1), ['key'])
+        self.assertEqual(tccases.untouched_plan(2), ['key', 'key'])
+        self.assertEqual(tccases.untouched_plan(3), ['key', 'cut', 'key'])
+        plan = tccases.untouched_plan(10)
+        self.assertEqual((plan.count('cut'), plan[1], plan[-1]), (1, 'cut', 'key'))
+
+    def test_untouched_verdict(self):
+        self.assertEqual(tccases.untouched_verdict([(1, 52, ''), (2, 48, '')]),
+                         (tccases.PASS, 'start 1: page in 52 s; start 2: page in 48 s'))
+        status, detail = tccases.untouched_verdict([(1, 52, ''), (2, None, 'the start screen still shown')])
+        self.assertEqual(status, tccases.FAIL)
+        self.assertIn('start 2: NO PAGE (the start screen still shown)', detail)
+        self.assertEqual(tccases.untouched_verdict([])[0], tccases.FAIL)
+
+    def test_untouched_texts_are_the_codes_own(self):
+        self.assertEqual(tccases.SCREEN['start_line'][0], 'Starting the thin client')
+        self.assertEqual(tccases.SCREEN['first_start'][0], 'Set up this Universal Client')
+
+    def test_untouched_release_on_a_test_stick_is_not_run(self):
+        run = self.run_with()
+        run.addon = True
+        with self.assertRaises(tclib.NotRun):
+            tccases.untouched(run, 'untouched-release')
+
+    def test_untouched_gpu_without_its_addon_is_not_run(self):
+        run = self.run_with()
+        with self.assertRaises(tclib.NotRun):
+            tccases.untouched(run, 'untouched-gpu')
+
+    def test_settings_reach_an_untouched_pc(self):
+        run = self.run_with()
+        p = run.pc('untouched', 'untouched', 'uefi', 'stick', '-')
+        p.profile, p.addon_file = 'hp', 'tc-test-addon-gpu.img'
+        self.assertEqual((p.pc.profile, p.pc.addon_file), ('hp', 'tc-test-addon-gpu.img'))
 
     def test_addon_off_is_in_the_full_round_and_needs_the_addon(self):
         self.assertIn('addon-off', tccases.expand(tccases.FULL_ORDER))
@@ -758,6 +810,40 @@ class CasesTest(unittest.TestCase):
         self.assertFalse(run.release_unchanged())
         lines = [ln.split('\t')[1:3] for ln in Path(run.results).read_text().splitlines()]
         self.assertEqual(lines, [['release-unchanged', 'PASS'], ['release-unchanged', 'FAIL']])
+
+
+@unittest.skipUnless(HAVE_FCNTL, 'Linux only')
+class ProfileTest(unittest.TestCase):
+    """The virtual PC's shape (tcpc.profile_args): the usual PC and the hp profile (28 December 2026)."""
+
+    def setUp(self):
+        import tcpc
+        self.tcpc = tcpc
+
+    def test_usual_pc(self):
+        args, zone = self.tcpc.profile_args({'run': 'r1'}, '/w/logs/r1.log')
+        self.assertEqual(zone, '')
+        self.assertEqual(args[:2], ['-vga', 'std'])
+        self.assertIn('file:/w/logs/r1.log', args)
+        self.assertIn('unix:/w/run/r1.sh,server=on,wait=off', args)
+        self.assertNotIn('-rtc', args)
+
+    def test_hp_profile(self):
+        args, zone = self.tcpc.profile_args({'run': 'r1', 'profile': 'hp'}, '/w/logs/r1.log')
+        joined = ' '.join(args)
+        self.assertEqual(zone, 'IST-5:30')                        # Windows' local time, no zone files needed
+        self.assertIn('-serial none', joined)                       # no port at ttyS0, as on the laptop
+        self.assertIn('isa-serial,chardev=tcshell,index=1', joined)  # the test shell stays at ttyS1
+        self.assertIn('-rtc base=localtime,clock=host', joined)
+        self.assertIn('VGA,id=video0,edid=on,xres=1920,yres=1080', joined)
+        self.assertNotIn('/w/logs/r1.log', joined)                  # no serial log to wait on
+
+    def test_two_monitors_keep_their_card(self):
+        args, _ = self.tcpc.profile_args({'run': 'r1', 'profile': 'hp', 'heads': 2}, '/l')
+        self.assertIn('virtio-vga,id=video0,max_outputs=2', ' '.join(args))
+
+    def test_profiles(self):
+        self.assertEqual(self.tcpc.PROFILES, ('', 'hp'))
 
 
 class ScriptsTest(unittest.TestCase):

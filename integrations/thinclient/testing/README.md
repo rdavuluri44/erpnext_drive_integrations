@@ -75,14 +75,36 @@ It builds **once**, with `TC_PROFILE`, then:
 tested set once more (result line `release-unchanged`). A version folder without `tc-test-addon.img` (built before
 build once) is used as it is: nothing is laid on.
 
-### The quick check (about 10 minutes, two virtual PCs at a time)
+### The quick check (about 15 minutes, two virtual PCs at a time)
 
 | Case | What it shows |
 |---|---|
 | `q1-stick-start` | The stick on a blank UEFI PC: the console says "verified VERSION" and "TEST start: test add-on loaded", the first-start page starts, no menu; the screen shows the first-start page |
 | `q2-menu-uefi` | The start-up menu on UEFI: the stick's start screen ("Press Space for the start menu", P313), Space, then our menu with the agreed lines |
 | `q3-nokey-disk` | The installed thin client started from its disk with no key: no menu, a normal start |
+| `untouched` | The stick started with no key at all, three times on the same stick, on the `hp` profile (below): each start must show the first-start page on the screen within 300 s; the first start ends with the power key, the second with the power cut, the third with the power key. Read from the screen only |
 | Q4 | The cases the tier table adds for the files touched (`--base`/`--head`), e.g. the menu cases, the journal, the Windows PC |
+
+### Untouched starts on a PC like a laptop with Windows (`hp` profile; 28 December 2026)
+
+A stick started with no key at all hung at its start screen on a laptop with Windows beside it, while every round
+passed. The rounds' sticks started on a PC with a serial port, a clock in UTC, a blank disk, and only once. The `hp`
+profile (`tcpc.PROFILES`) is that kind of laptop as far as QEMU goes: no serial port at ttyS0 (the stick's line names
+`console=ttyS0`, so the kernel's console is a port with no chip behind it, as there), the test shell alone at ttyS1, the
+hardware clock in local time as Windows keeps it (+05:30), a disk with Windows' partitions (`tcdisk.sh win`), the
+panel's 1920x1080 on the standard VGA card, Secure Boot, a TPM 2.0, a PS/2 keyboard, the stick on USB. Its cases read
+the screen only.
+
+| Case | Round | What it shows |
+|---|---|---|
+| `untouched` | quick and full | 3 untouched starts on the same stick (power key, power cut, power key): the page each time |
+| `untouched-many` | full | 10 untouched starts on the same stick, the second ended by the power cut |
+| `untouched-release` | full | 2 untouched starts with the add-on taken off: the release files alone. Not run on a test stick (its list is signed with the test key, which only the add-on brings; `addon-off` checks that refusal); runs on a version folder whose stick is signed with the production key |
+| `untouched-gpu` | full | 2 untouched starts with `tc-test-addon-gpu.img` in place of the usual add-on (`test_addon.py build --no-software-render`): the kiosk's renderer is not forced to software. Not run without that file |
+
+What QEMU cannot be: Intel graphics (on the laptop i915 takes over from the firmware's screen while the start-up image
+runs), the laptop's own firmware, TPM, I2C touchpad and Wi-Fi, an enrolled PC (the virtual PC has no server to enrol
+at, so it stops at the first-start page, not the sign-in page), and a real USB stick's speed.
 
 ### The full round
 
