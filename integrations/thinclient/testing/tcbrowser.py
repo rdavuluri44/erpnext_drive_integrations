@@ -92,8 +92,10 @@ MARK_STRENGTH = 1                                   # picture B: starting streng
 MARK_OPACITY_1 = 0.07
 # Ctrl+F's find bar is Chromium's own, outside the page, and the screen reading never read its small grey "1/1"
 # (round 20261224-83990ca: FAIL while the shot showed the bar, the word and "1/1"). Read through the page instead: the
-# open bar holds the keyboard (the page loses its focus and gets none of the word's keys), and Esc gives the keyboard
-# back with the found word selected (Chromium keeps the active match as the selection; the round's find2 shots show it)
+# open bar holds the keyboard (the page gets none of the word's keys), and Esc gives the keyboard back with the found
+# word selected (Chromium keeps the active match as the selection; the round's find2 shots show it). The page is read
+# only before Ctrl+F and after Esc: a DevTools reading while the bar is open makes Chromium drop that selection (round
+# 20261224-39b87bb: "after Esc the page's selection is ''"; the same PC with no reading in between: the word selected).
 FIND_STATE = '({focus: document.hasFocus(), sel: String(getSelection() || "")})'
 FIND_CLEAR = 'getSelection().removeAllRanges(); document.hasFocus()'
 PRINT_PREVIEW = r'Destination|Save as PDF|Print preview|Pages per sheet'
@@ -269,20 +271,19 @@ def word_keys(evs, word):
             and not e.get('ctrl') and (e.get('key') or '').lower() in letters]
 
 
-def find_verdict(word, before, opened, closed, typed):
-    """Ctrl+F's find bar from the page's side (FIND_STATE before Ctrl+F, after the word, after Esc; typed: the word's
-    keys the page got meanwhile): (status, detail). Open: the page lost the keyboard and got none of the word; closed
-    after Esc: the page has the keyboard again with the word selected (the bar found it)."""
-    before, opened, closed = before or {}, opened or {}, closed or {}
+def find_verdict(word, before, closed, typed):
+    """Ctrl+F's find bar from the page's side (FIND_STATE before Ctrl+F and after Esc, never while the bar is open;
+    typed: the word's keys the page got meanwhile): (status, detail). Open: the page had the keyboard and got none of
+    the word; closed after Esc: the page has the keyboard again with the word selected (the bar found it)."""
+    before, closed = before or {}, closed or {}
     if before.get('focus') is not True:
         return LOOK, f'the page did not have the keyboard before Ctrl+F ({before}): the find bar cannot be read'
-    shown = opened.get('focus') is False and not typed
+    shown = not typed
     found = closed.get('sel') == word
     gone = closed.get('focus') is True
     why = []
     if not shown:
-        why.append('find bar not open after Ctrl+F and the word: ' +
-                   (f"the page got the keys {''.join(typed)}" if typed else 'the page kept the keyboard'))
+        why.append(f"find bar not open after Ctrl+F and the word: the page got the keys {''.join(typed)}")
     if not found:
         why.append(f"the word was not found (after Esc the page's selection is {closed.get('sel')!r})")
     if not gone:
@@ -814,14 +815,13 @@ class Browser:
         time.sleep(1)
         p.type(word, enter=False)
         time.sleep(1)
-        opened = js(p, port, page, FIND_STATE)
-        p.shot(f'{lab}-find1')
+        p.shot(f'{lab}-find1')               # no reading of the page here (see FIND_STATE)
         evs, _ = events_since(p, m)
         p.key_events(['tap:esc'])
         time.sleep(1)
         closed = js(p, port, page, FIND_STATE)
         p.shot(f'{lab}-find2')
-        status, detail = find_verdict(word, before, opened, closed, word_keys(evs, word))
+        status, detail = find_verdict(word, before, closed, word_keys(evs, word))
         self.result(f'key {window} ctrl+f', status, detail + f' (shots/{self.case}-{lab}-find1.png, -find2.png)')
         # zoom: the page's devicePixelRatio
         dpr = 'window.devicePixelRatio'

@@ -238,35 +238,52 @@ class AnswerReadingTest(unittest.TestCase):
 
 
 class FindBarTest(unittest.TestCase):
-    """Ctrl+F's find bar read from the page's side (the screen reading never read its "1/1")."""
+    """Ctrl+F's find bar read from the page's side (the screen reading never read its "1/1"), before Ctrl+F and after
+    Esc only: a DevTools reading while the bar is open makes Chromium drop the found word's selection (round
+    20261224-39b87bb)."""
 
     def test_open_with_the_word_then_closed_after_esc(self):
         tcbrowser = harness('tcbrowser')
-        st, detail = tcbrowser.find_verdict('tcfindword', {'focus': True, 'sel': ''}, {'focus': False, 'sel': ''},
+        st, detail = tcbrowser.find_verdict('tcfindword', {'focus': True, 'sel': ''},
                                             {'focus': True, 'sel': 'tcfindword'}, [])
         self.assertEqual(st, tcbrowser.PASS, detail)
 
     def test_no_bar_the_page_got_the_word(self):
         tcbrowser = harness('tcbrowser')
         st, detail = tcbrowser.find_verdict('tcfindword', {'focus': True, 'sel': ''}, {'focus': True, 'sel': ''},
-                                            {'focus': True, 'sel': ''}, list('tcfindword'))
+                                            list('tcfindword'))
         self.assertEqual(st, tcbrowser.FAIL)
         self.assertIn('the page got the keys tcfindword', detail)
         self.assertIn('not found', detail)
 
     def test_the_bar_stays_after_esc(self):
         tcbrowser = harness('tcbrowser')
-        st, detail = tcbrowser.find_verdict('tcfindword', {'focus': True, 'sel': ''}, {'focus': False, 'sel': ''},
-                                            {'focus': False, 'sel': ''}, [])
+        st, detail = tcbrowser.find_verdict('tcfindword', {'focus': True, 'sel': ''}, {'focus': False, 'sel': ''}, [])
         self.assertEqual(st, tcbrowser.FAIL)
         self.assertIn('did not get the keyboard back', detail)
         self.assertNotIn('not open', detail)
 
     def test_a_page_without_the_keyboard_cannot_say(self):
         tcbrowser = harness('tcbrowser')
-        st, _ = tcbrowser.find_verdict('w', {'focus': False}, {'focus': False}, {'focus': True, 'sel': 'w'}, [])
+        st, _ = tcbrowser.find_verdict('w', {'focus': False}, {'focus': True, 'sel': 'w'}, [])
         self.assertEqual(st, tcbrowser.LOOK)
-        self.assertEqual(tcbrowser.find_verdict('w', None, None, None, [])[0], tcbrowser.LOOK)
+        self.assertEqual(tcbrowser.find_verdict('w', None, None, [])[0], tcbrowser.LOOK)
+
+    def test_the_page_is_not_read_while_the_bar_is_open(self):
+        source = (TESTING / 'tcbrowser.py').read_text(encoding='utf-8')
+        body = source[source.index('    def window_keys(self, window):'):]
+        between = body[body.index("'tap:f'"):body.index("['tap:esc']")]
+        self.assertNotIn('js(', between)
+
+    def test_the_second_page_is_reached_by_a_click_on_its_link(self):
+        # Chromium's history skips a page a script left without the person's click or key, so Back after a
+        # location.href from DevTools found nothing behind (round 20261224-39b87bb); a person clicks the link.
+        source = (TESTING / 'tcbrowser.py').read_text(encoding='utf-8')
+        body = source[source.index('    def buttons(self):'):source.index('    def narrow(self):')]
+        self.assertNotIn("location.href = ", body)
+        self.assertIn('NEXT_LINK', body)
+        self.assertIn("pcj(p, 'click', WEB_PORT, self.site_page(b)", body)
+        self.assertIn('id="next" href="/p2"', (TESTING / 'tcbrowser_pc.py').read_text(encoding='utf-8'))
 
     def test_the_words_keys_from_a_site_and_the_desk(self):
         tcbrowser = harness('tcbrowser')
