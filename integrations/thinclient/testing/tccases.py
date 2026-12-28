@@ -671,26 +671,31 @@ def q1_stick_start(run, case='q1-stick-start'):
 
 def addon_off(run, case='addon-off'):
     """Build once, the other side: the same test stick with the add-on taken off (the release files and the
-    test-signed list only). The production-keyed image must refuse the test key's list and start nothing: the key
-    line, the stick's stop line, no test shell."""
+    test-signed list only). The production-keyed image must refuse the test key's list and start nothing: the
+    refusal on the screen, the PC off by itself, no test shell. Read from the screen (28 December 2026): without the
+    add-on the boot lines are the release's, which has no serial console (serial_log off)."""
     if not run.addon:
         raise tclib.NotRun('no test add-on in this version folder (built before build once)')
     p = _pc(run, case, 'uefi', 'stick', 'blank')
     p.addon = 'off'
     p.start()
     try:
-        refused = p.wait(marker('refused_key'), 240)
-        stop = refused and p.wait(marker('neither'), 120)
-        time.sleep(20 * p.factor)   # a test shell would be up by now if anything had started
+        stop = p.wait_screen_any([SCREEN['refused'][0]], 240, 'refused', every=5.0)
+        t1, off = time.monotonic(), None
+        while stop and p.alive() and time.monotonic() - t1 < LATER_OFF_DEADLINE:
+            time.sleep(5)
+        if stop and not p.alive():
+            off = round(time.monotonic() - t1)
         shell = p.console.find(marker('shell'), p.mark)
         add = p.console.find(marker('addon'), p.mark)
-        run.result(case, PASS if refused and stop and not shell and not add else FAIL,
-                   f"add-on {p.addon_report or '?'}; console: "
-                   f"{'refused the test-signed list' if refused else 'no refusal line in 240 s'}; "
-                   f"{'stopped' if stop else 'no stop line'}; {'TEST SHELL STARTED' if shell else 'no test shell'}"
-                   f"{'; ADD-ON LOADED' if add else ''}")
+        run.result(case, PASS if stop and off is not None and not shell and not add else FAIL,
+                   f"add-on {p.addon_report or '?'}; screen: "
+                   f"{'the refusal shown' if stop else f'no refusal in 240 s (shots/{case}-refused.png)'}; "
+                   f"{f'off by itself after {off} s' if off is not None else 'not off by itself'}; "
+                   f"{'TEST SHELL STARTED' if shell else 'no test shell'}{'; ADD-ON LOADED' if add else ''}")
     finally:
-        p.off()
+        if p.alive():
+            p.off()
 
 
 def menu(run, case):
@@ -816,6 +821,44 @@ UNTOUCHED_STARTS = {'untouched': 3, 'untouched-many': 10, 'untouched-release': 2
 UNTOUCHED_GPU_ADDON = 'tc-test-addon-gpu.img'   # test_addon.py build ... --no-software-render, in the version folder
 
 
+def _sdboot():
+    """The thin client's own tcsdboot (base_cmdline: a line without what a start adds), loaded by its path."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        'tcsdboot_harness', os.path.join(MODULE, 'rootfs', 'usr', 'local', 'lib', 'thinclient', 'tcsdboot.py'))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def slot_lines(lines):
+    """{entry name: text} of the stick's systemd-boot lines that start a slot (ours, tc_slot=)."""
+    return {n: t for n, t in lines.get('entries', {}).items() if t.startswith('# thinclient-sdboot') and 'tc_slot=' in t}
+
+
+def line_problems(run, lines, addon=None):
+    """What is wrong with the stick's slot lines (boot_lines()) for an hp case (28 December 2026): their options must
+    be the release's own (the version folder's stick-cmdline.txt; never the test's serial console), and with addon
+    True or False the add-on's initrd line must be there or not. [] when all is right."""
+    sd = _sdboot()
+    with open(os.path.join(run.version_dir, 'stick-cmdline.txt'), encoding='utf-8') as handle:
+        own = sd.base_cmdline(handle.read())
+    ours = slot_lines(lines)
+    if not ours:
+        return ['no slot line on the stick']
+    bad = []
+    for name, text in sorted(ours.items()):
+        options = next((line[len('options '):] for line in text.splitlines() if line.startswith('options ')), '')
+        got = sd.base_cmdline(options)
+        if got != own:
+            more, less = sorted(set(got.split()) - set(own.split())), sorted(set(own.split()) - set(got.split()))
+            bad.append(f'{name}: not the release options (more: {" ".join(more) or "-"}; less: {" ".join(less) or "-"})')
+        has = 'tc-test-addon.img' in text
+        if addon is not None and has != addon:
+            bad.append(f'{name}: the add-on line {"still there" if has else "missing"}')
+    return bad
+
+
 def untouched_plan(starts):
     """How each start ends: 'key' (the power key, as a person turns the PC off) or 'cut' (the power cut, as a stick
     pulled or a battery run flat); the second start of three or more ends with the cut, so the next start follows a
@@ -876,6 +919,9 @@ def untouched(run, case):
         if p.alive():
             p.off()
     status, detail = untouched_verdict(results)
+    lines = line_problems(run, p.boot_lines())   # the release's own options, never the test's serial console
+    if lines:
+        status, detail = FAIL, detail + ' | boot lines: ' + '; '.join(lines)
     run.result(case, status, f'hp profile, {starts} start(s): {detail} (shots/{case}-startN.png)')
 
 
@@ -903,6 +949,25 @@ def later_plan(later):
     return ['key'] + ['cut' if i % 2 else 'key' for i in range(later)]
 
 
+def later_rewritten(run, p, built):
+    """After the first good start (PC off): the stick's boot lines were rewritten (the stick got its own partition IDs
+    and its entries were written again) and hold no add-on and the release's own options. Problems, [] when right."""
+    now = p.boot_lines()
+    bad = [f'after start 1: {b}' for b in line_problems(run, now, addon=False)]
+    if built is not None:
+        ids = built.get('part_ids') != now.get('part_ids')
+        entries = (slot_lines(built), built.get('dates')) != (slot_lines(now), now.get('dates'))
+        p.say(f'after start 1: partition IDs {"changed" if ids else "UNCHANGED"}; boot entries '
+              f'{"written again" if entries else "UNCHANGED"}')
+        if not (ids and entries):
+            bad.append('after start 1: the first good start did not rewrite the boot lines '
+                       f'(partition IDs {"changed" if ids else "unchanged"}, entries '
+                       f'{"written again" if entries else "unchanged"})')
+    else:
+        p.say(f'after start 1: add-on line {"still there" if any("tc-test-addon.img" in t for t in slot_lines(now).values()) else "gone"}')
+    return bad
+
+
 def later(run, case):
     """The later starts of a stick as a person gets it (see above)."""
     if case == 'later' and not os.path.isfile(os.path.join(run.version_dir, tcpc.NOLIST_STICK)):
@@ -919,6 +984,9 @@ def later(run, case):
         plan = later_plan(LATER_ADDON_STARTS)
     page, line, refused = SCREEN['first_start'][0], SCREEN['start_line'][0], SCREEN['refused'][0]
     results, bad = [], []
+    built = p.boot_lines() if case == 'later' else None   # as written by the build (the add-on not yet laid on)
+    if built is not None:
+        bad += [f'as built: {b}' for b in line_problems(run, built, addon=False)]
     try:
         for n, end in enumerate(plan, 1):
             if case == 'later-addon':
@@ -952,9 +1020,14 @@ def later(run, case):
                     p.say(f'start {n}: the power key did not turn it off in time; the power was cut')
             else:
                 p.off()
+            if n == 1:
+                bad += later_rewritten(run, p, built)
     finally:
         if p.alive():
             p.off()
+    end = line_problems(run, p.boot_lines(), addon=False)
+    bad += [f'at the end: {b}' for b in end]
+    results.append('boot lines at the end: ' + ('the release options, no add-on' if not end else 'WRONG'))
     run.result(case, FAIL if bad else PASS, 'hp profile, ' + '; '.join(results)
                + (' | ' + '; '.join(bad) if bad else '') + f' (shots/{case}-startN.png)')
 

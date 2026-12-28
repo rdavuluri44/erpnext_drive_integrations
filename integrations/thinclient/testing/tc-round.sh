@@ -86,6 +86,19 @@ build(){   # REF [--fresh-base]
   (cd "$src" && $L nice -n 5 integrations/thinclient/build_in_container.sh "${args[@]}") > "$blog" 2>&1 < /dev/null \
     || { tail -8 "$blog"; die "build (log $blog)"; }
   log "image built in $(( $(date +%s) - t0 )) s"
+  # 28 December 2026: which profile made this image, by its SHA-256 (the profiles on the build machine are plain
+  # files, edited by hand; the checksum says which copy was used). Not one of the six tested files.
+  local psum; psum=$(sha256sum "$TC_PROFILE" | cut -d' ' -f1)
+  python3 -I - "$TC_OUT/$v/build-info.json" "$psum" "${TC_PROFILE##*/}" <<'PY' || die "build-info.json: profile checksum not recorded"
+import json, sys
+path, digest, name = sys.argv[1:4]
+with open(path, encoding='utf-8') as handle:
+    info = json.load(handle)
+info['profile'] = {'name': name, 'sha256': digest}
+with open(path, 'w', encoding='utf-8') as handle:
+    json.dump(info, handle, indent=2)
+PY
+  log "profile ${TC_PROFILE##*/} sha256 $psum (in build-info.json)"
   log "install bundle and boot set (install.tar, boot.tar)"
   # P303: only the bundle and the boot set before the list is signed, when this source's stick step has --bundle-only
   local bundle=(); grep -q -- '--bundle-only' "$src/integrations/thinclient/stick_in_container.sh" && bundle=(--bundle-only)
@@ -148,7 +161,7 @@ build(){   # REF [--fresh-base]
   echo "$rel" > "$tv/release-dir"; cp "$sumsf" "$tv/tested.sha256"
   python3 -I "$MODULE/release_scan.py" compare "$rel" "$sumsf" >/dev/null || die "a test step wrote into the release folder $rel"
   echo "$sha" > "$tv/source-sha"
-  result build PASS "$v from $sha in $(( $(date +%s) - t0 )) s; release files $rel (tested set $sumsf, scan clean); test stick $tv"
+  result build PASS "$v from $sha in $(( $(date +%s) - t0 )) s; profile sha256 $psum; release files $rel (tested set $sumsf, scan clean); test stick $tv"
   df -h "$TC_WORK" | tail -1; log "BUILT $rel; TEST STICK $tv"; echo "$tv" > "$TC_WORK/last-build"
 }
 

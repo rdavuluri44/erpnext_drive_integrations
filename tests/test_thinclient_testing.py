@@ -664,6 +664,30 @@ class CasesTest(unittest.TestCase):
         p.stick_file, p.addon = tccases.tcpc.NOLIST_STICK, 'keep'
         self.assertEqual((p.pc.stick_file, p.pc.addon), ('stick-nolist.img', 'keep'))
 
+    def test_hp_boot_lines_are_the_release_options(self):
+        """28 December 2026: an hp case's slot lines carry the release's own options (stick-cmdline.txt), never the
+        test's serial console; the add-on line is checked when asked."""
+        if str(MODULE) not in sys.path:
+            sys.path.insert(0, str(MODULE))
+        import test_addon
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, True)
+        own = 'boot=live components live-media-path=/live sysrq_always_enabled=0 nosplash quiet loglevel=3 ' \
+              'vt.global_cursor_default=0'
+        (d / 'stick-cmdline.txt').write_text(own + '\n')
+        run = mock.Mock(version_dir=str(d))
+        sd = tccases._sdboot()
+        entries = sd.stick_entries({'slot': 'A'}, {'A': sd.base_cmdline(own)}, 'Thin Client', versions={'A': '1'})
+        lines = {'entries': {f'{k}.conf': v[1] for k, v in entries.items()}}
+        self.assertEqual(tccases.line_problems(run, lines, addon=False), [])
+        self.assertTrue(tccases.slot_lines(lines))
+        on = {'entries': {k: test_addon.sd_with_addon(v) for k, v in lines['entries'].items()}}
+        self.assertEqual(tccases.line_problems(run, on, addon=True), [])
+        self.assertIn('the add-on line still there', ' '.join(tccases.line_problems(run, on, addon=False)))
+        serial = {'entries': {k: test_addon.sd_with_serial(v) for k, v in on['entries'].items()}}
+        self.assertIn('more: console=tty0 console=ttyS0,115200n8', ' '.join(tccases.line_problems(run, serial)))
+        self.assertEqual(tccases.line_problems(run, {'entries': {}}), ['no slot line on the stick'])
+
     def test_addon_off_is_in_the_full_round_and_needs_the_addon(self):
         self.assertIn('addon-off', tccases.expand(tccases.FULL_ORDER))
         self.assertNotIn('addon-off', tccases.GROUPS['quick'])
@@ -904,7 +928,8 @@ class ScriptsTest(unittest.TestCase):
 
     def test_build_once_steps(self):
         build = (TESTING / 'tc-round.sh').read_text().split('build(){', 1)[1].split('\n}\n', 1)[0]
-        order = ['build_in_container.sh', 'release_scan.py" sums', 'release_scan.py" scan', 'stick_manifest.py" --out "$T"',
+        # 28 December 2026: the profile's SHA-256 goes into build-info.json before the tested set is summed
+        order = ['build_in_container.sh', 'sha256sum "$TC_PROFILE"', "info['profile']", 'release_scan.py" sums', 'release_scan.py" scan', 'stick_manifest.py" --out "$T"',
                  '--signed-list', 'test_addon.py" build', 'addon apply', 'release_scan.py" compare']
         pos = [build.find(s) for s in order]
         self.assertNotIn(-1, pos, dict(zip(order, pos)))
@@ -1044,7 +1069,7 @@ class AddonWiringTest(unittest.TestCase):
         ta.Esp = Esp
         ta.GRUB_MENUS = self.ta.GRUB_MENUS
         ta._entries.return_value = list(entries)
-        ta.apply.side_effect = lambda raw, addon: calls.append(('apply', raw, addon)) or 1
+        ta.apply.side_effect = lambda raw, addon, serial=True: calls.append(('apply', raw, addon, serial)) or 1
         ta.remove.side_effect = lambda raw: calls.append(('remove', raw)) or 1
         ta.status.side_effect = lambda raw: (calls[-1][0] == 'apply', 2 if calls[-1][0] == 'apply' else 0)
         return ta, calls
@@ -1063,7 +1088,10 @@ class AddonWiringTest(unittest.TestCase):
     def test_on_and_off(self):
         ta, calls = self.fake_ta({'TC_EFI': (1048576, 1)}, entries=['tc-a.conf'])
         self.assertEqual(self.tcpc.addon_disk('/w/disks/a.img', 'on', b'x', ta), 'on (2 boot lines load it)')
-        self.assertEqual(calls, [('apply', '/w/disks/a.img', b'x')])
+        self.assertEqual(calls, [('apply', '/w/disks/a.img', b'x', True)])
+        ta, calls = self.fake_ta({'TC_EFI': (1048576, 1)}, entries=['tc-a.conf'])
+        self.tcpc.addon_disk('/w/disks/a.img', 'on', b'x', ta, serial=False)
+        self.assertEqual(calls, [('apply', '/w/disks/a.img', b'x', False)])
         ta, calls = self.fake_ta({'TC_EFI': (1048576, 1)}, menus=[self.ta.GRUB_MENUS[0]])
         self.assertEqual(self.tcpc.addon_disk('/w/disks/a.img', 'off', b'x', ta), 'off')
         self.assertEqual(calls, [('remove', '/w/disks/a.img')])
@@ -1094,6 +1122,31 @@ class AddonWiringTest(unittest.TestCase):
         self.assertEqual(self.tcpc.addon_disk(img, 'on', b'ADDON', self.ta), 'on (1 boot lines load it)')
         self.assertEqual(self.tcpc.addon_disk(img, 'on', b'ADDON', self.ta), 'on (1 boot lines load it)')
         self.assertEqual(self.tcpc.addon_disk(img, 'off', b'ADDON', self.ta), 'off')
+
+    @unittest.skipUnless(shutil.which('mcopy') and shutil.which('mkfs.vfat') and shutil.which('sgdisk'), 'mtools')
+    def test_serial_console_only_where_the_addon_goes_and_never_for_hp(self):
+        """28 December 2026: the release options have no serial console; the add-on brings it to the lines it goes
+        into, for the cases that read the serial log; an hp case keeps the release's own options."""
+        entry = '# thinclient-sdboot\ntitle x\nlinux /vmlinuz\ninitrd /initrd.img\noptions boot=live quiet\n'
+        img = self.disk_with_entries('TC_EFI', 'ef00', entry)
+        esp = self.ta.Esp(img)
+        self.tcpc.addon_disk(img, 'on', b'ADDON', self.ta)
+        self.assertIn(f'options boot=live quiet {self.ta.TEST_SERIAL}\n', esp.read('loader/entries/a.conf').decode())
+        self.tcpc.addon_disk(img, 'off', b'ADDON', self.ta)
+        self.assertEqual(esp.read('loader/entries/a.conf').decode(), entry)
+        self.tcpc.addon_disk(img, 'on', b'ADDON', self.ta, serial=False)
+        text = esp.read('loader/entries/a.conf').decode()
+        self.assertIn(f'initrd /{self.ta.ESP_PATH}', text)
+        self.assertIn('options boot=live quiet\n', text)
+        self.assertNotIn('console=', text)
+        out = io.StringIO()
+        with mock.patch.object(self.tcpc, 'addon_disk', return_value='on') as disk, \
+                mock.patch('os.path.exists', return_value=True), \
+                mock.patch('builtins.open', mock.mock_open(read_data=b'ADDON')), redirect_stdout(out):
+            self.tcpc.inner_addon({'addon': 'on', 'profile': 'hp'}, [('stick', '/w/disks/s.qcow2')])
+            self.tcpc.inner_addon({'addon': 'on', 'profile': ''}, [('stick', '/w/disks/s.qcow2')])
+        self.assertEqual([c.kwargs['serial'] for c in disk.call_args_list], [False, True])
+        self.assertIn('no serial console', out.getvalue())
 
     @unittest.skipUnless(shutil.which('mcopy') and shutil.which('mkfs.vfat') and shutil.which('sgdisk'), 'mtools')
     def test_next_to_windows_xbootldr(self):

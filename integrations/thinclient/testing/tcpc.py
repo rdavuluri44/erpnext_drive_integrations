@@ -25,6 +25,7 @@ import os
 import re
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import time
@@ -206,6 +207,12 @@ class PC:
     def del_fw_vars(self, names=tclib.MENU_VARS_OFF):
         self.require_off('firmware variables are deleted')
         return self.box.inner('vars', self.name, 'delete', *names).stdout.strip()
+
+    def boot_lines(self):
+        """The stick's systemd-boot entries as they are on it now, its partitions' own IDs, and the entries' dates
+        (PC off): {'entries': {name: text}, 'part_ids': [...], 'dates': [...]}."""
+        self.require_off('its stick is read')
+        return json.loads(self.box.inner('bootlines', self.name).stdout)
 
     def labels(self, disk=None):
         self.require_off('its disks are read')
@@ -490,9 +497,10 @@ def _part(ta, raw, offset):
     return p
 
 
-def addon_disk(path, mode, addon, ta=None):
+def addon_disk(path, mode, addon, ta=None, serial=True):
     """The add-on on (mode 'on') or off one disk; returns a short report. A disk without thin-client boot lines (a
-    blank or Windows disk, an old stick not yet written) is left alone."""
+    blank or Windows disk, an old stick not yet written) is left alone. serial=False: the boot lines keep the release's
+    own options (no serial console; the hp profile, read from the screen only)."""
     if ta is None:
         sys.path.insert(0, '/m')
         import test_addon as ta
@@ -506,7 +514,7 @@ def addon_disk(path, mode, addon, ta=None):
             if not ta._entries(esp) and all(esp.read(m) is None for m in ta.GRUB_MENUS):
                 return 'no boot lines, left alone'
             if mode == 'on':
-                ta.apply(raw, addon)
+                ta.apply(raw, addon, serial=serial)
             else:
                 ta.remove(raw)
             on, lines = ta.status(raw)
@@ -518,7 +526,7 @@ def addon_disk(path, mode, addon, ta=None):
         # the thin client next to another system (an office desktop): TC_DATA holds the slots
         data = _part(ta, raw, parts['TC_DATA'][0])
         said = []
-        n = xbootldr_addon(ta, data, mode, addon)
+        n = xbootldr_addon(ta, data, mode, addon, serial)
         if n is not None:   # systemd-boot: our entries on TC_DATA (its XBOOTLDR partition)
             said.append(f'{n} systemd-boot lines on TC_DATA')
         esp_name = next((n for n in parts if n.lower().startswith('efi system')), None)
@@ -528,9 +536,10 @@ def addon_disk(path, mode, addon, ta=None):
             if mode == 'on':
                 data.write(DESKTOP_ADDON.lstrip('/'), addon)
                 new = desktop_with_addon(cfg)
+                new = ta.grub_with_serial(new) if serial else new   # the serial console, as on a stick
             else:
                 data.delete(DESKTOP_ADDON.lstrip('/'))
-                new = desktop_without_addon(cfg)
+                new = ta.grub_without_serial(desktop_without_addon(cfg))
             if new != cfg:
                 esp.write('EFI/debian/grub.cfg', new.encode())
             said.append(f'{new.count("/initrd.img " + DESKTOP_ADDON)} GRUB lines')
@@ -540,7 +549,7 @@ def addon_disk(path, mode, addon, ta=None):
             f'off (next to another system: {", ".join(said)} still load it)'
 
 
-def xbootldr_addon(ta, part, mode, addon):
+def xbootldr_addon(ta, part, mode, addon, serial=True):
     """The add-on on one FAT partition that holds our systemd-boot entries (an office desktop's TC_DATA, systemd-boot's
     XBOOTLDR partition: an entry's paths are on its own partition). Lines that load it afterwards, or None when the
     partition holds none of our entries. The entry edit is test_addon's own (sd_with_addon, sd_without_addon)."""
@@ -558,6 +567,7 @@ def xbootldr_addon(ta, part, mode, addon):
     lines = 0
     for n, text in ours.items():
         new = ta.sd_with_addon(text) if mode == 'on' else ta.sd_without_addon(text)
+        new = ta.sd_with_serial(new) if mode == 'on' and serial else new
         if new != text:
             part.write(f'{ta.SD_ENTRIES}/{n}', new.encode())
         lines += f'initrd /{ta.ESP_PATH}' in new
@@ -580,8 +590,11 @@ def inner_addon(spec, drives):
     if mode == 'keep':
         print('test add-on: the boot lines left as they are (keep)')
         return
+    # the serial console only for the cases that read the serial log: an hp case keeps the release's own options
+    serial = spec.get('profile') != 'hp'
     for role, path in drives:
-        print(f'test add-on: {role} {addon_disk(path, mode, addon)}')
+        print(f'test add-on: {role} {addon_disk(path, mode, addon, serial=serial)}'
+              + ('' if serial or mode != 'on' else ' (no serial console: the release options)'))
 
 
 def inner_start(spec):
@@ -752,6 +765,27 @@ def inner_ocr(run, label):
     print(out)
 
 
+def inner_bootlines(run):
+    """The stick's boot lines (systemd-boot entries), the unique IDs of its partitions (a stick's first good start gives
+    it its own, then rewrites its boot lines) and the entries' dates, as JSON (read only)."""
+    sys.path.insert(0, '/m')
+    import test_addon as ta
+    stick = f'/w/disks/stick-{run}.qcow2'
+    with raw_view(stick) as raw:
+        esp = ta.Esp(raw)
+        entries = {n: (esp.read(f'{ta.SD_ENTRIES}/{n}') or b'').decode(errors='replace') for n in ta._entries(esp)}
+        r = esp._m('mdir', '-i', esp.image, f'::{ta.SD_ENTRIES}', check=False)
+        dates = [' '.join(line.split()) for line in r.stdout.decode(errors='replace').splitlines() if 'conf' in line]
+        with open(raw, 'rb') as f:
+            f.seek(512)
+            head = f.read(92)
+            lba, count, size = struct.unpack_from('<QII', head, 72)
+            f.seek(lba * 512)
+            table = f.read(count * size)
+    ids = [table[i * size + 16:i * size + 32].hex() for i in range(count) if table[i * size:i * size + 16] != bytes(16)]
+    print(json.dumps({'entries': entries, 'part_ids': ids, 'dates': dates}))
+
+
 def inner(argv):
     op, rest = argv[0], argv[1:]
     if op == 'start':
@@ -768,6 +802,8 @@ def inner(argv):
         inner_vars(rest[0], rest[1], rest[2:])
     elif op == 'ocr':
         inner_ocr(rest[0], rest[1])
+    elif op == 'bootlines':
+        inner_bootlines(rest[0])
     else:
         sys.exit(f'unknown inner op {op}')
 

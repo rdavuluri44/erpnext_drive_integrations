@@ -29,13 +29,20 @@ The add-on carries:
                                               desks. QEMU reports only the first output as connected while no
                                               viewer shows the others; a desks PC has two monitors plugged in, and
                                               this stands in for the second one. Real ports are never named so.
+The applier also adds the serial console to a test stick's boot lines (TEST_SERIAL: console=tty0
+console=ttyS0,115200n8 systemd.journald.forward_to_console=1), so the rounds read the kernel and the journal on the
+virtual PC's first serial port while the release profile keeps serial_log off (owner's decision, 28 December 2026: a
+stick a person gets shows everything on its screen; the serial log only on test copies, one build). A line that already
+has console=ttyS0 (an image built with serial_log on) is left as it is. Like the add-on's initrd line, the thin client's
+own rewrite of its boot lines drops it; the harness applies again before every power-on.
 Nothing is written to a slot, a release file or the stick's system. The production image has no switch for the add-on
 and no copy of it: without the second start-up image the PC starts exactly the released files. An extra system layer
 (a second squashfs) is not used: tc-verify-slot refuses any layer its signed list does not name (exit 6).
 
 Commands (the harness's; never the release scripts'):
   test_addon.py build --test-keyring PUBLIC.gpg --out tc-test-addon.img [--no-software-render]
-  test_addon.py apply DISK --addon tc-test-addon.img   lay the add-on on a stick (or a PC disk in the stick's layout)
+  test_addon.py apply DISK --addon tc-test-addon.img [--no-serial]
+                                                       lay the add-on on a stick (or a PC disk in the stick's layout)
                                                        and add it to every thin-client boot line, systemd-boot's and
                                                        GRUB's; run it again before each power-on, because the thin
                                                        client rewrites its boot lines (an update, a new boot set)
@@ -73,6 +80,8 @@ GRUB_MENUS = ('EFI/thinclient/boot/current/menu.cfg', 'EFI/thinclient/boot/next/
               'EFI/thinclient/boot/prev/menu.cfg')
 GRUB_SET = 'set tcaddon="$tcesp/EFI/thinclient/test/tc-test-addon.img"; export tcaddon   # P303 test add-on\n'
 GRUB_INITRD = re.compile(r'initrd /initrd\.img(?! \$tcaddon)')
+TEST_SERIAL = 'console=tty0 console=ttyS0,115200n8 systemd.journald.forward_to_console=1'
+GRUB_LINUX = re.compile(r'(linux /\S*vmlinuz )')   # a stick's (/vmlinuz) and an office desktop's (/$tcdir/vmlinuz)
 EPOCH = 315532800                                     # the same bytes at every build (1 January 1980, as the tars)
 
 # Every path the add-on brings: the cleanliness scan (release_scan.py) refuses any of them in a release file.
@@ -311,7 +320,23 @@ def sd_with_addon(text):
 
 
 def sd_without_addon(text):
-    return ''.join(line for line in text.splitlines(keepends=True) if line.strip() != f'initrd /{ESP_PATH}')
+    text = ''.join(line for line in text.splitlines(keepends=True) if line.strip() != f'initrd /{ESP_PATH}')
+    return ''.join(line.replace(f' {TEST_SERIAL}\n', '\n') if line.startswith('options ') else line
+                   for line in text.splitlines(keepends=True))
+
+
+def sd_with_serial(text):
+    """A systemd-boot entry of ours with the serial console at the end of its options line (TEST_SERIAL): only an entry
+    the add-on goes into (sd_with_addon's own rule), so the vault seal's prediction, made from the entry as it is on
+    the disk, sees the same line the start measures."""
+    if not text.startswith(SD_MARK) or '\ninitrd ' not in text:
+        return text
+    out = []
+    for line in text.splitlines(keepends=True):
+        if line.startswith('options ') and 'console=ttyS0' not in line:
+            line = f'{line.rstrip(chr(10))} {TEST_SERIAL}\n'
+        out.append(line)
+    return ''.join(out)
 
 
 def grub_with_addon(text):
@@ -325,15 +350,33 @@ def grub_with_addon(text):
 
 
 def grub_without_addon(text):
-    return text.replace(GRUB_SET, '').replace('initrd /initrd.img $tcaddon', 'initrd /initrd.img')
+    text = text.replace(GRUB_SET, '').replace('initrd /initrd.img $tcaddon', 'initrd /initrd.img')
+    return grub_without_serial(text)
+
+
+def grub_with_serial(text):
+    """A GRUB menu of ours (a stick's, or an office desktop's) with the serial console first on each thin-client kernel
+    line that has none (TEST_SERIAL)."""
+    out = []
+    for line in text.splitlines(keepends=True):
+        if 'console=ttyS0' not in line:
+            line = GRUB_LINUX.sub(lambda m: f'{m.group(1)}{TEST_SERIAL} ', line, count=1)
+        out.append(line)
+    return ''.join(out)
+
+
+def grub_without_serial(text):
+    return re.sub(GRUB_LINUX.pattern + re.escape(TEST_SERIAL + ' '), lambda m: m.group(1), text)
 
 
 def _entries(esp):
     return [n for n in esp.listdir(SD_ENTRIES) if n.endswith('.conf')]
 
 
-def apply(disk, addon, run=subprocess.run):
-    """Lay the add-on on the disk's EFI partition and add it to every thin-client boot line. Returns lines changed."""
+def apply(disk, addon, run=subprocess.run, serial=True):
+    """Lay the add-on on the disk's EFI partition and add it, with the serial console (TEST_SERIAL), to every
+    thin-client boot line (serial=False: the add-on only, the release's own options; the hp profile's cases).
+    Returns lines changed."""
     esp = Esp(disk, run)
     esp.mkdirs(ESP_DIR)
     esp.write(ESP_PATH, addon)
@@ -341,6 +384,7 @@ def apply(disk, addon, run=subprocess.run):
     for name in _entries(esp):
         old = (esp.read(f'{SD_ENTRIES}/{name}') or b'').decode()
         new = sd_with_addon(old)
+        new = sd_with_serial(new) if serial else new
         if new != old:
             esp.write(f'{SD_ENTRIES}/{name}', new.encode())
             changed += 1
@@ -349,6 +393,7 @@ def apply(disk, addon, run=subprocess.run):
         if old is None:
             continue
         new = grub_with_addon(old.decode())
+        new = grub_with_serial(new) if serial else new
         if new != old.decode():
             esp.write(path, new.encode())
             changed += 1
@@ -356,7 +401,8 @@ def apply(disk, addon, run=subprocess.run):
 
 
 def remove(disk, run=subprocess.run):
-    """Take the add-on off: the boot lines lose it, the file goes. Returns lines changed."""
+    """Take the add-on off: the boot lines lose it and the serial console it added, the file goes. Returns lines
+    changed."""
     esp = Esp(disk, run)
     changed = 0
     for name in _entries(esp):
@@ -397,6 +443,7 @@ def main(argv=None):
     a = sub.add_parser('apply')
     a.add_argument('disk')
     a.add_argument('--addon', required=True)
+    a.add_argument('--no-serial', action='store_true', help='leave the options as they are (no TEST_SERIAL)')
     r = sub.add_parser('remove')
     r.add_argument('disk')
     s = sub.add_parser('status')
@@ -412,7 +459,7 @@ def main(argv=None):
             print(f'test add-on: {args.out} ({len(data)} bytes; test key public part, test shell, '
                   f'{"software renderer" if not args.no_software_render else "no software renderer"})')
         elif args.cmd == 'apply':
-            n = apply(args.disk, open(args.addon, 'rb').read())
+            n = apply(args.disk, open(args.addon, 'rb').read(), serial=not args.no_serial)
             on, lines = status(args.disk)
             print(f'test add-on: on ({lines} boot lines load it; {n} changed now)')
             if not on or lines == 0:

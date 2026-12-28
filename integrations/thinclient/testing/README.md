@@ -101,8 +101,13 @@ the screen only.
 | `untouched-many` | full | 10 untouched starts on the same stick, the second ended by the power cut |
 | `untouched-release` | full | 2 untouched starts with the add-on taken off: the release files alone. Not run on a test stick (its list is signed with the test key, which only the add-on brings; `addon-off` checks that refusal); runs on a version folder whose stick is signed with the production key |
 | `untouched-gpu` | full | 2 untouched starts with `tc-test-addon-gpu.img` in place of the usual add-on (`test_addon.py build --no-software-render`): the kiosk's renderer is not forced to software. Not run without that file |
-| `later` | quick and full | The stick as a person gets it: `stick-nolist.img` (the same release files with no signed list, so no release mark, no add-on, no test key; the release image starts it "unverified"), never touched by the add-on. The first start, held on the page 150 s so its rewrite of the boot lines is done, then 5 later starts (power key and power cuts): the page each time |
-| `later-addon` | quick and full | The test stick with the add-on laid on for its first start only, as the owner's stick of 28 December 2026: the first start reaches the page; the 2 later ones run without the add-on (the rewrite took it off) and are refused by design. Each refusal must be read on the screen ("Neither version on this stick passed its check"), never only the start line, and the PC must turn itself off within 200 s |
+| `later` | quick and full | The stick as a person gets it: `stick-nolist.img` (the same release files with no signed list, so no release mark, no add-on, no test key; the release image starts it "unverified"), never touched by the add-on. The first start, held on the page 150 s so its rewrite of the boot lines is done, then 5 later starts (power key and power cuts): the page each time. With the PC off it reads the stick's boot lines as built, after the first start and at the end (`PC.boot_lines`): after the first start the stick must have its own partition IDs and its entries written again (the rewrite), and every time no add-on line and the release's own options (`stick-cmdline.txt`) |
+| `later-addon` | quick and full | The test stick with the add-on laid on for its first start only, as the owner's stick of 28 December 2026: the first start reaches the page; its boot lines then hold no add-on line (read with the PC off); the 2 later ones run without the add-on (the rewrite took it off) and are refused by design. Each refusal must be read on the screen ("Neither version on this stick passed its check"), never only the start line, and the PC must turn itself off within 200 s |
+
+Every hp case (`untouched*`, `later*`) keeps the release's own options on its boot lines: the add-on is laid on
+without the serial console there, and at the end the case compares the stick's slot lines with the version folder's
+`stick-cmdline.txt` (`tccases.line_problems`); a difference fails the case. So a text the start shows on the screen is
+seen by these cases as a person would see it.
 
 Before 28 December 2026 every case laid the add-on on again before each power-on (`tcpc.inner_addon`), so no round
 ever started a test stick after its first good start had rewritten the boot lines without the add-on; `later` and
@@ -332,6 +337,13 @@ The image under test is the production-keyed release image; nothing is laid into
 test add-on (`../test_addon.py`, guide section 17): a second start-up image on the test stick's EFI partition that
 only test boot lines load. It brings the test key's public part, the test shell on the second serial port
 (`singletest-shell.service`, in memory), the software renderer, and the console line "TEST start: test add-on loaded".
+Laying it on also adds the serial console to each boot line it goes into that has none (`test_addon.TEST_SERIAL`:
+`console=tty0 console=ttyS0,115200n8 systemd.journald.forward_to_console=1`; systemd-boot's at the end of the options
+line, GRUB's right after the kernel's path, on a stick and on an office desktop), for the cases that read the serial
+log; never on the hp profile (`test_addon.py apply --no-serial`, `addon_disk(serial=False)`). The vault seal is
+predicted from the line on the disk, so the line changes only where the add-on goes in. Since 28 December 2026 the release profile has
+`boot.serial_log` off (a stick a person gets shows everything on its screen); the rounds still read the serial console
+through the add-on, one build for both. Taking the add-on off removes it again.
 
 - **Before every power-on** `tcpc.py` (inside the tools container, the PC off) lays it on again on each of the PC's
   disks that hold thin-client boot lines: the stick, the PC's own disk (an erase-install or update writes new boot
@@ -345,7 +357,8 @@ only test boot lines load. It brings the test key's public part, the test shell 
   TC_DATA): the add-on goes on TC_DATA (`EFI/thinclient/test/tc-test-addon.img`, on the entry's own partition) and into
   our entries there (`test_addon.sd_with_addon`).
 - **The release state:** a case sets `addon = 'off'` and the add-on is taken off every disk before the power-on
-  (`test_addon.py remove`); `addon-off` uses it. By hand: `tc-round.sh addon status|remove|apply DISK`.
+  (`test_addon.py remove`); `addon-off` uses it and reads the refusal from the screen (the release line has no serial
+  console). By hand: `tc-round.sh addon status|remove|apply DISK`.
 - **A boot line written while the PC runs** (the staged update: the installed version starts, writes the new slot's
   line and restarts into it) has no add-on, and the production key rightly refuses the test-signed list from it. The
   `update` case catches that restart ("reboot: Restarting system"), powers the PC off and on, and so lays the add-on

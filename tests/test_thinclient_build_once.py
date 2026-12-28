@@ -159,6 +159,39 @@ class BootLinesTest(unittest.TestCase):
         self.assertEqual(test_addon.grub_with_addon(once), once)
         self.assertEqual(test_addon.grub_without_addon(once), menu)
 
+    def test_serial_console_on_test_lines_only_once_and_last(self):
+        """28 December 2026: the release profile has serial_log off; the applier adds the serial console to a test
+        stick's lines, so /dev/console is the virtual PC's first serial port as before (the last console= wins)."""
+        for _, (_, text) in self.entries().items():
+            self.assertNotIn('console=ttyS0', text)
+            once = test_addon.sd_with_serial(test_addon.sd_with_addon(text))
+            options = [line for line in once.splitlines() if line.startswith('options ')]
+            self.assertEqual(len(options), 1)
+            self.assertTrue(options[0].endswith(' ' + test_addon.TEST_SERIAL), options[0])
+            self.assertEqual(options[0].count('console=ttyS0'), 1)
+            self.assertEqual(test_addon.sd_with_serial(once), once)
+            self.assertEqual(test_addon.sd_without_addon(once), text)
+        built_on = 'options boot=live console=tty0 console=ttyS0,115200n8 panic=10'   # an image with serial_log on
+        entry = f'{test_addon.SD_MARK}\ntitle x\nlinux /a\ninitrd /b\n{built_on}\n'
+        self.assertEqual(test_addon.sd_with_serial(entry), entry)
+        self.assertEqual(test_addon.sd_without_addon(entry), entry)
+        windows = sdboot.windows_entry()
+        self.assertEqual(test_addon.sd_with_serial(windows), windows)
+
+    def test_grub_menu_serial_console(self):
+        menu = (MODULE / 'templates' / 'stick-grub.cfg').read_text()
+        once = test_addon.grub_with_serial(test_addon.grub_with_addon(menu))
+        self.assertEqual(once.count(f'linux /vmlinuz {test_addon.TEST_SERIAL} '), menu.count('linux /vmlinuz '))
+        self.assertEqual(test_addon.grub_with_serial(once), once)
+        self.assertEqual(test_addon.grub_without_addon(once), menu)
+        built_on = menu.replace('@CMDLINE@', 'boot=live console=tty0 console=ttyS0,115200n8')
+        self.assertEqual(test_addon.grub_with_serial(built_on), built_on)
+        desktop = (MODULE / 'templates' / 'desktop-grub.cfg').read_text()
+        once = test_addon.grub_with_serial(desktop)
+        self.assertEqual(once.count(test_addon.TEST_SERIAL), desktop.count('/vmlinuz @CMDLINE@'))
+        self.assertGreater(once.count(test_addon.TEST_SERIAL), 0)
+        self.assertEqual(test_addon.grub_without_serial(once), desktop)
+
 
 def gpt_disk(path, parts):
     """A small disk image with a GPT naming [(name, first lba, last lba)]."""
@@ -233,6 +266,9 @@ class ApplyTest(unittest.TestCase):
         self.assertEqual(self.fake.images, {f'{self.disk}@@{2048 * 512}'})
         # the good slot's line, and GRUB's four kernel lines (P313: the PC's own disk's Reset and Make a new stick too)
         self.assertEqual(test_addon.status(str(self.disk), run=self.fake), (True, 5))
+        for name, blob in self.fake.files.items():
+            if name.startswith('loader/entries/') and b'initrd ' in blob:
+                self.assertIn(test_addon.TEST_SERIAL.encode(), blob)
         self.assertEqual(test_addon.apply(str(self.disk), b'ADDON', run=self.fake), 0)   # again: nothing new
         test_addon.remove(str(self.disk), run=self.fake)
         self.assertEqual(self.fake.files, self.before)   # the stick is as it was made

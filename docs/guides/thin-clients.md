@@ -3659,8 +3659,13 @@ built again from scratch, which nobody had started before it was signed. Now the
    harness lays the add-on on again (`testing/tcpc.py`, through `test_addon.py apply`) on each of its disks that holds
    thin-client boot lines: the stick, the PC's own disk after an install, erase or update, a second stick (the thin
    client rewrites its boot lines: an update, a new boot set, the PC's own menu). Disks without such lines are left
-   alone. The case `addon-off` starts the same stick with the add-on taken off: the test-signed list must be refused,
-   the stick must stop, and no test shell may start. Each run ends with `release-unchanged`: the release folder is
+   alone. Laying the add-on on also adds the serial console to each boot line (`test_addon.TEST_SERIAL`), so the
+   rounds read the kernel and the journal on the virtual PC's serial port while the release profile keeps
+   `boot.serial_log` off (28 December 2026: a stick a person gets shows the image check's texts on its screen, and an
+   HP laptop has no serial port to send them to; one build serves both). The case `addon-off` starts the same stick
+   with the add-on taken off: the test-signed list must be refused on the screen, the PC must turn itself off, and no
+   test shell may start. `tc-round.sh build` records the SHA-256 of the profile it built with in the release folder's
+   `build-info.json` (`profile`), so it is known which copy of a hand-kept profile made an image. Each run ends with `release-unchanged`: the release folder is
    compared with the tested set.
 4. **Merge** (owner). The release then checks that main's thin-client and headscale folders equal the tested head,
    compares the six files with the tested set again and scans them again.
