@@ -4640,14 +4640,16 @@ eight screens and option a": Tables 5 and 7 and Decision 4).
   went only to `/dev/console`, which is the last `console=` named; with `boot.serial_log` that is the serial port, so
   on a laptop with no serial port a refused stick showed only the start line until it turned off. Now `Tc_say`
   writes each text to `/dev/console` and, when that is a serial port, once more to the screen (`/dev/tty1`), which it
-  clears once before the first line; the check's own line stays off the screen. The screen's write is given 2 s at
-  most, and `Tc_stop` sets the switching off going (120 s) before its first text, so a screen that does not answer
-  can hold up neither. A failure of live-boot's own ("no medium", no system image) leaves the screen as it is.
+  clears once before the first line; the check's own line stays off the screen. Every write, the one to
+  `/dev/console` and the clear included, is given 2 s at most (`Tc_write`; with `boot.serial_log` off, as on a stick a
+  person gets since 28 December 2026, `/dev/console` is the screen itself), and `Tc_stop` sets the switching off going
+  (120 s) before its first text, so a screen that does not answer holds up neither the other slot taking over nor the
+  switching off. A failure of live-boot's own ("no medium", no system image) leaves the screen as it is.
 - **Code:** `rootfs/etc/initramfs-tools/scripts/init-top/thinclient-start-key` (new: draws the line, a background
   helper reads the keyboard with busybox's `read -s -n 1 -t 1`, redraws every second, and on Space writes
   `/run/thinclient-start-key.space`, kept into the running system), `init-bottom/thinclient-start-key` (new: ends the
   helper before the running system starts), `rootfs/usr/lib/live/boot/0031-thinclient-verify` (`Tc_log`,
-  `Tc_screen_free`, `Tc_screen_elsewhere`, `Tc_say`), `rootfs/usr/local/sbin/thinclient-start-key` (`EARLY`,
+  `Tc_screen_free`, `Tc_screen_elsewhere`, `Tc_write`, `Tc_say`), `rootfs/usr/local/sbin/thinclient-start-key` (`EARLY`,
   `WAITING`, `draw`, `space_within(tick=)`), `customize.sh` (the two steps executable). Tests:
   `tests/test_thinclient_start_key.py` (`FromTheFirstSecond`, `WhenItShows`), `tests/test_thinclient_verify.py`
   (`test_a_refusal_reaches_the_screen_whatever_the_console_and_never_twice`).

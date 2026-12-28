@@ -63,7 +63,7 @@ Tc_screen_free ()
 			# It may have been stopped inside a read that switched the keyboard's echo off: the console's usual
 			# settings again, before any text or shell needs them.
 			stty sane 2>/dev/null < /dev/tty1 || true
-			printf '\033[2J\033[H\033[?25h' > /dev/console
+			Tc_write "${TC_CONSOLE_DEV}" "$(printf '\033[2J\033[H\033[?25h')" ''
 			;;
 	esac
 }
@@ -91,19 +91,13 @@ Tc_screen_elsewhere ()
 # (the start line's helper has stopped by then, Tc_screen_free); a failure of live-boot's own (9991) leaves the screen
 # alone. The screen's write runs apart and is given TC_SCREEN_WAIT tenths of a second, so a screen that does not answer
 # never holds up the check (a slot given up, the switching off).
+# The console's write has the same limit (28 December 2026): without a serial port named, /dev/console IS the screen.
 TC_SCREEN_WAIT=${TC_SCREEN_WAIT:-20}
+TC_CONSOLE_DEV=${TC_CONSOLE_DEV:-/dev/console}
 _TC_SCREEN_USED=''
-Tc_say ()
+Tc_write ()   # DEST TEXT [END]: END '' for no line end
 {
-	printf '%s\n' "${1}" > /dev/console
-	Tc_screen_elsewhere || return 0
-	_TC_SAY_TEXT="${1}"
-	if [ -z "${_TC_SCREEN_USED}" ]
-	then
-		_TC_SCREEN_USED=1
-		_TC_SAY_TEXT="$(printf '\033[2J\033[H\033[?25h')${1}"
-	fi
-	( printf '%s\n' "${_TC_SAY_TEXT}" >> "${TC_SCREEN_DEV}" ) 2>/dev/null &
+	( printf "%s${3-\\n}" "${2}" >> "${1}" ) 2>/dev/null &
 	_TC_SAY_PID=$!
 	_TC_SAY_I=0
 	while kill -0 "${_TC_SAY_PID}" 2>/dev/null && [ "${_TC_SAY_I}" -lt "${TC_SCREEN_WAIT}" ]
@@ -112,6 +106,19 @@ Tc_say ()
 		_TC_SAY_I=$((_TC_SAY_I + 1))
 	done
 	kill "${_TC_SAY_PID}" 2>/dev/null || true
+}
+
+Tc_say ()
+{
+	Tc_write "${TC_CONSOLE_DEV}" "${1}"
+	Tc_screen_elsewhere || return 0
+	_TC_SAY_TEXT="${1}"
+	if [ -z "${_TC_SCREEN_USED}" ]
+	then
+		_TC_SCREEN_USED=1
+		_TC_SAY_TEXT="$(printf '\033[2J\033[H\033[?25h')${1}"
+	fi
+	Tc_write "${TC_SCREEN_DEV}" "${_TC_SAY_TEXT}"
 }
 
 Tc_value ()

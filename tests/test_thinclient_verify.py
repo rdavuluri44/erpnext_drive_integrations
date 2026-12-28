@@ -196,7 +196,7 @@ class StartUpImage(unittest.TestCase):
                 self.assertEqual(release(), 'rc=0')
                 (root / place).unlink()
 
-    def run_check(self, line, bad=(), screen_fifo=False):
+    def run_check(self, line, bad=(), screen_fifo=False, console_fifo=False):
         """Verify_checksums on an office desktop's TC_DATA (no mounts), with a stand-in for tc-verify-slot that refuses
         a slot folder holding a file named bad. Returns (console and stand-in output lines, grubenv text)."""
         root = Path(tempfile.mkdtemp())
@@ -231,12 +231,17 @@ class StartUpImage(unittest.TestCase):
         keep = {k: v for k, v in os.environ.items()
                 if k not in ('MODULE', 'PERSISTENCE', 'FETCH', 'MODULETORAM', 'PLAIN_ROOT')}
         keep['TC_SCREEN_DEV'] = str(root / 'screen')
+        keep['TC_CONSOLE_DEV'] = str(root / 'console')
         if screen_fifo:   # a named pipe nobody reads: opening it blocks, as a screen that does not answer
             os.mkfifo(root / 'screen')
+        if console_fifo:  # the same for the console itself (no serial port named: /dev/console is the screen)
+            os.mkfifo(root / 'console')
         done = subprocess.run([SH, '-c', script, 'sh', str(step), str(medium)], capture_output=True, text=True,
                               env=keep, timeout=60)
         if screen_fifo:
             (root / 'screen').unlink()
+        if console_fifo:
+            (root / 'console').unlink()
         console = (root / 'console').read_text(encoding='utf-8') if (root / 'console').exists() else ''
         kmsg = (root / 'kmsg').read_text(encoding='utf-8') if (root / 'kmsg').exists() else ''
         self.last_console = console
@@ -309,6 +314,13 @@ class StartUpImage(unittest.TestCase):
                                 screen_fifo=True)
         self.assertIn('POWEROFF', out)
         self.assertEqual(self.last_console.count(texts[2]), 1, self.last_console)
+        # 28 December 2026: with serial_log off the console IS the screen; a console that never answers holds up
+        # neither the switching off nor the other slot taking over
+        out, _ = self.run_check(base, bad=('live', 'live-b'), console_fifo=True)
+        self.assertIn('POWEROFF', out)
+        out, grubenv = self.run_check(base, bad=('live',), console_fifo=True)
+        self.assertIn('REBOOT', out)
+        self.assertIn('slot=B', grubenv)
 
     def test_the_hook_carries_the_script_gpgv_and_every_update_keyring(self):
         text = HOOK.read_text(encoding='utf-8')
