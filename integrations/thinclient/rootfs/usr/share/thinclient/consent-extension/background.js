@@ -695,6 +695,18 @@ function ctrlWordsArm(on) {
   if (on) ctrlWords.timer = setTimeout(() => ctrlWordsArm(false), CTRL_WORDS_ARMED_MS);
   ctrlWordsTell();
 }
+// The worker starts (the browser's start, or Chromium restarting it): it knows no Desk tab that takes Ctrl+Tab, so every
+// page is told to leave the key alone (a page that still took it would make Ctrl+Tab dead), and the Desk's own page is
+// asked for its hello again (desk-link.js), which tells us anew (review of 28 December 2026).
+ctrlWordsTell();
+deskReady.then(() => {
+  if (!deskOrigin) return;
+  chrome.tabs.query({}, (tabs) => (tabs || []).forEach((t) => {
+    if (!(t.url || '').startsWith(deskOrigin + '/') && t.url !== deskOrigin) return;
+    chrome.tabs.sendMessage(t.id, {type: 'desk-hello-again', origin: deskOrigin}, {frameId: 0},
+                            () => void chrome.runtime.lastError);
+  }));
+});
 // To the Desk's own page (its top frame); desk-link.js posts it to the page as {source: 'thinclient', type: 'key', key}.
 function deskKeyToDesk(key) {
   deskReady.then(() => {

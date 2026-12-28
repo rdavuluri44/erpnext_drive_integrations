@@ -832,7 +832,8 @@ const typed = (text) => fromNative({type: 'desk-typed', text});
   const armed = toTabs.filter(([, m]) => m.type === 'ctrl-words-armed').map(([id, m]) => [id, m.on, m.words]);
   const letters = toTabs.filter(([, m]) => m.type === 'desk-typed').map(([id, m, o]) => [id, m.text, m.origin, o]);
   const tabsFlag = toTabs.filter(([, m]) => m.type === 'ctrl-words-armed').map(([id, m]) => [id, m.tabs]);
-  console.log(JSON.stringify({desk, armed, replies, letters, tabsFlag}));
+  const again = toTabs.filter(([, m]) => m.type === 'desk-hello-again').map(([id, m, o]) => [id, m.origin, o]);
+  console.log(JSON.stringify({desk, armed, replies, letters, tabsFlag, again}));
 })();
 """
 
@@ -849,7 +850,7 @@ const desk = (d) => fromPage.forEach((f) => f({source: window, origin: 'https://
 const bg = (m) => fromBg.forEach((f) => f(Object.assign({origin: 'https://desk.example.com'}, m), {id: 'x'}, () => {}));
 for (const s of JSON.parse(stepsJson)) vm.runInNewContext(s, {desk, bg});
 console.log(JSON.stringify({posted: posted.filter((m) => m.type === 'key' || m.type === 'typed'), toBg: toBg.filter((m) => m.type === 'desk-can'),
-  over: toBg.filter((m) => m.type === 'desk-over')}));
+  over: toBg.filter((m) => m.type === 'desk-over'), hellos: posted.filter((m) => m.type === 'hello').length}));
 """
 
 
@@ -923,7 +924,7 @@ class KioskKeys(unittest.TestCase):
         out = self.bg("web('commands')", "web('home')", "page({type: 'ctrl-words', what: 'word', word: 'left'})")
         origin, top = 'https://desk.example.com', {'frameId': 0}
         self.assertEqual(out['desk'], [[1, 'commands', origin, top], [1, 'home', origin, top]])
-        self.assertEqual(out['armed'], [])                  # nothing is taken from the pages for them
+        self.assertEqual([a for a in out['armed'] if a[1]], [])   # nothing is taken from the pages for them
         before = self.link("desk({type: 'hello', can: ['over-1228']})", "bg({type: 'desk-key', key: 'commands'})")
         self.assertEqual(before['posted'], [])
         self.assertEqual(before['over'], [{'type': 'desk-over', 'on': True, 'keys': False}])
@@ -939,7 +940,7 @@ class KioskKeys(unittest.TestCase):
         origin, top = 'https://desk.example.com', {'frameId': 0}
         self.assertEqual(out['letters'], [[1, 'drive', origin, top], [1, '', origin, top], [1, 'Mähler 2', origin, top]])
         self.assertEqual(out['desk'], [[1, 'commands', origin, top]])
-        self.assertEqual(out['armed'], [])
+        self.assertEqual([a for a in out['armed'] if a[1]], [])
         before = self.link("bg({type: 'desk-typed', text: 'drive'})",
                            "desk({type: 'hello', can: ['over-1228']})", "bg({type: 'desk-typed', text: 'drive'})")
         self.assertEqual(before['posted'], [])
@@ -1038,6 +1039,18 @@ class KioskKeys(unittest.TestCase):
         self.assertIn([1, True], out['tabsFlag'])
         self.assertNotIn([2, True], out['tabsFlag'])
         self.assertEqual(out['tabsFlag'][-2:], [[1, False], [2, False]])   # after the close: no tab takes them
+
+    def test_a_background_that_starts_again_frees_the_key_and_asks_the_desk_again(self):
+        # Review of 28 December 2026: a worker that starts again knows no Desk tab; the pages must not go on taking
+        # Ctrl+Tab. At its start every page hears tabs false, and only the Desk's own top frame is asked for its hello.
+        out = self.bg()
+        self.assertEqual(out['tabsFlag'], [[1, False], [2, False]])
+        self.assertEqual(out['again'], [[1, 'https://desk.example.com', {'frameId': 0}]])
+        link = self.link("desk({type: 'hello', can: ['keys-1228', 'tab-keys-1228']})",
+                         "bg({type: 'desk-hello-again'})",
+                         "bg({type: 'desk-hello-again', origin: 'https://evil.example'})")
+        self.assertEqual(link['hellos'], 2)                    # once at the load, once when asked again
+        self.assertEqual(link['toBg'], [{'type': 'desk-can', 'words': True, 'tabs': True}])
 
     def test_desk_link_posts_the_tab_words_only_to_a_desk_that_names_tab_keys_1228(self):
         old = self.link("desk({type: 'hello', can: ['keys-1228']})", "bg({type: 'desk-key', key: 'tab-next'})",

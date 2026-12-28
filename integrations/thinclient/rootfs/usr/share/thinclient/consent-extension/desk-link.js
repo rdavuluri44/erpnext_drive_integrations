@@ -41,7 +41,9 @@
 //       names "tab-keys-1228", this script tells the background ({tabs: true} with desk-can), which then takes Ctrl+Tab
 //       and Ctrl+Shift+Tab in this tab's frames (ctrl-words.js); the Desk gets {source: 'thinclient', type: 'key', key}
 //       with key "tab-next" or "tab-previous", once per press, only while its can has "tab-keys-1228". Then "ctrl-up"
-//       and the words as after "app-next". A Desk without it keeps its Ctrl+Tab in the pages as before.
+//       and the words as after "app-next". A Desk without it keeps its Ctrl+Tab in the pages as before. When the
+//       background starts again it asks for {source: 'thinclient', type: 'hello'} once more (desk-hello-again), so the
+//       Desk's hello tells it anew; until then no page takes the key.
 // A message counts only when it comes from this window (event.source) and from the Desk's origin (event.origin).
 // Written with AI assistance (Claude).
 (() => {
@@ -114,6 +116,10 @@
     if (msg.type === 'desk-key') {
       if (can && can.includes('keys-1228') && CTRL_WORDS.includes(msg.key)) post({type: 'key', key: msg.key});
       else if (can && can.includes('tab-keys-1228') && TAB_WORDS.includes(msg.key)) post({type: 'key', key: msg.key});
+      return false;
+    }
+    if (msg.type === 'desk-hello-again') {   // the background started again and forgot what the Desk said
+      post({type: 'hello'});
       return false;
     }
     if (msg.type === 'desk-typed') {

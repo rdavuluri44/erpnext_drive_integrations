@@ -6752,7 +6752,10 @@ while the Desk's page says it takes them (`tab-keys-1228` in its hello), Ctrl+Ta
 whatever frame has the keyboard (the Desk itself, Chat, a mail's text, the editor, another site's frame inside an app):
 the Desk gets them as the words `tab-next` and `tab-previous`, one for each press, and switches its tabs; letting go of
 Ctrl, the arrows, Enter and Esc then work as after Ctrl+\`. A Desk page that does not say so gets Ctrl+Tab in the page
-as before. The Browser window and the Personal profile keep Ctrl+Tab for their own tabs.
+as before. The Browser window and the Personal profile keep Ctrl+Tab for their own tabs. `tab-keys-1228` needs
+`keys-1228` in the same hello: without it the Desk gets the presses but not `ctrl-up` or the arrows, so its popup cannot
+be moved or closed from the keyboard. If the kiosk's add-on restarts, it first lets the pages have Ctrl+Tab again and asks
+the Desk's page for its hello once more; the Desk's answer gives the key back to the Desk.
 
 | Keys, in the Desk window | With `tab-keys-1228` | Without |
 |:--|:--|:--|
@@ -6791,7 +6794,8 @@ as before. The Browser window and the Personal profile keep Ctrl+Tab for their o
   (`tabsTab`, forgotten when that tab loads another page or closes), tells each tab's frames `ctrl-words-armed {tabs}`
   and the hello's answer `{tabs}`, and turns `{what: 'tab', back}` from that tab only into the word; `ctrl-words.js`
   takes Ctrl+Tab and Ctrl+Shift+Tab before the page while `tabs` is true and tells one `tab` per press (repeats
-  swallowed). Tests: `tests/test_thinclient_keys_1228.py` (`KioskKeys`).
+  swallowed). At its start `background.js` tells every tab `tabs` false and sends the Desk's top frame
+  `desk-hello-again`, on which `desk-link.js` posts the hello again. Tests: `tests/test_thinclient_keys_1228.py` (`KioskKeys`).
 - From the Web window: `keys.js` asks `ctrl-up` when Ctrl is let go there after Ctrl+\` -> `background.js` `st.up` ->
   the strip's eighth title word (`tabs.js`) -> `tcwindow.py` (`STRIP_TITLE`, `take_ctrl_up`, `on_ctrl_up`, after
   `on_switch`) -> `thinclient-web-ctl` (`ctrl_up`; `switch_to_desk` also tells `app-next`; `DeskKeys`, the request
