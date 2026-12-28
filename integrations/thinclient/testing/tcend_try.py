@@ -11,6 +11,11 @@ as root, under the virtual-PC lock; the PC starts from the test stick of a built
     tcend_try.py ... click X Y                                  a left click at screen pixels X, Y
     tcend_try.py ... keys STEP...                               keys (tcpc.PC.key_events steps)
     tcend_try.py ... down                                       the PC off, the container gone
+    tcend_try.py ... render TEMPLATE                            our Desk page (the ERP's www/place_holder.html, Jinja)
+                                                                rendered with neutral stand-in values into
+                                                                desk-real.html, pushed with the helpers: the stand-in
+                                                                Desk then serves it, one app ("Drive") whose page has a
+                                                                file input (tcbrowser_pc.py /upload)
 Written with AI assistance (Claude Code).
 """
 import argparse
@@ -32,7 +37,7 @@ import tcpc  # noqa: E402
 NAME = 'end'
 MEMORY_MB = 3072
 IN_PC = '/run/tc-test'
-FILES = ('tcend_pc.py', 'tcend_layer.py', ('tcbrowser_pc.py', 'tcb.py'),
+FILES = ('tcend_pc.py', 'tcend_layer.py', ('tcbrowser_pc.py', 'tcb.py'), 'desk-real.html',
          ('../rootfs/usr/share/thinclient/personal-extension', 'personal-extension'))
 # the branch's files for tcend_pc.py install (bound over the image's in the PC's memory)
 ROOTFS = ('usr/local/lib/thinclient/tcpersonal-end', 'usr/local/lib/thinclient/tcwindow.py',
@@ -58,6 +63,25 @@ def pc_of(cfg, work, version_dir=None):
         p.console = tclib.Console(st['log'])
         p.started = True
     return box, p, st
+
+
+# Neutral values only: no client, person or host of ours (the template's own words and code are what is tried).
+DESK_CONTEXT = {
+    'portal_apps': [{'id': 'drive', 'name': 'Drive', 'url': 'https://desk.tcdesk.example/upload', 'logo': '',
+                     'external': False}],
+    'user_name': 'Tester', 'user_short': 'T', 'entity_name': 'Test', 'entity_logo': '', 'desk_colour': 'blue',
+    'desk_colours': {'blue': 'Blue'}, 'app_name': 'Desk', 'app_version': 'test', 'app_repository': '',
+    'web_app': None, 'shortcuts': [], 'desk_commands': [], 'test_refresh_enabled': False, 'own_window': False,
+    'portal_clean_root': False, 'screen_name': {}, 'file_tabs': {}, 'thinclient_sessions': {}, 'locale': {}}
+
+
+def render(template):
+    import jinja2
+    env = jinja2.Environment(autoescape=False)
+    page = env.from_string(open(template, encoding='utf-8').read()).render(**DESK_CONTEXT)
+    with open(os.path.join(HERE, 'desk-real.html'), 'w', encoding='utf-8') as f:
+        f.write(page)
+    return {'rendered': len(page)}
 
 
 def push(p):
@@ -94,6 +118,9 @@ def main(argv):
     cfg = tclib.load_config(a.config)
     work = os.path.abspath(a.work)
     os.makedirs(work, mode=0o700, exist_ok=True)
+    if a.cmd == 'render':
+        print(json.dumps(render(a.rest[0])))
+        return 0
     if a.cmd == 'up':
         version_dir = os.path.abspath(a.rest[0])
         box, p, _ = pc_of(cfg, work, version_dir)

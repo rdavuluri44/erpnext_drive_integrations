@@ -6849,9 +6849,12 @@ own window and need nothing of ours (a notification question was seen working in
 - A window the watch placed before never counts (a new sway after a kiosk restart numbers its windows from 1 again:
   the list is emptied then).
 - A dialog is marked in sway (`tc-dialog-<id>`), so a restarted window service knows it again.
-- It goes to its program's workspace (the Desk's, or Guest's), never full screen, floating, never larger than that
-  workspace, centred, with the keyboard, and is placed once more half a second later. It is made to fit again
-  whenever it grows past its workspace (GTK's chooser asks for 822 pixels again on an 800-pixel screen when it gets
+- It goes to its program's workspace (the Desk's, or Guest's), never full screen, floating, inside its box, centred
+  there, with the keyboard. On the Desk's workspace (the Desk's and the Web app's dialogs) the box starts below the
+  Desk's top row, as the Web window does: a Desk dialog left open while the Web app is in front shows nothing over
+  the top row, and is in front again with the keyboard when the person goes back to the Desk (case 7 of the review
+  of 29 December 2026). Guest's box is its workspace. The dialog is placed once more half a second later, and made
+  to fit again whenever it grows past its box (GTK's chooser asks for 822 pixels again on an 800-pixel screen when it gets
   the keyboard back).
 - While another window of the same program, or an older dialog of it, gets the keyboard, the newest dialog of that
   program takes it back (a question over Save as waits for nothing; Save as waits for the question).

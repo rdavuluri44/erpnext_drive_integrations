@@ -29,6 +29,8 @@ user on sway's main socket, and the tools to look: DevTools on 127.0.0.1:9333, t
                                  start's memory only; thinclient-web-ctl (the window watch) started again
     tcend_pc.py endreal          the real End (tcpersonal-end) as the kiosk user, asking a stand-in of
                                  thinclient-profile-ctl (tcend_pc.py ctl) whose answer is /run/tc-test/ctl.json
+    tcend_pc.py lockon           TEST ONLY: the lock screen without a company sign-in (a stand-in names a signed-in
+                                 person to thinclient-lock); no unlock
     tcend_pc.py ctlset JSON      the stand-in's personal state (e.g. '{"warning": true, "left": 300, "scale": 1.25}'
                                  or 'null'); its "personal-end" stops the test browser and is logged
     tcend_pc.py record           sway's window events as they come (a transient unit), each "new" with sway's tree
@@ -377,8 +379,11 @@ def install():
                     continue
             if run(['findmnt', '-n', dst]).returncode == 0:
                 run(['umount', dst])
-            os.chmod(src, 0o755 if os.access(dst, os.X_OK) or name in ('tcpersonal-end',) else 0o644)
+            program = os.access(dst, os.X_OK) or name in ('tcpersonal-end',)
+            os.chmod(src, 0o755 if program else 0o644)
             r = run(['mount', '--bind', src, dst])
+            if r.returncode == 0 and program:   # a bind keeps /run's noexec: a program must run (swayidle's chain)
+                r = run(['mount', '-o', 'remount,bind,exec', dst])
             done.append((dst, r.returncode))
     run(['systemctl', 'restart', 'thinclient-web-ctl'])
     return out({'install': done, 'web-ctl': run(['systemctl', 'is-active', 'thinclient-web-ctl']).stdout.strip()})
@@ -452,6 +457,8 @@ def recdump(n):
 CTL_SOCK = '/run/tc-test/ctl/profile-ctl.sock'
 CTL_STATE = '/run/tc-test/ctl.json'
 CTL_LOG = '/run/tc-test/ctl.log'
+CTL_CURRENT = '/run/tc-test/ctl-current.json'   # who the stand-in says is signed in (the lock reads it): null or {user}
+LOCK_DROPIN = '/run/systemd/system/thinclient-lock.service.d/tc-test.conf'
 
 
 def ctl():
@@ -487,7 +494,11 @@ def ctl():
                 state = json.load(open(CTL_STATE))
             except (OSError, ValueError):
                 state = None
-            tcweb.send_header(conn, {'ok': True, 'personal': state})
+            try:
+                current = json.load(open(CTL_CURRENT))
+            except (OSError, ValueError):
+                current = None
+            tcweb.send_header(conn, {'ok': True, 'personal': state, 'current': current})
 
 
 def endreal():
@@ -518,6 +529,35 @@ def end_log():
         ctl_lines = []
     return {'end': lines, 'ctl': [ln for ln in ctl_lines if 'status' not in ln][-10:],
             'asked': sum(1 for ln in ctl_lines if 'status' in ln)}
+
+
+def ctl_up():
+    if run(['systemctl', 'is-active', 'tcend-ctl']).stdout.strip() != 'active':
+        run(['systemctl', 'reset-failed', 'tcend-ctl'])
+        if not os.path.exists(CTL_STATE):
+            with open(CTL_STATE, 'w') as f:
+                f.write('null')
+        run(['systemd-run', '--unit=tcend-ctl', sys.executable, '-u', os.path.abspath(__file__), 'ctl'], check=True)
+        time.sleep(1)
+
+
+def lockon():
+    """TEST ONLY: the lock screen in a PC nobody can sign in to. thinclient-lock locks only while
+    thinclient-profile-ctl names a signed-in person; here the stand-in names one, and the lock service (restarted with a
+    drop-in under /run: this start only) asks the stand-in. Then `thinclient-lock call now` locks as Win+L does. No
+    unlock: that needs the company's sign-in service, which this PC has not got."""
+    ctl_up()
+    with open(CTL_CURRENT, 'w') as f:
+        json.dump({'session_id': 'f' * 32, 'user': 'tester@example.com', 'profile': 'work'}, f)
+    os.makedirs(os.path.dirname(LOCK_DROPIN), exist_ok=True)
+    with open(LOCK_DROPIN, 'w') as f:
+        f.write(f'[Service]\nEnvironment=THINCLIENT_PROFILE_SOCK={CTL_SOCK}\n')
+    run(['systemctl', 'daemon-reload'])
+    run(['systemctl', 'restart', 'thinclient-lock'])
+    time.sleep(3)
+    r = run(['thinclient-lock', 'call', 'now'])
+    return out({'lock': (r.stdout or r.stderr).strip()[-200:],
+                'service': run(['systemctl', 'is-active', 'thinclient-lock']).stdout.strip()})
 
 
 def ctlset(text):
@@ -562,6 +602,8 @@ def main(argv):
         return endreal()
     if cmd == 'endlog':
         return out(end_log())
+    if cmd == 'lockon':
+        return lockon()
     if cmd == 'ctlset':
         return ctlset(argv[2])
     if cmd == 'evalp':

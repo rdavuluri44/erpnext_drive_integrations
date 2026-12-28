@@ -747,7 +747,7 @@ class Sway(Compositor):
                     cmds.append(f'{c} move scratchpad')
                 continue
             if view['workspace'] == SCRATCH:
-                cmds += [f'{c} scratchpad show', f'{c} floating enable', f'{c} move position center']
+                cmds += [f'{c} scratchpad show', f'{c} floating enable'] + self._fit(c, view['rect'], DESK)
         if self.shown and dialogs and focus:
             cmds.append(f"[con_id={dialogs[-1]['id']}] focus")
         return cmds
@@ -993,7 +993,8 @@ class Sway(Compositor):
             return self.dialogs.pop(cid, None) is not None
 
     def _dialog_commands(self, cid, uid, container, web_uid):
-        """A dialog: on its program's workspace, never full screen, floating, no larger than the screen, centred, with
+        """A dialog: on its program's workspace, never full screen, floating, inside its box (_box: on the Desk's
+        workspace below the Desk's top row), centred there, with
         the keyboard (sway raises a focused floating window above every other window of the workspace). A Web dialog
         while the Web app is hidden waits in the scratchpad with the Web windows."""
         c = f'[con_id={cid}]'
@@ -1008,16 +1009,35 @@ class Sway(Compositor):
         # 28 December 2026: width 0, height -25 for GTK's file chooser, then 1124 by 822 on an 800-pixel screen)
         here = [v for v in self.views() if v['id'] == cid]
         rect = here[0]['rect'] if here else (container.get('rect') or {})
-        room = self._room(space)
-        if room is not None and isinstance(rect.get('width'), int) and isinstance(rect.get('height'), int):
-            width, height = room
-            if rect['width'] > width or rect['height'] > height:
-                cmds.append(f"{c} resize set width {min(rect['width'], width)} px "
-                            f"height {min(rect['height'], height)} px")
-        cmds.append(f'{c} move position center')
+        cmds += self._fit(c, rect, space)
         with self.lock:
             newest = max([d for d, p in self.dialogs.items() if p == self.dialogs.get(cid)] or [cid])
         return cmds + ([f'{c} focus'] if newest == cid else [])
+
+    def _box(self, name):
+        """Where a dialog of that workspace may stand, relative to the workspace: (x, y, width, height) in sway's pixels,
+        or None. On the Desk's workspace (the Desk's and the Web app's dialogs) below the Desk's top row, as the Web
+        window is (area): a Desk dialog left open while the Web app is in front never shows a strip over the top row
+        (the reviewer of a0569f91b, case 7, 29 December 2026). Elsewhere (Guest) the workspace itself."""
+        room = self._room(name)
+        if room is None:
+            return None
+        width, height = room
+        area = self.area() if name == DESK else None
+        if area is not None:
+            top = min(area[0], height - 1)
+            return 0, top, width, height - top
+        return 0, 0, width, height
+
+    def _fit(self, c, rect, space):
+        """The commands that make a dialog fit its box (_box) and centre it there."""
+        box = self._box(space)
+        if box is None or not isinstance(rect.get('width'), int) or not isinstance(rect.get('height'), int):
+            return [f'{c} move position center']
+        x, y, width, height = box
+        w, h = min(rect['width'], width), min(rect['height'], height)
+        cmds = [f'{c} resize set width {w} px height {h} px'] if (w, h) != (rect['width'], rect['height']) else []
+        return cmds + [f'{c} move position {x + (width - w) // 2} px {y + (height - h) // 2} px']
 
     def _room(self, name):
         """A workspace's own size in sway's pixels (Guest's is smaller than the screen by its bar), or None."""
@@ -1060,24 +1080,25 @@ class Sway(Compositor):
         return cmd
 
     def keep_inside(self, cid):
-        """A dialog that grew past its workspace or out of it (GTK's file chooser asks for 822 pixels again when it gets
+        """A dialog that grew past its box (_box) or out of it (GTK's file chooser asks for 822 pixels again when it gets
         the keyboard back, on an 800-pixel screen; seen in the virtual PC, 28 December 2026) is made to fit and centred
         again. Returns the command, or None when it fits."""
         here = [v for v in self.views() if v['id'] == cid and v['workspace'] != SCRATCH]
         if not here or not self.is_dialog(cid):
             return None
-        rect, room = here[0]['rect'], self._room(here[0]['workspace'])
-        if room is None or not all(isinstance(rect.get(k), int) for k in ('x', 'y', 'width', 'height')):
+        space = here[0]['workspace']
+        rect, box = here[0]['rect'], self._box(space)
+        if box is None or not all(isinstance(rect.get(k), int) for k in ('x', 'y', 'width', 'height')):
             return None
-        ws = [w for w in self._workspaces() if w.get('name') == here[0]['workspace']]
+        ws = [w for w in self._workspaces() if w.get('name') == space]
         left, top = ((ws[0].get('rect') or {}).get('x', 0), (ws[0].get('rect') or {}).get('y', 0)) if ws else (0, 0)
-        width, height = room
+        left, top = left + box[0], top + box[1]
+        width, height = box[2], box[3]
         if rect['width'] <= width and rect['height'] <= height and rect['x'] >= left and rect['y'] >= top and \
                 rect['x'] + rect['width'] <= left + width and rect['y'] + rect['height'] <= top + height:
             return None
         c = f'[con_id={cid}]'
-        cmd = (f"{c} resize set width {min(rect['width'], width)} px height {min(rect['height'], height)} px; "
-               f'{c} move position center')
+        cmd = '; '.join(self._fit(c, rect, space))
         try:
             self.command(cmd)
         except IpcError:
