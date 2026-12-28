@@ -195,6 +195,16 @@ class Announce(unittest.TestCase):
         for bad in ('', KEY.upper(), KEY[:-1]):
             self.assertNotIn('renew_key', tcwaiting.announce_fields(CODE, fp, name, renew_key=bad))
 
+    def test_how_the_key_is_kept_goes_with_it(self):
+        """Item 203, box-key contract 2a: `kept` is `vault`, `clear` or `memory`; anything else is left out (the server
+        reads that as `clear`); never without the key it speaks of."""
+        fp, name = 'f' * 32, 'thinclient-a1b2c3'
+        for word in ('vault', 'clear', 'memory'):
+            self.assertEqual(tcwaiting.announce_fields(CODE, fp, name, renew_key=KEY, kept=word)['kept'], word)
+        for word in ('tpm', 'Vault', ''):
+            self.assertNotIn('kept', tcwaiting.announce_fields(CODE, fp, name, renew_key=KEY, kept=word))
+        self.assertNotIn('kept', tcwaiting.announce_fields(CODE, fp, name, kept='vault'))
+
 
 class TpmChallenge(unittest.TestCase):
     """tctpm.prove: session_key goes with the challenge; the quote covers it only when the ERP says it takes it."""

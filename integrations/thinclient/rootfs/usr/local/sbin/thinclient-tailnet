@@ -1307,10 +1307,12 @@ def wait_for_approval(base, server=''):
 
 def session_kept():
     """Item 203, box-key contract 2a: how this start's session key is kept (tcguest.kept_word: `tpm`, `vault`,
-    `clear` or `memory`; a key written anywhere outside a vault says `clear`, also with a TPM)."""
+    `clear` or `memory`; a key written anywhere outside a vault says `clear`, also with a TPM). The waiting message
+    knows only `vault`, `clear` and `memory`: a key in the TPM's memory folder is `memory` there."""
     try:
         import tcguest
-        return tcguest.kept_word(tcproof.read_state().get('key'))
+        word = tcguest.kept_word(tcproof.read_state().get('key'))
+        return 'memory' if word == 'tpm' else word
     except Exception:  # noqa: BLE001 - left out: the server reads it as `clear`
         return ''
 

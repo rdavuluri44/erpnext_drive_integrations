@@ -91,8 +91,9 @@ def announce_fields(code, fingerprint, name, tpm='', renew_key='', kept=''):
     from the PC's TPM that its page adds to the code; left out when it is not in that form. renew_key (P394,
     CONTRACT.md section 14): this start's session key, 64 lower-case hex, the same in every message of a code, with or
     without tpm; the administrator's approval makes it count. Left out when it is not in that form. kept (item 203,
-    box-key contract 2a): how that key is kept, `vault`, `clear` or `memory` (`tpm` is the server's own word for a
-    key a TPM proved); left out otherwise, which the server reads as `clear`."""
+    box-key contract 2a): how that key is kept, `vault`, `clear` or `memory` only (a key a TPM proved counts as `tpm`
+    at the server by that proof; the waiting message never says it); left out otherwise, which the server reads as
+    `clear`."""
     code = re.sub(r'\s+', '', code or '')
     if code.startswith('hskey-authreq-'):
         code = code[len('hskey-authreq-'):]
@@ -104,7 +105,7 @@ def announce_fields(code, fingerprint, name, tpm='', renew_key='', kept=''):
         out['tpm'] = tpm
     if re.fullmatch(r'[0-9a-f]{64}', renew_key or ''):
         out['renew_key'] = renew_key
-        if kept in ('vault', 'clear', 'memory', 'tpm'):
+        if kept in ('vault', 'clear', 'memory'):
             out['kept'] = kept
     return out
 
