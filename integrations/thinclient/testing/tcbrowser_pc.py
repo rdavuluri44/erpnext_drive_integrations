@@ -1,0 +1,438 @@
+#!/usr/bin/env python3
+"""TEST ONLY: the browser case's helper INSIDE the virtual PC (tcbrowser.py copies it there over the test shell).
+
+It plays the parts the round has no real system for, in the PC's memory only (nothing is written to a disk, and a
+release never carries this file):
+  - a stand-in for the outside sites and the Desk: an HTTPS server on 127.0.0.1:443, with a throwaway certificate made
+    for the round, for the names below (the Web app's and the PC's hosts files point them at 127.0.0.1). The sites'
+    pages record every key and click they get (/ev), so a case can prove a site got none;
+  - the test settings (two to eight sites, a Desk address), written through the image's own tcsettings.apply;
+  - a way to look inside the two browsers: Chromium's DevTools port (the Web browser 9222, the kiosk 9223), opened by
+    flags added to the browsers' flag files, with the Web browser's address limits widened for 127.0.0.1 only
+    (its unit's address lists emptied for this start, and one nftables rule marked "tc-test").
+
+    tcbrowser_pc.py setup N        the stand-in with N sites; restarts the Web app's service and the kiosk
+    tcbrowser_pc.py serve          the HTTPS server (started by setup as a transient unit)
+    tcbrowser_pc.py rules          the "tc-test" nftables rule (again after the Web app made its table)
+    tcbrowser_pc.py targets PORT   the browser's pages (JSON)
+    tcbrowser_pc.py eval PORT MATCH EXPR      a JavaScript expression in the first page whose address holds MATCH
+    tcbrowser_pc.py click PORT MATCH X Y      a real left click at X,Y (CSS pixels) in that page
+    tcbrowser_pc.py events [SINCE]  the sites' recorded keys and clicks (JSON lines, from line SINCE)
+    tcbrowser_pc.py focus          who has the keyboard: the focused window's user (kiosk or tcweb) and whether the Web
+                                   window is on the screen
+    tcbrowser_pc.py mark           the name over the Web window: the shipped tcmark's numbers for a sample line
+    tcbrowser_pc.py print-state    PrintingEnabled in both policies, and the number of print jobs CUPS knows
+    tcbrowser_pc.py journal SINCE REGEX   lines of this start's journal since SINCE (epoch) matching REGEX, counted
+Prints one JSON object per command. Written with AI assistance (Claude Code).
+"""
+import base64
+import http.server
+import json
+import math
+import os
+import re
+import socket
+import ssl
+import struct
+import subprocess
+import sys
+import time
+import urllib.request
+
+LIB = '/usr/local/lib/thinclient'
+HERE = '/run/tc-test'
+EVENTS = HERE + '/events.jsonl'
+CERT, KEY = HERE + '/cert.pem', HERE + '/key.pem'
+DESK_HOST = 'desk.tcdesk.example'
+LETTERS = 'abcdefgh'
+NAMES = ['Site Alpha', 'Site Bravo', 'Site Charlie', 'Site Delta', 'Site Echo', 'Site Foxtrot', 'Site Golf',
+         'Site Hotel']
+FIND_WORD = 'tcfindword'            # once on every stand-in page: Ctrl+F, then this word, shows "1/1"
+WEB_PORT, KIOSK_PORT = 9222, 9223
+KIOSK_POLICY = '/etc/chromium/policies/managed/thinclient.json'
+WEB_POLICY = '/etc/thinclient-web/policy/web.json'
+POLICIES = (KIOSK_POLICY, WEB_POLICY)
+
+
+def site_host(i):
+    return f'www.tcsite{LETTERS[i]}.example'
+
+
+def sites(n):
+    return [{'id': f'site-{LETTERS[i]}', 'name': NAMES[i], 'url': f'https://{site_host(i)}/p1',
+             'hosts': [site_host(i)]} for i in range(n)]
+
+
+def out(obj):
+    print(json.dumps(obj), flush=True)
+
+
+def sh(cmd, check=False):
+    p = subprocess.run(cmd, shell=isinstance(cmd, str), capture_output=True, text=True)
+    if check and p.returncode:
+        raise RuntimeError(f'{cmd if isinstance(cmd, str) else " ".join(cmd)}: {(p.stderr or p.stdout).strip()[-300:]}')
+    return p
+
+
+# ---------------------------------------------------------------------------------------------------- the stand-in
+PAGE = '''<!doctype html><meta charset="utf-8"><title>%(title)s</title>
+<style>body{font:20px sans-serif;margin:40px}</style>
+<h1>%(title)s</h1><p>Stand-in page for the thin-client round. %(word)s</p><p><a id="next" href="/p2">Next page</a></p>
+<script>
+const ev = (kind, e) => navigator.sendBeacon('/ev', JSON.stringify({kind, key: e.key || '', code: e.code || '',
+  ctrl: !!e.ctrlKey, alt: !!e.altKey, t: Date.now()}));
+window.addEventListener('keydown', (e) => ev('key', e), true);
+window.addEventListener('mousedown', (e) => ev('click', e), true);
+</script>'''
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _send(self, code, body, ctype='text/html; charset=utf-8'):
+        data = body.encode()
+        self.send_response(code)
+        self.send_header('Content-Type', ctype)
+        self.send_header('Content-Length', str(len(data)))
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        host = (self.headers.get('Host') or '').split(':')[0]
+        if self.path in ('/', '/p1', '/p2'):
+            title = ('Desk stand-in' if host == DESK_HOST else host) + (' page 2' if self.path == '/p2' else '')
+            return self._send(200, PAGE % {'title': title, 'word': FIND_WORD})
+        return self._send(404, 'not here')
+
+    def do_POST(self):
+        n = min(int(self.headers.get('Content-Length') or 0), 4096)
+        body = self.rfile.read(n).decode(errors='replace')
+        if self.path == '/ev':
+            try:
+                rec = json.loads(body)
+            except ValueError:
+                rec = {'kind': 'bad'}
+            rec['host'] = (self.headers.get('Host') or '').split(':')[0]
+            with open(EVENTS, 'a') as f:
+                f.write(json.dumps(rec) + '\n')
+        return self._send(204, '')
+
+
+def serve():
+    srv = http.server.ThreadingHTTPServer(('127.0.0.1', 443), Handler)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(CERT, KEY)
+    srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+    srv.serve_forever()
+
+
+def add_flags(path, flags):
+    try:
+        with open(path) as f:
+            words = f.read().split()
+    except OSError:
+        words = []
+    words += [w for w in flags if w not in words]
+    with open(path, 'w') as f:
+        f.write(' '.join(words) + '\n')
+
+
+def add_hosts(path, names):
+    with open(path) as f:
+        text = f.read()
+    extra = ''.join(f'127.0.0.1\t{n}\n' for n in names if n not in text)
+    with open(path, 'a') as f:
+        f.write(extra)
+
+
+def setup(n):
+    sys.path.insert(0, LIB)
+    import tcsettings
+    os.makedirs(HERE, exist_ok=True)
+    open(EVENTS, 'a').close()
+    raw = {'desk_url': f'https://{DESK_HOST}/', 'web': {'sites': sites(n)}}
+    s = tcsettings.check(raw)          # the image's own checks: a refused test setting is a harness error, said here
+    build = {}
+    try:
+        with open('/etc/thinclient/build.json') as f:
+            build = json.load(f)
+    except (OSError, ValueError):
+        pass
+    tcsettings.apply(s, '/', build)
+    names = [DESK_HOST] + [site_host(i) for i in range(n)]
+    add_hosts('/etc/thinclient-web/hosts', names)
+    add_hosts('/etc/hosts', names)
+    # the browsers trust the round's throwaway certificate and open their DevTools port on 127.0.0.1
+    add_flags('/etc/thinclient-web/flags', [f'--remote-debugging-port={WEB_PORT}', '--ignore-certificate-errors'])
+    add_flags('/etc/thinclient/browser-flags', [f'--remote-debugging-port={KIOSK_PORT}', '--ignore-certificate-errors'])
+    # both policies forbid DevTools (DeveloperToolsAvailability 2), which also closes the DevTools port: allowed here,
+    # in this started system's memory only; nothing else in the policies changes (PrintingEnabled stays as built)
+    for pol in POLICIES:
+        try:
+            with open(pol) as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            continue
+        data.update({'DeveloperToolsAvailability': 1, 'RemoteDebuggingAllowed': True})
+        with open(pol, 'w') as f:
+            json.dump(data, f, indent=2)
+    # the Browser's unit may reach 127.0.0.1 (the stand-in's sites, its own DevTools port): its address lists emptied
+    # for this start only (--runtime: under /run)
+    sh(['systemctl', 'set-property', '--runtime', 'thinclient-web.service', 'IPAddressDeny=', 'IPAddressAllow='],
+       check=True)
+    sh(['systemctl', 'stop', 'tc-test-sites.service'])
+    sh(['systemd-run', '--unit', 'tc-test-sites', '--collect', sys.executable, os.path.abspath(__file__), 'serve'],
+       check=True)
+    sh(['systemctl', 'restart', 'thinclient-web-ctl.service'], check=True)
+    sh(['systemctl', 'restart', 'thinclient-kiosk.service'], check=True)
+    out({'setup': 'ok', 'sites': [x['id'] for x in sites(n)], 'desk': DESK_HOST})
+
+
+def rules():
+    have = sh('nft list chain inet thinclient_web out').stdout
+    if 'tc-test' in have:
+        return out({'rules': 'there'})
+    if 'chain out' not in have:
+        return out({'rules': 'no table yet'})
+    for rule in (f'tcp sport {WEB_PORT} accept comment "tc-test"',
+                 f'ip daddr 127.0.0.1 tcp dport {{ 443, {WEB_PORT} }} accept comment "tc-test"'):
+        sh(f"nft insert rule inet thinclient_web out {rule}", check=True)
+    out({'rules': 'added'})
+
+
+# ---------------------------------------------------------------------------------------------------- DevTools
+def targets(port):
+    with urllib.request.urlopen(f'http://127.0.0.1:{port}/json/list', timeout=5) as r:
+        return [t for t in json.load(r) if t.get('type') in ('page', 'app', 'other', 'webview')]
+
+
+class WS:
+    """A small WebSocket client (RFC 6455, text frames, client masking), enough for DevTools' JSON."""
+
+    def __init__(self, url, timeout=10):
+        m = re.match(r'ws://([^/:]+):(\d+)(/.*)', url)
+        self.s = socket.create_connection((m.group(1), int(m.group(2))), timeout=timeout)
+        key = base64.b64encode(os.urandom(16)).decode()
+        self.s.sendall((f'GET {m.group(3)} HTTP/1.1\r\nHost: {m.group(1)}:{m.group(2)}\r\nUpgrade: websocket\r\n'
+                        f'Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n')
+                       .encode())
+        head = b''
+        while b'\r\n\r\n' not in head:
+            chunk = self.s.recv(4096)
+            if not chunk:
+                raise RuntimeError('DevTools closed the connection')
+            head += chunk
+        if b' 101 ' not in head.split(b'\r\n', 1)[0]:
+            raise RuntimeError('DevTools refused: ' + head.split(b'\r\n', 1)[0].decode(errors='replace'))
+        self.buf = head.split(b'\r\n\r\n', 1)[1]
+        self.n = 0
+
+    def _read(self, n):
+        while len(self.buf) < n:
+            chunk = self.s.recv(65536)
+            if not chunk:
+                raise RuntimeError('DevTools closed the connection')
+            self.buf += chunk
+        data, self.buf = self.buf[:n], self.buf[n:]
+        return data
+
+    def send(self, obj):
+        data = json.dumps(obj).encode()
+        n = len(data)
+        head = bytes([0x81]) + (bytes([0x80 | n]) if n < 126 else
+                                bytes([0x80 | 126]) + struct.pack('>H', n) if n < 65536 else
+                                bytes([0x80 | 127]) + struct.pack('>Q', n))
+        mask = os.urandom(4)
+        self.s.sendall(head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
+
+    def recv(self):
+        parts = b''
+        while True:
+            b0, b1 = self._read(2)
+            n = b1 & 0x7f
+            if n == 126:
+                n = struct.unpack('>H', self._read(2))[0]
+            elif n == 127:
+                n = struct.unpack('>Q', self._read(8))[0]
+            mask = self._read(4) if b1 & 0x80 else None
+            data = self._read(n)
+            if mask:
+                data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
+            op = b0 & 0x0f
+            if op == 8:
+                raise RuntimeError('DevTools closed the connection')
+            if op in (9, 10):
+                continue
+            parts += data
+            if b0 & 0x80:
+                return json.loads(parts.decode())
+
+    def call(self, method, params=None):
+        self.n += 1
+        self.send({'id': self.n, 'method': method, 'params': params or {}})
+        while True:
+            msg = self.recv()
+            if msg.get('id') == self.n:
+                if 'error' in msg:
+                    raise RuntimeError(f"{method}: {msg['error'].get('message')}")
+                return msg.get('result') or {}
+
+
+def page(port, match):
+    for t in targets(port):
+        if match in (t.get('url') or '') and t.get('webSocketDebuggerUrl'):
+            return t
+    return None
+
+
+def evaluate(port, match, expr):
+    t = page(port, match)
+    if not t:
+        return out({'error': 'no-page', 'match': match})
+    ws = WS(t['webSocketDebuggerUrl'])
+    r = ws.call('Runtime.evaluate', {'expression': expr, 'returnByValue': True, 'awaitPromise': True})
+    if r.get('exceptionDetails'):
+        return out({'error': 'exception', 'text': str(r['exceptionDetails'].get('text'))[:200]})
+    out({'value': (r.get('result') or {}).get('value'), 'url': t.get('url')})
+
+
+def click(port, match, x, y):
+    t = page(port, match)
+    if not t:
+        return out({'error': 'no-page', 'match': match})
+    ws = WS(t['webSocketDebuggerUrl'])
+    for kind in ('mouseMoved', 'mousePressed', 'mouseReleased'):
+        ws.call('Input.dispatchMouseEvent', {'type': kind, 'x': float(x), 'y': float(y), 'button': 'left',
+                                             'clickCount': 0 if kind == 'mouseMoved' else 1})
+    out({'clicked': [x, y]})
+
+
+# ---------------------------------------------------------------------------------------------------- the screen
+def sway_tree():
+    env = dict(os.environ, SWAYSOCK='/run/thinclient-sway/ipc.sock')
+    p = subprocess.run(['swaymsg', '-r', '-t', 'get_tree'], capture_output=True, text=True, env=env)
+    return json.loads(p.stdout or '{}')
+
+
+def walk(node, scratch=False):
+    scratch = scratch or node.get('name') == '__i3_scratch'
+    yield node, scratch
+    for k in ('nodes', 'floating_nodes'):
+        for c in node.get(k) or []:
+            yield from walk(c, scratch)
+
+
+def user_of(pid):
+    try:
+        uid = os.stat(f'/proc/{int(pid)}').st_uid
+        import pwd
+        return pwd.getpwuid(uid).pw_name
+    except (OSError, KeyError, TypeError, ValueError):
+        return '?'
+
+
+def focus():
+    focused, web_visible = None, False
+    for n, scratch in walk(sway_tree()):
+        if not n.get('pid'):
+            continue
+        who = user_of(n['pid'])
+        if n.get('focused'):
+            focused = who
+        if who == 'tcweb' and not scratch and n.get('visible'):
+            web_visible = True
+    st = sh(['/usr/local/sbin/thinclient-web-ctl', 'call', 'status']).stdout
+    try:
+        status = json.loads(st)
+    except ValueError:
+        status = {'raw': st[-200:]}
+    out({'focused': focused, 'web_visible': web_visible, 'status': status})
+
+
+# ---------------------------------------------------------------------------------------------------- the name
+def mark():
+    sys.path.insert(0, LIB)
+    import tcmark
+    sample = 'Sample Person (sample.person@example.com)'
+    shown = tcmark.clean_name(sample) or ''
+    text = tcmark.line(shown, 1_800_000_000)
+    font = next((tcmark.Font(p) for p in tcmark.FONTS if os.path.exists(p)), None)
+    res = {'line': text, 'strength_default': tcmark.STRENGTH_DEFAULT, 'opacity': tcmark.OPACITY,
+           'unset_strength': None}
+    kind, data = tcmark.read_answer({'message': {'ok': True, 'name': sample, 'now': 1_800_000_000}})
+    res['unset_strength'] = data and data.get('strength')
+    res['answer_name'] = data and data.get('name')
+    if font:
+        _g, units = font.layout(text)
+        width = units * tcmark.FONT_PX / font.units
+        w, h, _rows = tcmark.tile(font, text, 1)
+        res.update({'width': width, 'w': w, 'h': h, 'want_w': math.ceil(width) + 260,
+                    'want_h': max(360, math.ceil(width * .342) + 170)})
+    out(res)
+
+
+def print_state():
+    """What the policies say about printing, and the print jobs CUPS knows (all, finished ones too)."""
+    res = {}
+    for name, pol in (('kiosk', KIOSK_POLICY), ('web', WEB_POLICY)):
+        try:
+            with open(pol) as f:
+                res[name] = json.load(f).get('PrintingEnabled')
+        except (OSError, ValueError):
+            res[name] = None
+    jobs = sh(['lpstat', '-W', 'all', '-o']).stdout
+    res['jobs'] = len([ln for ln in jobs.splitlines() if ln.strip()])
+    out(res)
+
+
+def journal(since, regex):
+    p = sh(['journalctl', '-b', '--no-pager', '-o', 'cat', '--since', f'@{int(float(since))}'])
+    lines = [ln for ln in p.stdout.splitlines() if re.search(regex, ln)]
+    out({'count': len(lines), 'lines': lines[-5:]})
+
+
+def events(since=0):
+    try:
+        with open(EVENTS) as f:
+            lines = f.read().splitlines()
+    except OSError:
+        lines = []
+    out({'total': len(lines), 'events': [json.loads(x) for x in lines[int(since):] if x.startswith('{')]})
+
+
+def main(argv):
+    cmd = argv[1] if len(argv) > 1 else ''
+    if cmd == 'setup':
+        return setup(int(argv[2]) if len(argv) > 2 else 2)
+    if cmd == 'serve':
+        return serve()
+    if cmd == 'rules':
+        return rules()
+    if cmd == 'targets':
+        return out({'targets': [{'url': t.get('url'), 'type': t.get('type')} for t in targets(int(argv[2]))]})
+    if cmd == 'eval':
+        return evaluate(int(argv[2]), argv[3], argv[4])
+    if cmd == 'click':
+        return click(int(argv[2]), argv[3], argv[4], argv[5])
+    if cmd == 'events':
+        return events(argv[2] if len(argv) > 2 else 0)
+    if cmd == 'focus':
+        return focus()
+    if cmd == 'mark':
+        return mark()
+    if cmd == 'print-state':
+        return print_state()
+    if cmd == 'journal':
+        return journal(argv[2], argv[3])
+    print(__doc__)
+    return 2
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main(sys.argv))
+    except Exception as exc:   # one line the case reads, never a trace on the console
+        out({'error': type(exc).__name__, 'text': str(exc)[:300]})
+        sys.exit(1)

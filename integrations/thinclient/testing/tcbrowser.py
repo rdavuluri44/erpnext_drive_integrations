@@ -1,0 +1,665 @@
+#!/usr/bin/env python3
+"""The browser case of the thin-client round (owner, 28 December 2026: "build" for the seven points and picture B):
+the Web app's window, now called "Browser", on one virtual PC, one start, one result line per point.
+
+The round has no Desk and no outside sites, so the case brings a stand-in for both, in the started PC's memory only
+(tcbrowser_pc.py: an HTTPS server on 127.0.0.1 with a throwaway certificate made here for this run, the test settings
+through the image's own tcsettings, Chromium's DevTools port opened in both browsers). The stand-in Desk page cannot
+play the Desk's own half (its popups, its "Browser" button, its switching): where a point needs it, the case checks
+the thin client's side only and says "needs the Desk page" in the line. The sites' pages record every key and click
+they get; a key typed into a site at the start proves the recording works before any "the site got nothing" counts.
+
+Result lines (case "browser"; about 7 minutes in all, one virtual PC with 3 GB):
+  browser setup            the stand-in is up: settings, certificate, both DevTools ports, the strip (~150 s with
+                           the start)
+  browser name             no heading above the tiles, the old name "Web" nowhere in the strip (~10 s)
+  browser buttons          Back, Forward, Reload in the active tab, titles exact; greyed out with nowhere to go;
+                           Back and Forward work; "Reload" stays its title right after a click (~40 s)
+  browser narrow           eight tabs: only the active tab shows the three, every tab keeps its x (~30 s)
+  browser ctrl-tab         quick and held Ctrl+Tab in a site: the Browser stays on the screen, the site gets no key,
+                           the tabs carry the administrator's names; the popup itself needs the Desk page (~30 s)
+  browser ctrl-backquote   Ctrl+` in a site: the site gets no key (the Desk's popup over the Browser needs the Desk
+                           page) (~10 s)
+  browser alt-space        Alt+Space in a site: the site gets no key (~10 s)
+  browser over             the "over the Browser" request: the Browser stays drawn, the Desk has the keyboard, the
+                           site gets no key and no click; after "off" the site gets keys again (~25 s)
+  browser ctrl-up          the Desk gets one ctrl-up per release of Ctrl after Ctrl+Tab or Ctrl+` (~2 s, counted
+                           over the two cases above)
+  browser mark             the name over the Browser as picture B: no mail address, strength 1, the tile's size
+                           from the agreed numbers (~5 s)
+  browser key WINDOW KEY   in the Desk window and in the Browser: Ctrl+F shows the find bar and Esc closes it,
+                           Ctrl+plus, Ctrl+0, Ctrl+minus zoom, Ctrl+P (the Browser: nothing; the Desk: the print
+                           preview or a print job, as the policy says) (~100 s for all ten)
+
+The constants marked ADJUST are written against the agreed behaviour; the branches that build it may name things
+differently, and then only the constant changes. Written with AI assistance (Claude Code).
+"""
+import base64
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import time
+
+import tclib
+from tclib import FAIL, LOOK, PASS
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PC_HELPER = os.path.join(HERE, 'tcbrowser_pc.py')
+IN_PC = '/run/tc-test'
+TCB = f'python3 {IN_PC}/tcb.py'
+WEB_CTL = '/usr/local/sbin/thinclient-web-ctl'
+MEMORY_MB = 3072            # two Chromiums (the kiosk and the Browser) with software drawing
+CHUNK = 2000                # characters per line typed into the test shell
+WEB_PORT, KIOSK_PORT = 9222, 9223
+STRIP = 'tabs.html'         # the strip's page (P257)
+DESK_TOP = 48               # the Desk bar's height the stand-in tells the Web app (screen pixels)
+
+# ---------------------------------------------------------------------------------------------------- ADJUST
+OLD_LABEL = 'Web'                                   # ADJUST: the old name, read nowhere in the strip any more
+NAV_TITLES = ('Back', 'Forward', 'Reload')          # the agreed titles (ui-build-28dec.md B); exact
+SEL_TAB = '#tabs [role=tab]'                        # ADJUST: a site's tab in the strip (tabs.js today)
+SEL_CLOSE = '.close'                                # ADJUST: a tab's x (tabs.js today)
+NARROW_SITES = 8                                    # ADJUST: tabs enough to make them narrow on the round's screen
+# ADJUST: how the thin client tells the Desk "ctrl-up" leaves no trace the round can read but its journal: the line
+# it logs for each one (none is agreed yet; the keys branch names it)
+CTRL_UP_LOG = r'ctrl-up'
+# ADJUST: the request that lays the Desk over the Browser (CONTRACT line 3, web.over(true|false), on the thin client
+# a request to thinclient-web-ctl)
+OVER_VERB, OVER_ON, OVER_OFF = 'over', {'on': True}, {'on': False}
+# ADJUST: the host's list of tabs (CONTRACT line 7: {site, active, id, title, current}), where thinclient-web-ctl's
+# status carries it; when it is not there, only the strip's own names are checked
+STATUS_TABS = 'tabs'
+MARK_NO_MAIL = True                                 # picture B: the name drawn without the bracketed mail address
+MARK_STRENGTH = 1                                   # picture B: starting strength 1 (opacity 0.07)
+MARK_OPACITY_1 = 0.07
+# Ctrl+F's find bar shows "n/m" once something is typed; the stand-in pages carry the word once ("1/1")
+FIND_COUNT = r'\b\d{1,3}\s*/\s*\d{1,3}\b'
+PRINT_PREVIEW = r'Destination|Save as PDF|Print preview|Pages per sheet'
+
+NEEDS_DESK = 'needs the Desk page'
+
+
+# ---------------------------------------------------------------------------------------------------- plumbing
+def last_json(text):
+    """The last line of a command's output that is a JSON object (the helper prints one per command)."""
+    for line in reversed((text or '').splitlines()):
+        line = line.strip()
+        if line.startswith('{'):
+            try:
+                return json.loads(line)
+            except ValueError:
+                continue
+    return {'error': 'no-answer', 'text': (text or '')[-200:]}
+
+
+def q(text):
+    """One shell word."""
+    return "'" + str(text).replace("'", "'\\''") + "'"
+
+
+def pcj(p, *args, timeout=60):
+    return last_json(p.sh(TCB + ' ' + ' '.join(q(a) for a in args), timeout))
+
+
+def ctl(p, verb, args=None):
+    return last_json(p.sh(f'{WEB_CTL} call {verb}' + (f' {q(json.dumps(args))}' if args is not None else ''), 60))
+
+
+def js(p, port, match, expr):
+    """A JavaScript expression's value in a page of a browser (DevTools); raises when the page is not there."""
+    r = pcj(p, 'eval', port, match, expr)
+    if 'error' in r:
+        raise RuntimeError(f"page {match!r} on {port}: {r.get('error')} {r.get('text', '')}".strip())
+    return r.get('value')
+
+
+def wait_js(p, port, match, expr, ok, deadline, every=2.0):
+    """The expression again until ok(value); the last value (or None)."""
+    last = [None]
+
+    def check():
+        try:
+            last[0] = js(p, port, match, expr)
+        except RuntimeError:
+            return False
+        return ok(last[0])
+    tclib.wait_for(check, deadline * p.factor, every)
+    return last[0]
+
+
+def bundle(cert_dir):
+    """The helper and the throwaway certificate as one base64 text (tar.gz)."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode='w:gz') as tar:
+        tar.add(PC_HELPER, 'tcb.py')
+        tar.add(os.path.join(cert_dir, 'cert.pem'), 'cert.pem')
+        tar.add(os.path.join(cert_dir, 'key.pem'), 'key.pem')
+    return base64.b64encode(buf.getvalue()).decode()
+
+
+def make_cert(folder, names):
+    """A throwaway self-signed certificate for the stand-in's names (made per run, deleted with the run's folder)."""
+    san = ','.join(f'DNS:{n}' for n in names)
+    subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=tc-test',
+                    '-addext', f'subjectAltName={san}', '-keyout', os.path.join(folder, 'key.pem'),
+                    '-out', os.path.join(folder, 'cert.pem')], check=True, capture_output=True, timeout=60)
+
+
+def stand_in_names(n):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('tcbrowser_pc', PC_HELPER)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod, [mod.DESK_HOST] + [mod.site_host(i) for i in range(n)]
+
+
+def push(p, text):
+    p.sh(f'mkdir -p {IN_PC}; chmod 700 {IN_PC}; : > {IN_PC}/b.b64', 30)
+    for i in range(0, len(text), CHUNK):
+        p.sh(f"printf %s '{text[i:i + CHUNK]}' >> {IN_PC}/b.b64", 30)
+    out = p.sh(f'base64 -d {IN_PC}/b.b64 | tar -xz -C {IN_PC} && rm -f {IN_PC}/b.b64 && echo unpacked', 60)
+    if 'unpacked' not in out:
+        raise RuntimeError(f'the helper did not unpack: {tclib.one_line(out)[:200]}')
+
+
+# ---------------------------------------------------------------------------------------------------- strip probes
+NAV_STATE = '''(() => {
+  const TITLES = %(titles)s;
+  const shown = (e) => !!e && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden'
+    && e.getBoundingClientRect().width > 0;
+  const off = (e) => !!e && (e.disabled === true || e.getAttribute('aria-disabled') === 'true'
+    || e.classList.contains('disabled'));
+  return [...document.querySelectorAll(%(tab)s)].map((t) => {
+    const nav = {};
+    for (const name of TITLES) {
+      const e = [...t.querySelectorAll('[title]')].find((x) => x.getAttribute('title') === name);
+      const r = e ? e.getBoundingClientRect() : null;
+      nav[name] = e ? {shown: shown(e), off: off(e), x: r.left + r.width / 2, y: r.top + r.height / 2} : null;
+    }
+    const name = (t.querySelector('.name') || t).textContent.trim();
+    return {name, active: t.getAttribute('aria-selected') === 'true' || t.classList.contains('active'),
+            site: t.dataset.site || '', close: shown(t.querySelector(%(close)s)), width: t.getBoundingClientRect().width,
+            nav};
+  });
+})()''' % {'titles': json.dumps(list(NAV_TITLES)), 'tab': json.dumps(SEL_TAB), 'close': json.dumps(SEL_CLOSE)}
+
+NAME_STATE = '''(() => {
+  const tiles = document.getElementById('tiles');
+  const heads = tiles ? tiles.querySelectorAll('h1,h2,h3,h4,[role=heading]').length : 0;
+  const words = [];
+  document.querySelectorAll('[title],[aria-label]').forEach((e) => {
+    for (const a of ['title', 'aria-label']) { const v = e.getAttribute(a); if (v) words.push(v.trim()); }
+  });
+  const text = (document.body.innerText || '').split('\\n').map((s) => s.trim()).filter(Boolean);
+  return {heads, old: words.concat(text).filter((w) => w === %(old)s).length, text: text.slice(0, 12)};
+})()''' % {'old': json.dumps(OLD_LABEL)}
+
+
+def tabs(p):
+    return js(p, WEB_PORT, STRIP, NAV_STATE) or []
+
+
+def active_tab(state):
+    return next((t for t in state if t.get('active')), None)
+
+
+def events_since(p, mark):
+    r = pcj(p, 'events', mark)
+    return r.get('events', []), r.get('total', mark)
+
+
+def ev_mark(p):
+    return pcj(p, 'events').get('total', 0)
+
+
+def site_keys(evs):
+    return [e for e in evs if e.get('kind') == 'key']
+
+
+def focus(p):
+    return pcj(p, 'focus')
+
+
+# ---------------------------------------------------------------------------------------------------- the parts
+class Browser:
+    def __init__(self, run, case, p, helper):
+        self.run, self.case, self.p, self.h = run, case, p, helper
+        self.sites = helper.sites(NARROW_SITES)
+        self.names = {s['id']: s['name'] for s in self.sites}
+        self.recording = None       # the sites' recording proved (a typed key arrived)
+        self.ctrl_releases = 0      # Ctrl let go after Ctrl+Tab or Ctrl+` (the Desk's ctrl-up lines)
+        self.t0 = 0
+
+    def result(self, part, status, detail):
+        self.run.result(f'{self.case} {part}', status, detail)
+
+    def part(self, name, fn):
+        try:
+            fn()
+        except Exception as exc:   # noqa: BLE001 - one part's harness trouble never stops the others
+            self.result(name, LOOK, f'harness error: {tclib.one_line(str(exc))[:240]}')
+
+    def show(self, site=None):
+        args = {'top': DESK_TOP}
+        if site:
+            args['site'] = site
+        r = ctl(self.p, 'show', args)
+        pcj(self.p, 'rules')
+        return r
+
+    def site_page(self, sid):
+        return self.h.site_host(list(self.names).index(sid))
+
+    def wait_site(self, sid, deadline=60):
+        host = self.site_page(sid)
+        return wait_js(self.p, WEB_PORT, host, 'document.readyState', lambda v: v == 'complete', deadline)
+
+    def no_key_note(self, keys):
+        if self.recording is False:
+            return LOOK, "the sites' recording did not work (a typed key never arrived): 'no key' cannot count"
+        return (PASS, 'the site got no key') if not keys else \
+            (FAIL, 'the site got ' + ', '.join(sorted({k.get('key') or k.get('code') or '?' for k in keys})))
+
+    # ------------------------------------------------------------ setup
+    def setup(self):
+        p = self.p
+        r = pcj(p, 'setup', NARROW_SITES, timeout=120)
+        if r.get('setup') != 'ok':
+            raise RuntimeError(f'stand-in: {r}')
+        ok = tclib.wait_for(lambda: 'up' in p.sh('systemctl is-active --quiet thinclient-kiosk && '
+                                                 'test -S /run/thinclient-sway/ipc.sock && echo up', 30),
+                            90 * p.factor, 3)
+        if not ok:
+            raise RuntimeError('the kiosk did not come back after the test settings in 90 s')
+        time.sleep(8)               # the kiosk's first page and its DevTools port
+        first = self.show()
+        strip = wait_js(p, WEB_PORT, STRIP, 'document.readyState', lambda v: v == 'complete', 90)
+        if strip != 'complete':
+            raise RuntimeError(f"no strip page on the Browser's DevTools port in 90 s (show: {first}; "
+                               f"targets: {pcj(p, 'targets', WEB_PORT)})")
+        self.t0 = float(p.sh('date +%s', 30).strip().splitlines()[-1])
+        return first
+
+    def prove_recording(self, sid):
+        """A key typed into the site in front must arrive in the recording (or every "no key" is void)."""
+        self.show(sid)
+        self.wait_site(sid)
+        time.sleep(1.5)
+        m = ev_mark(self.p)
+        self.p.key_events(['tap:k'])
+        time.sleep(1.5)
+        evs, _ = events_since(self.p, m)
+        self.recording = any(e.get('key') == 'k' for e in site_keys(evs))
+        return self.recording
+
+    # ------------------------------------------------------------ 1 the name
+    def name(self):
+        self.show()
+        st = js(self.p, WEB_PORT, STRIP, NAME_STATE) or {}
+        self.p.shot('tiles')
+        ok = st.get('heads') == 0 and st.get('old') == 0
+        self.result('name', PASS if ok else FAIL,
+                    f"heading above the tiles: {st.get('heads')}; '{OLD_LABEL}' read {st.get('old')} time(s) in the "
+                    f"strip; text: {' | '.join(st.get('text') or [])[:160]}; the Desk's \"Browser\" button and "
+                    f"labels: {NEEDS_DESK} (shots/{self.case}-tiles.png)")
+
+    # ------------------------------------------------------------ 2 the buttons
+    def buttons(self):
+        p, a, b = self.p, self.sites[0]['id'], self.sites[1]['id']
+        self.show(a)
+        self.show(b)
+        self.wait_site(b)
+        state = wait_js(p, WEB_PORT, STRIP, NAV_STATE, lambda v: bool(v) and len(v) >= 2 and active_tab(v), 30) or []
+        act = active_tab(state)
+        why = []
+        if not act:
+            self.result('buttons', FAIL, f'no active tab among {len(state)}')
+            return
+        nav = act['nav']
+        missing = [t for t in NAV_TITLES if not nav.get(t)]
+        if missing:
+            why.append('no ' + ', '.join(f'"{t}"' for t in missing) + ' in the active tab')
+        else:
+            if not (nav['Back']['off'] and nav['Forward']['off']):
+                why.append('fresh tab: Back/Forward not greyed out '
+                           f"(Back off={nav['Back']['off']}, Forward off={nav['Forward']['off']})")
+            if nav['Reload']['off']:
+                why.append('Reload greyed out')
+        if not missing:
+            js(p, WEB_PORT, self.site_page(b), "location.href = '/p2'; 1")
+            time.sleep(3)
+            n2 = (active_tab(tabs(p)) or {}).get('nav') or {}
+            if not (n2.get('Back') and not n2['Back']['off'] and n2.get('Forward') and n2['Forward']['off']):
+                why.append(f'after a second page: Back should work, Forward greyed out ({n2})')
+            else:
+                pcj(p, 'click', WEB_PORT, STRIP, n2['Back']['x'], n2['Back']['y'])
+                time.sleep(3)
+                url = js(p, WEB_PORT, self.site_page(b), 'location.pathname')
+                n3 = (active_tab(tabs(p)) or {}).get('nav') or {}
+                if url != '/p1':
+                    why.append(f'Back did not go back (page {url})')
+                if not (n3.get('Forward') and not n3['Forward']['off']):
+                    why.append('after Back: Forward still greyed out')
+                rl = n3.get('Reload') or {}
+                if rl:
+                    pcj(p, 'click', WEB_PORT, STRIP, rl['x'], rl['y'])
+                    titles = js(p, WEB_PORT, STRIP, f'[...document.querySelectorAll({json.dumps(SEL_TAB)})]'
+                                '.filter((t) => t.getAttribute("aria-selected") === "true")'
+                                '.map((t) => [...t.querySelectorAll("[title]")].map((e) => e.getAttribute("title")))')
+                    if not titles or 'Reload' not in (titles[0] or []):
+                        why.append(f'right after Reload was clicked its title was not "Reload" ({titles})')
+        p.shot('buttons')
+        self.result('buttons', FAIL if why else PASS,
+                    ('; '.join(why) if why else 'Back, Forward, Reload in the active tab with the exact titles; greyed '
+                     'out with nowhere to go; Back and Forward work; "Reload" right after a click (the moment of '
+                     'loading itself is too short to catch on a local page)') + f' (shots/{self.case}-buttons.png)')
+
+    def narrow(self):
+        p = self.p
+        for s in self.sites[2:]:
+            self.show(s['id'])
+        state = wait_js(p, WEB_PORT, STRIP, NAV_STATE, lambda v: bool(v) and len(v) >= NARROW_SITES, 60) or []
+        p.shot('narrow')
+        act = active_tab(state)
+        why = []
+        if len(state) < NARROW_SITES:
+            why.append(f'{len(state)} tabs, not {NARROW_SITES}')
+        if not act or not all((act['nav'].get(t) or {}).get('shown') for t in NAV_TITLES):
+            why.append('the active tab does not show all three')
+        shows = [t['name'] for t in state if not t.get('active')
+                 and any((t['nav'].get(x) or {}).get('shown') for x in NAV_TITLES)]
+        if shows:
+            why.append('inactive tabs show them: ' + ', '.join(shows))
+        noclose = [t['name'] for t in state if not t.get('close')]
+        if noclose:
+            why.append('no x on: ' + ', '.join(noclose))
+        widths = sorted(round(t.get('width') or 0) for t in state)
+        self.result('narrow', FAIL if why else PASS,
+                    ('; '.join(why) if why else f'{len(state)} tabs: only the active one shows Back, Forward, '
+                     'Reload; every tab keeps its x') + f'; tab widths {widths[:1]}-{widths[-1:]} px '
+                    f'(shots/{self.case}-narrow.png)')
+
+    # ------------------------------------------------------------ 3 Ctrl+Tab
+    def ctrl_tab(self):
+        p, a, b = self.p, self.sites[0]['id'], self.sites[1]['id']
+        self.show(a)
+        self.show(b)
+        self.wait_site(b)
+        time.sleep(1)
+        m = ev_mark(p)
+        p.key_events(['down:ctrl', 'tap:tab', 'up:ctrl'])
+        self.ctrl_releases += 1
+        time.sleep(1.5)
+        f1 = focus(p)
+        st = tabs(p)
+        quick_to = (active_tab(st) or {}).get('site') or (active_tab(st) or {}).get('name')
+        p.key_events(['down:ctrl', 'tap:tab', 'sleep:1.2'])
+        seen = tclib.one_line(p.read_screen('ctrltab-held'))
+        p.key_events(['tap:down', 'tap:up', 'tap:esc', 'up:ctrl'])
+        self.ctrl_releases += 1
+        time.sleep(1.5)
+        f2 = focus(p)
+        evs, _ = events_since(p, m)
+        status, keynote = self.no_key_note(site_keys(evs))
+        why = []
+        if not (f1.get('web_visible') and f2.get('web_visible')):
+            why.append(f"the Browser left the screen (quick: {f1.get('web_visible')}, held: {f2.get('web_visible')})")
+        names_ok = bool(st) and all(t['name'] in self.names.values() for t in st)
+        if not names_ok:
+            why.append('tab names not the administrator\'s: ' + ', '.join(t['name'] for t in st))
+        listed = (f1.get('status') or {}).get(STATUS_TABS)
+        if isinstance(listed, list):
+            bad = [e for e in listed if not isinstance(e, dict) or e.get('title') not in self.names.values()
+                   or '://' in json.dumps(e)]
+            if bad:
+                why.append(f'the host\'s tab list is not names only: {bad[:2]}')
+            listnote = f'the host\'s tab list: {len(listed)} entries, names only'
+        else:
+            listnote = f'the host\'s tab list is not in the Web app\'s status ("{STATUS_TABS}"): the strip\'s names only'
+        on_screen = [n for n in self.names.values() if n.lower() in seen.lower()]
+        swapped = 'the thin client swapped to the previous tab itself' if quick_to in (a, self.names[a]) else \
+            f'the quick press left "{quick_to}" in front (the swap comes from the Desk on tab-next: {NEEDS_DESK})'
+        fin = FAIL if (why or status == FAIL) else status
+        self.result('ctrl-tab', fin, '; '.join(why + [keynote, swapped, listnote,
+                                                      f"names read on the screen while Ctrl was held: "
+                                                      f"{', '.join(on_screen) or 'none'}",
+                                                      f'the popup in the lower half, arrows, Enter, Esc, letting go: '
+                                                      f'{NEEDS_DESK}']) + f' (shots/{self.case}-ctrltab-held.png)')
+
+    # ------------------------------------------------------------ 4 over the Browser
+    def ctrl_backquote(self):
+        p, a = self.p, self.sites[0]['id']
+        self.show(a)
+        self.wait_site(a)
+        time.sleep(1)
+        m = ev_mark(p)
+        p.key_events(['down:ctrl', 'tap:grave_accent', 'sleep:1.0'])
+        f1 = focus(p)
+        p.shot('ctrl-backquote')
+        p.key_events(['up:ctrl'])
+        self.ctrl_releases += 1
+        time.sleep(1.5)
+        f2 = focus(p)
+        evs, _ = events_since(p, m)
+        status, note = self.no_key_note(site_keys(evs))
+        self.result('ctrl-backquote', status,
+                    f"{note}; with Ctrl held: the Browser {'on' if f1.get('web_visible') else 'off'} the screen, the "
+                    f"keyboard with {f1.get('focused')}; after letting go: the Browser "
+                    f"{'on' if f2.get('web_visible') else 'off'} the screen; the apps popup over the Browser without a "
+                    f"flip: {NEEDS_DESK} (shots/{self.case}-ctrl-backquote.png)")
+
+    def alt_space(self):
+        p, a = self.p, self.sites[0]['id']
+        self.show(a)
+        self.wait_site(a)
+        time.sleep(1)
+        m = ev_mark(p)
+        p.key_events(['down:alt', 'tap:spc', 'up:alt'])
+        time.sleep(1.5)
+        f1 = focus(p)
+        p.shot('alt-space')
+        evs, _ = events_since(p, m)
+        status, note = self.no_key_note(site_keys(evs))
+        p.key_events(['tap:esc'])
+        self.result('alt-space', status,
+                    f"{note}; the Browser {'on' if f1.get('web_visible') else 'off'} the screen, the keyboard with "
+                    f"{f1.get('focused')}; the commands box over the Browser and a click outside closing it: "
+                    f"{NEEDS_DESK} (shots/{self.case}-alt-space.png)")
+
+    def over(self):
+        p, a = self.p, self.sites[0]['id']
+        self.show(a)
+        self.wait_site(a)
+        time.sleep(1)
+        m = ev_mark(p)
+        on = ctl(p, OVER_VERB, OVER_ON)
+        time.sleep(1)
+        f1 = focus(p)
+        p.key_events(['tap:x'])
+        p.click_at(0.5, 0.6)
+        time.sleep(1.5)
+        evs, m2 = events_since(p, m)
+        off = ctl(p, OVER_VERB, OVER_OFF)
+        time.sleep(1)
+        f2 = focus(p)
+        p.key_events(['tap:y'])
+        time.sleep(1.5)
+        after, _ = events_since(p, m2)
+        why = []
+        if on.get('ok') is False or 'error' in on:
+            why.append(f'"{OVER_VERB}" on was refused: {on}')
+        if not f1.get('web_visible'):
+            why.append('with the Desk over it the Browser was not drawn')
+        if f1.get('focused') != 'kiosk':
+            why.append(f"with the Desk over it the keyboard was with {f1.get('focused')}")
+        if evs:
+            why.append('the site got ' + ', '.join(sorted({e.get('kind') + ':' + (e.get('key') or '') for e in evs})))
+        if not any(e.get('key') == 'y' for e in site_keys(after)):
+            why.append(f"after \"off\" the site got no key (off: {off}; keyboard with {f2.get('focused')})")
+        status = FAIL if why else (LOOK if self.recording is False else PASS)
+        self.result('over', status,
+                    '; '.join(why) if why else
+                    'the Desk over the Browser: the Browser stays drawn, the Desk has the keyboard, the site got no key '
+                    'and no click; after "off" the site gets keys again; the Desk\'s own popup and "a click outside '
+                    f'closes": {NEEDS_DESK}')
+
+    def ctrl_up(self):
+        r = pcj(self.p, 'journal', self.t0, CTRL_UP_LOG)
+        n = r.get('count', -1)
+        self.result('ctrl-up', PASS if n == self.ctrl_releases else FAIL,
+                    f'{n} ctrl-up line(s) in the journal for {self.ctrl_releases} release(s) of Ctrl after Ctrl+Tab or '
+                    f'Ctrl+` (one each wanted; read by "{CTRL_UP_LOG}"); the Desk finishing the switch on it: '
+                    f'{NEEDS_DESK}; last: {r.get("lines", [])[-2:]}')
+
+    # ------------------------------------------------------------ 6 the name over the Browser
+    def mark(self):
+        r = pcj(self.p, 'mark')
+        why = []
+        if 'error' in r:
+            raise RuntimeError(f'mark: {r}')
+        if MARK_NO_MAIL and ('@' in (r.get('line') or '') or '(' in (r.get('line') or '')):
+            why.append(f"the line keeps the mail address: {r.get('line')!r}")
+        if r.get('strength_default') != MARK_STRENGTH or r.get('unset_strength') != MARK_STRENGTH:
+            why.append(f"strength {r.get('strength_default')} (unset: {r.get('unset_strength')}), not {MARK_STRENGTH}")
+        if abs(float((r.get('opacity') or {}).get(str(MARK_STRENGTH), (r.get('opacity') or {}).get(MARK_STRENGTH, 0)))
+               - MARK_OPACITY_1) > 1e-9:
+            why.append(f"opacity for strength {MARK_STRENGTH}: {r.get('opacity')}")
+        if 'w' not in r:
+            why.append('no font in the image to measure the tile')
+        elif (r['w'], r['h']) != (r['want_w'], r['want_h']):
+            why.append(f"tile {r['w']}x{r['h']}, picture B wants {r['want_w']}x{r['want_h']} (text width "
+                       f"{round(r['width'], 1)})")
+        self.result('mark', FAIL if why else PASS,
+                    '; '.join(why) if why else
+                    f"picture B: no mail address, strength {MARK_STRENGTH} ({MARK_OPACITY_1}), tile "
+                    f"{r['w']}x{r['h']} from the text's width {round(r['width'], 1)}; drawn over the Browser with a "
+                    "real name: needs the ERP's answer (not in the round)")
+
+    # ------------------------------------------------------------ 7 the keys in both windows
+    def keys(self):
+        self.window_keys('browser')
+        self.window_keys('desk')
+
+    def front(self, window):
+        if window == 'browser':
+            a = self.sites[0]['id']
+            self.show(a)
+            self.wait_site(a)
+            return WEB_PORT, self.site_page(a)
+        ctl(self.p, 'desk')
+        targets = pcj(self.p, 'targets', KIOSK_PORT).get('targets') or []
+        page = next((t['url'] for t in targets if re.match(r'(https?|file):', t.get('url') or '')), None)
+        if not page:
+            raise RuntimeError(f'no page of the kiosk on its DevTools port: {targets}')
+        return KIOSK_PORT, page
+
+    def window_keys(self, window):
+        p = self.p
+        try:
+            port, page = self.front(window)
+        except Exception as exc:   # noqa: BLE001
+            for k in ('ctrl+f', 'ctrl+plus', 'ctrl+0', 'ctrl+minus', 'ctrl+p'):
+                self.result(f'key {window} {k}', LOOK, f'harness error: {tclib.one_line(str(exc))[:200]}')
+            return
+        time.sleep(1)
+        lab = f'keys-{window}'
+        # Ctrl+F, the word, the count; Esc closes
+        before = bool(re.search(FIND_COUNT, tclib.one_line(p.read_screen(f'{lab}-find0'))))
+        p.key_events(['down:ctrl', 'tap:f', 'up:ctrl'])
+        time.sleep(1)
+        p.type(self.h.FIND_WORD, enter=False)
+        time.sleep(1)
+        shown = bool(re.search(FIND_COUNT, tclib.one_line(p.read_screen(f'{lab}-find1'))))
+        p.key_events(['tap:esc'])
+        time.sleep(1)
+        gone = not re.search(FIND_COUNT, tclib.one_line(p.read_screen(f'{lab}-find2')))
+        ok = shown and gone and not before
+        self.result(f'key {window} ctrl+f', PASS if ok else FAIL,
+                    f"find bar {'shown' if shown else 'not read'} after Ctrl+F and a word, "
+                    f"{'closed' if gone else 'still read'} after Esc"
+                    + ('; a count was on the screen before Ctrl+F' if before else '')
+                    + f' (shots/{self.case}-{lab}-find1.png, -find2.png)')
+        # zoom: the page's devicePixelRatio
+        dpr = 'window.devicePixelRatio'
+
+        def z(keys):
+            p.key_events(['down:ctrl'] + [f'tap:{k}' for k in keys] + ['up:ctrl'])
+            time.sleep(1.2)
+            return js(p, port, page, dpr)
+        base = js(p, port, page, dpr)
+        bigger = z(['equal'])
+        back = z(['0'])
+        smaller = z(['minus'])
+        z(['0'])
+        for key, good, what in (('ctrl+plus', bigger is not None and base is not None and bigger > base, bigger),
+                                ('ctrl+0', back == base, back),
+                                ('ctrl+minus', smaller is not None and base is not None and smaller < base, smaller)):
+            self.result(f'key {window} {key}', PASS if good else FAIL,
+                        f'page scale {base} -> {what} ({"bigger" if key == "ctrl+plus" else "back" if key == "ctrl+0" else "smaller"} wanted)')
+        # Ctrl+P
+        st0 = pcj(p, 'print-state')
+        p.key_events(['down:ctrl', 'tap:p', 'up:ctrl'])
+        time.sleep(3)
+        urls = [t.get('url') or '' for t in (pcj(p, 'targets', port).get('targets') or [])]
+        preview_target = any(u.startswith('chrome://print') for u in urls)
+        preview_screen = bool(re.search(PRINT_PREVIEW, tclib.one_line(p.read_screen(f'{lab}-print'))))
+        st1 = pcj(p, 'print-state')
+        job = (st1.get('jobs') or 0) > (st0.get('jobs') or 0)
+        p.key_events(['tap:esc'])
+        policy = st0.get('web' if window == 'browser' else 'kiosk')
+        what = ('the print preview' if (preview_target or preview_screen) else 'nothing') + \
+            ('; a print job' if job else '')
+        if window == 'browser':
+            ok = not (preview_target or preview_screen or job) and policy is False
+            want = 'nothing (PrintingEnabled false)'
+        else:
+            ok = bool(preview_target or preview_screen or job) and policy is True
+            want = 'the print preview or a print job (PrintingEnabled true)'
+        self.result(f'key {window} ctrl+p', PASS if ok else FAIL,
+                    f'Ctrl+P: {what}; wanted {want}; the policy says PrintingEnabled {policy} '
+                    f'(shots/{self.case}-{lab}-print.png)')
+
+
+def browser(run, case, shell_line, kiosk_line):
+    """The browser case (see the module's text): one PC, the stand-in, then each part with its own line. shell_line,
+    kiosk_line: the console lines of the test shell and the kiosk (tccases.MARKERS)."""
+    helper, names = stand_in_names(NARROW_SITES)
+    if not shutil.which('openssl'):
+        run.result(case, LOOK, 'harness error: no openssl on the build machine for the throwaway certificate')
+        return
+    p = run.pc(case, case, 'uefi', 'stick', f'{case}-disk', memory_mb=MEMORY_MB)
+    p.kind, p.extra_kind = 'blank', '-'
+    p.make_disks()
+    tmp = tempfile.mkdtemp(prefix='tcb-', dir=run.work)
+    p.start()
+    try:
+        if not (p.wait(shell_line, 300) and p.wait(kiosk_line, 180)):
+            run.result(f'{case} setup', FAIL, 'the PC did not reach the test shell and the kiosk in time')
+            return
+        make_cert(tmp, names)
+        push(p, bundle(tmp))
+        b = Browser(run, case, p, helper)
+        try:
+            first = b.setup()
+        except Exception as exc:   # noqa: BLE001
+            p.shot('setup')
+            run.result(f'{case} setup', LOOK, f'harness error: {tclib.one_line(str(exc))[:260]} '
+                                              f'(shots/{case}-setup.png)')
+            return
+        rec = b.prove_recording(b.sites[0]['id'])
+        run.result(f'{case} setup', PASS if rec else LOOK,
+                   f"stand-in up ({NARROW_SITES} sites, the Desk stand-in, both DevTools ports; show: {first}); "
+                   + ("a key typed into a site reached its recording" if rec else
+                      "a key typed into a site did NOT reach its recording: the 'site got no key' checks are void"))
+        for name, fn in (('name', b.name), ('buttons', b.buttons), ('ctrl-tab', b.ctrl_tab),
+                         ('ctrl-backquote', b.ctrl_backquote), ('alt-space', b.alt_space), ('over', b.over),
+                         ('ctrl-up', b.ctrl_up), ('mark', b.mark), ('keys', b.keys), ('narrow', b.narrow)):
+            b.part(name, fn)
+    finally:
+        p.off()
+        shutil.rmtree(tmp, ignore_errors=True)
