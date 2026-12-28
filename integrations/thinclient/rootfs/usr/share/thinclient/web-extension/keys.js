@@ -130,10 +130,17 @@
   // The keyboard went to another window or frame: what was held here is no longer known here. The letters typed after
   // Alt+Space go to the Desk's command box first, if the hold has not ended (once, also when there are none).
   window.addEventListener('blur', () => {
+    appHeld = false; tabHeld = false;
+    // the keyboard moved into a frame of this same page (the page still has it): not the Desk's box yet, so the
+    // letters wait and the hold goes on (review, 28 December 2026)
+    let inside = false;
+    try { inside = typeof document !== 'undefined' && typeof document.hasFocus === 'function' && document.hasFocus(); }
+    catch (e) { inside = false; }
+    if (inside && holding()) return;
     const text = typed && holding() ? typed.join('') : null;
     typed = null;
     if (text !== null) ask({cmd: 'typed', text});
-    appHeld = false; tabHeld = false; holdUntil = 0;
+    holdUntil = 0;
   });
 
   // ---------- the popup (top frame only) ----------

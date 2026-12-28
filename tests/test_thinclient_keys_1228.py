@@ -72,7 +72,7 @@ class El {
   remove() { if (this.parent) this.parent.kids = this.parent.kids.filter((x) => x !== this); this.parent = null; }
   get isConnected() { let e = this; while (e.parent) e = e.parent; return e === doc.body; }
 }
-doc = {body: new El('body'), activeElement: null, createElement: (t) => new El(t), createElementNS: (ns, t) => new El(t)};
+doc = {body: new El('body'), activeElement: null, inFrame: false, hasFocus() { return this.inFrame; }, createElement: (t) => new El(t), createElementNS: (ns, t) => new El(t)};
 doc.documentElement = doc.body;
 const before = new El('input'); doc.body.append(before); doc.activeElement = before;
 const window = {addEventListener: (t, f) => { if (on[t]) on[t].push(f); }, innerHeight: Number(height || 800)};
@@ -229,6 +229,16 @@ class WebKeys(unittest.TestCase):
     def test_without_the_desk_taking_alt_space_no_letters_are_taken(self):
         out = self.page(self.ALT_SPACE, *self.typing('dr'), 'blur()')
         self.assertEqual((out['steps'][:3], out['sent']), ([0, 0, 0], []))
+
+    def test_the_keyboard_moving_into_a_frame_of_the_page_sends_nothing_yet(self):
+        steps = ["key('keydown', {altKey: true, key: ' ', code: 'Space'})",
+                 "key('keydown', {key: 'd', code: 'KeyD'})",
+                 "(doc.inFrame = true, blur())",                      # into a frame of this page: the page keeps it
+                 "key('keydown', {key: 'r', code: 'KeyR'})",          # still held back
+                 "(doc.inFrame = false, blur())"]                     # the page lost the keyboard: one typed
+        out = self.page(*steps, desk=True)
+        self.assertEqual(out['steps'][3], 2)
+        self.assertEqual(out['sent'], [{'cmd': 'desk-word', 'word': 'commands'}, {'cmd': 'typed', 'text': 'dr'}])
 
     def test_ctrl_backquote_holds_the_keys_too(self):
         out = self.page("key('keydown', {ctrlKey: true, key: '`', code: 'Backquote'})",
