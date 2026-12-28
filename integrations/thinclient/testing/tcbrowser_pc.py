@@ -87,23 +87,73 @@ window.addEventListener('mousedown', (e) => ev('click', e), true);
 </script>'''
 
 # The Desk stand-in: greets the thin client as the Desk does (consent-extension/desk-link.js: {source: 'desk', type:
-# 'hello', can}), saying it takes the keys of 28 December 2026 ("keys-1228"), and records every message the thin client
-# posts to it ({source: 'thinclient', type: 'key', key}: app-next, ctrl-up, left, right, up, down, enter, cancel) and its
-# own key presses, as kind "desk". It draws no popup and switches nothing: that half needs the real Desk page.
-DESK_CAN = ['keys-1228']
+# 'hello', can}), naming the keys of 28 December 2026 ("keys-1228") and the popup over the Web window ("over-1228",
+# docs/guides/thin-clients.md section 7), and records, as kind "desk", every message the thin client posts to it
+# ({source: 'thinclient', type: 'key', key}), the answers to its asks and its own key presses. The case drives it over
+# DevTools: tcOver(box) asks {type: 'thinclient-over-ask', id, on: true, box} and, on ok, opens the popup's window with
+# window.open('', name, 'popup,width=W,height=H') right after the answer (no key or click in this page: the kiosk policy's
+# PopupsAllowedForUrls must let it through) and draws a stand-in popup that records its keys and clicks; when that
+# window closes (the Desk's tcOverEnd(), or the thin client after a click outside) it posts on: false. On the key "home"
+# it hides the Web window as the Desk does (POST /web/hide with the Web app's token). It switches nothing else.
+DESK_CAN = ['keys-1228', 'over-1228']
 DESK_PAGE = '''<!doctype html><meta charset="utf-8"><title>Desk stand-in</title>
 <style>body{font:20px sans-serif;margin:40px}</style>
 <h1>Desk stand-in</h1><p>Stand-in Desk for the thin-client round. %(word)s</p>
 <script>
 const rec = (o) => navigator.sendBeacon('/ev', JSON.stringify(Object.assign({kind: 'desk', t: Date.now()}, o)));
 const hello = () => window.postMessage({source: 'desk', type: 'hello', can: %(can)s}, location.origin);
+const answers = {};
+let seq = 0, pop = null;
+async function hide() {
+  try {
+    const r = await fetch('http://127.0.0.1:8768/web/hide', {method: 'POST',
+      headers: {'X-Thinclient-Web-Token': window.thinclientWebToken || ''}});
+    rec({type: 'hide', status: r.status});
+  } catch (err) { rec({type: 'hide', status: 0}); }
+}
 window.addEventListener('message', (e) => {
   const d = e.data;
-  if (e.source !== window || e.origin !== location.origin || !d || typeof d !== 'object' || d.source !== 'thinclient') return;
+  if (e.source !== window || e.origin !== location.origin || !d || typeof d !== 'object') return;
+  if (d.type === 'thinclient-over' && typeof d.id === 'string') {
+    rec({type: 'over-answer', ok: d.ok === true, code: String(d.code || '')});
+    const f = answers[d.id];
+    if (f) { delete answers[d.id]; f(d); }
+    return;
+  }
+  if (d.source !== 'thinclient') return;
   if (d.type === 'hello') { hello(); rec({type: 'hello'}); return; }
   rec({type: String(d.type || ''), key: String(d.key || '')});
+  if (d.type === 'key' && d.key === 'home' && window.tcHideOnHome) hide();
 });
 window.addEventListener('keydown', (e) => rec({type: 'keydown', key: e.key || '', ctrl: !!e.ctrlKey}), true);
+window.tcOver = (box) => new Promise((resolve) => {
+  const id = 'tc' + (++seq);
+  const late = setTimeout(() => { delete answers[id]; resolve({answer: null, opened: false, id}); }, 3000);
+  answers[id] = (d) => {
+    clearTimeout(late);
+    if (d.ok !== true) { resolve({answer: d, opened: false, id}); return; }
+    pop = window.open('', 'tcpop' + id, 'popup,width=' + box.width + ',height=' + box.height);
+    if (pop) {
+      pop.document.write('<!doctype html><title>Popup stand-in</title><body style="margin:0;background:#fff;' +
+                         'font:18px sans-serif"><p>Popup stand-in</p><input id="i" autofocus>');
+      pop.document.close();
+      pop.addEventListener('keydown', (e) => rec({type: 'popup-key', key: e.key || ''}), true);
+      pop.addEventListener('mousedown', () => rec({type: 'popup-click'}), true);
+      const w = pop;
+      const watch = setInterval(() => {
+        if (!w.closed) return;
+        clearInterval(watch);
+        rec({type: 'popup-closed'});
+        window.postMessage({type: 'thinclient-over-ask', id, on: false}, location.origin);
+      }, 200);
+    }
+    resolve({answer: d, opened: !!pop, id, ratio: window.devicePixelRatio || 1,
+             page: {x: window.screenX, y: window.screenY}});
+  };
+  window.postMessage({type: 'thinclient-over-ask', id, on: true, box}, location.origin);
+});
+window.tcHideOnHome = true;   // the case turns it off to see that the thin client does not hide by itself
+window.tcOverEnd = () => { if (pop && !pop.closed) pop.close(); return true; };
 hello();
 </script>'''
 
@@ -404,22 +454,29 @@ def user_of(pid):
         return '?'
 
 
-def focus():
-    focused, web_visible = None, False
+def windows():
+    """Every window on the screen: whose (kiosk or tcweb), floating, in the scratchpad, visible, focused, its place."""
+    out_ = []
     for n, scratch in walk(sway_tree()):
-        if not n.get('pid'):
+        if not n.get('pid') or n.get('type') not in ('con', 'floating_con'):
             continue
-        who = user_of(n['pid'])
-        if n.get('focused'):
-            focused = who
-        if who == 'tcweb' and not scratch and n.get('visible'):
-            web_visible = True
+        r = n.get('rect') or {}
+        out_.append({'id': n.get('id'), 'who': user_of(n['pid']), 'app_id': n.get('app_id') or '',
+                     'floating': n.get('type') == 'floating_con', 'scratch': scratch, 'visible': bool(n.get('visible')),
+                     'focused': bool(n.get('focused')), 'rect': [r.get('x'), r.get('y'), r.get('width'), r.get('height')]})
+    return out_
+
+
+def focus():
+    wins = windows()
+    focused = next((w['who'] for w in wins if w['focused']), None)
+    web_visible = any(w['who'] == 'tcweb' and not w['scratch'] and w['visible'] for w in wins)
     st = sh(['/usr/local/sbin/thinclient-web-ctl', 'call', 'status']).stdout
     try:
         status = json.loads(st)
     except ValueError:
         status = {'raw': st[-200:]}
-    out({'focused': focused, 'web_visible': web_visible, 'status': status})
+    out({'focused': focused, 'web_visible': web_visible, 'status': status, 'windows': wins})
 
 
 # ---------------------------------------------------------------------------------------------------- the name

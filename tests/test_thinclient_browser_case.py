@@ -3,6 +3,7 @@ stand-in settings pass the image's own checks, its DevTools client speaks WebSoc
 match the strip's code, the agreed titles, the QMP key steps, and its place in the full round and the tier table.
 The case itself runs on the build machine only (tc-round.sh). Written with AI assistance (Claude Code)."""
 import json
+import re
 import socket
 import sys
 import unittest
@@ -38,6 +39,9 @@ class StandInTest(unittest.TestCase):
             self.assertIn(rel, files)
         self.assertEqual('/' + 'etc/thinclient-web/policy/web.json', tcbrowser_pc.WEB_POLICY)
         self.assertEqual('/' + 'etc/chromium/policies/managed/thinclient.json', tcbrowser_pc.KIOSK_POLICY)
+        # the stand-in's popup opens after the answer, not from a key press: the kiosk policy must allow the Desk's origin
+        kiosk = json.loads(files['etc/chromium/policies/managed/thinclient.json'][0])
+        self.assertIn(f'https://{tcbrowser_pc.DESK_HOST}', kiosk.get('PopupsAllowedForUrls', []))
         # printing as built: the Browser never, the Desk window yes (what the keys part expects)
         self.assertIs(json.loads(files['etc/thinclient-web/policy/web.json'][0])['PrintingEnabled'], False)
         self.assertIs(json.loads(files['etc/chromium/policies/managed/thinclient.json'][0])['PrintingEnabled'], True)
@@ -74,6 +78,11 @@ class PopupAndDeskTest(unittest.TestCase):
     def test_the_desk_stand_in_greets_with_keys_1228_and_records_the_words(self):
         page = tcbrowser_pc.DESK_PAGE % {'word': 'w', 'can': json.dumps(tcbrowser_pc.DESK_CAN)}
         self.assertIn('keys-1228', tcbrowser_pc.DESK_CAN)
+        self.assertIn('over-1228', tcbrowser_pc.DESK_CAN)
+        self.assertIn("type: 'thinclient-over-ask', id, on: true, box", page)
+        self.assertIn("'popup,width=' + box.width + ',height=' + box.height", page)
+        self.assertIn("type: 'thinclient-over-ask', id, on: false", page)
+        self.assertIn("/web/hide", page)
         self.assertIn("source: 'desk', type: 'hello'", page)
         self.assertIn("d.source !== 'thinclient'", page)
         self.assertIn("kind: 'desk'", page)
@@ -109,6 +118,23 @@ class WebSocketTest(unittest.TestCase):
             self.assertEqual(client.call('Runtime.evaluate'), {'result': {'value': 7}})
 
 
+class ContractTest(unittest.TestCase):
+    """The words and capabilities the stand-in Desk relies on are the thin client's own."""
+
+    def test_the_capabilities_and_words(self):
+        ext = MODULE / 'rootfs/usr/share/thinclient/consent-extension'
+        link = (ext / 'desk-link.js').read_text()
+        self.assertIn("can.includes('over-1228')", link)
+        self.assertIn("can.includes('keys-1228')", link)
+        words = re.search(r"const CTRL_WORDS = \[([^\]]*)\]", link).group(1)
+        for w in ('app-next', 'ctrl-up', 'left', 'right', 'up', 'down', 'enter', 'cancel'):
+            self.assertIn(f"'{w}'", words)
+        content = (ext / 'content.js').read_text()
+        self.assertIn("d.type !== 'thinclient-over-ask'", content)
+        self.assertIn("{type: 'thinclient-over', id: d.id, ok: true}", content)
+        self.assertIn("'X-Thinclient-Web-Token'", (MODULE / 'rootfs/usr/local/sbin/thinclient-web-helper').read_text())
+
+
 class StripSelectorsTest(unittest.TestCase):
     """The strip's code still makes what the case reads (a renamed one fails here, not in a round)."""
 
@@ -120,6 +146,13 @@ class StripSelectorsTest(unittest.TestCase):
         self.assertIn("name.className = 'name'", js)
         self.assertIn('id="tabs"', (EXT / 'tabs.html').read_text())
 
+    def test_the_buttons_carry_the_titles_and_greyed_state_the_case_reads(self):
+        js = (EXT / 'tabs.js').read_text()
+        self.assertIn("const NAV_NAMES = {back: 'Back', forward: 'Forward', reload: 'Reload'};", js)
+        self.assertIn('b.title = NAV_NAMES[name];', js)       # "Reload" also while it stops a load
+        self.assertIn("b.setAttribute('aria-disabled', 'true')", js)
+        self.assertNotIn("createElement('h1')", js)          # no heading above the tiles
+
 
 @unittest.skipUnless(HAVE_FCNTL, 'the harness runs on Linux')
 class CaseTest(unittest.TestCase):
@@ -128,6 +161,8 @@ class CaseTest(unittest.TestCase):
         self.assertEqual(tcbrowser.NAV_TITLES, ('Back', 'Forward', 'Reload'))
         self.assertEqual(tcbrowser.SEL_TAB, '#tabs [role=tab]')
         self.assertEqual(tcbrowser.MARK_STRENGTH, 1)
+        self.assertIs(tcbrowser.EXPECT_NO_FLIP, True)
+        self.assertFalse(hasattr(tcbrowser, 'OVER_VERB'))   # the guessed request shape is gone
         self.assertEqual(tcbrowser.MARK_OPACITY_1, 0.07)
         self.assertEqual(tcbrowser.WEB_PORT, tcbrowser_pc.WEB_PORT)
         self.assertEqual(tcbrowser.KIOSK_PORT, tcbrowser_pc.KIOSK_PORT)

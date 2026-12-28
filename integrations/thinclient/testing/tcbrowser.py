@@ -21,11 +21,18 @@ Result lines (case "browser"; about 7 minutes in all, one virtual PC with 3 GB):
   browser ctrl-tab         the Browser's own tabs popup (tc/next-1226-keys): a quick press opens the tab used before;
                            held, the popup shows the administrator's names, Down and Enter open the marked tab, Esc
                            changes nothing, letting go opens the marked one; the site gets no key (~45 s)
-  browser ctrl-backquote   Ctrl+` in a site: the site gets no key, the Desk hears app-next and then one ctrl-up (the
-                           apps popup over the Browser without a flip: EXPECT_NO_FLIP, with the "over" branch) (~10 s)
-  browser alt-space        Alt+Space in a site: the site gets no key (~10 s)
-  browser over             the "over the Browser" request: the Browser stays drawn, the Desk has the keyboard, the
-                           site gets no key and no click; after "off" the site gets keys again (~25 s)
+  browser ctrl-backquote   Ctrl+` in a site: the site gets no key, the Desk hears app-next and then one ctrl-up, and
+                           the Browser stays on the screen (the Desk names over-1228) (~10 s)
+  browser alt-space        Alt+Space in a site: the Desk hears "commands", the site gets no key, the Browser stays
+                           (~10 s)
+  browser alt-home         Alt+Home in a site: the Desk hears "home", the site gets no key, the thin client does not
+                           hide the Browser itself; after the Desk's POST /web/hide it is hidden (~15 s)
+  browser over             a Desk popup over the Browser (over-1228, guide section 7): the ask answered ok; the
+                           popup's window opens although window.open comes after the answer, not from a key press;
+                           it floats at its box with the keyboard; the Browser keeps its place; a key goes to the
+                           popup, none to the site (~15 s)
+  browser over click-outside   a click on the website closes the popup's window and reaches no site (~5 s)
+  browser over end         the Desk closes its popup window: gone, the website has the keyboard again (~10 s)
   browser ctrl-up          in the Desk window: Ctrl+` held, the arrows come to the Desk as words, one ctrl-up when
                            Ctrl is let go; the same once after Ctrl+Tab (~10 s)
   browser mark             the name over the Browser as picture B: no mail address, strength 1, the tile's size
@@ -68,15 +75,15 @@ NAV_TITLES = ('Back', 'Forward', 'Reload')          # the agreed titles (ui-buil
 SEL_TAB = '#tabs [role=tab]'                        # ADJUST: a site's tab in the strip (tabs.js today)
 SEL_CLOSE = '.close'                                # ADJUST: a tab's x (tabs.js today)
 NARROW_SITES = 8                                    # ADJUST: tabs enough to make them narrow on the round's screen
-# ADJUST: the request that lays the Desk over the Browser (CONTRACT line 3, web.over(true|false), on the thin client
-# a request to thinclient-web-ctl; branch tc/next-1226-over, not pushed when this was written)
-OVER_VERB, OVER_ON, OVER_OFF = 'over', {'on': True}, {'on': False}
-# ADJUST: Ctrl+` in the Browser. On tc/next-1226-keys (28 December 2026) the Browser still goes away as before ("As
-# before: the Web window goes away"); with the "over" branch the Desk's apps popup lies over it without a flip: then
-# True, and a flip fails the line.
-EXPECT_NO_FLIP = False
-# The Desk's words of 28 December 2026 (consent-extension/desk-link.js CTRL_WORDS, tc/next-1226-keys)
-DESK_WORDS = ('app-next', 'ctrl-up', 'left', 'right', 'up', 'down', 'enter', 'cancel')
+# A Desk popup over the Browser (docs/guides/thin-clients.md section 7; tcabove.py): the stand-in Desk names
+# "over-1228", so Ctrl+` in the Browser tells the Desk app-next and the Browser stays on the screen (no flip).
+EXPECT_NO_FLIP = True
+OVER_BOX = {'x': 300, 'y': 300, 'width': 360, 'height': 180}   # the stand-in popup's box, CSS pixels of the Desk page
+OVER_SLACK = 30             # screen pixels the popup's window may sit off its box (tcwindow's OVER_MIN is 20)
+# ADJUST: the words for Alt+Space and Alt+Home in the Browser (the keys helper is adding them, 28 December 2026)
+COMMANDS_WORD, HOME_WORD = 'commands', 'home'
+# The Desk's words of 28 December 2026 (consent-extension/desk-link.js CTRL_WORDS) and the two above
+DESK_WORDS = ('app-next', 'ctrl-up', 'left', 'right', 'up', 'down', 'enter', 'cancel', COMMANDS_WORD, HOME_WORD)
 # The tabs popup's quick press (web-extension/tabswitch.js TABS_QUICK_MS 150): held longer than this, the popup shows
 HELD_S = 1.2
 MARK_NO_MAIL = True                                 # picture B: the name drawn without the bracketed mail address
@@ -484,9 +491,9 @@ class Browser:
                 (words and words.index('ctrl-up') < words.index('app-next') if 'app-next' in words and 'ctrl-up' in words
                  else False):
             why.append(f'the Desk heard {words or "nothing"} (app-next, then one ctrl-up, wanted)')
-        flipped = not f1.get('web_visible')
+        flipped = not f1.get('web_visible') or not f2.get('web_visible')
         if EXPECT_NO_FLIP and flipped:
-            why.append('the Browser left the screen (the apps popup should lie over it)')
+            why.append('the Browser left the screen (with over-1228 the Desk is told and decides)')
         self.result('ctrl-backquote', FAIL if (why or status == FAIL) else status,
                     '; '.join(why + [note, f"the Desk heard: {', '.join(words) or 'nothing'}",
                                      f"with Ctrl held: the Browser {'off' if flipped else 'on'} the screen, the "
@@ -495,60 +502,152 @@ class Browser:
                                      f'the apps popup itself and its switch: {NEEDS_DESK}'])
                     + f' (shots/{self.case}-ctrl-backquote.png)')
 
-    def alt_space(self):
-        p, a = self.p, self.sites[0]['id']
+    def desk_types(self, evs, kind):
+        return [e for e in evs if e.get('kind') == 'desk' and e.get('type') == kind]
+
+    def in_front(self):
+        a = self.sites[0]['id']
         self.show(a)
         self.wait_site(a)
         time.sleep(1)
-        m = ev_mark(p)
-        p.key_events(['down:alt', 'tap:spc', 'up:alt'])
+
+    def alt_key(self, key, word):
+        """Alt+KEY in the site in front: the Desk hears the word once, the site gets no key; the Browser's state after."""
+        self.in_front()
+        m = ev_mark(self.p)
+        self.p.key_events(['down:alt', f'tap:{key}', 'up:alt'])
         time.sleep(1.5)
-        f1 = focus(p)
-        p.shot('alt-space')
-        evs, _ = events_since(p, m)
-        status, note = self.no_key_note(site_keys(evs))
-        p.key_events(['tap:esc'])
-        self.result('alt-space', status,
-                    f"{note}; the Browser {'on' if f1.get('web_visible') else 'off'} the screen, the keyboard with "
-                    f"{f1.get('focused')}; the commands box over the Browser and a click outside closing it: "
-                    f"{NEEDS_DESK} (shots/{self.case}-alt-space.png)")
+        f = focus(self.p)
+        evs, _ = events_since(self.p, m)
+        status, note = self.no_key_note([e for e in site_keys(evs) if e.get('key') != 'Alt'])
+        words = self.desk_words(evs)
+        why = [] if words.count(word) == 1 else [f'the Desk heard {words or "nothing"} ("{word}" once wanted)']
+        return f, evs, status, note, words, why
+
+    def alt_space(self):
+        f, _evs, status, note, words, why = self.alt_key('spc', COMMANDS_WORD)
+        self.p.shot('alt-space')
+        if not f.get('web_visible'):
+            why.append('the Browser left the screen')
+        self.result('alt-space', FAIL if (why or status == FAIL) else status,
+                    '; '.join(why + [note, f"the Desk heard: {', '.join(words) or 'nothing'}",
+                                     f"the keyboard with {f.get('focused')}",
+                                     f'the commands box itself: {NEEDS_DESK}']) + f' (shots/{self.case}-alt-space.png)')
+
+    def alt_home(self):
+        """Alt+Home: the thin client tells the Desk "home" and does not hide the Browser itself; the Desk hides it
+        (POST /web/hide; the stand-in does it when tcHideOnHome is on)."""
+        js(self.p, KIOSK_PORT, self.h.DESK_HOST, 'window.tcHideOnHome = false; 1')
+        f1, _e, status, note, words, why = self.alt_key('home', HOME_WORD)
+        if not f1.get('web_visible'):
+            why.append('the thin client hid the Browser itself')
+        js(self.p, KIOSK_PORT, self.h.DESK_HOST, 'window.tcHideOnHome = true; 1')
+        f2, evs2, status2, note2, words2, why2 = self.alt_key('home', HOME_WORD)
+        hides = self.desk_types(evs2, 'hide')
+        if not hides or hides[-1].get('status') != 200:
+            why2.append(f"the stand-in's POST /web/hide: {[h.get('status') for h in hides] or 'not made'}")
+        elif f2.get('web_visible'):
+            why2.append('after the Desk\'s /web/hide the Browser was still on the screen')
+        worst = FAIL if (why or why2 or FAIL in (status, status2)) else (LOOK if LOOK in (status, status2) else PASS)
+        self.result('alt-home', worst,
+                    '; '.join(why + why2 + [note, f"the Desk heard: {', '.join(words + words2) or 'nothing'}",
+                                            'the Browser stayed until the Desk hid it' if not (why or why2) else '']))
+
+    # ------------------------------------------------------------ a Desk popup over the Browser (over-1228)
+    def web_rects(self, wins):
+        return sorted(tuple(w['rect']) for w in wins if w['who'] == 'tcweb' and not w['scratch'] and w['visible'])
+
+    def desk_window(self, wins):
+        tiled = [w for w in wins if w['who'] == 'kiosk' and not w['floating']]
+        return max(tiled, key=lambda w: (w['rect'][2] or 0) * (w['rect'][3] or 0)) if tiled else None
+
+    def open_over(self):
+        """The stand-in Desk asks and opens its popup; returns (its answer, the windows before, after, the popup)."""
+        before = focus(self.p).get('windows') or []
+        r = js(self.p, KIOSK_PORT, self.h.DESK_HOST, f'tcOver({json.dumps(OVER_BOX)})') or {}
+        time.sleep(2)
+        after = focus(self.p)
+        old = {w['id'] for w in before}
+        new = [w for w in after.get('windows') or [] if w['who'] == 'kiosk' and w['id'] not in old]
+        return r, before, after, (new[0] if new else None)
 
     def over(self):
-        p, a = self.p, self.sites[0]['id']
-        self.show(a)
-        self.wait_site(a)
-        time.sleep(1)
+        p = self.p
+        self.in_front()
         m = ev_mark(p)
-        on = ctl(p, OVER_VERB, OVER_ON)
-        time.sleep(1)
-        f1 = focus(p)
+        r, before, after, pop = self.open_over()
+        p.shot('over')
+        why = []
+        ans = r.get('answer') or {}
+        if ans.get('ok') is not True:
+            why.append(f'the ask was answered {ans or "not at all in 3 s"}')
+        if ans.get('ok') is True and not r.get('opened'):
+            why.append('window.open after the answer (no key press in the Desk page) was blocked')
+        wins = after.get('windows') or []
+        if self.web_rects(wins) != self.web_rects(before) or not self.web_rects(wins):
+            why.append(f'the Browser moved or left: {self.web_rects(before)} -> {self.web_rects(wins)}')
+        if not pop:
+            why.append('no popup window on the screen')
+        else:
+            desk = self.desk_window(wins) or {'rect': [0, 0, 0, 0]}
+            ratio = float(r.get('ratio') or 1)
+            want = [desk['rect'][0] + OVER_BOX['x'] * ratio, desk['rect'][1] + OVER_BOX['y'] * ratio,
+                    OVER_BOX['width'] * ratio, OVER_BOX['height'] * ratio]
+            off = max(abs((g or 0) - w) for g, w in zip(pop['rect'], want))
+            if off > OVER_SLACK:
+                why.append(f"the popup's window at {pop['rect']}, its box at {[round(v) for v in want]}")
+            if not pop.get('floating'):
+                why.append('the popup window is not floating above the Browser')
+            if not pop.get('focused'):
+                why.append(f"the keyboard with {after.get('focused')}, not the popup")
         p.key_events(['tap:x'])
-        p.click_at(0.5, 0.6)
         time.sleep(1.5)
         evs, m2 = events_since(p, m)
-        off = ctl(p, OVER_VERB, OVER_OFF)
-        time.sleep(1)
-        f2 = focus(p)
-        p.key_events(['tap:y'])
-        time.sleep(1.5)
-        after, _ = events_since(p, m2)
-        why = []
-        if on.get('ok') is False or 'error' in on:
-            why.append(f'"{OVER_VERB}" on was refused: {on}')
-        if not f1.get('web_visible'):
-            why.append('with the Desk over it the Browser was not drawn')
-        if f1.get('focused') != 'kiosk':
-            why.append(f"with the Desk over it the keyboard was with {f1.get('focused')}")
-        if evs:
-            why.append('the site got ' + ', '.join(sorted({e.get('kind') + ':' + (e.get('key') or '') for e in evs})))
-        if not any(e.get('key') == 'y' for e in site_keys(after)):
-            why.append(f"after \"off\" the site got no key (off: {off}; keyboard with {f2.get('focused')})")
-        status = FAIL if why else (LOOK if self.recording is False else PASS)
-        self.result('over', status,
-                    '; '.join(why) if why else
-                    'the Desk over the Browser: the Browser stays drawn, the Desk has the keyboard, the site got no key '
-                    'and no click; after "off" the site gets keys again; the Desk\'s own popup and "a click outside '
-                    f'closes": {NEEDS_DESK}')
+        if not any(e.get('type') == 'popup-key' and e.get('key') == 'x' for e in self.desk_types(evs, 'popup-key')):
+            why.append('a key typed did not reach the popup')
+        status, note = self.no_key_note(site_keys(evs))
+        self.result('over', FAIL if (why or status == FAIL) else status,
+                    '; '.join(why + [note, f"popup window {pop['rect'] if pop else None}, Browser "
+                                     f"{self.web_rects(wins)}"]) + f' (shots/{self.case}-over.png)')
+        # a click outside the box, on the website: no click for the site, the popup's window closed
+        if pop:
+            desk = self.desk_window(wins) or {'rect': [0, 0, 1024, 768]}
+            dx, dy, dw, dh = [float(v or 1) for v in desk['rect']]
+            p.click_at((dx + 60) / (dx + dw), (dy + dh - 60) / (dy + dh))
+            time.sleep(2)
+            f2 = focus(p)
+            evs2, _ = events_since(p, m2)
+            why2 = []
+            clicks = [e for e in evs2 if e.get('kind') == 'click']
+            if clicks:
+                why2.append(f'the site got {len(clicks)} click(s)')
+            if not self.desk_types(evs2, 'popup-closed') or any(w['id'] == pop['id'] for w in f2.get('windows') or []):
+                why2.append("the popup's window stayed open")
+            if not f2.get('web_visible'):
+                why2.append('the Browser left the screen')
+            self.result('over click-outside', FAIL if why2 else (LOOK if self.recording is False else PASS),
+                        '; '.join(why2) or 'a click on the website closed the popup and reached no site; the Browser '
+                        'stayed')
+        # the Desk ends it: closes its window, then on: false; the website has the keyboard again
+        self.in_front()
+        m3 = ev_mark(p)
+        r3, _b, after3, pop3 = self.open_over()
+        js(p, KIOSK_PORT, self.h.DESK_HOST, 'tcOverEnd()')
+        time.sleep(2)
+        f3 = focus(p)
+        why3 = []
+        if not pop3:
+            why3.append(f"the second popup did not open ({r3.get('answer')})")
+        elif any(w['id'] == pop3['id'] for w in f3.get('windows') or []):
+            why3.append("the popup's window stayed after the Desk closed it")
+        if not f3.get('web_visible'):
+            why3.append('the Browser left the screen')
+        if f3.get('focused') != 'tcweb':
+            why3.append(f"the keyboard went to {f3.get('focused')}, not back to the website")
+        evs3, _ = events_since(p, m3)
+        self.result('over end', FAIL if why3 else PASS,
+                    '; '.join(why3) or 'the Desk closed its popup window: gone, the Browser in place with the keyboard'
+                    + f" (answers: {[e.get('ok') for e in self.desk_types(evs3, 'over-answer')]})")
 
     def ctrl_up(self):
         """In the Desk window: Ctrl+` held, Down and Up, let go; then Ctrl+Tab held, let go. The Desk hears the
@@ -719,7 +818,8 @@ def browser(run, case, shell_line, kiosk_line):
                    + ("a key typed into a site reached its recording" if rec else
                       "a key typed into a site did NOT reach its recording: the 'site got no key' checks are void"))
         for name, fn in (('name', b.name), ('buttons', b.buttons), ('ctrl-tab', b.ctrl_tab),
-                         ('ctrl-backquote', b.ctrl_backquote), ('alt-space', b.alt_space), ('over', b.over),
+                         ('ctrl-backquote', b.ctrl_backquote), ('alt-space', b.alt_space), ('alt-home', b.alt_home),
+                         ('over', b.over),
                          ('ctrl-up', b.ctrl_up), ('mark', b.mark), ('keys', b.keys), ('narrow', b.narrow)):
             b.part(name, fn)
     finally:
