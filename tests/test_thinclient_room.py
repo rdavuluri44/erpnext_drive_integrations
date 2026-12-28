@@ -357,6 +357,36 @@ class Boxes(unittest.TestCase):
         self.assertTrue(got['keep'])
         self.assertEqual(set(self.room.boxes()), {BOX_A, BOX_C})
 
+    def test_said_no_room_then_a_key_after_a_lost_answer_writes_nothing_and_drops_the_key(self):
+        for box in (BOX_A, BOX_B):
+            self.open_for(box)
+            tcroom.close_for(self.room, self.home)
+        # the room is full and no box may go: the request says `free` = 0. The server's first answer was lost; the
+        # very same request brings a key for a box this PC has no file of (`new: false`).
+        sent, got = [], {}
+
+        def ask(free):
+            sent.append(free)
+            got.update({'box': BOX_C, 'key': b'k' * 32, 'new': False, 'space_mb': None})
+            return got
+        calls = len(self.system.calls)
+        files = sorted(os.listdir(os.path.join(self.mount, 'guest')))
+        result = tcroom.open_for(self.room, self.home, 0, 0, ask, self.tc_run)
+        self.assertEqual(sent, [False])
+        self.assertFalse(result['keep'])
+        self.assertIn('said no room', result['why'])
+        self.assertEqual(sorted(os.listdir(os.path.join(self.mount, 'guest'))), files, 'nothing written')
+        self.assertEqual(self.system.calls[calls:], [], 'no fallocate, no cryptsetup, nothing deleted')
+        self.assertEqual(set(self.room.boxes()), {BOX_A, BOX_B})
+        self.assertNotIn('key', got, 'the key is dropped')
+        self.assertEqual(self.room.open_box(), '')
+
+    def test_said_room_and_new_false_without_a_file_makes_one(self):
+        result, asked = self.open_for(BOX_C, new=False)
+        self.assertEqual(asked, [True])
+        self.assertTrue(result['keep'])
+        self.assertTrue(os.path.exists(self.room.path(BOX_C)))
+
     def test_a_full_room_without_a_fresh_answer_asks_boxes_first(self):
         for box in (BOX_A, BOX_B):
             self.open_for(box)

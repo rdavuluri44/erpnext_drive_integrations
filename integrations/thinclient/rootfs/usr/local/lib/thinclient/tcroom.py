@@ -631,7 +631,8 @@ def open_for(room, where, uid, gid, ask, tc_run=None, refresh=None):
     """Guest's start (contract section 3): the person's box opened at where. ask(free) asks the server (or the test
     stand-in) and gives {'box', 'key', 'new', 'space_mb'} or {'keep': False, 'reason'}. `new: true` never overwrites a
     file that is there (then nothing is kept); `new: false` without a file makes one with this key; a new file only
-    after section 6's deletions left room. refresh(): section 6's `boxes` report, asked first when a new box would not
+    when this request said `free` = 1 and after section 6's deletions left room. A thin client that said it has no
+    room keeps nothing, whatever key comes (the key is dropped, nothing written or deleted). refresh(): section 6's `boxes` report, asked first when a new box would not
     fit and there is no answer at most an hour old. Returns {'keep': bool, 'box', 'why'}; never raises: whatever goes
     wrong, Guest opens and keeps nothing."""
     try:
@@ -655,6 +656,13 @@ def open_for(room, where, uid, gid, ask, tc_run=None, refresh=None):
             there = os.path.exists(room.path(box))
             if got.get('new') is True and there:
                 return {'keep': False, 'why': 'the server says new, but the file is there: never overwritten'}
+            if not there and not free:
+                # contract section 3: this request said `free` = 0 (no room). A key may still come, for example with
+                # `new: false` after an earlier answer was lost: no file here and no room, so nothing is written,
+                # nothing is deleted for it, and the key is dropped.
+                got.pop('key', None)
+                key = None
+                return {'keep': False, 'why': 'said no room; a key came all the same: dropped, nothing written'}
             if not there:
                 size = box_mb(room.medium, got.get('space_mb'), share)
                 if size < BOX_MIN_MB or not room.room_for(size):
