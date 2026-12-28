@@ -994,7 +994,7 @@ function search(raw) {
 }
 
 // Words that carry one of our names or a private address anywhere, with anything attached ("site:erp.example.com x",
-// "x=erp.example.com", "erp.example.com's", "ip=192.168.1.20", "files:server/share"): never searched (a review of
+// "x=erp.example.com", "erp.example.com's", "ip=192.0.2.20", "files:server/share"): never searched (a review of
 // 27 December 2026, with the Windows client). Invisible characters are taken out before this (readTyped).
 const IPV4_IN = /(^|[^0-9.])([0-9]{1,3}(\.[0-9]{1,3}){3})(?![0-9])/g;
 function ipv4In(t) {

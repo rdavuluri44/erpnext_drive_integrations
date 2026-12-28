@@ -28,7 +28,10 @@ PUBLIC_HOSTS = {'snapshot.debian.org', 'pkgs.tailscale.com', 'deb.debian.org', '
                 'dl.google.com',
                 # THINCLIENT-24: Debian's packaging repository, named in our tpm2-tss source package (Vcs-Git)
                 'salsa.debian.org',
-                'www.w3.org'}   # the SVG namespace in the built-in logo
+                'www.w3.org',   # the SVG namespace in the built-in logo
+                # The Web app's search (owner, 27 December 2026: "lets go with 'a' / when she type gst portal, load
+                # the duckduckgo results automatically"): the one search site, in web-extension/background.js
+                'duckduckgo.com', 'html.duckduckgo.com'}
 DOC_NETS = [ipaddress.IPv4Network(n) for n in ('192.0.2.0/24', '198.51.100.0/24', '203.0.113.0/24', '127.0.0.0/8',
                                                 '0.0.0.0/32', '255.255.255.0/24', '1.1.1.1/32')]
 IPV4 = re.compile(r'(?<![\d.])(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})(?![\d.])')
