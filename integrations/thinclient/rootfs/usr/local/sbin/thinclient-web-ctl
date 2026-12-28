@@ -113,7 +113,7 @@ ASK_END_TOTAL = 15          # the sign-out's last round of asks in all (tcweb.Cl
 SEAT_SECONDS_MAX = 600      # the idle hook says how long the seat had been idle already (swayidle's timeout)
 KEYS_PING_SECONDS = 20      # 28 December 2026: a line to every "keys" listener at least this often
 KEYS_LISTENERS_MAX = 4      # more listeners than this: the oldest is let go (one consent helper per kiosk browser)
-DESK_KEYS = ('app-next', 'ctrl-up')     # what the Web windows tell the Desk (CONTRACT section 9 words)
+CTRL_WORDS = ('app-next', 'ctrl-up')     # what the Web windows tell the Desk (CONTRACT section 9 words)
 ROOT_ONLY = {'kiosk-start', 'wipe'}
 O_NOFOLLOW = getattr(os, 'O_NOFOLLOW', 0)
 O_NONBLOCK = getattr(os, 'O_NONBLOCK', 0)
@@ -271,7 +271,7 @@ class DeskKeys:
         self.listeners = []
 
     def tell(self, key):
-        if key not in DESK_KEYS:
+        if key not in CTRL_WORDS:
             return
         with self.lock:
             for q in self.listeners:

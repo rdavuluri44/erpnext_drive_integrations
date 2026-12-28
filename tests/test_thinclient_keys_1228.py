@@ -4,7 +4,7 @@ picture B"; the Windows client's CONTRACT lines 1 and 2 of that day).
 - Ctrl+Tab in the Web window opens the tabs popup, most recently used first (web-extension keys.js and tabswitch.js);
   a quick press opens the tab used before; arrows, Enter, Esc, a click; named as the strip names the tabs.
 - Ctrl let go after Ctrl+` or Ctrl+Tab reaches the Desk once as "ctrl-up", whatever window had the keyboard: the kiosk's
-  frames (consent-extension desk-keys.js, background.js, desk-link.js) and the Web window (keys.js -> the strip's eighth
+  frames (consent-extension ctrl-words.js, background.js, desk-link.js) and the Web window (keys.js -> the strip's eighth
   title word -> tcwindow -> thinclient-web-ctl "keys" -> thinclient-consent-host -> the consent extension). Ctrl+` in
   the Web window reaches the Desk at once as "app-next".
 - Meanwhile the arrows, Enter and Esc with Ctrl held become the words left, right, up, down, enter, cancel, only while
@@ -412,7 +412,7 @@ const web = (key) => fromNative({type: 'desk-key', key});
     for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
   }
   const desk = toTabs.filter(([, m]) => m.type === 'desk-key').map(([id, m, o]) => [id, m.key, m.origin, o]);
-  const armed = toTabs.filter(([, m]) => m.type === 'desk-keys-armed').map(([id, m]) => [id, m.on, m.words]);
+  const armed = toTabs.filter(([, m]) => m.type === 'ctrl-words-armed').map(([id, m]) => [id, m.on, m.words]);
   console.log(JSON.stringify({desk, armed, replies}));
 })();
 """
@@ -435,10 +435,10 @@ console.log(JSON.stringify({posted: posted.filter((m) => m.type === 'key'), toBg
 
 @unittest.skipUnless(shutil.which('node'), 'needs node')
 class KioskKeys(unittest.TestCase):
-    """The consent extension: desk-keys.js in every frame, its background, and desk-link.js in the Desk's page."""
+    """The consent extension: ctrl-words.js in every frame, its background, and desk-link.js in the Desk's page."""
 
     def frame(self, *steps):
-        return node(FRAME_HARNESS, str(CONSENT / 'desk-keys.js'), json.dumps(list(steps)))
+        return node(FRAME_HARNESS, str(CONSENT / 'ctrl-words.js'), json.dumps(list(steps)))
 
     def bg(self, *steps):
         return node(CONSENT_BG_HARNESS, str(CONSENT / 'background.js'), json.dumps(list(steps)))
@@ -457,7 +457,7 @@ class KioskKeys(unittest.TestCase):
         self.assertEqual([m['what'] for m in out['sent']], ['hello', 'press', 'up'])
 
     def test_with_the_desk_taking_words_the_keys_become_words_until_ctrl_is_up(self):
-        out = self.frame("tell({type: 'desk-keys-armed', on: true, words: true})",   # Ctrl+` in the Web window
+        out = self.frame("tell({type: 'ctrl-words-armed', on: true, words: true})",   # Ctrl+` in the Web window
                          "key('keydown', {ctrlKey: true, key: 'ArrowRight'})",
                          "key('keydown', {ctrlKey: true, key: 'Enter'})",
                          "key('keydown', {ctrlKey: true, key: 'Escape'})",
@@ -469,16 +469,16 @@ class KioskKeys(unittest.TestCase):
         self.assertEqual([m.get('word') or m['what'] for m in out['sent']], ['hello', 'right', 'enter', 'cancel', 'up'])
 
     def test_the_background_tells_the_desk_once_and_the_words_only_when_it_takes_them(self):
-        out = self.bg("page({type: 'desk-keys', what: 'press'})",
-                      "page({type: 'desk-keys', what: 'word', word: 'left'})",     # the Desk said nothing yet
-                      "page({type: 'desk-keys', what: 'up'})", "page({type: 'desk-keys', what: 'up'})",
+        out = self.bg("page({type: 'ctrl-words', what: 'press'})",
+                      "page({type: 'ctrl-words', what: 'word', word: 'left'})",     # the Desk said nothing yet
+                      "page({type: 'ctrl-words', what: 'up'})", "page({type: 'ctrl-words', what: 'up'})",
                       "page({type: 'desk-can', words: true}, OTHER)",              # not the Desk: nothing
                       "page({type: 'desk-can', words: true}, DESK_TOP)",
-                      "web('app-next')", "page({type: 'desk-keys', what: 'word', word: 'down'})",
-                      "page({type: 'desk-keys', what: 'word', word: 'paste'})",
-                      "web('ctrl-up')", "page({type: 'desk-keys', what: 'up'})",
-                      "page({type: 'desk-keys', what: 'word', word: 'left'})",      # not armed: nothing
-                      "page({type: 'desk-keys', what: 'hello'})")
+                      "web('app-next')", "page({type: 'ctrl-words', what: 'word', word: 'down'})",
+                      "page({type: 'ctrl-words', what: 'word', word: 'paste'})",
+                      "web('ctrl-up')", "page({type: 'ctrl-words', what: 'up'})",
+                      "page({type: 'ctrl-words', what: 'word', word: 'left'})",      # not armed: nothing
+                      "page({type: 'ctrl-words', what: 'hello'})")
         origin, top = 'https://desk.example.com', {'frameId': 0}
         self.assertEqual(out['desk'], [[1, 'ctrl-up', origin, top], [1, 'app-next', origin, top],
                                        [1, 'down', origin, top], [1, 'ctrl-up', origin, top]])
@@ -500,7 +500,7 @@ class KioskKeys(unittest.TestCase):
 
     def test_desk_keys_runs_in_every_frame_at_document_start(self):
         manifest = json.loads((CONSENT / 'manifest.json').read_text(encoding='utf-8'))
-        entry = [cs for cs in manifest['content_scripts'] if cs['js'] == ['desk-keys.js']]
+        entry = [cs for cs in manifest['content_scripts'] if cs['js'] == ['ctrl-words.js']]
         self.assertEqual(len(entry), 1)
         self.assertEqual((entry[0]['run_at'], entry[0]['all_frames'], entry[0]['match_origin_as_fallback']),
                          ('document_start', True, True))

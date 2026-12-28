@@ -1591,7 +1591,7 @@ Desk that names `over-1228`: (1) the popup's window appears at its box above the
 or border, and the website stays drawn; (2) typing and the arrows go to the popup, nothing to the website; (3) a click on
 the website closes the popup and the website gets no click; a click in the popup works; a click on the Desk bar closes
 it and works on the bar; (4) Ctrl+` held then let go: the Desk hears the release in the popup's window (the
-consent extension's `desk-keys.js` there, or the Desk's own keyup); (5) the pointer keeps its arrow over the website
+consent extension's `ctrl-words.js` there, or the Desk's own keyup); (5) the pointer keeps its arrow over the website
 meanwhile; (6) Esc closes it and the website has the keyboard again; (7) the journal shows "over: ..." lines only, with no
 address.
 
@@ -6729,10 +6729,10 @@ the Desk as words and no page sees them. A Desk page that does not say so gets t
   `background.js` with `importScripts`: the order in session storage `tabsUsed`, the popup's state, `TABS_QUICK_MS` 150
   before it shows, the colours resolved from `colours.css` for the person's look, then `activate` as a click on the row).
   `step` (the old Ctrl+Tab) is still taken but no key sends it.
-- The Desk's keys from the kiosk browser: `consent-extension/desk-keys.js` (every frame, document start: tells the press
+- The Desk's keys from the kiosk browser: `consent-extension/ctrl-words.js` (every frame, document start: tells the press
   and the release; takes the arrows, Enter and Esc only while armed and while the Desk takes words),
-  `consent-extension/background.js` (`deskKeysMessage`, `deskKeyFromWeb`; armed at most `DESK_KEYS_ARMED_MS` 10 s; every
-  frame told `desk-keys-armed`), `consent-extension/desk-link.js` (posts `{source: 'thinclient', type: 'key', key}` to
+  `consent-extension/background.js` (`ctrlWordsMessage`, `deskKeyFromWeb`; armed at most `CTRL_WORDS_ARMED_MS` 10 s; every
+  frame told `ctrl-words-armed`), `consent-extension/desk-link.js` (posts `{source: 'thinclient', type: 'key', key}` to
   the Desk's own window only when its hello's `can` has `keys-1228`; tells the background `desk-can`).
 - From the Web window: `keys.js` asks `ctrl-up` when Ctrl is let go there after Ctrl+\` -> `background.js` `st.up` ->
   the strip's eighth title word (`tabs.js`) -> `tcwindow.py` (`STRIP_TITLE`, `take_ctrl_up`, `on_ctrl_up`, after

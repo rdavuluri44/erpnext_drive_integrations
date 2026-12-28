@@ -91,7 +91,7 @@
         "<all_urls>"
       ],
       "js": [
-        "desk-keys.js"
+        "ctrl-words.js"
       ],
       "run_at": "document_start",
       "all_frames": true,

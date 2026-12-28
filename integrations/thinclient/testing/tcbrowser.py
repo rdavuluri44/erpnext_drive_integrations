@@ -75,7 +75,7 @@ OVER_VERB, OVER_ON, OVER_OFF = 'over', {'on': True}, {'on': False}
 # before: the Web window goes away"); with the "over" branch the Desk's apps popup lies over it without a flip: then
 # True, and a flip fails the line.
 EXPECT_NO_FLIP = False
-# The Desk's words of 28 December 2026 (consent-extension/desk-link.js DESK_KEYS, tc/next-1226-keys)
+# The Desk's words of 28 December 2026 (consent-extension/desk-link.js CTRL_WORDS, tc/next-1226-keys)
 DESK_WORDS = ('app-next', 'ctrl-up', 'left', 'right', 'up', 'down', 'enter', 'cancel')
 # The tabs popup's quick press (web-extension/tabswitch.js TABS_QUICK_MS 150): held longer than this, the popup shows
 HELD_S = 1.2

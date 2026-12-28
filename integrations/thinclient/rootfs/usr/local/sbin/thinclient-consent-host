@@ -61,7 +61,7 @@ and 2 of that day): this helper listens to thinclient-web-ctl's request "keys" (
 hands each key to the extension as {"type": "desk-key", "key": "app-next" | "ctrl-up"}: Ctrl+` pressed in a Web window
 (which thinclient-web-ctl has just hidden) and Ctrl let go there. The extension tells the Desk's own page. When the Web
 app is off there is no such socket: it tries again every KEYS_RETRY_SECONDS. "tc-info"'s "can" has "keys-1228" (this
-image tells the Desk these keys, and ctrl-up and the arrow words of its own window, desk-keys.js).
+image tells the Desk these keys, and ctrl-up and the arrow words of its own window, ctrl-words.js).
 
 "Get help" (owner, 26 December 2026; CONTRACT section 17). The question and the strip are drawn by our extension, with
 the ERP's helper name; the Desk's page never draws them. Beside the answer and "End now", the extension passes three
@@ -120,11 +120,11 @@ MAX_COORD = 100000
 # P198: what this image's PC side can do, for the Desk's menu; "support" (Get help, CONTRACT section 17, 26 December
 # 2026): this image carries the question, the strip and the road to the gate, so the Desk shows "Get help"
 # "keys-1228" (28 December 2026): the Desk gets "ctrl-up" after Ctrl+` or Ctrl+Tab and, while it says it takes them, the
-# words "left", "right", "up", "down", "enter", "cancel" for those keys with Ctrl held (desk-keys.js, desk-link.js)
+# words "left", "right", "up", "down", "enter", "cancel" for those keys with Ctrl held (ctrl-words.js, desk-link.js)
 CAN = ('lock', 'switch-off', 'keys-1225', 'support', 'keys-1228')
 WEB_SOCK = os.environ.get('THINCLIENT_WEB_SOCK', '/run/thinclient/web-ctl.sock')   # thinclient-web-ctl (28 December 2026)
 KEYS_RETRY_SECONDS = 5
-DESK_KEYS = ('app-next', 'ctrl-up')
+CTRL_WORDS = ('app-next', 'ctrl-up')
 # 28 December 2026: the Desk's popups over the Web window without the flip (tcabove.py)
 CAN = CAN + (tcabove.CAPABILITY,)
 SWITCH_OFF_ERRORS = ('not-signed-in', 'other-desk-signed-in', 'busy', 'kept-on', 'failed')   # = tcpower's
@@ -413,7 +413,7 @@ def desk_key(line):
         msg = json.loads(line.decode('utf-8'))
     except (UnicodeDecodeError, ValueError):
         return None
-    if isinstance(msg, dict) and msg.get('type') == 'key' and msg.get('key') in DESK_KEYS:
+    if isinstance(msg, dict) and msg.get('type') == 'key' and msg.get('key') in CTRL_WORDS:
         return {'type': 'desk-key', 'key': msg['key']}
     return None
 

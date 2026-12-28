@@ -17,7 +17,7 @@
   const WORDS = {ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', Enter: 'enter', Escape: 'cancel'};
   let armed = false;      // a press of Ctrl+` or Ctrl+Tab is waiting for Ctrl to be let go
   let words = false;      // the Desk takes the words
-  const tell = (msg) => { try { chrome.runtime.sendMessage(Object.assign({type: 'desk-keys'}, msg), () => void chrome.runtime.lastError); } catch (e) { /* reloaded */ } };
+  const tell = (msg) => { try { chrome.runtime.sendMessage(Object.assign({type: 'ctrl-words'}, msg), () => void chrome.runtime.lastError); } catch (e) { /* reloaded */ } };
 
   window.addEventListener('keydown', (e) => {
     if (!e.isTrusted) return;
@@ -42,12 +42,12 @@
   }, true);
 
   chrome.runtime.onMessage.addListener((msg, sender) => {
-    if (!msg || msg.type !== 'desk-keys-armed' || sender.id !== chrome.runtime.id) return false;
+    if (!msg || msg.type !== 'ctrl-words-armed' || sender.id !== chrome.runtime.id) return false;
     armed = msg.on === true;
     words = msg.words === true;
     return false;
   });
-  chrome.runtime.sendMessage({type: 'desk-keys', what: 'hello'}, (a) => {
+  chrome.runtime.sendMessage({type: 'ctrl-words', what: 'hello'}, (a) => {
     void chrome.runtime.lastError;
     if (a && typeof a === 'object') { words = a.words === true; armed = armed || a.on === true; }
   });
