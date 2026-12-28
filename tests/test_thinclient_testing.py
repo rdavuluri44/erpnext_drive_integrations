@@ -1180,7 +1180,8 @@ class AddonWiringTest(unittest.TestCase):
         self.assertIn(f'options boot=live quiet {self.ta.TEST_SERIAL}\n', esp.read('loader/entries/a.conf').decode())
         self.tcpc.addon_disk(img, 'off', b'ADDON', self.ta)
         self.assertEqual(esp.read('loader/entries/a.conf').decode(), entry)
-        self.tcpc.addon_disk(img, 'on', b'ADDON', self.ta, serial=False)
+        self.tcpc.addon_disk(img, 'on', b'ADDON', self.ta)            # as tc-round.sh build leaves the test stick
+        self.tcpc.addon_disk(img, 'on', b'ADDON', self.ta, serial=False)   # then an hp case: the serial console goes
         text = esp.read('loader/entries/a.conf').decode()
         self.assertIn(f'initrd /{self.ta.ESP_PATH}', text)
         self.assertIn('options boot=live quiet\n', text)
@@ -1205,8 +1206,9 @@ class AddonWiringTest(unittest.TestCase):
                          'on (next to another system: 1 systemd-boot lines on TC_DATA load it)')
         data = self.tcpc._part(self.ta, img, 1048576)
         self.assertEqual(data.read(self.ta.ESP_PATH), b'ADDON')
-        self.assertIn(f'initrd /live/initrd.img\ninitrd /{self.ta.ESP_PATH}\n',
-                      data.read('loader/entries/a.conf').decode())
+        # the add-on first (23 December 2026, the seal's PCR 9), the serial console on the options (28 December 2026)
+        self.assertIn(f'initrd /{self.ta.ESP_PATH}\ninitrd /live/initrd.img\noptions tc_route=desktop tc_loader=sdboot '
+                      f'{self.ta.TEST_SERIAL}\n', data.read('loader/entries/a.conf').decode())
         self.assertEqual(self.tcpc.addon_disk(img, 'off', b'ADDON', self.ta),
                          'off (next to another system: 0 systemd-boot lines on TC_DATA still load it)')
         self.assertEqual(data.read('loader/entries/a.conf').decode(), entry)

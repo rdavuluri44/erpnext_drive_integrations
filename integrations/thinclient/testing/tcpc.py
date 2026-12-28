@@ -537,7 +537,7 @@ def addon_disk(path, mode, addon, ta=None, serial=True):
             if mode == 'on':
                 data.write(DESKTOP_ADDON.lstrip('/'), addon)
                 new = desktop_with_addon(cfg)
-                new = ta.grub_with_serial(new) if serial else new   # the serial console, as on a stick
+                new = ta.grub_with_serial(new) if serial else ta.grub_without_serial(new)   # as on a stick
             else:
                 data.delete(DESKTOP_ADDON.lstrip('/'))
                 new = ta.grub_without_serial(desktop_without_addon(cfg))
@@ -568,7 +568,8 @@ def xbootldr_addon(ta, part, mode, addon, serial=True):
     lines = 0
     for n, text in ours.items():
         new = ta.sd_with_addon(text) if mode == 'on' else ta.sd_without_addon(text)
-        new = ta.sd_with_serial(new) if mode == 'on' and serial else new
+        if mode == 'on':
+            new = ta.sd_with_serial(new) if serial else ta.sd_without_serial(new)
         if new != text:
             part.write(f'{ta.SD_ENTRIES}/{n}', new.encode())
         lines += f'initrd /{ta.ESP_PATH}' in new

@@ -321,6 +321,10 @@ def sd_with_addon(text):
 
 def sd_without_addon(text):
     text = ''.join(line for line in text.splitlines(keepends=True) if line.strip() != f'initrd /{ESP_PATH}')
+    return sd_without_serial(text)
+
+
+def sd_without_serial(text):
     return ''.join(line.replace(f' {TEST_SERIAL}\n', '\n') if line.startswith('options ') else line
                    for line in text.splitlines(keepends=True))
 
@@ -384,7 +388,7 @@ def apply(disk, addon, run=subprocess.run, serial=True):
     for name in _entries(esp):
         old = (esp.read(f'{SD_ENTRIES}/{name}') or b'').decode()
         new = sd_with_addon(old)
-        new = sd_with_serial(new) if serial else new
+        new = sd_with_serial(new) if serial else sd_without_serial(new)   # serial=False: an earlier apply's taken off
         if new != old:
             esp.write(f'{SD_ENTRIES}/{name}', new.encode())
             changed += 1
@@ -393,7 +397,7 @@ def apply(disk, addon, run=subprocess.run, serial=True):
         if old is None:
             continue
         new = grub_with_addon(old.decode())
-        new = grub_with_serial(new) if serial else new
+        new = grub_with_serial(new) if serial else grub_without_serial(new)
         if new != old.decode():
             esp.write(path, new.encode())
             changed += 1
