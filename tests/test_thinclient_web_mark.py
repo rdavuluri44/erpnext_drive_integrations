@@ -171,10 +171,14 @@ class Fetch(unittest.TestCase):
         self.assertEqual(tcmark.fetch('', 'T1'), ('retry', None))
         self.assertEqual(tcmark.fetch('https://desk.example.com', ''), ('retry', None))
 
-    def test_a_strength_out_of_range_is_the_middle(self):
+    def test_a_strength_out_of_range_is_faint(self):
+        # picture B (owner, 28 December 2026): a strength nobody chose is 1, faint; one the ERP sends stays
         for strength in (0, 4, '2', True, None):
             (_r, data), _ = self.ask({'message': {'ok': True, 'name': NAME, 'strength': strength, 'now': NOW}})
-            self.assertEqual(data['strength'], 2)
+            self.assertEqual(data['strength'], 1)
+        for strength in (1, 2, 3):
+            (_r, data), _ = self.ask({'message': {'ok': True, 'name': NAME, 'strength': strength, 'now': NOW}})
+            self.assertEqual(data['strength'], strength)
 
 
 class Clock:
@@ -288,7 +292,7 @@ class Drawing(unittest.TestCase):
         alphas = {}
         for strength in (1, 2, 3):
             w, h, rows = tcmark.tile(FONT, 'ABC', strength)
-            self.assertEqual((w, h), (16 * 3 + 60, 210))
+            self.assertEqual((w, h), (16 * 3 + 260, 360))          # picture B (28 December 2026)
             self.assertEqual({len(r) for r in rows}, {4 * w})
             pixels = [rows[y][x:x + 4] for y in range(h) for x in range(0, 4 * w, 4)]
             self.assertTrue(all(p[0] == p[1] == p[2] and p[0] <= p[3] for p in pixels))   # grey, premultiplied
@@ -298,7 +302,7 @@ class Drawing(unittest.TestCase):
             self.assertTrue(any(p[3] and not p[0] for p in pixels))   # the dark letter
         self.assertLess(alphas[1], alphas[2])
         self.assertLess(alphas[2], alphas[3])
-        self.assertEqual(tcmark.tile(FONT, 'ABC', 2, scale=2)[:2], (2 * (16 * 3 + 60), 420))
+        self.assertEqual(tcmark.tile(FONT, 'ABC', 2, scale=2)[:2], (2 * (16 * 3 + 260), 720))
 
     def test_the_whole_screen_from_the_tile(self):
         pattern = (2, 2, [bytes([1, 1, 1, 1, 2, 2, 2, 2]), bytes([3, 3, 3, 3, 4, 4, 4, 4])])
@@ -787,7 +791,9 @@ class Definitions(unittest.TestCase):
     def test_the_settings_match_the_desks(self):
         page_values = {1: 0.07, 2: 0.13, 3: 0.22}
         self.assertEqual(tcmark.OPACITY, page_values)
-        self.assertEqual((tcmark.FONT_PX, tcmark.TILE_PAD, tcmark.TILE_HEIGHT, tcmark.ANGLE), (16, 60, 210, -20.0))
+        self.assertEqual((tcmark.FONT_PX, tcmark.TILE_PAD, tcmark.ANGLE), (16, 260, -20.0))
+        self.assertEqual((tcmark.TILE_HEIGHT_MIN, tcmark.TILE_HEIGHT_PER_WIDTH, tcmark.TILE_HEIGHT_PAD), (360, 0.342, 170))
+        self.assertEqual(tcmark.STRENGTH_DEFAULT, 1)
 
 
 if __name__ == '__main__':

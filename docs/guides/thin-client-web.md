@@ -130,6 +130,7 @@ ahead, the Desk tells the thin client to end the web session (the window closes,
 | A site's other addresses are shown indented beneath it. An address a listed site's own page asked for and the policy refused is counted by the Web window's own extension and shown beneath that site, marked "Blocked", with Add and Ignore; the alert inbox gets one line per new address. Only the address, the site, how many times and when: never a page the person typed or followed off the site, never a person's name. The person sees nothing new. | Owner, 24 December 2026: "sites need to be added because of dependance will be shown beneath the main site with an indent"; "if the site is blocked on user for want of dependent site, its captured and shown on admin panel so admin can add it", then "go". | same |
 | Camera and microphone: a "Camera and microphone" tick per site. A ticked site and its addresses get them with no question from us; every other site is refused with no question, as before. | Owner, 23 December 2026: "yes" to the Zoom camera and microphone proposal; texts agreed 24 December 2026. | same |
 | The app is called **Browser** wherever a person reads its name on the thin client: the messages its helper gives the Desk to show (for example "the Browser did not start"), the name of its extension; no heading above the tiles. Code names, file names, settings keys and log lines keep "web". The Desk's own texts (its bar, its menus) are the Desk's and change there. | Owner, 28 December 2026: "lets call this browser app, not web app"; "remove 'Web' above the tiles"; then "build all of it". | entry to come |
+| The name over the Browser as picture B: fewer lines (tile `ceil(width) + 260` by `max(360, ceil(width x 0.342) + 170)`), faint (strength 1) as the starting value, the name without the mail address in brackets; the same as the Desk and the Windows client's outside window. Replaces the tile of 27 December 2026 ((width + 60) by 210, middle). | Owner, 28 December 2026: "good" to picture B, then "build all of it, with picture B". | entry to come |
 
 ## 5. In the code
 
@@ -224,7 +225,12 @@ so the thin client draws the same line over it.
 
 **What a person sees:** over the whole Web window (the tab row, every site's page, and our own pages in it such as the
 tiles) the line "Ravi Kumar · 27 Dec 2026 · 14:30" repeated at a slant, faintly, dark letters with a light edge, as on
-the Desk. The time goes on every minute. It takes no click, scroll or key (everything goes to the page under it), it
+the Desk. **Picture B** (owner, 28 December 2026: "good", then "build all of it, with picture B"; replaces the tile of
+27 December 2026): fewer lines (a tile of `ceil(width) + 260` by `max(360, ceil(width x 0.342) + 170)` pixels, the
+width being the line's at 16 px), faint (strength 1) unless a value was set, and the name without the mail address in
+brackets that the ERP adds for an account without an Employee record (`tcmark.without_mail`: only brackets holding an
+"@" at the end of the name go, and only when a name stays before them). The same numbers as the Desk and the Windows
+client's outside window. The time goes on every minute. It takes no click, scroll or key (everything goes to the page under it), it
 is not part of any page (a site cannot read, select or print it), and it is never on paper. Nothing else changes; there
 is no text or button of its own.
 
@@ -238,8 +244,9 @@ is no text or button of its own.
 | Sign-out | nothing, at once; the name is forgotten |
 
 **The setting:** none on the thin client. The ERP's owner-only setting in **Desk Web Settings**, "Name on the screen"
-(`name_on_screen`, on by default; `name_on_screen_strength`, 1 faint, 2 middle (default), 3 strong) decides it for the
-Desk and the Web window alike; see [The Desk](desk-portal.md). A change reaches an open Web window within about a minute.
+(`name_on_screen`, on by default; `name_on_screen_strength`, 1 faint, 2 middle, 3 strong; picture B: 1 is the
+starting value, a value a person set stays) decides it for the Desk and the Web window alike; a strength the ERP does
+not send, or sends out of range, is drawn as 1 (`STRENGTH_DEFAULT`); see [The Desk](desk-portal.md). A change reaches an open Web window within about a minute.
 
 **How (the code):**
 - `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcmark.py`: the question to the ERP (`fetch`: POST
@@ -249,8 +256,8 @@ Desk and the Web window alike; see [The Desk](desk-portal.md). A change reaches 
   answer's body or a plain answer), when it is asked
   (`Mark`: at each Work session start, then about every 60 seconds while the Web browser runs; forgotten at the
   sign-out), the line (`line`: the Desk's format, the PC's time zone), and the drawing (`Font`, `rasterize`, `tile`:
-  the Desk's tile of the text's width + 60 by 210 pixels, the line twice at -20 degrees, 16 px bold, opacity 0.07,
-  0.13 or 0.22, a 1.25-pixel light edge; DejaVu Sans Bold from the image, read with the standard library only).
+  picture B's tile, `tile_size`: the text's width + 260 by the larger of 360 and the width x 0.342 + 170 pixels (each
+  part rounded up, times the screen's scale), the line twice at -20 degrees, 16 px bold, opacity 0.07, 0.13 or 0.22, a 1.25-pixel light edge; DejaVu Sans Bold from the image, read with the standard library only).
 - `integrations/thinclient/rootfs/usr/local/sbin/thinclient-web-mark`: the layer of our own. A small Wayland client,
   started by `thinclient-web-ctl` as the kiosk user on sway's main socket: one wlr-layer-shell surface on the overlay
   layer (above every window), anchored to every side below the Desk bar (the Web window's area, `tcwindow`'s `area()`),
@@ -261,7 +268,7 @@ Desk and the Web window alike; see [The Desk](desk-portal.md). A change reaches 
   session every 5 seconds; the screen every half second). The Desk's sign-out (`end`) and every kiosk start forget the
   name.
 - **The time** counts on from the server's `now` with the monotonic clock; the PC's own clock is never read for it.
-- **Never logged:** the log says "name on the screen: on, strength 2" or "off", never the name; the name is in the
+- **Never logged:** the log says "name on the screen: on, strength 1" or "off", never the name; the name is in the
   memory of `thinclient-web-ctl` and `thinclient-web-mark` only.
 
 **Keep or remove (the ERP side, 27 December 2026):** while the person is still signed in on the PC, the last name is

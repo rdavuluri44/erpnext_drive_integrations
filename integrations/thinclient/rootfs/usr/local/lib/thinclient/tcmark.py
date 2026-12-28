@@ -21,9 +21,12 @@ The Web window lies above the Desk, so the thin client draws the same line over 
   2026: remove the line only at the sign-out or when the answer is name null). The time is counted on from the
   server's `now` with the monotonic clock: the PC's own clock is never read for it. It is shown in the PC's time zone,
   as the Desk does.
-- **The look,** as the Desk's: the line repeated at a slant (-20 degrees) in a tile of (its width + 60) by 210 pixels,
-  two lines per tile; 16 px, bold; dark letters with a light edge; strength 1 faint (opacity 0.07), 2 middle (0.13,
-  the default), 3 strong (0.22). The font is the image's own DejaVu Sans Bold (fonts-dejavu-core), read here with the
+- **The look,** as the Desk's: the line repeated at a slant (-20 degrees) in a tile of (its width + 260) by the larger
+  of 360 and (its width x 0.342 + 170) pixels, two lines per tile; 16 px, bold; dark letters with a light edge; strength
+  1 faint (opacity 0.07, the starting value), 2 middle (0.13), 3 strong (0.22). Picture B (owner, 28 December 2026,
+  "good", then "build all of it, with picture B"): fewer lines than the tile of 27 December 2026 ((width + 60) by 210),
+  fainter, and the name without the mail address in brackets (`without_mail`), the same as the Desk and the Windows
+  client's outside window. A strength the ERP does not send, or sends out of range, is 1. The font is the image's own DejaVu Sans Bold (fonts-dejavu-core), read here with the
   standard library only (no new package): a small TrueType reader and an anti-aliased fill.
 - **Never logged:** the name never goes into a log line, a file or the support report; it lives in two processes'
   memory only.
@@ -33,6 +36,7 @@ Written with AI assistance (Claude).
 import json
 import math
 import os
+import re
 import struct
 import threading
 import time
@@ -42,10 +46,14 @@ import urllib.request
 API = '/api/method/erpnext_drive_integrations.thinclient_sessions.web_sites_api.mark_for_pc'
 ASK_SECONDS = 60            # about every minute while the Web browser runs (and at each Work session start)
 NAME_MAX = 80               # the ERP sends 60 characters at most; anything longer is cut here
-STRENGTH_DEFAULT = 2
+STRENGTH_DEFAULT = 1        # picture B (owner, 28 December 2026): faint, when the ERP sends no strength of its own
 OPACITY = {1: 0.07, 2: 0.13, 3: 0.22}       # the Desk's own values (place_holder.html, nameTile)
 FONT_PX = 16                # the Desk's 600 16px system-ui, in CSS pixels (times the screen's scale)
-TILE_PAD, TILE_HEIGHT = 60, 210
+# Picture B's tile (owner, 28 December 2026), in CSS pixels: width + TILE_PAD wide, the larger of TILE_HEIGHT_MIN and
+# width * TILE_HEIGHT_PER_WIDTH + TILE_HEIGHT_PAD high (each part rounded up as the Desk's Math.ceil). Replaces
+# (width + 60) by 210 of 27 December 2026.
+TILE_PAD = 260
+TILE_HEIGHT_MIN, TILE_HEIGHT_PER_WIDTH, TILE_HEIGHT_PAD = 360, 0.342, 170
 ANGLE = -20.0               # degrees, as the Desk's rotate(-20)
 EDGE_PX = 1.25              # half the Desk's stroke-width 2.5: the light edge outside the letters
 MONTHS = ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec')
@@ -65,12 +73,23 @@ def log(text):
 
 # ---------- the line ----------
 
+def without_mail(text):
+    """The name without a mail address in brackets at its end (picture B, owner, 28 December 2026: the name without the
+    bracketed mail address): "Ravi Kumar (ravi@example.com)" -> "Ravi Kumar". Only brackets holding an "@" at the end
+    go, and only when a name stays before them; anything else is left as it is."""
+    match = re.search(r'\s*\([^()]*@[^()]*\)$', text)
+    if match and text[:match.start()].strip():
+        return text[:match.start()].rstrip()
+    return text
+
+
 def clean_name(name):
-    """The name as it is drawn: control characters as spaces, trimmed, NAME_MAX characters at most; None when empty."""
+    """The name as it is drawn: control characters as spaces, trimmed, without a mail address in brackets at its end,
+    NAME_MAX characters at most; None when empty."""
     if not isinstance(name, str):
         return None
     text = ''.join(' ' if (ord(c) < 32 or 127 <= ord(c) < 160) else c for c in name).strip()
-    return text[:NAME_MAX] or None
+    return without_mail(text)[:NAME_MAX] or None
 
 
 def line(name, seconds, localtime=time.localtime):
@@ -586,13 +605,21 @@ def _dilate(cov, passes):
     return cov
 
 
+def tile_size(width):
+    """Picture B's tile for a line `width` CSS pixels wide: (w, h) in CSS pixels, the Desk's and the Windows client's
+    numbers (w = ceil(width) + 260, h = max(360, ceil(width * 0.342) + 170))."""
+    return (int(math.ceil(width)) + TILE_PAD,
+            max(TILE_HEIGHT_MIN, int(math.ceil(width * TILE_HEIGHT_PER_WIDTH)) + TILE_HEIGHT_PAD))
+
+
 def tile(font, text, strength, scale=1):
     """One tile of the pattern in the screen's pixels: (width, height, rows), each row width*4 bytes of premultiplied
-    ARGB8888 (little-endian B, G, R, A), the line twice, repeated without a seam (the Desk's nameTile)."""
+    ARGB8888 (little-endian B, G, R, A), the line twice, repeated without a seam (the Desk's nameTile). At scale 1
+    exactly tile_size(); at a larger scale, each part times the scale."""
     size = FONT_PX * scale
     _glyphs, units = font.layout(text)
-    w = int(math.ceil(units * size / font.units)) + TILE_PAD * scale
-    h = TILE_HEIGHT * scale
+    w0, h0 = tile_size(units * FONT_PX / font.units)
+    w, h = w0 * scale, h0 * scale
     edges = []
     for ox in (-w, 0, w):
         for oy in (-h, 0, h):
