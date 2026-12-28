@@ -90,8 +90,12 @@ HELD_S = 1.2
 MARK_NO_MAIL = True                                 # picture B: the name drawn without the bracketed mail address
 MARK_STRENGTH = 1                                   # picture B: starting strength 1 (opacity 0.07)
 MARK_OPACITY_1 = 0.07
-# Ctrl+F's find bar shows "n/m" once something is typed; the stand-in pages carry the word once ("1/1")
-FIND_COUNT = r'\b\d{1,3}\s*/\s*\d{1,3}\b'
+# Ctrl+F's find bar is Chromium's own, outside the page, and the screen reading never read its small grey "1/1"
+# (round 20261224-83990ca: FAIL while the shot showed the bar, the word and "1/1"). Read through the page instead: the
+# open bar holds the keyboard (the page loses its focus and gets none of the word's keys), and Esc gives the keyboard
+# back with the found word selected (Chromium keeps the active match as the selection; the round's find2 shots show it)
+FIND_STATE = '({focus: document.hasFocus(), sel: String(getSelection() || "")})'
+FIND_CLEAR = 'getSelection().removeAllRanges(); document.hasFocus()'
 PRINT_PREVIEW = r'Destination|Save as PDF|Print preview|Pages per sheet'
 
 NEEDS_DESK = 'needs the Desk page'
@@ -99,14 +103,21 @@ NEEDS_DESK = 'needs the Desk page'
 
 # ---------------------------------------------------------------------------------------------------- plumbing
 def last_json(text):
-    """The last line of a command's output that is a JSON object (the helper prints one per command)."""
+    """The last line of a command's output that ends in a JSON object (the helper prints one per command). The object
+    may follow other text on its line: the test shell's "> " prompts for a command spanning lines came before it
+    (round 20261224-83990ca: "no-answer" for every multi-line expression, so 0 tabs and no active tab)."""
+    dec = json.JSONDecoder()
     for line in reversed((text or '').splitlines()):
-        line = line.strip()
-        if line.startswith('{'):
+        line = line.rstrip()
+        start = line.find('{')
+        while start != -1:
             try:
-                return json.loads(line)
+                obj, end = dec.raw_decode(line, start)
             except ValueError:
-                continue
+                obj, end = None, -1
+            if isinstance(obj, dict) and end == len(line):
+                return obj
+            start = line.find('{', start + 1)
     return {'error': 'no-answer', 'text': (text or '')[-200:]}
 
 
@@ -131,15 +142,22 @@ def js(p, port, match, expr):
     return r.get('value')
 
 
+WAIT_ERROR = {}             # the last reading error of wait_js per page match, said in a result with no value
+
+
 def wait_js(p, port, match, expr, ok, deadline, every=2.0):
-    """The expression again until ok(value); the last value (or None)."""
+    """The expression again until ok(value); the last value (or None). A reading that failed every time leaves its
+    error in WAIT_ERROR[match] (round 20261224-83990ca: "0 tabs" hid the reading's "no-answer")."""
     last = [None]
+    WAIT_ERROR.pop(match, None)
 
     def check():
         try:
             last[0] = js(p, port, match, expr)
-        except RuntimeError:
+        except RuntimeError as exc:
+            WAIT_ERROR[match] = tclib.one_line(str(exc))[:160]
             return False
+        WAIT_ERROR.pop(match, None)
         return ok(last[0])
     tclib.wait_for(check, deadline * p.factor, every)
     return last[0]
@@ -238,6 +256,38 @@ def focus(p):
     return pcj(p, 'focus')
 
 
+def word_keys(evs, word):
+    """The keys of `word` that a page recorded (a site's "key" or the Desk stand-in's "keydown"), Ctrl held left out."""
+    letters = set(word.lower())
+    return [e.get('key') for e in evs
+            if (e.get('kind') == 'key' or (e.get('kind') == 'desk' and e.get('type') == 'keydown'))
+            and not e.get('ctrl') and (e.get('key') or '').lower() in letters]
+
+
+def find_verdict(word, before, opened, closed, typed):
+    """Ctrl+F's find bar from the page's side (FIND_STATE before Ctrl+F, after the word, after Esc; typed: the word's
+    keys the page got meanwhile): (status, detail). Open: the page lost the keyboard and got none of the word; closed
+    after Esc: the page has the keyboard again with the word selected (the bar found it)."""
+    before, opened, closed = before or {}, opened or {}, closed or {}
+    if before.get('focus') is not True:
+        return LOOK, f'the page did not have the keyboard before Ctrl+F ({before}): the find bar cannot be read'
+    shown = opened.get('focus') is False and not typed
+    found = closed.get('sel') == word
+    gone = closed.get('focus') is True
+    why = []
+    if not shown:
+        why.append('find bar not open after Ctrl+F and the word: ' +
+                   (f"the page got the keys {''.join(typed)}" if typed else 'the page kept the keyboard'))
+    if not found:
+        why.append(f"the word was not found (after Esc the page's selection is {closed.get('sel')!r})")
+    if not gone:
+        why.append(f"after Esc the page did not get the keyboard back ({closed})")
+    if why:
+        return FAIL, '; '.join(why)
+    return PASS, ('find bar open after Ctrl+F and the word (it held the keyboard, the page got none of the word), '
+                  'closed after Esc (the keyboard back in the page, the found word selected)')
+
+
 # ---------------------------------------------------------------------------------------------------- the parts
 class Browser:
     def __init__(self, run, case, p, helper):
@@ -328,7 +378,9 @@ class Browser:
         act = active_tab(state)
         why = []
         if not act:
-            self.result('buttons', FAIL, f'no active tab among {len(state)}')
+            err = WAIT_ERROR.get(STRIP)
+            self.result('buttons', LOOK if err and not state else FAIL,
+                        f'no active tab among {len(state)}' + (f' (reading the strip: {err})' if err else ''))
             return
         nav = act['nav']
         missing = [t for t in NAV_TITLES if not nav.get(t)]
@@ -378,7 +430,8 @@ class Browser:
         act = active_tab(state)
         why = []
         if len(state) < NARROW_SITES:
-            why.append(f'{len(state)} tabs, not {NARROW_SITES}')
+            err = WAIT_ERROR.get(STRIP)
+            why.append(f'{len(state)} tabs, not {NARROW_SITES}' + (f' (reading the strip: {err})' if err else ''))
         if not act or not all((act['nav'].get(t) or {}).get('shown') for t in NAV_TITLES):
             why.append('the active tab does not show all three')
         shows = [t['name'] for t in state if not t.get('active')
@@ -741,22 +794,24 @@ class Browser:
             return
         time.sleep(1)
         lab = f'keys-{window}'
-        # Ctrl+F, the word, the count; Esc closes
-        before = bool(re.search(FIND_COUNT, tclib.one_line(p.read_screen(f'{lab}-find0'))))
+        # Ctrl+F, the word; Esc closes (read through the page: FIND_STATE)
+        word = self.h.FIND_WORD
+        js(p, port, page, FIND_CLEAR)
+        before = js(p, port, page, FIND_STATE)
+        m = ev_mark(p)
         p.key_events(['down:ctrl', 'tap:f', 'up:ctrl'])
         time.sleep(1)
-        p.type(self.h.FIND_WORD, enter=False)
+        p.type(word, enter=False)
         time.sleep(1)
-        shown = bool(re.search(FIND_COUNT, tclib.one_line(p.read_screen(f'{lab}-find1'))))
+        opened = js(p, port, page, FIND_STATE)
+        p.shot(f'{lab}-find1')
+        evs, _ = events_since(p, m)
         p.key_events(['tap:esc'])
         time.sleep(1)
-        gone = not re.search(FIND_COUNT, tclib.one_line(p.read_screen(f'{lab}-find2')))
-        ok = shown and gone and not before
-        self.result(f'key {window} ctrl+f', PASS if ok else FAIL,
-                    f"find bar {'shown' if shown else 'not read'} after Ctrl+F and a word, "
-                    f"{'closed' if gone else 'still read'} after Esc"
-                    + ('; a count was on the screen before Ctrl+F' if before else '')
-                    + f' (shots/{self.case}-{lab}-find1.png, -find2.png)')
+        closed = js(p, port, page, FIND_STATE)
+        p.shot(f'{lab}-find2')
+        status, detail = find_verdict(word, before, opened, closed, word_keys(evs, word))
+        self.result(f'key {window} ctrl+f', status, detail + f' (shots/{self.case}-{lab}-find1.png, -find2.png)')
         # zoom: the page's devicePixelRatio
         dpr = 'window.devicePixelRatio'
 

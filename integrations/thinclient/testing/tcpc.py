@@ -367,7 +367,10 @@ class PC:
                 return out
         try:
             drain()
-            s.sendall(b'stty -echo 2>/dev/null; export PS1= TERM=dumb; bind "set enable-bracketed-paste off" '
+            # PS2 empty too: a command spanning lines (a quoted JavaScript expression of the browser case) made bash
+            # print its "> " prompt once per line before the answer, on the answer's own line (round 20261224-83990ca:
+            # "no-answer" with the whole answer behind the prompts)
+            s.sendall(b'stty -echo 2>/dev/null; export PS1= PS2= TERM=dumb; bind "set enable-bracketed-paste off" '
                       b'2>/dev/null\n')
             time.sleep(0.5)
             drain()

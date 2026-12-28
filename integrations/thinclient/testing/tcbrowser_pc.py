@@ -243,14 +243,19 @@ def setup(n):
     add_flags('/etc/thinclient-web/flags', [f'--remote-debugging-port={WEB_PORT}', '--ignore-certificate-errors'])
     add_flags('/etc/thinclient/browser-flags', [f'--remote-debugging-port={KIOSK_PORT}', '--ignore-certificate-errors'])
     # both policies forbid DevTools (DeveloperToolsAvailability 2), which also closes the DevTools port: allowed here,
-    # in this started system's memory only; nothing else in the policies changes (PrintingEnabled stays as built)
+    # in this started system's memory only; nothing else in the policies changes but the warning bar below
+    # (PrintingEnabled stays as built)
     for pol in POLICIES:
         try:
             with open(pol) as f:
                 data = json.load(f)
         except (OSError, ValueError):
             continue
-        data.update({'DeveloperToolsAvailability': 1, 'RemoteDebuggingAllowed': True})
+        # and no warning bar for the test's --ignore-certificate-errors: in the Browser it filled the strip's 40 px
+        # window (its first window), so the strip's tabs were not on the screen (round 20261224-83990ca, the shots of
+        # narrow and over); the warning is a test artefact, the image never carries that flag
+        data.update({'DeveloperToolsAvailability': 1, 'RemoteDebuggingAllowed': True,
+                     'CommandLineFlagSecurityWarningsEnabled': False})
         with open(pol, 'w') as f:
             json.dump(data, f, indent=2)
     # the Browser's unit may reach 127.0.0.1 (the stand-in's sites, its own DevTools port): its address lists emptied
@@ -486,7 +491,12 @@ def mark():
     sample = 'Sample Person (sample.person@example.com)'
     shown = tcmark.clean_name(sample) or ''
     text = tcmark.line(shown, 1_800_000_000)
-    font = next((tcmark.Font(p) for p in tcmark.FONTS if os.path.exists(p)), None)
+    # tcmark.Font takes the font file's bytes, not its path (round 20261224-83990ca: "a bytes-like object is
+    # required, not 'str'"); Font.load reads the first of the image's fonts that it can use, as tcmark does itself
+    try:
+        font = tcmark.Font.load()
+    except tcmark.FontError:
+        font = None
     res = {'line': text, 'strength_default': tcmark.STRENGTH_DEFAULT, 'opacity': tcmark.OPACITY,
            'unset_strength': None}
     kind, data = tcmark.read_answer({'message': {'ok': True, 'name': sample, 'now': 1_800_000_000}})

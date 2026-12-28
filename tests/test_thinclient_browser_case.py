@@ -154,6 +154,173 @@ class StripSelectorsTest(unittest.TestCase):
         self.assertNotIn("createElement('h1')", js)          # no heading above the tiles
 
 
+def harness(name):
+    """A harness module on any system: tclib takes fcntl only for its locks, which these tests never use."""
+    import importlib
+    import types
+    with mock.patch.dict(sys.modules, {} if HAVE_FCNTL else {'fcntl': types.ModuleType('fcntl')}):
+        return importlib.import_module(name)
+
+
+# The round 20261224-83990ca's answer to the tabs reading (NAV_STATE, eleven lines): bash printed its "> " prompt for
+# each line of the quoted expression before the helper's answer, on the answer's own line.
+PROMPTED = '> ' * 21 + json.dumps({'value': [{'name': 'Site Alpha', 'active': True, 'site': 'site-a', 'close': True,
+                                              'width': 180, 'nav': {'Forward': {'shown': True, 'off': True,
+                                                                                'x': 535, 'y': 19.5}}}],
+                                   'url': 'chrome-extension://x/tabs.html'})
+
+
+class AnswerReadingTest(unittest.TestCase):
+    """The round 20261224-83990ca: "no-answer" (so 0 tabs, no active tab) for an answer that was there."""
+
+    def test_an_answer_behind_the_shells_prompts_is_read(self):
+        tcbrowser = harness('tcbrowser')
+        r = tcbrowser.last_json('\n' + PROMPTED + '\n')
+        self.assertEqual(r['value'][0]['site'], 'site-a')
+        self.assertEqual(tcbrowser.active_tab(r['value'])['name'], 'Site Alpha')
+
+    def test_the_last_whole_object_counts_and_a_cut_one_does_not(self):
+        tcbrowser = harness('tcbrowser')
+        self.assertEqual(tcbrowser.last_json('noise\n{"a": 1}\n{"b": 2}\nprompt'), {'b': 2})
+        self.assertEqual(tcbrowser.last_json('{"a": 1}\n> {"b": {"c": 2}}'), {'b': {'c': 2}})
+        self.assertEqual(tcbrowser.last_json('{"a": 1}\n{"b": 2'), {'a': 1})            # cut short: the one before
+        self.assertEqual(tcbrowser.last_json('{"a": 1} trailing'), {'error': 'no-answer', 'text': '{"a": 1} trailing'})
+        self.assertEqual(tcbrowser.last_json('')['error'], 'no-answer')
+
+    def test_the_value_of_a_multi_line_expression_reaches_the_case(self):
+        tcbrowser = harness('tcbrowser')
+        pc = mock.Mock(sh=mock.Mock(return_value=PROMPTED))
+        self.assertEqual(tcbrowser.tabs(pc)[0]['nav']['Forward']['x'], 535)
+        cmd = pc.sh.call_args[0][0]
+        self.assertIn(tcbrowser.q(tcbrowser.NAV_STATE), cmd)     # the expression itself, lines and all
+
+    def test_the_test_shell_prints_no_continuation_prompt(self):
+        tcpc = harness('tcpc')
+
+        class Shell:
+            """The test shell's socket: answers each command as bash on the serial port would."""
+            def __init__(self, *_a):
+                self.out, self.sent = [], []
+
+            def connect(self, _path):
+                pass
+
+            def settimeout(self, _t):
+                pass
+
+            def close(self):
+                pass
+
+            def sendall(self, data):
+                self.sent.append(data)
+                text = data.decode()
+                m = re.search(r"printf '\\n__%s%s__ %s\\n' (\w+) (\w+)", text)
+                if m:
+                    ps2 = '' if 'PS2=' in b''.join(self.sent[:-1]).decode() else '> '
+                    self.out.append((ps2 * text.count('\n', 0, m.start()) + '{"value": 1}\r\n'
+                                     f'\r\n__{m.group(1)}{m.group(2)}__ 0\r\n').encode())
+
+            def recv(self, _n):
+                if self.out:
+                    return self.out.pop(0)
+                raise socket.timeout()
+        shell = Shell()
+        pc = object.__new__(tcpc.PC)
+        pc.console = mock.Mock(shell_ready=mock.Mock(return_value=True))
+        pc.work, pc.name = '.', 'pc'
+        with mock.patch.object(tcpc.socket, 'socket', lambda *a: shell), mock.patch('time.sleep'):
+            if not hasattr(tcpc.socket, 'AF_UNIX'):
+                tcpc.socket.AF_UNIX = 1
+                self.addCleanup(delattr, tcpc.socket, 'AF_UNIX')
+            answer = pc.sh("python3 x eval 9222 tabs.html '(() => {\n  return 1;\n})()'")
+        self.assertIn(b'PS2=', shell.sent[0])
+        self.assertEqual(answer, '{"value": 1}')
+
+
+class FindBarTest(unittest.TestCase):
+    """Ctrl+F's find bar read from the page's side (the screen reading never read its "1/1")."""
+
+    def test_open_with_the_word_then_closed_after_esc(self):
+        tcbrowser = harness('tcbrowser')
+        st, detail = tcbrowser.find_verdict('tcfindword', {'focus': True, 'sel': ''}, {'focus': False, 'sel': ''},
+                                            {'focus': True, 'sel': 'tcfindword'}, [])
+        self.assertEqual(st, tcbrowser.PASS, detail)
+
+    def test_no_bar_the_page_got_the_word(self):
+        tcbrowser = harness('tcbrowser')
+        st, detail = tcbrowser.find_verdict('tcfindword', {'focus': True, 'sel': ''}, {'focus': True, 'sel': ''},
+                                            {'focus': True, 'sel': ''}, list('tcfindword'))
+        self.assertEqual(st, tcbrowser.FAIL)
+        self.assertIn('the page got the keys tcfindword', detail)
+        self.assertIn('not found', detail)
+
+    def test_the_bar_stays_after_esc(self):
+        tcbrowser = harness('tcbrowser')
+        st, detail = tcbrowser.find_verdict('tcfindword', {'focus': True, 'sel': ''}, {'focus': False, 'sel': ''},
+                                            {'focus': False, 'sel': ''}, [])
+        self.assertEqual(st, tcbrowser.FAIL)
+        self.assertIn('did not get the keyboard back', detail)
+        self.assertNotIn('not open', detail)
+
+    def test_a_page_without_the_keyboard_cannot_say(self):
+        tcbrowser = harness('tcbrowser')
+        st, _ = tcbrowser.find_verdict('w', {'focus': False}, {'focus': False}, {'focus': True, 'sel': 'w'}, [])
+        self.assertEqual(st, tcbrowser.LOOK)
+        self.assertEqual(tcbrowser.find_verdict('w', None, None, None, [])[0], tcbrowser.LOOK)
+
+    def test_the_words_keys_from_a_site_and_the_desk(self):
+        tcbrowser = harness('tcbrowser')
+        evs = [{'kind': 'key', 'key': 'f', 'ctrl': True},                  # Ctrl+F itself
+               {'kind': 'key', 'key': 'Control', 'ctrl': True},
+               {'kind': 'key', 'key': 't', 'ctrl': False},
+               {'kind': 'desk', 'type': 'keydown', 'key': 'c', 'ctrl': False},
+               {'kind': 'desk', 'type': 'key', 'key': 'down'},             # a word the thin client posted
+               {'kind': 'click', 'key': ''}]
+        self.assertEqual(tcbrowser.word_keys(evs, 'tcfindword'), ['t', 'c'])
+
+
+class HelperMarkTest(unittest.TestCase):
+    """The round 20261224-83990ca: mark said "a bytes-like object is required, not 'str'" (a path given to tcmark.Font,
+    which takes the font's bytes)."""
+
+    def run_mark(self):
+        import contextlib
+        import io
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            tcbrowser_pc.mark()
+        return json.loads(buf.getvalue())
+
+    def test_the_tile_from_a_real_font_file(self):
+        import tcmark
+        font = next((f for f in tcmark.FONTS + ('C:/Windows/Fonts/arialbd.ttf',
+                                                '/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf')
+                     if Path(f).exists()), None)
+        if not font:
+            self.skipTest('no TrueType font on this computer')
+        real = tcmark.Font.load
+        with mock.patch.object(tcmark.Font, 'load', lambda paths=(font,): real((font,))):
+            r = self.run_mark()
+        self.assertNotIn('error', r)
+        self.assertEqual((r['w'], r['h']), (r['want_w'], r['want_h']))
+        self.assertNotIn('@', r['line'])
+        self.assertEqual(r['unset_strength'], 1)
+
+    def test_no_font_is_said_not_an_error(self):
+        import tcmark
+        with mock.patch.object(tcmark.Font, 'load', side_effect=tcmark.FontError('no font found')):
+            r = self.run_mark()
+        self.assertNotIn('w', r)
+        self.assertEqual(r['strength_default'], 1)
+
+
+class WarningBarTest(unittest.TestCase):
+    def test_no_warning_bar_over_the_strip_for_the_tests_flag(self):
+        src = (TESTING / 'tcbrowser_pc.py').read_text(encoding='utf-8')
+        self.assertIn("'--ignore-certificate-errors'", src)
+        self.assertIn("'CommandLineFlagSecurityWarningsEnabled': False", src)
+
+
 @unittest.skipUnless(HAVE_FCNTL, 'the harness runs on Linux')
 class CaseTest(unittest.TestCase):
     def test_agreed_titles_and_constants(self):
