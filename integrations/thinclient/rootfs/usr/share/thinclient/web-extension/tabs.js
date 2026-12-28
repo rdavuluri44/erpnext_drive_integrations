@@ -82,17 +82,18 @@
 
   // Back, Forward and Reload on the left of a site's tab and a + tab (owner, 28 December 2026: "in each tab, left: back,
   // forward, reload (half circle), built like the x"; then "build all of it"): arrows and a circle with an arrow, greyed
-  // out when there is nowhere to go; while the page loads, Reload shows a cross and stops it (its name stays "Reload").
+  // out when there is nowhere to go; while the page loads, the Reload picture turns (once a second; not when the person
+  // asked for less motion) and a click stops the page (its name stays "Reload"). Drawn exactly as the Windows client's
+  // tabs (pages/web.js, web.css): one path each in 0 0 20 20, 16 by 16 pixels in a 24 by 24 button.
   // Built like the x: part of the tab, not a button of their own for the keyboard (the page's own Alt+Left, Alt+Right
   // and F5 work in it). The worker keeps what is behind and ahead (background.js, st.hist, st.load); the window is the
   // one the person sees in the tab: the site's second window while it is open. On narrow tabs only the tab in front
   // shows them (tabs.css); the x stays on the right.
   const NAV_NAMES = {back: 'Back', forward: 'Forward', reload: 'Reload'};
   const NAV_ICONS = {
-    back: 'M16 10H4.5M9.5 5L4.5 10l5 5',
-    forward: 'M4 10h11.5M10.5 5l5 5-5 5',
-    reload: 'M16 10a6 6 0 1 1-1.76-4.24M14.5 2.5v3.5H11',
-    stop: 'M5.5 5.5l9 9M14.5 5.5l-9 9',
+    back: 'M12 4 6 10l6 6',
+    forward: 'm8 4 6 6-6 6',
+    reload: 'M4 10a6 6 0 0 1 10.6-3.9L16 8M16 3.5V8h-4.5',
   };
 
   function navState(t) {
@@ -116,7 +117,7 @@
       const on = s[name];
       const act = name === 'reload' && on && s.loading ? 'stop' : name;
       const b = document.createElement('span');
-      b.className = 'navb' + (on ? '' : ' off');
+      b.className = 'navb' + (on ? '' : ' off') + (act === 'stop' ? ' busy' : '');
       b.setAttribute('role', 'button');
       b.setAttribute('aria-label', NAV_NAMES[name]);
       b.title = NAV_NAMES[name];
@@ -126,7 +127,7 @@
       svg.setAttribute('viewBox', '0 0 20 20');
       svg.setAttribute('aria-hidden', 'true');
       const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      path.setAttribute('d', NAV_ICONS[act]);
+      path.setAttribute('d', NAV_ICONS[name]);
       svg.append(path);
       b.append(svg);
       box.append(b);
