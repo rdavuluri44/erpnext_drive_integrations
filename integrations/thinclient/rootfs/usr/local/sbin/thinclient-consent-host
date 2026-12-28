@@ -291,13 +291,14 @@ def desk_over(msg, call=None):
 
 
 def box_tell(msg, call=None):
-    """28 December 2026 (tcbox.py): a message box opened or closed in the Desk's window (its kind only), for
-    thinclient-web-ctl; the extension sent only the Desk window's marks. True when it was told."""
+    """28 December 2026 (tcbox.py): a message box opened or closed in the Desk's window (its kind and place only), for
+    thinclient-web-ctl; the extension runs in the Desk's window only. True when it was told."""
     if not isinstance(msg.get('open'), bool):
         return False
     args = {'open': msg['open']}
     if msg['open']:
-        args.update(kind=tcbox.kind_of(msg.get('kind')), support=msg.get('support') is True)
+        args.update(kind=tcbox.kind_of(msg.get('kind')), support=msg.get('support') is True,
+                    place=tcbox.place_of(msg.get('place')))
     call = call or (lambda verb, a: tcweb.Client().call(verb, a))
     try:
         call('box', args)

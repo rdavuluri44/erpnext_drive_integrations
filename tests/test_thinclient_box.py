@@ -333,6 +333,18 @@ class WebCtlBox(unittest.TestCase):
             base.ctl_mod.tcweb.TOKEN = old
         self.assertIsNone(self.ctl.status()['box'])
 
+    def test_the_place_is_logged_as_a_word(self):
+        out = io.StringIO()
+        with mock.patch.object(base.ctl_mod, 'log', lambda text: out.write(text + '\n')):
+            self.ctl.show()
+            self.assertEqual(self.box({'open': True, 'kind': 'prompt', 'place': 'local'}), {'raised': True})
+            self.box({'open': False})
+            self.ctl.show()
+            self.box({'open': True, 'kind': 'alert', 'place': 'https://secret.example/'})
+        self.assertIn('prompt box in the Desk (local page): the Desk is in front', out.getvalue())
+        self.assertIn('alert box in the Desk (Desk)', out.getvalue())
+        self.assertNotIn('secret', out.getvalue())
+
     def test_nothing_of_the_page_is_logged(self):
         out = io.StringIO()
         with redirect_stdout(out), mock.patch.object(base.ctl_mod, 'log', lambda text: out.write(text + '\n')):
@@ -348,8 +360,12 @@ class Host(unittest.TestCase):
                                                 'text': 'x'}, lambda v, a: calls.append((v, a))))
         self.assertTrue(base.host_mod.box_tell({'type': 'box', 'open': False}, lambda v, a: calls.append((v, a))))
         self.assertFalse(base.host_mod.box_tell({'type': 'box', 'open': 'yes'}, lambda v, a: calls.append((v, a))))
-        self.assertEqual(calls, [('box', {'open': True, 'kind': 'alert', 'support': True}),
+        self.assertEqual(calls, [('box', {'open': True, 'kind': 'alert', 'support': True, 'place': 'desk'}),
                                  ('box', {'open': False})])
+        calls.clear()
+        for place, told in (('local', 'local'), ('embedded', 'embedded'), ('https://a.example/x', 'desk')):
+            base.host_mod.box_tell({'open': True, 'kind': 'alert', 'place': place}, lambda v, a: calls.append(a))
+            self.assertEqual(calls.pop()['place'], told)       # a word, never an address
 
         def down(verb, args):
             raise base.host_mod.tcweb.CtlError('not-running', 'no service', 503)
@@ -393,11 +409,35 @@ class Extension(unittest.TestCase):
     def test_the_background_keeps_one_entry_per_frame(self):
         text = (EXTENSION / 'background.js').read_text()
         self.assertIn("line.name !== 'thinclient-box'", text)
-        self.assertIn('top !== deskOrigin', text)
+        self.assertNotIn('top !== deskOrigin', text)                    # every page of the kiosk window counts
+        self.assertIn("return deskOrigin && top === deskOrigin ? 'desk' : 'local';", text)
+        self.assertIn("if (sender.frameId && originOf(sender.url) !== top) return 'embedded';", text)
+        self.assertIn('place: mark.place', text)
         self.assertIn("last.type === 'request' || last.type === 'active'", text)   # a question or a view: it waits
         self.assertIn('line.onDisconnect.addListener', text)            # the frame went: its box is forgotten
         self.assertIn('boxAgain();', text)                              # told again after the helper came back
         self.assertNotIn('boxTabs', text)
+
+class LocalPages(unittest.TestCase):
+    """The second line behind the raise for every page of the kiosk window (review of 28 December 2026): no page of
+    ours calls alert, confirm or prompt, so no box of ours waits anywhere."""
+    CALL = re.compile(r'(?<![\w.$])(?:window\.)?(?:alert|confirm|prompt)\s*\(')
+
+    def test_no_page_of_ours_opens_a_box(self):
+        root = base.RFS
+        files = [f for d in ('usr/share/thinclient/pages', 'usr/share/thinclient/web',
+                             'usr/share/thinclient/web-extension', 'usr/share/thinclient/consent-extension')
+                 for f in sorted((root / d).rglob('*')) if f.suffix in ('.html', '.js') and f.name != 'box-main.js']
+        files += [root / 'usr/local/sbin' / n for n in ('thinclient-wifi', 'thinclient-enrol', 'thinclient-tailnet',
+                                                         'thinclient-profile-ctl')]
+        files.append(root / 'usr/local/lib/thinclient/tclook.py')
+        self.assertGreater(len(files), 10)
+        for path in files:
+            for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
+                if line.lstrip().startswith(('//', '#', '*')):
+                    continue
+                self.assertIsNone(self.CALL.search(line), f'{path.name}:{number}')
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -10,7 +10,12 @@ What happens now:
 
 - The consent extension marks every box in the Desk's window, from any frame (box-main.js in the page's own world wraps
   alert, confirm, prompt and the "beforeunload" handlers; box.js hands the mark to the extension's background, which
-  passes the Desk's window's marks only to its helper and so to thinclient-web-ctl): "open" with its kind, "closed".
+  passes the marks to its helper and so to thinclient-web-ctl): "open" with its kind and its place, "closed". The
+  extension runs in the kiosk window only (the Desk's window), so Guest and the Browser never mark anything. Every page
+  of that window counts, whatever its address (review of 28 December 2026: the start page's box stayed behind the
+  Browser in the virtual PC because only the Desk's own address counted); the place is only "Desk", "local page" (a
+  page of ours on this computer, or any other address the kiosk window shows) or "embedded page" (another site's
+  frame), never an address.
 - When a box opens while the Browser is in front, the Desk comes to the front at once (the Web windows go to sway's
   scratchpad, as with Ctrl+`).
 - No key meant for the Browser answers the box: for KEYS_OFF_SECONDS after the Desk comes forward, sway is in the mode
@@ -34,6 +39,14 @@ RAISES_MAX = 3
 RAISES_WINDOW_SECONDS = 60
 QUIET_SECONDS = 300
 MODE = 'thinclient-box'         # sway's mode without the keys that answer a box (sway config)
+
+
+PLACES = {'desk': 'Desk', 'local': 'local page', 'embedded': 'embedded page'}
+
+
+def place_of(value):
+    """The box's place as told by the extension; anything else is "desk" (an extension of before the place)."""
+    return value if value in PLACES else 'desk'
 
 
 def kind_of(value):

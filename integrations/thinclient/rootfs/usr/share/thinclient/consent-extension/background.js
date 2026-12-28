@@ -25,13 +25,25 @@ const overWaiters = [];
 let overTab = null;
 // 28 December 2026 (tcbox.py): the message boxes open in the Desk's window, one entry per frame (box.js's line from that
 // frame: the browser closes it when the frame goes, and its entry goes with it). The helper is told of every "open"
-// (with the kind only, and whether a support question or view is on), and "closed" when the last one closed.
+// (with the kind, the place and whether a support question or view is on), and "closed" when the last one closed.
+// Every page of this window counts, whatever its address (review of 28 December 2026): this extension runs in the
+// kiosk window only. The place is a word, never an address: "desk" (the Desk's own address at the top), "embedded" (a
+// frame of another address than its top) or "local" (any other page: the start page, a page of ours on this computer).
 const boxFrames = new Map();
 const BOX_KINDS = ['alert', 'confirm', 'prompt', 'leave'];
 function supportBusy() { return !!(last && (last.type === 'request' || last.type === 'active')); }
-function boxTell(open, kind) {
+function boxTell(open, mark) {
   if (!port) return;
-  port.postMessage(open ? {type: 'box', open: true, kind, support: supportBusy()} : {type: 'box', open: false});
+  port.postMessage(open ? {type: 'box', open: true, kind: mark.kind, place: mark.place, support: supportBusy()}
+    : {type: 'box', open: false});
+}
+function originOf(url) {
+  try { return url ? new URL(url).origin : ''; } catch (e) { return ''; }
+}
+function boxPlace(sender) {
+  const top = originOf(sender.tab && sender.tab.url);
+  if (sender.frameId && originOf(sender.url) !== top) return 'embedded';
+  return deskOrigin && top === deskOrigin ? 'desk' : 'local';
 }
 // a box still open is told again: when the helper is back, and when a support question or view ended
 function boxAgain() {
@@ -40,16 +52,14 @@ function boxAgain() {
 }
 chrome.runtime.onConnect.addListener((line) => {
   if (line.name !== 'thinclient-box' || !line.sender || line.sender.id !== chrome.runtime.id) return;
-  const tab = line.sender.tab;
-  let top = '';
-  try { top = tab && tab.url ? new URL(tab.url).origin : ''; } catch (e) { top = ''; }
   let gone = false;   // the frame went before its mark was read (deskReady)
   line.onMessage.addListener((msg) => {
     deskReady.then(() => {
-      if (gone || !deskOrigin || top !== deskOrigin || !msg || typeof msg.open !== 'boolean' || !BOX_KINDS.includes(msg.kind)) return;
+      if (gone || !msg || typeof msg.open !== 'boolean' || !BOX_KINDS.includes(msg.kind)) return;
       if (msg.open) {
-        boxFrames.set(line, msg.kind);
-        boxTell(true, msg.kind);
+        const mark = {kind: msg.kind, place: boxPlace(line.sender)};
+        boxFrames.set(line, mark);
+        boxTell(true, mark);
       } else if (boxFrames.delete(line) && !boxFrames.size) {
         boxTell(false);
       }

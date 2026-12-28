@@ -1074,18 +1074,20 @@ class Ctl:
         log('over: a Desk popup over the Web window')
         return {'over': True}
 
-    def box(self, open_, kind=None, support=False):
+    def box(self, open_, kind=None, support=False, place=None):
         """28 December 2026 (tcbox.py): the consent extension's mark of a message box in the Desk's window (every "open",
         and "closed" when the last one closed). Open: when the Web window is in front, the Desk comes forward (not over
         the lock, Guest or a support question or view, and not for a page that opens box after box: then the box is
         looked at again at every round, so it comes forward after the unlock, the end of the question or the quiet
         time; Ctrl+` and Alt+Space always hide the Web window while a box is open). Closed: the Web window comes back
-        if the Desk was brought forward for it. Only the kind is logged."""
+        if the Desk was brought forward for it. Only the kind and the place ("Desk", "local page", "embedded page") are
+        logged, never an address."""
         if open_ is True:
             kind = tcbox.kind_of(kind)
             with self.lock:
                 was = self.box_open
-                self.box_open = {'kind': kind, 'since': was['since'] if was else self.clock(),
+                self.box_open = {'kind': kind, 'place': tcbox.place_of(place),
+                                 'since': was['since'] if was else self.clock(),
                                  'support': support is True, 'why': was['why'] if was else None}
                 if self.web_on_screen():
                     self.box_raised = False     # the Web window is in front again: an earlier raise is over
@@ -1120,11 +1122,12 @@ class Ctl:
         else:
             self.box_raises.raised()
             self.box_raised, box['why'] = True, None
-            log(f"box: {box['kind']} box in the Desk: the Desk is in front")
+            log(f"box: {box['kind']} box in the Desk ({tcbox.PLACES[box['place']]}): the Desk is in front")
             return True
         if box['why'] != why:
             box['why'] = why
-            log(f"box: {box['kind']} box in the Desk while the Web window is in front: {why}")
+            log(f"box: {box['kind']} box in the Desk ({tcbox.PLACES[box['place']]}) while the Web window is in front: "
+                f"{why}")
         return False
 
     def over_outside(self):
@@ -1203,7 +1206,7 @@ class Ctl:
         if verb == 'over':          # 28 December 2026: a Desk popup over the Web window (the consent extension)
             return self.over(args.get('on'), args.get('box')), None
         if verb == 'box':           # 28 December 2026 (tcbox.py): a message box in the Desk (the consent extension)
-            return self.box(args.get('open'), args.get('kind'), args.get('support') is True), None
+            return self.box(args.get('open'), args.get('kind'), args.get('support') is True, args.get('place')), None
         if verb == 'desk-over':     # 28 December 2026: the Desk's hello named "over-1228" (or not)
             self.desk_over = args.get('on') is True
             keys = args.get('keys') is True     # and "keys-1228": Alt+Space and Alt+Home in the Web window

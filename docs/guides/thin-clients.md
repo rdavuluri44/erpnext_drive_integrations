@@ -1627,8 +1627,9 @@ raised one while the Web window was in front, the box sat behind the Web window 
 top edge showed above the Web window): the Desk stood still and nobody could see why. This is one of the likely causes
 of the freezes of 28 December 2026; it is repaired, and the hang recorder is on board to tell the others apart.
 
-**Workflow.** Nothing for the person to do. When a page of the Desk (any frame, also a sandboxed frame from another site)
-opens a box while the Web window is in front:
+**Workflow.** Nothing for the person to do. When any page of the Desk's window (the Desk itself, any frame, also a
+sandboxed frame from another site, and also the start page or another page of ours that the window shows) opens a box
+while the Web window is in front:
 
 | Situation | What happens |
 |:--|:--|
@@ -1651,7 +1652,16 @@ opens a box while the Web window is in front:
   does not answer, a newer box's timer replaces an older one's, and thinclient-web-ctl's window watch sets the default
   mode whenever it (re)connects (a restart within that second). Never while locked; a lock that comes between the check
   and the command gets its own mode back.
-- Only the box's kind is passed on and logged, never its text, the page's address or a title.
+- Every page of the Desk's window counts, whatever its address (review of 28 December 2026). The virtual PC showed why:
+  after a restart of the kiosk the window stayed on the start page's Work or Personal choice, a prompt opened there
+  stayed behind the Web window, and the letters typed went to the website. The consent extension runs in that window
+  only, so Guest and the Browser never mark a box.
+- Only the box's kind and its place are passed on and logged: "Desk" (the Desk's own address), "embedded page" (a frame
+  of another address than its page) or "local page" (any other page of the window). Never its text, an address or a
+  title, so the place is no new way out of the window.
+- Boxes of embedded pages are marked as all others: Chromium 156 shows a box from a frame of another site (a virtual PC,
+  28 December 2026: "An embedded page at … says", over the Desk's window). Skipping them was considered and dropped.
+- A second line: no page of ours calls `alert`, `confirm` or `prompt` (a test reads them all).
 
 **Code.**
 - `consent-extension/box-main.js` (the page's own world, every frame, before the page's scripts) wraps `alert`,
@@ -1661,18 +1671,19 @@ opens a box while the Web window is in front:
   person touched. It marks "open" with the kind and "closed". Every browser function it uses is kept before the page's
   scripts run and called through the kept `Reflect.apply`, so a page cannot reach the private element.
 - `box.js` (the extension's world) hands the marks to `background.js` over one line per frame (opened at its first box;
-  the browser closes it when the frame goes). The background keeps one entry per frame, passes on every "open" of a tab
-  whose top page is the Desk's own (`deskOrigin`), with `support: true` while a support question or view is on, and
+  the browser closes it when the frame goes). The background keeps one entry per frame, passes on every "open" with its
+  place (`boxPlace`: `desk`, `embedded` or `local`), with `support: true` while a support question or view is on, and
   "closed" when the last entry went; it tells an open box again when the helper reconnects and when the question or
   view ended.
-- `thinclient-consent-host` (`box_tell`) passes `{open, kind, support}` to thinclient-web-ctl's request `box`.
+- `thinclient-consent-host` (`box_tell`) passes `{open, kind, support, place}` to thinclient-web-ctl's request `box`;
+  a place it does not know becomes `desk`.
 - `thinclient-web-ctl` (`box`, and again at every round of `tick`) decides; Ctrl+\` (`switch_to_desk`) and Alt+Space
   or Alt+Home (`desk_word`) hide the Web window whenever a box is open. `tcwindow.Sway.box_front` puts sway in the mode
   `thinclient-box` (sway config: its keys bound to `nop`), sets the timer, moves the Web windows away, and returns to
   the default mode after `KEYS_OFF_SECONDS`; never while locked. `status` names the open box's kind (for the hang
   recorder).
-- `tcbox.py`: the kinds and the numbers: `KEYS_OFF_SECONDS` 1, `RAISES_MAX` 3 within `RAISES_WINDOW_SECONDS` 60, then
-  `QUIET_SECONDS` 300. Fixed in code (no setting).
+- `tcbox.py`: the kinds, the places (`PLACES`) and the numbers: `KEYS_OFF_SECONDS` 1, `RAISES_MAX` 3 within
+  `RAISES_WINDOW_SECONDS` 60, then `QUIET_SECONDS` 300. Fixed in code (no setting).
 - Tests: `tests/test_thinclient_box.py`.
 
 **Not covered.** A box from a sandboxed frame without `allow-modals` is not shown by Chromium; the Desk comes forward

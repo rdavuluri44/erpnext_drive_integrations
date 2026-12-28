@@ -6,12 +6,14 @@ discussion that led to a decision is not repeated here.
 
 ### Thin clients: a message box of the Desk comes to the front; a seat "idle" does not outlive a new session (28 December 2026)
 
-- **Decided:** when a page of the Desk opens a message box (alert, confirm, prompt, "Leave site?") while the Web window is
-  in front, the Desk comes to the front at once, the keys that answer a box do nothing for about 1 second, and the Web
+- **Decided:** when a page of the Desk's window (whatever its address: the Desk, a frame of another site, the start page
+  or another page of ours) opens a message box (alert, confirm, prompt, "Leave site?") while the Web window is in front,
+  the Desk comes to the front at once, the keys that answer a box do nothing for about 1 second, and the Web
   window comes back when the box closes. Over the lock, Guest or a support question or view it waits and comes forward
   when that ended; after 3 raises within a minute, 5 minutes of noting only. While a box is open, Ctrl+` and Alt+Space
   always hide the Web window (the Desk's page stands still and cannot). The key block always ends (timer before the
-  raise, tried again, reset when the window watch connects). Personal's (Guest's) and the Web app's idle end count from the session's start or
+  raise, tried again, reset when the window watch connects). Only the kind and the place ("Desk", "local page",
+  "embedded page") are logged, never an address; no page of ours calls a box (a test). Personal's (Guest's) and the Web app's idle end count from the session's start or
   the kiosk's start, not from a seat "idle" that came before it.
 - **Why:** the freezes of 28 December 2026. A box drawn inside the Desk's window sat behind the Web window and stopped
   the Desk unseen; and Personal never ended for idleness when it began while the seat was already idle (the seat's
