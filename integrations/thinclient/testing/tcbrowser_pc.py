@@ -16,6 +16,7 @@ release never carries this file):
     tcbrowser_pc.py rules          the "tc-test" nftables rule (again after the Web app made its table)
     tcbrowser_pc.py targets PORT   the browser's pages (JSON)
     tcbrowser_pc.py eval PORT MATCH EXPR      a JavaScript expression in the first page whose address holds MATCH
+    tcbrowser_pc.py popup PORT MATCH          the Browser's tabs popup in that page (its closed shadow root, pierced)
     tcbrowser_pc.py click PORT MATCH X Y      a real left click at X,Y (CSS pixels) in that page
     tcbrowser_pc.py events [SINCE]  the sites' recorded keys and clicks (JSON lines, from line SINCE)
     tcbrowser_pc.py focus          who has the keyboard: the focused window's user (kiosk or tcweb) and whether the Web
@@ -85,6 +86,27 @@ window.addEventListener('keydown', (e) => ev('key', e), true);
 window.addEventListener('mousedown', (e) => ev('click', e), true);
 </script>'''
 
+# The Desk stand-in: greets the thin client as the Desk does (consent-extension/desk-link.js: {source: 'desk', type:
+# 'hello', can}), saying it takes the keys of 28 December 2026 ("keys-1228"), and records every message the thin client
+# posts to it ({source: 'thinclient', type: 'key', key}: app-next, ctrl-up, left, right, up, down, enter, cancel) and its
+# own key presses, as kind "desk". It draws no popup and switches nothing: that half needs the real Desk page.
+DESK_CAN = ['keys-1228']
+DESK_PAGE = '''<!doctype html><meta charset="utf-8"><title>Desk stand-in</title>
+<style>body{font:20px sans-serif;margin:40px}</style>
+<h1>Desk stand-in</h1><p>Stand-in Desk for the thin-client round. %(word)s</p>
+<script>
+const rec = (o) => navigator.sendBeacon('/ev', JSON.stringify(Object.assign({kind: 'desk', t: Date.now()}, o)));
+const hello = () => window.postMessage({source: 'desk', type: 'hello', can: %(can)s}, location.origin);
+window.addEventListener('message', (e) => {
+  const d = e.data;
+  if (e.source !== window || e.origin !== location.origin || !d || typeof d !== 'object' || d.source !== 'thinclient') return;
+  if (d.type === 'hello') { hello(); rec({type: 'hello'}); return; }
+  rec({type: String(d.type || ''), key: String(d.key || '')});
+});
+window.addEventListener('keydown', (e) => rec({type: 'keydown', key: e.key || '', ctrl: !!e.ctrlKey}), true);
+hello();
+</script>'''
+
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a):
@@ -101,8 +123,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         host = (self.headers.get('Host') or '').split(':')[0]
-        if self.path in ('/', '/p1', '/p2'):
-            title = ('Desk stand-in' if host == DESK_HOST else host) + (' page 2' if self.path == '/p2' else '')
+        path = self.path.split('?', 1)[0].split('#', 1)[0]      # the Desk's start address carries a marker query
+        if host == DESK_HOST and path == '/':
+            return self._send(200, DESK_PAGE % {'word': FIND_WORD, 'can': json.dumps(DESK_CAN)})
+        if path in ('/', '/p1', '/p2'):
+            title = host + (' page 2' if path == '/p2' else '')
             return self._send(200, PAGE % {'title': title, 'word': FIND_WORD})
         return self._send(404, 'not here')
 
@@ -185,6 +210,14 @@ def setup(n):
     sh(['systemctl', 'stop', 'tc-test-sites.service'])
     sh(['systemd-run', '--unit', 'tc-test-sites', '--collect', sys.executable, os.path.abspath(__file__), 'serve'],
        check=True)
+    # not enrolled, the start page goes to the first-start page; the stand-in Desk is shown instead (thinclient-enrol's
+    # two signs taken away, its page stopped), in this start only
+    for sign in ('/run/thinclient/enrol-needed', '/usr/share/thinclient/pages/enrol-needed.js'):
+        try:
+            os.unlink(sign)
+        except FileNotFoundError:
+            pass
+    sh(['systemctl', 'stop', 'thinclient-enrol-page.service'])
     sh(['systemctl', 'restart', 'thinclient-web-ctl.service'], check=True)
     sh(['systemctl', 'restart', 'thinclient-kiosk.service'], check=True)
     out({'setup': 'ok', 'sites': [x['id'] for x in sites(n)], 'desk': DESK_HOST})
@@ -309,6 +342,44 @@ def click(port, match, x, y):
     out({'clicked': [x, y]})
 
 
+def attrs(node):
+    a = node.get('attributes') or []
+    return dict(zip(a[0::2], a[1::2]))
+
+
+def nodes(node):
+    yield node
+    for k in ('children', 'shadowRoots'):
+        for c in node.get(k) or []:
+            yield from nodes(c)
+    if node.get('contentDocument'):
+        yield from nodes(node['contentDocument'])
+
+
+def popup(port, match):
+    """The Browser's tabs popup in a page (keys.js draws it in a closed shadow root, which DevTools reads with
+    pierce): open or not, the names in its order, the marked one, and where its box is against the window's height."""
+    t = page(port, match)
+    if not t:
+        return out({'error': 'no-page', 'match': match})
+    ws = WS(t['webSocketDebuggerUrl'])
+    doc = ws.call('DOM.getDocument', {'depth': -1, 'pierce': True}).get('root') or {}
+    box = next((n for n in nodes(doc) if attrs(n).get('role') == 'listbox'), None)
+    if box is None:
+        return out({'open': False})
+    opts = [attrs(n) for n in nodes(box) if attrs(n).get('role') == 'option']
+    res = {'open': True, 'names': [o.get('title', '') for o in opts],
+           'marked': next((o.get('title', '') for o in opts if o.get('aria-selected') == 'true'), None)}
+    try:
+        quad = ws.call('DOM.getBoxModel', {'nodeId': box['nodeId']})['model']['border']
+        ys = quad[1::2]
+        h = ws.call('Runtime.evaluate', {'expression': 'innerHeight', 'returnByValue': True})['result']['value']
+        res.update({'top': min(ys), 'bottom': max(ys), 'height': h})
+    except (KeyError, RuntimeError, TypeError):
+        pass
+    out(res)
+
+
 # ---------------------------------------------------------------------------------------------------- the screen
 def sway_tree():
     env = dict(os.environ, SWAYSOCK='/run/thinclient-sway/ipc.sock')
@@ -414,6 +485,8 @@ def main(argv):
         return out({'targets': [{'url': t.get('url'), 'type': t.get('type')} for t in targets(int(argv[2]))]})
     if cmd == 'eval':
         return evaluate(int(argv[2]), argv[3], argv[4])
+    if cmd == 'popup':
+        return popup(int(argv[2]), argv[3])
     if cmd == 'click':
         return click(int(argv[2]), argv[3], argv[4], argv[5])
     if cmd == 'events':

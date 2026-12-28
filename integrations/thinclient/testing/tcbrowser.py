@@ -8,6 +8,8 @@ through the image's own tcsettings, Chromium's DevTools port opened in both brow
 play the Desk's own half (its popups, its "Browser" button, its switching): where a point needs it, the case checks
 the thin client's side only and says "needs the Desk page" in the line. The sites' pages record every key and click
 they get; a key typed into a site at the start proves the recording works before any "the site got nothing" counts.
+The stand-in Desk greets the thin client as the Desk does, saying it takes the keys of 28 December 2026 ("keys-1228"),
+and records the words the thin client posts to it (app-next, ctrl-up, the arrows, enter, cancel).
 
 Result lines (case "browser"; about 7 minutes in all, one virtual PC with 3 GB):
   browser setup            the stand-in is up: settings, certificate, both DevTools ports, the strip (~150 s with
@@ -16,15 +18,16 @@ Result lines (case "browser"; about 7 minutes in all, one virtual PC with 3 GB):
   browser buttons          Back, Forward, Reload in the active tab, titles exact; greyed out with nowhere to go;
                            Back and Forward work; "Reload" stays its title right after a click (~40 s)
   browser narrow           eight tabs: only the active tab shows the three, every tab keeps its x (~30 s)
-  browser ctrl-tab         quick and held Ctrl+Tab in a site: the Browser stays on the screen, the site gets no key,
-                           the tabs carry the administrator's names; the popup itself needs the Desk page (~30 s)
-  browser ctrl-backquote   Ctrl+` in a site: the site gets no key (the Desk's popup over the Browser needs the Desk
-                           page) (~10 s)
+  browser ctrl-tab         the Browser's own tabs popup (tc/next-1226-keys): a quick press opens the tab used before;
+                           held, the popup shows the administrator's names, Down and Enter open the marked tab, Esc
+                           changes nothing, letting go opens the marked one; the site gets no key (~45 s)
+  browser ctrl-backquote   Ctrl+` in a site: the site gets no key, the Desk hears app-next and then one ctrl-up (the
+                           apps popup over the Browser without a flip: EXPECT_NO_FLIP, with the "over" branch) (~10 s)
   browser alt-space        Alt+Space in a site: the site gets no key (~10 s)
   browser over             the "over the Browser" request: the Browser stays drawn, the Desk has the keyboard, the
                            site gets no key and no click; after "off" the site gets keys again (~25 s)
-  browser ctrl-up          the Desk gets one ctrl-up per release of Ctrl after Ctrl+Tab or Ctrl+` (~2 s, counted
-                           over the two cases above)
+  browser ctrl-up          in the Desk window: Ctrl+` held, the arrows come to the Desk as words, one ctrl-up when
+                           Ctrl is let go; the same once after Ctrl+Tab (~10 s)
   browser mark             the name over the Browser as picture B: no mail address, strength 1, the tile's size
                            from the agreed numbers (~5 s)
   browser key WINDOW KEY   in the Desk window and in the Browser: Ctrl+F shows the find bar and Esc closes it,
@@ -65,15 +68,17 @@ NAV_TITLES = ('Back', 'Forward', 'Reload')          # the agreed titles (ui-buil
 SEL_TAB = '#tabs [role=tab]'                        # ADJUST: a site's tab in the strip (tabs.js today)
 SEL_CLOSE = '.close'                                # ADJUST: a tab's x (tabs.js today)
 NARROW_SITES = 8                                    # ADJUST: tabs enough to make them narrow on the round's screen
-# ADJUST: how the thin client tells the Desk "ctrl-up" leaves no trace the round can read but its journal: the line
-# it logs for each one (none is agreed yet; the keys branch names it)
-CTRL_UP_LOG = r'ctrl-up'
 # ADJUST: the request that lays the Desk over the Browser (CONTRACT line 3, web.over(true|false), on the thin client
-# a request to thinclient-web-ctl)
+# a request to thinclient-web-ctl; branch tc/next-1226-over, not pushed when this was written)
 OVER_VERB, OVER_ON, OVER_OFF = 'over', {'on': True}, {'on': False}
-# ADJUST: the host's list of tabs (CONTRACT line 7: {site, active, id, title, current}), where thinclient-web-ctl's
-# status carries it; when it is not there, only the strip's own names are checked
-STATUS_TABS = 'tabs'
+# ADJUST: Ctrl+` in the Browser. On tc/next-1226-keys (28 December 2026) the Browser still goes away as before ("As
+# before: the Web window goes away"); with the "over" branch the Desk's apps popup lies over it without a flip: then
+# True, and a flip fails the line.
+EXPECT_NO_FLIP = False
+# The Desk's words of 28 December 2026 (consent-extension/desk-link.js DESK_KEYS, tc/next-1226-keys)
+DESK_WORDS = ('app-next', 'ctrl-up', 'left', 'right', 'up', 'down', 'enter', 'cancel')
+# The tabs popup's quick press (web-extension/tabswitch.js TABS_QUICK_MS 150): held longer than this, the popup shows
+HELD_S = 1.2
 MARK_NO_MAIL = True                                 # picture B: the name drawn without the bracketed mail address
 MARK_STRENGTH = 1                                   # picture B: starting strength 1 (opacity 0.07)
 MARK_OPACITY_1 = 0.07
@@ -232,8 +237,6 @@ class Browser:
         self.sites = helper.sites(NARROW_SITES)
         self.names = {s['id']: s['name'] for s in self.sites}
         self.recording = None       # the sites' recording proved (a typed key arrived)
-        self.ctrl_releases = 0      # Ctrl let go after Ctrl+Tab or Ctrl+` (the Desk's ctrl-up lines)
-        self.t0 = 0
 
     def result(self, part, status, detail):
         self.run.result(f'{self.case} {part}', status, detail)
@@ -282,7 +285,6 @@ class Browser:
         if strip != 'complete':
             raise RuntimeError(f"no strip page on the Browser's DevTools port in 90 s (show: {first}; "
                                f"targets: {pcj(p, 'targets', WEB_PORT)})")
-        self.t0 = float(p.sh('date +%s', 30).strip().splitlines()[-1])
         return first
 
     def prove_recording(self, sid):
@@ -384,54 +386,84 @@ class Browser:
                      'Reload; every tab keeps its x') + f'; tab widths {widths[:1]}-{widths[-1:]} px '
                     f'(shots/{self.case}-narrow.png)')
 
-    # ------------------------------------------------------------ 3 Ctrl+Tab
-    def ctrl_tab(self):
-        p, a, b = self.p, self.sites[0]['id'], self.sites[1]['id']
-        self.show(a)
-        self.show(b)
-        self.wait_site(b)
+    # ------------------------------------------------------------ 3 Ctrl+Tab (the Browser's own tabs popup)
+    def front_three(self):
+        """Sites A, B, C opened in that order: C in front, B the tab used before it, A the least recent."""
+        ids = [s['id'] for s in self.sites[:3]]
+        for sid in ids:
+            self.show(sid)
+            self.wait_site(sid)
         time.sleep(1)
-        m = ev_mark(p)
-        p.key_events(['down:ctrl', 'tap:tab', 'up:ctrl'])
-        self.ctrl_releases += 1
-        time.sleep(1.5)
-        f1 = focus(p)
-        st = tabs(p)
-        quick_to = (active_tab(st) or {}).get('site') or (active_tab(st) or {}).get('name')
-        p.key_events(['down:ctrl', 'tap:tab', 'sleep:1.2'])
-        seen = tclib.one_line(p.read_screen('ctrltab-held'))
-        p.key_events(['tap:down', 'tap:up', 'tap:esc', 'up:ctrl'])
-        self.ctrl_releases += 1
-        time.sleep(1.5)
-        f2 = focus(p)
-        evs, _ = events_since(p, m)
-        status, keynote = self.no_key_note(site_keys(evs))
-        why = []
-        if not (f1.get('web_visible') and f2.get('web_visible')):
-            why.append(f"the Browser left the screen (quick: {f1.get('web_visible')}, held: {f2.get('web_visible')})")
-        names_ok = bool(st) and all(t['name'] in self.names.values() for t in st)
-        if not names_ok:
-            why.append('tab names not the administrator\'s: ' + ', '.join(t['name'] for t in st))
-        listed = (f1.get('status') or {}).get(STATUS_TABS)
-        if isinstance(listed, list):
-            bad = [e for e in listed if not isinstance(e, dict) or e.get('title') not in self.names.values()
-                   or '://' in json.dumps(e)]
-            if bad:
-                why.append(f'the host\'s tab list is not names only: {bad[:2]}')
-            listnote = f'the host\'s tab list: {len(listed)} entries, names only'
-        else:
-            listnote = f'the host\'s tab list is not in the Web app\'s status ("{STATUS_TABS}"): the strip\'s names only'
-        on_screen = [n for n in self.names.values() if n.lower() in seen.lower()]
-        swapped = 'the thin client swapped to the previous tab itself' if quick_to in (a, self.names[a]) else \
-            f'the quick press left "{quick_to}" in front (the swap comes from the Desk on tab-next: {NEEDS_DESK})'
-        fin = FAIL if (why or status == FAIL) else status
-        self.result('ctrl-tab', fin, '; '.join(why + [keynote, swapped, listnote,
-                                                      f"names read on the screen while Ctrl was held: "
-                                                      f"{', '.join(on_screen) or 'none'}",
-                                                      f'the popup in the lower half, arrows, Enter, Esc, letting go: '
-                                                      f'{NEEDS_DESK}']) + f' (shots/{self.case}-ctrltab-held.png)')
+        return ids
 
-    # ------------------------------------------------------------ 4 over the Browser
+    def active(self):
+        t = active_tab(tabs(self.p)) or {}
+        return t.get('site') or next((k for k, v in self.names.items() if v == t.get('name')), t.get('name'))
+
+    def ctrl_tab(self):
+        p = self.p
+        a, b, c = self.front_three()
+        m = ev_mark(p)
+        steps, why = [], []
+
+        pops = {}
+
+        def step(label, keys, want, screen=None):
+            if self.active() != c:
+                self.show(c)
+            time.sleep(0.8)
+            p.key_events(keys[0])
+            if keys[0][-1].startswith('sleep'):      # held: the popup in the page in front (C's top frame)
+                pops[label] = pcj(p, 'popup', WEB_PORT, self.site_page(c))
+            if screen:
+                p.shot(screen)
+            p.key_events(keys[1])
+            time.sleep(1.2)
+            got = self.active()
+            steps.append(f'{label}: {self.names.get(got, got)} in front')
+            if got != want:
+                why.append(f'{label}: {self.names.get(got, got)} in front, {self.names.get(want, want)} wanted')
+        # quick press: the tab used before (B), no popup left on the screen
+        step('quick press', (['down:ctrl', 'tap:tab', 'up:ctrl'], []), b)
+        if any(pcj(p, 'popup', WEB_PORT, self.site_page(x)).get('open') for x in (b, c)):
+            why.append('a popup stayed open after the quick press')
+        # held: the popup (most recent first: C, B, A; B marked); Down marks A; Enter opens it
+        step('held, Down, Enter', (['down:ctrl', 'tap:tab', f'sleep:{HELD_S}'], ['tap:down', 'tap:ret',
+                                                                                        'up:ctrl']), a,
+                    screen='ctrltab-held')
+        # held, Esc: nothing changes, also when Ctrl is let go after it
+        step('held, Esc', (['down:ctrl', 'tap:tab', f'sleep:{HELD_S}'], ['tap:esc', 'up:ctrl']), c)
+        # held, let go: the marked one opens (after the Esc the order is C, A, B: A is marked)
+        step('held, let go', (['down:ctrl', 'tap:tab', f'sleep:{HELD_S}'], ['up:ctrl']), a)
+        f = focus(p)
+        evs, _ = events_since(p, m)
+        status, keynote = self.no_key_note([e for e in site_keys(evs) if e.get('key') != 'Control'])
+        if not f.get('web_visible'):
+            why.append('the Browser left the screen')
+        st = tabs(p)
+        if not st or not all(t['name'] in self.names.values() for t in st):
+            why.append("tab names not the administrator's: " + ', '.join(t['name'] for t in st))
+        pop = pops.get('held, Down, Enter') or {}
+        want_names = [self.names[x] for x in (c, b, a)]          # most recently used first
+        if not pop.get('open'):
+            why.append(f'held: no popup in the page in front ({pop})')
+        else:
+            if pop.get('names') != want_names:
+                why.append(f"popup names {pop.get('names')}, wanted {want_names}")
+            if pop.get('marked') != self.names[b]:
+                why.append(f"popup marks {pop.get('marked')}, wanted {self.names[b]} (the tab used before)")
+            if 'top' in pop and pop.get('height') and pop['top'] < pop['height'] / 2:
+                why.append(f"the popup's box starts at {round(pop['top'])} of {pop['height']} px: not in the lower half")
+        fin = FAIL if (why or status == FAIL) else status
+        self.result('ctrl-tab', fin, '; '.join(why + steps + [keynote, f"popup: {pop.get('names')}, marked "
+                                                              f"{pop.get('marked')}, box {pop.get('top')}-"
+                                                              f"{pop.get('bottom')} of {pop.get('height')} px"])
+                    + f' (shots/{self.case}-ctrltab-held.png)')
+
+    # ------------------------------------------------------------ 4 Ctrl+` and the Desk's words
+    def desk_words(self, evs):
+        return [e.get('key') for e in evs if e.get('kind') == 'desk' and e.get('type') == 'key']
+
     def ctrl_backquote(self):
         p, a = self.p, self.sites[0]['id']
         self.show(a)
@@ -442,16 +474,26 @@ class Browser:
         f1 = focus(p)
         p.shot('ctrl-backquote')
         p.key_events(['up:ctrl'])
-        self.ctrl_releases += 1
         time.sleep(1.5)
         f2 = focus(p)
         evs, _ = events_since(p, m)
-        status, note = self.no_key_note(site_keys(evs))
-        self.result('ctrl-backquote', status,
-                    f"{note}; with Ctrl held: the Browser {'on' if f1.get('web_visible') else 'off'} the screen, the "
-                    f"keyboard with {f1.get('focused')}; after letting go: the Browser "
-                    f"{'on' if f2.get('web_visible') else 'off'} the screen; the apps popup over the Browser without a "
-                    f"flip: {NEEDS_DESK} (shots/{self.case}-ctrl-backquote.png)")
+        status, note = self.no_key_note([e for e in site_keys(evs) if e.get('key') != 'Control'])
+        words = self.desk_words(evs)
+        why = []
+        if words.count('app-next') != 1 or words.count('ctrl-up') != 1 or \
+                (words and words.index('ctrl-up') < words.index('app-next') if 'app-next' in words and 'ctrl-up' in words
+                 else False):
+            why.append(f'the Desk heard {words or "nothing"} (app-next, then one ctrl-up, wanted)')
+        flipped = not f1.get('web_visible')
+        if EXPECT_NO_FLIP and flipped:
+            why.append('the Browser left the screen (the apps popup should lie over it)')
+        self.result('ctrl-backquote', FAIL if (why or status == FAIL) else status,
+                    '; '.join(why + [note, f"the Desk heard: {', '.join(words) or 'nothing'}",
+                                     f"with Ctrl held: the Browser {'off' if flipped else 'on'} the screen, the "
+                                     f"keyboard with {f1.get('focused')}; after letting go: the Browser "
+                                     f"{'on' if f2.get('web_visible') else 'off'} the screen",
+                                     f'the apps popup itself and its switch: {NEEDS_DESK}'])
+                    + f' (shots/{self.case}-ctrl-backquote.png)')
 
     def alt_space(self):
         p, a = self.p, self.sites[0]['id']
@@ -509,12 +551,32 @@ class Browser:
                     f'closes": {NEEDS_DESK}')
 
     def ctrl_up(self):
-        r = pcj(self.p, 'journal', self.t0, CTRL_UP_LOG)
-        n = r.get('count', -1)
-        self.result('ctrl-up', PASS if n == self.ctrl_releases else FAIL,
-                    f'{n} ctrl-up line(s) in the journal for {self.ctrl_releases} release(s) of Ctrl after Ctrl+Tab or '
-                    f'Ctrl+` (one each wanted; read by "{CTRL_UP_LOG}"); the Desk finishing the switch on it: '
-                    f'{NEEDS_DESK}; last: {r.get("lines", [])[-2:]}')
+        """In the Desk window: Ctrl+` held, Down and Up, let go; then Ctrl+Tab held, let go. The Desk hears the
+        arrows as words while Ctrl is held and one ctrl-up per release (the Browser's half is in ctrl-backquote)."""
+        p = self.p
+        ctl(p, 'desk')
+        time.sleep(1.5)
+        m = ev_mark(p)
+        p.key_events(['down:ctrl', 'tap:grave_accent', 'sleep:0.6', 'tap:down', 'tap:up', 'up:ctrl', 'sleep:1.0'])
+        evs, m2 = events_since(p, m)
+        first = self.desk_words(evs)
+        p.key_events(['down:ctrl', 'tap:tab', 'sleep:0.6', 'up:ctrl', 'sleep:1.0'])
+        evs2, _ = events_since(p, m2)
+        second = self.desk_words(evs2)
+        why = []
+        if first.count('ctrl-up') != 1:
+            why.append(f'after Ctrl+`: {first.count("ctrl-up")} ctrl-up')
+        if 'down' not in first or 'up' not in first:
+            why.append(f'the arrows with Ctrl held did not come as words ({first})')
+        if second.count('ctrl-up') != 1:
+            why.append(f'after Ctrl+Tab: {second.count("ctrl-up")} ctrl-up')
+        bad = [w for w in first + second if w not in DESK_WORDS]
+        if bad:
+            why.append(f'words not agreed: {bad}')
+        self.result('ctrl-up', FAIL if why else PASS,
+                    '; '.join(why + [f"after Ctrl+` the Desk heard: {', '.join(first) or 'nothing'}",
+                                     f"after Ctrl+Tab: {', '.join(second) or 'nothing'}",
+                                     f'the Desk finishing its switch on it: {NEEDS_DESK}']))
 
     # ------------------------------------------------------------ 6 the name over the Browser
     def mark(self):

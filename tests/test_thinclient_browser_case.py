@@ -60,6 +60,25 @@ class StandInTest(unittest.TestCase):
         self.assertIn('IPAddressAllow=', unit)
 
 
+class PopupAndDeskTest(unittest.TestCase):
+    def test_the_popup_is_found_inside_a_closed_shadow_root(self):
+        option = lambda name, on: {'attributes': ['role', 'option', 'title', name, 'aria-selected', on]}  # noqa: E731
+        doc = {'children': [{'children': [{'attributes': ['style', 'all:initial'], 'shadowRoots': [
+            {'children': [{'attributes': ['class', 'box', 'role', 'listbox'], 'nodeId': 9,
+                           'children': [option('Site Charlie', 'false'), option('Site Bravo', 'true')]}]}]}]}]}
+        box = next(n for n in tcbrowser_pc.nodes(doc) if tcbrowser_pc.attrs(n).get('role') == 'listbox')
+        names = [tcbrowser_pc.attrs(n)['title'] for n in tcbrowser_pc.nodes(box)
+                 if tcbrowser_pc.attrs(n).get('role') == 'option']
+        self.assertEqual(names, ['Site Charlie', 'Site Bravo'])
+
+    def test_the_desk_stand_in_greets_with_keys_1228_and_records_the_words(self):
+        page = tcbrowser_pc.DESK_PAGE % {'word': 'w', 'can': json.dumps(tcbrowser_pc.DESK_CAN)}
+        self.assertIn('keys-1228', tcbrowser_pc.DESK_CAN)
+        self.assertIn("source: 'desk', type: 'hello'", page)
+        self.assertIn("d.source !== 'thinclient'", page)
+        self.assertIn("kind: 'desk'", page)
+
+
 class WebSocketTest(unittest.TestCase):
     def pair(self):
         a, b = socket.socketpair()
