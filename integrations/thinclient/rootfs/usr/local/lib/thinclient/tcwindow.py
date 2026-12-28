@@ -16,6 +16,9 @@ talks to the compositor except through this interface:
     watch(web_uid, kiosk_uid, stop)   keep every window where it belongs, for as long as the service runs
     show_personal() / end_personal()  P236: the personal profile's workspace and its "Personal" bar, shown at its start
                     and taken away at its end (thinclient-profile-ctl)
+    over_begin(box) / over_end(reason)  28 December 2026 (tcabove.py): a Desk popup over the Web window without the
+                    flip: the next new kiosk window floats at the box above the Web window with the keyboard; ended by
+                    the Desk, by the window closing or by another window taking the keyboard (on_over_end is told)
 
 The compositor in use is named in /etc/thinclient/build.json ("compositor"), written when the image is built:
 
@@ -70,6 +73,10 @@ RUN_COMMAND, GET_WORKSPACES, SUBSCRIBE, GET_OUTPUTS, GET_TREE = 0, 1, 2, 3, 4
 # is refused by the helper and clamped here.
 TOP_DEFAULT, TOP_MIN, TOP_MAX = 44, 24, 400
 REPLACE_SECONDS = 0.5     # how long after a refused full screen the Web window is placed once more
+# 28 December 2026 (tcabove.py): the Desk's popup window over the Web window is the first new kiosk window within this
+# many seconds of the Desk's ask; none by then: the ask ends by itself
+OVER_WAIT_SECONDS = 3
+OVER_MIN = 20             # the smallest popup window, in sway's pixels (sway's own floating minimum is 75 by 20)
 # P257: the Web app's tab strip (the Web extension's page tabs.html). Its window is known by its app id, which Chromium
 # makes from the address it was opened with (the extension's id; a site's window can never have it), and it says what
 # to show in its title: "tcweb-tabs ACTIVE HEIGHT OPEN" (tabs.js).
@@ -193,6 +200,15 @@ class Compositor:
 
     def show_personal(self):
         raise NotAvailable(f'{self.name} cannot show the personal profile')
+
+    on_over_end = None      # 28 December 2026: the Desk's popup over the Web window ended (thinclient-web-ctl)
+
+    def over_begin(self, box):
+        """No popup over the Web window: there is no Web window."""
+        return None
+
+    def over_end(self, reason='asked', refocus=True):
+        return False
 
     def end_personal(self):
         """Nothing to take away."""
@@ -350,6 +366,10 @@ class Sway(Compositor):
         self.log = log
         self.labels = {}                # con id -> what the window is, for the log ("desk", "web site tax", ...)
         self.lock_state = tclock.STATE  # the session lock's state file (thinclient-lock, root)
+        # 28 December 2026 (tcabove.py): the Desk's popup over the Web window: None, or {'box': (x, y, width, height)
+        # in sway's pixels, 'window': its con id once it is there, 'token'}
+        self.over = None
+        self.on_over_end = None
 
     def users(self, web_uid, kiosk_uid):
         self.web_uid, self.kiosk_uid = web_uid, kiosk_uid
@@ -708,6 +728,7 @@ class Sway(Compositor):
         """The Web windows go to the scratchpad; sway then gives the keyboard to the window under them (the Desk).
         Nothing else is focused here: focusing past a full-screen kiosk window would end its full screen."""
         self.shown = False
+        self.over_end('desk', refocus=False)    # 28 December 2026: a popup over the Web window goes with it
         try:
             cmds = [f"[con_id={v['id']}] move scratchpad" for v in self._web() if v['workspace'] != SCRATCH]
             if cmds:
@@ -772,6 +793,8 @@ class Sway(Compositor):
                         cmd = '; '.join(self._layout(focus=bool(front)))
                     except IpcError:
                         cmd = ''
+        elif uid == kiosk_uid and self.is_over_window(cid):
+            cmd = self._over_commands(cid, container)       # 28 December 2026: the Desk's popup over the Web window
         elif uid == kiosk_uid:
             cmd = f'{c} move container to workspace {DESK}'
             desk = self.desk_window()
@@ -834,7 +857,7 @@ class Sway(Compositor):
         sent = []
         for v in views:
             if v['workspace'] != DESK or v['floating'] or v['fullscreen'] or v['id'] == desk['id'] or \
-                    self.is_lock_window(v['pid']):
+                    self.is_lock_window(v['pid']) or self.is_over_window(v['id']):
                 continue
             what = self.labels.get(v['id']) or self.label(v, web_uid, kiosk_uid)
             self.log(f'window: tiled beside the Desk, placed again: {what}')
@@ -856,6 +879,9 @@ class Sway(Compositor):
         if not isinstance(cid, int) or self.is_lock_window(container.get('pid')):
             return None
         uid = owner_uid(container.get('pid'), self.proc)
+        if uid == kiosk_uid and kiosk_uid is not None and self.is_over_window(cid):
+            # 28 December 2026: the Desk's popup over the Web window stays a small floating window at its box
+            return self.place(container, web_uid, kiosk_uid) if container.get('fullscreen_mode') else None
         if not container.get('fullscreen_mode'):
             # P276: a page the Desk opened in a new window left its full screen (sway ends it when another window
             # gets the keyboard): it stays under the Desk bar, never tiled beside the Desk
@@ -901,6 +927,113 @@ class Sway(Compositor):
             self.place(container, web_uid, kiosk_uid)
         except (IpcError, OSError):
             pass
+
+    # ---------- 28 December 2026: the Desk's popup over the Web window (tcabove.py) ----------
+
+    def over_begin(self, box):
+        """The Desk asks to show a popup over the Web window: box (x, y, width, height) in the screen's pixels relative
+        to the Desk's page (the Desk's window fills the workspace). Returns the box in sway's pixels, kept within the
+        workspace, or None when it cannot be now (no Web window on the screen, the screen locked, no sway, a box too
+        small). The next new kiosk window within OVER_WAIT_SECONDS is the popup's window; a popup asked before goes."""
+        if self.locked() is not None or not self.shown:
+            return None
+        screen = self._screen()
+        if screen is None or not any(v['workspace'] != SCRATCH for v in self._web()):
+            return None
+        width, height, scale = screen
+        x, y = math.floor(box[0] / scale), math.floor(box[1] / scale)
+        w, h = min(math.ceil(box[2] / scale), width), min(math.ceil(box[3] / scale), height)
+        if w < OVER_MIN or h < OVER_MIN:
+            return None
+        x, y = max(0, min(x, width - w)), max(0, min(y, height - h))
+        self.over_end('replaced', refocus=False)
+        token = object()
+        with self.lock:
+            self.over = {'box': (x, y, w, h), 'window': None, 'token': token}
+        self.later(OVER_WAIT_SECONDS, lambda: self._over_expire(token))
+        return x, y, w, h
+
+    def _over_expire(self, token):
+        with self.lock:
+            waiting = self.over is not None and self.over['token'] is token and self.over['window'] is None
+        if waiting:
+            self.over_end('no window')
+
+    def over_claim(self, con, kiosk_uid):
+        """A new window (sway's "new" event only, never a window found at a reconnect): while a popup is asked for and
+        has no window yet, the first new kiosk window other than the Desk's own is its window. True when taken."""
+        cid = con.get('id')
+        if kiosk_uid is None or not isinstance(cid, int) or owner_uid(con.get('pid'), self.proc) != kiosk_uid or \
+                self.is_lock_window(con.get('pid')):
+            return False
+        with self.lock:
+            if self.over is None or self.over['window'] is not None:
+                return False
+            desk = self.desk_window()
+            if desk is None or desk['id'] == cid:
+                return False
+            self.over['window'] = cid
+            return True
+
+    def is_over_window(self, cid):
+        with self.lock:
+            return self.over is not None and self.over['window'] is not None and self.over['window'] == cid
+
+    def _over_commands(self, cid, container):
+        """The popup's window: on the Desk's workspace, never full screen, floating at its box, with the keyboard (sway
+        raises a focused floating window above the Web window)."""
+        with self.lock:
+            x, y, w, h = self.over['box']
+        c = f'[con_id={cid}]'
+        cmds = [f'{c} move container to workspace {DESK}']
+        if container.get('fullscreen_mode'):
+            cmds.append(f'{c} fullscreen disable')
+        cmds += [f'{c} floating enable', f'{c} resize set width {w} px height {h} px', f'{c} move position {x} {y}',
+                 f'{c} focus']
+        return '; '.join(cmds)
+
+    def over_event(self, change, con):
+        """A window event while a popup is over the Web window: its window closed (the Desk closed it), or another
+        window got the keyboard (the Desk bar clicked, the lock): the popup ends."""
+        cid = con.get('id')
+        with self.lock:
+            window = self.over['window'] if self.over is not None else None
+        if window is None or not isinstance(cid, int):
+            return None
+        if change == 'close' and cid == window:
+            self.over_end('closed')
+            return 'closed'
+        if change == 'focus' and cid != window:
+            self.over_end('focus', refocus=False)
+            return 'focus'
+        return None
+
+    def over_end(self, reason='asked', refocus=True):
+        """The popup over the Web window ends: its window is closed (the Desk sees it close and cancels) and, when
+        refocus and the Web window is on the screen, the site in front gets the keyboard back. on_over_end is told.
+        False when there was none."""
+        with self.lock:
+            over, self.over = self.over, None
+        if over is None:
+            return False
+        if over['window'] is not None:
+            try:
+                self.command(f"[con_id={over['window']}] kill")
+            except IpcError:
+                pass                    # already closed (the Desk closed it itself)
+        if refocus and self.shown:
+            try:
+                with self.lock:
+                    self._apply()
+            except IpcError:
+                pass
+        self.log(f'over: the popup over the Web window ended ({reason})')
+        if self.on_over_end:
+            try:
+                self.on_over_end(reason)
+            except Exception:           # noqa: BLE001 - the window logic goes on
+                self.log('over: the end was not handed on')
+        return True
 
     def show_personal(self):
         """P236: the personal workspace in front and the "Personal" bar shown (the Desk's workspace stays behind it,
@@ -962,12 +1095,15 @@ class Sway(Compositor):
                     con = event.get('container') or {}
                     change = event.get('change')
                     if change == 'new':
-                        if self.place(con, web_uid, kiosk_uid) and owner_uid(con.get('pid'), self.proc) == web_uid:
+                        self.over_claim(con, kiosk_uid)     # 28 December 2026: the Desk's popup window, if asked
+                        if self.place(con, web_uid, kiosk_uid) and (owner_uid(con.get('pid'), self.proc) == web_uid
+                                                                     or self.is_over_window(con.get('id'))):
                             self.settle(con, web_uid, kiosk_uid)
                         self._log_new(con, web_uid, kiosk_uid)
                     elif change == 'fullscreen_mode':
                         self.refuse_fullscreen(con, web_uid, kiosk_uid)
                     elif change in ('title', 'focus', 'close'):
+                        self.over_event(change, con)    # 28 December 2026: the popup over the Web window
                         if change == 'close':
                             self._log_close(con)
                         site = self.on_event(change, con)

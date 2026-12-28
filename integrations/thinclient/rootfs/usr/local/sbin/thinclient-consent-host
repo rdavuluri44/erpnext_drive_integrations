@@ -50,6 +50,12 @@ from the Desk's own page only (the extension checks its origin and top frame), g
 "look", tclook.py) for the Web window. Only a name's shape and light or dark; nothing comes back, and a Web app service
 that is not there changes nothing.
 
+The Desk's popups over the Web window (28 December 2026; tcabove.py): "over" {on: true, box: [x, y, width, height]} (the
+screen's pixels relative to the Desk's page) or {on: false}, from the Desk's own page and its top frame only (the
+extension checks), goes to thinclient-web-ctl (its request "over") and comes back as {"type": "over", "ok": true} or
+{"type": "over", "ok": false, "code": "not_now"}; a Web app service that is not there is "not_now". "can" carries
+"over-1228" (tcabove.CAPABILITY).
+
 "Get help" (owner, 26 December 2026; CONTRACT section 17). The question and the strip are drawn by our extension, with
 the ERP's helper name; the Desk's page never draws them. Beside the answer and "End now", the extension passes three
 messages from the Desk's own page (its address and top frame only) to the gate, and this helper checks their shape
@@ -68,6 +74,7 @@ import time
 
 sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
 sys.dont_write_bytecode = True
+import tcabove  # noqa: E402  the Desk's popups over the Web window
 import tclook  # noqa: E402  P198: the person's colour for the Web window
 import tcshort  # noqa: E402  the short number (tc_version)
 import tcweb  # noqa: E402  P258: thinclient-profile-ctl's socket
@@ -106,6 +113,8 @@ MAX_COORD = 100000
 # P198: what this image's PC side can do, for the Desk's menu; "support" (Get help, CONTRACT section 17, 26 December
 # 2026): this image carries the question, the strip and the road to the gate, so the Desk shows "Get help"
 CAN = ('lock', 'switch-off', 'keys-1225', 'support')
+# 28 December 2026: the Desk's popups over the Web window without the flip (tcabove.py)
+CAN = CAN + (tcabove.CAPABILITY,)
 SWITCH_OFF_ERRORS = ('not-signed-in', 'other-desk-signed-in', 'busy', 'kept-on', 'failed')   # = tcpower's
 SWITCH_OFF_ANSWER_SECONDS = 15    # = tcpower's: a later yes is no yes (the Desk gives up at 20 s)
 
@@ -224,6 +233,30 @@ def web_look(msg, call=None):
     except (tcweb.CtlError, OSError):    # the Web app's service ended mid-call: Get help and the token go on
         return False
     return True
+
+
+def over_answer(msg, call=None):
+    """28 December 2026 (tcabove.py): the Desk asks to show a popup over the Web window, or says it is gone. The shape
+    is checked again here; thinclient-web-ctl decides. Anything else, or no service: not now."""
+    not_now = {'type': 'over', 'ok': False, 'code': 'not_now'}
+    on = msg.get('on')
+    if on is True:
+        box = tcabove.clean_box(msg.get('box'))
+        if box is None:
+            return not_now
+        args = {'on': True, 'box': list(box)}
+    elif on is False:
+        args = {'on': False}
+    else:
+        return not_now
+    call = call or (lambda verb, a: tcweb.Client().call(verb, a)[0])
+    try:
+        answer = call('over', args)
+    except (tcweb.CtlError, OSError, ValueError):
+        return not_now
+    if on is False or (isinstance(answer, dict) and answer.get('over') is True):
+        return {'type': 'over', 'ok': True}
+    return not_now
 
 
 def lock_answer(call=None):
@@ -402,6 +435,8 @@ def main():
             write_native(out, tc_info(), lock)
         elif isinstance(msg, dict) and msg.get('type') == 'volume':    # the Desk bar's speaker (22 December 2026)
             write_native(out, volume_answer(msg), lock)
+        elif isinstance(msg, dict) and msg.get('type') == 'over':      # 28 December 2026: a Desk popup over the Web window
+            write_native(out, over_answer(msg), lock)
         elif isinstance(msg, dict) and msg.get('type') == 'lock':      # P198: Lock in the person's menu
             write_native(out, lock_answer(), lock)
         elif isinstance(msg, dict) and msg.get('type') == 'switch-off':   # P198: Switch off in the person's menu

@@ -19,6 +19,10 @@ const volumeWaiters = [];
 // only (its origin, as the token); the helper answers {type: 'lock' | 'switch-off', ok, error?} in order.
 const lockWaiters = [];
 const switchWaiters = [];
+// 28 December 2026 (tcabove.py): the Desk's popups over the Web window; the helper answers {type: 'over', ok, code?} in
+// order. overTab: the Desk's tab whose popup is over the Web window, so a new document there ends it.
+const overWaiters = [];
+let overTab = null;
 const MENU_ERRORS = ['not-signed-in', 'other-desk-signed-in', 'busy', 'kept-on', 'failed'];
 function menuAnswer(msg) {
   if (msg.ok === true) return {ok: true};
@@ -122,6 +126,11 @@ function connect() {
       if (reply) reply(menuAnswer(msg));
       return;
     }
+    if (msg && msg.type === 'over') {   // 28 December 2026: a Desk popup over the Web window
+      const reply = overWaiters.shift();
+      if (reply) reply(msg.ok === true ? {ok: true} : {ok: false, code: 'not_now'});
+      return;
+    }
     if (msg && msg.type === 'update-restart') {   // P258: the answer to "Restart now"
       const reply = restartWaiters.shift();
       if (reply) reply(msg);
@@ -149,6 +158,8 @@ function connect() {
     volumeWaiters.splice(0).forEach((reply) => reply(null));
     lockWaiters.splice(0).forEach((reply) => reply({ok: false, error: 'failed'}));
     switchWaiters.splice(0).forEach((reply) => reply({ok: false, error: 'failed'}));
+    overWaiters.splice(0).forEach((reply) => reply({ok: false, code: 'not_now'}));
+    overTab = null;
     setTimeout(connect, 5000);
   });
   if (lastLook) port.postMessage(lastLook.look);   // P198: a look that came while the helper was away
@@ -219,6 +230,22 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       if (!port) { reply({ok: false, error: 'failed'}); return; }
       (msg.type === 'lock' ? lockWaiters : switchWaiters).push(reply);
       port.postMessage({type: msg.type});
+    });
+    return true;   // the answer comes later
+  }
+  if (msg && msg.type === 'over') {
+    // 28 December 2026 (tcabove.py): a Desk popup over the Web window, from the Desk's own page and its top frame only
+    // (content.js turned the box into screen pixels); the shape is checked again here and in the helper. Any other
+    // page gets nothing and the helper is not asked.
+    let origin = sender.origin || '';
+    try { origin = origin || new URL(sender.url).origin; } catch (e) { origin = ''; }
+    const box = Array.isArray(msg.box) && msg.box.length === 4 && msg.box.every(Number.isSafeInteger) ? msg.box : null;
+    deskReady.then(() => {
+      if (!deskOrigin || origin !== deskOrigin || sender.frameId !== 0 || typeof msg.on !== 'boolean') { reply(null); return; }
+      if (!port || (msg.on && !box)) { reply({ok: false, code: 'not_now'}); return; }
+      overTab = msg.on ? sender.tab.id : null;
+      overWaiters.push(reply);
+      port.postMessage(msg.on ? {type: 'over', on: true, box} : {type: 'over', on: false});
     });
     return true;   // the answer comes later
   }
@@ -328,6 +355,17 @@ chrome.webNavigation.onCommitted.addListener((e) => {
   shown.add(e.tabId);
   if (shown.size > 500) shown.delete(shown.values().next().value);
 });
+// 28 December 2026: the Desk's page that asked for a popup over the Web window loads again or goes: the popup ends
+// (thinclient-web-ctl closes its window and takes the layer away).
+function overGone(tabId) {
+  if (overTab === null || tabId !== overTab) return;
+  overTab = null;
+  if (!port) return;
+  overWaiters.push(() => {});
+  port.postMessage({type: 'over', on: false});
+}
+chrome.webNavigation.onCommitted.addListener((e) => { if (e.frameId === 0) overGone(e.tabId); });
+chrome.tabs.onRemoved.addListener((tabId) => overGone(tabId));
 chrome.tabs.onRemoved.addListener((tabId) => { if (lastLook && lastLook.tab === tabId) lastLook = null; supportGone(tabId); shown.delete(tabId); backs.delete(tabId); leftAlone.delete(tabId); });
 
 // The Desk's own window: the kiosk's first (its lowest id) ordinary or app window. Pop-ups (print view, sign-in) and
