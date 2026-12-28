@@ -9,6 +9,7 @@ where there are unix sockets (Linux, the CI); the rest everywhere. Written with 
 import importlib.machinery
 import importlib.util
 import json
+import math
 import os
 import socket
 import struct
@@ -596,6 +597,21 @@ class Dialogs(unittest.TestCase):
                                                    '[con_id=9] move position 320 px 44 px')
         dialog['rect'] = {'x': 320, 'y': 44, 'width': 640, 'height': 756}
         self.assertIsNone(self.sway.keep_inside(9))                  # inside its box: left where it is
+
+    def test_showing_the_web_app_puts_an_earlier_desk_dialog_below_the_top_row(self):
+        # Review of 108f58bf8: a chooser opened before the Web app's first start was placed for 44 pixels; at 1.5 with
+        # a 90-pixel row (60 in sway's pixels) it stood 16 pixels too high until show_web put it back.
+        fake = FakeSway(scale=1.5)
+        sway = tcwindow.Sway(connect=lambda: FakeIPC(fake))
+        dialog = dict(view(9, DESK_PID), rect={'x': 320, 'y': 30, 'width': 640, 'height': 700})
+        fake.answers[tcwindow.GET_TREE] = tree(tiled=[view(5, DESK_PID, 'chrome-desk')], floating=[dialog])
+        sway.dialogs[9] = DESK_PID
+        sway.show_web(90)
+        top = math.ceil(90 / 1.5)
+        screen = sway._screen()
+        self.assertLessEqual(700, screen[1] - top)                 # it fits: moved below the row, not resized
+        self.assertIn(f'[con_id=9] move position 320 px {top + (screen[1] - top - 700) // 2} px', fake.commands())
+        self.assertGreaterEqual(top + (screen[1] - top - 700) // 2, top)
 
     def test_the_newest_dialog_keeps_the_keyboard(self):
         # "Replace the file?" (11) over Save as (9): a click on Save as gives the keyboard back to the question

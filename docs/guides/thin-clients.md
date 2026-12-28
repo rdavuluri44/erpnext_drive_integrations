@@ -6853,9 +6853,10 @@ own window and need nothing of ours (a notification question was seen working in
   there, with the keyboard. On the Desk's workspace (the Desk's and the Web app's dialogs) the box starts below the
   Desk's top row, as the Web window does: a Desk dialog left open while the Web app is in front shows nothing over
   the top row, and is in front again with the keyboard when the person goes back to the Desk (case 7 of the review
-  of 29 December 2026). Guest's box is its workspace. The dialog is placed once more half a second later, and made
-  to fit again whenever it grows past its box (GTK's chooser asks for 822 pixels again on an 800-pixel screen when it gets
-  the keyboard back).
+  of 29 December 2026). Guest's box is its workspace. The dialog is placed once more half a second later. One that
+  grew past its box or was dragged out of it is put back only at the next time it, or a window of its program, gets
+  the keyboard, and when the Web app is shown (GTK's chooser asks for 822 pixels again on an 800-pixel screen when it
+  gets the keyboard back); not while it is being dragged.
 - While another window of the same program, or an older dialog of it, gets the keyboard, the newest dialog of that
   program takes it back (a question over Save as waits for nothing; Save as waits for the question).
 - A Web dialog is not a site's window: it is never resized as one, goes to the scratchpad with the Web windows and
@@ -6870,7 +6871,7 @@ virtual PC (`testing/tcend_try.py`, `testing/tcend_pc.py`: `record` writes sway'
 with a file input, a page that opens the chooser again and again, "Leave site?", permission questions).
 
 **Known limits.** sway lets a person drag a floating window part way off the screen by its title; it is made to fit
-again the next time it, or a window of its program, gets the keyboard. All sites of the Web app are one program: a
+again the next time it, or a window of its program, gets the keyboard, or when the Web app is shown. All sites of the Web app are one program: a
 dialog of one site takes the keyboard back from another site's window until it is closed.
 
 **Setup checklist.** Nothing to set.
