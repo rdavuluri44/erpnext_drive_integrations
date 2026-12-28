@@ -1244,6 +1244,35 @@ Drive's "Use in the web browser") has its own guide; this part is what the thin 
   from Drive"); while a Desk menu or dialog is open the Web window is hidden. A file from Drive ("Use in the web
   browser") lands in the Web app's folder, where the site's upload dialog finds it; a download from a site is saved to
   the person's Drive (Personal, Downloads) by the Desk.
+- **Back, Forward and Reload in each tab (owner, 28 December 2026: "in each tab, left: back, forward, reload (half
+  circle), built like the x"; then "build all of it"):** on the left of every site's tab and every + tab, three small
+  pictures: an arrow back, an arrow forward, and a circle with an arrow. Their names (tooltip and screen reader) are
+  exactly "Back", "Forward", "Reload"; no other word. They are greyed out when there is nowhere to go (nothing behind,
+  nothing ahead, or a + tab without a window of its own yet); a click on a greyed one is a click on the tab. While the
+  page loads, Reload shows a cross and stops the page; its name stays "Reload". On a tab narrower than 180 pixels only
+  the tab in front shows them (without its icon, never narrower than 150 pixels); the x stays on the right. A click on
+  them in a tab that is not in front also brings that tab to the front. They act on the window the person sees in that
+  tab: the site's second window (a payment or sign-in page) while it is open, else the site's own. On our page for a
+  refused address, Back is that page's own Back (the website the tab showed before), greyed out when there is none.
+  The page's own keys (Alt+Left, Alt+Right, F5) keep working. In the theme's own colours (`colours.css`), so they fit
+  all six colours, light and dark.
+  - **How (the code):** Chromium tells an extension nothing of a tab's history, so `web-extension/background.js` keeps
+    its own picture of it from the top frame's navigations (`navNote`: a new page drops what was ahead and adds
+    itself; a reload, a client redirect and the same address again take the place of the one shown; a back or forward
+    step, which Chromium marks `forward_back`, moves to the nearest matching address, else by the step our button
+    asked for), kept in session storage as `st.hist` (at most 50 addresses for each of at most 40 tabs, in memory, never
+    logged), and the loading state from each tab's status as `st.load`. `tabs.js` draws the buttons from them
+    (`navState`, `navButtons`) and asks the worker `{cmd: 'nav', site, act}` with `act` back, forward, reload or stop;
+    only our own pages may ask. Back and Forward: `chrome.tabs.goBack` / `goForward` (when Chromium finds nothing, the
+    picture is put right); Reload: `chrome.tabs.reload` with `bypassCache: false`, the normal reload, so a page that
+    answered a form is never sent again without Chromium's own question; Stop: the worker asks `keys.js` in the
+    page's top frame, which calls `window.stop()` (a page still waiting for its first answer from the server may not
+    stop). `tabs.css`: the three on the left, a container query for narrow tabs.
+  - **Not checked:** on a real thin client and a real Chromium (the history picture, the form question on Reload,
+    Stop before the first answer); the picture can be wrong for a page that replaces its address with
+    `history.replaceState` (Back then counts one page too many; the page Chromium shows next puts the picture right,
+    and a step that finds nothing at all puts it right too).
+    Tests: `tests/test_thinclient_web_browser.py`.
 - **Keys and windows (P276):** Ctrl+Tab / Ctrl+Shift+Tab (since 25 December 2026, section 18.12.6; Ctrl+PageDown /
   Ctrl+PageUp from 20 December 2026, section 18.12.3; Alt+PageDown / Alt+PageUp before) move to the next / previous tab
   of the strip (the tiles, then the open sites in their order, round). The Desk bar always keeps the screen's full width: nothing is ever placed

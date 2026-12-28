@@ -77,11 +77,65 @@
     return box;
   }
 
+  // Back, Forward and Reload on the left of a site's tab and a + tab (owner, 28 December 2026: "in each tab, left: back,
+  // forward, reload (half circle), built like the x"; then "build all of it"): arrows and a circle with an arrow, greyed
+  // out when there is nowhere to go; while the page loads, Reload shows a cross and stops it (its name stays "Reload").
+  // Built like the x: part of the tab, not a button of their own for the keyboard (the page's own Alt+Left, Alt+Right
+  // and F5 work in it). The worker keeps what is behind and ahead (background.js, st.hist, st.load); the window is the
+  // one the person sees in the tab: the site's second window while it is open. On narrow tabs only the tab in front
+  // shows them (tabs.css); the x stays on the right.
+  const NAV_NAMES = {back: 'Back', forward: 'Forward', reload: 'Reload'};
+  const NAV_ICONS = {
+    back: 'M16 10H4.5M9.5 5L4.5 10l5 5',
+    forward: 'M4 10h11.5M10.5 5l5 5-5 5',
+    reload: 'M16 10a6 6 0 1 1-1.76-4.24M14.5 2.5v3.5H11',
+    stop: 'M5.5 5.5l9 9M14.5 5.5l-9 9',
+  };
+
+  function navState(t) {
+    const id = st.second && st.second.site === t.site ? st.second.tab : t.tab;
+    if (id === null || id === undefined || t.win === null) return {back: false, forward: false, reload: false, loading: false};
+    const h = (st.hist || {})[id];
+    const loading = !!(st.load || {})[id];
+    if (!h || !Array.isArray(h.list) || !h.list.length) return {back: false, forward: false, reload: true, loading};
+    const here = h.list[h.at] || '';
+    const page = (st.pages || {})[id];
+    const ours = here.startsWith(chrome.runtime.getURL('blocked.html'));   // our page: its own Back, to the website before
+    return {back: ours ? typeof page === 'string' && /^https:/.test(page) : h.at > 0,
+            forward: h.at < h.list.length - 1, reload: true, loading};
+  }
+
+  function navButtons(t) {
+    const s = navState(t);
+    const box = document.createElement('span');
+    box.className = 'nav';
+    for (const name of ['back', 'forward', 'reload']) {
+      const on = s[name];
+      const act = name === 'reload' && on && s.loading ? 'stop' : name;
+      const b = document.createElement('span');
+      b.className = 'navb' + (on ? '' : ' off');
+      b.setAttribute('role', 'button');
+      b.setAttribute('aria-label', NAV_NAMES[name]);
+      b.title = NAV_NAMES[name];
+      if (!on) b.setAttribute('aria-disabled', 'true');
+      b.dataset.nav = act;
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', '0 0 20 20');
+      svg.setAttribute('aria-hidden', 'true');
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', NAV_ICONS[act]);
+      svg.append(path);
+      b.append(svg);
+      box.append(b);
+    }
+    return box;
+  }
+
   // A + tab (27 December 2026): its page's host as its name; "New tab" while it has none (owner, 27 December 2026).
   function plusTab(t) {
     const b = document.createElement('button');
     b.type = 'button';
-    b.className = 'tab';
+    b.className = 'tab has-nav';
     b.setAttribute('role', 'tab');
     b.setAttribute('aria-selected', String(st.active === t.site));
     b.dataset.site = t.site;
@@ -93,7 +147,7 @@
     x.className = 'close';
     x.textContent = '×';
     x.dataset.close = t.site;
-    b.append(plusIcon(), name, x);
+    b.append(navButtons(t), plusIcon(), name, x);
     return b;
   }
 
@@ -125,7 +179,7 @@
       if (!site) continue;
       const b = document.createElement('button');
       b.type = 'button';
-      b.className = 'tab' + (t.win === null ? ' waiting' : '');
+      b.className = 'tab has-nav' + (t.win === null ? ' waiting' : '');
       b.setAttribute('role', 'tab');
       b.setAttribute('aria-selected', String(st.active === t.site));
       b.dataset.site = t.site;
@@ -138,7 +192,7 @@
       x.textContent = '×';
       x.title = 'Close ' + site.name;
       x.dataset.close = t.site;
-      b.append(icon(site, 'icon'), name, x);
+      b.append(navButtons(t), icon(site, 'icon'), name, x);
       strip.append(b);
     }
     const plus = document.createElement('button');   // the + at the end of the row (27 December 2026)
@@ -182,6 +236,13 @@
 
   strip.addEventListener('click', (e) => {
     if (e.target.closest('[data-new]')) { send({cmd: 'new'}); return; }
+    const nav = e.target.closest('[data-nav]');     // Back, Forward, Reload (28 December 2026); greyed out: the tab
+    if (nav && nav.getAttribute('aria-disabled') !== 'true') {
+      e.stopPropagation();
+      const tab = nav.closest('[data-site]');
+      if (tab) send({cmd: 'nav', site: tab.dataset.site, act: nav.dataset.nav});
+      return;
+    }
     const x = e.target.closest('[data-close]');
     if (x) { e.stopPropagation(); send({cmd: 'close', site: x.dataset.close}); return; }
     const b = e.target.closest('[data-site]');

@@ -150,6 +150,7 @@ function reloadStrip(tab) {
 
 function closeTab(id) {
   waiting.delete(id);
+  navForget(id);
   chrome.tabs.remove(id, () => void chrome.runtime.lastError);
 }
 
@@ -169,8 +170,9 @@ function neighbour(index) {
 function forget(site) {
   const i = st.tabs.findIndex((t) => t.site === site);
   if (i < 0) return;
-  st.tabs.splice(i, 1);
-  if (st.second && st.second.site === site) st.second = null;
+  const [gone] = st.tabs.splice(i, 1);
+  if (gone.tab !== null && gone.tab !== undefined) navForget(gone.tab);
+  if (st.second && st.second.site === site) { navForget(st.second.tab); st.second = null; }
   if (st.active === site) st.active = neighbour(i);
   save();
 }
@@ -398,6 +400,7 @@ chrome.windows.onRemoved.addListener((id) => ready.then(() => {
     return;
   }
   if (st.second && id === st.second.win) {
+    navForget(st.second.tab);
     st.second = null;
     save();
     return;
@@ -455,7 +458,8 @@ function readLook() {
 readLook();
 setInterval(readLook, LOOK_SECONDS * 1000);
 
-const OWN_PAGE_CMDS = new Set(['ask', 'go', 'new', 'box', 'open-allowed', 'blocked-cancel', 'blocked-back', 'look']);
+const OWN_PAGE_CMDS = new Set(['ask', 'go', 'new', 'box', 'open-allowed', 'blocked-cancel', 'blocked-back', 'look',
+                               'nav']);
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (sender.id !== chrome.runtime.id || !msg || typeof msg !== 'object') return false;
   // the + tab and the ask: only from our own pages (the strip, our page for a refused address), never from a script
@@ -495,6 +499,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     else if (msg.cmd === 'open-allowed' && typeof msg.site === 'string') openAllowed(msg.site);
     else if (msg.cmd === 'blocked-cancel' && sender.tab) cancelBlocked(sender.tab.id);
     else if (msg.cmd === 'blocked-back' && sender.tab) backBlocked(sender.tab.id);
+    else if (msg.cmd === 'nav' && typeof msg.site === 'string' &&
+             ['back', 'forward', 'reload', 'stop'].includes(msg.act)) navigate(msg.site, msg.act);   // 28 December 2026
     reply({ok: true});
   });
   return true;
@@ -1173,3 +1179,142 @@ function askAdmin(msg, reply) {
     setTimeout(poll, 1000);
   });
 }
+
+// Back, Forward and Reload in each tab of the strip (owner, 28 December 2026: "in each tab, left: back, forward, reload
+// (half circle), built like the x"; then "build all of it"; the same as the Windows client's tabs). Chromium tells an
+// extension nothing of a tab's history, so this worker keeps its own picture of it from the top frame's navigations
+// (st.hist: {tab id: {list: [address], at}}): a new page drops what was ahead and adds itself; a reload, a client
+// redirect and the same address again take the place of the one shown; a back or forward step (Chromium marks it
+// "forward_back") moves to the nearest address that matches, else by the step our own button asked for. Back is possible
+// when something is behind, Forward when something is ahead. st.load: {tab id: true} while its page loads (the tab's
+// status). The strip draws the buttons from both (tabs.js), for the window the person sees in that tab: the site's
+// second window while it is open, else the site's own. Its requests ({cmd: 'nav', site, act}) come from our own page
+// only:
+// - back / forward: chrome.tabs.goBack / goForward. On our page for a refused address, Back is that page's own Back
+//   (backBlocked: the website the tab showed before), and nothing when there is none.
+// - reload: chrome.tabs.reload, the normal reload: a page that was the answer to a form is never sent again without
+//   Chromium's own question (the browser asks before it resends a form; never a forced resend from here).
+// - stop: while the page loads, the same button stops it (keys.js, in the page's top frame, calls window.stop()).
+// A step that finds nothing (the picture was wrong) puts the picture right. The addresses stay in session storage, in
+// memory, as st.pages does; never in a log.
+const NAV_MAX = 50;            // addresses kept per tab, as Chromium keeps
+const NAV_TABS_MAX = 40;       // tabs kept; the oldest (lowest id) go first
+const NAV_STEP_MS = 30000;     // how long our own Back or Forward waits for its page
+const navStep = new Map();     // tab id -> {by, at}: our own Back or Forward, until its page commits
+
+function navUrl(url) {
+  if (typeof url !== 'string' || !url) return '';
+  if (!/^(https?|file|chrome-extension):/.test(url)) return '';   // about:blank and the like are not counted
+  return url.slice(0, 2048);
+}
+
+function navNearest(h, url) {
+  for (let d = 1; d < h.list.length; d++) {
+    if (h.list[h.at - d] === url) return h.at - d;
+    if (h.list[h.at + d] === url) return h.at + d;
+  }
+  return -1;
+}
+
+function navKeep(hist) {
+  const ids = Object.keys(hist).map(Number).sort((a, b) => a - b);
+  for (const id of ids.slice(0, Math.max(0, ids.length - NAV_TABS_MAX))) delete hist[id];
+  return hist;
+}
+
+// One navigation of a tab's top frame: e from webNavigation; same: within the page (history.pushState, a #fragment).
+function navNote(e, same) {
+  if (e.frameId !== 0 || (st.strip && e.tabId === st.strip.tab)) return;
+  const url = navUrl(e.url);
+  if (!url) return;
+  const q = e.transitionQualifiers || [];
+  const hist = Object.assign({}, st.hist || {});
+  const was = hist[e.tabId];
+  const h = was && Array.isArray(was.list) && was.list.length ? {list: was.list.slice(), at: was.at} : null;
+  if (!h) {
+    hist[e.tabId] = {list: [url], at: 0};
+  } else if (q.includes('forward_back')) {
+    const asked = navStep.get(e.tabId);
+    navStep.delete(e.tabId);
+    const step = asked && Date.now() - asked.at < NAV_STEP_MS && h.list[h.at + asked.by] !== undefined
+      ? h.at + asked.by : -1;
+    let to = step >= 0 && h.list[step] === url ? step : navNearest(h, url);   // the address shown decides first
+    if (to < 0) to = step >= 0 ? step : h.at;   // not found: our own step, else it stays where it is
+    h.at = to;
+    h.list[to] = url;
+    hist[e.tabId] = h;
+  } else if (e.transitionType === 'reload' || url === h.list[h.at] || (!same && q.includes('client_redirect'))) {
+    h.list[h.at] = url;
+    hist[e.tabId] = h;
+  } else {
+    h.list = h.list.slice(0, h.at + 1);
+    h.list.push(url);
+    if (h.list.length > NAV_MAX) h.list.shift();
+    h.at = h.list.length - 1;
+    hist[e.tabId] = h;
+  }
+  st.hist = navKeep(hist);
+  save();
+}
+
+function navLoading(tabId, on) {
+  if (st.strip && tabId === st.strip.tab) return;
+  if (!!(st.load || {})[tabId] === on) return;
+  const load = Object.assign({}, st.load || {});
+  if (on) load[tabId] = true; else delete load[tabId];
+  st.load = load;
+  save();
+}
+
+function navForget(tabId) {
+  navStep.delete(tabId);
+  if (st.hist && st.hist[tabId]) { st.hist = Object.assign({}, st.hist); delete st.hist[tabId]; }
+  if (st.load && st.load[tabId]) { st.load = Object.assign({}, st.load); delete st.load[tabId]; }
+}
+
+// The step found nothing: nothing is behind (by -1) or ahead (by 1) after all.
+function navNothing(tabId, by) {
+  const h = (st.hist || {})[tabId];
+  if (!h) return;
+  const fixed = by < 0 ? {list: h.list.slice(h.at), at: 0} : {list: h.list.slice(0, h.at + 1), at: h.at};
+  st.hist = Object.assign({}, st.hist, {[tabId]: fixed});
+  save();
+}
+
+// The window the person sees in a site's tab: its second window while it is open, else its own.
+function navTab(site) {
+  const entry = st.tabs.find((t) => t.site === site);
+  if (!entry) return null;
+  const id = st.second && st.second.site === site ? st.second.tab : entry.tab;
+  return id === null || id === undefined ? null : id;
+}
+
+function navigate(site, act) {
+  const id = navTab(site);
+  if (id === null) return;
+  activate(site);
+  const h = (st.hist || {})[id];
+  const here = h ? h.list[h.at] || '' : '';
+  if (act === 'back' || act === 'forward') {
+    const by = act === 'back' ? -1 : 1;
+    if (by < 0 && here.startsWith(blockedPage())) {     // our page: its own Back, the website shown before
+      if (pageOf(id)) backBlocked(id);
+      return;
+    }
+    if (!h || h.list[h.at + by] === undefined) return;   // greyed out: nowhere to go
+    navStep.set(id, {by, at: Date.now()});
+    const done = () => { if (chrome.runtime.lastError) { navStep.delete(id); navNothing(id, by); } };
+    if (by < 0) chrome.tabs.goBack(id, done); else chrome.tabs.goForward(id, done);
+  } else if (act === 'reload') {
+    chrome.tabs.reload(id, {bypassCache: false}, () => void chrome.runtime.lastError);
+  } else if (act === 'stop') {
+    chrome.tabs.sendMessage(id, {cmd: 'stop'}, {frameId: 0}, () => void chrome.runtime.lastError);
+  }
+}
+
+chrome.webNavigation.onCommitted.addListener((e) => ready.then(() => navNote(e, false)));
+chrome.webNavigation.onHistoryStateUpdated.addListener((e) => ready.then(() => navNote(e, true)));
+chrome.webNavigation.onReferenceFragmentUpdated.addListener((e) => ready.then(() => navNote(e, true)));
+chrome.tabs.onUpdated.addListener((tabId, change) => ready.then(() => {
+  if (change.status === 'loading' || change.status === 'complete') navLoading(tabId, change.status === 'loading');
+}));

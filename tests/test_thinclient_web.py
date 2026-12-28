@@ -1089,8 +1089,10 @@ const SITES_NOW = {text: JSON.stringify(SITES)};   // what sites.json holds now 
 function world(store, tabs, types) {
   const ev = () => { const l = []; return {addListener: (f) => l.push(f), fire: (...a) => l.forEach((f) => f(...a))}; };
   const T = new Map(), W = new Map();
-  const removed = [], closedWins = [], native = [], intervals = [], reloaded = [], wentBack = [];
+  const removed = [], closedWins = [], native = [], intervals = [], reloaded = [], wentBack = [], wentForward = [], told = [],
+        reloadedWith = [];
   const history = new Set();   // tabs with a page to go back to
+  const ahead = new Set();     // tabs with a page to go forward to (28 December 2026)
   const dropWin = (id) => { if (!W.has(id)) return; W.get(id).tabs.forEach((t) => { T.delete(t); removed.push(t); });
     W.delete(id); closedWins.push(id); chrome.windows.onRemoved.fire(id); };
   const chrome = {runtime: {id: 'x', lastError: undefined, getURL: (p) => 'chrome-extension://x/' + p, onMessage: ev()},
@@ -1102,7 +1104,10 @@ function world(store, tabs, types) {
         chrome.windows.onRemoved.fire(w.id); } }
         cb && cb(); },
       update: (id, o, cb) => { if (T.has(id)) Object.assign(T.get(id), o); cb && cb(); },
-      reload: (id) => reloaded.push(id),
+      reload: (id, o, cb) => { reloaded.push(id); reloadedWith.push(o === undefined ? null : o); cb && cb(); },
+      sendMessage: (id, msg, o, cb) => { told.push([id, msg, o]); cb && cb(); },
+      goForward: (id, cb) => { if (ahead.has(id)) { wentForward.push(id); cb && cb(); return; }
+        chrome.runtime.lastError = {message: 'no history'}; cb && cb(); chrome.runtime.lastError = undefined; },
       query: (q, cb) => setImmediate(() => cb([...T.values()])),
       goBack: (id, cb) => { if (history.has(id)) { wentBack.push(id); cb && cb(); return; }
         chrome.runtime.lastError = {message: 'no history'}; cb && cb(); chrome.runtime.lastError = undefined; }},
@@ -1113,7 +1118,8 @@ function world(store, tabs, types) {
       update: (id, o, cb) => { cb && cb(); },
       create: (o, cb) => { const id = 100 + W.size; const t = T.get(o.tabId); const old = W.get(t.windowId);
         old.tabs = old.tabs.filter((x) => x !== t.id); W.set(id, {id, type: 'popup', tabs: [t.id]}); t.windowId = id; cb && cb({id}); }},
-    webNavigation: {onErrorOccurred: ev(), onCommitted: ev()}, webRequest: {onErrorOccurred: ev()}, commands: {onCommand: ev()}};
+    webNavigation: {onErrorOccurred: ev(), onCommitted: ev(), onHistoryStateUpdated: ev(), onReferenceFragmentUpdated: ev()},
+    webRequest: {onErrorOccurred: ev()}, commands: {onCommand: ev()}};
   chrome.runtime.sendNativeMessage = (host, msg, cb) => { native.push([host, msg]); cb && cb({ok: true}); };
   const add = (t, type) => { T.set(t.id, t); if (!W.has(t.windowId)) W.set(t.windowId, {id: t.windowId, type: type || 'normal', tabs: []});
     W.get(t.windowId).tabs.push(t.id); };
@@ -1127,7 +1133,8 @@ function world(store, tabs, types) {
   vm.createContext(ctx);
   vm.runInContext(code, ctx);
   const tick = () => intervals.forEach((f) => f());
-  return {chrome, T, W, removed, closedWins, open, store, say, native, tick, reloaded, wentBack, history};
+  return {chrome, T, W, removed, closedWins, open, store, say, native, tick, reloaded, wentBack, history, wentForward, ahead,
+          told, reloadedWith};
 }
 const settle = () => new Promise((r) => setTimeout(r, 30));
 const summary = (st) => ({tabs: st.tabs.map((t) => [t.site, t.win]), active: st.active, second: st.second, open: st.open});

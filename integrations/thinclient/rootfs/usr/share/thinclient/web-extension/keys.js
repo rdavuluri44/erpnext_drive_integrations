@@ -14,6 +14,9 @@
 // Chromium gives keys to the page first in an app window (--app), and every Web window is one; the key is taken here,
 // before the site's own script sees it. Only a real key press counts (isTrusted). F5 and Ctrl+R are never taken: a
 // site can be reloaded.
+// 28 December 2026 (owner: back, forward and reload in each tab of the strip): while a page loads, the strip's Reload
+// button stops it; the worker asks this script in the page's top frame ({cmd: 'stop'}, from the extension's worker only,
+// never from a page), which calls window.stop().
 // Written with AI assistance (Claude).
 (() => {
   const ask = (msg) => { try { chrome.runtime.sendMessage(msg, () => void chrome.runtime.lastError); } catch (e) { /* reloaded */ } };
@@ -30,4 +33,12 @@
     e.stopImmediatePropagation();
     ask({cmd: 'step', by: e.shiftKey ? -1 : 1});
   }, true);
+  try {
+    if (window === window.top && chrome.runtime && chrome.runtime.onMessage) {
+      chrome.runtime.onMessage.addListener((msg, sender) => {
+        if (msg && msg.cmd === 'stop' && sender && sender.id === chrome.runtime.id && !sender.tab) window.stop();
+        return false;
+      });
+    }
+  } catch (e) { /* a frame of another site: window.top cannot be compared; not the top frame */ }
 })();

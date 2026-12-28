@@ -368,7 +368,8 @@ const chrome = {runtime: {id: 'x', lastError: undefined, getURL: (p) => 'chrome-
   windows: {WINDOW_ID_NONE: -1, onRemoved: ev(), onFocusChanged: ev(),
             get: (id, o, cb) => setImmediate(() => cb({id, type: 'popup', tabs: [{id}]})),
             getAll: (o, cb) => cb([]), remove: () => {}, create: (o, cb) => cb && cb({id: 99})},
-  webNavigation: {onErrorOccurred: ev(), onCommitted: ev()}, webRequest: {onErrorOccurred: ev()},
+  webNavigation: {onErrorOccurred: ev(), onCommitted: ev(), onHistoryStateUpdated: ev(), onReferenceFragmentUpdated: ev()},
+  webRequest: {onErrorOccurred: ev()},
   downloads: {onDeterminingFilename: ev(), onCreated: ev(), onChanged: ev(),
               search: (q, cb) => setImmediate(() => cb((c.items || []).filter((i) => i.id === q.id))),
               cancel: (id, cb) => { cancelled.push(id); cb && cb(); }, erase: (q, cb) => { erased.push(q.id); cb && cb(); }}};
