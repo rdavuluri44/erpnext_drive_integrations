@@ -15,7 +15,7 @@ kiosk and the Web browser) it plays:
   - a heavy page (/heavy: memory, a large page, drawing, busy loops), a stand-in for a document editor opening.
 
     tcfreeze_pc.py setup SCREEN_OFF_MIN    the stand-in (tcb setup) plus the above; power.screen_off_minutes as given
-    tcfreeze_pc.py serve                   the HTTPS server (tcb's, with the ERP calls and /heavy)
+    tcfreeze_pc.py serve [PORT]            the HTTPS server (tcb's, with the ERP calls, /heavy and /box); 443 or PORT
     tcfreeze_pc.py personal-port           the personal firewall answers on the DevTools port (again)
     tcfreeze_pc.py begin IDLE_MIN          begin a personal session as the Desk would (the ERP stand-in's idle minutes)
     tcfreeze_pc.py state                   presence, sessions, sway's windows (idle inhibitors), outputs, swayidle
@@ -75,6 +75,30 @@ rec({type: 'loaded', mb: keep.length});
 </script>'''
 
 
+# 28 December 2026 (tcbox.py): message boxes and "Leave site?" in a page or a frame, on any of the stand-in's names (and
+# on a second port: another address of the same name). /box?k=KIND&d=MS; every answer and click is recorded (/ev).
+BOX = '''<!doctype html><meta charset="utf-8"><title>Box stand-in</title><body%(body)s style="margin:0;font:14px sans-serif;
+background:#cde"><p style="margin:4px">box stand-in %(k)s</p><script>
+const q = new URLSearchParams(location.search), k = q.get('k') || '', d = +(q.get('d') || 500);
+const rec = (o) => { try { navigator.sendBeacon('/ev', JSON.stringify(Object.assign({kind: 'box', k, t: Date.now(),
+  host: location.host}, o))); } catch (e) {} };
+if (k === 'alert' || k === 'confirm' || k === 'prompt') setTimeout(() => { const t = Date.now();
+  const r = window[k]('stand-in ' + k); rec({type: 'answered', ms: Date.now() - t, r: String(r)}); }, d);
+if (k === 'leave-listener') addEventListener('beforeunload', (e) => { e.preventDefault(); });
+if (k === 'leave-returnvalue') addEventListener('beforeunload', (e) => { e.returnValue = 'x'; });
+if (k === 'leave-listener-return') addEventListener('beforeunload', () => 'text');
+if (k === 'leave-prop') onbeforeunload = () => true;
+if (k === 'leave-prop-null') onbeforeunload = () => null;
+if (k === 'leave-bodyprop') document.body.onbeforeunload = () => 'x';
+if (k === 'fake') setTimeout(() => { dispatchEvent(new Event('beforeunload', {cancelable: true})); rec({type: 'faked'}); }, d);
+if (k === 'steal') { const call = Function.prototype.call; Function.prototype.call = function (...a) {
+  rec({type: 'call', what: String(a[0] && a[0].localName)}); return Reflect.apply(call, this, a); };
+  setTimeout(() => alert('steal'), d); }
+addEventListener('pageshow', () => rec({type: 'shown'}));
+document.addEventListener('mousedown', () => rec({type: 'click'}), true);
+</script>'''
+
+
 def load_erp():
     try:
         with open(ERP) as f:
@@ -91,6 +115,11 @@ class Handler(tcb.Handler):
         path = self.path.split('?', 1)[0]
         if path == API + 'offer':
             return self._json({'message': {'personal': True, 'until': None}})
+        if path == '/box':
+            k = (self.path.split('k=', 1)[1].split('&', 1)[0] if 'k=' in self.path else '')[:30]
+            k = ''.join(c for c in k if c.isalnum() or c == '-')
+            body = ' onbeforeunload="return \'x\'"' if k == 'leave-bodyattr' else ''
+            return self._send(200, BOX % {'k': k, 'body': body})
         if path == '/heavy':
             tag = (self.path.split('tag=', 1)[1].split('&', 1)[0] if 'tag=' in self.path else 'x')[:20]
             return self._send(200, HEAVY % {'tag': tag, 'tagj': json.dumps(tag)})
@@ -110,10 +139,10 @@ class Handler(tcb.Handler):
         return super().do_POST()
 
 
-def serve():
+def serve(port=443):
     import http.server
     import ssl
-    srv = http.server.ThreadingHTTPServer(('127.0.0.1', 443), Handler)
+    srv = http.server.ThreadingHTTPServer(('127.0.0.1', port), Handler)
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(tcb.CERT, tcb.KEY)
     srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
@@ -349,7 +378,7 @@ def main(argv):
     if cmd == 'setup':
         return setup(argv[2] if len(argv) > 2 else 2)
     if cmd == 'serve':
-        return serve()
+        return serve(int(argv[2]) if len(argv) > 2 else 443)
     if cmd == 'personal-port':
         return out({'rule': personal_port()})
     if cmd == 'begin':
