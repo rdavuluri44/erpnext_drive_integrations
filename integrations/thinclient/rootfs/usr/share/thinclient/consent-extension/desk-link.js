@@ -26,16 +26,19 @@
 //       key} with key "app-next" (Ctrl+` in the Web window, which the thin client has just hidden), "ctrl-up" (Ctrl let go
 //       after Ctrl+` or Ctrl+Tab, whatever page had the keyboard) or, for the arrows, Enter and Esc with Ctrl held
 //       meanwhile, "left", "right", "up", "down", "enter", "cancel"; each only when the Desk's can has "keys-1228". When
-//       it has, this script tells the background, which then takes those keys from the pages (ctrl-words.js).
+//       it has, this script tells the background, which then takes those keys from the pages (ctrl-words.js). With the
+//       same capability, "commands" (Alt+Space in the Web window) and "home" (Alt+Home there): the Web window's
+//       extension takes them from the sites only then (desk-over {keys} below).
 //   28 December 2026 (tcabove.py): when the Desk's hello names "over-1228" (it shows its popups over the Web window in a
 //       window of their own, asking first), this script tells the background, so Ctrl+` in the Web window no longer
 //       hides it: the Desk decides (a popup over it, or another app). Told at every hello, so a Desk without it is told
-//       false.
+//       false. The same message says whether the hello named "keys-1228" ({keys}), for the Web window's Alt keys.
 // A message counts only when it comes from this window (event.source) and from the Desk's origin (event.origin).
 // Written with AI assistance (Claude).
 (() => {
   const OPEN_LINK_MS = 2000;   // how long the Desk has to answer an open-link
-  const CTRL_WORDS = ['app-next', 'ctrl-up', 'left', 'right', 'up', 'down', 'enter', 'cancel'];   // 28 December 2026
+  // 28 December 2026 (commands, home: Alt+Space, Alt+Home in the Web window)
+  const CTRL_WORDS = ['app-next', 'ctrl-up', 'left', 'right', 'up', 'down', 'enter', 'cancel', 'commands', 'home'];
   let can = null;              // what the Desk announced in its hello; null before it
   const waiting = [];          // open-link answers awaited, oldest first
   const post = (msg) => window.postMessage(Object.assign({source: 'thinclient'}, msg), location.origin);
@@ -58,7 +61,8 @@
     if (d.type === 'hello' && Array.isArray(d.can)) {
       can = d.can.filter((x) => typeof x === 'string').slice(0, 50);
       chrome.runtime.sendMessage({type: 'desk-can', words: can.includes('keys-1228')}, () => void chrome.runtime.lastError);
-      chrome.runtime.sendMessage({type: 'desk-over', on: can.includes('over-1228')}, () => void chrome.runtime.lastError);
+      chrome.runtime.sendMessage({type: 'desk-over', on: can.includes('over-1228'), keys: can.includes('keys-1228')},
+                                 () => void chrome.runtime.lastError);
     } else if (d.type === 'open-link' && typeof d.ok === 'boolean') {
       const answer = waiting.shift();
       if (answer) answer(d.ok, true);

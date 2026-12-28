@@ -10,7 +10,13 @@ Only a name and light or dark travel, never a value. A name is a short word of s
 pages' own list (an unknown one gives the default there). thinclient-web-ctl forgets the look at the Desk's sign-out
 ("end") and at every kiosk start or wipe, drops a look that was on its way then, and never writes one into a Web session
 of another Work session, so before the sign-in and after the sign-out the default counts; its own idle
-end of the Web window keeps it, because the person is still signed in. Written with AI assistance (Claude).
+end of the Web window keeps it, because the person is still signed in.
+
+28 December 2026 (P198, Alt+Space and Alt+Home in the Web window): desk.json in the same folder says whether the
+Desk's page takes the keys of 28 December ({"keys": true}: its hello named "keys-1228"); thinclient-web-ctl writes it
+when the Desk says so and when a Web session is made, and thinclient-web-bt-host gives it with the look ("keys"), so
+the Web extension's keys.js stops those two keys from reaching a site only when the Desk will act on them. Gone
+with the session; false until the Desk says so. Written with AI assistance (Claude).
 """
 import json
 import os
@@ -19,6 +25,7 @@ import secrets
 import stat
 
 LOOK_FILE = 'look.json'
+DESK_FILE = 'desk.json'      # 28 December 2026: whether the Desk takes the keys of 28 December
 NAME = re.compile(r'^[a-z]{1,20}$')
 FILE_MAX = 256
 
@@ -40,11 +47,21 @@ def write(folder, look, owner=None):
         except FileNotFoundError:
             pass
         return
+    _put(path, {'colour': look['colour'], 'dark': look['dark']}, owner)
+
+
+def write_desk(folder, keys, owner=None):
+    """28 December 2026: thinclient-web-ctl: whether the Desk takes the keys of 28 December, into the runtime folder."""
+    _put(os.path.join(folder, DESK_FILE), {'keys': keys is True}, owner)
+
+
+def _put(path, data, owner):
+    """A new file moved in place, never over a link; `owner` (uid, gid): the Web user reads it."""
     tmp = f'{path}.{secrets.token_hex(6)}.new'
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_NOFOLLOW', 0), 0o644)
     try:
         with os.fdopen(fd, 'w', encoding='utf-8') as handle:
-            json.dump({'colour': look['colour'], 'dark': look['dark']}, handle)
+            json.dump(data, handle)
             if owner is not None and hasattr(os, 'fchown'):
                 os.fchown(handle.fileno(), owner[0], owner[1])
         os.replace(tmp, path)
@@ -58,11 +75,24 @@ def write(folder, look, owner=None):
 
 def read(folder):
     """thinclient-web-bt-host: the look, or None (none written, not ours, or not of the agreed shape)."""
+    got = _get(folder, LOOK_FILE)
+    return clean(got.get('colour'), got.get('dark')) if isinstance(got, dict) else None
+
+
+def read_desk(folder):
+    """28 December 2026: thinclient-web-bt-host: True only when desk.json says the Desk takes the keys of 28
+    December."""
+    got = _get(folder, DESK_FILE)
+    return isinstance(got, dict) and got.get('keys') is True
+
+
+def _get(folder, name):
+    """The file's JSON, or None (none written, not a plain file, too long, or not JSON)."""
     if not folder:
         return None
     flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
     try:
-        fd = os.open(os.path.join(folder, LOOK_FILE), flags)
+        fd = os.open(os.path.join(folder, name), flags)
     except OSError:
         return None
     try:
@@ -71,7 +101,6 @@ def read(folder):
     finally:
         os.close(fd)
     try:
-        got = json.loads(data.decode('utf-8'))
+        return json.loads(data.decode('utf-8'))
     except (UnicodeDecodeError, ValueError):
         return None
-    return clean(got.get('colour'), got.get('dark')) if isinstance(got, dict) else None

@@ -9,6 +9,9 @@ picture B"; the Windows client's CONTRACT lines 1 and 2 of that day).
   the Web window reaches the Desk at once as "app-next".
 - Meanwhile the arrows, Enter and Esc with Ctrl held become the words left, right, up, down, enter, cancel, only while
   the Desk says it takes them ("keys-1228" in its hello); the image announces "keys-1228" in tc-info's can.
+- Alt+Space and Alt+Home in the Web window reach the Desk as "commands" and "home", only while the Desk takes them
+  (desk-over {keys} -> thinclient-web-ctl -> desk.json -> the Web extension), by the strip's ninth title word; for
+  "commands" the Web window is hidden first unless the Desk shows its popups over it ("over-1228").
 Chromium is not run: the image's own files are run in Node against small fakes. Written with AI assistance (Claude).
 """
 import io
@@ -16,6 +19,7 @@ import json
 import shutil
 import subprocess
 import sys
+import os
 import tempfile
 import threading
 import unittest
@@ -25,6 +29,8 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_thinclient_sway as sw  # noqa: E402  (its fake sway)
 import test_thinclient_web as web  # noqa: E402  (its fakes and the image's modules)
+
+import tclook  # noqa: E402
 
 RFS = web.RFS
 WEBEXT = RFS / 'usr/share/thinclient/web-extension'
@@ -46,7 +52,7 @@ def node(script, *args):
 # A window with keydown / keyup / blur listeners, a tiny DOM for the popup, and chrome.runtime.
 PAGE_HARNESS = r"""
 const fs = require('fs'), vm = require('vm');
-const [script, top, own, height, stepsJson] = process.argv.slice(2);
+const [script, top, own, height, stepsJson, deskOn] = process.argv.slice(2);
 const sent = [], on = {keydown: [], keyup: [], blur: []}, heard = [];
 let doc = null;
 class El {
@@ -66,7 +72,8 @@ doc.documentElement = doc.body;
 const before = new El('input'); doc.body.append(before); doc.activeElement = before;
 const window = {addEventListener: (t, f) => { if (on[t]) on[t].push(f); }, innerHeight: Number(height || 800)};
 if (top === '1') window.top = window;
-const chrome = {runtime: {id: 'x', lastError: undefined, sendMessage: (m, cb) => { sent.push(m); cb && cb(); },
+const chrome = {runtime: {id: 'x', lastError: undefined,
+  sendMessage: (m, cb) => { sent.push(m); cb && cb(m.cmd === 'desk-words' ? {on: deskOn === '1'} : undefined); },
   onMessage: {addListener: (f) => heard.push(f)}},
   tabs: {getCurrent: (cb) => cb({id: 5})}};
 vm.runInNewContext(fs.readFileSync(script, 'utf8'), {window, chrome, document: doc,
@@ -82,7 +89,8 @@ for (const s of JSON.parse(stepsJson || '[]')) {
   const r = vm.runInNewContext(s, {key, tell, blur: () => on.blur.forEach((f) => f({})), host, box, doc, before});
   out.steps.push(r === undefined ? null : r);
 }
-out.sent = sent;
+out.sent = sent.filter((m) => m.cmd !== 'desk-words');
+out.asked = sent.length - out.sent.length;
 console.log(JSON.stringify(out));
 """
 
@@ -91,9 +99,30 @@ console.log(JSON.stringify(out));
 class WebKeys(unittest.TestCase):
     """keys.js in a Web window."""
 
-    def page(self, *steps, top=False, own=False, height=800):
+    def page(self, *steps, top=False, own=False, height=800, desk=False):
         return node(PAGE_HARNESS, str(WEBEXT / 'keys.js'), '1' if top else '0', '1' if own else '0', str(height),
-                    json.dumps(list(steps)))
+                    json.dumps(list(steps)), '1' if desk else '0')
+
+    ALT_KEYS = ("key('keydown', {altKey: true, key: ' ', code: 'Space'})",
+                "key('keydown', {altKey: true, key: ' ', code: 'Space', repeat: true})",   # held: once
+                "key('keydown', {altKey: true, key: 'Home', code: 'Home'})",
+                "key('keydown', {altKey: true, shiftKey: true, key: 'Home', code: 'Home'})",
+                "key('keydown', {altKey: true, ctrlKey: true, key: ' ', code: 'Space'})",
+                "key('keydown', {altKey: true, metaKey: true, key: ' ', code: 'Space'})",
+                "key('keydown', {key: ' ', code: 'Space'})",
+                "key('keydown', {isTrusted: false, altKey: true, key: ' ', code: 'Space'})",
+                "key('keydown', {altKey: true, key: 'End', code: 'End'})")
+
+    def test_alt_space_and_alt_home_go_to_a_desk_that_takes_them(self):
+        out = self.page(*self.ALT_KEYS, desk=True)
+        self.assertEqual(out['asked'], 1)                   # asked when the page loads (and at every focus)
+        self.assertEqual(out['steps'], [2, 2, 2, 0, 0, 0, 0, 0, 0])
+        self.assertEqual(out['sent'], [{'cmd': 'desk-word', 'word': 'commands'}, {'cmd': 'desk-word', 'word': 'home'}])
+
+    def test_without_the_desk_taking_them_they_stay_the_pages(self):
+        out = self.page(*self.ALT_KEYS)
+        self.assertEqual(out['steps'], [0] * 9)
+        self.assertEqual(out['sent'], [])
 
     def test_ctrl_tab_opens_the_popup_and_the_release_and_moves_are_told(self):
         out = self.page("key('keydown', {ctrlKey: true, key: 'Tab', code: 'Tab'})",
@@ -244,7 +273,15 @@ class TabsPopup(unittest.TestCase):
         self.assertIn("if (typeof importScripts === 'function') importScripts('tabswitch.js');", background)
         self.assertIn("else if (msg.cmd === 'ctrl-up') { st.up = (st.up || 0) + 1; save(); }", background)
         tabs = (WEBEXT / 'tabs.js').read_text(encoding='utf-8')
-        self.assertIn("${both ? '-' : addr} ${up}`", tabs)
+        self.assertIn("${both ? '-' : addr} ${up} ${word}`", tabs)
+
+    def test_the_background_counts_alt_keys_only_while_the_desk_takes_them(self):
+        background = (WEBEXT / 'background.js').read_text(encoding='utf-8')
+        self.assertIn("if (a && a.type === 'look') deskWords = a.keys === true;", background)
+        self.assertIn("else if (msg.cmd === 'desk-word' && deskWords && (msg.word === 'commands' || msg.word === 'home'))",
+                      background)
+        self.assertIn("if (msg.cmd === 'desk-words') {", background)
+        self.assertIn("reply({on: deskWords});", background)
 
 
 class StripTitleRelease(unittest.TestCase):
@@ -284,6 +321,28 @@ class StripTitleRelease(unittest.TestCase):
         self.sway.reset_tabs()
         self.assertEqual((self.sway.up_seq, self.sway.up_wanted), (None, False))
 
+    def test_the_ninth_word_hands_each_alt_key_once_and_not_the_start_value(self):
+        words = []
+        self.sway.on_word = words.append
+        self.sway.shown = True
+        self.fake.answers[tcwindow.GET_TREE] = sw.tree(tiled=[sw.view(5, sw.DESK_PID, 'chrome-desk')],
+                                                       floating=[sw.view(7, sw.WEB_PID, self.STRIP)])
+        self.fake.events = [{'change': 'new', 'container': {'id': 7, 'pid': sw.WEB_PID, 'app_id': self.STRIP,
+                                                            'name': ''}},
+                            self.title('tcweb-tabs - 40 - - - - - 2:home'),     # the start value: nothing
+                            self.title('tcweb-tabs - 40 - - - - - 3:commands'),
+                            self.title('tcweb-tabs - 40 - - - - - 3:commands'),  # the same: nothing
+                            self.title('tcweb-tabs - 40 - - - - - 4:home'),
+                            self.title('tcweb-tabs - 40 - - - - - 5:paste')]     # not a word: the title is not ours
+        self.sway.watch(sw.WEB_UID, sw.KIOSK_UID, self.fake.stop, retry_seconds=0)
+        self.assertEqual(words, ['commands', 'home'])
+        self.assertEqual(self.calls, [])
+        self.assertRegex('tcweb-tabs tax 40 tax:3 - 12 - 9 7:home', tcwindow.STRIP_TITLE)
+        self.assertRegex('tcweb-tabs tax 40 tax:3 - 12 - 9 -', tcwindow.STRIP_TITLE)
+        self.assertNotRegex('tcweb-tabs tax 40 tax:3 - 12 - 9 7:home x', tcwindow.STRIP_TITLE)
+        self.sway.reset_tabs()
+        self.assertEqual((self.sway.word_seq, self.sway.word_wanted), (None, None))
+
 
 class FakeSock:
     def __init__(self):
@@ -319,10 +378,83 @@ class WebCtlKeys(web.CtlCase):
         self.assertEqual(self.ctl.keys.listeners, [])
         self.assertEqual(self.ctl.status()['switched'], 1)
 
+    def listen(self):
+        sock, stop = FakeSock(), threading.Event()
+        listener = threading.Thread(target=self.ctl.keys.listen, args=(sock, stop))
+        listener.start()
+        for _ in range(200):
+            if self.ctl.keys.listeners:
+                break
+            threading.Event().wait(0.01)
+        return sock, stop, listener
+
+    def desk_over(self, on, keys):
+        self.ctl.dispatch(self.system.kiosk.pw_uid, {'verb': 'desk-over', 'args': {'on': on, 'keys': keys}}, None)
+
+    def test_alt_space_hides_the_web_window_unless_the_desk_shows_its_popups_over_it(self):
+        sock, stop, listener = self.listen()
+        self.assertFalse(self.window.on_word('commands'))   # no Web browser: nothing
+        self.kiosk('show')
+        self.assertEqual(self.window.front, 'web')
+        self.assertTrue(self.window.on_word('commands'))   # a Desk without "over-1228": the command box shows
+        self.assertEqual((self.window.front, self.ctl.status()['switched']), ('desk', 0))   # hidden, switched stays
+        self.kiosk('show')
+        self.desk_over(True, True)
+        self.assertTrue(self.window.on_word('commands'))   # the Desk asks for its popup over the Web window
+        self.assertEqual((self.window.front, self.ctl.status()['switched']), ('web', 0))    # not hidden, not raised
+        self.assertTrue(self.window.on_word('home'))       # the Desk hides the Web window itself (/web/hide)
+        self.assertEqual((self.window.front, self.ctl.status()['switched']), ('web', 0))    # not hidden, not raised
+        self.desk_over(False, True)
+        self.assertTrue(self.window.on_word('home'))       # also without "over-1228": never hidden here
+        self.assertEqual((self.window.front, self.ctl.status()['switched']), ('web', 0))
+        self.assertFalse(self.window.on_word('paste'))
+        for _ in range(200):
+            if len(sock.lines) >= 4:
+                break
+            threading.Event().wait(0.01)
+        stop.set()
+        listener.join(5)
+        self.assertEqual(sock.lines, [{'type': 'key', 'key': 'commands'}, {'type': 'key', 'key': 'commands'},
+                                      {'type': 'key', 'key': 'home'}, {'type': 'key', 'key': 'home'}])
+        self.assertEqual(self.ctl.status()['switched'], 0)
+
+    def test_the_desk_taking_alt_keys_is_written_for_the_web_window(self):
+        run = Path(self.tmp.name) / 'session' / 'run'
+        self.desk_over(False, True)                         # before any Web session: kept for the next one
+        self.assertTrue(self.ctl.desk_words)
+        self.kiosk('show')
+        self.assertTrue(tclook.read_desk(str(run)))
+        self.desk_over(True, False)
+        self.assertFalse(tclook.read_desk(str(run)))
+        self.desk_over(True, 'yes')
+        self.assertFalse(self.ctl.desk_words)
+        self.desk_over(True, True)
+        self.ctl.dispatch(0, {'verb': 'kiosk-start', 'args': {}}, None)
+        self.assertFalse(self.ctl.desk_words, 'a new Desk page says it again')
+
     def test_the_socket_holds_a_keys_listener_open(self):
         source = (RFS / 'usr/local/sbin/thinclient-web-ctl').read_text(encoding='utf-8')
         self.assertIn("if header.get('verb') == 'keys':", source)
         self.assertIn('ctl.keys.listen(self.request)', source)
+
+
+class DeskFile(unittest.TestCase):
+    """tclook: desk.json, and the Web window's helper giving it with the look."""
+
+    def test_written_read_and_given_with_the_look(self):
+        host = web.load('tc_webbt_keys_1228', RFS / 'usr/local/sbin/thinclient-web-bt-host')
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertFalse(tclook.read_desk(folder))
+            tclook.write_desk(folder, True)
+            self.assertTrue(tclook.read_desk(folder))
+            self.assertEqual(host.look(folder), {'type': 'look', 'colour': '', 'dark': False, 'keys': True})
+            tclook.write_desk(folder, 'yes')
+            self.assertFalse(tclook.read_desk(folder))
+            Path(folder, tclook.DESK_FILE).write_text('{"keys": 1}', encoding='utf-8')
+            self.assertFalse(tclook.read_desk(folder))
+            Path(folder, tclook.DESK_FILE).write_text('x' * 300, encoding='utf-8')
+            self.assertFalse(tclook.read_desk(folder))
+            self.assertEqual(sorted(os.listdir(folder)), [tclook.DESK_FILE])
 
 
 class ConsentHostKeys(unittest.TestCase):
@@ -333,10 +465,20 @@ class ConsentHostKeys(unittest.TestCase):
 
     def test_only_the_agreed_keys_pass(self):
         lines = [b'{"type": "key", "key": "app-next"}\n', b'{"type": "ping"}\n', b'{"type": "key", "key": "enter"}\n',
-                 b'not json\n', b'{"type": "key", "key": "ctrl-up"}\n']
+                 b'not json\n', b'{"type": "key", "key": "ctrl-up"}\n', b'{"type": "key", "key": "commands"}\n',
+                 b'{"type": "key", "key": "home"}\n']
         self.assertEqual([consent_host.desk_key(x) for x in lines],
                          [{'type': 'desk-key', 'key': 'app-next'}, None, None, None,
-                          {'type': 'desk-key', 'key': 'ctrl-up'}])
+                          {'type': 'desk-key', 'key': 'ctrl-up'}, {'type': 'desk-key', 'key': 'commands'},
+                          {'type': 'desk-key', 'key': 'home'}])
+
+    def test_the_desk_taking_alt_keys_goes_to_thinclient_web_ctl(self):
+        calls = []
+        self.assertTrue(consent_host.desk_over({'type': 'desk-over', 'on': False, 'keys': True},
+                                               lambda v, a: calls.append((v, a))))
+        self.assertTrue(consent_host.desk_over({'type': 'desk-over', 'on': True, 'keys': 'yes'},
+                                               lambda v, a: calls.append((v, a))))
+        self.assertEqual(calls, [('desk-over', {'on': False, 'keys': True}), ('desk-over', {'on': True, 'keys': False})])
 
     def test_it_listens_to_thinclient_web_ctl(self):
         sent, got = [], []
@@ -429,7 +571,8 @@ vm.runInNewContext(fs.readFileSync(script, 'utf8'), {window, chrome, location: {
 const desk = (d) => fromPage.forEach((f) => f({source: window, origin: 'https://desk.example.com', data: Object.assign({source: 'desk'}, d)}));
 const bg = (m) => fromBg.forEach((f) => f(Object.assign({origin: 'https://desk.example.com'}, m), {id: 'x'}, () => {}));
 for (const s of JSON.parse(stepsJson)) vm.runInNewContext(s, {desk, bg});
-console.log(JSON.stringify({posted: posted.filter((m) => m.type === 'key'), toBg: toBg.filter((m) => m.type === 'desk-can')}));
+console.log(JSON.stringify({posted: posted.filter((m) => m.type === 'key'), toBg: toBg.filter((m) => m.type === 'desk-can'),
+  over: toBg.filter((m) => m.type === 'desk-over')}));
 """
 
 
@@ -497,6 +640,20 @@ class KioskKeys(unittest.TestCase):
         self.assertEqual(after['posted'], [{'source': 'thinclient', 'type': 'key', 'key': 'ctrl-up'},
                                            {'source': 'thinclient', 'type': 'key', 'key': 'left'}])
         self.assertEqual(after['toBg'], [{'type': 'desk-can', 'words': True}])
+
+    def test_alt_keys_of_the_web_window_reach_a_desk_that_takes_them(self):
+        out = self.bg("web('commands')", "web('home')", "page({type: 'ctrl-words', what: 'word', word: 'left'})")
+        origin, top = 'https://desk.example.com', {'frameId': 0}
+        self.assertEqual(out['desk'], [[1, 'commands', origin, top], [1, 'home', origin, top]])
+        self.assertEqual(out['armed'], [])                  # nothing is taken from the pages for them
+        before = self.link("desk({type: 'hello', can: ['over-1228']})", "bg({type: 'desk-key', key: 'commands'})")
+        self.assertEqual(before['posted'], [])
+        self.assertEqual(before['over'], [{'type': 'desk-over', 'on': True, 'keys': False}])
+        after = self.link("desk({type: 'hello', can: ['keys-1228']})", "bg({type: 'desk-key', key: 'commands'})",
+                          "bg({type: 'desk-key', key: 'home'})")
+        self.assertEqual(after['posted'], [{'source': 'thinclient', 'type': 'key', 'key': 'commands'},
+                                           {'source': 'thinclient', 'type': 'key', 'key': 'home'}])
+        self.assertEqual(after['over'], [{'type': 'desk-over', 'on': False, 'keys': True}])
 
     def test_desk_keys_runs_in_every_frame_at_document_start(self):
         manifest = json.loads((CONSENT / 'manifest.json').read_text(encoding='utf-8'))

@@ -20,6 +20,13 @@
 //   gets the keyboard with Ctrl still held, and the Desk page goes on with its rotation there. A held key (repeat) asks
 //   once. Ctrl+Shift+` and Alt+Tab are not taken. When Ctrl is let go here before the Web window is hidden (a quick
 //   press), the release asks for "ctrl-up" (the title's eighth word), once, so the Desk still hears it (28 December 2026).
+// - Alt+Space and Alt+Home (28 December 2026, the agreed list; the same words as the Windows client): only when the
+//   Desk's page takes the keys of 28 December (its hello named "keys-1228"; the background learns it from
+//   thinclient-web-ctl through the native helper, desk.json): the key is kept from the site and asked for as
+//   "desk-word" "commands" (the Desk's command box) or "home" (the Desk's home page), which the strip's title
+//   carries to thinclient-web-ctl (its ninth word) and so to the Desk. A held key asks once. Without it they stay
+//   the page's, as before. Only with Alt alone (no Ctrl, Shift or the Windows key), by the key's place
+//   (KeyboardEvent.code).
 // Chromium gives keys to the page first in an app window (--app), and every Web window is one; the key is taken here,
 // before the site's own script sees it. Only a real key press counts (isTrusted). F5 and Ctrl+R are never taken: a
 // site can be reloaded.
@@ -30,6 +37,18 @@
 (() => {
   const ask = (msg) => { try { chrome.runtime.sendMessage(msg, () => void chrome.runtime.lastError); } catch (e) { /* reloaded */ } };
   const MOVES = {ArrowLeft: 'left', ArrowUp: 'up', ArrowRight: 'right', ArrowDown: 'down', Enter: 'enter', Escape: 'cancel'};
+  const ALT_WORDS = {Space: 'commands', Home: 'home'};   // 28 December 2026: Alt+Space, Alt+Home, for the Desk
+  let deskWords = false;   // the Desk takes Alt+Space and Alt+Home (the background says; asked again at every focus)
+  const learn = () => {
+    try {
+      chrome.runtime.sendMessage({cmd: 'desk-words'}, (r) => {
+        void chrome.runtime.lastError;
+        deskWords = !!r && r.on === true;
+      });
+    } catch (e) { /* reloaded */ }
+  };
+  learn();
+  window.addEventListener('focus', learn);
   let appHeld = false;    // Ctrl+` was pressed in this frame and Ctrl is not up yet
   let tabHeld = false;    // Ctrl+Tab was pressed in this frame and Ctrl is not up yet
   let pop = null;         // the tabs popup, while this frame draws it
@@ -45,6 +64,11 @@
       return;
     }
     if (tabHeld && e.ctrlKey && MOVES[e.key]) { stop(e); ask({cmd: 'tab-move', key: MOVES[e.key]}); return; }
+    if (deskWords && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && ALT_WORDS[e.code]) {
+      stop(e);
+      if (!e.repeat) ask({cmd: 'desk-word', word: ALT_WORDS[e.code]});
+      return;
+    }
     if (!e.ctrlKey || e.altKey || e.metaKey) return;
     if (!e.shiftKey && e.code === 'Backquote') {
       stop(e);

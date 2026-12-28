@@ -276,9 +276,9 @@ class Helpers(unittest.TestCase):
     def test_the_web_helper_reads_the_look(self):
         host = web.load('tc_webbt_look', RFS / 'usr/local/sbin/thinclient-web-bt-host')
         with tempfile.TemporaryDirectory() as folder:
-            self.assertEqual(host.look(folder), {'type': 'look', 'colour': '', 'dark': False})
+            self.assertEqual(host.look(folder), {'type': 'look', 'colour': '', 'dark': False, 'keys': False})
             tclook.write(folder, {'colour': 'ocean', 'dark': True})
-            self.assertEqual(host.look(folder), {'type': 'look', 'colour': 'ocean', 'dark': True})
+            self.assertEqual(host.look(folder), {'type': 'look', 'colour': 'ocean', 'dark': True, 'keys': False})
 
     def test_the_consent_helper_hands_it_to_the_web_app(self):
         host = web.load('tc_consent_look', RFS / 'usr/local/sbin/thinclient-consent-host')

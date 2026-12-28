@@ -13,7 +13,9 @@
 // The + at the end of the row opens such a tab; while it has no window of its own, this page draws its address box, or
 // our page for a refused address (blocked.js), below the row. ACTIVE may be "+N".
 // 28 December 2026: then UP: how many times Ctrl was let go in a Web window after Ctrl+` (keys.js), or "-":
-// thinclient-web-ctl tells the Desk once per new number.
+// thinclient-web-ctl tells the Desk once per new number. Then WORD: "SEQ:commands" (Alt+Space) or "SEQ:home"
+// (Alt+Home), the last of those keys pressed in a Web window while the Desk takes them (keys.js), or "-":
+// thinclient-web-ctl tells the Desk the word once per new SEQ.
 // tcwindow believes this title only from this window (found by its app id, which a site cannot take).
 // Written with AI assistance (Claude).
 (() => {
@@ -56,7 +58,9 @@
     // Desk address is asked for (both are cleared after a few seconds)
     const both = desk.length + addr.length > TITLE_LONG_MAX;
     const up = Number.isInteger(st.up) && st.up > 0 ? String(st.up) : '-';   // Ctrl let go after Ctrl+` (28 Dec 2026)
-    const text = `tcweb-tabs ${st.active || '-'} ${h} ${open} ${desk} ${sw} ${both ? '-' : addr} ${up}`;
+    const word = st.word && Number.isInteger(st.word.seq) && (st.word.word === 'commands' || st.word.word === 'home')
+      ? `${st.word.seq}:${st.word.word}` : '-';                               // Alt+Space, Alt+Home (28 Dec 2026)
+    const text = `tcweb-tabs ${st.active || '-'} ${h} ${open} ${desk} ${sw} ${both ? '-' : addr} ${up} ${word}`;
     if (document.title !== text) document.title = text;
   }
 

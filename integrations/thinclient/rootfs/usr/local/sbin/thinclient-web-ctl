@@ -51,7 +51,11 @@ handover folder and the internet. This service owns everything around it:
   "app-next", and Ctrl let go in a Web window after it (before the window was hidden) as "ctrl-up". They go to every
   listener of the request "keys" (thinclient-consent-host, the kiosk user's helper of our consent extension, which hands
   them to the Desk's own page), one JSON line each, {"type": "key", "key": ...}, and {"type": "ping"} every
-  KEYS_PING_SECONDS so a listener that is gone is found; nothing is kept for a listener that comes later;
+  KEYS_PING_SECONDS so a listener that is gone is found; nothing is kept for a listener that comes later. Alt+Space
+  and Alt+Home in a Web window (keys.js, only when the Desk's hello named "keys-1228", which the request "desk-over"
+  {keys} says and desk.json in the Web browser's runtime folder tells the Web extension) go the same way as "commands"
+  (the Desk's command box: the Web window is hidden first unless the Desk's hello named "over-1228") and "home" (the
+  Desk hides the Web window itself and shows its home page);
 - the end: the Desk's sign-out, idle (no input in the Web window for web.idle_minutes), the Web browser ending by
   itself (its last window closed), and every kiosk start. There is no Close button (owner, 12 December 2026).
 
@@ -113,7 +117,7 @@ ASK_END_TOTAL = 15          # the sign-out's last round of asks in all (tcweb.Cl
 SEAT_SECONDS_MAX = 600      # the idle hook says how long the seat had been idle already (swayidle's timeout)
 KEYS_PING_SECONDS = 20      # 28 December 2026: a line to every "keys" listener at least this often
 KEYS_LISTENERS_MAX = 4      # more listeners than this: the oldest is let go (one consent helper per kiosk browser)
-CTRL_WORDS = ('app-next', 'ctrl-up')     # what the Web windows tell the Desk (CONTRACT section 9 words)
+CTRL_WORDS = ('app-next', 'ctrl-up', 'commands', 'home')     # what the Web windows tell the Desk (CONTRACT section 9)
 ROOT_ONLY = {'kiosk-start', 'wipe'}
 O_NOFOLLOW = getattr(os, 'O_NOFOLLOW', 0)
 O_NONBLOCK = getattr(os, 'O_NONBLOCK', 0)
@@ -466,6 +470,7 @@ class Ctl:
         # 28 December 2026: Ctrl let go in a Web window after Ctrl+`, and the press itself, told to the Desk at once
         self.keys = DeskKeys()
         self.window.on_ctrl_up = self.ctrl_up
+        self.window.on_word = self.desk_word     # 28 December 2026: Alt+Space, Alt+Home in a Web window
         self.desk_origin = desk_origin
         self.blocked = tcblocked.Reporter(threading.Lock())    # P374: what a site's page needed and was refused
         self.asker = tcask.Asker(log)   # 27 December 2026: "Ask admin to allow"
@@ -495,6 +500,9 @@ class Ctl:
         # in a Web window leaves the Web window shown and the Desk decides; False until the Desk says so, and at every
         # kiosk start
         self.desk_over = False
+        # whether the Desk's page takes the keys of 28 December (its hello named "keys-1228"): then keys.js keeps
+        # Alt+Space and Alt+Home from the sites and hands them to the Desk; False until the Desk says so (desk.json)
+        self.desk_words = False
 
     def _reset(self):
         self.ledger = {}            # id -> {'name', 'ino', 'mtime_ns', 'kind' ('in' or 'download'), 'size', 'time',
@@ -527,6 +535,7 @@ class Ctl:
             if self.look is not None and self.work_session()[0] != self.look_session:
                 self.look, self.look_session = None, ''     # another Work session, or none: the default
             self._write_look()
+        self._write_desk()              # 28 December 2026: whether the Desk takes Alt+Space and Alt+Home
         # The Web browser's Wayland socket (with its security context) is made here, in a folder only root writes and
         # only the Web user's group reads.
         wl = os.path.join(self.session, 'wayland')
@@ -581,6 +590,17 @@ class Ctl:
             tclook.write(run, self.look, (self.web_uid, self.web_gid))
         except OSError as exc:
             log(f'the colour for the Web window was not written: {type(exc).__name__}')
+
+    def _write_desk(self):
+        """28 December 2026: desk.json in the Web browser's runtime folder (tclook.py): whether the Desk takes the keys
+        of 28 December. No Web session: the next one gets it when it is made."""
+        run = os.path.join(self.session, 'run')
+        if not os.path.isdir(run):
+            return
+        try:
+            tclook.write_desk(run, self.desk_words, (self.web_uid, self.web_gid))
+        except OSError as exc:
+            log(f"the Desk's keys for the Web window were not written: {type(exc).__name__}")
 
     def _own(self, path, uid, gid, mode):
         if hasattr(os, 'chown') and uid is not None:
@@ -856,6 +876,22 @@ class Ctl:
         self.keys.tell('ctrl-up')
         return True
 
+    def desk_word(self, word):
+        """28 December 2026: Alt+Space ("commands") or Alt+Home ("home") in a Web window (keys.js, through the strip's
+        title, only when the Desk takes them): told to the Desk. For "commands" the Web window is hidden first, so the
+        Desk's command box shows, unless the Desk shows its popups over the Web window itself ("over-1228"); for "home"
+        the Desk hides the Web window itself (/web/hide) and shows its home page."""
+        if word not in ('commands', 'home'):
+            return False
+        with self.lock:
+            if not self.browser:
+                return False
+            if word == 'commands' and not self.desk_over:
+                self.window.show_desk()
+        self.keys.tell(word)
+        log(f'keys: {word} in the Web window: told to the Desk')
+        return True
+
     def show(self, site=None, top=None):
         """The Desk's "Web" button or a site in its menu: start the Web browser (on the tab strip, with the site as its
         first tab) if it is not running; if it is, bring the site's tab to the front, or open it as a new tab (P257);
@@ -1063,6 +1099,10 @@ class Ctl:
             return self.over(args.get('on'), args.get('box')), None
         if verb == 'desk-over':     # 28 December 2026: the Desk's hello named "over-1228" (or not)
             self.desk_over = args.get('on') is True
+            keys = args.get('keys') is True     # and "keys-1228": Alt+Space and Alt+Home in the Web window
+            if keys != self.desk_words:
+                self.desk_words = keys
+                self._write_desk()
             return {}, None
         if verb == 'seat':
             return self.seat(args.get('idle'), args.get('seconds', 0)), None
@@ -1073,6 +1113,7 @@ class Ctl:
             if verb == 'kiosk-start':
                 self.mark.forget()
                 self.desk_over = False      # a new Desk page says it again
+                self.desk_words = False
             self.wipe()
             if verb == 'kiosk-start':
                 self.rotate_token()

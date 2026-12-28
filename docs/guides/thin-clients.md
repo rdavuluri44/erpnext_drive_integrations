@@ -6701,6 +6701,12 @@ Desk popups shown over the Web window without the screen going to the Desk are b
 | Letting go of Ctrl | Opens the marked tab |
 | A click on a tab in the popup / beside it | Opens that tab / closes the popup; nothing changes |
 | Ctrl+\` | As before: the Web window goes away and the Desk's apps popup takes over |
+| Alt+Space | The Desk's command box (the Windows client's word `commands`). The website does not get the key. For a Desk that shows its popups over the Web window (`over-1228`) the Web window stays and the Desk opens its box over it; otherwise the Web window goes away first, so the box shows |
+| Alt+Home | The Desk's home page (word `home`). The website does not get the key; the Desk hides the Web window itself |
+
+Alt+Space and Alt+Home are taken from the websites only while the Desk's page says it takes the keys of 28 December
+(`keys-1228`); with a Desk page that does not, they stay the website's, as before. Alt with Ctrl, Shift or the Windows
+key is not taken.
 
 A tab is named as the row of tabs names it: the site's name from the administrator's list; a + tab by its page's host,
 or "New tab" while it has none (both texts are the row's, from 27 December 2026). Never the website's own title. The
@@ -6722,6 +6728,7 @@ the Desk as words and no page sees them. A Desk page that does not say so gets t
 | ctrl-up once per release after an app or tab key, whatever page had the keyboard; the Desk's own 5-second fallback stays as a net | CONTRACT line 1 (28 December 2026) |
 | left, right, up, down, enter, cancel for those keys with Ctrl held, from the press until ctrl-up | CONTRACT line 2 (28 December 2026) |
 | Only for a Desk that says "keys-1228" in its hello; the image says "keys-1228" in tc-info's can | The Desk page ships before the image (coordinator, 28 December 2026) |
+| Alt+Space -> `commands`, Alt+Home -> `home`, on the same path as Ctrl+\` and only after the Desk named `keys-1228`; the thin client hides the Web window for `commands` only when the Desk did not name `over-1228`, never for `home` (the Desk hides it over `/web/hide`) | Coordinator, 28 December 2026 (the agreed list; the Windows client uses the same words) |
 
 **Code.**
 - The tabs popup: `web-extension/keys.js` (the keys in every Web window and frame, `tab-key`, `tab-move`, `tab-up`,
@@ -6740,12 +6747,27 @@ the Desk as words and no page sees them. A Desk page that does not say so gets t
   `keys`: one JSON line per key, a ping every `KEYS_PING_SECONDS` 20, at most `KEYS_LISTENERS_MAX` 4 listeners) ->
   `thinclient-consent-host` (`keys_from_web`, retried every `KEYS_RETRY_SECONDS` 5; `desk-key`; `CAN` has `keys-1228`)
   -> the consent extension -> the Desk.
+- Alt+Space and Alt+Home from the Web window: the Desk's hello -> `desk-link.js` `desk-over` `{on, keys}` (`keys`: the
+  hello named `keys-1228`) -> `consent-extension/background.js` -> `thinclient-consent-host` (`desk_over`) ->
+  `thinclient-web-ctl` (the request `desk-over`: `desk_over`, `desk_words`; `desk.json` in the Web browser's runtime
+  folder, `tclook.write_desk`, written when it changes and when a Web session is made; false again at every kiosk start)
+  -> `thinclient-web-bt-host` (the `look` answer carries `keys`, `tclook.read_desk`) -> `web-extension/background.js`
+  (`deskWords`, read with the look at the worker's start, at most once a minute and when our page comes to the front;
+  `desk-words` answers `keys.js`, which asks when a page loads and at every focus). The key: `keys.js` (`ALT_WORDS`,
+  `desk-word`) -> `background.js` `st.word` {seq, word} -> the strip's ninth title word `SEQ:commands` / `SEQ:home`
+  (`tabs.js`) -> `tcwindow.py` (`take_word`, `on_word`; the first value seen is only the start) ->
+  `thinclient-web-ctl` (`desk_word`; `CTRL_WORDS` has `commands`, `home`) -> `thinclient-consent-host` (`CTRL_WORDS`)
+  -> `consent-extension/background.js` (`deskKeyFromWeb`, not armed) -> `desk-link.js` (`CTRL_WORDS`) -> the Desk.
 - What the Desk page must accept (sent to the Desk's window, 28 December 2026): on its own window, from its own origin,
   `{source: 'thinclient', type: 'key', key}` with key `ctrl-up`, `app-next`, `left`, `right`, `up`, `down`, `enter`,
   `cancel`; it announces `keys-1228` in its hello's `can`, and reads `keys-1228` in `thinclientInfo.can`. With it, the
-  rise of `/web/status` `switched` that follows an `app-next` is not a second press.
+  rise of `/web/status` `switched` that follows an `app-next` is not a second press. Also `commands` (Alt+Space in the
+  Web window: open the command box; with `over-1228` the Web window is still shown and the Desk asks
+  `thinclient-over-ask` as for its other popups) and `home` (Alt+Home there: the Desk hides the Web window over
+  `/web/hide` and shows its home page); `switched` does not rise for either.
 - Tests: `tests/test_thinclient_keys_1228.py`; `tests/test_thinclient_web.py` (`WebKeys`).
 - Not tested: a real keyboard on a real thin client (that Chromium delivers the Ctrl release to the window that got the
-  keyboard with Ctrl held, and in which order the Web window's release and its hiding arrive).
+  keyboard with Ctrl held, and in which order the Web window's release and its hiding arrive; that Chromium in an app
+  window lets the page's script cancel Alt+Home, its own key for the home page, and Alt+Space).
 
 **Setup checklist.** Nothing to set: no setting (the numbers above are constants of the key handling).

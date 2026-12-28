@@ -713,7 +713,7 @@ class Host(unittest.TestCase):
         calls = []
         self.assertTrue(host_mod.desk_over({'type': 'desk-over', 'on': True}, lambda v, a: calls.append((v, a))))
         self.assertFalse(host_mod.desk_over({'type': 'desk-over', 'on': 1}, lambda v, a: calls.append((v, a))))
-        self.assertEqual(calls, [('desk-over', {'on': True})])
+        self.assertEqual(calls, [('desk-over', {'on': True, 'keys': False})])
 
 
 class Policy(unittest.TestCase):
@@ -874,7 +874,8 @@ class BackgroundRoute(unittest.TestCase):
                       "page({type: 'desk-over', on: 'yes'})",
                       "page({type: 'desk-over', on: true}, {origin: 'https://files.example.com', url: 'https://files.example.com/'})",
                       "page({type: 'desk-over', on: false})")
-        self.assertEqual(out['native'], [{'type': 'desk-over', 'on': True}, {'type': 'desk-over', 'on': False}])
+        self.assertEqual(out['native'], [{'type': 'desk-over', 'on': True, 'keys': False},
+                                         {'type': 'desk-over', 'on': False, 'keys': False}])
 
     def test_the_desks_page_loading_again_or_closing_ends_it(self):
         out = self.bg("page({type: 'over', on: true, box: [1, 2, 300, 200]})", "gate({type: 'over', ok: true})",

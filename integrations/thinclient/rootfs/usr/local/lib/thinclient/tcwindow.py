@@ -93,10 +93,13 @@ STRIP_APP = 'lhoaaknafkhmaobgejemdbnnmagkahfd'      # tcsettings.WEB_EXTENSION_I
 # 28 December 2026 (P198, the owner's points of 28 December 2026): an eighth word, "SEQ", counts the times Ctrl was let go
 # in a Web window after Ctrl+` (a quick press, before the Web window was hidden): a new number tells thinclient-web-ctl,
 # which tells the Desk ("ctrl-up"). "-" or no eighth word: none yet.
+# A ninth word, "SEQ:WORD" (WORD "commands" for Alt+Space or "home" for Alt+Home, pressed in a Web window while the
+# Desk takes them): thinclient-web-ctl tells the Desk the word once per new SEQ. "-" or no ninth word: none yet.
 STRIP_TITLE = re.compile(r'^tcweb-tabs (-|[a-z][a-z0-9-]{0,31}|\+[0-9]{1,6}) ([0-9]{1,4}) '
                          r'(-|([a-z][a-z0-9-]{0,31}):([0-9]{1,9}))'
                          r'(?: (-|([0-9]{1,9}):([A-Za-z0-9_-]{1,2800})))?(?: (-|[0-9]{1,9}))?'
-                         r'(?: (-|([0-9]{1,9}):(\+[0-9]{1,6}):([A-Za-z0-9_-]{1,2800})))?(?: (-|[0-9]{1,9}))?$')
+                         r'(?: (-|([0-9]{1,9}):(\+[0-9]{1,6}):([A-Za-z0-9_-]{1,2800})))?(?: (-|[0-9]{1,9}))?'
+                         r'(?: (-|([0-9]{1,9}):(commands|home)))?$')
 ADDRESS_MAX = 2000        # the longest typed address handed over from the strip (CONTRACT section 16)
 DESK_PATH_MAX = 2000      # the longest Desk address (path, query and fragment) handed over from the Web browser
 STRIP_MIN, STRIP_MAX = 24, 200      # the row's height in screen pixels (out of range: clamped)
@@ -183,6 +186,7 @@ class Compositor:
     on_switch = None    # 20 December 2026: Ctrl+` in a Web window (thinclient-web-ctl hides the Web window)
     on_address = None   # 27 December 2026: an address typed in a + tab (thinclient-web-ctl opens its window)
     on_ctrl_up = None   # 28 December 2026: Ctrl let go in a Web window after Ctrl+` (thinclient-web-ctl tells the Desk)
+    on_word = None      # 28 December 2026: Alt+Space or Alt+Home in a Web window, as its word (told to the Desk)
 
     def activate(self, site):
         return False
@@ -371,6 +375,10 @@ class Sway(Compositor):
         self.up_seq = None
         self.up_wanted = False
         self.on_ctrl_up = None
+        # 28 December 2026: Alt+Space or Alt+Home in a Web window (the strip's ninth word), handed on once
+        self.word_seq = None
+        self.word_wanted = None
+        self.on_word = None
         self.log = log
         self.labels = {}                # con id -> what the window is, for the log ("desk", "web site tax", ...)
         self.lock_state = tclock.STATE  # the session lock's state file (thinclient-lock, root)
@@ -565,6 +573,12 @@ class Sway(Compositor):
             wanted, self.up_wanted = self.up_wanted, False
             return wanted
 
+    def take_word(self):
+        """28 December 2026: "commands" or "home" once after Alt+Space or Alt+Home in a Web window, else None."""
+        with self.lock:
+            wanted, self.word_wanted = self.word_wanted, None
+            return wanted
+
     def take_address(self):
         """27 December 2026: the (tab, address) typed in a + tab since the last call, or None."""
         with self.lock:
@@ -599,6 +613,11 @@ class Sway(Compositor):
             if self.up_seq is not None and m.group(14) != '-':
                 self.up_wanted = True
             self.up_seq = m.group(14)
+        if m.group(15) and m.group(15) != self.word_seq:
+            # Alt+Space or Alt+Home (once per press); the first title seen only gives the start value
+            if self.word_seq is not None and m.group(15) != '-':
+                self.word_wanted = m.group(17)
+            self.word_seq = m.group(15)
         if m.group(7) and m.group(7) != self.desk_seq:
             # P276: a Web page tried to open an address of the Desk: it goes to the Desk (once per request)
             self.desk_seq = m.group(7)
@@ -632,6 +651,7 @@ class Sway(Compositor):
             self.desk_seq = self.desk_link = None
             self.switch_seq, self.switch_wanted = None, False
             self.up_seq, self.up_wanted = None, False
+            self.word_seq, self.word_wanted = None, None
             self.address_seq = self.address_wanted = None
             self.pending_address.clear()
             self.groups.clear()
@@ -1143,6 +1163,12 @@ class Sway(Compositor):
                                 self.on_ctrl_up()       # after the switch above: the Desk hears the press first
                             except Exception:           # noqa: BLE001 - the watch must go on
                                 self.log('switch: the Ctrl release could not be passed on')
+                        word = self.take_word() if change == 'title' else None
+                        if word and self.on_word:
+                            try:
+                                self.on_word(word)      # Alt+Space or Alt+Home: thinclient-web-ctl tells the Desk
+                            except Exception:           # noqa: BLE001 - the watch must go on
+                                self.log('keys: an Alt key of the Web window could not be passed on')
                         typed = self.take_address() if change == 'title' else None
                         if typed and self.on_address:
                             try:

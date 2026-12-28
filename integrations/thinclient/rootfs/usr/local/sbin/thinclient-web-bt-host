@@ -19,7 +19,8 @@ thinclient-web-ctl sends it to the ERP and writes the answer to answers.json, wh
 {"type": "ask-answer", "answer": {state} | {error} | {result} | null (not yet)} (tcask.py).
 P198 (owner, 28 December 2026: "i need the same look in both places"): {"type": "look"} reads look.json in the same
 folder, which thinclient-web-ctl writes from the Desk's own page: {"type": "look", "colour": name, "dark": bool}, or
-colour "" (the default) when there is none (tclook.py).
+colour "" (the default) when there is none (tclook.py). 28 December 2026: the answer also carries "keys": true when
+the Desk's page takes the keys of 28 December (desk.json in the same folder; Alt+Space and Alt+Home in keys.js).
 Written with AI assistance (Claude Code).
 """
 import json
@@ -96,9 +97,10 @@ def ask_answer(msg, folder=None):
 
 def look(folder=None):
     """P198: the person's colour and mode for the Web window's pages; colour "" (the default) when none was written."""
-    got = tclook.read(runtime(folder))
-    return {'type': 'look', 'colour': got['colour'], 'dark': got['dark']} if got else {'type': 'look', 'colour': '',
-                                                                                      'dark': False}
+    folder = runtime(folder)
+    got = tclook.read(folder) or {'colour': '', 'dark': False}
+    # 28 December 2026: with it, whether the Desk takes the keys of 28 December (one helper start for both)
+    return {'type': 'look', 'colour': got['colour'], 'dark': got['dark'], 'keys': tclook.read_desk(folder)}
 
 
 def read_native(stream):

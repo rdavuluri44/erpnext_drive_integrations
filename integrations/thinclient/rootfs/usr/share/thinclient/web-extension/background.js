@@ -120,6 +120,8 @@ function isPlus(site) { return /^\+[0-9]{1,6}$/.test(site || ''); }
 // st.sw: how many times Ctrl+Tab here asked to go to the Desk (20 December 2026), for thinclient-web-ctl (the title).
 // st.up: how many times Ctrl was let go here after Ctrl+` (28 December 2026), for thinclient-web-ctl (the title's eighth
 // word): the Desk then hears the release, also when the Web window was not hidden yet.
+// st.word: {seq, word}, the last Alt+Space ("commands") or Alt+Home ("home") here while the Desk takes them
+// (28 December 2026), for thinclient-web-ctl (the title's ninth word), which tells the Desk.
 // 27 December 2026: a + tab is {site: '+N', win, tab, plus: true, view, text, url, host}: view 'box' (the address box),
 // 'blocked' (our page, drawn by the strip while the tab has no window) or '' (its own window); st.nplus numbers them;
 // st.addr: {seq, tab, url}, the last allowed address typed there, for thinclient-web-ctl (the title); st.pages: {tab id:
@@ -444,11 +446,15 @@ function askBluetooth(ask, sender, reply) {
 // look.js), and at most once a minute besides (each read starts the helper, so no faster: review of 28 December 2026);
 // kept in session storage as `look` for our pages (colours.css holds the values). colour '' is the default. An answer
 // not of that shape changes nothing.
+// 28 December 2026: the same answer says whether the Desk's page takes Alt+Space and Alt+Home (desk.json, its hello
+// named "keys-1228"); keys.js asks for it ({cmd: 'desk-words'}) when a page loads and at every focus.
 const LOOK_SECONDS = 60;
 let lookText = '';
+let deskWords = false;
 function readLook() {
   chrome.runtime.sendNativeMessage('in.unformat.thinclient_webbt', {type: 'look'}, (a) => {
     void chrome.runtime.lastError;
+    if (a && a.type === 'look') deskWords = a.keys === true;   // 28 December 2026: the Desk takes Alt+Space, Alt+Home
     if (!a || a.type !== 'look' || typeof a.colour !== 'string' || !/^[a-z]{0,20}$/.test(a.colour) ||
         typeof a.dark !== 'boolean') return;
     const look = {colour: a.colour, dark: a.dark};
@@ -482,6 +488,10 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     reply({ok: true});
     return false;
   }
+  if (msg.cmd === 'desk-words') {  // 28 December 2026: keys.js, in any frame: whether to take Alt+Space and Alt+Home
+    reply({on: deskWords});
+    return false;
+  }
   if (msg.cmd === 'ask') {        // 27 December 2026: "Ask admin to allow" on our page (blocked.js)
     askAdmin(msg, reply);
     return true;                 // the answer comes later
@@ -497,6 +507,9 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     else if (msg.cmd === 'step' && (msg.by === 1 || msg.by === -1)) step(msg.by);   // Ctrl+Shift+Tab / Ctrl+Tab
     else if (msg.cmd === 'to-desk') { st.sw = (st.sw || 0) + 1; save(); }   // Ctrl+`: to the Desk (thinclient-web-ctl)
     else if (msg.cmd === 'ctrl-up') { st.up = (st.up || 0) + 1; save(); }   // Ctrl let go after Ctrl+` (28 Dec 2026)
+    else if (msg.cmd === 'desk-word' && deskWords && (msg.word === 'commands' || msg.word === 'home')) {
+      st.word = {seq: ((st.word && st.word.seq) || 0) + 1, word: msg.word}; save();   // Alt+Space, Alt+Home (28 Dec)
+    }
     else if (msg.cmd === 'new') newPlus();                                        // the + (27 December 2026)
     else if (msg.cmd === 'go' && typeof msg.site === 'string') { reply(go(msg.site, msg.text)); return; }
     else if (msg.cmd === 'box' && typeof msg.site === 'string') toBox(msg.site);  // Cancel on our page in the strip

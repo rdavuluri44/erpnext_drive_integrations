@@ -258,7 +258,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     try { origin = origin || new URL(sender.url).origin; } catch (e) { origin = ''; }
     deskReady.then(() => {
       if (port && deskOrigin && origin === deskOrigin && sender.frameId === 0 && typeof msg.on === 'boolean') {
-        port.postMessage({type: 'desk-over', on: msg.on});
+        port.postMessage({type: 'desk-over', on: msg.on, keys: msg.keys === true});   // keys: "keys-1228" (Alt keys)
       }
     });
     return;
@@ -699,6 +699,7 @@ function deskKeyUp() {
 }
 function deskKeyFromWeb(key) {
   if (key === 'app-next') { ctrlWordsArm(true); deskKeyToDesk('app-next'); }
+  else if (key === 'commands' || key === 'home') deskKeyToDesk(key);   // Alt+Space, Alt+Home in the Web window
   else if (key === 'ctrl-up') deskKeyUp();
 }
 // The frames' and the Desk's messages for it (from the one message listener above, which hands them here). True when

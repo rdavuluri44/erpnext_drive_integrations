@@ -54,13 +54,15 @@ The Desk's popups over the Web window (28 December 2026; tcabove.py): "over" {on
 screen's pixels relative to the Desk's page) or {on: false}, from the Desk's own page and its top frame only (the
 extension checks), goes to thinclient-web-ctl (its request "over") and comes back as {"type": "over", "ok": true} or
 {"type": "over", "ok": false, "code": "not_now"}; a Web app service that is not there is "not_now". "can" carries
-"over-1228" (tcabove.CAPABILITY). "desk-over" {on}: whether the Desk's hello named "over-1228" (it shows its popups
-over the Web window itself), to thinclient-web-ctl's request "desk-over"; nothing comes back.
+"over-1228" (tcabove.CAPABILITY). "desk-over" {on, keys}: whether the Desk's hello named "over-1228" (it shows its
+popups over the Web window itself) and "keys-1228" (it takes Alt+Space and Alt+Home from the Web window), to
+thinclient-web-ctl's request "desk-over"; nothing comes back.
 The Desk's keys over the two windows (P198, the owner's points of 28 December 2026; the Windows client's CONTRACT lines 1
 and 2 of that day): this helper listens to thinclient-web-ctl's request "keys" (its socket, the kiosk user's group) and
-hands each key to the extension as {"type": "desk-key", "key": "app-next" | "ctrl-up"}: Ctrl+` pressed in a Web window
-(which thinclient-web-ctl has just hidden) and Ctrl let go there. The extension tells the Desk's own page. When the Web
-app is off there is no such socket: it tries again every KEYS_RETRY_SECONDS. "tc-info"'s "can" has "keys-1228" (this
+hands each key to the extension as {"type": "desk-key", "key": "app-next" | "ctrl-up" | "commands" | "home"}: Ctrl+`
+pressed in a Web window (which thinclient-web-ctl has just hidden), Ctrl let go there, and Alt+Space and Alt+Home
+there. The extension tells the Desk's own page. When the Web app is off there is no such socket: it tries again every
+KEYS_RETRY_SECONDS. "tc-info"'s "can" has "keys-1228" (this
 image tells the Desk these keys, and ctrl-up and the arrow words of its own window, ctrl-words.js).
 
 "Get help" (owner, 26 December 2026; CONTRACT section 17). The question and the strip are drawn by our extension, with
@@ -124,7 +126,7 @@ MAX_COORD = 100000
 CAN = ('lock', 'switch-off', 'keys-1225', 'support', 'keys-1228')
 WEB_SOCK = os.environ.get('THINCLIENT_WEB_SOCK', '/run/thinclient/web-ctl.sock')   # thinclient-web-ctl (28 December 2026)
 KEYS_RETRY_SECONDS = 5
-CTRL_WORDS = ('app-next', 'ctrl-up')
+CTRL_WORDS = ('app-next', 'ctrl-up', 'commands', 'home')
 # 28 December 2026: the Desk's popups over the Web window without the flip (tcabove.py)
 CAN = CAN + (tcabove.CAPABILITY,)
 SWITCH_OFF_ERRORS = ('not-signed-in', 'other-desk-signed-in', 'busy', 'kept-on', 'failed')   # = tcpower's
@@ -277,7 +279,7 @@ def desk_over(msg, call=None):
         return False
     call = call or (lambda verb, a: tcweb.Client().call(verb, a))
     try:
-        call('desk-over', {'on': msg['on']})
+        call('desk-over', {'on': msg['on'], 'keys': msg.get('keys') is True})
     except (tcweb.CtlError, OSError):
         return False
     return True

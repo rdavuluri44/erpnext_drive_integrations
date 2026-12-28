@@ -1490,7 +1490,7 @@ const out = {stopped: [
   press({key: 'F5', code: 'F5'}), press({ctrlKey: true, key: 'r', code: 'KeyR'}),
   press({ctrlKey: true, shiftKey: true, key: 'R', code: 'KeyR'}), press({ctrlKey: true, key: 'F5', code: 'F5'}),
   press({altKey: true, key: 'F4', code: 'F4'}), press({ctrlKey: true, key: 'n', code: 'KeyN'})]};
-out.sent = sent;
+out.sent = sent.filter((m) => m.cmd !== 'desk-words');   // asked when a page loads (28 December 2026)
 console.log(JSON.stringify(out));
 """
 
