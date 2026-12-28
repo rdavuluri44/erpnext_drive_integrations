@@ -209,6 +209,61 @@ class PC:
             self.hmp(f'sendkey {k}')
             time.sleep(gap)
 
+    def qmp(self, commands, timeout=10):
+        """QMP commands in one connection (the greeting and qmp_capabilities first); returns their answers."""
+        s = socket.socket(socket.AF_UNIX)
+        s.settimeout(timeout)
+        s.connect(self.path('run', f'{self.name}.qmp'))
+        buf = b''
+
+        def answer():
+            nonlocal buf
+            end = time.monotonic() + timeout
+            while time.monotonic() < end:
+                while b'\n' in buf:
+                    line, buf = buf.split(b'\n', 1)
+                    with contextlib.suppress(ValueError):
+                        msg = json.loads(line)
+                        if 'return' in msg or 'error' in msg or 'QMP' in msg:
+                            return msg
+                chunk = s.recv(65536)
+                if not chunk:
+                    break
+                buf += chunk
+            raise RuntimeError(f'{self.name}: no QMP answer in {timeout} s')
+        try:
+            answer()                                    # the greeting
+            out = []
+            for cmd in [{'execute': 'qmp_capabilities'}] + list(commands):
+                s.sendall(json.dumps(cmd).encode() + b'\n')
+                out.append(answer())
+            return out[1:]
+        finally:
+            s.close()
+
+    def key_events(self, steps, gap=0.15):
+        """Keys pressed and let go one by one (QEMU's key names, the qcodes: ctrl, alt, shift, tab, grave_accent,
+        spc, up, down, left, right, ret, esc, f, equal, minus, 0, p ...). steps: "down:ctrl", "up:ctrl",
+        "tap:tab" (down and up), "sleep:0.8" (seconds)."""
+        for step in steps:
+            what, _, arg = step.partition(':')
+            if what == 'sleep':
+                time.sleep(float(arg))
+                continue
+            downs = {'down': [True], 'up': [False], 'tap': [True, False]}[what]
+            self.qmp([{'execute': 'input-send-event', 'arguments': {'events': [
+                {'type': 'key', 'data': {'down': d, 'key': {'type': 'qcode', 'data': arg}}}]}} for d in downs])
+            time.sleep(gap)
+
+    def click_at(self, xf, yf):
+        """A left click at a place of the screen, as fractions of its width and height (the USB tablet)."""
+        pos = [{'type': 'abs', 'data': {'axis': 'x', 'value': int(max(0.0, min(1.0, xf)) * 32767)}},
+               {'type': 'abs', 'data': {'axis': 'y', 'value': int(max(0.0, min(1.0, yf)) * 32767)}}]
+        btn = [{'type': 'btn', 'data': {'down': d, 'button': 'left'}} for d in (True, False)]
+        self.qmp([{'execute': 'input-send-event', 'arguments': {'events': pos}},
+                  {'execute': 'input-send-event', 'arguments': {'events': btn[:1]}},
+                  {'execute': 'input-send-event', 'arguments': {'events': btn[1:]}}])
+
     def type(self, text, enter=True):
         for c in text:
             k = f'shift-{c.lower()}' if c.isupper() else ('spc' if c == ' ' else c)
@@ -539,14 +594,16 @@ def inner_start(spec):
     if extra != '-':
         args += ['-drive', f'if=none,id=extra,{drive(extra)}', '-device', 'usb-storage,bus=xhci.0,drive=extra']
     logf = f'/w/logs/{run}-{spec["stamp"]}.log'
-    for f in (f'/w/run/{run}.mon', f'/w/run/{run}.sh'):
+    for f in (f'/w/run/{run}.mon', f'/w/run/{run}.sh', f'/w/run/{run}.qmp'):
         if os.path.exists(f):
             os.unlink(f)
     heads = int(spec.get('heads') or 1)
     gfx = ['-vga', 'none', '-device', f'virtio-vga,id=video0,max_outputs={heads}'] if heads > 1 else ['-vga', 'std']
     args += ['-netdev', 'user,id=n0,restrict=on', '-device', 'e1000,netdev=n0'] + gfx + ['-display', 'none',
              '-serial', f'file:{logf}', '-serial', f'unix:/w/run/{run}.sh,server=on,wait=off',
-             '-monitor', f'unix:/w/run/{run}.mon,server=on,wait=off', '-pidfile', f'/w/run/{run}.pid', '-daemonize',
+             '-monitor', f'unix:/w/run/{run}.mon,server=on,wait=off',
+             # QMP: keys pressed and let go one by one (a held Ctrl), and clicks at a place (the browser case)
+             '-qmp', f'unix:/w/run/{run}.qmp,server=on,wait=off', '-pidfile', f'/w/run/{run}.pid', '-daemonize',
              '-name', run]
     subprocess.run(args, check=True)
     print(f'{run} started ({fw}, from {boot}, disk {disk}, extra {extra}, {spec.get("mem", 2048)} MB)')
