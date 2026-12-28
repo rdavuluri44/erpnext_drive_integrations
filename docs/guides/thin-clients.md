@@ -1233,8 +1233,10 @@ Drive's "Use in the web browser") has its own guide; this part is what the thin 
 - **The name and the time over it, picture B (owner, 28 December 2026: "build all of it, with picture B"):** drawn by
   `tcmark.py` and `thinclient-web-mark` in a layer of our own above the Browser, as fewer, fainter lines: a tile of
   `ceil(width) + 260` by `max(360, ceil(width x 0.342) + 170)` pixels, strength 1 unless the ERP sends another, the
-  name without the mail address in brackets; the same numbers as the Desk and the Windows client. Everything else
-  about it: [The Web app](thin-client-web.md), section 7.
+  name without the mail address in brackets; the same numbers as the Desk and the Windows client. On a narrow
+  Browser one whole name is always to be read (shifted to the middle, then in two lines, then smaller; the Desk's
+  rule of 28 December 2026), drawn anew when the area changes. Everything else about it: [The Web app](thin-client-web.md),
+  section 7.
 - **Tabs (P257):** the top of the Web window is a row of tabs, like the Desk bar: the grid icon (no word since 15 December
   2026, owner: drop "Sites", keep the icon; the name stays as the tooltip) for the tiles of every allowed
   site), then one tab per open site with its icon and name and an ×. A tile, or a site in the Desk's Web menu, opens

@@ -26,7 +26,15 @@ The Web window lies above the Desk, so the thin client draws the same line over 
   1 faint (opacity 0.07, the starting value), 2 middle (0.13), 3 strong (0.22). Picture B (owner, 28 December 2026,
   "good", then "build all of it, with picture B"): fewer lines than the tile of 27 December 2026 ((width + 60) by 210),
   fainter, and the name without the mail address in brackets (`without_mail`), the same as the Desk and the Windows
-  client's outside window. A strength the ERP does not send, or sends out of range, is 1. The font is the image's own DejaVu Sans Bold (fonts-dejavu-core), read here with the
+  client's outside window. A strength the ERP does not send, or sends out of range, is 1.
+- **A narrow window** (28 December 2026, the Desk's and the Windows client's rule; the Desk's nameSize, nameFit,
+  nameHalves and nameTile, ported here with the same numbers): one whole name is always to be read; on a usual window
+  nothing changes. W and H are the Web window's area. Where a whole name (its slanted box: half width 0.47 x L + 4.8,
+  half height 0.171 x L + 13.2, L the line's width at 16 px) stands in the area with the picture at 0,0, nothing
+  changes; else the picture is shifted so that its first name lies in the middle. Does the box not fit the area, the
+  line stands in two (the name above "date · time": the same line split, no new words), with the same rule again; does
+  that not fit either, everything is made smaller by k = 0.98 x the smaller of W / box width and H / box height, at
+  least 0.3. Drawn anew whenever the area changes. The font is the image's own DejaVu Sans Bold (fonts-dejavu-core), read here with the
   standard library only (no new package): a small TrueType reader and an anti-aliased fill.
 - **Never logged:** the name never goes into a log line, a file or the support report; it lives in two processes'
   memory only.
@@ -54,6 +62,14 @@ FONT_PX = 16                # the Desk's 600 16px system-ui, in CSS pixels (time
 # (width + 60) by 210 of 27 December 2026.
 TILE_PAD = 260
 TILE_HEIGHT_MIN, TILE_HEIGHT_PER_WIDTH, TILE_HEIGHT_PAD = 360, 0.342, 170
+# A narrow window (28 December 2026; the Desk's nameSize, nameFit, nameTile): two lines make the tile this much higher,
+# their baselines stand this far above and below the name's point; the slanted box of a name; the smallest scale.
+TWO_LINES_EXTRA = 20
+TWO_LINES_UP, TWO_LINES_DOWN = 5, 15
+BOX_PER_LENGTH = (0.47, 0.171)          # the box's half width and half height per pixel of the line
+BOX_LINE = {False: 14, True: 20}        # one line, two lines: their height, turned by BOX_TURN
+BOX_TURN = (0.342, 0.94)                # sin and cos of the -20 degrees
+FIT_SHRINK, FIT_MIN = 0.98, 0.3
 ANGLE = -20.0               # degrees, as the Desk's rotate(-20)
 EDGE_PX = 1.25              # half the Desk's stroke-width 2.5: the light edge outside the letters
 MONTHS = ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec')
@@ -605,35 +621,115 @@ def _dilate(cov, passes):
     return cov
 
 
-def tile_size(width):
-    """Picture B's tile for a line `width` CSS pixels wide: (w, h) in CSS pixels, the Desk's and the Windows client's
-    numbers (w = ceil(width) + 260, h = max(360, ceil(width * 0.342) + 170))."""
+def name_size(width, two=False):
+    """The Desk's nameSize: the tile for a line `width` CSS pixels wide, (w, h) in CSS pixels (w = ceil(width) + 260,
+    h = max(360, ceil(width * 0.342) + 170), and 20 more for two lines)."""
     return (int(math.ceil(width)) + TILE_PAD,
-            max(TILE_HEIGHT_MIN, int(math.ceil(width * TILE_HEIGHT_PER_WIDTH)) + TILE_HEIGHT_PAD))
+            max(TILE_HEIGHT_MIN, int(math.ceil(width * TILE_HEIGHT_PER_WIDTH)) + TILE_HEIGHT_PAD) +
+            (TWO_LINES_EXTRA if two else 0))
 
 
-def tile(font, text, strength, scale=1):
+def tile_size(width):
+    """Picture B's tile for one line `width` CSS pixels wide: (w, h) in CSS pixels, the Desk's and the Windows client's
+    numbers (w = ceil(width) + 260, h = max(360, ceil(width * 0.342) + 170))."""
+    return name_size(width, False)
+
+
+def _js_round(value):
+    """JavaScript's Math.round: halves go up."""
+    return int(math.floor(value + 0.5))
+
+
+def _box(length, two, scale):
+    """The Desk's box(): the half width and half height of a name's slanted box."""
+    line = BOX_LINE[bool(two)] * scale
+    return length * BOX_PER_LENGTH[0] + line * BOX_TURN[0], length * BOX_PER_LENGTH[1] + line * BOX_TURN[1]
+
+
+def _sees(at, step, reach, size):
+    """The Desk's sees(): one of the names at `at`, `at + step`, ... stands whole within 0..size."""
+    x = at
+    while x <= size - reach:
+        if x >= reach:
+            return True
+        x += step
+    return False
+
+
+def name_fit(one, half, width, height):
+    """The Desk's nameFit (28 December 2026): one whole name always to be read on a narrow window. `one`: the whole
+    line's width, `half`: the wider of its two halves (the name; the date and time), at 16 px; width, height: the area,
+    all in CSS pixels. {two, scale, width (the tile's line width), x, y (the picture's offset)}."""
+    def put(length, two, scale):
+        w, h = name_size(length, two)
+        a, b = _box(length, two, scale)
+        if any(_sees(w * q / 4, w, a, width) and _sees(h * q / 4, h, b, height) for q in (1, 3)):
+            return {'two': two, 'scale': scale, 'width': length, 'x': 0, 'y': 0}
+        if 2 * a <= width and 2 * b <= height:
+            return {'two': two, 'scale': scale, 'width': length, 'x': _js_round(width / 2 - w / 4),
+                    'y': _js_round(height / 2 - h / 4)}
+        return None
+    a, b = _box(half, True, 1)
+    k = max(FIT_MIN, min(1, width / (2 * a), height / (2 * b)) * FIT_SHRINK)
+    return (put(one, False, 1) or put(half, True, 1) or put(half * k, True, k) or
+            {'two': True, 'scale': k, 'width': half * k, 'x': 0, 'y': 0})
+
+
+def halves(text):
+    """The Desk's nameHalves: the line in two, the name above "date · time" (a line break in place of the first
+    " · " before the date); a line without a date stays as it is."""
+    return re.sub(r' \u00b7 (?=\d+ \w{3} \d+ \u00b7 \d\d:\d\d$)', '\n', text, count=1, flags=re.ASCII)
+
+
+def text_width(font, text):
+    """The line's width at 16 px, in CSS pixels."""
+    return font.layout(text)[1] * FONT_PX / font.units
+
+
+def picture(font, text, strength, scale=1, area=None):
+    """The tile and its offset in the screen's pixels for the line `text` over an area of `area` (width, height) CSS
+    pixels: the Desk's paint() with nameFit. Without an area: one line, at 0,0."""
+    if not area:
+        return tile(font, text, strength, scale), (0, 0)
+    both = halves(text)
+    fit = name_fit(text_width(font, text), max(text_width(font, s) for s in both.split('\n')), area[0], area[1])
+    return tile(font, both if fit['two'] else text, strength, scale, fit), (fit['x'] * scale, fit['y'] * scale)
+
+
+def tile(font, text, strength, scale=1, fit=None):
     """One tile of the pattern in the screen's pixels: (width, height, rows), each row width*4 bytes of premultiplied
     ARGB8888 (little-endian B, G, R, A), the line twice, repeated without a seam (the Desk's nameTile). At scale 1
-    exactly tile_size(); at a larger scale, each part times the scale."""
-    size = FONT_PX * scale
-    _glyphs, units = font.layout(text)
-    w0, h0 = tile_size(units * FONT_PX / font.units)
+    exactly name_size(); at a larger scale, each part times the scale. `text` may hold a line break (two lines: the
+    first 5 px above the name's point, the second 15 px below, turned together); `fit` (name_fit) gives the tile's line
+    width and the scale of the letters."""
+    k = fit['scale'] if fit else 1
+
+    def px(n):
+        return math.floor(n * k * 100 + 0.5) / 100      # the Desk's px(): times the scale, two decimals
+    lines = text.split('\n')
+    two = len(lines) > 1
+    size = px(FONT_PX) * scale
+    w0, h0 = name_size(fit['width'] if fit else text_width(font, text), two)
     w, h = w0 * scale, h0 * scale
+    turn = math.radians(ANGLE)
+    shifts = (-px(TWO_LINES_UP) * scale, px(TWO_LINES_DOWN) * scale) if two else (0,)
     edges = []
     for ox in (-w, 0, w):
         for oy in (-h, 0, h):
             for ax, ay in ((w / 4, h / 4), (w * 3 / 4, h * 3 / 4)):
-                part = text_edges(font, text, size, ox + ax, oy + ay)
-                if not part:
-                    continue
-                xs = [v for e in part for v in (e[0], e[2])]
-                ys = [v for e in part for v in (e[1], e[3])]
-                if max(xs) < 0 or min(xs) > w or max(ys) < 0 or min(ys) > h:
-                    continue
-                edges += part
+                for line_text, dy in zip(lines, shifts):
+                    # each line's point, turned about the name's point with the group (the Desk's <g transform>)
+                    cx, cy = ox + ax - dy * math.sin(turn), oy + ay + dy * math.cos(turn)
+                    part = text_edges(font, line_text, size, cx, cy)
+                    if not part:
+                        continue
+                    xs = [v for e in part for v in (e[0], e[2])]
+                    ys = [v for e in part for v in (e[1], e[3])]
+                    if max(xs) < 0 or min(xs) > w or max(ys) < 0 or min(ys) > h:
+                        continue
+                    edges += part
     fill = rasterize(edges, w, h)
-    edge = _dilate(fill, max(1, int(round(EDGE_PX * scale))))
+    edge = _dilate(fill, max(1, int(round(px(EDGE_PX * 2) / 2 * scale))))
     alpha = OPACITY.get(strength, OPACITY[STRENGTH_DEFAULT])
     rows = []
     for frow, erow in zip(fill, edge):
@@ -649,9 +745,12 @@ def tile(font, text, strength, scale=1):
     return w, h, rows
 
 
-def fill_screen(pattern, width, height):
-    """The whole surface (width by height pixels) covered with the tile, from its top left corner."""
+def fill_screen(pattern, width, height, offset=(0, 0)):
+    """The whole surface (width by height pixels) covered with the tile, its top left corner at `offset` (the Desk's
+    background-position; 0,0 its top left corner), repeated every way."""
     w, h, rows = pattern
-    times = width // w + 2
-    wide = [(r * times)[:4 * width] for r in rows]
-    return b''.join(wide[y % h] for y in range(height))
+    ox, oy = int(offset[0]) % w, int(offset[1]) % h
+    start = (w - ox) % w
+    times = (start + width) // w + 2
+    wide = [(r * times)[4 * start:4 * (start + width)] for r in rows]
+    return b''.join(wide[(y - oy) % h] for y in range(height))

@@ -232,7 +232,14 @@ the Desk. **Picture B** (owner, 28 December 2026: "good", then "build all of it,
 width being the line's at 16 px), faint (strength 1) unless a value was set, and the name without the mail address in
 brackets that the ERP adds for an account without an Employee record (`tcmark.without_mail`: only brackets holding an
 "@" at the end of the name go, and only when a name stays before them). The same numbers as the Desk and the Windows
-client's outside window. The time goes on every minute. It takes no click, scroll or key (everything goes to the page under it), it
+client's outside window. **A narrow window** (28 December 2026, the Desk's and the Windows client's rule): one whole name is always to be read;
+on a usual window nothing changes. Where a whole name (its slanted box: half width 0.47 x L + 4.8, half height
+0.171 x L + 13.2, L the line's width at 16 px) already stands in the Web window's area, nothing moves; else the
+picture is shifted so that a name stands in the middle; does the box not fit the area, the line stands in two (the
+name above "date · time", the same line split, no new words), with the same rule again; does that not fit either,
+everything is made smaller (k = 0.98 x the smaller of width / box width and height / box height, at least 0.3). The
+picture is drawn anew whenever the area changes. A site's second window (a payment page) gets no name of its own: the
+layer covers the whole area, whichever window is in front. The time goes on every minute. It takes no click, scroll or key (everything goes to the page under it), it
 is not part of any page (a site cannot read, select or print it), and it is never on paper. Nothing else changes; there
 is no text or button of its own.
 
@@ -260,6 +267,11 @@ not send, or sends out of range, is drawn as 1 (`STRENGTH_DEFAULT`); see [The De
   sign-out), the line (`line`: the Desk's format, the PC's time zone), and the drawing (`Font`, `rasterize`, `tile`:
   picture B's tile, `tile_size`: the text's width + 260 by the larger of 360 and the width x 0.342 + 170 pixels (each
   part rounded up, times the screen's scale), the line twice at -20 degrees, 16 px bold, opacity 0.07, 0.13 or 0.22, a 1.25-pixel light edge; DejaVu Sans Bold from the image, read with the standard library only).
+- A narrow window: `tcmark.name_fit`, `name_size`, `halves` and the two-line `tile` are the Desk's `nameFit`,
+  `nameSize`, `nameHalves` and `nameTile` (`www/place_holder.html`, NAME-ON-SCREEN), ported with the same numbers;
+  `tcmark.picture` gives the tile and its offset for the area, and `fill_screen` lays the tile from that offset (the
+  Desk's background-position). `tests/test_thinclient_web_browser.py` runs the Desk's own functions with node, when
+  the tree has them, and compares them with these.
 - `integrations/thinclient/rootfs/usr/local/sbin/thinclient-web-mark`: the layer of our own. A small Wayland client,
   started by `thinclient-web-ctl` as the kiosk user on sway's main socket: one wlr-layer-shell surface on the overlay
   layer (above every window), anchored to every side below the Desk bar (the Web window's area, `tcwindow`'s `area()`),

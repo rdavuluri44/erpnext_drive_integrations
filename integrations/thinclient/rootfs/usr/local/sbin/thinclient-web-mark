@@ -195,8 +195,8 @@ class Layer:
             self.wire.send(message(self.buffer, 0))         # wl_buffer.destroy
         self.layer = self.surface = self.buffer = self.size = None
 
-    def draw(self, pattern):
-        """The tile over the whole surface (once its size is known)."""
+    def draw(self, pattern, offset=(0, 0)):
+        """The tile over the whole surface (once its size is known), its corner at `offset` (screen pixels)."""
         if self.layer is None or self.size is None or pattern is None:
             return False
         scale = self.scale()
@@ -207,7 +207,7 @@ class Layer:
         size = stride * height
         fd, mem = self.make_file(size)
         try:
-            mem[:size] = tcmark.fill_screen(pattern, width, height)
+            mem[:size] = tcmark.fill_screen(pattern, width, height, offset)
             pool = self.wire.new_id()
             self.wire.send(message(self.shm, 0, struct.pack('=I', pool) + struct.pack('=i', size)), fds=(fd,))
             buffer = self.wire.new_id()
@@ -282,6 +282,7 @@ class Program:
         self.show = False
         self.pattern = None
         self.pattern_key = None
+        self.offset = (0, 0)        # where the tile's corner lies (a narrow window: a whole name in the middle)
 
     def server_now(self):
         return self.base[0] + (self.monotonic() - self.base[1]) if self.base else None
@@ -322,15 +323,18 @@ class Program:
                 self.layer.hide()
             return
         text = self.wanted_text()
-        key = (text, self.strength, self.layer.scale())
+        # the area matters too (28 December 2026: on a narrow window one whole name is always to be read): drawn anew
+        # whenever sway gives the surface another size
+        key = (text, self.strength, self.layer.scale(), self.layer.size)
         if key != self.pattern_key:
-            self.pattern = tcmark.tile(self.font, text, self.strength, self.layer.scale())
+            self.pattern, self.offset = tcmark.picture(self.font, text, self.strength, self.layer.scale(),
+                                                       self.layer.size)
             self.pattern_key = key
             force = True
         was = self.layer.mapped()
         self.layer.show(self.top)
         if was and force:
-            self.layer.draw(self.pattern)
+            self.layer.draw(self.pattern, self.offset)
 
     def on_event(self, what):
         if what == 'configure' and self.show:

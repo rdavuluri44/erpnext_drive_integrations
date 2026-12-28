@@ -205,6 +205,93 @@ class PictureB(unittest.TestCase):
 
 
 
+FIT_JS = r"""
+const fs = require('fs');
+const [file, casesJson] = process.argv.slice(-2);
+const page = fs.readFileSync(file, 'utf8');
+const a = page.indexOf('/* NAME-ON-SCREEN-BEGIN */'), b = page.indexOf('/* NAME-ON-SCREEN-END */');
+if (a < 0 || b < 0) { console.log('none'); process.exit(0); }
+const got = new Function(page.slice(a, b) + "; return {fit: typeof nameFit === 'function' ? nameFit : null," +
+  " halves: typeof nameHalves === 'function' ? nameHalves : null, size: typeof nameSize === 'function' ? nameSize : null};")();
+if (!got.fit || !got.halves || !got.size) { console.log('none'); process.exit(0); }
+const c = JSON.parse(casesJson);
+console.log(JSON.stringify({fits: c.fits.map((x) => got.fit(...x)), halves: c.texts.map(got.halves),
+                            sizes: c.sizes.map((x) => got.size(...x))}));
+"""
+
+# (one, half, W, H): wide, usual, narrow, short, tiny
+FIT_CASES = [(300, 170, 1920, 1000), (300, 170, 1366, 700), (300, 170, 260, 900), (300, 170, 120, 90),
+             (600, 330, 500, 300), (300, 170, 400, 150), (450, 250, 700, 240), (250, 140, 60, 40), (300, 170, 330, 380)]
+FIT_TEXTS = ['Ravi Kumar \u00b7 27 Dec 2026 \u00b7 09:10', 'A \u00b7 B \u00b7 1 Jan 2027 \u00b7 23:59', 'no date here']
+
+
+class ANarrowWindow(unittest.TestCase):
+    """One whole name always to be read on a narrow window; nothing changes on a usual one (28 December 2026, the
+    Desk's and the Windows client's rule: nameSize, nameFit, nameHalves and nameTile, ported to tcmark)."""
+
+    def test_a_usual_window_changes_nothing(self):
+        for area in ((1920, 1000), (1366, 700), (1024, 600)):
+            self.assertEqual(tcmark.name_fit(300, 170, *area), {'two': False, 'scale': 1, 'width': 300, 'x': 0, 'y': 0})
+
+    def test_narrow_shifted_then_two_lines_then_smaller(self):
+        self.assertEqual(tcmark.name_fit(300, 170, 330, 380), {'two': False, 'scale': 1, 'width': 300, 'x': 25, 'y': 100})
+        self.assertEqual(tcmark.name_fit(300, 170, 260, 900)['two'], True)
+        tiny = tcmark.name_fit(300, 170, 120, 90)
+        a, b = 170 * .47 + 20 * .342, 170 * .171 + 20 * .94
+        self.assertAlmostEqual(tiny['scale'], max(.3, min(1, 120 / (2 * a), 90 / (2 * b)) * .98))
+        self.assertAlmostEqual(tiny['width'], 170 * tiny['scale'])
+        self.assertEqual(tcmark.name_fit(300, 170, 10, 10)['scale'], .3)             # never smaller than 0.3
+
+    def test_the_line_in_two_without_new_words(self):
+        self.assertEqual(tcmark.halves(FIT_TEXTS[0]), 'Ravi Kumar\n27 Dec 2026 \u00b7 09:10')
+        self.assertEqual(tcmark.halves(FIT_TEXTS[1]), 'A \u00b7 B\n1 Jan 2027 \u00b7 23:59')
+        self.assertEqual(tcmark.halves(FIT_TEXTS[2]), 'no date here')
+        self.assertEqual(tcmark.name_size(100, True), (360, 380))
+
+    def test_two_lines_and_the_offset_are_drawn(self):
+        import test_thinclient_web_mark as mark_tests      # its tiny font, made in the test
+        font = mark_tests.FONT
+        fit = {'two': True, 'scale': .5, 'width': 100, 'x': 0, 'y': 0}
+        w, h, rows = tcmark.tile(font, 'AB\nC', 1, fit=fit)
+        self.assertEqual((w, h), tcmark.name_size(100, True))
+        self.assertTrue(any(any(r[3::4]) for r in rows))
+        pattern = (2, 2, [bytes([1] * 4 + [2] * 4), bytes([3] * 4 + [4] * 4)])
+        moved = tcmark.fill_screen(pattern, 3, 2, (1, 1))
+        self.assertEqual([moved[i * 4] for i in range(6)], [4, 3, 4, 2, 1, 2])   # the tile's corner at 1,1
+        self.assertEqual(tcmark.picture(font, 'AB', 1, 1, (1920, 1000))[1], (0, 0))
+        self.assertEqual(tcmark.picture(font, 'AB', 1, 2, None)[1], (0, 0))
+
+    def test_drawn_anew_when_the_area_changes(self):
+        program = (SBIN / 'thinclient-web-mark').read_text(encoding='utf-8')
+        self.assertIn('key = (text, self.strength, self.layer.scale(), self.layer.size)', program)
+        self.assertIn('tcmark.picture(self.font, text, self.strength, self.layer.scale(),', program)
+        self.assertIn('self.layer.draw(self.pattern, self.offset)', program)
+
+    @unittest.skipUnless(shutil.which('node'), 'needs node')
+    def test_the_same_as_the_desks_functions_where_they_are_in_this_tree(self):
+        page = ROOT / 'erpnext_drive_integrations/www/place_holder.html'
+        if not page.is_file():
+            self.skipTest('no Desk page in this tree')
+        sizes = [(170, True), (300, False), (600.5, True)]
+        done = subprocess.run(['node', '-e', FIT_JS, str(page), json.dumps({'fits': FIT_CASES, 'texts': FIT_TEXTS,
+                              'sizes': sizes})], capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr[:500])
+        if done.stdout.strip() == 'none':
+            self.skipTest("the Desk page in this tree has no nameFit yet")
+        desk = json.loads(done.stdout)
+        for case, theirs in zip(FIT_CASES, desk['fits']):
+            ours = tcmark.name_fit(*case)
+            self.assertEqual({k: ours[k] for k in ('two', 'x', 'y')}, {k: theirs[k] for k in ('two', 'x', 'y')}, case)
+            self.assertAlmostEqual(ours['scale'], theirs['scale'], places=9, msg=case)
+            self.assertAlmostEqual(ours['width'], theirs['width'], places=9, msg=case)
+        self.assertEqual([tcmark.halves(x) for x in FIT_TEXTS], desk['halves'])
+        self.assertEqual([list(tcmark.name_size(*x)) for x in sizes], desk['sizes'])
+
+    def test_the_guide_says_so(self):
+        web = (ROOT / 'docs/guides/thin-client-web.md').read_text(encoding='utf-8')
+        self.assertIn('one whole name is always to be read', web)
+
+
 # ---------- Back, Forward and Reload in each tab (owner, 28 December 2026) ----------
 
 NAV_SCENARIO = r"""
