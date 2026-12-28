@@ -1154,6 +1154,10 @@ class Ctl:
             self.wipe()
             if verb == 'kiosk-start':
                 self.rotate_token()
+                # 28 December 2026: sway and swayidle start again with the kiosk; an "idle" from before the restart
+                # must not outlive it (the new swayidle says nothing for its first 30 s, and no "resume" follows)
+                with self.lock:
+                    self.seat_idle, self.last_input = False, self.clock()
             return {}, None
         raise CtlError('unknown', 'unknown request', 404)
 

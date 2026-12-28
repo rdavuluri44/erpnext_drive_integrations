@@ -677,6 +677,24 @@ class RootService(CtlCase):
         self.ctl.tick()
         self.assertTrue(self.ctl.has_session())
 
+    def test_an_idle_seat_does_not_outlive_a_kiosk_restart(self):
+        # 28 December 2026: the new swayidle sends nothing in its first 30 s; a stale "idle" must not end the next session
+        self.kiosk('seat', {'idle': True, 'seconds': 30})
+        old, tcweb.TOKEN = tcweb.TOKEN, str(self.token)
+        try:
+            self.ctl.dispatch(0, {'verb': 'kiosk-start'}, None)
+        finally:
+            tcweb.TOKEN = old
+        self.kiosk('show')
+        self.window.focused = True
+        self.clock.now += 20 * 60
+        self.ctl.tick()
+        self.assertTrue(self.ctl.has_session())               # in use in the Web window all along
+        self.kiosk('seat', {'idle': True, 'seconds': 30})
+        self.clock.now += 15 * 60
+        self.ctl.tick()
+        self.assertFalse(self.ctl.has_session())
+
     def test_idle_counts_from_the_last_input_not_from_the_hook(self):
         start = self.clock.now
         self.kiosk('show')

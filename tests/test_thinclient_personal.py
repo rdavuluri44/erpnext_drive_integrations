@@ -654,6 +654,20 @@ class PersonalSessions(CtlCase):
         self.ctl.tick()
         self.assert_wiped('idle')
 
+    def test_an_idle_seat_does_not_outlive_a_kiosk_restart(self):
+        # 28 December 2026: the new swayidle sends nothing in its first 30 s; a stale "idle" must not end the next Guest
+        self.ctl.seat(True, 30)
+        self.ctl.kiosk_start()
+        self.answers[SID] = None
+        self.personal(idle_minutes=2)
+        self.clock.now += 10 * 60
+        self.ctl.tick()
+        self.assertIsNotNone(self.ctl.personal)                           # in use all along: no further seat call
+        self.ctl.seat(True, 30)                                           # now really idle
+        self.clock.now += 91
+        self.ctl.tick()
+        self.assert_wiped('idle')
+
     def test_idle_is_kept_within_its_range(self):
         self.assertEqual(ctl_mod.clamp_idle(1), 2)
         self.assertEqual(ctl_mod.clamp_idle(90), 60)
