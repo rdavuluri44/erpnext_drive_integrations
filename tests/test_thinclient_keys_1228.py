@@ -53,7 +53,7 @@ def node(script, *args):
 PAGE_HARNESS = r"""
 const fs = require('fs'), vm = require('vm');
 const [script, top, own, height, stepsJson, deskOn] = process.argv.slice(2);
-const sent = [], on = {keydown: [], keyup: [], blur: []}, heard = [];
+const sent = [], on = {keydown: [], keyup: [], keypress: [], blur: []}, heard = [];
 let doc = null;
 class El {
   constructor(tag) { this.tag = tag; this.kids = []; this.attrs = {}; this.props = {}; this.style = {cssText: '',
@@ -116,9 +116,14 @@ class WebKeys(unittest.TestCase):
                 "key('keydown', {altKey: true, shiftKey: true, key: '~', code: 'Backquote'})",
                 "key('keydown', {altKey: true, ctrlKey: true, key: '`', code: 'Backquote'})")
 
+    def each(self, keys):
+        # each key on its own: the page loses the keyboard after it (the Desk's box takes it), so no key holds the next
+        return [s for k in keys for s in (k, 'blur()')]
+
     def test_alt_space_and_alt_home_go_to_a_desk_that_takes_them(self):
-        out = self.page(*self.ALT_KEYS, desk=True)
+        out = self.page(*self.each(self.ALT_KEYS), desk=True)
         self.assertEqual(out['asked'], 1)                   # asked when the page loads (and at every focus)
+        out['steps'] = out['steps'][::2]
         self.assertEqual(out['steps'], [2, 2, 2, 0, 0, 0, 0, 0, 0, 2, 0, 0])
         self.assertEqual(out['sent'], [{'cmd': 'desk-word', 'word': 'commands'}, {'cmd': 'desk-word', 'word': 'home'},
                                        {'cmd': 'desk-word', 'word': 'home'}])
@@ -127,6 +132,25 @@ class WebKeys(unittest.TestCase):
         out = self.page(*self.ALT_KEYS)
         self.assertEqual(out['steps'], [0] * 12)
         self.assertEqual(out['sent'], [])
+
+    def test_keys_typed_before_the_box_has_the_keyboard_never_reach_the_site(self):
+        # Alt+Space, then "dr" quickly: kept from the page; the Desk's keys still work; after the page lost the
+        # keyboard, a key is the page's again (the hold of 3 seconds at most ends at the blur)
+        steps = ["key('keydown', {altKey: true, key: ' ', code: 'Space'})",
+                 "key('keydown', {key: 'd', code: 'KeyD'})", "key('keypress', {key: 'd', code: 'KeyD'})",
+                 "key('keyup', {key: 'd', code: 'KeyD'})", "key('keydown', {key: 'r', code: 'KeyR'})",
+                 "key('keydown', {altKey: true, key: 'Home', code: 'Home'})",
+                 "blur()", "key('keydown', {key: 'i', code: 'KeyI'})"]
+        out = self.page(*steps, desk=True)
+        self.assertEqual(out['steps'][:6], [2, 2, 2, 2, 2, 2])
+        self.assertEqual(out['steps'][7], 0)
+        self.assertEqual(out['sent'], [{'cmd': 'desk-word', 'word': 'commands'}, {'cmd': 'desk-word', 'word': 'home'}])
+
+    def test_ctrl_backquote_holds_the_keys_too(self):
+        out = self.page("key('keydown', {ctrlKey: true, key: '`', code: 'Backquote'})",
+                        "key('keydown', {ctrlKey: true, key: 'a', code: 'KeyA'})", desk=True)
+        self.assertEqual(out['steps'], [2, 2])
+        self.assertEqual(out['sent'], [{'cmd': 'to-desk'}])
 
     def test_ctrl_tab_opens_the_popup_and_the_release_and_moves_are_told(self):
         out = self.page("key('keydown', {ctrlKey: true, key: 'Tab', code: 'Tab'})",

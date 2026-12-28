@@ -1535,8 +1535,9 @@ Tests: `tests/test_thinclient_web.py`, `tests/test_thinclient_sway.py`; the Desk
 ### A Desk popup over the Web window, without the flip (28 December 2026)
 
 The owner's points of 28 December 2026 ("whatever we agree here also goes to tc"; "build all of it, with picture B"):
-Alt+Space (the Desk's command box), the app popup (Ctrl+`) and the tabs popup (Ctrl+Tab) show over the Web window
-without the screen flipping to the Desk. The website stays drawn in place below, gets no key and no click meanwhile, a
+Alt+Space (the Desk's command box), the app popup (Ctrl+`), the Desk's tabs popup (Ctrl+Tab) and the menu under the
+person's name show over the Web window without the screen flipping to the Desk (one box at a time; the Desk bar stays
+visible and clickable above the Web window). The website stays drawn in place below, gets no key and no click meanwhile, a
 click outside the popup closes it, and the thin client goes back by itself when the Desk does not finish it. The
 Windows client does it in one window (its interface line 3, `over-web`); the thin client has two Chromium windows under
 sway, so it does it this way:
@@ -1596,6 +1597,16 @@ it and works on the bar; (4) Ctrl+` held then let go: the Desk hears the release
 consent extension's `ctrl-words.js` there, or the Desk's own keyup); (5) the pointer keeps its arrow over the website
 meanwhile; (6) Esc closes it and the website has the keyboard again; (7) the journal shows "over: ..." lines only, with no
 address.
+
+**Between the key and the box.** After Alt+Space, Alt+\`, Alt+Home or Ctrl+\` in the Web window, `keys.js` keeps every
+further key from the website until its page loses the keyboard (the Desk's box has it), 3 seconds at most (`HOLD_MS`),
+as the Windows client (its CONTRACT section 9, "Between the key and the box"): "drive" typed quickly after Alt+Space
+never lands in a form of the website. The Desk's own keys (Ctrl+\`, Ctrl+Tab, the Alt words) still work meanwhile.
+
+**Timing.** The Desk waits 1.5 seconds for the answer to its ask; without one it takes today's way (`POST /web/hide`, the
+box in its own page) and posts `on: false`, which takes a late layer down again. The thin client waits 3 seconds for the
+popup window after the ask (`OVER_WAIT_SECONDS`) and up to 1 second for the click layer (`READY_SECONDS`). When the Desk's
+popup window has no focus about 1 second after it opened, the Desk closes it and takes today's way.
 
 **Setup checklist.** Nothing to set.
 

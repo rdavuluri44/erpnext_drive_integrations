@@ -56,6 +56,16 @@
   let tabHeld = false;    // Ctrl+Tab was pressed in this frame and Ctrl is not up yet
   let pop = null;         // the tabs popup, while this frame draws it
   const stop = (e) => { e.preventDefault(); e.stopImmediatePropagation(); };
+  // Between the key and the box (28 December 2026; as the Windows client, CONTRACT section 9): after Alt+Space,
+  // Alt+`/Alt+Home or Ctrl+` the Desk's box takes the keyboard a moment later, so every key typed meanwhile is kept from
+  // the page ("drive" typed quickly after Alt+Space never lands in a form of the website), until this page loses the
+  // keyboard, HOLD_MS at most.
+  const HOLD_MS = 3000;
+  let holdUntil = 0;
+  const holding = () => holdUntil > 0 && Date.now() < holdUntil;
+  const hold = () => { holdUntil = Date.now() + HOLD_MS; };
+
+  window.addEventListener('keypress', (e) => { if (e.isTrusted && holding()) stop(e); }, true);
 
   window.addEventListener('keydown', (e) => {
     if (!e.isTrusted) return;
@@ -69,13 +79,18 @@
     if (tabHeld && e.ctrlKey && MOVES[e.key]) { stop(e); ask({cmd: 'tab-move', key: MOVES[e.key]}); return; }
     if (deskWords && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && ALT_WORDS[e.code]) {
       stop(e);
-      if (!e.repeat) ask({cmd: 'desk-word', word: ALT_WORDS[e.code]});
+      if (!e.repeat) { hold(); ask({cmd: 'desk-word', word: ALT_WORDS[e.code]}); }
+      return;
+    }
+    // a key typed while the Desk's box is coming: kept from the page (our own keys above and below still work)
+    if (holding() && !(e.ctrlKey && !e.altKey && !e.metaKey && (e.code === 'Backquote' || e.key === 'Tab'))) {
+      stop(e);
       return;
     }
     if (!e.ctrlKey || e.altKey || e.metaKey) return;
     if (!e.shiftKey && e.code === 'Backquote') {
       stop(e);
-      if (!e.repeat) { appHeld = true; ask({cmd: 'to-desk'}); }
+      if (!e.repeat) { appHeld = true; hold(); ask({cmd: 'to-desk'}); }
       return;
     }
     if (e.key !== 'Tab') return;
@@ -95,13 +110,13 @@
   window.addEventListener('keyup', (e) => {
     if (!e.isTrusted) return;
     const up = e.key === 'Control' || !e.ctrlKey;
-    if (pop) stop(e);
+    if (pop || holding()) stop(e);
     if (appHeld && up) { appHeld = false; ask({cmd: 'ctrl-up'}); }
     if ((tabHeld || pop) && up) { tabHeld = false; ask({cmd: 'tab-up'}); }
   }, true);
 
   // The keyboard went to another window or frame: what was held here is no longer known here.
-  window.addEventListener('blur', () => { appHeld = false; tabHeld = false; });
+  window.addEventListener('blur', () => { appHeld = false; tabHeld = false; holdUntil = 0; });
 
   // ---------- the popup (top frame only) ----------
   if (window.top !== window) return;
