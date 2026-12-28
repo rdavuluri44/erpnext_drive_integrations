@@ -247,7 +247,9 @@ class Policy(unittest.TestCase):
                           ('Mod4+l', 'Ctrl+w', 'Ctrl+Shift+w', 'Ctrl+F4', 'Ctrl+q', 'Ctrl+Shift+q', 'Mod1+F4')] +
                          # 28 December 2026 (tcbox.py): the keys that answer a box do nothing for a second
                          ['  bindsym ' + key + ' nop' for key in
-                          ('Return', 'KP_Enter', 'space', 'Escape', 'Tab', 'Shift+Tab', 'Shift+Return', 'Ctrl+Return')])
+                          ('Return', 'KP_Enter', 'space', 'Escape', 'Tab', 'Shift+Tab', 'Shift+Return', 'Ctrl+Return',
+                           'Mod1+Return', 'Shift+space', 'Ctrl+space')] +
+                         ['  bindsym --to-code Mod1+F4 nop', '  bindsym --to-code Ctrl+n nop'])
 
 
 class LinkLog(unittest.TestCase):

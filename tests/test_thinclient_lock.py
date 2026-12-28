@@ -769,7 +769,9 @@ class SwayConfigTest(unittest.TestCase):
                    ('Mod4+l', 'Ctrl+w', 'Ctrl+Shift+w', 'Ctrl+F4', 'Ctrl+q', 'Ctrl+Shift+q', 'Mod1+F4')]
         # 28 December 2026 (tcbox.py): the box mode's keys do nothing for a second (tests/test_thinclient_box.py)
         boxing = ['bindsym ' + key + ' nop' for key in
-                  ('Return', 'KP_Enter', 'space', 'Escape', 'Tab', 'Shift+Tab', 'Shift+Return', 'Ctrl+Return')]
+                  ('Return', 'KP_Enter', 'space', 'Escape', 'Tab', 'Shift+Tab', 'Shift+Return', 'Ctrl+Return',
+                   'Mod1+Return', 'Shift+space', 'Ctrl+space')] + ['bindsym --to-code Mod1+F4 nop',
+                                                                  'bindsym --to-code Ctrl+n nop']
         self.assertEqual(binds, ['bindsym --to-code Mod1+F4 nop', 'bindsym --to-code Ctrl+n nop'] + closing + boxing)
         self.assertNotIn('thinclient-lock now', '\n'.join(lines))
         self.assertTrue(all(line.endswith(' nop') for line in binds), 'no key binding acts')

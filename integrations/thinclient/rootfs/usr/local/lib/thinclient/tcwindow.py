@@ -69,6 +69,7 @@ PERSONAL_USER = 'tcpersonal'
 SCRATCH = '__i3_scratch'    # sway's scratchpad, where a hidden Web window waits
 IPC_MAGIC = b'i3-ipc'
 RUN_COMMAND, GET_WORKSPACES, SUBSCRIBE, GET_OUTPUTS, GET_TREE = 0, 1, 2, 3, 4
+BOX_KEYS_TRIES, BOX_KEYS_RETRY_SECONDS = 4, 0.5     # 28 December 2026 (tcbox.py): ending the box's key mode
 # The Desk bar's height in the screen's pixels (CSS pixels times the page's devicePixelRatio), as the Desk reports it
 # with "Web". Until it does: the Desk bar's 44 CSS pixels at the default display_scale 1.0. A report outside the range
 # is refused by the helper and clamped here.
@@ -380,6 +381,7 @@ class Sway(Compositor):
         self.shown = False              # whether the Web window belongs on the screen (a new one is placed so)
         # runs a call a moment later, off the event loop (tests run it at once)
         self.later = lambda seconds, call: threading.Timer(seconds, call).start()
+        self.box_serial = 0             # 28 December 2026 (tcbox.py): the latest box's key timer
         # P257: the tab strip and the site each Web window belongs to. Until a strip window is there, every Web window
         # is placed as one (P231's behaviour).
         self.lock = threading.RLock()
@@ -836,24 +838,53 @@ class Sway(Compositor):
 
     def box_front(self, keys_off_seconds):
         """28 December 2026 (tcbox.py): a message box of the Desk is open while the Web window is in front. sway first
-        goes into the mode in which the keys that answer a box do nothing, then the Web windows go to the scratchpad
-        (the Desk gets the keyboard); after keys_off_seconds sway is back in its default mode. While the screen is
-        locked every "mode" command is left out (command()), so neither step can touch the lock's mode."""
+        goes into the mode in which the keys that answer a box do nothing, the timer that ends it is set, and then the
+        Web windows go to the scratchpad (the Desk gets the keyboard); after keys_off_seconds sway is back in its default
+        mode (tried again if sway does not answer; a newer box's timer replaces an older one's). The mode also ends
+        when the watch (re)connects, so a restart of thinclient-web-ctl within that second never leaves it on. Never
+        while the screen is locked (command() leaves "mode" out then; a lock that comes in between gets its mode
+        back)."""
         if self.locked() is not None:
             return False
+        with self.lock:
+            self.box_serial = self.box_serial + 1
+            serial = self.box_serial
         try:
-            self.command('mode ' + tcbox.MODE)
-        except IpcError:
+            self._box_mode(tcbox.MODE)
+        except (IpcError, OSError):
             return False
+        self.later(keys_off_seconds, lambda: self._box_keys_on(serial))
         self.show_desk()
-        self.later(keys_off_seconds, self._box_keys_on)
         return True
 
-    def _box_keys_on(self):
+    def _box_mode(self, mode):
+        if self.command('mode ' + mode) and self.locked() is not None:
+            # the lock came between the check and the command: its own mode back (straight to sway: command() would
+            # leave it out)
+            ipc = self.connect()
+            try:
+                ipc.request(RUN_COMMAND, 'mode ' + tclock.MODE)
+            finally:
+                ipc.close()
+
+    def _box_keys_on(self, serial, tries=BOX_KEYS_TRIES):
+        if serial != self.box_serial:
+            return                      # a newer box: its own timer ends the mode
         try:
-            self.command('mode default')
-        except IpcError:
-            pass                        # no sway: the kiosk is starting again
+            self._box_mode('default')
+        except (IpcError, OSError):
+            if tries > 1:               # sway did not answer: again shortly (no sway at all: the kiosk is starting)
+                self.later(BOX_KEYS_RETRY_SECONDS, lambda: self._box_keys_on(serial, tries - 1))
+
+    def box_keys_reset(self):
+        """The watch (re)connected: the keys that answer a box work (sway's default mode), unless the screen is locked
+        (command() leaves "mode" out then)."""
+        with self.lock:
+            self.box_serial = self.box_serial + 1     # a timer still waiting changes nothing more
+        try:
+            self._box_mode('default')
+        except (IpcError, OSError):
+            pass
 
     def show_web(self, top=None):
         top = clamp_top(top)
@@ -1203,6 +1234,7 @@ class Sway(Compositor):
                 ipc = self.connect()
                 if not ipc.request(SUBSCRIBE, json.dumps(['window'])).get('success'):
                     raise IpcError('sway refused the subscription')
+                self.box_keys_reset()           # 28 December 2026 (tcbox.py)
                 self.sweep(web_uid, kiosk_uid)
                 self.keep_desk_alone(web_uid, kiosk_uid)
                 while not stop.is_set():
