@@ -531,6 +531,20 @@ class Dialogs(unittest.TestCase):
         for app_id in ('chrome-www.tcsitea.example__p2-Default', 'thinclient-web'):
             self.assertFalse(self.sway.note_dialog({'id': 11, 'pid': REC_WEB_PID, 'type': 'con', 'app_id': app_id}))
 
+    def test_chromiums_own_windows_are_never_dialogs_even_floating(self):
+        # Our own placing can float a site's or Guest's window before its "new" event is read (second review of
+        # d9ff97f23): the tree then says floating, and still it is no dialog.
+        self.sway.personal_uid = 1201
+        for cid, pid, app_id in ((11, REC_WEB_PID, 'chrome-www.tcsitea.example__p2-Default'),
+                                 (12, REC_GUEST_PID, 'thinclient-personal'), (13, REC_WEB_PID, 'thinclient-web')):
+            floating = {**REC_GUEST_TREE, 'id': cid, 'pid': pid, 'app_id': app_id}
+            views = [{'id': cid, 'pid': pid, 'app_id': app_id, 'floating': True, 'uid': None}]
+            event = {**REC_GUEST_NEW, 'id': cid, 'pid': pid, 'app_id': app_id}
+            self.assertFalse(self.sway.note_dialog(event, views), app_id)
+            self.assertFalse(self.sway.note_dialog({**event, 'type': 'floating_con'}, views), app_id)
+            self.assertFalse(self.sway.is_dialog(cid))
+            self.assertTrue(floating['floating'])
+
     def test_a_tiled_new_window_is_not_a_dialog_nor_one_placed_before(self):
         self.fake.answers[tcwindow.GET_TREE] = tree(tiled=[view(5, DESK_PID, 'chrome-desk'), view(6, DESK_PID)])
         self.assertFalse(self.sway.note_dialog({'id': 6, 'pid': DESK_PID, 'type': 'con'}))
