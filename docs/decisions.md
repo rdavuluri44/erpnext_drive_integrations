@@ -59,7 +59,8 @@ discussion that led to a decision is not repeated here.
   sway left tiled: a window of our browsers named neither by the browser's `--class` nor "chrome-..." while the
   program has a window with another name. A window Chromium names as its own is never a dialog, even floating (our
   own placing can float it first). Dialogs are marked in sway for a restarted window service; the newest
-  dialog of a program takes the keyboard back; a dialog that grows past its box is made to fit again. On the Desk's
+  dialog of a program takes the keyboard back; a dialog that grew past its box or was dragged out of it is put back
+  the next time it or a window of its program gets the keyboard, and when the Web app is shown. On the Desk's
   workspace a dialog's box starts below the Desk's top row (29 December 2026, from the review: a Desk chooser left
   open behind the Web app showed a strip over that row). A Web
   dialog hides and comes back with the Web windows; the Desk's popup never takes one.

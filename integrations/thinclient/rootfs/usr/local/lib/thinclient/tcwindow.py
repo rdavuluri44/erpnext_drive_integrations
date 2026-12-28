@@ -860,8 +860,13 @@ class Sway(Compositor):
             self._query(GET_WORKSPACES)             # sway is there (the browser may still be starting)
             with self.lock:
                 self._apply()
+                dialogs = list(self.dialogs)
         except IpcError as exc:
             raise NotAvailable(str(exc)) from None
+        # A dialog placed before the Desk said its top row's height (44 pixels assumed until then) stands too high at a
+        # scale of 1.25 or 1.5: every open dialog is put inside its box again (review of 108f58bf8, 29 December 2026).
+        for cid in dialogs:
+            self.keep_inside(cid)
 
     def sandbox_socket(self, path, gid):
         runtime = self.runtime

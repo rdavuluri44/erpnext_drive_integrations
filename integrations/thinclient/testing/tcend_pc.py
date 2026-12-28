@@ -30,7 +30,8 @@ user on sway's main socket, and the tools to look: DevTools on 127.0.0.1:9333, t
     tcend_pc.py endreal          the real End (tcpersonal-end) as the kiosk user, asking a stand-in of
                                  thinclient-profile-ctl (tcend_pc.py ctl) whose answer is /run/tc-test/ctl.json
     tcend_pc.py lockon           TEST ONLY: the lock screen without a company sign-in (a stand-in names a signed-in
-                                 person to thinclient-lock); no unlock
+                                 person to thinclient-lock)
+    tcend_pc.py unlockstub [WS]  TEST ONLY: what thinclient-lock does after the server's yes, done from outside it
     tcend_pc.py ctlset JSON      the stand-in's personal state (e.g. '{"warning": true, "left": 300, "scale": 1.25}'
                                  or 'null'); its "personal-end" stops the test browser and is logged
     tcend_pc.py record           sway's window events as they come (a transient unit), each "new" with sway's tree
@@ -551,15 +552,32 @@ def lockon():
         json.dump({'session_id': 'f' * 32, 'user': 'tester@example.com', 'profile': 'work'}, f)
     os.makedirs(os.path.dirname(LOCK_DROPIN), exist_ok=True)
     with open(LOCK_DROPIN, 'w') as f:
-        # a runtime drop-in of the image's own lock unit, for this start (not a unit of the test shell's own, which
-        # test_no_test_addition_any_more looks for by that section's name)
-        f.write('[' + 'Service' + f']\nEnvironment=THINCLIENT_PROFILE_SOCK={CTL_SOCK}\n')
+        # a runtime drop-in of the image's own lock unit, for this start: the one named exception of
+        # test_no_test_addition_any_more (tests/test_thinclient_testing.py, SERVICE_EXCEPTIONS)
+        f.write(f'[Service]\nEnvironment=THINCLIENT_PROFILE_SOCK={CTL_SOCK}\n')
     run(['systemctl', 'daemon-reload'])
     run(['systemctl', 'restart', 'thinclient-lock'])
     time.sleep(3)
     r = run(['thinclient-lock', 'call', 'now'])
     return out({'lock': (r.stdout or r.stderr).strip()[-200:],
                 'service': run(['systemctl', 'is-active', 'thinclient-lock']).stdout.strip()})
+
+
+def unlockstub(workspace='desk'):
+    """TEST ONLY: the unlocking end of thinclient-lock, done from outside it (its _unlock after the server's yes: the
+    lock browser stopped, the state file cleared, sway's "mode default; workspace ..."). The lock service is stopped
+    first, which ends its browser (its own cgroup); with the state file gone it starts again unlocked (it ends a session
+    only when it finds that file at its start). Nothing of the image is changed; the drop-in of lockon goes."""
+    run(['systemctl', 'stop', 'thinclient-lock'])
+    for path in ('/run/thinclient/locked', LOCK_DROPIN, CTL_CURRENT):
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+    sway = swaymsg(f'mode default; workspace {workspace}')
+    run(['systemctl', 'daemon-reload'])
+    run(['systemctl', 'start', 'thinclient-lock'])
+    return out({'unlocked': True, 'sway': sway, 'service': run(['systemctl', 'is-active', 'thinclient-lock']).stdout.strip()})
 
 
 def ctlset(text):
@@ -606,6 +624,8 @@ def main(argv):
         return out(end_log())
     if cmd == 'lockon':
         return lockon()
+    if cmd == 'unlockstub':
+        return unlockstub(*argv[2:3])
     if cmd == 'ctlset':
         return ctlset(argv[2])
     if cmd == 'evalp':
