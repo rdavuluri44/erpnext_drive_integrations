@@ -552,9 +552,9 @@ def lockon():
         json.dump({'session_id': 'f' * 32, 'user': 'tester@example.com', 'profile': 'work'}, f)
     os.makedirs(os.path.dirname(LOCK_DROPIN), exist_ok=True)
     with open(LOCK_DROPIN, 'w') as f:
-        # a runtime drop-in of the image's own lock unit, for this start (not a unit of the test shell's own, which
-        # test_no_test_addition_any_more looks for by that section's name)
-        f.write('[' + 'Service' + f']\nEnvironment=THINCLIENT_PROFILE_SOCK={CTL_SOCK}\n')
+        # a runtime drop-in of the image's own lock unit, for this start: the one named exception of
+        # test_no_test_addition_any_more (tests/test_thinclient_testing.py, SERVICE_EXCEPTIONS)
+        f.write(f'[Service]\nEnvironment=THINCLIENT_PROFILE_SOCK={CTL_SOCK}\n')
     run(['systemctl', 'daemon-reload'])
     run(['systemctl', 'restart', 'thinclient-lock'])
     time.sleep(3)
