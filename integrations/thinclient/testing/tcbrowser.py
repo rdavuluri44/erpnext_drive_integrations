@@ -87,7 +87,7 @@ COMMANDS_WORD, HOME_WORD = 'commands', 'home'
 DESK_WORDS = ('app-next', 'ctrl-up', 'left', 'right', 'up', 'down', 'enter', 'cancel', COMMANDS_WORD, HOME_WORD)
 # The tabs popup's quick press (web-extension/tabswitch.js TABS_QUICK_MS 150): held longer than this, the popup shows
 HELD_S = 1.2
-MARK_NO_MAIL = True                                 # picture B: the name drawn without the bracketed mail address
+MARK_KEEPS_MAIL = True                              # the name as the ERP sends it, bracketed mail address kept (owner, 28 Dec)
 MARK_STRENGTH = 1                                   # picture B: starting strength 1 (opacity 0.07)
 MARK_OPACITY_1 = 0.07
 # Ctrl+F's find bar is Chromium's own, outside the page, and the screen reading never read its small grey "1/1"
@@ -748,8 +748,8 @@ class Browser:
         why = []
         if 'error' in r:
             raise RuntimeError(f'mark: {r}')
-        if MARK_NO_MAIL and ('@' in (r.get('line') or '') or '(' in (r.get('line') or '')):
-            why.append(f"the line keeps the mail address: {r.get('line')!r}")
+        if MARK_KEEPS_MAIL and ('@' not in (r.get('line') or '') or '(' not in (r.get('line') or '')):
+            why.append(f"the line lost the bracketed mail address: {r.get('line')!r}")
         if r.get('strength_default') != MARK_STRENGTH or r.get('unset_strength') != MARK_STRENGTH:
             why.append(f"strength {r.get('strength_default')} (unset: {r.get('unset_strength')}), not {MARK_STRENGTH}")
         if abs(float((r.get('opacity') or {}).get(str(MARK_STRENGTH), (r.get('opacity') or {}).get(MARK_STRENGTH, 0)))

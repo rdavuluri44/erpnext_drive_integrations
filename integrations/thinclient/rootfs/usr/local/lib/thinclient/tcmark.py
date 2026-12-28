@@ -25,8 +25,9 @@ The Web window lies above the Desk, so the thin client draws the same line over 
   of 360 and (its width x 0.342 + 170) pixels, two lines per tile; 16 px, bold; dark letters with a light edge; strength
   1 faint (opacity 0.07, the starting value), 2 middle (0.13), 3 strong (0.22). Picture B (owner, 28 December 2026,
   "good", then "build all of it, with picture B"): fewer lines than the tile of 27 December 2026 ((width + 60) by 210),
-  fainter, and the name without the mail address in brackets (`without_mail`), the same as the Desk and the Windows
-  client's outside window. A strength the ERP does not send, or sends out of range, is 1.
+  fainter, the same as the Desk and the Windows client's outside window. The name is drawn as the ERP sends it: the mail
+  address (or sign-in name) in brackets of an account without an Employee record stays (owner, 28 December 2026: "email
+  is real. why not keep that way?"; replaces the stripping of picture B's first build). A strength the ERP does not send, or sends out of range, is 1.
 - **A narrow window** (28 December 2026, the Desk's and the Windows client's rule; the Desk's nameSize, nameFit,
   nameHalves and nameTile, ported here with the same numbers): one whole name is always to be read; on a usual window
   nothing changes. W and H are the Web window's area. Where a whole name (its slanted box: half width 0.47 x L + 4.8,
@@ -89,23 +90,13 @@ def log(text):
 
 # ---------- the line ----------
 
-def without_mail(text):
-    """The name without a mail address in brackets at its end (picture B, owner, 28 December 2026: the name without the
-    bracketed mail address): "Ravi Kumar (ravi@example.com)" -> "Ravi Kumar". Only brackets holding an "@" at the end
-    go, and only when a name stays before them; anything else is left as it is."""
-    match = re.search(r'\s*\([^()]*@[^()]*\)$', text)
-    if match and text[:match.start()].strip():
-        return text[:match.start()].rstrip()
-    return text
-
-
 def clean_name(name):
-    """The name as it is drawn: control characters as spaces, trimmed, without a mail address in brackets at its end,
-    NAME_MAX characters at most; None when empty."""
+    """The name as it is drawn: control characters as spaces, trimmed, NAME_MAX characters at most (a mail address in
+    brackets stays, owner, 28 December 2026); None when empty."""
     if not isinstance(name, str):
         return None
     text = ''.join(' ' if (ord(c) < 32 or 127 <= ord(c) < 160) else c for c in name).strip()
-    return without_mail(text)[:NAME_MAX] or None
+    return text[:NAME_MAX] or None
 
 
 def line(name, seconds, localtime=time.localtime):

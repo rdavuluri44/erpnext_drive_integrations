@@ -140,7 +140,7 @@ console.log(JSON.stringify(out));
 
 
 class PictureB(unittest.TestCase):
-    """The name over the Browser as picture B: fewer lines, fainter, the name without the bracketed mail address; the
+    """The name over the Browser as picture B: fewer lines, fainter, the name as the ERP sends it (bracket kept); the
     same numbers as the Desk and the Windows client's outside window (owner, 28 December 2026: "build all of it, with
     picture B")."""
 
@@ -165,20 +165,22 @@ class PictureB(unittest.TestCase):
             self.assertEqual((state, data['strength']), ('on', drawn), sent)
         self.assertEqual(tcmark.OPACITY[1], 0.07)
 
-    def test_the_name_without_the_bracketed_mail_address(self):
+    def test_the_name_as_the_erp_sends_it_with_the_bracketed_mail_address(self):
+        # owner, 28 December 2026: "email is real. why not keep that way?"
+        self.assertFalse(hasattr(tcmark, 'without_mail'))
         cases = {
-            'Ravi Kumar (ravi.kumar@example.com)': 'Ravi Kumar',
-            'Ravi Kumar  (r@example.org) ': 'Ravi Kumar',
+            'Ravi Kumar (ravi.kumar@example.com)': 'Ravi Kumar (ravi.kumar@example.com)',
+            'Ravi Kumar  (r@example.org) ': 'Ravi Kumar  (r@example.org)',
             'Ravi Kumar (Site 2)': 'Ravi Kumar (Site 2)',          # brackets without a mail address stay
             '(ravi@example.com)': '(ravi@example.com)',            # nothing before it: kept, never an empty line
             'ravi@example.com': 'ravi@example.com',                # an address alone, without brackets: kept
-            'Ravi (a@b.example) Kumar': 'Ravi (a@b.example) Kumar',  # only at the end
+            'Ravi (a@b.example) Kumar': 'Ravi (a@b.example) Kumar',
         }
         for given, drawn in cases.items():
             self.assertEqual(tcmark.clean_name(given), drawn, given)
         state, data = tcmark.read_answer({'message': {'ok': True, 'name': 'Ravi Kumar (ravi@example.com)',
                                                       'now': 1798362600}})
-        self.assertEqual((state, data['name'], data['strength']), ('on', 'Ravi Kumar', 1))
+        self.assertEqual((state, data['name'], data['strength']), ('on', 'Ravi Kumar (ravi@example.com)', 1))
 
     @unittest.skipUnless(shutil.which('node'), 'needs node')
     def test_the_same_numbers_as_the_desk_and_the_windows_client_where_they_are_in_this_tree(self):
@@ -201,7 +203,8 @@ class PictureB(unittest.TestCase):
     def test_the_guide_says_picture_b(self):
         web = (ROOT / 'docs/guides/thin-client-web.md').read_text(encoding='utf-8')
         self.assertIn('max(360, ceil(width x 0.342) + 170)', web)
-        self.assertIn('without the mail address in brackets', web)
+        self.assertIn('email is real. why not keep that way?', web)
+        self.assertNotIn('without_mail', web)
 
 
 

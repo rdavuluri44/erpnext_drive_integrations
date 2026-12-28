@@ -303,7 +303,7 @@ class HelperMarkTest(unittest.TestCase):
             r = self.run_mark()
         self.assertNotIn('error', r)
         self.assertEqual((r['w'], r['h']), (r['want_w'], r['want_h']))
-        self.assertNotIn('@', r['line'])
+        self.assertIn('(sample.person@example.com)', r['line'])        # kept (owner, 28 December 2026)
         self.assertEqual(r['unset_strength'], 1)
 
     def test_no_font_is_said_not_an_error(self):
