@@ -20,7 +20,8 @@
 //   gets the keyboard with Ctrl still held, and the Desk page goes on with its rotation there. A held key (repeat) asks
 //   once. Ctrl+Shift+` and Alt+Tab are not taken. When Ctrl is let go here before the Web window is hidden (a quick
 //   press), the release asks for "ctrl-up" (the title's eighth word), once, so the Desk still hears it (28 December 2026).
-// - Alt+Space and Alt+Home (28 December 2026, the agreed list; the same words as the Windows client): only when the
+// - Alt+Space, Alt+` and Alt+Home (28 December 2026, the agreed list; the same words as the Windows client; Alt+` for
+//   Home since the owner's "ya build it" of that day, Alt+Home still working): only when the
 //   Desk's page takes the keys of 28 December (its hello named "keys-1228"; the background learns it from
 //   thinclient-web-ctl through the native helper, desk.json): the key is kept from the site and asked for as
 //   "desk-word" "commands" (the Desk's command box) or "home" (the Desk's home page), which the strip's title
@@ -37,7 +38,9 @@
 (() => {
   const ask = (msg) => { try { chrome.runtime.sendMessage(msg, () => void chrome.runtime.lastError); } catch (e) { /* reloaded */ } };
   const MOVES = {ArrowLeft: 'left', ArrowUp: 'up', ArrowRight: 'right', ArrowDown: 'down', Enter: 'enter', Escape: 'cancel'};
-  const ALT_WORDS = {Space: 'commands', Home: 'home'};   // 28 December 2026: Alt+Space, Alt+Home, for the Desk
+  // 28 December 2026: Alt+Space, Alt+Home, for the Desk; Alt+` (the key above Tab, by its place) for Home too (owner,
+  // 28 December 2026: "ya build it"; Alt+Home keeps working beside it)
+  const ALT_WORDS = {Space: 'commands', Home: 'home', Backquote: 'home'};
   let deskWords = false;   // the Desk takes Alt+Space and Alt+Home (the background says; asked again at every focus)
   const learn = () => {
     try {

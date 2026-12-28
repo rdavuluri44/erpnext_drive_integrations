@@ -6702,9 +6702,10 @@ Desk popups shown over the Web window without the screen going to the Desk are b
 | A click on a tab in the popup / beside it | Opens that tab / closes the popup; nothing changes |
 | Ctrl+\` | As before: the Web window goes away and the Desk's apps popup takes over |
 | Alt+Space | The Desk's command box (the Windows client's word `commands`). The website does not get the key. For a Desk that shows its popups over the Web window (`over-1228`) the Web window stays and the Desk opens its box over it; otherwise the Web window goes away first, so the box shows |
+| Alt+\` (the key above Tab, by its place) | The Desk's home page (word `home`), as Alt+Home (owner, 28 December 2026: "ya build it"; Alt+Home keeps working beside it). The website does not get the key; the Desk hides the Web window itself |
 | Alt+Home | The Desk's home page (word `home`). The website does not get the key; the Desk hides the Web window itself |
 
-Alt+Space and Alt+Home are taken from the websites only while the Desk's page says it takes the keys of 28 December
+Alt+Space, Alt+\` and Alt+Home are taken from the websites only while the Desk's page says it takes the keys of 28 December
 (`keys-1228`); with a Desk page that does not, they stay the website's, as before. Alt with Ctrl, Shift or the Windows
 key is not taken.
 

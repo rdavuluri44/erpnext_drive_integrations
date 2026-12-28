@@ -111,17 +111,21 @@ class WebKeys(unittest.TestCase):
                 "key('keydown', {altKey: true, metaKey: true, key: ' ', code: 'Space'})",
                 "key('keydown', {key: ' ', code: 'Space'})",
                 "key('keydown', {isTrusted: false, altKey: true, key: ' ', code: 'Space'})",
-                "key('keydown', {altKey: true, key: 'End', code: 'End'})")
+                "key('keydown', {altKey: true, key: 'End', code: 'End'})",
+                "key('keydown', {altKey: true, key: '`', code: 'Backquote'})",              # Alt+`: Home too
+                "key('keydown', {altKey: true, shiftKey: true, key: '~', code: 'Backquote'})",
+                "key('keydown', {altKey: true, ctrlKey: true, key: '`', code: 'Backquote'})")
 
     def test_alt_space_and_alt_home_go_to_a_desk_that_takes_them(self):
         out = self.page(*self.ALT_KEYS, desk=True)
         self.assertEqual(out['asked'], 1)                   # asked when the page loads (and at every focus)
-        self.assertEqual(out['steps'], [2, 2, 2, 0, 0, 0, 0, 0, 0])
-        self.assertEqual(out['sent'], [{'cmd': 'desk-word', 'word': 'commands'}, {'cmd': 'desk-word', 'word': 'home'}])
+        self.assertEqual(out['steps'], [2, 2, 2, 0, 0, 0, 0, 0, 0, 2, 0, 0])
+        self.assertEqual(out['sent'], [{'cmd': 'desk-word', 'word': 'commands'}, {'cmd': 'desk-word', 'word': 'home'},
+                                       {'cmd': 'desk-word', 'word': 'home'}])
 
     def test_without_the_desk_taking_them_they_stay_the_pages(self):
         out = self.page(*self.ALT_KEYS)
-        self.assertEqual(out['steps'], [0] * 9)
+        self.assertEqual(out['steps'], [0] * 12)
         self.assertEqual(out['sent'], [])
 
     def test_ctrl_tab_opens_the_popup_and_the_release_and_moves_are_told(self):
