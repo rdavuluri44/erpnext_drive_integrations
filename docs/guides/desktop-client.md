@@ -274,6 +274,10 @@ had a good check counts from its approval. Not told: one whose Desk no longer op
 
 **What the log holds** (`app.log`): times, what happened and the kind of place ("desk", "sign-in site", "own site 2", "own
 page", "outside"). Never an address, not even a site's name, and no password, key, person or text of a page.
+**Every start names what runs** (owner, 29 December 2026): `this system: <version>, settings <sha256>`, the checksum of the bytes of
+`config.json` in that version's folder; `missing` without a file, `unreadable` when Windows does not give it. Whoever looks into a PC or a
+test compares it first with the package: `certutil -hashfile config.json SHA256` gives the same digits. Our own checks stop when it differs
+(`tests/e2e/check.py`, `package.ps1`).
 
 **The last copy leaves out:** notices, alerts, the team's work and work given to others; money and pay documents and tasks
 made from them; every line whose words name an amount or pay: four or more digits, however separated, "5L", "2.5cr", "10k",

@@ -47,7 +47,7 @@ test('each kind of what must never go, planted in every line of the log', async 
 test('every line that the program writes has its code, and every code its words at the ERP', () => {
   for (const [, code] of CODES) assert.ok(EVENTS[code], code);
   for (const code of ['other']) assert.ok(EVENTS[code]);
-  const say = { 'node: connected': 'private_network_back', 'node: lost timeout': 'private_network_lost', 'end': 'program_ended', 'page: paused': 'page_loaded', 'rights: a download was refused': 'file_refused', 'web: a page ended by itself': 'page_crashed', 'window: Esc twice': 'other' };
+  const say = { 'node: connected': 'private_network_back', 'node: lost timeout': 'private_network_lost', 'end': 'program_ended', 'page: paused': 'page_loaded', 'rights: a download was refused': 'file_refused', 'web: a page ended by itself': 'page_crashed', 'window: Esc twice': 'other', 'start: 1.2.3': 'program_started', [win.thisSystem('1.2.3', 'ab'.repeat(32))]: 'other' };
   for (const [line, code] of Object.entries(say)) assert.equal(eventOf(line).e, code, line);
   assert.deepEqual(eventOf('page: the sign-in failed, 403'), { e: 'sign_in_failed', n: 403 });
 });

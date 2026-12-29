@@ -18349,3 +18349,17 @@ check themselves in keep their existing workflows.
   minutes counts as gone, so sleep ends them too. Guide `docs/guides/full-rights.md`.
 
 AI-assisted by Claude Code.
+
+### The Windows client says at every start which version and settings run (P198, owner 29 December 2026)
+
+- **At every start one line in the client's log:** `this system: <version>, settings <sha256>` (owner, first for the thin client and then:
+  "also to the wc"). The checksum is of the bytes of `config.json` beside the program, so `certutil` or `sha256sum` gives the same.
+  Without a file it says `missing`; when Windows does not give the file, `unreadable`. No name, address or setting is in it.
+- **Why:** a check, or a person who reads a log, first has to know that the right version runs with the right settings. The end-to-end checks
+  read the line before their first case and stop when it is not the package's.
+- **What is done on one client is done on the other** (owner: "whatever is done at one place, also changes in the other. make it this way always").
+- **Alternatives considered:** the checksum inside the line `start: <version>` (other readers count that line; left as it is); the settings
+  themselves in the log (they hold addresses).
+- **Where:** guide `docs/guides/desktop-client.md`, section 5 ("What the log holds"); code `integrations/desktop-client/app/src/win.js`
+  (`settings`, `thisSystem`) and `src/main.js`; tests `integrations/desktop-client/app/tests/unit/node.test.js`, `tests/e2e/check.py`
+  (`this_system`), `tests/e2e/package.ps1` (`System`). No setting and no manual step. AI-assisted by Claude Code.

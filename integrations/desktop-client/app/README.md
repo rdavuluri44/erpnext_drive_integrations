@@ -62,6 +62,11 @@ Its files are in `data\` of the product's folder (`%LOCALAPPDATA%\wc\data` when 
 `browser`, `node`, `drop` (always emptied, see Files), and `app.log` (1 MB, the one before is kept). The log never holds an address, not
 even a site's name (only "desk", "own site 2", "outside"), a password, a key, a person or a page's text.
 
+Right after `start: <version>` every start writes `this system: <version>, settings <sha256>`: the checksum of `config.json`'s bytes as
+they lie beside the program, also when the file is not valid; `missing` without a file, `unreadable` when Windows does not give it. Compare it with
+`certutil -hashfile config.json SHA256` or `sha256sum`. The end-to-end checks read it first and stop when it is not the package's.
+A start that is refused (4), or that hands over to the running copy, does not write it.
+
 ## The sources
 
 | File | What |

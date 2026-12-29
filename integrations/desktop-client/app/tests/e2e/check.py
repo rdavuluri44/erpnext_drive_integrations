@@ -60,11 +60,29 @@ def logged(text, since=0, seconds=20):
 LEFT = {"SSLKEYLOGFILE": str(work / "keys.txt"), "CHROME_LOG_FILE": str(work / "engine-log.txt")}
 
 
+told = set()
+
+
+def this_system(since):
+    """The program says itself which version runs with which settings. When these are not the package's, every check would be about something else: it stops."""
+    file = program / "config.json"
+    sum_ = hashlib.sha256(file.read_bytes()).hexdigest() if file.exists() else "missing"
+    if sum_ in told:
+        return
+    want, form = f"this system: {program.name}, settings {sum_}", r"this system: [^\r\n]*"
+    until(lambda: re.search(form, log()[since:]), 40)
+    got = re.findall(form, log()[since:])
+    if not check("it is the package's version with the package's settings", got == [want], (got, want)):
+        raise SystemExit("this is not the program that is to be checked")
+    told.add(sum_)
+
+
 class Wc:
     def __init__(self, *args, plain=False):
-        main.line = None
+        main.line, at = None, len(log())
         self.process = subprocess.Popen([program / "wc.exe", *args], env={**os.environ, **LEFT, "WC_CHECK_PORT": str(node.control.getsockname()[1]), "WC_CHECK_MAIN": str(main.port), "WC_CHECK_SITES": str(sites.port)})
         started.append(self.process)
+        this_system(at)
         if plain:
             self.window = until(lambda: next(iter(win.windows(self.process.pid)), None), 40)
             return

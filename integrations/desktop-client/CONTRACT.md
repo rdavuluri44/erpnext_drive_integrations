@@ -127,6 +127,8 @@ puts the window away. `rights` (the bar above the full rights, section 22) reads
 - Settings: `config.json` beside the program, written when the package is built for a deployment: server address, own
   sites, control server, product name, `publisher`, `update_url`, `trusted_phones` (section 11), optional `update_channel`. `sign_in_site` (`https://name`, one of `hosts`): only over it do the no-Bluetooth and
   sign-in-failed pages appear. The repository holds only `config.example.json`.
+- At every start the app's log says `this system: <version>, settings <sha256>`: the folder's version and the SHA-256 (64 hex digits) of
+  `config.json`'s bytes beside the program; `missing` without a file, `unreadable` when Windows does not give it. Nothing else is in that line.
 - The updater writes `update-ready.json` (`{"version"}`) when a checked update is ready; the app reads it at start and
   every 15 minutes. `update.exe apply` ends the app, switches and starts it again. `update.exe check` looks for one.
 - Installed in `%LOCALAPPDATA%\Programs\<product>\`: versions in `versions\<version>\`, app and node data in `data\`,
