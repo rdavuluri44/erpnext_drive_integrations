@@ -1078,7 +1078,7 @@ class AdminTools(gates.Site):
                 self.assertEqual((severity, text.endswith('"block-person"). ' + said)), ('critical', True), text)
 
     def test_a_site_without_chat_has_nothing_to_do_for_it(self):
-        with mock.patch.dict(fake.conf, {'cloud_chat_web_url': None}):
+        with mock.patch.dict(fake.conf, {'cloud_chat_web_url': None}), mock.patch.object(fake.db, 'has_column', return_value=False, create=True):
             for answer, outcome in (('done', 'nothing_to_do'), ('absent', 'nothing_to_do'), (None, 'nothing_to_do'), (False, 'nothing_to_do'), ('open', 'failed')):
                 self.assertEqual(admin_tools._chat(answer)['outcome'], outcome, answer)
 
