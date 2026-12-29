@@ -369,6 +369,8 @@ def made(request):
         row.attributes = {**row.attributes, ATTRIBUTE: {**mark, "key": str(new.pk), "link": None}, "cloud_verified_email": row.email}
         row.save(update_fields=["attributes"])
         context["pending_user"] = row
+        # authentik would show its own start page after the last step. The ERP's sign-in goes on by itself.
+        context["redirect"] = "https://" + SETTINGS["site"] + "/api/method/erpnext_drive_integrations.portal.sso.start_signin"
     note(request.http_request, row, result="accepted", where="passkey")
     if state_of(mark, now_()) == "not_yet":
         return stop(request, "outside_not_yet", row)      # the key is made; the first day has not come
@@ -471,6 +473,7 @@ def refuse_application(request, message):
 
 FIELDS = {"action", "user", "starts", "ends", "case", "again", "ways", "code", "at"}
 WAYS = (["laptop"], ["office"], ["laptop", "office"])
+LINK_SECONDS = 900      # the link for the laptop: the ERP asks for it when the person has opened the mail's own link
 TRIES = 5             # wrong codes until it is worth nothing
 CLOCK = 300          # seconds a call is good for
 
@@ -584,7 +587,7 @@ def invite(call, caller):
     if call["again"] is True:              # the ERP says so only after a new yes of an administrator: nothing old is left, in neither place
         shut(row, mark, active=True)
         mark = row.attributes[ATTRIBUTE]
-    missing = [way for way in ways_of(mark) if not mark.get({"laptop": "key", "office": "phone"}[way])]
+    missing = [way for way in ways_of(mark) if way in call["ways"] and not mark.get({"laptop": "key", "office": "phone"}[way])]
     if not missing:
         return "has_key", row
     until = min(now_() + SETTINGS["link_days"] * 86400, mark["ends"])
@@ -601,7 +604,7 @@ def invite(call, caller):
         drop_links(row)
         name = "outside-" + uuid4().hex
         Invitation.objects.create(name=name, flow=Flow.objects.get(slug=SETTINGS["flows"][1]), single_use=True, expiring=True,
-                                  expires=datetime.fromtimestamp(until, timezone.utc), created_by=caller, fixed_data={"user_id": row.pk})
+                                  expires=datetime.fromtimestamp(min(now_() + LINK_SECONDS, mark["ends"]), timezone.utc), created_by=caller, fixed_data={"user_id": row.pk})
         mark = {**mark, "link": name}
     row.attributes = {**row.attributes, ATTRIBUTE: {**mark, "at": call["at"]}}
     row.save(update_fields=["attributes"])

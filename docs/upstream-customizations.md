@@ -2862,6 +2862,8 @@ every authentik upgrade.**
   policy says no; a policy changing `flow_plan.context`; the deny stage's text from `deny_message`; an invitation deleted when it is opened and `continue_flow_without_invitation`; `device_type_restrictions` when a key is made and `webauthn_allowed_device_types` per
   step at the sign-in; `auth_method_args.mfa_devices`; `session_duration` as a fixed end and `terminate_other_sessions`; the login event's `context.http_request.path` naming the flow; `check_access`; `goauthentik.io/user/can-change-*`;
   authentik's list of kinds (`mds/aaguid.json`) knowing Windows Hello; an external account not opening the user pages; policy results not kept (`AUTHENTIK_CACHE__TIMEOUT_POLICIES=0`);
+  for our own computers (P415): the WebAuthn user id made from the account (`User.uid`), so a second account keeps the two passkeys apart; an account that is off refused at the login step; a prompt stage's validation
+  policy with `prompt_data` and its message on the page; a policy's `redirect` in the plan's context as the address after the last step (`flows/views/executor.py`, `_flow_done`);
   a negated group binding answered by the engine itself (`policies/engine.py`, `compute_static_bindings`), while a policy that raises an error gives the binding's `failure_result` (`policies/process.py`).
 - **Upgrade:** **re-check:** "Real authentik" (`.github/workflows/full-rights-real.yml`) passes with the new version, `check(profile)` is `[]`, then step 6 of the tool's README. **Loud** if a name changes (nobody from outside gets in); a login event without its
   path refuses too.

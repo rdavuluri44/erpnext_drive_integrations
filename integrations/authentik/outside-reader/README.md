@@ -3,14 +3,14 @@
 For auditors and others from outside whom the ERP lets read for some days. How it is used is in the guide
 [sign-in](../../../docs/guides/sign-in.md#outside-readers); this page is for the person who runs the sign-in service. Made with AI assistance.
 Tried with stand-ins (`tests/test_outside_reader_signin.py`, `tests/test_outside_signin.py`); `test_native.py` asked a real authentik
-2026.8.7 on GitHub's machine, with passkeys made in software: 74 checks, all passed (29 December 2026). **Not tried with a real Windows Hello, a real Mac or a real phone, nor on any site of ours.**
+2026.8.7 on GitHub's machine, with passkeys made in software: 76 checks, all passed (29 December 2026). **Not tried with a real Windows Hello, a real Mac or a real phone, nor on any site of ours.**
 
 ## What it makes
 
 | Object | What it does |
 |:--|:--|
 | group `Outside Readers` | who they are, together with the account's type `external` and its period (`unformat_outside`); the group alone gives nothing |
-| flow `outside-reader-passkey` | the link of the invitation: used up when it is opened; the laptop's own passkey is made and used once |
+| flow `outside-reader-passkey` | the link of the invitation: made when the ERP has seen the laptop's browser, lives a quarter of an hour, used up when it is opened; the laptop's own passkey is made and used once, and the ERP's sign-in goes on by itself |
 | flow `outside-reader-signin` | every later sign-in. It cannot be opened by its address: a step right after the name in the ordinary flow leads an outside reader there |
 | in the same flow, on our own computers only (P415) | the code from the mail once, then the passkey in the person's phone; see below |
 | a plain group rule on every other application without a staff group, and a policy beside it that says why | refuses an outside reader also when our own check breaks |

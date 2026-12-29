@@ -18461,3 +18461,20 @@ AI-assisted by Claude Code.
 - **Where:** guide `docs/guides/files-and-links.md`, section 3; register DRIVE-11; trial `integrations/drive/links_trial.py`.
 
 AI-assisted by Claude Code.
+
+### People from outside: only the first browser of their own laptop (P415, 29 December 2026)
+
+- **The passkey alone does not say which laptop it is:** an Apple passkey is copied to every Apple device of its owner. So the first browser that opens the mail's link makes a second
+  key that cannot be read out; every sign-in and every call that reads needs its signature. Another device or browser is refused, also with the right passkey; a new one needs a new yes
+  of an administrator (owner, 29 December 2026).
+- **On our own computers** the passkey lies in the person's phone and counts only there. It hangs on a second, switched-off account at the sign-in service, because a phone replaces a passkey by
+  a new one of the same account. Built at the sign-in service; the business system still refuses it until its own check of the computer is built.
+- **The link in the mail is the business system's own,** so the sign-in service's link exists only for a quarter of an hour and only for the browser that has shown its key.
+- **Signed calls carry the server's time,** so a wrong clock keeps nobody out. **Alternatives:** the signature at the sign-in only (a copied cookie would then read until the evening), or a certificate
+  of ours on the laptop (something to install on a computer that is not ours).
+- **Safari deletes such a key after seven days without a visit.** Chrome is named for a Mac. Alternatives: renewals by mail without an administrator, which would let whoever has the mailbox
+  and the copied passkey move to another device.
+- **One setting less:** how old a signed call may be (60 seconds) is no setting: it protects, and nobody would have a reason to change it.
+- **Where:** guide `docs/guides/outside-access.md` (the one browser); code `erpnext_drive_integrations/outside_access/browser_key.py`, `public/outside-key.js`, `www/outside_start`, `portal/sso.py`,
+  `integrations/authentik/outside-reader`; tests `tests/test_outside_browser.py`, `tests/test_outside_signin.py`, `integrations/authentik/outside-reader/test_native.py`; SOP `docs/sop/outside-access.md`;
+  register AUTHENTIK-26. AI-assisted by Claude Code.

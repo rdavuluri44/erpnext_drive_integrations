@@ -267,6 +267,9 @@ def make_frappe():
     frappe.get_site_path = lambda *parts: FILES
     # A record of every kind is shared with everybody. As in frappe/share.py; the real one is asked by tools/new_site/outside_readers.py.
     frappe.share = types.ModuleType('frappe.share')
+    frappe.conf = Row(host_name='https://erp.example.com')
+    limiter = types.ModuleType('frappe.rate_limiter')
+    limiter.rate_limit = lambda **_: lambda work: work
 
     def get_shared(doctype, user=None, rights=None, *, filters=None, limit=None):
         return ['shared']
@@ -283,7 +286,7 @@ def make_frappe():
     frappe.utils.get_datetime = lambda value: datetime.fromisoformat(str(value))
     model, document = types.ModuleType('frappe.model'), types.ModuleType('frappe.model.document')
     document.Document = object
-    return frappe, {'frappe': frappe, 'frappe.utils': frappe.utils, 'frappe.model': model, 'frappe.model.document': document}
+    return frappe, {'frappe': frappe, 'frappe.utils': frappe.utils, 'frappe.model': model, 'frappe.model.document': document, 'frappe.rate_limiter': limiter}
 
 
 SETTINGS = {'outside_days': 30, 'outside_days_most': 90, 'outside_session_hours': 8, 'outside_report_rows': 1000, 'outside_takes_per_day': 20}
@@ -402,7 +405,8 @@ class Base(unittest.TestCase):
         self.rules, self.texts, self.readers, self.guards, self.reading, self.pages, self.service, self.api = (
             load(name) for name in ('rules', 'texts', 'readers', 'guards', 'reading', 'pages', 'service', 'api'))
         self.addCleanup(lambda: [sys.modules.pop(name) for name in list(sys.modules) if name.startswith(f'{APP}.outside_access')])
-        self.guard = load('door')
+        self.guard, self.browser = load('door'), load('browser_key')
+        self.signed_call, self.browser.signed = self.browser.signed, lambda record, path: None        # tests/test_outside_browser.py asks the real one
         self.texts.AGREED = True
         self.readers.clock = lambda: int(CLOCK[0].timestamp())
         for user in (HEAD, HER, ADMIN, ADMIN2, 'other@x'):
@@ -618,8 +622,9 @@ class Asking(Base):
         self.service.tick()
         self.service.tick()
         self.assertEqual([mail['recipients'] for mail in MAILS], [[MEENA]])
-        self.assertIn('&lt;meena', MAILS[0]['message'])
-        self.assertFalse(any('signin.example' in str(line) for line in LOGGED))
+        self.assertRegex(MAILS[0]['message'], r'href="https://erp\.example\.com/outside-start#[0-9a-f]{64}"')
+        self.assertNotIn('signin.example', MAILS[0]['message'], 'the link of the sign-in service goes to the browser only')
+        self.assertFalse(any('outside-start' in str(line) for line in LOGGED))
 
     def test_a_form_or_an_import_changes_no_request(self):
         name = self.let_in()
@@ -1220,7 +1225,7 @@ class Ending(Base):
         self.signin.no, self.signin.calls = None, []
         self.service.tick()
         done = [call[0] for call in self.signin.calls if call[0] in ('dismiss', 'admit', 'invite')]
-        self.assertEqual((done, self.signin.people[MEENA]['case'], len(MAILS)), (['dismiss', 'admit', 'invite'], second, 1))
+        self.assertEqual((done, self.signin.people[MEENA]['case'], len(MAILS)), (['dismiss', 'admit'], second, 1))
         self.signin.people[MEENA]['has_key'] = True         # the new one, made with the new link
         DB.set_value('Outside Access', self.name, 'close_waits', 1)     # as when another person of the team failed
         self.service.tick()

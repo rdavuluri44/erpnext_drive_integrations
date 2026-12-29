@@ -1,6 +1,7 @@
 """An outside reader changes nothing and opens only our own few calls (P409).
 
-1. **At the door** (`request`, the last check of who is calling): the period, the hours of the sign-in, and then only the calls in CALLS and the pages
+1. **At the door** (`request`, the last check of who is calling): the period, the hours of the sign-in, the signature of the person's one browser on every
+   call (browser_key.py), and then only the calls in CALLS and the pages
    of signing in and out. Every other address is refused: every call of Frappe and of every app, today's and later ones, saving, deleting,
    comments, uploads, lists, search, reports, print, files, the Desk itself, tokens and keys. It is a list of what is open, never of what is closed.
 2. **Behind it**, should something get past the door: no right on any record (`may`, `rows`), nothing shared with
@@ -60,6 +61,12 @@ def request():
         refuse('outside_closed' if frappe.request.method in ('GET', 'HEAD') else 'outside_read_only')
     if path.rstrip('/') != '/api/method/' + method or frappe.request.method != 'POST':
         refuse('outside_closed')
+    from erpnext_drive_integrations.outside_access import browser_key
+    code = browser_key.signed(record, path)
+    if code == 'outside_sign_in_again':
+        _out(user, record['browser'], code)
+    if code:
+        refuse(code)                        # no AuthenticationError: with one Frappe clears the cookies, and a call that came late would end the sign-in
     frappe.local.outside_reader = mine
 
 

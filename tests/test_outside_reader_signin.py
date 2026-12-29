@@ -139,7 +139,7 @@ class Authentik(signin.Authentik):
             user.email = user.username + '@example.com'
         for group in t.Group:
             group.parents = Rows()
-        t.User.gone.append(lambda gone: None)
+        t.User.gone.append(lambda gone: [d.delete() for d in list(t.Device_) if d.user is gone])        # the database does this
         t.Flow.gone.append(lambda gone: [r.delete() for r in list(t.Bound) if r.target is gone])
         for table in (t.Deny, t.Make, t.Use, t.Lead, t.Linking, t.Login, t.Ask):
             table.gone.append(lambda gone: [r.delete() for r in list(t.Bound) if r.stage is gone])
@@ -392,11 +392,11 @@ class TheLink(Authentik):
         for link in (forged, staff):
             self.assertEqual(self.walk('outside-reader-passkey', link=link.pk), (None, 'outside_link'))
 
-    def test_it_ends_after_seven_days_or_with_the_period(self):
+    def test_it_ends_after_a_quarter_of_an_hour_or_with_the_period(self):
         tool.apply(PROFILE, self.receipt)
-        for days, lasts in ((14, 7), (3, 3)):
-            self.ask('admit', ends=self.now[0] + days * DAY), self.ask('invite')
-            self.assertEqual(self.t.Link[0].expires.timestamp(), self.now[0] + lasts * DAY)
+        for runs, lasts in ((14 * DAY, 900), (600, 600)):
+            self.ask('admit', ends=self.now[0] + runs), self.ask('invite')
+            self.assertEqual(self.t.Link[0].expires.timestamp(), self.now[0] + lasts)
             self.assertTrue(self.t.Link[0].single_use)
         self.now[0] += 3 * DAY
         self.assertEqual(self.walk('outside-reader-passkey', link=self.t.Link[0].pk), (None, 'outside_link'))
@@ -597,6 +597,15 @@ class OurComputers(Authentik):
         self.ask('tidy')
         self.assertEqual(len(self.t.Device_), 2, 'the hourly look leaves both')
         self.assertEqual(self.ask('invite', ways=('laptop', 'office'), code=self.CODE), (False, 'has_key'))
+
+    def test_the_link_for_the_laptop_leaves_the_phone_alone(self):
+        self.both()
+        self.assertIsNone(self.ours(self.CODE)[1])
+        phone = self.mark()['phone']
+        self.assertEqual(self.ask('invite', ways=('laptop',)), (True, 'OUTSIDE_OK'))
+        self.assertEqual(self.mark()['phone'], phone)
+        self.assertIsNone(self.walk('outside-reader-passkey', link=self.t.Link[0].pk)[1])
+        self.assertEqual(self.ask('invite', ways=('laptop',)), (False, 'has_key'))
 
     def test_a_session_counts_only_where_it_was_made(self):
         self.both()

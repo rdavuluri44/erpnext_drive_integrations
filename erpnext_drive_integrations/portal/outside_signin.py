@@ -61,7 +61,8 @@ def state(user):
     account = _account(user)
     mark = _mark(account)
     return None if mark is None else {'starts': mark.get('starts'), 'ends': mark.get('ends'), 'active': bool(account.get('is_active') and mark.get('on') is True),
-                                      'has_key': all(mark.get(PLACES.get(way, '')) for way in mark.get('ways') or ['laptop'])}
+                                      'has_key': all(mark.get(PLACES.get(way, '')) for way in mark.get('ways') or ['laptop']),
+                                      'keys': [way for way, key in PLACES.items() if mark.get(key)]}
 
 
 def admit(user, starts, ends, case):
@@ -79,11 +80,11 @@ def admit(user, starts, ends, case):
 
 
 def invite(user, new_key=False):
-    """The one-time link. An older link dies. Somebody who has a key gets a new link only with `new_key`, and that only after a new yes
+    """The one-time link for the laptop; it lives a quarter of an hour. An older link dies. Somebody who has a key gets a new link only with `new_key`, and that only after a new yes
     of an administrator (a lost laptop): the old key and its sessions are gone before the link exists."""
     from erpnext_drive_integrations.phone_app import signup_authentik
     service = _service()
-    if (state(user) or {}).get('has_key') and new_key is not True:
+    if 'laptop' in ((state(user) or {}).get('keys') or ()) and new_key is not True:
         raise service.Refused('has_key')
     _command('invite', user, again=new_key is True)
     name = (_mark(_account(user)) or {}).get('link')
@@ -102,7 +103,7 @@ def dismiss(user):
         return
     _command('dismiss', user)
     now = state(user)
-    if now and (now['active'] or now['has_key']):
+    if now and (now['active'] or now['keys']):
         raise _service().Unavailable('The sign-in service did not end the access.')
 
 

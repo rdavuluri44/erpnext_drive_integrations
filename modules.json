@@ -637,16 +637,22 @@
       "readme": "erpnext_drive_integrations/outside_access/README.md",
       "paths": [
         "erpnext_drive_integrations/outside_access/**",
+        "erpnext_drive_integrations/public/outside-key.js",
+        "erpnext_drive_integrations/www/outside_start.html",
+        "erpnext_drive_integrations/www/outside_start.py",
         "tests/test_outside_access.py",
+        "tests/test_outside_browser.py",
         "tests/tests_outside_names.py"
       ],
       "depends_on": [
         "erp-addon-shell",
         "custom-hr",
-        "portal-sso"
+        "portal-sso",
+        "private-network-devices"
       ],
       "tests": [
-        "tests/test_outside_access.py"
+        "tests/test_outside_access.py",
+        "tests/test_outside_browser.py"
       ],
       "upstream": [
         {
