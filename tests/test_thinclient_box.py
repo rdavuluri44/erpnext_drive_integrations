@@ -233,6 +233,30 @@ class SwaySide(unittest.TestCase):
         self.assertTrue(self.sway.deaf(True), 'sent now, not only noted')
         self.assertEqual(self.fake.commands()[-1], 'mode ' + tcbox.DEAF_MODE)
 
+    @mock.patch.object(tcbox, 'NET_RAISE', False)
+    def test_with_the_switch_off_one_round_ends_a_box_mode_sway_kept_after_every_try(self):
+        # review of 29 December 2026: all four tries to leave the box's mode fail; sway comes back still in it; the
+        # next round of web-ctl's tick puts the default mode back, so Enter, Space, Esc and Tab work in the Desk again
+        self.sway.box_front(tcbox.KEYS_OFF_SECONDS)
+
+        def refuse(text):
+            raise tcwindow.IpcError('sway refused: x')
+        with mock.patch.object(self.sway, 'command', refuse):
+            self.later.pop(0)[1]()
+            while self.later:
+                self.later.pop(0)[1]()
+        self.assertEqual(self.fake.commands().count('mode default'), 0, 'no try was accepted')
+        self.assertIsNone(self.sway.box_mode_now)
+        self.assertFalse(self.sway.box_keys_off)
+        self.fake.answers[tcwindow.GET_BINDING_STATE] = {'name': tcbox.MODE}     # sway back, still in the box's mode
+        tick = base.ctl_mod.Ctl._deaf_sync
+        tick(mock.Mock(window=self.sway))                                         # one round
+        self.assertEqual(self.fake.commands()[-1], 'mode default')
+        self.assertEqual(self.sway.box_mode_now, 'default')
+        n = len(self.fake.commands())
+        tick(mock.Mock(window=self.sway))
+        self.assertEqual(len(self.fake.commands()), n, 'once put right, nothing more is sent')
+
     def test_closed_while_the_timer_sends_the_deaf_mode(self):
         import threading
         self.sway.box_front(tcbox.LEAVE_KEYS_OFF_SECONDS)
@@ -525,6 +549,16 @@ class WebCtlBox(unittest.TestCase):
         self.box({'open': True, 'kind': 'alert'})                       # a box the marks see: as before
         self.assertEqual(self.window.front, 'desk')
 
+    @mock.patch.object(tcbox, 'NET_RAISE', False)
+    def test_with_the_switch_off_the_tick_asks_for_the_default_mode_only_when_sway_took_no_change(self):
+        self.ctl.show()
+        self.window.box_mode_now = 'default'
+        self.ctl.tick()
+        self.assertEqual(self.window.deafs, [], 'the mode is known: nothing sent')
+        self.window.box_mode_now = None                                  # the last try to leave a box's mode failed
+        self.ctl.tick()
+        self.assertEqual(self.window.deafs, [False])
+
     def test_every_box_told_says_whether_the_browser_was_in_front(self):
         self.box({'open': True, 'kind': 'alert', 'place': 'local'})
         self.box({'open': False})
@@ -715,10 +749,13 @@ function realm() {                                     // each page its own clas
     }
     dispatchEvent(e) {
       const all = ((this.l || {})[e.type] || []).slice();
-      for (const one of all.filter((x) => x.capture).concat(all.filter((x) => !x.capture))) {
-        if (e.stopped) break;
-        one.fn.call(this, e);
-      }
+      e.ph = 2;                                          // AT_TARGET while being sent, NONE (0) after
+      try {
+        for (const one of all.filter((x) => x.capture).concat(all.filter((x) => !x.capture))) {
+          if (e.stopped) break;
+          one.fn.call(this, e);
+        }
+      } finally { e.ph = 0; }
       return !e.defaultPrevented;
     }
   }
@@ -728,6 +765,7 @@ function realm() {                                     // each page its own clas
       Object.defineProperty(this, 'isTrusted', {get: IS_TRUSTED, enumerable: true, configurable: false});
     }
     get type() { return this.t; }
+    get eventPhase() { return this.ph || 0; }
     preventDefault() { if (this.cancelable) this.dp = true; }
     stopImmediatePropagation() { this.stopped = true; }
     get defaultPrevented() { return this.dp; }
@@ -794,14 +832,17 @@ p.window.dispatchEvent(new p.R.CustomEvent('beforeunload', {cancelable: true}));
 out.madeByPage = p.marks;
 const ours = p.window.l.beforeunload[0].fn;            // box-main.js's listener, the first of all
 out.oursCaptures = p.window.l.beforeunload[0].capture;
-const sample = new p.R.BeforeUnloadEvent('beforeunload', {cancelable: true}); byBrowser.add(sample); sample.dp = true;   // not by preventDefault: on a real event that is adopted (afterOpen)
+const sample = new p.R.BeforeUnloadEvent('beforeunload', {cancelable: true}); byBrowser.add(sample); sample.dp = true;   // prevented without the page's call
+const custom = new p.R.CustomEvent('beforeunload', {cancelable: true}); custom.preventDefault();
+const proto = Object.create(p.R.Event.prototype); proto.dp = true;
 out.forged = {};
-for (const [name, thing] of [['plain', {type: 'beforeunload', isTrusted: true, defaultPrevented: true}],
-                             ['prototype', Object.create(p.R.Event.prototype)],
+for (const [name, thing] of [['plain', {type: 'beforeunload', isTrusted: true, defaultPrevented: true, dp: true}],
+                             ['prototype', proto],
                              ['proxy', new Proxy(sample, {})],
-                             ['custom', new p.R.CustomEvent('beforeunload', {cancelable: true})]]) {
+                             ['custom', custom]]) {          // each one cancelled: a 0 means the trust was refused
   try { ours(thing); out.forged[name] = p.marks.length; } catch (err) { out.forged[name] = 'threw ' + err.message; }
 }
+sample.preventDefault(); out.forged.keptAndCancelledLater = p.marks.length;   // real, but no longer being sent
 const forgedPage = p;
 p = page(source, true); p.window.l.beforeunload = [];   // document.open(): the window's listeners are erased
 unsaved(p); leaving(p); out.afterOpen = p.marks.slice();
@@ -862,7 +903,8 @@ class LeaveInBrowser(unittest.TestCase):
         self.assertEqual(self.out['madeByPage'], [])
 
     def test_a_forged_event_marks_nothing_and_breaks_nothing(self):
-        self.assertEqual(self.out['forged'], {'plain': 0, 'prototype': 0, 'proxy': 0, 'custom': 0})
+        self.assertEqual(self.out['forged'], {'plain': 0, 'prototype': 0, 'proxy': 0, 'custom': 0,
+                                              'keptAndCancelledLater': 0})
         self.assertEqual(self.out['forgedLater'], 0)
 
 

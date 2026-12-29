@@ -46,6 +46,7 @@
   })();
   const preventDefault = Event.prototype.preventDefault;
   const typeOf = (getDescriptor(Event.prototype, 'type') || {}).get || null;
+  const phaseOf = (getDescriptor(Event.prototype, 'eventPhase') || {}).get || null;
   const prevented = getDescriptor(Event.prototype, 'defaultPrevented').get;
   const BU = typeof BeforeUnloadEvent === 'function' ? BeforeUnloadEvent.prototype : null;
   const returnValue = BU ? getDescriptor(BU, 'returnValue') : null;
@@ -107,11 +108,15 @@
   }
   // the page's own preventDefault and returnValue, on the event being sent: seen at once. The event itself is looked
   // at (the browser's own "beforeunload"), not only the one our listener saw: document.open() takes our listener away
-  // with the page's, these stay (review of 29 December 2026).
+  // with the page's, these stay (review of 29 December 2026). Only while it is being sent (eventPhase not 0): a real
+  // "beforeunload" the page kept and cancels later asks nothing (second review of 29 December 2026).
   function adopt(e) {
     if (e === current) return;
     let leaving = false;
-    try { leaving = !!typeOf && apply(typeOf, e, []) === 'beforeunload' && trusted(e); } catch (err) { leaving = false; }
+    try {
+      leaving = !!typeOf && apply(typeOf, e, []) === 'beforeunload' && trusted(e)
+        && (!phaseOf || apply(phaseOf, e, []) !== 0);
+    } catch (err) { leaving = false; }
     if (!leaving) return;
     current = e;
     marked = false;

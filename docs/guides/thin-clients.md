@@ -1729,7 +1729,8 @@ while the Web window is in front:
   every `beforeunload` counts (a mark too many costs a raise, a mark missed hides the box). The wrapped
   `preventDefault` and `returnValue` look at the event itself (its own `type` getter and `isTrusted`, both kept before
   the page's scripts), so a page whose `document.open()` removed our listener is still seen when it cancels
-  "Leave site?" that way; a `window.onbeforeunload` set after it is left to the net.
+  "Leave site?" that way; a `window.onbeforeunload` set after it is left to the net. Only an event being sent counts
+  (its kept `eventPhase` getter not 0): a real `beforeunload` the page kept and cancels later asks nothing.
 - The net: `alive.js` (every frame, the extension's world; the same file as the fault reports' heartbeat) answers
   `tc-alive` at once. `background.js` (`netRound`, every `NET_EVERY` 2 s) asks every frame of every tab of the
   window by its `documentId`, one question at a time per frame; a frame that answered before and has a question out
@@ -1751,7 +1752,10 @@ while the Web window is in front:
   compares sway's own mode (`GET_BINDING_STATE`) before sending, under the same lock as the key timer; `tick` calls
   `_deaf_sync` at every round (so a refused "off", or a lock that came and went between two rounds, is put right),
   as do `wipe` and `show`; sway's mode is asked with a 1 s limit (`connect_quick`: a hanging sway never holds
-  web-ctl's lock long); after the key timer's last failed try the keys count as on again; while locked nothing is sent and the mode counts as not known. The extension tells
+  web-ctl's lock long); after the key timer's last failed try the keys count as on again; while locked nothing is sent and the mode counts as not known.
+  With `tcbox.NET_RAISE` off there is no deaf mode, but `_deaf_sync` still asks `deaf(False)` at a round when the
+  mode sway last accepted is not known (`box_mode_now` None: every try to leave a box's mode failed), so sway's default
+  mode comes back and Enter, Space, Esc and Tab never stay dead in the Desk until the next box. The extension tells
   "closed" again when its helper comes back and nothing is open (one sent while it was away was lost).
 - Tests: `tests/test_thinclient_box.py`.
 

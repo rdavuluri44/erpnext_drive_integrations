@@ -1154,14 +1154,18 @@ class Ctl:
 
     def _deaf_sync(self):
         """29 December 2026 (tcbox.py): sway takes Ctrl+` (tcbox.DEAF_MODE) while a Desk that does not answer is in
-        front and the Browser is open, so the way back never runs through the Desk's page (self.lock held). Nothing while
-        tcbox.NET_RAISE is off (no raise, no way back to need)."""
+        front and the Browser is open, so the way back never runs through the Desk's page (self.lock held). While
+        tcbox.NET_RAISE is off there is no deaf mode, only the mode a box left: when sway accepted no change at the last
+        try (box_mode_now None), its default mode is put right at this round, so Enter, Space, Esc and Tab never stay
+        dead in the Desk until the next box (review of 29 December 2026)."""
+        deaf = getattr(self.window, 'deaf', None)
         if not tcbox.NET_RAISE:
+            if deaf and getattr(self.window, 'box_mode_now', 'default') is None:
+                deaf(False)
             return
         box = self.box_open
         on = bool(box and box['kind'] == 'other' and self.browser and not self.web_on_screen()
                   and not self.mark_locked() and self.window.desk_in_front())
-        deaf = getattr(self.window, 'deaf', None)
         if deaf:
             deaf(on)
 
