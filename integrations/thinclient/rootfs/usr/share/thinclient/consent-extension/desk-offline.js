@@ -11,14 +11,20 @@
 // - Draws the cover when the background says so: the agreed texts and the lines (offline-view.js), full screen, in a
 //   modal dialog of a closed shadow root, so nothing of the Desk can be clicked or typed into meanwhile and no page
 //   script can reach it. A page script that removes it, or Esc, brings it back while the connection is away. The Desk
-//   stays loaded underneath and is as it was when the connection comes back.
+//   stays loaded underneath and is as it was when the connection comes back. Never on the Desk's sign-in page. While it
+//   is up the page asks the background every few seconds and takes it off at "off" or when no answer comes (a worker
+//   that ended and started again), so it can never stay for good.
+// - Tests the Desk's address from this page when the background asks ("offline-probe"): the same request, from the
+//   page's own address, so a Desk on a private or loopback address is not mistaken for gone by Local Network Access.
 // Written with AI assistance (Claude).
 (() => {
   if (window.top !== window || window.opener) return;
   let desk = false;
   let pending = null;      // a copy the Desk sent before the background answered
   let on = false, items = null;
-  let host = null, dialog = null, lists = null;
+  let host = null, dialog = null, lists = null, asking = 0;
+  const ASK_MS = 3000, PROBE_MS = 4000, PROBE_PATH = '/api/method/ping';
+  const atLogin = () => location.pathname === '/login' || location.pathname.startsWith('/login/');
 
   function user() {
     let data = null;
@@ -54,10 +60,17 @@
     shadow.append(style, d);
   }
   function draw() {
+    if (on && atLogin()) on = false;
     if (!on) {
-      if (host) { host.remove(); host = dialog = lists = null; }
+      if (asking) { clearInterval(asking); asking = 0; }
+      if (host) {
+        if (dialog && dialog.open) dialog.close();   // first, so the place of typing comes back to the page
+        host.remove();
+        host = dialog = lists = null;
+      }
       return;
     }
+    if (!asking) asking = setInterval(ask, ASK_MS);
     if (!host) build();
     tcOfflineView.fill(lists, items);
     if (!host.isConnected) document.documentElement.append(host);
@@ -70,13 +83,41 @@
     if (!host.isConnected) { draw(); return; }
     if (changes.some((c) => c.type === 'attributes' && c.target !== host && c.target.open === true) && dialog.open) dialog.close();
   }).observe(document.documentElement || document, {childList: true, subtree: true, attributes: true, attributeFilter: ['open']});
+  // A popover the Desk opens meanwhile comes above a modal dialog too: the cover goes on top again.
+  window.addEventListener('toggle', (e) => {
+    if (on && dialog && dialog.open && e.newState === 'open' && e.target !== dialog && e.target !== host) dialog.close();
+  }, true);
+  // The background still says "on"? Without an answer the cover goes.
+  function ask() {
+    chrome.runtime.sendMessage({type: 'offline-hello'}, (state) => {
+      void chrome.runtime.lastError;
+      if (!on) return;
+      if (!state || state.on !== true) { on = false; } else { items = state.items; }
+      draw();
+    });
+  }
+  async function probe() {
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), PROBE_MS);
+    try {
+      await fetch(location.origin + PROBE_PATH, {method: 'HEAD', cache: 'no-store', credentials: 'omit', signal: stop.signal});
+      return true;
+    } catch (e) {
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   // While the cover is up no key reaches the Desk underneath (its own keys would open its menus and dialogs).
   for (const kind of ['keydown', 'keyup', 'keypress']) {
     window.addEventListener(kind, (e) => { if (on) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
   }
 
-  chrome.runtime.onMessage.addListener((msg) => {
-    if (!desk || !msg || msg.type !== 'offline-cover' || msg.origin !== location.origin || typeof msg.on !== 'boolean') return;
+  chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+    if (!desk || !msg || msg.origin !== location.origin || sender.id !== chrome.runtime.id) return;
+    if (msg.type === 'offline-probe') { probe().then((up) => reply({up})); return true; }
+    if (msg.type !== 'offline-cover' || typeof msg.on !== 'boolean') return;
     on = msg.on;
     items = msg.items;
     draw();

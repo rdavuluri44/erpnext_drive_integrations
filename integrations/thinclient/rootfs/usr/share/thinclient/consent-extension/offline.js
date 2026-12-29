@@ -21,8 +21,17 @@
 // - When it shows: once the Desk has been open, 5 seconds after the Desk's address stopped answering. Its address is
 //   tested (a HEAD of /api/method/ping without cookies, as the start page tests it) every 15 s while a tab shows the
 //   Desk, and every 2 s from a failed test, a failed load of the Desk or the page's own "offline" event until it
-//   answers again. The cover lies over the Desk's page (desk-offline.js), so the Desk and unsaved work stay under it; a
-//   Desk tab whose own load failed shows our page (offline.html) and goes back to the Desk when it answers.
+//   answers again. A test counts as answered when the background's request or the Desk page's own one (desk-offline.js,
+//   from the page's address, which Local Network Access never blocks) gets any answer. The cover lies over the Desk's
+//   page (desk-offline.js), so the Desk and unsaved work stay under it; a Desk tab whose own load failed shows our page
+//   (offline.html) and goes back when the Desk answers, at least 2 s after it failed: to the Desk, or, when the load
+//   was the sign-out, the sign-in page or another address, to that same address, the copy cleared first (a sign-out
+//   that never reached the server must not sign the same person back in).
+// - Never over Get help: no cover while its question or a helper's view is on the screen (background.js's "last"), so
+//   the question, the strip and "End now" stay reachable; it comes back after "ended" or "withdrawn". Only a tab that
+//   shows the Desk (not its sign-in page) gets the cover; every tab on the Desk's address is told when it goes. The
+//   covered page asks again every few seconds and takes the cover off at "off" or without an answer, and a worker that
+//   started again finds the Desk's tabs again.
 // Written with AI assistance (Claude).
 'use strict';
 const tcOffline = (() => {
@@ -53,6 +62,7 @@ const tcOffline = (() => {
 
   // ---- the copy ----
   let copy = null;     // {inbox, tasks, user, at}; at: milliseconds since the PC started, sleep included
+  let clears = 0;      // raised by every clearing: a copy whose clock came after a clearing is not kept
   function lines(list) {
     if (!Array.isArray(list) || list.length > MOST_LINES) return null;
     const out = [];
@@ -77,6 +87,7 @@ const tcOffline = (() => {
     if (inbox && tasks && user && Number.isSafeInteger(c.at)) copy = {inbox, tasks, user, at: c.at};
   }).catch(() => {});
   function clear(why) {
+    clears += 1;
     if (!copy) return;
     copy = null;
     save();
@@ -101,9 +112,12 @@ const tcOffline = (() => {
     });
   }
   async function keep(inbox, tasks, user) {
+    const before = clears;
     await Promise.all([settled, restored]);
+    if (before !== clears) return;
     if ((!inbox.length && !tasks.length) || !hours || !user) { clear(user ? '' : 'nobody'); return; }
     const at = await uptime();
+    if (before !== clears) return;     // the sign-out, another person or Get help came first
     if (at === null) { clear('no-clock'); return; }
     copy = {inbox, tasks, user, at};
     save();
@@ -123,14 +137,20 @@ const tcOffline = (() => {
   let shown = false;          // the cover is up
   let fast = 0, late = 0, testing = null;
   const deskTabs = new Set();   // tabs whose top frame shows the Desk
-  const parked = new Set();     // Desk tabs on our page after a failed load
+  const parked = new Map();     // Desk tabs on our page after a failed load: {url (where it goes back to), at}
+  let backLater = 0;
+  const urlOf = (url) => { try { return new URL(url); } catch (e) { return null; } };
   const atDesk = (url) => {
-    if (!deskOrigin || typeof url !== 'string') return false;
-    let u;
-    try { u = new URL(url); } catch (e) { return false; }
-    return u.origin === deskOrigin && u.pathname !== '/login' && !u.pathname.startsWith('/login/');
+    const u = deskOrigin && typeof url === 'string' ? urlOf(url) : null;
+    return !!u && u.origin === deskOrigin && u.pathname !== '/login' && !u.pathname.startsWith('/login/');
   };
-  async function reachable() {
+  const onDesk = (url) => { const u = deskOrigin && typeof url === 'string' ? urlOf(url) : null; return !!u && u.origin === deskOrigin; };
+  // The Desk's sign-out (its finish_logout, Frappe's logout): a load of it that failed never reached the server.
+  const signOut = (url) => { const u = onDesk(url) ? urlOf(url) : null; return !!u && /logout/i.test(u.pathname); };
+  // Get help's question or a helper's view is on the screen (background.js keeps it in "last"): no cover over it.
+  const helping = () => typeof last === 'object' && !!last && (last.type === 'request' || last.type === 'active');
+  const covered = (tabId, url) => shown && !helping() && deskTabs.has(tabId) && atDesk(url);
+  async function fromWorker() {
     const stop = typeof AbortController === 'function' ? new AbortController() : null;
     const timer = setTimeout(() => { if (stop) stop.abort(); }, PROBE_MS);
     try {
@@ -142,6 +162,22 @@ const tcOffline = (() => {
     } finally {
       clearTimeout(timer);
     }
+  }
+  // The same request made by a Desk page itself (desk-offline.js): true when it got any answer.
+  function fromPage(tabId) {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(false), PROBE_MS + 500);
+      chrome.tabs.sendMessage(tabId, {type: 'offline-probe', origin: deskOrigin}, {frameId: 0}, (reply) => {
+        void chrome.runtime.lastError;
+        clearTimeout(timer);
+        resolve(!!reply && reply.up === true);
+      });
+    });
+  }
+  async function reachable() {
+    const pages = [...deskTabs].filter((t) => !parked.has(t)).map(fromPage);
+    const all = await Promise.all([fromWorker(), ...pages]);
+    return all.some((up) => up);
   }
   function test() {
     if (testing) return testing;
@@ -170,19 +206,31 @@ const tcOffline = (() => {
     if (lost !== shown) { shown = lost; tell(); }
     if (lostAt === null) back();
   }
-  // Parked tabs go back to the Desk once it answers.
+  // Parked tabs go back once the Desk answers, at least TEST_MS after their load failed.
   function back() {
-    for (const tab of [...parked]) {
+    const now = clock();
+    let wait = 0;
+    for (const [tab, p] of [...parked]) {
+      if (now - p.at < TEST_MS) { wait = Math.max(wait, TEST_MS - (now - p.at)); continue; }
       parked.delete(tab);
-      if (desk) chrome.tabs.update(tab, {url: desk}, () => void chrome.runtime.lastError);
+      const url = p.url || desk;
+      if (url) chrome.tabs.update(tab, {url}, () => void chrome.runtime.lastError);
     }
+    if (wait && !backLater) backLater = setTimeout(() => { backLater = 0; if (lostAt === null) back(); }, wait + 10);
   }
-  // To the Desk's page (desk-offline.js draws or removes the cover) and to our own page.
+  // To every page on the Desk's address (desk-offline.js draws or removes the cover: on only in a Desk tab that shows
+  // the Desk) and to our own page.
   function tell() {
     deskReady.then(() => {
       if (!deskOrigin) return;
-      const msg = {type: 'offline-cover', origin: deskOrigin, on: shown, items: items()};
-      for (const tab of deskTabs) chrome.tabs.sendMessage(tab, msg, {frameId: 0}, () => void chrome.runtime.lastError);
+      chrome.tabs.query({}, (tabs) => {
+        void chrome.runtime.lastError;
+        for (const t of tabs || []) {
+          if (!onDesk(t.url)) continue;
+          const msg = {type: 'offline-cover', origin: deskOrigin, on: covered(t.id, t.url), items: items()};
+          chrome.tabs.sendMessage(t.id, msg, {frameId: 0}, () => void chrome.runtime.lastError);
+        }
+      });
       if (parked.size) chrome.runtime.sendMessage({type: 'offline-page', items: items()}, () => void chrome.runtime.lastError);
     });
   }
@@ -212,8 +260,15 @@ const tcOffline = (() => {
   chrome.webNavigation.onErrorOccurred.addListener((e) => {
     if (e.frameId !== 0 || !NET_ERRORS.has(e.error)) return;
     deskReady.then(() => {
-      if (!deskTabs.has(e.tabId) || !(e.url || '').startsWith(deskOrigin + '/')) return;
-      parked.add(e.tabId);
+      if (!deskTabs.has(e.tabId)) return;
+      const url = e.url || '';
+      const u = urlOf(url);
+      if (!u || (u.protocol !== 'https:' && u.protocol !== 'http:')) return;
+      // The sign-out, the sign-in page or another address: the person was leaving; the copy goes first, and the tab
+      // goes back to that same address (never to the Desk, which would sign the same person back in).
+      const leaving = signOut(url) || !atDesk(url);
+      if (leaving) clear('left');
+      parked.set(e.tabId, {url: leaving ? url : desk, at: clock()});
       chrome.tabs.update(e.tabId, {url: PAGE}, () => void chrome.runtime.lastError);
       void test();
     });
@@ -231,7 +286,7 @@ const tcOffline = (() => {
     try { origin = origin || new URL(sender.url).origin; } catch (e) { origin = ''; }
     const fromDesk = () => !!deskOrigin && origin === deskOrigin && sender.frameId === 0;
     if (msg.type === 'offline-hello') {
-      deskReady.then(() => reply(fromDesk() ? {on: shown, items: items()} : null));
+      deskReady.then(() => reply(fromDesk() ? {on: covered(sender.tab.id, sender.url), items: items()} : null));
       return true;   // the answer comes later
     }
     deskReady.then(() => {
@@ -244,6 +299,25 @@ const tcOffline = (() => {
       } else if (msg.type === 'offline-hint') {
         void test();
       }
+    });
+  });
+
+  // A worker that started again (Chromium ends an idle one) finds the Desk's tabs and our parked pages again.
+  deskReady.then(() => {
+    if (!deskOrigin) return;
+    chrome.tabs.query({}, (tabs) => {
+      void chrome.runtime.lastError;
+      for (const t of tabs || []) {
+        const url = t.url || '';
+        if (url.startsWith(PAGE)) {
+          if (!parked.has(t.id)) parked.set(t.id, {url: desk, at: clock()});
+        } else if (!atDesk(url) || t.openerTabId !== undefined) {
+          continue;
+        }
+        deskTabs.add(t.id);
+        deskEver = true;
+      }
+      if (deskEver) void test();
     });
   });
 
@@ -264,6 +338,9 @@ const tcOffline = (() => {
         return true;
       }
       if (msg.type === 'active') clear('support');   // a helper sees the screen from now on
+      // Get help's question or view came or went: the cover goes away for it and comes back after it (background.js
+      // sets "last" before the next turn, when tell() reads it).
+      if (['request', 'active', 'ended', 'withdrawn'].includes(msg.type)) tell();
       return false;
     },
   });

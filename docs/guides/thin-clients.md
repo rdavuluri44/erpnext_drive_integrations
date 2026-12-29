@@ -6834,6 +6834,8 @@ done at one place, also changes in the other. make it this way always."
 | The same, with a copy of decisions | "No connection. This is the last copy. Deciding needs a connection." and the decisions | read, wait |
 | The same, with a copy of tasks | "No connection. This is the last copy. Changing a task needs a connection." and the tasks | read, wait |
 | The connection is back | the cover goes; the Desk is as it was (a Desk tab whose own load failed goes back to the Desk) | work |
+| The sign-out (or the sign-in page) did not load for want of a connection | the copy is gone first; "No connection. Trying again by itself." | wait: the sign-out is tried again, never the Desk |
+| Get help's question or a helper's view is on the screen | no cover: the question, the strip and "End now" stay as they are | answer, end the view; the cover comes back after it |
 | A start without a network | the start page, as before: "Waiting for the network" (no copy: it never outlives the browser) | wait |
 
 The texts are the Windows client's, agreed by the owner with its screen table on 24 December 2026 ("go"). The cover
@@ -6848,7 +6850,9 @@ outside websites do not work without a connection, as in the Windows client.
 | In memory only: the consent extension's worker and `chrome.storage.session` (Chromium keeps it in memory, never on disk); never `chrome.storage.local`, `TC_DATA` or any file. | As the Windows client ("Now memory only", 24 December 2026). |
 | At most `offline_hours` (12), counted from its reading on the PC's clock since its start, sleep included (CLOCK_BOOTTIME), which nobody can set. Without that clock nothing is kept or shown. | As the Windows client; the clock, review of 29 December 2026. |
 | Cleared at the sign-out (the Desk's tab leaves its address or goes to `/login`, also when the server ended the session), when the Desk's page names another person or nobody (Guest), when a helper begins to see the screen (Get help), and with the browser: every kiosk or PC start, a session's idle end, Personal, a lock that another person met (its only way out is a restart). | As the Windows client; Get help, Guest and the lock, review of 29 December 2026. |
-| "No connection" 5 seconds after the Desk's address stopped answering, once the Desk was open. Tested every 15 s while a tab shows the Desk, every 2 s from a failed test, a failed load or the browser's "offline" event. | As the Windows client (5 seconds); the tests, 29 December 2026. |
+| "No connection" 5 seconds after the Desk's address stopped answering, once the Desk was open. Tested every 15 s while a tab shows the Desk, every 2 s from a failed test, a failed load or the browser's "offline" event. A test is answered when the background's request or the Desk page's own one gets any answer (the page's own address is never stopped by Local Network Access, also for a Desk on a private address). | As the Windows client (5 seconds); the tests, 29 December 2026; the page's request, review of 29 December 2026. |
+| A failed load of the sign-out, of the sign-in page or of another address from the Desk's tab clears the copy first and goes back to that same address, at least 2 s after it failed; a failed page of the Desk goes back to the Desk. A sign-out that never reached the server must not sign the same person back in. | Review of 29 December 2026. |
+| No cover while Get help's question or a helper's view is on the screen; only a tab that shows the Desk (never its sign-in page) gets it; every tab on the Desk's address is told when it goes; the covered page asks every 3 s and takes it off at "off" or without an answer; a worker that started again finds the Desk's tabs again. | Review of 29 December 2026: a cover must never hide Get help or stay for good. |
 
 **Code.**
 - The Desk (`public/team_tasks/inbox.js`, the Windows client's branch) asks `home?offline=1` and posts
@@ -6856,7 +6860,8 @@ outside websites do not work without a connection, as in the Windows client.
   `offline-1229`; two empty lists clear the copy.
 - `consent-extension/desk-offline.js` (the Desk's own page, top frame) hands it to the background with the page's user
   (`#ph-tc-data`), tells the user at each load, and draws the cover (a modal dialog in a closed shadow root, put back if a
-  page script removes it); `offline-view.js` holds the texts and draws the lines as text only; `offline.html` and
+  page script removes it, raised again above a dialog or popover the Desk opens), asks the background every 3 s while
+  it is up, and answers the background's `offline-probe` with the same request from the page; `offline-view.js` holds the texts and draws the lines as text only; `offline.html` and
   `offline-page.js` are our page for a Desk tab whose own load failed (allowed in the Desk window's `URLAllowlist`,
   `tcsettings.OFFLINE_PAGE`).
 - `consent-extension/offline.js` (loaded by `background.js`): the checks of the lines, the copy, its clock and its
@@ -6866,8 +6871,8 @@ outside websites do not work without a connection, as in the Windows client.
 - Setting: `offline_hours`, default 12, 0 to 12 (0 = none), the company's administrator in the signed settings; left out
   of the file at its default. Numbers (constants of `offline.js`): 5 s before the cover, tests every 2 s and every 15 s,
   4 s for one test, the copy's age looked at every minute.
-- Memory and the disk: a thin client alone has no swap (live-boot without `swap`, nothing calls `swapon`). A PC that
-  runs desks has zram first and then a swap file on `TC_DESKS` (`host.swap_gb`, 32), encrypted with a new random key at
-  every start (`tchost.swap_commands`), so a desk's memory can reach that disk, unreadable after power-off.
+- Memory and the disk: a thin client alone has no swap (live-boot without `swap`, nothing calls `swapon`). On a PC that
+  runs desks the copy can reach that PC's swap, which is encrypted with a key that is gone at power-off
+  (`tchost.swap_commands`); "memory only" means we write no file, as for every open Desk page there.
 
 **Setup checklist.** Nothing to set (the default is 12 hours). Tests: `tests/test_thinclient_offline_copy.py`.

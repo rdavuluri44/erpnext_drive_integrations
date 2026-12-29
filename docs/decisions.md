@@ -17,8 +17,13 @@ discussion that led to a decision is not repeated here.
 - **How:** the Desk's page hands the lines to the consent extension (`can` "offline-1229"), which keeps them in its
   worker and in `chrome.storage.session` (memory only), never in a file; a cover over the Desk 5 seconds after its
   address stopped answering; our own page for a Desk tab whose load failed.
-- **Open:** a PC that runs desks swaps to an encrypted file on `TC_DESKS` (key in memory only, a new one at every
-  start), so a desk's memory can reach that disk; a thin client alone has no swap.
+- **After the review of 29 December 2026:** a failed sign-out or sign-in page clears the copy and goes back to that
+  address, never to the Desk (the same person must not be signed back in); no cover over Get help's question or view;
+  the cover only in a tab that shows the Desk, asked for again every 3 s, so it never stays for good; the Desk's page
+  tests its own address too (Local Network Access); a clearing while the clock is asked is not undone.
+- **Swap, accepted** (review of 29 December 2026): on a PC that runs desks the copy can reach that PC's swap, which is
+  encrypted with a key that is gone at power-off. "Memory only" means we write no file; every open Desk page on such a PC
+  goes to that swap in the same way. A thin client alone has no swap.
 - **Where:** guide [thin clients](guides/thin-clients.md), "The last copy without a connection";
   `integrations/thinclient/rootfs/usr/share/thinclient/consent-extension/offline.js`, `desk-offline.js`;
   `tests/test_thinclient_offline_copy.py`.
