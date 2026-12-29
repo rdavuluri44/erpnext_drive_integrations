@@ -241,7 +241,7 @@ const hello = (s = {}) => page({type: 'offline-hello'}, s);
 const cover = (tab = 1) => { const c = out.covers.filter((x) => x[0] === tab && x[1].type === 'offline-cover').pop(); return c ? c[1] : null; };
 const setLast = (v) => { ctx.last = v; };
 const note = (k, v) => { out.notes[k] = JSON.parse(JSON.stringify(v === undefined ? null : v)); };
-const H = {S, off, advance, page, commit, fail, keep, copy, hello, cover, note, settle, setLast, DESK, ORIGIN, PAGE,
+const H = {S, out, off, advance, page, commit, fail, keep, copy, hello, cover, note, settle, setLast, DESK, ORIGIN, PAGE,
            HOUR: 3600000};
 (async () => {
   await settle();
