@@ -3,6 +3,7 @@
 The Kotlin code has its own unit tests (`gradle checkAll` in mobile-native). These checks run without Android
 tools, so every contributor and the repository check see at once when a protection is removed.
 """
+import ast
 import importlib.util
 import json
 from pathlib import Path
@@ -341,7 +342,7 @@ class MobileNativeTests(unittest.TestCase):
         # More's three groups and the admin's (AD0); the "Test builds only" group holds nothing a real build shows.
         self.assertIn('enum class Group(val title: String) { WORK("Work"), APP("This phone and the app"), ADMIN("Admin"), TEST("Test builds only") }', frame)
         groups = dict(re.findall(r'^    ([A-Z_]+)\([^\n]*Group\.([A-Z]+)', tool_block, re.M))
-        self.assertEqual(groups, {'ATTENDANCE': 'WORK', 'TEAM': 'WORK', 'FACES': 'WORK', 'MAIL': 'WORK', 'HR': 'WORK', 'FILES': 'WORK', 'PRESENCE': 'WORK', 'WALK': 'WORK', 'TEAMS': 'WORK', 'EXCEPTIONS': 'WORK', 'HR_PEOPLE': 'WORK', 'ALERTS': 'APP', 'SESSIONS': 'APP', 'DISPLAY': 'APP', 'PHONE': 'APP', 'NUMBER': 'APP', 'RECEIVER': 'APP', 'TRACE': 'APP', 'COMPUTER': 'APP', 'LICENCES': 'APP', 'ADMIN_HOME': 'ADMIN', 'ACCESS': 'ADMIN', 'PHONES': 'ADMIN', 'RECEIVERS': 'ADMIN', 'PEOPLE': 'ADMIN', 'ADMIN_SETTINGS': 'ADMIN', 'COMPUTER_CHANGE': 'ADMIN', 'SITES': 'ADMIN', 'ZONES': 'ADMIN', 'FACE_CHECKS': 'WORK', 'FACE_TEST': 'TEST', 'FACE_PHONE': 'TEST',
+        self.assertEqual(groups, {'ATTENDANCE': 'WORK', 'TEAM': 'WORK', 'FACES': 'WORK', 'MAIL': 'WORK', 'HR': 'WORK', 'FILES': 'WORK', 'PRESENCE': 'WORK', 'WALK': 'WORK', 'TEAMS': 'WORK', 'EXCEPTIONS': 'WORK', 'HR_PEOPLE': 'WORK', 'READ_RECORD': 'WORK', 'MAILBOXES': 'WORK', 'ALERTS': 'APP', 'SESSIONS': 'APP', 'DISPLAY': 'APP', 'PHONE': 'APP', 'NUMBER': 'APP', 'RECEIVER': 'APP', 'TRACE': 'APP', 'COMPUTER': 'APP', 'LICENCES': 'APP', 'ADMIN_HOME': 'ADMIN', 'ACCESS': 'ADMIN', 'INSTALLED': 'ADMIN', 'PHONES': 'ADMIN', 'RECEIVERS': 'ADMIN', 'PEOPLE': 'ADMIN', 'ADMIN_SETTINGS': 'ADMIN', 'COMPUTER_CHANGE': 'ADMIN', 'SITES': 'ADMIN', 'ZONES': 'ADMIN', 'FACE_CHECKS': 'WORK', 'FACE_TEST': 'TEST', 'FACE_PHONE': 'TEST',
                                   'DELEGATION': 'TEST', 'WELCOME': 'TEST', 'INVITE': 'TEST', 'SETTINGS': 'TEST'})
         for tool, group in groups.items():
             if group == 'TEST':
@@ -531,7 +532,8 @@ class MobileNativeTests(unittest.TestCase):
         # P388 (the owner's review of #562): where pay, bank details or a document's amounts show, or may show, a report the
         # app takes by itself has no picture. A new such page carries the mark too; none of these loses it.
         self.assertEqual({n: main[n].count('NoErrorPicture()') for n in sorted(main) if 'NoErrorPicture()' in main[n] and n != 'Parts.kt'},
-                         {'ApprovalDocumentPage.kt': 1, 'CockpitCards.kt': 1, 'DocListPage.kt': 1, 'FileOpen.kt': 1, 'HrScreen.kt': 1,
+                         {'ApprovalDocumentPage.kt': 1, 'CockpitCards.kt': 1, 'DocListPage.kt': 1, 'FileOpen.kt': 1, 'HrScreen.kt': 1, 'InstalledScreen.kt': 1, 'MailboxesScreen.kt': 1,
+                          'PersonalRecordsScreen.kt': 2,
                           'ServerApprovals.kt': 1, 'ServerHr.kt': 2, 'ServerInbox.kt': 1})
         # The owner, 10:38Z: the parts that work as keys are blanked, always, no switch; marked by the screens themselves.
         self.assertIn('for (key in KeyFields.now()) canvas.drawRect(', screens)
@@ -2314,6 +2316,125 @@ class MobileNativeTests(unittest.TestCase):
         self.assertLess(screen.index('KeepOffScreenshots()\n'), screen.index('AdminPage('))
         for other in ('hybrid', 'FIDO', 'SharedPreferences', 'OutboxStore', 'Log.', 'rememberSaveable'):
             self.assertNotIn(other, screen, other)
+
+    def test_one_personal_record_is_opened_by_its_rows_only(self):
+        # The owner and the MD, 27 Dec 2026: the questions about one personal record open from their row under More and from
+        # their Inbox row with its alert (an ordinary approval, without a name): no link, no other app. No lock-screen text
+        # is added, so none can carry a name.
+        frame = (KOTLIN / 'AppFrame.kt').read_text(encoding='utf-8')
+        self.assertIn('(it != Tool.READ_RECORD || state.personalRecords?.notThere == false)', frame)
+        for path in KOTLIN.rglob('*.kt'):
+            text = path.read_text(encoding='utf-8')
+            if path.name != 'AppFrame.kt':
+                self.assertNotIn('Tool.READ_RECORD', text, path.name)
+            if path.name not in ('AppFrame.kt', 'PersonalRecordsScreen.kt'):
+                self.assertNotIn('PersonalRecords.', text.replace('Access.personalRecords(', ''), path.name)
+        self.assertNotIn('personal_record', (NATIVE / 'app/src/main/AndroidManifest.xml').read_text(encoding='utf-8'))
+        for path in (ROOT / 'erpnext_drive_integrations/mobile_push').rglob('*.py'):
+            self.assertNotRegex(path.read_text(encoding='utf-8'), r'owner_data|personal_record', path.name)
+        # Read live, not through the reader that keeps copies; signed as every other decision (act).
+        activity = (KOTLIN / 'MainActivity.kt').read_text(encoding='utf-8')
+        self.assertIn('ServerPersonalRecords(account.reader, serverAdminLists)', activity)
+        # Only for who the server's start answer names.
+        self.assertIn('personalRecords = if (Access.personalRecords((now as? Door.In)?.facts)) serverPersonalRecords else null,', activity)
+        # Its Inbox row and its alert open this page, never the page of the other approvals.
+        inbox = (NATIVE / 'core/src/main/kotlin/com/example/erp/core/Inbox.kt').read_text(encoding='utf-8')
+        self.assertIn('const val PERSONAL_CASE = "Personal Data Case"', inbox)
+        self.assertIn('PERSONAL_CASE -> Lead.READ_RECORD', inbox)
+        self.assertEqual((KOTLIN / 'ServerInbox.kt').read_text(encoding='utf-8').count('Lead.READ_RECORD'), 2)
+        self.assertIn('state.personalRecords?.let { PersonalRecordsScreen(it, act, onLeave = { onTool(null) }) }', frame)
+        screen = (KOTLIN / 'PersonalRecordsScreen.kt').read_text(encoding='utf-8')
+        self.assertLess(screen.index('KeepOffScreenshots()\n'), screen.index('AdminPage('))
+        self.assertEqual(screen.count('NoErrorPicture()'), 2)
+        for other in ('SharedPreferences', 'OutboxStore', 'Log.', 'rememberSaveable', 'Notification', 'File('):
+            self.assertNotIn(other, screen, other)
+        # What the owner's answer also carries is not sent from here.
+        rules = (NATIVE / 'core/src/main/kotlin/com/example/erp/core/PersonalRecords.kt').read_text(encoding='utf-8')
+        self.assertNotIn('"hold_back"', rules + screen)
+
+    def test_mailboxes_open_from_their_row_only(self):
+        # The owner and the MD, 27 Dec 2026: who opens a mailbox that is not their own. Its row under More is the only way to the
+        # page: no alert, no link, no other app; and no lock-screen text is added, so none can carry a name or an address.
+        frame = (KOTLIN / 'AppFrame.kt').read_text(encoding='utf-8')
+        self.assertIn('(it != Tool.MAILBOXES || state.mailboxAccess?.notThere == false)', frame)
+        self.assertIn('state.mailboxAccess?.let { MailboxesScreen(it, act, onLeave = { onTool(null) }) }', frame)
+        self.assertNotIn('open(Tool.MAILBOXES', frame)
+        for path in KOTLIN.rglob('*.kt'):
+            text = path.read_text(encoding='utf-8')
+            if path.name != 'AppFrame.kt':
+                self.assertNotIn('Tool.MAILBOXES', text, path.name)
+            if path.name not in ('AppFrame.kt', 'MailboxesScreen.kt'):
+                self.assertNotRegex(text, r'\bMailboxes\.', path.name)
+        for path in (ROOT / 'erpnext_drive_integrations/mobile_push').rglob('*.py'):
+            self.assertNotRegex(path.read_text(encoding='utf-8'), r'mailbox_(access|left|open|extend|successor)', path.name)
+        # Read live, not through the reader that keeps copies; the times are the site's; only for who the start answer names.
+        activity = (KOTLIN / 'MainActivity.kt').read_text(encoding='utf-8')
+        self.assertIn('ServerMailboxes(account.reader, serverAdminLists, account::siteZone, account::serverNow)', activity)
+        self.assertIn('mailboxAccess = if (Access.decidesMailboxes((now as? Door.In)?.facts)) serverMailboxes else null,', activity)
+        screen = (KOTLIN / 'MailboxesScreen.kt').read_text(encoding='utf-8')
+        # One mark covers every page: each of them is drawn from the one function that carries it, after it.
+        page = screen[screen.index('internal fun MailboxesScreen('):screen.index('private class MailboxSteps(')]
+        self.assertLess(page.index('NoErrorPicture()'), page.index('OpenPages('))
+        self.assertLess(page.index('KeepOffScreenshots()'), page.index('OpenPages('))
+        for other in ('SharedPreferences', 'OutboxStore', 'Log.', 'rememberSaveable', 'Notification', 'File('):
+            self.assertNotIn(other, screen, other)
+        # Not part of this version, and the mail server's own call never.
+        rules = (NATIVE / 'core/src/main/kotlin/com/example/erp/core/Mailboxes.kt').read_text(encoding='utf-8')
+        for other in ('"hold_back"', '"mailbox_share"', '"mailbox_change_decide"', '"mailbox_message', '"openings"'):
+            self.assertNotIn(other, rules + screen, other)
+        # The app says every refusal of the server in the server's own sentence.
+        refusals = (ROOT / 'erpnext_drive_integrations/custom_hr/owner_rules.py').read_text(encoding='utf-8').split('\nREFUSALS = ')[1].split('\n}\n')[0] + '\n}'
+        theirs = {code: said for codes, said in ast.literal_eval(refusals).items() for code in codes if code.startswith('mailbox_')}
+        fixed = dict(re.findall(r'const val (\w+) = "([^"]+)"', rules))
+        ours = {code: said or fixed[name] for code, said, name in re.findall(r'"(mailbox_\w+)" to (?:"([^"]+)"|(\w+))', rules)}
+        self.assertEqual(len(theirs), 17)
+        self.assertEqual({code: said.removesuffix(' Nothing was changed.') for code, said in ours.items()}, theirs)
+
+    def test_heads_and_administrators_open_from_their_row_only(self):
+        # The owner and the MD, 27 Dec 2026: the highest rights there are. The row under More is the only way to the page: no alert,
+        # no link, no other app, and not on the administrator's start page; no lock-screen text is added, so none can carry a name.
+        frame = (KOTLIN / 'AppFrame.kt').read_text(encoding='utf-8')
+        self.assertIn('(it != Tool.INSTALLED || state.installed?.notThere == false)', frame)
+        self.assertIn('state.installed?.let { InstalledScreen(it, act, onLeave = { onTool(null) }) }', frame)
+        self.assertNotIn('open(Tool.INSTALLED', frame)
+        for path in KOTLIN.rglob('*.kt'):
+            text = path.read_text(encoding='utf-8')
+            if path.name != 'AppFrame.kt':
+                self.assertNotIn('Tool.INSTALLED', text, path.name)
+            if path.name not in ('AppFrame.kt', 'InstalledScreen.kt'):
+                self.assertNotRegex(text, r'\bInstalled\.', path.name)
+        for path in (ROOT / 'erpnext_drive_integrations/mobile_push').rglob('*.py'):
+            self.assertNotRegex(path.read_text(encoding='utf-8'), r'installed_(list|give|take|confirm)|chooses_heads', path.name)
+        # The person who was chosen or taken off gets the alert that was there before: its kind only.
+        events = (ROOT / 'erpnext_drive_integrations/mobile_push/events.py').read_text(encoding='utf-8')
+        self.assertIn('def access_changed(', events)
+        # Read live, not through the reader that keeps copies; only for who the start answer names.
+        activity = (KOTLIN / 'MainActivity.kt').read_text(encoding='utf-8')
+        self.assertIn('ServerInstalled(account.reader, serverAdminLists)', activity)
+        self.assertIn('installed = if (Access.choosesHeads((now as? Door.In)?.facts)) serverInstalled else null,', activity)
+        screen = (KOTLIN / 'InstalledScreen.kt').read_text(encoding='utf-8')
+        # One mark covers every page: each of them is drawn from the one function that carries it, after it.
+        page = screen[screen.index('internal fun InstalledScreen('):screen.index('private fun ConfirmPage(')]
+        for each in ('ChoosePages(', 'TakePage(', 'ConfirmPage(', 'AdminPage('):
+            self.assertLess(page.index('NoErrorPicture()'), page.index(each))
+            self.assertLess(page.index('KeepOffScreenshots()'), page.index(each))
+        steps = (KOTLIN / 'SignedStep.kt').read_text(encoding='utf-8')
+        rules = (NATIVE / 'core/src/main/kotlin/com/example/erp/core/Installed.kt').read_text(encoding='utf-8')
+        for other in ('SharedPreferences', 'OutboxStore', 'Log.', 'rememberSaveable', 'Notification', 'File('):
+            self.assertNotIn(other, screen + steps, other)
+        # Agreed: nothing is shown for this one. The calls of ownership are no part of this page.
+        for other in ('"setup_uncounted"', 'owner_api', 'roles_to_go'):
+            self.assertNotIn(other, screen + rules, other)
+        # Read, but hidden until its words are agreed.
+        self.assertIn('"no_top_line"', rules)
+        self.assertNotIn('noTopLine', screen)
+        # Every code whose sentence is taken from the server has an agreed one there.
+        said = rules.split('SAID: Set<String> = setOf(')[1].split(')\n')[0]
+        texts = (ROOT / 'erpnext_drive_integrations/custom_hr/owner_rules.py').read_text(encoding='utf-8').split('REFUSALS = {')[1].split('\n}\n')[0]
+        codes = re.findall(r'"(\w+)"', said)
+        self.assertEqual(len(codes), 21)
+        for code in set(codes) - {'owner_phone_needed'}:
+            self.assertIn(f"'{code}'", texts, code)
 
     def test_calm_camera_only_for_the_self_check_in(self):
         # P318 (owner and MD 20 Dec): calm hints and the check-in voice only where the self check-in asks for the camera.

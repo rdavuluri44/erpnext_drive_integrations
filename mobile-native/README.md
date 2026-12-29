@@ -923,6 +923,53 @@ tap leads to a finished screen. This folder currently holds the foundation every
   (ERPNext's permissions decide every row; a row of another employee makes the list unreadable), never kept, every page
   off screenshots. HR's decisions are the approvals already in Inbox (one tap) and Attendance exceptions; HR's other
   changes to these records are not in the app yet (cleanup list).
+- **Read one personal record** (owner and MD, 27 December 2026; `core` `PersonalRecords` OR1 to OR11, `app`
+  `PersonalRecordsScreen.kt`): under More (group Work) only for who the start answer names (`answers_personal_records`: the
+  owner, and an HR Head who is no administrator; `Access.personalRecords`), never worked out from a role. The page lists the
+  administrators' questions about one record (`personal_api.owner_data_list`, read live, never kept). A question's page
+  shows who asks, which record, whose it is (or that the name is not shown), why, and for how long, all before the
+  fingerprint; when the server says that this person is not told (`person_is`: has left, or is the one who asks), that too.
+  The app reads the list once more and signs nothing when the question changed or went. Yes and no are the
+  signed decision `owner_data_decide` (outbox C71, never kept): without a clear answer the open page sends the same request again by
+  itself, only while the server takes the signature (`signal_seconds`). "End it now" (`owner_data_end`, C72; only in a row whose `may_end` says yes; from a server without that field, only in a row that names whose record it is) is asked once and
+  needs no fingerprint. From an older list without signal nothing can be decided, and after a refusal the older list is dropped. A refusal is said in words, never as
+  its code, and once the signature's time is over the page only leads back to the list, read again. A row that could not be
+  read is said. On a server without the calls there is no row and no page. No screenshot, no picture with an error report.
+  The server's alert is the ordinary one of an approval (type `Personal Data Case`, no kind, nothing of whose record): its
+  Inbox row and its tap open this page (`Approvals.lead`), never the page of the other approvals. The owner's windows and the administrators' roles stay
+  on the computer.
+- **Mailboxes** (owner and MD, 27 December 2026; `core` `Mailboxes` MA1 to MA11, `app` `MailboxesScreen.kt`): under More (group
+  Work) only for who the start answer names (`decides_mailboxes`: an HR Head who is no administrator, and the owner;
+  `Access.decidesMailboxes`, R23), never worked out from a role. The page lists who opens which mailbox
+  (`mailbox_access.mailbox_list`, read live, never kept), with "Extend" where the row's `may_extend` says so and "Close" on every
+  row; the reader's account (`user`) stands under it and before both steps. "Open a mailbox" goes page by page: which one (only where `may_decide` says yes; for the owner also through a reader
+  with `owner_may`; any other says why not; the signed-in person's own is left out), who (only readers marked `shared` or `personal`), then for a personal one the
+  emergency's warning, the reason, and for a leaver the tick who takes over. `until` is in seconds and shown in the site's time
+  zone; `hours` and `left_days` are the list's. For a leaver's mailbox "Who takes over from ...?" names whom
+  senders are told to write to, or nobody (`mailbox_left.mailbox_successor`; it opens nothing). The four steps are signed decisions (outbox C73 to C76, never kept): the app
+  reads the list once more before the fingerprint and signs nothing when it changed; without a clear answer the open page sends
+  the same request again by itself, only while the server takes the signature, and after that only leads back to the list. A refusal, also of that
+  second reading, drops the older list. The reason and the tick are emptied for another mailbox or reader, and the end said after an opening is the
+  answer's `until`. The server sends its `mailbox_...` refusals as bare codes; the app says the agreed sentence of each, and one general sentence for a code it does not know. No sentence with a refusal holds a name
+  or an address, since a red one goes into a test build's report. No screenshot, no picture with an error report. On a server
+  without the calls there is no row and no page. Left out: `changes`, `new_shared`, `messages`, `no_staff_record`, and
+  who takes over at present (the list's `successor`).
+- **Heads and administrators** (owner and MD, 27 December 2026; `core` `Installed` IN1 to IN10, `app` `InstalledScreen.kt`): under
+  More (group Admin) only for who the start answer names (`chooses_heads`: the owner, before the handover the first administrator;
+  `Access.choosesHeads`, R24), never worked out from a role. The page reads `installed_list` and `installed_choices` together, live
+  and never kept. "Choose a person" goes page by page: person, role, department for a head; another person starts without a role,
+  another role without a department. "Take off" stands on every row. For a new owner (`to_confirm`) the list is one signed page
+  with "Yes, confirm the list" (it sends the `mark` of the list shown) and "Later", which sends and keeps nothing; a list with a
+  row that could not be read is never confirmed. The three steps are signed decisions (outbox C77 to C79, never kept), through
+  the same step as Mailboxes (`SignedStep.kt`): both readings once more before the fingerprint, nothing signed when what was shown
+  changed, the same request again only from the open page and only while the server takes the signature. A department is said by
+  its label, by its record name where two have one label. The department somebody works in and the sign-in name tell
+  people apart, on the list, before the fingerprint and in its question; the account is shown only where two of one name would look
+  the same without it. A refusal is the server's agreed sentence for the codes the app
+  knows, else one general sentence; a refusal also drops the older list. `setup_line` is shown as sent;
+  `no_top_line` (words not agreed) and `setup_uncounted` are not shown. An `ended` that cannot be read keeps the list from being
+  confirmed. No screenshot, no picture with an error report. On a server without the calls there is no row and
+  no page.
 - **HR's requests for other people** (Q6 on #383; `core` `HrRequests` HQ1 to HQ11, `app` `HrRequestsScreen.kt`): in
   People in HR, only on a server with `hr_request_make` (contract `fedeecfdd66f` or newer; `no_employee`, `link_untrusted` and "Link to this user again" (`hr_employee_relink`) from `ca564738c547`). A person's page lists their
   days off for holiday work (Compensatory Leave Request), on-duty or work-from-home days (Attendance Request) and

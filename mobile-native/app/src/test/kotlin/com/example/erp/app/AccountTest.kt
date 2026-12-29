@@ -4858,6 +4858,36 @@ class AccountTest {
         assertEquals(nothing, Account.startMap("not json"))
     }
 
+    /** R22: only a clear yes of the server names who answers the questions about one personal record. */
+    @Test
+    fun whoAnswersAboutOneRecordIsReadFromTheKeptStartAnswer() {
+        fun answers(vararg field: Pair<String, String?>) =
+            com.example.erp.core.Access.personalRecords(com.example.erp.core.Access.facts(Account.startMap(Account.startText(mapOf("user" to "a@example.com", *field)))))
+        for (yes in listOf("true", "1")) assertEquals(yes, true, answers("answers_personal_records" to yes))
+        for (no in listOf("false", "0", "", null, "yes")) assertEquals("$no", false, answers("answers_personal_records" to no))
+        assertEquals("an older server does not send it", false, answers())
+    }
+
+    /** R23: only a clear yes of the server names who decides about mailboxes. */
+    @Test
+    fun whoDecidesAboutMailboxesIsReadFromTheKeptStartAnswer() {
+        fun decides(vararg field: Pair<String, String?>) =
+            com.example.erp.core.Access.decidesMailboxes(com.example.erp.core.Access.facts(Account.startMap(Account.startText(mapOf("user" to "a@example.com", *field)))))
+        for (yes in listOf("true", "1")) assertEquals(yes, true, decides("decides_mailboxes" to yes))
+        for (no in listOf("false", "0", "", null, "yes")) assertEquals("$no", false, decides("decides_mailboxes" to no))
+        assertEquals("an older server does not send it", false, decides())
+    }
+
+    /** R24: only a clear yes of the server names who chooses the heads and administrators. */
+    @Test
+    fun whoChoosesTheHeadsIsReadFromTheKeptStartAnswer() {
+        fun chooses(vararg field: Pair<String, String?>) =
+            com.example.erp.core.Access.choosesHeads(com.example.erp.core.Access.facts(Account.startMap(Account.startText(mapOf("user" to "a@example.com", *field)))))
+        for (yes in listOf("true", "1")) assertEquals(yes, true, chooses("chooses_heads" to yes))
+        for (no in listOf("false", "0", "", null, "yes")) assertEquals("$no", false, chooses("chooses_heads" to no))
+        assertEquals("an older server does not send it", false, chooses())
+    }
+
     /** Sign-out forgets every face save that got no answer (registrations, re-registration requests). */
     @Test
     fun signOutForgetsTheUnansweredFaceSaves() = Pretend().use { server ->

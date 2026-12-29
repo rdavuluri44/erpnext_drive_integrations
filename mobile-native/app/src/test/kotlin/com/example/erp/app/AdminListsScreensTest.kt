@@ -328,6 +328,38 @@ class AdminListsScreensTest {
         assertEquals(0, compose.onAllNodes(hasText("Supervisor One") and hasClickAction()).fetchSemanticsNodes().size)
     }
 
+    /** The list was read; then a reading gets [answer], and the one after it finds no signal. */
+    private fun answeredThenWithoutSignal(answer: Reply) {
+        answers += Reply.Answer(417, fields = mapOf("code" to "refused"))
+        showPhones()
+        tap("Engineer Two")
+        reason("Found it in the site office")
+        tap("Lift the removal with your fingerprint")
+        shown("Read the list again")
+        phones = answer
+        tap("Read the list again")
+        waitFor("Try again")
+        absent("Supervisor One")
+        phones = Reply.NoConnection("offline")
+        tap("Try again")
+    }
+
+    /** The shared rememberListed: after "not allowed" the list read before is not shown again. */
+    @Test
+    fun afterARefusal_theListReadBeforeNeverComesBack() {
+        answeredThenWithoutSignal(Reply.Answer(403, fields = mapOf("code" to "not_allowed")))
+        shown(com.example.erp.core.Why.NO_CONNECTION.sentence)
+        for (text in listOf("As of ", "Supervisor One", "Engineer Two")) absent(text)
+    }
+
+    /** A failure of the company system is no refusal: the list read before still helps, to look at. */
+    @Test
+    fun afterAFailure_theListReadBeforeIsStillShownWithoutSignal() {
+        answeredThenWithoutSignal(Reply.Answer(500))
+        shown("As of ")
+        shown("Supervisor One")
+    }
+
     private val blockDone = Reply.Answer(
         200,
         fields = mapOf("code" to "done", "user" to "sup@example.com", "steps" to """{"face_phones": {"outcome": "done", "phones": ["FFP-1"]}, "phone_key": {"outcome": "done"}, "sessions": {"outcome": "done", "ended_here": true}}"""),

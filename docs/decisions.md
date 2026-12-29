@@ -1551,6 +1551,76 @@ affected. The points are design, not the owner's words.
   `docs/guides/device-and-presence.md`; the pages `docs/architecture/modules/mobile-push.md` and `sign-in-and-keys.md`.
   AI-assisted by Claude Code.
 
+### Phone app: "Read one personal record" (27 December 2026)
+
+- **Decided:** the owner and the MD, 27 December 2026: the HR Head answers on the phone who may read one personal record; the
+  heading and the refusals of the HR Head, one's own request, the owner, the phone and the missing HR Head are the agreed
+  texts. The HR Head sees whose record it is inside the app before the fingerprint, never on a lock screen.
+- **What:** under More, only for who the server names in its start answer. The question shows who asks, which record, whose
+  it is, why and, when the server says it, for how many minutes. Yes and no are signed with the fingerprint; ending a
+  running one is not, since it only takes something away.
+- **Who asks:** the name on the staff record; an administrator without one is shown by the mail address, whole, so that two of them
+  are told apart (owner, 28 December 2026). The alert names nobody.
+- **Why online only:** the answer opens a personal record at that moment. So nothing of the page is kept on the phone, nobody
+  decides from an older list, and an answer the server did not confirm is never sent later: only the open page repeats it,
+  with the same request ID, while the server still takes the signature.
+- **After a lost answer:** a later refusal that does not tell what became of the first try (no code of the server, or one given
+  before it looks at the request ID) sends the person to the list; it never says that nothing was changed.
+- **Left out:** the owner's windows and the administrators' roles (they stay on the computer).
+- **The alert:** the server rings a new question as an ordinary approval, with nothing of whose record, who asks or what
+  waits. Its Inbox row and its tap open this page. The app adds no text of its own to the lock screen.
+- **Where:** `mobile-native` core `PersonalRecords.kt` (path table OR1 to OR11), `Access.kt` (R22), `Inbox.kt`, app
+  `PersonalRecordsScreen.kt`; tests `PersonalRecordsTest`, `PersonalRecordsScreenTest`; guide `docs/guides/phone-app.md`. No
+  server change here. AI-assisted by Claude Code.
+
+### Phone app: "Mailboxes" (27 December 2026)
+
+- **Decided:** the owner and the MD, 27 December 2026: the HR Head decides on the phone who opens a mailbox that is not their
+  own: a shared one, one of somebody who has left, or one in an emergency. Nobody decides for themselves; the person hears of
+  an emergency at once (the setting starts so); a leaver's opening closes by itself and is made longer with
+  a reason. The texts of the steps are agreed.
+- **What:** under More, only for who the server names in its start answer. Who opens what, "Open a mailbox", "Extend" and
+  "Close"; each step is signed with the fingerprint. Who takes over from a leaver is one tick while opening, or a step of its own:
+  a person or nobody.
+- **Why online only:** each step opens or closes somebody's mail at that moment. So nothing of the page is kept on the phone,
+  nobody decides from an older list, and a step the server did not confirm is never sent later: only the open page repeats it,
+  with the same request ID, while the server still takes the signature.
+- **After a lost answer:** a later refusal that is not the call's own (no code of the server, or one given before it looks at the
+  request ID) does not tell what became of the first try. The page then says to look at the list, never "Nothing was changed".
+- **Left out:** a changed own mailbox, a new group, holding back the message to the person, readers without a staff record, and
+  who takes over at present. No text is agreed for them yet.
+- **After a refusal** the list is read again; only `mailbox_not_ready` and `signin_service_error` keep the page for another try.
+- **Open:** the owner agreed the texts on 27 December 2026 (#225, 8125947916, 8126263374, and the refusals, 8126357654); the MD is
+  asked. The marks stand in `Mailboxes.kt`. (P398)
+- **Where:** `mobile-native` core `Mailboxes.kt` (path table MA1 to MA11), `Access.kt` (R23), app `MailboxesScreen.kt`; tests
+  `MailboxesTest`, `MailboxesScreenTest`; guides `docs/guides/phone-app.md`, `docs/guides/content-privacy.md`. No server change
+  here. AI-assisted by Claude Code.
+
+### Phone app: "Heads and administrators" (27 December 2026)
+
+- **Decided:** the owner and the MD, 27 December 2026: the owner (before the handover the first administrator) chooses the HR
+  Head, the administrators and the heads of the departments on the phone, takes them off, and as a new owner confirms the list
+  once. Administrator and HR Head are never one person; the exception while a site is set up says "Until the handover only.".
+- **What:** under More, only for who the server names in its start answer. Each step is signed with the fingerprint, after the
+  list was read once more; what is signed is what the page says. Nothing chosen goes over to another person, role or department.
+- **Why online only:** these are the highest rights there are. So nothing of the page is kept on the phone, nobody decides from
+  an older list, and a step the server did not confirm is never sent later: only the open page repeats it, with the same
+  request ID, while the server still takes the signature.
+- **Two people of one name:** the department they work in and the sign-in name stand beside each name, on the page before the
+  fingerprint and in its question too, for choosing and for taking off. Where these do not tell two people apart (neither has signed
+  in yet, or one is switched off), the account stands there as well; agreed on #225, 8125299031, because only who may open this list
+  sees it. The question says it before it explains the role: Android 9 shows only the first lines of it. Two names are compared as
+  they read (invisible signs and other ways to write a letter do not count).
+- **Known limit:** letters of another alphabet that look the same count as different ones, so such a name gets no account beside it.
+- **Left out:** what an administrator loses when an owner confirms the ownership (`roles_to_go`; it belongs to that step, which the
+  app does not have), "Confirm a change from the computer" for the owner, the parts of the set-up that could not be counted, and
+  `no_top_line` (read, hidden until its words are agreed).
+- **Open:** the owner agreed the texts on 27 December 2026 (#225, 8125820418, and the label "Owner", 8126263374); the MD is asked. The marks
+  stand in `Installed.kt`. (P198, P398)
+- **Where:** `mobile-native` core `Installed.kt` (path table IN1 to IN10), `Access.kt` (R24), app `InstalledScreen.kt`,
+  `SignedStep.kt` (shared with Mailboxes); tests `InstalledTest`, `InstalledScreenTest`; guides `docs/guides/phone-app.md`,
+  `docs/guides/owner-and-administrators.md`. No server change here. AI-assisted by Claude Code.
+
 ### The load test plays a morning of 200 phones on ten made-up sites, from another computer (P144, 24 December 2026)
 
 - **Decided:** the owner's side, 24 December 2026, on #225 (comment 8039322051): up to 200 made-up accounts on ten made-up

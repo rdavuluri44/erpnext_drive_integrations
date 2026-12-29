@@ -32,6 +32,7 @@ import com.example.erp.core.TeamSite
 import com.example.erp.core.Tracer
 import com.example.erp.core.Transport
 import com.example.erp.core.WalkInvitation
+import com.example.erp.core.Why
 import com.example.erp.core.Zone
 import com.example.erp.core.ZoneApprover
 import com.example.erp.core.ZoneStep
@@ -58,15 +59,16 @@ class ServerZones(private val reader: Transport, writer: Transport, tracer: Trac
     }
     private val saver = Saver(tracer, codes)
 
-    private fun problem(reply: Reply): String? {
-        if (reply is Reply.Answer && reply.status !in 200..299) Zones.refusal(reply.fields["code"])?.let { return it }
-        return HrRead.why(reply)?.sentence
+    /** Why there is no list, in words; a refusal of the zones' own has no [Why] (Listed.refused), whatever its status. */
+    private fun problem(reply: Reply): Pair<String, Why?>? {
+        if (reply is Reply.Answer && reply.status !in 200..299) Zones.refusal(reply.fields["code"])?.let { return it to null }
+        return HrRead.why(reply)?.let { it.sentence to it }
     }
 
     private fun <T> read(method: String, args: Map<String, String?>, parse: (Map<String, String?>) -> T?): Listed<T> {
         val reply = reader.call(method, args, UUID.randomUUID().toString())
-        problem(reply)?.let { return Listed(null, it, offline = reply is Reply.NoConnection) }
-        return parse((reply as Reply.Answer).fields)?.let { Listed(it, null) } ?: Listed(null, Zones.UNREADABLE)
+        problem(reply)?.let { (words, why) -> return Listed(null, words, offline = reply is Reply.NoConnection, why = why) }
+        return parse((reply as Reply.Answer).fields)?.let { Listed(it, null) } ?: Listed(null, Zones.UNREADABLE, why = Why.UNREADABLE)
     }
 
     /** The sites shown: every site of `bootstrap` for the admin, else the person's sites as project manager. */
