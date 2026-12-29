@@ -12,8 +12,8 @@ sys.path.insert(0, str(ROOT))
 from erpnext_drive_integrations import cache_hash  # noqa: E402
 
 APP = ROOT / 'erpnext_drive_integrations'
-# What answers keys or members as Redis has them
-RAW = re.compile(r'\.(hgetall|hkeys|hscan|hscan_iter|get_keys|scan|scan_iter|smembers|sscan_iter|lrange|zrange|zrangebyscore|zrevrange|spop|lpop|rpop)\(')
+# What answers keys or members as Redis has them (`incoming.scan` is the virus scanner)
+RAW = re.compile(r'(?<!\bincoming)\.(hgetall|hkeys|hscan|hscan_iter|get_keys|scan|scan_iter|smembers|sscan_iter|lrange|zrange|zrangebyscore|zrevrange|spop|lpop|rpop)\(')
 
 
 class CacheHash(unittest.TestCase):

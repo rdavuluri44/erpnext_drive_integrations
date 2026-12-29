@@ -4,7 +4,7 @@
  "module": "File Links",
  "engine": "InnoDB",
  "creation": "2026-12-05 20:00:00.000000",
- "modified": "2026-12-27 12:00:00.000000",
+ "modified": "2026-12-29 18:00:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "issingle": 1,
@@ -52,12 +52,23 @@
   "mail_erp_section",
   "mail_recipients_max",
   "mail_files_max",
+  "mail_files_for_everybody",
+  "mail_hold_seconds",
+  "mail_file_send_hours",
+  "mail_unfinished_minutes",
+  "mail_file_unsent_days",
+  "mail_files_per_person_day",
+  "mails_with_files_per_person_day",
+  "link_after_delete",
+  "sent_folder_hour",
+  "mail_space_id",
   "erp_mail_links_per_person_day",
   "erp_attachment_max_mb",
   "erp_attachments_per_person_day",
   "erp_mail_print_as_link",
   "erp_record_types",
   "company_mail_domains",
+  "public_mail_domains",
   "legal_reasons",
   "erp_space_id",
   "file_requests_section",
@@ -66,7 +77,15 @@
   "file_request_days",
   "file_request_reminders",
   "file_request_reminder_hours",
-  "file_request_waiting_max_mb"
+  "file_request_waiting_max_mb",
+  "mail_server_section",
+  "mail_take_files",
+  "mail_put_links",
+  "mail_refuse_files",
+  "mail_check_inside_links",
+  "mail_picture_max_kb",
+  "mail_files_open_for",
+  "mail_strict_mailboxes"
  ],
  "fields": [
   {
@@ -294,6 +313,76 @@
    "description": "1 to 50; default 10."
   },
   {
+   "fieldname": "mail_files_for_everybody",
+   "fieldtype": "Check",
+   "label": "Everybody may send files in a mail",
+   "default": "1",
+   "description": "Off: only the roles that may make links."
+  },
+  {
+   "fieldname": "mail_hold_seconds",
+   "fieldtype": "Int",
+   "label": "Seconds a mail with files is held before it leaves",
+   "default": "30",
+   "description": "10 to 120."
+  },
+  {
+   "fieldname": "mail_file_send_hours",
+   "fieldtype": "Int",
+   "label": "Hours a mail with files may take to be sent",
+   "default": "72",
+   "description": "1 to 168."
+  },
+  {
+   "fieldname": "mail_unfinished_minutes",
+   "fieldtype": "Int",
+   "label": "Minutes before a person hears that a mail reached only some",
+   "default": "5",
+   "description": "1 to 60."
+  },
+  {
+   "fieldname": "mail_file_unsent_days",
+   "fieldtype": "Int",
+   "label": "Days a file that was never sent is kept",
+   "default": "90",
+   "description": "7 to 365."
+  },
+  {
+   "fieldname": "mail_files_per_person_day",
+   "fieldtype": "Int",
+   "label": "Files one person puts into mails in a day",
+   "default": "200",
+   "description": "1 to 5000."
+  },
+  {
+   "fieldname": "mails_with_files_per_person_day",
+   "fieldtype": "Int",
+   "label": "Mails with files one person sends in a day",
+   "default": "200",
+   "description": "1 to 5000."
+  },
+  {
+   "fieldname": "link_after_delete",
+   "fieldtype": "Check",
+   "label": "A link goes on after its file is deleted in Drive",
+   "default": "0",
+   "description": "Off: the link stops when the file is deleted. The version that was sent is kept either way."
+  },
+  {
+   "fieldname": "sent_folder_hour",
+   "fieldtype": "Int",
+   "label": "Hour of the day when sent files are copied out of deleted folders",
+   "default": "2",
+   "description": "0 to 23; default 2 (at night)."
+  },
+  {
+   "fieldname": "mail_space_id",
+   "fieldtype": "Data",
+   "label": "Drive space \"Mail files\" (written at its first use)",
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
    "fieldname": "erp_mail_links_per_person_day",
    "fieldtype": "Int",
    "label": "Links one person sends with ERP mails in a day",
@@ -337,6 +426,13 @@
    "label": "Our own mail domains (one a line)",
    "default": "",
    "description": "One domain a line (for example example.com). A recipient at any other domain is outside the company. While empty, no full copy by mail is allowed."
+  },
+  {
+   "fieldname": "public_mail_domains",
+   "fieldtype": "Small Text",
+   "label": "Public mail providers (one a line)",
+   "description": "An address at one of these makes nobody a colleague of the recipient, so the one-time code goes only to the recipient. Empty means the default list.",
+   "default": "gmail.com\ngooglemail.com\noutlook.com\nhotmail.com\nlive.com\nmsn.com\nyahoo.com\nyahoo.co.in\nyahoo.in\nymail.com\nrocketmail.com\nrediffmail.com\nicloud.com\nme.com\nmac.com\naol.com\nproton.me\nprotonmail.com\npm.me\nzohomail.com\nzohomail.in\ngmx.com\ngmx.net\nmail.com\nyandex.com\nfastmail.com\ntutanota.com\ntuta.com\nhey.com"
   },
   {
    "fieldname": "legal_reasons",
@@ -405,6 +501,66 @@
    "default": "5000",
    "reqd": 1,
    "description": "500 to 100000; default 5000. While the scanner does not answer, no more than this waits."
+  },
+  {
+   "fieldname": "mail_server_section",
+   "fieldtype": "Section Break",
+   "label": "Files in mails (mail server)"
+  },
+  {
+   "fieldname": "mail_take_files",
+   "fieldtype": "Int",
+   "label": "Files of arriving mails are kept here and the mail has links (1) or stay in the mail (0)",
+   "default": "0",
+   "reqd": 1,
+   "description": "0 to 1; default 0."
+  },
+  {
+   "fieldname": "mail_put_links",
+   "fieldtype": "Int",
+   "label": "The mail server puts the links of sent files into mails (1) or not (0)",
+   "default": "0",
+   "reqd": 1,
+   "description": "0 to 1; default 0."
+  },
+  {
+   "fieldname": "mail_refuse_files",
+   "fieldtype": "Int",
+   "label": "The mail server refuses mails to outsiders with attached files (1) or not (0)",
+   "default": "0",
+   "reqd": 1,
+   "description": "0 to 1; default 0."
+  },
+  {
+   "fieldname": "mail_check_inside_links",
+   "fieldtype": "Int",
+   "label": "The mail server refuses a link that opens only for our people in a mail to outsiders (1) or not (0)",
+   "default": "0",
+   "reqd": 1,
+   "description": "0 to 1; default 0."
+  },
+  {
+   "fieldname": "mail_picture_max_kb",
+   "fieldtype": "Int",
+   "label": "Largest picture inside the text of a mail that may stay, in KB",
+   "default": "300",
+   "reqd": 1,
+   "description": "20 to 2000; default 300."
+  },
+  {
+   "fieldname": "mail_files_open_for",
+   "fieldtype": "Int",
+   "label": "Files of arriving mails open for anyone signed in who has the link (0) or only for the mail's recipients (1)",
+   "default": "0",
+   "reqd": 1,
+   "description": "0 to 1; default 0."
+  },
+  {
+   "fieldname": "mail_strict_mailboxes",
+   "fieldtype": "Small Text",
+   "label": "Strict mailboxes: a file that came to one opens only for those who have the mailbox now, or were sent it on (one address a line)",
+   "description": "Up to 100 lines. Empty: none.",
+   "default": ""
   }
  ]
 }

@@ -15,6 +15,7 @@
     },
     "added": [
       "components/cloud-file-request.tsx",
+      "components/cloud-mail-files.tsx",
       "components/cloud-mail-policy.tsx",
       "components/cloud-mailbox-tabs.tsx",
       "components/cloud-session-guard.tsx",
@@ -22,6 +23,8 @@
       "components/email/owncloud-attach-button.tsx",
       "lib/cloud-file-request.ts",
       "lib/cloud-frame-sign-in.ts",
+      "lib/cloud-mail-client.ts",
+      "lib/cloud-mail-files.ts",
       "lib/cloud-mailbox-tabs.ts",
       "lib/cloud-session.ts",
       "lib/desk-colours.ts",

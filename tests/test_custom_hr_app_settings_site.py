@@ -686,6 +686,14 @@ class AroundThePage(SiteTest):
 
 
 class StartAnswer(SiteTest):
+    def setUp(self):
+        super().setUp()
+        # The limits of files in a mail have their own tests (test_mail_sending).
+        name = 'erpnext_drive_integrations.file_links.mail_sending'
+        stand_in = mock.patch.dict(sys.modules, {name: types.SimpleNamespace(for_start=lambda: None)})
+        stand_in.start()
+        self.addCleanup(stand_in.stop)
+
     def test_the_start_answer_on_a_site(self):
         self.site.rules = [('HR User', 'hr\ntasks')]
         self.save_page('Phone App Settings', {'remind_hours': 4}, 'admin@x')

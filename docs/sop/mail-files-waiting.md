@@ -1,0 +1,52 @@
+# Mails with files are waiting
+
+**Status:** draft, applies when built (P17) · **Owner of this SOP:** admin · **Last reviewed:** 29 December 2026
+
+How it works is in the guide [Files in mails](../guides/files-in-mail.md).
+
+## Purpose
+
+The mail server asks a filter about every mail. When the filter or the ERP does not answer, mails wait at the sender's
+server. They are not lost, but nobody here sees them. Left alone for days, they go back to their senders.
+
+## Who
+
+- **Admin:** gets the alert, tells the operator, tells colleagues when it takes longer.
+- **Operator:** repairs, or lets mails pass whole.
+
+## When
+
+The alert inbox shows "Mails with files are waiting" or "New mails are waiting".
+
+## How long there is
+
+The internet's mail standard says a sender's server should keep trying for at least 4 to 5 days (RFC 5321, section
+4.5.4.1). Some give up earlier, and most tell the sender of the delay sooner. Repair the same day.
+
+## Steps
+
+1. The operator runs `mail_files.py status` on the mail host and reads the log of the container `mail-filter`.
+2. Check that the ERP and its virus scanner answer. The filter needs both.
+3. Restart what is down. Waiting mails come by themselves; each sender's server chooses when it tries again.
+4. If it cannot be repaired within a few hours, run `mail_files.py pass-whole`. Mails then arrive with their files in
+   them, as before. A mail of ours that has files as links is refused meanwhile; the sender sends it again later.
+5. When it is repaired, run `mail_files.py back`.
+
+## Checks
+
+- `mail_files.py status` shows no problem and the alert is resolved.
+- A mail with a file, sent from an outside account, arrives with its link, and the link opens.
+
+## Record
+
+The alert note: when it began and ended, the cause, and whether mails passed whole and from when to when.
+
+## When it goes wrong
+
+- Mails still wait after `pass-whole`: the virus scanner is asked before the filter; follow
+  [infected file](infected-file-report.md) for a scanner that is down.
+- The mail server does not start again: `mail_files.py rollback` takes the filter out. Links in delivered mails keep working.
+
+## Private companion
+
+Host and container names are in the operations records.

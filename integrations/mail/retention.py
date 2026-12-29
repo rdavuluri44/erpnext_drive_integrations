@@ -68,8 +68,56 @@ SHARING = MAIL + ("urn:ietf:params:jmap:principals",)
 PAGE = 100
 
 
-def journal_script(address, file_mail=False):
-    """`file_mail`: with the second script of `file_mail.py` (P397) after it."""
+PARTS = 60          # the script replaces files among so many parts of a mail (filter/mime_parts.PARTS_MAX)
+LINE = re.compile(r"\$\{header\.(x-[0-9a-f]{32})\}")
+
+
+def files_script(address, file_mail, line):
+    """The journal with files as links (P17, `mail_files.py`): the mail filter's lines, whose name nobody outside
+    knows, are read and taken away first, so the archive's copy is the mail as it came; after it each named part is
+    replaced by its link. A part is replaced only when its number AND its size are the ones the filter saw."""
+    read = "\n".join(f'set "f{n}" "${{header.{line}-{n}}}"; deleteheader "{line}-{n}";' for n in range(PARTS))
+    put = "\n    ".join(f'if eval "i == {n}" {{ set "f" "${{f{n}}}"; }}' for n in range(PARTS))
+    more = f'include :global :optional "{FILE_MAIL_SCRIPT}";\n' if file_mail else ""
+    return f'''require ["variables", "envelope", "copy", "include", "editheader", "mime", "foreverypart", "replace", "reject", "vnd.stalwart.expressions"];
+if allof(not string :is "${{env.authenticated_as}}" "", exists "x-cloud-files") {{ reject "links-missing"; stop; }}
+set "n" "${{header.{line}}}"; deleteheader "{line}";
+if not string :is "${{n}}" "" {{
+{read}
+}}
+if not envelope :is "to" "{address}" {{ redirect :copy "{address}"; }}
+{more}if not string :is "${{n}}" "" {{
+  let "i" "0";
+  foreverypart {{
+    set "f" "";
+    {put}
+    let "l" "mime_part_len()";
+    if string :matches "${{f}}" "* *" {{
+      set "s" "${{1}}"; set "h" "${{2}}";
+      if string :is "${{s}}" "${{l}}" {{ replace :mime "Content-Type: text/html; charset=utf-8\\r\\nContent-Disposition: inline\\r\\n\\r\\n${{h}}\\r\\n"; }}
+    }}
+    let "i" "i + 1";
+  }}
+}}
+'''
+
+
+def line_in(contents):
+    """The secret line name of an installed script of `files_script`, or None."""
+    found = LINE.search(contents or "")
+    return found and found.group(1)
+
+
+def installed_line(client):
+    """`file_mail.py` and `mail_files.py` both write the journal: each keeps what the other put there."""
+    rows = [row for row in client.call("x:SieveSystemScript/get", {})["list"] if row["name"] == SCRIPT]
+    return line_in(rows[0]["contents"]) if len(rows) == 1 else None
+
+
+def journal_script(address, file_mail=False, line=None):
+    """`file_mail`: with the second script of `file_mail.py` (P397) after it. `line`: with files as links (P17)."""
+    if line:
+        return files_script(address, file_mail, line)
     if file_mail:
         return ('require ["envelope", "copy", "include"];\n'
                 f'if not envelope :is "to" "{address}" {{ redirect :copy "{address}"; }}\n'
@@ -79,7 +127,8 @@ def journal_script(address, file_mail=False):
 
 
 def is_journal(contents, address):
-    return contents.strip() in {journal_script(address, both).strip() for both in (False, True)}
+    line = line_in(contents)
+    return contents.strip() in {journal_script(address, both, line).strip() for both in (False, True)}
 
 
 def check_profile(profile):

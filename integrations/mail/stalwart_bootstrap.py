@@ -330,6 +330,9 @@ def configure(profile):
                'roles':{'@type':'User' if account['type']=='User' else 'Default'}}
         created=client.call('x:Account/set',{'create':{'account':value}})['created']['account']
         by_name[account['name']]=dict(value,id=created['id'])
+        if account['type']=='Group':
+            import shared_folders
+            shared_folders.make(client,created['id'])   # Drafts and Sent, by their role
     for account in profile.get('accounts',[]):
         if account['type']!='User' or 'groups' not in account:continue
         membership={by_name[group]['id']:True for group in account['groups']}

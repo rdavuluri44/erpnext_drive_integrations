@@ -50,7 +50,8 @@ copy_dirs = {'/opt/cloud-extension': 'integrations/dms',
              '/srv/public': 'integrations/authentik/invite-recovery/public',
              '/srv/site': 'integrations/website/site',
              '/modules/cloud-desk': 'integrations/chat/web-module',
-             '/cloud-templates': 'integrations/chat/mas-templates'}
+             '/cloud-templates': 'integrations/chat/mas-templates',
+             '/app/mail-filter': 'integrations/mail/filter'}
 # Mount target -> repository file, copied unchanged (office editor).
 editor_files = {
     '/etc/onlyoffice/documentserver/local-production-linux.json': 'deployment/config/onlyoffice-local-production-linux.json',

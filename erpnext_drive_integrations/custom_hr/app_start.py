@@ -52,6 +52,7 @@ def extras(user, employee=None, approver=False, engineer=False, supervisor=False
     from frappe.utils import get_url
     from erpnext_drive_integrations.custom_hr import access_number, app_grants, app_release, installed, mailbox_access, personal_window
     from erpnext_drive_integrations.custom_hr.access import is_manager
+    from erpnext_drive_integrations.file_links import mail_sending
     roles = sorted(set(frappe.get_roles(user)))
     words = role_words(roles, is_manager(user), approver, engineer, supervisor)
     name = (frappe.db.get_value('Employee', employee, 'employee_name') if employee else None) or \
@@ -67,7 +68,9 @@ def extras(user, employee=None, approver=False, engineer=False, supervisor=False
            'answers_personal_records': personal_window.may_answer(user),
            'access_number': access_number.for_start(user),
            'decides_mailboxes': mailbox_access.for_start(user),
-           'chooses_heads': installed.chooses_heads(user)}
+           'chooses_heads': installed.chooses_heads(user),
+           # P182 (29 December 2026): the limits of files in a mail; None while they are not on.
+           'mail_files': mail_sending.for_start()}
     release = app_release.current_release()
     if release:
         out['latest_app_version'] = release['version']

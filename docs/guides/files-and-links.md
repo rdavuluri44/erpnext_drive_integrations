@@ -57,7 +57,10 @@ part below says which it is.
     `cloud_features.erp_mail_links`, then list the record types in `erp_record_types`. For full copies, fill
     `company_mail_domains` and, with the lawyer, `legal_reasons`
     ([legal copy by email](../sop/legal-copy-by-email.md)); while either is empty no full copy is possible.
-11. Planned, when built: the keeping period of sent versions (default 7 years).
+11. Files that were sent: our account must be an editor in every project's Drive space (section 4, "The sent version"). Which
+    ones lack it: `bench --site <site> execute erpnext_drive_integrations.file_links.sent_files.rights`, on the test site first,
+    before the feature is switched on. It is looked at every night too, with an alert to the administrators. And
+    Drive must keep its older versions: never run `ocis revisions purge`.
 
 ## 3. The workflow
 
@@ -70,7 +73,10 @@ part below says which it is.
 2. The person sends the address to the recipient themself (mail, chat). One link is for one recipient.
 3. The recipient opens the address. The page shows the file's name and size, until when the link is valid, and
    the notice that openings and downloads are recorded.
-4. For a sensitive file (or when the maker asked), the recipient presses "Send me the code", gets a 6-digit code
+4. An ordinary file made for one mail address: the first browser that downloads it needs no code, now or later. Any
+   other browser needs one, sent to the recipient or to a colleague's own address at the same company. One of our own
+   people who is signed in needs none and does not take the recipient's turn.
+   For a sensitive file (or when the maker asked), the recipient presses "Send me the code", gets a 6-digit code
    by mail at the address on the link, and types it.
 5. The recipient presses Download. The business system checks the link and the code, reads the file from Drive
    with the store's account, checks its fingerprint against the proof, and hands it over.
@@ -81,8 +87,9 @@ part below says which it is.
   over. The maker makes a new link.
 - A wrong code is counted; after `code_tries` wrong codes in a row the link locks for good. The maker makes a new
   link.
-- The file was changed in Drive after the link was made: refused (`file_changed`), unless the link says "always
-  the latest". The maker makes a new link for the new version.
+- The file was changed, renamed or moved in Drive after the link was made: the version that was sent is handed
+  over (section 4, "The sent version"). Deleted: the link stops, unless `link_after_delete` is on. A link that says "always the latest" gives the newest one. When the sent version is
+  nowhere any more, the download is refused (`file_changed`, `file_gone`).
 - The file was moved or deleted in Drive, or Drive cannot be reached: the page says so; nothing is counted.
 - A request sent twice (a lost answer) makes one link: the same request ID answers the same link.
 
@@ -127,7 +134,12 @@ sent while it was 0 has no end. The line "valid for 30 days" in a message alread
 voice message stays to be sent again. A repeat may leave the first copy in Drive, unused.
 
 **Built: the scan.** An uploaded file is checked for viruses before it is kept: infected (`infected`) or not checked (`not_scanned`) is refused.
-Two files at once are scanned in one server process, others wait 20 seconds; so a scanner that hangs (45 seconds each) does not hold every request.
+Two files at once are scanned in one server process, those of chats and of mails being written together; others wait 20 seconds. So a scanner
+that hangs (45 seconds each) does not hold every request.
+
+**The same file in a chat and in a mail** is kept once in Drive, with a link for each. They have nothing to do with each other: withdrawing or
+ending one leaves the other, and `chat_link_days` counts for chat only. When the file is changed in Drive afterwards, a mail's link still gives
+the version that was sent; the chat says that the file was changed.
 
 **Exceptions (built):**
 - A person who is not in the room (never joined, only invited, left, removed) neither sends into it nor opens its
@@ -255,7 +267,7 @@ Planned exceptions: without signal a file waits encrypted on the phone for at mo
 | Full documents by mail only where legally required; not negotiable | owner | built for the ERP's mail dialog and as a call for mail clients; see "Ways a full copy can still leave" |
 | Every size goes as a link in mail; small signature images stay | owner; images: agent proposal | built as a call (`mail_links`) and for the ERP's mail dialog; the mail clients' screens are planned. Images inside a mail's text are not touched |
 | Mails the ERP sends follow the same rule | owner | built for the Desk's mail dialog (`cloud_features.erp_mail_links`); other mails of the ERP are open |
-| In a mail, an ordinary file gets one link for the mail's recipients; a file with a code gets one link for each recipient, and none for a hidden recipient | agent default, 5 December (the plan said one link per recipient; recipients of one mail read the same text) | built |
+| ~~In a mail, an ordinary file gets one link for the mail's recipients; a file with a code gets one link for each recipient, and none for a hidden recipient~~ | agent default, 5 December | replaced 29 December: one link for each outside recipient, hidden ones too (section 7). Until that is built, `mail_links` and the ERP's mail dialog still work the old way |
 | The PDF of a mailed ERP document goes as a link too, kept in Drive as what was sent; the admin may leave it attached (`erp_mail_print_as_link`) | agent default, 5 December | built |
 | A document mailed from the ERP needs the ERP's permission to mail the record, not a maker role; its links count apart (`erp_mail_links_per_person_day`) | agent default, 5 December | built |
 | A full copy: outside recipients only, a reason from the admin's list, a note; recorded | agent proposal, owner "go" (4 December) | built; the reasons wait for the lawyer, so the list starts empty |
@@ -283,6 +295,11 @@ Planned exceptions: without signal a file waits encrypted on the phone for at mo
 | IP address, time and browser recorded, and said on the page above the Download button | owner | built; the wording and the keeping time wait for the lawyer (P182) |
 | No password for ordinary files, a one-time code for sensitive ones | owner | built; the code goes by mail only (Telegram is planned) |
 | A sensitive file is one whose name or folder carries a word of the admin's list; its code cannot be switched off | agent default, 5 December | built |
+| An ordinary file: no code for the first browser that downloads it, a code for every other. Only a download counts, not opening the page | owner, 29 December 2026 ("lighter plan instead of a code for every file") | built, for a link made for one mail address; older links keep their rule |
+| That code may go to a colleague of the recipient at the same mail domain, never at a public mail provider (`public_mail_domains`) | owner, 29 December 2026, as part of the lighter plan; exactly the same domain: agent default | built |
+| A sensitive file's code goes to the recipient's own address only, also when a colleague asks | agent proposal, 29 December (OWNER-AGENT) | built |
+| Our own people, signed in, open an ordinary file behind an outside recipient's link without a code and without using it up | owner (staff sign in, no code); the rest: agent default, 29 December | built. A colleague who is not signed in in that browser counts as an outsider |
+| The browser is remembered by a secret in its own storage, not a cookie: a cookie would bring a signed-in colleague's session along | agent default, 29 December | built |
 | Code valid 10 minutes, 5 tries, then the link locks for good | agent proposal, owner "go"; the lock for good: agent default, 5 December | built |
 | One link per recipient | agent proposal, owner "go" | built |
 | A link allows 5 downloads by default | agent default, 5 December | built |
@@ -292,7 +309,41 @@ Planned exceptions: without signal a file waits encrypted on the phone for at mo
 | Drive's own public links are off, for everybody and every program; sharing with colleagues stays. Replaces "all Drive users may make them" (P127, 30 November) | owner, 29 December 2026 ("build all five") | built, `OCIS_ENABLE_PUBLIC_SHARING`; links made before still open, see the proposal above |
 | The secret is in the address's fragment and kept only as a keyed hash | agent default, 5 December | built |
 | Who may make links is a list of roles (default: admin, HR Head, Accounts Manager), and only for a file the person may read | agent default, 5 December | built |
-| Locked sent version kept 7 years | agent proposal, owner "go" | planned: see the open point below |
+| Locked sent version kept 7 years | agent proposal, owner "go", 4 December 2026 | built 29 December 2026 without a second copy, see "The sent version" |
+
+### The sent version (owner, 4 and 29 December 2026)
+
+**Rule:** what was sent stays available as long as the mail archive keeps mail (7 years by default). **No second copy is made** while
+Drive still has it.
+
+1. The link points at the file in its project's space. Drive keeps the file's id and its older versions through changes, new
+   names and moves, so the link finds the version whose size and SHA-256 are those of the file that was sent.
+2. **Somebody deletes the file.** Drive hands out nothing from its bin. Every minute a job looks whether a sent file lies there.
+   If so, it puts the file back under a name of its own, copies the sent version to the space "Mail files", gives the file its
+   old name and deletes it again. The bin then shows it as before.
+3. **A deleted folder** goes back and away as a whole, at night (`sent_folder_hour`). By day, computers that sync would load a
+   large folder and remove it again: the sync program looks every 30 seconds. A single file goes at once; in the trial the
+   whole step took 1.5 to 3.7 seconds.
+4. **It can break off anywhere.** Each step is written down first. The next run goes on, and never deletes what a person put
+   back, changed or made in the meantime.
+5. **Who deleted it:** Drive then names our own account. The record **Sent File Rescue** keeps the person's name.
+
+**A link whose file is deleted in Drive** stops, as it always did (`file_gone`), while `link_after_delete` is off. The copy is kept for the
+record all the same. With the setting on, the link goes on, like an attachment that is already with the customer; to stop it, the
+sender withdraws it (`revoke`). Open: the owner decides which it shall be.
+
+**What ends a sent version:** the bin is emptied before the job came (a manager of the space can; up to a minute for a file, until
+the night for a folder); the space is switched off or deleted; `ocis revisions purge` is run on the server. The administrators get an
+alert when a space is missing, when a sent version is lost and when a file could not be put away for half an hour.
+
+**The proof of what was sent, and how long it lasts.** The mail archive keeps the mail with the link, not the file. The file itself is this sent
+version, or the copy in "Mail files". Both periods are 2,557 days (seven years) by default, but they are two settings: `retention_days` in the mail host's
+profile and `keep_days` in the ERP's site config `cloud_file_requests`. **Change both together:** a longer archive alone keeps mails whose files
+are gone. The ERP counts from the last sending of the file and ends it by itself. The archive counts from the day of the mail and is emptied only when
+its purge is run or its daily timer is on; until then a mail can outlive its file.
+
+**What it costs:** one call a minute for all spaces (0.12 seconds for 103 spaces in the trial). The bin of a space is read only after
+something changed there, and only if it holds files that were sent (0.2 to 0.4 seconds).
 
 ## 5. In the code
 
@@ -310,15 +361,17 @@ Planned exceptions: without signal a file waits encrypted on the phone for at mo
 | Links for a mail; the full copy | `erpnext_drive_integrations/file_links/mail_links.py` |
 | A document mailed from the ERP | `erpnext_drive_integrations/file_links/erp_mail.py` |
 | ERP attachments in Drive | `erpnext_drive_integrations/file_links/erp_files.py` |
-| Records | **File Link**, **File Link Event** (the download record), **File Link Settings**, **Drive Attachment** (the pointer), **Full Copy Record** |
+| The sent version: Drive's history, and copies of deleted files | `erpnext_drive_integrations/file_links/sent_files.py`, `drive_history.py` |
+| Records | **File Link**, **File Link Event** (the download record), **File Link Settings**, **Drive Attachment** (the pointer), **Full Copy Record**, **Sent File**, **Sent File Rescue** |
 | Routes | `deployment/config/proxy/cloud-native-clients.yaml` (`cloud-native-file-link-*`) |
-| Tests | `tests/test_file_links.py`, `tests/test_chat_files.py`, `tests/test_mail_erp_links.py` |
+| Tests | `tests/test_file_links.py`, `tests/test_sent_files.py`, `tests/test_chat_files.py`, `tests/test_files_chat_and_mail.py`, `tests/test_mail_erp_links.py` |
 | Drive's own public links off | `deployment/stacks/drive.compose.json`, checked by `check_drive_links` in `tools/prepare_runtime.py`; trial `integrations/drive/links_trial.py` |
 | Upstream register | DRIVE-7b, DRIVE-7c, DRIVE-11, CHAT-13, FRAPPE-14, FRAPPE-37, FRAPPE-38, FRAPPE-39 in `docs/upstream-customizations.md` |
 | Module README | `erpnext_drive_integrations/file_links/README.md` |
 
 **Calls.** Signed in (`erpnext_drive_integrations.file_links.api`): `make` (POST, with a request ID), `mine`
-(GET), `revoke` (POST, with a request ID), `record` (GET). Open, POST only
+(GET), `revoke` (POST, with a request ID), `record` (GET). For the link page (`file_links.own_people`): `signed_in` (GET) and
+`open_sent` (POST). Open, POST only
 (`erpnext_drive_integrations.file_links.public`): `look`, `send_code`, `download`. Signed in, for a project's
 space and files in chat (the same `api`): `places` (GET), `details` (GET), `fetch` (GET; with `start` and `version`
 one part of the file), `chat_link` (POST, with
@@ -334,7 +387,7 @@ takes and answers, and the content of the chat message, is in the module README.
 `email_needed`, `contact_not_found`, `days_out_of_range`, `downloads_out_of_range`, `not_found`, `not_open`. Open
 calls (answered as `{ok: false, code, message}`): `not_available`, `rate_limited`, `link_not_found`, `link_ended`,
 `link_revoked`, `link_locked`, `download_limit`, `code_needed`, `code_expired`, `wrong_code`, `code_not_needed`,
-`mail_failed`, `file_changed`, `file_gone`, `file_too_large`, `drive_unavailable`. A project's space and files in
+`address_not_allowed`, `mail_failed`, `file_changed`, `file_gone`, `file_too_large`, `drive_unavailable`. A project's space and files in
 chat, besides the signed-in ones: `room_invalid`, `room_unknown`, `not_a_member`, `no_chat_name`,
 `chat_unavailable`, `file_needed`, `file_empty`, `name_invalid`, `type_refused`, `infected`, `not_scanned`,
 `not_an_image`, `not_found`,
@@ -380,6 +433,18 @@ admin sets it in the private profile. Drive reads it at its start.
 | `chat_refused_types` | programs and scripts (see the README) | at most 100 lines | admin |
 | `mail_recipients_max` | 20 | 1 to 100 | admin |
 | `mail_files_max` | 10 | 1 to 50 | admin |
+| `mail_files_for_everybody` | on, until the owner decides | on / off | admin |
+| `mail_hold_seconds` | 30 | 10 to 120 | admin |
+| `mail_file_send_hours` | 72 | 1 to 168 | admin |
+| `mail_unfinished_minutes` | 5 | 1 to 60 | admin |
+| `mail_file_unsent_days` | 90 | 7 to 365 | admin |
+| `mail_files_per_person_day` | 200 | 1 to 5000 | admin |
+| `mails_with_files_per_person_day` | 200 | 1 to 5000 | admin |
+| `mail_take_files`, `mail_put_links`, `mail_refuse_files`, `mail_check_inside_links`, `mail_files_open_for` | off | on / off | admin; see [files in mails](files-in-mail.md) |
+| `mail_picture_max_kb` | 300 | 20 to 2000 | admin; as above |
+| `mail_strict_mailboxes` | empty | addresses, one a line | admin; as above |
+| `link_after_delete` | off, until the owner decides | on / off | admin |
+| `sent_folder_hour` | 2 | 0 to 23 | admin |
 | `erp_mail_links_per_person_day` | 500 | 1 to 10000 | admin |
 | `erp_attachment_max_mb` | 25 | 1 to 2000 | admin |
 | `erp_attachments_per_person_day` | 200 | 1 to 5000 | admin |
@@ -392,6 +457,7 @@ admin sets it in the private profile. Drive reads it at its start.
 | `file_request_waiting_max_mb` | 5000 | 500 to 100000 | admin; as above |
 | `erp_record_types` | empty | at most 200 existing record types | admin |
 | `company_mail_domains` | empty | at most 20 domains | admin |
+| `public_mail_domains` | gmail.com, outlook.com, yahoo.com and others | at most 300 lines | admin |
 | `legal_reasons` | empty | at most 30 lines | admin, with the lawyer |
 | `cloud_features.file_links` (site config) | off | on / off | admin, on the server |
 | `cloud_features.erp_mail_links` (site config) | off | on / off | admin, on the server |
@@ -408,12 +474,12 @@ Open: Drive accepting the app's own sign-in token, and a person's own files with
 
 Open: how long a file in chat opens there (`chat_link_days`); the file stays in Drive (P181).
 
-Open: the pinned oCIS offers no call we know of that locks one version of a file for a keeping period, so the sent version is not locked yet; until it is, a changed file is refused and the proof is the fingerprint (P182).
+The pinned oCIS cannot lock one version of a file. So the sent version is found again by its SHA-256 in Drive's history, or copied when the file is deleted (section 4, "The sent version").
 
 Open: the legal reasons for a full copy wait for the lawyer; until the admin lists them no full copy is possible (P17).
 
-Open (P17): whether a link in a mail to several recipients should be one each also for ordinary files (it would
-show every recipient's link to all of them, or need one mail per recipient).
+Open (P17): the ERP's own mails to several recipients still carry one link for all of them, without the first browser's
+rule. The webmail and the phone app get one link for each recipient (section 7).
 
 Open: incoming mail attachments through Paperless, and Paperless reading ERP attachments (P17, P20).
 
@@ -436,3 +502,270 @@ AI-assisted by Claude Code.
 - A person's own Drive files are not in Release 1: the app shows project files through the ERP only.
 - The app opens a file "inside the app only" when `details.sensitive` is true. It is a word match on the file's name
   and folder against `sensitive_words`, so it is the minimum, not a guarantee.
+
+## 7. Files in a mail: the calls for the webmail, the phone app and the mail server (owner, 29 December 2026)
+
+**State:** the calls of the business system and of the mail server's filter are built and pass their tests; on no site yet. The webmail
+uses them (below); the phone app does not yet. Names and answers below are the contract; a change is made here first.
+
+**The rule.** Every attached file goes out as a link, whatever its size (owner, 4 December 2026), from every client.
+Each outside recipient has a link of their own; our own people share one that opens after sign-in. The sender attaches
+as before and sees the file's name and size only, also in Sent. Small pictures inside the text and in a signature stay
+in the mail.
+
+**Who:** every one of our own people who may send mail (a desk account, or an active employee's). The maker roles of section 1 are for links
+somebody makes by hand; here they would stop people from writing mails. The setting `mail_files_for_everybody` leaves it to the maker roles
+(`not_allowed`, and `mail_files` in the start answer is null); a mail that was begun goes on.
+
+**Two calls at the same moment:** a call that lost against another one is run again by the server. Where that is refused too, the answer is
+`in_progress` (409): nothing was changed, and the app sends the same call again.
+
+**Colleagues get a link too**, also when a mail goes to outsiders as well (owner, 29 December 2026: "link is preferred to colleague also. we can
+save one duplicate file"). Whether mails among colleagues should carry the file itself was considered the same day and dropped.
+
+**Where a file from a computer is kept:** once, in the Drive space "Mail files", which only the store's account is in; as long as mail is kept
+once it was sent. A file that lies in Drive already is not copied: the link finds the version of the moment it was attached (section 4, "The sent
+version"). A file that came in by mail and is sent on outside is copied from the mail server's store into "Mail files", once.
+
+**The way of one mail**
+
+1. While the person writes, the app stores each file (`start`, `part`, `finish`) or names one that is in Drive
+   (`from_drive`). The draft holds no attachment, only the file's id. Without signal the app keeps the chosen file
+   itself and calls `start` when it can; a mail is not sent before all its files are `ready`.
+2. At the real sending, not when Send is pressed without signal, the app makes the Message-ID and calls `prepare`
+   with the files and all recipients. The business system makes
+   every link now and answers a reference, two ready blocks (text and HTML) and the list of hand-overs.
+3. The app stores the mail once, in Drafts, with the header `X-Cloud-Files: <reference>`, the text block at the end of
+   the text part and the HTML block at the end of the HTML part, each unchanged.
+4. The app hands this one mail to the mail server once for each entry of `hand_overs`: JMAP `EmailSubmission/set`, one
+   `create` in one request, the next request after the answer; the envelope's `rcptTo` as listed, `mailFrom` with
+   `HOLDFOR` = `hold_seconds`. (The mail server writes its record of the submissions at the end of a request, so with
+   one each at most one is ever uncertain.) To and Cc in the mail name everybody, as always, and the Message-ID is the
+   same, so threads and "Reply all" work.
+5. At each hand-over the mail server's filter asks the business system for that recipient's lines (`lines`), puts them
+   in the place of the block and removes the header. This is before the mail is signed (DKIM).
+6. All accepted: the app moves the mail to Sent and calls `outcome` with `sent`. One refused while the first is still
+   held: the app cancels the others (`undoStatus: canceled`), leaves the mail in Drafts, tells the person and calls
+   `outcome` with `not_sent`, which withdraws the links. Sending again starts at step 2 with a new Message-ID.
+
+**When the app dies in between.** The same for the webmail and the phone app. A mail that is being sent is a draft with
+`X-Cloud-Files`; at the next start the app finds it and asks two places: `sending` (whom the filter has already asked
+for) and the mail server (`EmailSubmission/query` with the mail's `emailIds`).
+
+- **Nobody has been handed the mail:** go on with step 4, or let the person edit it: `outcome` `not_sent`, then a new
+  start.
+- **Some have, and all of those are still held** (`can_withdraw` is true): go on, or cancel all and start again.
+- **Some have, and the hold of the first is over: only forward.** The mail may have arrived, so nothing is taken back.
+  The app hands over the missing ones: same mail, same Message-ID, same reference; the filter's answer is the same.
+- **The connection broke while the mail server worked:** the mail may have left without a submission record, and cannot be
+  cancelled then. `sending` finds out by itself (below); until it has, the app waits.
+- **One of the missing is refused for good:** the others have the mail, so it goes to Sent and `outcome` is `partly`
+  with `missing`. The app tells the person who did not get it.
+
+A client's word never withdraws the link of somebody who may have the mail: the business system notes for each
+recipient when `lines` was answered, and refuses `not_sent` with `already_sent` once that is longer ago than the hold and a
+minute. An app that did see every submission `canceled` takes `already_sent` as done: those links lie with nobody and
+end on their date.
+
+**Did it leave?** `sending` answers one `state` for each hand-over. The app ends in one of them by itself: it never asks the
+person and never sends again on a guess.
+
+| `state` | Means | The app |
+|:--|:--|:--|
+| `open` | the filter never asked | hands it over; after a hand-over without an answer it waits 180 seconds first (the virus scanner may take most of that). Still `open`: that mail did not leave, hand it over again |
+| `waiting` | asked, no proof yet | asks again every 2 seconds; usually the proof is there within 5 |
+| `sent` | the mail server has it in its queue and delivers it by itself, after the hold | nothing more |
+| `not_sent` | it did not leave; its link is withdrawn | never the same mail again. Nobody has it: `outcome` `not_sent`. Others have it: `partly` |
+
+- **Proof** is the mail server's own report that it queued a mail of this sender to exactly these recipients after our answer
+  (`mail_queued.queued`, signed), or the slip its script writes for every mail that passed. The filter's question alone proves
+  nothing. (Tried: the report came in under a second, 4.2 seconds when the connection was cut while the filter worked.)
+- `not_sent` is said when we refused the hand-over, or when neither proof came within 150 seconds after our answer and the slips
+  were read since. The link is withdrawn first: were both proofs lost, a second mail would leave only a dead link in the first.
+- Two mails of one sender to the same recipient at nearly the same time are matched in order.
+
+**An unfinished sending** (some have the mail, others not, and the app is closed): `mail_unfinished_minutes` after the hold (default 5,
+1 to 60) the person gets one alert on their devices, without names or subject, and a line in the Desk's inbox. Not when everybody
+has it or everything was cancelled.
+
+**The record** names every recipient of the mail, with the time the filter asked for their link and what became of it. The mail
+archive keeps only one of the hand-overs, so this record is the proof of who got which link.
+
+**Known limit: the archive's copy carries a working link** (that of the hand-over it kept). Before the recipient's first download, whoever reads
+the archive can download first without a code; the recipient then needs one, and both openings are in the record. Signed in as one of our
+people it does not use up the turn (section 4). The archive has one read-only reader account, each look is approved and its sign-ins are
+logged (`docs/sop/mail-archive-access.md`); the mail server's administrators can technically reach it too. A quoted answer carries the same
+link to everybody with that mailbox. The link is not taken out of the archive's copy: it would no longer be the mail that was sent, and the
+quoted answers would still have it.
+
+**A link of ours inside the text** (`/received-file?id=...`, a file that came in by mail and opens only for our own people).
+When somebody outside is among the recipients:
+- in a forward and in the person's own text the app shows each such file as an ordinary file card before Send, so the
+  person sees what goes outside and can take it away. The ones that stay it names in `inside_links`; `prepare` checks that
+  the person may open the file and makes a link for each outside recipient; the filter puts it in the place of the
+  inside one;
+- in the quoted part of a reply it stays as it is and is not shown: the outsider usually sent us that file, and a "Reply
+  all" must not hand out files of older mails unseen;
+- on every mail it has looked through, the app sets the header `X-Cloud-Inside-Links: checked`. The filter removes it, and
+  refuses (554) an inside link to an outsider without it. It is a reminder for apps, not a security line: an outsider with
+  an inside link meets our sign-in page. The check has its own switch, off until both apps send the header.
+
+**How long a reference lives:** `mail_file_send_hours` from `prepare` (default 72, 1 to 168). The time without signal or as
+an old draft comes before `prepare` and does not count. On `reference_ended`: nobody has the mail, so `prepare` anew with
+a new Message-ID; or somebody has, so `partly` as above. Links that were never asked for are withdrawn when the
+reference ends.
+
+**Many recipients.** Each outside recipient is one hand-over. `prepare` refuses more than `mail_recipients_max` recipients
+(default 20, 1 to 100) with `too_many_recipients`, before anything goes out. Tried with the pinned mail server:
+100 held hand-overs one after another were all taken. It keeps at most 500 submission records for each account by
+default (read, not tried), so the app deletes the records of mails that are done.
+
+**From a group's mailbox.** `prepare` gets the address the mail is sent from. The files belong to the signed-in person who
+called; the mail server names the mailbox's account at the hand-over, not the person (tried with 1.3.2). So the reference is bound to that address, and only an account that the mail server lets send
+from it can use it. Only the person who started a sending can go on with it: for anybody else `sending` answers `not_found`, the same
+as for a wrong reference.
+
+The mail server cannot stop another member from deleting the draft that is being sent; rights there are for a whole mailbox.
+So that it does no harm:
+- the apps show a draft with `X-Cloud-Files` to others as read only (`sending` answers them `not_found`);
+- a stored mail never changes under its id (JMAP): a changed draft is another mail, and an app that lets a person edit one drops the
+  header and the block. The app hands over only the id it stored itself;
+- the draft was deleted and nobody has the mail: not sent. Some have it: the app stores its own copy again, with the same
+  Message-ID, and goes on; without a copy it ends with `partly`.
+
+**A refusal as the app sees it:** `notCreated` with the type `forbiddenToSend` in both cases; only the description tells
+them apart: `Server rejected DATA: 451 ...` (for now) or `554 ...` (for good), each with a fixed code (`later`,
+`inside-link`, `attached-files` and others). The app shows its own agreed words for each, never the server's. A cancel that comes too late answers
+`cannotUnsend`.
+
+**While the business system does not answer** the filter refuses the hand-over for now (451). The mail server takes a
+mail into its queue only after the filter, so nothing waits there: the app learns it at once and the mail stays in
+Drafts. Mails without files are not affected.
+
+**A draft and the stored sent mail keep the list of files** in the header `X-Cloud-Draft-Files`, so the webmail and the phone app show the same
+draft: one word for each file, words divided by a space, each word base64url (without `=`) of the UTF-8 JSON list
+`[id, name, type, size]`. `id` is `cloud-file:<file>` for a stored file and `cloud-inside:<43 characters>` for one that came by mail. An app
+trusts it only on a mail without a `Received` line (its own drafts and sent mails), and shows each word it cannot read as nothing. The filter
+takes the header out of every mail that leaves.
+
+**The webmail**
+- It cannot reach the business system, so it asks the Desk that frames it (`public/mail_files/desk.js`): only these calls, only from Mail's
+  own frame, only to Mail's address. Opened outside the Desk, or while `mail_put_links` is off, it attaches files as before.
+- A file chosen on the computer is stored piece by piece while the person writes. One chosen in Drive ("Files") is only named when it lies in a
+  project's space; from a person's own space the file itself is sent. An older Files page or an older webmail works as before.
+- Files that came with a forwarded mail as real attachments are stored as links at Send. A picture in the text above `mail_picture_max_kb` is made smaller.
+- Undo and "Send later": all hand-overs of the mail are cancelled, oldest first. A new time for a mail that waits is a new sending with links of its own.
+- A mail that was on its way when the webmail closed is finished 20 seconds after the next start, or later in the same window (every 10 minutes), when it is
+  older than 15 minutes: another computer of the same person may be sending it at this moment.
+- **Order of an update:** the business system first, then the webmail. A webmail whose Desk does not know these calls yet attaches nothing; mails without
+  files go out.
+
+### For the apps (signed in)
+
+`/api/method/erpnext_drive_integrations.file_links.mail_files.<call>`; the app's own sign-in, as for every call. POST
+unless it says GET. `request_id` as elsewhere: a repeat with the same id gives the same answer.
+
+| Call | Takes | Answers |
+|:--|:--|:--|
+| `limits` (GET) | nothing | `{on: false}` while this person cannot send files in a mail, else `{on: true}` with the limits below; for the webmail, which has no start answer |
+| `start` | `name`, `size` (bytes), `request_id` | `{file, part_bytes, received: 0}` |
+| `part` | `file`, `start` (first byte), the piece as multipart part `part`, at most `part_bytes` | `{file, received}`: bytes held; after a lost signal ask `state` and go on from there |
+| `state` (GET) | `file` | `{file, name, size, received, ready}` |
+| `finish` | `file`, `sha256` of the whole | `{file, name, size, ready: true, needs_code}`; `needs_code` is true for a sensitive file |
+| `from_drive` | `project` (or `space_id`, Drive's id of the project's space) and `path`, or `attachment` (a file of an ERP record); `request_id` | as `finish`; `no_access` for a person's own space: send the file itself then |
+| `remove` | `file` | `{code: done}` |
+| `prepare` | `files` (list of ids), `from` (the address it is sent from), `to`, `cc`, `bcc`, `message_id` (without `<` `>`), optional `inside_links` (list of addresses), `request_id` | `{reference, header, text, html, hand_overs: [{recipients: [..]}], hold_seconds}`. **With the same `request_id`, also after a crash: exactly the same answer again**, same reference and list, no new links |
+| `sending` (GET) | `reference` | `{state: open or ended, hand_overs: [{recipients, state}], can_withdraw, until}` |
+| `outcome` | `reference`, `result`: `sent`, `not_sent` or `partly`; with `partly` also `missing` (list of addresses) | `{code: done}` |
+| `open` (GET) | `file` | the file as a download, for its sender (the card in Sent), or `{ok: false, code, message}` |
+
+The alert about an unfinished sending reaches the phone like other work: `reason: mail_unfinished`, `about: mail`.
+
+`hand_overs` holds one entry for each outside recipient and at most one for all our own people. The app hands over
+exactly these; the filter refuses any other combination.
+
+**How long a stored file waits for its mail:** `mail_file_unsent_days` (default 90, 7 to 365) from the last `start`, `part`, `finish`,
+`from_drive` or `prepare` that named it; then it is removed. Longer than an old draft is likely to wait. It costs only the space of files that were
+attached and never sent: ten a day of 5 MB are 4.5 GB after 90 days. `prepare` names every file that is gone in one answer
+(`file_not_found` with `files: [..]`), so the app asks the person for exactly those.
+
+**The limits before a file is chosen** come with the app's start answer (`mail_files`; `null` while files in mails are switched off): `file_mb` (largest file), `files` (most files),
+`recipients` (most recipients), `refused_types` (file endings), `picture_kb` (the largest picture that may stay in the text; a client makes a
+larger one smaller), so the app can say no without signal.
+
+Refusals carry a `code` as everywhere: `not_available`, `not_signed_in`, `not_allowed`, `rate_limited`, `name_invalid`,
+`type_refused`, `file_empty`, `file_too_large`, `part_invalid` (with `received`), `file_changed` (the SHA-256 differs),
+`virus`, `not_ready`, `file_not_found`, `no_access`, `path_invalid`, `drive_unavailable`, `recipients_needed`,
+`too_many_recipients`, `too_many_files`, `email_invalid`, `message_id_invalid`, `not_found`, `already_sent`,
+`reference_ended`, `in_archive` (with `files`: a file that came by mail and now lies only in the archive), `request_id_needed`.
+
+An app never gets, shows or stores a link's address. A mail that is signed or encrypted by the app (S/MIME, OpenPGP)
+cannot be changed by the server, so it cannot carry files.
+
+### For the mail server's filter
+
+`POST /api/method/erpnext_drive_integrations.file_links.mail_server.lines` on the business system's private address. The
+public proxy has no route to it. JSON, signed like the mail alerts: header `X-Signature`, base64 of the HMAC-SHA256 of the
+body with a key of its own (site config `cloud_mail_files.signature_key_file`, at least 32 characters; a
+`previous_signature_key_file` while it is changed), and only from `cloud_mail_files.networks`.
+
+    {"v": 1, "at": <Unix seconds>, "sender": "<the mailbox account the mail server signed in>",
+     "from": "<the envelope's sender>", "recipients": ["<the envelope's recipients>"],
+     "reference": "<X-Cloud-Files>", "message_id": "<without < and >>"}
+
+- `sender` is the account the mail server signed in, as the server tells its filter; never anything from the mail. A mail without a
+  signed-in sender is never asked about.
+- On an **arriving** mail the filter leaves `X-Cloud-Files` as it is, because the archive's copy must stay byte for byte. So an app
+  trusts this header only on drafts it made, never on a received mail. From outgoing mails it is always removed.
+- `recipients` is the envelope of this hand-over: one outside address, or addresses of our own people only.
+- `at` may differ by at most 300 seconds.
+
+Answers, always HTTP 200 for a signed question:
+
+    {"ok": true, "replace": {"text": {"find": "..", "put": ".."}, "html": {"find": "..", "put": ".."}},
+     "swap": [{"find": "<an inside address>", "put": "<this recipient's address>"}]}
+    {"ok": false, "code": "..", "retry": true|false}
+
+The filter decodes each text part, finds `find` exactly once (the last one, if a person typed the same) and puts `put`
+in its place, then removes `X-Cloud-Files`. `swap` is
+for outside recipients only and may be empty: every occurrence is replaced, in the text part as it stands, in the HTML
+part HTML-escaped; one that is not there is no fault. A mail with `inside_links` and no files has empty `find` values:
+nothing is looked for then. A part without its block, or no block at all: refuse the mail for good. `ok:
+false` with `retry` true, no answer in 10 seconds, or an HTTP error: 451. `retry` false: 554. Nothing of the answer is
+logged: it holds the links.
+
+| `code` | Means | `retry` |
+|:--|:--|:--|
+| `not_available` | switched off | false |
+| `reference_unknown` | no such reference, or made for another sending address or another mail (Message-ID) | false |
+| `recipients_differ` | not a hand-over `prepare` answered | false |
+| `reference_ended` | withdrawn, or older than `mail_file_send_hours` | false |
+| `busy` | the business system cannot answer now | true |
+
+**The binding.** A reference is 256 random bits, kept as a keyed hash, and belongs to one sending address, one
+Message-ID and one list of recipients. For a person's own address `sender` must be that person's mail login too. It cannot place another person's file: `prepare` takes only files the same person
+stored or may read. **The same question gives the same answer**: the links were made by `prepare`, `lines` only reads.
+
+**Refusing attached files** is the filter's own work and needs no call, with one exception: a full copy for a legal reason
+(`X-Cloud-Full-Copy: <record>`). Then the question also carries `"full_copy": "<record>"` and `"attachments": [{"name",
+"size", "sha256"}]`, and the answer is `{"ok": true}` only if the record is this sender's, names these recipients and
+these files, and is not older than `mail_file_send_hours`; else `full_copy_refused`, `retry` false.
+
+A person's mail login, when it is not their address: private site config `cloud_mail_logins` (`{user: login}`).
+
+### Proposal, not built: how the link looks to a colleague (owner's wish, 29 December 2026; waits for the owner's word)
+
+A colleague sees the file itself in the mail: a card with a small picture, the name and the size.
+
+- **The mail holds no picture.** One in the mail would open for anybody and leave the company with a forward. The webmail draws the card when
+  a signed-in person reads the mail; the phone app the same.
+- **How a client knows the link:** by its address `/received-file?id=...` in the text. It asks the business system about all of a mail's
+  links in one call; the answer gives name, size and kind only for files this person may open now, by the same check as an opening. For any
+  other link the plain line stays.
+- **The picture comes from one signed-in call** `picture(id)`, about 256 pixels wide, with the same check. A photo: Drive's own preview, which the pinned
+  Drive makes for png, jpg, gif, tiff, bmp and text only. The first page of a PDF: the business system draws it with the PDF reader it
+  already has (as for outside readers, P409). Everything else, or a picture that cannot be made: the sign of the file's kind.
+- **It is made from the version that was sent,** by its SHA-256, at the first look, and kept on the server beside no name. Looking at a picture counts as
+  no opening. For a file that always asks outsiders for a code (salary, ID proofs) there is only the kind's sign: a first page can show everything.
+- **An outside mail program** shows what it shows today: the plain line with the link. So does ours when the call fails.
+- **To be tried first:** how long the first page of a large drawing takes, and that a damaged PDF harms nothing but its own picture.

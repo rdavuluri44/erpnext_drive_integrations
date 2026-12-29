@@ -13,7 +13,8 @@ was sent and when it was downloaded. Files in chat and on records stay in Drive.
 
 `file_links/service.py` and `file_links/rules.py` (links), `file_links/public.py` (the open page's calls),
 `file_links/inside.py` (files in chat, a project's space), `file_links/mail_links.py`, `file_links/erp_mail.py`,
-`file_links/erp_files.py`, `file_links/drive_files.py` (reading from Drive); the page is `www/file_link.html`.
+`file_links/erp_files.py`, `file_links/drive_files.py` (reading from Drive), `file_links/drive_history.py` and
+`file_links/sent_files.py` (the version that was sent stays available); the page is `www/file_link.html`.
 
 ## Server functions
 
@@ -23,7 +24,7 @@ was sent and when it was downloaded. Files in chat and on records stay in Drive.
 
 ## Records
 
-`File Link`, `File Link Event` (written once, never changed), `File Link Settings`, `Drive Attachment`, `Full Copy Record`.
+`File Link`, `File Link Event` (written once, never changed), `File Link Settings`, `Drive Attachment`, `Full Copy Record`, `Sent File`, `Sent File Rescue`.
 
 ## Kept on the phone
 

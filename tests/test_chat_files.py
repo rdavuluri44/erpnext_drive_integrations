@@ -675,7 +675,7 @@ class Scanned(Site):
         self.assertEqual((PUTS, link_rows()), ([], []))
 
     def test_with_a_scanner_that_hangs_only_two_wait_for_it(self):
-        with mock.patch.object(inside, 'SCAN_WAIT', 0.01), inside.SCANNING, inside.SCANNING:
+        with mock.patch.object(incoming, 'SCAN_WAIT', 0.01), incoming.SCANNING, incoming.SCANNING:
             self.assertEqual(base.code_of(lambda: send_upload())[0], 'not_scanned')
         self.assertEqual((self.scanned, PUTS), ([], []))
         send_upload(tag='later')

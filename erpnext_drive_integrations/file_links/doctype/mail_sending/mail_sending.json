@@ -1,0 +1,159 @@
+{
+ "doctype": "DocType",
+ "name": "Mail Sending",
+ "module": "File Links",
+ "engine": "InnoDB",
+ "creation": "2026-12-29 18:00:00.000000",
+ "modified": "2026-12-29 18:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "autoname": "hash",
+ "track_changes": 0,
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "message_id",
+ "show_title_field_in_link": 0,
+ "description": "One mail with files on its way out (P182): who sends it from which address, its files, and the reference its hand-overs are asked for with (only a keyed hash, and a seed that is useless without the site's key).",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1
+  },
+  {
+   "role": "Desk User",
+   "read": 1,
+   "if_owner": 1
+  }
+ ],
+ "field_order": [
+  "user",
+  "from_address",
+  "state",
+  "outcome",
+  "message_id",
+  "prepared_utc",
+  "until_utc",
+  "hold_seconds",
+  "files",
+  "missing",
+  "first_asked_utc",
+  "settled",
+  "told",
+  "token_seed",
+  "token_digest"
+ ],
+ "fields": [
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "label": "Sent by",
+   "read_only": 1,
+   "options": "User",
+   "search_index": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "from_address",
+   "fieldtype": "Data",
+   "label": "Sent from",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "state",
+   "fieldtype": "Select",
+   "label": "State",
+   "read_only": 1,
+   "options": "Open\nEnded",
+   "search_index": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "outcome",
+   "fieldtype": "Data",
+   "label": "What the app said",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "message_id",
+   "fieldtype": "Data",
+   "label": "Message-ID",
+   "read_only": 1,
+   "length": 250,
+   "search_index": 1
+  },
+  {
+   "fieldname": "prepared_utc",
+   "fieldtype": "Datetime",
+   "label": "Prepared (UTC)",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "until_utc",
+   "fieldtype": "Datetime",
+   "label": "Good until (UTC)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "hold_seconds",
+   "fieldtype": "Int",
+   "label": "Seconds a mail can be taken back",
+   "read_only": 1
+  },
+  {
+   "fieldname": "files",
+   "fieldtype": "Code",
+   "label": "Files",
+   "read_only": 1,
+   "options": "JSON"
+  },
+  {
+   "fieldname": "missing",
+   "fieldtype": "Small Text",
+   "label": "Did not get it",
+   "read_only": 1
+  },
+  {
+   "fieldname": "first_asked_utc",
+   "fieldtype": "Datetime",
+   "label": "First hand-over (UTC)",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "settled",
+   "fieldtype": "Check",
+   "label": "Nothing left to find out",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "told",
+   "fieldtype": "Check",
+   "label": "The sender was told that it is unfinished",
+   "read_only": 1
+  },
+  {
+   "fieldname": "token_seed",
+   "fieldtype": "Data",
+   "label": "Reference seed",
+   "read_only": 1,
+   "hidden": 1,
+   "permlevel": 1
+  },
+  {
+   "fieldname": "token_digest",
+   "fieldtype": "Data",
+   "label": "Reference (keyed hash)",
+   "read_only": 1,
+   "hidden": 1,
+   "unique": 1,
+   "permlevel": 1
+  }
+ ]
+}
