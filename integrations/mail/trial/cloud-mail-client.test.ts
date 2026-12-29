@@ -36,6 +36,7 @@ beforeEach(async () => {
     const calls = (JSON.parse(String(init?.body)) as Loose).methodCalls as [string, Loose, string][];
     const methodResponses = calls.map(([name, args, id]) => {
       if (name === 'Mailbox/get') return [name, { list: [{ id: 'd', role: 'drafts' }, { id: 's', role: 'sent' }, { id: 't', role: 'trash' }] }, id];
+      if (name === 'Mailbox/query') return [name, { ids: args.filter?.role === 'trash' ? ['t'] : [] }, id];
       if (name === 'Identity/get') return [name, { list: [{ id: 'i', email: OWN, name: 'Us' }] }, id];
       if (name === 'Email/set') {
         if (args.create) { sets.push(...Object.values(args.create) as Loose[]); return [name, { created: Object.fromEntries(Object.keys(args.create).map((k) => [k, { id: `m${sets.length}`, blobId: 'b' }])) }, id]; }
@@ -199,7 +200,7 @@ it('says a refusal of a mail to colleagues in our words, without the server\'s c
   try {
     deny = 'Server rejected DATA: 554 5.7.1 internal-mail Write to colleagues in Chat.';
     await expect(send()).rejects.toThrow(/^Write to colleagues in Chat\.$/);
-    expect([handed.length, ends.includes('destroy draft1')]).toEqual([0, false]);
+    expect([handed.length, ends]).toEqual([0, ['update m1']]);        // the copy of this try goes to Trash, the person's draft stays
     deny = 'Server rejected DATA: 554 5.7.1 something';
     await expect(send()).rejects.toThrow(/something/);
   } finally { deny = ''; }
@@ -219,6 +220,9 @@ it('asks before a new mail to colleagues, and what the person chooses happens', 
   verdict = 'refused'; calls.length = 0;
   expect(await mayGo(desk, outgoing(), choose('chat'))).toBe(false);
   expect(calls[1]).toEqual(['to_chat', { name: 'anna', ...LETTER }]);
+  calls.length = 0;       // the draft could not be saved: nobody is taken away from the text
+  expect(await mayGo(desk, outgoing({ cloud: { answers: false, letter: async () => null } }), choose('chat'))).toBe(false);
+  expect(calls.map(([name]) => name)).toEqual(['check_inside']);
   calls.length = 0;
   for (const more of [{ mode: 'reply' }, { surface: 'calendar' }, { cloud: { answers: true, letter: async () => LETTER } }])
     expect(await mayGo(desk, outgoing(more), choose('close'))).toBe(true);

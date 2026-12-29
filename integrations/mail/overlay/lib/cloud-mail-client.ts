@@ -16,7 +16,7 @@ type Method = (this: Loose, ...args: never[]) => unknown;
 type Calls = Parameters<Road['request']>[0];
 
 const METHODS = ['request', 'submissionRequest', 'createDraft', 'sendEmail', 'getEmail', 'getFullEmails', 'getThreadEmails', 'fetchBlob', 'fetchBlobArrayBuffer', 'uploadBlob', 'cancelEmailSubmission',
-  'rescheduleEmailSubmission', 'restoreEmailToDraft', 'getScheduledEmails', 'getMailboxes', 'deleteEmail', 'getAccountId', 'getSubmissionAccountId', 'getSubmissionAccountIds', 'resolveSubmissionAccountId', 'makeRoomForSubmission', 'destroyEmailSubmissions', 'sendImipReply', 'sendImipInvitation', 'sendImipCancellation'];
+  'rescheduleEmailSubmission', 'restoreEmailToDraft', 'getScheduledEmails', 'getMailboxes', 'retireDraftCall', 'getAccountId', 'getSubmissionAccountId', 'getSubmissionAccountIds', 'resolveSubmissionAccountId', 'makeRoomForSubmission', 'destroyEmailSubmissions', 'sendImipReply', 'sendImipInvitation', 'sendImipCancellation'];
 
 const desk = (): Desk | null => (typeof window !== 'undefined' && window.self !== window.top ? deskFor(window, DESK) : null);
 let known: { at: number; limits: Promise<Limits | null> } | null = null;
@@ -294,6 +294,11 @@ async function goOnWithLeft(client: Loose, own: Loose): Promise<void> {
   }, false);
 }
 
+/** An unsent mail that is not needed any more: to Trash, because our mail server destroys none (register WEBMAIL-4). */
+const retire = async (client: Loose, own: Loose, id: string, account: string): Promise<void> => {
+  try { await own.request.call(client, [await client.retireDraftCall(account, id, '0')]); } catch { /* it stays in the drafts */ }
+};
+
 async function goOnIn(client: Loose, own: Loose, account: string, first: boolean): Promise<void> {
   const boxes = await own.getMailboxes.call(client, ...(first ? [] : [account])) as { id: string; role?: string }[];
   const drafts = boxes.find((box) => box.role === 'drafts'), sent = boxes.find((box) => box.role === 'sent');
@@ -314,9 +319,9 @@ async function goOnIn(client: Loose, own: Loose, account: string, first: boolean
     const end = await goOn(roadOf(client, own), { emailId: mail.id, accountId: account, submissions: own.getSubmissionAccountId.call(client, account), reference, from, identityId: identity.id,
       subject: mail.subject ?? '', sent: { mailboxIds: { [sent.id]: true }, 'keywords/$draft': null } });
     const written = kept()[reference];      // the person's own draft it was made from
-    if (end === 'none' && written) await own.deleteEmail.call(client, mail.id, account).catch(() => undefined);
+    if (end === 'none' && written) await retire(client, own, mail.id, account);
     if (end && end !== 'none') {
-      if (written) await own.deleteEmail.call(client, written, account).catch(() => undefined);
+      if (written) await retire(client, own, written, account);
       if (end.missing.length) toast.warning(TEXTS.missed(end.missing.join(', ')), { message: mail.subject ?? '', duration: 15000 });
     }
     if (end) keep((all) => { delete all[reference]; });

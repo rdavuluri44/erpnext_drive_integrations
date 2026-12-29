@@ -10,8 +10,8 @@ Written with AI assistance (Claude).
 1. **A person writes a new mail** to one or more colleagues, or to a shared mailbox, and presses Send.
 2. **The webmail asks the business system** (`check_inside`). Depending on the administrator's choice the mail goes, a red banner warns, or a small
    window says that it does not go.
-3. **"Take me to Chat"** saves the mail in Drafts and opens Chat with its text in the message field, not sent. A mail to one colleague opens the chat
-   with that person, and makes it when there is none. For several people, and for a shared mailbox, the person picks the chat and the text comes along.
+3. **"Take me to Chat"** saves the mail in Drafts and opens Chat with its text in the message field, not sent. When it cannot be saved, the person stays
+   in Mail and reads so. A mail to one colleague opens the chat with that person, joins it when that person has asked for one, and makes it when there is none. For several people, and for a shared mailbox, the person picks the chat and the text comes along.
    Files stay with the draft.
 4. **"Ignore"** (only with the warning) sends the mail.
 5. **The mail server has the last word.** Its filter asks the business system about every such mail (`may_send`) and refuses it with a sentence, whichever
@@ -27,9 +27,13 @@ Written with AI assistance (Claude).
 | An answer to a mail and a forward of a mail always go | owner, 29 December 2026 |
 | That a mail is an answer or a forward is said by the app: only our own apps send for people (P18). An answer has the usual `In-Reply-To` or `References`, a forward our header `X-Cloud-Forwarded`, which leaves with no mail. No record is kept of who wrote to whom, and nobody's mailbox is read for this | with the build |
 | The addresses a mail really goes to count, not the ones written in it | with the build |
+| A mailing list of ours counts as the people on it, also a list on a list: with one outside member it is no mail only to colleagues | with the build |
+| A mail to an address of ours that belongs to no person and no shared mailbox (a program), and a mail only to oneself, go | with the build |
+| What is under one of our domains (`site.example.com` under `example.com`) is ours, in the mail server's filter as in the business system | with the build |
 | Mails of the business system and of the servers, receipts, and invitations to appointments with their answers are no letters: they go | owner (the first), with the build (the others) |
 | **When nobody can say, the mail goes and is counted.** This is a rule about habit; no fault of ours may stop the mail between colleagues | with the build |
-| From a shared mailbox the mail server knows the mailbox, not the person. For the fourth choice the person counts who asked last, within ten minutes, with the same sender and recipients | with the build |
+| From a shared mailbox the mail server knows the mailbox, not the person. For the fourth choice the person counts who asked last, within ten minutes, with the same sender and recipients, and has that mailbox. Every other sender counts as itself, whatever anybody asked | with the build |
+| With the fourth choice only a designation on an **active** employee record counts. Who has no such record or no designation is refused, also the owner and the administrators | with the build |
 | Two ways around stay open and are only counted: an outside address in copy, and an old thread used for something new. Numbers only, no names and no subjects | owner, 29 December 2026 |
 | Off at first, with a switch of its own as the way back. **On production it goes on only when everybody has Chat** | owner, 29 December 2026 |
 
@@ -71,15 +75,18 @@ A mail that the app sends once more is counted once more.
 1. The mail server's filter runs and takes its switches from the business system ([Files in mails](files-in-mail.md), section 6).
 2. `company_mail_domains` holds all our mail domains.
 3. **Production: check first that everybody with a mailbox has Chat.** Who has none cannot write to a colleague at all.
-4. Choose in File Link Settings, then tick **Mail between colleagues follows the choice below**. Within half a minute the mail server follows.
-5. Try it: a new mail to a colleague, an answer, a forward, a mail with somebody outside.
-6. Way back: take the tick away.
+4. **For the fourth choice: look at the employee records first.** Everybody who may write needs an active record with a designation on the list, the
+   owner and the administrators too.
+5. Choose in File Link Settings, then tick **Mail between colleagues follows the choice below**. Within half a minute the mail server follows.
+6. Try it: a new mail to a colleague, an answer, a forward, a mail with somebody outside.
+7. Way back: take the tick away.
 
 ## 5. Known limits
 
 - The filter believes our apps. Somebody who sends with a program of their own could write `In-Reply-To` into a new mail; no such program has access (P18).
 - An address that a sender identity puts in copy by itself is not seen by the webmail's question; the mail server sees it.
 - On the webmail's own address, outside the Desk, there is no question before sending: the mail server's refusal shows.
+- While every switch of the filter is off, the mail server shows it no mail, and the header `X-Cloud-Forwarded` stays in a forward.
 - A mail marked as phishing that somebody sends on to a mailbox of ours counts as a new mail.
 - The chat with one person is made when there is none, before anything is written in it; that person sees an invitation.
 

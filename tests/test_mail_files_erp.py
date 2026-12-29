@@ -42,7 +42,7 @@ def setUpModule():
     global _types
     _types = requests.TYPES
     requests.setUpModule()
-    requests.TYPES = (*_types, mail_queued.DOCTYPE)
+    requests.TYPES = (*_types, mail_queued.DOCTYPE, inside_mail.COUNT)
 
 
 def tearDownModule():
@@ -426,8 +426,9 @@ class BetweenColleagues(Case):
         base.TABLES['Employee'] = {'E1': {'name': 'E1', 'user_id': RAVI, 'status': 'Active', 'designation': 'Director'},
                                    'E2': {'name': 'E2', 'user_id': PRIYA, 'status': 'Active', 'designation': 'Engineer'}}
         base.TABLES['User'][PRIYA]['chat_name'] = 'priya.k'
-        self.addCleanup(mock.patch.stopall)
-        mock.patch.object(app_start, 'CHAT_NAME_FIELD', 'chat_name').start()
+        name = mock.patch.object(app_start, 'CHAT_NAME_FIELD', 'chat_name')
+        name.start()
+        self.addCleanup(name.stop)
         self.settings.update(inside_mail_on=1)
 
     def choose(self, choice, designations=''):
@@ -484,14 +485,48 @@ class BetweenColleagues(Case):
     def test_from_a_shared_mailbox_the_person_who_asked_counts(self):
         self.boxes.add('accounts@example.com', kind='Group')
         self.choose(rules.INSIDE_SOME, 'Director')
+        self.boxes.joins(RAVI, 'accounts@example.com')
         self.assertEqual(self.may('accounts@example.com', PRIYA), 'unknown', 'nobody asked: it goes and is counted')
+        self.check(BLIND, PRIYA, sender='accounts@example.com')
+        self.assertEqual(self.may('accounts@example.com', PRIYA), 'unknown', 'who does not have the mailbox cannot speak for it')
+        self.boxes.joins(PRIYA, 'accounts@example.com')
         self.check(RAVI, PRIYA, sender='accounts@example.com')
         self.assertEqual(self.may('accounts@example.com', PRIYA), 'allowed')
-        self.check(PRIYA, PRIYA, sender='accounts@example.com')
-        self.assertEqual(self.may('accounts@example.com', PRIYA), 'refused')
+        self.check(PRIYA, RAVI, sender='accounts@example.com')
+        self.assertEqual(self.may('accounts@example.com', RAVI), 'refused')
         self.assertEqual(self.may('accounts@example.com', BLIND), 'unknown', 'another mail')
         self.choose(rules.INSIDE_RESTRICT)
         self.assertEqual(self.may('accounts@example.com', BLIND), 'refused', 'the same for everybody, whoever writes')
+
+    def test_nobody_speaks_for_another_sender(self):
+        for choice in (rules.INSIDE_RESTRICT, rules.INSIDE_WARN, rules.INSIDE_SOME):
+            self.choose(choice, 'Director')
+            self.check(PRIYA, RAVI, sender='erp@example.com')
+            self.assertEqual(self.may('erp@example.com', RAVI), 'other', 'the mails of the business system go')
+            self.check(PRIYA, BLIND, sender=RAVI)
+            self.assertEqual(self.may(RAVI, BLIND), self.may(RAVI, BLIND, address='elsewhere@example.com'))
+        self.assertEqual((self.may(RAVI, BLIND), self.may(PRIYA, BLIND, address=RAVI)), ('allowed', 'refused'), 'the account counts, not the written address')
+        self.assertFalse([key for key in fake.cache.store if str(key).startswith(inside_mail.ASKED)])
+
+    def test_only_a_mail_that_ends_with_our_people_counts(self):
+        self.boxes.add('accounts@example.com', kind='Group')
+        self.boxes.add('robot@example.com')
+        self.boxes.accounts[PRIYA]['aliases'] = [{'enable': True, 'name': 'pk', 'domainId': 'd1'}]
+        self.boxes.lists = [{'id': f'l{n}', 'name': name, 'domainId': 'd1', 'recipients': dict.fromkeys(to, True)} for n, (name, to) in enumerate((
+            ('site', (PRIYA, BLIND)), ('guests', (PRIYA, CLIENT)), ('nested', ('site@example.com', RAVI)), ('deep', (PRIYA, 'guests@example.com')),
+            ('round', ('round@example.com', PRIYA)), ('empty', ())))]
+        self.boxes.changed()
+        for to, counts in ((('site@example.com',), True), (('nested@example.com',), True), (('round@example.com',), True), (('accounts@example.com',), True),
+                           (('pk@example.com',), True), (('priya+x@example.com',), True), ((PRIYA, RAVI), True),
+                           (('guests@example.com',), False), (('deep@example.com',), False), (('empty@example.com',), False), (('robot@example.com',), False),
+                           ((PRIYA, 'robot@example.com'), False), (('nobody@example.com',), False), ((RAVI,), False), (('ravi+x@example.com',), False)):
+            want = ('refused', 'refused') if counts else ('allowed', 'other')
+            self.assertEqual((self.check(RAVI, *to)['verdict'], self.may(RAVI, *to)), want, to)
+        self.assertEqual([self.check(RAVI, to)['chat_name'] for to in ('pk@example.com', 'site@example.com')], ['priya.k', None])
+        self.boxes.changed()
+        self.boxes.away = True
+        self.assertEqual((self.check(RAVI, 'pk@example.com')['verdict'], self.may(RAVI, 'pk@example.com')), ('allowed', 'unknown'), 'nobody can say: it goes')
+        self.assertEqual((self.check(RAVI, PRIYA)['verdict'], self.may(RAVI, PRIYA)), ('refused', 'refused'), 'known without the mail server')
 
     def test_the_accounts_of_the_business_system_and_the_servers_always_may(self):
         self.assertEqual(self.may('erp', PRIYA), 'other')

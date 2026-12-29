@@ -758,7 +758,7 @@ class BetweenColleagues(Case):
             self.assertEqual((self.send(mail(to=OTHER, **more)), self.counted()), ('pass', {'inside_answer': 1}), more)
         self.assertFalse(self.erp.calls('inside_mail.may_send'))
         self.assertEqual(self.send(mail(to='c@outside.example', X_Cloud_Forwarded='yes'), to=['c@outside.example']), 'pass')
-        self.erp.switches = dict.fromkeys(mail_filter.SWITCHES, False)
+        self.erp.switches['inside_mail'] = False
         self.filter.beat()
         self.assertEqual(self.send(mail(to=OTHER, X_Cloud_Forwarded='yes')), 'pass', 'the header goes also when the rule is off')
 
@@ -766,6 +766,14 @@ class BetweenColleagues(Case):
         self.assertEqual((self.send(mail(to='c@outside.example')), self.counted()), (self.REFUSED, {'inside_refused': 1}))
         self.assertEqual((self.send(to=[OTHER, 'c@outside.example']), self.counted()), ('pass', {'inside_copy': 1}))
         self.assertEqual((self.send(mail(to='c@outside.example'), to=['c@outside.example', OTHER]), self.counted()), ('pass', {}))
+
+    def test_an_address_under_our_domain_is_ours_as_in_the_business_system(self):
+        from erpnext_drive_integrations.file_links import mail_rules
+        own = OURS.partition('@')[2]
+        for domain in (own, 'site.' + own, 'not' + own, own + '.example', 'outside.example'):
+            address = 'c@' + domain
+            self.assertEqual(self.filter.ours(address), not mail_rules.outside(address, [own]), domain)
+        self.assertEqual(self.send(mail(to='c@site.' + own), to=['c@site.' + own]), self.REFUSED)
 
     def test_what_is_no_letter_of_a_person_goes(self):
         self.assertEqual((self.send(user=''), self.counted()), ('pass', {}), 'an arriving mail')

@@ -452,16 +452,20 @@ class Filter:
             self.remember({'links': links, 'recipients': mail.recipients, 'by': user, 'quoted': list(quoted)})
             self.wake.set()
 
+    def ours(self, address):
+        """Whether an address is in one of our domains or under one: the ERP's rule (`mail_rules.outside`)."""
+        domain = address.rpartition('@')[2].lower()
+        return any(domain == own or domain.endswith('.' + own) for own in (self.settings['domains'] if self.settings else ()))
+
     def outside(self, mail):
-        domains = self.settings['domains'] if self.settings else ()
-        return any(address.rpartition('@')[2] not in domains for address in mail.recipients)
+        return not all(self.ours(address) for address in mail.recipients)
 
     def no_files(self, mail, user):
         """The answer to a file attached to this sent mail; '' when it may go. The accounts on the list may attach files for
         colleagues, never for outsiders."""
         if self.on('refuse_files') and self.outside(mail):
             return ATTACHED
-        inside = any(address.rpartition('@')[2] in self.settings['domains'] for address in mail.recipients) if self.settings else False
+        inside = any(self.ours(address) for address in mail.recipients)
         return ATTACHED_INSIDE if self.on('refuse_files_inside') and inside and not self.may_attach(user) else ''
 
     def may_attach(self, user):
@@ -522,8 +526,8 @@ class Filter:
         if not self.on('inside_mail') or not mail.recipients:
             return
         if outside:
-            to = [address.rpartition('@')[2].lower() for _, address in email.utils.getaddresses(mail.header('To')) if address]
-            if to and all(domain in self.settings['domains'] for domain in to):
+            to = [address for _, address in email.utils.getaddresses(mail.header('To')) if address]
+            if to and all(self.ours(address) for address in to):
                 self.count('inside_copy')
             return
         if any(any(mail.header(name)) for name in ('In-Reply-To', 'References', FORWARDED)):

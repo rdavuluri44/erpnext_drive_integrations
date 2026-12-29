@@ -1,12 +1,12 @@
 """Mail between colleagues (P17; owner, 29 December 2026): Allow, Allow with a warning, Restrict, or Restrict except some people.
 
-* **What counts:** a new mail that goes only to our own people and shared mailboxes. A mail with somebody outside, an answer and a
-  forward do not. The mail server's filter (`integrations/mail/filter/`) decides that, from the addresses a mail really goes to; that a
+* **What counts:** a new mail that goes only to our own people and shared mailboxes. A mail with somebody outside (also on a mailing
+  list of ours), to a program's address or only to oneself does not, nor an answer and a forward. The mail server's filter (`integrations/mail/filter/`) decides that, from the addresses a mail really goes to; that a
   mail is an answer or a forward it takes from the app, because only our own apps send for people.
 * **`mail_files.check_inside`:** the app asks before it sends, so the person can go to Chat instead.
 * **`may_send`:** the filter asks for every such mail. The ERP's and the servers' own accounts always may.
-* **From a shared mailbox** the mail server names the mailbox, not the person. Who asked just before with the same sender and the
-  same recipients is remembered for ten minutes, as a hash.
+* **From a shared mailbox** the mail server names the mailbox, not the person. For the fourth choice, who asked just before with the same
+  sender and the same recipients is remembered for ten minutes, as a hash: only one who has that mailbox. Any other sender counts as itself.
 * **Not known is a yes,** and counted: this is a rule about habit, and no fault of ours may stop the mail between colleagues.
 * The administrators see numbers for each day (Mail Count), never who wrote to whom.
 Guide: docs/guides/mail-between-colleagues.md. Written with AI assistance (Claude).
@@ -65,21 +65,61 @@ def check(sender, recipients):
     if not kept_files.colleague(user):
         service.refuse('You do not have access to this.', 'not_allowed', frappe.PermissionError)
     signup.limited('inside-mail', user, 60, ASKS_A_MINUTE)      # over it the app sends, and the mail server decides
-    values = service.settings()
-    people = [one for one in dict.fromkeys(str(r).strip().lower() for r in recipients) if one]
+    values, allowed = service.settings(), {'verdict': ALLOWED, 'message': '', 'chat_name': None}
     ours = mail_rules.domains(values['company_mail_domains'])
-    if not on(values) or not people or any(mail_rules.outside(one, ours) for one in people):
-        return {'verdict': ALLOWED, 'message': '', 'chat_name': None}
-    frappe.cache.set_value(_asked(sender, people), user, expires_in_sec=ASKED_SECONDS)
+    if not on(values) or any(mail_rules.outside(one, ours) for one in recipients):
+        return allowed
+    try:
+        users, shared = _reached(recipients)
+        if not _letter(user, users, shared):
+            return allowed
+        if values['inside_mail'] == rules.INSIDE_SOME and _has_shared(user, sender):
+            frappe.cache.set_value(_asked(sender, recipients), user, expires_in_sec=ASKED_SECONDS)
+    except mail_boxes.Unknown:
+        return allowed              # the mail server decides
     found = verdict(user, values)
-    return {'verdict': found, 'message': MESSAGES.get(found, ''), 'chat_name': _chat_name(people) if found != ALLOWED else None}
+    return {'verdict': found, 'message': MESSAGES.get(found, ''), 'chat_name': None if found == ALLOWED or shared else _chat_name(users)}
 
 
-def _chat_name(people):
+def _chat_name(users):
     """The chat to go to: only when the mail is for one person. For several, and for a shared mailbox, the person picks."""
     from erpnext_drive_integrations.custom_hr import app_start
-    users = _users(people[0]) if len(people) == 1 else []
-    return app_start.chat_name(users[0]).get('chat_name') if len(users) == 1 else None
+    return app_start.chat_name(next(iter(users))).get('chat_name') if len(users) == 1 else None
+
+
+def _has_shared(user, sender):
+    """Whether this is a shared mailbox and this person has it."""
+    if _users(sender) or not mail_boxes.directory().is_shared(sender):
+        return False
+    found = mail_boxes.directory()
+    return bool(found.accounts(sender) & found.of_login(mail_boxes.login_of(user)))
+
+
+def _reached(recipients):
+    """(our people, whether a shared mailbox is among them) for these addresses; (None, False) when one leads anywhere else: outside, also
+    through a mailing list, or to a program's account."""
+    users, shared = set(), False
+    for one in dict.fromkeys(str(r or '').strip().lower() for r in recipients):
+        theirs = _users(one)
+        if theirs:
+            users.update(theirs)
+            continue
+        found = mail_boxes.directory()
+        for box in found.accounts(one) or (None,):
+            names = found.names(box)
+            theirs = {user for name in names for user in _users(name)}
+            if any(found.is_shared(name) for name in names):
+                shared = True
+            elif theirs:
+                users |= theirs
+            else:
+                return None, False
+    return users, shared
+
+
+def _letter(user, users, shared):
+    """Whether it is a letter to colleagues: only to them, and not only to oneself."""
+    return users is not None and (shared or bool(users - {user}))
 
 
 def _users(login):
@@ -106,17 +146,17 @@ def _may_send(question):
         return OTHER
     sender = str(question.get('sender') or '').strip().lower()
     recipients = question.get('recipients') if isinstance(question.get('recipients'), list) else []
-    user = frappe.cache.get_value(_asked(question.get('from'), recipients))
-    if not user:
-        users = _users(sender)
-        if not users:
-            try:
-                shared = mail_boxes.directory().is_shared(sender)
-            except mail_boxes.Unknown:
-                return UNKNOWN
-            if not shared:
-                return OTHER            # the ERP's or a server's own account
-        user = users[0] if len(users) == 1 else None
+    writers = _users(sender)
+    try:
+        if not writers and not mail_boxes.directory().is_shared(sender):
+            return OTHER                # the ERP's or a server's own account, whatever anybody asked before
+        user = writers[0] if len(writers) == 1 else None
+        if not _letter(user, *_reached(recipients)):
+            return OTHER
+    except mail_boxes.Unknown:
+        return UNKNOWN
+    if values['inside_mail'] == rules.INSIDE_SOME and not writers:
+        user = frappe.cache.get_value(_asked(sender, recipients))
     if user:
         return verdict(user, values)
     return UNKNOWN if values['inside_mail'] == rules.INSIDE_SOME else verdict(None, values)

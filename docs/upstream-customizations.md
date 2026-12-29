@@ -2205,7 +2205,7 @@ clean upload 200, the EICAR test file 400).
 - **What and why:** "Take me to Chat" in the webmail brings the written text along ([guide](guides/mail-between-colleagues.md)). Our module (`index.js`, message
   `write`) opens or makes the chat with the person, or lets the person pick one, and puts the text into the message field. It sends nothing.
 - **Relies on:** the module interface's `composer.insertPlaintextIntoComposer`; the classes `mx_MessageComposer` and `mx_BasicMessageComposer_input`; a message
-  field of its own for each room; the account data `m.direct`.
+  field of its own for each room; the account data `m.direct`; `getDMInviter` for a chat somebody has asked for.
 - **Upgrade:** **re-check** with `integrations/chat/files-test/trial.py`. When something is missing, Chat says that the text is in Drafts.
 - **Workaround to retire:** no.
 
@@ -4129,6 +4129,8 @@ Made against: commit `c843a4a` (1.22.1, re-applied 2 December 2026, P163), `inte
     its `$draft` keyword, and `retention.py drafts` (daily timer
     `deployment/mail-retention-drafts.*.example`) removes unsent drafts that sat in Trash
     for a day. A draft saved on the device while offline keeps upstream's destroy.
+    The copy upstream makes for each sending goes the same way when the sending is refused (one more replacement; seen on a
+    trial server on 29 December 2026: it stayed in Drafts beside the person's draft).
 - **How:** `tools/prepare_mail.py` applies both after the overlay (WEBMAIL-1). Each
   replaced text and code snippet must occur exactly once in the pinned upstream file, or
   the build fails. **Loud.**

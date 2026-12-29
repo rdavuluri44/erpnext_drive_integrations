@@ -37,7 +37,8 @@ def room(name, people, line):
              ev('m.room.history_visibility', {'history_visibility': 'shared'}, '')]
     return {'state': {'events': state}, 'timeline': {'events': line, 'limited': False, 'prev_batch': 'p'}, 'ephemeral': {'events': []}, 'account_data': {'events': []},
             'unread_notifications': {'notification_count': 0, 'highlight_count': 0}, 'summary': {'m.joined_member_count': len(people), 'm.invited_member_count': 0}}
-RAVI = '@ravi.p:' + S
+RAVI, NOOR = '@ravi.p:' + S, '@noor.s:' + S
+joins = []
 ROOMS = {'site': room('Site', [member(ME, 'Asha'), member(BOT, 'ERP'), member(RAVI, 'Ravi')],
                       [ev('m.room.message', {'msgtype': 'm.text', 'body': 'Hello'}), ev('m.room.message', message('FL-DOC1', 'plan.pdf', 2048, 'application/pdf'), sender=RAVI),
                        ev('m.room.message', message('FL-PIC1', 'gate.png', 900, 'image/png'), sender=RAVI),
@@ -82,10 +83,16 @@ class Hs(Quiet):
             return self.out(200, {'event_id': one['event_id']})
         if p.endswith('/createRoom'):
             made.append(json.loads(body))
+            ROOMS['new'] = room('New', [member(ME, 'Asha'), ev('m.room.member', {'membership': 'invite'}, made[0]['invite'][0], sender=ME)], [])
             with wake:
-                pushes.extend((rid('new'), e) for e in room('New', [member(ME, 'Asha'), ev('m.room.member', {'membership': 'invite'}, made[0]['invite'][0], sender=ME)], [])['state']['events'])
+                pushes.extend((rid('new'), e) for e in ROOMS['new']['state']['events'])
                 wake.notify_all()
             return self.out(200, {'room_id': rid('new')})
+        if '/join/' in p or p.endswith('/join'):
+            joins.append(p)
+            ROOMS['asked'] = room('Noor', [member(NOOR, 'Noor'), member(ME, 'Asha')], [])
+            with wake: pushes.extend((rid('asked'), e) for e in ROOMS['asked']['state']['events']); wake.notify_all()
+            return self.out(200, {'room_id': rid('asked')})
         if self.command == 'PUT' and p.endswith('/account_data/m.direct'):
             with wake: direct.append(json.loads(body)); pushes.append((None, {'type': 'm.direct', 'content': direct[-1]})); wake.notify_all()
             return self.out(200, {})
@@ -100,8 +107,9 @@ class Hs(Quiet):
                 wake.wait_for(lambda: len(pushes) >= n, 8)
                 got = pushes[n - 1:]
             joined = {}
-            for room_id, one in [x for x in got if x[0]]: joined.setdefault(room_id, {'timeline': {'events': [], 'limited': False}})['timeline']['events'].append(one)
-            return self.out(200, {'next_batch': 's%d' % (n + len(got)), 'device_one_time_keys_count': {'signed_curve25519': 50}, 'device_unused_fallback_key_types': ['signed_curve25519'], 'rooms': {'join': joined}, 'account_data': {'events': [one for room_id, one in got if not room_id]}})
+            asks = {room_id: one for room_id, one in got if 'invite_state' in one}
+            for room_id, one in [x for x in got if x[0] and 'invite_state' not in x[1]]: joined.setdefault(room_id, {'timeline': {'events': [], 'limited': False}})['timeline']['events'].append(one)
+            return self.out(200, {'next_batch': 's%d' % (n + len(got)), 'device_one_time_keys_count': {'signed_curve25519': 50}, 'device_unused_fallback_key_types': ['signed_curve25519'], 'rooms': {'join': joined, 'invite': asks}, 'account_data': {'events': [one for room_id, one in got if not room_id]}})
         here = next((v for k, v in ROOMS.items() if rid(k) in p), None)
         if here and p.endswith('/members'): return self.out(200, {'chunk': [e for e in here['state']['events'] if e['type'] == 'm.room.member']})
         if here and '/state/m.room.member/' in p:
@@ -362,6 +370,12 @@ with sync_playwright() as pw:
     write('eva.n', 'Hello Eva')
     check('nobody has written to them yet: the chat is made', wait(lambda: len(made) == 1 and 'Hello Eva' in field() and rid('new') in urllib.parse.unquote(frame().url), 25), (made, frame().url, line()))
     check('with one person, noted as a chat of two', made and made[0]['invite'] == ['@eva.n:' + S] and direct and direct[-1].get('@eva.n:' + S) == [rid('new')] and direct[-1].get(RAVI) == [rid('two')], (made, direct))
+    with wake:
+        pushes.append((rid('asked'), {'invite_state': {'events': [ev('m.room.create', {'creator': NOOR, 'room_version': '10'}, '', sender=NOOR), member(NOOR, 'Noor'),
+                                                                  ev('m.room.member', {'membership': 'invite', 'is_direct': True, 'displayname': 'Asha'}, ME, sender=NOOR)]}})); wake.notify_all()
+    page.wait_for_timeout(1500); write('noor.s', 'Hello Noor')
+    check('they have asked for a chat already: that one is joined, no second one', wait(lambda: 'Hello Noor' in field() and rid('asked') in urllib.parse.unquote(frame().url), 25)
+          and len(made) == 1 and len(joins) == 1 and direct[-1].get(NOOR) == [rid('asked')], (made, joins, direct[-1:], frame().url, line()))
     check('nothing of it was sent', len(sent) == before, sent[before:])
     check('no error of a page', not errors, errors[:5])
     shot('end'); b.close()

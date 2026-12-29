@@ -4644,9 +4644,9 @@ export function EmailComposer({
         : undefined,
       cloud: {
         answers: !!replyThreadingHeaders,
-        // "Take me to Chat": the mail stays in the drafts, and its words go along.
+        // "Take me to Chat": the mail stays in the drafts, and its words go along. Not saved, nobody leaves Mail.
         letter: async () => {
-          await saveDraft();
+          if (!await saveDraft() || saveFailedRef.current) { toast.error(t('save_failed')); return null; }
           const written = plainTextMode ? plainTextBodyWithoutSignature(body, signatureIdentity) : htmlToPlainText(stripEmbeddedSignatureHtml(body));
           return { text: [subject.trim(), written.trim()].filter(Boolean).join('\n\n'), files: attachments.length > 0 };
         },

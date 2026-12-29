@@ -507,12 +507,22 @@ function chatWith(cli, user) {
         && ['join', 'invite'].includes((room.getMember(user) || {}).membership))
         .sort((a, b) => b.getLastActiveTimestamp() - a.getLastActiveTimestamp())[0];
 }
-async function newChat(cli, user) {
-    const made = await cli.createRoom({ preset: 'trusted_private_chat', visibility: 'private', is_direct: true, invite: [user] });
+async function noteDirect(cli, user, id) {
     const event = cli.getAccountData('m.direct');
     const all = { ...((event && event.getContent()) || {}) };
-    all[user] = [made.room_id, ...(all[user] || [])];
+    all[user] = [id, ...(all[user] || []).filter((one) => one !== id)];
     await Promise.race([cli.setAccountData('m.direct', all), sleep(5000)]);
+}
+/** The chat this person has asked us into, not answered yet. */
+const askedBy = (cli, user) => cli.getRooms().find((one) => one.getMyMembership() === 'invite' && one.getDMInviter() === user);
+async function answer(cli, user, room) {
+    await cli.joinRoom(room.roomId);
+    await noteDirect(cli, user, room.roomId);
+    return until(() => { const now = cli.getRoom(room.roomId); return now && now.getMyMembership() === 'join' ? now : null; }, 10000);
+}
+async function newChat(cli, user) {
+    const made = await cli.createRoom({ preset: 'trusted_private_chat', visibility: 'private', is_direct: true, invite: [user] });
+    await noteDirect(cli, user, made.room_id);
     return until(() => cli.getRoom(made.room_id), 10000);
 }
 /** Each room has a message field of its own, and the address is ahead of the page: the field that was open before is not this room's. */
@@ -538,7 +548,11 @@ async function takeLetter(data) {
     const user = data.name ? '@' + data.name + ':' + cli.getDomain() : '';
     if (user && user !== cli.getUserId()) {
         try {
-            const room = chatWith(cli, user) || await newChat(cli, user);
+            let room = chatWith(cli, user);
+            if (!room) {
+                const asked = askedBy(cli, user);
+                room = await (asked ? answer(cli, user, asked) : newChat(cli, user));
+            }
             if (letter !== mine) return;
             if (room) await writeIn(room);
             else notNow();

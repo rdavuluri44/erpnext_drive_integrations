@@ -135,6 +135,25 @@ class Directory:
         catch = self.others.get(domain)
         return self.boxes(catch, at, (*seen, plain), missed) if catch else set()
 
+    def accounts(self, address, seen=()):
+        """The accounts behind an address of ours now, through mailing lists too; an empty set when any of it is no account of ours."""
+        address = _low(address)
+        name, _, domain = address.partition('@')
+        plain = f"{name.partition('+')[0]}@{domain}"
+        for one in dict.fromkeys((address, plain)):
+            if one in self.addresses:
+                return set(self.addresses[one])
+            if one in self.lists and one not in seen and len(seen) <= 5:
+                parts = [self.accounts(each, (*seen, one)) for each in self.lists[one] if each not in seen and each != one]
+                return set().union(*parts) if all(parts) else set()
+        if not self.complete:
+            raise Unknown
+        return set()
+
+    def names(self, box):
+        """The login and the addresses of an account."""
+        return {name for name, boxes in self.logins.items() if box in boxes}
+
     def of_login(self, login):
         """The mailboxes a mail login has now: its own and the shared ones it is a member of."""
         own = self.logins.get(_low(login)) or set()
