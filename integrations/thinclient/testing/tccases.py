@@ -35,6 +35,7 @@ import tclib  # noqa: E402
 from tclib import FAIL, LOOK, NOT_RUN, PASS  # noqa: E402
 import tcpc  # noqa: E402
 import tcbrowser  # noqa: E402  the Browser window's case (owner, 28 December 2026)
+import tcfreeze  # noqa: E402  the freeze look (28 December 2026), run by name only
 
 MODULE = os.path.dirname(HERE)
 
@@ -1869,9 +1870,12 @@ CASES = {
     # the Browser (the Web app's window): its name, buttons, keys and the name over it, on a PC with 3 GB
     'browser': (lambda run, case: tcbrowser.browser(run, case, marker('shell'), marker('kiosk')),
                 tcbrowser.MEMORY_MB + 512),
+    # the freeze of 28 December 2026: one PC driven step by step (tcfreeze.py); by name only, not in the full round
+    'freeze': (lambda run, case: tcfreeze.freeze(run, case, marker('shell'), marker('kiosk')),
+               tcfreeze.MEMORY_MB + 512),
 }
 # Cases whose virtual PC has a memory of its own (MB), not TC_PC_MEMORY_MB: the place's check counts it plus the margin
-OWN_MEMORY = {'browser': tcbrowser.MEMORY_MB}
+OWN_MEMORY = {'browser': tcbrowser.MEMORY_MB, 'freeze': tcfreeze.MEMORY_MB}
 # The names the tier table uses (tiers.json "cases"), as groups of the cases above.
 GROUPS = {
     'quick': ['q1-stick-start', 'q2-menu-uefi', 'q3-nokey-disk'],
@@ -1896,6 +1900,7 @@ GROUPS = {
     'snakeoil': ['no-snakeoil'],
     'usbblock': ['usb-block'],
     'browser': ['browser'],
+    'freeze': ['freeze'],
 }
 FULL_ORDER = ['menu', 'early', 'journal', 'update', 'resetold', 'bootscreen', 'snakeoil', 'usbblock', 'installfull', 'biosinstall',
               'eraseheading', 'eraseabort', 'texts', 'grub', 'owndev', 'addonoff', 'browser', 'desk', 'deskwin', 'hpc',
@@ -1931,6 +1936,7 @@ DEFAULT_SECS = {
     'own-uefi-stick': 47, 'own-uefi-disk': 163, 'own-bios-stick': 41,
     'desk-windows': 330, 'reset-old': 231, 'bootscreen-windows': 340, 'no-snakeoil': 45, 'usb-block': 60, 'addon-off': 46,
     'desk-cases': 194, 'hpc': 600, 'update-old': 210, 'windows': 900,
+    'freeze': 2400,   # driven step by step for up to TC_FREEZE_MINUTES (38)
     'browser': 420,   # estimated (28 December 2026, not yet run): start ~90 s, stand-in ~60 s, the parts ~270 s
 }
 TIMES_FILE = 'case-times.json'

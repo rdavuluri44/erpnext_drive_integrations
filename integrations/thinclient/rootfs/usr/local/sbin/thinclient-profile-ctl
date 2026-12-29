@@ -573,7 +573,10 @@ class Ctl:
             self.wipe(None, restart=False)
             raise CtlError('failed', 'the personal browser did not start', 500)
         self.personal['running'] = True
-        self.last_input, self.seat_idle = self.clock(), False
+        # 28 December 2026: the idle time counts from the start, and the seat's state is kept as swayidle last told it:
+        # swayidle says "idle" only once, so a session begun while the seat was already idle (no input after the
+        # start) was never ended for idleness when this was reset to "not idle" here.
+        self.last_input = self.clock()
         self.window.show_personal()
         log('a personal session started')
 
@@ -661,6 +664,10 @@ class Ctl:
             self.chosen = 'work'
             self.next_id = tcsession.new_id()
             self.answered, self.late = False, False   # this start page waits for a new answer
+            # 28 December 2026: sway and swayidle start again with the kiosk; a new swayidle says nothing until 30 s
+            # without input, so an "idle" from before the restart must not outlive it (it would end the next
+            # person's Guest session under their hands). The idle time counts from the restart.
+            self.seat_idle, self.last_input = False, self.clock()
             self._write_sign(False, self.checked_sign)
         self.spawn(self.refresh_offer)
         return {}

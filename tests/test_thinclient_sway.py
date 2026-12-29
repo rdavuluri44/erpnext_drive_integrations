@@ -66,7 +66,9 @@ class Config(unittest.TestCase):
     def test_no_key_binding_reload_exit_or_mode(self):
         # P198, 25 December 2026: Alt+F4 and Ctrl+N bound to do nothing (Win+L's lock binding of 22 December 2026 is
         # gone), and the session lock's mode, whose bindings do nothing (tests/test_thinclient_lock.py). Nothing else.
-        lock = ('bindsym --to-code Mod1+F4 nop', 'bindsym --to-code Ctrl+n nop', 'mode "thinclient-lock" {')
+        # 28 December 2026 (tcbox.py): and the mode "thinclient-box", whose bindings do nothing (tests/test_thinclient_box.py)
+        lock = ('bindsym --to-code Mod1+F4 nop', 'bindsym --to-code Ctrl+n nop', 'mode "thinclient-lock" {',
+                'mode "thinclient-box" {')
         for line in config_lines(top_level=True):
             word = line.split()[0]
             if line in lock:
@@ -389,7 +391,9 @@ class Window(unittest.TestCase):
         self.sway.watch(WEB_UID, KIOSK_UID, self.fake.stop, retry_seconds=0)
         self.assertEqual(self.fake.sent[0], (tcwindow.SUBSCRIBE, '["window"]'))
         commands = self.fake.commands()
-        # first the windows already there (sway and the Desk start before the watch connects), oldest first
+        # 28 December 2026 (tcbox.py): first the box's key block is ended (a restart within its second)
+        self.assertEqual(commands.pop(0), 'mode default')
+        # then the windows already there (sway and the Desk start before the watch connects), oldest first
         self.assertEqual(commands[0], '[con_id=5] move container to workspace desk; [con_id=5] floating disable; '
                                       '[con_id=5] fullscreen disable')
         self.assertTrue(commands[1].startswith('[con_id=7] move container to workspace desk; [con_id=7] floating enable'))

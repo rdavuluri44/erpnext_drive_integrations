@@ -1,0 +1,443 @@
+"""A message box of the Desk is never left behind the Browser window (28 December 2026, tcbox.py).
+
+tcbox (the kinds, the count of raises), tcwindow's side (sway's key mode, the Web windows to the scratchpad, never while
+locked), thinclient-web-ctl's request "box" (when the Desk comes forward and when the Web window comes back), the
+consent host and the consent extension's files are imported or read for real; sway and Chromium are faked (the fakes
+of tests/test_thinclient_web_over.py). What needs a real screen (the box drawn, Enter taken at once, a key held down,
+boxes from frames) is in the thin-client guide and was run in a virtual PC. Written with AI assistance (Claude)."""
+import io
+import json
+import os
+import re
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+from tests import test_thinclient_web_over as base
+
+tcwindow = base.tcwindow
+tcsettings = base.tcsettings
+import tcbox  # noqa: E402  (the lib folder is on the path through the module above)
+
+EXTENSION = base.EXTENSION
+SWAY_CONFIG = base.RFS / 'usr/share/thinclient/sway/config'
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+
+class Rules(unittest.TestCase):
+    def test_kinds(self):
+        for kind in ('alert', 'confirm', 'prompt', 'leave'):
+            self.assertEqual(tcbox.kind_of(kind), kind)
+        for bad in (None, 'print', 1, 'ALERT'):
+            self.assertEqual(tcbox.kind_of(bad), 'other')
+
+    def test_box_after_box_is_let_be_for_a_while(self):
+        clock = Clock()
+        raises = tcbox.Raises(clock)
+        for _ in range(tcbox.RAISES_MAX):
+            self.assertTrue(raises.may_raise())
+            raises.raised()
+            clock.now += 5
+        self.assertFalse(raises.may_raise())                 # the fourth within a minute: noted only
+        clock.now += tcbox.QUIET_SECONDS - 1
+        self.assertFalse(raises.may_raise())
+        clock.now += 1
+        self.assertTrue(raises.may_raise())                  # quiet time over
+
+    def test_raises_far_apart_never_stop(self):
+        clock = Clock()
+        raises = tcbox.Raises(clock)
+        for _ in range(10):
+            self.assertTrue(raises.may_raise())
+            raises.raised()
+            clock.now += tcbox.RAISES_WINDOW_SECONDS
+
+
+class SwaySide(unittest.TestCase):
+    def setUp(self):
+        patcher = mock.patch.object(tcwindow, 'owner_uid', lambda pid, proc='/proc': base.UIDS.get(pid))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.fake = base.FakeSway()
+        self.sway = tcwindow.Sway(connect=lambda: base.FakeIPC(self.fake))
+        self.sway.lock_state = os.path.join(self.tmp.name, 'locked')
+        self.sway.users(base.WEB_UID, base.KIOSK_UID)
+        self.later = []
+        self.sway.later = lambda seconds, call: self.later.append((seconds, call))
+        self.fake.answers[tcwindow.GET_TREE] = base.tree(tiled=[base.view(5, base.DESK_PID, 'chrome-desk')],
+                                                         floating=[base.view(7, base.WEB_PID, focused=True)])
+        self.sway.shown = True
+
+    def test_keys_off_then_the_desk_in_front_then_keys_on(self):
+        self.assertTrue(self.sway.box_front(tcbox.KEYS_OFF_SECONDS))
+        cmds = self.fake.commands()
+        self.assertEqual(cmds[0], 'mode ' + tcbox.MODE)               # before the Desk gets the keyboard
+        self.assertIn('[con_id=7] move scratchpad', cmds[1])
+        self.assertFalse(self.sway.shown)
+        self.assertEqual([s for s, _ in self.later], [tcbox.KEYS_OFF_SECONDS])
+        self.later[0][1]()
+        self.assertEqual(self.fake.commands()[-1], 'mode default')
+
+    def test_never_while_locked(self):
+        Path(self.sway.lock_state).write_text('123\n')
+        with mock.patch.object(tcwindow.tclock, 'locked_pid', lambda path: 123):
+            self.assertFalse(self.sway.box_front(tcbox.KEYS_OFF_SECONDS))
+            self.assertEqual(self.fake.commands(), [])
+            self.sway._box_keys_on(self.sway.box_serial)              # a late timer: the lock's mode is not touched
+        self.assertEqual(self.fake.commands(), [])
+
+    def test_the_timer_is_set_before_the_desk_gets_the_keyboard(self):
+        order = []
+        self.sway.later = lambda seconds, call: order.append(('timer', seconds))
+        real = self.sway.show_desk
+        self.sway.show_desk = lambda: (order.append(('desk',)), real())
+        self.sway.box_front(tcbox.KEYS_OFF_SECONDS)
+        self.assertEqual(order, [('timer', tcbox.KEYS_OFF_SECONDS), ('desk',)])
+
+    def test_a_second_box_within_the_second_keeps_its_own_timer(self):
+        self.sway.box_front(tcbox.KEYS_OFF_SECONDS)
+        self.sway.box_front(tcbox.KEYS_OFF_SECONDS)
+        before = len(self.fake.commands())
+        self.later[0][1]()                                            # the first box's timer: too old, nothing
+        self.assertEqual(len(self.fake.commands()), before)
+        self.later[1][1]()
+        self.assertEqual(self.fake.commands()[-1], 'mode default')
+
+    def test_mode_default_is_tried_again_when_sway_refuses(self):
+        self.sway.box_front(tcbox.KEYS_OFF_SECONDS)
+        real = self.fake.answers
+        calls = []
+
+        def refuse(text):
+            calls.append(text)
+            raise tcwindow.IpcError('sway refused: x')
+        with mock.patch.object(self.sway, 'command', refuse):
+            self.later[0][1]()
+        self.assertEqual(calls, ['mode default'])
+        self.assertEqual([s for s, _ in self.later[1:]], [tcwindow.BOX_KEYS_RETRY_SECONDS])
+        self.later[1][1]()
+        self.assertEqual(self.fake.commands()[-1], 'mode default')
+        self.assertIs(real, self.fake.answers)
+
+    def test_the_watch_connecting_ends_the_mode(self):
+        self.sway.box_front(tcbox.KEYS_OFF_SECONDS)
+        self.sway.box_keys_reset()
+        self.assertEqual(self.fake.commands()[-1], 'mode default')
+        n = len(self.fake.commands())
+        self.later[0][1]()                                            # the old timer changes nothing more
+        self.assertEqual(len(self.fake.commands()), n)
+        self.fake.events = []
+        self.sway.watch(base.WEB_UID, base.KIOSK_UID, self.fake.stop, retry_seconds=0)
+        self.assertIn('mode default', self.fake.commands())
+
+    def test_a_lock_between_the_check_and_the_command_gets_its_mode_back(self):
+        states = iter([None, None, 123])        # box_front's check, command()'s check, then locked
+        with mock.patch.object(self.sway, 'locked', lambda: next(states, 123)):
+            self.sway.box_front(tcbox.KEYS_OFF_SECONDS)
+        cmds = self.fake.commands()
+        self.assertEqual(cmds[0], 'mode ' + tcbox.MODE)
+        self.assertEqual(cmds[1], 'mode ' + tcwindow.tclock.MODE)
+
+    def test_the_desk_in_front_is_the_focused_workspace(self):
+        self.fake.answers[tcwindow.GET_WORKSPACES] = [{'name': 'desk', 'focused': True}]
+        self.assertTrue(self.sway.desk_in_front())
+        self.fake.answers[tcwindow.GET_WORKSPACES] = [{'name': 'desk', 'focused': False},
+                                                      {'name': tcwindow.PERSONAL, 'focused': True}]
+        self.assertFalse(self.sway.desk_in_front())
+
+    def test_the_mode_is_in_the_sway_config_without_other_bindings(self):
+        text = SWAY_CONFIG.read_text()
+        block = re.search(r'mode "%s" \{(.*?)\n\}' % tcbox.MODE, text, re.S)
+        self.assertIsNotNone(block)
+        keys = re.findall(r'bindsym (?:--to-code )?(\S+) nop', block.group(1))
+        self.assertTrue(set(keys) >= {'Return', 'KP_Enter', 'space', 'Escape', 'Tab', 'Mod1+F4', 'Ctrl+n',
+                                      'Shift+space', 'Ctrl+space', 'Mod1+Return'})
+        self.assertNotIn('exec', block.group(1))
+
+
+class BoxWindow(base.FakeWindow):
+    def __init__(self):
+        super().__init__()
+        self.desk_front, self.boxed, self.can_box = True, [], True
+
+    def desk_in_front(self):
+        return self.desk_front
+
+    def box_front(self, keys_off_seconds):
+        if not self.can_box:
+            return False
+        self.boxed.append(keys_off_seconds)
+        self.show_desk()
+        return True
+
+
+class WebCtlBox(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        settings_path = root / 'web.json'
+        sites = [{'id': 'tax', 'name': 'Tax', 'url': 'https://www.tax.example.org/', 'hosts': ['tax.example.org']}]
+        settings_path.write_text(json.dumps(tcsettings.web_settings(tcsettings.check(
+            {'desk_url': 'https://desk.example.com/', 'web': {'sites': sites}}))))
+        owner, group = os.stat(self.tmp.name).st_uid, os.stat(self.tmp.name).st_gid
+        self.system, self.window = base.FakeSystem(owner), BoxWindow()
+        self.enterContext(redirect_stdout(io.StringIO()))
+        self.clock = Clock()
+        self.ctl = base.ctl_mod.Ctl(self.system, self.window, session=str(root / 'session'),
+                                    settings_path=str(settings_path), web_uid=owner, web_gid=group, clock=self.clock)
+        self.ctl.over_layer.ready_seconds = 0.05
+
+        def spawn():
+            proc = self.system.spawn_over()
+            proc.catcher = self.ctl.over_layer
+            return proc
+        self.ctl.over_layer.spawn = spawn
+        self.locked = False
+        self.ctl.mark_locked = lambda: self.locked
+
+    def box(self, args):
+        return self.ctl.dispatch(self.system.kiosk.pw_uid, {'verb': 'box', 'args': args}, None)[0]
+
+    def test_the_desk_comes_forward_and_the_web_window_comes_back(self):
+        self.ctl.show()
+        self.assertEqual(self.window.front, 'web')
+        self.assertEqual(self.box({'open': True, 'kind': 'alert'}), {'raised': True})
+        self.assertEqual(self.window.front, 'desk')
+        self.assertEqual(self.window.boxed, [tcbox.KEYS_OFF_SECONDS])
+        self.assertEqual(self.ctl.status()['box']['kind'], 'alert')
+        self.assertEqual(self.box({'open': False}), {'back': True})
+        self.assertEqual(self.window.front, 'web')                     # the window in front before
+        self.assertIsNone(self.ctl.status()['box'])
+
+    def test_with_the_desk_in_front_nothing_moves(self):
+        self.assertEqual(self.box({'open': True, 'kind': 'confirm'}), {'raised': False})
+        self.assertEqual(self.box({'open': False}), {'back': False})
+        self.assertEqual(self.window.boxed, [])
+
+    def test_never_over_the_lock_guest_or_a_support_question(self):
+        self.ctl.show()
+        self.locked = True
+        self.assertEqual(self.box({'open': True, 'kind': 'alert'}), {'raised': False})
+        self.locked = False
+        self.window.desk_front = False                                  # Guest's workspace in front
+        self.assertEqual(self.box({'open': True, 'kind': 'alert'}), {'raised': False})
+        self.window.desk_front = True
+        self.assertEqual(self.box({'open': True, 'kind': 'alert', 'support': True}), {'raised': False})
+        self.assertEqual(self.window.boxed, [])
+        self.assertEqual(self.window.front, 'web')
+        self.assertEqual(self.box({'open': False}), {'back': False})    # nothing was moved: nothing comes back
+
+    def test_a_box_that_waited_comes_forward_after_the_unlock(self):
+        self.ctl.show()
+        self.locked = True
+        self.box({'open': True, 'kind': 'alert'})
+        self.ctl.tick()
+        self.assertEqual(self.window.boxed, [])
+        self.locked = False
+        self.ctl.tick()                                                 # the next round
+        self.assertEqual(self.window.boxed, [tcbox.KEYS_OFF_SECONDS])
+        self.assertEqual(self.box({'open': False}), {'back': True})
+
+    def test_a_box_that_waited_for_support_comes_forward_when_told_again(self):
+        self.ctl.show()
+        self.assertEqual(self.box({'open': True, 'kind': 'confirm', 'support': True}), {'raised': False})
+        self.ctl.tick()
+        self.assertEqual(self.window.boxed, [])
+        # the extension tells the box again when the question or view ended
+        self.assertEqual(self.box({'open': True, 'kind': 'confirm', 'support': False}), {'raised': True})
+
+    def test_the_box_after_the_quiet_time(self):
+        self.ctl.show()
+        for _ in range(tcbox.RAISES_MAX):
+            self.box({'open': True, 'kind': 'alert'})
+            self.box({'open': False})
+        self.assertEqual(self.box({'open': True, 'kind': 'alert'}), {'raised': False})
+        self.clock.now += tcbox.QUIET_SECONDS
+        self.ctl.tick()
+        self.assertEqual(self.window.front, 'desk')
+
+    def test_ctrl_backtick_and_alt_space_always_hide_the_web_window_while_a_box_is_open(self):
+        self.ctl.show()
+        self.ctl.desk_over = True                                       # the Desk does its popups over the Web window
+        for _ in range(tcbox.RAISES_MAX):
+            self.box({'open': True, 'kind': 'alert'})
+            self.box({'open': False})
+        self.box({'open': True, 'kind': 'alert'})                       # the fourth: noted only
+        self.assertEqual(self.window.front, 'web')
+        self.assertTrue(self.ctl.switch_to_desk())
+        self.assertEqual(self.window.front, 'desk')
+        self.box({'open': False})
+        self.assertEqual(self.window.front, 'desk', 'the person went to the Desk: the Web window stays hidden')
+        self.ctl.show()
+        self.box({'open': True, 'kind': 'prompt', 'support': True})     # waits (a support question)
+        self.assertTrue(self.ctl.desk_word('home'))
+        self.assertEqual(self.window.front, 'desk')
+        self.ctl.show()
+        self.assertTrue(self.ctl.desk_word('commands'))
+        self.assertEqual(self.window.front, 'desk')
+        self.box({'open': False})
+        self.ctl.show()
+        self.assertTrue(self.ctl.switch_to_desk())                      # no box: the Desk decides, as before
+        self.assertEqual(self.window.front, 'web')
+
+    def test_a_raise_is_over_when_the_web_window_is_chosen_again(self):
+        self.ctl.show()
+        self.box({'open': True, 'kind': 'alert'})
+        self.ctl.show()                                                 # the Web button while the box is open
+        self.box({'open': True, 'kind': 'alert'})                       # another frame's box: forward again
+        self.assertEqual(len(self.window.boxed), 2)
+
+    def test_the_web_window_does_not_come_back_over_the_lock(self):
+        self.ctl.show()
+        self.box({'open': True, 'kind': 'prompt'})
+        self.locked = True
+        self.assertEqual(self.box({'open': False}), {'back': False})
+        self.assertEqual(self.window.front, 'desk')
+
+    def test_box_after_box_does_not_take_the_web_window_away_for_good(self):
+        self.ctl.show()
+        for _ in range(tcbox.RAISES_MAX):
+            self.assertEqual(self.box({'open': True, 'kind': 'alert'}), {'raised': True})
+            self.box({'open': False})
+            self.clock.now += 2
+        self.assertEqual(self.window.front, 'web')
+        self.assertEqual(self.box({'open': True, 'kind': 'alert'}), {'raised': False})
+        self.assertEqual(self.window.front, 'web')
+
+    def test_an_unknown_kind_and_a_bad_request(self):
+        self.ctl.show()
+        self.assertEqual(self.box({'open': True, 'kind': 'Some page text'}), {'raised': True})
+        self.assertEqual(self.ctl.status()['box']['kind'], 'other')
+        with self.assertRaises(base.ctl_mod.CtlError):
+            self.box({'open': 'yes'})
+
+    def test_a_kiosk_start_forgets_the_box(self):
+        self.ctl.show()
+        self.box({'open': True, 'kind': 'alert'})
+        old, base.ctl_mod.tcweb.TOKEN = base.ctl_mod.tcweb.TOKEN, os.path.join(self.tmp.name, 'token')
+        try:
+            self.ctl.dispatch(0, {'verb': 'kiosk-start'}, None)
+        finally:
+            base.ctl_mod.tcweb.TOKEN = old
+        self.assertIsNone(self.ctl.status()['box'])
+
+    def test_the_place_is_logged_as_a_word(self):
+        out = io.StringIO()
+        with mock.patch.object(base.ctl_mod, 'log', lambda text: out.write(text + '\n')):
+            self.ctl.show()
+            self.assertEqual(self.box({'open': True, 'kind': 'prompt', 'place': 'local'}), {'raised': True})
+            self.box({'open': False})
+            self.ctl.show()
+            self.box({'open': True, 'kind': 'alert', 'place': 'https://secret.example/'})
+        self.assertIn('prompt box in the Desk (local page): the Desk is in front', out.getvalue())
+        self.assertIn('alert box in the Desk (Desk)', out.getvalue())
+        self.assertNotIn('secret', out.getvalue())
+
+    def test_nothing_of_the_page_is_logged(self):
+        out = io.StringIO()
+        with redirect_stdout(out), mock.patch.object(base.ctl_mod, 'log', lambda text: out.write(text + '\n')):
+            self.ctl.show()
+            self.box({'open': True, 'kind': 'Secret page text'})
+        self.assertNotIn('Secret', out.getvalue())
+
+
+class Host(unittest.TestCase):
+    def test_the_mark_goes_on_with_its_kind_only(self):
+        calls = []
+        self.assertTrue(base.host_mod.box_tell({'type': 'box', 'open': True, 'kind': 'alert', 'support': True,
+                                                'text': 'x'}, lambda v, a: calls.append((v, a))))
+        self.assertTrue(base.host_mod.box_tell({'type': 'box', 'open': False}, lambda v, a: calls.append((v, a))))
+        self.assertFalse(base.host_mod.box_tell({'type': 'box', 'open': 'yes'}, lambda v, a: calls.append((v, a))))
+        self.assertEqual(calls, [('box', {'open': True, 'kind': 'alert', 'support': True, 'place': 'desk'}),
+                                 ('box', {'open': False})])
+        calls.clear()
+        for place, told in (('local', 'local'), ('embedded', 'embedded'), ('https://a.example/x', 'desk')):
+            base.host_mod.box_tell({'open': True, 'kind': 'alert', 'place': place}, lambda v, a: calls.append(a))
+            self.assertEqual(calls.pop()['place'], told)       # a word, never an address
+
+        def down(verb, args):
+            raise base.host_mod.tcweb.CtlError('not-running', 'no service', 503)
+        self.assertFalse(base.host_mod.box_tell({'open': True, 'kind': 'alert'}, down))
+
+
+class Extension(unittest.TestCase):
+    def test_both_scripts_run_in_every_frame_before_the_page(self):
+        manifest = json.loads((EXTENSION / 'manifest.json').read_text())
+        entries = {tuple(e['js']): e for e in manifest['content_scripts']}
+        main, bridge = entries[('box-main.js',)], entries[('box.js',)]
+        for entry in (main, bridge):
+            self.assertEqual((entry['run_at'], entry['all_frames'], entry['match_origin_as_fallback']),
+                             ('document_start', True, True))
+        self.assertEqual(main.get('world'), 'MAIN')
+        self.assertNotIn('world', bridge)
+
+    def test_only_the_kind_crosses_and_never_by_post_message(self):
+        main = (EXTENSION / 'box-main.js').read_text()
+        bridge = (EXTENSION / 'box.js').read_text()
+        for name in ('alert', 'confirm', 'prompt', 'beforeunload', 'onbeforeunload'):
+            self.assertIn(name, main)
+        self.assertNotIn('postMessage(', main)
+        self.assertIn("stringify({open, kind})", main)                 # the box's text never leaves
+        self.assertIn("line.postMessage({open: msg.open, kind: msg.kind})", bridge)
+
+    def test_the_page_never_reaches_the_link(self):
+        main = (EXTENSION / 'box-main.js').read_text()
+        code = '\n'.join(line for line in main.splitlines() if not line.lstrip().startswith('//'))
+        self.assertNotRegex(code, r'\.call\(|\.apply\(|\.bind\(', 'only the kept Reflect.apply')
+        self.assertIn('apply(dispatch, link, [', code)
+        self.assertIn('const apply = Reflect.apply;', code)
+
+    def test_leave_site_follows_the_browser(self):
+        main = (EXTENSION / 'box-main.js').read_text()
+        self.assertIn('if (!trusted(e)) return;', main)                 # a made-up "beforeunload" marks nothing
+        self.assertIn('result !== null && result !== undefined', main)  # the handler's answer, as the browser
+        self.assertIn('hasBeenActive', main)                            # only in a frame the person touched
+        self.assertNotIn("'addEventListener', {", main)                 # the page's own listeners are left as they are
+
+    def test_the_background_keeps_one_entry_per_frame(self):
+        text = (EXTENSION / 'background.js').read_text()
+        self.assertIn("line.name !== 'thinclient-box'", text)
+        self.assertNotIn('top !== deskOrigin', text)                    # every page of the kiosk window counts
+        self.assertIn("return deskOrigin && top === deskOrigin ? 'desk' : 'local';", text)
+        self.assertIn("if (sender.frameId && originOf(sender.url) !== top) return 'embedded';", text)
+        self.assertIn('place: mark.place', text)
+        self.assertIn("last.type === 'request' || last.type === 'active'", text)   # a question or a view: it waits
+        self.assertIn('line.onDisconnect.addListener', text)            # the frame went: its box is forgotten
+        self.assertIn('boxAgain();', text)                              # told again after the helper came back
+        self.assertNotIn('boxTabs', text)
+
+class LocalPages(unittest.TestCase):
+    """The second line behind the raise for every page of the kiosk window (review of 28 December 2026): no page of
+    ours calls alert, confirm or prompt, so no box of ours waits anywhere."""
+    CALL = re.compile(r'(?<![\w.$])(?:window\.)?(?:alert|confirm|prompt)\s*\(')
+
+    def test_no_page_of_ours_opens_a_box(self):
+        root = base.RFS
+        files = [f for d in ('usr/share/thinclient/pages', 'usr/share/thinclient/web',
+                             'usr/share/thinclient/web-extension', 'usr/share/thinclient/consent-extension')
+                 for f in sorted((root / d).rglob('*')) if f.suffix in ('.html', '.js') and f.name != 'box-main.js']
+        files += [root / 'usr/local/sbin' / n for n in ('thinclient-wifi', 'thinclient-enrol', 'thinclient-tailnet',
+                                                         'thinclient-profile-ctl')]
+        files.append(root / 'usr/local/lib/thinclient/tclook.py')
+        self.assertGreater(len(files), 10)
+        for path in files:
+            for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
+                if line.lstrip().startswith(('//', '#', '*')):
+                    continue
+                self.assertIsNone(self.CALL.search(line), f'{path.name}:{number}')
+
+
+if __name__ == '__main__':
+    unittest.main()

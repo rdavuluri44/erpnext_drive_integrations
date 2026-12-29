@@ -92,6 +92,7 @@ import time
 sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
 sys.dont_write_bytecode = True
 import tcabove  # noqa: E402  the Desk's popups over the Web window
+import tcbox  # noqa: E402  a message box of the Desk never left behind the Web window
 import tcask  # noqa: E402
 import tcblocked  # noqa: E402  P374
 import tclook  # noqa: E402  P198: the person's colour for the Web window
@@ -525,6 +526,11 @@ class Ctl:
         # whether the Desk's page takes the keys of 28 December (its hello named "keys-1228"): then keys.js keeps
         # Alt+Space and Alt+Home from the sites and hands them to the Desk; False until the Desk says so (desk.json)
         self.desk_words = False
+        # 28 December 2026 (tcbox.py): a message box open in the Desk's window ({'kind', 'since'}), whether the Desk was
+        # brought forward for it (the Web window then comes back when it closes), and the count of such raises
+        self.box_open = None
+        self.box_raised = False
+        self.box_raises = tcbox.Raises(self.clock)
 
     def _reset(self):
         self.ledger = {}            # id -> {'name', 'ino', 'mtime_ns', 'kind' ('in' or 'download'), 'size', 'time',
@@ -793,7 +799,9 @@ class Ctl:
             return {'available': self.available(), 'open': self.browser,
                     'shown': bool(self.browser and self.window.web_shown()), 'sites': self.sites(),
                     'unsaved': self.unsaved() if self.has_session() else [],
-                    'ending': self.ending['reason'] if self.ending else None, 'switched': self.switched}
+                    'ending': self.ending['reason'] if self.ending else None, 'switched': self.switched,
+                    # 28 December 2026 (tcbox.py): the kind of a message box open in the Desk, for the hang recorder
+                    'box': dict(self.box_open) if self.box_open else None}
 
     def site_url(self, site):
         match = [s for s in self.settings()['sites'] if s['id'] == site]
@@ -879,13 +887,15 @@ class Ctl:
         with self.lock:
             if not self.browser:
                 return False
-            if self.desk_over:
-                # 28 December 2026 (tcabove.py): the Desk shows its popup over the Web window, or hides it itself
+            if self.desk_over and not self.box_open:
+                # 28 December 2026 (tcabove.py): the Desk shows its popup over the Web window, or hides it itself;
+                # never while a box is open in the Desk (its page stands still until the box is answered: tcbox.py)
                 self.keys.tell('app-next')
                 log('switch: Ctrl+` in the Web window: told to the Desk, the Web window stays')
                 return True
             self.window.show_desk()
             self.switched += 1
+            self.box_raised = False             # the person went to the Desk: the Web window stays hidden after a box
         self.keys.tell('app-next')          # 28 December 2026: the Desk hears the press at once (after the hiding)
         log('switch: Ctrl+` in the Web window: the Desk is in front')
         return True
@@ -908,8 +918,10 @@ class Ctl:
         with self.lock:
             if not self.browser:
                 return False
-            if word == 'commands' and not self.desk_over:
+            if (word == 'commands' and not self.desk_over) or self.box_open:
+                # a box open in the Desk (tcbox.py): its page stands still, so the Web window is hidden for either word
                 self.window.show_desk()
+                self.box_raised = False
         self.keys.tell(word)
         log(f'keys: {word} in the Web window: told to the Desk')
         return True
@@ -941,6 +953,7 @@ class Ctl:
             self.ensure_session()
             self.ending = None
             self.last_input = self.clock()
+            self.box_raised = False             # the person chose the Web window (tcbox.py)
             if self.browser and self.system.unit_active():
                 if site:
                     self.open_site(site, url)
@@ -1007,6 +1020,8 @@ class Ctl:
                 return
             self.blocked.collect(os.path.join(self.session, 'run'))    # P374
             now = self.clock()
+            if self.box_open and not self.box_raised:
+                self._box_raise()       # 28 December 2026 (tcbox.py): after the unlock, the question or the quiet time
             if not self.web_on_screen():
                 self.window.over_end('no web window', refocus=False)
             if self.browser and not self.system.unit_active():
@@ -1058,6 +1073,62 @@ class Ctl:
             return not_now
         log('over: a Desk popup over the Web window')
         return {'over': True}
+
+    def box(self, open_, kind=None, support=False, place=None):
+        """28 December 2026 (tcbox.py): the consent extension's mark of a message box in the Desk's window (every "open",
+        and "closed" when the last one closed). Open: when the Web window is in front, the Desk comes forward (not over
+        the lock, Guest or a support question or view, and not for a page that opens box after box: then the box is
+        looked at again at every round, so it comes forward after the unlock, the end of the question or the quiet
+        time; Ctrl+` and Alt+Space always hide the Web window while a box is open). Closed: the Web window comes back
+        if the Desk was brought forward for it. Only the kind and the place ("Desk", "local page", "embedded page") are
+        logged, never an address."""
+        if open_ is True:
+            kind = tcbox.kind_of(kind)
+            with self.lock:
+                was = self.box_open
+                self.box_open = {'kind': kind, 'place': tcbox.place_of(place),
+                                 'since': was['since'] if was else self.clock(),
+                                 'support': support is True, 'why': was['why'] if was else None}
+                if self.web_on_screen():
+                    self.box_raised = False     # the Web window is in front again: an earlier raise is over
+                raised = self._box_raise()
+            return {'raised': raised}
+        if open_ is False:
+            with self.lock:
+                raised, self.box_open, self.box_raised = self.box_raised, None, False
+                back = raised and self.browser and not self.web_on_screen() and not self.mark_locked() and \
+                    self.window.desk_in_front()
+            if back:
+                try:
+                    self.window.show_web()
+                except tcwindow.NotAvailable:
+                    return {'back': False}
+                log('box: the box closed: the Web window is back in front')
+            return {'back': bool(back)}
+        raise CtlError('bad-request', 'open must be true or false', 400)
+
+    def _box_raise(self):
+        """The open box's Desk to the front, when the Web window is in front and nothing stands in the way (self.lock
+        held). Why it waits is logged once for each reason."""
+        box = self.box_open
+        if not box or self.box_raised or not self.web_on_screen():
+            return False
+        if box['support'] or self.mark_locked() or not self.window.desk_in_front():
+            why = 'it waits in the Desk (lock, Guest or support)'
+        elif not self.box_raises.may_raise():
+            why = 'noted only (boxes one after another)'
+        elif not self.window.box_front(tcbox.KEYS_OFF_SECONDS):
+            why = 'the Desk could not be brought forward'
+        else:
+            self.box_raises.raised()
+            self.box_raised, box['why'] = True, None
+            log(f"box: {box['kind']} box in the Desk ({tcbox.PLACES[box['place']]}): the Desk is in front")
+            return True
+        if box['why'] != why:
+            box['why'] = why
+            log(f"box: {box['kind']} box in the Desk ({tcbox.PLACES[box['place']]}) while the Web window is in front: "
+                f"{why}")
+        return False
 
     def over_outside(self):
         """A click or touch on the layer, outside the popup: the popup ends (its window closes; the Desk cancels)."""
@@ -1134,6 +1205,8 @@ class Ctl:
             return {}, None
         if verb == 'over':          # 28 December 2026: a Desk popup over the Web window (the consent extension)
             return self.over(args.get('on'), args.get('box')), None
+        if verb == 'box':           # 28 December 2026 (tcbox.py): a message box in the Desk (the consent extension)
+            return self.box(args.get('open'), args.get('kind'), args.get('support') is True, args.get('place')), None
         if verb == 'desk-over':     # 28 December 2026: the Desk's hello named "over-1228" (or not)
             self.desk_over = args.get('on') is True
             keys = args.get('keys') is True     # and "keys-1228": Alt+Space and Alt+Home in the Web window
@@ -1150,10 +1223,15 @@ class Ctl:
             if verb == 'kiosk-start':
                 self.mark.forget()
                 self.desk_over = False      # a new Desk page says it again
+                self.box_open, self.box_raised = None, False
                 self.desk_words = False
             self.wipe()
             if verb == 'kiosk-start':
                 self.rotate_token()
+                # 28 December 2026: sway and swayidle start again with the kiosk; an "idle" from before the restart
+                # must not outlive it (the new swayidle says nothing for its first 30 s, and no "resume" follows)
+                with self.lock:
+                    self.seat_idle, self.last_input = False, self.clock()
             return {}, None
         raise CtlError('unknown', 'unknown request', 404)
 
