@@ -410,7 +410,9 @@ def with_fixed(table):
 
 def amounts_shown(doctype, value_of):
     """The header's amounts of `BOTH_AMOUNTS` this document shows: those that are always there; taxes and an advance when they
-    are not 0; and what is to be paid when either is there."""
+    are not 0; and what is to be paid when either is there. A rejected claim shows only what was claimed: nothing is booked."""
+    if value_of('approval_status') == 'Rejected':
+        return ['total_claimed_amount']
     extra = [field for field in EXTRA_AMOUNTS.get(doctype, ()) if not is_zero(value_of(field) or 0)]
     always = [field for field in BOTH_AMOUNTS.get(doctype) or () if field not in (*EXTRA_AMOUNTS.get(doctype, ()), AMOUNTS[doctype][0])]
     return always + extra + ([AMOUNTS[doctype][0]] if extra else [])

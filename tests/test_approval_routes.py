@@ -171,6 +171,18 @@ class TheRoute(unittest.TestCase):
             stored['states'].reverse()
             self.assertTrue(rules.differences(doctype, stored), 'the first state counts')
 
+    def test_a_stored_route_is_known_again_as_what_make_wrote(self):
+        stored = rules.route(CLAIM)
+        for row in stored['states'] + stored['transitions']:
+            row.update(idx=1, name='x', update_field=row.get('update_field') or None, doc_status=row.get('doc_status'))
+        stored.update(is_active=1, name='x')
+        self.assertEqual(rules.fingerprint(stored), rules.fingerprint(rules.route(CLAIM)))
+        stored['transitions'][1]['condition'] += ' '
+        self.assertEqual(rules.fingerprint(stored), rules.fingerprint(rules.route(CLAIM)))
+        stored['transitions'][1]['condition'] = '1'
+        self.assertNotEqual(rules.fingerprint(stored), rules.fingerprint(rules.route(CLAIM)))
+        self.assertEqual(len({rules.fingerprint(rules.route(doctype)) for doctype in rules.KINDS}), 3)
+
     def test_older_documents(self):
         right = lambda doctype, **row: rules.put_right(doctype, row)  # noqa: E731
         self.assertEqual(right(LEAVE, docstatus=0, status='Rejected', workflow_state=rules.WAITING), (rules.REJECTED, None))
@@ -182,7 +194,10 @@ class TheRoute(unittest.TestCase):
 
     def test_hooks_name_what_exists_and_do_nothing_without_a_route(self):
         self.assertEqual(tuple(rules.KINDS), approval_route_hooks.TYPES)
-        with mock.patch.object(approvals, 'workflow_of', lambda doctype: None), mock.patch.object(fake, 'flags', Row()):
+        self.assertTrue(callable(getattr(approval_routes, approval_route_hooks.after_migrate.rsplit('.', 1)[1])))
+        self.assertEqual(approval_route_hooks.hourly, approval_routes.__name__ + '.look')
+        with mock.patch.object(approvals, 'workflow_of', lambda doctype: None), mock.patch.object(fake, 'flags', Row()), \
+                mock.patch.object(approval_routes, 'look', lambda: None):
             for doctype, events_of in approval_route_hooks.doc_events.items():
                 for path in events_of.values():
                     doc = Doc(None, doctype=doctype, docstatus=0)
@@ -251,6 +266,36 @@ class EverySave(Site):
         draft = request(CLAIM, rules.DRAFT, employee='E-HR', owner='hr@x')
         self.refused('approver_not_offered', approval_routes.hold, later(draft, expense_approver='other@x'))
 
+    def test_nobody_empties_the_approver_of_a_sent_request(self):
+        # With nobody named every HR Manager may decide it, so emptying it would be entering one's own name.
+        for doctype, kind in rules.KINDS.items():
+            for state in (rules.WAITING, rules.REJECTED):
+                sent = request(doctype, state)
+                for nothing in (None, ''):
+                    self.by('hr@x').refused('approver_emptied', approval_routes.hold, later(sent, **{kind.approver: nothing}))
+            approval_routes.hold(self.by('hr@x') and later(request(doctype), **{kind.approver: 'other@x'}))
+            nobody = request(doctype, **{kind.approver: None})
+            approval_routes.hold(later(nobody, **{kind.approver: 'other@x'}))   # nobody was named: somebody may be entered
+
+    def test_who_could_decide_because_nobody_is_named_changes_nothing_either(self):
+        line = Row(expense_type='Travel', amount=500, sanctioned_amount=500)
+        nobody = request(CLAIM, expense_approver=None, expenses=[line])
+        raised = later(nobody, expenses=[Row(line, amount=900, sanctioned_amount=900)])
+        self.by('hr@x').refused('only_the_decision', approval_routes.hold, raised)
+        approval_routes.hold(later(nobody, expenses=[Row(line, sanctioned_amount=300)]))   # less may be granted
+        approval_routes.hold(self.by('clerk@x') and raised)   # cannot decide it, so may correct it
+        named = request(CLAIM, expenses=[line])
+        approval_routes.hold(self.by('hr@x') and later(named, expenses=[Row(line, amount=900, sanctioned_amount=900)]))
+
+    def test_what_is_approved_is_what_was_stored_and_shown(self):
+        before = request(CLAIM, total_claimed_amount=500, total_sanctioned_amount=500, grand_total=500.0)
+        approve = dict(workflow_state=rules.APPROVED, approval_status='Approved', docstatus=1)
+        self.by('boss@x')
+        approval_routes.hold(later(before, **approve))
+        for field in ('total_claimed_amount', 'total_sanctioned_amount', 'total_taxes_and_charges', 'total_advance_amount', 'grand_total'):
+            self.refused('amounts_moved', approval_routes.hold, later(before, **{**approve, field: 501}))
+        approval_routes.hold(later(before, workflow_state=rules.REJECTED, approval_status='Rejected', total_sanctioned_amount=0, grand_total=0))
+
     def test_an_approver_without_the_role_is_refused_at_the_save(self):
         sent = request(LEAVE)
         self.by('hr@x').refused('approver_without_role', approval_routes.hold, later(sent, leave_approver='clerk@x'))
@@ -274,11 +319,25 @@ class EverySave(Site):
             alerts = []
             with mock.patch.dict(sys.modules), mock.patch('erpnext_drive_integrations.custom_hr.app_settings.alert', lambda key, *a, **k: alerts.append((key, k['state']))):
                 approval_routes.tell_changed(LEAVE)
-                approval_routes.route_saved(theirs)
-                approval_routes.route_saved(Row(rules.route(LEAVE), name=theirs['name'], is_active=1))
-                approval_routes.route_saved(Row(theirs, is_active=0))
-                approval_routes.route_saved(Row(name='Somebody else', is_active=1))
-        self.assertEqual(alerts, [('approval-route-changed-leave-application', state) for state in ('open', 'open', 'resolved', 'resolved')])
+        self.assertEqual(alerts, [('approval-route-changed-leave-application', 'open')])
+
+    def test_a_route_that_should_be_on_and_is_not_is_told(self):
+        ours, name, marks, alerts = Row(rules.route(LEAVE), is_active=1), rules.KINDS[LEAVE].route, {approval_routes.SHOULD_BE_ON + LEAVE: '1'}, {}
+        db = types.SimpleNamespace(get_value=lambda doctype, filters, field: active if filters['document_type'] == LEAVE else None, get_global=marks.get)
+        said = lambda: tuple(alerts[f'approval-route-{what}-leave-application'] for what in ('changed', 'off'))  # noqa: E731
+        with mock.patch.object(fake, 'db', db), mock.patch.object(fake, 'get_doc', lambda *a: ours, create=True), \
+                mock.patch('erpnext_drive_integrations.custom_hr.app_settings.alert', lambda key, *a, **k: alerts.update({key: k['state']})):
+            for active, expected in ((name, ('resolved', 'resolved')), (None, ('resolved', 'open')), ('Somebody else', ('resolved', 'open'))):
+                approval_routes.route_saved()
+                self.assertEqual(said(), expected, active)
+            active, ours['transitions'][0]['condition'] = name, ''
+            approval_routes.look()
+            self.assertEqual(said(), ('open', 'resolved'))
+            active = None
+            marks.clear()   # switched off by the command
+            approval_routes.look()
+            self.assertEqual(said(), ('resolved', 'resolved'))
+        self.assertEqual(len(alerts), 6, 'two for each type')
 
     def test_the_approver_changes_nothing_of_what_is_booked(self):
         line = Row(expense_type='Travel', amount=500, sanctioned_amount=500, cost_center='C', default_account='Travel')
@@ -362,6 +421,20 @@ class WhoIsTold(Site):
             self.assertEqual(closed, [], 'saved, not decided')
             events.on_document_update(later(before, workflow_state='Approved'))
         self.assertEqual(closed, [('Purchase Order', 'PO-1')])
+
+    def test_a_claim_with_an_advance_can_be_rejected(self):
+        class Theirs:
+            doctype, docstatus, asked = CLAIM, 0, 0
+            get = lambda self, field: self.approval_status  # noqa: E731
+            round_floats_in = set_base_fields_amount = lambda self, *a: None  # noqa: E731
+
+            def validate_total_advance_amount(self, precision):
+                self.asked += 1
+        doc = type('Both', (approval_routes.OneNotice, Theirs), {})()
+        for status, docstatus, on, asked in (('Rejected', 0, True, 0), ('Approved', 0, True, 1), ('Draft', 0, True, 1), ('Rejected', 1, True, 1), ('Rejected', 0, False, 1)):
+            doc.approval_status, doc.docstatus, doc.asked, self.on = status, docstatus, 0, {CLAIM} if on else set()
+            doc.validate_total_advance_amount(2)
+            self.assertEqual(doc.asked, asked, (status, docstatus, on))
 
     def test_frappe_hr_does_not_tell_the_approver_a_second_time(self):
         class Theirs:

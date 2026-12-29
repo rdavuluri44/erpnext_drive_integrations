@@ -99,7 +99,8 @@ Who: the operator, on the server, with the admin. What they do is in the guide [
 `bench --site <site> execute erpnext_drive_integrations.custom_hr.approval_routes.<command>`.
 
 1. **`make`**: makes the three routes, switched off. Run it again at any time: "there already", "LEFT ALONE, somebody changed it" with the
-   difference, or "NOT MADE, another route is on" with its name. It changes no route that exists.
+   difference, "brought up to date" (a newer release, and nobody changed the old route; an update does this by itself), or "NOT MADE, another route is on" with its name. It changes no
+   route that somebody changed.
 2. **`check`**: numbers only. Put right before switching on:
    - people without an approver: set the approver in the Employee record or the Department (without one, an HR Manager decides; work from home cannot be asked);
    - approvers without the role: give the role the line names in the User record (Leave Approver, Expense Approver; for shift requests Employee). Without it a
@@ -119,13 +120,18 @@ Who: the operator, on the server, with the admin. What they do is in the guide [
 prints the difference. Change it back in the Workflow page; or `switch_off`, delete the Workflow, `make`, `switch_on`. The alert closes by itself. Find out in the
 Workflow's version history who changed it, and why.
 
+**The alert "The approval steps of ... are off":** they were switched on with the command, and then the workflow was switched off, replaced or deleted in the Workflow page.
+Find out who did it, and why. To have them again: switch the other workflow off, `make`, `switch_on`. To leave them off: `switch_off`. The alert closes by itself.
+
+**"The amounts of this claim are out of date":** open the claim on a computer and save it once, then approve it.
+
 **What HR still can do.** The route decides who approves a request. HR can still edit employee records and the departments' lists of approvers, and can reach the same
 result with other documents (a Shift Assignment, attendance, a journal entry with Accounts' rights). Administrator skips the checks: Frappe exempts it. Use it on the server only.
 
 **The alert "An approver cannot see every amount of ...":** a field of the document is on a permission level their role may not read. Let the role read that level (Role
 Permissions Manager), or name another approver. Then close the alert.
 
-**An approver left:** an HR Manager opens the waiting request and names another approver, never themselves: another HR Manager enters that name. **A claim marked "Is Paid":** the tick comes off first, by
+**An approver left:** an HR Manager opens the waiting request and names another approver, never themselves: another HR Manager enters that name. The field is not emptied; it always gets another name. **A claim marked "Is Paid":** the tick comes off first, by
 somebody who may write the claim (the person after taking it back, HR, or Accounts where the site gives them that right); the payment is made separately.
 
 ## What is recorded, and where

@@ -4,6 +4,9 @@ stored one is compared with it, and which state an older document belongs in. `a
 A route holds no rule about who the approver is: it reads the name in the document (`approver`), and an HR Manager
 decides where none is named. A later page that decides who approves what fills in that name.
 """
+import hashlib
+import json
+
 WAITING, APPROVED, REJECTED, CANCELLED, DRAFT = 'Waiting for approval', 'Approved', 'Rejected', 'Cancelled', 'Draft'
 APPROVE, REJECT, SEND, TAKE_BACK = 'Approve', 'Reject', 'Send for approval', 'Take back'
 HR = 'HR Manager'
@@ -84,6 +87,7 @@ def route(doctype):
                 send_email_alert=0, enable_action_confirmation=0, states=states, transitions=steps)
 
 
+# A column added here makes every stored fingerprint another one: such a release brings a patch that writes them anew.
 CHECKED = {'states': ('state', 'doc_status', 'allow_edit', 'update_field', 'update_value', 'evaluate_as_expression'),
            'transitions': ('state', 'action', 'next_state', 'allowed', 'allow_self_approval', 'condition', SENDS, WITHDRAWS,
                            'transition_tasks')}
@@ -107,6 +111,13 @@ def differences(doctype, stored):
         if not found and rows != have:
             found.append(f'{table}: another order')
     return found
+
+
+def fingerprint(route_or_stored):
+    """What a route says, as a short text: kept of what `make` wrote, so a later release knows a route nobody changed."""
+    said = [[_plain(route_or_stored.get(field)) for field in ('document_type', 'workflow_state_field', 'override_status', 'send_email_alert')]]
+    said += [[[_plain(row.get(each)) for each in columns] for row in route_or_stored.get(table) or []] for table, columns in CHECKED.items()]
+    return hashlib.sha256(json.dumps(said).encode()).hexdigest()
 
 
 def put_right(doctype, row):

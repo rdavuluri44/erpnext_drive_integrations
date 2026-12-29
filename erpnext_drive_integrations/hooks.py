@@ -133,6 +133,8 @@ from erpnext_drive_integrations.custom_hr import approval_route_hooks as _routes
 for _doctype, _events in _routes.doc_events.items():
     for _event, _handler in _events.items():
         doc_events.setdefault(_doctype, {}).setdefault(_event, []).append(_handler)
+scheduler_events.setdefault("hourly", []).append(_routes.hourly)
+after_migrate.append(_routes.after_migrate)
 for _doctype, _mixin in _routes.extend_doctype_class.items():
     extend_doctype_class[_doctype] = _values(extend_doctype_class.get(_doctype, [])) + [_mixin]
 

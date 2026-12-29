@@ -14,10 +14,12 @@ discussion that led to a decision is not repeated here.
 - **Whoever approves a claim reads "Claimed" and "Granted",** in the total and on every line, and "Taxes", "From advance" and "To be paid" where there are any,
   and signs for the amount to be paid, because that is what is booked as owed. The approver changes no tax, advance, account or cost centre. If it changes between reading and signing, the decision is refused and shown again. This replaces the claimed amount as a claim's one amount in the app.
 - **A claim marked "Is Paid" is refused,** because approving never pays. **The approver of a sent request** is changed only by an HR Manager, never for
-  their own and never with their own name: another HR Manager enters that. Nobody named: the HR Managers decide, as before. An approver without the
+  their own and never with their own name: another HR Manager enters that. It is never emptied. Where nobody is named, an HR Manager who could decide it changes nothing of it. Nobody named: the HR Managers decide, as before. An approver without the
   role is refused when the request is saved.
 - **What a person is not shown they cannot sign for,** for every type with an amount: Approve is not offered and is refused, on the phone and on a computer;
   Reject stays; the administrators are alerted.
+- **A claim with an advance can be rejected** (Frappe HR alone refuses that), and a rejected claim shows only what was claimed. What is approved is what was stored and shown.
+- **A route that should be on and is not** is alerted; a release that changes a route updates the stored one when nobody changed it by hand.
 - **A route that somebody changed decides nothing** until it is right again, and the administrators are alerted. **Switching on** prints numbers and stops
   without "yes"; it is all or nothing. **Switching off** gives the approver Frappe HR's own share back.
 - **A document type without a route** says so on a computer, instead of pointing at the phone, which could not open it either.

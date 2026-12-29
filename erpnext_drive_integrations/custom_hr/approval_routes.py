@@ -38,9 +38,13 @@ NOT_OFFERED = 'Choose your own approver, or leave it empty.'
 NOT_THEMSELVES = 'Nobody approves their own request. Choose another approver.'
 NOT_YOURS = 'You cannot take this action on this document now.'
 OWN_NAME = 'You cannot enter yourself as approver. Another HR Manager does that.'
+NAME_ANOTHER = 'Enter another approver. A sent request keeps one.'
+AMOUNTS_MOVED = 'The amounts of this claim are out of date. Open it on a computer, save it once, then approve it.'
 NO_ROLE = 'This approver cannot approve yet. Ask an administrator to give them the role "{0}".'
 ROUTE_CHANGED = 'Nothing can be decided here now: somebody changed the approval steps. Ask an administrator.'
 SEND_IT = 'Open your expense claim on a computer and press "Send for approval".'
+# Kept in the site's global defaults, one for each type: switched on and not off again; what `make` wrote.
+SHOULD_BE_ON, WRITTEN = 'approval_route_on:', 'approval_route_written:'
 
 
 # ---------- the route, and who may decide ----------
@@ -115,18 +119,32 @@ def offered(employee, doctype):
 
 # ---------- a route that somebody changed ----------
 
-def route_saved(workflow, method=None):
-    """on_update of a Workflow: the administrators hear of a change to a route that is on, and the alert closes once it is right."""
-    doctype = next((each for each, kind in rules.KINDS.items() if kind.route == workflow.get('name')), None)
-    if doctype:
-        _alert_changed(doctype, bool(workflow.get('is_active')) and bool(rules.differences(doctype, workflow)))
+def route_saved(workflow=None, method=None):
+    """on_update and after_delete of a Workflow. The save or the deletion is not committed yet, so the database is asked, not the cache."""
+    look()
+
+
+def look():
+    """Every hour, and whenever a Workflow is saved or deleted: a route that is on and was changed, or that should be on and is not.
+    The administrators hear of either, and the alert closes once it is right."""
+    for doctype, kind in rules.KINDS.items():
+        found = frappe.db.get_value('Workflow', {'document_type': doctype, 'is_active': 1}, 'name')
+        stored = frappe.get_doc('Workflow', kind.route) if found == kind.route else None
+        _alert_changed(doctype, bool(stored) and bool(rules.differences(doctype, stored)))
+        _alert(doctype, 'off', not stored and bool(frappe.db.get_global(SHOULD_BE_ON + doctype)), f'The approval steps of {doctype} are off',
+               'They were switched on, but the workflow was switched off, replaced or deleted. '
+               'The SOP "approvals under a workflow" says how to switch them on again, or off.')
+
+
+def _alert(doctype, what, wrong, title, detail):
+    from erpnext_drive_integrations.custom_hr import app_settings
+    app_settings.alert(f'approval-route-{what}-' + doctype.lower().replace(' ', '-'), title[:140], detail,
+                       state='open' if wrong else 'resolved', severity='critical')
 
 
 def _alert_changed(doctype, changed):
-    from erpnext_drive_integrations.custom_hr import app_settings
-    app_settings.alert('approval-route-changed-' + doctype.lower().replace(' ', '-'), f'The approval steps of {doctype} were changed'[:140],
-                       'Nothing of this type can be approved or rejected until they are put right. The SOP "approvals under a workflow" says how.',
-                       state='open' if changed else 'resolved', severity='critical')
+    _alert(doctype, 'changed', changed, f'The approval steps of {doctype} were changed',
+           'Nothing of this type can be approved or rejected until they are put right. The SOP "approvals under a workflow" says how.')
 
 
 def tell_changed(doctype):
@@ -179,7 +197,8 @@ def hold(doc, method=None):
     _hold_route(doc, before, workflow, state)
     _hold_approver(doc, before, kind, user)
     if before:
-        _hold_asked(doc, before, kind, user)
+        _hold_asked(doc, before, kind, user, workflow)
+        _hold_amounts(doc, before, state)
     if state == rules.APPROVED and doc.get('is_paid'):
         _refuse(PAID, 'claim_is_paid')
     if not before and doc.get(kind.status) not in ('Approved', 'Rejected'):
@@ -217,6 +236,8 @@ def _hold_name(doc, before, kind, user, named, old):
     if rules.HR in frappe.get_roles(user) and not _own(doc, user) and not (before and _own(before, user)):
         if named and named != old and _same_person(named, user):
             _refuse(OWN_NAME, 'own_name')
+        if sent and old and not named:   # with nobody named every HR Manager could decide it, the one who empties it too
+            _refuse(NAME_ANOTHER, 'approver_emptied')
         return
     if sent:
         _refuse(OWN_APPROVER, 'approver_fixed')
@@ -230,17 +251,27 @@ def _same_person(one, other):
     return one == other or bool(employee) and wfh.same_human(one, employee)
 
 
-def _hold_asked(doc, before, kind, user):
+def _hold_asked(doc, before, kind, user, workflow):
     """Whoever decides changes nothing of what was asked. The person, HR and Accounts may still correct it; the phone
     then says that the document changed after it was opened."""
     from erpnext_drive_integrations.notifications import approvals
     if user in approvals.owners_of(before):
         return
-    deciding = user == before.get(kind.approver) or doc.get(rules.STATE_FIELD) != before.get(rules.STATE_FIELD)
+    deciding = (user == before.get(kind.approver) or doc.get(rules.STATE_FIELD) != before.get(rules.STATE_FIELD)
+                or may_decide(before, user, workflow))   # nobody named: an HR Manager who could decide it
     if not deciding and (HR_ROLES | ACCOUNTS) & set(frappe.get_roles(user)):
         return
     if rules.asked(doc.doctype, doc) != rules.asked(doc.doctype, before):
         _refuse(CHANGED, 'only_the_decision')
+
+
+def _hold_amounts(doc, before, state):
+    """Frappe HR works the amounts out again in the very save that approves. They must be the stored ones, which were shown."""
+    if state != rules.APPROVED or before.get(rules.STATE_FIELD) == state:
+        return
+    from erpnext_drive_integrations.notifications import rules as notice_rules
+    if any(abs(float(doc.get(field) or 0) - float(before.get(field) or 0)) > 0.000001 for field in notice_rules.BOTH_AMOUNTS.get(doc.doctype) or ()):
+        _refuse(AMOUNTS_MOVED, 'amounts_moved')
 
 
 def after_save(doc, method=None):
@@ -328,7 +359,16 @@ def _ended(doc):
 
 
 class OneNotice:
-    """Mixed into the three types: the approver hears of a request once, from us."""
+    """Mixed into the three types: the approver hears of a request once, from us; and a claim with an advance can be rejected."""
+
+    def validate_total_advance_amount(self, precision):
+        """Frappe HR sets what is granted to 0 on a rejected claim, and then refuses an advance above it, so such a claim could not be
+        rejected. A rejected draft books nothing."""
+        if on(self.doctype) and int(self.docstatus) == 0 and self.get('approval_status') == 'Rejected':
+            self.round_floats_in(self, ['total_advance_amount'])
+            self.set_base_fields_amount(self, ['total_advance_amount'])
+            return
+        super().validate_total_advance_amount(precision)
 
     def notify_leave_approver(self):
         if not on(self.doctype):
@@ -381,18 +421,58 @@ def _make(doctype):
         return [f'{doctype}: NOT MADE, another route is on: {other}']
     changed = _changed(doctype)
     if changed == []:
+        frappe.db.set_global(WRITTEN + doctype, rules.fingerprint(rules.route(doctype)))
         return [f'{doctype}: there already']
+    if changed and _untouched(doctype):
+        return [_brought_up(doctype)]
     if changed:
         return [f'{doctype}: LEFT ALONE, somebody changed it:', *(f'    {each}' for each in changed)]
     wanted = rules.route(doctype)
+    _words(wanted)
+    frappe.get_doc(dict(wanted, doctype='Workflow', is_active=0)).insert()
+    frappe.db.set_global(WRITTEN + doctype, rules.fingerprint(wanted))
+    return [f'{doctype}: made, switched off ({name})']
+
+
+def _words(wanted):
     for state in dict.fromkeys(row['state'] for row in wanted['states']):
         if not frappe.db.exists('Workflow State', state):
             frappe.get_doc(dict(doctype='Workflow State', workflow_state_name=state)).insert()
     for action in dict.fromkeys(row['action'] for row in wanted['transitions']):
         if not frappe.db.exists('Workflow Action Master', action):
             frappe.get_doc(dict(doctype='Workflow Action Master', workflow_action_name=action)).insert()
-    frappe.get_doc(dict(wanted, doctype='Workflow', is_active=0)).insert()
-    return [f'{doctype}: made, switched off ({name})']
+
+
+def _untouched(doctype):
+    """Whether the stored route is still what `make` wrote, so a newer one of our file may take its place."""
+    return frappe.db.get_global(WRITTEN + doctype) == rules.fingerprint(frappe.get_doc('Workflow', rules.KINDS[doctype].route))
+
+
+def _brought_up(doctype):
+    wanted, workflow = rules.route(doctype), frappe.get_doc('Workflow', rules.KINDS[doctype].route)
+    _words(wanted)
+    workflow.update(wanted)   # on stays on, off stays off
+    workflow.save(ignore_permissions=True)
+    frappe.db.set_global(WRITTEN + doctype, rules.fingerprint(wanted))
+    _fresh(doctype)
+    frappe.db.after_commit.add(lambda: _fresh(doctype))
+    return f'{doctype}: brought up to date'
+
+
+def bring_up_to_date():
+    """after_migrate: a release that changes a route in our file changes the stored one too, when nobody else did. One changed by hand
+    stays, and the administrators are told. It never stops a migrate."""
+    for doctype in rules.KINDS:
+        if not _changed(doctype) or not _untouched(doctype):
+            continue
+        frappe.db.savepoint('approval_route')
+        try:
+            print(_brought_up(doctype))
+        except Exception:  # noqa: BLE001
+            frappe.db.rollback(save_point='approval_route')
+            _fresh(doctype)
+            frappe.log_error(title='An approval route was not brought up to date')
+    look()
 
 
 def check(doctype=None):
@@ -467,6 +547,8 @@ def _to_put_right(doctype):
 
 def _fresh(doctype):
     """Every process reads the route anew: Redis keeps which route is on, and the route itself."""
+    from frappe.cache_manager import clear_defaults_cache
+    clear_defaults_cache('__global')   # SHOULD_BE_ON
     frappe.clear_cache(doctype=doctype)
     frappe.clear_document_cache('Workflow', rules.KINDS[doctype].route)
 
@@ -501,6 +583,7 @@ def switch_on(doctype, confirm=None):
         return _said([f'{doctype}: NOT switched on. Read the numbers; then run it again with "yes" after the type.'])
 
     def act(at):
+        frappe.db.set_global(SHOULD_BE_ON + doctype, '1')
         workflow = frappe.get_doc('Workflow', kind.route)
         if not workflow.is_active:
             workflow.is_active = 1
@@ -541,17 +624,21 @@ def switch_off(doctype):
     _server_only()
     kind = _known(doctype)
     if not frappe.db.exists('Workflow', kind.route):
-        frappe.throw(f'{doctype}: there is no route to switch off.')
+        frappe.db.set_global(SHOULD_BE_ON + doctype, None)
+        look()
+        return _said([f'{doctype}: OFF. The route is not there any more.'])
 
     def act(at):
         from hrms.hr.utils import share_doc_with_approver
 
         from erpnext_drive_integrations.custom_hr import phone_requests
         from erpnext_drive_integrations.notifications import service
+        frappe.db.set_global(SHOULD_BE_ON + doctype, None)
         workflow = frappe.get_doc('Workflow', kind.route)
         if workflow.is_active:
             workflow.is_active = 0
             workflow.save()
+        look()
         _fresh(doctype)
         waiting = _in_state(doctype, rules.WAITING)
         for name in waiting + _in_state(doctype, rules.DRAFT):

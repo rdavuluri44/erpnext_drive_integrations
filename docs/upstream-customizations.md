@@ -1788,6 +1788,10 @@ Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.
   `grand_total` as granted and `total_taxes_and_charges` less `total_advance_amount`, and as the amount booked as owed; a tax with a `rate` worked out at every save.
 - **Relies on, in Frappe:** `validate_workflow` checking a step on every save; a workflow state's `update_field` and `update_value`; a condition's safe
   names; `frappe.share.add_docshare`; saving a Workflow fills the state of older documents by their status (switching on then puts them right).
+- **Workaround (a claim with an advance cannot be rejected):** `ExpenseClaim.calculate_total_amount` sets every granted amount to 0 when the claim is Rejected, and
+  `validate_total_advance_amount` then refuses it ("Total advance amount cannot be greater than total sanctioned amount"). `OneNotice.validate_total_advance_amount`
+  skips that check for a draft with the status Rejected while the route is on. **Upstream:** to be reported to frappe/hrms, not posted yet. **Retire** once HRMS lets it be rejected.
+- **Relies on, for that:** the names `validate_total_advance_amount(precision)`, `round_floats_in`, `set_base_fields_amount`.
 - **Made against:** Frappe v16.63.1, HRMS v16.60.2. Switching off calls HRMS's `share_doc_with_approver` again.
 - **Upgrade:** **re-check** (the "New site" workflow tries every step on a real site). **Quiet** if HRMS renames its two notices: the approver is told twice.
 - **Tests:** `tests/test_approval_routes.py`, `tools/new_site/routes.py`.

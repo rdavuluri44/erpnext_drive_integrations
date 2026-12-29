@@ -805,6 +805,15 @@ class Deciding(unittest.TestCase):
             claim.update(total_advance_amount='200', grand_total='780.4')
             self.assertIsNone(api.approval('Expense Claim', 'EXP-1')['amount'], 'never another amount in its place')
 
+    def test_a_rejected_claim_shows_only_what_was_claimed(self):
+        claim = Site().docs[('Expense Claim', 'EXP-1')]
+        claim.update(approval_status='Rejected', total_sanctioned_amount='0', total_taxes_and_charges='50', total_advance_amount='200', grand_total='-150')
+        seen = api.approval('Expense Claim', 'EXP-1')
+        self.assertEqual((seen['amount'], [(each['label'], each['value']) for each in seen['facts']]), ('980.40', [('Claimed', '980.40')]))
+        with unittest.mock.patch.object(Doc, 'apply_fieldlevel_read_permissions', lambda self: None, create=True):
+            paper = api.approval_document('Expense Claim', 'EXP-1')
+        self.assertEqual([each['label'] for each in paper['fields'] if each['type'] == 'Currency'], ['Claimed'])
+
     def test_who_is_not_shown_an_amount_cannot_sign_for_it(self):
         told = []
         cache = types.SimpleNamespace(get_value=lambda key: key in [each[0] for each in told], set_value=lambda key, value, expires_in_sec: told[-1].insert(0, key))

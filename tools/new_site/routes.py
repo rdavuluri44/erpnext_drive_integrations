@@ -465,6 +465,18 @@ print("LOOK" + json.dumps(dict(told=seen[1:3], names=len(seen) == 4 and seen[-1]
             'hrms.hr.doctype.expense_claim.expense_claim.get_advances', advance_id=name, expense_claim=json.dumps(
                 {'doctype': CLAIM, 'employee': made['employees'][ASKER], 'company': made['company'], 'currency': 'INR', 'exchange_rate': 1}))[0]
         clean = lambda each: {key: value for key, value in each.items() if key not in ('name', 'parent', 'parenttype', 'parentfield', 'idx', 'docstatus')}  # noqa: E731
+        for number, what in ((0, 'a part'), (1, 'all of it')):
+            claim = self.ask(CLAIM, advances=[clean(row(made['advances'][number]))])
+            answer = self.decide(BOSS, CLAIM, claim, 'Reject')
+            seen = self.at['phone'][ASKER].ask('GET', f'/api/method/{NOTE}approval', params={'doctype': CLAIM, 'name': claim})['message']
+            check(f'an advance covers {what}: the claim can be rejected, and nothing is booked',
+                  answer.get('code') == 'done' and self.stored(CLAIM, claim)[:3] == [0, 'Rejected', 'Rejected'] and self.booked(claim, made['payable']) == 0, answer)
+            check('a rejected claim shows only what was claimed', (seen['amount'], [(each['label'], each['value']) for each in seen['facts']]) == ('500.00', [('Claimed', '500.00')]), seen)
+        claim = self.ask(CLAIM)
+        self.put(f'frappe.db.set_value("Expense Claim", {claim!r}, "grand_total", 1, update_modified=False)')
+        self.refused('amounts that are worked out anew by the approval are not approved', lambda: self.decide(BOSS, CLAIM, claim), 'are out of date')  # noqa: B023
+        self.change(ASKER, CLAIM, claim, remark='saved once')
+        check('saved once: they are', self.decide(BOSS, CLAIM, claim)['code'] == 'done')
         claim = self.ask(CLAIM, advances=[clean(row(made['advances'][0]))])
         read = self.read_claim(claim)
         check('a claim with an advance: From advance and To be paid are read, and that amount is signed', read == ('300.00', [('Claimed', '500.00'), ('Granted', '500.00'), ('From advance', '200.00'), ('To be paid', '300.00')]), read)
@@ -509,6 +521,10 @@ print("LOOK" + json.dumps(dict(told=seen[1:3], names=len(seen) == 4 and seen[-1]
             name = self.ask(kind, LONE)
             check(f'{kind}, nobody on record: the HR Managers are told', self.alerts(name) == sorted([HR, HR2]) and not self.stored(kind, name)[3], (self.alerts(name), self.stored(kind, name)))
             self.refused(f'{kind}, nobody on record: another approver does not decide', lambda: self.press(OTHER, kind, name))
+            if kind == CLAIM:
+                doc = self.at['computer'][HR].load(CLAIM, name)
+                doc['expenses'][0]['amount'] = 900
+                self.refused('an HR Manager who could decide it does not raise it', lambda: self.at['computer'][HR].save(doc), 'not change what was asked')  # noqa: B023
             check(f'{kind}, nobody on record: an HR Manager approves', self.decide(HR, kind, name)['code'] == 'done')
         self.refused('a shift request without an approver is not saved', lambda: self.ask(SHIFT, LONE, approver=None))
         claim = self.ask(CLAIM, LEAD)
@@ -552,6 +568,10 @@ print("LOOK" + json.dumps(dict(told=seen[1:3], names=len(seen) == 4 and seen[-1]
         self.change(HR2, SHIFT, moved, approver=HR)
         check('another HR Manager enters it: it is in their list', bool(self.listed(HR, moved)), self.alerts(moved))
         check('and they decide', self.decide(HR, SHIFT, moved)['code'] == 'done')
+        for kind in (CLAIM, LEAVE):
+            emptied = self.ask(kind)
+            self.refused(f'{kind}: an HR Manager does not empty the approver of a sent request', lambda: self.change(HR, kind, emptied, **{APPROVER[kind]: None}), 'A sent request keeps one')  # noqa: B023
+            check(f'{kind}: the approver on record still decides it', self.stored(kind, emptied)[3] == BOSS and not self.listed(HR, emptied) and self.decide(BOSS, kind, emptied)['code'] == 'done')
         lacks = self.ask(LEAVE)
         self.refused('an approver without the role is not entered, and it says who helps', lambda: self.change(HR2, LEAVE, lacks, leave_approver=LEAD), 'Ask an administrator to give them the role')
         self.put(f'frappe.db.set_value("Employee", {self.made["employees"][LONE]!r}, "leave_approver", LEAD)')
@@ -610,6 +630,37 @@ print("LOOK" + json.dumps(dict(told=seen[1:3], names=len(seen) == 4 and seen[-1]
             self.put(f'd = frappe.get_doc("Workflow", "Leave Application approval"); d.transitions[0].condition = {condition!r}; d.save()')
         check('put right: the alert closes', 'open' not in [str(each).lower() for each in alert()], alert())
         check('and it is approved', self.decide(BOSS, LEAVE, name)['code'] == 'done')
+        # A later release brings another route: one nobody touched follows it, one changed by hand stays.
+        older = ('from erpnext_drive_integrations.custom_hr import approval_routes as a, approval_route_rules as r\n'
+                 'd = frappe.get_doc("Workflow", "Leave Application approval"); d.transitions[0].condition += " and 1"; d.save()\n')
+        kept = 'frappe.db.set_global(a.WRITTEN + "Leave Application", r.fingerprint(d))\n'
+        now = lambda: self.ask_site('frappe.get_doc("Workflow", "Leave Application approval").transitions[0].condition')  # noqa: E731
+        self.put(older)
+        said = self.command('bring_up_to_date')
+        check('changed by hand: the update leaves it, and the alert stays', 'brought' not in said and now() == condition + ' and 1' and [str(each).lower() for each in alert()] == ['open'], (said, now()))
+        self.put(older.replace('d.transitions[0].condition += " and 1"', 'pass') + kept)
+        said = self.command('bring_up_to_date')
+        check('as an earlier release wrote it: brought up to date, and still on', said == 'Leave Application: brought up to date' and now() == condition and self.is_on(LEAVE), (said, now()))
+        check('and the alert closes', 'open' not in [str(each).lower() for each in alert()], alert())
+        check('and a leave is approved', self.decide(BOSS, LEAVE, self.ask(LEAVE))['code'] == 'done')
+        # Switched off, replaced or deleted beside the command.
+        gone = lambda: [str(each).lower() for each in self.ask_site(  # noqa: E731
+            'frappe.get_all("System Alert", filters={"alert_key": "custom_hr:approval-route-off-leave-application"}, pluck="status")')]
+        check('on: nothing is told', 'open' not in gone(), gone())
+        self.put('d = frappe.get_doc("Workflow", "Leave Application approval"); d.is_active = 0; d.save()')
+        check('switched off in the Workflow page: the administrators are told', gone() == ['open'], gone())
+        self.put('d = frappe.get_doc("Workflow", "Leave Application approval"); d.is_active = 1; d.save()')
+        check('on again: the alert closes', gone() == ['resolved'], gone())
+        self.put('d = frappe.copy_doc(frappe.get_doc("Workflow", "Leave Application approval")); d.workflow_name = "Somebody else"; d.is_active = 1; d.insert()')
+        check('replaced by another one: told', gone() == ['open'], gone())
+        self.put('for n in ("Somebody else", "Leave Application approval"): frappe.delete_doc("Workflow", n)')
+        check('deleted: still told', gone() == ['open'], gone())
+        self.put('frappe.db.set_value("System Alert", {"alert_key": "custom_hr:approval-route-off-leave-application"}, "status", "Resolved")')
+        self.command('look')
+        check('the look of every hour finds it too', gone() == ['open'], gone())
+        self.command('make')
+        self.command('switch_on', LEAVE, 'yes')
+        check('made and switched on again: the alert closes, and a leave is approved', gone() == ['resolved'] and self.decide(BOSS, LEAVE, self.ask(LEAVE))['code'] == 'done', gone())
 
     def without_the_rules(self):
         """On the server with the routes' rules taken out each of these must go the wrong way."""
@@ -633,6 +684,8 @@ print("LOOK" + json.dumps(dict(told=seen[1:3], names=len(seen) == 4 and seen[-1]
         check, name, waits, claim = self.check, self.ask(LEAVE), self.ask(SHIFT), self.ask(CLAIM)
         self.press(ASKER, CLAIM, claim, 'Take back')
         self.command('switch_off', LEAVE)
+        told = self.ask_site('frappe.get_all("System Alert", filters={"alert_key": "custom_hr:approval-route-off-leave-application", "status": "Open"}, pluck="name")')
+        check('switched off by the command: no alert', told == [], told)
         check('switched off: the documents stay, nothing waits on a phone', self.stored(LEAVE, name)[:2] == [0, 'Open'] and self.alerts(name) == [], self.stored(LEAVE, name))
         plain = self.ask(LEAVE, leave_approver=BOSS)
         check('switched off: a new leave is as before', self.stored(LEAVE, plain)[:2] == [0, 'Open'] and self.alerts(plain) == [])

@@ -713,6 +713,9 @@ def document(doctype, name):
         # As `approval`: no amount, so no header total reading 0 either (the page never shows "0.00" for it).
         fields = [item for item in fields if not (item['type'] == 'Currency' and rules.is_zero(item['value']))]
     built_in, purpose = rules.amount_field(doc.doctype)[0], rules.purpose_of(doc)
+    if purpose == 'Rejected' and doc.doctype in rules.BOTH_AMOUNTS:   # nothing is booked
+        gone = set(rules.BOTH_AMOUNTS[doc.doctype]) - set(rules.amounts_shown(doc.doctype, doc.get))
+        fields = [item for item in fields if item['field'].removeprefix('base_') not in gone]
     fields = [item for item in fields if not (item['field'] in rules.EXTRA_AMOUNTS.get(doc.doctype, ()) and rules.is_zero(item['value']))]
     if purpose != rules.FROM_ADVANCE and rules.purpose_field(doc.doctype, built_in, purpose) != built_in:
         # ERPNext's own total left empty for this purpose (Manufacture, Repack: `rules.PURPOSE_AMOUNTS`): its "0.00"
