@@ -1678,6 +1678,12 @@ while the Web window is in front:
   `tcbox.NET_RAISE`, a constant (an owner's decision about behaviour, not a setting), off until the owner says yes
   (review of 29 December 2026). While off, the net still tells web-ctl, which logs "the Desk does not answer: only
   noted (not brought forward)" and keeps the record for the status; boxes the marks see come forward as before.
+  sway's mode for the way back is not in the shipped sway config either (the key list of 25 December 2026: sway never
+  binds Ctrl+\`): it waits, ready, in `sway/deaf-mode.conf`, which nothing includes. The owner's yes is two lines in
+  one change: `NET_RAISE = True` in `tcbox.py` and `include /usr/share/thinclient/sway/deaf-mode.conf` in the sway
+  config before the kiosk browser's `exec` (and `tests/test_thinclient_sway.py` then lets that one `include` pass).
+  A test builds the config with the include and runs the raise, the deaf mode and the way back on it, so the "on"
+  state stays covered while it ships off; another fails if the shipped config binds Ctrl+\` while the switch is off.
 - A Desk that really hangs must not take the Web window away for good (review of 29 December 2026): it comes forward
   once for each silent spell, never again from the rounds of `tick`, and the way back does not run through its page:
   sway takes Ctrl+\` while it is in front. Every other key of sway's default mode works there as in the default mode
@@ -1736,9 +1742,9 @@ while the Web window is in front:
   (`box-note`, the helper's line "box: no script in the Desk's page").
 - `thinclient-web-ctl`: every box told is logged with whether the Browser was in front ("box: alert box told (Desk);
   the Browser in front: no"). A box of kind `other` is raised once (`once` in its record; "brought forward once
-  already" afterwards). `_deaf_sync` puts sway in the mode `thinclient-deaf` (`tcbox.DEAF_MODE`; sway config: only
-  Ctrl+\` bound, as `nop thinclient-web-back`, plus Alt+F4 and Ctrl+N as everywhere) while such a Desk is in front and
-  the Web window is open, and back to the default mode otherwise; `tcwindow.Sway.deaf` sends only a change, and only
+  already" afterwards). `_deaf_sync` puts sway in the mode `thinclient-deaf` (`tcbox.DEAF_MODE`;
+  `sway/deaf-mode.conf`: Ctrl+\` bound, as `nop thinclient-web-back`, plus Alt+F4 and Ctrl+N as everywhere) while
+  such a Desk is in front and the Web window is open (only with `tcbox.NET_RAISE` on), and back to the default mode otherwise; `tcwindow.Sway.deaf` sends only a change, and only
   notes it while a box's keys are off (the timer sets it). The window watch subscribes to sway's `binding` events too
   and calls `web_back`, which shows the Web window (only while the Desk is in front: never over Guest). The deaf mode
   never stays on over a healthy Desk (review of 29 December 2026): `deaf` notes a mode only after sway accepted it and

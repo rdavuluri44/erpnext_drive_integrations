@@ -25,6 +25,38 @@ import tcbox  # noqa: E402  (the lib folder is on the path through the module ab
 
 EXTENSION = base.EXTENSION
 SWAY_CONFIG = base.RFS / 'usr/share/thinclient/sway/config'
+DEAF_SNIPPET = base.RFS / 'usr/share/thinclient/sway/deaf-mode.conf'
+DEAF_INCLUDE = 'include /usr/share/thinclient/sway/deaf-mode.conf'
+KIOSK_EXEC = "exec sh -c '/usr/local/bin/thinclient-browser; swaymsg exit'"
+
+
+def config_with_yes():
+    """The sway config as it will be on the owner's yes: the one include line added before the kiosk browser's exec,
+    and the snippet read in its place, as sway does."""
+    text = SWAY_CONFIG.read_text()
+    assert DEAF_INCLUDE not in text and text.count(KIOSK_EXEC) == 1
+    return text.replace(KIOSK_EXEC, DEAF_SNIPPET.read_text() + '\n' + KIOSK_EXEC)
+
+
+def modes_of(text):
+    """{mode or None (the default mode): {(command word, flags, key): what it does}}."""
+    out, mode = {None: {}}, None
+    for line in text.splitlines():
+        words = line.split()
+        if not words or words[0].startswith('#'):
+            continue
+        if words[0] == 'mode' and line.rstrip().endswith('{'):
+            mode = re.match(r'mode "([^"]+)"', line.strip()).group(1)
+            out[mode] = {}
+            continue
+        if mode and line.strip() == '}':
+            mode = None
+            continue
+        if words[0] in ('bindsym', 'bindcode', 'bindswitch', 'bindgesture'):
+            flags = [w for w in words[1:] if w.startswith('--')]
+            rest = [w for w in words[1:] if not w.startswith('--')]
+            out[mode][(words[0], ' '.join(flags), rest[0])] = ' '.join(rest[1:])
+    return out
 
 
 class Clock:
@@ -250,25 +282,8 @@ class SwaySide(unittest.TestCase):
     NEEDS_DESK_PAGE = frozenset()
 
     def test_the_deaf_mode_keeps_every_key_of_the_default_mode(self):
-        lines = [raw.rstrip() for raw in SWAY_CONFIG.read_text().splitlines()]
-        default, modes, mode = {}, {}, None
-        for line in lines:
-            words = line.split()
-            if not words or words[0].startswith('#'):
-                continue
-            if words[0] == 'mode' and line.endswith('{'):
-                mode = re.match(r'mode "([^"]+)"', line.strip()).group(1)
-                modes[mode] = {}
-                continue
-            if mode and line.strip() == '}':
-                mode = None
-                continue
-            if words[0] in ('bindsym', 'bindcode', 'bindswitch', 'bindgesture'):
-                flags = [w for w in words[1:] if w.startswith('--')]
-                rest = [w for w in words[1:] if not w.startswith('--')]
-                key = (words[0], ' '.join(flags), rest[0])
-                (modes[mode] if mode else default)[key] = ' '.join(rest[1:])
-        deaf = modes[tcbox.DEAF_MODE]
+        modes = modes_of(config_with_yes())
+        default, deaf = modes[None], dict(modes[tcbox.DEAF_MODE])
         back = ('bindsym', '--to-code', 'Ctrl+grave')
         self.assertEqual(deaf.pop(back), tcbox.DEAF_BINDING)
         self.assertNotIn(back, default, 'Ctrl+` is never sway\'s outside the deaf mode')
@@ -280,6 +295,18 @@ class SwaySide(unittest.TestCase):
         self.assertEqual(set(deaf), set(default) - {k for k in default if k[2] in self.NEEDS_DESK_PAGE},
                          'nothing more in the deaf mode than Ctrl+`')
         self.assertTrue(default, 'the default mode was read')
+
+    def test_the_shipped_config_has_no_ctrl_backtick_while_the_switch_is_off(self):
+        text = SWAY_CONFIG.read_text()
+        if tcbox.NET_RAISE:
+            self.assertIn(DEAF_INCLUDE, text, 'the switch and the include go together')
+            return
+        code = '\n'.join(line for line in text.splitlines() if not line.lstrip().startswith('#'))
+        self.assertNotIn('grave', code)
+        self.assertNotIn(tcbox.DEAF_MODE, code)
+        self.assertNotIn('deaf-mode.conf', code)
+        snippet = DEAF_SNIPPET.read_text()
+        self.assertIn('#   ' + DEAF_INCLUDE, snippet, 'the snippet names the one line to add')
 
     def test_the_mode_is_in_the_sway_config_without_other_bindings(self):
         text = SWAY_CONFIG.read_text()
@@ -467,6 +494,23 @@ class WebCtlBox(unittest.TestCase):
         self.assertEqual(self.window.deafs[-1], True)
         self.ctl.wipe()
         self.assertEqual(self.window.deafs[-1], False, 'no Web window: no way back to it')
+
+    def test_the_owners_yes_is_the_switch_and_the_include_together(self):
+        # what the yes will change: NET_RAISE True and the one include line; with both, the deaf mode web-ctl asks
+        # for exists in sway's config with the binding the watch listens for, and the raise, the mode and the way back
+        # work as built
+        modes = modes_of(config_with_yes())
+        self.assertIn(tcbox.DEAF_MODE, modes)
+        self.assertIn(tcbox.DEAF_BINDING, modes[tcbox.DEAF_MODE].values())
+        with mock.patch.object(tcbox, 'NET_RAISE', True):
+            self.ctl.show()
+            self.assertEqual(self.box({'open': True, 'kind': 'other'}), {'raised': True})
+            self.assertEqual((self.window.front, self.window.deafs[-1]), ('desk', True))
+            self.clock.now += 2 * tcbox.STAYS_SECONDS
+            self.assertTrue(self.ctl.web_back())
+            self.ctl.tick()
+            self.assertEqual((self.window.front, self.window.deafs[-1]), ('web', False), 'not raised again')
+            self.assertEqual(self.box({'open': False}), {'back': False})
 
     @mock.patch.object(tcbox, 'NET_RAISE', False)
     def test_while_the_owner_has_not_said_yes_a_desk_that_does_not_answer_is_only_logged(self):

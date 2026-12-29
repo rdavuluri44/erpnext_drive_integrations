@@ -249,11 +249,7 @@ class Policy(unittest.TestCase):
                          ['  bindsym ' + key + ' nop' for key in
                           ('Return', 'KP_Enter', 'space', 'Escape', 'Tab', 'Shift+Tab', 'Shift+Return', 'Ctrl+Return',
                            'Mod1+Return', 'Shift+space', 'Ctrl+space')] +
-                         ['  bindsym --to-code Mod1+F4 nop', '  bindsym --to-code Ctrl+n nop'] +
-                         # 29 December 2026 (tcbox.py): Ctrl+` taken over a Desk that does not answer (a nop heard over
-                         # sway's IPC), the rest as everywhere
-                         ['  bindsym --to-code Ctrl+grave nop thinclient-web-back', '  bindsym --to-code Mod1+F4 nop',
-                          '  bindsym --to-code Ctrl+n nop'])
+                         ['  bindsym --to-code Mod1+F4 nop', '  bindsym --to-code Ctrl+n nop'])
 
 
 class LinkLog(unittest.TestCase):
