@@ -501,7 +501,7 @@ class TheDeskAndTheThinClient(unittest.TestCase):
     desk = (ROOT / 'erpnext_drive_integrations/www/place_holder.py').read_text(encoding='utf-8')
 
     def test_the_desk_marks_a_leave_it_did_not_start(self):
-        self.assertIn("window.__cloudSessionEnded = true;\n        location.replace('/signed-out');", self.session)
+        self.assertIn("window.__cloudSessionEnded = true;\n        await leaveAlone('/signed-out');", self.session)
         self.assertIn("addEventListener('pagehide',()=>{if(window.__cloudSigningOut||window.__cloudSessionEnded)end(true);});",
                       self.page)
 

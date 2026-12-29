@@ -224,7 +224,7 @@ console.log(JSON.stringify({said:SAID,helpers}));""")
         return node(CLIENT + """
 const EVERY=[],GONE=[],ASKED=[];let NOW=1e9;Date.now=()=>NOW;const ANSWERS=%s;
 const location={hostname:'erp.example.com',pathname:%s,search:'',replace:u=>GONE.push(u),assign:u=>GONE.push(u)};
-const document={cookie:%s,visibilityState:%s,getElementById:()=>null,querySelectorAll:()=>[],addEventListener(){},body:{replaceChildren(){}},documentElement:{classList:{}}};
+const document={cookie:%s,visibilityState:%s,getElementById:()=>null,querySelectorAll:()=>[],addEventListener(){},body:{replaceChildren(){}},documentElement:{classList:{},style:{}}};
 const sessionStorage={clear(){}},localStorage={clear(){},getItem:()=>null},history={};
 const window={desktopClient:%s};window.self=window.top=window;globalThis.window=window;
 const addEventListener=()=>{},matchMedia=()=>({matches:false,addEventListener(){}});
