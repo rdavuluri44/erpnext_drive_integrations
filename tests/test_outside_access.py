@@ -407,7 +407,6 @@ class Base(unittest.TestCase):
         self.addCleanup(lambda: [sys.modules.pop(name) for name in list(sys.modules) if name.startswith(f'{APP}.outside_access')])
         self.guard, self.browser = load('door'), load('browser_key')
         self.signed_call, self.browser.signed = self.browser.signed, lambda record, path: None        # tests/test_outside_browser.py asks the real one
-        self.texts.AGREED = True
         self.readers.clock = lambda: int(CLOCK[0].timestamp())
         for user in (HEAD, HER, ADMIN, ADMIN2, 'other@x'):
             DB.put('User', name=user, enabled=1, user_type='System User', full_name=user)
@@ -462,11 +461,13 @@ class Base(unittest.TestCase):
 
 
 class Asking(Base):
-    def test_nobody_can_ask_while_the_words_are_not_agreed(self):
-        self.texts.AGREED = False
-        self.refused('not_open_yet', self.ask)
-        source = (ROOT / APP / 'outside_access/texts.py').read_text(encoding='utf-8')
-        self.assertIn('\nAGREED = False\n', source, 'the owner has not agreed them yet')
+    def test_the_words_hold_nobody_back(self):
+        """They are in use as proposed and reviewed later (owner, 29 December 2026). What holds an access back is its two answers."""
+        name = self.ask()
+        self.assertEqual((DB.get_value('Outside Access', name, 'state'), MAILS, self.signin.people), (self.rules.ASKED, [], {}))
+        self.as_(HEAD)
+        self.yes(name)
+        self.assertEqual((DB.get_value('Outside Access', name, 'state'), MAILS, self.signin.people), (self.rules.CONFIRMED, [], {}), 'the head alone lets nobody in')
 
     def test_head_then_another_administrator_then_the_whole_team(self):
         name = self.ask(people=(MEENA, LEELA))
@@ -1345,6 +1346,8 @@ class Hooks(unittest.TestCase):
         said |= {name for name in re.findall(r"'((?:outside|signin_service|too_many|no_more|file)_[a-z_]+)'", code) if name not in ('outside_access', 'outside_roles', 'outside_reader', 'outside_unread', 'outside_release', 'outside_maybe', 'outside_told', 'file_name', 'file_url', 'file_size')}
         self.assertGreater(len(said), 25)
         self.assertEqual(sorted(name for name in said if f'`{name}`' not in guide), [])
+        words = (here / 'outside_access/texts.py').read_text(encoding='utf-8')
+        self.assertEqual(sorted(name for name in said if f"'{name}': " not in words and name not in SETTINGS), [], 'nobody reads a code')
         calls = re.findall(r'^def ([a-z]\w*)', (here / 'outside_access/api.py').read_text(encoding='utf-8'), re.M)
         self.assertEqual([name for name in calls if f'`{name}`' not in guide], [])
 

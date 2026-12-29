@@ -1,7 +1,7 @@
 # Reading for people from outside: auditors, accountants, inspectors (P409)
 
-**State:** the ERP's side is built without screens and proven on the sources, not yet on the test site. **Nobody can use it yet:** no word a
-person would read is agreed, and while `AGREED` in `outside_access/texts.py` is False nobody can ask for an access and no mail or notice goes out.
+**State:** the ERP's side is proven on the sources, not yet on the test site; its screens are being built. The words (`outside_access/texts.py`) are in
+use as proposed; the owner reviews them later (29 December 2026). An access still needs the head's yes and an administrator's, and lasts its period.
 The sign-in side (the passkey on the person's own laptop, the browser exception) is built beside it.
 
 **Example:** Ravi of Accounts asks for two people of an audit firm: projects A and B, invoices and payments, 5 to 20 January. The head of
@@ -146,7 +146,7 @@ writes them; no form, import or call changes or deletes one.
 | Code | When |
 |:--|:--|
 | `outside_closed`, `outside_read_only` | the address, call, kind or record is not open; something was to be changed |
-| `outside_not_yet`, `outside_ended`, `outside_sign_in_again` | before the first day; after the end or a stop; the hours of the sign-in are over |
+| `outside_not_yet` (while signing in with the words of `outside_not_started`), `outside_ended`, `outside_sign_in_again` | before the first day; after the end or a stop; the hours of the sign-in are over |
 | `outside_not_known` | the record cannot be read, or the sign-in and the record do not agree |
 | `outside_link_over` | the mail's link was used, is too old, or a newer one was sent |
 | `outside_other_browser` | not the browser that opened the mail's link first, or its data was cleared |
@@ -156,7 +156,6 @@ writes them; no form, import or call changes or deletes one.
 | `outside_account_fixed` | the account was to be changed into something else |
 | `too_many_rows`, `no_more_today` | the limits of a report and of a day |
 | `file_not_here`, `file_not_shown` | the attachment is not stored here; it cannot be made into a picture |
-| `not_open_yet` | the words are not agreed |
 | `no_head`, `head_only`, `head_changed`, `another_administrator`, `administrator_only`, `answered_already` | who may answer, and once |
 | `address_missing`, `address_wrong`, `address_has_account`, `address_reads_already`, `too_many_people` | the addresses |
 | `firm_missing`, `reason_missing`, `projects_missing`, `kinds_missing`, `days_wrong`, `too_many_days` | the request |
@@ -170,7 +169,7 @@ writes them; no form, import or call changes or deletes one.
 
 ## 4. Setup checklist
 
-- [ ] The words are agreed; they stand in `outside_access/texts.py` and `AGREED` is True. The screens are built.
+- [ ] The screens are built. The words stand in `outside_access/texts.py`.
 - [ ] The heads of the departments are installed ([owner and administrators](owner-and-administrators.md)).
 - [ ] The sign-in service's side is set up ([sign-in](sign-in.md)).
 - [ ] After the migrate: the role `Outside Reader` is there and has no right on anything.

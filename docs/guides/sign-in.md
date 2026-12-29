@@ -460,7 +460,7 @@ not check it against the maker's. Certain is: the key was made with the one link
 of the sign-in: `outside_not_known`, `outside_ended`, `outside_not_yet`, `outside_device`); `portal/browser_block.py` and `integrations/authentik/browser-block/` (setting `outside_readers`: both layers ask the period);
 `outside_access/readers.py` (the record). Tests: `tests/test_outside_reader_signin.py`, `tests/test_outside_signin.py`, `integrations/authentik/outside-reader/test_native.py`.
 
-**Setup checklist:** (1) the texts are agreed and stand in `TEXTS`; (2) `outside_reader.py`: plan, apply, check; (3) both flows into the app-keys rule's `exempt_flows`; (4) `outside_readers` into the browser block's profile, apply it again;
+**Setup checklist:** (1) the texts stand in `TEXTS`; (2) `outside_reader.py`: plan, apply, check; (3) both flows into the app-keys rule's `exempt_flows`; (4) `outside_readers` into the browser block's profile, apply it again;
 (5) `check` of all three is empty; (6) the real try of the tool's README on the test site.
 
 ## 4. The rules

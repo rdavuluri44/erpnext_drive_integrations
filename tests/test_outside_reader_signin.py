@@ -38,6 +38,7 @@ def load(name, path):
 
 
 tool, claims = load('outside_reader', FOLDER / 'outside_reader.py'), load('login_claim', ROOT / 'integrations/authentik/login-claim/login_claim.py')
+CODES = {text: code for code, text in tool.TEXTS.items()}      # the tests name the code of what a person reads
 LISTS = json.loads((ROOT / 'integrations/authentik/passkey-providers.json').read_text(encoding='utf-8'))
 HELLO = '08987058-cadc-4b81-b6e1-30de50dcbe96'
 PROMPTS = 'authentik.stages.prompt.models'
@@ -202,7 +203,7 @@ class Authentik(signin.Authentik):
 
     def evaluate(self, text, request):
         said, body = [], ''.join('    ' + line for line in text.splitlines(True))
-        space = {'request': request, 'ak_message': said.append, 'token': request}
+        space = {'request': request, 'ak_message': lambda text: said.append(CODES.get(text, text)), 'token': request}
         exec(compile('def handler(request, ak_message):\n' + body + '\nresult = handler(request, ak_message)', 'policy', 'exec'), space)
         return space['result'], said
 
@@ -232,7 +233,8 @@ class Authentik(signin.Authentik):
                 continue
             stage, person = step.stage, context.get('pending_user')
             if stage in t.Deny:
-                return None, context.get('deny_message', stage.deny_message)
+                text = context.get('deny_message', stage.deny_message)
+                return None, CODES.get(text, text)
             if stage in t.Other:
                 context['pending_user'] = t.User.filter(username=name).first() or t.User.filter(email=name).first()
             elif stage in t.Lead:
@@ -865,7 +867,9 @@ class TheTool(Authentik):
         text = (FOLDER / 'README.md').read_text(encoding='utf-8')
         profile = json.loads(re.search(r'```json\n(.*?)```', text, re.S).group(1))
         tool.checked({**profile, 'public_key': PUBLIC})
-        for code in tool.TEXTS:
+        self.assertEqual(len(CODES), len(tool.TEXTS), 'no two situations read the same')
+        for code, words in tool.TEXTS.items():
+            self.assertNotRegex(words, '_', 'words, no code')
             self.assertIn(f'`{code}`', text)
 
 
