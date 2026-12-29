@@ -413,6 +413,7 @@ function withinThree(tabId) {
 // commit). Kept in memory: the native helper's open port keeps this worker running; the oldest are dropped past 500.
 const shown = new Set();
 chrome.webNavigation.onCommitted.addListener((e) => {
+  faultMoved(e.tabId, e.frameId);              // P198 fault reports: a new page in that frame is no crash
   if (e.frameId === 0) supportGone(e.tabId);   // Get help: a new document in the Desk's tab, whatever its address
   if (e.frameId === 0) overGone(e.tabId);      // 28 December 2026: a popup over the Web window ends with its page
   if (e.frameId === 0 && lastLook && lastLook.tab === e.tabId) lastLook = null;   // P198
@@ -430,7 +431,7 @@ function overGone(tabId) {
   overWaiters.push(() => {});
   port.postMessage({type: 'over', on: false});
 }
-chrome.tabs.onRemoved.addListener((tabId) => { if (lastLook && lastLook.tab === tabId) lastLook = null; supportGone(tabId); overGone(tabId); shown.delete(tabId); backs.delete(tabId); leftAlone.delete(tabId); });
+chrome.tabs.onRemoved.addListener((tabId) => { if (lastLook && lastLook.tab === tabId) lastLook = null; faultTabGone(tabId); supportGone(tabId); overGone(tabId); shown.delete(tabId); backs.delete(tabId); leftAlone.delete(tabId); });
 
 // The Desk's own window: the kiosk's first (its lowest id) ordinary or app window. Pop-ups (print view, sign-in) and
 // later windows are windows the Desk opened.
@@ -840,10 +841,10 @@ function faultMissed(doc) {
 }
 // A page on its way out is no crash (Chromium always has onBeforeNavigate; the tests' small fakes may not).
 if (chrome.webNavigation.onBeforeNavigate) chrome.webNavigation.onBeforeNavigate.addListener((d) => faultMoved(d.tabId, d.frameId));
-chrome.webNavigation.onCommitted.addListener((d) => faultMoved(d.tabId, d.frameId));
-chrome.tabs.onRemoved.addListener((tabId) => {
+// A new page committed, and a tab closed: told from the listeners above (one each, as the tests' fakes keep one).
+function faultTabGone(tabId) {
   for (const [id, doc] of faultDocs) if (doc.tabId === tabId) faultDocs.delete(id);
-});
+}
 async function faultRound() {
   const now = performance.now();
   if (now - faultTicked < FAULT_EVERY - 1000) return;

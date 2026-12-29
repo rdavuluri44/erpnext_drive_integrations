@@ -615,8 +615,12 @@ class Wiring(unittest.TestCase):
         self.assertIn("msg.type !== 'tc-alive'", script)
         background = (EXTENSION / 'background.js').read_text(encoding='utf-8')
         for word in ("what: 'beat'", "what: 'hung'", "what: 'back'", "what: 'crashed'", "what: 'sign_in'",
-                     'FAULT_HUNG = 15000', 'FAULT_EVERY = 5000', 'boxed.has(doc.tabId)'):
+                     'FAULT_HUNG = 15000', 'FAULT_EVERY = 5000', 'boxed.has(doc.tabId)',
+                     '  faultMoved(e.tabId, e.frameId);', 'faultTabGone(tabId);'):
             self.assertIn(word, background)
+        # one listener each for a commit and a closed tab: the older tests' fakes keep only the last one
+        self.assertEqual(background.count('webNavigation.onCommitted.addListener'), 1)
+        self.assertEqual(background.count('tabs.onRemoved.addListener'), 1)
         told = background[background.index('function faultTell'):]
         self.assertNotIn('url:', told.split('\n', 1)[0])
 
