@@ -88,9 +88,10 @@ def route(doctype):
 
 
 # A column added here makes every stored fingerprint another one: such a release brings a patch that writes them anew.
-CHECKED = {'states': ('state', 'doc_status', 'allow_edit', 'update_field', 'update_value', 'evaluate_as_expression'),
+CHECKED = {'states': ('state', 'doc_status', 'allow_edit', 'update_field', 'update_value', 'evaluate_as_expression',
+                      'is_optional_state', 'avoid_status_override', 'message', 'next_action_email_template'),
            'transitions': ('state', 'action', 'next_state', 'allowed', 'allow_self_approval', 'condition', SENDS, WITHDRAWS,
-                           'transition_tasks')}
+                           'transition_tasks', 'send_email_to_creator')}
 
 
 def _plain(value):

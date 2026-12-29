@@ -102,7 +102,8 @@ time. Nothing is ticked by hand. There are no settings: `switch_on` prints numbe
 - **A changed route:** `route_saved` (on every save of a Workflow) opens and closes the alert `approval-route-changed-<type>`; `_hold_route` refuses.
 - **A route that should be on:** `switch_on` keeps a mark for the type (`SHOULD_BE_ON`), `switch_off` removes it. `look` (at every save or deletion of a Workflow, every
   hour, and after a migrate) opens and closes `approval-route-off-<type>`.
-- **A later release:** `make` keeps the fingerprint of what it wrote (`WRITTEN`); `bring_up_to_date` (after every migrate) writes the new route over one that still has it.
+- **A later release:** `make` keeps the fingerprint of what it wrote (`WRITTEN`); `bring_up_to_date` (after every migrate) writes the new route over one that still has it, and
+  gives a route without one its fingerprint when it is the route of the file. An error there goes to the Error Log and never stops the migrate.
 - **Rejecting a claim with an advance:** Frappe HR sets what is granted to 0 and then refuses the advance above it; `OneNotice.validate_total_advance_amount` skips that
   check for a rejected draft.
 - **Switching:** `_whole`: all or nothing, the caches are emptied after the commit and after a rollback, and alerts leave only with the commit.

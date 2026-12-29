@@ -170,6 +170,12 @@ class TheRoute(unittest.TestCase):
             stored = rules.route(doctype)
             stored['states'].reverse()
             self.assertTrue(rules.differences(doctype, stored), 'the first state counts')
+            for table, field in (('states', 'message'), ('states', 'next_action_email_template'), ('states', 'is_optional_state'),
+                                 ('states', 'avoid_status_override'), ('transitions', 'send_email_to_creator')):
+                stored = rules.route(doctype)
+                stored[table][0][field] = 1
+                self.assertTrue(rules.differences(doctype, stored), field)
+                self.assertNotEqual(rules.fingerprint(stored), rules.fingerprint(rules.route(doctype)), field)
 
     def test_a_stored_route_is_known_again_as_what_make_wrote(self):
         stored = rules.route(CLAIM)
@@ -421,6 +427,25 @@ class WhoIsTold(Site):
             self.assertEqual(closed, [], 'saved, not decided')
             events.on_document_update(later(before, workflow_state='Approved'))
         self.assertEqual(closed, [('Purchase Order', 'PO-1')])
+
+    def test_an_update_marks_an_untouched_route_and_never_stops_a_migrate(self):
+        marks, logged, undone, looked = {}, [], [], []
+        stored = {kind.route: Row(rules.route(doctype)) for doctype, kind in rules.KINDS.items()}
+        stored[rules.KINDS[SHIFT].route]['transitions'][0]['condition'] = '1'   # changed by hand, and it has no mark
+        db = types.SimpleNamespace(exists=lambda doctype, name: name in stored, savepoint=lambda name: None, get_global=marks.get,
+                                   set_global=marks.__setitem__, rollback=lambda save_point: undone.append(save_point))
+        with mock.patch.object(fake, 'db', db), mock.patch.object(fake, 'get_doc', lambda doctype, name: stored[name], create=True), \
+                mock.patch.object(fake, 'log_error', lambda title, **k: logged.append(title), create=True), \
+                mock.patch.object(approval_routes, '_fresh', lambda doctype: None), mock.patch.object(approval_routes, 'look', lambda: looked.append(1)):
+            approval_routes.bring_up_to_date()
+            right = {approval_routes.WRITTEN + doctype: rules.fingerprint(rules.route(doctype)) for doctype in (LEAVE, CLAIM)}
+            self.assertEqual((marks, logged, looked), (right, [], [1]))
+            for broken in ('_changed', '_untouched', 'look'):
+                logged.clear(), undone.clear(), looked.clear()
+                with mock.patch.object(approval_routes, broken, mock.Mock(side_effect=ValueError('broken on purpose'))):
+                    approval_routes.bring_up_to_date()
+                times = {'_changed': 3, '_untouched': 1, 'look': 0}[broken]
+                self.assertEqual((len(undone), len(logged), len(looked)), (times, times or 1, int(broken != 'look')), broken)
 
     def test_a_claim_with_an_advance_can_be_rejected(self):
         class Theirs:

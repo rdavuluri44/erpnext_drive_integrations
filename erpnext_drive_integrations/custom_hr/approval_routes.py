@@ -463,16 +463,21 @@ def bring_up_to_date():
     """after_migrate: a release that changes a route in our file changes the stored one too, when nobody else did. One changed by hand
     stays, and the administrators are told. It never stops a migrate."""
     for doctype in rules.KINDS:
-        if not _changed(doctype) or not _untouched(doctype):
-            continue
         frappe.db.savepoint('approval_route')
         try:
-            print(_brought_up(doctype))
+            changed = _changed(doctype)
+            if changed == []:   # also one without a mark: from here on a later release knows it
+                frappe.db.set_global(WRITTEN + doctype, rules.fingerprint(rules.route(doctype)))
+            elif changed and _untouched(doctype):
+                print(_brought_up(doctype))
         except Exception:  # noqa: BLE001
             frappe.db.rollback(save_point='approval_route')
             _fresh(doctype)
             frappe.log_error(title='An approval route was not brought up to date')
-    look()
+    try:
+        look()
+    except Exception:  # noqa: BLE001 - the look of the next hour does it again
+        frappe.log_error(title='The approval routes were not looked at')
 
 
 def check(doctype=None):

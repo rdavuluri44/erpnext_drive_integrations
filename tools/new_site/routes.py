@@ -643,6 +643,16 @@ print("LOOK" + json.dumps(dict(told=seen[1:3], names=len(seen) == 4 and seen[-1]
         check('as an earlier release wrote it: brought up to date, and still on', said == 'Leave Application: brought up to date' and now() == condition and self.is_on(LEAVE), (said, now()))
         check('and the alert closes', 'open' not in [str(each).lower() for each in alert()], alert())
         check('and a leave is approved', self.decide(BOSS, LEAVE, self.ask(LEAVE))['code'] == 'done')
+        mark = 'frappe.db.get_global("approval_route_written:Leave Application")'
+        kept = self.ask_site(mark)
+        self.put('frappe.db.set_global("approval_route_written:Leave Application", None)')
+        lost = self.ask_site(mark)
+        self.command('bring_up_to_date')
+        check('a route without a mark that nobody changed gets it at the update', bool(kept) and not lost and self.ask_site(mark) == kept, (kept, lost))
+        self.put('d = frappe.get_doc("Workflow", "Leave Application approval"); d.states[0].message = "x"; d.save()')
+        check('a message on a state is a change too', [str(each).lower() for each in alert()] == ['open'], alert())
+        self.put('d = frappe.get_doc("Workflow", "Leave Application approval"); d.states[0].message = None; d.save()')
+        check('and closes', 'open' not in [str(each).lower() for each in alert()], alert())
         # Switched off, replaced or deleted beside the command.
         gone = lambda: [str(each).lower() for each in self.ask_site(  # noqa: E731
             'frappe.get_all("System Alert", filters={"alert_key": "custom_hr:approval-route-off-leave-application"}, pluck="status")')]
