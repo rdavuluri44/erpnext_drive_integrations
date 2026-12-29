@@ -232,8 +232,8 @@ Machine settings in the signed thin-client settings (operator):
 - `thinclient-profile-ctl` (root): the offer, the choice, the session log, the personal session, its planned end and
   warning (`tcpersonal.plan`: the ERP's `ends_at`, `end_reason` and `warn_seconds`, kept within 30 to 600 seconds),
   and its wipe. The planned end counts on the steady clock from the server's `now` in the same answer, so setting the
-  PC's date or time does not move it (an ERP without `now`: the PC's clock). Sending the log waits for the ERP outside
-  the service's lock: `status` and `personal-end` (End) are answered while the company's server is slow (review of
+  PC's date or time does not move it (an ERP without `now`: the PC's clock). Sending the log, and the start of a Personal
+  session, wait for the ERP outside the service's lock: `status` and `personal-end` (End) are answered while the company's server is slow (review of
   29 December 2026).
 - `tcsession.py`: the queue. Events wait on TC_DATA (memory when there is none) until the ERP answers; a session id
   makes a resend harmless; sessions left open are ended as `unknown` at the next start.

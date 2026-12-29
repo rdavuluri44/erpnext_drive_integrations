@@ -503,11 +503,14 @@ class Ctl:
             raise CtlError('bad-request', 'profile must be work or personal', 400)
         user = user if isinstance(user, str) and len(user) <= 140 else ''
         if profile == 'personal':
-            # Its start is sent and answered before the browser opens: send_lock first (as in send), so no other send
-            # sends the same events meanwhile.
-            with self.send_lock, self.lock:
-                if sid in self.log_.open:
-                    return {'session_id': sid, 'profile': self.log_.open[sid]['profile']}
+            # Its start is sent and answered before the browser opens. send_lock is held throughout (as in send), so
+            # no other send sends the same events and no second Personal start runs meanwhile; self.lock only while
+            # the state is read or changed, never while the company's server is waited for (review of 29 December
+            # 2026: status and End are answered during that wait).
+            with self.send_lock:
+                with self.lock:
+                    if sid in self.log_.open:
+                        return {'session_id': sid, 'profile': self.log_.open[sid]['profile']}
                 return self._begin_personal(sid, ticket, user)
         with self.lock:
             if sid in self.log_.open:
@@ -524,6 +527,8 @@ class Ctl:
         return {'session_id': sid, 'profile': 'work'}
 
     def _begin_personal(self, sid, ticket, user):
+        """Called with send_lock held and self.lock not held: the offer and the start are asked of the company's
+        server outside self.lock."""
         if not self.offered_now():
             self.refresh_offer()
             if not self.offered_now():
@@ -532,30 +537,35 @@ class Ctl:
                 until = self.offered.get('until')
                 closed = bool(self.offered.get('personal')) and until is not None and self.clock() >= until
                 raise CtlError('not-offered', TEXT_CLOSED if closed else TEXT_OFF, 409)
-        if self.personal:
-            raise CtlError('busy', 'a personal session is already open', 409)
-        if not getattr(self.window, 'supports_web', False):
-            raise CtlError('not-available', 'this image cannot show the personal profile', 409)
-        for other in list(self.log_.open):
-            self.log_.end(other, 'unknown')
-        self.log_.begin(sid, ticket, 'personal', user)
-        self.next_id = tcsession.new_id()
-        self.chosen = 'work'
-        _sent, policies = self.log_.send(self.post)
-        policy = policies.get(sid)
-        if policy is None:
-            # The company's server did not take the start: Personal never opens without its word.
-            self.log_.end(sid, 'unknown')
-            raise CtlError('no-answer', "the company's server did not answer; try again", 503)
-        if policy.get('allowed') is False:
-            self.log_.end(sid, 'sign-out')
-            raise CtlError('not-allowed', TEXT_NOT_YOURS, 403)
-        try:
-            self._prepare(sid, policy)
-        except CtlError:
-            self.log_.end(sid, 'unknown')
-            raise
-        return {'session_id': sid, 'profile': 'personal'}
+        with self.lock:
+            if self.personal:
+                raise CtlError('busy', 'a personal session is already open', 409)
+            if not getattr(self.window, 'supports_web', False):
+                raise CtlError('not-available', 'this image cannot show the personal profile', 409)
+            for other in list(self.log_.open):
+                self.log_.end(other, 'unknown')
+            self.log_.begin(sid, ticket, 'personal', user)
+            self.next_id = tcsession.new_id()
+            self.chosen = 'work'
+        _sent, policies = self.log_.send(self.post, self.lock)
+        with self.lock:
+            policy = policies.get(sid)
+            if sid not in self.log_.open:
+                # ended while its start was being sent (a Work sign-in or a kiosk start meanwhile): it never opens
+                raise CtlError('busy', 'the session ended while it was starting', 409)
+            if policy is None:
+                # The company's server did not take the start: Personal never opens without its word.
+                self.log_.end(sid, 'unknown')
+                raise CtlError('no-answer', "the company's server did not answer; try again", 503)
+            if policy.get('allowed') is False:
+                self.log_.end(sid, 'sign-out')
+                raise CtlError('not-allowed', TEXT_NOT_YOURS, 403)
+            try:
+                self._prepare(sid, policy)
+            except CtlError:
+                self.log_.end(sid, 'unknown')
+                raise
+            return {'session_id': sid, 'profile': 'personal'}
 
     def _prepare(self, sid, policy):
         p = personal_settings(self.settings_path)

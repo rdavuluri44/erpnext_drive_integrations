@@ -774,6 +774,38 @@ class PersonalSessions(CtlCase):
         self.assertTrue(self.log.stuck)                                  # tried again later, nothing lost
         self.assertEqual([e['kind'] for e in self.log.queue][:1], ['beat'])
 
+    def test_status_is_answered_while_the_start_is_sent(self):
+        # The start of a Personal session waits for the company's server outside the lock too: the status (End, the
+        # start page) is answered meanwhile, and the session opens on the answer.
+        self.answers[SID] = {'allowed': True, 'idle_minutes': 10, 'ends_at': None, 'extensions_allowed': [],
+                             'extensions_blocked': []}
+        self.ctl.spawn = lambda call: threading.Thread(target=call, daemon=True).start()
+        entered, release = threading.Event(), threading.Event()
+        plain = self.ctl.post
+
+        def slow(event):
+            if event['kind'] == 'start':
+                entered.set()
+                release.wait(5)
+            return plain(event)
+        self.ctl.post = slow
+        self.ctl.choose('personal')
+        got = []
+        starter = threading.Thread(target=lambda: got.append(self.ctl.begin(SID, TICKET, 'personal', 'a@example.com')),
+                                   daemon=True)
+        starter.start()
+        self.assertTrue(entered.wait(2))
+        answers = []
+        asker = threading.Thread(target=lambda: answers.append(self.ctl.status()), daemon=True)
+        asker.start()
+        asker.join(1)
+        self.assertEqual(len(answers), 1, 'the status waited for the start to be sent')
+        self.assertIsNone(answers[0]['personal'])
+        release.set()
+        starter.join(5)
+        self.assertEqual(got, [{'session_id': SID, 'profile': 'personal'}])
+        self.assertIsNotNone(self.ctl.status()['personal'])
+
     def test_the_plan_from_an_answer(self):
         self.assertEqual(tcpersonal.plan({'ends_at': 50}), (50, 'restricted-hours', 300))
         self.assertEqual(tcpersonal.plan({'ends_at': 50, 'end_reason': 'short-session'}), (50, 'short-session', 60))
