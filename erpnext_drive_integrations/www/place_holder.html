@@ -1328,6 +1328,7 @@ const wcFilesKept=new Map();let wcOpen=false,wcShown=false;
 const wcHost=async(path,init)=>{const [at,query]=path.split('?'),body=(init||{}).body,json=x=>({json:async()=>x}),did=async a=>{const r=await a;if(r&&r.ok===false)throw new Error('');return json({ok:true});};
 if(at==='/web/status')return json({available:true,open:wcOpen,shown:wcShown,sites:webSites,unsaved:[...wcFilesKept.values()].map(f=>({id:f.id,name:f.name,size:f.size}))});
 if(at==='/web/show'){const site=JSON.parse(body||'{}').site;if(!wcWeb)throw new Error('');if(wcShown&&!site)return json({ok:true});const was=[wcOpen,wcShown];wcOpen=wcShown=true;try{return await did(site?wcWeb.open(site):wcWeb.show());}catch(e){/* refused: it is as it was */[wcOpen,wcShown]=was;throw e;}}
+if(at==='/web/top')return json({ok:true});/* the program measures the row itself (wc-bar) */
 if(at==='/web/hide'){wcShown=false;return did(wcWeb&&wcWeb.hide());}
 if(at==='/web/downloads')return json([...wcFilesKept.values()].map(f=>({id:f.id,name:f.name,size:f.size})));
 if(at==='/web/delete-unsaved'){for(const id of wcFilesKept.keys())notices.drop('save:'+id);wcFilesKept.clear();return json({ok:true});}
@@ -1499,6 +1500,13 @@ if(window.desktopClient)webForSwitch.leave=webForSwitch.hide;
 button.addEventListener('click',e=>{if(!current){e.stopImmediatePropagation();void openWeb('');}},true);
 new MutationObserver(()=>place()).observe(document.body,{subtree:true,attributes:true,attributeFilter:['hidden','open']});
 addEventListener('resize',()=>{if(sent)place(true);});
+/* The thin client hears the height of this row also while its Browser is not shown (POST /web/top): once with the token, then at each
+   change, at most one a second and never the same number twice. No connection: again after five seconds. Any answer but a yes (an older
+   image does not know the call): never again in this page, and nothing is said. It shows, hides and starts nothing. */
+if(thinClient&&!wc){let told=0,next=0,timer=0,busy=false,off=false;const tellTop=()=>{if(off||busy||timer||!window.thinclientWebToken)return;const top=barTop();if(top===told||top<24||top>400)return;
+const now=performance.now();if(now<next){timer=setTimeout(()=>{timer=0;tellTop();},Math.ceil(next-now));return;}busy=true;next=now+1000;
+void post('/web/top',{top}).then(()=>{told=top;},e=>{if(e instanceof TypeError)next=performance.now()+5000;else off=true;}).finally(()=>{busy=false;tellTop();});};
+addEventListener('resize',tellTop);addEventListener('thinclient-web-token',tellTop);if(window.ResizeObserver)new ResizeObserver(tellTop).observe($('ph-top'),{box:'border-box'});tellTop();}
 button.addEventListener('click',()=>{if(menu.hidden)return;const r=button.getBoundingClientRect();menu.style.right='auto';menu.style.left=Math.max(8,Math.min(r.left,innerWidth-menu.offsetWidth-8))+'px';paintMenu();void Promise.resolve(wc&&loadSites()).then(look).then(paintMenu);});
 el('ph-web-add').addEventListener('click',()=>{closePops();openPicker();});
 /* "Add a file from Drive": the person's spaces, then folders, then a file; its bytes go to the web browser's
