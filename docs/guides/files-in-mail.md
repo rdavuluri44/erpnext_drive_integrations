@@ -165,14 +165,20 @@ When mails wait, follow [Mails with files are waiting](../sop/mail-files-waiting
 On a throwaway mail server of the pinned version, with made-up mails and this filter, this set-up tool and the ERP's
 code on a small stand-in database (29 December 2026):
 
-- Files of arriving mails become links, up to 60 parts and with a file of 12 MB (5 seconds); a mail with 61 parts stays
+- Files of arriving mails become links, up to 60 parts and with a file of 12 MB (4 to 5 seconds); a mail with 61 parts stays
   whole. The opened files are the sent ones. The archive's copy is the original byte for byte.
 - Real PGP and S/MIME mails, signed and encrypted, arrive unchanged; both signatures are still good.
 - Links are put into a mail that leaves, our server's own signature (DKIM) on it is good. Of three hand-overs of one
   mail the archive has one copy, with the first recipient's link.
 - An attached file and an inside link are refused for an outsider and pass to a colleague; the ERP then says "not sent"
   and "sent" rightly.
-- With the filter stopped the sender gets 451 after 23 seconds; `pass-whole` lets the mail through whole, `back` ends it.
+- With the filter stopped the sender gets 451 after 14 to 23 seconds; `pass-whole` lets the mail through whole, `back` ends it.
+- Under load: twelve senders of hostile mails for 60 seconds, the filter with one processor and 1 GB, all switches on, the
+  mail server's own limits per sender switched off. The slowest ordinary mail waited 2.2 seconds arriving and 2.1 seconds
+  leaving; the slowest arriving mail with a file 20.5 seconds, because it passes whole when no place is free for 20 seconds.
+  Without the filter the slowest was about 2.3 seconds. No mail was stuck; the filter used at most 347 MB.
+- With every switch off the mail server showed the filter no mail, and an ordinary mail took 0.01 seconds.
 
 Not tried yet: an infected file with the real virus scanner (a stand-in answered in its place), the order of the two
-filters with the real one, the real ERP with its database, and the webmail and phone app as senders.
+filters with the real one, the real ERP with its database and its Error Log, the limit per hour under
+load, and the webmail and phone app as senders.
