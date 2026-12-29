@@ -18825,6 +18825,8 @@ AI-assisted by Claude Code.
 - **Entering on the phone is behind the owner's own setting, no by default** (`attendance_closing_on_phone`): on 1 December 2026 the owner decided that HR records a day in the Attendance
   screen of the computer. The phone shows the list. **Open, the owner decides** whether HR may enter it there too.
 - **Whole days and one row per person:** where a team changed site during the day, the site at the first shift's start counts. Alternative: a row per site; the same person would be missing twice.
+- **Who checks themselves in counts by the member list as it stood when the shift began,** read from the site's change history. Alternative: the list as it is when the day is
+  closed; taking somebody off in the evening would drop their day without a word.
 - **Where:** guide `docs/guides/field-attendance.md` ("The daily attendance closing"); SOP `docs/sop/daily-attendance-closing.md`; code `custom_hr/attendance_closing.py`,
   `custom_hr/closing_rules.py`, `custom_hr/page/attendance_closing`, `custom_hr/service.py`, `custom_hr/guards.py`, `custom_hr/setup.py`; calls in `custom_hr/API.md`; settings in
   `custom_hr/README.md`; register HRMS-14; tests `tests/test_attendance_closing.py`, `tools/new_site/closing.py`. AI-assisted by Claude Code.

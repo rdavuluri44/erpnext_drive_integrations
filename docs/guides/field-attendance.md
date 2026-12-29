@@ -373,13 +373,17 @@ the online face checks went, by day and site or one failed check at a time:
 - **Who and why stay on record:** the Attendance carries "Entered by HR" and "Reason of HR", which nobody can set by hand and only HR can read, so payroll and the HR Head
   can list and count such days per HR person.
 - **HR may put its own entry right until payroll is done;** the earlier Attendance is cancelled, never deleted. After payroll nothing changes.
+  If an attendance request approved later changes that day, the day counts as changed by it, but the Attendance still shows HR's name and reason.
 - **One row per person and day,** for the one site where their team belonged when that site's first shift began.
 - **On Leave always goes through a leave** (owner, 22 December 2026): balance and approver count as everywhere. An HR person who is the worker's
   only leave approver cannot ask for it.
 - **A closed day is looked at again** for 31 days, once a day, and at once after a cancelled leave or attendance: a leave cancelled later, a person or a team
-  entered late. Who has nothing then is added, and HR is told. Days already paid are not added.
-- **A site that is switched off** still gets the list of its days until then; the HR Head enters them. Who belongs to a site's staff is read as it is when the list is
-  made: somebody taken off the member list before that is not listed, so take people off the day after their last one.
+  entered late. Who has nothing then is added, and HR is told. Days already paid are not added, nor the days before
+  somebody's first team or place on a member list, or before a promoter's exemption ended. New people (record made since, or joined in the month before) count from their joining date.
+  An exception: a worker who never had a team and whose leave is cancelled later is not added.
+- **A site that is switched off** still gets the list of its days until then (the day comes from its change history); the HR Head enters them.
+- **Who checks themselves in** is listed by the site's member list as it stood when the site's first shift began, read from the site's change history. Taken off later that
+  day: still listed. Put on later: from the next day. A person whose employee record was made since is listed by the list as it is now.
 - **Days older than 31 days with payroll done** leave the open list, which says how many; they are found with "Missing".
 - **A list that is not made** three hours after its time is told to the administrators.
 - **From the day it is switched on:** days before are never listed. Switched off, the lists stay readable. A run missed while the server was

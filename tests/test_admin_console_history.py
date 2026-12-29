@@ -409,6 +409,7 @@ class Gaps(unittest.TestCase):
         'Archived File', 'Archive Request',  # P397: written by the archive only
         'Admin Record Line', 'Admin Record State',  # P398: the record of what administrators do, chained and sealed itself
         'Outside Access Event', 'Outside Access Person', 'Outside Access Project',  # P409: written by the server only; the first is the trail itself
+        'Field Missing Attendance',  # P416: written by the server only; the Activity Log has each act, a version would show HR's reason
         'Outside Access Browser',  # P415: written by the server only
         'Outside Access Note',  # P414: the reader's own words, encrypted; nobody of the company reads them
         'Owner Record',  # P398: one sealed text; every change of it is a line in the Activity Log

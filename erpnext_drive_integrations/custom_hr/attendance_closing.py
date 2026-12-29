@@ -16,6 +16,7 @@ Refusal codes: `not_allowed`, `day_invalid`, `state_unknown`, `paging_invalid`, 
 `leave_type_needed`, `leave_type_not_used`, `reason_needed`, `reason_too_long`, `attendance_exists`, `nothing_to_do`,
 `you_are_their_approver`, `refused`."""
 import datetime
+import json
 
 import frappe
 from frappe.utils import cint, get_datetime, getdate, now_datetime
@@ -28,7 +29,7 @@ ENTRY, CAPTURE, ATTENDANCE, LEAVE, SITE = ('Field Attendance Entry', 'Field Face
                                            'Leave Application', 'Field Site')
 REQUEST = 'Attendance Request'
 UNREADABLE = (TypeError, ValueError, KeyError, AttributeError)   # one bad record: never the whole list
-LOOKED = 'attendance_closing_looked'   # the day the closed days were last looked at again
+LOOKED = 'attendance_closing_looked'   # the day the closed days were last looked at again; `day|how far` while under way
 TOLD = 'attendance_closing_late_told'  # the administrators were told that lists are not made
 SINCE = 'attendance_closing_since'   # the moment the closing was last switched on (Frappe's default values)
 FAILED = 'Attendance closing: a step was left out'
@@ -302,6 +303,7 @@ def _finish(rows, user, hr_at):
     records = {row['name']: row for row in frappe.get_all('Employee', filters={'name': ['in', people]}, fields=[
         'name', 'status', 'date_of_joining', 'relieving_date', 'user_id'], limit=0)}
     marked, allowed = _marks_somebody(user, [row['day'] for row in rows]), _allowed_here()
+    of_hr, places = _hr_people(people) if hr_at is None or hr_at else {}, {}
     late = [row['_row']['late_entry'] for row in rows if row['late_mark']]
     entries = {row['name']: row for row in frappe.get_all(ENTRY, filters={'name': ['in', late]}, fields=[
         'name', 'attendance_status', 'captured_at', 'captured_by'], limit=0)} if late else {}
@@ -310,9 +312,9 @@ def _finish(rows, user, hr_at):
         row.pop('closed_at')
         hr, by_hr = _in(hr_at, row['site']), now['settled_by'] == rules.BY_HR
         ask = hr and (now['state'] == rules.MISSING or by_hr)
-        own = _another_hr(user, row['site'], (records.get(row['employee']) or {}).get('user_id'), bool(
+        own = _another_hr(user, row['site'], of_hr.get(row['employee']), bool(
             row['employee'] in mine or kept.get('supervisor') == user
-            or (marked and attendance_exception._own_mark(row['employee'], day, user)))) if ask else None
+            or (marked and attendance_exception._own_mark(row['employee'], day, user))), places) if ask else None
         why = rules.why_not(now, hr, allowed, _employed(records.get(row['employee']), day), own,
                             ask and hr_writes.payroll_done(row['employee'], day))
         entry = entries.get(kept.get('late_entry')) or {}
@@ -327,16 +329,30 @@ def _finish(rows, user, hr_at):
     return rows
 
 
-def _another_hr(user, site, belongs_to, mine):
-    """`closing_rules.another_hr` for this site: the HR Heads and its HR Execs, without the project managers."""
+def _hr_people(employees):
+    """employee -> their user, for the records of HR people under any account of theirs (`same_human`); an HR Head's
+    account counts first."""
+    from erpnext_drive_integrations.custom_hr import teams, work_from_home
+    from erpnext_drive_integrations.custom_hr.access import HR_ROLES
+    users = set(frappe.get_all('Has Role', filters={'parenttype': 'User', 'role': ['in', sorted(HR_ROLES)]}, pluck='parent',
+                               limit=0)) - {'Administrator', 'Guest'}
+    users = frappe.get_all('User', filters={'name': ['in', sorted(users)], 'enabled': 1}, pluck='name', limit=0) if users else []
+    heads, out = set(teams.hr_heads()), {}
+    for person in sorted(users, key=lambda each: (each in heads, each)):
+        out.update(dict.fromkeys(work_from_home.own_among(person, employees), person))
+    return out
+
+
+def _another_hr(user, site, hr_person, mine, places):
+    """`closing_rules.another_hr` for this site: the HR Heads and its HR Execs, without the project managers. `places`
+    keeps them for the next row of the same site."""
     from erpnext_drive_integrations.custom_hr import teams
-    from erpnext_drive_integrations.custom_hr.access import HR_ROLES, holds_role
-    hr_person = belongs_to if belongs_to and any(holds_role(belongs_to, role) for role in HR_ROLES) else None
     if not mine and not hr_person:
         return None
-    heads = {head for head in teams.hr_heads() if _in(_place(head)[1], site)}
-    execs = {each for each in attendance_exception._hr_execs(site) if _in(_place(each)[1], site)}
-    return rules.another_hr(user, mine, hr_person, heads, heads | execs)
+    if site not in places:
+        heads = {head for head in teams.hr_heads() if _in(_place(head)[1], site)}
+        places[site] = heads, heads | {each for each in attendance_exception._hr_execs(site) if _in(_place(each)[1], site)}
+    return rules.another_hr(user, mine, hr_person, *places[site])
 
 
 def _employed(record, day):
@@ -415,8 +431,8 @@ def enter(name, status=None, reason=None, revision=None, leave_type=None):
     now = _days_now([row.as_dict()], locked=True)[(employee, day)]
     record = frappe.db.get_value('Employee', employee, ['status', 'company', 'date_of_joining', 'relieving_date', 'user_id'],
                                  as_dict=True)
-    own = _another_hr(user, row.site, (record or {}).get('user_id'), bool(
-        hr_writes.own(employee, user) or row.supervisor == user or attendance_exception._own_mark(employee, day, user)))
+    own = _another_hr(user, row.site, _hr_people([employee]).get(employee), bool(
+        hr_writes.own(employee, user) or row.supervisor == user or attendance_exception._own_mark(employee, day, user)), {})
     _refuse(rules.why_not(now, True, True, _employed(record, day), own,
                           hr_writes.payroll_done(employee, day, locked=True)))
     if now['settled_by'] == rules.BY_HR and now['status'] == status:
@@ -639,20 +655,24 @@ def run():
     fine = _saved(lambda: known.update(_known())) and _saved(lambda: late.extend(_close_all(now, since, known)))
     _saved(lambda: _not_made(late if fine else None))
     recent = getdate(now) - datetime.timedelta(days=rules.SETTLED_DAYS)
-    daily = frappe.db.get_default(LOOKED) != str(getdate(now))
-    if daily and known:
-        for day in sorted({getdate(row['attendance_date']) for row in frappe.get_all(CLOSING, filters={
-                'attendance_date': ['>=', max(recent, getdate(since))]}, fields=['attendance_date'], limit=0)}):
-            _saved(lambda: _add_later(day, now, known))  # noqa: B023
+    today, (looked, _bar, reached) = str(getdate(now)), (frappe.db.get_default(LOOKED) or '').partition('|')
+    daily = looked != today or bool(reached)
     # The open rows of the last month; once a day all of them.
     rows, where = {}, {'state': OPEN} if daily else {'state': OPEN, 'attendance_date': ['>=', recent]}
     for row in frappe.get_all(DOCTYPE, filters=where, fields=FIELDS, limit=0):
         rows.setdefault(row['site'], []).append(row)
     for there in rows.values():
         _saved(lambda: _look_again(there, paid=daily))  # noqa: B023
-    if daily:
-        frappe.db.set_default(LOOKED, str(getdate(now)))
-    _saved(lambda: _tell_heads(now))
+    _saved(lambda: _tell_heads(now))   # before the long look, so nothing in it keeps the HR Heads waiting
+    if not daily or not known:
+        return
+    for day in sorted({getdate(row['attendance_date']) for row in frappe.get_all(CLOSING, filters={
+            'attendance_date': ['>=', max(recent, getdate(since))]}, fields=['attendance_date'], limit=0)}):
+        if looked == today and str(day) <= reached:
+            continue   # a run that was stopped goes on where it was
+        _saved(lambda: _add_later(day, now, known))  # noqa: B023
+        _saved(lambda: frappe.db.set_default(LOOKED, f'{today}|{day}'))  # noqa: B023
+    _saved(lambda: frappe.db.set_default(LOOKED, today))
 
 
 def _saved(step):
@@ -680,10 +700,12 @@ def _not_made(late):
 def _known(employee=None):
     """Everything a day's list is made from, read once: the sites with their shifts, the teams with their history, the
     members of each site and the staff records (`employee`: one person's)."""
-    out = dict(sites={}, shifts={}, broken=set(), history={}, supervisors={}, members={}, staff=[])
+    from erpnext_drive_integrations.custom_hr import ownership, presence, teams, work_from_home
+    out = dict(sites={}, shifts={}, broken=set(), history={}, supervisors={}, members={}, asked={}, exempt={}, owners=set())
     for row in frappe.get_all(SITE, fields=['name', 'site_name', 'day_shift', 'night_shift', 'creation', 'enabled',
                                             'modified'], limit=0):
         out['sites'][row['name']] = row
+        row['off'] = None if cint(row['enabled']) else _off_day(row['name'], row['modified'])
         try:
             out['shifts'][row['name']] = service._site_shift_times(row)
         except (*UNREADABLE, frappe.ValidationError):
@@ -696,19 +718,25 @@ def _known(employee=None):
                                                                               'effective_at'], limit=0):
         out['supervisors'][row['employee']] = row['supervisor']
         out['history'].setdefault(row['employee'], []).append((row['effective_at'], row['site']))
-    for row in frappe.get_all('Field Site Member', filters={'parenttype': SITE, 'enabled': 1}, fields=['parent', 'user'],
+    for row in frappe.get_all('Field Site Member', filters={'parenttype': SITE}, fields=['name', 'parent', 'user', 'enabled'],
                               limit=0):
-        out['members'].setdefault(row['user'], set()).add(row['parent'])
+        out['members'].setdefault(row['parent'], {})[row['name']] = (row['user'], row['enabled'])
+    for row in frappe.get_all(teams.REQUEST, filters=who, fields=['employee', 'creation'], order_by='creation desc', limit=0):
+        out['asked'][row['employee']] = get_datetime(row['creation'])   # the first one stays
+    for row in frappe.get_all(presence.EXEMPTION, fields=['user', 'exempt', 'modified'], order_by='exempt asc', limit=0):
+        out['exempt'][row['user']] = None if cint(row['exempt']) else getdate(row['modified'])   # None: still exempt
     out['staff'] = frappe.get_all('Employee', filters={'status': ['in', ['Active', 'Left']],
                                                        **({'name': employee} if employee else {})}, fields=[
-        'name', 'employee_name', 'status', 'date_of_joining', 'relieving_date', 'user_id',
+        'name', 'employee_name', 'status', 'date_of_joining', 'relieving_date', 'user_id', 'creation',
         'custom_field_attendance_required', 'custom_field_initial_site'], limit=0)
+    for user in ownership.users():
+        out['owners'] |= set(work_from_home.own_among(user, [row['name'] for row in out['staff']]))
     return out
 
 
 def _open_that_day(site, day):
     """A site switched off since still closes its days until then: people worked there."""
-    return bool(site) and bool(cint(site['enabled']) or day <= getdate(site['modified']))
+    return bool(site) and bool(cint(site['enabled']) or day <= site['off'])
 
 
 def _close_all(now, since, known):
@@ -739,29 +767,88 @@ def _close_all(now, since, known):
     return late
 
 
-def _people(day, known):
+def _changes(known, oldest):
+    """The saved versions that touch a member list since `oldest`, the newest first: read once for all days of a run."""
+    if not known.get('changes') or known['changes'][0] > oldest:
+        found = []
+        for row in frappe.get_all('Version', filters={'ref_doctype': SITE, 'creation': ['>', oldest],
+                                                      'data': ['like', '%"members"%']},
+                                  fields=['docname', 'creation', 'data'], order_by='creation desc', limit=0):
+            try:
+                data = json.loads(row['data'])
+            except (TypeError, ValueError):
+                data = None
+            found.append((row['docname'], get_datetime(row['creation']), data))
+        known['changes'] = (oldest, found)
+    return known['changes'][1]
+
+
+def _members(day, known, starts):
+    """(who was on each site's member list when its first shift of that day began, by user; who is on it now). From the
+    site's own change history, so taking somebody off the list later takes no day away unseen."""
+    midnight, then, today = get_datetime(day), {}, {}
+    began = {site: starts.get(site) or midnight for site in known['sites']}
+    changes = _changes(known, min(began.values())) if began else []
+    for site in began:
+        rows = known['members'].get(site, {})
+        since = [data for name, at, data in changes if name == site and at > began[site]]
+        try:
+            before = rules.members_then(rows, since, lambda user: bool(frappe.db.exists('User', user)))
+        except UNREADABLE:   # one history that cannot be read: never the other sites' lists
+            frappe.log_error(title=FAILED)
+            before = rules.members_any(rows, since)
+        for out, users in ((then, before), (today, rules.members_then(rows, ()))):
+            for user in users:
+                out.setdefault(user, set()).add(site)
+    return then, today
+
+
+def _off_day(name, modified):
+    """The day a site was switched off, from its change history; without one, its last change."""
+    for row in frappe.get_all('Version', filters={'ref_doctype': SITE, 'docname': name, 'data': ['like', '%"enabled"%']},
+                              fields=['creation', 'data'], order_by='creation desc', limit=0):
+        try:
+            if any(each[0] == 'enabled' and not int(each[2] or 0) for each in json.loads(row['data']).get('changed') or ()):
+                return getdate(row['creation'])
+        except (*UNREADABLE, IndexError):
+            continue
+    return getdate(modified)
+
+
+def _people(day, known, later=False):
     """Everybody who should have worked that day, with the one site it counts for: field workers by their team (or the
-    first site on their record until it is approved), and those who check themselves in by their site's member list, as it
-    is now. Not the owner, nor a promoter who needs no check-in. A record that cannot be read puts its person on the
-    list: nobody is left out unseen."""
-    from erpnext_drive_integrations.custom_hr import hr_writes, ownership, presence
-    history, members, owners, out = known['history'], known['members'], ownership.users(), {}
+    first site on their record until it is approved), and those who check themselves in by their site's member list as
+    it stood when the first shift began (as it is now for a person entered since). Not the owner, nor a promoter who
+    needs no check-in. A record that cannot be read puts its person on the list: nobody is left out unseen. `later`: a
+    day that is closed already, where nobody is listed for the time before they came under the closing."""
+    history, out = known['history'], {}
     starts = {name: rules.day_starts(day, times) for name, times in known['shifts'].items()}
+    then, today = _members(day, known, starts)
     for row in known['staff']:
         name, user, site = row['name'], row.get('user_id'), row.get('custom_field_initial_site')
         try:
             if not _employed(row, day):
                 continue
+            new = rules.new_then(day, get_datetime(row['creation']),
+                                 getdate(row['date_of_joining']) if row.get('date_of_joining') else None)
             if name in history or cint(row.get('custom_field_attendance_required')):
+                came = [get_datetime(at) for at, _site in history.get(name, ()) if at]
+                came += [known['asked'][name]] if name in known['asked'] else []
+                if later and not new and not (came and min(came).date() <= day):
+                    continue
                 site = rules.site_on(day, [(get_datetime(at), where) for at, where in history.get(name, ())], starts, site)
-            elif user in members and not presence.exempt(user):
-                there = {each for each in members[user] if _open_that_day(known['sites'].get(each), day)}
+            elif user in then or user in today:
+                ended = known['exempt'].get(user, day)
+                if ended is None or (later and ended > day):
+                    continue
+                there = then.get(user, set()) | (today.get(user, set()) if new else set())
+                there = {each for each in there if _open_that_day(known['sites'].get(each), day)}
                 if not there:
                     continue
                 site = _member_site(name, there, day)
             else:
                 continue
-            if owners and hr_writes.owners_record(name):
+            if name in known['owners']:
                 continue
         except UNREADABLE:
             frappe.log_error(title=FAILED)
@@ -822,7 +909,9 @@ def _add_later(day, now, known):
         'name', 'site'], limit=0)}
     there = set(frappe.get_all(DOCTYPE, filters={'attendance_date': day}, pluck='employee', limit=0))
     people = {}
-    for person in _people(day, known).values():
+    for person in _people(day, known, later=True).values():
+        if person['site'] and getdate(known['sites'][person['site']]['creation']) > day:
+            person['site'] = None   # made since: it never closes that day itself
         if person['employee'] not in there and person['site'] in closed:
             people.setdefault(person['site'], []).append(person)
     for site, missing in people.items():

@@ -80,6 +80,45 @@ def head_told_from(day, made_at, hour):
 
 # ---------- whose site ----------
 
+def members_then(rows, changes, is_user=lambda user: True):
+    """Who stood on a site's member list at an earlier moment: `rows` (row's name -> user, enabled) as they are now, taken
+    back through the site's change history since then (`changes`: Frappe's saved versions, the newest first). An old name that is no user
+    (`is_user`) leaves the row its present one."""
+    rows = dict(rows)
+    for data in changes:
+        pairs = lambda key: [each for each in data.get(key) or () if each and each[0] == 'members']  # noqa: B023
+        for _table, row in pairs('added'):
+            rows.pop(row.get('name'), None)
+        for _table, row in pairs('removed'):
+            rows[row.get('name')] = (row.get('user'), row.get('enabled'))
+        for _table, _place, name, parts in pairs('row_changed'):
+            before = {field: old for field, old, _new in parts}
+            if name in rows:
+                user, enabled = rows[name]
+                old = before.get('user', user)
+                rows[name] = (old if is_user(old) else user, before.get('enabled', enabled))
+    return {user for user, enabled in rows.values() if user and int(enabled or 0)}
+
+
+def members_any(rows, changes):
+    """For a history that cannot be read back: who is on the list now, and everybody its readable part puts on or takes
+    off. Rather one name too many than somebody lost."""
+    out = {user for user, enabled in rows.values() if user and enabled}
+    for data in changes:
+        for key in ('added', 'removed'):
+            for each in (data.get(key) if isinstance(data, dict) else None) or ():
+                row = each[1] if isinstance(each, (list, tuple)) and len(each) == 2 and each[0] == 'members' else None
+                if isinstance(row, dict) and isinstance(row.get('user'), str) and row['user']:
+                    out.add(row['user'])
+    return out
+
+
+def new_then(day, made, joined):
+    """Whether somebody was new at that day: the employee record was made on it or later, or they joined in the month
+    before it. Their team or their place on the member list may then have been entered late."""
+    return made.date() >= day or bool(joined and joined >= day - timedelta(days=SETTLED_DAYS))
+
+
 def site_on(day, history, starts, named=None):
     """The one site a person's day counts for: the one they were assigned to when that site's first shift of the day
     began; at a site without a shift, the last one of the day. Without a team that day: `named`, the first site on

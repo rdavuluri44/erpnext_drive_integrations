@@ -51,5 +51,7 @@ The Attendance keeps who entered it and the reason; the row keeps when it was li
 - **A person is listed on every day off:** their holiday list is missing. Set it on the company or the employee; the administrators are told too.
 - **A person is listed who does not work at the site:** their team or the site's member list is wrong
   ([teams](field-teams.md), [field project setup](field-project-setup.md)). Correct it; the day itself is still entered.
+- **Somebody worked before they were put on the site's member list:** those days are not listed. Put people on the list before their first day; else HR records
+  the days in the Attendance screen.
 - **Somebody is listed every day although they work:** they have two employee records. Set the wrong one to Left.
 - **No list came:** ask the administrator to check that `attendance_closing` is yes in Phone App Settings and that the background jobs run.

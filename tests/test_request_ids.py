@@ -753,6 +753,9 @@ class Review(unittest.TestCase):
         jobs |= {('request_log.py', 'lost')}
         # P360: the minute scheduler's look at app passwords: each part is kept by itself, so one that fails takes no alert with it; never whitelisted.
         jobs |= {('app_passwords.py', '_keep')}
+        # P416: the fifteen-minute job of the daily closing keeps each site and day by itself (`run`, and `look_at`, queued after the commit of
+        # the cancel it follows); never whitelisted, never a request.
+        jobs |= {('attendance_closing.py', '_saved')}
         # P411: after the rollback of an unblock nothing of it is left; what is written then (an alert, whom it is about) is its own. And the
         # five-minute job for the keys of blocked people.
         jobs |= {('admin_tools.py', '_close_again'), ('admin_tools.py', 'close_blocked_keys')}

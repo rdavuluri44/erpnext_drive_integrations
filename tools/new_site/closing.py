@@ -18,11 +18,11 @@ from makers import SITE, Desk, Refused
 PORTS = {'phone': 8006, 'computer': 8007, 'broken': 8008}
 API = 'erpnext_drive_integrations.custom_hr.api.'
 # hra: HR Exec of site A. hrn: of site N. both: HR Exec of A and project manager of N. head: HR Head. pm: project manager of A. sup: supervisor.
-SUP, PM, PMN, HRA, HRN, BOTH, HEAD, HEAD2, NOBODY, ADMIN = (f'{each}.c@example.com' for each in (
-    'sup', 'pm', 'pmn', 'hra', 'hrn', 'both', 'head', 'headtwo', 'nobody', 'admin'))
+SUP, PM, PMN, HRA, HRN, BOTH, HEAD, HEAD2, NOBODY, ADMIN, OFF, ON = (f'{each}.c@example.com' for each in (
+    'sup', 'pm', 'pmn', 'hra', 'hrn', 'both', 'head', 'headtwo', 'nobody', 'admin', 'takenoff', 'puton'))
 PEOPLE = {SUP: ['Field Supervisor'], PM: ['Field Attendance Approver'], PMN: ['Field Attendance Approver'], HRA: ['HR User'], HRN: ['HR User'],
           BOTH: ['HR User', 'Field Attendance Approver'], HEAD: ['HR Manager', 'HR User'], HEAD2: ['HR Manager', 'HR User'], NOBODY: ['Employee'],
-          ADMIN: ['System Manager']}
+          ADMIN: ['System Manager'], OFF: ['Employee'], ON: ['Employee']}
 WORKERS = ('missing', 'half', 'absent', 'leave', 'onleave', 'off', 'waits', 'approved', 'paid', 'late', 'draft', 'own', 'race', 'dayoffbyhand', 'last')
 
 
@@ -86,7 +86,7 @@ def site(name, second, members):
                members=[dict(user=SUP, team_role="Supervisor", enabled=1, department=department), *(dict(user=u, team_role=r, enabled=1) for u, r in members)])
     frappe.db.set_value("Field Site", doc.name, "creation", DAY + " 00:00:01", update_modified=False)
     return doc.name
-a = site("Closing A", late, [(PM, "Approver"), (HRA, "HR Exec"), (BOTH, "HR Exec")])
+a = site("Closing A", late, [(PM, "Approver"), (HRA, "HR Exec"), (BOTH, "HR Exec"), (OFF, "Staff")])
 n = site("Closing N", night, [(PMN, "Approver"), (BOTH, "Approver"), (HRN, "HR Exec")])
 x = site("Closing X", late, [(PM, "Approver"), (HRA, "HR Exec")])
 from erpnext_drive_integrations.custom_hr import teams
@@ -105,7 +105,15 @@ frappe.db.set_value("Field Site", x, {"enabled": 0, "modified": DAY + " 20:00:00
 w["night"] = worker("night", n)
 w["new"] = worker("new", a, date_of_joining=NEXT)
 w["staff"] = make(doctype="Employee", first_name="Closing nobody", user_id=NOBODY, **common).name
-w["hra"] = make(doctype="Employee", first_name="Closing HR", user_id=HRA, **common).name
+w["hra"] = make(doctype="Employee", first_name="Closing HR", user_id=HRA, create_user_permission=0, **common).name
+# After that day's shift began: one is taken off the member list, one is put on it.
+for name, user in (("takenoff", OFF), ("puton", ON)):
+    w[name] = make(doctype="Employee", first_name="Closing " + name, user_id=user, **common).name
+    frappe.db.set_value("Employee", w[name], "creation", "2021-01-01 00:00:00", update_modified=False)
+members = frappe.get_doc("Field Site", a)
+members.set("members", [row for row in members.members if row.user != OFF])
+members.append("members", dict(user=ON, team_role="Staff", enabled=1))
+members.save(ignore_permissions=True)
 # On leave, a day off, a mark that waits, one approved, a draft, one HR marked herself, payroll done.
 leave = make(doctype="Leave Application", employee=w["onleave"], leave_type="Leave Without Pay", from_date=DAY, to_date=DAY, company=company, status="Approved", leave_approver="Administrator")
 leave.submit()
@@ -134,7 +142,7 @@ class Trial:
 
     def run(self, code):
         known = dict(SITE=SITE, PEOPLE=PEOPLE, PASSWORD=self.password, WORKERS=WORKERS, DAY=self.day, NEXT=self.next, SUP=SUP, PM=PM, PMN=PMN, HRA=HRA,
-                     HRN=HRN, BOTH=BOTH, HEAD=HEAD, NOBODY=NOBODY, W=(self.made or {}).get('workers'), S=(self.made or {}).get('sites'), MADE=self.made)
+                     HRN=HRN, BOTH=BOTH, HEAD=HEAD, NOBODY=NOBODY, OFF=OFF, ON=ON, W=(self.made or {}).get('workers'), S=(self.made or {}).get('sites'), MADE=self.made)
         return self.in_site('\n'.join(f'{name} = {value!r}' for name, value in known.items()) + BEGIN + code)
 
     def job(self, at):
@@ -181,7 +189,9 @@ class Trial:
         found = self.job(f'{self.next} 01:00:00')
         # The approver's right on a day: a project manager, a supervisor or HR without an employee record is nobody's row.
         check('two hours after the last shift: who has nothing, a draft, or waits', ours(found) == {
-            'missing', 'half', 'absent', 'leave', 'waits', 'paid', 'late', 'draft', 'own', 'race', 'dayoffbyhand', 'last', 'hra'}, ours(found))
+            'missing', 'half', 'absent', 'leave', 'waits', 'paid', 'late', 'draft', 'own', 'race', 'dayoffbyhand', 'last', 'hra', 'takenoff'}, ours(found))
+        now = self.run('real = closing.rules.members_then\nclosing.rules.members_then = lambda rows, changes: real(rows, ())\nout([r["employee"] for r in closing._people(frappe.utils.getdate(DAY), closing._known()).values()])')
+        check('(broken) by the member list of now the one taken off would be lost', w['takenoff'] not in now and 'takenoff' in ours(found), ours(now))
         check('a site switched off that evening still has its list', found.get(w['last']) == s['x'], found.get(w['last']))
         check('and the HR Head hears of it', HEAD in [u for u, _t, at in self.told('closing_list') if at == s['x']], self.told('closing_list'))
         check('not listed: on leave, day off, approved, not yet joined, the night site', not ours(found) & {'onleave', 'off', 'approved', 'new', 'night'}, ours(found))
@@ -211,7 +221,7 @@ class Trial:
         check('whoever marked the worker', self.row(HRA, 'own')['why_not'] == 'own_record', self.row(HRA, 'own'))
         check('and another HR person may', self.row(HEAD, 'own')['may_enter'])
         line = next(d for d in hr['days'] if (d['day'], d['site']) == (self.day, self.made['sites']['a']))
-        check('the numbers of the day', (line['missing'], line['waiting'], line['late']) == (11, 1, 0), line)
+        check('the numbers of the day', (line['missing'], line['waiting'], line['late']) == (12, 1, 0), line)
         check('nothing private in a row', not any('@' in str(value) for row in hr['rows'] for value in row.values()), hr['rows'][:1])
         for user, who in ((NOBODY, 'an employee'), (SUP, 'a supervisor'), (ADMIN, 'an administrator')):
             self.refused(f'{who} does not read the list', lambda: self.listing(user), 'Only HR')
@@ -348,10 +358,21 @@ class Trial:
         mine = [each for each in told if each[2] == self.made['sites']['a'] and each[0] == HEAD]
         self.check('still open at the hour of the next day: the HR Head, once for this day', len([each for each in mine if self.date.strftime('%d-%b') .lower() in each[1].lower()]) == 1, told)
         self.run('worker = make(doctype="Employee", first_name="Worker entered late", custom_field_attendance_required=1, custom_field_initial_site=S["a"], custom_field_initial_supervisor=SUP, '
-                 'company=frappe.db.get_value("Employee", W["half"], "company"), gender="Female", date_of_birth="1990-01-02", date_of_joining="2021-01-01", status="Active"); out(worker.name)')
+                 'company=frappe.db.get_value("Employee", W["half"], "company"), department=frappe.db.get_value("Employee", W["half"], "department"), gender="Female", date_of_birth="1990-01-02", date_of_joining="2021-01-01", status="Active"); out(worker.name)')
+        self.run('doc = make(doctype="Employee", first_name="Closing firstteam", custom_field_attendance_required=1, custom_field_initial_site=S["a"], custom_field_initial_supervisor=SUP, '
+                 'company=frappe.db.get_value("Employee", W["half"], "company"), department=frappe.db.get_value("Employee", W["half"], "department"), gender="Female", date_of_birth="1990-01-02", date_of_joining="2021-01-01", status="Active"); '
+                 'frappe.db.set_value("Employee", doc.name, "creation", "2021-01-01 00:00:00", update_modified=False); out(doc.name)')
+        self.made['workers']['firstteam'] = self.run('out(frappe.db.get_value("Employee", {"first_name": "Closing firstteam"}))')
         self.job(f'{datetime.date.today() + datetime.timedelta(days=2)} 09:00:00')
         late = [r for r in self.listing(HRA, day=self.day)['rows'] if r['employee_name'] == 'Worker entered late']
         self.check('a person entered late is listed for the day all the same', len(late) == 1 and late[0]['state'] == 'missing', late)
+        self.check('nobody is listed for days before they came: put on the list since, a first team since', not {self.made['workers'][k] for k in ('puton', 'firstteam')} &
+                   {r['employee'] for r in self.listing(HEAD, day=self.day)['rows']})
+        known = self.run('known = closing._known(W["firstteam"]); out([W["firstteam"] in closing._people(frappe.utils.getdate(DAY), known, later=each) for each in (False, True)])')
+        self.check('(broken) without that rule the first team would bring the days before', known == [True, False], known)
+        off = self.run('site = frappe.get_doc("Field Site", S["n"]); site.enabled = 0; site.save(ignore_permissions=True)\nfrappe.db.set_value("Version", {"docname": S["n"]}, "creation", DAY + " 21:00:00", update_modified=False)\n'
+                       'found = closing._known()["sites"][S["n"]]["off"]; site.enabled = 1; site.save(ignore_permissions=True); out(str(found))')
+        self.check('a site switched off: the day comes from its history, not from its last change', off == self.day, off)
         self.check('nobody else gets that notice', {u for u, _t, _s in told} <= {HEAD, HEAD2}, told)
         self.check('the row says when', bool(self.row(HRA, 'dayoffbyhand')['head_told_at']))
 

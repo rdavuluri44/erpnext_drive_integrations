@@ -41,6 +41,40 @@ class When(unittest.TestCase):
         self.assertEqual(r.head_told_from(DAY, at(30, 9), 20), at(31, 20), 'a list made late after a stop')
 
 
+class Members(unittest.TestCase):
+    """The member list as it stood when the shift began, from Frappe's saved versions of the site."""
+    now = {'r1': ('kept@x', 1), 'r2': ('new@x', 1), 'r3': ('off@x', 0), 'r4': ('renamed@x', 1)}
+
+    def test_taken_back_through_the_history(self):
+        row = lambda name, user, enabled=1: ['members', {'name': name, 'user': user, 'enabled': enabled}]
+        changes = [{'removed': [row('r9', 'gone@x')], 'changed': [['site_name', 'A', 'B']]},
+                   {'added': [row('r2', 'new@x')], 'row_changed': [['members', 2, 'r3', [['enabled', 1, 0]]]]},
+                   {'row_changed': [['members', 3, 'r4', [['user', 'first@x', 'renamed@x']]], ['assets', 0, 'r1', [['enabled', 0, 1]]]]}]
+        self.assertEqual(r.members_then(self.now, []), {'kept@x', 'new@x', 'renamed@x'}, 'nothing changed since')
+        self.assertEqual(r.members_then(self.now, changes[:1]), {'kept@x', 'new@x', 'renamed@x', 'gone@x'}, 'taken off since')
+        self.assertEqual(r.members_then(self.now, changes), {'kept@x', 'gone@x', 'off@x', 'first@x'})
+        self.assertEqual(self.now['r3'], ('off@x', 0), 'the rows of now stay as they are')
+
+    def test_an_old_name_that_is_no_user_and_a_history_that_cannot_be_read(self):
+        renamed = [{'row_changed': [['members', 3, 'r4', [['user', 'First Person', 'renamed@x']]]]}]
+        self.assertIn('renamed@x', r.members_then(self.now, renamed, lambda user: '@' in user))
+        broken = [None, {'removed': [['members', {'name': 'r9', 'user': 'gone@x', 'enabled': 'x'}]], 'added': ['members', 5]}]
+        with self.assertRaises((TypeError, ValueError, KeyError, AttributeError)):
+            r.members_then(self.now, broken)
+        self.assertEqual(r.members_any(self.now, broken), {'kept@x', 'new@x', 'renamed@x', 'gone@x'})
+
+    def test_who_was_new_then(self):
+        self.assertTrue(r.new_then(DAY, at(28, 11), date(2020, 1, 1)), 'the record was made that day')
+        self.assertTrue(r.new_then(DAY, at(1, 0), date(2026, 12, 20)), 'joined this month')
+        self.assertFalse(r.new_then(DAY, at(27, 23), date(2020, 1, 1)) or r.new_then(DAY, at(1, 0), None))
+
+    def test_a_row_put_on_and_taken_off_since_was_never_there_and_one_written_anew_was(self):
+        row = ['members', {'name': 'r9', 'user': 'short@x', 'enabled': 1}]
+        self.assertNotIn('short@x', r.members_then(self.now, [{'removed': [row]}, {'added': [row]}]))
+        anew = {'removed': [['members', {'name': 'old', 'user': 'new@x', 'enabled': 1}]], 'added': [['members', {'name': 'r2', 'user': 'new@x', 'enabled': 1}]]}
+        self.assertEqual(r.members_then(self.now, [anew]), r.members_then(self.now, []))
+
+
 class WhoseSite(unittest.TestCase):
     starts = {'A': at(28, 8), 'B': at(28, 9), 'NONE': None}
 
@@ -176,6 +210,11 @@ class Wired(unittest.TestCase):
             for value in (low - 1, high + 1):
                 with self.assertRaises(a.SettingError):
                     a.validate({key: value}, owner=True)
+
+    def test_the_hr_heads_do_not_wait_for_the_long_look_and_only_a_look_that_ran_counts(self):
+        body = self.body('attendance_closing.py', 'run')
+        self.assertLess(body.index('_tell_heads(now)'), body.index('_add_later('))
+        self.assertLess(body.index('if not daily or not known:'), body.index('set_default(LOOKED'))
 
     def test_the_person_is_locked_before_the_row(self):
         body = self.body('attendance_closing.py', '_locked_row')

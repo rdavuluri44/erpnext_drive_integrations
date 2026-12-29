@@ -1804,9 +1804,10 @@ Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.
   Attendance (submit, cancel) and Leave Application (cancel).
 - **Relies on:** Attendance's `status` with Present, Half Day, Absent, On Leave and Work From Home, `leave_application`, one submitted Attendance per person and day, and
   Attendance changing the status when an approved leave covers the day (we refuse then); Leave Application's `half_day`, `half_day_date`, `status`; `get_holiday_list_for_employee(employee,
-  raise_exception, as_on)` in ERPNext and `Holiday.holiday_date`; Employee's `relieving_date`; Attendance Request's `from_date`, `to_date` and drafts.
+  raise_exception, as_on)` in ERPNext and `Holiday.holiday_date`; Employee's `relieving_date`; Attendance Request's `from_date`, `to_date` and drafts;
+  Frappe's change history of our Field Site (Version `data`: `added`, `removed`, `row_changed`), which tells who was on the member list that day.
 - **Made against:** Frappe v16.63.1, ERPNext v16.62.0, HRMS v16.60.2.
-- **Upgrade:** **re-check** (the "New site" workflow tries every step on a real site). **Quiet** if the holiday lookup changes: days off would be listed, or missing people not.
+- **Upgrade:** **re-check** (the "New site" workflow tries every step on a real site). **Quiet** if the holiday lookup changes: days off would be listed, or missing people not; and if the form of the change history changes, or it is deleted early: somebody taken off a list that day.
 - **Tests:** `tests/test_attendance_closing.py`, `tools/new_site/closing.py`.
 
 ## India Compliance

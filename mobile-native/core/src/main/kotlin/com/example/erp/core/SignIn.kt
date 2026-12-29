@@ -549,6 +549,8 @@ object SignIn {
         "602210afa813",
         // 29 Dec 2026 (additive): 0481f82df58f, `person_block` and `administrator_pause` answer a fourth step, `chat`; no call of the app changed.
         "0481f82df58f",
+        // 29 Dec 2026 (additive): e47a0cfbdc69, `attendance_closing`, `attendance_closing_enter` and `attendance_closing_late_seen` (P416); no call of the app changed.
+        "e47a0cfbdc69",
     )
 
     private val encoder = Base64.getUrlEncoder().withoutPadding()
