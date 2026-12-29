@@ -24,8 +24,8 @@ beforeEach(async () => {
   vi.spyOn(window, 'addEventListener').mockImplementation(((type: string, listener: (e: MessageEvent) => void, ...more: never[]) =>
     heard(type, type === 'message' ? ((e: MessageEvent) => { Object.defineProperty(e, 'source', { value: desk, configurable: true }); listener(e); }) as never : listener as never, ...more)) as never);
   const { JMAPClient: Client } = await import('@/lib/jmap/client');
-  await import('@/stores/auth-store');       // brings our part in, as in the webmail itself
-  await vi.waitFor(() => expect((Client.prototype as unknown as Loose).cloudMailFiles).toBe(true));
+  const { useAuthStore } = await import('@/stores/auth-store');
+  useAuthStore.setState({ isLoading: true });       // what every sign-in does first: it brings our part in
   client = Client.withBearer('https://mail.example.test', 'token', OWN) as unknown as Loose;
   client.accountId = 'a';
   Object.defineProperty(client, 'request', { configurable: true, writable: true, value: undefined });

@@ -1,5 +1,5 @@
 import { finishWorkspaceLogout } from '@/lib/cloud-session';
-import '@/lib/cloud-mail-client';
+import { install as putFilesInMails } from '@/lib/cloud-mail-client';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { JMAPClient, RateLimitError, RequestTimeoutError } from '@/lib/jmap/client';
@@ -4354,6 +4354,9 @@ if (typeof window !== 'undefined') {
     if (useAuthStore.getState().isAuthenticated) navigateToLogin();
   });
 }
+
+// P182: files in mails leave as links (lib/cloud-mail-client.ts); in place before the first client is used.
+useAuthStore.subscribe(() => { if (typeof window !== 'undefined') putFilesInMails(); });
 
 // Plugins hear when a session becomes usable (after start-up or a sign-in)
 // and when another account becomes active, whichever path got there.

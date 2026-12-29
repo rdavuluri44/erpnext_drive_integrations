@@ -204,7 +204,7 @@ class Webmail(unittest.TestCase):
     def test_the_composer_and_the_client_are_joined(self):
         self.assertIn("await uploadAttachment(target, newFile, {", COMPOSER)
         self.assertNotIn('target.uploadBlob(newFile', COMPOSER)
-        self.assertIn("import '@/lib/cloud-mail-client';", (MAIL / 'overlay/stores/auth-store.ts').read_text(encoding='utf-8'))
+        self.assertIn('putFilesInMails(); });', (MAIL / 'overlay/stores/auth-store.ts').read_text(encoding='utf-8'))
         self.assertIn('<CloudMailFiles />', (MAIL / 'overlay/app/(main)/layout.tsx').read_text(encoding='utf-8'))
         self.assertIn("throw new Error(`The mail client has changed", CLIENT)
 

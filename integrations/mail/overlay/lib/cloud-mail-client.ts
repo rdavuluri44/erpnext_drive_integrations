@@ -90,6 +90,8 @@ const roadOf = (client: Loose, own: Loose): Road => ({
   room: (account) => own.makeRoomForSubmission.call(client, account).catch(() => undefined), now: () => Date.now(), sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
 });
 
+/** Not done while this file loads: upstream's client and the auth store need each other, so the client may not be there yet. The auth
+ * store calls it at its first change, before anybody is signed in, and the layout too (components/cloud-mail-files.tsx). */
 export function install(proto: Loose = JMAPClient.prototype): void {
   if (proto.cloudMailFiles) return;
   const lost = METHODS.filter((name) => typeof proto[name] !== 'function');
@@ -269,8 +271,3 @@ async function goOnWithLeft(client: Loose, own: Loose): Promise<void> {
     }
   }, false);
 }
-
-// Upstream's client and the auth store that loads this file need each other, so the client may not be there yet. `import()` answers
-// when it is; that is before anybody signs in. The layout calls `install` too (components/cloud-mail-files.tsx), so a missing method
-// stops the page.
-if (typeof window !== 'undefined') void import('@/lib/jmap/client').then((there) => install(there.JMAPClient.prototype));
