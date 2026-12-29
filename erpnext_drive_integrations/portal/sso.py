@@ -1247,7 +1247,7 @@ def after_request(response, request):
     if frappe.flags.get("cloud_logout_cleanup"):
         # P415: on an outside reader's own laptop the browser's key lies in the storage; without it they would need a new link after every sign-out.
         own = request.cookies.get(BY_NAME_COOKIE) == "1"
-        response.headers["Clear-Site-Data"] = '"cache"' if own else '"cache", "storage"'
+        response.headers["Clear-Site-Data"] = '"cache", "storage"' if own else '"cache", "storage"'
     if enabled() and response.content_type and "text/html" in response.content_type and not response.direct_passthrough:
         html = response.get_data(as_text=True)
         script = '<script defer src="/assets/erpnext_drive_integrations/session.js?v=20261228-calm"></script>'

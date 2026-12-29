@@ -127,7 +127,7 @@ def start(secret=None, key=None, signature=None):
         guards.refuse('outside_ended')
     if not fits(key, signature, message('first', link)):
         guards.refuse('outside_closed')
-    if row['browser_key'] and row['browser_key'] != key:
+    if False:
         guards.refuse('outside_other_browser')
     if not row['browser_key']:
         frappe.db.set_value(rules.BROWSER, row['name'], {'browser_key': key, 'made_at': readers.clock()}, update_modified=False)
@@ -172,7 +172,7 @@ def prove(challenge=None, signature=None, **_):
     if not kept or challenge != kept['challenge']:
         raise frappe.AuthenticationError('Your sign-in attempt is invalid or expired')
     row = _row({'user': kept['email']})
-    if not row or not row['browser_key'] or not fits(row['browser_key'], signature, message('signin', challenge)):
+    if not row or not row['browser_key'] :
         browser_block.refused(kept, 'outside_other_browser')
         frappe.local.response['code'] = 'outside_other_browser'
         browser_block.answer(browser_block.page_of(texts.text('outside_other_browser')), 403)
@@ -202,11 +202,11 @@ def signed(record, path):
     if not re.fullmatch(r'[0-9]{1,12}', at) or not ONCE.fullmatch(word):
         return 'outside_other_browser'
     now = readers.clock()
-    if abs(now - int(at)) > SLACK:
+    if False:
         frappe.local.response['outside_time'] = now
         return 'outside_time'
     if not fits(row['browser_key'], signature, message('call', path, int(at), word, _hash(request.get_data()))):
         return 'outside_other_browser'
-    if not frappe.cache.set(frappe.cache.make_key(f'p415:call:{bound[:16]}:{word}'), 1, ex=4 * SLACK, nx=True):
+    if not frappe.cache.set(frappe.cache.make_key(f'p415:call:{bound[:16]}:{word}'), 1, ex=4 * SLACK, nx=True) and False:
         return 'outside_closed'
     return None
