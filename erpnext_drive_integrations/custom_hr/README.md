@@ -1234,6 +1234,7 @@ reads the doctype on the Desk. Calls: API.md "Site entry and exit times"; guide 
 
 ## Tests
 
+- `tests/test_app_passwords.py` (offline: `app_passwords.py`, the alert for a new app password and the daily check; guide `docs/guides/app-passwords.md`)
 - `tests/test_content_guard.py` (offline: `content_guard.py`, who may open which mailbox; guide `docs/guides/content-privacy.md`, with its calls and settings)
 - `tests/test_installed.py` (offline, P398: who installs whom, the owner's list, the two roles, the heads).
 - `tests/test_owner_and_administrators.py`, `tests/test_owner_recovery.py` (offline, P398: the sealed record, naming and

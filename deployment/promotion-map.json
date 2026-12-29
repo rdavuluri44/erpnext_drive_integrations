@@ -246,6 +246,13 @@
       "not_covered": "Test Authentik covers the tool on its own login flow; production's brand and flows are named only in the private profile, so the sign-in page needs a browser check right after it runs there."
     },
     {
+      "name": "App passwords are not for people (operator tool, P360)",
+      "paths": ["integrations/authentik/app-passwords/**", "erpnext_drive_integrations/custom_hr/app_passwords.py"],
+      "stacks": [],
+      "live": ["in the order of docs/guides/app-passwords.md, section 2: app-passwords/app_passwords.py in ak shell with the private profile (plan, apply, check, status), then cloud_app_passwords in the site config and one app password of a made-up person; take_off is the way back"],
+      "not_covered": "Run on a throwaway authentik of the pinned version only (.github/workflows/full-rights-real.yml). The list of service accounts is production's own."
+    },
+    {
       "name": "The passkey at once on the sign-in page (operator tool, P198)",
       "paths": ["integrations/authentik/signin-page/**"],
       "stacks": [],
