@@ -108,7 +108,8 @@ if (k === 'top-assign') setTimeout(() => { try { top.location.assign(q.get('to')
   catch (e) { rec({type: 'assign-refused', e: String(e && e.name)}); } }, d);
 // 29 December 2026 (the net, background.js): pages that take box-main.js's watch away. opened-*: document.open() (the
 // window's listeners go), then "Leave site?" set again; written: document.write() on the finished page; blank-*: a
-// function kept from a fresh about:blank frame; srcdoc: a box in a srcdoc frame; print: window.print().
+// function kept from a fresh about:blank frame; srcdoc: a box in a srcdoc frame; print: window.print(); loop: an
+// endless loop (a Desk that really hangs).
 const reopen = (how) => { if (how === 'write') { document.write('<p>written ' + k + '</p>'); } else { document.open();
   document.write('<p>opened ' + k + '</p>'); document.close(); } };
 if (k === 'opened-listener' || k === 'written-listener') setTimeout(() => { reopen(k[0] === 'w' ? 'write' : 'open');
@@ -122,6 +123,7 @@ if (k === 'blank-alert' || k === 'blank-leave') { const f = document.createEleme
 if (k === 'srcdoc') { const f = document.createElement('iframe'); f.style = 'width:90%%;height:60px';
   f.srcdoc = '<p>srcdoc</p><script>setTimeout(() => alert("srcdoc"), ' + d + ')<' + '/script>';
   document.body.append(f); }
+if (k === 'loop') setTimeout(() => { rec({type: 'looping'}); for (;;) {} }, d);   // the page never answers again
 if (k === 'print') setTimeout(() => { const t = Date.now(); window.print(); rec({type: 'printed', ms: Date.now() - t}); }, d);
 addEventListener('pageshow', () => rec({type: 'shown'}));
 document.addEventListener('mousedown', () => rec({type: 'click'}), true);
