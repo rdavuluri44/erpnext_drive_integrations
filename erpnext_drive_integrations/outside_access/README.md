@@ -1,6 +1,6 @@
 # Reading for people from outside (`outside-access`, P409)
 
-Auditors, accountants and inspectors read chosen records of chosen projects for a time, in a browser. They change nothing, and the access ends by
+Auditors, accountants and inspectors read chosen records of chosen projects for a time, in a browser. They change nothing, print and save nothing, and the access ends by
 itself.
 
 ## Purpose
@@ -16,9 +16,9 @@ What it does and why, every rule, setting and refusal: [the guide](../../docs/gu
 - `guards.py`: the door and what stands behind it, the account; `records.py`: the records. `hooks.py` is loaded always, whatever features are switched off.
 - `browser_key.py`: the one browser of a person's own laptop: the mail's link, its key, the signature of every sign-in and call (P415). Its side in the browser: `public/outside-key.js`.
 - `our_computers.py`: a thin client or ERP Desktop proves itself, and the code from the mail (P415). Its page: `www/outside_office`.
-- `reading.py`: lists, records, the ledger. `pages.py`: an attachment as pictures.
+- `reading.py`: lists, totals, records, the ledger. `notes.py`: the reader's own notes. The page: `www/outside_read`, `public/outside-read.js` (P414). `pages.py`: an attachment as pictures.
 - `service.py`: asking, approving, ending, the jobs. `api.py`: the calls. `check.py`: for the test site.
-- The records `Outside Access` (with `Outside Access Person` and `Outside Access Project`) `Outside Access Event` and `Outside Access Browser`.
+- The records `Outside Access` (with `Outside Access Person` and `Outside Access Project`) `Outside Access Event`, `Outside Access Browser` and `Outside Access Note`.
 
 ## Requirements
 
@@ -32,12 +32,11 @@ hidden. Never a kind that may hold pay.
 
 ## Configuration
 
-Six settings in Phone App Settings, changed by the owner: `outside_days`, `outside_days_most`, `outside_session_hours`, `outside_idle_minutes`, `outside_report_rows`,
-`outside_takes_per_day`. Defaults and ranges: the guide.
+Five settings in Phone App Settings, changed by the owner: `outside_days`, `outside_days_most`, `outside_session_hours`, `outside_idle_minutes`, `outside_report_rows`. Defaults and ranges: the guide.
 
 ## Tests
 
-`python -m unittest tests.test_outside_access tests.test_outside_browser tests.test_outside_signin tests.test_account_names`. The questions to the database run on real tables (SQLite). With `OUTSIDE_APPS`
+`python -m unittest tests.test_outside_access tests.test_outside_browser tests.test_outside_page tests.test_outside_signin tests.test_account_names`. The questions to the database run on real tables (SQLite). With `OUTSIDE_APPS`
 set to the sources of the installed apps, the checks over every call and every kind of record run over those too.
 
 ## Licenses

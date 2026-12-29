@@ -1145,7 +1145,7 @@ Made against: v16.60.2 (`2df0425`).
 - **Tests:** `tests/test_site_locale.py`.
 - **Workaround to retire:** no.
 
-### FRAPPE-OUTSIDE-READERS An account that opens six calls and nothing else; the name of an account (P409)
+### FRAPPE-OUTSIDE-READERS An account that opens a few calls and nothing else; the name of an account (P409)
 
 - **What:** the last check of who is calling (`custom_hr/administrators.py`, `check_request`, in `auth_hooks`) refuses every address but ours for an outside reader; `has_permission` and `permission_query_conditions` for
   `*` give such an account no record and no row; `get_shared` and `get_shared_doctypes` of `frappe/share.py` answer "none" for it (replaced in the running process,
@@ -1169,6 +1169,7 @@ Made against: v16.60.2 (`2df0425`).
 
 - **What:** Sales Order, Purchase Order, Sales Invoice, Purchase Invoice, Payment Entry, Purchase Receipt, Delivery Note, their lines, Payment Entry Reference and
   GL Entry are read by SQL with the field names of `outside_access/rules.py`; whose project a line has: its own, else that of the record.
+- **Relies on:** `accounts_controller.get_gl_dict` giving a ledger line the project of the record unless the line has its own; so a voucher with anything of another project is left out of the ledger as a whole.
 - **Upgrade:** **re-check** (a renamed field is loud, a new way to hold pay in one of these is silent). Read what is new in these kinds before adding a field.
 - **Tests:** `tests/test_outside_access.py` with `OUTSIDE_APPS` compares every field with the sources (ERPNext 16.62.0).
 

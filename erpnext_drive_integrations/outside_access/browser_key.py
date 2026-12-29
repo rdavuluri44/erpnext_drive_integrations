@@ -35,6 +35,7 @@ HELD, COOKIE = 'outside-sign-in', '__Secure-cloud_outside_check'
 HEADER = 'X-Outside-Proof'
 START = '/outside-start'
 SCRIPT = '/assets/erpnext_drive_integrations/outside-key.js?v=20261229'
+STILL = '/api/method/' + guards.API + 'still'      # the page asks it by itself, so it keeps no session awake
 SLACK = 60                      # seconds a signed call may be old or early
 OFFICE = 'office:'              # before the public key in a session's `bound`: a computer of ours
 SIGNS, LENGTH = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', 10       # of a code; none that looks like another
@@ -217,7 +218,7 @@ def prove(challenge=None, signature=None, key=None, computer=None, **_):
     frappe.flags.cloud_reset_local_browser = kept['reset']
     outside_signin.check(kept['email'], kept['claims'], kept['way'])    # again: it may have been stopped meanwhile
     sso.ensure_app_user(kept['email'], kept['info'], kept['claims'])
-    sso.complete_signin(kept['email'], kept['info'], kept['claims'], '/', way)
+    sso.complete_signin(kept['email'], kept['info'], kept['claims'], guards.READ, way)
     session = sso.digest(frappe.session.sid)
     with sso.registry() as db:
         db.execute('UPDATE sessions SET bound=? WHERE site=? AND hash=?', (OFFICE + key if office else _hash(key), frappe.local.site, session))

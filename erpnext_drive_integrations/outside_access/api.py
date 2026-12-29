@@ -1,21 +1,19 @@
 """The calls of the outside access (P409).
 
-For the outside reader, and the only ones open to such an account (guards.CALLS): `mine`, `records`, `record`, `ledger`, `attachment`,
-`take_out`. Each takes the access from the session, never from the caller, and writes down what was opened.
+For the outside reader, and the only ones open to such an account (guards.CALLS): `mine`, `still`, `records`, `totals`, `record`, `ledger`,
+`attachment`, and for their own notes `notes`, `note_keep`, `note_drop`. No call gives a file, a print or a table (owner, 29 December 2026). Each takes the access from the session, never from the caller, and writes down what was opened.
 For the company: `ask`, `question`, `withdraw`, `stop`, `invite_again`, `release`, `cases`.
 A yes is given on the key phone with its signature, never here: `question` only draws the code the phone scans (custom_hr/computer_changes.py).
 `invite_again` and `release` pass the guard of every approval. `stop` and `withdraw` only take something away and work at once, on every
 signed-in device.
 """
 import base64
-import csv
-import io
 
 import frappe
 
 from erpnext_drive_integrations.custom_hr import presence
 from erpnext_drive_integrations.custom_hr.computer_changes import limited
-from erpnext_drive_integrations.outside_access import guards, pages, readers, reading, rules, service
+from erpnext_drive_integrations.outside_access import guards, notes as own, pages, readers, reading, rules, service
 
 
 # ---------- the outside reader ----------
@@ -47,7 +45,7 @@ def _most():
 def _number(value, least, most):
     try:
         value = int(value or 0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise rules.Refused('outside_closed') from None
     if not least <= value <= most:
         raise rules.Refused('outside_closed')
@@ -56,21 +54,41 @@ def _number(value, least, most):
 
 @frappe.whitelist(methods=['POST'])
 def mine():
-    """What the page needs: until when, which projects and kinds, the limits."""
+    """What the page needs: until when, which projects and kinds, the limits, whom to ask for a print or a file."""
+    from erpnext_drive_integrations.custom_hr import ownership
     mine, projects, kinds = _open()
+    asked = frappe.db.get_value(rules.CASE, mine['case'], 'asked_by')
     return {'person': mine['user'], 'ends': mine['ends'], 'last_day': str(frappe.db.get_value(rules.CASE, mine['case'], 'last_day')), 'projects': projects,
-            'kinds': kinds, 'lists': rules.doctypes(kinds), 'rows': _most(), 'takes_left': max(0, readers.setting('outside_takes_per_day') - _taken(mine))}
+            'kinds': kinds, 'lists': rules.doctypes(kinds), 'rows': _most(), 'ask': ownership.full_name(asked),
+            'idle': readers.setting('outside_idle_minutes') if mine.get('office') else 0}
 
 
 @frappe.whitelist(methods=['POST'])
-def records(doctype=None, first=None, last=None, text=None, start=0):
+def still():
+    """The page asks once a minute whether it may still show what it shows; after a stop or an end the door refuses it."""
+    return {'ends': guards.here()['ends']}
+
+
+@frappe.whitelist(methods=['POST'])
+def records(doctype=None, first=None, last=None, text=None, start=0, sort='day', down=True, only=None):
     mine, projects, kinds = _open()
 
     def work():
-        found = reading.records(doctype, projects, kinds, first, last, text, _number(start, 0, 1_000_000))
+        found = reading.records(doctype, projects, kinds, first, last, text, _number(start, 0, 1_000_000), sort=sort, down=bool(down), only=only)
         _note(mine, 'list', doctype, rows=len(found['items']))
         return found
     return _answer(mine, work, doctype)
+
+
+@frappe.whitelist(methods=['POST'])
+def totals(doctype=None, by=None, first=None, last=None, text=None):
+    mine, projects, kinds = _open()
+
+    def work():
+        found = reading.totals(doctype, by, projects, kinds, _most(), first, last, text)
+        _note(mine, 'totals', doctype, rows=len(found))
+        return {'items': found}
+    return _answer(mine, work, doctype, rows=_most())
 
 
 @frappe.whitelist(methods=['POST'])
@@ -103,53 +121,40 @@ def attachment(doctype=None, name=None, file=None, page=0):
 
     def work():
         seen = reading.record(doctype, name, projects, kinds)
-        if file not in {each['file'] for each in reading.attachments(doctype, seen)}:
+        if not isinstance(file, str) or file not in {each['file'] for each in reading.attachments(doctype, seen)}:
             raise rules.Refused('outside_closed')
         doc = frappe.get_doc('File', file)
         data = pages.read(doc.get_full_path(), (frappe.get_site_path('private', 'files'), frappe.get_site_path('public', 'files')))
-        picture, count = pages.page(data, _number(page, 0, 10_000), mine['user'])
+        picture, count = pages.page(data, _number(page, 0, 10_000), _whose(mine))
         _note(mine, 'attachment', doctype, f"{seen['head']['name']} {doc.file_name}")
         return {'picture': 'data:image/jpeg;base64,' + base64.b64encode(picture).decode(), 'pages': count}
     return _answer(mine, work, doctype, name)
 
 
-def _taken(mine):
-    from datetime import datetime, time
+def _whose(mine):
+    """Over every page of a file: who looks at it, and when by the site's clock."""
+    from datetime import datetime
     from zoneinfo import ZoneInfo
-    zone = ZoneInfo(frappe.utils.get_system_timezone())
-    midnight = int(datetime.combine(datetime.fromtimestamp(readers.clock(), zone).date(), time(), zone).timestamp())
-    return frappe.db.count(rules.EVENT, {'user': mine['user'], 'act': ['in', ['print', 'export']], 'at': ['>=', midnight]})
+    return f"{mine['user']} - {datetime.fromtimestamp(readers.clock(), ZoneInfo(frappe.utils.get_system_timezone())):%d.%m.%Y %H:%M}"
 
 
 @frappe.whitelist(methods=['POST'])
-def take_out(how=None, doctype=None, first=None, last=None, text=None, project=None):
-    """A list or the ledger to print (`rows`) or as a table (`table`, CSV). Counted; above the rows or the count of the day refused."""
-    mine, projects, kinds = _open()
-    most, times = _most(), readers.setting('outside_takes_per_day')
+def notes():
+    mine, _projects, _kinds = _open()
+    return {'items': own.of(mine['user']), 'most': rules.MOST_NOTES, 'longest': rules.NOTE_LONGEST}
 
-    def work():
-        if how not in ('print', 'export'):
-            raise rules.Refused('outside_closed')
-        # One at a time for a person, so that two at once do not both count as the last one.
-        frappe.db.sql(f'SELECT `name` FROM `tab{rules.PERSON}` WHERE `parent`=%s AND `user`=%s FOR UPDATE', (mine['case'], mine['user']))
-        if _taken(mine) >= times:
-            raise rules.Refused('no_more_today')
-        if doctype == 'GL Entry':
-            found = reading.ledger(projects, kinds, most, first, last, project)
-        else:
-            found = reading.records(doctype, projects, kinds, first, last, text, 0, most + 1)
-            if found['total'] > most:
-                raise rules.Refused('too_many_rows')
-        _note(mine, how, doctype, rows=found['total'])
-        if how == 'print':
-            return {'rows': found['items'], 'person': mine['user']}
-        out = io.StringIO()
-        fields = list(found['items'][0]) if found['items'] else []
-        writer = csv.writer(out)
-        writer.writerow(fields)
-        writer.writerows([rules.cell(row[field]) for field in fields] for row in found['items'])
-        return {'table': out.getvalue()}
-    return _answer(mine, work, doctype, rows=most, count=times)
+
+@frappe.whitelist(methods=['POST'])
+def note_keep(text=None, name=None, doctype=None, record=None):
+    """A new note, tied to a record or a list this person may see; with `name` other words for one of their own."""
+    mine, projects, kinds = _open()
+    return _answer(mine, lambda: {'name': own.keep(mine, projects, kinds, text, name, doctype, record)}, 'note', most=rules.MOST_NOTES, longest=rules.NOTE_LONGEST)
+
+
+@frappe.whitelist(methods=['POST'])
+def note_drop(name=None):
+    mine, _projects, _kinds = _open()
+    return _answer(mine, lambda: {'name': own.drop(mine['user'], name)}, 'note')
 
 
 # ---------- the company ----------

@@ -327,10 +327,8 @@ SETTINGS = (
             1, 8, owner_only=True, phone=False),
     Setting('outside_idle_minutes', 15, 'number', 'Minutes without use until an outside reader on our computer must sign in again', 'only on a thin client or in ERP Desktop; on the own laptop only the hours count',
             5, 60, owner_only=True, phone=False),
-    Setting('outside_report_rows', 1000, 'number', 'Most rows an outside reader sees, prints or exports in one report', 'a longer report is refused as a whole, never cut off',
+    Setting('outside_report_rows', 1000, 'number', 'Most rows an outside reader sees in one report', 'a longer report is refused as a whole, never cut off',
             50, 5000, owner_only=True, phone=False),
-    Setting('outside_takes_per_day', 20, 'number', 'Prints and exports of one outside reader in a day', 'both together, by the day of the site',
-            1, 100, owner_only=True, phone=False),
     # Owner, 27 December 2026: thinclient_sessions/desktop_client_api.py; the program itself blocks until it hears "no".
     Setting('screen_copies_blocked', 'yes', 'yes_no', 'Block copies of the screen in ERP Desktop',
             'a screenshot or a recording by another program does not show its window; it pauses only while the person '

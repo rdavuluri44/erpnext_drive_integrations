@@ -20,7 +20,8 @@ Accounts confirms, an administrator approves once for both. Each gets a link of 
    fails for one of the people, nobody is let in.
 4. **Each person** gets a link by mail and opens it on their own laptop. The first browser that opens it is the only one that counts from then on (P415);
    it makes a passkey there and signs in with it. Another laptop or browser, or cleared data: an administrator's yes and a new link.
-5. **Reading.** Lists, one record, the ledger of the project, attachments as pictures; printing and exporting up to a limit.
+5. **Reading.** One page of ours: lists, one record, the ledger of the project, attachments as pictures. They filter, sort, add up and go from a total to its records, and write notes of their own.
+   They cannot print, save, copy, download or send a file. If they need a print or a file, they ask the person who asked for their access; the page names them. For now that is done outside the system.
 6. **Three days before the end** the head hears of it. Longer needs a new request; it may begin the day after, and the first one is not cut short.
    When the new days join the old ones, the passkey stays. After a gap, each person gets a new link by itself when the first access has ended.
 7. **The end** comes by itself. The head or any administrator can stop an access at once. After a stop the old passkey never works again, also
@@ -37,7 +38,9 @@ Accounts confirms, an administrator approves once for both. Each gets a link of 
 | A yes needs the key phone and its signature; a no or an end only takes something away and works at once, as with full rights in the sign-in service | the owner's fixed rule of 2 December 2026: approve only on the key phone | nothing |
 | An administrator who asked or confirmed is told no rule. "why would anil have to know the policy?" | owner, 28 December 2026 | the sentence "Another administrator must approve this.", proposed the same day |
 | A passkey on their own laptop | owner, 28 December 2026: "passkey" | The list of allowed keys gets a laptop's own key, for these people only |
-| "can't download attachments. can print /export reports with a safe limit" | owner, 28 December 2026 | nothing |
+| "can't download attachments. can print /export reports with a safe limit" | owner, 28 December 2026 | **replaced on 29 December 2026** by the next line; "can't download attachments" stays |
+| People from outside only read: "restrict them from uploading, downloading, printing, etc. they can see and analyze and make a notes. if they need something in saved or printed, they ask. for now, the asking is offline" | owner, 29 December 2026 | Of 28 December: prints and exports up to a limit. The call and its setting `outside_takes_per_day` are gone |
+| Their notes are read by nobody else, and stay after the end | **proposal**, built so until the owner decides (29 December 2026). For an audit it is usual that working notes are the auditor's own | nothing |
 | An account without a staff record shows the mail address and nothing else, and nobody gives it another name. "for non-employee users, email is the only details we need and we dont allow him to name himself or change the same" | owner, 28 December 2026 | Of 27 December: the name with the sign-in name beside it, "Ravi Kumar (ravi@...)" |
 | An employee's name is the one in the staff record, and only HR writes it. "hr will record the legal name in the records and it doesn't change even by the employee himself" | owner, 28 December 2026 | A person could change the name of their own account |
 | Never: pay, people's bank details, personal papers, mail, chat, tasks, Drive, documents (DMS), other people's profiles, records of other projects, records without a project | plan of 28 December 2026 | nothing |
@@ -49,7 +52,7 @@ name in the staff record, and linking an account to it. Any other name is refuse
 administrator how many accounts have no staff record, by kind and without names; `link_missing` counts those whose address stands in a staff record that
 does not name the account. It has no screen yet.
 
-**How it is closed.** Nothing is forbidden by a list. What is open is a list: six calls, seven kinds of records, and named fields of them. Everything
+**How it is closed.** Nothing is forbidden by a list. What is open is a list: ten calls (seven to read, three for their own notes), their one page, seven kinds of records, and named fields of them. Everything
 else is refused, also what a later app brings.
 
 - **At the door**, after every way of signing somebody in: any other address is refused, for reading and for writing. That covers saving,
@@ -131,8 +134,21 @@ no longer works, and asks. A helper program of a computer of ours that was taken
 - Two people who open their links in the same browser share its key. Each still needs the own passkey.
 - A copy of the whole laptop's disk can carry the browser's data with it, unless the disk or the browser protects it.
 
-**What stays possible, and is accepted by the plan:** a page that is shown has reached the browser. It can be photographed or copied by hand. The mail
-address lies faint over every page of an attachment.
+**The page** (`/outside-read`, P414):
+
+- **Totals** of a list add up the lines this person may see, by party, month, status or project, and never mix currencies. Cancelled records are left out. A click on a total shows its records.
+- **The ledger** is filtered, sorted and added up in the page. Journal entries are not shown. Neither is a record that also names a project outside the access, nor a payment that also pays such a record: ERPNext writes
+  the whole sum on the line of the customer, the taxes and the bank, under the project of the record. The page says that the totals leave them out.
+- **The mail address and the time** lie faint over the whole page, as for the staff, and are drawn into every page of a file. They cannot be switched off for people from outside.
+- **Nothing that was read is kept in the browser:** no storage, no cache. At the end of the access, after a sign-out and on our computers after `outside_idle_minutes` without use, the screen is emptied. The page asks once a minute whether the access still runs, so a stop
+  reaches it too; on our computers that question keeps nobody signed in.
+- **Notes** hang on a record, a list or the ledger: 500 for a person, 2,000 letters each (both fixed: they protect the server). The person changes and deletes them. They come back with a later
+  access of the same person. The page says that they cannot be saved as a file. Nobody of the company has a call or a right to read them.
+- **No print, no file:** the server has no call that gives one. The page is also sandboxed (no download starts, a script cannot print), hidden on paper, and keeps the shortcuts, the menu of a picture and copying away.
+
+**What the page does not close:** what is shown has reached the browser. It can be photographed or written down by hand, and on their own laptop somebody who knows a browser's tools can take the text of
+what they opened out of it. The page's locks stop the ordinary ways; the limits are what the server gives, the name on the screen, and the record of what was opened. The words of a note are encrypted with the
+site's own key: a right that somebody adds, a report on the table or a copy of the database alone shows none. Whoever has the server itself can read them. If the site loses that key, the notes are lost.
 
 ## 3. Code
 
@@ -143,15 +159,17 @@ address lies faint over every page of an attachment.
 | The door and what stands behind it; the account | `outside_access/guards.py`, loaded always (`hooks.py`), asked through `outside_access/door.py`, which keeps a fault there from stopping the company |
 | The one browser: the mail's link, every sign-in, every call | `outside_access/browser_key.py`: `start` (open, 60 an hour from one address), `hold` and `prove` (at the sign-in, from `portal/sso.py`), `signed` (asked by the door). The page behind the link: `www/outside_start`; the browser's side: `public/outside-key.js`; the session remembers its browser in `bound` |
 | Our own computers: the proof, the code, the pause | `outside_access/our_computers.py`: `word`, `enter` (open, 600 an hour from one address), `proven` (also at every sign-in, from `browser_key.prove`). The page: `www/outside_office`. The place of the sign-in: `portal/outside_signin.py`; the phone's passkey: `integrations/authentik/outside-reader/` |
-| Lists, one record, the ledger, attachments | `outside_access/reading.py`; pictures of pages: `outside_access/pages.py` |
+| Lists, totals, one record, the ledger, attachments | `outside_access/reading.py`; pictures of pages: `outside_access/pages.py` |
+| Their page | `www/outside_read`, `public/outside-read.js`; the name and time over it is the Desk's own code, taken from `www/place_holder.html`. `/` and `/place_holder` lead there (`guards.HOMES`) |
+| Their notes | `outside_access/notes.py`, the record `Outside Access Note` |
 | Asking, approving, stopping, the jobs, Monday's lines | `outside_access/service.py` |
-| The calls | `outside_access/api.py`. For the outside person: `mine`, `records`, `record`, `ledger`, `attachment`, `take_out`. For the company: `ask`, `question` (the code for the key phone), `withdraw`, `stop` (also a no), `invite_again`, `release`, `cases`, `accounts` |
+| The calls | `outside_access/api.py`. For the outside person: `mine`, `still`, `records`, `totals`, `record`, `ledger`, `attachment`, `notes`, `note_keep`, `note_drop`. For the company: `ask`, `question` (the code for the key phone), `withdraw`, `stop` (also a no), `invite_again`, `release`, `cases`, `accounts` |
 | The yes on the key phone | `custom_hr/computer_changes.py`; a head of a department can use it for this one question only |
 | Where the door is called | `custom_hr/administrators.py`, `check_request`: the last check of who is calling. It changes nothing for the phone app, so the app's contract number does not count it |
 | Names of accounts | `custom_hr/account_names.py`; the name on the screen: `portal/web_app.py` |
 | Every installed kind tried on a site: each right on a record, the lists, a record shared with everybody, saving | `outside_access/check.py`; on a new site at every change: `tools/new_site/outside_readers.py` |
 
-**Records:** `Outside Access` (one for each team), with its people and projects; `Outside Access Browser` (one for each person: the public half of the browser's key, the hash of the mail's link and the hash of the code); `Outside Access Event` (what was opened, printed, exported or refused). Only the server
+**Records:** `Outside Access` (one for each team), with its people and projects; `Outside Access Browser` (one for each person: the public half of the browser's key, the hash of the mail's link and the hash of the code); `Outside Access Event` (what was opened or refused). Only the server
 writes them; no form, import or call changes or deletes one.
 
 **Settings** (Phone App Settings; the owner):
@@ -163,7 +181,6 @@ writes them; no form, import or call changes or deletes one.
 | `outside_session_hours` | 8 | 1 to 8 |
 | `outside_idle_minutes` | 15 | 5 to 60 |
 | `outside_report_rows` | 1000 | 50 to 5000 |
-| `outside_takes_per_day` | 20 | 1 to 100 |
 
 **Refusals:**
 
@@ -180,10 +197,12 @@ writes them; no form, import or call changes or deletes one.
 | `outside_link_over` | the mail's link was used, is too old, or a newer one was sent |
 | `outside_other_browser` | not the browser that opened the mail's link first, or its data was cleared |
 | `outside_time` | the signed call is older or newer than a minute; the answer carries the server's time and the page sends it once more by itself |
-| `outside_start`, `outside_continue`, `outside_use_chrome`, `outside_failed` | not refusals: the places of the words on the page behind the mail's link |
+| `outside_start`, `outside_continue`, `outside_use_chrome`, `outside_failed`, `outside_code_ask` | not refusals: the places of the words on the page behind the mail's link and on the one of our computers |
 | `outside_device` | the sign-in came from a phone, a thin client or our Windows client (`portal/sso.py`) |
 | `outside_account_fixed` | the account was to be changed into something else |
-| `too_many_rows`, `no_more_today` | the limits of a report and of a day |
+| `too_many_rows` | the limit of a report |
+| `note_empty`, `note_too_long`, `too_many_notes`, `note_unread` | a note without words, over 2,000 letters, or the 501st; written with another key of the site |
+| `read_ask`, `read_notes_stay`, `read_until`, `read_nothing`, `read_part`, `read_ledger`, `read_drop` | not refusals: words on their page |
 | `file_not_here`, `file_not_shown` | the attachment is not stored here; it cannot be made into a picture |
 | `no_head`, `head_only`, `head_changed`, `another_administrator`, `administrator_only`, `answered_already` | who may answer, and once |
 | `address_missing`, `address_wrong`, `address_has_account`, `address_reads_already`, `too_many_people` | the addresses |

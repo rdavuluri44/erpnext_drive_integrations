@@ -607,7 +607,7 @@ def report_lines(first, until):
                                                   'approved': ownership.full_name(doc.approved_by)}])
         if doc.closed_seconds and begin <= doc.closed_seconds < end:
             count = lambda *acts: frappe.db.count(rules.EVENT, {'access': name, 'act': ['in', acts]})  # noqa: B023
-            found.append([doc.closed_seconds, 'line_outside_out', {**values, 'opened': count('record', 'ledger', 'attachment'), 'taken': count('print', 'export')}])
+            found.append([doc.closed_seconds, 'line_outside_out', {**values, 'opened': count('record', 'ledger', 'attachment')}])
     return found
 
 

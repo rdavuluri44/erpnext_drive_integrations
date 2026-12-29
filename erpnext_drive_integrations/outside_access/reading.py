@@ -4,7 +4,10 @@ Nothing here asks Frappe's rights: such an account has none. The limit stands in
 
 * `_seen` for records: a line counts with its own project, else with the record's; a record is seen when at least one line is, or, for a
   kind without lines, when its own project is one of them. A record without any project is never seen.
-* `_ledger_where` for the ledger.
+* `_ledger_where` for the ledger. ERPNext gives the lines for the party, the taxes and the bank the project of the record and the sum of all its lines
+  (accounts_controller.get_gl_dict), so a voucher with anything of another project is left out as a whole (`_whole`).
+
+`totals` adds up only lines that `_seen` lets through, so a total tells nothing that the reader could not add up from the records themselves.
 
 Only fields named in rules.py are read. Drafts are not shown; cancelled records are, with their state. Where a record also has lines of other
 projects, those lines, the sums over all lines, the project of the record and the attachments are left out, and `whole` is False. A record is
@@ -69,16 +72,59 @@ def _find(spec, text, params):
     return ' AND (' + ' OR '.join(f"p.`{field}` LIKE %(text)s ESCAPE '|'" for field in fields) + ')'
 
 
-def records(doctype, projects, kinds, first=None, last=None, text=None, start=0, limit=rules.PAGE):
+def _group(doctype, spec, by):
+    """The question's words for one of rules.GROUPS or SORTS; never words of the caller."""
+    fields = {'name': 'p.`name`', 'day': f"p.`{spec['day']}`", 'month': f"SUBSTR(p.`{spec['day']}`, 1, 7)", 'status': "COALESCE(p.`status`, '')", 'project': _line_project(),
+              'party': "COALESCE(p.`party`, '')" if doctype == 'Payment Entry' else f"COALESCE(p.`{spec['head'][0]}`, '')"}
+    return fields[by]
+
+
+def _only(doctype, spec, only, projects, params):
+    """(the rest of the question, the projects) for the records behind one total. `only`: {by, value}. Cancelled ones are in no total, so not here either."""
+    if only is None:
+        return '', projects
+    by, value = (only.get('by'), only.get('value')) if isinstance(only, dict) else (None, None)
+    if by not in rules.GROUPS or not isinstance(value, str) or len(value) > 140:
+        raise rules.Refused('outside_closed')
+    if by == 'project':
+        return ' AND p.`docstatus`=1', [value]
+    params['only'] = value
+    return f' AND p.`docstatus`=1 AND {_group(doctype, spec, by)}=%(only)s', projects
+
+
+def records(doctype, projects, kinds, first=None, last=None, text=None, start=0, limit=rules.PAGE, sort='day', down=True, only=None):
     """{total, items}: one page of a list. The count is of the same question, so it tells of nothing else."""
     spec, params = _type(doctype, kinds), {}
-    where = _seen(doctype, spec, projects, params) + _days(f"p.`{spec['day']}`", first, last, params) + _find(spec, text, params)
+    if sort not in rules.SORTS:
+        raise rules.Refused('outside_closed')
+    more, projects = _only(doctype, spec, only, projects, params)
+    where = _seen(doctype, spec, projects, params) + more + _days(f"p.`{spec['day']}`", first, last, params) + _find(spec, text, params)
+    way = 'DESC' if down else 'ASC'
     total = frappe.db.sql(f'SELECT COUNT(*) FROM `tab{doctype}` p WHERE {where}', params)[0][0]
     fields = ', '.join(f'p.`{field}`' for field in ('name', 'docstatus', spec['day'], *spec['head']))
     params.update(limit=int(limit), start=max(0, int(start)))
-    items = frappe.db.sql(f"SELECT {fields} FROM `tab{doctype}` p WHERE {where} ORDER BY p.`{spec['day']}` DESC, p.`name` DESC LIMIT %(limit)s OFFSET %(start)s",
+    items = frappe.db.sql(f"SELECT {fields} FROM `tab{doctype}` p WHERE {where} ORDER BY {_group(doctype, spec, sort)} {way}, p.`name` {way} LIMIT %(limit)s OFFSET %(start)s",
                           params, as_dict=True)
     return {'total': int(total), 'items': [dict(row) for row in items]}
+
+
+def totals(doctype, by, projects, kinds, most, first=None, last=None, text=None):
+    """[{value, title, currency, count, amount}]: the sums of the lines that may be seen, by currency; cancelled records are left out. Above the limit nothing is
+    shown, so no list of totals is of a part. Not for payments: their amounts are no lines."""
+    spec, params = _type(doctype, kinds), {}
+    if not spec['rows'] or by not in rules.GROUPS:
+        raise rules.Refused('outside_closed')
+    where = _seen(doctype, spec, projects, params) + _days(f"p.`{spec['day']}`", first, last, params) + _find(spec, text, params)
+    marks, value = _marks('project', projects, params), _group(doctype, spec, by)
+    title = f"MAX(p.`{spec['head'][1]}`)" if by == 'party' else value
+    params['doctype'] = doctype
+    rows = [dict(row) for row in frappe.db.sql(
+        f"SELECT {value} AS `value`, {title} AS `title`, p.`currency` AS `currency`, COUNT(DISTINCT p.`name`) AS `count`, SUM(r.`amount`) AS `amount`"
+        f" FROM `tab{doctype}` p JOIN `tab{spec['rows']}` r ON r.`parent`=p.`name` AND r.`parenttype`=%(doctype)s"
+        f" WHERE {where} AND p.`docstatus`=1 GROUP BY {value}, p.`currency` ORDER BY {value}, p.`currency` LIMIT {int(most) + 1}", params, as_dict=True)]
+    if len(rows) > most:
+        raise rules.Refused('too_many_rows')
+    return rows
 
 
 def record(doctype, name, projects, kinds):
@@ -144,11 +190,34 @@ def _paid(name, projects, kinds):
 
 # ---------- the ledger ----------
 
-def _ledger_where(projects, first, last, params):
+def _whole(doctype, marks):
+    """The question whether the record `p` of this kind has nothing of another project: what `record` calls whole. Kinds of the access do not count here."""
+    rows, parts = rules.LEDGER_ROWS[doctype], [f"COALESCE(p.`project`, '') IN ('', {marks})"]
+    if rows:
+        mine = f"SELECT 1 FROM `tab{rows}` r WHERE r.`parent`=p.`name` AND r.`parenttype`='{doctype}'"
+        parts += [f'EXISTS ({mine} AND {_line_project()} IN ({marks}))', f'NOT EXISTS ({mine} AND {_line_project()} NOT IN ({marks}))']
+    else:
+        parts[0] = f'p.`project` IN ({marks})'
+    for field in frappe.get_meta(doctype).get_table_fields():
+        if field.options != rows and frappe.get_meta(field.options).has_field('project'):
+            parts.append(f"NOT EXISTS (SELECT 1 FROM `tab{field.options}` r WHERE r.`parent`=p.`name` AND r.`parenttype`='{doctype}' AND COALESCE(r.`project`, '') NOT IN ('', {marks}))")
+    if doctype == 'Payment Entry':          # everything it pays is whole too, and is one of these kinds
+        paid = ' OR '.join(f"(f.`reference_doctype`='{kind}' AND EXISTS (SELECT 1 FROM `tab{kind}` p WHERE p.`name`=f.`reference_name` AND p.`docstatus` IN (1, 2) AND {_whole(kind, marks)}))"
+                           for kind in rules.TYPES if kind != doctype)
+        parts.append(f"NOT EXISTS (SELECT 1 FROM `tabPayment Entry Reference` f WHERE f.`parent`=p.`name` AND f.`parenttype`='{doctype}' AND NOT ({paid}))")
+    return ' AND '.join(parts)
+
+
+def _ledger_where(projects, first, last, params, only=None):
+    """`only`: one of the projects. Whether a voucher is whole is asked with all of them."""
+    marks = _marks('project', projects, params)
+    whole = ' OR '.join(f"(g.`voucher_type`='{kind}' AND EXISTS (SELECT 1 FROM `tab{kind}` p WHERE p.`name`=g.`voucher_no` AND {_whole(kind, marks)}))" for kind in rules.LEDGER_VOUCHERS)
+    if only:
+        params['only'] = only
     vouchers = _marks('voucher', rules.LEDGER_VOUCHERS, params)
     parties = _marks('party', rules.LEDGER_PARTIES, params)
     payers = _marks('payer', rules.TYPES['Payment Entry']['party'], params)
-    return (f"g.`project` IN ({_marks('project', projects, params)}) AND g.`is_cancelled`=0 AND g.`voucher_type` IN ({vouchers})"
+    return (f"g.`project` IN ({marks}){' AND g.`project`=%(only)s' if only else ''} AND g.`is_cancelled`=0 AND g.`voucher_type` IN ({vouchers})"
             f" AND COALESCE(g.`party_type`, '') IN ({parties})"
             f" AND (g.`voucher_type`<>'Payment Entry' OR EXISTS (SELECT 1 FROM `tabPayment Entry` e WHERE e.`name`=g.`voucher_no` AND e.`party_type` IN ({payers})))"
             + _days('g.`posting_date`', first, last, params))
@@ -158,12 +227,10 @@ def ledger(projects, kinds, most, first=None, last=None, project=None):
     """The lines of the ledger that belong to these projects. Above the limit nothing is shown, so no sum is of a part."""
     if 'ledger' not in kinds:
         raise rules.Refused('outside_closed')
-    if project:
-        if project not in projects:
-            raise rules.Refused('outside_closed')
-        projects = [project]
+    if project and project not in projects:
+        raise rules.Refused('outside_closed')
     params = {}
-    where = _ledger_where(projects, first, last, params)
+    where = _ledger_where(projects, first, last, params, project)
     total = int(frappe.db.sql(f'SELECT COUNT(*) FROM `tabGL Entry` g WHERE {where}', params)[0][0])
     if total > most:
         raise rules.Refused('too_many_rows')

@@ -249,12 +249,16 @@ outside_access.api.cases
 outside_access.api.invite_again
 outside_access.api.ledger
 outside_access.api.mine
+outside_access.api.note_drop
+outside_access.api.note_keep
+outside_access.api.notes
 outside_access.api.question
 outside_access.api.record
 outside_access.api.records
 outside_access.api.release
+outside_access.api.still
 outside_access.api.stop
-outside_access.api.take_out
+outside_access.api.totals
 outside_access.api.withdraw
 outside_access.browser_key.prove
 outside_access.browser_key.start

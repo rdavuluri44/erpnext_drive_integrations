@@ -164,7 +164,7 @@ discussion that led to a decision is not repeated here.
 - **Nobody is told a rule they don't need** (owner: "why would anil have to know the policy?"): an administrator who asked or confirmed is not sent the question and has no button.
 - **They sign in with their own laptop's passkey, for a time, to the ERP only** (owner: "passkey"). Why: they can't be asked to install our app or keep a key on their phone. Changes for them alone: "the browser is off for everybody" and "Windows Hello is
   not accepted". Design: a way of its own at the sign-in service, so the ordinary list of keys stays as it is; the ERP's calls are signed; at most 8 hours for one sign-in, 90 days for one access, 7 days for a link.
-- **No download of attachments; print and export with a limit** (owner: "can't download attachments. can print /export reports with a safe limit"): 1,000 rows, 20 a day, settings of the owner. An attachment is shown as pictures.
+- **(The second half replaced on 29 December 2026, see P414: no print and no export.)** **No download of attachments; print and export with a limit** (owner: "can't download attachments. can print /export reports with a safe limit"): 1,000 rows, 20 a day, settings of the owner. An attachment is shown as pictures.
 - **Every report of ERPNext and Frappe HR stays closed, and journal entries are never shown** (design). None was proven to keep to the projects; a journal entry may be wages typed in by hand. So the ledger of a project is not complete here.
 - **The end needs no job** (design): every request compares the clock with the record. A request nobody answered closes after its last day.
 - **State:** built without screens; the words are not agreed, so nobody can ask for an access. Not tried on a real site with a real sign-in service.
@@ -18543,3 +18543,19 @@ AI-assisted by Claude Code.
 - **Where:** guide `docs/guides/outside-access.md` (the one browser); code `erpnext_drive_integrations/outside_access/browser_key.py` and `our_computers.py`, `public/outside-key.js`, `www/outside_start`, `www/outside_office`, `portal/sso.py`,
   `integrations/authentik/outside-reader`; tests `tests/test_outside_browser.py`, `tests/test_outside_signin.py`, `integrations/authentik/outside-reader/test_native.py`; SOP `docs/sop/outside-access.md`;
   register AUTHENTIK-26. AI-assisted by Claude Code.
+
+### People from outside only read: a page of their own, no print and no file, notes of their own (P414, 29 December 2026)
+
+- **They see, analyse and note; they take nothing along** (owner, 29 December 2026: "restrict them from uploading, downloading, printing, etc. they can see and analyze and make a notes. if they need something in saved or
+  printed, they ask. for now, the asking is offline"). **Replaces** the owner's words of 28 December 2026, "can print /export reports with a safe limit": the call for prints and tables and its setting
+  (20 a day) are taken out, not only set to 0, so nothing is left that a later change could open again. Attachments stay pictures.
+- **Totals lead to their records.** They add up only lines the person may see, and are asked of the server; the ledger is added up in the page. Alternative: ERPNext's own reports; they do not keep to a project.
+- **The ledger leaves out a record that also names another project,** with all its lines (design): ERPNext books the whole sum of the customer's line under the record's project, and that would tell of the other one. Alternative:
+  only the lines for the party, taxes and bank; then the sums of the ledger would not balance and nobody could say why.
+- **The name and time lie over every page** with the same code as for the staff, and are always on for them. Alternative: a second drawing of our own, which would drift from the first.
+- **The page is locked twice:** the server gives no file, print or table; the page's policy starts no download and lets no script print. **Not closed:** a photo, and the tools of a browser on their own laptop. The guide says so.
+- **Notes: only the person reads them, and they stay after the end** (proposal, open for the owner: who else may read them, and how long they are kept). Built the closed way, because opening is easy later and closing is not; the words are encrypted
+  with the site's key, so no added right and no report shows them.
+  Alternatives: the head of the department reads them (an auditor would then write nothing), or deleting them with the access (lost when it is prolonged).
+- **Where:** guide `docs/guides/outside-access.md` (the page); code `outside_access/reading.py`, `outside_access/notes.py`, `outside_access/guards.py`, `www/outside_read`, `public/outside-read.js`; tests `tests/test_outside_access.py`,
+  `tests/test_outside_page.py`; SOP `docs/sop/outside-access.md`. AI-assisted by Claude Code.

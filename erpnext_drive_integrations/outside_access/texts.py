@@ -9,7 +9,17 @@ TEXTS = {
     'outside_not_yet': 'Your access starts on {first}.',
     'outside_sign_in_again': 'Sign in again.',
     'too_many_rows': 'More than {rows} rows. Choose a shorter period.',
-    'no_more_today': "You have used today's {count} prints and exports.",
+    'too_many_notes': 'You have {most} notes. Delete one first.',
+    'note_empty': 'Write something first.',
+    'note_unread': "This note can't be shown.",
+    'note_too_long': 'At most {longest} letters.',
+    'read_ask': 'Need a print or a file? Ask {who}.',
+    'read_notes_stay': 'Your notes stay here. Only you see them. You cannot save them as a file.',
+    'read_until': 'Until {last}',
+    'read_nothing': 'Nothing here.',
+    'read_part': 'Lines of other projects are not shown.',
+    'read_ledger': 'Journal entries, and records that also belong to other projects, are not shown. The totals leave them out.',
+    'read_drop': 'Delete this note?',
     'too_many_days': 'At most {days} days.',
     'address_has_account': '{address} already has an account here.',
     'no_head': 'Your department has no head yet. Ask HR.',
@@ -71,5 +81,6 @@ TEXTS = {
 
 
 def text(code, **values):
-    """The words for a code, else the code itself: a refusal without words of its own shows no invented ones."""
-    return TEXTS[code].format(**values) if code in TEXTS else code
+    name = code
+    """`name` by place only: a text may have a {code} of its own. The words for a code, else the code itself: a refusal without words of its own shows no invented ones."""
+    return TEXTS[name].format(**values) if name in TEXTS else name

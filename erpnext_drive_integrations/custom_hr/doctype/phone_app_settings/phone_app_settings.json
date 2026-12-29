@@ -115,7 +115,6 @@
   "outside_session_hours",
   "outside_idle_minutes",
   "outside_report_rows",
-  "outside_takes_per_day",
   "screen_copies_blocked",
   "phone_key_only",
   "signin_person_check",
@@ -973,19 +972,11 @@
   },
   {
    "fieldname": "outside_report_rows",
-   "label": "Most rows an outside reader sees, prints or exports in one report",
+   "label": "Most rows an outside reader sees in one report",
    "fieldtype": "Int",
    "default": "1000",
    "permlevel": 1,
    "description": "Default 1000; allowed 50 to 5000. A longer report is refused as a whole, never cut off. The owner."
-  },
-  {
-   "fieldname": "outside_takes_per_day",
-   "label": "Prints and exports of one outside reader in a day",
-   "fieldtype": "Int",
-   "default": "20",
-   "permlevel": 1,
-   "description": "Default 20; allowed 1 to 100. Both together, by the day of the site. The owner."
   },
   {
    "fieldname": "screen_copies_blocked",
