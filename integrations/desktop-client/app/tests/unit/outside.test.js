@@ -474,6 +474,24 @@ test('a sign-out waits for the server, and only its answer ends the wait', () =>
   assert.equal(it.out, null, 'the server itself led to the Desk');
 });
 
+test('a sign-out that ended only at the business system goes on at the sign-in service', () => {
+  const { App } = require('../../src/app.js'), core = require('../../src/core.js'), erp = 'https://erp.example.com', sso = 'https://login.example.com', out = erp + '/api/method/erpnext_drive_integrations.portal.sso.finish_logout';
+  for (const next of [erp + '/outpost.goauthentik.io/sign_out', sso + '/application/o/suite/end-session/']) {
+    const it = Object.assign(Object.create(App.prototype), { due: null, out: null, offline: new core.OfflineCopy(), config: { deskOrigin: erp, sign_in_site: sso }, settling: 0 });
+    it.ledOut(next);
+    assert.equal(it.out, null, 'no sign-out is on its way');
+    it.goesOut(out); it.ledOut(next);
+    assert.deepEqual(it.out, { at: next, reached: true });
+    it.ledOut(sso + '/if/flow/ends/');
+    assert.equal(it.out.at, next, 'a step of the service is not where to begin');
+    it.goesOut(next); it.wentOut(next, 502);
+    assert.equal(it.out.at, next);
+    it.wentOut(erp + '/login', 200);
+    assert.equal(it.out, null);
+  }
+  for (const other of [erp + '/x/end-session/', sso + '/outpost.goauthentik.io/sign_out', 'https://other.example.net/end-session/']) assert.equal(core.isServiceSignOut({ deskOrigin: erp, sign_in_site: sso }, other), false, other);
+});
+
 test('one answer about unsaved work is for one way out, and a sign-out is none', async () => {
   const { App } = require('../../src/app.js'), { up } = require('../../src/win.js');
   let asked = 0, says = true;

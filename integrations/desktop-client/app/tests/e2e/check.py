@@ -2824,6 +2824,28 @@ def no_connection(wc):
         check(f"sign-out, {name}: it arrives, then the sign-in", until(lambda: "login" in sites.jobs, 40) and "sid=" in sites.outs[-1] and len(sites.opened) == asked)
         check(f"sign-out, {name}: then what our sites kept is wiped", logged("sign-out: what our sites kept is wiped", at))
         here = "login"
+    # Half done: the business system has ended its sign-in, and the connection goes before the sign-in service hears of it.
+    for name, host, path in (("the Desk's address", "desk", "/outpost.goauthentik.io/sign_out"), ("the sign-in service", "sso", "/application/o/suite/end-session/")):
+        time.sleep(4)
+        load = sites.loads.get("desk")
+        sites.run(here, "setTimeout(() => { location.href = 'https://desk.example.com/app' }, 100); 0")
+        if not check(f"half a sign-out, {name}: the Desk is there", until(lambda: sites.loads.get("desk") != load and main.run(SETTLED + " && it.state.deskReady") is True, 40)):
+            return
+        time.sleep(1)
+        desk(keep)
+        main.run(f"it.session.cookies.set({{ url: 'https://{host}.example.com', name: 'known', value: '1', secure: true, expirationDate: Date.now() / 1000 + 9999 }}).then(() => 1)")
+        sites.next, sites.next_up, sites.nexts[:], sites.outs[:], asked, at = f"https://{host}.example.com{path}", False, [], [], len(sites.opened), len(log())
+        sites.jobs.pop("login", None)
+        desk(f"desktopClient.signedOut(); setTimeout(() => {{ location.href = '{out}' }}, 300); 0")
+        check(f"half a sign-out, {name}: the page says that there is no connection, without the copy", logged("page: offline", at, 15) and main.run("it.offline.empty") is True and not shows())
+        until(lambda: len(sites.nexts) >= 3, 30)
+        check(f"half a sign-out, {name}: that address is tried again, as the one it knows, and not the first", len(sites.nexts) >= 3 and all("known=1" in c for c in sites.nexts) and len(sites.outs) == 1, (len(sites.nexts), len(sites.outs)))
+        check(f"half a sign-out, {name}: never the Desk before", len(sites.opened) == asked and "kept is wiped" not in log()[at:], log()[at:])
+        sites.next_up = True
+        check(f"half a sign-out, {name}: it arrives, then the sign-in, and still no Desk", until(lambda: "login" in sites.jobs, 40) and "known=1" in sites.nexts[-1] and len(sites.opened) == asked)
+        gone = "it.session.cookies.get({ name: 'known' }).then((c) => c.length)"
+        check(f"half a sign-out, {name}: everything is wiped before a Desk comes", logged("sign-out: what our sites kept is wiped", at) and main.run(gone) == 0 and len(sites.opened) == asked)
+        sites.next = ""
     time.sleep(4)
     sites.run(here, "setTimeout(() => { location.href = 'https://desk.example.com/app' }, 100); 0")
     check("the next sign-in works", until(lambda: main.run(SETTLED + " && it.state.deskReady") is True, 40))

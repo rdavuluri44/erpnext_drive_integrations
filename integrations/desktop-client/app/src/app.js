@@ -805,6 +805,12 @@ class App {
   // The Desk's sign-out was asked for. While the server has not answered it, nothing is wiped (it needs the sign-in's cookies), and every try to load goes there
   // and never to the Desk. The mark on the disk is written already: a new start wipes in any case.
   goesOut(address) { if (core.isSignOut(this.config, address)) { this.out = { at: address, reached: false }; this.offline.clear(); clearTimeout(this.settling); } }
+  // The server ended its own sign-in and led on. When the sign-in service's sign-out does not come through, the next try is that one: the service still knows the person.
+  ledOut(address) {
+    if (!this.out || core.isSignOut(this.config, address)) return;
+    this.out.reached = true;
+    if (core.isServiceSignOut(this.config, address)) this.out.at = address;
+  }
   // A page came. The Desk's own page is no answer to the sign-out, unless the server led there.
   wentOut(address, status) {
     if (!this.out || !(status >= 100 && status < 500) || status === 407 || (!this.out.reached && core.isDeskPage(this.config, address))) return;
@@ -1165,7 +1171,7 @@ class App {
     wc.setWindowOpenHandler(d => { const click = this.takeClick(wc), from = wc.focusedFrame; setImmediate(() => this.newWindow(wc, from, d.url, click)); return { action: 'deny' }; });
     wc.on('will-attach-webview', e => e.preventDefault());
     wc.on('did-start-navigation', d => { if (d.isMainFrame && !d.isSameDocument) { this.navAt = up(); clearTimeout(this.settling); this.failed = false; this.goesOut(d.url); this.lower(); this.watch.goes(); this.coverAgain(); } });
-    wc.on('did-redirect-navigation', d => { if (d.isMainFrame && this.out && !core.isSignOut(config, d.url)) this.out.reached = true; });
+    wc.on('did-redirect-navigation', d => { if (d.isMainFrame) this.ledOut(d.url); });
     const stays = () => { this.watch.stays(); this.coverAgain(); };
     wc.on('did-stop-loading', () => { this.settle(); if (!wc.isLoadingMainFrame()) stays(); });
     wc.on('input-event', (e, input) => { if (/^(?:rawKeyDown|keyDown|mouseDown|touchStart|pointerDown)$/.test(input.type)) this.touched = true; if (/^(?:mouseDown|mouseWheel|touchStart|pointerDown)$/.test(input.type)) this.escapes.clear(); });

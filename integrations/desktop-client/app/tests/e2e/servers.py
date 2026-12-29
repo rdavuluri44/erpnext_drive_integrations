@@ -105,6 +105,7 @@ class Sites:
         self.slow = False      # the Desk has a frame that takes 15 seconds, so its page does not finish before
         self.real = None      # the Desk's own page, its applications' page and the server's answers, in place of the small one
         self.out, self.outs = True, []      # whether the sign-out reaches the server; the Cookie header of each that did or tried
+        self.next, self.nexts, self.next_up = "", [], True      # where the sign-out leads: the sign-in service's own; the Cookie header of each; whether it answers
         self.signs_in = False      # the Desk's address leads to the sign-in
         sites = self
 
@@ -155,10 +156,16 @@ class Sites:
                 elif url.path.endswith("portal.sso.finish_logout"):
                     sites.outs.append(self.headers.get("Cookie") or "")
                     if sites.out is True:
-                        self.give(302, Location="/login")
+                        self.give(302, Location=sites.next or "/login")
                     elif sites.out:
                         self.give(sites.out, b"<!doctype html><title>x</title>")
                     else:      # no answer at all
+                        self.close_connection = True
+                elif url.path == "/outpost.goauthentik.io/sign_out" or url.path.endswith("/end-session/"):
+                    sites.nexts.append(self.headers.get("Cookie") or "")
+                    if sites.next_up:
+                        self.give(302, Location="https://desk.example.com/login")
+                    else:
                         self.close_connection = True
                 elif url.path == "/app" and sites.signs_in:
                     self.give(302, Location="/login")
