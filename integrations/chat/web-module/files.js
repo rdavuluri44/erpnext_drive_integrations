@@ -6,14 +6,25 @@
 //     `uploadContent` hands the file to the Desk, and whose `sendMessage` posts the business system's message. So Element's
 //     own question, progress bar, Cancel, order, replies and threads stay as they are;
 //   * a voice message: `uploadContent` of a nameless sound, then `sendMessage`.
-// The Desk's page makes the calls to the business system (`chat_upload`, `chat_file`): this page has neither its address
-// nor its sign-in. Until the Desk says that it can (`files`, on), everything goes as before.
+// The Desk's page makes the calls to the business system (`chat_upload`, `chat_file`, and `cards` and `picture` for how a file
+// looks): this page has neither its address nor its sign-in. Until the Desk says that it can (`files`, on), everything goes as before.
 const KEY = 'com.unformat.file_link', VOICE = 'com.unformat.voice';
 const BOT = 'erp';                      // the business system's name on the chat server (integrations/chat/configure.py, BRIDGE_USER)
 const HELD = 'mxc://in-drive/';         // stands for "the file is in Drive" between Element's two steps; never sent
 const PICTURES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 const LINK = /^[A-Za-z0-9-]{6,60}$/;
-const KEPT = 200;                       // previews kept while this page runs
+const KEPT = 200;                       // small pictures kept, in this page's memory only
+const TOGETHER = 50;                    // the most files `cards` takes
+const ASK_AGAIN = [15000, 60000];       // a card that could not be found out
+const BUSY_TRIES = 8;                   // the server makes few pictures at once; after these the icon stays
+const QUIET = ['no_picture', 'rate_limited'];       // no picture, and nothing about the person's right
+const PAGE = 'M6 3h8l4 4v14H6zM14 3v4h4';
+const ICONS = {
+    other: PAGE, document: PAGE + 'M9 12h6M9 16h6', pdf: PAGE + 'M10 18v-6h2.5a1.7 1.7 0 0 1 0 3.4H10',
+    picture: 'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4', sheet: 'M4 5h16v14H4zM4 10h16M4 14.5h16M10 5v14',
+    slides: 'M3 5h18v11H3zM12 16v4M8 20h8', drawing: 'M4 20L20 4v16zM12 16h4v-4z', archive: 'M3 4h18v4H3zM4 8h16v12H4zM10 12h4',
+    sound: 'M9 18V6l10-2v12M4 18a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0M14 16a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0', video: 'M3 6h12v12H3zM15 10l6-3v10l-6-3z',
+};
 // Refusals whose sentence the person is shown. Not among them until their words are agreed: infected, not_scanned; Element's own
 // "failed to upload" window is shown for those.
 const AGREED = ['file_too_large', 'type_refused', 'file_empty', 'name_invalid'];
@@ -25,7 +36,7 @@ export const FILE_STYLE = `
 .uf-file:hover{background:var(--cpd-color-bg-subtle-primary)}.uf-file[disabled]{cursor:progress;opacity:.7}
 .uf-file svg{flex:none;width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round}
 .uf-file b{display:block;font-weight:600;overflow-wrap:anywhere}.uf-file small{color:var(--cpd-color-text-secondary)}
-.uf-file-picture{display:block;padding:0;border:0;background:none;cursor:zoom-in}.uf-file-picture img{display:block;max-width:min(256px,100%);max-height:256px;border-radius:8px}
+.uf-file-picture{flex-direction:column;align-items:flex-start;width:auto;max-width:min(290px,100%)}.uf-file-picture img{display:block;max-width:min(256px,100%);max-height:256px;border-radius:8px}
 .uf-file-problem{margin:4px 0 0;color:var(--cpd-color-text-critical-primary);font:var(--cpd-font-body-sm-regular)}
 .uf-file-view{max-width:96vw;max-height:96vh;padding:0;border:0;background:none;cursor:zoom-out}.uf-file-view::backdrop{background:rgba(0,0,0,.8)}
 .uf-file-view img{display:block;max-width:96vw;max-height:96vh}
@@ -41,6 +52,14 @@ export function fileOf(content) {
     return { link: file.link, name: file.name.slice(0, 200), size: Number.isFinite(file.size) ? file.size : 0,
         type: typeof file.type === 'string' ? file.type : '', voice: voice && Number.isFinite(voice.duration) ? voice : null };
 }
+/** One answer of `cards`, or null: anything else than what was agreed counts as no answer. */
+export function cardFrom(one) {
+    if (!one || typeof one !== 'object') return null;
+    if (one.may_open !== true) return { may_open: false, again: one.again === true, message: typeof one.message === 'string' ? one.message.slice(0, 300) : '' };
+    if (typeof one.name !== 'string' || typeof one.file !== 'string' || !one.file) return null;
+    return { may_open: true, file: 'file:' + one.file, name: one.name.slice(0, 200), size: Number.isFinite(one.size) ? one.size : 0,
+        kind: Object.prototype.hasOwnProperty.call(ICONS, one.kind) ? one.kind : 'other', picture: one.picture === true };
+}
 export function sizeText(size) {
     return size < 1024 ? size + ' B' : size < 1048576 ? Math.round(size / 1024) + ' KB' : (size / 1048576).toFixed(1) + ' MB';
 }
@@ -53,8 +72,10 @@ export function joined(message, content) {
 
 export function chatFiles({ client, send, say = show }) {
     let on = false, most = 0, number = 0;
+    let turn = 0;                   // counts the sign-ins: what was asked for in an earlier one is not kept
     const asked = new Map();        // what the Desk was asked: number -> its waiting answer
-    const previews = new Map();     // link -> the picture's address in this page
+    const previews = new Map();     // the file's number (the sender's own: its link) -> the picture's address in this page
+    const numbers = new Map();      // link -> the number its file had last
     const held = new Map();         // a voice message in Drive, until Element sends it
     const known = new Map();        // room -> the bot is in it
     const patched = new WeakSet();
@@ -126,6 +147,7 @@ export function chatFiles({ client, send, say = show }) {
     /** Element's client for one attachment: the file goes to Drive, the small picture Element makes goes nowhere. */
     function forOne(cli, roomId, who, file, name, failed) {
         let message = null;
+        const mine = turn;
         const own = {
             uploadContent: async (what, options = {}) => {
                 if (what !== file) return { content_uri: HELD + 'small' };
@@ -136,7 +158,7 @@ export function chatFiles({ client, send, say = show }) {
                     throw error;
                 }
                 const type = PICTURES.includes(file.type) && file.size < 8 * 1048576;
-                if (type) remember(fileOf(message).link, URL.createObjectURL(file));     // the sender sees it at once
+                if (type && mine === turn) remember(fileOf(message).link, URL.createObjectURL(file));     // the sender sees it at once
                 return { content_uri: HELD + 'file' };
             },
             sendMessage: (room, thread, content) => (room === roomId ? cli.sendMessage(room, thread, joined(message, content)) : Promise.reject(new Error('another chat'))),
@@ -177,6 +199,8 @@ export function chatFiles({ client, send, say = show }) {
     function takeVoice(cli, openRoom) {
         if (patched.has(cli)) return;
         patched.add(cli);
+        forget();       // another sign-in: nothing of the one before
+        if (cli.on) cli.on('Session.logged_out', forget);
         const upload = cli.uploadContent, post = cli.sendMessage;
         cli.uploadContent = async function uploadContent(file, options) {
             const voice = file instanceof Blob && !(file instanceof File) && /^audio\//.test(file.type);
@@ -216,40 +240,132 @@ export function chatFiles({ client, send, say = show }) {
         };
     }
 
-    function remember(link, address) {
-        previews.set(link, address);
+    function forget() {
+        turn++;
+        numbers.clear();
+        for (const address of previews.values()) URL.revokeObjectURL(address);
+        previews.clear();
+    }
+    /** The right to a file has ended, or it has no picture: none of its pictures stays. */
+    function drop(link) {
+        for (const key of [link, numbers.get(link)]) {
+            if (previews.has(key)) URL.revokeObjectURL(previews.get(key));
+            previews.delete(key);
+        }
+        numbers.delete(link);
+    }
+    function remember(key, address) {
+        previews.set(key, address);
         if (previews.size > KEPT) {
             const [oldest] = previews.keys();
             URL.revokeObjectURL(previews.get(oldest));
             previews.delete(oldest);
         }
     }
-    async function fetchFile(link, small) {
+    async function fetchFile(link) {
         for (let n = 0; ; n++) {
-            const answer = await desk('get', { link, small });
+            const answer = await desk('get', { link });
             if (answer.file instanceof Blob) return answer;
             if (answer.code !== 'drive_unavailable' || n >= TRIES.length) throw Object.assign(new Error('refused'), { said: answer.said || LATER });
             await new Promise((resolve) => setTimeout(resolve, TRIES[n]));
         }
     }
 
-    /** The card in the conversation, in Element's own React (`window.React`, part of its interface for modules). */
+    /** What the business system says of this file for this person now: a card, a refusal, or null (no answer). The files of one
+     *  moment are asked for together. Nothing is remembered: an answer counts for the drawing that asked. */
+    const asking = new Map();
+    function cardOf(link) {
+        if (!asking.size) setTimeout(() => {
+            const all = [...asking];
+            asking.clear();
+            for (let n = 0; n < all.length; n += TOGETHER) {
+                const part = all.slice(n, n + TOGETHER);
+                desk('cards', { links: part.map(([one]) => one) }, {}, SILENT).then((answer) => {
+                    const cards = Array.isArray(answer.cards) ? answer.cards : [];
+                    for (const [one, { done }] of part) done(cardFrom(cards.find((card) => card && card.id === 'chat:' + one)));
+                });
+            }
+        }, 50);
+        if (!asking.has(link)) {
+            let done;
+            const answer = new Promise((resolve) => { done = resolve; });
+            asking.set(link, { answer, done });
+        }
+        return asking.get(link).answer;
+    }
+    /** One small picture after the other, only while its card is on the screen. {src}, {said} (the right has ended), {} (none: the
+     *  icon stays), or null: the card had left the screen. */
+    let line = Promise.resolve();
+    async function pictureOf(link, number, wanted) {
+        const mine = turn;
+        const once = async () => {
+            if (!wanted() || mine !== turn) return null;
+            if (previews.has(number)) return { src: previews.get(number) };
+            const answer = await desk('picture', { link }, {}, SILENT);
+            if (mine !== turn) return {};           // signed out meanwhile: nothing of it is kept
+            if (answer.file instanceof Blob) {
+                remember(number, URL.createObjectURL(answer.file));
+                return { src: previews.get(number) };
+            }
+            if (answer.code === 'busy') {
+                await new Promise((resolve) => setTimeout(resolve, 1000 * Math.min(30, Math.max(1, Number(answer.wait) || 2))));
+                return 'busy';
+            }
+            return answer.again === false && !QUIET.includes(answer.code) ? { said: answer.said || LATER } : {};
+        };
+        for (let n = 0; n < BUSY_TRIES; n++) {      // a busy one goes to the end of the line
+            const step = line.then(once);
+            line = step.catch(() => {});
+            const got = await step;
+            if (got !== 'busy') return got;
+        }
+        return {};
+    }
+
+    /** The card in the conversation, in Element's own React (`window.React`, part of its interface for modules). Until the business
+     *  system has answered, and when it does not, it shows the message's own words and the plain icon. */
     function Card({ file }) {
-        const R = window.React, el = R.createElement, picture = PICTURES.includes(file.type) && !file.voice;
+        const R = window.React, el = R.createElement, image = PICTURES.includes(file.type) && !file.voice;
         const [src, setSrc] = R.useState(previews.get(file.link) || '');
+        const [card, setCard] = R.useState(null);
         const [busy, setBusy] = R.useState(false);
         const [problem, setProblem] = R.useState('');
         const [sound, setSound] = R.useState('');
+        const place = R.useRef(null);
         R.useEffect(() => {
-            if (!picture || src) return undefined;
-            let here = true;
-            fetchFile(file.link, true).then(({ file: blob }) => {
-                const address = previews.get(file.link) || URL.createObjectURL(blob);
-                if (!previews.has(file.link)) remember(file.link, address);
-                if (here) setSrc(address);
-            }).catch((error) => { if (here) setProblem(error.said || LATER); });
-            return () => { here = false; };
+            if (file.voice) return undefined;
+            let here = true, later = 0;
+            const ask = async (n) => {
+                const answer = await cardOf(file.link);
+                if (!here) return;
+                if (answer && answer.may_open) { numbers.set(file.link, answer.file); setCard(answer); }
+                else if (answer && !answer.again) { drop(file.link); setSrc(''); setProblem(answer.message || LATER); }
+                else if (n < ASK_AGAIN.length) later = setTimeout(() => ask(n + 1), ASK_AGAIN[n]);
+            };
+            ask(0);
+            return () => { here = false; clearTimeout(later); };
         }, [file.link]);
+        R.useEffect(() => {
+            if (!card) return undefined;
+            if (!card.picture) { drop(file.link); setSrc(''); return undefined; }       // also over the sender's own: a sensitive file has the icon
+            const known = previews.get(card.file) || previews.get(file.link);
+            if (known) { setSrc(known); return undefined; }
+            let here = true, seen = false, working = false, done = false;
+            const look = async () => {
+                if (!here || !seen || working || done) return;
+                working = true;
+                const got = await pictureOf(file.link, card.file, () => here && seen).catch(() => ({}));
+                working = false;
+                if (!got) { look(); return; }
+                done = true;
+                if (!here) return;
+                if (got.src) setSrc(got.src);
+                if (got.said) { drop(file.link); setSrc(''); setProblem(got.said); }
+            };
+            const watch = new IntersectionObserver((entries) => { seen = entries[entries.length - 1].isIntersecting; look(); });
+            watch.observe(place.current);
+            return () => { here = false; watch.disconnect(); };
+        }, [card]);
         R.useEffect(() => () => { if (sound) URL.revokeObjectURL(sound); }, [sound]);
         const open = async (event) => {
             event.preventDefault();
@@ -257,21 +373,22 @@ export function chatFiles({ client, send, say = show }) {
             setBusy(true);
             setProblem('');
             try {
-                const { file: blob, name } = await fetchFile(file.link, false);
+                const { file: blob, name } = await fetchFile(file.link);
                 if (file.voice) setSound(URL.createObjectURL(new Blob([blob], { type: /^audio\//.test(file.type) ? file.type : 'audio/ogg' })));
-                else if (picture) view(new Blob([blob], { type: file.type }), file.name);
+                else if (image) view(new Blob([blob], { type: file.type }), file.name);
                 else save(blob, name || 'file');       // the business system's name for it: the message's is its sender's word
             } catch (error) {
                 setProblem(error.said || LATER);
             }
             setBusy(false);
         };
-        const words = el('span', null, el('b', null, file.name), el('small', null, sizeText(file.size)));
-        const icon = el('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, el('path', { d: 'M6 3h8l4 4v14H6zM14 3v4h4' }));
-        return el('div', { className: 'uf-file-message', 'data-file': file.link },
+        const { name, size } = card || file;
+        const words = el('span', null, el('b', null, name), el('small', null, sizeText(size)));
+        const icon = el('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, el('path', { d: ICONS[card ? card.kind : 'other'] }));
+        return el('div', { className: 'uf-file-message', 'data-file': file.link, 'data-kind': card ? card.kind : '', ref: place },
             sound ? el('audio', { controls: true, autoPlay: true, src: sound })
-                : picture && src ? el('button', { type: 'button', className: 'uf-file-picture', title: file.name, disabled: busy, onClick: open }, el('img', { src, alt: file.name }))
-                    : el('button', { type: 'button', className: 'uf-file', disabled: busy, onClick: open }, icon, words),
+                : el('button', { type: 'button', className: src ? 'uf-file uf-file-picture' : 'uf-file', disabled: busy, onClick: open },
+                    src ? el('img', { src, alt: '' }) : icon, words),
             problem ? el('p', { className: 'uf-file-problem', role: 'status' }, problem) : null);
     }
 

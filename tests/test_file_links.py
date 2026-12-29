@@ -28,7 +28,7 @@ import test_phone_signup as base  # noqa: E402  (the small Frappe; imported as a
 
 from erpnext_drive_integrations.custom_hr import request_log  # noqa: E402
 from erpnext_drive_integrations.drive_store import drive  # noqa: E402
-from erpnext_drive_integrations.file_links import api, drive_files, guards, inside, public, rules, service, times  # noqa: E402
+from erpnext_drive_integrations.file_links import api, drive_files, guards, inside, public, rules, sent_files, service, times  # noqa: E402
 
 fake = base.fake
 # What the photo store's calls (whose access rule a link uses) import from Frappe besides the small Frappe's own.
@@ -198,6 +198,8 @@ class Site(unittest.TestCase):
         for patch in (mock.patch.object(request_log, 'once', once),
                       mock.patch.object(drive_files, '_propfind', propfind),
                       mock.patch.object(drive_files, '_open', open_file),
+                      # What Drive's history gives is tested in test_sent_files.py; here it has nothing.
+                      mock.patch.object(sent_files, 'sent_version', lambda *a, **k: False),
                       mock.patch.object(public, '_file_response', response),
                       # Any Drive call that is not one of the two client functions would need the token: none is made.
                       mock.patch.object(drive, '_call', side_effect=AssertionError('Drive called around the client'))):
@@ -619,7 +621,7 @@ class Visiting(Site):
         seen = public.look(token)
         self.assertEqual(seen, {'ok': True, 'name': 'plan.pdf', 'size': len(FILES[(SPACE, PLAN)]),
                                 'valid_until': str(base.NOW[0] + timedelta(days=30)), 'needs_code': False,
-                                'sent_to': '', 'downloads_left': 5, 'always_latest': False, 'notice': rules.NOTICE})
+                                'sent_to': '', 'colleagues': False, 'downloads_left': 5, 'always_latest': False, 'notice': rules.NOTICE})
         self.assertEqual(events(answer['link']), [('Look', 'ok', 'Not asked')])
         event = next(iter(base.TABLES[rules.EVENT].values()))
         self.assertEqual((event['address'], event['user_agent'], event['at']),

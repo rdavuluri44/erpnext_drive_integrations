@@ -13,7 +13,14 @@
  try{pending=JSON.parse(sessionStorage.getItem(pendingKey)||'null');}catch{return;}
  if(!pending||Date.now()-pending.at>10*60*1000||!window.opener)return;
  const nonce=pending.nonce;
- let busy=false;
+ let busy=false,answered=null;
+ /* What Mail says to the place: 'heard' at once, then 'send' when it needs the file itself (P182). An older Mail says nothing. */
+ window.addEventListener('message',(event)=>{if(event.origin===MAIL&&event.source===window.opener&&event.data?.nonce===nonce&&answered)answered(event.data);});
+ const place=(data)=>new Promise((resolve)=>{
+  let timer=setTimeout(()=>resolve(null),1500);
+  answered=(said)=>{if(said.name==='office-picker:heard')clearTimeout(timer);if(said.name==='office-picker:send'){clearTimeout(timer);resolve(Number(said.most)||0);}};
+  reply('office-picker:place',data);
+ });
  const reply=(name,data={},transfer=[])=>window.opener.postMessage({name,nonce,...data},MAIL,transfer);
  const token=async()=>{
   const r=await fetch('/config.json',{credentials:'same-origin'});if(!r.ok)throw Error('Files configuration is unavailable.');
@@ -33,18 +40,22 @@
   if(!resource||resource.isFolder||typeof resource.webDavPath!=='string')return;
   busy=true;
   try{
-   if(Number(resource.size)>25*1024*1024)throw Error('Choose a file smaller than 25 MB.');
    const path=resource.webDavPath;
    if(path.includes('://')||path.split('/').some(s=>decodeURIComponent(s)==='..'))throw Error('Invalid Files path.');
    const encoded=path.split('/').map(s=>encodeURIComponent(decodeURIComponent(s))).join('/');
    const url=new URL(encoded.startsWith('/dav/')?encoded:'/dav/'+encoded.replace(/^\//,''),location.origin);
    if(url.origin!==location.origin||!url.pathname.startsWith('/dav/'))throw Error('Invalid Files origin.');
+   const [,space,inside]=/^\/dav\/spaces\/([^/]+)\/(.+)$/.exec(url.pathname)||[];
+   const most=space?await place({space:decodeURIComponent(space),path:decodeURIComponent(inside),filename:resource.name,contentType:resource.mimeType||'application/octet-stream'}):null;
+   const limit=most||25*1024*1024,tooLarge='Choose a file smaller than '+Math.floor(limit/1024/1024)+' MB.';
+   if(Number(resource.size)>limit)throw Error(tooLarge);
    const response=await fetch(url,{headers:{Authorization:'Bearer '+await token()},credentials:'omit'});
    if(!response.ok)throw Error('Files could not download this document ('+response.status+').');
    const length=Number(response.headers.get('Content-Length'));
-   if(length>25*1024*1024)throw Error('Choose a file smaller than 25 MB.');
-   const bytes=await response.arrayBuffer();if(bytes.byteLength>25*1024*1024)throw Error('Choose a file smaller than 25 MB.');
-   reply('office-picker:file',{bytes,filename:resource.name,contentType:resource.mimeType||response.headers.get('Content-Type')||'application/octet-stream'},[bytes]);
+   if(length>limit)throw Error(tooLarge);
+   const file=await response.blob();if(file.size>limit)throw Error(tooLarge);
+   const bytes=most?null:await file.arrayBuffer();
+   reply('office-picker:file',{...(most?{file}:{bytes}),filename:resource.name,contentType:resource.mimeType||response.headers.get('Content-Type')||'application/octet-stream'},bytes?[bytes]:[]);
    sessionStorage.removeItem(pendingKey);window.name='';
   }catch(error){reply('office-picker:error',{error:error instanceof Error?error.message:'Files attachment failed.'});busy=false;}
  });

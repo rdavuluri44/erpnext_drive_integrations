@@ -1,0 +1,139 @@
+{
+ "doctype": "DocType",
+ "name": "Sent File",
+ "module": "File Links",
+ "engine": "InnoDB",
+ "creation": "2026-12-29 12:00:00.000000",
+ "modified": "2026-12-29 12:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "autoname": "hash",
+ "track_changes": 1,
+ "sort_field": "sent_at",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "file_name",
+ "show_title_field_in_link": 0,
+ "description": "One version of a file that went out with a link (P182). It stays available for the mail archive's keeping time: Drive's own history gives it, and once the file is deleted a copy in the space \"Mail files\" (file_links/sent_files.py).",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1
+  }
+ ],
+ "field_order": [
+  "file_name",
+  "state",
+  "sent_at",
+  "keep_until_utc",
+  "size",
+  "sha256",
+  "space_id",
+  "path",
+  "file_id",
+  "kept_at",
+  "kept_space",
+  "kept_path",
+  "missing",
+  "looked_utc"
+ ],
+ "fields": [
+  {
+   "fieldname": "file_name",
+   "fieldtype": "Data",
+   "label": "File",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "state",
+   "fieldtype": "Select",
+   "label": "State",
+   "read_only": 1,
+   "options": "In Drive\nKept\nGone\nOver",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "sent_at",
+   "fieldtype": "Datetime",
+   "label": "Sent at",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "keep_until_utc",
+   "fieldtype": "Datetime",
+   "label": "Kept until (UTC)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "size",
+   "fieldtype": "Int",
+   "label": "Size in bytes",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sha256",
+   "fieldtype": "Data",
+   "label": "SHA-256",
+   "read_only": 1
+  },
+  {
+   "fieldname": "space_id",
+   "fieldtype": "Data",
+   "label": "Drive space",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "path",
+   "fieldtype": "Small Text",
+   "label": "Place when it was sent",
+   "read_only": 1
+  },
+  {
+   "fieldname": "file_id",
+   "fieldtype": "Data",
+   "label": "Drive file id",
+   "read_only": 1,
+   "length": 255,
+   "search_index": 1
+  },
+  {
+   "fieldname": "kept_at",
+   "fieldtype": "Datetime",
+   "label": "Copied at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "kept_space",
+   "fieldtype": "Data",
+   "label": "Space of the copy",
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "kept_path",
+   "fieldtype": "Small Text",
+   "label": "Place of the copy",
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "missing",
+   "fieldtype": "Check",
+   "label": "No longer in Drive",
+   "read_only": 1
+  },
+  {
+   "fieldname": "looked_utc",
+   "fieldtype": "Datetime",
+   "label": "Last looked for (UTC)",
+   "read_only": 1,
+   "hidden": 1
+  }
+ ]
+}

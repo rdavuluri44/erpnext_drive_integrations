@@ -789,9 +789,9 @@ The names compared come from `portal/own_accounts.py`:
 
 After a sign-out through this bar, the same account in the same application within ten minutes, with the person's own not heard there in between, is
 theirs under a name the Desk does not know: this browser does not tell it to this person for 30 days, and writes one line without names into the
-browser's console. Any other sign-out counts for nothing, and one that did not get through neither. So the next person's session left behind on a
-shared PC is told every time. The marks are short numbers in the cookie `cloud_accounts_known` (20 at most). A thin client forgets them when the
-session ends.
+browser's console. Any other sign-out counts for nothing. Nor does one the business system did not take (whether the sign-in service ended its session
+too is not proved), nor one after which somebody else had the Desk. So the next person's session left behind on a shared PC is told every time. The marks
+are short numbers in the cookie `cloud_accounts_known` (20 at most). A thin client forgets them when the session ends.
 
 **No page takes the whole window away.** The frames have no right to it (`SANDBOX`), but for Admin's own pages, whose "Sign in" does.
 

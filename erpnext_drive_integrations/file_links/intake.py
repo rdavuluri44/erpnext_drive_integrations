@@ -28,6 +28,7 @@ from datetime import datetime, timedelta, timezone
 
 import frappe
 
+from erpnext_drive_integrations.file_links import quiet
 from erpnext_drive_integrations.file_links import incoming, request_rules as asks
 
 CORE, MAIL = 'urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:mail'
@@ -38,6 +39,7 @@ SLIP_WAIT = timedelta(minutes=15)   # a copy without its slip, or a slip without
 RETRY_FOR = timedelta(days=1)       # a mail that cannot be read or handled is tried again so long
 ALERT_AFTER = 30 * 60
 LOCK = 'file_requests_intake'
+EMPTIED = 'file-requests-emptied-at'    # when the mailbox was last read to its end (`mail_queued.py` asks)
 
 
 def config():
@@ -124,9 +126,10 @@ def poll(run=None):
     from frappe.utils.synchronization import filelock
     try:
         with filelock(LOCK, timeout=1):
-            box = Mailbox()
+            box, began = Mailbox(), int(time.time())
             if file_requests.feature_on():
-                _empty(box, slip_key(), run or incoming.Run())
+                if _empty(box, slip_key(), run or incoming.Run()):
+                    frappe.cache.set_value(EMPTIED, began)
             else:
                 _discard(box)
     except Exception as error:  # noqa: BLE001 - the next minute tries again; no address or secret in the log
@@ -142,7 +145,7 @@ def poll(run=None):
 def log(title, error):
     """At most one entry an hour of each kind."""
     if frappe.cache.set(frappe.cache.make_key('file-requests-logged:' + title), 1, ex=3600, nx=True):
-        frappe.log_error(title=title, message=type(error).__name__ if error else '')
+        quiet.log(title, error)
 
 
 def _alert(good):
@@ -184,14 +187,16 @@ def _discard(box):
 
 
 def _empty(box, key, run):
+    """Answers whether it came to the end of the mailbox."""
     position = 0
     for _ in range(ROUNDS):
         rows = box.oldest(position)
         if not rows:
-            return
+            return True
         position += _batch(box, rows, key, run)
         if len(rows) < BATCH:
-            return
+            return True
+    return False
 
 
 def _age(row):
@@ -208,7 +213,7 @@ def _utc_now():
 def _batch(box, rows, key, run):
     """Handle one batch; answers how many mails stay before the next one. A copy and its slip arrive together but may stand
     on both sides of a batch's end: one without the other near the end of a full batch is read again with the next."""
-    from erpnext_drive_integrations.file_links import file_requests
+    from erpnext_drive_integrations.file_links import file_requests, mail_queued
     hosts, slips, copies, done, stay = asks.file_hosts(), {}, [], [], set()
     edge = {row['id'] for row in rows[-max(1, min(10, BATCH // 6)):]} if len(rows) >= BATCH else set()
     again = set()
@@ -264,6 +269,7 @@ def _batch(box, rows, key, run):
             if slip.user:
                 try:
                     file_requests.written(slip)
+                    mail_queued.slip(slip)
                     frappe.db.commit()
                 except Exception as error:  # noqa: BLE001 - as above
                     frappe.db.rollback()
@@ -287,23 +293,23 @@ def _batch(box, rows, key, run):
 
 def _drop(row, done, error):
     """A mail nobody can handle goes, and each one is in the error log. It was delivered and is in the archive."""
-    frappe.log_error(title='File requests: a mail could not be read or handled; it is dropped',
-                     message=type(error).__name__ if error else 'not scanned')
+    quiet.log('File requests: a mail could not be read or handled; it is dropped' + ('' if error else ' (not scanned)'), error)
     done.append(row['id'])
 
 
-def tell_admins(key, is_open, title, severity='warning'):
+def tell_admins(key, is_open, title, severity='warning', detail='docs/guides/file-requests.md'):
     """One alert of ours in the admin inbox (P53): opened once and closed once, by what the inbox itself says, so nothing
     is told twice or forgotten when a cache is emptied. No file, person or address stands in it."""
     try:
         from erpnext_drive_integrations.admin_alerts import api as alerts
         if not alerts.enabled():
             return
-        now = frappe.db.get_value(alerts.DOCTYPE, {'alert_key': f'file_links:{key}'}, 'status') == 'Open'
-        if now != bool(is_open):
+        now = frappe.db.get_value(alerts.DOCTYPE, {'alert_key': f'file_links:{key}'}, ['status', 'detail'], as_dict=True) or {}
+        # Again while it is open only when its text is another one: a list in it has changed.
+        if (now.get('status') == 'Open') != bool(is_open) or (is_open and str(now.get('detail') or '').strip() != detail.strip()):
             alerts.upsert('file_links', alerts.validate({
                 'key': key, 'severity': severity, 'state': 'open' if is_open else 'resolved', 'title': title,
-                'detail': 'docs/guides/file-requests.md'}))
+                'detail': detail}))
         frappe.db.commit()
     except Exception as error:  # noqa: BLE001 - an alert that cannot be written stops nothing else
         frappe.db.rollback()

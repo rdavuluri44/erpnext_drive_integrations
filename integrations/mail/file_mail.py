@@ -201,7 +201,8 @@ def apply(profile, hosts_file=HOSTS, restart_server=True):
     # The included script first: the journal never points at one that is not there (it would skip it).
     changed = put_script(client, SCRIPT, script(ours["mailbox"], slip_key(ours["slip_key_file"]), hosts))
     changed = put_script(client, retention.SCRIPT,
-                         retention.journal_script(profile["archive_address"], file_mail=True)) or changed
+                         retention.journal_script(profile["archive_address"], file_mail=True,
+                                                  line=retention.installed_line(client))) or changed
     if changed and restart_server:
         retention.restart(profile, client)
     problems = check(profile, client, hosts_file)
@@ -218,7 +219,8 @@ def check(profile, client=None, hosts_file=HOSTS):
     if not key_file.exists():
         return problems + ["the slip key is missing"]
     wanted = {SCRIPT: script(ours["mailbox"], slip_key(key_file), file_hosts(hosts_file)),
-              retention.SCRIPT: retention.journal_script(profile["archive_address"], file_mail=True)}
+              retention.SCRIPT: retention.journal_script(profile["archive_address"], file_mail=True,
+                                                          line=retention.installed_line(client))}
     for name, contents in wanted.items():
         rows = rows_named(client, name)
         if len(rows) != 1 or not rows[0]["isActive"] or rows[0]["contents"].strip() != contents.strip():
@@ -237,7 +239,8 @@ def rollback(profile, restart_server=True):
     """Only the journal runs again, as before. The mailbox, its mails and the files stay."""
     check_profile(profile)
     client = retention.client_for(profile)
-    put_script(client, retention.SCRIPT, retention.journal_script(profile["archive_address"]))
+    put_script(client, retention.SCRIPT, retention.journal_script(profile["archive_address"],
+                                                              line=retention.installed_line(client)))
     for row in rows_named(client, SCRIPT):
         client.call("x:SieveSystemScript/set", {"update": {row["id"]: {"isActive": False}}})
     if restart_server:

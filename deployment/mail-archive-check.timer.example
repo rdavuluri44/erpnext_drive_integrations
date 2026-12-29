@@ -1,0 +1,11 @@
+[Unit]
+Description=Check the mail archive once a day (P17)
+
+[Timer]
+OnCalendar=*-*-* 04:15
+RandomizedDelaySec=15m
+Persistent=true
+Unit=mail-archive-check.service
+
+[Install]
+WantedBy=timers.target

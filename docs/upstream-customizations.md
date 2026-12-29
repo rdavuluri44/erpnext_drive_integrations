@@ -2189,7 +2189,7 @@ clean upload 200, the EICAR test file 400).
 
 - **What and why:** files are kept only in Drive (owner, 4 December 2026). Our module (`integrations/chat/web-module/files.js`) hands every
   file a person sends in the chat screen to the Desk's page, which sends it to the business system (`chat_upload`), and draws the
-  message's file from there (`chat_file`).
+  message's file from there (`chat_file`), as a card with a small picture (`cards`, `picture`).
 - **What we rely on in Element:** `window.mxContentMessages` (`sendContentToRoom`, `getCurrentUploads`, `cancelUpload`; it uploads with the
   client's `uploadContent` and sends with its `sendMessage`); the voice recorder's nameless `audio/*` upload followed by `sendMessage` with
   `org.matrix.msc1767.audio`; `api.customComponents.registerMessageRenderer` and `window.React`; an event's `getContent`; the menu entry labelled "View source".
@@ -2899,6 +2899,20 @@ every authentik upgrade.**
 - **Workaround to retire:** the style sheet's words, when authentik lets a stage carry its own; the note for `prompt=login`, when authentik asks once.
 - **Tests:** `tests/test_signin_page.py`, `integrations/authentik/signin-page/test_native.py`, `test_page.py`.
 
+### AUTHENTIK-28 App passwords are not for people
+
+- **What and why:** people sign in with a passkey (owner, 21 December 2026; P360). `integrations/authentik/app-passwords/app_passwords.py` adds to authentik's
+  database a trigger on `authentik_core_token`, its function and a small table, all named `unformat_app_passwords`, and the role `app-passwords-reader`. The trigger gives an
+  app password of an account that is not on the list a short end, or refuses it, and writes an event `custom_app_password`. The business system
+  (`custom_hr/app_passwords.py`) alerts on that event and tries the rule daily.
+- **Relies on (2026.8.7):** the table `authentik_core_token` with `token_uuid`, `key`, `intent`, `user_id`, `expires`, `expiring`, and the intent `app_password`; every kind
+  of token stored in that table; an ended app password opening nothing; the columns of `authentik_events_event` and `id`, `username` of `authentik_core_user`; `model_created` and `model_updated`
+  naming the token's number without dashes (who did it); `core/tokens/` letting an account make and delete its own; the permission `authentik_core.view_token` showing no value.
+- **Upgrade:** **re-check:** "Real authentik" (`.github/workflows/full-rights-real.yml`) passes with the new version (it updates a database with the trigger in place), then
+  `check(profile)` is `[]`. **Loud** if a column is renamed: authentik starts, storing a new token fails, and the daily check alerts. Look for new kinds of token that work like an app password: that would be **silent**.
+- **Workaround to retire:** when authentik can forbid app passwords for people.
+- **Tests:** `tests/test_app_passwords.py`; `test_native.py`, `test_copy.sql` and `test_business_system.py` in the tool's folder.
+
 ## ownCloud oCIS and ownCloud Web (Drive)
 
 Made against: oCIS 8.2.3, ownCloud Web 12.5.0. Being moved to 9.0 (P126): checked from the source of
@@ -3081,8 +3095,10 @@ re-checked on the test site from main before that release, and again for the fin
   before the script runs, so the picker never armed. The script also takes the code from the window's name, which
   Mail sets to `office-file-picker-<code>`; a name never restarts the 10-minute limit, and a pick clears it.
   **Re-check** on upgrade whether the address keeps the code through sign-in; if so, the fallback can go.
+- **Names the place first (P182, 29 December 2026):** Mail is told space and path; only when it asks for it does the file itself go over. A Mail that does not
+  answer within 1.5 seconds gets the file as before. Relies on `/spaces/<id>/` in `resource.webDavPath`; any other path sends the file (**silent**, one more copy).
 - **Upgrade:** **re-check** attaching a Drive file in webmail. Loud (error in the picker).
-- **Tests:** `tests/test_mail_picker.py` (the script in Node with stand-ins for the browser; skipped without Node).
+- **Tests:** `tests/test_desk_mail_files.py` (the place), `tests/test_mail_picker.py` (the script in Node with stand-ins for the browser; skipped without Node).
 
 ### DRIVE-3 Our copies of oCIS configuration files
 
@@ -3892,6 +3908,23 @@ Made against: commit `c843a4a` (1.22.1, re-applied 2 December 2026, P163), `inte
 - **Not proved yet:** nothing of this has run on a server (26 December 2026).
 - **Tests:** `tests/test_file_mail.py`, `tests/test_file_requests.py` (fake server).
 
+### MAIL-13 Our own filter for files in mails, and links in the place of files (P17; tried against Stalwart 1.3.2)
+
+- **What and why:** files of arriving mails become links, links are put into mails that leave, and attached files can be
+  refused ([guide](guides/files-in-mail.md)). `integrations/mail/mail_files.py` makes a second `x:MtaMilter` (after the
+  virus scanner's), an `x:WebHook` with the reports of queued mails and unreachable filters, and the longer form of the
+  journal script of MAIL-7.
+- **Relies on:** filters being asked in the order they were made; `tempFailOnError`; headers added by a filter being
+  visible to the script; `foreverypart` with `replace :mime`, `editheader` and `mime_part_len()`, which counts the
+  decoded length; the archive's `redirect :copy` taking the mail as it was before `replace`; the event names
+  `queue.authenticated-message-queued` and `milter.*`; unaccepted reports being repeated; the mail server showing a filter no
+  mail when the filter's first answer says so (milter protocol flags, `crates/smtp/src/inbound/milter/client.rs`); an account's id
+  being given once only and staying through a new name, `createdAt` being set by the server, and `x:Account/get`, `x:MailingList/get`
+  and `x:Domain/get` answering `aliases`, `Email/query` finding a mail by its header Message-ID (`archive_check.py` looks among the mails of that time too), `memberGroupIds`, `recipients` and `catchAllAddress` (who may open a received file).
+- **Upgrade:** **re-check** on the test site: `mail_files.py status`, one mail from outside with two files, compared
+  with its archive copy byte for byte, one mail with links that leaves, and one mail while the filter is stopped.
+- **Tests:** `tests/test_mail_files_filter.py`, `tests/test_mail_files_setup.py`, `tests/test_mail_files_boxes.py` (fake server).
+
 ### MAIL-11 A second mailbox given and taken by our program (P198; made against Stalwart 1.3.2, from its source)
 
 - **What and why:** the HR Head decides who opens another mailbox (owner, 27 December 2026); it stands beside the person's own.
@@ -3934,8 +3967,9 @@ Made against: commit `c843a4a` (1.22.1, re-applied 2 December 2026, P163), `inte
 
 - **What:** `alerts_setup` in `integrations/mail/stalwart_bootstrap.py`, when the profile has `alerts`:
   - **the login** `mail-alert-reader`: `x:Account` with a custom role and `permissions` `Replace` with only
-    `authenticate` and `sysAccountGet`, and one `x:AppPassword` with the same two; its login and secret are written
-    to `reader_file` (0600). Kept on reruns; replaced when its app password is gone. Spared by the test clean-up of
+    `authenticate`, `sysAccountGet` and, since 29 December 2026 (P17), `sysMailingListGet` and `sysDomainGet`, all only for
+    reading, and one `x:AppPassword` with the same rights; its login and secret are written
+    to `reader_file` (0600). Kept on reruns while all three questions are answered; replaced when its app password is gone. Spared by the test clean-up of
     other accounts' credentials;
   - **one `x:WebHook`**, found by its header `X-Cloud-Webhook: mail-alerts` (the object has no name field); any
     other webhook with that mark or pointing at the ERP method is destroyed. Fields: events `message-ingest.ham` and
@@ -3956,7 +3990,7 @@ Made against: commit `c843a4a` (1.22.1, re-applied 2 December 2026, P163), `inte
     account's ID in `x:Account/get` (checked with a user login; `d333333` is the system account);
   - the reader login with only `authenticate` and `sysAccountGet` may call `/jmap` `x:Account/get` (by full or short
     name) and gets `id`, `@type`, `name`, `emailAddress`, `memberGroupIds`; `x:Domain/get`, `x:WebHook/get` and
-    `Mailbox/get` are refused.
+    `Mailbox/get` are refused. (Before the two rights above were added; `x:Domain/get` is allowed now.)
   - **A webhook made through the API delivered nothing until the server restarted** (20 seconds without; at once
     after a restart). The network from the mail container to the host was fine. **A destroyed webhook also keeps
     delivering until the next restart** (seen: a probe's deleted webhook still posted with its old key), so removing a
@@ -4020,8 +4054,18 @@ Made against: commit `c843a4a` (1.22.1, re-applied 2 December 2026, P163), `inte
   every file we replace, `tools/prepare_mail.py` stops when the clone differs, and
   the tests fail when the commit changes without it. Checked against a clone of the
   pinned commit on 26 November 2026.
-- **Tests:** `tests/test_webmail_overlay_base.py`; constants in
+- **Files go out as links (P182, owner, 4 and 29 December 2026; made against 1.22.1):** `lib/cloud-mail-client.ts` wraps methods of upstream's
+  `JMAPClient` (its list `METHODS`), imported by the auth store; the composer stores files through it and shows files behind forwarded links; the
+  layout holds `components/cloud-mail-files.tsx`, which finishes a mail that was on its way when the webmail closed. Relies on the places of the arguments
+  of `createDraft` (files 9th) and `sendEmail` (HTML 10th, files 11th), on `sendEmail` handing over with `submissionRequest`, and on what it reads from
+  the answer. **Upgrade: re-apply; re-check** with `.github/workflows/webmail.yml` (types of the whole webmail with our files, and our wrapper around
+  the real client): **loud** there; a missing method also stops the webmail itself.
+- **Tests:** `tests/test_webmail_mail_files.py`, `tests/test_webmail_overlay_base.py`; constants in
   `tests/test_logout_and_signin.py`, `tests/test_rebuild_templates.py`.
+- **Whose mail stands here (P198):** `accountForDesk` in `lib/cloud-session.ts` tells the Desk the login the mail server confirmed, from the real
+  client's `getSessionUsername`. Upstream's interface `IJMAPClient` does not name it, so `source-patches.json` adds it to
+  `lib/jmap/client-interface.ts` as one that may be missing (the demo client has none). **Upgrade: re-apply**; **re-check** that the client class
+  still has it: without it the Desk compares nothing. Test: `integrations/mail/trial/cloud-mail-client.test.ts`.
 - **Sign-out on the Desk (P53):** our added `components/cloud-session-guard.tsx` hides every
   control whose label is "Sign out", "Sign out of ..." or "Logout" inside the portal (account
   menu, navigation rail, settings row, command palette), and turns it into "Back to home"
@@ -4155,6 +4199,16 @@ Made against: commit `c843a4a` (1.22.1, re-applied 2 December 2026, P163), `inte
 - **How:** three replacements in `lib/reply-recipients.ts` (`source-patches.json`).
 - **Upgrade:** **re-apply**; the build stops when a snippet changed. Retire once upstream removes doubles. Not reported upstream yet.
 - **Tests:** `tests/test_webmail_reply_all.py` (runs in Node.js).
+
+### WEBMAIL-10 The files of a mail as cards with a small picture (P182; made against 1.22.1)
+
+- **What and why:** a file of ours comes in a mail as a plain link. Inside the Desk the webmail shows each as a card: a small picture or an icon, the name and the size, or the
+  words why it can't be opened. Upstream knows only real attachments. Other mail programs show the link.
+- **How:** our files `components/cloud-file-cards.tsx`, `lib/cloud-file-cards.ts`, and in `source-patches.json` one import and one line beside `CloudFileRequest` (WEBMAIL-5) in
+  `components/email/email-viewer.tsx` and `components/email/thread-conversation-view.tsx`. The pictures come through the Desk, stay in memory and go with the mail.
+- **Relies on:** `attachmentIcon`, `formatFileSize`, `cn`; the fields `htmlBody`, `textBody`, `bodyValues` and `inReplyTo` of a mail.
+- **Upgrade:** **re-apply**; the build stops when a snippet changed. **Re-check** on the test site: a mail from a colleague with a PDF, a sheet and a file you may not open.
+- **Tests:** `integrations/mail/trial/cloud-file-cards.test.tsx` (in the prepared webmail, GitHub), `tests/test_desk_mail_files.py` (the Desk's part).
 
 ## Paperless-ngx (documents)
 
