@@ -9,7 +9,8 @@ discussion that led to a decision is not repeated here.
 - **What:** a sheet view that does not know a table (for example after the table was renamed) gets what it lacks at the first filter, instead of
   stopping the editor. **Why:** people had to close the file, and the next filter stopped it again.
 - **An error while our page makes the view or applies the filter** ends as ONLYOFFICE's own errors do: their window, reading only, a line in the log.
-  **Why:** our page dropped it, and what the person typed after it was never saved. The page listens for the whole visit.
+  **Why:** our page dropped it, and what the person typed after it was never saved. The page listens for the whole visit, but only an
+  error out of the editor's own script ends the editing there; anything else gets a line in the log. ONLYOFFICE's own handlers stay as they are.
 - **An own view that cannot be opened** is left alone at the next opening, so nobody is locked out of a file.
 - **An editor without a correction is an alarm** to the administrators, from the watch that already runs every five minutes.
 - **Alternatives:** switching private views off (everyone's filters would mix again, against the decision of 26 November 2026); repairing the file when it is

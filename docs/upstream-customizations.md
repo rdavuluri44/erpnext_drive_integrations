@@ -3750,7 +3750,11 @@ on the pinned image 26 November 2026).
   goes into the server's log (`changesError`, which `tools/editor_safety.py` looks for), the document becomes read-only and ONLYOFFICE's own error window
   opens. The log line carries no query of an address (it would name the file in Drive) and has at most 4000 characters.
 - **For the whole visit:** ONLYOFFICE's handler takes itself off at the first error, also one it then ignores (a browser extension). Our page listens for the
-  whole visit by the same rule, so an error in a later callback ends the same way; when theirs acted, ours does nothing.
+  whole visit, so an error in a later callback ends the same way; when theirs acted, ours does nothing. Ours ends the editing only for an error out of the
+  editor's own script (`/sdkjs/` in its address or stack). A refused promise (clipboard, a fetch, a sound), an error of the toolbar and one of our own page
+  (timers, layout, notices) get a line in the log, "editing goes on", at most 5 a visit.
+  ONLYOFFICE's own handlers are left as they are: they end the editing at the first refused promise and the first error of a visit, harmless or not (seen on
+  their untouched page, 29 December 2026). So a harmless error is milder only once theirs took itself off.
 - **No lock-out:** the own view is opened by itself at every opening. When that fails, the page remembers it (this browser tab, this file and sheet) and leaves
   the person in Default the next time, with a line in the log, so they can delete the view. Only this switch is left out.
 - **Never unnoticed:** `tools/editor_safety.py watch` asks the running editor every five minutes (`patch_sdkjs.py --check`, writes nothing). A correction

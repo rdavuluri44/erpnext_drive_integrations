@@ -857,15 +857,17 @@ div {
                        ONLYOFFICE's own do: the server's log, their window, no more editing. Called here directly:
                        their handler (window.onerror in sdkjs common/apiBase.js) never hears an error from a timer or
                        a button of this page. The log gets no query of an address: it names the file in Drive. */
+                    var trace = function (error) {
+                        return ('Error: ' + error + '\n StackTrace: ' + String((error && error.stack) || ''))
+                            .replace(/\?[^\s)]*?((?::\d+){1,2})?(?=[\s)]|$)/g, '$1').slice(0, 3900);
+                    };
                     var stop = function (error) {
                         if (stopped) return;
                         stopped = true;
                         release();
                         var step = function (f) { try { f(); } catch (e) { if (w.console) w.console.error(e); } };
                         step(function () {
-                            var stack = String((error && error.stack) || '');
-                            w.AscCommon.sendClientLog('error', ('changesError: Error: ' + error + '\n StackTrace: ' + stack)
-                                .replace(/\?[^\s)]*?((?::\d+){1,2})?(?=[\s)]|$)/g, '$1').slice(0, 4000), api);
+                            w.AscCommon.sendClientLog('error', 'changesError: ' + trace(error), api);
                         });
                         step(function () { api.asc_coAuthoringDisconnect(); });
                         step(function () { api.sendEvent('asc_onError', w.Asc.c_oAscError.ID.EditingError, w.Asc.c_oAscError.Level.NoCritical); });
@@ -877,19 +879,30 @@ div {
                     /* Their handler takes itself off at the first error of the visit, also one it then ignores (a browser
                        extension), and an editor's call can fail later, in its own callback. So this page listens for
                        the whole visit, by their rule (sdkjs v10.0.0.169 shouldHandleError). Theirs runs first; when it
-                       acted, it said so (EditingError, sent nowhere else), and nothing happens twice. */
+                       acted, it said so (EditingError, sent nowhere else), and nothing happens twice.
+                       Only an error out of the editor's own script (sdkjs) ends the editing. Everything else (a button of
+                       the toolbar, our notices and layout) and every refused promise (clipboard, a fetch, a sound; we
+                       know of no change to the sheet that runs in one) gets a line in the log, at most 5 a visit, and the person
+                       goes on. */
+                    var notes = 0;
+                    var note = function (what, error) {
+                        if (stopped || notes >= 5) return;
+                        notes++;
+                        try { w.AscCommon.sendClientLog('warn', 'cloud-integrations: ' + what + ', editing goes on: ' + trace(error), api); } catch (e) {}
+                    };
                     if (api.asc_registerCallback) api.asc_registerCallback('asc_onError', function (id) {
                         if (id === w.Asc.c_oAscError.ID.EditingError) { stopped = true; release(); }
                     });
+                    var extension = function (error) { return /(chrome|moz|safari|ms-browser)-extension:\/\//.test((error && error.stack) || ''); };
                     var heard = function (error, url) {
                         if (stopped || !error) return;
                         try { if (url && new w.URL(url, w.location.href).origin !== w.location.origin) return; } catch (e) { return; }
-                        if (/(chrome|moz|safari|ms-browser)-extension:\/\//.test(error.stack || '')) return;
-                        stop(error);
+                        if (extension(error)) return;
+                        if (/\/sdkjs\//.test(url + ' ' + error.stack)) stop(error); else note('an error beside the sheet', error);
                     };
                     if (w.addEventListener) {
                         w.addEventListener('error', function (e) { heard(e.error, e.filename); });
-                        w.addEventListener('unhandledrejection', function (e) { heard(e.reason); });
+                        w.addEventListener('unhandledrejection', function (e) { if (!extension(e.reason)) note('a refused promise', e.reason); });
                     }
                     /* The own view is opened by itself at every opening. When that fails the document is read-only, so the
                        person could never delete the view: every opening would end the same way. So a failure is
@@ -1021,6 +1034,7 @@ div {
                         /* "Back to my view": a fresh round of attempts on this sheet */
                         back: function () { var key = sheetKey(); tries[key] = 0; wanted[key] = true; delete failed[key]; run(); },
                         isMine: isMine,
+                        note: note,
                         touched: function () { return !stopped && !!touched[sheetKey()]; },
                         failed: function () { return !stopped && !!failed[sheetKey()]; }
                     };
@@ -1074,6 +1088,9 @@ div {
                 try { file = JSON.parse(document.getElementById('userAuthJsonData').getAttribute('data-json')).wopiSrc || ''; } catch (e) {}
                 var keeper = makePrivateViewKeeper(api, name, w, makeSortQuestion(doc), file);
                 var ensure = keeper.run;
+                /* The browser reports an error in one of this page's own functions (timers, layout, notices) to this page, not to
+                   the editor's frame, so it never ends the editing; until now nobody saw it. */
+                window.addEventListener('error', function (e) { if (e.error) keeper.note('an error of our own page', e.error); });
                 /* Owner: row and column headers two shades darker than ONLYOFFICE's
                    light grey (#F3F3F3) and the selected row/column header darker
                    still. Private sheet views draw all header text in one colour,

@@ -137,6 +137,7 @@ saves and recovers stuck files.
   manager, delete the own view "Private - ..."; filter again.
 - **An error ends the editing, it never passes unseen** (owner, 29 December 2026; P61). When a filter, a sort or the own view fails inside the editor,
   ONLYOFFICE's error window opens, the document can only be read, and the server's log has a `changesError` line. Open the file again to go on.
+  An error in our own layout only gets a line in the log, "editing goes on". ONLYOFFICE itself may still end the editing at a harmless error (OFFICE-15).
   ~~Our page dropped such an error~~ (what was typed after it was not saved).
 - **The own view fails already when the file opens:** open the file once more in the same browser tab. It then starts in Default, and the own view can be deleted
   as above. In a new tab the first opening fails once more.

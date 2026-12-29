@@ -98,7 +98,7 @@ def stored(data):
     views = {name: sorted(re.findall(r'<x:filter val="(\w+)"', inner))
              for name, inner in re.findall(r'<namedSheetView [^>]*?name="([^"]*)"[^>]*>(.*?)</namedSheetView>', text, re.S)}
     sheet = openpyxl.load_workbook(io.BytesIO(data))['Sheet1']
-    return {'saved': True, 'views': views, 'H5': sheet['H5'].value, 'H6': sheet['H6'].value,
+    return {'saved': True, 'views': views, 'H5': sheet['H5'].value, 'H6': sheet['H6'].value, 'I5': sheet['I5'].value,
             'default filter': sorted(v for t in sheet.tables.values() if t.autoFilter for c in t.autoFilter.filterColumn if c.filters for v in c.filters.filter)}
 
 
@@ -358,12 +358,34 @@ def by_hand(browser, name):
 
 
 def late(spent):
-    """An error in a later callback, when ONLYOFFICE's own listener still works, and after it took itself off."""
+    """An error in a change our page does not hold (a column put in stops on the same missing entry), out of a timer: when
+    ONLYOFFICE's own listener still works, and after it took itself off."""
     def cause(v):
         if spent:
-            v.js("()=>{window.onerror('Script error.', '', 0, 0, null)}")
-        v.js("()=>{setTimeout(function(){throw new TypeError('later')},10)}", wait=5)
+            v.js(SPENT)
+        v.go('E5')
+        v.js('()=>{setTimeout(function(){Asc.editor.asc_insertCells(Asc.c_oAscInsertOptions.InsertColumns)},10)}', wait=8)
     return cause
+
+
+SPENT = "()=>{window.onerror('Script error.', '', 0, 0, null); window.onunhandledrejection({reason: {message: 'Script error.', stack: 'chrome-extension://x'}})}"
+
+
+def goes_on(browser, name):
+    """Harmless, once ONLYOFFICE's own listener is off: a refused clipboard, an error of the toolbar; and an error in a timer of our page at any time. Typing and saving go on."""
+    v = Visit(browser, book(views=view_xml('')))
+    v.write('H5', 'before')
+    ours = next(f for f in v.page.frames if '/hosting/wopi/' in f.url)
+    ours.evaluate("()=>{const w=document.querySelector('iframe[name=frameEditor]').contentWindow; w.setTimeout(function(){throw new Error('layout')},10)}")
+    v.rest(2)
+    v.js(SPENT)
+    v.js("()=>{Promise.reject(new DOMException('no', 'NotAllowedError')); setTimeout(function(){throw new Error('toolbar')},10)}", wait=4)
+    v.write('H6', 'after')
+    seen = {'window': v.window(), 'typed on the screen': v.value('H6')}
+    v.picture(name)
+    seen['noted'] = [text for text in ('an error of our own page', 'a refused promise', 'an error beside the sheet') if text in server_log()]
+    seen['file'] = v.saved()
+    return seen
 
 
 def stops(from_default, cause=lambda v: v.filter()):
@@ -386,10 +408,13 @@ def stops(from_default, cause=lambda v: v.filter()):
     return run
 
 
-def in_log():
-    said = subprocess.run(['docker', 'exec', 'editor', 'sh', '-c', 'cat /var/log/onlyoffice/documentserver/docservice/out.log'],
+def server_log():
+    return subprocess.run(['docker', 'exec', 'editor', 'sh', '-c', 'cat /var/log/onlyoffice/documentserver/docservice/out.log'],
                           capture_output=True, text=True, encoding='utf-8', errors='replace').stdout
-    return said.count('changesError')
+
+
+def in_log():
+    return server_log().count('changesError')
 
 
 ERROR = 'An error occurred during the work with the document.'
@@ -409,10 +434,11 @@ OURS = {
                                                  and s['file']['views'].get(OWN) == ['khaki', 'khan'] == s['file']['default filter']),
 }
 STOPPED = lambda s: (ERROR in s['window'] and s['window'].count(ERROR) == 1 == s['logged'] and not s['typed on the screen']
-                     and s['file'].get('H5') == 'before' and not s['file'].get('H6'))
+                     and 'before' in (s['file'].get('H5'), s['file'].get('I5')) and not s['file'].get('H6'))      # I5: the column was put in
 FAULT = {
     'in the own view': (stops(False), STOPPED),
     'the filter waited for the own view': (stops(True), STOPPED),
+    'harmless errors': (goes_on, lambda s: not s['window'] and s['typed on the screen'] == 'after' == s['file'].get('H6') and len(s['noted']) == 3),
     'an error in a callback': (stops(False, late(False)), STOPPED),
     'an error in a callback, nobody else listening': (stops(False, late(True)), STOPPED),
     'the way out by hand': (by_hand, lambda s: OWN not in ''.join(s['after the deletion']) and s['rows'] == [4, 6, 10, 12] and not s['windows'] and not s['errors']

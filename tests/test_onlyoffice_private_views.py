@@ -407,7 +407,14 @@ var all = {
   'switch': page({ own: 'there', late: true, fails: 'switch' }), nolog: page({ own: 'active', fails: 'filter', nolog: true }),
   /* an editor's call that failed later, in its own callback, after ONLYOFFICE's handler took itself off */
   callback: page({ own: 'active', quiet: true, heard: [function (on) { on.error({ error: later(), filename: 'https://office.example.com/sdkjs/cell/sdk-all.js' }); }] }),
-  rejected: page({ own: 'active', quiet: true, heard: [function (on) { on.unhandledrejection({ reason: later() }); }] }),
+  /* harmless: a line in the log, and the person goes on; an error in a change after it still ends the editing */
+  refused: page({ own: 'active', quiet: true, heard: [function (on, api) {
+    for (var i = 0; i < 9; i++) on.unhandledrejection({ reason: new DOMException('Write permission denied.', 'NotAllowedError') });
+    on.unhandledrejection({}); api.asc_applyAutoFilter({}); }] }),
+  layout: page({ own: 'active', quiet: true, heard: [function (on, api) {
+    on.error({ error: later(), filename: 'https://office.example.com/hosting/wopi/cell/edit?wopisrc=x' }); api.asc_applyAutoFilter({}); }] }),
+  after: page({ own: 'active', quiet: true, fails: 'filter', heard: [function (on, api) {
+    on.unhandledrejection({ reason: new DOMException('no', 'AbortError') }); on.error({ error: later(), filename: '' }); api.asc_applyAutoFilter({}); }] }),
   theirs: page({ own: 'active', quiet: true, heard: [function (on, api, said) { said(ERR, 0); on.error({ error: later(), filename: '' }); }] }),
   foreign: page({ own: 'active', quiet: true, heard: [function (on) {
     on.error({ error: later(), filename: 'https://elsewhere.example.com/x.js' }); on.error({ error: later(), filename: 'chrome-extension://abc/x.js' });
@@ -456,10 +463,18 @@ class ErrorsEndTheEditing(unittest.TestCase):
         self.assertEqual(seen["early"], "Your filter did not work just now. Try again.")
 
     def test_an_error_in_a_later_callback_ends_it_too(self):
-        for name in ("callback", "rejected"):
+        self.assertEqual(self.result["callback"]["log"], ["error changesError: Error: TypeError: later broketrue"])
+        self.assertEqual(self.result["callback"]["calls"], ["read only", "asc_onError -99 0"])
+
+    def test_a_refused_promise_or_an_error_in_the_layout_leaves_the_document_editable(self):
+        for name, line, lines in (("refused", "warn cloud-integrations: a refused promise, editing goes on: Error: NotAllowedError: Write permission denied.true", 5),
+                                  ("layout", "warn cloud-integrations: an error beside the sheet, editing goes on: Error: TypeError: later broketrue", 1)):
             with self.subTest(name):
-                self.assertEqual(self.result[name]["log"], ["error changesError: Error: TypeError: later broketrue"])
-                self.assertEqual(self.result[name]["calls"], ["read only", "asc_onError -99 0"])
+                self.assertEqual((self.result[name]["calls"], self.result[name]["applied"]), ([], 1))      # the filter after it was applied
+                self.assertEqual(self.result[name]["log"], [line] * lines)
+        self.assertNotIn("wopisrc", self.result["layout"]["text"])
+        self.assertEqual(self.result["after"]["calls"], ["read only", "asc_onError -99 0"])
+        self.assertEqual([x.split(":")[0] for x in self.result["after"]["log"]], ["warn cloud-integrations", "warn cloud-integrations", "error changesError"])
 
     def test_nothing_happens_twice_or_for_somebody_elses_script(self):
         for name in ("theirs", "foreign"):
