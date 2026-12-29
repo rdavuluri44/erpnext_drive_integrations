@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -55,16 +56,31 @@ class SetUp(unittest.TestCase):
                               "slip_key_file": str(self.dir / "slip.key"), "reader_networks": ["198.51.100.7"]},
             "mail_files": {"erp_url": "https://erp.example.com", "site": "erp.example.com", "key_file": str(self.dir / "files.key"),
                            "line_file": str(self.dir / "files.line"), "filter_config_file": str(self.dir / "filter.json"),
+                           "filter_state_file": str(self.dir / "state.json"),
                            "filter_container": "filter", "filter_address": "172.30.252.20"}}
         self.server, self.restarts = Stalwart(), []
         for module, name, value in ((retention, "client_for", lambda profile: self.server),
                                     (retention, "restart", lambda *a, **k: self.restarts.append("server")),
-                                    (mail_files, "restart_filter", lambda ours: self.restarts.append("filter"))):
+                                    (mail_files, "wait_taken", lambda ours: mail_files.taken(ours)),
+                                    (mail_files, "restart_filter", self.filter_starts)):
             patch = mock.patch.object(module, name, value)
             patch.start()
             self.addCleanup(patch.stop)
         retention.apply(self.profile, self.dir / "receipt.json")
         self.restarts.clear()
+        self.switches, self.erp_answers = {"take_files": True, "put_links": False}, True
+
+    def filter_starts(self, ours=None):
+        """The filter reports at its start; the ERP takes it or not."""
+        if ours:
+            self.restarts.append("filter")
+        if self.erp_answers:
+            config = json.loads((self.dir / "filter.json").read_text())
+            (self.dir / "state.json").write_text(json.dumps({"switches": self.switches, "at": time.time(), "counts": {"passed": 1},
+                                                             "key": mail_files.key_id(config["key"])}))
+
+    def asked(self):
+        return [m["enable"]["else"] for m in self.server.milters if m["port"] == mail_files.PORT]
 
     def journal(self):
         return next(row for row in self.server.scripts if row["name"] == retention.SCRIPT)["contents"]
@@ -87,7 +103,7 @@ class SetUp(unittest.TestCase):
         copy, put = text.index('redirect :copy "archive@example.com"'), text.index("replace :mime")
         self.assertLess(copy, put)
         self.assertLess(text.rindex("deleteheader"), copy)
-        self.assertEqual(text.count("deleteheader"), retention.PARTS + 1)
+        self.assertEqual(text.count("deleteheader"), retention.PARTS + 4)
         self.assertLess(text.index('reject "links-missing"'), copy, "an unfinished mail of ours is neither sent nor kept")
         sys.path.insert(0, str(FILTER))
         import mime_parts
@@ -123,9 +139,50 @@ class SetUp(unittest.TestCase):
         mail_files.apply(self.profile)
         mail_files.apply(self.profile, enable=False)
         self.assertEqual(self.server.milters[1]["enable"], {"match": {}, "else": "false"})
-        self.assertEqual(mail_files.check(self.profile), ["the mail server passes mails whole, without the filter (run back)"])
+        self.assertEqual(mail_files.check(self.profile), [mail_files.WHOLE])
+        mail_files.apply(self.profile, True)
+        self.assertEqual((mail_files.check(self.profile), self.asked()), ([], ["true"]))
+
+    def test_with_every_switch_off_nothing_is_asked_until_back(self):
+        self.switches = {"take_files": False}
         mail_files.apply(self.profile)
-        self.assertEqual(mail_files.check(self.profile), [])
+        self.assertEqual((self.asked(), mail_files.check(self.profile)), (["false"], []))
+        mail_files.apply(self.profile, True)
+        self.assertEqual((self.asked(), mail_files.check(self.profile)), (["true"], []))
+        mail_files.apply(self.profile)
+        self.assertEqual(self.asked(), ["true"], "it stays as it is")
+
+    def test_the_hand_over_begins_only_after_the_erp_took_a_report_with_this_key(self):
+        self.erp_answers = False
+        mail_files.apply(self.profile)      # the ERP has no key yet: prepared, and no mail waits
+        self.assertEqual((self.asked(), self.restarts), (["false"], ["filter", "server"]))
+        with self.assertRaisesRegex(RuntimeError, "Give the ERP the key"):
+            mail_files.apply(self.profile, True)
+        self.assertEqual((self.asked(), mail_files.check(self.profile)), (["false"], [mail_files.NOT_TAKEN]))
+        self.erp_answers = True
+        self.filter_starts()
+        mail_files.apply(self.profile, True)
+        self.assertEqual(self.asked(), ["true"])
+        self.erp_answers = False
+        (self.dir / "files.key").unlink()
+        with self.assertRaises(RuntimeError):
+            mail_files.apply(self.profile)
+        self.assertEqual(self.asked(), ["false"], "the ERP does not know the new key")
+        state = json.loads((self.dir / "state.json").read_text())
+        self.assertFalse(mail_files.taken(self.profile["mail_files"]))
+        (self.dir / "state.json").write_text(json.dumps(dict(state, at=time.time() - 500)))
+        self.assertFalse(mail_files.taken(self.profile["mail_files"]))
+
+    def test_no_rollback_while_mails_need_their_links(self):
+        self.switches = {"put_links": True}
+        mail_files.apply(self.profile)
+        with self.assertRaisesRegex(ValueError, "mail_put_links is on"):
+            mail_files.rollback(self.profile)
+        self.assertEqual(self.asked(), ["true"])
+        self.switches = {"put_links": False}
+        self.filter_starts()
+        mail_files.rollback(self.profile)
+        self.assertEqual(self.asked(), [])
 
     def test_a_new_key_reaches_the_filter_and_the_report(self):
         mail_files.apply(self.profile)
@@ -136,7 +193,7 @@ class SetUp(unittest.TestCase):
 
     def test_refusals(self):
         for change in ({"erp_url": "https://erp.example.com/x"}, {"key_file": str(ROOT / "k")}, {"filter_address": "x"},
-                       {"filter_container": ""}):
+                       {"filter_container": ""}, {"filter_state_file": "x"}):
             with self.assertRaises(ValueError, msg=change):
                 mail_files.apply(dict(self.profile, mail_files=dict(self.profile["mail_files"], **change)))
         self.assertEqual(self.server.hooks, [])
@@ -154,7 +211,7 @@ class Stack(unittest.TestCase):
         import runtime_mounts
         rows = json.loads((ROOT / "deployment/stacks/mounts.json").read_text(encoding="utf-8"))
         rows = [row for row in rows if row["service"] == "mail-filter"]
-        self.assertEqual([runtime_mounts.source_of(row) for row in rows], ["integrations/mail/filter", None])
+        self.assertEqual([runtime_mounts.source_of(row) for row in rows], ["integrations/mail/filter", None, None])
         self.assertTrue(all(row["target"] in " ".join(service["volumes"]) for row in rows))
 
     def test_the_address_is_checked(self):

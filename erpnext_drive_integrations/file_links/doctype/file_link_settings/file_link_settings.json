@@ -4,7 +4,7 @@
  "module": "File Links",
  "engine": "InnoDB",
  "creation": "2026-12-05 20:00:00.000000",
- "modified": "2026-12-29 18:00:00.000000",
+ "modified": "2026-12-29 20:00:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "issingle": 1,
@@ -70,6 +70,8 @@
   "mail_put_links",
   "mail_refuse_files",
   "mail_check_inside_links",
+  "mail_refuse_programs",
+  "mail_files_gb_hour",
   "mail_picture_max_kb",
   "mail_files_open_for",
   "mail_strict_mailboxes"
@@ -433,6 +435,22 @@
    "default": "0",
    "reqd": 1,
    "description": "0 to 1; default 0."
+  },
+  {
+   "fieldname": "mail_refuse_programs",
+   "fieldtype": "Int",
+   "label": "An arriving mail with a program attached is refused (1) or arrives with it (0)",
+   "default": "0",
+   "reqd": 1,
+   "description": "0 to 1; default 0."
+  },
+  {
+   "fieldname": "mail_files_gb_hour",
+   "fieldtype": "Int",
+   "label": "Most that the mail server may hand over in one hour, in GB",
+   "default": "20",
+   "reqd": 1,
+   "description": "1 to 500; default 20."
   },
   {
    "fieldname": "mail_picture_max_kb",

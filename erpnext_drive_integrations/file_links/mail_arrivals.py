@@ -25,15 +25,17 @@ from erpnext_drive_integrations.file_links import (incoming, intake, kept_files,
                                                    service)
 
 SWITCHES = {'take_files': 'mail_take_files', 'put_links': 'mail_put_links', 'refuse_files': 'mail_refuse_files',
-            'check_inside_links': 'mail_check_inside_links'}
+            'check_inside_links': 'mail_check_inside_links', 'refuse_programs': 'mail_refuse_programs'}
 FILE_MAX = 110 * 1024 * 1024
 FILES_MAX = 60
 FORWARDED_MAX = 1000
 SILENT_SECONDS = 180            # the filter speaks every 30 seconds
 HALF_HOURS = 24                 # a handed-over file whose mail never came is removed after so long
 SEEN = 'mail-files-filter-seen'
+CALL_LEAST = 64 * 1024          # what the smallest call counts for in the hour's limit
 GUIDE = 'docs/guides/files-in-mail.md'
 SILENT = 'Mails with files are waiting. The mail filter for files does not answer.'
+SILENT_OFF = 'The mail filter for files does not answer.'       # every switch is off: no mail waits
 UNREACHABLE = 'New mails are waiting. The mail server cannot reach one of its filters.'
 
 
@@ -73,12 +75,19 @@ def finish():
 
 
 def _beat(question):
-    for row in question.get('carried') or []:
+    again = set()
+    for number, row in enumerate(question.get('carried') or []):
         for digest in row.get('links') or []:
-            _carried(str(digest), row)
+            try:        # each by itself: one that fails stops neither the others nor the switches
+                _carried(str(digest), row)
+                frappe.db.commit()
+            except Exception as error:  # noqa: BLE001
+                frappe.db.rollback()
+                again.add(number)
+                mail_calls.log('a link that went on could not be noted', error)
     frappe.cache.set_value(SEEN, int(time.time()))
     return {'ok': True, 'switches': switches(), 'domains': _domains(),
-            'picture_kb': service.settings()['mail_picture_max_kb']}
+            'picture_kb': service.settings()['mail_picture_max_kb'], 'again': sorted(again)}
 
 
 def _addresses(values):
@@ -124,7 +133,19 @@ def _half(question, number, make=False):
     return kept_files.place(f'{upload}-{number}', '.mail', make=make)
 
 
+def _within_the_hour(size):
+    """Whether so much more may be handed over in this hour. A stolen key cannot fill the disk."""
+    key = frappe.cache.make_key(f'mail-files-hour:{int(time.time()) // 3600}')
+    pipe = frappe.cache.pipeline()
+    pipe.incrby(key, max(size, CALL_LEAST))
+    pipe.expire(key, 7200)
+    return int(pipe.execute()[0]) <= service.settings()['mail_files_gb_hour'] << 30
+
+
 def _part(question):
+    if not _within_the_hour(len(str(question.get('data') or '')) * 3 // 4):
+        mail_calls.log('more files than one hour may have; mails keep theirs until the next hour')
+        return {'ok': False, 'code': 'limit', 'retry': True}
     path, start = _half(question, question.get('number'), make=True), question.get('start')
     try:
         data = base64.b64decode(str(question.get('data') or ''), validate=True)
@@ -166,6 +187,8 @@ def _keep(question, files, paths):
             return {'ok': False, 'code': 'infected', 'retry': False}
         if found.problem == incoming.NOT_SCANNED:
             return dict(mail_calls.BUSY)
+        if found.problem == 'refused_kind' and service.settings()['mail_refuse_programs']:
+            return {'ok': False, 'code': 'program', 'retry': False}
         if found.problem:
             left.append(row['number'])
         else:
@@ -227,8 +250,9 @@ def watch():
     if not seen:        # a cache that was emptied, or the first minute
         frappe.cache.set_value(SEEN, now)
         seen = now
-    silent = any(switches().values()) and now - int(seen) > SILENT_SECONDS
-    intake.tell_admins('mail-files-filter', silent, SILENT, 'critical', GUIDE)
+    waiting = any(switches().values())
+    intake.tell_admins('mail-files-filter', now - int(seen) > SILENT_SECONDS, SILENT if waiting else SILENT_OFF,
+                       'critical' if waiting else 'warning', GUIDE)
     intake.tell_admins('mail-files-server', mail_queued.trouble(now), UNREACHABLE, 'critical', GUIDE)
 
 

@@ -81,6 +81,7 @@ def files_script(address, file_mail, line):
     more = f'include :global :optional "{FILE_MAIL_SCRIPT}";\n' if file_mail else ""
     return f'''require ["variables", "envelope", "copy", "include", "editheader", "mime", "foreverypart", "replace", "reject", "vnd.stalwart.expressions"];
 if allof(not string :is "${{env.authenticated_as}}" "", exists "x-cloud-files") {{ reject "links-missing"; stop; }}
+if not string :is "${{env.authenticated_as}}" "" {{ deleteheader "x-cloud-draft-files"; deleteheader "x-cloud-inside-links"; deleteheader "x-cloud-full-copy"; }}
 set "n" "${{header.{line}}}"; deleteheader "{line}";
 if not string :is "${{n}}" "" {{
 {read}

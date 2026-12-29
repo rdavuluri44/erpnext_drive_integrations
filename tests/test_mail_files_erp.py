@@ -75,6 +75,8 @@ class Http:
             raise mail_filter.Later(str(self.status))
         if found['ok']:
             return found
+        if found['code'] == 'limit':
+            raise mail_filter.Left('limit')
         raise (mail_filter.Later if found['retry'] else mail_filter.Refused)(found['code'])
 
 
@@ -110,7 +112,9 @@ class Case(unittest.TestCase):
         mail = mail_filter.Mail()
         head, body = raw.split(b'\r\n\r\n', 1)
         mail.headers = [(k, v.lstrip(b' ')) for k, _, v in (h.partition(b':') for h in re.split(rb'\r\n(?![ \t])', head))]
-        mail.body, mail.sender, mail.recipients = bytearray(body), sender, list(to)
+        mail.sender, mail.recipients = sender, list(to)
+        mail.add(body)
+        self.addCleanup(mail.close)
         answer = self.filter.decide(mail, '')
         text = b''.join(data for _, data in answer).decode()
         return answer[-1], re.findall(r'/received-file\?id=([A-Za-z0-9_-]{43})"', text)
@@ -263,7 +267,7 @@ class Arrivals(Case):
         self.settings['mail_take_files'] = 0
         with mock.patch.object(mail_arrivals.time, 'time', lambda now=time.time() + 200: now):
             mail_arrivals.watch()
-        self.assertEqual(self.told[-2], ('mail-files-filter', False), 'nothing waits when every switch is off')
+        self.assertEqual(self.told[-2], ('mail-files-filter', True), 'also when every switch is off')
 
     def test_an_error_leaves_no_value_behind(self):
         logged = []
@@ -273,6 +277,51 @@ class Arrivals(Case):
         self.assertTrue(logged)
         self.assertNotIn(RAVI, ' '.join(logged))
         self.assertEqual(requests.stored(), [])
+
+    def test_the_error_log_gets_nothing_of_the_call(self):
+        """Frappe's log_error stores `frappe.form_dict` as the entry's metadata, and the traceback when the message is empty."""
+        rows = []
+
+        def log_error(title=None, message=None, **_):
+            rows.append({'metadata': json.dumps(dict(fake.local.form_dict)), 'error': message})
+        call = {'v': 1, 'at': int(time.time()), 'files': [{'name': 'Plan.pdf'}], 'from': VENDOR, 'data': 'QUJD'}
+        fake.cache.store = {k: v for k, v in fake.cache.store.items() if not str(k).startswith('mail-files-logged')}
+        with mock.patch.object(fake, 'log_error', log_error), mock.patch.object(fake.local, 'form_dict', fake._dict(call), create=True):
+            self.http.call('mail_arrivals.finish', json.dumps(call).encode())
+            self.assertEqual(dict(fake.local.form_dict), {})
+            mail_calls.log('a text without an error')
+        self.assertEqual(len(rows), 2)
+        for row in rows:
+            self.assertEqual(row['metadata'], '{}')
+            self.assertTrue(row['error'])
+            self.assertNotIn('Plan', row['error'])
+
+    def test_an_hour_has_a_limit_and_mails_then_keep_their_files(self):
+        with mock.patch.object(mail_arrivals, 'CALL_LEAST', 1 << 29):
+            said = [len(self.arrive((('a.pdf', PDF),))[1]) for _ in range(3)]
+            self.settings['mail_files_gb_hour'] = 1
+            fake.cache.store = {k: v for k, v in fake.cache.store.items() if not str(k).startswith('mail-files-hour')}
+            said += [len(self.arrive((('a.pdf', PDF),))[1]) for _ in range(3)]
+        self.assertEqual(said, [1, 1, 1, 1, 1, 0])
+
+    def test_one_note_that_fails_stops_neither_the_others_nor_the_switches(self):
+        done, real = [], mail_arrivals._carried
+
+        def carried(digest, row):
+            done.append(digest)
+            if digest == 'bad':
+                raise RuntimeError
+            return real(digest, row)
+        for digest in ('bad', '0' * 64):
+            self.filter.remember({'links': [digest], 'recipients': [PRIYA]})
+        with mock.patch.object(mail_arrivals, '_carried', carried):
+            self.assertFalse(self.filter.beat())
+        self.assertEqual((done, self.filter.carried.qsize(), self.filter.settings['switches']['take_files']), (['bad', '0' * 64], 1, True))
+
+    def test_a_program_is_refused_only_with_its_own_switch(self):
+        self.settings['mail_refuse_programs'] = 1
+        (code, said), links = self.arrive((('Plan.pdf', PDF), ('tool.exe', b'MZ..')))
+        self.assertEqual((code, said, links, self.kept()), (b'y', b'554 5.7.1 program\0', [], []))
 
 
 class Queued(Case):
@@ -377,7 +426,7 @@ class Written(unittest.TestCase):
         settings = json.loads((APP / 'file_links/doctype/file_link_settings/file_link_settings.json').read_text(encoding='utf-8'))
         fields = {f['fieldname']: f for f in settings['fields']}
         guide = (ROOT / 'docs/guides/files-in-mail.md').read_text(encoding='utf-8')
-        for key in (*mail_arrivals.SWITCHES.values(), 'mail_picture_max_kb', 'mail_files_open_for'):
+        for key in (*mail_arrivals.SWITCHES.values(), 'mail_picture_max_kb', 'mail_files_gb_hour', 'mail_files_open_for'):
             self.assertEqual(fields[key]['default'], str(rules.SETTING[key]['default']))
             self.assertIn(f'`{key}`', guide)
         self.assertEqual((rules.TEXT_SETTING['mail_strict_mailboxes']['default'], 'mail_strict_mailboxes' in fields), ('', True))
@@ -386,7 +435,7 @@ class Written(unittest.TestCase):
             self.assertEqual(rules.SETTING[key]['default'], 0, 'off until switched on')
         # Every fixed word the filter or the script can answer an app with stands in the guide.
         source = (ROOT / 'integrations/mail/filter/mail_filter.py').read_text(encoding='utf-8')
-        for code in {*re.findall(r"Refused\('([a-z-]+)'\)", source), 'later', 'infected', 'links-missing'}:
+        for code in {*re.findall(r"Refused\('([a-z-]+)'\)", source), 'later', 'infected', 'program', 'links-missing'}:
             self.assertIn(f'`{code}`', guide)
 
     def test_one_switch_off_changes_nothing_for_file_requests(self):

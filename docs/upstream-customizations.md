@@ -3851,7 +3851,8 @@ Made against: commit `c843a4a` (1.22.1, re-applied 2 December 2026, P163), `inte
 - **Relies on:** filters being asked in the order they were made; `tempFailOnError`; headers added by a filter being
   visible to the script; `foreverypart` with `replace :mime`, `editheader` and `mime_part_len()`, which counts the
   decoded length; the archive's `redirect :copy` taking the mail as it was before `replace`; the event names
-  `queue.authenticated-message-queued` and `milter.*`; unaccepted reports being repeated.
+  `queue.authenticated-message-queued` and `milter.*`; unaccepted reports being repeated; the mail server showing a filter no
+  mail when the filter's first answer says so (milter protocol flags, `crates/smtp/src/inbound/milter/client.rs`).
 - **Upgrade:** **re-check** on the test site: `mail_files.py status`, one mail from outside with two files, compared
   with its archive copy byte for byte, one mail with links that leaves, and one mail while the filter is stopped.
 - **Tests:** `tests/test_mail_files_filter.py`, `tests/test_mail_files_setup.py` (fake server).
