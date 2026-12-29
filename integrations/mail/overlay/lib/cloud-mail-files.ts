@@ -42,7 +42,9 @@ export interface DeskWindow {
   removeEventListener(type: 'message', listener: (event: MessageEvent) => void): void;
 }
 export class Refusal extends Error {
-  constructor(readonly code: string, message: string, readonly files: string[] = []) { super(message); this.name = 'Refusal'; }
+  readonly code: string;
+  readonly files: string[];
+  constructor(code: string, message: string, files: string[] = []) { super(message); this.name = 'Refusal'; this.code = code; this.files = files; }
 }
 export interface Desk {
   call<T>(name: string, args?: Record<string, unknown>, more?: { file?: File; progress?: (sent: number, total: number) => void; signal?: AbortSignal; wait?: number }): Promise<T>;
@@ -156,6 +158,8 @@ export interface Road {
   /** To the mail server, over the network, never repeated by itself. */
   request(calls: Call[]): Promise<Answers>;
   desk: Desk;
+  /** The mail server keeps a limited number of records of what was handed over; this takes away old ones. */
+  room(submissions: string): Promise<void>;
   sleep(ms: number): Promise<void>;
   now(): number;
 }
@@ -187,7 +191,8 @@ async function sending(road: Road, reference: string): Promise<Sending | null> {
 
 const HAND_AGAIN_MS = 180000;       // the virus scanner may still be at work on the first try
 
-/** After a hand-over without an answer: what became of it? Never sent again on a guess, and the person is not asked. */
+/** After a hand-over without an answer: what became of it? Never sent again on a guess, and the person is not asked:
+ *  while nobody can say, it waits. A webmail that is closed meanwhile goes on at its next start (`goOn`). */
 async function settle(road: Road, order: Order, people: string[]): Promise<Taken> {
   const began = road.now();
   for (let pause = 2000; ; pause = Math.min(pause * 1.3, 10000)) {
@@ -200,7 +205,7 @@ async function settle(road: Road, order: Order, people: string[]): Promise<Taken
   }
 }
 
-async function handOver(road: Road, order: Order, people: string[]): Promise<Taken> {
+async function handOver(road: Road, order: Order, people: string[], roomMade = false): Promise<Taken> {
   let answers: Answers;
   try {
     answers = await road.request([['EmailSubmission/set', {
@@ -214,6 +219,7 @@ async function handOver(road: Road, order: Order, people: string[]): Promise<Tak
   const made = result(answers, 'EmailSubmission/set');
   if (!made) return { ok: false, ...refusalText(String(result(answers, 'error')?.description ?? '')) };
   const refused = made.notCreated?.['1'], record = made.created?.['1'];
+  if (refused?.type === 'overQuota' && !roomMade) { await road.room(order.submissions); return handOver(road, order, people, true); }
   if (refused || !record) return { ok: false, ...refusalText(String(refused?.description ?? refused?.type ?? '')) };
   const status = (result(answers, 'EmailSubmission/get')?.list?.[0]?.deliveryStatus ?? {}) as Record<string, { delivered?: string }>;
   const missed = Object.keys(status).filter((one) => status[one]?.delivered === 'no');

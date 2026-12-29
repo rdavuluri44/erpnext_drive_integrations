@@ -6,7 +6,7 @@ import type { Email } from '@/lib/jmap/types';
 import { toast } from '@/stores/toast-store';
 import { DESK } from '@/lib/cloud-session';
 import {
-  asBlobId, CHECKED_HEADER, deskFor, DRAFT_HEADER, draftHeader, fileId, goOn, header, insideId, isOurs, Refusal, SENDING_HEADER, sendWithFiles, TEXTS, withFiles,
+  asBlobId, CHECKED_HEADER, deskFor, DRAFT_HEADER, draftHeader, fileId, goOn, header, insideId, insideParts, isOurs, Refusal, SENDING_HEADER, sendWithFiles, TEXTS, withFiles,
   type Desk, type Kept, type Limits, type Part, type Road,
 } from '@/lib/cloud-mail-files';
 
@@ -15,8 +15,8 @@ type Loose = Record<string, any>;
 type Method = (this: Loose, ...args: never[]) => unknown;
 type Calls = Parameters<Road['request']>[0];
 
-const METHODS = ['request', 'submissionRequest', 'createDraft', 'sendEmail', 'getEmail', 'fetchBlob', 'fetchBlobArrayBuffer', 'uploadBlob', 'cancelEmailSubmission',
-  'rescheduleEmailSubmission', 'restoreEmailToDraft', 'getScheduledEmails', 'getMailboxes', 'deleteEmail', 'getAccountId', 'getSubmissionAccountId', 'resolveSubmissionAccountId'];
+const METHODS = ['request', 'submissionRequest', 'createDraft', 'sendEmail', 'getEmail', 'getFullEmails', 'getThreadEmails', 'fetchBlob', 'fetchBlobArrayBuffer', 'uploadBlob', 'cancelEmailSubmission',
+  'rescheduleEmailSubmission', 'restoreEmailToDraft', 'getScheduledEmails', 'getMailboxes', 'deleteEmail', 'getAccountId', 'getSubmissionAccountId', 'resolveSubmissionAccountId', 'makeRoomForSubmission', 'destroyEmailSubmissions'];
 
 const desk = (): Desk | null => (typeof window !== 'undefined' && window.self !== window.top ? deskFor(window, DESK) : null);
 let known: { at: number; limits: Promise<Limits | null> } | null = null;
@@ -53,6 +53,10 @@ export async function fromDrive(space: string, path: string): Promise<{ blobId: 
   }
 }
 
+/** The files behind links in a mail's text that open for our own people only. */
+export const insideFiles = (text: string, forwarded: boolean) => (text.includes('/received-file?id=') && typeof DOMParser !== 'undefined'
+  ? insideParts(new DOMParser().parseFromString(text, 'text/html'), forwarded).map(({ blobId, name, type, size }) => ({ blobId, name, type, size })) : []);
+
 const stays = (part: Part, html?: string) => !!part.cid && !!html?.includes(`cid:${part.cid.replace(/^<|>$/g, '')}`);
 
 /** A picture in the text above the limit is made smaller; the mail server would refuse it. */
@@ -78,8 +82,12 @@ const keep = (change: (all: Record<string, string>) => void) => { try { const al
 const alone = <T,>(work: () => Promise<T>, wait = true): Promise<T | undefined> =>
   (navigator.locks ? navigator.locks.request('cloud-mail-sending', wait ? {} : { ifAvailable: true }, (lock) => (lock ? work() : undefined)) as Promise<T | undefined> : work());
 
+/** The same arguments with another list of files at place `at`. */
+const withParts = (all: unknown[], at: number, parts: Part[]) => { const more = [...all]; more[at] = parts.length ? parts : undefined; return more as never[]; };
+
 const roadOf = (client: Loose, own: Loose): Road => ({
-  request: (calls) => own.submissionRequest.call(client, calls), desk: desk()!, now: () => Date.now(), sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
+  request: (calls) => own.submissionRequest.call(client, calls), desk: desk()!,
+  room: (account) => own.makeRoomForSubmission.call(client, account).catch(() => undefined), now: () => Date.now(), sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
 });
 
 export function install(proto: Loose = JMAPClient.prototype): void {
@@ -100,7 +108,7 @@ export function install(proto: Loose = JMAPClient.prototype): void {
       return own.request.call(this, calls, ...more);
     };
     const rest = parts.filter((p) => !isOurs(p.blobId));
-    return own.createDraft.apply(client, all.with(8, rest.length ? rest : undefined));
+    return own.createDraft.apply(client, withParts(all, 8, rest));
   });
 
   wrap('getEmail', async function (...args: never[]) {
@@ -114,6 +122,9 @@ export function install(proto: Loose = JMAPClient.prototype): void {
     }
     return withFiles(mail as never) as Email;
   });
+
+  for (const name of ['getFullEmails', 'getThreadEmails'])
+    wrap(name, async function (...args: never[]) { return ((await own[name].apply(this, args)) as Email[]).map((mail) => withFiles(mail as never) as Email); });
 
   wrap('fetchBlob', async function (...args: never[]) {
     const blobId = args[0] as unknown as string;
@@ -132,7 +143,7 @@ export function install(proto: Loose = JMAPClient.prototype): void {
     let parts = (all[10] ?? []) as Part[];
     if (!limits) {
       if (parts.some((p) => fileId(p.blobId))) throw new Error(TEXTS.noDesk);
-      return own.sendEmail.apply(this, all.with(10, parts.filter((p) => !isOurs(p.blobId))));
+      return own.sendEmail.apply(this, withParts(all, 10, parts.filter((p) => !isOurs(p.blobId))));
     }
     parts = await Promise.all(parts.map(async (part) => {
       if (isOurs(part.blobId)) return part;
@@ -149,10 +160,14 @@ export function install(proto: Loose = JMAPClient.prototype): void {
       // One that came another way: with a forwarded mail, or from an add-on.
       return { ...part, ...await uploadAttachment(this as never, new File([blob], part.name, { type: part.type })) };
     }));
+    // A link the person put into the text by hand. What stands in a quoted part is left alone.
+    for (const found of html ? insideFiles(html, false) : []) if (!parts.some((p) => p.blobId === found.blobId)) parts.push(found);
     const ours = parts.filter((p) => isOurs(p.blobId)), draft = all[7] as string | undefined;
     const client = Object.create(this) as Loose;
     // Upstream repeats a send by itself when a picture's place has changed: with our files too.
     client.sendEmail = (...more: unknown[]) => own.sendEmail.apply(client, more);
+    // Upstream drops the record of a mail that has left; ours is still held for a moment, and may be needed after a stop.
+    if (ours.length) client.destroyEmailSubmissions = async () => [];
     client.submissionRequest = async (calls: Calls) => {
       const mails = calls.filter(([name]) => name === 'Email/set').flatMap(([, set]) => Object.values((set.create ?? {}) as Record<string, Loose>));
       if (!ours.length) {
@@ -170,7 +185,7 @@ export function install(proto: Loose = JMAPClient.prototype): void {
         if (reference) keep((list) => { delete list[reference as string]; });
       }
     };
-    const rest = parts.filter((p) => !isOurs(p.blobId)), work = () => own.sendEmail.apply(client, all.with(10, rest.length ? rest : undefined)) as Promise<unknown>;
+    const rest = parts.filter((p) => !isOurs(p.blobId)), work = () => own.sendEmail.apply(client, withParts(all, 10, rest)) as Promise<unknown>;
     return ours.length ? alone(work) : work();
   });
 

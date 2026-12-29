@@ -239,6 +239,18 @@ class Files(Mails):
         self.assertEqual(self.opened(token), PDF, 'the version of then')
         self.assertEqual(self.code(mail_files.from_drive, 'PROJ-1', 'Elsewhere/secret.pdf', request_id=self.request()), 'no_access')
 
+    def test_drives_own_chooser_names_the_space(self):
+        self.drive.put(drives.SPACE, links.PLAN, PDF)
+        self.assertTrue(mail_files.from_drive(space_id=drives.SPACE, path=links.PLAN, request_id=self.request())['ready'])
+        self.assertEqual(self.code(mail_files.from_drive, space_id='somebodys-own', path=links.PLAN, request_id=self.request()), 'no_access')
+
+    def test_the_webmail_asks_for_the_limits_and_nothing_starts_while_it_is_off(self):
+        found = mail_files.limits()
+        self.assertTrue(found['on'] and found['file_mb'] and found['picture_kb'])
+        self.settings(mail_put_links=0)
+        self.assertEqual(mail_files.limits(), {'on': False})
+        self.assertEqual(self.code(mail_files.start, 'a.pdf', 5, self.request()), 'not_available')
+
     def test_a_file_taken_out_or_never_sent_goes_and_a_sent_one_stays(self):
         taken, unsent, sent = self.upload('taken.pdf'), self.upload('unsent.pdf'), self.upload('sent.pdf')
         found = self.prepare([sent], ANNA)

@@ -1,4 +1,5 @@
 import { finishWorkspaceLogout } from '@/lib/cloud-session';
+import '@/lib/cloud-mail-client';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { JMAPClient, RateLimitError, RequestTimeoutError } from '@/lib/jmap/client';
