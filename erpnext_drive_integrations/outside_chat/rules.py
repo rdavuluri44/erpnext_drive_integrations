@@ -313,7 +313,7 @@ FILE_PRESS_REFUSED = {
 FILE_PRESS_CODES = {None: None, 'link_ended': 'file_ended', 'download_limit': 'file_used_up', 'link_revoked': 'file_gone',
                     'link_locked': 'file_gone', 'link_not_found': 'file_gone'}
 FILE_KEY = 'com.unformat.file_link'
-OUR_FILE = re.compile(r'file_links\.api\.|/received-file\b', re.IGNORECASE)
+OUR_FILE = re.compile(r'file_links\.(?:api|public)\.|/received[-_]file\b|/file[-_]link\b', re.IGNORECASE)
 ONLY_TEXT_EDIT = 'Your edit was not sent: only text can be sent to an outsider. The outsider keeps the first version.'
 # A member's edit or deletion that changes nothing for the outsider, by its refusal code.
 CHANGE_REFUSED = {
@@ -406,7 +406,8 @@ def label(value):
 
 
 def names_our_file(text):
-    """Whether a text holds the address of a file that only our own signed-in people open (also written with %-signs)."""
+    """Whether a text holds an address of ours for a file (also written with %-signs): one that only our signed-in people open,
+    or a link somebody made by hand, which would open for whoever gets it instead of for this person only."""
     text = str(text or '')
     for _ in range(3):
         if OUR_FILE.search(text):

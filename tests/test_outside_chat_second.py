@@ -821,7 +821,7 @@ class Notify(Second):
             text = 'On Tuesday.' if silent else 'On Wednesday.'
             CHAT[0].say(room_id('PUR'), '@asha.d:' + SERVER, rules.thread_content(text, thread_of(5001, 'PUR')['root_event']))
             TG[0].fail = 'blocked'
-            with base.mock.patch.object(service, 'flush', lambda *a: 0):
+            with base.mock.patch.object(service, 'flush', lambda *a, **k: 0):
                 rooms.pull()
             CHAT[0].silent, CHAT[0].down = silent or set(), not silent        # no answer; or an answer that refuses
             before = [t for _, t in said('PUR', 5001)].count(words)
@@ -971,6 +971,7 @@ class Notify(Second):
         self.refused('file_attach_again', lambda: send(text='See ' + ours))
         self.refused('file_attach_again', lambda: send(link=ours))
         self.refused('file_attach_again', lambda: send(text='Your password', link=ours))
+        self.refused('file_attach_again', lambda: send(link='https://erp.example.com/file-link#' + 'x' * 43))
         self.assertEqual((TG[0].calls, MAILS), ([], []))
         answer = send()
         run_jobs()
@@ -1116,6 +1117,76 @@ class OneRun(Second):
         with base.mock.patch.object(service, '_deliver', side_effect=KeyError('private words')):
             service.flush()
         self.assertEqual(LOGGED, [((), {'title': 'Outside chat: a message was not passed on', 'message': 'KeyError'})])
+
+    def test_reading_the_rooms_waits_for_no_sender(self):
+        verified(5002, '+919876500002')
+        hook(message(5002, 'hello'))
+        CHAT[0].say(room_id('PUR'), '@asha.d:' + SERVER, rules.thread_content('On Monday.', thread_of(5002, 'PUR')['root_event']))
+        TG[0].calls.clear()
+        with base.mock.patch.object(service, 'flush', side_effect=AssertionError('the reader sends')):
+            base._pull()
+        self.assertEqual(TG[0].calls, [])
+        self.assertEqual([kwargs for _, kwargs in base.JOBS], [{'contact': contact_of(5002)['name']}], 'one job, for whom something may wait')
+        run_jobs()
+        self.assertEqual([m['text'] for m in TG[0].sent(5002)], ['Purchase: On Monday.'])
+
+    def test_a_run_looks_with_fresh_eyes_for_what_was_asked_meanwhile(self):
+        steps, real = [], service._waiting
+        self.waits(5001)
+
+        def waiting(contact, silence):
+            steps.append(contact)
+            return real(contact, silence)
+
+        def committed():
+            steps.append('commit')
+        self.during(lambda: (self.waits(5010), self.other_run(contact_of(5010)['name']),
+                             self.waits(5011), self.other_run(contact_of(5011)['name'])))
+        with base.mock.patch.object(service, '_waiting', waiting), base.mock.patch.object(fake.db, 'commit', committed):
+            service.flush(contact_of(5001)['name'])
+        for who in (5001, 5010, 5011):
+            self.assertEqual(steps[steps.index(contact_of(who)['name']) - 1], 'commit', 'it looks at the database as it was before')
+
+    def test_a_message_telegram_took_that_could_not_be_saved_is_always_reported(self):
+        name = self.waits(5001)
+        real = service._save
+
+        def save(doc):
+            if doc.get('name') == name:
+                raise fake.QueryDeadlockError('busy')
+            return real(doc)
+        with base.mock.patch.object(service, '_save', save):
+            service.flush()
+        self.assertEqual((len(TG[0].sent(5001)), self.state(name)), (1, [rules.WAITING]))
+        self.assertEqual([entry[1]['title'] for entry in LOGGED], ['Outside chat: Telegram took a message, but that was not saved; it goes out again'])
+        self.assertNotIn('A word', json.dumps(LOGGED))
+
+    def test_the_admin_hears_when_no_run_can_begin_and_when_it_is_over(self):
+        told = lambda: [(a[1], a[2], a[3]) for a in ALERTS if a[1] == 'no-run']  # noqa: E731
+        base.CONNECTION[0] = 2
+        self.assertTrue(service._lock_run())                # a run that hangs
+        base.CONNECTION[0] = 1
+        name = self.waits(5001)
+        service.heal()
+        self.assertEqual(told(), [], 'too soon')
+        for _ in range(service.BUSY_MINUTES + 3):
+            NOW[0] += timedelta(minutes=1)
+            service.heal()
+        self.assertEqual((told(), self.state(name)), ([('no-run', 'critical', 'open')], [rules.WAITING]))
+        base.LOCKS.clear()
+        for _ in range(3):
+            NOW[0] += timedelta(minutes=1)
+            service.heal()
+        self.assertEqual((told()[1:], self.state(name)), ([('no-run', 'critical', 'resolved')], [rules.DELIVERED]))
+
+    def test_messages_that_wait_for_telegram_are_no_sign_that_no_run_begins(self):
+        TG[0].fail = 'down'
+        SINGLES[rules.SETTINGS_DOCTYPE] = {'delivery_tries': 20}
+        self.waits(5001)
+        for _ in range(15):
+            NOW[0] += timedelta(minutes=1)
+            service.heal()
+        self.assertEqual([a for a in ALERTS if a[1] == 'no-run'], [])
 
 
 class Waiting(Second):

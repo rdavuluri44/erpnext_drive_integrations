@@ -212,8 +212,8 @@ def notice(room, text, key, thread=None, chat=None):
 
 def pull():
     """Every minute: read what was written in each outside room since the last run, save a member's message to an
-    outsider in the log, then send what waits. A room's place is saved with its messages, so nothing is read twice;
-    a message already in the log (by the chat server's ID) is never taken again. At a room without any answer the
+    outsider in the log. A job of its own sends it, so a slow Telegram keeps no room unread. A room's place is saved
+    with its messages, so nothing is read twice; a message already in the log (by the chat server's ID) is never taken again. At a room without any answer the
     reading stops, so a silent chat server holds the worker for one wait only; the next run begins after that room, so a
     room that is silent by itself keeps no other back."""
     if not service.feature_on():
@@ -228,8 +228,11 @@ def pull():
     silent = service.marked(PULL_AFTER)
     start = next((at + 1 for at, room in enumerate(listed) if room['name'] == silent), 0)
     for room in listed[start:] + listed[:start]:
+        people = set()
         try:
-            _pull_room(chat, room, values, done)
+            _pull_room(chat, room, values, done, people)
+            for contact in sorted(people):
+                service._queue(contact)
         except ChatError as error:
             frappe.db.rollback()
             done['failed'] += 1
@@ -242,7 +245,6 @@ def pull():
             service.mark(PULL_AFTER, room['name'], 86400)
             raise
         frappe.db.commit()
-    done['sent'] = service.flush()
     return done
 
 
@@ -256,13 +258,14 @@ def _members(room):
     return out
 
 
-def _pull_room(chat, room, values, done):
+def _pull_room(chat, room, values, done, people):
+    """`people` gets the outsiders something may now wait for."""
     position, left = room['pull_position'], values['pull_events_per_run']
     members = _members(room['name'])
     while left > 0:
         events, after = chat.messages(room['matrix_room_id'], position, min(PAGE, left), rules.ROOM_TYPES)
         for event in events:
-            _member_event(chat, room, members, event, values, done)
+            _member_event(chat, room, members, event, values, done, people)
         left -= len(events)
         if after == position:
             break
@@ -277,7 +280,7 @@ THREAD_FIELDS = ['name', 'outsider', 'state']
 TARGET_FIELDS = ['name', 'thread', 'written_by', 'at', 'kind', 'version']
 
 
-def _member_event(chat, room, members, event, values, done):
+def _member_event(chat, room, members, event, values, done, people):
     found = rules.room_event(event, chat.user_id)
     if not found or frappe.db.exists(rules.MESSAGE, {'matrix_event_id': found['event_id']}):
         return
@@ -298,6 +301,11 @@ def _member_event(chat, room, members, event, values, done):
         notice(room['name'], text, key, thread and thread.get('name'), chat)
 
     user = members.get(rules.chat_name_of(found['sender'], chat.server))
+    if thread:
+        people.add(thread.get('outsider'))
+    if found['how'] == 'delete' and target and target.get('kind') == rules.KIND_FILE and _wrote(target, found, chat):
+        # Also by somebody who has left the room's list: it only closes something.
+        return _file_change(found, target, target['written_by'], say, done)
     if found['how'] == 'delete' and not (user and target):
         return   # a removal of something that never went to an outsider, or by nobody on the list: nothing to do
     if not user:
@@ -350,6 +358,12 @@ def _file(room, thread, found, user):
         frappe.log_error(title='Outside chat: a file was not sent', message=type(error).__name__)
         return 'file_attach_again'
     return None
+
+
+def _wrote(target, found, chat):
+    """Whether who removed the message wrote it, by their chat name: on the room's list or not."""
+    name = target.get('written_by') and service.person(target['written_by'])['chat_name']
+    return bool(name) and name == rules.chat_name_of(found['sender'], chat.server)
 
 
 def _file_change(found, target, user, say, done):

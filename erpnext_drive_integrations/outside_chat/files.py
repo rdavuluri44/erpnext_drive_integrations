@@ -26,6 +26,17 @@ def ready():
     return telegram_links.ready() and bool(frappe.db.has_column(rules.MESSAGE, 'file_link'))
 
 
+def still_known(contact):
+    """The same at every opening of the page, only looked up: nothing is written."""
+    row = ready() and frappe.db.get_value(rules.CONTACT, contact, ['name', 'state', 'number'], as_dict=True)
+    return bool(row and row.get('state') == rules.VERIFIED and service.match_number(row.get('number'), row['name'])[0] == rules.MATCHED)
+
+
+def for_link(what, *given):
+    """What the link page asks of the bot (hook `file_link_outsiders`; `file_links/telegram_links.bot`)."""
+    return {'known': still_known, 'code': code_message, 'withdrawn': withdrawn, 'downloaded': downloaded}[what](*given)
+
+
 def _limits():
     from erpnext_drive_integrations.file_links import service as links
     return links.settings()

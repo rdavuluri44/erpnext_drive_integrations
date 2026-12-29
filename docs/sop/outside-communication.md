@@ -21,7 +21,8 @@ describe what happens once a record uses them. Workflow, rules and settings:
    - Check first that you are in the right thread and that the outsider may have the file.
    - If the bot says we don't know for sure who the person is, ask the admin to put their number on the supplier or
      customer, then attach the file again. Do not send it another way before that.
-   - **Sent the wrong file:** delete your message, at any time. The file opens no more. If the bot had already said
+   - **Sent the wrong file:** withdraw it in My links (Files, in our app); it closes immediately. Or delete your message in
+     the thread, at any time: it closes within a minute or two. If the bot had already said
      "Downloaded", they have a copy: tell your department head.
    - Do not copy the address of a file from our chat into a message: it does not go out. Files an outsider sends in Telegram
      do not reach us yet; ask for them by mail.
@@ -29,7 +30,7 @@ describe what happens once a record uses them. Workflow, rules and settings:
    outsider's request to head office and send them the bot link.
 5. Do not sign with your name unless the department wants the outsider to see it. The bot adds no name; a name
    typed by hand goes out.
-6. Do not type salary, bank or identity details; send the secure link.
+6. Do not type salary, bank or identity details; attach them as a file (step 3).
 7. **A mistake in your own message:** for 15 minutes (the admin's setting) you can edit it or delete it in the
    chat app. An edit reaches the outsider as an edit; a deletion removes the message from their chat. The company's
    record keeps every version and who deleted. After the 15 minutes, or for someone else's message, nothing
@@ -63,7 +64,7 @@ describe what happens once a record uses them. Workflow, rules and settings:
        room. Tell the new department in its internal room if the matter is urgent.
 12. **A message about an ERP record** (when a record has that function): it goes out under the department's
     name, and the bot notes in the thread what was sent and for whom. A text with salary, bank or identity words
-    is refused: send the link to the secure page instead.
+    is refused: send the link to the secure page instead (not one of our file links: attach the file in the thread).
 13. **A consent or approval button:** the ERP asks, the outsider presses, and the thread shows the answer. It is
     a record of consent, **not a signature**: where a signature is needed, get one. An answer cannot be changed;
     if the outsider says it was a mistake, tell the department head, note it in the thread, and ask again.

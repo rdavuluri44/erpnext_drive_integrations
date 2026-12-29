@@ -176,6 +176,7 @@ withdrawal. What differs:
   Telegram and press the button again." So a forwarded address opens nothing once those minutes are over or the file was
   downloaded. **Limit:** whoever gets the address within the minutes and before the person downloads can open an ordinary file.
 - **The code for a sensitive file** goes to the person's own Telegram chat, never to another address.
+- The bot's module is asked through the hook `file_link_outsiders`; with the bot switched off such a link opens nothing.
 - Withdrawn by its maker, here or by deleting the message in the room; the bot's message then says so.
 
 ### Refusal codes

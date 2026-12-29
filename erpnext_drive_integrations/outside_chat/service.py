@@ -657,6 +657,7 @@ class Silence:
     def __init__(self, contact=None):
         self.began, self.everybody = time.monotonic(), contact is None
         self.who, self.last = set(), {}
+        self.taken = None       # the last message Telegram took in this run
         self.row = {service: SILENT_AFTER if marked(SILENT + service) else 0 for service in (CHAT, TELEGRAM)}
         self.after = {service: marked(AFTER + service) if self.everybody else None for service in (CHAT, TELEGRAM)}
 
@@ -688,6 +689,7 @@ class Silence:
 ASKED = 'outside-chat:asked'    # who asked for a run: outsiders by name, or EVERYBODY
 EVERYBODY = '*'
 RUN_LOCK = "concat(database(), ':outside-chat-run')"    # the database server's locks are shared by all its databases
+RAN, STUCK = 'run-began', 'run-stuck'     # marks: a run began a short while ago; the admin was told that none does
 BUSY_MINUTES = 10       # a message kept back by a busy database for longer than this is reported after all
 
 
@@ -731,6 +733,7 @@ def _run():
     asked = _asked()
     if not asked:
         return 0
+    mark(RAN, 1, BUSY_MINUTES * 60)
     first = EVERYBODY if EVERYBODY in asked else asked[0]
     frappe.cache.srem(ASKED, first)
     frappe.db.commit()      # what was saved before they asked is seen from here on
@@ -755,6 +758,7 @@ def _asked_meanwhile(queue, tried, silence):
     for contact in _asked():
         if contact != EVERYBODY:
             frappe.cache.srem(ASKED, contact)
+            frappe.db.commit()      # else this run still sees the database as it was before they asked
             first = [row for row in _waiting(contact, silence) if row['name'] not in tried]
             names = {row['name'] for row in first}
             queue = first + [row for row in queue if row['name'] not in names]
@@ -773,24 +777,49 @@ def _flush(contact, silence):
             raise
         except Exception as error:  # noqa: BLE001 - one message never stops the others; no message text is logged
             frappe.db.rollback()
-            _log_fault('Outside chat: a message was not passed on', error, row)
+            _log_fault('Outside chat: a message was not passed on', error, row, silence.taken == row['name'])
         frappe.db.commit()
     _tell_rooms(silence)
     return done
 
 
-def _log_fault(title, error, row):
+def _log_fault(title, error, row, taken=False):
     """A busy database (a deadlock, a wait for a row that ran out) is no fault: the next run tries again. Only when it
-    keeps a message back for long is it logged like any other error."""
+    keeps a message back for long is it logged like any other error. `taken`: Telegram had the message already, so the next
+    run sends it a second time: that is always logged."""
     busy = tuple(kind for kind in (getattr(frappe, 'QueryDeadlockError', None), getattr(frappe, 'QueryTimeoutError', None)) if kind)
-    if isinstance(error, busy) and now_datetime() < get_datetime(row['creation']) + timedelta(minutes=BUSY_MINUTES):
+    if taken:
+        title = 'Outside chat: Telegram took a message, but that was not saved; it goes out again'
+    elif isinstance(error, busy) and now_datetime() < get_datetime(row['creation']) + timedelta(minutes=BUSY_MINUTES):
         return
     frappe.log_error(title=title, message=type(error).__name__)
 
 
 def heal():
     """Every minute: try again what is still waiting (the chat server or Telegram was away)."""
-    return flush()
+    done = flush()
+    if feature_on():
+        _check_runs()
+    return done
+
+
+def _check_runs():
+    """The admin is told when no run could begin for `BUSY_MINUTES` while a message waits that long, and when it is over."""
+    if marked(RAN):
+        if marked(STUCK):
+            _runs_alert(resolved=True)
+            mark(STUCK, '', 1)
+    elif not marked(STUCK) and frappe.db.exists(rules.MESSAGE, {'delivery': rules.WAITING, 'creation': [
+            '<', now_datetime() - timedelta(minutes=BUSY_MINUTES)]}):
+        _runs_alert()
+        mark(STUCK, 1, 86400)
+
+
+def _runs_alert(resolved=False):
+    alert('no-run', 'critical', 'Outside chat: messages are not passed on',
+          'Messages are passed on again.' if resolved else
+          f'Messages have waited for more than {BUSY_MINUTES} minutes and no run could begin: another one holds the lock. '
+          'Restart the background workers.', '/desk/outside-chat-message', resolved=resolved)
 
 
 def _goes_to(row):
@@ -827,6 +856,7 @@ def _deliver(name, silence):
                 doc.telegram_message_id = first['telegram_message_id']
             else:
                 doc.telegram_message_id = str(telegram.send_message(chat, files.filled(doc), markup, protect=bool(doc.get('file_link'))))
+                silence.taken = doc.name
     except telegram.TelegramError as error:
         failure, permanent = error.code, error.code in telegram.PERMANENT
         if error.code == telegram.UNREACHABLE:

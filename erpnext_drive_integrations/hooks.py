@@ -13,7 +13,7 @@ required_apps = ["erpnext", "hrms"]
 _list_hooks = ["before_request", "after_request", "on_login", "on_session_creation",
                "on_logout", "before_job", "after_job", "app_include_js", "web_include_js", "auth_hooks",
                "before_install", "after_install", "before_migrate", "after_migrate", "admin_record_window",
-               "admin_record_told", "person_locked", "page_renderer"]
+               "admin_record_told", "person_locked", "page_renderer", "file_link_outsiders"]
 _dict_hooks = ["override_whitelisted_methods", "permission_query_conditions", "has_permission", "doctype_js",
                "extend_doctype_class"]
 for _key in _list_hooks:

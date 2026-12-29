@@ -1,5 +1,7 @@
 """Outside communication through the company's Telegram bot (P178) hook fragment. Loaded only where
 `cloud_features.outside_chat` is true: unlike the other features, this one is off unless switched on."""
+# A link of the link page that belongs to an outsider asks here (files.py): is the person still known, send them a code, ...
+file_link_outsiders = ["erpnext_drive_integrations.outside_chat.files.for_link"]
 scheduler_events = {
     # The rooms follow the admin's list (also right after the list changes).
     "hourly": ["erpnext_drive_integrations.outside_chat.rooms.sync"],

@@ -360,8 +360,8 @@ def revoke(link=None):
     doc.code_digest = doc.code_expires_at = doc.code_ends_utc = None
     _save(doc)
     if doc.get('outside_contact'):
-        from erpnext_drive_integrations.outside_chat import files
-        files.withdrawn(doc.name, user)
+        from erpnext_drive_integrations.file_links import telegram_links
+        telegram_links.bot('withdrawn', doc.name, user)
     return {'code': 'done', 'link': doc.name, 'state': rules.SHOWN[rules.REVOKED]}
 
 
@@ -673,8 +673,8 @@ def download(token=None, code=None, browser=None):
     _save(doc)
     _event(name, rules.DOWNLOAD, 'ok', said, sha256, size, code_to=code_to)
     if doc.get('outside_contact') and doc.downloads_used == 1:
-        from erpnext_drive_integrations.outside_chat import files
-        files.downloaded(name)
+        from erpnext_drive_integrations.file_links import telegram_links
+        telegram_links.bot('downloaded', name)
     spool.seek(0)
     return {'ok': True, 'file': spool, 'name': doc.file_name, 'size': size, 'sha256': sha256}
 

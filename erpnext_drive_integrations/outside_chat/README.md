@@ -97,11 +97,12 @@ How a message travels:
    it, that run takes the message next, after the one it is busy with. The lock goes with the database connection, so a
    run that dies holds nothing back; what it left waits for the next minute's run. A busy database (a deadlock, a wait
    for a row that ran out) is no error: the message waits for the next run, and only one kept back for more than ten
-   minutes is logged.
+   minutes is logged; a message Telegram had taken already is always logged, because it goes out again. When no run could
+   begin for ten minutes and a message waits that long, the admin is told.
 3. Every minute `rooms.pull` reads what was written in each outside room since the last run. A listed member's
    text in an outsider's thread is saved in the log and sent to the outsider as `<department's name>: <text>`.
    The business system only ever calls the chat server (the bot has no call-back address), so a member's answer
-   leaves within about a minute.
+   leaves within a minute or two. Reading and sending are separate jobs, so a slow Telegram keeps no room unread.
 4. Every minute `service.heal` tries again what could not be passed on. However many jobs try in one minute, it counts
    as one try. After two rooms, or two people on Telegram, in a row without any answer the rest of that service is not
    asked for the rest of the minute; the next run begins after those two. Waiting unasked counts as a try, but no message
@@ -139,9 +140,10 @@ one of them the room is told `file_not_sent`.
 4. A press counts only from that person, on that very message, and at most `telegram_opens_per_hour` times an hour. It makes a new address
    that works for `telegram_link_minutes`; the one before stops. The first browser that downloads in that time keeps it until the
    link's last day. Another browser, or a later one, is told to press the button again (`open_again`).
+   At every opening the person must still be verified and one clean match; else the page says the link does not work.
 5. A sensitive file also needs a one-time code, which comes into the same Telegram chat.
 6. The room is told that the file was sent, once that it was downloaded, and that it was taken back. The member takes it back by
-   deleting their message, at any time, or on their list of links. A file whose message Telegram did not take is closed.
+   deleting their message, at any time and also after leaving the room's list, or faster in My links. A file whose message Telegram did not take is closed.
 
 The log says that an address or a code was sent (`[link]`, `[code]`), never which one: both are derived again while sending.
 
@@ -253,7 +255,7 @@ Route. With no route for a kind of contact, that kind lands at the front desk.
 | Saving a route | `route_invalid`, `route_duplicate` |
 | Saving the settings | `setting_out_of_range` |
 | The kept records | `service_only` (changed by hand), `log_unchangeable` (a saved message changed, by anyone), `kept_record` (deleted) |
-| A member's message that is not sent (said in the room) | `text_empty`, `text_too_long`, `file_attach_again` (a text with our own address of a file, or a file that is not this member's own from this room), `file_not_sent` (files are switched off), `file_person_unsure`, `file_role`, `file_limit` |
+| A member's message that is not sent (said in the room) | `text_empty`, `text_too_long`, `file_attach_again` (a text with an address of ours for a file, a link made by hand on `/file-link` too, or a file that is not this member's own from this room), `file_not_sent` (files are switched off), `file_person_unsure`, `file_role`, `file_limit` |
 | A press on a file's button (the outsider gets a fixed sentence; kept in the log) | `file_gone` (taken back, not theirs, another message, or no longer one clean match), `file_ended`, `file_used_up`, `rate_limited` |
 | Why a message was not passed on (kept on its row) | `file_withdrawn` (the member took the file back before it left), `telegram_blocked`, `telegram_unreachable`, `telegram_failed`, `not_configured`, `not_test_recipient`, `chat_not_configured`, `room_not_made`, `room_not_ours`, `chat_failed`, `no_front_desk`; for a message of the business system also `not_started` (nobody verified a number of that supplier or customer), `several_accounts` (several did, and the caller named no number) |
 | A message about a record (`notify_outsider`, `send_from_record`) | `not_available`, `room_unknown` (no such department room, or it is off, or the front desk), `record_needed`, `party_unknown` (not an enabled supplier or customer), `sensitive_text` (a word of the sensitive list and no link), `link_invalid`, `text_empty`, `text_too_long`, `file_attach_again`; from the Desk also `not_a_member`, `record_not_permitted`, `rate_limited` |
@@ -268,7 +270,7 @@ no front desk room; an outsider's message that reached no room; someone not on t
 writing there (critical); a member taken off a list; a room address held by a room the bot did not make; an
 outsider sharing another number; second part: a message waiting at the front desk (one per waiting thread,
 closed by an answer or a move); the monthly review of the member lists (info); a room that could not be told
-about a message the bot sent. No alert carries a message's text, a mail address, a number or a secret.
+about a message the bot sent; messages that wait because no run can begin (critical, closed by the next run). No alert carries a message's text, a mail address, a number or a secret.
 
 ## Tests
 

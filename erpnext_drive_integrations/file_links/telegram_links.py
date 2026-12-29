@@ -8,7 +8,8 @@ An ordinary File Link of our one link page, with four differences:
 * A sensitive file asks for a code, which the bot sends into the person's own chat.
 * Its address is shown to nobody else, the person who sent the file included.
 
-`outside_chat/files.py` asks for all this and does the talking; nothing here speaks to Telegram.
+The module of the bot asks for all this and does the talking; nothing here speaks to Telegram. This module does not know it: it is
+asked through the hook `file_link_outsiders` (`bot`), which is there only while the bot is switched on.
 """
 import hashlib
 import hmac
@@ -28,6 +29,12 @@ CHAT_FIELDS = ['name', 'state', 'made_by', 'inside_only', 'sent_through', 'expir
 def ready():
     """The switch is on and the columns are there: new code may run for some minutes before `bench migrate`."""
     return service.feature_on() and bool(frappe.db.has_column(rules.DOCTYPE, 'opens_utc'))
+
+
+def bot(what, *given):
+    """Ask the bot's module: `known` (contact), `code` (link, contact), `withdrawn` (link, user), `downloaded` (link). None without it."""
+    paths = frappe.get_hooks('file_link_outsiders') or []
+    return frappe.get_attr(paths[-1])(what, *given) if paths else None
 
 
 def is_one(doc):
@@ -109,9 +116,14 @@ def address(link):
 
 
 def problem(doc, browser):
-    """`open_again` when this browser is not the one that keeps the link and the minutes after the press are over."""
+    """`open_again` when this browser is not the one that keeps the link and the minutes after the press are over;
+    `link_not_found` when the person is no longer one we know for sure."""
     if not is_one(doc):
         return None
+    return _browser_problem(doc, browser) or (None if bot('known', doc.outside_contact) else 'link_not_found')
+
+
+def _browser_problem(doc, browser):
     if doc.get('browser_digest'):
         given = rules.read_browser(browser)
         ours = given and rules.browser_digest(service.secret(), doc.name, given)
@@ -131,8 +143,7 @@ def code(link, message):
 def send_code(doc, minutes):
     """The bot sends a new code into the person's chat; an earlier one stops working. `doc` is locked. Answers as
     `service.send_code`."""
-    from erpnext_drive_integrations.outside_chat import files
-    message = files.code_message(doc.name, doc.outside_contact)
+    message = bot('code', doc.name, doc.outside_contact)
     if not message:
         service._event(doc.name, rules.REFUSED, 'mail_failed')
         return service._no('mail_failed')

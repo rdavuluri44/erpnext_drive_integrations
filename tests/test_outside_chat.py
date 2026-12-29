@@ -142,6 +142,10 @@ def _match(row, filters):
     for key, want in (filters or {}).items():
         have = row.get(key)
         if isinstance(want, (list, tuple)):
+            if want[0] == '<':
+                if not (have and have < want[1]):
+                    return False
+                continue
             assert want[0] in ('in', 'is'), want
             if want[0] == 'is':
                 assert want[1] in ('set', 'not set'), want
@@ -617,6 +621,19 @@ def press(sender, data):
 def verified(sender, number):
     hook(message(sender, '/start'))
     return hook(share(sender, number))
+
+
+_pull = rooms.pull
+
+
+def pull():
+    """The minute's reading of the rooms, and then the jobs it queued."""
+    done = _pull()
+    run_jobs()
+    return done
+
+
+rooms.pull = pull
 
 
 def next_minute():
@@ -1176,7 +1193,7 @@ class Rooms(Site):
         for silent in ([every[0]], [every[1], every[2]], every[:-1], every):
             asked = []
 
-            def read(chat, room, values, done):
+            def read(chat, room, *_):
                 asked[-1].append(room['name'])
                 if room['name'] in silent:
                     raise ChatError('no answer')
@@ -1194,7 +1211,7 @@ class Rooms(Site):
     def test_the_run_after_one_that_took_too_long_begins_after_the_room_it_stopped_at(self):
         asked = []
 
-        def read(chat, room, values, done):
+        def read(chat, room, *_):
             asked.append(room['name'])
             raise TooLong('the job ran too long')
 
@@ -1208,7 +1225,7 @@ class Rooms(Site):
         for status, all_asked in ((None, False), (403, True)):
             asked = []
 
-            def no(chat, room, values, done):
+            def no(chat, room, *_):
                 asked.append(room['name'])
                 raise ChatError('no', status)
 
@@ -1393,7 +1410,10 @@ class Rooms(Site):
                 ('a quote of the file', {'msgtype': 'm.text', 'body': '> ' + card['body'].replace('\n', '\n> ') + '\n\nSee this', **inside}),
                 ('an encoded address', {'msgtype': 'm.text', 'body': encoded, **inside}),
                 ('an address encoded twice', {'msgtype': 'm.text', 'body': encoded.replace('%', '%25'), **inside}),
-                ('a received file', {'msgtype': 'm.text', 'body': 'https://erp.example.com/received-file?id=' + link, **inside})):
+                ('a received file', {'msgtype': 'm.text', 'body': 'https://erp.example.com/received-file?id=' + link, **inside}),
+                ('a link made by hand', {'msgtype': 'm.text', 'body': 'See https://erp.example.com/file-link#' + 'x' * 43, **inside}),
+                ('the same page by its other name', {'msgtype': 'm.text', 'body': 'https://erp.example.com/File_Link#x', **inside}),
+                ('a call of that page', {'msgtype': 'm.text', 'body': 'https://erp.example.com/api/method/erpnext_drive_integrations.file_links.public.look', **inside})):
             with self.subTest(what):
                 self.write('PUR', 'asha.d', '', content=content)
                 self.assertEqual(TG[0].calls, [], 'something went to the outsider')
@@ -1407,9 +1427,9 @@ class Rooms(Site):
                 self.assertEqual(TG[0].calls, [], 'the edit went to the outsider')
                 self.assertEqual(said(), (BOT, rules.ONLY_TEXT_EDIT))
         self.assertNotIn(link, json.dumps([m for m in log(direction='Out')], default=str), 'our address is in the log of what was sent')
-        # Links that are meant for others still go out.
-        self.write('PUR', 'asha.d', 'https://erp.example.com/file-link#abc', sender=5001)
-        self.assertEqual([m['text'] for m in TG[0].sent(5001)], ['Purchase: https://erp.example.com/file-link#abc'])
+        # Links that are not ours still go out.
+        self.write('PUR', 'asha.d', 'https://maps.example.org/file-linked/profile-link', sender=5001)
+        self.assertEqual([m['text'] for m in TG[0].sent(5001)], ['Purchase: https://maps.example.org/file-linked/profile-link'])
 
     def test_an_outsider_whose_file_is_not_taken_is_told_so(self):
         verified(5001, '+919876500001')

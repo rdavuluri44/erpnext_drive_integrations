@@ -53,12 +53,12 @@ Short communication with everyone outside the company, through one company Teleg
 | Who they are | The number is compared with suppliers and customers (the party's own number, its contacts' numbers). A contact that is not a clean match is compared again at every message | yes |
 | Routing | A reply to one of our messages goes to the department that sent it; a known contact with one allowed department goes to it; with several, a menu of only the allowed ones; unknown, duplicate or doubtful goes to the front desk | yes |
 | Conversation | One permanent thread per outsider in a department's outside room; the bot posts the outsider's messages there; members are alerted by the chat app; any member replies in the thread | yes |
-| A member's reply | Read from the room within about a minute, saved in the log, sent to the outsider as "department's name: text" | yes |
+| A member's reply | Read from the room within a minute or two, saved in the log, sent to the outsider as "department's name: text" | yes |
 | What is typed elsewhere | Outside a thread, an edit after its time, or by someone not on the list: not sent; the bot says so in the room | yes |
 | A file attached in a thread | It is kept in Drive. The outsider gets a message with the file's name, its last day and the button "Open the file"; never the file itself. A press brings a link that works for `telegram_link_minutes`; the browser that downloads in that time can open it again until the last day. A sensitive name is not shown, and the file needs a code that comes in the same chat | yes |
 | A file for someone we do not know for sure | Not sent: the number must be proven and fit exactly one supplier or customer. The bot says so in the thread | yes |
-| A file taken back | The member deletes their message, at any time. The link closes at once and the outsider's message says the file is no longer available. A copy already downloaded stays with them | yes |
-| Our own address of a file typed as text | Not sent; the bot asks to attach the file again | yes |
+| A file taken back | The member deletes their message, at any time. The link closes within a minute or two and the outsider's message says the file is no longer available. For a wrong file, withdraw it in My links (Files, in our app): that closes it immediately. A copy already downloaded stays with them | yes |
+| Our own address of a file typed as text, a link made by hand too | Not sent; the bot asks to attach the file again. A link made by hand would open for anybody who gets it | yes |
 | The record | Every message in and out is saved on arrival in the ERP log; an outsider's edit is a second row | yes |
 | Not delivered | Telegram refuses or cannot be reached: tried again each minute, then marked; the thread is told | yes |
 | ERP alert or notice | An ERP module, or a room's member from a record, sends a short text about one record. It goes through the bot under the department's name; the department's thread is told what was sent, for whom, and whether it arrived; a reply comes back to that department | yes (the call; **no ERP document uses it yet**) |
@@ -190,6 +190,8 @@ Module `erpnext_drive_integrations/outside_chat` (its README lists every file, r
 | After a move the next message goes to the new room | `rules.landing` (`assigned`), `service._reply_room` |
 | The front desk's waiting alert, in working minutes | `rules.working_minutes`, `service.check_waiting` (every minute) |
 | A member's edit or deletion: the writer only, inside the window | `rules.change_problem`, `rooms.pull`, `service.edit_for_outsider`, `service.delete_for_outsider` |
+| The page opens only while the person is verified and one clean match | `files.still_known`, `telegram_links.problem` |
+| The admin is told when no run can begin | `service._check_runs` (every minute) |
 | A file: the member's own from this room, a person known for sure, who may send | `files.send`, `telegram_links.chat_file` |
 | A press: the right person and message, not too often; the newest address counts | `files.press`, `telegram_links.press` |
 | The address ends, or stays with the first browser | `telegram_links.problem`, used by the link page's `service.look`, `send_code` and `download` |

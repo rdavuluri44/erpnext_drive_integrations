@@ -25,7 +25,7 @@ from test_outside_chat_second import press, said, tg  # noqa: E402
 from erpnext_drive_integrations.file_links import inside_rules, telegram_links, times  # noqa: E402
 from erpnext_drive_integrations.file_links import rules as link_rules  # noqa: E402
 from erpnext_drive_integrations.file_links import service as links  # noqa: E402
-from erpnext_drive_integrations.outside_chat import files  # noqa: E402
+from erpnext_drive_integrations.outside_chat import files, hooks as HOOKS  # noqa: E402
 
 RAVI, OTHER, STRANGER = 5001, 5002, 5010
 FIRST, SECOND = 'A' * 43, 'B' * 43
@@ -57,6 +57,8 @@ class Files(base.Site):
                       mock.patch.object(times, 'utc_now', lambda: NOW[0] - timedelta(hours=5, minutes=30)),
                       mock.patch.object(base.utils, 'get_system_timezone', lambda: 'Asia/Kolkata', create=True),
                       mock.patch.object(links.drive_files, 'fingerprint', read),
+                      mock.patch.object(fake, 'get_hooks', lambda name: HOOKS.file_link_outsiders if name == 'file_link_outsiders' and service.feature_on() else [], create=True),
+                      mock.patch.object(fake, 'get_attr', lambda path: getattr(sys.modules[path.rpartition('.')[0]], path.rpartition('.')[2]), create=True),
                       mock.patch.object(files.service.telegram, 'answer_callback', lambda callback: None),
                       mock.patch('erpnext_drive_integrations.file_links.sent_files.went_out', lambda *a: self.went_out.append(a)),
                       mock.patch('erpnext_drive_integrations.file_links.who_opens.begin', lambda recipients, in_mail: {})):
@@ -230,6 +232,26 @@ class Files(base.Site):
         TABLES['Supplier']['SUP-1']['disabled'] = 1
         self.assertEqual(self.press(row, data), 'This file is no longer available.', 'no longer a supplier of ours')
 
+    def test_the_page_opens_only_while_the_person_is_one_we_know_for_sure(self):
+        for name in ('Drawing A-12.pdf', 'Salary slip.pdf'):
+            _, row, data = self.sent(name)
+            token = self.token(self.press(row, data))
+            contact = TABLES[rules.CONTACT][row['outsider']]
+            for what, change, back in (
+                    ('the supplier is disabled', lambda: TABLES['Supplier']['SUP-1'].update(disabled=1), lambda: TABLES['Supplier']['SUP-1'].update(disabled=0)),
+                    ('no longer verified', lambda: contact.update(state=rules.UNKNOWN), lambda: contact.update(state=rules.VERIFIED)),
+                    ('the bot is switched off', lambda: fake.conf['cloud_features'].update(outside_chat=False), lambda: fake.conf['cloud_features'].update(outside_chat=True))):
+                with self.subTest((name, what)):
+                    before = dict(contact)
+                    change()
+                    changed = dict(contact)
+                    for answer in (links.look(token, FIRST), links.send_code(token, FIRST), links.download(token, None, FIRST)):
+                        self.assertEqual((answer['ok'], answer['code']), (False, 'link_not_found'))
+                    self.assertEqual(dict(contact), changed, 'opening the page writes nothing about the person')
+                    back()
+                    self.assertEqual(dict(contact), before)
+                    self.assertTrue(links.look(token, FIRST)['ok'])
+
     def test_presses_are_limited_and_an_ended_or_used_up_file_says_so(self):
         _, row, data = self.sent()
         for _ in range(10):
@@ -300,6 +322,20 @@ class Files(base.Site):
         self.assertEqual(said('PUR', RAVI)[-1], (BOT, rules.FILE_TAKEN_BACK))
         self.assertEqual(self.press(row, data), 'This file is no longer available.')
         self.assertEqual(self.link_of(row)['revoked_by'], ASHA)
+
+    def test_who_has_left_the_rooms_list_still_takes_their_own_file_back(self):
+        event, row, _ = self.sent()
+        for member in TABLES[rules.MEMBER].values():
+            if member['user'] == ASHA:
+                member['enabled'] = 0
+        CHAT[0].redact(room_id('PUR'), f'@ben.k:{SERVER}', event)
+        CHAT[0].redact(room_id('PUR'), '@asha.d:other.example.net', event)
+        rooms.pull()
+        self.assertEqual(self.link_of(row)['state'], link_rules.OPEN, 'neither a stranger nor the same name elsewhere')
+        CHAT[0].redact(room_id('PUR'), f'@asha.d:{SERVER}', event)
+        rooms.pull()
+        self.assertEqual((self.link_of(row)['state'], self.link_of(row)['revoked_by']), (link_rules.REVOKED, ASHA))
+        self.assertEqual(tg('editMessageText')[-1]['text'], 'Purchase: This file is no longer available.')
 
     def test_nobody_else_takes_it_back_in_the_room_and_an_edit_changes_nothing(self):
         base.by_hand({'doctype': rules.MEMBER, 'room': 'PUR', 'user': BEN, 'enabled': 1})

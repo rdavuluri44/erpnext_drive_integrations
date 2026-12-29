@@ -106,6 +106,9 @@ class InABrowser(links.Site):
     def test_a_link_from_telegram_says_where_the_code_comes_and_what_to_do_when_it_is_over(self):
         self.row().update(outside_contact='outsider-1', opens_utc=links.times.utc_now() + timedelta(minutes=10), needs_code=1,
                           recipient_email=None)
+        known = mock.patch.object(telegram_links, 'bot', lambda what, *given: what == 'known')
+        known.start()
+        self.addCleanup(known.stop)
         with mock.patch.object(telegram_links, 'send_code', lambda doc, minutes: {'ok': True, 'sent_to': '', 'telegram': True, 'minutes': minutes}):
             page = self.visit(PERSON)
             page.get_by_text('This file needs a code. We send it to you in Telegram.').wait_for(timeout=5000)
