@@ -107,9 +107,9 @@ def close(name, reason):
     reason = ' '.join(str(reason or '').split())
     if not reason:
         raise ValueError('say why')
-    row = frappe.db.get_value(asks.DOCTYPE, _open_mails(name=name), ['archive_missing', 'archive_unread_at'], as_dict=True)
-    if not row or not (int(row.get('archive_missing') or 0) or row.get('archive_unread_at')):
-        raise ValueError("no mail that is missing or can't be read has this name")
+    # Not one that can't be read: nobody can say whether the archive has it, so its files stay.
+    if not frappe.db.exists(asks.DOCTYPE, _open_mails(name=name, archive_missing=1)):
+        raise ValueError('no missing mail has this name')
     doc = frappe.get_doc(asks.DOCTYPE, name, for_update=True)
     doc.archive_closed = 1
     kept_files.write(doc)

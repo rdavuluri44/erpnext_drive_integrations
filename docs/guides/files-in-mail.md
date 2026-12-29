@@ -119,13 +119,15 @@ the Message-ID and subject of one it has, and the mail server delivers a mail al
   before the mail came to a day after. When all it finds with that Message-ID is a signed or a damaged mail, it says neither "there" nor
   "missing" (`unread`) and looks again the next day. **After three such days** the mail is noted as one that can't be read, with the date
   (File Request, "The mail can't be read in the archive, since"), and is looked for once a week. Its files stay here. The administrators see
-  "Some mails in the archive can't be read." with their number; it is a notice, and nobody gets a mail at once. One mail that fails does not stop the others. A mail that is put back later must keep its original time.
+  "Some mails in the archive can't be read." with their number; it is a notice, and nobody gets a mail at once.
+  Nobody closes such a mail, because nobody can say whether the archive has it. A search or a download that fails doesn't count as a try: when
+  nothing could be looked at for more than a day, the alert below says that the check did not run. One mail that fails does not stop the others. A mail that is put back later must keep its original time.
 - **While a mail is not known to be in the archive, its files are not deleted here,** also when their time is over: they may be the
   only copy.
 - **Which one is missing:** of two mails with one Message-ID the alert means the one whose files were taken and are not in the archive. The
   list File Request in the ERP, filtered by "The mail is missing in the archive", shows its sender, time and Message-ID, and its files.
 - **An alert that will never go away by itself** is closed on the server with a reason ([its steps](../sop/mail-missing-in-the-archive.md)).
-  From then on the files go at their normal time.
+  From then on the files go at their normal time; when that is already over, at the next clean-up.
 - When the check does not run for more than a day, the alert is
   "The daily check of the mail archive did not run. Look at the timer mail-archive-check on the mail server."
 - **Nothing puts a missing mail back** (decided 29 December 2026). The mail as it came exists nowhere any more: the colleague's copy has

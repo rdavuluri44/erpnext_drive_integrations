@@ -147,7 +147,8 @@ class Check(erp.Case):
 
         def row(field):
             return base.TABLES[asks.DOCTYPE][name].get(field)
-        self.store.broken = ('b0',)
+        reader = mock.patch.object(mail_filter, 'ask_reader', side_effect=mail_filter.Left('unread'))
+        reader.start()
         for hours, tries in ((24, 1), (1, 1), (24, 2)):      # a second run on one day is no try
             self.assertEqual((self.check(hours)['unread'], row('archive_tries'), row('archive_unread_at')), (1, tries, None))
             self.assertIsNone(self.alerts['mail-archive-unread'])
@@ -160,7 +161,7 @@ class Check(erp.Case):
         self.assertEqual((self.check(24)['unread'], row('archive_unread_at')), (1, since), 'the date stays')
         base.NOW[0] += timedelta(days=400)
         self.assertEqual(kept_files.forget_old(365), (0, 0), 'its files stay')
-        self.store.broken = ()
+        reader.stop()
         self.assertEqual((self.check()['there'], row('archive_unread_at'), self.alerts['mail-archive-unread']), (1, None, None))
 
     def rest(self, row):
@@ -182,12 +183,35 @@ class Check(erp.Case):
             mail_archive.watch()
             self.assertEqual(bool(self.alerts['mail-archive-check']), told, days)
 
-    def test_one_that_can_not_be_read_is_closed_with_a_reason_too(self):
+    def test_one_that_can_not_be_read_is_not_closed(self):
         self.mail()
         (name, row), = base.TABLES[asks.DOCTYPE].items()
         self.rest(row)
-        mail_archive.close(name, 'a signed mail has its Message-ID')
-        self.assertEqual((mail_archive.waits(name), self.alerts['mail-archive-unread']), (False, None))
+        with self.assertRaises(ValueError):
+            mail_archive.close(name, 'a signed mail has its Message-ID')
+        self.assertTrue(mail_archive.waits(name), 'its files stay')
+
+    def test_a_mail_server_that_fails_is_no_mail_that_can_not_be_read(self):
+        self.store.put(self.mail(), 'm1@x.example')
+        name, = base.TABLES[asks.DOCTYPE]
+        fetch, search = (mock.patch.object(archive_check.urllib.request, 'urlopen', side_effect=OSError('away')),
+                         mock.patch.object(archive_check.Archive, 'rows', side_effect=OSError('away')))
+        for day, fails in enumerate((fetch, search, fetch, search, fetch)):
+            with fails:
+                self.assertEqual(self.check(24), {'there': 0, 'missing': 0, 'unread': 1})
+            row = base.TABLES[asks.DOCTYPE][name]
+            self.assertEqual((int(row.get('archive_tries') or 0), row.get('archive_unread_at'), row.get('archive_checked_at')), (0, None, None))
+            self.assertIsNone(self.alerts['mail-archive-unread'])
+            self.assertEqual(bool(self.alerts['mail-archive-check']), day > 0, 'the check did not run')
+        self.assertEqual(self.check(24)['there'], 1)
+        self.assertIsNone(self.alerts['mail-archive-check'])
+
+    def test_a_download_that_breaks_and_is_no_mail(self):
+        self.store.put(self.mail(), 'm1@x.example')
+        self.store.mails[0]['raw'] = b'\x1f\x8bnothing'
+        self.assertEqual(self.check(24)['unread'], 1)
+        row, = base.TABLES[asks.DOCTYPE].values()
+        self.assertEqual(row['archive_tries'], 1, 'it was fetched')
 
     def test_a_signed_or_an_odd_twin_says_nothing_and_ends_no_check(self):
         first = self.mail()

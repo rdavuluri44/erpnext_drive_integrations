@@ -6,7 +6,8 @@ the archive with the mail server's administration login, reads it the way the ma
 ERP only "there", "not there" or that it can't be read. No subject, name, address or text of a mail leaves this host, and the ERP gets no login that reads mail.
 
 A mail counts as there when one mail in the archive has all of its files. The same Message-ID is not enough: the archive drops a second
-mail with the id of one it has already, whatever is in it. After three days on which it can't be read the ERP asks about a mail once a week.
+mail with the id of one it has already, whatever is in it. After three days on which it can't be read the ERP asks about a mail once a week. A search or a download that fails says nothing about
+the mail: the ERP isn't told, and warns when it hears nothing for more than a day.
 
     python3 archive_check.py --profile <the profile of mail_files.py>
 
@@ -24,6 +25,7 @@ import tempfile
 import time
 import urllib.parse
 import urllib.request
+import zlib
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent / "filter")]
 import mail_files  # noqa: E402
@@ -76,18 +78,20 @@ class Archive:
                     yield row["blobId"]
 
     def files(self, blob):
-        """The (SHA-256, size) of each file in this mail, or None when it cannot be read: also a signed, sealed or odd mail, whose files
-        nobody ever took out. It may be a second mail with the same Message-ID, so it says nothing about the one looked for."""
+        """The (SHA-256, size) of each file in this mail, or None when it is here and cannot be read: also a signed, sealed or odd mail, whose
+        files nobody ever took out. It may be a second mail with the same Message-ID, so it says nothing about the one looked for. A mail that
+        cannot be fetched is an error, not None."""
         path = f"/jmap/download/{self.id}/{urllib.parse.quote(blob, safe='')}/mail.eml?accept=message/rfc822"
         login = base64.b64encode(self.profile["recovery_credential"].encode()).decode()
         request = urllib.request.Request(self.profile["admin_url"].rstrip("/") + path, headers={"Authorization": "Basic " + login})
+        with urllib.request.urlopen(request, timeout=300) as answer:
+            data = answer.read()
         try:
-            with urllib.request.urlopen(request, timeout=300) as answer:
-                data = answer.read()
-        except OSError:         # one mail that cannot be fetched does not end the check of the others
+            data = gzip.decompress(data) if data[:2] == b"\x1f\x8b" else data
+        except (gzip.BadGzipFile, EOFError, zlib.error):
             return None
         with tempfile.TemporaryFile() as file:
-            file.write(gzip.decompress(data) if data[:2] == b"\x1f\x8b" else data)
+            file.write(data)
             file.flush()
             size = file.tell()
             limit = min(mail_filter.READ_BASE + mail_filter.READ_TIMES * size, mail_filter.WORK_MAX)
@@ -99,17 +103,20 @@ class Archive:
 
 
 def there(archive, mail):
-    """True, False, or None when nobody can say it now."""
-    unsure = False
+    """True, False, or None: what was found cannot be read. An error when something could not be looked at and the mail was not found elsewhere."""
+    unsure, failed = False, None
     for blob in archive.candidates(mail):
         try:
             have = archive.files(blob)
-        except Exception:  # noqa: BLE001 - one mail that breaks the reading does not hide the right one after it
-            have = None
+        except Exception as error:  # noqa: BLE001 - one that could not be looked at does not hide the right one after it
+            failed = error
+            continue
         if have is None:
             unsure = True
         elif all((sha256, size) in have for sha256, size in mail["files"]):
             return True
+    if failed:
+        raise failed
     return None if unsure else False
 
 
@@ -123,9 +130,11 @@ def run(profile, client=None, erp=None):
             try:
                 answer, failed = there(archive, mail), 0
             except Exception:  # noqa: BLE001 - the mails after it are still looked for
-                answer, failed = None, failed + 1
+                failed += 1
                 if failed >= FAILED_MAX:
                     raise
+                counts["unread"] += 1
+                continue        # not looked at: the ERP is not told
             counts[{True: "there", False: "missing", None: "unread"}[answer]] += 1
             erp.good("mail_archive.tell", {"mails": [{"name": mail["name"], "there": answer}]}, 60)
         after = mails[-1]["name"]
