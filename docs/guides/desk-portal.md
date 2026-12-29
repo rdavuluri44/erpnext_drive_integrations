@@ -793,7 +793,7 @@ saw it, everything waited for it, and after "Stay" the Desk never looked again.
 
 1. The Desk hides its content and asks Mail to save the message being written (at most 1.5 seconds).
 2. The applications are taken out of the page. That asks nothing.
-3. The window goes to the signed-out page. If it is still there after ten seconds, the check runs again.
+3. The window goes to the signed-out page. If it is still there after 30 seconds, the check runs again.
 
 | Unsaved work | What happens to it |
 | --- | --- |

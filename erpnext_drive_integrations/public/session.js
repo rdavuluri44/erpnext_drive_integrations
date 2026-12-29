@@ -209,11 +209,11 @@ function deskPaint(css){try{if(!deskSheet){deskSheet=new CSSStyleSheet({media:'s
   addEventListener('beforeunload', e => { if (leavingAlone) e.stopImmediatePropagation(); }, true);
   const endFrames = window.__cloudEndFrames = () => { leavingAlone = true; for (const f of document.querySelectorAll('iframe')) f.remove(); };
   // Before that the Desk lets Mail save a message somebody is writing (__cloudKeep, at most 1.5 seconds). Should this page still be here
-  // after 10 seconds, the check below runs again.
+  // after 30 seconds, the check below runs again.
   const leaveAlone = window.__cloudLeaveAlone = async (to, wipe) => {
     leavingAlone = true;
     document.documentElement.style.visibility = 'hidden';
-    setTimeout(() => { busy = false; }, 10000);
+    setTimeout(() => { busy = false; }, 30000);
     try { await window.__cloudKeep?.(); } catch (_) { /* what could not be saved is lost */ }
     endFrames();
     if (wipe) { document.body?.replaceChildren(); sessionStorage.clear(); localStorage.clear(); }
@@ -252,7 +252,7 @@ function deskPaint(css){try{if(!deskSheet){deskSheet=new CSSStyleSheet({media:'s
     // new logout cookie must not send it to /signed-out: that would cancel the sign-in service's sign-out page
     // before it ends the session, and the next sign-in would go straight in without a passkey.
     if (busy || window.__cloudSigningOut || location.pathname.includes('finish_logout')) return;
-    if (pending()) { busy = true; signedOut(); if (window.self !== window.top) { window.parent.postMessage({source:'cloud-session',type:'logout'},'https://erp.example.com'); setTimeout(() => { busy = false; }, 10000); } else await leaveAlone(finish); return; }
+    if (pending()) { busy = true; signedOut(); if (window.self !== window.top) { window.parent.postMessage({source:'cloud-session',type:'logout'},'https://erp.example.com'); setTimeout(() => { busy = false; }, 30000); } else await leaveAlone(finish); return; }
     if (changed()) { busy = true; signedOut(); await leaveAlone('/signed-out', true); return; }
     // A test data restore deliberately replaces ERP sessions. Keep its
     // progress-only home visible until it can renew through normal SSO.

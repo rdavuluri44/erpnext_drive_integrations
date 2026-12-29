@@ -322,7 +322,8 @@ ANSWER_PAGE = (ROOT / 'erpnext_drive_integrations/www/mail_signed_in.html').read
 
 def silent(route, says, steps):
     """The sign-in service's answer to the Desk's hidden question (askSignIn). yes, no: it sends the frame on to our page; the picture that never
-    comes keeps this step from counting as loaded, as a real redirect does. refused: a page of its own that nobody can read, while it runs.
+    comes keeps this step from counting as loaded, as a real redirect does. refused: a page of its own that nobody can read, while it runs (slow: its pictures
+    don't come).
     blocked: it can't be reached."""
     url = route.request.url
     if url.endswith('/.well-known/openid-configuration'):
@@ -334,6 +335,8 @@ def silent(route, says, steps):
         return route.abort()
     if says in ('refused', 'broken'):
         return route.fulfill(status=403, content_type='text/html', body='Refused.')
+    if says == 'slow':
+        return route.fulfill(status=403, content_type='text/html', body='Refused.<img src="https://sso.example.com/never">')
     answer = {'yes': 'code=' + 'c' * 32, 'no': 'error=login_required', 'other': 'error=server_error', 'strange': 'error=login_required&state=x'}[says]
     return route.fulfill(status=200, content_type='text/html', body='<script>location.replace("https://erp.example.com/mail-signed-in?%s&state="+'
                          'new URLSearchParams(location.search).get("state"))</script><img src="https://sso.example.com/never">' % answer)

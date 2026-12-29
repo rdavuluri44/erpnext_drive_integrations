@@ -134,6 +134,13 @@ class InTheDesk(unittest.TestCase):
         page.wait_for_timeout(700)
         self.assertEqual(self.front(page), ['drive'], 'who came back was not refused: no bar for ever')
 
+    def test_a_refusal_whose_page_is_still_loading(self):
+        page = self.desk('slow')
+        self.click(page, 'drive')
+        page.clock.run_for(4500)
+        page.wait_for_timeout(500)
+        self.assertEqual((self.frames(page), self.bar(page)), ([], 1))
+
     def test_mail_s_refusal_says_nothing_about_a_person_without_mail(self):
         page = self.desk('refused', apps=[a for a in wc.APPS if a['id'] != 'mail'])
         self.click(page, 'drive')
