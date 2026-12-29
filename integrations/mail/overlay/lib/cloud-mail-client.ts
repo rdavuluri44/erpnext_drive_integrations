@@ -6,7 +6,7 @@ import type { Email } from '@/lib/jmap/types';
 import { toast } from '@/stores/toast-store';
 import { DESK } from '@/lib/cloud-session';
 import {
-  asBlobId, cancelled, CHECKED_HEADER, deskFor, DRAFT_HEADER, draftHeader, fileId, FORWARD_HEADER, goOn, header, insideId, insideParts, isOurs, Refusal, SENDING_HEADER, sendWithFiles, splitForward, tell, TEXTS, withFiles,
+  asBlobId, cancelled, CHECKED_HEADER, COLLEAGUES, deskFor, DRAFT_HEADER, draftHeader, fileId, FORWARD_HEADER, goOn, header, insideId, insideParts, isOurs, Refusal, SENDING_HEADER, sendWithFiles, splitForward, tell, TEXTS, withFiles,
   type Desk, type Kept, type Limits, type Part, type Road,
 } from '@/lib/cloud-mail-files';
 
@@ -220,6 +220,14 @@ export function install(proto: Loose = JMAPClient.prototype): void {
     };
     const rest = parts.filter((p) => !isOurs(p.blobId)), work = () => own.sendEmail.apply(client, withParts(all, 10, rest)) as Promise<unknown>;
     return ours.length ? alone(work) : work();
+  });
+
+  // Upstream shows the mail server's own words, with its codes. Asked before, the person never comes here inside the Desk.
+  const sending = proto.sendEmail as (...args: never[]) => Promise<unknown>;
+  wrap('sendEmail', async function (...args: never[]) {
+    try { return await sending.apply(this, args); } catch (error) {
+      throw COLLEAGUES.test(String((error as Error)?.message)) ? new Error(TEXTS.colleagues) : error;
+    }
   });
 
   // Taken back or sent at another time: a mail with files went to the mail server once for each recipient.

@@ -7,7 +7,7 @@ type Loose = Record<string, any>; // eslint-disable-line @typescript-eslint/no-e
 const ANNA = 'anna@out.example', BEN = 'ben@out.example', OWN = 'us@example.com', DESK = 'https://erp.example.com';
 const LIMITS = { on: true, file_mb: 100, files: 20, recipients: 20, refused_types: [], picture_kb: 300 };
 const PLAN = { blobId: 'cloud-file:f1', name: 'Plan.pdf', type: 'application/pdf', size: 9 };
-let asked: [string, Loose][], sets: Loose[], handed: Loose[], ends: string[], limits: Loose, client: Loose, said: Loose, refused: Record<string, string>, left: Loose[], from: string[];
+let asked: [string, Loose][], sets: Loose[], handed: Loose[], ends: string[], limits: Loose, client: Loose, said: Loose, refused: Record<string, string>, left: Loose[], from: string[], deny = '';
 
 beforeEach(async () => {
   vi.resetModules();
@@ -42,6 +42,7 @@ beforeEach(async () => {
         return [name, { updated: Object.fromEntries(Object.keys(args.update ?? {}).map((k) => [k, null])), destroyed: args.destroy }, id];
       }
       if (name === 'EmailSubmission/set') {
+        if (args.create && deny) return [name, { notCreated: Object.fromEntries(Object.keys(args.create).map((k) => [k, { type: 'forbiddenToSend', description: deny }])) }, id];
         if (args.create) { from.push(args.accountId); handed.push(...Object.values(args.create) as Loose[]); return [name, { created: { 1: { id: `s${handed.length}`, sendAt: '2026-12-29T10:00:00Z' } } }, id]; }
         ends.push(...Object.keys(args.update ?? {}).map((k) => `cancel ${k}`), ...(args.destroy ?? []).map((k: string) => `drop ${k}`));
         return [name, { updated: Object.fromEntries(Object.keys(args.update ?? {}).map((k) => [k, null])), destroyed: args.destroy }, id];
@@ -191,6 +192,16 @@ it('says that a mail is a forward, and never as one of its references', async ()
   sets.length = 0;
   await send();
   expect(HEADER in sets[0]).toBe(false);
+});
+
+it('says a refusal of a mail to colleagues in our words, without the server\'s codes, and leaves the draft', async () => {
+  try {
+    deny = 'Server rejected DATA: 554 5.7.1 internal-mail Write to colleagues in Chat.';
+    await expect(send()).rejects.toThrow(/^Write to colleagues in Chat\.$/);
+    expect([handed.length, ends.includes('destroy draft1')]).toEqual([0, false]);
+    deny = 'Server rejected DATA: 554 5.7.1 something';
+    await expect(send()).rejects.toThrow(/something/);
+  } finally { deny = ''; }
 });
 
 const LETTER = { text: 'S\n\nHi', files: false };

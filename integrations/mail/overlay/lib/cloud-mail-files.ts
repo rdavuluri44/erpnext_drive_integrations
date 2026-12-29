@@ -29,6 +29,7 @@ export const TEXTS = {
   later: 'The mail was not sent. Try again in a few minutes.',
   refused: 'The mail was not sent. It is in your drafts.',
   virus: 'The mail was not sent. A file has a virus.',
+  colleagues: 'Write to colleagues in Chat.',
   noDesk: 'This file cannot be attached now. Try again in a few minutes.',
   readOnly: 'Read only.',
   left: 'The mail has been sent.',
@@ -197,10 +198,13 @@ function partOf(create: Loose, type: string): string | undefined {
   return listed?.[0]?.partId ?? inside(create.bodyStructure);
 }
 
+/** The mail server's word for a new mail only to colleagues (docs/guides/mail-between-colleagues.md). */
+export const COLLEAGUES = /\binternal-mail\b/;
+
 /** The words for a refusal of the mail server. Its own text never reaches the person. */
 export function refusalText(description: string): { text: string; forNow: boolean } {
   const forNow = /\b4\d\d\b/.test(description) && !/\b55\d\b/.test(description);
-  return { forNow, text: /infected/.test(description) ? TEXTS.virus : forNow ? TEXTS.later : TEXTS.refused };
+  return { forNow, text: /infected/.test(description) ? TEXTS.virus : COLLEAGUES.test(description) ? TEXTS.colleagues : forNow ? TEXTS.later : TEXTS.refused };
 }
 
 async function sending(road: Road, reference: string): Promise<Sending | null> {
