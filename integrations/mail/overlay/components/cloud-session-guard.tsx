@@ -1,8 +1,9 @@
 'use client';
 import { useEffect } from 'react';
 import { useAuthStore } from '@/stores/auth-store';
+import { useAccountStore } from '@/stores/account-store';
 import { useThemeStore } from '@/stores/theme-store';
-import { DESK, keepDrafts, logoutEpoch, markRemoteCleanup } from '@/lib/cloud-session';
+import { DESK, accountForDesk, keepDrafts, logoutEpoch, markRemoteCleanup } from '@/lib/cloud-session';
 import { applyDeskColour } from '@/lib/desk-colours';
 import { uiHooks } from '@/lib/plugin-hooks';
 import type { ExternalLinkContext } from '@/lib/plugin-types';
@@ -142,15 +143,18 @@ export function CloudSessionGuard() {
     };
     window.addEventListener('message', onMessage);
     // P53: the Desk holds a search for Mail until Mail says it is ready, and again once it has signed in.
-    const ready = () => {
-      if (framed) window.parent.postMessage({ source: 'cloud-session', type: 'ready', signedIn: !!useAuthStore.getState().client,
-        account: useAuthStore.getState().client ? useAuthStore.getState().username || '' : '' }, DESK);
+    const whose = () => {
+      const { client, activeAccountId } = useAuthStore.getState(), { accounts } = useAccountStore.getState();
+      return accountForDesk(client, accounts.find(a => a.id === activeAccountId), accounts.length);
     };
-    let signedIn = !!useAuthStore.getState().client, account = useAuthStore.getState().username;
+    const ready = () => {
+      if (framed) window.parent.postMessage({ source: 'cloud-session', type: 'ready', signedIn: !!useAuthStore.getState().client, account: whose() }, DESK);
+    };
+    let signedIn = !!useAuthStore.getState().client, account = whose();
     const unsubscribe = useAuthStore.subscribe(state => {
-      const now = !!state.client;
+      const now = !!state.client, who = whose();
       // also when the account changes, or is named after the sign-in: the Desk compares it with its own person
-      if (now !== signedIn || state.username !== account) { signedIn = now; account = state.username; if (now) ready(); }
+      if (now !== signedIn || who !== account) { signedIn = now; account = who; if (now) ready(); }
     });
     ready();
     return () => { observer.disconnect(); window.removeEventListener('message', onMessage); unsubscribe(); };

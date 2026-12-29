@@ -2,7 +2,7 @@
 `innodb_snapshot_isolation` on (as MariaDB 11.8 has it) and off.
 
 One server of our own code, on the same site. Only three things are set aside in its process: Drive is a folder, the virus scanner
-says "clean", and the switch and the mail server's key are given here instead of in the site's config. Made-up people only.
+says "clean", and the mail server's key is given here instead of in the site's config (the switch is on there: prepare.sh). Made-up people only.
 """
 import base64
 import concurrent.futures
@@ -51,7 +51,6 @@ def serve():
     drive_history.by_id = lambda file_id: {'size': 1}
     sent_files._space = lambda: 'trial$mail-files'
     incoming.scan = lambda path, *a, **k: (incoming.CLEAN, '')
-    service.feature_on = lambda: True
     mail_calls.config = lambda: {'signature_key_file': KEY, 'networks': ['127.0.0.0/8', '::1/128']}
     plain = service.settings
 
@@ -241,6 +240,11 @@ def quiet(check, mail, rows):
           [key for key, value in word.items() if value in kept])
     check('files in a mail: but with the kind of error and its place', all('RuntimeError' in row[2] and 'mail_links.py' in row[2] for row in new),
           [row[2][:200] for row in new[:2]])
+    before = {row[0] for row in rows()}
+    refused = [mail.ask('GET', 'api.chat_file', params={'link': 'zzzzzzzzzz', **more})[0] for more in ({}, {'preview': 1})] + [
+        mail.ask('POST', 'cards.cards', json={'files': 'x'})[0], mail.ask('POST', 'mail_files.received', json={'id': 'z' * 43})[0]]
+    check('files in a mail: a refusal is told', all(400 <= status < 500 for status in refused), refused)
+    check('files in a mail: and is no row in the Error Log', not [row for row in rows() if row[0] not in before], [row[1:3] for row in rows() if row[0] not in before][:3])
 
 
 def signed_in(user, password):

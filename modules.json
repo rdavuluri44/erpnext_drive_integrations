@@ -680,6 +680,8 @@
         "erpnext_drive_integrations/www/received_file.*",
         "tests/test_file_links.py",
         "tests/test_file_links_first_browser.py",
+        "tests/test_file_links_quiet.py",
+        "tests/test_file_cards.py",
         "tests/test_sent_files.py",
         "tests/test_mail_sending.py",
         "tests/test_files_chat_and_mail.py",
@@ -705,6 +707,8 @@
       "tests": [
         "tests/test_file_links.py",
         "tests/test_file_links_first_browser.py",
+        "tests/test_file_links_quiet.py",
+        "tests/test_file_cards.py",
         "tests/test_sent_files.py",
         "tests/test_mail_sending.py",
         "tests/test_files_chat_and_mail.py",

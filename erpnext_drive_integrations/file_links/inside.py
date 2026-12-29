@@ -338,15 +338,15 @@ def take_upload(upload, limit_mb):
     return spool, digest.hexdigest(), size
 
 
-def _scanned(spool):
+def _scanned(spool, user):
     """P273 (16 December 2026): a file sent in chat is scanned before it is kept, and refused when it is infected or when
     the scanner did not read it. The chat server did this while it kept the files; Drive's own scan comes only afterwards.
-    A scanner that hangs is given up after 45 seconds; two at once (`incoming.in_turn`)."""
+    A scanner that hangs is given up after 45 seconds; two at once (`incoming.in_turn`). Nothing is kept of an infected file, so it has no
+    record: the row in the Error Log names the account it came from, and neither the file nor the chat."""
     found, detail = incoming.in_turn(lambda: incoming.scan_stream(spool))
     spool.seek(0)
     if found == incoming.INFECTED:
-        quiet.forget()
-        frappe.log_error(title='File links: a file sent in chat had a virus', message=detail)
+        quiet.log('File links: a file sent in chat had a virus; it was refused', virus=detail, reference_doctype='User', reference_name=user)
         refuse('infected')
     if found != incoming.CLEAN:
         quiet.log('File links: a file sent in chat could not be scanned')
@@ -408,7 +408,7 @@ def chat_upload(room=None, name=None, upload=None, always_latest=None, request_i
         except rules.LinkError as error:
             service.refuse_error(error)
         spool, sha256, size = taken or take_upload(upload, values['chat_upload_mb'])
-        _scanned(spool)
+        _scanned(spool, user)
         kind = mimetypes.guess_type(kept_as)[0] or 'application/octet-stream'
         try:
             home, space_id = ({'project': None, 'folder': inside_rules.BETWEEN_PEOPLE}, _company_space()) if people \
