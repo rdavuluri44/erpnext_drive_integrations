@@ -10,6 +10,19 @@ const INSIDE = 'cloud-inside:';
 export const SENDING_HEADER = 'X-Cloud-Files';
 export const DRAFT_HEADER = 'X-Cloud-Draft-Files';
 export const CHECKED_HEADER = 'X-Cloud-Inside-Links';
+/** Says to our mail server's filter that a mail sends another one on, or is about an appointment: then it is no new mail to colleagues
+ *  (docs/guides/mail-between-colleagues.md). It leaves with no mail. */
+export const FORWARD_HEADER = 'X-Cloud-Forwarded';
+const FORWARD = 'cloud-forward:';
+
+/** The composer has no field of its own for "this is a forward", so it stands among the ids of earlier mails until it is saved or sent. */
+export const forwardMark = (messageId?: string) => FORWARD + (messageId?.replace(/[<>\s]/g, '').slice(0, 300) || 'yes');
+export const isForward = (references?: string[]) => !!references?.some((one) => one.startsWith(FORWARD));
+/** [what the header says, the real references] */
+export function splitForward(references?: string[]): [string, string[] | undefined] {
+  const mark = references?.find((one) => one.startsWith(FORWARD));
+  return mark ? [mark.slice(FORWARD.length), references!.filter((one) => !one.startsWith(FORWARD))] : ['', references];
+}
 
 // Reviewed by the owner in the next version (29 December 2026).
 export const TEXTS = {
@@ -117,6 +130,10 @@ export function header(mail: MailShown, name: string): string {
 /** A draft or a sent mail of ours as the person knows it: its files are attachments, and the lines that stood in for the links are gone.
  *  A mail that arrived is left alone, whatever its headers say: it has a `Received` line, which a stored one never has. */
 export function withFiles<M extends MailShown>(mail: M): M {
+  const forwarded = mail.keywords?.$draft && !header(mail, 'Received') ? header(mail, FORWARD_HEADER) : '';
+  return withParts(forwarded ? { ...mail, references: [...((mail as { references?: string[] }).references ?? []), FORWARD + forwarded] } : mail);
+}
+function withParts<M extends MailShown>(mail: M): M {
   const parts = header(mail, 'Received') ? [] : readDraftHeader(header(mail, DRAFT_HEADER));
   if (!parts.length) return mail;
   const names = parts.filter((p) => fileId(p.blobId)).map((p) => `${p.name} (`);

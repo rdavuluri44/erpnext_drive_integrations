@@ -21,12 +21,12 @@ import time
 import frappe
 from frappe.utils import now_datetime
 
-from erpnext_drive_integrations.file_links import (incoming, intake, kept_files, mail_boxes, mail_calls, quiet, request_rules as asks,
+from erpnext_drive_integrations.file_links import (incoming, inside_mail, intake, kept_files, mail_boxes, mail_calls, quiet, request_rules as asks,
                                                    rules, service, who_opens)
 
 SWITCHES = {'take_files': 'mail_take_files', 'put_links': 'mail_put_links', 'refuse_files': 'mail_refuse_files',
             'check_inside_links': 'mail_check_inside_links', 'refuse_programs': 'mail_refuse_programs',
-            'refuse_files_inside': 'mail_refuse_files_inside'}
+            'refuse_files_inside': 'mail_refuse_files_inside', 'inside_mail': 'inside_mail_on'}
 FILE_MAX = 110 * 1024 * 1024
 FILES_MAX = 60
 SETTLED_AT_ONCE = 200
@@ -52,6 +52,7 @@ def switches():
     found = {name: bool(values[key]) for name, key in SWITCHES.items()}
     if not _domains():      # without our own domains nobody can tell who is outside
         found.update(refuse_files=False, check_inside_links=False, refuse_files_inside=False)
+    found['inside_mail'] = inside_mail.on(values)
     return found
 
 
@@ -91,6 +92,12 @@ def _beat(question):
                 frappe.db.rollback()
                 again.add(number)
                 mail_calls.log('a link that went on could not be noted', error)
+    try:
+        inside_mail.note(question.get('counts'))
+        frappe.db.commit()
+    except Exception as error:  # noqa: BLE001 - a number lost stops no switch
+        frappe.db.rollback()
+        mail_calls.log('the numbers of a day could not be kept', error)
     frappe.cache.set_value(SEEN, int(time.time()))
     values = service.settings()
     return {'ok': True, 'switches': switches(), 'domains': _domains(), 'picture_kb': values['mail_picture_max_kb'],

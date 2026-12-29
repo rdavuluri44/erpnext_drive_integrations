@@ -42,3 +42,10 @@ class FileLinkSettings(Document):
         typed = [line.lower().lstrip('@') for line in rules.lines(self.get('company_mail_domains'))]
         if typed != mail_rules.domains(self.get('company_mail_domains')):
             frappe.throw('Our own mail domains: one domain a line, for example example.com.')
+        # Mail between colleagues: the fourth choice needs its list, and a listed designation exists.
+        designations = rules.lines(self.get('inside_mail_designations'))
+        if self.get('inside_mail') == rules.INSIDE_SOME and not designations:
+            frappe.throw('Choose at least one designation.')
+        for designation in designations:
+            if not frappe.db.exists('Designation', designation):
+                frappe.throw(f'There is no designation "{designation}".')

@@ -3,7 +3,7 @@ docs/guides/files-and-links.md: a change is made there first."""
 import frappe
 
 from erpnext_drive_integrations.file_links import quiet
-from erpnext_drive_integrations.file_links import mail_sending, request_rules as asks, service
+from erpnext_drive_integrations.file_links import inside_mail, mail_links, mail_sending, request_rules as asks, service
 
 
 @frappe.whitelist(methods=['GET'])
@@ -72,6 +72,15 @@ def prepare(files=None, to=None, cc=None, bcc=None, message_id=None, inside_link
     [{recipients}], hold_seconds}. Refusals: recipients_needed, too_many_recipients, too_many_files, email_invalid,
     message_id_invalid, send_later_invalid, file_not_found, not_ready, in_archive and no_access (each with `files`), rate_limited."""
     return service.again(lambda: mail_sending.prepare(files, more.get('from'), to, cc, bcc, message_id, inside_links, hold_for, request_id))
+
+
+@frappe.whitelist(methods=['POST'])
+@quiet.call
+def check_inside(to=None, cc=None, bcc=None, **more):
+    """Before a new mail is sent (not an answer, not a forward); `from` is the address it is sent from. {verdict: allowed, warn or
+    refused, message, chat_name: the one colleague's name in Chat, or null}. Refusals: the common ones."""
+    seen, hidden = mail_links.recipients(to, cc, bcc)
+    return inside_mail.check(more.get('from'), seen + hidden)
 
 
 @frappe.whitelist(methods=['POST'])

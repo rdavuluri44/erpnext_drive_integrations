@@ -354,6 +354,9 @@ Settings (Desk, **File Link Settings**, admin; limits checked on save; every cha
 | `mail_refuse_files_inside` | 0 | 0 to 1 | a tick box: a mail to colleagues with attached files is refused; as above |
 | `mail_may_attach` | empty | at most 50 mail logins | services that may still attach files for colleagues; see [files in mails](../../docs/guides/files-in-mail.md) |
 | `mail_refuse_programs` | 0 | 0 to 1 | a tick box: an arriving mail with a program attached is refused |
+| `inside_mail_on` | 0 | 0 to 1 | a tick box: mail between colleagues follows `inside_mail`; see [mail between colleagues](../../docs/guides/mail-between-colleagues.md) |
+| `inside_mail` | Restrict | Allow; Allow with a warning; Restrict; Restrict, except some people | what happens to a new mail that goes only to colleagues |
+| `inside_mail_designations` | empty | at most 100 designations | who may still write, for the last choice |
 | `mail_files_gb_hour` | 20 | 1 to 500 | the most the mail server may hand over in one hour, in GB |
 | `mail_check_inside_links` | 0 | 0 to 1 | a tick box: a link that opens only for our own people is refused in a mail to outsiders; as above |
 | `mail_picture_max_kb` | 300 | 20 to 2000 | the largest picture inside a text that may stay in the mail; as above |

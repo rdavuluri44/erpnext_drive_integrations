@@ -6,7 +6,7 @@ import type { Email } from '@/lib/jmap/types';
 import { toast } from '@/stores/toast-store';
 import { DESK } from '@/lib/cloud-session';
 import {
-  asBlobId, cancelled, CHECKED_HEADER, deskFor, DRAFT_HEADER, draftHeader, fileId, goOn, header, insideId, insideParts, isOurs, Refusal, SENDING_HEADER, sendWithFiles, tell, TEXTS, withFiles,
+  asBlobId, cancelled, CHECKED_HEADER, deskFor, DRAFT_HEADER, draftHeader, fileId, FORWARD_HEADER, goOn, header, insideId, insideParts, isOurs, Refusal, SENDING_HEADER, sendWithFiles, splitForward, tell, TEXTS, withFiles,
   type Desk, type Kept, type Limits, type Part, type Road,
 } from '@/lib/cloud-mail-files';
 
@@ -16,7 +16,7 @@ type Method = (this: Loose, ...args: never[]) => unknown;
 type Calls = Parameters<Road['request']>[0];
 
 const METHODS = ['request', 'submissionRequest', 'createDraft', 'sendEmail', 'getEmail', 'getFullEmails', 'getThreadEmails', 'fetchBlob', 'fetchBlobArrayBuffer', 'uploadBlob', 'cancelEmailSubmission',
-  'rescheduleEmailSubmission', 'restoreEmailToDraft', 'getScheduledEmails', 'getMailboxes', 'deleteEmail', 'getAccountId', 'getSubmissionAccountId', 'getSubmissionAccountIds', 'resolveSubmissionAccountId', 'makeRoomForSubmission', 'destroyEmailSubmissions'];
+  'rescheduleEmailSubmission', 'restoreEmailToDraft', 'getScheduledEmails', 'getMailboxes', 'deleteEmail', 'getAccountId', 'getSubmissionAccountId', 'getSubmissionAccountIds', 'resolveSubmissionAccountId', 'makeRoomForSubmission', 'destroyEmailSubmissions', 'sendImipReply', 'sendImipInvitation', 'sendImipCancellation'];
 
 const desk = (): Desk | null => (typeof window !== 'undefined' && window.self !== window.top ? deskFor(window, DESK) : null);
 let known: { at: number; limits: Promise<Limits | null> } | null = null;
@@ -86,6 +86,12 @@ const alone = <T,>(work: () => Promise<T>, wait = true): Promise<T | undefined> 
 /** The same arguments with another list of files at place `at`. */
 const withParts = (all: unknown[], at: number, parts: Part[]) => { const more = [...all]; more[at] = parts.length ? parts : undefined; return more as never[]; };
 
+/** The mails these calls make, with our header for the mail server's filter. */
+const marked = (calls: Calls, word: string): Calls => {
+  for (const [name, set] of calls) if (name === 'Email/set') for (const mail of Object.values((set.create ?? {}) as Record<string, Loose>)) mail[`header:${FORWARD_HEADER}:asText`] = word;
+  return calls;
+};
+
 const roadOf = (client: Loose, own: Loose): Road => ({
   request: (calls) => own.submissionRequest.call(client, calls), desk: desk()!,
   room: (account) => own.makeRoomForSubmission.call(client, account).catch(() => undefined), now: () => Date.now(), sleep: (ms) => new Promise((done) => setTimeout(done, ms)),
@@ -101,13 +107,26 @@ export function install(proto: Loose = JMAPClient.prototype): void {
   const wrap = (name: string, made: Method) => { proto[name] = made; };
   proto.cloudMailFiles = true;
 
+  // An invitation to a meeting, or the answer to one, is no letter to colleagues. A receipt (`sendReadReceipt`) the filter knows by its kind.
+  for (const name of ['sendImipReply', 'sendImipInvitation', 'sendImipCancellation'])
+    wrap(name, function (...args: never[]) {
+      const client = Object.create(this) as Loose;
+      for (const way of ['request', 'submissionRequest']) client[way] = (calls: Calls, ...more: unknown[]) => own[way].call(this, marked(calls, 'appointment'), ...more);
+      return own[name].apply(client, args);
+    });
+
   // A draft: our files' names in a header, never as an attachment.
   wrap('createDraft', async function (...args: never[]) {
-    const all = args as unknown as unknown[], parts = (all[8] ?? []) as Part[], ours = parts.filter((p) => isOurs(p.blobId));
-    if (!ours.length) return own.createDraft.apply(this, args);
+    const all = [...args as unknown as unknown[]], parts = (all[8] ?? []) as Part[], ours = parts.filter((p) => isOurs(p.blobId));
+    const [forwarded, references] = splitForward(all[12] as string[] | undefined);
+    if (!ours.length && !forwarded) return own.createDraft.apply(this, args);
+    if (forwarded) all[12] = references;
     const client = Object.create(this) as Loose;
     client.request = (calls: Calls, ...more: unknown[]) => {
-      for (const [name, set] of calls) if (name === 'Email/set') for (const mail of Object.values((set.create ?? {}) as Record<string, Loose>)) mail[`header:${DRAFT_HEADER}:asText`] = draftHeader(ours);
+      for (const [name, set] of calls) if (name === 'Email/set') for (const mail of Object.values((set.create ?? {}) as Record<string, Loose>)) {
+        if (ours.length) mail[`header:${DRAFT_HEADER}:asText`] = draftHeader(ours);
+        if (forwarded) mail[`header:${FORWARD_HEADER}:asText`] = forwarded;
+      }
       return own.request.call(this, calls, ...more);
     };
     const rest = parts.filter((p) => !isOurs(p.blobId));
@@ -143,14 +162,20 @@ export function install(proto: Loose = JMAPClient.prototype): void {
   });
 
   wrap('sendEmail', async function (...args: never[]) {
-    const all = args as unknown as unknown[], html = all[9] as string | undefined, inText = html ? insideFiles(html, false) : [];
+    const all = [...args as unknown as unknown[]], html = all[9] as string | undefined, [forwarded, references] = splitForward(all[12] as string[] | undefined);
+    if (forwarded) all[12] = references;
+    const inText = html ? insideFiles(html, false) : [];
     let parts = (all[10] ?? []) as Part[];
     // A mail without files goes also while the Desk or the business system does not answer.
     const limits = parts.length || inText.length ? await needed()
       : await Promise.race([fileLimits().catch(() => null), new Promise<null>((done) => setTimeout(done, 2000, null))]);
     if (!limits) {
       if (parts.some((p) => isOurs(p.blobId))) throw new Error(TEXTS.noDesk);
-      return own.sendEmail.apply(this, args);
+      if (!forwarded) return own.sendEmail.apply(this, args);
+      const plain = Object.create(this) as Loose;
+      plain.sendEmail = (...more: unknown[]) => own.sendEmail.apply(plain, more);
+      plain.submissionRequest = (calls: Calls) => own.submissionRequest.call(this, marked(calls, forwarded));
+      return own.sendEmail.apply(plain, all as never[]);
     }
     parts = await Promise.all(parts.map(async (part) => {
       if (isOurs(part.blobId)) return part;
@@ -176,6 +201,7 @@ export function install(proto: Loose = JMAPClient.prototype): void {
     // Upstream drops the record of a mail that has left; ours is still held for a moment, and may be needed after a stop.
     if (ours.length) client.destroyEmailSubmissions = async () => [];
     client.submissionRequest = async (calls: Calls) => {
+      if (forwarded) marked(calls, forwarded);
       const mails = calls.filter(([name]) => name === 'Email/set').flatMap(([, set]) => Object.values((set.create ?? {}) as Record<string, Loose>));
       if (!ours.length) {
         for (const mail of mails) mail[`header:${CHECKED_HEADER}:asText`] = 'checked';

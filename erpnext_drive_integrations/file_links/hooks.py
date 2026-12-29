@@ -6,7 +6,9 @@ scheduler_events = {
     "hourly": ["erpnext_drive_integrations.file_links.service.sweep",
                "erpnext_drive_integrations.file_links.file_requests.sweep",
                # P182: files in mails: references past their time end, files that nobody sent go.
-               "erpnext_drive_integrations.file_links.mail_sending.sweep"],
+               "erpnext_drive_integrations.file_links.mail_sending.sweep",
+               # P17: old numbers of mails between colleagues go.
+               "erpnext_drive_integrations.file_links.inside_mail.sweep"],
     # File requests (P397): the mails with file links that the mail server put aside. Does nothing while its switch
     # (cloud_features.file_requests) is off.
     "cron": {"* * * * *": ["erpnext_drive_integrations.file_links.file_requests.every_minute",
