@@ -189,14 +189,16 @@ export function chatFiles({ client, send, say = show }) {
         };
         cli.sendMessage = function sendMessage(roomId, thread, content) {
             const at = content === undefined ? thread : content;      // Element also calls it without a thread
-            const kept = at && held.get(at.url);
-            if (!kept) return post.apply(cli, arguments);
-            held.delete(at.url);
+            const place = at && at.url, kept = held.get(place);
+            if (!kept) return String(place).startsWith(HELD) ? Promise.reject(new Error('already sent')) : post.apply(cli, arguments);     // no chat ever gets our stand-in address
             if (kept.roomId !== roomId) return Promise.reject(new Error('another chat'));     // who may open it was asked for that one
             const { message } = kept;
             const sound = at['org.matrix.msc1767.audio'] || {};
             const next = { ...joined(message, at), [VOICE]: { duration: Number(sound.duration) || 0 } };
-            return content === undefined ? post.call(cli, roomId, next) : post.call(cli, roomId, thread, next);
+            // Kept until it is posted: a second press meanwhile is the same message, one after a refusal posts it again.
+            kept.posting = kept.posting || Promise.resolve(content === undefined ? post.call(cli, roomId, next) : post.call(cli, roomId, thread, next))
+                .then((done) => { held.delete(place); return done; }, (error) => { kept.posting = null; throw error; });
+            return kept.posting;
         };
     }
     /** Wherever Element shows a message as words (its notices, the line of a pinned message or a thread, forwarding), the

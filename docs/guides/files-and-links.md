@@ -113,13 +113,15 @@ active account is left out; alone in a chat, or when nobody is left, only the se
 **Not as agreed on 4 December 2026** ("only the people in the room open its files"): here somebody who joins later does not open older files,
 and somebody who leaves still does, because the business system cannot ask who is in the chat.
 What the file is and who may open it is content of a private chat: the lists of links and their records show an administrator only that somebody
-sent a file in a private chat, and when. The sender sees the name and who opened it.
+sent a file in a private chat, and when; not its name, size or fingerprint. The sender sees them and who opened it. The Error Log holds neither
+the file's name or place nor the chat or its people, for any file sent in chat.
 
 **The business system leaves a room it was in:** the files sent there open for nobody (`room_unknown`) until it is back. A file sent meanwhile
 goes to the people in the room by name, as above, and stays bound to them.
 
-**The end of a file in chat:** `chat_link_days`, 0 = no end, as today's files on the chat server. **Not as agreed on 4 December 2026** (30 days,
-as every link): no end is set before the owner chose the number. A number counts for files sent from then on.
+**The end of a file in chat:** `chat_link_days`, 30 days as every link (4 December 2026). 0 = no end, also for the files sent before, those that
+had already ended included; withdrawn ones stay withdrawn. When a number is set again, a file sent before 0 ends on its first date, and one
+sent while it was 0 has no end. The line "valid for 30 days" in a message already sent does not change; the computer does not show it.
 
 **When something is down:** a file is sent or it is not. Without a word for two minutes the sending ends and Element says that it failed; a
 voice message stays to be sent again. A repeat may leave the first copy in Drive, unused.
@@ -366,7 +368,7 @@ admin sets it in the private profile. Drive reads it at its start.
 | `max_file_mb` | 100 | 1 to 2000 | admin |
 | `fetches_per_person_hour` | 120 | 10 to 2000 | admin |
 | `previews_per_person_hour` | 600 | 10 to 10000 | admin |
-| `chat_link_days` | 0 (no end) | 0 to 3650 | admin; the owner chooses it first |
+| `chat_link_days` | 30 | 0 (no end) to 3650 | admin |
 | `chat_files_per_person_day` | 200 | 1 to 5000 | admin |
 | `chat_upload_mb` | 25 | 1 to 500 | admin |
 | `part_file_mb` | 1000 | 1 to 10000 | admin |

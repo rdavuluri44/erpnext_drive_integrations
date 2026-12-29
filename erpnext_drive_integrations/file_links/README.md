@@ -298,7 +298,7 @@ Settings (Desk, **File Link Settings**, admin; limits checked on save; every cha
 | `max_file_mb` | 100 | 1 to 2000 | the largest file a link hands over, in MB (also `fetch` and `chat_file`) |
 | `fetches_per_person_hour` | 120 | 10 to 2000 | files one signed-in person opens through the business system in an hour (`fetch` whole or the opening of a file in parts, `chat_file`) |
 | `previews_per_person_hour` | 600 | 10 to 10000 | small pictures of chat files one person is shown in an hour (`chat_file` with `preview`; counted apart from `fetches_per_person_hour`) |
-| `chat_link_days` | 0 | 0 to 3650 | days a file sent in chat opens there, 0: no end; the file stays in Drive |
+| `chat_link_days` | 30 | 0 to 3650 | days a file sent in chat opens there; 0: no end, also for files sent before, while it is 0. The file stays in Drive |
 | `chat_files_per_person_day` | 200 | 1 to 5000 | files one person sends into chat in a day (`chat_link`, `chat_upload`) |
 | `chat_upload_mb` | 25 | 1 to 500 | the largest file uploaded into chat through the business system, in MB. Above 25 the site's own `max_file_size` and the proxy's request size must allow it too |
 | `part_file_mb` | 1000 | 1 to 10000 | the largest file the phone app fetches in parts, in MB (`fetch` with `start`) |

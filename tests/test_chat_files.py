@@ -15,6 +15,7 @@ sent to and who opened it.
 import io
 import json
 import sys
+import traceback
 import types
 import unittest
 from datetime import timedelta
@@ -137,7 +138,7 @@ def setup(feature=True):
     for user, name in CHAT_NAMES.items():
         base.TABLES['User'][user][sync.CHAT_NAME_FIELD] = name
     # The maker roles of the link page are not what lets a person send a file in chat.
-    links.set_settings(maker_roles='System Manager', chat_link_days=30)
+    links.set_settings(maker_roles='System Manager')
     ROOMS[ROOM_SITE] = {'alias': f'#site-site-1:{SERVER}', 'name': 'North Yard',
                         'members': {member(SUP): 'join', member(PM): 'join', member(OTHER_SUP): 'invite'}}
     ROOMS[ROOM_OFFICE] = {'alias': f'#room-head-office-accounts:{SERVER}', 'name': 'Accounts',
@@ -710,19 +711,56 @@ class BetweenPeople(Site):
         row = {k: v for k, v in base.TABLES[rules.DOCTYPE][answer['link']].items() if k != 'chat_private'}
         event = {k: v for k, v in next(iter(base.TABLES[rules.EVENT].values())).items() if k != 'opened_private'}
         told = json.dumps([row, event, links.KEPT], default=str)
-        for secret in ('photo', PM, 'pm.x', ROOM_ELSE, 'Between people'):
+        for secret in ('photo', PM, 'pm.x', ROOM_ELSE, 'Between people', links.sha(PHOTO), 'SHA1:'):
             self.assertNotIn(secret, told, secret)
+        self.assertEqual((row['size'], row['file_id'], event['size'], event['sha256']), (None, None, None, None))
         self.assertEqual((event['address'], event['user_agent']), ('', ''))
         base.as_user(links.ADMIN)
         shown = api.record(link=answer['link'])
         self.assertEqual((shown['link']['file_name'], [e['by'] for e in shown['events']]), ('File in a private chat', [None]))
+        self.assertEqual((shown['link']['size'], shown['link']['sha256']), (0, None))
         base.as_user(SUP)
         shown = api.record(link=answer['link'])
         self.assertEqual((shown['link']['file_name'], [e['by'] for e in shown['events']]), ('photo.jpg', [PM]), 'its sender sees both')
+        self.assertEqual((shown['link']['size'], shown['link']['sha256']), (len(PHOTO), links.sha(PHOTO)))
         self.assertEqual(api.mine()['links'][0]['file_name'], 'photo.jpg')
         again = self.send(tag='same')
         self.assertEqual((again['link'], again['file_name'], again['repeated']), (answer['link'], 'photo.jpg', True))
         self.assertEqual(len(PUTS), 1)
+
+    def test_the_error_log_says_neither_the_file_nor_the_chat_nor_its_people(self):
+        def failing(*args):
+            raise drive.DriveError('Drive answered 507 for PUT /dav/spaces/s/' + str(args[1]) + '.')
+        written = []
+
+        def log(title=None, message=None, **_):
+            # Frappe's own row: the request's values as they are now, and the trace of the error where no message is given.
+            written.append(json.dumps([title, message or ''.join(traceback.format_exc()), fake.local.form_dict], default=str))
+
+        def asked(**form):
+            fake.local.form_dict = dict(form, cmd='erpnext_drive_integrations.file_links.api')
+        people = json.dumps(['pm.x'])
+        with mock.patch.object(fake, 'log_error', log):
+            for found in (incoming.INFECTED, incoming.NOT_SCANNED):
+                self.found = (found, 'Eicar')
+                asked(room=ROOM_ELSE, name='photo.jpg', people=people)
+                base.code_of(self.send)
+            self.found = (incoming.CLEAN, '')
+            with mock.patch.object(drive_files, '_put', failing):
+                asked(room=ROOM_ELSE, name='photo.jpg', people=people)
+                self.assertEqual(base.code_of(self.send)[0], 'drive_unavailable')
+            answer = self.send(tag='kept')
+            with mock.patch.object(drive, 'read_file', failing):
+                self.assertEqual(base.code_of(lambda: open_link(PM, answer['link'], preview=1))[0], 'drive_unavailable')
+            for step in ('resolve', 'fingerprint'):
+                with mock.patch.object(drive_files, step, side_effect=lambda *a, **k: failing(*a)):
+                    asked(room=ROOM_ELSE, project='PROJ-1', path=PLAN, people=people)
+                    self.assertEqual(base.code_of(lambda: send_link(SUP, ROOM_ELSE, people=['pm.x']))[0], 'drive_unavailable')
+        self.assertEqual(len(written), 6, written)
+        self.assertIn('DriveError: Drive answered 507 for PUT', written[2])
+        for text in written:
+            for secret in ('photo', 'pm.x', ROOM_ELSE, 'Between people', PLAN, PLAN.rsplit('/', 1)[-1], 'PROJ-1', '/dav/'):
+                self.assertNotIn(secret, text, secret)
 
     def test_a_few_people_and_a_file_that_is_already_in_drive(self):
         answer = send_link(SUP, ROOM_ELSE, people=['pm.x', 'accounts.a', 'pm.x', 'sup.a'])
@@ -883,8 +921,34 @@ class Opening(Site):
         del FILES[(SPACE, path)]
         self.assertEqual(open_link(PM, answer['link'], preview=1)['code'], 'file_gone')
 
-    def test_without_a_chosen_number_a_file_in_chat_has_no_end(self):
-        self.assertEqual(rules.SETTING['chat_link_days']['default'], 0)
+    def test_no_end_covers_the_files_sent_before_too(self):
+        self.assertEqual(rules.SETTING['chat_link_days']['default'], 30)
+        with mock.patch.object(fake.db, 'get_single_value', return_value=0), mock.patch.object(fake.db, 'get_singles_dict', return_value={}, create=True):
+            self.assertEqual(service.settings()['chat_link_days'], 30, 'a box that was never filled is not a choice')
+        first, ended, withdrawn = send_upload(), send_upload(tag='ended'), send_upload(tag='withdrawn')
+        base.as_user(SUP)
+        api.revoke(link=withdrawn['link'], request_id=request_id('revoke'))
+        base.NOW[0] += timedelta(days=31)
+        service.sweep()
+        self.assertEqual(open_link(PM, ended['link'])['code'], 'link_ended')
+        self.assertEqual(base.TABLES[rules.DOCTYPE][ended['link']]['state'], rules.ENDED)
+        links.set_settings(chat_link_days=0)
+        service.sweep()
+        for answer in (first, ended):
+            self.assertEqual(open_link(PM, answer['link']).content, PHOTO)
+        self.assertEqual(open_link(PM, withdrawn['link'])['code'], 'link_revoked')
+        base.as_user(SUP)
+        mine = {l['link']: l for l in api.mine()['links']}
+        self.assertEqual([(mine[a['link']]['state'], mine[a['link']]['valid_until']) for a in (first, ended)], [('open', '')] * 2)
+        self.assertEqual(mine[withdrawn['link']]['state'], 'revoked')
+        links.set_settings(chat_link_days=30)
+        self.assertEqual(open_link(PM, first['link'])['code'], 'link_ended', 'its own date counts again')
+        links.set_settings(chat_link_days=0)
+        base.as_user(SUP)
+        api.revoke(link=ended['link'], request_id=request_id('revoke2'))
+        self.assertEqual(open_link(PM, ended['link'])['code'], 'link_revoked')
+
+    def test_a_file_sent_without_an_end_has_none(self):
         links.set_settings(chat_link_days=0)
         answer = send_upload()
         self.assertEqual((answer['valid_until'], answer['valid_text'], len(answer['message']['body'].split('\n'))), ('', '', 2))

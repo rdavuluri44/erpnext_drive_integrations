@@ -341,6 +341,11 @@ class Reconstruction(unittest.TestCase):
         hosts={n:n+'.example.com' for n in ['erp','sso','drive','office','mail','dms','respond','chat','chat-auth','chat-web']}
         built=ingress(ROOT,{'hosts':hosts,'ingress_prefix':'x'})['http']
         prod=yaml.safe_load((ROOT/'deployment/production/chat.traefik.yaml').read_text())['http']
+        # The way into the Desk is a file of its own: the switch for production.
+        switch=yaml.safe_load((ROOT/'deployment/production/chat-desk-only.traefik.yaml').read_text())['http']
+        self.assertEqual({k:list(v) for k,v in switch.items()},{'routers':['chat-web-desk-only'],'middlewares':['chat-web-desk-only']})
+        self.assertNotIn('desk-only',json.dumps(prod),'off without that file')
+        for part in switch:prod[part].update(switch[part])
         strip=lambda n:n[2:] if n.startswith('x-') else n
         names={'x-desk-only-chat-web':'chat-web-desk-only'}
         for name,router in built['routers'].items():

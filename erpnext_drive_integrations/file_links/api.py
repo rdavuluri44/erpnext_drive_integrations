@@ -126,6 +126,7 @@ def chat_link(room=None, project=None, path=None, always_latest=None, request_id
     in the room. Once per request ID. Refusals: not_available, not_signed_in, rate_limited, room_invalid,
     chat_unavailable, no_chat_name, room_unknown, not_a_member, no_access, path_invalid, file_not_found,
     file_too_large, drive_unavailable, request_id_needed, request_id_invalid, request_id_mismatch."""
+    _forget('room', 'people', 'project', 'path')
     from erpnext_drive_integrations.custom_hr import request_log
     service.require_feature()
     service.crash.require_user()
@@ -141,6 +142,7 @@ def chat_upload(room=None, name=None, always_latest=None, request_id=None, peopl
     another file is refused). Refusals: those of `chat_link` without the file's own, and file_needed, file_empty,
     file_too_large, name_invalid, type_refused, infected, not_scanned. `people` (a JSON list of chat names, empty for a chat I am alone in) names
     who may open the file in a chat the business system is not in, those with an active account; it counts for nothing in a room it is in."""
+    _forget('room', 'people', 'name')
     from erpnext_drive_integrations.custom_hr import request_log
     service.require_feature()
     service.crash.require_user()
@@ -170,6 +172,15 @@ def chat_file(link=None, preview=None):
                                       'display_content_as': 'inline'})
         return None
     return _send(answer) if answer.get('file') else answer
+
+
+def _forget(*names):
+    """What a chat file is, its chat and its people never reach a log: they are taken out of the request before anything else runs.
+    Frappe writes a request's values into its Error Log, which no rollback empties."""
+    form = getattr(frappe.local, 'form_dict', None)
+    if isinstance(form, dict):
+        for name in names:
+            form.pop(name, None)
 
 
 def _upload():

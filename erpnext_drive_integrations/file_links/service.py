@@ -34,6 +34,7 @@ A file sent in chat, and a project's Drive space in the app, are in `inside.py` 
 """
 import json
 import secrets
+import sys
 import tempfile
 from datetime import timedelta
 
@@ -139,8 +140,14 @@ def readable_file(user, project, path):
     except drive_files.FileGone:
         refuse('This file was not found in Drive.', 'file_not_found', frappe.DoesNotExistError)
     except (drive.DriveError, ValueError):
-        frappe.log_error(title='File links: Drive could not be asked about a file')
+        frappe.log_error(title='File links: Drive could not be asked about a file', message=drive_said())
         refuse(rules.MESSAGES['drive_unavailable'], 'drive_unavailable')
+
+
+def drive_said():
+    """What Drive answered, for the Error Log: the kind of failure, without the file's place, which has its name in it."""
+    error = sys.exc_info()[1]
+    return f"{type(error).__name__}: {str(error).split(' /')[0]}" if isinstance(error, drive.DriveError) else type(error).__name__
 
 
 def proof(found, values, into=None):
@@ -156,7 +163,7 @@ def proof(found, values, into=None):
     except drive_files.FileGone:
         refuse('This file was not found in Drive.', 'file_not_found', frappe.DoesNotExistError)
     except drive.DriveError:
-        frappe.log_error(title='File links: Drive could not hand a file over for its fingerprint')
+        frappe.log_error(title='File links: Drive could not hand a file over for its fingerprint', message=drive_said())
         refuse(rules.MESSAGES['drive_unavailable'], 'drive_unavailable')
 
 
@@ -222,8 +229,9 @@ def make(project=None, path=None, for_whom=None, recipient_email=None, contact=N
 
 def _shown(row, now):
     """A link as its maker (or the admin) is shown it: no seed, no hash, nothing of Drive but the file's place."""
-    ends = times.shown(row)
-    return {'link': row.get('name'), 'state': rules.shown_state(row.get('state'), times.ends(row), now),
+    state, end = life(row)
+    ends = times.site(end) if end else None
+    return {'link': row.get('name'), 'state': rules.shown_state(state, end, now),
             'for_whom': row.get('for_whom'), 'contact': row.get('contact'),
             'recipient_email': row.get('recipient_email'), 'recipients': rules.lines(row.get('recipients')),
             'reference_doctype': row.get('reference_doctype'), 'reference_name': row.get('reference_name'),
@@ -240,10 +248,22 @@ def _shown(row, now):
             'room': row.get('chat_room') or None, 'room_name': row.get('chat_room_name') or None}
 
 
+def life(row):
+    """A link's state and end now, `(state, ends in UTC or None)`. A file sent in chat has no end while the setting `chat_link_days`
+    is 0, whenever it was sent: what its row says of an end counts again when a number is set. A withdrawn link stays withdrawn."""
+    state, ends = row.get('state'), times.ends(row)
+    if row.get('inside_only') and state in (rules.OPEN, rules.ENDED) and settings()['chat_link_days'] == 0:
+        return rules.OPEN, None
+    return state, ends
+
+
 def _full(row, user):
-    """A file of a chat between people has its name only for the person who sent it; the lists keep it out."""
+    """A file of a chat between people has its name, size and fingerprint only for the person who sent it; the lists keep them out."""
     kept = row.get('chat_private') if row.get('made_by') == user else None
-    return {**{k: row.get(k) for k in LINK_FIELDS}, 'file_name': json.loads(kept)['name']} if kept else row
+    if not kept:
+        return row
+    kept = json.loads(kept)
+    return {**{k: row.get(k) for k in LINK_FIELDS}, 'file_name': kept['name'], 'size': kept['size'], 'sha256': kept['sha256']}
 
 
 def with_address(answer):
@@ -254,7 +274,7 @@ def with_address(answer):
     row = out.get('link') and frappe.db.get_value(DOCTYPE, {'name': out['link'], 'made_by': frappe.session.user},
                                                   times.fields(DOCTYPE, ['state', 'expires_at', 'ends_utc', 'token_seed',
                                                                          'inside_only']), as_dict=True)
-    if row and rules.shown_state(row.get('state'), times.ends(row), times.utc_now()) == rules.SHOWN[rules.OPEN]:
+    if row and rules.shown_state(*life(row), times.utc_now()) == rules.SHOWN[rules.OPEN]:
         if row.get('inside_only'):
             from erpnext_drive_integrations.file_links import inside_rules
             out['address'] = inside_rules.inside_address(get_url(), out['link'])
@@ -290,7 +310,7 @@ def revoke(link=None):
     _own_link(link, user)
     doc = _lock(link)
     now = now_datetime()
-    if doc.state == rules.REVOKED or rules.shown_state(doc.state, times.ends(doc), times.utc_now()) == rules.SHOWN[rules.ENDED]:
+    if doc.state == rules.REVOKED or rules.shown_state(*life(doc), times.utc_now()) == rules.SHOWN[rules.ENDED]:
         refuse('This link is no longer open.', 'not_open')
     doc.state, doc.revoked_by, doc.revoked_at = rules.REVOKED, user, now
     doc.code_digest = doc.code_expires_at = doc.code_ends_utc = None
@@ -337,7 +357,7 @@ def _event(link, kind, outcome='ok', code=rules.CODE_NONE, sha256=None, size=Non
     sender only, and the row says nothing else that tells it."""
     address, agent = ('', '') if private else _visitor()
     _insert(frappe.get_doc({'doctype': EVENT, 'link': link, 'kind': kind, 'at': now_datetime(), 'address': address,
-                            'user_agent': agent, 'code': code, 'outcome': outcome, 'sha256': sha256, 'size': size,
+                            'user_agent': agent, 'code': code, 'outcome': outcome, 'sha256': None if private else sha256, 'size': None if private else size,
                             'opened_by': None if private else opened_by, 'opened_private': opened_by if private else None}))
 
 
@@ -505,10 +525,11 @@ def sweep():
     if not feature_on():
         return 0
     now, done, migrated = times.utc_now(), 0, times.migrated(DOCTYPE)
-    for row in frappe.get_all(DOCTYPE, filters={'state': rules.OPEN}, fields=times.fields(DOCTYPE, ['name', 'expires_at', 'ends_utc', 'days'])):
+    no_end = settings()['chat_link_days'] == 0
+    for row in frappe.get_all(DOCTYPE, filters={'state': rules.OPEN}, fields=times.fields(DOCTYPE, ['name', 'expires_at', 'ends_utc', 'days', 'inside_only'])):
         ends = times.ends(row)
-        if not ends and row.get('days') == 0:
-            continue        # a file in chat, made without an end
+        if row.get('inside_only') and (no_end or not ends and row.get('days') == 0):
+            continue        # a file in chat without an end
         if ends and ends >= now:
             if migrated and (not row.get('ends_utc') or get_datetime(row['expires_at']) != times.site(ends)):
                 frappe.db.set_value(DOCTYPE, row['name'], {'ends_utc': ends, 'expires_at': times.site(ends)}, update_modified=False)

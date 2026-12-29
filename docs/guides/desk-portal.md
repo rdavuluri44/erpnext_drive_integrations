@@ -30,6 +30,7 @@ and the reports. They sign in once, open each application inside the Desk, and s
 5. **The proxy rule** that keeps applications inside the Desk is on by default (`apps_only_inside_desk`). Leave it
    on unless a deployment has a reason to switch it off. On production the same rule is in the route files of Drive,
    the DMS and Mail (`deployment/production/*.traefik.yaml`); a test keeps the two the same (owner, 8 December 2026).
+   For Chat the rule is a file of its own, `chat-desk-only.traefik.yaml`: on once it is installed, off until then.
 6. **On the test site,** the TEST SITE marker shows automatically: hosts starting with `test.` or `test-`, enforced
    by the renderer. The refresh button shows in the bar.
 7. **Check:**

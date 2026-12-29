@@ -5381,7 +5381,7 @@ Found on 26 November 2026 and reported to the owner; none of them is changed by 
   touched; programs send no such header.
 - **How:** `tools/prepare_ingress.py` (`DESK_ONLY`, `desk_only_rule`), profile key `apps_only_inside_desk`
   (default on), for the test site; on production the same routers in `deployment/production/drive.traefik.yaml`,
-  `dms.traefik.yaml` and `mail.traefik.yaml` (8 December 2026: until then the rule was on test only). Production's
+  `dms.traefik.yaml`, `mail.traefik.yaml` and, for Chat, the switch file `chat-desk-only.traefik.yaml` (8 December 2026: until then the rule was on test only). Production's
   business-system pages (`/desk`, `/insights` opened on their own) are not covered yet: the ERP's production route is
   not a repository file.
 - **Relies on:** Traefik v3's `Header` and `PathRegexp` matchers; browsers sending

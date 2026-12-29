@@ -17,7 +17,7 @@ S, ME, BOT = 'chat.test', '@asha.k:chat.test', '@erp:chat.test'
 T0 = 1766900000000
 PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAIAAAACUFjqAAAAEklEQVR4nGNgYPiPB41KY0MAn4dj'
                        'nS0t3qMAAAAASUVORK5CYII=')
-sent, uploads, pushes, wake = [], [], [], threading.Condition()
+sent, uploads, pushes, refuse, wake = [], [], [], [], threading.Condition()
 
 
 def ev(kind, content, key=None, n=[0], sender=BOT):
@@ -73,6 +73,7 @@ class Hs(Quiet):
         if '/media/' in p and p.endswith('/upload'):
             uploads.append(len(body)); return self.out(200, {'content_uri': 'mxc://%s/old%d' % (S, len(uploads))})
         if '/send/m.room.message/' in p:
+            if refuse: refuse.pop(); return self.out(403, {'errcode': 'M_FORBIDDEN', 'error': 'refused once'})
             content = json.loads(body); room_id = p.split('/rooms/')[1].split('/')[0]
             one = ev('m.room.message', content, sender=ME); one['unsigned'] = {'transaction_id': p.rsplit('/', 1)[1]}
             with wake: sent.append((room_id, content)); pushes.append((room_id, one)); wake.notify_all()
@@ -284,6 +285,13 @@ with sync_playwright() as pw:
     other = frame().evaluate("""async room=>{const c=window.mxMatrixClientPeg.get(),up=await c.uploadContent(new Blob(['x'],{type:'audio/ogg'}));
       try{await c.sendMessage(room,{msgtype:'m.audio',body:'x',url:up.content_uri});return 'sent';}catch(e){return e.message;}}""", rid('two'))
     check('a voice message for another chat is not posted', other == 'another chat' and len(sent) == 10, (other, sent[10:]))
+    refuse.append(1)
+    tries = frame().evaluate("""async room=>{const c=window.mxMatrixClientPeg.get(),up=await c.uploadContent(new Blob(['x'],{type:'audio/ogg'})),out=[];
+      const press=()=>c.sendMessage(room,{msgtype:'m.audio',body:'x',url:up.content_uri}).then(()=>'sent',e=>e.message);
+      out.push(await press());out.push(...await Promise.all([press(),press()]));out.push(await press());return out;}""", rid('site'))
+    check('refused once, a second press posts it, once', 'refused once' in tries[0] and tries[1:3] == ['sent', 'sent'] and len(sent) == 11 and 'com.unformat.file_link' in sent[10][1], (tries, sent[10:]))
+    check('a press after that posts nothing', tries[3] == 'already sent' and not refuse, tries)
+    check('the stand-in address was never sent', 'in-drive' not in json.dumps(sent))
     check('the chat server got only the two files of before', len(uploads) == 2, uploads)
     check('no address anywhere on the page', 'erp.test' not in frame().evaluate('document.body.innerText'))
     check('no error of a page', not errors, errors[:5])

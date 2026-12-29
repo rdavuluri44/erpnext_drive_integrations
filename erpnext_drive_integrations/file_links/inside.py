@@ -148,7 +148,7 @@ def fetch_part(project=None, path=None, start=None, version=None):
         except drive_files.FileGone:
             refuse('file_not_found', frappe.DoesNotExistError, 'This file was not found in Drive.')
         except (drive.DriveError, ValueError):
-            frappe.log_error(title='File links: Drive could not hand over a part of a file')
+            frappe.log_error(title='File links: Drive could not hand over a part of a file', message=service.drive_said())
             refuse('drive_unavailable')
         _opened(user, project, found)
     except Exception:
@@ -252,22 +252,22 @@ def _audience(user, room, people):
 
 def _link(user, room, room_name, found, sha256, size, values, always_latest, request_id, project=None, people=None):
     """Write the inside link of a file sent in a room and answer it with the message to post. Of a chat between people the
-    record's lists show neither the file's name nor who may open it: that is what a private chat says. It is kept in
+    record's lists show neither the file (name, size, fingerprint) nor who may open it: that is what a private chat says. It is kept in
     `chat_private`, which no role reads, and not in the kept answer either (`sent` adds it for the sender)."""
     now = now_datetime()
     life = values['chat_link_days']
     ends = now + timedelta(days=life) if life else None
     name = found.get('name') or rules.file_name(found['path'])
     kind = found.get('type') or mimetypes.guess_type(name)[0] or ''
-    private = people and {'people': people, 'name': name, 'path': found['path'], 'type': kind, 'room': room}
+    proof = {'file_id': found.get('file_id'), 'size': size, 'sha256': sha256, 'drive_etag': found.get('etag'), 'drive_checksum': found.get('checksum')}
+    private = people and {'people': people, 'name': name, 'path': found['path'], 'type': kind, 'room': room, **proof}
     doc = service._insert(frappe.get_doc({
         'doctype': DOCTYPE, 'state': rules.OPEN, 'made_by': user, 'made_at': now,
         'for_whom': PRIVATE if private else f'Chat room: {room_name or room}'[:rules.FOR_WHOM_MAX],
         'sent_through': CHAT, 'chat_private': json.dumps(private) if private else None,
         'inside_only': 1, 'chat_room': None if private else room, 'chat_room_name': (room_name or '')[:140],
         'project': None if private else project, 'space_id': found['space_id'], 'path': None if private else found['path'],
-        'file_id': found.get('file_id'), 'file_name': PRIVATE_FILE if private else name, 'size': size, 'sha256': sha256,
-        'drive_etag': found.get('etag'), 'drive_checksum': found.get('checksum'), 'days': life,
+        **({key: None for key in proof} if private else proof), 'file_name': PRIVATE_FILE if private else name, 'days': life,
         'expires_at': ends, 'ends_utc': times.real(ends) if ends else None, 'downloads_allowed': 0, 'downloads_used': 0, 'needs_code': 0,
         'always_latest': 1 if rules.flag(always_latest) else 0, 'code_tries_used': 0, 'request_id': request_id,
         # No secret: the page's calls find a link by the keyed hash of one, and this is none.
@@ -294,12 +294,12 @@ def sent(answer):
     if not answer.get('private'):
         return answer
     row = frappe.db.get_value(DOCTYPE, {'name': answer['link'], 'made_by': frappe.session.user}, times.fields(
-        DOCTYPE, ['name', 'expires_at', 'ends_utc', 'days', 'size', 'sha256', 'always_latest', 'chat_private']), as_dict=True)
+        DOCTYPE, ['name', 'expires_at', 'ends_utc', 'days', 'always_latest', 'chat_private']), as_dict=True)
     if not row or not row.get('chat_private'):        # `made_by`: only the sender is told
         refuse('not_found', frappe.DoesNotExistError)
     kept = json.loads(row.get('chat_private'))
     return {**{key: value for key, value in answer.items() if key != 'private'},
-            **_answer(row, kept['name'], kept['type'], kept['room'])}
+            **_answer({**row, 'size': kept['size'], 'sha256': kept['sha256']}, kept['name'], kept['type'], kept['room'])}
 
 
 def chat_link(room=None, project=None, path=None, always_latest=None, request_id=None, people=None):
@@ -424,7 +424,7 @@ def chat_upload(room=None, name=None, upload=None, always_latest=None, request_i
             sha1 = _sha1(spool)
             file_id = drive_files.store(space_id, path, spool, kind)
         except (drive.DriveError, ValueError):
-            frappe.log_error(title='File links: Drive could not keep a file sent in chat')
+            frappe.log_error(title='File links: Drive could not keep a file sent in chat', message=service.drive_said())
             refuse('drive_unavailable')
         found = {'space_id': space_id, 'path': path, 'file_id': file_id, 'type': kind, 'name': kept_as,
                  'checksum': sha1}
@@ -439,7 +439,7 @@ def chat_upload(room=None, name=None, upload=None, always_latest=None, request_i
 
 def _inside_link(link):
     name = inside_rules.link_name(link)
-    fields = times.fields(DOCTYPE, ['name', 'state', 'expires_at', 'ends_utc', 'chat_room', 'chat_private', 'space_id',
+    fields = times.fields(DOCTYPE, ['name', 'state', 'inside_only', 'expires_at', 'ends_utc', 'chat_room', 'chat_private', 'space_id',
                                     'path', 'file_name', 'sha256', 'size', 'always_latest', 'days', 'drive_checksum'])
     row = name and frappe.db.get_value(DOCTYPE, {'name': name, 'inside_only': 1}, fields, as_dict=True)
     if not row:
@@ -447,7 +447,8 @@ def _inside_link(link):
     kept = row.get('chat_private')
     if kept:
         kept = json.loads(kept)
-        row = {**{field: row.get(field) for field in fields}, 'chat_private': None, 'people': kept['people'], 'path': kept['path'], 'file_name': kept['name']}
+        row = {**{field: row.get(field) for field in fields}, 'chat_private': None, 'people': kept['people'], 'path': kept['path'], 'file_name': kept['name'],
+               'size': kept['size'], 'sha256': kept['sha256'], 'drive_checksum': kept['drive_checksum']}
     return row
 
 
@@ -468,7 +469,8 @@ def chat_file(link=None, preview=None):
     else:
         member_of(user, row.get('chat_room'))
     name = row.get('name')
-    problem = inside_rules.inside_refusal(row.get('state'), times.ends(row), times.utc_now(), row.get('days'))
+    state, ends = service.life(row)
+    problem = inside_rules.inside_refusal(state, ends, times.utc_now(), row.get('days') if values['chat_link_days'] else 0)
     if problem:
         return _refused(name, user, problem, bool(people))
     if rules.flag(preview):
@@ -481,7 +483,7 @@ def chat_file(link=None, preview=None):
         except (drive.DriveError, ValueError) as error:
             if isinstance(error, drive_files.FileGone) or ' 404 ' in str(error):
                 return _refused(name, user, 'file_gone', bool(people))
-            frappe.log_error(title='File links: Drive could not make a preview')
+            frappe.log_error(title='File links: Drive could not make a preview', message=service.drive_said())
             refuse('drive_unavailable')
         return {'preview': content, 'name': row.get('file_name')}
     spool = tempfile.SpooledTemporaryFile(max_size=service.SPOOL_MEMORY)
@@ -494,7 +496,7 @@ def chat_file(link=None, preview=None):
     except drive_files.FileGone:
         problem = 'file_gone'
     except (drive.DriveError, ValueError):
-        frappe.log_error(title='File links: Drive could not hand over a file sent in chat')
+        frappe.log_error(title='File links: Drive could not hand over a file sent in chat', message=service.drive_said())
         problem = 'drive_unavailable'
     if not problem and not row.get('always_latest') and rules.changed(row.get('sha256'), row.get('size'), sha256, size):
         problem = 'file_changed'

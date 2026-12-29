@@ -210,6 +210,7 @@ module). The ERP's bot `@erp` keeps the spaces and rooms in step with the sites 
 |:--|:--|:--|
 | `CI_CHAT_CONFIGURE_FEDERATION` | `off` | admin (deployment setting) |
 | `CI_CHAT_CONFIGURE_DIRECT_FILES` | `on`; `off` refuses files uploaded to the chat server itself, pictures of people and rooms excepted (P181) | operator (deployment setting) |
+| `deployment/production/chat-desk-only.traefik.yaml` (production's proxy) | not installed: off. Installed: a visit to Chat's own address opens the Desk (P112). On a site from the test builder the profile key `apps_only_inside_desk`, on | operator |
 | `LOCALPART_TEMPLATE` | the `chat_name` claim | deployment |
 | `APP_REDIRECT` | `https://<ERP host>/chat-signed-in`; only that path on an https host is accepted | deployment |
 | `cloud_native_app.fingerprints` (ERP site config) | none: `assetlinks.json` answers 404 and the app's invitation link opens in a browser; the chat sign-in does not use it (P392) | deployment, private ([native-app-link.md](../sop/native-app-link.md)) |
