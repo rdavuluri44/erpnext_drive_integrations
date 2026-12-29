@@ -74,6 +74,7 @@ class Mails(drives.Site):
                       mock.patch.object(base.Doc, 'insert', _checked(base.Doc.insert)),
                       mock.patch.dict(sys.modules, {locks.__name__: locks}),
                       mock.patch.object(fake, '_dict', Dict, create=True),
+                      mock.patch.object(fake, 'form_dict', {}, create=True),
                       mock.patch.object(fake, 'get_site_path', lambda *parts: os.path.join(self.folder, *parts)),
                       mock.patch.object(password, 'encrypt', lambda text: 'locked:' + text[::-1], create=True),
                       mock.patch.object(password, 'decrypt', lambda text: text[len('locked:'):][::-1], create=True),

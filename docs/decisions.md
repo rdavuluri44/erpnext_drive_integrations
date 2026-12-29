@@ -4,6 +4,22 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### A mail's files go out as links from every client, one for each outside recipient, and never twice (owner, 4 and 29 December 2026, P182, P17)
+
+- **Decided (owner):** every attached file goes out as a link, whatever its size, from every client (4 December). Colleagues get a link too, also when a mail
+  goes to outsiders as well: "we can save one duplicate file" (29 December). The sender sees name and size, no address.
+- **How** (design, agreed with the coordinator): JMAP hands one mail over once for each outside recipient and once for all our own people, held for some
+  seconds. The mail server's filter asks the business system for that hand-over's lines before the mail is signed. Whether a mail left is
+  known only from the mail server's own word, never from a guess; after the hold only forward, never back.
+- **Why:** each outside recipient needs a link of their own for the first browser's rule, and one mail with one text can hold only one.
+- **Alternatives:** one shared link for all outsiders (the first browser of one would lock out the others); a separate mail to each (To and Cc would
+  not name everybody, and "Reply all" breaks); the client puts the links in (the sender would see them, and every client would need the rule).
+- **Not as before:** every one of our own people may send files by mail, not only the maker roles. A role here would stop people from writing mails.
+- **Limits:** a mail signed or encrypted by the app cannot carry files. Whoever quotes a mail quotes its link.
+- **State:** the business system's calls are built and tested without a site; the webmail and the phone app do not use them yet.
+- **Where:** guide `docs/guides/files-and-links.md`, section 7; `erpnext_drive_integrations/file_links/` (`mail_files.py`, `mail_sending.py`,
+  `mail_sending_rules.py`, `mail_server.py`); filter `integrations/mail/filter/`; SOP `docs/sop/file-links.md`; tests `tests/test_mail_sending.py`.
+
 ### The version that was sent stays available, without a second copy (owner, 4 and 29 December 2026, P182)
 
 - **Decided (owner, 4 December):** the sent version is locked and kept 7 years. The pinned oCIS has no such lock, so until now a changed file

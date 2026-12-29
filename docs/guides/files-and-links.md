@@ -362,6 +362,15 @@ records, besides those of the signed-in calls: `recipients_needed`, `too_many_re
 | `chat_refused_types` | programs and scripts (see the README) | at most 100 lines | admin |
 | `mail_recipients_max` | 20 | 1 to 100 | admin |
 | `mail_files_max` | 10 | 1 to 50 | admin |
+| `mail_hold_seconds` | 30 | 10 to 120 | admin |
+| `mail_file_send_hours` | 72 | 1 to 168 | admin |
+| `mail_unfinished_minutes` | 5 | 1 to 60 | admin |
+| `mail_file_unsent_days` | 90 | 7 to 365 | admin |
+| `mail_files_per_person_day` | 200 | 1 to 5000 | admin |
+| `mails_with_files_per_person_day` | 200 | 1 to 5000 | admin |
+| `mail_take_files`, `mail_put_links`, `mail_refuse_files`, `mail_check_inside_links`, `mail_files_open_for` | off | on / off | admin; see [files in mails](files-in-mail.md) |
+| `mail_picture_max_kb` | 300 | 20 to 2000 | admin; as above |
+| `mail_strict_mailboxes` | empty | addresses, one a line | admin; as above |
 | `link_after_delete` | off, until the owner decides | on / off | admin |
 | `sent_folder_hour` | 2 | 0 to 23 | admin |
 | `erp_mail_links_per_person_day` | 500 | 1 to 10000 | admin |
@@ -424,13 +433,23 @@ AI-assisted by Claude Code.
 
 ## 7. Files in a mail: the calls for the webmail, the phone app and the mail server (owner, 29 December 2026)
 
-**State: agreed, being built.** Nothing here is on a site yet. Names and answers below are the contract; a change is
-made here first.
+**State:** the calls of the business system and of the mail server's filter are built and pass their tests; on no site yet. The webmail and
+the phone app do not use them yet. Names and answers below are the contract; a change is made here first.
 
 **The rule.** Every attached file goes out as a link, whatever its size (owner, 4 December 2026), from every client.
 Each outside recipient has a link of their own; our own people share one that opens after sign-in. The sender attaches
 as before and sees the file's name and size only, also in Sent. Small pictures inside the text and in a signature stay
 in the mail.
+
+**Who:** every one of our own people who may send mail (a desk account, or an active employee's). The maker roles of section 1 are for links
+somebody makes by hand; here they would stop people from writing mails.
+
+**Colleagues get a link too**, also when a mail goes to outsiders as well (owner, 29 December 2026: "link is preferred to colleague also. we can
+save one duplicate file"). Whether mails among colleagues should carry the file itself was considered the same day and dropped.
+
+**Where a file from a computer is kept:** once, in the Drive space "Mail files", which only the store's account is in; as long as mail is kept
+once it was sent. A file that lies in Drive already is not copied: the link finds the version of the moment it was attached (section 4, "The sent
+version"). A file that came in by mail and is sent on outside is copied from the mail server's store into "Mail files", once.
 
 **The way of one mail**
 
@@ -556,7 +575,9 @@ unless it says GET. `request_id` as elsewhere: a repeat with the same id gives t
 | `prepare` | `files` (list of ids), `from` (the address it is sent from), `to`, `cc`, `bcc`, `message_id` (without `<` `>`), optional `inside_links` (list of addresses), `request_id` | `{reference, header, text, html, hand_overs: [{recipients: [..]}], hold_seconds}`. **With the same `request_id`, also after a crash: exactly the same answer again**, same reference and list, no new links |
 | `sending` (GET) | `reference` | `{state: open or ended, hand_overs: [{recipients, state}], can_withdraw, until}` |
 | `outcome` | `reference`, `result`: `sent`, `not_sent` or `partly`; with `partly` also `missing` (list of addresses) | `{code: done}` |
-| `open` (GET) | `file` | the file as a download, for its sender (the card in Sent) |
+| `open` (GET) | `file` | the file as a download, for its sender (the card in Sent), or `{ok: false, code, message}` |
+
+The alert about an unfinished sending reaches the phone like other work: `reason: mail_unfinished`, `about: mail`.
 
 `hand_overs` holds one entry for each outside recipient and at most one for all our own people. The app hands over
 exactly these; the filter refuses any other combination.
@@ -566,14 +587,14 @@ exactly these; the filter refuses any other combination.
 attached and never sent: ten a day of 5 MB are 4.5 GB after 90 days. `prepare` names every file that is gone in one answer
 (`file_not_found` with `files: [..]`), so the app asks the person for exactly those.
 
-**The limits before a file is chosen** come with the app's start answer (`mail_files`): `file_mb` (largest file), `files` (most files),
+**The limits before a file is chosen** come with the app's start answer (`mail_files`; `null` while files in mails are switched off): `file_mb` (largest file), `files` (most files),
 `recipients` (most recipients), `refused_types` (file endings), so the app can say no without signal.
 
 Refusals carry a `code` as everywhere: `not_available`, `not_signed_in`, `not_allowed`, `rate_limited`, `name_invalid`,
 `type_refused`, `file_empty`, `file_too_large`, `part_invalid` (with `received`), `file_changed` (the SHA-256 differs),
 `virus`, `not_ready`, `file_not_found`, `no_access`, `path_invalid`, `drive_unavailable`, `recipients_needed`,
 `too_many_recipients`, `too_many_files`, `email_invalid`, `message_id_invalid`, `not_found`, `already_sent`,
-`reference_ended`.
+`reference_ended`, `in_archive` (with `files`: a file that came by mail and now lies only in the archive), `request_id_needed`.
 
 An app never gets, shows or stores a link's address. A mail that is signed or encrypted by the app (S/MIME, OpenPGP)
 cannot be changed by the server, so it cannot carry files.
@@ -626,3 +647,22 @@ stored or may read. **The same question gives the same answer**: the links were 
 (`X-Cloud-Full-Copy: <record>`). Then the question also carries `"full_copy": "<record>"` and `"attachments": [{"name",
 "size", "sha256"}]`, and the answer is `{"ok": true}` only if the record is this sender's, names these recipients and
 these files, and is not older than `mail_file_send_hours`; else `full_copy_refused`, `retry` false.
+
+A person's mail login, when it is not their address: private site config `cloud_mail_logins` (`{user: login}`).
+
+### Proposal, not built: how the link looks to a colleague (owner's wish, 29 December 2026; waits for the owner's word)
+
+A colleague sees the file itself in the mail: a card with a small picture, the name and the size.
+
+- **The mail holds no picture.** One in the mail would open for anybody and leave the company with a forward. The webmail draws the card when
+  a signed-in person reads the mail; the phone app the same.
+- **How a client knows the link:** by its address `/received-file?id=...` in the text. It asks the business system about all of a mail's
+  links in one call; the answer gives name, size and kind only for files this person may open now, by the same check as an opening. For any
+  other link the plain line stays.
+- **The picture comes from one signed-in call** `picture(id)`, about 256 pixels wide, with the same check. A photo: Drive's own preview, which the pinned
+  Drive makes for png, jpg, gif, tiff, bmp and text only. The first page of a PDF: the business system draws it with the PDF reader it
+  already has (as for outside readers, P409). Everything else, or a picture that cannot be made: the sign of the file's kind.
+- **It is made from the version that was sent,** by its SHA-256, at the first look, and kept on the server beside no name. Looking at a picture counts as
+  no opening. For a file that always asks outsiders for a code (salary, ID proofs) there is only the kind's sign: a first page can show everything.
+- **An outside mail program** shows what it shows today: the plain line with the link. So does ours when the call fails.
+- **To be tried first:** how long the first page of a large drawing takes, and that a damaged PDF harms nothing but its own picture.

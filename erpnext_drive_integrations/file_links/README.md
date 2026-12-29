@@ -63,7 +63,9 @@ at. This module is the server side of that:
   `inside.py` (files for signed-in people: chat and a project's space), `guards.py`, `hooks.py`, the record
   types. For mail and ERP records: `mail_rules.py` (the rules, without Frappe), `mail_links.py` (links for a
   mail, the full copy), `erp_mail.py` (a document mailed from the ERP), `erp_files.py` (attachments in Drive),
-  and the record types Drive Attachment and Full Copy Record.
+  and the record types Drive Attachment and Full Copy Record. For files in a mail from the webmail and the phone app:
+  `mail_files.py` (their calls), `mail_sending.py` (the work and the jobs), `mail_sending_rules.py` (the rules, without
+  Frappe), `mail_server.py` (the mail server's question), and the record types Mail File, Mail Sending and Mail Hand Over.
 - `erpnext_drive_integrations/www/file_link.*`: the page.
 - `tests/test_file_links.py`, `tests/test_chat_files.py`, `tests/test_mail_erp_links.py`
 - Routes: `deployment/config/proxy/cloud-native-clients.yaml` (`cloud-native-file-link-*`).
@@ -243,9 +245,9 @@ Drive-kept files are then attached in full; a mail client attaches the file itse
 
 ### Ways a full copy can still leave (not closed by this work)
 
-- **Mail written in the webmail or the phone app's mail client.** The webmail's Files picker still attaches the
-  file itself (up to 25 MB), and nothing on the mail server refuses an attachment. The call `mail_links` is there
-  for both clients to use; using it is their screens' work.
+- **Mail written in the webmail or the phone app's mail client.** Until their screens use the calls of
+  [section 7 of the guide](../../docs/guides/files-and-links.md), they attach the file itself. The mail server's filter refuses
+  attached files once it is switched on ([files in mails](../../docs/guides/files-in-mail.md)).
 - **Other mails the ERP sends.** Only the Desk's mail dialog is covered. Notifications that attach a print,
   scheduled reports by mail, payslip mails and any other code that sends mail with a file do not pass through it.
   Frappe's setting "attach a view link" adds its own public link to a print.
@@ -253,6 +255,12 @@ Drive-kept files are then attached in full; a mail client attaches the file itse
   from before, a field's own file, a file attached before the record was first saved.
 - **By hand.** A person who may read a file can download it and attach it to any mail.
 - **Other links.** Drive's own public links, and Frappe's public files, are not switched off by this work.
+
+### Files in a mail (webmail and phone app; built 29 December 2026, on no server yet)
+
+One link for each outside recipient, one for all our own people, put into the mail by the mail server's filter; the sender sees names and sizes
+only. The contract, with every call, state and refusal code, is
+[section 7 of the guide](../../docs/guides/files-and-links.md). Tests: `tests/test_mail_sending.py`, with the real filter.
 
 ### Refusal codes of these calls
 
@@ -326,6 +334,18 @@ Settings (Desk, **File Link Settings**, admin; limits checked on save; every cha
 | `parts_per_person_hour` | 600 | 10 to 10000 | parts one signed-in person fetches in an hour (counted apart from `fetches_per_person_hour`) |
 | `mail_recipients_max` | 20 | 1 to 100 | recipients one mail may send file links to |
 | `mail_files_max` | 10 | 1 to 50 | files one mail may carry as links |
+| `mail_hold_seconds` | 30 | 10 to 120 | seconds the mail server holds each hand-over of a mail with files, so that one refusal still stops the others |
+| `mail_file_send_hours` | 72 | 1 to 168 | hours a mail with files may take from `prepare` until everybody has it |
+| `mail_unfinished_minutes` | 5 | 1 to 60 | minutes after the hold until a person hears that a mail reached only some |
+| `mail_file_unsent_days` | 90 | 7 to 365 | days a file that was attached and never sent is kept |
+| `mail_files_per_person_day` | 200 | 1 to 5000 | files one person puts into mails in a day |
+| `mails_with_files_per_person_day` | 200 | 1 to 5000 | mails with files one person sends in a day |
+| `mail_take_files` | 0 | 0 to 1 | a tick box: files of arriving mails are kept here and the mail has links; see [files in mails](../../docs/guides/files-in-mail.md) |
+| `mail_put_links` | 0 | 0 to 1 | a tick box: the mail server puts the links of sent files into the mails; as above |
+| `mail_refuse_files` | 0 | 0 to 1 | a tick box: a mail to outsiders with attached files is refused; as above |
+| `mail_check_inside_links` | 0 | 0 to 1 | a tick box: a link that opens only for our own people is refused in a mail to outsiders; as above |
+| `mail_picture_max_kb` | 300 | 20 to 2000 | the largest picture inside a text that may stay in the mail; as above |
+| `mail_files_open_for` | 0 | 0 to 1 | 0: a kept file opens for every signed-in colleague with the link; 1: only for the mail's recipients; as above |
 | `link_after_delete` | 0 | 0 to 1 | a tick box: on, a link goes on when its file is deleted in Drive; off, it stops. The sent version is kept either way |
 | `sent_folder_hour` | 2 | 0 to 23 | the hour of the day when sent files are copied out of deleted folders |
 | `erp_mail_links_per_person_day` | 500 | 1 to 10000 | links one person sends with ERP mails in a day (counted apart from `links_per_person_day`) |
@@ -348,6 +368,7 @@ Settings (Desk, **File Link Settings**, admin; limits checked on save; every cha
 | `erp_record_types` | empty | at most 200 existing record types, one a line | the ERP record types whose attachments are kept in Drive |
 | `company_mail_domains` | empty | at most 20 domains, one a line | our own mail domains; a recipient at any other is outside the company |
 | `public_mail_domains` | gmail.com, outlook.com, yahoo.com and others (`rules.PUBLIC_MAIL`) | at most 300 lines of 100 characters | mail providers anybody can have an address at: the code goes to the recipient only, never to a colleague |
+| `mail_strict_mailboxes` | empty | at most 100 addresses | mailboxes whose arriving files open only for who got them; see [files in mails](../../docs/guides/files-in-mail.md) |
 | `legal_reasons` | empty | at most 30 lines of 140 characters | the legal reasons for a full copy by mail (the lawyer confirms them) |
 
 Fixed in code: the secret's length (256 bits), the code's length (6 digits), the user agent's cut (200

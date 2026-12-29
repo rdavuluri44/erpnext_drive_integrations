@@ -33,6 +33,11 @@ the wrong person; when the lawyer changes the notice or the keeping time.
 4. Do not send the one-time code yourself and do not ask the recipient to tell it to you. Nobody in the company
    needs it.
 
+**Files in a mail (webmail and phone app; from the day it is switched on)**
+1. Attach the file as always. Each recipient gets a link of their own by itself; you see the file's name and size, not the link.
+2. A mail did not reach everybody: open it in Drafts and finish it there. Do not write a second one.
+3. A mail with a file went to the wrong person: withdraw that link as below. The others keep theirs.
+
 **A link went to the wrong person**
 1. Withdraw it at once (revoke). It hands nothing over from that moment.
 2. Read its download record: was it opened or downloaded, when, from which network address.

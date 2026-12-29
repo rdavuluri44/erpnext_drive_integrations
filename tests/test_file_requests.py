@@ -162,6 +162,7 @@ def setUpModule():
     mock.patch.object(fake.db, 'get_singles_dict', lambda doctype, cast=False: {
         k: str(v) for k, v in base.TABLES.get(doctype, {}).get(doctype, {}).items() if v is not None}).start()
     mock.patch.object(incoming, 'SCANNER_HOST', '127.0.0.1').start()
+    mock.patch.object(base.DB, 'has_column', lambda self, doctype, column: True, create=True).start()
     mock.patch.object(incoming, 'SCANNER_PORT', scanner.server_address[1]).start()
 
 
@@ -2267,7 +2268,8 @@ class Wiring(unittest.TestCase):
         exec(source, scope)
         self.assertIn('erpnext_drive_integrations.file_links.file_requests.sweep', scope['scheduler_events']['hourly'])
         self.assertEqual(scope['scheduler_events']['cron'],
-                         {'* * * * *': ['erpnext_drive_integrations.file_links.file_requests.every_minute']})
+                         {'* * * * *': [f'erpnext_drive_integrations.file_links.{name}.every_minute'
+                                        for name in ('file_requests', 'sent_files', 'mail_sending')]})
         self.assertIn({'from_route': '/received-file', 'to_route': 'received_file'}, scope['website_route_rules'])
 
 

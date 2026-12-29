@@ -534,7 +534,8 @@
    "fieldname": "mail_strict_mailboxes",
    "fieldtype": "Small Text",
    "label": "Strict mailboxes: a file that came to one opens only for those who have the mailbox now, or were sent it on (one address a line)",
-   "description": "Up to 100 lines. Empty: none."
+   "description": "Up to 100 lines. Empty: none.",
+   "default": ""
   }
  ]
 }

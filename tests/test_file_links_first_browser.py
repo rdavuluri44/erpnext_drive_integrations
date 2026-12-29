@@ -16,7 +16,7 @@ import test_file_links as links
 from test_file_links import (ACCOUNTS, FILES, MAILS, PAYSLIP, PLAN, RECIPIENT, SPACE, base, code_from_mail, events,
                              everything_kept, fake, make, set_settings, token_of, visitor)
 
-from erpnext_drive_integrations.file_links import kept_files, own_people, public, rules
+from erpnext_drive_integrations.file_links import api, kept_files, own_people, public, rules
 
 FIRST, SECOND = 'A' * 43, 'B' * 43
 COLLEAGUE, STRANGER = 'colleague@example.com', 'someone@elsewhere.example'
