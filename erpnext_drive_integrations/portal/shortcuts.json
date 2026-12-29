@@ -6,13 +6,13 @@
   {"keys": ["Arrows, then Enter (Ctrl held)"], "does": "Choose in the box and open", "on": ["windows", "thin"], "code": ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Enter", "Control"]},
   {"keys": ["Alt + Space"], "does": "Open the command box", "on": ["windows", "thin"], "code": ["commands", "Space", " "]},
   {"keys": ["Alt + `"], "does": "Go to the home page", "on": ["windows", "thin"], "code": ["home", "Backquote"]},
+  {"keys": ["Ctrl + P"], "does": "Print", "on": ["windows", "thin"], "code": ["P"], "needs": {"thin": "keys-1229"}},
   {"keys": ["Esc"], "does": "Close a menu or box", "on": ["windows", "thin", "browser"], "code": ["Escape"]},
-  {"keys": ["Esc twice"], "does": "Minimise", "on": ["windows"], "code": ["escaped"], "needs": "put-away"}]},
+  {"keys": ["Esc twice"], "does": "Minimise", "on": ["windows"], "code": ["escaped"], "needs": {"windows": "put-away"}}]},
  {"name": "Apps and Browser", "keys": [
-  {"keys": ["Ctrl + F"], "does": "Find on the page", "on": ["windows"], "code": ["F"]},
-  {"keys": ["Ctrl + P"], "does": "Print", "on": ["windows"], "code": ["P"]},
-  {"keys": ["Ctrl + plus", "Ctrl + minus"], "does": "Make the page larger or smaller", "on": ["windows"], "code": ["+", "=", "-", "_"]},
-  {"keys": ["Ctrl + 0"], "does": "Go back to the usual size", "on": ["windows"], "code": ["0"]}]},
+  {"keys": ["Ctrl + F"], "does": "Find on the page", "on": ["windows", "thin"], "code": ["F"], "needs": {"thin": "keys-1229"}},
+  {"keys": ["Ctrl + plus", "Ctrl + minus"], "does": "Make the page larger or smaller", "on": ["windows", "thin"], "code": ["+", "=", "-", "_"], "needs": {"thin": "keys-1229"}},
+  {"keys": ["Ctrl + 0"], "does": "Go back to the usual size", "on": ["windows", "thin"], "code": ["0"], "needs": {"thin": "keys-1229"}}]},
  {"name": "Spreadsheets", "keys": [
   {"keys": ["Alt + ;"], "does": "Select only the visible cells", "on": ["windows", "thin", "browser"], "code": ["Semicolon", ";"]},
   {"keys": ["Ctrl + D"], "does": "Fill down, in a filtered sheet only the visible rows", "on": ["windows", "thin", "browser"], "code": ["KeyD", "D", "d"]},
@@ -26,6 +26,24 @@
   {"keys": ["Ctrl + C"], "does": "Copy the result", "on": ["thin"], "code": ["c", "C"]}]},
  {"name": "Admin pages", "keys": [
   {"keys": ["/"], "does": "Go to the search field", "on": ["windows", "thin", "browser"], "code": ["/"]}]}
+],
+"waiting": [
+ {"app": "Mail", "keys": ["C"], "does": "Write a new mail", "on": ["windows", "thin", "browser"], "code": ["c"], "why": "The Windows client passes the key to the page (tried); not yet pressed in the real application."},
+ {"app": "Mail", "keys": ["R"], "does": "Reply", "on": ["windows", "thin", "browser"], "code": ["r"], "why": "The Windows client passes the key to the page (tried); not yet pressed in the real application."},
+ {"app": "Mail", "keys": ["A"], "does": "Reply to all", "on": ["windows", "thin", "browser"], "code": ["a"], "why": "The Windows client passes the key to the page (tried); not yet pressed in the real application."},
+ {"app": "Mail", "keys": ["Delete"], "does": "Delete the mail", "on": ["windows", "thin", "browser"], "code": ["Delete"], "why": "The Windows client passes the key to the page (tried); not yet pressed in the real application."},
+ {"app": "Mail", "keys": ["/"], "does": "Go to the search field", "on": ["windows", "thin", "browser"], "code": ["/"], "why": "The Windows client passes the key to the page (tried); not yet pressed in the real application."},
+ {"app": "Mail", "keys": ["Ctrl + Enter"], "does": "Send the mail", "on": ["windows", "thin", "browser"], "code": ["Enter"], "why": "The Windows client passes the key to the page (tried); not yet pressed in the real application."},
+ {"app": "Chat", "keys": ["Ctrl + K"], "does": "Find a person or room", "on": ["windows", "thin", "browser"], "code": ["k"], "why": "The Windows client passes the key to the page (tried); not yet pressed in the real application."},
+ {"app": "Chat", "keys": ["Alt + Up", "Alt + Down"], "does": "Go to the previous or next room", "on": ["windows", "thin", "browser"], "code": ["ArrowUp", "ArrowDown"], "why": "The Windows client passes the key to the page (tried); not yet pressed in the real application."},
+ {"app": "Chat", "keys": ["Ctrl + Shift + U"], "does": "Send a file", "on": ["windows", "thin", "browser"], "code": ["u"], "why": "The Windows client passes the key to the page (tried); not yet pressed in the real application."},
+ {"app": "Chat", "keys": ["Up"], "does": "Change your last message", "on": ["windows", "thin", "browser"], "code": ["ArrowUp"], "why": "The Windows client passes the key to the page (tried); not yet pressed in the real application."},
+ {"app": "Chat", "keys": ["Ctrl + D"], "does": "Switch the microphone off or on in a call", "on": ["windows", "thin", "browser"], "code": ["d"], "why": "Read in the sources: our calls do not know Ctrl + D, their key is M. The line needs another key or goes."},
+ {"app": "Drive", "keys": ["Ctrl + A"], "does": "Select all files", "on": ["windows", "thin", "browser"], "code": ["a"], "why": "The Windows client passes the key to the page (tried); not yet pressed in the real application."},
+ {"app": "Drive", "keys": ["Ctrl + C", "Ctrl + X"], "does": "Copy or cut the selected files", "on": ["windows", "thin", "browser"], "code": ["c", "x"], "why": "The Windows client passes the key to the page (tried); not yet pressed in the real application."},
+ {"app": "Drive", "keys": ["Ctrl + V"], "does": "Paste the files here", "on": ["windows", "thin", "browser"], "code": ["v"], "why": "The Windows client passes the key to the page (tried); not yet pressed in the real application."},
+ {"app": "Drive", "keys": ["Space"], "does": "Select or unselect the file", "on": ["windows", "thin", "browser"], "code": ["Space"], "why": "The Windows client passes the key to the page (tried); not yet pressed in the real application."},
+ {"app": "Browser", "keys": ["F5", "Ctrl + R"], "does": "Load the page again", "on": ["thin"], "code": ["F5", "R"], "why": "Not yet pressed on a thin client, and an older one must not show it: it needs a word in `needs`. On Windows the keys do nothing on purpose."}
 ],
 "unlisted": [
  {"code": ["F5", "BrowserRefresh", "F4", "R", "r", "KeyR", "N", "n"], "in": ["desk", "windows", "thin"], "why": "They do nothing on purpose: no page loads again and the window never closes by a key."},

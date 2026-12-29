@@ -19,6 +19,12 @@ function Await($what, [scriptblock]$is, $seconds = 90) {
 }
 function Main($version) { @(Get-Process wc -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq "$root\versions\$version\wc.exe" -and $_.MainWindowHandle -ne 0 }) }
 function Ours { @(Get-Process -ErrorAction SilentlyContinue | Where-Object Path -like "$root\*") }
+# What the program says of itself at its start: this version, with the settings that lie beside it. Else every check here would be about something else.
+function System($version) {
+  $sum = (Get-FileHash "$root\versions\$version\config.json" -Algorithm SHA256).Hash.ToLower()
+  $said = @([regex]::Matches((Log), 'this system: [^\r\n]*') | ForEach-Object Value)
+  Check "it says that $version runs with its settings ($($said[-1]))" ($said.Count -gt 0 -and $said[-1] -ceq "this system: $version, settings $sum")
+}
 function Picture($file) {
   Add-Type -AssemblyName System.Drawing, System.Windows.Forms
   $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $b = New-Object Drawing.Bitmap $s.Width, $s.Height
@@ -67,6 +73,7 @@ try {
 
   runas /machine:amd64 /trustlevel:0x20000 "`"$Work\pub\setup-${kind}1.0.0.exe`" --quiet"      # an ordinary user's rights
   Await 'installed and started as an ordinary user' { (Main '1.0.0').Count -eq 1 } 180
+  System '1.0.0'
   Await 'the real node is started and its state arrives' { (Log) -match 'node: (starting|lost|needs_approval|failed)' }
   "the node says, without a control server: $([regex]::Matches((Log), 'node: .*') | ForEach-Object Value | Select-Object -Unique | Join-String -Separator '; ')"
   Check 'the node accepts the settings' ((Log) -notmatch 'bad_config')
@@ -82,6 +89,7 @@ try {
   Start-Process "$root\versions\1.0.0\update.exe" apply
   Await 'the new version runs' { (Main '1.1.0').Count -eq 1 -and (Main '1.0.0').Count -eq 0 } 180
   Await 'it came up: no longer on trial' { -not (Get-Content "$root\current.json" -Raw | ConvertFrom-Json).trial }
+  System '1.1.0'
   Check 'nothing of the old one runs' (@(Ours | Where-Object Path -like "$root\versions\1.0.0\*").Count -eq 0)
   Picture 'package-2-updated'
 
@@ -97,6 +105,7 @@ try {
   Check 'the version with the fix is ready, and it is still paused' ((Test-Path "$root\update-ready.json") -and (Test-Path "$root\paused.json"))
   Await 'it installs by itself' { (Main '1.2.0').Count -eq 1 -and (Main '1.1.0').Count -eq 0 } 1020
   Await 'and ends the pause' { -not (Test-Path "$root\paused.json") -and -not (Get-Content "$root\current.json" -Raw | ConvertFrom-Json).trial }
+  System '1.2.0'
   $new = ((Log) -split 'start: 1\.2\.0')
   Check 'started once, put away as before, and not paused' ($new.Count -eq 2 -and $new[1] -match 'window: put away' -and $new[1] -notmatch 'page: paused|window: in front')
 

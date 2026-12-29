@@ -3,6 +3,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const crypto = require('node:crypto');
+const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const { Node } = require('../../src/node.js');
@@ -68,6 +70,34 @@ test('files and the log', () => {
   log.write('new');
   assert.ok(fs.statSync(log.file).size < 100 && fs.existsSync(log.file + '.1'));
   fs.rmSync(folder, { recursive: true });
+});
+
+test('every start says once which version runs with which settings, by the checksum of the file\'s bytes', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wc-unit-')), log = path.join(root, 'data', 'app.log');
+  const example = fs.readFileSync(path.join(__dirname, '../../config.example.json'));
+  // From outside, by sha256sum: of nothing, and of "{}".
+  const known = [['', 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'], ['{}', '44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a']];
+  const starts = (version, bytes, ...args) => {
+    const folder = path.join(root, 'versions', version), file = path.join(folder, 'config.json');
+    fs.mkdirSync(folder, { recursive: true });
+    fs.rmSync(log, { force: true });
+    if (bytes === null) fs.rmSync(file, { force: true }); else fs.writeFileSync(file, bytes);
+    const p = spawnSync(process.execPath, [path.join(__dirname, 'main-standin.js'), folder, ...args], { encoding: 'utf8' });
+    const lines = fs.readFileSync(log, 'utf8').split('\r\n').filter(Boolean).map(l => l.slice(20));
+    return { code: p.status, wrong: p.stderr, start: lines.filter(l => l.startsWith('start: ')), said: lines.filter(l => l.startsWith('this system: ')) };
+  };
+  const sum = bytes => crypto.createHash('sha256').update(bytes).digest('hex'), changed = Buffer.concat([example, Buffer.from('\n')]);
+  for (const [version, bytes, want] of [['1.2.3', example, sum(example)], ['1.2.4', example, sum(example)], ['1.2.4', changed, sum(changed)], ['1.2.4', null, 'missing'], ...known.map(([text, is]) => ['1.2.4', text, is]),
+    ...[Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), example]), Buffer.from([0xff, 0xfe, 0x00, 0x80]), Buffer.alloc((1 << 20) + 1, 32)].map(b => ['1.2.4', b, sum(b)])]) {
+    const got = starts(version, bytes);
+    assert.deepEqual([got.code, got.said], [0, [`this system: ${version}, settings ${want}`]], got.wrong);
+    assert.equal(got.start.length, 1);
+    assert.equal(got.start[0].split(',')[0], `start: ${version}`);
+  }
+  assert.deepEqual(starts('1.2.4', example).start, ['start: 1.2.4']);      // the example's settings are good ones
+  const refused = starts('1.2.4', example, '--no-sandbox');      // it ends before it starts
+  assert.deepEqual([refused.code, refused.said, refused.start.length], [4, [], 1]);
+  fs.rmSync(root, { recursive: true });
 });
 
 test('signs a fault report by its digest; nothing when the node cannot, is silent or has ended', async () => {
