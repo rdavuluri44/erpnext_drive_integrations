@@ -14,6 +14,7 @@ while the feature switch is off; or if a setting leaves its range.
 """
 import ast
 import json
+import re
 import sys
 import types
 import unittest
@@ -35,10 +36,12 @@ fake.local = types.SimpleNamespace(response={})
 fake.flags = types.SimpleNamespace(in_install=False, in_migrate=False, in_patch=False)
 fake.whitelist = lambda **_: (lambda f: f)
 fake._ = lambda s: s
-for _name in ('ValidationError', 'AuthenticationError', 'PermissionError', 'DoesNotExistError'):
+for _name in ('ValidationError', 'AuthenticationError', 'PermissionError', 'DoesNotExistError', 'QueryDeadlockError',
+              'QueryTimeoutError'):
     setattr(fake, _name, type(_name, (Exception,), {}))
 LOGGED, JOBS, COMMITS, ALERTS, READS, MAILS, MAIL_FAILS = [], [], [], [], [], [], []
 TABLES, SINGLES = {}, {}
+CONNECTION, LOCKS = [1], {}    # which database connection speaks now, and who holds the database's named locks
 NOW = [datetime(2026, 12, 5, 10, 0, 0)]
 COUNTER = [0]
 BODY, HEADERS = [b''], {}
@@ -103,6 +106,15 @@ class Cache:
         if ex:
             self.until[key] = NOW[0] + timedelta(seconds=ex)
         return True
+
+    def sadd(self, key, *values):
+        self.store.setdefault(key, set()).update(v.encode() for v in values)
+
+    def srem(self, key, *values):
+        self.store.get(key, set()).difference_update(v.encode() for v in values)
+
+    def smembers(self, key):
+        return set(self.store.get(key, ()))
 
     def pipeline(self):
         cache, ops = self, []
@@ -181,6 +193,15 @@ class DB:
 
     def set_single_value(self, doctype, key, value):
         SINGLES.setdefault(doctype, {})[key] = value
+
+    def sql(self, query, values=()):
+        """Only named locks are asked for here. One connection holds one until it gives it back or ends."""
+        verb, name = re.fullmatch(r"select (get_lock|release_lock)\((concat\(database\(\), '[^']+'\))(?:, 0)?\)", query).groups()
+        if verb == 'get_lock':
+            return ((int(LOCKS.setdefault(name, CONNECTION[0]) == CONNECTION[0]),),)
+        if LOCKS.get(name) == CONNECTION[0]:
+            del LOCKS[name]
+        return ((1,),)
 
     def savepoint(self, name):
         pass
@@ -493,6 +514,8 @@ def by_hand(values):
 def setup():
     TABLES.clear(), SINGLES.clear(), LOGGED.clear(), JOBS.clear(), COMMITS.clear(), ALERTS.clear(), READS.clear()
     MAILS.clear(), MAIL_FAILS.clear()
+    LOCKS.clear()
+    CONNECTION[0] = 1
     HEADERS.clear()
     fake.cache.store.clear()
     fake.conf.clear()

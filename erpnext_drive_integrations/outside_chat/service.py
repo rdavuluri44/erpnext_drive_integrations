@@ -10,7 +10,8 @@ What happens to one update from Telegram (`receive`, called by the bot's address
    department (Outside Chat Thread).
 5. Nothing is sent from the request itself. A background job (`flush`) passes waiting messages on: an outsider's
    message into the thread in the outside room, the bot's own words to Telegram. A run every minute (`heal`)
-   repeats what failed, a limited number of times; then the message is marked and the admin is told.
+   repeats what failed, a limited number of times; then the message is marked and the admin is told. One run at
+   a time passes messages on, on the whole site; who asks meanwhile is served by the run that is under way.
 
 The log is written by this file only, and even this file cannot change what a saved message says
 (`check_message`): an outsider's edit is a new row that names the row it replaces.
@@ -56,6 +57,7 @@ from datetime import timedelta
 import frappe
 from frappe.utils import escape_html, get_datetime, now_datetime
 
+from erpnext_drive_integrations import cache_hash
 from erpnext_drive_integrations.outside_chat import rules, telegram
 from erpnext_drive_integrations.phone_app import crash
 
@@ -683,10 +685,56 @@ class Silence:
                 mark(SILENT + service, 1, left)
 
 
+ASKED = 'outside-chat:asked'    # who asked for a run: outsiders by name, or EVERYBODY
+EVERYBODY = '*'
+RUN_LOCK = "concat(database(), ':outside-chat-run')"    # the database server's locks are shared by all its databases
+BUSY_MINUTES = 10       # a message kept back by a busy database for longer than this is reported after all
+
+
 def flush(contact=None):
     """Pass on what waits: an outsider's messages into their thread, messages to an outsider to Telegram. Oldest
     first; each one is settled and saved by itself, so a failure never repeats one that went through. A run that took too
-    long stops: that is no message's error."""
+    long stops: that is no message's error.
+
+    One run at a time on the site (6 December 2026): two runs over the same messages locked each other out in the database.
+    Whoever asks says so first and then tries the lock, without waiting. If another run has it, that run has not looked
+    for the last time who asked, so it passes the messages on: nothing waits for the next minute, no worker stands idle."""
+    if not feature_on():
+        return 0
+    frappe.cache.sadd(ASKED, contact or EVERYBODY)
+    done = 0
+    while _asked() and _lock_run():
+        try:
+            done += _run()
+        finally:
+            _unlock_run()
+    return done
+
+
+def _asked():
+    """Who asked for a run and was not served yet."""
+    return cache_hash.members(ASKED)
+
+
+def _lock_run():
+    """The database's named lock. It stays through saves, and goes with its connection, so a run that dies frees it."""
+    held = frappe.db.sql(f'select get_lock({RUN_LOCK}, 0)')
+    return bool(held and held[0][0] == 1)
+
+
+def _unlock_run():
+    frappe.db.sql(f'select release_lock({RUN_LOCK})')
+
+
+def _run():
+    """Serve one of those who asked; only the run that holds the lock takes a name off the list."""
+    asked = _asked()
+    if not asked:
+        return 0
+    first = EVERYBODY if EVERYBODY in asked else asked[0]
+    frappe.cache.srem(ASKED, first)
+    frappe.db.commit()      # what was saved before they asked is seen from here on
+    contact = None if first == EVERYBODY else first
     silence = Silence(contact)
     try:
         return _flush(contact, silence)
@@ -694,15 +742,30 @@ def flush(contact=None):
         silence.remember()
 
 
-def _flush(contact, silence):
-    if not feature_on():
-        return 0
+def _waiting(contact, silence):
     filters = {'delivery': rules.WAITING}
     if contact:
         filters['outsider'] = contact
     rows = frappe.get_all(rules.MESSAGE, filters=filters, fields=['name', 'creation', 'direction', 'room', 'telegram_chat_id'])
-    done = 0
-    for row in sorted(rows, key=lambda r: (*silence.turn(*_goes_to(r)), r.get('creation'), r['name'])):
+    return sorted(rows, key=lambda r: (*silence.turn(*_goes_to(r)), r.get('creation'), r['name']))
+
+
+def _asked_meanwhile(queue, tried, silence):
+    """The queue with the messages of the outsiders who asked since the last look in front, as if each had an own run."""
+    for contact in _asked():
+        if contact != EVERYBODY:
+            frappe.cache.srem(ASKED, contact)
+            first = [row for row in _waiting(contact, silence) if row['name'] not in tried]
+            names = {row['name'] for row in first}
+            queue = first + [row for row in queue if row['name'] not in names]
+    return queue
+
+
+def _flush(contact, silence):
+    queue, tried, done = _waiting(contact, silence), set(), 0
+    while queue := _asked_meanwhile(queue, tried, silence):
+        row = queue.pop(0)
+        tried.add(row['name'])
         try:
             done += 1 if _deliver(row['name'], silence) else 0
         except telegram.too_long():
@@ -710,10 +773,19 @@ def _flush(contact, silence):
             raise
         except Exception as error:  # noqa: BLE001 - one message never stops the others; no message text is logged
             frappe.db.rollback()
-            frappe.log_error(title='Outside chat: a message was not passed on', message=type(error).__name__)
+            _log_fault('Outside chat: a message was not passed on', error, row)
         frappe.db.commit()
     _tell_rooms(silence)
     return done
+
+
+def _log_fault(title, error, row):
+    """A busy database (a deadlock, a wait for a row that ran out) is no fault: the next run tries again. Only when it
+    keeps a message back for long is it logged like any other error."""
+    busy = tuple(kind for kind in (getattr(frappe, 'QueryDeadlockError', None), getattr(frappe, 'QueryTimeoutError', None)) if kind)
+    if isinstance(error, busy) and now_datetime() < get_datetime(row['creation']) + timedelta(minutes=BUSY_MINUTES):
+        return
+    frappe.log_error(title=title, message=type(error).__name__)
 
 
 def heal():
@@ -912,8 +984,10 @@ def _tell_rooms(silence):
             raise
         except Exception as error:  # noqa: BLE001 - one room never stops the others; no message text is logged
             frappe.db.rollback()
-            frappe.log_error(title='Outside chat: a room was not told', message=type(error).__name__)
+            _log_fault('Outside chat: a room was not told', error, row)
         frappe.db.commit()
+        if _asked():
+            return      # somebody's message comes first; the round for them goes on with the rest here
 
 
 def _tell_room(name, silence):

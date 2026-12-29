@@ -92,7 +92,12 @@ How a message travels:
 1. Telegram calls the address. The update is saved in the log and placed (`rules.landing`) in the same request.
    Nothing is sent from the request.
 2. A background job (`service.flush`, queued after the save) puts an outsider's message into their thread in
-   the department's outside room, and sends the bot's own words to Telegram.
+   the department's outside room, and sends the bot's own words to Telegram. One run at a time, on the whole site: a
+   job first notes who asked (in the cache), then tries the database's named lock without waiting. If another run holds
+   it, that run takes the message next, after the one it is busy with. The lock goes with the database connection, so a
+   run that dies holds nothing back; what it left waits for the next minute's run. A busy database (a deadlock, a wait
+   for a row that ran out) is no error: the message waits for the next run, and only one kept back for more than ten
+   minutes is logged.
 3. Every minute `rooms.pull` reads what was written in each outside room since the last run. A listed member's
    text in an outsider's thread is saved in the log and sent to the outsider as `<department's name>: <text>`.
    The business system only ever calls the chat server (the bot has no call-back address), so a member's answer
@@ -316,7 +321,8 @@ file or asks for another browser (then the button must be pressed again there); 
 id, edits, what Telegram sends when an outsider deletes a message, a blocked bot's answer); the real chat server
 (reading a room's messages from a saved position, threads as Element shows them, the creator of a room, kicks
 and invitations in the outside rooms); Frappe's own rate limiter, scheduler and row locks; two workers passing
-the same message on at the same moment; real ERPNext contact records.
+the same message on at the same moment (tested only with a stand-in for the database's named lock); real ERPNext
+contact records.
 
 Not tested, second part (to try on the test site with the test bot and the real chat server): inline buttons
 and a real `callback_query` (its `message.message_id`, the 64 bytes of button data, the wait mark stopping);
@@ -327,7 +333,10 @@ edited or removed; a member's `!move` as Element sends it; the mail queue and th
 same moment against a real database lock; the scheduler's daily and minute runs; `frappe.has_permission` for the
 Desk call; the site's time zone in the working hours.
 
-**Limits to know:** the business system's own database tools (`frappe.db.set_value`, SQL, a restore) can change
+**Limits to know:** a message can reach an outsider twice. When Telegram takes a message but its answer is lost on the
+way, or our own saving fails right after it, the message counts as not sent and is sent again: Telegram offers no way to
+ask whether it arrived. In our chat rooms this cannot happen, the chat server keeps one message per key.
+Also: the business system's own database tools (`frappe.db.set_value`, SQL, a restore) can change
 any record, the log included, as for every Frappe record: the log's protection is against the Desk, imports, the
 API and code that saves a document. Frappe's own cleaning of text that looks like HTML applies to the log's text.
 Telegram puts the bot's token in the address of every call it receives: a proxy or library that logs outgoing

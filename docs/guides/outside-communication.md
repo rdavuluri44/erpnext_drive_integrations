@@ -148,6 +148,7 @@ of 5 December 2026 to keep building the agreed plan; each can be changed):
 | The waiting alert | One per waiting thread, severity warning, only for the front desk | Also for departments; repeated |
 | The edit window | Counted from when the ERP accepted the message; the same window for edit and delete | Separate windows |
 | Someone else's edit or deletion | Nothing changes for the outsider; the bot says so | Allowed for any member |
+| How many runs pass messages on at once | One, on the whole site (owner, 6 December 2026: "go with front desk and the deadlock fix"; built 29 December 2026). Who asks meanwhile is served next by the run under way; a busy database is no error | Several, which locked each other out |
 | The monthly reminder | One admin inbox item (info) on or after `review_day_of_month`; the admin closes it | A mail; a task |
 | Who may send from a record in the Desk | A listed member of that department's room who may read the record; `member_sends_per_hour` an hour | Anyone with a role |
 | Who may read consents in the Desk | The admin | Also the room's members and the record's readers |
@@ -155,6 +156,10 @@ of 5 December 2026 to keep building the agreed plan; each can be changed):
 **What we cannot control:** outsiders can edit their messages (we are told and keep both) and delete them on both
 sides (as far as known the bot is not told; to be proven on the test site, P178). Important documents therefore
 also go by mail or stay behind a secure link. Telegram's servers can read bot chats.
+
+**Known limit: a message can arrive twice.** When Telegram takes a message but its answer is lost on the way (or the ERP
+cannot save right after it), the ERP cannot know that it arrived and sends it again. Telegram offers no way to ask. We
+chose twice over not at all; it is rare, and the log shows one message.
 
 ## 5. In the code
 
@@ -173,6 +178,8 @@ Module `erpnext_drive_integrations/outside_chat` (its README lists every file, r
 | The outsider sees only the department's name | `rules.outgoing`, `rooms.pull` |
 | The log cannot be changed or deleted | `service.check_message`, `service.kept`, the record Outside Chat Message |
 | Nothing is sent that is not in the log first | `service.send_text`, `service.flush` |
+| One run at a time passes messages on; a run that dies holds nothing back | `service.flush`, `service._lock_run` |
+| A busy database is logged only when it keeps a message back for more than ten minutes (`BUSY_MINUTES`) | `service._log_fault` |
 | No secret in a log, an error or an answer | `telegram.call`, `telegram.TelegramError` |
 | A message from the ERP: bot, else mail; the room is told | `service.notify_outsider`, `service._mail_fallback`, `service._tell_room`, `rooms.tell` |
 | A sensitive word is never sent, only a link | `rules.sensitive_word`, `service._safe_text` |
