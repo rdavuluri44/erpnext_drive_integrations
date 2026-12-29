@@ -1,21 +1,29 @@
 #!/usr/bin/env python3
 """TEST ONLY: the live cases of "Dialog windows stay above their window" (guide thin-clients.md), each with a verdict.
 On the build machine, as root, under the virtual-PC lock, in the PC that tcend_try.py started (same --config and
---work). Every case prints one line "CASE <name>: PASS|FAIL|NOT RUN - <why>" and its evidence; the run ends with a
-table, also written to WORK/cases.json. A case is PASS only when every check it makes held.
+--work). Every case prints one line "CASE <name>: PASS|FAIL|NOT RUN - <why>", its number of checks and its evidence;
+the run ends with a table, also written to WORK/cases.json.
 
     tcdialog_cases.py --config tc.conf --work DIR prepare      files to pick, the stand-in Desk and sites, the recorder
-    tcdialog_cases.py ... run CASE...                          the cases, in that order ("all": every case below)
+    tcdialog_cases.py ... run [--old] CASE...                  the cases, in that order ("all": every case below)
     tcdialog_cases.py ... list
 
+How a verdict is made (review of 29 December 2026: a PASS must never come without having looked):
+- need(value, why): a precondition (the state read, the Desk's top row read above 0, the scale read back, the front
+  window after each switch, the chooser or the popups opened, Guest started). One that fails ends the case NOT RUN,
+  with why. A case that breaks is NOT RUN too, never FAIL.
+- check(ok, what): one verdict check, counted. FAIL when any check failed; PASS only when every one held and there
+  was at least one; no check at all is NOT RUN.
+- --old: the run on the image's own code (before tcend_pc.py install). A case run there is "FAULT SEEN" only when it
+  failed with the reason expected for it (OLD_FAULT); any other FAIL is "FAIL (not the expected fault)".
+
 The verdicts read sway's tree in the PC (tcend_pc.py state). A dialog is a GTK window of one of our browsers (app_id
-"chromium"). "Good" for an open dialog means: on the workspace shown, not in the scratchpad, floating, visible, with
-the keyboard, drawn above every other floating window there, and inside its box (the Desk's workspace below the Desk's
-top row; Guest's workspace) and the screen. The image's own code (before tcend_pc.py install) is the "old" run: the
-faults are expected there, and the case says FAIL.
+"chromium"). "Good" for an open dialog: on the workspace shown, not in the scratchpad, floating, visible, with the
+keyboard, drawn above every other floating window there, inside the screen and below its box's top (the Desk's
+workspace: below the Desk's top row). After every switch the case also checks which program has the keyboard.
 
 The unlock here is tcend_pc.py unlockstub, not thinclient-lock's own unlock (that needs the company's sign-in
-service): case lock says so in its verdict, and counts the real unlock as untried.
+service): case 8 says so, and the real unlock counts as untried.
 
 Written with AI assistance (Claude Code).
 """
@@ -32,18 +40,76 @@ import tcend_try  # noqa: E402
 
 DESK_PORT, WEB_PORT, GUEST_PORT = 9223, 9222, 9333
 DESK = 'tcdesk'
+GUEST_PAGE = '127.0.0.1:8001'
 FILE = 'apick.txt'
 HOMES = {'kiosk': '/home/kiosk', 'tcweb': '/home/tcweb/Files', 'tcpersonal': '/home/tcpersonal'}
 GTK = 'chromium'                      # the app_id of GTK's dialogs in all three browsers (recorded 28 December 2026)
 KEYS = {'/': 'slash', '.': 'dot', '-': 'minus', '_': 'shift-minus', ' ': 'spc', ':': 'shift-semicolon'}
 TOGGLE = ['down:ctrl', 'tap:grave_accent', 'up:ctrl']
+UPLOAD_FRAME = "[...document.querySelectorAll('iframe')].find(f=>(f.src||'').includes('/upload'))"
+# the fault each case shows on the image's own code (the reasons good() and the cases give)
+OLD_FAULT = {'3': ('no keyboard', 'tiled', 'under another floating window', 'not visible', 'on workspace', 'gone'),
+             'top-row': ('over the top row', 'no keyboard', 'under another floating window', 'not visible',
+                         'in the scratchpad', 'on workspace')}
+
+
+class NotRun(Exception):
+    """A precondition of the case did not hold: it says nothing about the code."""
 
 
 class Run:
-    def __init__(self, cfg, work):
-        self.work = work
+    def __init__(self, cfg, work, old=False):
+        self.work, self.old = work, old
         self.box, self.p, _ = tcend_try.pc_of(cfg, work)
         self.results = []
+        self.bad, self.ev, self.checks = [], [], 0
+
+    # ---------- the verdict ----------
+    @staticmethod
+    def need(value, why):
+        if not value:
+            raise NotRun(why)
+        return value
+
+    def check(self, ok, what):
+        self.checks += 1
+        if not ok:
+            self.bad.append(what)
+        return ok
+
+    def note(self, line):
+        self.ev.append(str(line))
+
+    def run_case(self, name, fn):
+        self.bad, self.ev, self.checks = [], [], 0
+        not_run = None
+        try:
+            fn()
+        except NotRun as exc:
+            not_run = str(exc)
+        except Exception as exc:        # noqa: BLE001 - a broken case says nothing about the code
+            not_run = f'the case broke: {type(exc).__name__}: {str(exc)[:200]}'
+        if not_run is None and not self.checks:
+            not_run = 'no check was made'
+        if not_run:
+            word, why = 'NOT RUN', not_run + (f' (after {self.checks} checks)' if self.checks else '')
+        elif self.bad:
+            word, why = 'FAIL', '; '.join(self.bad)
+            if self.old:
+                expected = OLD_FAULT.get(name.split(' ')[0])
+                if expected and any(e in b for b in self.bad for e in expected):
+                    word = 'FAULT SEEN'
+                else:
+                    word = 'FAIL (not the expected fault)'
+        else:
+            word, why = 'PASS', f'all {self.checks} checks held'
+        print(f'CASE {name}: {word} - {why}', flush=True)
+        for line in self.ev:
+            print(f'    {line}', flush=True)
+        self.results.append({'case': name, 'verdict': word, 'why': why, 'checks': self.checks, 'evidence': self.ev,
+                             'old': self.old})
+        with open(os.path.join(self.work, 'cases-old.json' if self.old else 'cases.json'), 'w') as f:
+            json.dump(self.results, f, indent=1)
 
     # ---------- the PC ----------
     def sh(self, command, timeout=180):
@@ -64,17 +130,20 @@ class Run:
         return self.pc('evalp', str(port), match, expr).get('value')
 
     def state(self):
-        return self.pc('state')
+        st = self.pc('state')
+        return self.need(st if isinstance(st.get('windows'), list) and st.get('outputs') else None,
+                         f'sway state not read ({str(st)[:120]})')
 
     def screen(self, st=None):
         st = st or self.state()
-        o = (st.get('outputs') or [{}])[0]
+        o = st['outputs'][0]
         r, k = o.get('rect') or {}, float(o.get('scale') or 1.0)
         return r.get('width', 0), r.get('height', 0), k
 
     def click(self, x, y, st=None):
         """A real click (the USB tablet) at sway's pixels x, y."""
         w, h, _k = self.screen(st)
+        self.need(w and h, 'the screen size not read')
         self.p.click_at((x + 0.5) / w, (y + 0.5) / h)
         time.sleep(0.8)
 
@@ -90,23 +159,33 @@ class Run:
 
     def shot(self, label):
         try:
-            return self.p.shot(f'case-{label}')
+            self.note(self.p.shot(f'case-{label}'))
         except Exception as exc:        # noqa: BLE001 - a missing picture does not decide a case
-            return f'no shot ({type(exc).__name__})'
+            self.note(f'no shot ({type(exc).__name__})')
 
     # ---------- what is on the screen ----------
     @staticmethod
     def dialogs(st, who=None):
         return [w for w in st['windows'] if w['app_id'] == GTK and (who is None or w['who'] == who)]
 
+    @staticmethod
+    def keyboard(st):
+        """Whose window has the keyboard (kiosk, tcweb, tcpersonal), or None."""
+        return next((w['who'] for w in st['windows'] if w['focused']), None)
+
+    @staticmethod
+    def web_front(st):
+        return any(w['who'] == 'tcweb' and w['app_id'] != GTK and not w['scratch'] and w['visible'] and
+                   w['ws'] == st['ws'] for w in st['windows'])
+
     def desk_top(self):
         """The Desk's top row's bottom edge in sway's pixels (its header, read in the page)."""
         v = self.js(DESK_PORT, DESK, "(()=>{const h=document.getElementById('ph-top');"
                                      "return h?h.getBoundingClientRect().bottom:0})()")
-        return float(v or 0)
+        return self.need(float(v or 0) > 0 and float(v), "the Desk's top row not read")
 
     def good(self, st, d, top=0.0):
-        """The checks of a good open dialog; returns the list of what failed (empty: good)."""
+        """What is wrong with an open dialog (empty: good)."""
         bad = []
         if d['scratch']:
             bad.append('in the scratchpad')
@@ -129,6 +208,18 @@ class Run:
             bad.append(f'over the top row (y {y} < {int(top)})')
         return bad
 
+    def check_dialog(self, st, d, top, label):
+        mine = [w for w in st['windows'] if w['id'] == d['id']]
+        fails = self.good(st, mine[0], top) if mine else ['gone']
+        self.note(f'{label}: ' + (', '.join(fails) or 'good') + (f' {mine[0]["rect"]}' if mine else ''))
+        self.check(not fails, f'{label}: ' + ', '.join(fails))
+        return mine[0] if mine else None
+
+    def check_keyboard(self, st, who, label):
+        has = self.keyboard(st)
+        self.note(f'{label}: the keyboard is with {has}')
+        self.check(has == who, f'{label}: the keyboard is with {has}, not {who}')
+
     def wait_dialog(self, who, seconds=10, gone=False):
         end = time.time() + seconds
         while time.time() < end:
@@ -140,39 +231,56 @@ class Run:
         st = self.state()
         return st, self.dialogs(st, who)
 
+    def set_screen(self, mode=None, scale=None):
+        cmd = []
+        if mode:
+            cmd.append(f'output Virtual-1 mode --custom {mode}')
+        if scale:
+            cmd.append(f'output Virtual-1 scale {scale}')
+        self.sh(f"SWAYSOCK=/run/thinclient-sway/ipc.sock swaymsg '{'; '.join(cmd)}'")
+        time.sleep(4)
+        w, h, k = self.screen()
+        if scale:
+            self.need(abs(k - float(scale)) < 0.01, f'the scale read back is {k}, not {scale}')
+        if mode:
+            mw, mh = (int(n) for n in mode.split('x'))
+            self.need((round(w * k), round(h * k)) == (mw, mh), f'the mode read back is {w}x{h} at {k}, not {mode}')
+        self.note(f'screen {w}x{h} at scale {k}')
+
     # ---------- opening a chooser ----------
     def desk_home(self):
         self.js(DESK_PORT, '', f"location.href='https://desk.{DESK}.example/'")
         time.sleep(4)
+        self.need(self.js(DESK_PORT, DESK, "!!document.getElementById('ph-top')"), 'the Desk page not loaded')
 
     def desk_chooser(self):
         """The real Desk page: the Drive app (its frame holds an upload input), a trusted click on the input."""
-        self.js(DESK_PORT, DESK, "(()=>{const a=document.querySelector('a[data-app-id=\"drive\"]');"
-                                 "if(a)a.click();return !!a})()")
+        self.need(self.js(DESK_PORT, DESK, "(()=>{const a=document.querySelector('a[data-app-id=\"drive\"]');"
+                                           "if(a)a.click();return !!a})()"), "the Desk's Drive app not found")
         time.sleep(3)
-        at = self.js(DESK_PORT, DESK, "(()=>{const f=[...document.querySelectorAll('iframe')].find("
-                                      "f=>(f.src||'').includes('/upload'));if(!f)return null;"
-                                      "const i=f.contentDocument.getElementById('f'),a=f.getBoundingClientRect(),"
-                                      "b=i.getBoundingClientRect();return [a.left+b.left+b.width/2,a.top+b.top+b.height/2]})()")
-        if not at:
-            return None
+        at = self.need(self.js(DESK_PORT, DESK, f"(()=>{{const f={UPLOAD_FRAME};if(!f)return null;"
+                                                "const i=f.contentDocument.getElementById('f'),a=f.getBoundingClientRect(),"
+                                                "b=i.getBoundingClientRect();return [a.left+b.left+b.width/2,"
+                                                "a.top+b.top+b.height/2]})()"), "the app's upload input not found")
         self.pc('clickp', str(DESK_PORT), DESK, str(at[0]), str(at[1]))
-        st, ds = self.wait_dialog('kiosk')
-        return ds[0] if ds else None
+        _st, ds = self.wait_dialog('kiosk')
+        return self.need(ds and ds[0], 'the Desk chooser did not open')
+
+    def upload_title(self):
+        return self.js(DESK_PORT, DESK, f"(()=>{{const f={UPLOAD_FRAME};return f?f.contentDocument.title:null}})()")
 
     def page_chooser(self, port, match, who):
         """A file input put into the page (its own id tcf), a trusted click on it."""
-        at = self.js(port, match, "(()=>{let i=document.getElementById('tcf');if(!i){i=document.createElement('input');"
-                                  "i.type='file';i.id='tcf';i.style.cssText='position:fixed;left:200px;top:200px;"
-                                  "font-size:20px;z-index:99999';i.onchange=()=>{document.title='Upload picked '+"
-                                  "i.files.length+' '+(i.files[0]||{}).name};i.oncancel=()=>{document.title="
-                                  "'Upload cancel'};document.body.appendChild(i)}const b=i.getBoundingClientRect();"
-                                  "return [b.left+b.width/2,b.top+b.height/2]})()")
-        if not at:
-            return None
+        at = self.need(self.js(port, match, "(()=>{let i=document.getElementById('tcf');if(!i){i=document.createElement("
+                                            "'input');i.type='file';i.id='tcf';i.style.cssText='position:fixed;left:200px;"
+                                            "top:200px;font-size:20px;z-index:99999';i.onchange=()=>{document.title="
+                                            "'Upload picked '+i.files.length+' '+(i.files[0]||{}).name};i.oncancel=()=>{"
+                                            "document.title='Upload cancel'};document.body.appendChild(i)}const b="
+                                            "i.getBoundingClientRect();return [b.left+b.width/2,b.top+b.height/2]})()"),
+                       f'no page {match} to put an upload input in')
         self.pc('clickp', str(port), match, str(at[0]), str(at[1]))
-        st, ds = self.wait_dialog(who)
-        return ds[0] if ds else None
+        _st, ds = self.wait_dialog(who)
+        return self.need(ds and ds[0], f'the {who} chooser did not open')
 
     def pick(self, d, who):
         """The file typed as a full path (Ctrl+L), then the mouse on Open (the dialog's top right)."""
@@ -184,537 +292,426 @@ class Run:
 
     def show_web(self, site='site-a'):
         _w, _h, k = self.screen()
-        top = round(self.desk_top() * k) or 44
-        return self.sh("python3 -c \"import sys; sys.path.insert(0,'/usr/local/lib/thinclient'); import tcweb; "
-                       f"print(tcweb.Client().call('show',{{'site':'{site}','top':{top}}}))\"")
+        top = round(self.desk_top() * k)
+        self.sh("python3 -c \"import sys; sys.path.insert(0,'/usr/local/lib/thinclient'); import tcweb; "
+                f"print(tcweb.Client().call('show',{{'site':'{site}','top':{top}}}))\"")
+        time.sleep(3)
+        st = self.state()
+        self.need(self.web_front(st), f'the Web app ({site}) did not come to the front')
+        return st
 
-    def web_match(self, site='site-a'):
+    @staticmethod
+    def web_match(site='site-a'):
         return {'site-a': 'tcsitea', 'site-b': 'tcsiteb'}[site]
 
-    # ---------- the record ----------
-    def verdict(self, name, bad, evidence, not_run=None):
-        word = 'NOT RUN' if not_run else ('FAIL' if bad else 'PASS')
-        why = not_run or ('; '.join(bad) if bad else 'every check held')
-        print(f'CASE {name}: {word} - {why}', flush=True)
-        for line in evidence:
-            print(f'    {line}', flush=True)
-        self.results.append({'case': name, 'verdict': word, 'why': why, 'evidence': evidence})
-        with open(os.path.join(self.work, 'cases.json'), 'w') as f:
-            json.dump(self.results, f, indent=1)
-
-    # ---------- the cases ----------
-    def case_clicks_behind(self):
-        """3: ten clicks on the window behind the dialog (and the Desk's top row): the dialog stays good."""
-        bad, ev = [], []
-        for who, opener in (('kiosk', self.desk_chooser),
-                            ('tcpersonal', lambda: self.page_chooser(GUEST_PORT, '127.0.0.1:8001', 'tcpersonal'))):
-            if who == 'tcpersonal' and not self.guest_up():
-                bad.append('Guest did not start')
-                continue
-            d = opener()
-            if not d:
-                bad.append(f'{who}: no chooser opened')
-                continue
-            top = self.desk_top() if who == 'kiosk' else 0
-            sw, sh_, _k = self.screen()
-            spots = [(30, int(top) + 30), (sw - 30, sh_ - 30), (30, sh_ - 30), (sw // 2, sh_ - 20), (sw - 30, int(top) + 30),
-                     (60, 10), (sw // 2, 10), (sw - 200, 10), (sw // 3, sh_ // 2), (sw - 20, sh_ // 2)]
-            for i, (x, y) in enumerate(spots):
-                x0, y0, w0, h0 = d['rect']
-                if x0 <= x <= x0 + w0 and y0 <= y <= y0 + h0:
-                    continue
-                self.click(x, y)
-                st = self.state()
-                mine = [w for w in self.dialogs(st, who) if w['id'] == d['id']]
-                fails = self.good(st, mine[0], top) if mine else ['gone']
-                ev.append(f'{who} click {i + 1} at {x},{y}: ' + (', '.join(fails) or 'good'))
-                if fails:
-                    bad.append(f'{who} click {i + 1}: ' + ', '.join(fails))
-            ev.append(self.shot(f'behind-{who}'))
-            self.keys(['tap:esc'])
-            self.wait_dialog(who, 5, gone=True)
-        self.verdict('3-clicks-behind', bad, ev)
+    def toggle(self, to):
+        """Ctrl+` and the side now in front read back (need): to 'web' or 'desk'."""
+        self.keys(TOGGLE)
+        st = self.state()
+        self.need(self.web_front(st) == (to == 'web'), f'after Ctrl+` the {to} side is not in front')
+        return st
 
     def guest_up(self):
-        if self.js(GUEST_PORT, '127.0.0.1:8001', '1') == 1:
-            return True
-        self.pc('begin', '--loopback', timeout=240)
-        time.sleep(3)
-        self.js(GUEST_PORT, '', "location.href='http://127.0.0.1:8001/'")
-        time.sleep(3)
-        return self.js(GUEST_PORT, '127.0.0.1:8001', '1') == 1
-
-    def toggle_and_check(self, d, top, ev, bad, label):
-        """Ctrl+` to the Web app and back: back on the Desk, its dialog is good again."""
-        self.keys(TOGGLE)
-        st = self.state()
-        mine = [w for w in self.dialogs(st, 'kiosk') if w['id'] == d['id']]
-        over = [f for f in (self.good(st, mine[0], top) if mine else []) if 'over the top row' in f]
-        ev.append(f'{label} Web in front: Desk dialog ' + (', '.join(over) or 'not over the top row'))
-        bad += [f'{label} Web in front: {f}' for f in over]
-        self.keys(TOGGLE)
-        st = self.state()
-        mine = [w for w in self.dialogs(st, 'kiosk') if w['id'] == d['id']]
-        fails = self.good(st, mine[0], top) if mine else ['gone']
-        ev.append(f'{label} back on the Desk: ' + (', '.join(fails) or 'good'))
-        bad += [f'{label} back on the Desk: {f}' for f in fails]
+        if self.js(GUEST_PORT, GUEST_PAGE, '1') != 1:
+            self.pc('begin', '--loopback', timeout=240)
+            time.sleep(3)
+            self.js(GUEST_PORT, '', f"location.href='http://{GUEST_PAGE}/'")
+            time.sleep(3)
+        self.need(self.js(GUEST_PORT, GUEST_PAGE, '1') == 1, 'Guest did not start')
 
     def top_row_buttons(self):
-        return self.js(DESK_PORT, DESK, "(()=>{const h=document.getElementById('ph-top');if(!h)return [];"
-                                        "return [...h.querySelectorAll('button,a[data-app-id]')].filter(b=>{"
-                                        "const r=b.getBoundingClientRect();return r.width>0&&r.height>0&&!b.hidden})"
-                                        ".map(b=>{const r=b.getBoundingClientRect();return [b.getAttribute("
-                                        "'aria-label')||b.id||b.dataset.appId||'?',r.left+r.width/2,r.top+r.height/2]})})()") or []
+        found = self.js(DESK_PORT, DESK, "(()=>{const h=document.getElementById('ph-top');if(!h)return [];"
+                                         "return [...h.querySelectorAll('button,a[data-app-id]')].filter(b=>{"
+                                         "const r=b.getBoundingClientRect();return r.width>0&&r.height>0&&!b.hidden})"
+                                         ".map(b=>{const r=b.getBoundingClientRect();return [b.getAttribute("
+                                         "'aria-label')||b.id||b.dataset.appId||'?',r.left+r.width/2,"
+                                         "r.top+r.height/2]})})()")
+        return self.need(found, "no button found in the Desk's top row")
 
     def listen(self):
-        self.js(DESK_PORT, DESK, "(()=>{window.__tcdown=0;if(!window.__tcl){window.__tcl=1;addEventListener("
-                                 "'pointerdown',()=>{window.__tcdown++},true)}return 1})()")
+        self.need(self.js(DESK_PORT, DESK, "(()=>{window.__tcdown=0;if(!window.__tcl){window.__tcl=1;addEventListener("
+                                           "'pointerdown',()=>{window.__tcdown++},true)}return 1})()") == 1,
+                  'the press counter not set in the Desk page')
 
     def heard(self):
         return self.js(DESK_PORT, DESK, 'window.__tcdown||0') or 0
 
-    def case_top_row(self, label='top-row'):
-        """The reviewer's first case: a Desk chooser open while the Web app is in front; every button of the Desk's top
-        row clicked, Ctrl+` back and forth: whenever the Desk is in front its chooser is good (never hidden while the
-        Desk is dead to the mouse). Then Cancel: the Desk hears the mouse again. Then a chooser in the app's frame while
-        a second document loads there."""
-        bad, ev = [], []
-        self.desk_home()
-        d = self.desk_chooser()
-        if not d:
-            return self.verdict(label, ['no Desk chooser opened'], ev)
+    def desk_alive(self, label):
+        """A real click on the top row's last button after the chooser closed: the Desk page hears it."""
         self.listen()
-        print(self.show_web())
-        time.sleep(3)
-        top = self.desk_top()
-        _w, _h, k = self.screen()
-        ev.append(f'scale {k}, top row {top} px, chooser {d["rect"]}')
-        st = self.state()
-        mine = [w for w in self.dialogs(st, 'kiosk') if w['id'] == d['id']]
-        over = [f for f in (self.good(st, mine[0], top) if mine else []) if 'over the top row' in f]
-        ev.append('Web shown: Desk dialog ' + (', '.join(over) or 'not over the top row'))
-        bad += [f'Web shown: {f}' for f in over]
-        ev.append(self.shot(f'{label}-web'))
-        for name, x, y in self.top_row_buttons():
-            self.click(x, y)
-            st = self.state()
-            mine = [w for w in self.dialogs(st, 'kiosk') if w['id'] == d['id']]
-            desk_front = any(w['who'] == 'kiosk' and w['focused'] for w in st['windows'])
-            fails = self.good(st, mine[0], top) if mine else ['gone']
-            ev.append(f'click {name}: Desk {"in front" if desk_front or (mine and mine[0]["focused"]) else "behind"}, '
-                      f'chooser ' + (', '.join(fails) or 'good'))
-            if fails:
-                bad.append(f'click {name}: ' + ', '.join(fails))
-        ev.append(self.shot(f'{label}-clicked'))
-        self.toggle_and_check(d, top, ev, bad, 'Ctrl+`')
-        before = self.heard()
-        ev.append(f'pointer presses the Desk page heard while its chooser was open: {before}')
+        name, x, y = self.top_row_buttons()[-1]
+        self.click(x, y)
         self.keys(['tap:esc'])
-        self.wait_dialog('kiosk', 5, gone=True)
-        title = self.js(DESK_PORT, '/upload', 'document.title')
-        ev.append(f'after Esc: the app says {title!r}')
-        self.listen()
-        buttons = self.top_row_buttons()
-        if buttons:
-            name, x, y = buttons[-1]
-            self.click(x, y)
-            self.keys(['tap:esc'])
-        alive = self.heard()
-        ev.append(f'after Cancel, a click on the top row: the Desk heard {alive} press(es)')
-        if not alive:
-            bad.append('the Desk is dead to the mouse after Cancel')
-        # a chooser in the app's frame, and a second document loaded in that frame meanwhile
-        d2 = self.desk_chooser()
-        if not d2:
-            bad.append('frame: no chooser opened')
-        else:
-            self.js(DESK_PORT, DESK, "(()=>{const f=[...document.querySelectorAll('iframe')].find(f=>(f.src||'')"
-                                     ".includes('/upload'));f.src='/upload?second';return 1})()")
-            time.sleep(4)
-            st = self.state()
-            mine = [w for w in self.dialogs(st, 'kiosk') if w['id'] == d2['id']]
-            if mine:
-                fails = self.good(st, mine[0], self.desk_top())
-                ev.append('frame reloaded: the chooser stayed, ' + (', '.join(fails) or 'good'))
-                bad += [f'frame reloaded: {f}' for f in fails]
-                self.keys(['tap:esc'])
-                self.wait_dialog('kiosk', 5, gone=True)
-            else:
-                self.listen()
-                name, x, y = (self.top_row_buttons() or [('none', 0, 0)])[-1]
-                self.click(x, y)
-                self.keys(['tap:esc'])
-                ok = self.heard()
-                ev.append(f'frame reloaded: the chooser went with its document; the Desk heard {ok} press(es)')
-                if not ok:
-                    bad.append('frame reloaded: the chooser went and the Desk is dead to the mouse')
-            ev.append(self.shot(f'{label}-frame'))
-        self.verdict(label, bad, ev)
+        n = self.heard()
+        self.note(f'{label}: a click on {name}, the Desk heard {n} press(es)')
+        self.check(n > 0, f'{label}: the Desk is dead to the mouse')
 
-    def fresh_web(self):
-        """The Web app not yet started in this start: its service and the window service started again."""
-        self.sh('systemctl stop thinclient-web.service; systemctl restart thinclient-web-ctl.service; sleep 3; '
-                'systemctl is-active thinclient-web.service || true')
-
-    def set_screen(self, mode=None, scale=None):
-        cmd = []
-        if mode:
-            cmd.append(f'output Virtual-1 mode --custom {mode}')
-        if scale:
-            cmd.append(f'output Virtual-1 scale {scale}')
-        self.sh(f"SWAYSOCK=/run/thinclient-sway/ipc.sock swaymsg '{'; '.join(cmd)}'")
-        time.sleep(4)
-
-    def case_scales(self):
-        """At 125 and 150 %: the Desk's chooser opened before the Web app's first show in this start; then the Web app
-        shown (show_web), the top row clicked, Ctrl+` back: the chooser stays good, never over the top row."""
-        for scale in ('1.25', '1.5'):
-            self.set_screen(scale=scale)
-            self.fresh_web()
-            self.case_top_row(label=f'scale-{scale}')
-        self.set_screen(scale='1')
-
-    def case_small(self):
-        """1366x768 at 150 %: the whole chooser on the screen (Open and Cancel in its header), in the Desk and Guest."""
-        bad, ev = [], []
-        self.set_screen('1366x768', '1.5')
-        for who, opener in (('kiosk', self.desk_chooser),
-                            ('tcpersonal', lambda: self.page_chooser(GUEST_PORT, '127.0.0.1:8001', 'tcpersonal'))):
+    # ---------- the cases ----------
+    def case_clicks_behind(self):
+        """3: ten clicks on the window behind the dialog (and the Desk's top row): the dialog stays good."""
+        for who in ('kiosk', 'tcpersonal'):
             if who == 'kiosk':
                 self.desk_home()
-            elif not self.guest_up():
-                bad.append('Guest did not start')
-                continue
-            d = opener()
-            if not d:
-                bad.append(f'{who}: no chooser')
-                continue
-            time.sleep(1)
-            st = self.state()
-            mine = [w for w in self.dialogs(st, who) if w['id'] == d['id']]
-            fails = self.good(st, mine[0], self.desk_top() if who == 'kiosk' else 0) if mine else ['gone']
-            ev.append(f'{who}: chooser {mine[0]["rect"] if mine else None} on {self.screen(st)}: ' +
-                      (', '.join(fails) or 'good'))
-            bad += [f'{who}: {f}' for f in fails]
-            ev.append(self.shot(f'small-{who}'))
+                d = self.desk_chooser()
+                top = self.desk_top()
+            else:
+                self.guest_up()
+                d = self.page_chooser(GUEST_PORT, GUEST_PAGE, 'tcpersonal')
+                top = 0
+            sw, sh_, _k = self.screen()
+            spots = [(30, int(top) + 30), (sw - 30, sh_ - 30), (30, sh_ - 30), (sw // 2, sh_ - 20),
+                     (sw - 30, int(top) + 30), (60, 10), (sw // 2, 10), (sw - 200, 10), (sw // 3, sh_ // 2),
+                     (sw - 20, sh_ // 2)]
+            x0, y0, w0, h0 = d['rect']
+            for i, (x, y) in enumerate(spots):
+                if x0 <= x <= x0 + w0 and y0 <= y <= y0 + h0:
+                    continue
+                self.click(x, y)
+                self.check_dialog(self.state(), d, top, f'{who} click {i + 1} at {x},{y}')
+            self.shot(f'behind-{who}')
             self.keys(['tap:esc'])
             self.wait_dialog(who, 5, gone=True)
             if who == 'tcpersonal':
                 self.pc('end')
-        self.set_screen('1280x800', '1')
-        self.verdict('small-1366x768-150', bad, ev)
 
-    def case_both(self):
-        """One Desk dialog and one Web dialog together, switching three times: the program in front has its dialog
-        good; the other's never stands over it."""
-        bad, ev = [], []
+    def case_top_row(self, label='top-row'):
+        """The reviewer's first case: a Desk chooser open while the Web app is in front; every button of the Desk's top
+        row clicked, Ctrl+` back and forth: whenever the Desk is in front its chooser is good, with the keyboard. Then
+        Cancel: the Desk hears the mouse again. Then a chooser in the app's frame while a second document loads."""
         self.desk_home()
         d = self.desk_chooser()
-        print(self.show_web())
-        time.sleep(3)
-        w = self.page_chooser(WEB_PORT, self.web_match(), 'tcweb')
-        if not d or not w:
-            return self.verdict('both-dialogs', ['Desk chooser ' + ('ok' if d else 'missing'),
-                                                 'Web chooser ' + ('ok' if w else 'missing')], ev)
         top = self.desk_top()
+        st = self.show_web()
+        _w, _h, k = self.screen(st)
+        self.note(f'scale {k}, top row {top}, chooser {d["rect"]}')
+        mine = [w for w in self.dialogs(st, 'kiosk') if w['id'] == d['id']]
+        self.check(mine and mine[0]['rect'][1] >= int(top), 'Web shown: the Desk chooser stands over the top row')
+        self.shot(f'{label}-web')
+        buttons = self.top_row_buttons()
+        for name, x, y in buttons:
+            self.click(x, y)
+            st = self.state()
+            self.check_dialog(st, d, top, f'click {name}')
+            self.check_keyboard(st, 'kiosk', f'click {name}')
+        self.shot(f'{label}-clicked')
+        self.show_web()
+        st = self.toggle('desk')
+        self.check_dialog(st, d, top, 'Ctrl+` back to the Desk')
+        self.check_keyboard(st, 'kiosk', 'Ctrl+` back to the Desk')
+        st = self.toggle('web')
+        mine = [w for w in self.dialogs(st, 'kiosk') if w['id'] == d['id']]
+        self.check(mine and mine[0]['rect'][1] >= int(top), 'Ctrl+` to the Web app: the Desk chooser over the top row')
+        self.check_keyboard(st, 'tcweb', 'Ctrl+` to the Web app')
+        st = self.toggle('desk')
+        self.check_dialog(st, d, top, 'Ctrl+` back again')
+        self.keys(['tap:esc'])
+        _st, left = self.wait_dialog('kiosk', 5, gone=True)
+        self.need(not left, 'the chooser did not close on Esc')
+        self.note(f'after Esc the app says {self.upload_title()!r}')
+        self.desk_alive('after Cancel')
+        # a chooser in the app's frame, and a second document loaded in that frame meanwhile
+        d2 = self.desk_chooser()
+        self.need(self.js(DESK_PORT, DESK, f"(()=>{{const f={UPLOAD_FRAME};if(!f)return 0;f.src='/upload?second';"
+                                           "return 1}})()") == 1, 'the second document not asked for')
+        time.sleep(4)
+        st = self.state()
+        mine = [w for w in self.dialogs(st, 'kiosk') if w['id'] == d2['id']]
+        if mine:
+            self.check_dialog(st, d2, top, 'frame reloaded, the chooser stayed')
+            self.keys(['tap:esc'])
+            self.wait_dialog('kiosk', 5, gone=True)
+        else:
+            self.note('frame reloaded: the chooser went with its document')
+        self.desk_alive('after the second document')
+        self.shot(f'{label}-frame')
+
+    def fresh_web(self):
+        """The Web app not yet started in this start: its browser stopped, the window service started again."""
+        self.sh('systemctl stop thinclient-web.service; systemctl restart thinclient-web-ctl.service; sleep 3')
+        self.need(self.sh('systemctl is-active thinclient-web.service || true').strip().endswith('inactive'),
+                  'the Web app is still running')
+
+    def case_scales(self):
+        """At 125 and 150 %: the Desk's chooser opened before the Web app's first show in this start; then as top-row."""
+        raise NotRun('run as scales-1.25 and scales-1.5')
+
+    def case_scale(self, scale):
+        self.set_screen(scale=scale)
+        self.fresh_web()
+        try:
+            self.case_top_row(label=f'scale-{scale}')
+        finally:
+            try:
+                self.set_screen(scale='1')
+            except NotRun:
+                pass
+
+    def case_small(self):
+        """1366x768 at 150 %: the whole chooser on the screen (Open and Cancel in its header), in the Desk and Guest."""
+        self.set_screen('1366x768', '1.5')
+        try:
+            self.desk_home()
+            d = self.desk_chooser()
+            time.sleep(1)
+            self.check_dialog(self.state(), d, self.desk_top(), 'Desk')
+            self.shot('small-kiosk')
+            self.keys(['tap:esc'])
+            self.wait_dialog('kiosk', 5, gone=True)
+            self.guest_up()
+            g = self.page_chooser(GUEST_PORT, GUEST_PAGE, 'tcpersonal')
+            time.sleep(1)
+            self.check_dialog(self.state(), g, 0, 'Guest')
+            self.shot('small-guest')
+            self.keys(['tap:esc'])
+            self.wait_dialog('tcpersonal', 5, gone=True)
+            self.pc('end')
+        finally:
+            try:
+                self.set_screen('1280x800', '1')
+            except NotRun:
+                pass
+
+    def case_both(self):
+        """One Desk dialog and one Web dialog together, switching three times: the side in front has its dialog good
+        and the keyboard."""
+        self.desk_home()
+        d = self.desk_chooser()
+        top = self.desk_top()
+        self.show_web()
+        w = self.page_chooser(WEB_PORT, self.web_match(), 'tcweb')
         for i in range(3):
-            for _front in ('Desk', 'Web'):
-                self.keys(TOGGLE)
-                st = self.state()
-                # after the toggle the other program is in front
-                ev.append(f'round {i + 1}, toggle: ' + json.dumps(
-                    [(x['who'], x['scratch'], x['focused'], x['rect']) for x in self.dialogs(st)]))
-                focused = [x for x in self.dialogs(st) if x['focused']]
-                if not focused:
-                    bad.append(f'round {i + 1}: no dialog has the keyboard')
-                else:
-                    fails = self.good(st, focused[0], top)
-                    bad += [f'round {i + 1}, {focused[0]["who"]}: {f}' for f in fails]
-        ev.append(self.shot('both'))
+            st = self.toggle('desk')
+            self.check_dialog(st, d, top, f'round {i + 1}, Desk in front')
+            self.check_keyboard(st, 'kiosk', f'round {i + 1}, Desk in front')
+            st = self.toggle('web')
+            self.check_dialog(st, w, top, f'round {i + 1}, Web app in front')
+            self.check_keyboard(st, 'tcweb', f'round {i + 1}, Web app in front')
+        self.shot('both')
         self.keys(['tap:esc'])
-        self.keys(TOGGLE)
+        self.toggle('desk')
         self.keys(['tap:esc'])
-        self.verdict('both-dialogs', bad, ev)
 
     def case_open_file(self):
         """1: a real file opened (typed path, the mouse on Open) in the Desk, the Web app and Guest."""
-        bad, ev = [], []
         self.desk_home()
         d = self.desk_chooser()
-        if d:
-            self.pick(d, 'kiosk')
-            time.sleep(2)
-            title = self.js(DESK_PORT, '/upload', 'document.title')
-            ev.append(f'Desk: {title!r}')
-            if title != f'Upload picked 1 {FILE}':
-                bad.append(f'Desk: {title!r}')
-        else:
-            bad.append('Desk: no chooser')
-        print(self.show_web())
-        time.sleep(3)
+        self.pick(d, 'kiosk')
+        time.sleep(2)
+        title = self.upload_title()
+        self.note(f'Desk: {title!r}')
+        self.check(title == f'Upload picked 1 {FILE}', f'Desk: {title!r}')
+        self.show_web()
         w = self.page_chooser(WEB_PORT, self.web_match(), 'tcweb')
-        if w:
-            self.pick(w, 'tcweb')
-            time.sleep(2)
-            title = self.js(WEB_PORT, self.web_match(), 'document.title')
-            ev.append(f'Web: {title!r}')
-            if title != f'Upload picked 1 {FILE}':
-                bad.append(f'Web: {title!r}')
-        else:
-            bad.append('Web: no chooser')
-        self.keys(TOGGLE)
-        if self.guest_up():
-            g = self.page_chooser(GUEST_PORT, '127.0.0.1:8001', 'tcpersonal')
-            if g:
-                self.pick(g, 'tcpersonal')
-                time.sleep(2)
-                title = self.js(GUEST_PORT, '127.0.0.1:8001', 'document.title')
-                ev.append(f'Guest: {title!r}')
-                if title != f'Upload picked 1 {FILE}':
-                    bad.append(f'Guest: {title!r}')
-            else:
-                bad.append('Guest: no chooser')
-            self.pc('end')
-        else:
-            bad.append('Guest did not start')
-        self.verdict('1-open-a-file', bad, ev)
+        self.pick(w, 'tcweb')
+        time.sleep(2)
+        title = self.js(WEB_PORT, self.web_match(), 'document.title')
+        self.note(f'Web: {title!r}')
+        self.check(title == f'Upload picked 1 {FILE}', f'Web: {title!r}')
+        self.toggle('desk')
+        self.guest_up()
+        g = self.page_chooser(GUEST_PORT, GUEST_PAGE, 'tcpersonal')
+        self.pick(g, 'tcpersonal')
+        time.sleep(2)
+        title = self.js(GUEST_PORT, GUEST_PAGE, 'document.title')
+        self.note(f'Guest: {title!r}')
+        self.check(title == f'Upload picked 1 {FILE}', f'Guest: {title!r}')
+        self.pc('end')
 
-    def case_save_print(self):
-        """2: Save as (Ctrl+S) in Guest, print (Ctrl+Shift+P, the system's dialog) in the Desk: each
-        dialog that comes is good; one that does not come is named."""
-        bad, ev = [], []
-        if self.guest_up():
-            self.js(GUEST_PORT, '127.0.0.1:8001', 'window.focus()')
-            self.keys(['down:ctrl', 'tap:s', 'up:ctrl'])
-            st, ds = self.wait_dialog('tcpersonal')
-            if ds:
-                fails = self.good(st, ds[0])
-                ev.append('Guest Save as: ' + (', '.join(fails) or 'good'))
-                bad += [f'Guest Save as: {f}' for f in fails]
-                self.keys(['tap:esc'])
-            else:
-                bad.append('Guest Save as: no dialog came')
-            self.pc('end')
+    def case_save(self):
+        """2: Save as (Ctrl+S) in Guest: the dialog is good."""
+        self.guest_up()
+        self.js(GUEST_PORT, GUEST_PAGE, 'window.focus()')
+        self.keys(['down:ctrl', 'tap:s', 'up:ctrl'])
+        st, ds = self.wait_dialog('tcpersonal')
+        d = self.need(ds and ds[0], 'Save as did not open')
+        self.check_dialog(st, d, 0, 'Guest Save as')
+        self.keys(['tap:esc'])
+        self.pc('end')
+
+    def case_print(self):
+        """2: print in the Desk (Ctrl+Shift+P, the system's dialog): the dialog is good."""
         self.desk_home()
         self.keys(['down:ctrl', 'down:shift', 'tap:p', 'up:shift', 'up:ctrl'])
         st, ds = self.wait_dialog('kiosk', 8)
-        if ds:
-            fails = self.good(st, ds[0], self.desk_top())
-            ev.append('Desk print: ' + (', '.join(fails) or 'good'))
-            bad += [f'Desk print: {f}' for f in fails]
-            self.keys(['tap:esc'])
-        else:
-            ev.append('Desk print: no system print dialog came (printing as the policy allows)')
-        self.verdict('2-save-as-and-print', bad, ev)
+        d = self.need(ds and ds[0], "no system print dialog came (the kiosk's policy may not allow printing)")
+        self.check_dialog(st, d, self.desk_top(), 'Desk print')
+        self.keys(['tap:esc'])
 
-    def case_lock(self):
-        """8: a Desk dialog open, the lock on: nothing above the lock window; unlocked (the stand-in): the dialog good
-        again, with the keyboard."""
-        bad, ev = [], []
+    def case_reopen(self):
+        """5: the app asking for the chooser again without the person (after a Cancel): nothing opens, and the Desk's
+        top row still hears the mouse."""
+        self.desk_home()
+        self.desk_chooser()
+        self.keys(['tap:esc'])
+        _st, left = self.wait_dialog('kiosk', 5, gone=True)
+        self.need(not left, 'the chooser did not close on Esc')
+        asked = self.js(DESK_PORT, DESK, f"(()=>{{const f={UPLOAD_FRAME};if(!f)return 0;const i=f.contentDocument."
+                                         "getElementById('f');window.__tcasks=0;for(let n=1;n<6;n++)setTimeout(()=>{"
+                                         "window.__tcasks++;i.click()},n*400);return 1}})()")
+        self.need(asked == 1, 'the app frame was not asked')
+        time.sleep(3)
+        self.need(self.js(DESK_PORT, DESK, 'window.__tcasks||0') == 5, 'the five asks did not all run')
+        st = self.state()
+        again = self.dialogs(st, 'kiosk')
+        self.note(f'dialogs after five asks without a press: {len(again)}')
+        if again:
+            self.check_dialog(st, again[0], self.desk_top(), 'reopened without a press')
+            self.keys(['tap:esc'])
+        self.desk_alive('after the asks')
+
+    def case_two_sites(self):
+        """7: two Web sites, the chooser belongs to site A: site B shown, A again, Ctrl+` to the Desk and back: the
+        chooser good whenever A is in front; on the Desk, the Desk's own chooser (opened first) good."""
         self.desk_home()
         d = self.desk_chooser()
-        if not d:
-            return self.verdict('8-lock', ['no Desk chooser'], ev)
-        ev.append(json.dumps(self.pc('lockon', timeout=240)))
-        time.sleep(4)
-        st = self.state()
-        lock = [w for w in st['windows'] if w['who'] == 'kiosk' and w['fullscreen'] == 2]
-        if not lock:
-            bad.append('no lock window (global full screen)')
-        else:
-            if not lock[0]['focused']:
-                bad.append('the lock window has not got the keyboard')
-            ev.append(f'lock window {lock[0]["rect"]}, keyboard {lock[0]["focused"]}')
-        mine = [w for w in self.dialogs(st, 'kiosk') if w['id'] == d['id']]
-        if mine and mine[0]['focused']:
-            bad.append('the dialog has the keyboard over the lock')
-        ev.append(self.shot('locked'))
-        ev.append(json.dumps(self.pc('unlockstub', timeout=240)))
-        time.sleep(4)
-        self.click(*self.free_spot())
-        st = self.state()
-        mine = [w for w in self.dialogs(st, 'kiosk') if w['id'] == d['id']]
-        fails = self.good(st, mine[0], self.desk_top()) if mine else ['gone after the unlock']
-        ev.append('after the stand-in unlock and a click on the Desk: ' + (', '.join(fails) or 'good'))
-        bad += [f'after unlock: {f}' for f in fails]
-        ev.append('the unlock was the stand-in (tcend_pc.py unlockstub: a fresh lock service, not thinclient-lock\'s '
-                  'own unlock after the sign-in): the real unlock is UNTRIED')
+        top = self.desk_top()
+        self.show_web('site-a')
+        w = self.page_chooser(WEB_PORT, self.web_match('site-a'), 'tcweb')
+        st = self.show_web('site-b')
+        self.note('site B shown: ' + json.dumps([(x['who'], x['scratch'], x['focused']) for x in self.dialogs(st)]))
+        st = self.show_web('site-a')
+        self.check_dialog(st, w, top, 'site A again')
+        st = self.toggle('desk')
+        self.check_dialog(st, d, top, 'on the Desk, its own chooser')
+        self.check_keyboard(st, 'kiosk', 'on the Desk')
         self.keys(['tap:esc'])
-        self.verdict('8-lock (stand-in unlock; real unlock untried)', bad, ev)
+        st = self.toggle('web')
+        self.check_dialog(st, w, top, 'Web again, its chooser')
+        self.check_keyboard(st, 'tcweb', 'Web again')
+        self.shot('two-sites')
+        self.keys(['tap:esc'])
+        self.toggle('desk')
 
-    def free_spot(self):
+    def case_lock(self):
+        """8: a Desk dialog open, the lock on: the lock window is in front with the keyboard; after the (stand-in)
+        unlock and a click on the Desk the dialog is good again."""
+        self.desk_home()
+        d = self.desk_chooser()
+        top = self.desk_top()
+        self.note(json.dumps(self.pc('lockon', timeout=240)))
+        time.sleep(4)
+        st = self.state()
+        lock = self.need([w for w in st['windows'] if w['who'] == 'kiosk' and w['fullscreen'] == 2],
+                         'the lock window (global full screen) did not come')
+        self.check(lock[0]['focused'], 'the lock window has not got the keyboard')
+        mine = [w for w in st['windows'] if w['id'] == d['id']]
+        self.check(not (mine and mine[0]['focused']), 'the dialog has the keyboard over the lock')
+        self.shot('locked')
+        self.note(json.dumps(self.pc('unlockstub', timeout=240)))
+        time.sleep(4)
+        self.need(not self.state()['locked'], 'still locked after the stand-in unlock')
         w, h, _k = self.screen()
-        return 20, h - 20
+        self.click(20, h - 20)
+        st = self.state()
+        self.check_dialog(st, d, top, 'after the stand-in unlock and a click on the Desk')
+        self.check_keyboard(st, 'kiosk', 'after the unlock')
+        self.note("the unlock was the stand-in (tcend_pc.py unlockstub: a fresh lock service, not thinclient-lock's "
+                  "own unlock after the sign-in): the real unlock is UNTRIED")
+        self.keys(['tap:esc'])
 
     def case_restart(self):
         """9: the window service started again with a Guest dialog open: it stays a good dialog; Guest ended with a
-        dialog open and started again: no dialog left, the new window is Guest's tiled window."""
-        bad, ev = [], []
-        if not self.guest_up():
-            return self.verdict('9-restart', ['Guest did not start'], ev)
-        g = self.page_chooser(GUEST_PORT, '127.0.0.1:8001', 'tcpersonal')
-        if not g:
-            return self.verdict('9-restart', ['no Guest chooser'], ev)
+        dialog open and started again: no dialog left, no Guest window marked as a dialog."""
+        self.guest_up()
+        g = self.page_chooser(GUEST_PORT, GUEST_PAGE, 'tcpersonal')
         self.sh('systemctl restart thinclient-web-ctl.service; sleep 4')
-        self.click(*self.free_spot())
-        st = self.state()
-        mine = [w for w in self.dialogs(st, 'tcpersonal') if w['id'] == g['id']]
-        fails = self.good(st, mine[0]) if mine else ['gone']
-        ev.append('after the window service restart and a click behind: ' + (', '.join(fails) or 'good'))
-        bad += [f'restart: {f}' for f in fails]
+        w, h, _k = self.screen()
+        self.click(20, h - 20)
+        self.check_dialog(self.state(), g, 0, 'after the window service restart and a click behind')
         self.pc('end')
         time.sleep(2)
         st = self.state()
-        left = self.dialogs(st, 'tcpersonal')
-        if left:
-            bad.append(f'a Guest dialog outlived Guest: {left}')
-        if not self.guest_up():
-            bad.append('Guest did not start again')
-        else:
-            st = self.state()
-            mine = [w for w in st['windows'] if w['who'] == 'tcpersonal']
-            ev.append('Guest again: ' + json.dumps([(w['app_id'], w['floating'], w['marks']) for w in mine]))
-            if any(w['marks'] for w in mine if w['app_id'] != GTK):
-                bad.append('a Guest window carries a dialog mark')
-            self.pc('end')
-        self.verdict('9-restart', bad, ev)
+        self.check(not self.dialogs(st, 'tcpersonal'), 'a Guest dialog outlived Guest')
+        self.guest_up()
+        st = self.state()
+        mine = [w for w in st['windows'] if w['who'] == 'tcpersonal']
+        self.need(mine, 'no Guest window after the new start')
+        self.note('Guest again: ' + json.dumps([(w['app_id'], w['floating'], w['marks']) for w in mine]))
+        self.check(not any(w['marks'] for w in mine if w['app_id'] != GTK), 'a Guest window carries a dialog mark')
+        self.pc('end')
 
     def case_sizes(self):
-        """10: 1366x768 at 1 and 1.5, and 1280x800 at 1: the whole Desk chooser on the screen, below the top row."""
-        bad, ev = [], []
-        for mode, scale in (('1366x768', '1'), ('1366x768', '1.5'), ('1280x800', '1'), ('1920x1080', '1.25')):
-            self.set_screen(mode, scale)
-            self.desk_home()
-            d = self.desk_chooser()
-            if not d:
-                bad.append(f'{mode}@{scale}: no chooser')
-                continue
-            st = self.state()
-            mine = [w for w in self.dialogs(st, 'kiosk') if w['id'] == d['id']]
-            fails = self.good(st, mine[0], self.desk_top()) if mine else ['gone']
-            ev.append(f'{mode}@{scale}: {mine[0]["rect"] if mine else None}: ' + (', '.join(fails) or 'good'))
-            bad += [f'{mode}@{scale}: {f}' for f in fails]
-            ev.append(self.shot(f'size-{mode}-{scale}'))
-            self.keys(['tap:esc'])
-            self.wait_dialog('kiosk', 5, gone=True)
-        self.set_screen('1280x800', '1')
-        self.verdict('10-sizes', bad, ev)
+        """10: 1366x768 at 1 and 1.5, 1280x800 at 1, 1920x1080 at 1.25: the whole Desk chooser on the screen."""
+        try:
+            for mode, scale in (('1366x768', '1'), ('1366x768', '1.5'), ('1280x800', '1'), ('1920x1080', '1.25')):
+                self.set_screen(mode, scale)
+                self.desk_home()
+                d = self.desk_chooser()
+                self.check_dialog(self.state(), d, self.desk_top(), f'{mode} at {scale}')
+                self.shot(f'size-{mode}-{scale}')
+                self.keys(['tap:esc'])
+                self.wait_dialog('kiosk', 5, gone=True)
+        finally:
+            try:
+                self.set_screen('1280x800', '1')
+            except NotRun:
+                pass
+
+    def ordinary(self, st, new, top, label):
+        """New windows of a round: none marked as a dialog, none placed as one (a Desk or Web window floats under the
+        top row across the whole width; a Guest window is tiled or covers the whole workspace)."""
+        sw, sh_, _k = self.screen(st)
+        for w in new:
+            marked = any(m.startswith('tc-dialog-') for m in w['marks'])
+            self.check(not marked, f'{label}: {w["who"]} {w["app_id"]} taken for a dialog (mark)')
+            if w['who'] in ('kiosk', 'tcweb') and w['floating'] and not w['scratch']:
+                x, y, ww, _hh = w['rect']
+                self.check(x == 0 and ww == sw and y >= int(top) - 1,
+                           f'{label}: {w["who"]} {w["app_id"]} placed as a dialog {w["rect"]}')
+            if w['who'] == 'tcpersonal' and w['floating']:
+                self.check(w['rect'][2] == sw, f'{label}: a Guest window placed as a dialog {w["rect"]}')
 
     def case_ordinary(self):
         """12: ordinary windows are never taken for dialogs, ten times each: two Web sites at once, a site's sign-in
-        popup, a second Guest window, a page the Desk opens."""
-        bad, ev = [], []
-        counts = {}
-
-        def marked(st):
-            return [w for w in st['windows'] if any(m.startswith('tc-dialog-') for m in w['marks']) and w['app_id'] != GTK]
+        popup, a page the Desk opens, a second Guest window."""
+        self.desk_home()
+        top = self.desk_top()
         for i in range(10):
-            print(self.show_web('site-a' if i % 2 == 0 else 'site-b'))
+            site = 'site-a' if i % 2 == 0 else 'site-b'
+            before = {w['id'] for w in self.state()['windows']}
+            self.show_web(site)
+            self.need(self.js(WEB_PORT, self.web_match(site), f"!!window.open('/p1?popup{i}','tcpop{i}',"
+                                                              "'width=420,height=320')"), f'{site}: the popup not opened')
             time.sleep(1.5)
-            self.js(WEB_PORT, self.web_match('site-a' if i % 2 == 0 else 'site-b'),
-                    "window.open('/p1?popup','tcpop','width=420,height=320')&&1")
-            time.sleep(1.5)
-            self.keys(TOGGLE)
-            self.js(DESK_PORT, DESK, "(()=>{const w=window.open('/upload?desk','_blank');return !!w})()")
+            self.toggle('desk')
+            self.need(self.js(DESK_PORT, DESK, "!!window.open('/upload?desk','_blank')"), 'the Desk page not opened')
             time.sleep(1.5)
             st = self.state()
-            m = marked(st)
-            counts[i] = len(m)
-            if m:
-                bad.append(f'round {i + 1}: taken for dialogs: ' + json.dumps([(w['who'], w['app_id'], w['title'])
-                                                                              for w in m]))
-        if self.guest_up():
-            for i in range(10):
-                self.pc('window')
-                time.sleep(1.5)
-                st = self.state()
-                m = marked(st)
-                if m:
-                    bad.append(f'Guest window {i + 1}: taken for a dialog')
-            self.pc('end')
-        else:
-            bad.append('Guest did not start')
-        ev.append(f'windows marked as dialogs per round: {counts}')
-        ev.append(self.shot('ordinary'))
-        self.verdict('12-ordinary-windows', bad, ev)
-
-    def case_reopen(self):
-        """5: a page asking for the chooser again without the person (after a Cancel): nothing opens, and the Desk's top
-        row still hears the mouse."""
-        bad, ev = [], []
-        self.desk_home()
-        d = self.desk_chooser()
-        if not d:
-            return self.verdict('5-reopen', ['no Desk chooser'], ev)
-        self.keys(['tap:esc'])
-        self.wait_dialog('kiosk', 5, gone=True)
-        self.js(DESK_PORT, '/upload', "(()=>{for(let i=1;i<6;i++)setTimeout(()=>f.click(),i*400);return 1})()")
-        time.sleep(3)
-        st = self.state()
-        again = self.dialogs(st, 'kiosk')
-        ev.append(f'dialogs after the page asked five times without a press: {len(again)}')
-        if again:
-            fails = self.good(st, again[0], self.desk_top())
-            bad += [f'reopened: {f}' for f in fails]
-            self.keys(['tap:esc'])
-        self.listen()
-        name, x, y = (self.top_row_buttons() or [('none', 0, 0)])[-1]
-        self.click(x, y)
-        self.keys(['tap:esc'])
-        alive = self.heard()
-        ev.append(f'top row click ({name}): the Desk heard {alive}')
-        if not alive:
-            bad.append('the Desk is dead to the mouse')
-        self.verdict('5-reopen', bad, ev)
-
-    def case_two_sites(self):
-        """7: two Web sites, the chooser belongs to site A: site B shown, Ctrl+` away and back to A: the chooser good
-        whenever A is in front; back on the Desk, the Desk's own chooser (opened first) good."""
-        bad, ev = [], []
-        self.desk_home()
-        d = self.desk_chooser()
-        print(self.show_web('site-a'))
-        time.sleep(3)
-        w = self.page_chooser(WEB_PORT, self.web_match('site-a'), 'tcweb')
-        if not w or not d:
-            return self.verdict('7-two-sites', ['a chooser did not open'], ev)
-        top = self.desk_top()
-        print(self.show_web('site-b'))
-        time.sleep(2)
-        st = self.state()
-        ev.append('site B shown: ' + json.dumps([(x['who'], x['scratch'], x['focused']) for x in self.dialogs(st)]))
-        print(self.show_web('site-a'))
-        time.sleep(2)
-        st = self.state()
-        mine = [x for x in self.dialogs(st, 'tcweb') if x['id'] == w['id']]
-        fails = self.good(st, mine[0], top) if mine else ['gone']
-        ev.append('site A again: ' + (', '.join(fails) or 'good'))
-        bad += [f'site A again: {f}' for f in fails]
-        self.keys(TOGGLE)
-        st = self.state()
-        mine = [x for x in self.dialogs(st, 'kiosk') if x['id'] == d['id']]
-        fails = self.good(st, mine[0], top) if mine else ['gone']
-        ev.append('back on the Desk: Desk chooser ' + (', '.join(fails) or 'good'))
-        bad += [f'back on the Desk: {f}' for f in fails]
-        self.keys(['tap:esc'])
-        self.keys(TOGGLE)
-        st = self.state()
-        mine = [x for x in self.dialogs(st, 'tcweb') if x['id'] == w['id']]
-        fails = self.good(st, mine[0], top) if mine else ['gone']
-        ev.append('Web again: its chooser ' + (', '.join(fails) or 'good'))
-        bad += [f'Web again: {f}' for f in fails]
-        ev.append(self.shot('two-sites'))
-        self.keys(['tap:esc'])
-        self.keys(TOGGLE)
-        self.verdict('7-two-sites', bad, ev)
+            new = [w for w in st['windows'] if w['id'] not in before]
+            self.need([w for w in new if w['who'] == 'tcweb'], f'round {i + 1}: no new Web window came')
+            self.need([w for w in new if w['who'] == 'kiosk'], f'round {i + 1}: no new Desk window came')
+            self.ordinary(st, new, top, f'round {i + 1}')
+            for w in new:
+                if w['who'] == 'kiosk':
+                    self.sh(f"SWAYSOCK=/run/thinclient-sway/ipc.sock swaymsg '[con_id={w['id']}] kill'")
+        self.guest_up()
+        for i in range(10):
+            before = {w['id'] for w in self.state()['windows']}
+            self.pc('window')
+            time.sleep(1.5)
+            st = self.state()
+            new = [w for w in st['windows'] if w['id'] not in before]
+            self.note(f'Guest window {i + 1}: {len(new)} new window(s) (the extension makes a new window a tab)')
+            self.ordinary(st, [w for w in st['windows'] if w['who'] == 'tcpersonal'], 0, f'Guest window {i + 1}')
+        self.shot('ordinary')
+        self.pc('end')
 
 
-CASES = {'3': 'case_clicks_behind', 'top-row': 'case_top_row', 'scales': 'case_scales', 'small': 'case_small',
-         'both': 'case_both', '1': 'case_open_file', '2': 'case_save_print', '5': 'case_reopen',
-         '7': 'case_two_sites', '8': 'case_lock', '9': 'case_restart', '10': 'case_sizes', '12': 'case_ordinary'}
-ORDER = ['top-row', 'scales', 'small', 'both', '1', '2', '3', '5', '7', '8', '9', '10', '12']
-NOT_HERE = {'4': 'Save as over an existing file: not automated yet', '6': '"Leave site?" and permissions: may follow',
-            '11': 'a support view needs the support service: not automated yet', '13': 'several desks: may follow'}
+CASES = {'top-row': lambda r: r.case_top_row(), 'scales-1.25': lambda r: r.case_scale('1.25'),
+         'scales-1.5': lambda r: r.case_scale('1.5'), 'small': lambda r: r.case_small(),
+         'both': lambda r: r.case_both(), '1': lambda r: r.case_open_file(), '2-save': lambda r: r.case_save(),
+         '2-print': lambda r: r.case_print(), '3': lambda r: r.case_clicks_behind(), '5': lambda r: r.case_reopen(),
+         '7': lambda r: r.case_two_sites(), '8': lambda r: r.case_lock(), '9': lambda r: r.case_restart(),
+         '10': lambda r: r.case_sizes(), '12': lambda r: r.case_ordinary()}
+DOCS = {'top-row': Run.case_top_row, 'scales-1.25': Run.case_scales, 'scales-1.5': Run.case_scales,
+        'small': Run.case_small, 'both': Run.case_both, '1': Run.case_open_file, '2-save': Run.case_save,
+        '2-print': Run.case_print, '3': Run.case_clicks_behind, '5': Run.case_reopen, '7': Run.case_two_sites,
+        '8': Run.case_lock, '9': Run.case_restart, '10': Run.case_sizes, '12': Run.case_ordinary}
+NAMES = {'8': '8 (stand-in unlock; real unlock untried)'}
+ORDER = ['top-row', 'scales-1.25', 'scales-1.5', 'small', 'both', '1', '2-save', '2-print', '3', '5', '7', '8', '9',
+         '10', '12']
+NOT_HERE = {'4': 'Save as over an existing file: not written yet', '6': '"Leave site?" and permissions: not written yet',
+            '11': 'a support view needs the support service: not written yet', '13': 'several desks: not written yet'}
 
 
 def prepare(r):
@@ -734,35 +731,32 @@ def main(argv):
     ap = argparse.ArgumentParser()
     ap.add_argument('--config', required=True)
     ap.add_argument('--work', required=True)
+    ap.add_argument('--old', action='store_true', help="the image's own code: a FAIL counts only as the expected fault")
     ap.add_argument('cmd')
     ap.add_argument('cases', nargs='*')
     a = ap.parse_args(argv)
     if a.cmd == 'list':
         for k in ORDER:
-            print(k, getattr(Run, CASES[k]).__doc__.split('\n')[0])
+            print(k, (DOCS[k].__doc__ or '').split('\n')[0])
         for k, v in NOT_HERE.items():
             print(k, 'NOT HERE:', v)
         return 0
-    r = Run(tclib.load_config(a.config), os.path.abspath(a.work))
+    r = Run(tclib.load_config(a.config), os.path.abspath(a.work), old=a.old)
     if a.cmd == 'prepare':
         prepare(r)
         return 0
     if a.cmd != 'run':
         print(__doc__)
         return 2
-    names = ORDER if a.cases == ['all'] else a.cases
-    for k in names:
+    for k in (ORDER + list(NOT_HERE) if a.cases == ['all'] else a.cases):
         if k in NOT_HERE:
-            r.verdict(k, [], [], not_run=NOT_HERE[k])
-            continue
-        try:
-            getattr(r, CASES[k])()
-        except Exception as exc:        # noqa: BLE001 - a broken case is a FAIL, the next one runs
-            r.verdict(k, [f'the case broke: {type(exc).__name__}: {str(exc)[:200]}'], [])
-    print('\nRESULTS')
+            r.run_case(k, lambda k=k: (_ for _ in ()).throw(NotRun(NOT_HERE[k])))
+        else:
+            r.run_case(NAMES.get(k, k), lambda k=k: CASES[k](r))
+    print('\nRESULTS' + (' (old: the image\'s own code)' if a.old else ''))
     for x in r.results:
-        print(f"  {x['verdict']:8} {x['case']}: {x['why'][:160]}")
-    return 0 if all(x['verdict'] == 'PASS' for x in r.results) else 1
+        print(f"  {x['verdict']:12} {x['case']} ({x['checks']} checks): {x['why'][:160]}")
+    return 0 if all(x['verdict'] in ('PASS', 'FAULT SEEN') for x in r.results) else 1
 
 
 if __name__ == '__main__':
