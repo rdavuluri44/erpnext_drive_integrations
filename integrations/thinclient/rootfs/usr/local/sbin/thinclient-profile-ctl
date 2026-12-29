@@ -119,6 +119,12 @@ def log(text):
     print(text, flush=True)
 
 
+def pick_kind(chosen):
+    """The kind of the start page's choice for the journal: one of the profiles' own words, never a name or an address
+    (review of 29 December 2026); anything else is "other"."""
+    return chosen if chosen in tcsession.PROFILES else 'other'
+
+
 def personal_settings(path=SETTINGS):
     out = dict(tcsettings.DEFAULTS['personal'])
     try:
@@ -461,6 +467,8 @@ class Ctl:
                 elif self.offered_now():        # the answer came just after the page gave up
                     restart = True
             answer = {'chosen': self.chosen, 'next': tcsettings.desk_start_url(self._desk_url())}
+        # 29 December 2026: the pick in the journal, so a fault can show whether it arrived (only the profile's word)
+        log(f'the start page chose {pick_kind(self.chosen)}' + (' (late)' if late else ''))
         if restart:
             self.system.restart_kiosk(delay=2)
         return answer

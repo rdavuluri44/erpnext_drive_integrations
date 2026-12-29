@@ -14,6 +14,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -426,6 +427,22 @@ class Choice(CtlCase):
         self.assertFalse(self.ctl.status()['offered'])
         with self.assertRaises(tcweb.CtlError):
             self.ctl.choose('admin')
+
+    def test_the_pick_is_logged_with_the_profile_only(self):
+        lines = []
+        with mock.patch.object(ctl_mod, 'log', lines.append):
+            self.ctl.choose('work')
+            self.ctl.choose('personal')
+            self.ctl.choose('work', late=True)
+        picks = [line for line in lines if line.startswith('the start page')]
+        self.assertEqual(picks, ['the start page chose work', 'the start page chose personal',
+                                     'the start page chose work (late)'])
+        for line in picks:          # no person, site, device, address or session in it
+            self.assertNotRegex(line, r'@|thinclient-|https?:|\d|' + SID)
+        # only the kind: whatever else the choice could ever hold is logged as "other"
+        self.assertEqual([ctl_mod.pick_kind(k) for k in ('work', 'personal')], ['work', 'personal'])
+        for other in ('ana@example.com', 'www.example.org', 'Ana Example', '', None):
+            self.assertEqual(ctl_mod.pick_kind(other), 'other')
 
     def test_every_kiosk_start_asks_for_the_offer_again(self):
         sign = Path(self.ctl.offer_sign)
