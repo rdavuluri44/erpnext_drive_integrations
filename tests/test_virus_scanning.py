@@ -212,6 +212,16 @@ class ChatModule(Fixture):
     def test_no_scan_without_the_setting(self):
         self.assertEqual(sorted(self.rules({})), ['check_event_allowed', 'on_create_room'])
 
+    def test_only_pictures_are_kept_here_once_files_go_to_drive(self):
+        for scan in ({}, {'virus_scan': {'host': '127.0.0.1', 'port': self.clamd.port, 'timeout': 5}}):
+            ask = self.rules({'files_only_in_drive': True, **scan})['check_media_file_for_spam']
+            info = types.SimpleNamespace(thumbnail=None, server_name=None)
+            said = lambda content: asyncio.run(ask(types.SimpleNamespace(path=str(self.file(content))), info))  # noqa: E731
+            for picture in (b'\x89PNG\r\n\x1a\n..', b'\xff\xd8\xff\xe0..', b'GIF89a..', b'RIFF....WEBP..'):
+                self.assertEqual(said(picture), 'NOT_SPAM', picture)
+            for other in (b'%PDF-1.7', b'OggS', b'RIFF....WAVE..', b'<svg>', b''):
+                self.assertEqual(said(other), 'M_FORBIDDEN', other)
+
     def test_the_switch(self):
         self.assertEqual(configure.VIRUS_SCAN_VALUES, ('on', 'off'))
         self.assertEqual(INPUTS['CI_CHAT_CONFIGURE_VIRUS_SCAN'], {'kind': 'setting', 'default': 'on'})

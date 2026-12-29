@@ -119,7 +119,7 @@ def fetch(project=None, path=None, start=None, version=None):
 
 
 @frappe.whitelist(methods=['POST'])
-def chat_link(room=None, project=None, path=None, always_latest=None, request_id=None):
+def chat_link(room=None, project=None, path=None, always_latest=None, request_id=None, people=None):
     """A file of a project's Drive space, sent in a chat room I am in. Answers {link, state: open, inside: true,
     room, room_name, file_name, size, sha256, type, image, valid_until, valid_text, always_latest, address,
     message}. `message` is the content to post in the room; `address` opens the file for a signed-in person who is
@@ -129,17 +129,18 @@ def chat_link(room=None, project=None, path=None, always_latest=None, request_id
     from erpnext_drive_integrations.custom_hr import request_log
     service.require_feature()
     service.crash.require_user()
-    content = {'room': room, 'project': project, 'path': path, 'always_latest': always_latest}
+    content = {'room': room, 'project': project, 'path': path, 'always_latest': always_latest, 'people': people}
     return request_log.once('file_link_chat_link', request_id, lambda: inside.chat_link(
         request_id=request_id, **content), content={k: str(v) for k, v in content.items() if v is not None})
 
 
 @frappe.whitelist(methods=['POST'])
-def chat_upload(room=None, name=None, always_latest=None, request_id=None):
+def chat_upload(room=None, name=None, always_latest=None, request_id=None, people=None):
     """A file from the phone, sent in a chat room I am in: a multipart request with the file in the part `file`.
     It is kept in the room's folder in Drive and answered as `chat_link`. Once per request ID (the same ID with
     another file is refused). Refusals: those of `chat_link` without the file's own, and file_needed, file_empty,
-    file_too_large, name_invalid, type_refused."""
+    file_too_large, name_invalid, type_refused, infected, not_scanned, person_unknown. `people` (a JSON list of chat names) names who may
+    open the file in a chat the business system is not in; it counts for nothing in a room it is in."""
     from erpnext_drive_integrations.custom_hr import request_log
     service.require_feature()
     service.crash.require_user()
@@ -147,8 +148,11 @@ def chat_upload(room=None, name=None, always_latest=None, request_id=None):
     try:
         content = {'room': str(room or ''), 'name': str(name or ''), 'sha256': taken[1], 'size': str(taken[2]),
                    'always_latest': str(always_latest or '')}
+        if people:
+            content['people'] = str(people)
         return request_log.once('file_link_chat_upload', request_id, lambda: inside.chat_upload(
-            room=room, name=name, always_latest=always_latest, request_id=request_id, taken=taken), content=content)
+            room=room, name=name, always_latest=always_latest, request_id=request_id, taken=taken, people=people),
+            content=content)
     finally:
         taken[0].close()
 

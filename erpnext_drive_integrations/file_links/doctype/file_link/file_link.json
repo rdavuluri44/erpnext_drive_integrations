@@ -35,6 +35,7 @@
   "inside_only",
   "chat_room",
   "chat_room_name",
+  "chat_people",
   "column_who",
   "made_by",
   "made_at",
@@ -154,6 +155,12 @@
    "fieldname": "chat_room_name",
    "fieldtype": "Data",
    "label": "The room's name when it was sent",
+   "read_only": 1
+  },
+  {
+   "fieldname": "chat_people",
+   "fieldtype": "Small Text",
+   "label": "The only people who may open it (a chat without the business system)",
    "read_only": 1
   },
   {

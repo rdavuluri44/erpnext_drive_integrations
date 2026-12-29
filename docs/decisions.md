@@ -4,6 +4,18 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Files sent in Chat on a computer go to Drive (owner, 4 December 2026; built 29 December 2026, P181, P73, P198)
+
+- **What:** every way to send a file in the chat screen puts it into Drive; the chat keeps a message with a link and draws the file from
+  there. **Why:** one place for files, one set of rights, no copies on the chat server.
+- **A chat the business system is not in:** the file is bound to the people the sender's app names, not to the room. **Alternatives:** the
+  bot in every private chat (it would read them); no files there; files on the chat server as before.
+- **Scanned before it is kept** and refused when infected or not checked: the chat server did that until now, and Drive's own scan comes later.
+- **The chat server's refusal of direct uploads** is a setting, off until every app sends files this way.
+- **State:** on no site yet. Three refusal sentences and how long a file opens in chat (30 days for now) are not agreed.
+- **Where:** guide `docs/guides/files-and-links.md`; `integrations/chat/web-module/files.js`; `erpnext_drive_integrations/file_links/inside.py`;
+  `integrations/chat/configure.py`; register CHAT-18. AI-assisted by Claude Code.
+
 ### "Auto fit row height" shows the whole text of merged cells (owner, 29 December 2026, P198)
 
 - **What:** for text that is wrapped in cells merged across columns, ONLYOFFICE's own command now gives the row the height of the whole text, in

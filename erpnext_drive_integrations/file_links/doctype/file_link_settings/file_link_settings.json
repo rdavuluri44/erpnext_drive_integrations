@@ -36,6 +36,8 @@
   "links_per_person_day",
   "max_file_mb",
   "fetches_per_person_hour",
+  "previews_per_person_hour",
+  "chat_link_days",
   "chat_files_per_person_day",
   "chat_upload_mb",
   "part_file_mb",
@@ -177,6 +179,22 @@
    "label": "Files one signed-in person opens through the business system in an hour",
    "default": "120",
    "reqd": 1
+  },
+  {
+   "fieldname": "previews_per_person_hour",
+   "fieldtype": "Int",
+   "label": "Small pictures of chat files one person is shown in an hour",
+   "default": "600",
+   "reqd": 1,
+   "description": "10 to 10000; default 600."
+  },
+  {
+   "fieldname": "chat_link_days",
+   "fieldtype": "Int",
+   "label": "Days a file sent in chat opens there",
+   "default": "30",
+   "reqd": 1,
+   "description": "1 to 3650; default 30. The file itself stays in Drive."
   },
   {
    "fieldname": "chat_files_per_person_day",
