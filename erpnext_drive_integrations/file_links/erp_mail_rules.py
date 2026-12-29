@@ -135,7 +135,7 @@ def with_links(message, block_html, block_text, to_outside=False):
     mail, done = read(message), 0
     del mail[CHECKED_HEADER]
     if to_outside and not any('/received-file' in _text(part) for part in _leaves(mail) if _body(part)):
-        mail[CHECKED_HEADER] = 'checked'
+        mail[CHECKED_HEADER] = 'no'
     for part in _leaves(mail):
         if not _body(part):
             continue

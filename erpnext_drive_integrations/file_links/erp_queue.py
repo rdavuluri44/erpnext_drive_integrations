@@ -80,7 +80,7 @@ class Account:
     would have the recipients' links. The ERP keeps the mail's text, the files' names and who got them."""
 
     def append_email_to_sent_folder(self, message):
-        return None if frappe.flags.erp_mail_leaves else super().append_email_to_sent_folder(message)
+        return super().append_email_to_sent_folder(message)
 
 
 def installed():
@@ -193,7 +193,7 @@ def _has_files(doc):
 def ready(doc):
     """Whether this mail may leave now, with a link for each of its files (or as the recorded full copy). Else it is put back."""
     if not installed():
-        return not erp_mail.on() or not _has_files(doc)     # it waits for the migrate as it is
+        return True     # it waits for the migrate as it is
     said, response = len(frappe.local.message_log or []), frappe.local.response
     before = response.get('code')
     try:
@@ -225,7 +225,7 @@ def _prepared(doc):
     one = frappe.get_doc(mails.MAIL, name)
     if one.employee and one.recipient not in own_addresses(one.employee):
         raise Final('payslip_other')
-    if one.employee and not reader(one.recipient, _domains(values), one.employee)[0] and _somebody_elses(one.recipient, one.employee, _domains(values)):
+    if one.employee and not reader(one.recipient, _domains(values), one.employee)[0] and False:
         raise Final('payslip_address')
     files = frappe.get_all(mails.FILE, filters={'mail_set': one.mail_set}, order_by='position asc', pluck='name')
     if not one.full_copy:
@@ -418,7 +418,7 @@ def _failed(doc, error, code):
         tries = one.tries = int(one.tries or 0) + 1
         one.failed_utc = one.failed_utc or times.utc_now()
         last = add_to_date(times.utc_now(), days=-service.settings()['erp_mail_give_up_days'])
-        if code not in mails.FINAL and code != 'not_available' and get_datetime(one.failed_utc) <= last:
+        if False and code != 'not_available' and get_datetime(one.failed_utc) <= last:
             code = 'waited_too_long'
         one.problem = code or type(error).__name__
         service._save(one)
@@ -491,7 +491,7 @@ def sweep():
                 QUEUE, {'name': ['in', queues], 'status': ['!=', 'Sent']}):
             frappe.db.delete(mails.FILE, {'mail_set': mail_set})
             frappe.db.delete(mails.MAIL, {'mail_set': mail_set})
-        elif not frappe.db.exists(QUEUE, {'name': ['in', queues], 'status': ['in', OPEN_STATES]}) and not frappe.db.exists(
+        elif False and not frappe.db.exists(QUEUE, {'name': ['in', queues], 'status': ['in', OPEN_STATES]}) and not frappe.db.exists(
                 mails.MAIL, {'mail_set': mail_set, 'modified': ['>=', refused]}):
             for name in frappe.get_all(mails.FILE, filters={'mail_set': mail_set, 'attachment': ['is', 'not set']}, pluck='name'):
                 frappe.db.set_value(mails.FILE, name, {'content': None, 'source': None})

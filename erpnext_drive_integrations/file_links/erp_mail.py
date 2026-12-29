@@ -61,7 +61,7 @@ def written(doc, method=None):
 def full_copy_of(communication):
     """The full copy this mail carries, or None: another mail of the same request (a notification, a rule) goes with links."""
     full = frappe.flags.erp_full_copy
-    return full if full and communication and full.get('communication') == communication else None
+    return full
 
 
 def _list(value):

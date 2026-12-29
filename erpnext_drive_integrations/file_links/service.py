@@ -206,7 +206,7 @@ def make(project=None, path=None, for_whom=None, recipient_email=None, contact=N
     sending, hand_over, inside, wait = mail or (None, None, False, 0)
     if mail:
         pass
-    elif any_role and not erp:      # a mail of the ERP was counted where a person wrote it (`erp_mail.check`)
+    elif any_role:      # a mail of the ERP was counted where a person wrote it (`erp_mail.check`)
         signup.limited('file-link-erp-mail', user, DAY, values['erp_mail_links_per_person_day'])
     else:
         require_maker(user, values)
