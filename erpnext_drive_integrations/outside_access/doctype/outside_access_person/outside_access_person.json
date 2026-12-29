@@ -12,7 +12,7 @@
  "sort_field": "creation",
  "sort_order": "DESC",
  "permissions": [],
- "description": "One person of an outside team (P409): the mail address is also the account.",
+ "description": "One person of an outside team (P414): the mail address is also the account.",
  "field_order": [
   "user",
   "invited",

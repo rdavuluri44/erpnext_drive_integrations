@@ -11,7 +11,7 @@ def new_central_user(doc, method=None):
 def ensure_user(email,info,claims):
  from .outside_signin import claimed
  from .sso import is_approved
- outside = claimed(claims)       # P409: checked in sso.callback; such an account is made by outside_access, never here
+ outside = claimed(claims)       # P414: checked in sso.callback; such an account is made by outside_access, never here
  if (not (is_approved(claims) or outside) or info.get('email_verified') is not True
      or info.get('sub')!=claims.get('sub') or str(info.get('email','')).lower()!=email):
   raise frappe.AuthenticationError('This identity is not approved')

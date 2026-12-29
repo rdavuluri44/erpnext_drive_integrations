@@ -110,7 +110,7 @@ def administrator(user):
 
 
 def outside_reader(row):
-    """An outside reader whose period runs now (P409, integrations/authentik/outside-reader): they have a browser and nothing of ours. As
+    """An outside reader whose period runs now (P414, integrations/authentik/outside-reader): they have a browser and nothing of ours. As
     `outside` and `state_of` there: the group alone is nothing, and what cannot be read is no."""
     import time
     try:

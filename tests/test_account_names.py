@@ -1,4 +1,4 @@
-"""The name of an account (P409; owner, 28 December 2026): HR's name for an employee, the mail address for everybody else.
+"""The name of an account (P198; owner, 28 December 2026): HR's name for an employee, the mail address for everybody else.
 
 These checks fail if somebody types a name into an account; if an account without a staff record shows anything but its mail address; if a
 correction by HR does not reach the account; or if an ordinary save of an account is refused.

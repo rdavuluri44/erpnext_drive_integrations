@@ -1,4 +1,4 @@
-"""An attachment as pictures, page by page (P409): the file itself never leaves the server, and the reader's mail address lies faint over
+"""An attachment as pictures, page by page (P414): the file itself never leaves the server, and the reader's mail address lies faint over
 every page. A picture on a screen can still be photographed; the address then says whose screen it was.
 """
 import io

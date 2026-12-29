@@ -1142,7 +1142,7 @@ Made against: v16.60.2 (`2df0425`).
 - **Tests:** `tests/test_site_locale.py`.
 - **Workaround to retire:** no.
 
-### FRAPPE-OUTSIDE-READERS An account that opens a few calls and nothing else; the name of an account (P409)
+### FRAPPE-OUTSIDE-READERS An account that opens a few calls and nothing else; the name of an account (P414, P198)
 
 - **What:** the last check of who is calling (`custom_hr/administrators.py`, `check_request`, in `auth_hooks`) refuses every address but ours for an outside reader; `has_permission` and `permission_query_conditions` for
   `*` give such an account no record and no row; `get_shared` and `get_shared_doctypes` of `frappe/share.py` answer "none" for it (replaced in the running process,
@@ -1162,7 +1162,7 @@ Made against: v16.60.2 (`2df0425`).
   set to the sources of the new versions.
 - **Tests:** `tests/test_outside_access.py`, `tests/test_account_names.py`.
 
-### ERPNEXT-OUTSIDE-READERS Fields and project of ten kinds of records are read directly (P409)
+### ERPNEXT-OUTSIDE-READERS Fields and project of ten kinds of records are read directly (P414)
 
 - **What:** Sales Order, Purchase Order, Sales Invoice, Purchase Invoice, Payment Entry, Purchase Receipt, Delivery Note, their lines, Payment Entry Reference and
   GL Entry are read by SQL with the field names of `outside_access/rules.py`; whose project a line has: its own, else that of the record.
@@ -2926,7 +2926,7 @@ every authentik upgrade.**
 
 ### AUTHENTIK-26 Outside readers: an own way in, for a time, to the ERP only
 
-- **What and why:** auditors read in the business system with a passkey of their own laptop, which nobody else may use (owner, 28 December 2026; P409). `integrations/authentik/outside-reader/outside_reader.py` makes a group,
+- **What and why:** auditors read in the business system with a passkey of their own laptop, which nobody else may use (owner, 28 December 2026; P414). `integrations/authentik/outside-reader/outside_reader.py` makes a group,
   two flows with their stages and policies, a redirect step right after the name in the ordinary sign-in flow, a policy on every authorization flow, a policy in the place of the staff group on the ERP's applications, a claim and the
   application `outside-reader-commands`. Every other application without a staff group gets a plain rule "not this group" (mode "all") and a policy with its text. Live objects, with a receipt, a rollback and `everybody_out`. The browser block has an optional setting `outside_readers`.
 - **Relies on (2026.8.7):** the redirect stage's mode `flow` with `keep_context` handing on `pending_user` and the address to go back to; `authentication: require_redirect`; `ReevaluateMarker` dropping a step whose

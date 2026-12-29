@@ -1,6 +1,6 @@
 # Full rights in the sign-in service only for a while, against the real authentik release we pin (P198, P28): the account, the signed
 # approval, the passkey, the fixed end of the session (working on, a changed session, a second sign-in, a restart, the clock), the
-# clean-up, the server's command and the move with its way back. Then the outside readers (P409) and the page that asks for the passkey at once, on the same one. Everything on the runner. Read-only, nothing private.
+# clean-up, the server's command and the move with its way back. Then the outside readers (P414) and the page that asks for the passkey at once, on the same one. Everything on the runner. Read-only, nothing private.
 name: Real authentik
 on:
   workflow_dispatch:      # by hand, when the path filters below skip a commit
@@ -54,7 +54,7 @@ jobs:
           for _ in $(seq 60); do docker exec server ak healthcheck >/dev/null 2>&1 && break; sleep 5; done
           docker exec server ak shell -c "PART = 2; exec(open('/full-rights/test_native.py').read())" > part2.txt 2>&1 || true
           grep -v '^{' part2.txt; grep -q '^NATIVE_OK' part2.txt
-      - name: Outside readers, the link, the passkey, the ERP only, the end (P409)
+      - name: Outside readers, the link, the passkey, the ERP only, the end (P414)
         if: ${{ !cancelled() }}
         run: |
           docker exec server ak shell -c "exec(open('/outside-reader/test_native.py').read())" > outside.txt 2>&1 || true

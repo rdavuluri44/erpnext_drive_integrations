@@ -801,7 +801,7 @@ def view(ask=True):
 
 
 def full_name(user):
-    """As shown in our lists and messages: the staff record's name, else the mail address (P409; owner, 28 December 2026)."""
+    """As shown in our lists and messages: the staff record's name, else the mail address (P198; owner, 28 December 2026)."""
     from erpnext_drive_integrations.custom_hr import account_names
     return account_names.shown(user)
 

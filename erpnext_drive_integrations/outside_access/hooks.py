@@ -1,4 +1,4 @@
-"""Reading for people from outside (P409): hook fragment. The app's root hooks.py loads it always, whatever features a site switches off:
+"""Reading for people from outside (P414): hook fragment. The app's root hooks.py loads it always, whatever features a site switches off:
 the door that keeps such an account to its few calls must never be missing while the account exists."""
 # door.py asks guards.py, and keeps a fault there from stopping the company.
 G = 'erpnext_drive_integrations.outside_access.door.'

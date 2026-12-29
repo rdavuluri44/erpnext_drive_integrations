@@ -23,7 +23,7 @@ class PasskeyProviders(unittest.TestCase):
         self.assertTrue(all(p["name"].strip() for p in providers))
 
     def test_a_laptops_own_key_is_only_for_outside_readers(self):
-        """P409. The marks are from the published list named in the file."""
+        """P414. The marks are from the published list named in the file."""
         hello = {"08987058-cadc-4b81-b6e1-30de50dcbe96", "9ddd1817-af5a-4672-a2b9-3e3dd95000a9", "6028b017-b1d4-4c02-b4b3-afcdafc96bb2"}
         outside = {p["aaguid"] for p in json.loads(SETTING.read_text())["outside_readers"]}
         self.assertEqual(outside, hello | {"fbfc3007-154e-4ecc-8c0b-6e020557d7bd", "dd4ec289-e01d-41c9-bb89-70fa845d4bf2", "adce0002-35bc-c60a-648b-0b25f1f05503"})

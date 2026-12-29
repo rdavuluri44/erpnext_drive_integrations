@@ -1,4 +1,4 @@
-"""Between Frappe and guards.py (P409): a fault in our own code must not stop the company.
+"""Between Frappe and guards.py (P414): a fault in our own code must not stop the company.
 
 Everything Frappe asks about an outside reader comes through here. A refusal goes on as it is. Any other error, also one while guards.py is loaded,
 is written in the error log and told in the alert inbox, once an hour; then only accounts are refused that are known as outside readers or
@@ -64,12 +64,12 @@ def _tell(name, error):
         return
     frappe.local.outside_told = True
     try:
-        if not frappe.cache.set(frappe.cache.make_key('p409:door-broken'), 1, ex=3600, nx=True):
+        if not frappe.cache.set(frappe.cache.make_key('p414:door-broken'), 1, ex=3600, nx=True):
             return
         what = f'{name}: {type(error).__name__}'
-        frappe.log_error(title='P409: the door for outside readers has a fault; the staff goes on working, outside readers are refused', message=frappe.get_traceback())
+        frappe.log_error(title='P414: the door for outside readers has a fault; the staff goes on working, outside readers are refused', message=frappe.get_traceback())
         frappe.enqueue('erpnext_drive_integrations.custom_hr.app_settings.alert', queue='short', key='outside-door-broken',
-                       title='P409: the door for outside readers has a fault', detail=what, severity='critical', enqueue_after_commit=False)
+                       title='P414: the door for outside readers has a fault', detail=what, severity='critical', enqueue_after_commit=False)
     except Exception:  # noqa: BLE001 - the staff goes on all the same
         pass
 

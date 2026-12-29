@@ -1,4 +1,4 @@
-"""Who is an outside reader, and until when (P409). The one answer for the ERP and for the sign-in (portal/sso.py, portal/browser_block.py).
+"""Who is an outside reader, and until when (P414). The one answer for the ERP and for the sign-in (portal/sso.py, portal/browser_block.py).
 
 An account that was once made for this stays an outside reader until an administrator releases it (service.release): after the end it still answers here, with `runs` False. So an
 account whose period is over never turns into an ordinary one. The end counts by the real clock at each request, whether or not a job ran.
@@ -9,7 +9,7 @@ import frappe
 
 from erpnext_drive_integrations.outside_access import rules
 
-CACHE = 'p409:outside-readers'
+CACHE = 'p414:outside-readers'
 CACHE_SECONDS = 60
 
 
@@ -92,7 +92,7 @@ def let_on(user):
         return False
     if not getattr(frappe.local, 'outside_unread', False):
         frappe.local.outside_unread = True
-        frappe.log_error(title='P409: the record of outside accesses cannot be read; the staff goes on working, outside readers are refused')
+        frappe.log_error(title='P414: the record of outside accesses cannot be read; the staff goes on working, outside readers are refused')
     return True
 
 

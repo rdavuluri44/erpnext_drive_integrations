@@ -199,7 +199,7 @@ def refuses(way, user):
     """Whether this sign-in needs a proof first: an ordinary browser, a phone's too."""
     if way == APPLE:
         return blocked(user) and not apple_open(apple_kind())
-    if way == BROWSER and blocked(user) and outside_signin.reads_now(user):       # P409: they have a browser and nothing of ours
+    if way == BROWSER and blocked(user) and outside_signin.reads_now(user):       # P414: they have a browser and nothing of ours
         return False
     return way in ((BROWSER, PHONE_BROWSER, APP, APP_ELSEWHERE) if sso.phone_key_only() else (BROWSER, PHONE_BROWSER)) and blocked(user)
 

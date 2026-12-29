@@ -82,7 +82,7 @@ a page there and a guide disagree, the guide holds.
 | [Identical files in Drive](drive-identical-files.md) | A monthly count of the space identical files take, with an alert at 10 GB; and what the mail server keeps once (P397: built, nothing released) |
 | [The record of administrators](admin-record.md) | What administrators do is written down where they cannot change it; the owner's weekly report (P398: built, nothing released) |
 | [The archive for old files](file-archive.md) | Files older than three years go to slow storage and leave their entry; all kinds off by default (P397: built, nothing released) |
-| [Reading for people from outside](outside-access.md) | An auditor or inspector reads chosen projects for a time; and whose name an account shows (P409: the server is built, no words agreed, nothing released) |
+| [Reading for people from outside](outside-access.md) | An auditor or inspector reads chosen projects for a time; and whose name an account shows (P414, P198: the server is built, no words agreed, nothing released) |
 
 **Files, approvals and contacts (planned, 4 December 2026)**
 

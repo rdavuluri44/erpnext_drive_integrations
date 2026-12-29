@@ -9,7 +9,7 @@ text and the blueprint stores literal lists, so this tool rewrites those copies:
   * invite-recovery/install_native.py   allowed
   * configuration.json                  webauthn_allowed_device_types, and the
                                         embedded copies of native_recovery.py
-  * outside-reader/outside_reader.py    ALLOWED_AAGUIDS, from the list `outside_readers` (P409): Windows Hello
+  * outside-reader/outside_reader.py    ALLOWED_AAGUIDS, from the list `outside_readers` (P414): Windows Hello
                                         stands only there, never in the list for everybody; and
                                         PHONE_AAGUIDS, from `outside_readers_phones` (P415)
 

@@ -1,4 +1,4 @@
-"""Outside readers at the sign-in service (P409): the calls that let them in and out there, and the check of their sign-in here.
+"""Outside readers at the sign-in service (P414): the calls that let them in and out there, and the check of their sign-in here.
 
 Who is one, and until when, is the ERP's record (`outside_access/readers.py`). `outside_access` calls `admit`, `invite`, `dismiss`, `state` and
 `tidy`; the sign-in service (integrations/authentik/outside-reader/outside_reader.py) keeps the period on the account and refuses by its own

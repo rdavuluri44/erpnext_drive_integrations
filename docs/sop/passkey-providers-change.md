@@ -11,7 +11,7 @@ Password Manager and Chrome on Mac (owner, 25 November 2026, P79). Anything else
 that report no identity. The list exists in several places the sign-in service needs, so a change made by hand in
 one place leaves the others behind.
 
-**Outside readers have a list of their own** (`outside_readers` in the same file, 28 December 2026, P409): Windows Hello, Apple Passwords, Chrome on Mac. It holds only in their own two flows
+**Outside readers have a list of their own** (`outside_readers` in the same file, 28 December 2026, P414): Windows Hello, Apple Passwords, Chrome on Mac. It holds only in their own two flows
 ([guide](../guides/sign-in.md#outside-readers)). Never copy a mark from it into the list for everybody. A change there goes the same way; in step 4 apply `outside-reader/outside_reader.py`.
 
 ## Who

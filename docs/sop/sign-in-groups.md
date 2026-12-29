@@ -35,7 +35,7 @@ exact.
    app"): every person who signs in from an Apple device, until the Apple version of the app exists. Its members
    keep an extra tablet session, because Apple Passwords keys cannot be tied to one device. Add a person when they
    start on an Apple device; remove them when they move to the Android app.
-6. **Outside Readers** (P409): never add or remove anybody by hand. The business system does it at the approval and at the end; an account put in by hand gets nothing and is taken out within the hour. When an outside
+6. **Outside Readers** (P414): never add or remove anybody by hand. The business system does it at the approval and at the end; an account put in by hand gets nothing and is taken out within the hour. When an outside
    reader becomes one of the staff, add them to the approved-user group as in step 1: that ends the outside access.
 7. **Unused-key grace days** are set per group by the admin (7 when not set) *(applies when P82 is built)*.
 

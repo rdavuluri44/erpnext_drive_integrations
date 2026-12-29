@@ -1,4 +1,4 @@
-# Outside readers: a passkey of their own laptop, for a time, for the ERP only (P409)
+# Outside readers: a passkey of their own laptop, for a time, for the ERP only (P414)
 
 For auditors and others from outside whom the ERP lets read for some days. How it is used is in the guide
 [sign-in](../../../docs/guides/sign-in.md#outside-readers); this page is for the person who runs the sign-in service. Made with AI assistance.

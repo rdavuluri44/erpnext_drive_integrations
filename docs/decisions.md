@@ -265,7 +265,7 @@ discussion that led to a decision is not repeated here.
 - **Way back:** if an update changes ONLYOFFICE's code, the correction stays out by itself, the start log says so, and the editor works as they made it.
 - **Where:** guide `docs/guides/office-editor.md`; `integrations/onlyoffice/patch_sdkjs.py`; register OFFICE-14.
 
-### Nothing is shared with a reader from outside (design, 29 December 2026, P409)
+### Nothing is shared with a reader from outside (design, 29 December 2026, P414)
 
 - **What:** for people from outside the second layer behind the door also answers "none" when Frappe or an app asks for shared records, for every
   kind of record, today's and later ones. **Why:** in Frappe a share outweighs the other rules, and a share with everybody means the company.
@@ -347,7 +347,7 @@ discussion that led to a decision is not repeated here.
 - **Where:** guide `docs/guides/thin-client-personal.md`, 4 and 5; SOP `docs/sop/thin-client-personal.md`, 2; code `thinclient_sessions/rules.py`
   (`office_windows`, `windows_for`), `free_time.py`; tests `tests/test_thinclient_sessions.py` (`FreeTime`, `CompanyHolidays`).
 
-### People from outside read chosen projects, for a time, in a browser (owner, 28 December 2026, P409)
+### People from outside read chosen projects, for a time, in a browser (owner, 28 December 2026, P414)
 
 - **Reading only, for a period and for chosen projects** (owner: "we may have to give 'read-only' access for specific 'period' and for specific 'projects'"; "we cant' have them install mobile app and install a key on their phones"; "we may
   have to let them use browser access for this"). Six calls of ours are open to such an account, everything else is refused, also what a later app brings. Alternative: a role with read rights on ERPNext's own screens; dropped, because its
@@ -364,7 +364,7 @@ discussion that led to a decision is not repeated here.
 - **State:** built without screens; the words are not agreed, so nobody can ask for an access. Not tried on a real site with a real sign-in service.
 - **Where:** guide `docs/guides/outside-access.md`, `docs/guides/sign-in.md`; SOP `docs/sop/outside-access.md`; code `outside_access/`, `portal/outside_signin.py`, `integrations/authentik/outside-reader/`.
 
-### The name of an account is HR's, or the mail address (owner, 28 December 2026, P409)
+### The name of an account is HR's, or the mail address (owner, 28 December 2026, P198)
 
 - **Decided (owner):** "hr will record the legal name in the records and it doesn't change even by the employee himself"; "for non-employee users, email is the only details we need and we dont allow him to name himself or change the same".
 - Replaces: the name with the sign-in name beside it, "Ravi Kumar (ravi@...)" (27 December 2026).

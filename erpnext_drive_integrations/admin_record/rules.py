@@ -684,7 +684,7 @@ SAID = {
     'notice_content_setup': (SIGN_IN, '{by} changed the sign-in service: {name}.'),
     'notice_content_secret': (SIGN_IN, '{by} looked at or renewed a secret key of the sign-in service.'),
     'line_full_rights_ended': (SIGN_IN, "{name}'s full rights have ended. {changes}{open}"),
-    # P409: proposed on 28 December 2026 and not agreed; no such access can be asked for before they are (outside_access/texts.py).
+    # P414: proposed on 28 December 2026 and not agreed; no such access can be asked for before they are (outside_access/texts.py).
     'line_outside_in': (OUTSIDE, '{firm} ({count} people) reads projects {projects} until {last}. Asked by {asked}, confirmed by {confirmed}, approved by {approved}.'),
     'line_outside_out': (OUTSIDE, '{firm}: ended. {opened} records opened.'),
     'line_late': (NOT_COMPLETE, 'The record of {day} was closed more than a day late.'),

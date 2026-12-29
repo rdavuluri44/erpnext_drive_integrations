@@ -1,4 +1,4 @@
-"""The calls of the outside access (P409).
+"""The calls of the outside access (P414).
 
 For the outside reader, and the only ones open to such an account (guards.CALLS): `mine`, `still`, `records`, `totals`, `record`, `ledger`,
 `attachment`, and for their own notes `notes`, `note_keep`, `note_drop`. No call gives a file, a print or a table (owner, 29 December 2026). Each takes the access from the session, never from the caller, and writes down what was opened.

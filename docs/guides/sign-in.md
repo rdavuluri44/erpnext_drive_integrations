@@ -422,7 +422,7 @@ In code: `integrations/authentik/signin-page/`; `portal/sso.py`: `signin_way`, `
 
 <a id="outside-readers"></a>
 
-### Outside readers (P409)
+### Outside readers (P414)
 
 An auditor or a client's inspector reads in the business system for some days, with the passkey of their own laptop. This part is the sign-in; who asks, confirms and
 approves, and what they may read, is the business system's own part. Its guide: [outside access](outside-access.md). **State:** built; tried with stand-ins and on a real authentik with a passkey made in software, not with a real laptop; not released, texts not agreed.

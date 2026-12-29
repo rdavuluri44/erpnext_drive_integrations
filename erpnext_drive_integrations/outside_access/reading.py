@@ -1,4 +1,4 @@
-"""What an outside reader gets to see (P409): lists, one record, the ledger and attachments, always for the projects of the access.
+"""What an outside reader gets to see (P414): lists, one record, the ledger and attachments, always for the projects of the access.
 
 Nothing here asks Frappe's rights: such an account has none. The limit stands in the question to the database itself, in one place each:
 

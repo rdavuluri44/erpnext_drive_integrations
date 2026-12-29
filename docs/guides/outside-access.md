@@ -1,4 +1,4 @@
-# Reading for people from outside: auditors, accountants, inspectors (P409)
+# Reading for people from outside: auditors, accountants, inspectors (P414)
 
 **State:** the ERP's side is proven on the sources, not yet on the test site; its screens are being built. The words (`outside_access/texts.py`) are in
 use as proposed; the owner reviews them later (29 December 2026). An access still needs the head's yes and an administrator's, and lasts its period.

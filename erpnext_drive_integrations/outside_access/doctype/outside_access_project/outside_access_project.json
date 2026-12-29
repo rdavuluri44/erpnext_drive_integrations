@@ -12,7 +12,7 @@
  "sort_field": "creation",
  "sort_order": "DESC",
  "permissions": [],
- "description": "A project an outside team may read (P409).",
+ "description": "A project an outside team may read (P414).",
  "field_order": [
   "project"
  ],

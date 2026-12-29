@@ -1,4 +1,4 @@
-"""Outside readers on a REAL authentik of the release we run (P409). Only on a throwaway one: it makes accounts, flows and applications.
+"""Outside readers on a REAL authentik of the release we run (P414). Only on a throwaway one: it makes accounts, flows and applications.
 
     OUTSIDE_READER_THROWAWAY=yes ak shell -c "exec(open('/outside-reader/test_native.py').read())"
 

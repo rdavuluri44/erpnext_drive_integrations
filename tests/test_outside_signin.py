@@ -1,4 +1,4 @@
-"""P409: outside readers at the ERP's side of the sign-in: the real `portal.outside_signin`, `portal.sso`, `portal.browser_block` and
+"""P414: outside readers at the ERP's side of the sign-in: the real `portal.outside_signin`, `portal.sso`, `portal.browser_block` and
 `outside_access.readers` on the fake site of `test_browser_block`, and the ERP's calls heard by the real text of the sign-in service's policy.
 
 These checks fail if an outside reader gets a session outside the period, on a phone, a thin client or in our own programs, with a token that says

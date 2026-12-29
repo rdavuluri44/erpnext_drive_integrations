@@ -599,7 +599,7 @@ class AnOwnerWhoIsNoAdministrator(AnHrHead):
 
 
 class AHeadOfADepartment(AnHrHead):
-    """The head says yes to a team from outside this way (P409, owner, 28 December 2026), and does nothing else here."""
+    """The head says yes to a team from outside this way (P414, owner, 28 December 2026), and does nothing else here."""
     ROLES, heads = ['Employee'], True
 
     def setUp(self):

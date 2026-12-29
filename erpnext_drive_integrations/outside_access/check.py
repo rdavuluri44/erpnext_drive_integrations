@@ -1,4 +1,4 @@
-"""For the test site, on the server: one outside reader tries every installed kind of record, with Frappe's real rights (P409).
+"""For the test site, on the server: one outside reader tries every installed kind of record, with Frappe's real rights (P414).
 
     bench --site <test site> execute erpnext_drive_integrations.outside_access.check.every_kind
 

@@ -473,7 +473,7 @@ def people():
 def check_request():
     """After Frappe signed the caller in (auth_hooks), whatever they came with: a paused administrator does nothing, and
     neither does an account that holds the administrator's role without being in the sealed record. First of all the door for
-    people from outside (P409): it refuses them everything but their few calls, and passes everybody else. A fault in it stops only them (door.py)."""
+    people from outside (P414): it refuses them everything but their few calls, and passes everybody else. A fault in it stops only them (door.py)."""
     from erpnext_drive_integrations.outside_access import door
     door.request()
     user = frappe.session.user

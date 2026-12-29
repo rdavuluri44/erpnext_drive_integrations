@@ -7,7 +7,7 @@
     {"name": "Google Password Manager", "aaguid": "ea9b8d66-4d01-1d21-3ce4-b6b48cb575d4"},
     {"name": "Chrome on Mac", "aaguid": "adce0002-35bc-c60a-648b-0b25f1f05503"}
   ],
-  "_outside_readers_note": "Only for members of the outside readers' group (P409, integrations/authentik/outside-reader): the keys of a laptop itself. Nobody else may use Windows Hello. Source of the marks: github.com/passkeydeveloper/passkey-authenticator-aaguids, aaguid.json at d6ec190a6127abfeeb51862755f4aefbc117c616 (16 December 2026), read on 28 December 2026.",
+  "_outside_readers_note": "Only for members of the outside readers' group (P414, integrations/authentik/outside-reader): the keys of a laptop itself. Nobody else may use Windows Hello. Source of the marks: github.com/passkeydeveloper/passkey-authenticator-aaguids, aaguid.json at d6ec190a6127abfeeb51862755f4aefbc117c616 (16 December 2026), read on 28 December 2026.",
   "outside_readers": [
     {"name": "Windows Hello", "aaguid": "08987058-cadc-4b81-b6e1-30de50dcbe96"},
     {"name": "Windows Hello", "aaguid": "9ddd1817-af5a-4672-a2b9-3e3dd95000a9"},

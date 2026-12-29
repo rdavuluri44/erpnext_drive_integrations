@@ -1,4 +1,4 @@
-"""The name of an account (P409; owner, 28 December 2026: "hr will record the legal name in the records and it doesn't change even by the
+"""The name of an account (P198; owner, 28 December 2026: "hr will record the legal name in the records and it doesn't change even by the
 employee himself. for non-employee users, email is the only details we need and we dont allow him to name himself or change the same").
 
 * **Shown** (`shown`: our lists, and the name on the screen): the name in the staff record, which HR writes; without one the mail address.

@@ -1,6 +1,6 @@
 # Letting an auditor or inspector read
 
-**Status:** draft, applies when built (P409) · **Owner of this SOP:** admin · **Last reviewed:** 28 December 2026
+**Status:** draft, applies when built (P414) · **Owner of this SOP:** admin · **Last reviewed:** 28 December 2026
 
 ## Purpose
 The system checks who asks, who approves, what is shown and when it ends. It cannot know whether a mail address really belongs to the person of the

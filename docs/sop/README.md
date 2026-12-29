@@ -231,7 +231,7 @@ private companion.
 | L5 | ERP attachments in Drive and links in ERP mail: switching on, listing record types, a file that does not open (P17, P20; owner, 4 Dec) | admin | at switch-on; a new record type; a reported file or mail | partly (server built, not yet on test) | [ERP attachments and mail links](erp-attachments-and-mail-links.md) | yes |
 | L6 | The archive for old files: the two stores and the key, switching a kind on, a file that does not come back, a lost store (P397) | admin, operator | set-up; an alert; every quarterly recovery check | draft, applies when released | [archive for old files](file-archive.md) | yes |
 | L7 | The record of administrators: the notice, the weekly report, a missing day (P398) | owner, operator | at the start; a new administrator; every Monday; an alarm | draft, applies when released | [record of administrators](admin-record.md) | yes |
-| L8 | Letting an auditor or inspector read: whose address it is, what they need, a lost laptop, stopping early (P409) | department, its head, admin | every audit or inspection | draft, applies when built | [outside access](outside-access.md) | yes |
+| L8 | Letting an auditor or inspector read: whose address it is, what they need, a lost laptop, stopping early (P414) | department, its head, admin | every audit or inspection | draft, applies when built | [outside access](outside-access.md) | yes |
 
 ### M. Office phone system (P167)
 

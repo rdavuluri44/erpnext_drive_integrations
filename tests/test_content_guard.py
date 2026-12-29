@@ -93,7 +93,7 @@ class Site(OwnerSite):
             self.addCleanup(patch.stop)
 
     def staff(self, user, name):
-        """HR's record, from which every name in our messages comes (P409)."""
+        """HR's record, from which every name in our messages comes (P198)."""
         self.world.committed['Employee'][f'EMP-{user}'] = {'user_id': user, 'status': 'Active', 'employee_name': name}
 
     def client_call(self, method, path, data=None):

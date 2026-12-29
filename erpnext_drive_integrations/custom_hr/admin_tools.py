@@ -82,7 +82,7 @@ def require_admin():
 
 
 def full_name(user):
-    """The person's full name: their Employee record's, else the account's mail address (P409); None when unknown."""
+    """The person's full name: their Employee record's, else the account's mail address (P198); None when unknown."""
     if not user:
         return None
     employee = frappe.db.get_value('Employee', {'user_id': user}, 'employee_name')

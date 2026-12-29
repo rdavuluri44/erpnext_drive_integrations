@@ -206,7 +206,7 @@ def callback(code, state):
     info = response.json()
     email = str(info.get("email", "")).lower()
     from . import browser_block, outside_signin, same_person
-    # P409: an outside reader is not approved for the workspace; the token says so in a claim of its own.
+    # P414: an outside reader is not approved for the workspace; the token says so in a claim of its own.
     if not (is_approved(claims) or outside_signin.claimed(claims)) or not email or info.get("sub") != claims["sub"]:
         raise frappe.AuthenticationError("This identity is not approved")
     same_person.refuse_acting(email, claims)       # an administrator acting as this person: nothing of it is stored

@@ -35,7 +35,7 @@ jobs:
           docker run -d --name erp --network site -v "$PWD:/src:ro" "$(python3 -c "import json;print(json.load(open('deployment/build-lock.json'))['python_image'])")" sleep infinity
       - name: Frappe, ERPNext, Frappe HR, the two apps for India and our app
         run: docker exec erp bash /src/tools/new_site/prepare.sh
-      - name: What a reader from outside may see (P409), over the sources of all these apps
+      - name: What a reader from outside may see (P414), over the sources of all these apps
         run: |
           docker exec -w /src -e PYTHONDONTWRITEBYTECODE=1 erp bash -c '
             export OUTSIDE_APPS=$(ls -d /bench/apps/*/ | grep -v erpnext_drive_integrations | paste -sd:)

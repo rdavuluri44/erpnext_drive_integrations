@@ -16,7 +16,7 @@ While the switch is on (kept on the group `browser-block-everybody` here, writte
 | any browser, for a while | a pass of at most 24 hours, noted on the person |
 | a member of the Apple group on an iPhone or iPad, or on a Mac, while the owner's switch for it is on | their Apple Passwords key (the app-keys rule, P173, class `apple`), the group as it is now (`apple_group`), and **what the browser says it runs on: no proof**. Each login is in the event log (`browser_block`, result `apple`) |
 | an account in `exempt`, never an administrator's | the profile |
-| an outside reader, only while their period runs (P409; setting `outside_readers`, off by default) | the account's type, group and period, and no staff group: [outside-reader](../outside-reader/README.md) |
+| an outside reader, only while their period runs (P414; setting `outside_readers`, off by default) | the account's type, group and period, and no staff group: [outside-reader](../outside-reader/README.md) |
 
 It is looked at twice: at the end of every sign-in, and each time an application asks for a sign-in with a session that is already there. A session
 made behind a gate works only behind that gate.

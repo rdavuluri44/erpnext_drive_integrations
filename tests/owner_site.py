@@ -312,7 +312,7 @@ class Each:
 
 class Connection(types.SimpleNamespace):
     def table_exists(self, doctype):
-        return not doctype.startswith('Outside Access')      # P409: a site without outside readers
+        return not doctype.startswith('Outside Access')      # P414: a site without outside readers
 
     @property
     def _disable_transaction_control(self):

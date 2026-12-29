@@ -584,7 +584,7 @@ METHOD_KINDS = {
     'custom_hr.personal_api.message_decide': SIGNAL_ONLY,
     'custom_hr.personal_api.owner_role_set': SIGNAL_ONLY,
     'custom_hr.full_rights_api.owner_full_rights_decide': SIGNAL_ONLY,   # as the line above
-    # Outside readers (P409): a new link and letting an account go count now, never later.
+    # Outside readers (P414): a new link and letting an account go count now, never later.
     'outside_access.api.invite_again': SIGNAL_ONLY,
     'outside_access.api.release': SIGNAL_ONLY,
     'custom_hr.api.hr_employee_relink': SIGNAL_ONLY,  # who a staff record belongs to: only with signal, no setting

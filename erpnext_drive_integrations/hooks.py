@@ -32,7 +32,7 @@ _OFF_UNLESS_ON = ("file_links", "outside_chat")
 
 def _feature_enabled(name, configured):
     """cloud_features switch for one feature; `custom_hr` was called `field` before, and that key still counts.
-    A feature in `_OFF_UNLESS_ON` loads only when its switch is true. What closes the ERP to people from outside (P409) has no switch."""
+    A feature in `_OFF_UNLESS_ON` loads only when its switch is true. What closes the ERP to people from outside (P414) has no switch."""
     if name == "outside_access":
         return True
     if name in _OFF_UNLESS_ON:
@@ -72,7 +72,7 @@ for _feature in ("portal", "custom_hr", "onboarding", "drive_store", "chat_rooms
     website_route_rules.extend(getattr(_fragment, "website_route_rules", []))
     fixtures.extend(getattr(_fragment, "fixtures", []))
 
-# Nobody types a name into an account; a new one gets HR's name or the mail address (P409). The stored name of an account that exists stays.
+# Nobody types a name into an account; a new one gets HR's name or the mail address (P198). The stored name of an account that exists stays.
 _names = "erpnext_drive_integrations.custom_hr.account_names."
 doc_events["User"]["validate"].append(_names + "guard")
 doc_events.setdefault("Employee", {}).setdefault("on_update", []).append(_names + "follow")

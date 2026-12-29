@@ -328,7 +328,7 @@ SETTINGS = (
             'with their Apple passkey; no: it ends at once', owner_only=True, phone=False),
     Setting('browser_apple_mac', 'yes', 'yes_no', 'Apple group: browser on a Mac', 'until the Apple client is out; '
             'with their Apple passkey; no: it ends at once', owner_only=True, phone=False),
-    # P409 (owner, 28 December 2026): outside_access/; people from outside who may only read, for a time.
+    # P414 (owner, 28 December 2026): outside_access/; people from outside who may only read, for a time.
     Setting('outside_days', 30, 'number', 'Days an outside reader may read, when nothing else is chosen', 'an auditor or inspector who reads chosen projects; longer than the most needs a new request',
             1, 90, owner_only=True, phone=False),
     Setting('outside_days_most', 90, 'number', 'Most days one access for outside readers may last', 'a request for more is refused; a longer time needs a new yes',
