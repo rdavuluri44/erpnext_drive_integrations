@@ -6853,8 +6853,11 @@ own window and need nothing of ours (a notification question was seen working in
   there, with the keyboard. On the Desk's workspace (the Desk's and the Web app's dialogs) the box starts below the
   Desk's top row, as the Web window does: a Desk dialog left open while the Web app is in front shows nothing over
   the top row, and is in front again with the keyboard when the person goes back to the Desk (case 7 of the review
-  of 29 December 2026). The top row's height comes from the Desk's report when it shows the Web app (its row's
-  height in screen pixels: zoom and display scale included); before the first report in a start it is the row's 44
+  of 29 December 2026). The top row's height comes from the Desk's report (its row's height in screen pixels: zoom
+  and display scale included): with "Web" (`POST /web/show`), and without a show (`POST /web/top`, 29 December 2026:
+  once the row is drawn after the sign-in and whenever it changes, at most once a second; it never shows, hides or
+  starts the Web app, and a later show wins with its own number). At the session's end (the Desk's sign-out, a kiosk
+  start) the height goes back to the start height. Before the first report in a start it is the row's 44
   pixels times the browsers' display scale (`--force-device-scale-factor` in the browsers' flags, read by the same
   helper End uses; 1.0, said once in the log, when the flags cannot be read). Until 29 December 2026 it was 44 at
   every scale, and a Desk chooser opened before the first report covered part of the row at 1.25 and 1.5 (live
@@ -6877,9 +6880,9 @@ with a file input, a page that opens the chooser again and again, "Leave site?",
 
 **Known limits.** sway lets a person drag a floating window part way off the screen by its title; it is made to fit
 again the next time it, or a window of its program, gets the keyboard, or when the Web app is shown. The Desk's zoom
-(Ctrl plus) is inside its browser: before the Desk's first report in a start the window service does not know it, so a
-Desk chooser opened in a zoomed Desk then can stand over the lower part of the zoomed row until the Web app is shown
-(live case `zoomed`). The Desk reports again on a resize only while the Web app is shown. All sites of the Web app are one program: a
+(Ctrl plus) is inside its browser: the window service knows it from the Desk's report without a show (`/web/top`,
+live case `zoomed`). A Desk image without that report (and a thin client that answers it with 404) leaves the start
+height until the Web app is shown, as before 29 December 2026. All sites of the Web app are one program: a
 dialog of one site takes the keyboard back from another site's window until it is closed.
 
 **Setup checklist.** Nothing to set.

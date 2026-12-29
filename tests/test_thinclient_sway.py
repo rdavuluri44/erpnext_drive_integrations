@@ -731,6 +731,35 @@ class StartTop(unittest.TestCase):
             self.assertEqual(sway.area()[0], report, scale)
             self.assertGreaterEqual(self.placed_y(sway), report, scale)
 
+    def test_the_start_height_is_rounded_up_as_the_desk_rounds(self):
+        for scale, start in ((1.0, 44), (1.1, 49), (1.15, 51), (1.25, 55), (1.5, 66), (2.0, 88)):
+            self.assertEqual(tcwindow.start_top(scale), start, scale)
+            self.assertEqual(tcwindow.start_top(scale), math.ceil(round(44 * scale, 3)), scale)
+
+    def test_counter_check_the_old_start_height_fails_these_checks(self):
+        # The old code (44 at every scale) against the same checks: at 1.25 and 1.5 the start height and the dialog's
+        # place are wrong, so the checks above would fail on it.
+        with mock.patch.object(tcwindow, 'start_top', lambda scale: tcwindow.TOP_DEFAULT):
+            for scale, row in ((1.25, 55), (1.5, 66)):
+                sway = self.window(f"--force-device-scale-factor={scale}\n")
+                self.assertEqual(sway.top, tcwindow.TOP_DEFAULT, scale)
+                self.assertNotEqual(sway.top, row, scale)
+                self.assertNotEqual(self.placed_y(sway), row + (800 - row - 400) // 2, scale)
+                sway.top = tcwindow.TOP_DEFAULT
+                dialog = dict(view(9, DESK_PID), rect={'x': 340, 'y': 44, 'width': 600, 'height': 400})
+                self.fake.answers[tcwindow.GET_TREE] = tree(tiled=[view(5, DESK_PID, 'chrome-desk')],
+                                                            floating=[dialog])
+                self.assertLess(dialog['rect']['y'], row, scale)        # over the real row, and left there
+                self.assertIsNone(sway.keep_inside(9), scale)
+
+    def test_broken_bytes_in_the_flags_are_1_and_the_window_side_still_starts(self):
+        with open(self.flags, 'wb') as handle:
+            handle.write(b'--force-device-scale-factor=1.5 \xff\xfe\n')
+        sway = self.window()
+        self.assertEqual(sway.top, tcwindow.TOP_DEFAULT)
+        self.assertEqual(len(self.logged), 1)
+        self.assertIn('not UTF-8', self.logged[0])
+
     def test_a_scale_that_cannot_be_read_is_1_and_said_once(self):
         sway = self.window()                                            # no flags file
         self.assertEqual(sway.top, tcwindow.TOP_DEFAULT)
@@ -750,9 +779,9 @@ class StartTop(unittest.TestCase):
         self.assertEqual(noted, [])
 
     def test_a_zoomed_desk_is_known_only_from_its_report(self):
-        # The Desk zoomed (Ctrl +) before its first report: its row is taller than the start height, and nothing outside
-        # its browser can know by how much. A dialog opened then stands below the unzoomed row; the report puts every
-        # open dialog below the real one (show_web, keep_inside).
+        # The Desk zoomed (Ctrl +): its row is taller than the start height, and nothing outside its browser can know by
+        # how much. A dialog opened before a report stands below the unzoomed row; the report (here with "Web") puts
+        # every open dialog below the real one (show_web, keep_inside).
         sway = self.window("--force-device-scale-factor=1.25\n")
         self.assertEqual(sway.top, 55)
         zoomed = math.ceil(44 * 1.25 * 1.5)                             # 83: the row at 150 per cent zoom
@@ -763,6 +792,48 @@ class StartTop(unittest.TestCase):
         sway.show_web(zoomed)
         self.assertIn(f'[con_id=9] resize set width 600 px height {800 - zoomed} px; '
                       f'[con_id=9] move position 340 px {zoomed} px', self.fake.commands())
+
+
+    def test_the_desks_report_without_a_show_places_its_dialogs(self):
+        # POST /web/top (29 December 2026): the zoomed Desk reports its row without showing the Web app; an open
+        # dialog goes below the row at once, the Web app stays hidden; clamped; not a whole number: ignored
+        sway = self.window("--force-device-scale-factor=1.25\n")
+        dialog = dict(view(9, DESK_PID), rect={'x': 340, 'y': 55, 'width': 600, 'height': 745})
+        self.fake.answers[tcwindow.GET_TREE] = tree(tiled=[view(5, DESK_PID, 'chrome-desk')], floating=[dialog],
+                                                    scratch=[view(7, WEB_PID)])
+        sway.dialogs[9] = DESK_PID
+        self.assertTrue(sway.set_top(83))
+        self.assertEqual((sway.top, sway.area()[0], sway.shown), (83, 83, False))
+        self.assertEqual(self.fake.commands(), ['[con_id=9] resize set width 600 px height 717 px; '
+                                                '[con_id=9] move position 340 px 83 px'])     # the Web window untouched
+        self.assertGreaterEqual(self.placed_y(sway), 83)                # a new dialog below the reported row too
+        for given, kept in ((10, tcwindow.TOP_MIN), (5000, tcwindow.TOP_MAX), (83, 83)):
+            sway.set_top(given)
+            self.assertEqual(sway.top, kept, given)
+        for wrong in (44.5, '44', True, None):
+            self.assertFalse(sway.set_top(wrong))
+            self.assertEqual(sway.top, 83, wrong)
+
+    def test_a_later_show_wins_and_the_session_end_goes_back_to_the_start_height(self):
+        sway = self.window("--force-device-scale-factor=1.5\n")
+        self.assertEqual(sway.top, 66)
+        self.fake.answers[tcwindow.GET_TREE] = tree(tiled=[view(5, DESK_PID, 'chrome-desk')],
+                                                    floating=[view(7, WEB_PID)])
+        sway.set_top(99)                                                # the Desk at 150 % zoom
+        self.assertEqual(sway.top, 99)
+        sway.show_web(80)                                               # a later show with its own number wins
+        self.assertEqual((sway.top, sway.area()[0]), (80, 80))
+        sway.show_web()                                                 # a show without a number keeps it
+        self.assertEqual(sway.top, 80)
+        sway.set_top(90)                                                # shown: the Web window moves below it
+        self.assertIn('move position 0 90', ' '.join(self.fake.commands()))
+        with mock.patch.object(tcwindow, 'BROWSER_FLAGS', self.flags):
+            sway.reset_top()                                            # the session ended
+            self.assertEqual(sway.top, 66)
+            with open(self.flags, 'w', encoding='utf-8') as handle:
+                handle.write('--force-device-scale-factor=1.25\n')       # the next settings' scale
+            sway.reset_top()
+            self.assertEqual(sway.top, 55)
 
 
 class TabStrip(unittest.TestCase):

@@ -746,7 +746,8 @@ SMB share or the office network.
 
 - **The Desk's calls** (`thinclient-web-helper`, 127.0.0.1:8768, JSON): `GET /web/status` (with `shown`),
   `POST /web/show` (`{"site": id, "top": px}`, both optional; `top` is the Desk bar's height in screen pixels, a whole
-  number from 24 to 400), `POST /web/hide` (the window hidden, its pages kept), `POST /web/handover?name=` (the bytes, at most 100 MB), `GET /web/downloads`,
+  number from 24 to 400), `POST /web/top` (`{"top": px}` only: the same height without a show, clamped to 24-400,
+  29 December 2026), `POST /web/hide` (the window hidden, its pages kept), `POST /web/handover?name=` (the bytes, at most 100 MB), `GET /web/downloads`,
   `GET /web/downloads/<id>`, `POST /web/downloads/<id>/saved`, `POST /web/delete-unsaved`, `POST /web/end`. Errors
   are `{"error", "message"}` with the codes `not-allowed` (403), `not-available` (409), `unknown-site`, `no-such-file`,
   `unknown` (404), `bad-name`, `bad-request` (400), `too-large` (413), `no-room` (507), `not-running` (503) and

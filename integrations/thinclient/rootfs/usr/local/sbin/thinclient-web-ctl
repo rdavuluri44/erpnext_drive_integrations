@@ -955,6 +955,18 @@ class Ctl:
             self.over_layer.start()     # ready ahead, so a Desk popup over the Web window does not wait for it
             return {'open': True}
 
+    def set_top(self, top):
+        """The Desk's top row's height in the screen's pixels, reported without showing, hiding or starting the Web app
+        (POST /web/top, 29 December 2026): a whole number, clamped to 24-400 by the window side. It is kept as the
+        report with "Web" is; the Web window, when shown, and every open dialog go below the row again."""
+        if not isinstance(top, int) or isinstance(top, bool):
+            raise CtlError('bad-request', 'top must be a whole number of pixels', 400)
+        self.window.set_top(top)
+        if self.web_on_screen():
+            self.mark_top = self.web_area_top()
+            self.mark_sync()
+        return {'ok': True}
+
     def end(self):
         """The Desk's sign-out (after it asked about unsaved downloads): an ask still waiting is sent first, with the
         session's ticket (at most ASK_END_SECONDS each); then everything is wiped and the name forgotten. The ask lock
@@ -970,6 +982,7 @@ class Ctl:
             self.mark.forget()
             self.forget_look()
             self.wipe()
+            self.window.reset_top()     # the next person's Desk reports its own row
         finally:
             self.ask_lock.release()
         return {'open': False}
@@ -1129,6 +1142,8 @@ class Ctl:
             return self.delete_unsaved(), None
         if verb == 'end':
             return self.end(), None
+        if verb == 'top':           # 29 December 2026: the Desk's top row, reported without a show (POST /web/top)
+            return self.set_top(args.get('top')), None
         if verb == 'desk':          # hide the Web window: another app on the Desk bar, a Desk menu or dialog
             self.window.show_desk()
             return {}, None
@@ -1153,6 +1168,7 @@ class Ctl:
                 self.desk_words = False
             self.wipe()
             if verb == 'kiosk-start':
+                self.window.reset_top()     # a new Desk page reports its own row
                 self.rotate_token()
             return {}, None
         raise CtlError('unknown', 'unknown request', 404)

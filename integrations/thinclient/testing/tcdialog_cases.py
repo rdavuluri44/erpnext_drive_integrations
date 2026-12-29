@@ -38,6 +38,7 @@ Written with AI assistance (Claude Code).
 """
 import argparse
 import json
+import math
 import os
 import sys
 import time
@@ -601,10 +602,10 @@ class Run:
                 pass
 
     def case_zoomed(self):
-        """The Desk zoomed (Ctrl plus, twice: 125 %) before its first report of its top row in this start, at display
-        scale 1.25: the window service cannot know the zoom (it is inside the Desk's browser), so this shows what happens.
-        The chooser is checked against the zoomed row before the report, then after the report (the switch to the Web
-        app, as the Desk sends it) and back on the Desk."""
+        """The Desk zoomed (Ctrl plus, twice: 125 %) at display scale 1.25, with the Web app not started in this start:
+        the Desk reports its row without a show (POST /web/top; in this run the stand-in script tcend_try.py puts into
+        the rendered page when the page has none), so a chooser opened then stands below the zoomed row. The report
+        neither starts nor shows the Web app. Then the switch to the Web app and back: the chooser below the row."""
         try:
             self.set_screen(scale='1.25')
             self.fresh_web()
@@ -613,22 +614,32 @@ class Run:
             for _ in range(2):
                 self.keys(['down:ctrl', 'tap:equal', 'up:ctrl'])
                 time.sleep(0.8)
+            time.sleep(2.5)             # the report: at most one a second
             zoomed = self.css()
             self.note(f'Desk zoom {round(zoomed / base * 100)} % (sway pixels per CSS pixel {base} -> {zoomed})')
             self.need(zoomed > base * 1.1, 'the Desk did not zoom')
+            sent = self.js(DESK_PORT, DESK, 'window.tcTopSent||null')
+            self.note(f'the Desk\'s report without a show: {sent}')
+            self.need(isinstance(sent, dict) and sent.get('status') == 200,
+                      f'the Desk\'s report was not taken ({str(sent)[:120]})')
+            top = self.desk_top()
+            self.check(abs(sent.get('top', 0) - math.ceil(top * self.screen()[2])) <= 1,
+                       f'the report {sent.get("top")} is not the zoomed row ({top})')
+            self.check(self.sh('systemctl is-active thinclient-web.service || true').strip().endswith('inactive'),
+                       'the report started the Web app')
+            self.check(not self.web_front(self.state()), 'the report showed the Web app')
             d = self.desk_chooser()
             time.sleep(1)
-            top = self.desk_top()
-            self.note(f'before the report: top row {top}, start height {round(44 * 1.25)}')
-            self.check_dialog(self.state(), d, top, 'zoomed Desk, before its report')
-            self.shot('zoomed-before')
+            self.note(f'top row {top}, start height {round(44 * 1.25)}')
+            self.check_dialog(self.state(), d, top, 'zoomed Desk, after its report')
+            self.shot('zoomed-desk')
             st = self.toggle('web')
             mine = [w for w in self.dialogs(st, 'kiosk') if w['id'] == d['id']]
-            self.note(f'after the report: chooser {mine[0]["rect"] if mine else None}')
+            self.note(f'Web shown: chooser {mine[0]["rect"] if mine else None}')
             self.check(mine and mine[0]['rect'][1] >= int(top), 'zoomed Desk, Web shown: the chooser over the top row')
             st = self.toggle('desk')
-            self.check_dialog(st, d, top, 'zoomed Desk, after its report')
-            self.shot('zoomed-after')
+            self.check_dialog(st, d, top, 'zoomed Desk, back on the Desk')
+            self.shot('zoomed-back')
             self.keys(['tap:esc'])
             self.wait_dialog('kiosk', 5, gone=True)
         finally:
@@ -886,7 +897,7 @@ DOCS = {'top-row': Run.case_top_row, 'scales-1.25': Run.case_scales, 'scales-1.5
         '2-save': Run.case_save, '2-print': Run.case_print, '3': Run.case_clicks_behind, '5': Run.case_reopen,
         '7': Run.case_two_sites, '8': Run.case_lock, '9': Run.case_restart, '10': Run.case_sizes, '12': Run.case_ordinary}
 NAMES = {'8': '8 (stand-in unlock; real unlock untried)',
-         'zoomed': 'zoomed (the Desk at 125 % zoom before its first report: shows what happens)'}
+         'zoomed': 'zoomed (the Desk at 125 % zoom, its report without a show)'}
 ORDER = ['top-row', 'scales-1.25', 'scales-1.5', 'small', 'zoomed', 'both', '1', '2-save', '2-print', '3', '5', '7',
          '8', '9', '10', '12']
 NOT_HERE = {'4': 'Save as over an existing file: not written yet', '6': '"Leave site?" and permissions: not written yet',

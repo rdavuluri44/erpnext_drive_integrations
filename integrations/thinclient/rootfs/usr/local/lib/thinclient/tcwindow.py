@@ -79,8 +79,9 @@ RUN_COMMAND, GET_WORKSPACES, SUBSCRIBE, GET_OUTPUTS, GET_TREE = 0, 1, 2, 3, 4
 # The Desk bar's height in the screen's pixels (CSS pixels times the page's devicePixelRatio), as the Desk reports it
 # with "Web". Until it does: the Desk bar's 44 CSS pixels times the browsers' display scale (start_top; at 1.25 and 1.5
 # a Desk dialog opened before the first report covered part of the top row, live dialog case "small", 29 December
-# 2026). The Desk's own zoom (Ctrl +) is inside its browser and unknown here until it reports. A report outside the
-# range is refused by the helper and clamped here.
+# 2026). The Desk's own zoom (Ctrl +) is inside its browser: known here from its report, with "Web" or without a show
+# (POST /web/top, set_top), sent once the row is drawn after the sign-in and whenever it changes. A report with "Web"
+# outside the range is refused by the helper; one without a show is clamped there; both are clamped here.
 TOP_DEFAULT, TOP_MIN, TOP_MAX = 44, 24, 400
 REPLACE_SECONDS = 0.5     # how long after a refused full screen the Web window is placed once more
 # 28 December 2026 (tcabove.py): the Desk's popup window over the Web window is the first new kiosk window within this
@@ -236,6 +237,13 @@ class Compositor:
     def reset_tabs(self):
         """Nothing to forget."""
 
+    def set_top(self, top):
+        """The Desk's top row, reported without a show (POST /web/top): nothing to place here."""
+        return False
+
+    def reset_top(self):
+        """Nothing to forget."""
+
     def sandbox_socket(self, path, gid):
         return None
 
@@ -360,6 +368,8 @@ def browser_scale(path=None, log=None):
             words = handle.read().split()
     except OSError as exc:
         return unusable(f'{path or BROWSER_FLAGS}: {exc.strerror or exc}')
+    except UnicodeError:            # broken bytes: the window service, the lock and the power service still start
+        return unusable(f'{path or BROWSER_FLAGS}: not UTF-8')
     for w in words:
         w = w.strip("'")
         if w.startswith('--force-device-scale-factor='):
@@ -372,8 +382,9 @@ def browser_scale(path=None, log=None):
 
 
 def start_top(scale):
-    """The Desk bar's height in the screen's pixels before the Desk's first report: TOP_DEFAULT at that display scale."""
-    return clamp_top(round(TOP_DEFAULT * scale)) or TOP_DEFAULT
+    """The Desk bar's height in the screen's pixels before the Desk's first report: TOP_DEFAULT at that display scale,
+    rounded up (as the Desk rounds its report; 1.1 gives 49, never 48 against 48.4), past float noise (1.15 x 44)."""
+    return clamp_top(math.ceil(round(TOP_DEFAULT * scale, 3))) or TOP_DEFAULT
 
 
 def user_uid(name):
@@ -887,6 +898,36 @@ class Sway(Compositor):
                 self.command('; '.join(cmds))
         except IpcError:
             pass                        # no sway (the kiosk is starting): the Desk is all there is
+
+    def set_top(self, top):
+        """The Desk's report of its top row's height without a show (POST /web/top, 29 December 2026: once when the row
+        is drawn after the sign-in and whenever it changes, by zoom, window size or a second line): kept as show_web
+        keeps its number; a later show_web with its own number wins. The Web window, when it is on the screen, and every
+        open dialog are put below the row again. Returns False for a value that is not a whole number."""
+        top = clamp_top(top)
+        if top is None:
+            return False
+        changed = top != self.top
+        self.top = top
+        if changed:
+            self._place_again()
+        return True
+
+    def reset_top(self):
+        """The session ended (the Desk's sign-out, a kiosk start): the next Desk's row is not known yet, so the start
+        height again (the display scale may have changed with the new settings)."""
+        self.top = start_top(browser_scale(log=log))
+
+    def _place_again(self):
+        try:
+            with self.lock:
+                if self.shown:
+                    self._apply(focus=False)
+                dialogs = list(self.dialogs)
+            for cid in dialogs:
+                self.keep_inside(cid)
+        except (IpcError, OSError):
+            pass                        # no sway (the kiosk is starting): the number is kept for the next placing
 
     def show_web(self, top=None):
         top = clamp_top(top)

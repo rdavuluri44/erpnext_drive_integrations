@@ -21,6 +21,10 @@ A request is answered only when all of these hold:
     POST /web/show                    {"site": id, "top": px}, both optional: start the Web window or show it under
                                       the Desk bar; top: the bar's height in screen pixels (CSS px x devicePixelRatio,
                                       an integer from 24 to 400)
+    POST /web/top                     {"top": px} and nothing else (29 December 2026): the Desk bar's height in screen
+                                      pixels (as in /web/show), sent when the row is drawn after the sign-in and when
+                                      it changes; a whole number, clamped to 24-400; never shows, hides or starts the
+                                      Web app; {"ok": true}
     POST /web/hide                    hide the Web window, its pages kept (another app on the Desk bar, a Desk menu)
     POST /web/handover?name=NAME      the file's bytes (at most 100 MB) into the Web app's folder
     GET  /web/downloads               [{id, name, size, saved, time}]
@@ -293,6 +297,13 @@ class Handler(BaseHTTPRequestHandler):
                     args['top'] = top
                 answer, _ = self.ctl.call('show', args)
                 return self._json(200, {'open': True})
+            if path == '/web/top':            # 29 December 2026: the row's height without a show
+                data = self._body_json()
+                top = data.get('top')
+                if set(data) != {'top'} or not isinstance(top, int) or isinstance(top, bool):
+                    raise CtlError('bad-request', 'the request must be {"top": a whole number of pixels}', 400)
+                self.ctl.call('top', {'top': max(tcwindow.TOP_MIN, min(tcwindow.TOP_MAX, top))})
+                return self._json(200, {'ok': True})
             if path == '/session/proof':      # P394
                 data = self._body_json()
                 args = {k: data.get(k) for k in ('challenge', 'session_id', 'device', 'profile')}

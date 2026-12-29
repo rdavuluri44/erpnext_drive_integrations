@@ -23,8 +23,12 @@ discussion that led to a decision is not repeated here.
   workspace a dialog's box starts below the Desk's top row (29 December 2026, from the review: a Desk chooser left
   open behind the Web app showed a strip over that row). Until the Desk's first report of that row in a start, the
   row is taken as its 44 pixels times the browsers' display scale (29 December 2026, a fault fix from the live case
-  "small": 44 at every scale let a chooser cover part of the row at 1.25 and 1.5); the Desk's zoom is known only from
-  its report. A Web
+  "small": 44 at every scale let a chooser cover part of the row at 1.25 and 1.5). The Desk also reports its row
+  without a show (`POST /web/top {"top"}`, 29 December 2026, agreed for this build): once the row is drawn after the
+  sign-in and whenever it changes (zoom, window size, a second line), at most once a second, so a Desk chooser stands
+  below a zoomed row too; it never shows, hides or starts the Web app, a later "Web" wins with its own number, and the
+  session's end goes back to the start height. Replaces the known limit of the same day ("the Desk's zoom is known only
+  from its report" with "Web"). A Web
   dialog hides and comes back with the Web windows; the Desk's popup never takes one.
 - **Replaces:** Guest's dialogs as tabs ("layout tabbed" for every personal window, P236, 13 December 2026), and the
   Desk's and the Web app's placing of a dialog as one of their own windows.

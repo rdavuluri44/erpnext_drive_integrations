@@ -45,7 +45,9 @@ ROOTFS = ('usr/local/lib/thinclient/tcpersonal-end', 'usr/local/lib/thinclient/t
           'usr/share/thinclient/pages/start.html', 'usr/share/thinclient/personal/start.html',
           'usr/share/thinclient/personal-extension/manifest.json',
           'usr/share/thinclient/personal-extension/background.js',
-          'usr/share/thinclient/personal-extension/open-as-tab.js')
+          'usr/share/thinclient/personal-extension/open-as-tab.js',
+          # 29 December 2026: the Desk's report without a show (POST /web/top): the helper and the window service
+          'usr/local/sbin/thinclient-web-ctl', 'usr/local/sbin/thinclient-web-helper')
 
 
 def state_path(work):
@@ -75,10 +77,28 @@ DESK_CONTEXT = {
     'portal_clean_root': False, 'screen_name': {}, 'file_tabs': {}, 'thinclient_sessions': {}, 'locale': {}}
 
 
+# Harness only: the Desk's report of its top row without a show (POST /web/top, 29 December 2026), as the Desk's own
+# part is to send it (built on the ERP's branch): the row's bottom times devicePixelRatio, rounded up, once it is drawn
+# and whenever it changes (zoom, window size), at most once a second. Put into the rendered page only when the page
+# has no /web/top of its own, so the Desk's real code is what runs once it is there. window.tcTopSent: the last answer.
+STAND_IN_TOP = """<script>/* harness stand-in: the Desk's POST /web/top */(()=>{let last=0,at=0,timer=null;
+const px=()=>{const h=document.getElementById('ph-top');return h?Math.ceil(Math.max(1,h.getBoundingClientRect().bottom)*
+(window.devicePixelRatio||1)):0};
+const send=()=>{timer=null;const n=px(),t=window.thinclientWebToken;if(!n||n===last||typeof t!=='string')return;
+const wait=1000-(Date.now()-at);if(wait>0){timer=setTimeout(send,wait);return}last=n;at=Date.now();
+fetch('http://127.0.0.1:8768/web/top',{method:'POST',cache:'no-store',credentials:'omit',headers:{'Content-Type':
+'application/json','X-Thinclient-Web-Token':t},body:JSON.stringify({top:n})}).then(r=>{window.tcTopSent={top:n,
+status:r.status};if(!r.ok)last=0}).catch(e=>{window.tcTopSent={top:n,status:String(e)};last=0})};
+const soon=()=>{if(!timer)timer=setTimeout(send,50)};addEventListener('resize',soon);setInterval(soon,1000);soon()})();
+</script>"""
+
+
 def render(template):
     import jinja2
     env = jinja2.Environment(autoescape=False)
     page = env.from_string(open(template, encoding='utf-8').read()).render(**DESK_CONTEXT)
+    if '/web/top' not in page:
+        page = page.replace('</body>', STAND_IN_TOP + '</body>', 1) if '</body>' in page else page + STAND_IN_TOP
     with open(os.path.join(HERE, 'desk-real.html'), 'w', encoding='utf-8') as f:
         f.write(page)
     return {'rendered': len(page)}

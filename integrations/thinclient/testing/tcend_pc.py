@@ -446,7 +446,9 @@ def install():
                 r = run(['mount', '-o', 'remount,bind,exec', dst])
             done.append((dst, r.returncode))
     run(['systemctl', 'restart', 'thinclient-web-ctl'])
-    return out({'install': done, 'web-ctl': run(['systemctl', 'is-active', 'thinclient-web-ctl']).stdout.strip()})
+    run(['systemctl', 'restart', 'thinclient-web-helper'])     # the Desk's calls (its /web/top, 29 December 2026)
+    return out({'install': done, 'web-ctl': run(['systemctl', 'is-active', 'thinclient-web-ctl']).stdout.strip(),
+                'web-helper': run(['systemctl', 'is-active', 'thinclient-web-helper']).stdout.strip()})
 
 
 REC = '/run/tc-test/rec.jsonl'
