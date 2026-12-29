@@ -16,10 +16,11 @@ What it watches (each a code or a number, never a line of our own log, a text, a
   (program_crashed: part program, screen, browser). What systemd was asked to stop (a restart, a sign-out, the
   shutdown) is no fault;
 - the kiosk's helper (thinclient-consent-host, on /run/thinclient/faults.sock, the kiosk user only): the consent
-  extension asks the page in front of the Desk's browser every 5 seconds whether it answers, as the Windows client's
-  main process does; it says when one has not answered for 15 seconds (page_hung), answers again, or is gone without a
-  new page (page_crashed); when a message box opens and closes in the Desk's window; when a sign-in came back to the
-  sign-in gateway's empty 400 (sign_in_failed); and every round, a beat;
+  extension asks every frame of the Desk's browser every 2 seconds whether it answers (one heartbeat, its net), as the
+  Windows client's main process asks its pages; it says when a top frame or the editor has not answered for 15 seconds
+  (page_hung), answers again, or is gone without a new page (page_crashed); when a message box opens and closes in the
+  Desk's window; when a sign-in came back to the sign-in gateway's empty 400 (sign_in_failed); and every 5 seconds, a
+  beat;
 - the Web window's pages (the Browser's websites): its own extension asks its page in front the same way, leaves out
   a page with a "Leave site?" box or a print window open (box.js: the browser's own events, nothing in the website's
   world; a page behind an alert, confirm or prompt counts as hung), and its helper (thinclient-web-bt-host, in the Web

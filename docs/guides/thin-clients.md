@@ -6939,7 +6939,7 @@ to the ERP by itself; the administrators find it in their alerts as the fault-lo
 | Kind | When, on the thin client | Part |
 |:--|:--|:--|
 | `screen_frozen` | sway takes the question on its IPC and gives no answer for 30 seconds; or the Desk's browser stops its beat (every 5 seconds, from the consent extension) for 30 seconds while its helper still runs and sway answers | `screen`; `desk` |
-| `page_hung` | the page in front of the Desk's browser (the top frame of the active tab of the window in front, and the editor's frame in it) has not answered for 15 seconds, while in sight and with no message box or print window open in its tab; the same for the website in front of the Browser (the Web window: its active tab's top frame) | `desk`, `editor`, `sign_in` (the sign-in pages), `start` (our pages on 127.0.0.1); `browser` for a website, never its address |
+| `page_hung` | a page of the Desk's browser (a tab's top frame, or the editor's frame in it) that answered before has not answered for 15 seconds, while in sight and with no message box or print window open in its tab (counted from when the last one closed); the website in front of the Browser (the Web window: its active tab's top frame) the same way | `desk`, `editor`, `sign_in` (the sign-in pages), `start` (our pages on 127.0.0.1); `browser` for a website, never its address |
 | `page_crashed` | a document there that answered before is gone, or refuses, twice in a row, without a new page in its frame | as above |
 | `program_crashed` | the Desk's browser ended with a status other than 0 and nobody asked systemd to stop the kiosk; sway killed by a signal of its own; the Web app's browser killed by a signal of its own, or ended with a status other than 0 or 143, unasked | `program`; `screen`; `browser` |
 | `graphics_crashed` | Chromium's GPU process exited or hung (its own line), the kernel's GPU hang or reset lines, sway's renderer lost | `graphics` |
@@ -7022,8 +7022,11 @@ to the ERP by itself; the administrators find it in their alerts as the fault-lo
   kernel, PID 1 and the kiosk's and Web app's units), `/run/thinclient/faults.sock` (the kiosk user only), sway's IPC, the
   default route, thinclient-profile-ctl's status (Work or Personal) and "work-ticket", the update's ready file, the mark of
   each start and the queue in `TC_DATA/faults/` (`reports.json`, `start.json`; in memory without TC_DATA).
-- `consent-extension/alive.js` (every frame, the extension's world: answers `tc-alive`) and `background.js` (the round,
-  `faultRound`; the print windows, `faultPrintLine`; the sign-in's 400 after the third restart); `box.js` (a print
+- `consent-extension/alive.js` (every frame, the extension's world: answers `tc-alive`) and `background.js`: one
+  heartbeat (review of 29 December 2026), the net's round (`netRound`, every frame every 2 seconds, one question out per
+  frame) with the fault reports' `faultHung` in it; `faultRound` every 5 seconds only beats and sees a page that is
+  gone (`crashed`), from the net's frames, and asks no page itself; the print windows, `faultPrintLine`; the sign-in's
+  400 after the third restart; `box.js` (a print
   window's line `thinclient-print`); `thinclient-consent-host` (`fault_tell` from its own reading thread, and every box
   told from `box_tell`).
 - `web-extension/alive.js` (the Desk extension's file, the same bytes), `box.js` (the Browser's own: a trusted

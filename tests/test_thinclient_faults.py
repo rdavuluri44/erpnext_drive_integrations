@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 import struct
+import subprocess
 import sys
 import socket
 import tempfile
@@ -1018,6 +1019,82 @@ class BrowserBox(unittest.TestCase):
         self.assertTrue((EXTENSION / 'box-main.js').exists())
         manifest = json.loads((EXTENSION / 'manifest.json').read_text(encoding='utf-8'))
         self.assertIn('box-main.js', [n for e in manifest['content_scripts'] for n in e['js']])
+
+
+def _net_with_faults():
+    """The freeze branch's harness of the Desk extension's net (tests/test_thinclient_box.py, NET), with the fault words
+    it sent and a page that answers that it is hidden."""
+    from tests import test_thinclient_box as box
+    net = box.NET
+    out = "console.log(JSON.stringify({box: native.filter((m) => m.type === 'box'), asked, counts: out}));"
+    assert out in net and "if (answering.has(id)) return Promise.resolve({alive: true});" in net
+    net = net.replace("if (answering.has(id)) return Promise.resolve({alive: true});",
+                      "if (answering.has(id)) return Promise.resolve({alive: true, hidden: hidden.has(id)});")
+    net = net.replace("const waiting = new Map(),", "const hidden = new Set(), waiting = new Map(),")
+    net = net.replace("vm.runInNewContext(s, {show, live, deaf, leave});",
+                      "vm.runInNewContext(s, {show, live, deaf, leave, hide: (id) => hidden.add(id)});")
+    net = net.replace("out.push(native.filter((m) => m.type === 'box').length)",
+                      "out.push(native.filter((m) => m.type === 'fault' && m.what !== 'beat').length)")
+    return net.replace(out, "console.log(JSON.stringify({faults: native.filter((m) => m.type === 'fault' && "
+                            "m.what !== 'beat'), asked, counts: out}));")
+
+
+@unittest.skipUnless(shutil.which('node'), 'needs node')
+class OneWatcher(unittest.TestCase):
+    """Review of b1ed33b01: the Desk's "hung" comes from the net's round; nothing else asks a page."""
+
+    FRAMES = ("show([['top', 0, 'https://desk.example.com/'], "
+              "['ed', 1, 'https://office.example.com/web-apps/apps/documenteditor/main/index.html'], "
+              "['f2', 2, 'https://files.example.com/x']])")
+
+    def run_net(self, *steps):
+        with tempfile.TemporaryDirectory() as folder:
+            probe = Path(folder) / 'net.js'
+            probe.write_bytes(_net_with_faults().encode('utf-8'))
+            done = subprocess.run(['node', str(probe), str(EXTENSION / 'background.js'), json.dumps(list(steps))],
+                                  capture_output=True, text=True, encoding='utf-8', timeout=30)
+        if done.returncode:
+            raise AssertionError(done.stderr[:1500])
+        return json.loads(done.stdout.strip().splitlines()[-1])
+
+    def rounds(self, first, last):
+        return [f'at {n}' for n in range(first, last + 1, 2000)]
+
+    def test_the_top_frame_and_the_editor_hang_after_15_seconds_once(self):
+        out = self.run_net(self.FRAMES, "['top','ed','f2'].forEach(live)", 'at 0', "['top','ed','f2'].forEach(deaf)",
+                           *self.rounds(2000, 24000), "live('top')", "live('ed')", 'at 26000')
+        self.assertEqual(out['faults'], [{'type': 'fault', 'what': 'hung', 'part': 'desk'},
+                                         {'type': 'fault', 'what': 'hung', 'part': 'editor'},
+                                         {'type': 'fault', 'what': 'back', 'part': 'desk'},
+                                         {'type': 'fault', 'what': 'back', 'part': 'editor'}])
+        # asked at 2000: 15 seconds later is 17000, so the round at 18000 tells it, and no round after it again
+        self.assertEqual(out['counts'][:9], [0] * 9)
+        self.assertEqual(out['counts'][9:13], [2, 2, 2, 2])
+
+    def test_a_hidden_page_or_one_that_never_answered_is_not_hung(self):
+        out = self.run_net(self.FRAMES, "hide('top')", "live('top')", 'at 0', "deaf('top')", *self.rounds(2000, 24000))
+        self.assertEqual(out['faults'], [])
+
+    def test_a_late_round_counts_from_then_on(self):
+        out = self.run_net(self.FRAMES, "live('top')", 'at 0', "deaf('top')", 'at 2000', 'at 40000',
+                           *self.rounds(42000, 56000))
+        self.assertEqual(out['counts'][-1], 1)
+        self.assertEqual(out['counts'][-2], 0, 'counted from the late round at 40000: told at 56000')
+
+    def test_nothing_else_asks_a_page(self):
+        text = (EXTENSION / 'background.js').read_text(encoding='utf-8')
+        self.assertEqual(text.count("{type: 'tc-alive'}"), 1)
+        rnd = text[text.index('async function faultRound() {'):]
+        rnd = rnd[:rnd.index('\n}\n')]
+        self.assertNotIn('sendMessage', rnd)
+        net = text[text.index('async function netRound() {'):]
+        self.assertLess(net.index('faultHung(now);'), net.index('netAsk(id, doc)'))
+        hung = text[text.index('function faultHung(now) {'):]
+        hung = hung[:hung.index('\n}\n')]
+        for word in ("doc.frameId !== 0 && doc.part !== 'editor'", 'boxed.has(doc.tabId)', 'doc.calm = now',
+                     '!doc.answered', 'doc.hidden', 'FAULT_HUNG'):
+            self.assertIn(word, hung)
+        self.assertNotIn('FAULT_FRAMES', text)
 
 
 class PrintWindow(unittest.TestCase):

@@ -11,7 +11,8 @@ discussion that led to a decision is not repeated here.
   build a mechanism they're analyzed and sent for admin review". The ERP's side and the Windows client's came first;
   this is the thin client's, in the same form and with the same numbers.
 - **How:** a root service, never a page, reads what the system itself says (the journal, sway, the network, the start
-  before) and asks the Desk's pages every 5 seconds through the consent extension whether they answer. It sends codes and
+  before) and asks the Desk's pages through the consent extension whether they answer (one heartbeat: the net of the
+  Desk's box marks, every frame every 2 seconds; 15 seconds without an answer is a hang). It sends codes and
   numbers only, signed with the start's session key (else the Work session's ticket), and keeps unsent reports on the
   stick's data partition. Personal sends only that it hung.
 - **Why so:** a page that hangs cannot report itself; the system side sees it, and the journal already carries the
