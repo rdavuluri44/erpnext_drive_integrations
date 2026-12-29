@@ -147,9 +147,11 @@ class EveryCall(Case):
         self.assertEqual(self.call(query=b'start=50'), 'outside_closed')
         self.assertEqual(self.call(kind='application/x-www-form-urlencoded'), 'outside_closed')
 
-    def test_once_and_now(self):
+    def test_once(self):
         self.assertIsNone(self.call(once='c' * 32))
         self.assertEqual(self.call(once='c' * 32), 'outside_closed')
+
+    def test_now(self):
         now = self.readers.clock()
         for at in (now - 61, now + 61, 0):
             self.assertEqual(self.call(at=at), 'outside_time')
