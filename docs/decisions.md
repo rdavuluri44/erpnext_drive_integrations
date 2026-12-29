@@ -21,6 +21,20 @@ discussion that led to a decision is not repeated here.
 - **Where:** guide `docs/guides/office-editor.md`; SOP `docs/sop/file-will-not-open.md`; `integrations/onlyoffice/patch_sdkjs.py`, `editor-wopi.ejs`,
   `filter_trial.py`; `tools/editor_safety.py`; register OFFICE-15.
 
+### A person without mail gets a file through the Telegram bot as our recorded link, never as the file (owner, 29 December 2026, P178, P181)
+
+- **What:** the link is tied to the checked person, ends, and can be withdrawn. **Why:** files go out as links everywhere, with a record of who
+  got what and when.
+- **Replaces** "files are not passed on" of 5 December 2026 for files we send.
+- **Agent defaults, open for the owner:** 10 minutes to open the button's link, 10 presses an hour, and everybody on the room's list may send.
+- **Where:** `docs/guides/outside-communication.md`, `docs/guides/files-and-links.md`.
+
+### One run at a time passes the Telegram bot's messages on (29 December 2026, P178)
+
+- **What:** a second run waits its turn, and a busy database is no error. **Why:** two runs at once could send the same message twice.
+- **Known limit:** a message can still arrive twice when Telegram's answer to our sending is lost.
+- **Where:** `docs/guides/outside-communication.md`.
+
 ### Leave, expense claims and shift requests get an approval route (owner, 29 December 2026, P118)
 
 - **What:** three routes, in one file, made switched off by one command and switched on type by type. **Why:** without a route the phone could not decide

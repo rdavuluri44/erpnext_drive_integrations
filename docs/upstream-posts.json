@@ -476,6 +476,30 @@
           "result": "opened as a draft from the fork; CLA assistant check pending"
         }
       ]
+    },
+    {
+      "id": "onlyoffice-view-without-filter-entry",
+      "url": "https://github.com/ONLYOFFICE/DocumentServer/issues/4051",
+      "kind": "bug report",
+      "posted": "2026-12-29",
+      "summary": "Filtering in a sheet view crashes the editor when the stored view has no entry for the table (for example after renaming the table); two neighbouring crashes; our correction of sdk-all.js named",
+      "p_items": [
+        "P61"
+      ],
+      "register": [
+        "OFFICE-15"
+      ],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2026-12-29T19:39:00Z",
+      "thread_state": "open",
+      "next": "when ONLYOFFICE ships a fix, drop the four replacements in patch_sdkjs.py (OFFICE-15)",
+      "checks": [
+        {
+          "date": "2026-12-29",
+          "result": "posted; no existing report found (searched nsvFilter, renamed table, createFilter, namedSheetView); #3954 is similar"
+        }
+      ]
     }
   ]
 }

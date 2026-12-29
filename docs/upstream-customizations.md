@@ -3771,7 +3771,7 @@ on the pinned image 26 November 2026).
   OFFICE-15)`; the trial on GitHub stops there, so the change is seen before a release.
 - **Tests:** `integrations/onlyoffice/filter_trial.py` in the real editor (`.github/workflows/editor-filter-trial.yml`, when the editor's files change);
   `tests/test_onlyoffice_sdk_correction.py`, `tests/test_onlyoffice_private_views.py`, `tests/test_editor_safety.py`.
-- **Upstream:** not reported yet. Similar, another place: [DocumentServer 3954](https://github.com/ONLYOFFICE/DocumentServer/issues/3954). sdkjs `master` and
+- **Upstream:** reported 29 December 2026, [DocumentServer 4051](https://github.com/ONLYOFFICE/DocumentServer/issues/4051). Similar, another place: [DocumentServer 3954](https://github.com/ONLYOFFICE/DocumentServer/issues/3954). sdkjs `master` and
   `develop` had the same code on 29 December 2026.
 - **Workaround to retire:** yes, when ONLYOFFICE handles a view without an entry.
 
