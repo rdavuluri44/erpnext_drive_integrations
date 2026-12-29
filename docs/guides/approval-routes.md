@@ -27,7 +27,9 @@ time. Nothing is ticked by hand. There are no settings.
 | The approver left, or the account is off | An HR Manager names another approver; the alert goes to that one |
 | The person changes the request before it is decided | The approver must open it again: the decision is on what they saw |
 | The leave has no balance left | Frappe HR refuses the approval and says why; it stays waiting |
-| Less is granted than claimed | The approver lowers the sanctioned amounts on the computer, then approves on the phone |
+| Less is granted than claimed | The approver lowers the sanctioned amounts on the computer, then approves on the phone, which says **Claimed** and **Granted**, in the total and on every line. The fingerprint is for the granted amount |
+| An amount changes after the approver read it | The decision is refused and the claim is shown again |
+| Nothing at all is to be granted | The approver rejects; a claim with 0 granted cannot be approved |
 
 ## 4. The rules (logic)
 
@@ -37,6 +39,7 @@ time. Nothing is ticked by hand. There are no settings.
 | Nobody approves their own request: not the employee it is for, and not who made it | owner, 1 December 2026 |
 | Work from home: only the approver on record, never HR | owner, 17 December 2026 (#391) |
 | The approver decides and changes nothing else of what was asked. On a claim they may grant less | owner, 29 December 2026 |
+| Whoever approves a claim reads both amounts, and signs for the granted one | 29 December 2026 |
 | Once sent, only an HR Manager changes the approver; for the HR Manager's own request, another HR Manager | owner, 29 December 2026 |
 | A claim marked "Is Paid" is not approved: approving never pays | owner, 29 December 2026 |
 | Rejected stays unsubmitted | P238 |
@@ -63,7 +66,9 @@ time. Nothing is ticked by hand. There are no settings.
 | `not_through_workflow` | decided beside the route (Submit, the status field) |
 
 - Tests: `tests/test_approval_routes.py`; on a real site with made-up people `tools/new_site/routes.py` (workflow "New site").
-- **Limits:** the app shows what was claimed, not the granted amount. A new department approver needs the role of approver (`check` counts who lacks it).
+- **Both amounts:** `rules.BOTH_AMOUNTS` and `AMOUNTS` (`notifications/rules.py`): `amount` is the granted total; `approval` and `approvals` carry `facts` (Claimed,
+  Granted); `approval_document` names both so in the header and on the lines. The decision carries the `version` that was shown, and any change gives another one (`changed`).
+- **Limits:** the computer's form shows both amounts under Frappe HR's own names ("Amount", "Sanctioned Amount"); nothing is decided there. A new department approver needs the role of approver (`check` counts who lacks it).
   Several requests approved at once in a list go one by one, as before.
 
 ## 6. SOPs and related guides

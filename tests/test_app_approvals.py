@@ -150,7 +150,7 @@ APPS = {'Buying': 'erpnext', 'Accounts': 'erpnext', 'HR': 'hrms', 'Selling': 'er
 
 # The fake's field types by name (a field not named here is Data); computed Currency fields are read-only.
 CURRENCY_FIELDS = {'grand_total', 'base_grand_total', 'paid_amount', 'total_debit', 'total_amount',
-                   'total_claimed_amount', 'advance_amount', 'incentive_amount', 'total_costing_amount',
+                   'total_claimed_amount', 'total_sanctioned_amount', 'advance_amount', 'incentive_amount', 'total_costing_amount',
                    'total_billing_amount', 'encashment_amount', 'amount'}
 READ_ONLY_FIELDS = {'total_costing_amount', 'total_billing_amount', 'encashment_amount', 'base_grand_total'}
 OPTIONS = {'grand_total': 'currency', 'base_grand_total': 'Company:company:default_currency', 'amount': 'paid_currency',
@@ -224,7 +224,8 @@ class Site:
                          company='C1', party_type='Employee', party='EMP-E'),
                      ('Expense Claim', 'EXP-1'): Doc(
                          doctype='Expense Claim', name='EXP-1', owner='hr@x', modified=T0, modified_by='hr@x',
-                         docstatus=0, workflow_state='Pending', total_claimed_amount='980.4', company='C1',
+                         docstatus=0, workflow_state='Pending', total_claimed_amount='980.4',
+                         total_sanctioned_amount='980.4', company='C1',
                          employee='EMP-E')}
         self.employees = {'EMP-PM': 'pm@x', 'EMP-E': 'emp@x'}
         self.readable = {(u, n) for u in ('pm@x', 'cfo@x', 'emp@x')
@@ -757,6 +758,31 @@ class Deciding(unittest.TestCase):
             decide()
         self.assertEqual((str(caught.exception), code()), ('Budget exceeded for this cost centre.', 'refused'))
         self.assertEqual(site.applied, [])
+
+    def test_a_claim_says_what_was_claimed_and_what_is_granted_and_the_granted_amount_is_signed(self):
+        site = Site()
+        claim = site.docs[('Expense Claim', 'EXP-1')]
+        claim.update(total_sanctioned_amount='600')
+        seen = api.approval('Expense Claim', 'EXP-1')
+        self.assertEqual(seen['amount'], '600.00', 'the amount somebody signs is the one an approval books')
+        self.assertEqual([(each['label'], each['value'], each['currency']) for each in seen['facts']],
+                         [('Claimed', '980.40', seen['currency']), ('Granted', '600.00', seen['currency'])])
+        # Lowered after the facts were read: refused, and read again.
+        claim.update(total_sanctioned_amount='450', modified=T0 + datetime.timedelta(minutes=5))
+        with self.assertRaises(fake.TimestampMismatchError):
+            decide('EXP-1', doctype='Expense Claim', version=seen['version'])
+        self.assertEqual((code(), site.applied), ('changed', []))
+        again = api.approval('Expense Claim', 'EXP-1')
+        self.assertEqual((again['amount'], again['facts'][1]['value']), ('450.00', '450.00'))
+        claim.update(approval_status='Rejected', total_sanctioned_amount='0')
+        self.assertEqual(api.approval('Expense Claim', 'EXP-1')['amount'], '980.40', 'Frappe HR grants 0 on a rejected claim')
+        self.assertNotIn('facts', api.approval('Purchase Order', 'PO-1'))
+
+    def test_the_words_of_both_amounts_on_a_claims_lines(self):
+        words = [approvals._column(Row(fieldname=name, label='Theirs', fieldtype='Currency'), 'Expense Claim Detail')['label']
+                 for name in ('amount', 'sanctioned_amount', 'base_amount')]
+        self.assertEqual(words, ['Claimed', 'Granted', 'Theirs'])
+        self.assertEqual(approvals._column(Row(fieldname='amount', label='Amount'), 'Purchase Order Item')['label'], 'Amount')
 
     def test_a_save_that_lost_the_race_inside_erpnext_is_changed(self):
         Site()

@@ -11,6 +11,8 @@ discussion that led to a decision is not repeated here.
 - **Who decides:** the approver named in the document; nobody named: an HR Manager; work from home: only the approver on record. Never one's own. The
   route holds no rule about who the approver is, so the later page "Who decides what" (P407) only fills in the name.
 - **The approver decides, and changes nothing else of what was asked;** on a claim they may grant less. The right to the document lasts while it waits.
+- **Whoever approves a claim reads "Claimed" and "Granted",** in the total and on every line, and signs for the granted amount, because that is what is
+  booked. If it changes between reading and signing, the decision is refused and shown again. This replaces the claimed amount as a claim's one amount in the app.
 - **A claim marked "Is Paid" is refused,** because approving never pays. **The approver of a sent request** is changed only by an HR Manager, never for
   their own.
 - **One alert, to the person who can decide this one document.** Frappe HR's own notices to the approver stay out while the route is on.

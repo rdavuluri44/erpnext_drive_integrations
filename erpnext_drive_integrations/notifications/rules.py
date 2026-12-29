@@ -332,7 +332,8 @@ AMOUNTS = {'Payment Entry': ('paid_amount', 'paid_from_account_currency'),
            'Delivery Note': ('grand_total', 'currency'),
            'Quotation': ('grand_total', 'currency'),
            'Stock Entry': ('total_amount', None),
-           'Expense Claim': ('total_claimed_amount', 'currency'),
+           # What is granted, not what was claimed: it is what an approval books (P118, 29 December 2026; `BOTH_AMOUNTS`).
+           'Expense Claim': ('total_sanctioned_amount', 'currency'),
            'Employee Advance': ('advance_amount', 'currency'),
            # `table.column`: the lines' column summed exactly, shown to the field's decimals, in the currency the
            # column's options give (Material Request has no currency field; its lines' amounts are the company's).
@@ -342,7 +343,13 @@ AMOUNTS = {'Payment Entry': ('paid_amount', 'paid_from_account_currency'),
 # `total_incoming_value`. Used whenever the type's field is the built-in `total_amount`, also when an admin's line names
 # it again; an admin's line naming another field stays as written. Disassemble keeps `total_amount` (ERPNext fills it).
 PURPOSE_AMOUNTS = {('Stock Entry', 'Manufacture'): 'total_incoming_value',
-                   ('Stock Entry', 'Repack'): 'total_incoming_value'}
+                   ('Stock Entry', 'Repack'): 'total_incoming_value',
+                   # Frappe HR sets what is granted to 0 when a claim is rejected.
+                   ('Expense Claim', 'Rejected'): 'total_claimed_amount'}
+# An approver may grant less than was claimed, so whoever decides reads both, under these words, in the total and on
+# every line: {document type: {field: its word}}. Of the header's, the approval itself carries them too (`facts`).
+BOTH_AMOUNTS = {'Expense Claim': {'total_claimed_amount': 'Claimed', 'total_sanctioned_amount': 'Granted'},
+                'Expense Claim Detail': {'amount': 'Claimed', 'sanctioned_amount': 'Granted'}}
 APPROVALS_LIMIT = 100   # items in one answer of `approvals`; `more` says when there are others
 AMOUNT_LINES = 100      # lines an admin may write in `approval_amounts`
 
@@ -407,6 +414,11 @@ def judged_amount(header, child_types, paying=False):
 def amount_field(doctype, table=None):
     """(amount field, currency field) for the document type, or (None, None); `table` is `amounts()`'s answer."""
     return (AMOUNTS if table is None else table).get(doctype) or (None, None)
+
+
+def purpose_of(doc):
+    """What `PURPOSE_AMOUNTS` goes by: a claim's decision, a stock entry's purpose."""
+    return doc.get('approval_status' if doc.get('doctype') == 'Expense Claim' else 'purpose')
 
 
 def purpose_field(doctype, field, purpose):

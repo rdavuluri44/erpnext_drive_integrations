@@ -317,8 +317,22 @@ class Trial:
         # Less granted.
         claim = self.ask(CLAIM)
         doc = boss.load(CLAIM, claim)
+        opened = self.listed(BOSS, claim)
+        check('a claim: the amount and both facts, before anything is lowered', [opened['amount'], [(f['label'], f['value']) for f in opened['facts']]]
+              == ['500.00', [('Claimed', '500.00'), ('Granted', '500.00')]], opened)
+        self.refused('Approve pressed at the computer before it is lowered', lambda: self.press(BOSS, CLAIM, claim), 'Sent to your phone')
+        self.worker()
         doc['expenses'][0]['sanctioned_amount'] = 300
         boss.save(doc)
+        self.refused('lowered after the facts were read: not decided, looked at again first', lambda: self.decide(BOSS, CLAIM, claim, 'Approve', opened['version']), 'changed after you opened it')
+        sent = next((each for each in self.at['phone'][BOSS].ask('GET', f'/api/method/{PHONE}phone_pending')['message']['items'] if each['name'] == claim), {})
+        check('lowered after Approve at the computer: the phone is told that it changed', bool(sent) and sent['version'] != sent['pressed_version'], sent)
+        paper = self.at['phone'][BOSS].ask('GET', f'/api/method/{NOTE}approval_document', params={'doctype': CLAIM, 'name': claim})['message']
+        words = {field['label']: field['value'] for field in paper['fields']}
+        line = next(table for table in paper['tables'] if table['field'] == 'expenses')
+        named = {column['label']: line['rows'][0].get(column['field']) for column in line['columns']}
+        check('the phone says Claimed 500 and Granted 300, in the total and on the line', (paper['amount'], words.get('Claimed'), words.get('Granted'), named.get('Claimed'), named.get('Granted'))
+              == ('300.00', '500.00', '300.00', '500.00', '300.00'), (paper['amount'], words, named))
         self.decide(BOSS, CLAIM, claim)
         check('a claim with less granted is booked with that', self.ask_site(f'float(frappe.db.get_value("Expense Claim", {claim!r}, "total_sanctioned_amount"))') == 300)
         claim = self.ask(CLAIM)

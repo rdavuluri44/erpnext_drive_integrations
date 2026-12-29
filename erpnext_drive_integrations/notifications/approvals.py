@@ -248,7 +248,7 @@ def _read_amount(doc):
         if doc.doctype in rules.AMOUNTS:
             table[doc.doctype] = rules.AMOUNTS[doc.doctype]
     field, currency_field = rules.amount_field(doc.doctype, table)
-    field = rules.purpose_field(doc.doctype, field, doc.get('purpose'))
+    field = rules.purpose_field(doc.doctype, field, rules.purpose_of(doc))
     if doc.doctype not in table:
         header, children = _field_types(doc.meta)
         field, money = rules.judged_amount(header, children, doc.doctype in rules.PAY_DOCTYPES)
@@ -320,13 +320,27 @@ def _waiting(doctype, name):
                           fields=['user', 'waiting_since'])
 
 
+def _both_amounts(doc):
+    """What was claimed and what is granted, for a type where they may differ (`rules.BOTH_AMOUNTS`), shaped as the fields
+    of the whole document. One the person may not read is left out."""
+    found = []
+    for name in rules.BOTH_AMOUNTS.get(doc.doctype) or ():
+        field = doc.meta.get_field(name)
+        if field and _may_read_field(doc, name):
+            found.append({**_column(field, doc.doctype), 'value': rules.amount_text(doc.get(name) or 0, doc.precision(name)),
+                          'currency': _field_currency(doc, field)})
+    return found
+
+
 def view(doc, user):
     """What the app's screen shows for one approval, as the person may see it now."""
     actions = _actions(doc, user)
     waiting = _waiting(doc.doctype, doc.name)
     mine = [row.get('waiting_since') for row in waiting if row.get('user') == user]
     amount, currency, money = _amount(doc)
+    facts = _both_amounts(doc)
     return {
+        **({'facts': facts} if facts else {}),
         'doctype': doc.doctype, 'name': doc.name, 'about': rules.about(doc.doctype), 'title': _title(doc),
         'state': _state(doc), 'version': rules.stamp(doc.modified), 'sent_by': _person(doc.owner),
         'since': rules.stamp(min(mine)) if mine else None, 'amount': amount, 'currency': currency, 'money': money,
@@ -538,8 +552,9 @@ def _value(doc, field):
     return str(value)
 
 
-def _column(field):
-    return {'field': field.get('fieldname'), 'label': field.get('label') or field.get('fieldname'),
+def _column(field, doctype):
+    name = field.get('fieldname')
+    return {'field': name, 'label': rules.BOTH_AMOUNTS.get(doctype, {}).get(name) or field.get('label') or name,
             'type': field.get('fieldtype')}
 
 
@@ -606,7 +621,7 @@ def document(doctype, name):
         value, cut = _cell(doc, field)
         if value is None:
             continue
-        item = {**_column(field), 'value': value}
+        item = {**_column(field, doc.doctype), 'value': value}
         if field.get('fieldtype') == 'Currency':
             item['currency'] = _field_currency(doc, field)
         if cut:
@@ -618,7 +633,7 @@ def document(doctype, name):
         columns = [f for f in frappe.get_meta(field.get('options')).fields
                    if _shown(f) and f.get('fieldtype') not in TABLES]
         rows = doc.get(field.get('fieldname')) or []
-        table = {**_column(field), 'columns': [_column(c) for c in columns], 'rows': [], 'currencies': [],
+        table = {**_column(field, doc.doctype), 'columns': [_column(c, field.get('options')) for c in columns], 'rows': [], 'currencies': [],
                  'truncated': [], 'more': len(rows) > rules.DOCUMENT_ROWS}
         for index, row in enumerate(rows[:rules.DOCUMENT_ROWS]):
             values, currencies, cuts = {}, {}, []
@@ -643,7 +658,7 @@ def document(doctype, name):
         # As `approval`: no amount, so no header total reading 0 either (the page never shows "0.00" for it).
         fields = [item for item in fields if not (item['type'] == 'Currency' and rules.is_zero(item['value']))]
     built_in = rules.amount_field(doc.doctype)[0]
-    if rules.purpose_field(doc.doctype, built_in, doc.get('purpose')) != built_in:
+    if rules.purpose_field(doc.doctype, built_in, rules.purpose_of(doc)) != built_in:
         # ERPNext's own total left empty for this purpose (Manufacture, Repack: `rules.PURPOSE_AMOUNTS`): its "0.00"
         # is never shown as if it were the amount (owner's agent, 16 December 2026).
         fields = [item for item in fields if not (item['field'] == built_in and rules.is_zero(item['value']))]
