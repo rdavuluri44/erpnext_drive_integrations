@@ -19,14 +19,15 @@ Switch: `cloud_features.file_requests`, off unless true.
 import os
 import random
 import secrets
+import time
 import urllib.parse
 from datetime import datetime, timedelta, timezone
 
 import frappe
 from frappe.utils import get_datetime, get_url, now_datetime
 
-from erpnext_drive_integrations.file_links import (incoming, intake, kept_files, mail_arrivals, mail_queued, mail_rules, request_mail,
-                                                   request_rules as asks, rules, service)
+from erpnext_drive_integrations.file_links import (incoming, intake, kept_files, mail_arrivals, mail_boxes, mail_queued, mail_rules,
+                                                   request_mail, request_rules as asks, rules, service, who_opens)
 from erpnext_drive_integrations.phone_app import crash, signup
 
 DOCTYPE = asks.DOCTYPE
@@ -129,7 +130,7 @@ def arrived(mail, slips, age=timedelta(0), run=None):
         if answer and not _attached(answer, mail, run or incoming.Run()):
             return False
     if mail.links:
-        _noticed(mail, people, is_checked, any(asks.spam(slip) for slip in slips), domains)
+        _noticed(mail, people, is_checked, any(asks.spam(slip) for slip in slips), domains, time.time() - age.total_seconds())
     return True
 
 
@@ -145,13 +146,14 @@ def _answered(mail, at):
     return None
 
 
-def _noticed(mail, people, is_checked, is_spam, domains):
+def _noticed(mail, people, is_checked, is_spam, domains, at):
     key = _digest('mail', mail.id, mail.sender)
     name = frappe.db.get_value(DOCTYPE, {'request_key': key}, 'name')
     if name:        # the same mail in a second delivery: its other recipients of ours
         doc = _lock(name)
         together = list(dict.fromkeys(_words(doc.recipients) + people))[:asks.RECIPIENTS_MAX]
         if together != _words(doc.recipients) and (is_checked or not int(doc.checked or 0)):
+            who_opens.reached(doc, [a for a in together if a not in _words(doc.recipients)], at)
             doc.recipients = '\n'.join(together)
             kept_files.write(doc)
         return
@@ -173,7 +175,8 @@ def _noticed(mail, people, is_checked, is_spam, domains):
         'sender': mail.sender, 'sender_name': mail.sender_name, 'recipients': '\n'.join(people),
         'named': next((a for a in mail.to + mail.cc if a in people), people[0]), 'links': '\n'.join(links),
         'checked': int(is_checked), 'known_sender': int(known), 'reason': problem or '', 'noticed_at': now,
-        'automatic': 0, 'code_tries_used': 0, 'virus_told': 0}))
+        'automatic': 0, 'code_tries_used': 0, 'virus_told': 0,
+        'boxes': mail_boxes.fresh(people, at), 'boxes_wait': 1}))
     kept_files.event(doc.name, 'Mail noticed')
     if problem:
         kept_files.event(doc.name, 'Not asked', problem)

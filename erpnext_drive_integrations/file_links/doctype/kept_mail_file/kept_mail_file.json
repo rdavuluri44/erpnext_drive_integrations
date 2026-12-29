@@ -13,7 +13,7 @@
  "states": [],
  "title_field": "file_name",
  "show_title_field_in_link": 0,
- "description": "A file a sender gave us through a file request (P397) or in a mail (P17): kept as long as mail, each opening recorded. One from a request opens for any signed-in colleague with its link, one from a mail for who has its mailbox. Nobody changes or deletes it earlier. The bytes are in the site's private folder file_requests, or in the archive.",
+ "description": "A file a sender gave us through a file request (P397) or in a mail (P17): kept as long as mail, each opening recorded. It opens for who has a mailbox its mail arrived in. Nobody changes or deletes it earlier. The bytes are in the site's private folder file_requests, or in the archive.",
  "permissions": [
   {
    "role": "System Manager",

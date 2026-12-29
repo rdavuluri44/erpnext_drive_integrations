@@ -80,8 +80,14 @@ files, and cannot let themselves in by mailing the link. A link pasted in Chat o
   "We can't check your mailbox right now. Try again in a few minutes.". Nobody is let in by their address alone. After five minutes the
   administrators get an alert. The list is asked for again after two minutes at most, a person's login after what
   `custom_hr/mail_reach.py` keeps it for, so a change of mailbox counts within some minutes.
-- **Other files:** one a sender uploaded to us through "Ask for the file" ([file requests](file-requests.md)) still opens for any
-  signed-in colleague with the link (owner, 26 December 2026). A file somebody saved in their own Drive is theirs.
+- **The same rule for the other files that travel by mail** (owner, 29 December 2026; replaces "any signed-in colleague with the link" of
+  26 December): a file a sender uploaded to us ([file requests](file-requests.md)) opens for who has a mailbox its first mail arrived in; a
+  file a colleague sends by mail opens for the sender and for who has a mailbox it was sent to. Links sent before the rule follow it
+  too: their mailboxes are those their recipients had at that time.
+- **Sent on** means: the link stands in a mail that somebody who may open the file sends, also in the quoted part. So whoever answers
+  a mail and adds a colleague gives them its files as well. It is noticed by the mail server's filter; on a site without it nothing is
+  shared by sending on.
+- **Not asked here:** a file sent in Chat follows the chat's members. A file somebody saved in their own Drive is theirs.
 
 **The link's id stands only in the mail.** The page `/received-file` hands the file over itself. Whoever has to sign in first gets
 the id back from a cookie that no script can read and that ends after ten minutes. The web server writes no access log for it.
@@ -162,8 +168,8 @@ Other codes come from the ERP's answer for the links, with `-` for `_` ([Files a
 - `integrations/mail/mail_files.py`: sets it up (`apply`, `status`, `pass-whole`, `back`, `rollback`).
 - `integrations/mail/archive_check.py`: the daily check of the archive; the ERP's side is `mail_archive.py`.
 - `integrations/mail/retention.py`: the archive's script; it puts the lines in the place of the files, after the copy.
-- `erpnext_drive_integrations/file_links/`: `mail_arrivals.py` (keeping and opening), `mail_boxes.py`
-  (who has which mailbox), `mail_queued.py` (did it leave),
+- `erpnext_drive_integrations/file_links/`: `mail_arrivals.py` (keeping and opening), `who_opens.py`
+  (may this person open this file: one answer for all of them), `mail_boxes.py` (who has which mailbox), `mail_queued.py` (did it leave),
   `mail_calls.py` (the signed calls).
 - Records: a mail whose files were taken is a File Request in the state `Arrived`; its files are Kept Mail File.
 - Tests: `tests/test_mail_files_filter.py`, `tests/test_mail_files_setup.py`, `tests/test_mail_files_erp.py`,
@@ -192,6 +198,7 @@ When the last switch goes off again, run `mail_files.py pass-whole`. `rollback` 
 `mail_put_links` is on, because a mail with files as links would then leave without them.
 
 When mails wait, follow [Mails with files are waiting](../sop/mail-files-waiting.md).
+When a mail is missing in the archive, follow [its steps](../sop/mail-missing-in-the-archive.md).
 
 ## 7. Known limits
 

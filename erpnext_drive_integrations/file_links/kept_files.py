@@ -1,9 +1,9 @@
-"""The files senders gave us (P397): kept as long as mail, opened by any colleague with the link, every opening recorded.
+"""The files senders gave us (P397): kept as long as mail, opened by who has the mail's mailbox, every opening recorded.
 
 * A file is kept only after `incoming.check` found nothing (kind, content, virus). Its bytes lie under the record's
   name in the site's private folder `file_requests`, which the web server hands out to nobody.
 * **The link** holds an unguessable id (256 random bits) and works only for a signed-in colleague: an ERP user of the
-  desk or an active employee. A file that came in a mail opens only for who has its mailbox (`mail_arrivals.may_open`). A colleague who left cannot sign in. Nothing is copied into Drive.
+  desk or an active employee. It opens only for who has the mailbox its mail arrived in, or was sent it on by mail (`who_opens.py`). A colleague who left cannot sign in. Nothing is copied into Drive.
 * **The id is in the mail to our recipients and nowhere else.** The record has its SHA-256 only, so an administrator who
   reads records sees which files there are and opens none. A plain hash is enough for 256 random bits, and unlike one
   with the site's key it still fits after that key was changed.
@@ -142,9 +142,9 @@ def _mark(name, user):
 
 def personal(name, user):
     """An id that opens this file for this person only, for somebody who held its link; else ''."""
-    from erpnext_drive_integrations.file_links import mail_arrivals
+    from erpnext_drive_integrations.file_links import who_opens
     row = frappe.db.get_value(asks.KEPT, name, FIELDS, as_dict=True)
-    good = row and colleague(user) and held(row, user) and mail_arrivals.may_open(row, user)
+    good = row and colleague(user) and held(row, user) and not who_opens.may_open(who_opens.KEPT, name, user)
     return f"{name}_{_mark(name, user)}" if good else ''
 
 
@@ -174,9 +174,9 @@ def find(ident, user):
             row = frappe.db.get_value(asks.KEPT, own.group(1), FIELDS, as_dict=True)
     if not row:
         return None, 'file_not_found'
-    from erpnext_drive_integrations.file_links import mail_arrivals
-    may = mail_arrivals.may_open(row, user)
-    return (row, None) if may else (None, 'mailbox_unknown' if may is None else 'not_recipient')
+    from erpnext_drive_integrations.file_links import who_opens
+    code = who_opens.may_open(who_opens.KEPT, row.get('name'), user)
+    return (None, 'not_recipient' if code == who_opens.NO else code) if code else (row, None)
 
 
 def open_file(ident, user):

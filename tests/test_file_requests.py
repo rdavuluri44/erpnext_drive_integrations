@@ -34,9 +34,10 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_phone_signup as base  # noqa: E402  (the small Frappe; imported as a module, so its tests run once, there)
 
+from erpnext_drive_integrations.custom_hr import mail_reach  # noqa: E402
 from erpnext_drive_integrations.file_archive.kinds import links  # noqa: E402
 from erpnext_drive_integrations.www import received_file  # noqa: E402
-from erpnext_drive_integrations.file_links import (file_requests, guards, incoming, intake, kept_files, old_files,  # noqa: E402
+from erpnext_drive_integrations.file_links import (file_requests, guards, incoming, intake, kept_files, mail_boxes, old_files,  # noqa: E402
                                                    public, request_mail, request_public, request_rules as asks, rules, service)
 
 fake = base.fake
@@ -303,6 +304,47 @@ def transactions(case):
         case.addCleanup(patch.stop)
 
 
+class Boxes:
+    """The mail server's list: accounts, mailing lists and domains, as its administration answers them."""
+
+    def __init__(self):
+        self.accounts, self.lists, self.away, self.count = {}, [], False, 0
+        self.domains = [{'id': 'd1', 'name': 'example.com', 'aliases': {'example.org': True}, 'catchAllAddress': None}]
+
+    def add(self, address, days=-100, aliases=(), kind='User'):
+        self.count += 1
+        born = datetime.fromtimestamp(time.time() + days * 86400, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+        self.accounts[address] = {
+            'id': f'a{self.count}', '@type': kind, 'name': address.partition('@')[0], 'emailAddress': address, 'domainId': 'd1',
+            'createdAt': born, 'aliases': [{'enable': True, 'name': n, 'domainId': 'd1'} for n in aliases], 'memberGroupIds': {}}
+        self.changed()
+
+    def joins(self, address, *groups):
+        self.accounts[address]['memberGroupIds'] = {self.accounts[g]['id']: True for g in groups}
+        self.changed()
+
+    @staticmethod
+    def changed():
+        fake.cache.delete_value(mail_boxes.CACHE)
+
+    def ask(self):
+        if self.away:
+            raise OSError('away')
+        return json.loads(json.dumps([list(self.accounts.values()), self.lists, self.domains]))
+
+
+def mail_server(case):
+    """Everybody of ours has a mailbox; their login is their address."""
+    found = Boxes()
+    for person in OURS:
+        found.add(person)
+    for asked in (mock.patch.object(mail_boxes, '_ask', lambda: found.ask()), mock.patch.object(mail_reach, 'signin_login', lambda user: None)):
+        asked.start()
+        case.addCleanup(asked.stop)
+    case.addCleanup(found.changed)
+    return found
+
+
 def stored():
     folder = os.path.join(site, 'private', 'file_requests')
     return sorted(os.listdir(folder)) if os.path.isdir(folder) else []
@@ -316,6 +358,7 @@ class Case(unittest.TestCase):
         clock = mock.patch.object(file_requests, 'utc_now', lambda: base.NOW[0] - timedelta(hours=5, minutes=30), create=True)
         clock.start()
         self.addCleanup(clock.stop)
+        self.boxes = mail_server(self)
 
 
 # ---------- the rules ----------
@@ -1725,14 +1768,38 @@ class Kept(Case):
         self.row = next(iter(base.TABLES[asks.KEPT].values()))
         self.link = link_in(MAILS[-1])
 
-    def test_any_colleague_opens_it_and_each_opening_is_recorded(self):
+    def test_who_has_a_mailbox_of_the_mail_opens_it_and_nobody_else(self):
+        """Owner, 29 December 2026; replaces "any signed-in colleague with the link"."""
         user('new@example.com')
-        for name in ('new@example.com', OURS[0]):
+        self.boxes.add('new@example.com')
+        self.assertEqual(kept_files.open_file(self.link, 'new@example.com'), (None, 'not_recipient'))
+        self.boxes.accounts.pop(OURS[0])
+        self.boxes.add(OURS[0], days=1)
+        self.assertEqual(kept_files.open_file(self.link, OURS[0]), (None, 'not_recipient'), 'the same address, given to somebody new')
+        self.boxes.away = True
+        self.boxes.changed()
+        self.assertEqual(kept_files.open_file(self.link, OURS[1]), (None, 'mailbox_unknown'))
+
+    def test_a_request_from_before_the_rule_follows_it_too(self):
+        next(iter(base.TABLES[asks.DOCTYPE].values())).update(boxes=None, boxes_wait=0)
+        user('new@example.com')
+        self.boxes.add('new@example.com')
+        self.assertEqual(kept_files.open_file(self.link, 'new@example.com'), (None, 'not_recipient'))
+        kept_files.open_file(self.link, OURS[0])[1].close()
+
+    def test_a_second_delivery_brings_its_recipients_in(self):
+        user('new@example.com')
+        self.boxes.add('new@example.com')
+        arrive(people=(*OURS, 'new@example.com'))
+        kept_files.open_file(self.link, 'new@example.com')[1].close()
+
+    def test_each_opening_is_recorded(self):
+        for name in (OURS[1], OURS[0]):
             row, stream = kept_files.open_file(self.link, name)
             with stream:
                 self.assertEqual(stream.read(), b'%PDF-1.7 plan')
         opened = [e for e in base.TABLES[asks.EVENT].values() if e['kind'] == 'Opened']
-        self.assertEqual([e['by'] for e in opened], ['new@example.com', OURS[0]])
+        self.assertEqual([e['by'] for e in opened], [OURS[1], OURS[0]])
 
     def test_no_record_shows_what_opens_a_file(self):
         """A System Manager reads every field of a record through /api/resource, hidden ones too."""

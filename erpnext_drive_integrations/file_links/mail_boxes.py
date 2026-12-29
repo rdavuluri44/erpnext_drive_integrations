@@ -147,7 +147,7 @@ def settled(kept, first, directory, may, now):
         if by is not None:
             try:
                 if not may(by) & {*ids, *first['ids']}:
-                    if not first['wait'] or now - at > LATE:
+                    if not (first['wait'] or wait) or now - at > LATE:
                         continue
                     raise Unknown
             except Unknown:
@@ -238,21 +238,29 @@ def login_of(user):
     return login or ''
 
 
-def has_one(user, mail, file):
-    """Whether this person has now one of the mailboxes in the two kept texts: the mail's, and those the file was sent on to."""
-    login = login_of(user)
-    if not login:
+class Person:
+    """The mailboxes a person has now, looked up once and only when they are needed."""
+
+    def __init__(self, user):
+        self.user, self.own, self.lent = user, None, None
+
+    def has(self, mail, file):
+        """Whether they have one of the mailboxes in the two kept texts: the mail's, and the file's own (it was sent on to them)."""
+        if self.own is None:
+            login = login_of(self.user)
+            self.own = directory().of_login(login) if login else set()
+        if not self.own:
+            return False
+        found, now = directory(), int(time.time())
+        first = settled(read(mail), NONE, found, lambda by: set(), now)
+        then = settled(read(file), first, found, lambda by: of_account(found, by), now)
+        theirs = {*first['ids'], *then['ids']}
+        if self.own & theirs:
+            return True
+        if self.lent is None:
+            self.lent = _lent(found, self.own)
+        if self.lent & theirs:
+            return True
+        if (first['wait'] or then['wait']) and not found.complete:
+            raise Unknown       # it may have come through a list we could not read
         return False
-    found, now = directory(), int(time.time())
-    own, lent = found.of_login(login), None
-    first = settled(read(mail), NONE, found, lambda by: set(), now)
-    then = settled(read(file), first, found, lambda by: of_account(found, by), now)
-    theirs = {*first['ids'], *then['ids']}
-    if own & theirs:
-        return True
-    lent = _lent(found, own)
-    if lent & theirs:
-        return True
-    if (first['wait'] or then['wait']) and not found.complete:
-        raise Unknown       # it may have come through a list we could not read
-    return False

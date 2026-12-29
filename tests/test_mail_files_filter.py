@@ -623,6 +623,14 @@ class Attached(unittest.TestCase):
         large = 'x' * (mime.SIGNATURE_MAX + 1)
         self.assertEqual(len(self.names('application/pgp-signature', large, 'multipart/signed')), 1)
 
+    def test_a_report_hides_no_file_either(self):
+        report = 'multipart/report; report-type=delivery-status'
+        self.assertEqual(self.names('application/pdf; name=a.pdf', '%PDF', report), [('a.pdf', b'%PDF')])
+        self.assertEqual(len(self.names('message/rfc822', 'Subject: x\r\n\r\nThe whole mail', report)), 1)
+        for own in ('message/delivery-status', 'message/disposition-notification', 'message/feedback-report', 'text/rfc822-headers'):
+            self.assertEqual(self.names(own, 'Reporting-MTA: dns; x.example', report), [], own)
+            self.assertEqual(len(self.names(own, 'A: ' + 'x' * mime.SIGNATURE_MAX, report)), 1, own)
+
     def test_what_belongs_to_a_mail_is_no_file(self):
         self.assertEqual(self.names('text/calendar; name=invite.ics', 'BEGIN:VCALENDAR'), [])
         self.assertEqual(self.names('application/pgp-signature; name=signature.asc', 'abc', 'multipart/signed'), [])

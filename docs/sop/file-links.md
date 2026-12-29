@@ -82,8 +82,8 @@ admin's incident notes, with the link's name.
    yourself; nothing goes there by itself.
 4. Do not open the outside link on a private phone or computer to get the file faster, and do not ask the sender to
    mail it to a private address.
-5. Send the address of a received file only to colleagues who need it: every signed-in colleague who has it can open it,
-   and every opening is recorded.
+5. A received file opens for who has a mailbox its first mail arrived in. A colleague who needs it too: send them our mail with the
+   link on, by mail. A link pasted in Chat opens nothing for them. Every opening is recorded.
 
 **The sender says it does not work**
 - "This link has ended": the days are over, or the code was wrong too often. Ask the sender to send a new mail.

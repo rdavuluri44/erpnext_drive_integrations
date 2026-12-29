@@ -50,33 +50,7 @@ def tearDownModule():
     requests.tearDownModule()
 
 
-class Boxes:
-    """The mail server's list: accounts, mailing lists and domains, as its administration answers them."""
-
-    def __init__(self):
-        self.accounts, self.lists, self.away, self.count = {}, [], False, 0
-        self.domains = [{'id': 'd1', 'name': 'example.com', 'aliases': {'example.org': True}, 'catchAllAddress': None}]
-
-    def add(self, address, days=-100, aliases=(), kind='User'):
-        self.count += 1
-        born = datetime.fromtimestamp(time.time() + days * 86400, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
-        self.accounts[address] = {
-            'id': f'a{self.count}', '@type': kind, 'name': address.partition('@')[0], 'emailAddress': address, 'domainId': 'd1',
-            'createdAt': born, 'aliases': [{'enable': True, 'name': n, 'domainId': 'd1'} for n in aliases], 'memberGroupIds': {}}
-        self.changed()
-
-    def joins(self, address, *groups):
-        self.accounts[address]['memberGroupIds'] = {self.accounts[g]['id']: True for g in groups}
-        self.changed()
-
-    @staticmethod
-    def changed():
-        fake.cache.delete_value(mail_boxes.CACHE)
-
-    def ask(self):
-        if self.away:
-            raise OSError('away')
-        return json.loads(json.dumps([list(self.accounts.values()), self.lists, self.domains]))
+Boxes = requests.Boxes
 
 
 class Http:
@@ -131,14 +105,8 @@ class Case(unittest.TestCase):
         said = mock.patch.object(mail_filter, 'say', lambda *a: None)
         said.start()
         self.addCleanup(said.stop)
-        self.boxes = Boxes()
-        for person in (RAVI, PRIYA, BLIND):
-            self.boxes.add(person)
+        self.boxes = requests.mail_server(self)
         self.boxes.add('hr@example.com', kind='Group')
-        for asked in (mock.patch.object(mail_boxes, '_ask', lambda: self.boxes.ask()),
-                      mock.patch.object(mail_reach, 'signin_login', lambda user: None)):      # their login is their address
-            asked.start()
-            self.addCleanup(asked.stop)
         self.told = []
         tell = mock.patch.object(intake, 'tell_admins', lambda key, is_open, *a: self.told.append((key, bool(is_open))))
         tell.start()
@@ -269,11 +237,11 @@ class Arrivals(Case):
         for seconds, silent in ((0, False), (170, False), (200, True)):
             with mock.patch.object(mail_arrivals.time, 'time', lambda now=time.time() + seconds: now):
                 mail_arrivals.watch()
-            self.assertEqual(self.told[-3], ('mail-files-filter', silent), seconds)
+            self.assertEqual([t for t in self.told if t[0] == 'mail-files-filter'][-1], ('mail-files-filter', silent), seconds)
         self.settings['mail_take_files'] = 0
         with mock.patch.object(mail_arrivals.time, 'time', lambda now=time.time() + 200: now):
             mail_arrivals.watch()
-        self.assertEqual(self.told[-3], ('mail-files-filter', True), 'also when every switch is off')
+        self.assertEqual([t for t in self.told if t[0] == 'mail-files-filter'][-1], ('mail-files-filter', True), 'also when every switch is off')
 
     def test_an_error_leaves_no_value_behind(self):
         logged = []

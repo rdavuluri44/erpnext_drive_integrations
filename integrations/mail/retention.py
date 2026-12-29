@@ -78,6 +78,9 @@ def files_script(address, file_mail, line):
     replaced by its link. A mail that somebody wrote to the archive itself stays whole for everybody: it gets there directly. A part is replaced only when its number AND its size are the ones the filter saw."""
     read = "\n".join(f'set "f{n}" "${{header.{line}-{n}}}"; deleteheader "{line}-{n}";' for n in range(PARTS))
     put = "\n    ".join(f'if eval "i == {n}" {{ set "f" "${{f{n}}}"; }}' for n in range(PARTS))
+    # Several recipients stand in one value, a line each.
+    listed = ", ".join(f'"{before}{one}{after}"' for one in (address, address.replace("@", "+*@", 1))
+                       for before, after in (("", ""), ("", "\r\n*"), ("*\r\n", ""), ("*\r\n", "\r\n*")))
     more = f'include :global :optional "{FILE_MAIL_SCRIPT}";\n' if file_mail else ""
     return f'''require ["variables", "envelope", "copy", "include", "editheader", "mime", "foreverypart", "replace", "reject", "vnd.stalwart.expressions"];
 if allof(not string :is "${{env.authenticated_as}}" "", exists "x-cloud-files") {{ reject "links-missing"; stop; }}
@@ -86,8 +89,9 @@ set "n" "${{header.{line}}}"; deleteheader "{line}";
 if not string :is "${{n}}" "" {{
 {read}
 }}
-if not envelope :is "to" "{address}" {{ redirect :copy "{address}"; }}
-if envelope :matches "to" ["{address}", "{address.replace("@", "+*@", 1)}"] {{ set "n" ""; }}
+set "t" "${{envelope.to}}"; set "d" "";
+if string :matches "${{t}}" [{listed}] {{ set "d" "1"; set "n" ""; }}
+if string :is "${{d}}" "" {{ redirect :copy "{address}"; }}
 {more}if not string :is "${{n}}" "" {{
   let "i" "0";
   foreverypart {{

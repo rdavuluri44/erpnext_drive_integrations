@@ -231,13 +231,15 @@ def server_size(raw, part):
 
 _SIGNATURES = frozenset(('application/pkcs7-signature', 'application/x-pkcs7-signature', 'application/pgp-signature'))
 _SEALED = frozenset(('application/pkcs7-mime', 'application/x-pkcs7-mime'))
+_REPORTS = frozenset(('message/delivery-status', 'message/global-delivery-status', 'message/disposition-notification',
+                      'message/global-disposition-notification', 'message/feedback-report', 'text/rfc822-headers', 'message/global-headers'))
 
 
 def attached(raw):
     """Every attached file as (name, type, bytes, stands in the text) of any mail, also a signed or an odd one: this is
     for refusing, where a part that is hard to read must count and not pass. So every part that is not a text counts, with a
-    name or without. Not counted: the signature of a signed mail, an invitation, and an encrypted mail, whose inside nobody here
-    can see; each only where it belongs and as long as it is what its label says."""
+    name or without. Not counted: the signature of a signed mail, the report itself in a report (not a mail it brings along), an
+    invitation, and an encrypted mail, whose inside nobody here can see; each only where it belongs and as long as it is what its label says."""
     message = email.message_from_bytes(raw, policy=email.policy.compat32)
     htmls = [(part.get_payload(decode=True) or b'').lower() for part in message.walk()
              if part.get_content_type() == 'text/html' and not part.get_filename()]
@@ -245,11 +247,13 @@ def attached(raw):
     while todo:
         part, above = todo.pop()
         kind = part.get_content_type().lower()
+        if kind in _REPORTS and above == 'multipart/report' and len(part.as_bytes()) <= SIGNATURE_MAX:
+            continue
         if kind.startswith('message/'):
             out.append((_plain(part.get_filename()) or 'mail.eml', kind, part.as_bytes(), False))
             continue
         if part.is_multipart():
-            if kind not in ('multipart/encrypted', 'multipart/report'):
+            if kind != 'multipart/encrypted':
                 todo += [(inner, kind) for inner in reversed(part.get_payload())]
             continue
         file = part.get_filename() or part.get_content_disposition() == 'attachment'
