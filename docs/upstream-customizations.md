@@ -1145,7 +1145,7 @@ Made against: v16.60.2 (`2df0425`).
 - **Tests:** `tests/test_site_locale.py`.
 - **Workaround to retire:** no.
 
-### FRAPPE-OUTSIDE-READERS An account that opens six calls and nothing else; the name of an account (P409)
+### FRAPPE-OUTSIDE-READERS An account that opens a few calls and nothing else; the name of an account (P409)
 
 - **What:** the last check of who is calling (`custom_hr/administrators.py`, `check_request`, in `auth_hooks`) refuses every address but ours for an outside reader; `has_permission` and `permission_query_conditions` for
   `*` give such an account no record and no row; `get_shared` and `get_shared_doctypes` of `frappe/share.py` answer "none" for it (replaced in the running process,

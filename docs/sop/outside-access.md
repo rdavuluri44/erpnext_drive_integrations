@@ -33,10 +33,11 @@ An audit, an outside accountant, an inspection by a client or a bank.
 - If the administrators are told of wrong codes on a computer in the office, somebody looks who sits there. The code of the person stays good.
 - On a Mac they use Chrome. Safari forgets after a week without a visit.
 - Nobody of the firm has an ordinary account.
+- They cannot print or save anything. If they ask for a print or a file, whoever asked for their access decides, gives it on paper or sends it, and writes down what and to whom.
 - The list of running accesses shows nobody whose work is over.
 
 ## Record
-The system keeps the request, the answers, and what was opened, printed and exported. The owner reads on Monday who was let in and until when. Keep the
+The system keeps the request, the answers, and what was opened. The owner reads on Monday who was let in and until when. Keep the
 firm's letter with the audit papers.
 
 ## When it goes wrong

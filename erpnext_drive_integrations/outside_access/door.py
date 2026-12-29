@@ -17,6 +17,8 @@ def _ask(name, broken, /, *args, **kwargs):
     except (frappe.PermissionError, frappe.AuthenticationError):
         raise
     except Exception as error:  # noqa: BLE001 - see above
+        if callable(getattr(error, 'get_response', None)):
+            raise                   # no fault: led on to their own page (werkzeug's HTTPException)
         _tell(name, error)
         return broken()
 

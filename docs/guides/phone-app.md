@@ -541,7 +541,6 @@ when a row is missing or differs from the code. What a setting does: its label o
 | `outside_session_hours` | Phone App Settings (owner) | 8 | 1 to 8 |
 | `outside_idle_minutes` | Phone App Settings (owner) | 15 | 5 to 60 |
 | `outside_report_rows` | Phone App Settings (owner) | 1000 | 50 to 5000 |
-| `outside_takes_per_day` | Phone App Settings (owner) | 20 | 1 to 100 |
 | `screen_copies_blocked` | Phone App Settings (owner) | yes | yes or no |
 | `phone_key_only` | Phone App Settings (owner) | no | yes or no |
 | `signin_person_check` | Phone App Settings (owner) | on | off, watch, on |

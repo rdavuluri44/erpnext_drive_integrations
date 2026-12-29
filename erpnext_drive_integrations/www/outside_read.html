@@ -1,0 +1,21 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer"><title>ERP</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f8fafc;color:#26364b;font:15px/1.45 system-ui,sans-serif;-webkit-user-select:none;user-select:none}
+header{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:10px 16px;background:#fff;border-bottom:1px solid #d5dde6;position:sticky;top:0;z-index:2}header span{margin-left:auto;color:#5a6b80}
+button,input,select,textarea{font:inherit;min-height:36px;padding:6px 12px;border:1px solid #b9c5d2;border-radius:8px;background:#fff;color:inherit}button{cursor:pointer}button[aria-current=true]{background:#086b9f;border-color:#086b9f;color:#fff}button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid #9bc5e5;outline-offset:2px}input,textarea{-webkit-user-select:text;user-select:text}
+main{padding:16px;max-width:1400px;margin:auto}.row{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin:0 0 12px}.row label{display:grid;font-size:13px;color:#5a6b80}
+.wide{overflow-x:auto;background:#fff;border:1px solid #d5dde6;border-radius:10px;margin:0 0 14px}table{border-collapse:collapse;width:100%}th,td{padding:7px 10px;text-align:left;border-bottom:1px solid #e7edf3;vertical-align:top}th button{border:0;padding:0;min-height:0;background:none;font-weight:600}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}tfoot td{font-weight:600}td button{border:0;background:none;padding:0;min-height:0;color:#086b9f;text-align:left;text-decoration:underline}
+dl{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px 18px;margin:0 0 14px}dt{font-size:13px;color:#5a6b80}dd{margin:0;overflow-wrap:anywhere}
+textarea{width:100%;min-height:90px}.note{background:#fff;border:1px solid #d5dde6;border-radius:10px;padding:10px 12px;margin:0 0 10px}.note p{white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 8px}.soft{color:#5a6b80}
+img{max-width:100%;display:block;margin:0 auto 12px;pointer-events:none}#say{min-height:1.4em;margin:0 0 10px;color:#a03020}
+#mark{position:fixed;inset:0;width:auto;height:auto;margin:0;padding:0;border:0;background-color:transparent;pointer-events:none;z-index:2147483646}
+[hidden]{display:none!important}@media print{html,body{display:none!important}}
+</style></head>
+<body><header id="tabs"></header><main><p id="say" role="status"></p><div id="page"></div></main><div id="mark" aria-hidden="true"></div>
+<script type="application/json" id="data">{{ data }}</script>
+<script>{{ mark }}</script>
+<script src="{{ key_script }}"></script>
+<script src="{{ script }}"></script>
+</body></html>

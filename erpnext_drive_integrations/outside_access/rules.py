@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 ROLE = 'Outside Reader'         # opens nothing by itself: no right on any kind of record hangs on it
 CASE, PERSON, PROJECT, EVENT = 'Outside Access', 'Outside Access Person', 'Outside Access Project', 'Outside Access Event'
-BROWSER = 'Outside Access Browser'
+BROWSER, NOTE = 'Outside Access Browser', 'Outside Access Note'
 ASKED, CONFIRMED, APPROVED, REFUSED, WITHDRAWN, STOPPED, ENDED, UNANSWERED = 'Asked', 'Confirmed', 'Approved', 'Refused', 'Withdrawn', 'Stopped', 'Ended', 'Unanswered'
 # Where they read (P415): the choice in the request, and the places of the sign-in service (portal/outside_signin.PLACES).
 READS_ON = {'Own laptop': ['laptop'], 'Our computer': ['office'], 'Both': ['laptop', 'office']}
@@ -43,6 +43,9 @@ LEDGER_VOUCHERS = ('Sales Invoice', 'Purchase Invoice', 'Purchase Receipt', 'Del
 LEDGER_PARTIES = ('', 'Customer', 'Supplier')
 LEDGER = ('posting_date', 'account', 'party_type', 'party', 'debit', 'credit', 'voucher_type', 'voucher_no', 'project')
 PAGE = 50                       # records in one page of a list
+SORTS = ('name', 'day', 'party', 'status')              # a list by one of these
+GROUPS = ('party', 'month', 'status', 'project')        # totals of a list by one of these
+MOST_NOTES, NOTE_LONGEST = 500, 2000                    # of one person; signs in one note
 SEARCH_LONGEST = 60
 PICTURES = ('.jpg', '.jpeg', '.png', '.webp', '.bmp', '.tif', '.tiff')
 FILE_BYTES, SIDE, PIXELS = 25 * 1024 * 1024, 1600, 60_000_000
@@ -103,12 +106,3 @@ def moments(first, last, zone):
     zone = ZoneInfo(zone)
     at = lambda each: int(datetime(each.year, each.month, each.day, tzinfo=zone).timestamp())
     return at(day(first)), at(day(last) + timedelta(days=1))
-
-
-def cell(value):
-    """One field of an exported table. A text that a spreadsheet would run as a formula gets a sign in front."""
-    if value is None:
-        return ''
-    if isinstance(value, str) and value.lstrip()[:1] in ('=', '+', '-', '@') or isinstance(value, str) and value[:1] in ('\t', '\r', '\n'):
-        return "'" + value
-    return value

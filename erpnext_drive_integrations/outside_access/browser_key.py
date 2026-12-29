@@ -217,7 +217,7 @@ def prove(challenge=None, signature=None, key=None, computer=None, **_):
     frappe.flags.cloud_reset_local_browser = kept['reset']
     outside_signin.check(kept['email'], kept['claims'], kept['way'])    # again: it may have been stopped meanwhile
     sso.ensure_app_user(kept['email'], kept['info'], kept['claims'])
-    sso.complete_signin(kept['email'], kept['info'], kept['claims'], '/', way)
+    sso.complete_signin(kept['email'], kept['info'], kept['claims'], guards.READ, way)
     session = sso.digest(frappe.session.sid)
     with sso.registry() as db:
         db.execute('UPDATE sessions SET bound=? WHERE site=? AND hash=?', (OFFICE + key if office else _hash(key), frappe.local.site, session))

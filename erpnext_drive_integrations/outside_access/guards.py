@@ -3,7 +3,7 @@
 1. **At the door** (`request`, the last check of who is calling): the period, the hours of the sign-in, the signature of the person's one browser on every
    call (browser_key.py), and then only the calls in CALLS and the pages
    of signing in and out. Every other address is refused: every call of Frappe and of every app, today's and later ones, saving, deleting,
-   comments, uploads, lists, search, reports, print, files, the Desk itself, tokens and keys. It is a list of what is open, never of what is closed.
+   comments, uploads, downloads, lists, search, reports, print, export, files, the Desk itself, tokens and keys. It is a list of what is open, never of what is closed.
 2. **Behind it**, should something get past the door: no right on any record (`may`, `rows`), nothing shared with
    them (`outside`, asked by door.no_shares), no document saved or deleted (`document`), no job run in such a person's name (`job`).
 
@@ -16,10 +16,12 @@ import frappe
 from erpnext_drive_integrations.outside_access import readers, rules, texts
 
 API = 'erpnext_drive_integrations.outside_access.api.'
-CALLS = frozenset(API + name for name in ('mine', 'records', 'record', 'ledger', 'attachment', 'take_out'))
-PAGES = frozenset({'/login', '/signed-out'})
+CALLS = frozenset(API + name for name in ('mine', 'records', 'totals', 'record', 'ledger', 'attachment', 'notes', 'note_keep', 'note_drop'))
+READ = '/outside-read'           # their one page (www/outside_read.py); it knows nothing, all it shows comes through CALLS
+PAGES = frozenset({'/login', '/signed-out', READ})
+HOMES = frozenset({'/', '/place_holder'})        # where a browser of ours, or a typed address, starts
 # What signing in and out, and our own record, write in such a session. Nothing else is saved in one.
-WRITTEN = frozenset({'Activity Log', 'Error Log', rules.EVENT})
+WRITTEN = frozenset({'Activity Log', 'Error Log', rules.EVENT, rules.NOTE})
 
 
 def refuse(code, error=None, **values):
@@ -57,6 +59,8 @@ def request():
         _out(user, None, 'outside_ended')
     if readers.clock() - int(record['created'] or 0) >= mine['session_hours'] * 3600:
         _out(user, record['browser'], 'outside_sign_in_again')
+    if path in HOMES and frappe.request.method == 'GET':
+        sso.redirect(READ)
     if method not in CALLS:
         refuse('outside_closed' if frappe.request.method in ('GET', 'HEAD') else 'outside_read_only')
     if path.rstrip('/') != '/api/method/' + method or frappe.request.method != 'POST':
@@ -69,7 +73,8 @@ def request():
         _out(user, record['browser'], code)
     if code:
         refuse(code)                        # no AuthenticationError: with one Frappe clears the cookies, and a call that came late would end the sign-in
-    frappe.local.outside_reader = mine
+    office = str((record['bound'] if 'bound' in record.keys() else None) or '').startswith(browser_key.OFFICE)
+    frappe.local.outside_reader = {**mine, 'office': office}
 
 
 def refused(mine, session, about, code):

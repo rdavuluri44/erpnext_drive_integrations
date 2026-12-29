@@ -639,17 +639,21 @@
     {
       "id": "outside-access",
       "title": "Reading for people from outside",
-      "summary": "Auditors, accountants and inspectors read chosen records of chosen projects for a time (P409): asked by a department, confirmed by its head, approved by an administrator; six calls open, everything else refused; the end comes by itself.",
+      "summary": "Auditors, accountants and inspectors read chosen records of chosen projects for a time (P409): asked by a department, confirmed by its head, approved by an administrator; they only read and keep notes of their own, everything else is refused; the end comes by itself.",
       "readme": "erpnext_drive_integrations/outside_access/README.md",
       "paths": [
         "erpnext_drive_integrations/outside_access/**",
         "erpnext_drive_integrations/public/outside-key.js",
+        "erpnext_drive_integrations/public/outside-read.js",
         "erpnext_drive_integrations/www/outside_office.html",
         "erpnext_drive_integrations/www/outside_office.py",
+        "erpnext_drive_integrations/www/outside_read.html",
+        "erpnext_drive_integrations/www/outside_read.py",
         "erpnext_drive_integrations/www/outside_start.html",
         "erpnext_drive_integrations/www/outside_start.py",
         "tests/test_outside_access.py",
         "tests/test_outside_browser.py",
+        "tests/test_outside_page.py",
         "tests/tests_outside_names.py"
       ],
       "depends_on": [
@@ -661,7 +665,8 @@
       ],
       "tests": [
         "tests/test_outside_access.py",
-        "tests/test_outside_browser.py"
+        "tests/test_outside_browser.py",
+        "tests/test_outside_page.py"
       ],
       "upstream": [
         {
