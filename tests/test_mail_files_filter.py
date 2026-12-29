@@ -238,7 +238,7 @@ class Arriving(Case):
         self.erp.fail = {}
         self.assertTrue(self.filter.beat())
         told = self.erp.calls('mail_arrivals.beat')[-1]['carried']
-        self.assertEqual(told, [{'links': [hashlib.sha256(ID.encode()).hexdigest()], 'recipients': [OURS], 'by': ''}])
+        self.assertEqual(told, [{'links': [hashlib.sha256(ID.encode()).hexdigest()], 'recipients': [OURS], 'by': '', 'quoted': []}])
         self.assertNotIn(ID, json.dumps(told))
         self.filter.beat()
         self.assertEqual(self.erp.calls('mail_arrivals.beat')[-1]['carried'], [])
@@ -380,6 +380,30 @@ class Sending(Case):
         self.erp.switches['check_inside_links'] = False
         self.filter.beat()
         self.assertEqual(self.send(mail(text=INSIDE))[0], 'pass')
+
+    def test_the_outsiders_address_is_told_too_but_is_no_inside_link(self):
+        link = 'https://desk.example.com/file-link#' + ID
+        self.assertEqual(self.send(mail(text=link))[0], 'pass', 'an outsider may have it')
+        self.filter.beat()
+        self.assertEqual(self.erp.calls('mail_arrivals.beat')[-1]['carried'][-1]['links'], [hashlib.sha256(ID.encode()).hexdigest()])
+
+    def test_a_reply_says_which_links_stand_only_in_its_quote(self):
+        answer, link = {'In_Reply_To': '<m1@x.example>'}, f'<a href="{INSIDE}">x</a>'
+        for text, page, subject, more, quoted in (
+                (f'ok\n\n> {INSIDE}\n', None, 'Re: Plan', answer, True), (f'{INSIDE}\n\n> old\n', None, 'Re: Plan', answer, False),
+                (f'ok\n> {INSIDE}\n> more\n', f'<p>ok</p><blockquote>{link}</blockquote>', 'Re: Fwd: Plan', answer, True),
+                ('here', f'<p>{link}</p><blockquote>old</blockquote>', 'Re: Plan', answer, False),
+                ('ok', f'<p>ok</p><div id="divRplyFwdMsg">From: x</div>{link}', 'Re: Plan', answer, True),
+                (f'ok\nWrote somebody:\n{INSIDE}', None, 'Re: Plan', answer, True),       # a quote nobody marked: not shared by mistake
+                (f'ok\n> {INSIDE}\n', None, 'Fwd: Plan', answer, False), (f'see\n> {INSIDE}\n', None, 'Plan', {}, False)):
+            with self.subTest(text=text, page=page, subject=subject):
+                made = mail(text=text, page=page, **more)
+                made.replace_header('Subject', subject)
+                self.assertEqual(self.send(made, to=[OTHER])[0], 'pass')
+                self.filter.beat()
+                told = self.erp.calls('mail_arrivals.beat')[-1]['carried'][-1]
+                self.assertEqual(told['quoted'], told['links'] if quoted else [])
+                self.assertEqual(len(told['links']), 1)
 
     def test_the_sender_s_own_list_of_files_leaves_with_no_mail(self):
         one, two = b'X-Cloud-Draft-Files: b25l\r\n', b'x-cloud-draft-files: dHdv\r\n'

@@ -32,6 +32,7 @@ import retention  # noqa: E402
 
 BEFORE, AFTER = 3600, 86400     # the archive's copy came at the mail's own time; its queue may have held it for a while
 READ_SECONDS = 120
+FAILED_MAX = 10         # so many mails in a row that could not be looked for: the mail server is away, not the mail odd
 
 
 def stamp(moment):
@@ -75,7 +76,8 @@ class Archive:
                     yield row["blobId"]
 
     def files(self, blob):
-        """The (SHA-256, size) of each file in this mail, or None when it cannot be read now."""
+        """The (SHA-256, size) of each file in this mail, or None when it cannot be read: also a signed, sealed or odd mail, whose files
+        nobody ever took out. It may be a second mail with the same Message-ID, so it says nothing about the one looked for."""
         path = f"/jmap/download/{self.id}/{urllib.parse.quote(blob, safe='')}/mail.eml?accept=message/rfc822"
         login = base64.b64encode(self.profile["recovery_credential"].encode()).decode()
         request = urllib.request.Request(self.profile["admin_url"].rstrip("/") + path, headers={"Authorization": "Basic " + login})
@@ -93,14 +95,17 @@ class Archive:
                 found = mail_filter.ask_reader(file.fileno(), {"work": "arrived", "files": True}, limit, READ_SECONDS, lambda: False)
             except mail_filter.Left:
                 return None
-        return [(row["sha256"], row["size"]) for row in found["files"]]
+        return [(row["sha256"], row["size"]) for row in found["files"]] if isinstance(found.get("files"), list) else None
 
 
 def there(archive, mail):
     """True, False, or None when nobody can say it now."""
     unsure = False
     for blob in archive.candidates(mail):
-        have = archive.files(blob)
+        try:
+            have = archive.files(blob)
+        except Exception:  # noqa: BLE001 - one mail that breaks the reading does not hide the right one after it
+            have = None
         if have is None:
             unsure = True
         elif all((sha256, size) in have for sha256, size in mail["files"]):
@@ -112,10 +117,15 @@ def run(profile, client=None, erp=None):
     ours = mail_files.check_profile(profile)
     archive = Archive(profile, client or retention.client_for(profile))
     erp = erp or mail_filter.Erp(mail_files.filter_config(ours))
-    counts, after = {"there": 0, "missing": 0, "unread": 0}, ""
+    counts, after, failed = {"there": 0, "missing": 0, "unread": 0}, "", 0
     while mails := erp.good("mail_archive.ask", {"after": after}, 60)["mails"]:
         for mail in mails:
-            answer = there(archive, mail)
+            try:
+                answer, failed = there(archive, mail), 0
+            except Exception:  # noqa: BLE001 - the mails after it are still looked for
+                answer, failed = None, failed + 1
+                if failed >= FAILED_MAX:
+                    raise
             counts[{True: "there", False: "missing", None: "unread"}[answer]] += 1
             if answer is not None:
                 erp.good("mail_archive.tell", {"mails": [{"name": mail["name"], "there": answer}]}, 60)
