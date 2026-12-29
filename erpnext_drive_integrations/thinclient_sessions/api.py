@@ -366,8 +366,9 @@ def _event(s, claim, known, kind, at, reason, now):
             new = dict(new, planned_end=planned)
     if new != row:
         _save(new)
+    # A short session's end counts from the ticket's signed time, this server's clock: the row's start may be the PC's.
     return {'ok': True, 'policy': rules.policy(s, known, claim['u'], frappe.get_roles(claim['u']), moment,
-                                                new)}
+                                                dict(new, started=claim['t']))}
 
 
 # ---------- the admin page's reads ----------

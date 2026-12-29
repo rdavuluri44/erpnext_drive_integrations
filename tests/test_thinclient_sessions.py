@@ -448,7 +448,7 @@ class Policy(unittest.TestCase):
                                                                                      '08:00')])
         p = rules.policy(s, DEVICE, 'ann@example.com', PEOPLE, at('2026-12-14 10:00'),
                          {'started': unix('2026-12-14 10:00')})
-        self.assertEqual(set(p), {'allowed', 'idle_minutes', 'ends_at', 'end_reason', 'warn_seconds',
+        self.assertEqual(set(p), {'allowed', 'idle_minutes', 'now', 'ends_at', 'end_reason', 'warn_seconds',
                                   'extensions_allowed', 'extensions_blocked'})
         self.assertEqual((p['allowed'], p['ends_at'], p['end_reason'], p['warn_seconds']),
                          (True, unix('2026-12-14 12:00'), 'restricted-hours', 300))
@@ -869,6 +869,17 @@ class Calls(CallsBase):
         self.now += 300
         got = self.event(answer['ticket'], 'beat', self.now)['policy']
         self.assertEqual((got['allowed'], got['ends_at']), (False, None))
+
+    def test_the_answers_carry_the_servers_clock_so_the_end_can_be_counted(self):
+        FRAPPE.single.update(restricted_hours=[hours('Site', 'Head office', '09:00', '17:00')], short_sessions=1)
+        first = self.ticket('personal')
+        for passed, kind in ((0, None), (0, 'start'), (120, 'beat')):
+            self.now += passed
+            got = self.event(first['ticket'], kind, self.now - 7200)['policy'] if kind else first['policy']      # a PC two hours behind
+            self.assertIs(type(got['now']), int, kind)
+            self.assertEqual((got['now'], got['ends_at'] - got['now']), (self.now, 300 - passed), kind)
+        FRAPPE.roles['ann@example.com'] = ['Employee']
+        self.assertEqual(self.event(first['ticket'], 'beat', self.now)['policy']['now'], self.now, 'also when it may not go on')
 
     def test_restricted_hours_and_short_sessions_end_to_end(self):
         FRAPPE.single.update(restricted_hours=[hours('Site', 'Head office', '09:00', '17:00')], short_sessions=0)

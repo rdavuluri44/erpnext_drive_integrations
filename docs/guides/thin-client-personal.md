@@ -172,8 +172,8 @@ The role: **Personal profile on thin clients** (no Desk access). Refusal codes w
 
 Calls (`erpnext_drive_integrations.thinclient_sessions.api`): `offer` (anyone, the thin client before sign-in: only
 offered or not, and until when), `ticket` (the person signed in), `event` (the thin client, with the ticket: start,
-beat, end; for Guest the answer is the policy: `allowed`, `idle_minutes`, `ends_at`, `end_reason`, `warn_seconds`,
-the extension lists), `live`, `totals`, `sessions` (log readers). Refusal codes: `tc_not_signed_in`, `tc_bad_request`,
+beat, end; for Guest the answer is the policy: `allowed`, `idle_minutes`, `now` (the server's clock, the one `ends_at` was worked
+out with), `ends_at`, `end_reason`, `warn_seconds`, the extension lists), `live`, `totals`, `sessions` (log readers). Refusal codes: `tc_not_signed_in`, `tc_bad_request`,
 `tc_session_taken`, `tc_personal_off`, `tc_personal_not_for_you`, `tc_personal_outside_hours`, `tc_short_limit`,
 `tc_short_gap`, `tc_bad_ticket`, `tc_old_ticket` (P350: the ticket is older than `ticket_max_hours`), `tc_not_allowed`. Jobs: hourly `close_stale` (30 minutes unheard: `unknown`), daily
 `purge` (retention).
