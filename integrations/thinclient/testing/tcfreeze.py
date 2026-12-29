@@ -71,7 +71,9 @@ def move(p, xf, yf):
         {'type': 'abs', 'data': {'axis': 'y', 'value': int(max(0.0, min(1.0, yf)) * 32767)}}]}}])
 
 
-WORK_CLICK = ("(() => { const b = document.getElementById('work'); if (!b) return 'no button'; b.click(); "
+# No "!" in it: the test shell is an interactive bash, where "!b" inside double quotes is history expansion ("event
+# not found") and the command never runs (the virtual PC, 29 December 2026: eight Work steps in a row did nothing).
+WORK_CLICK = ("(() => { const b = document.getElementById('work'); if (b === null) return 'no button'; b.click(); "
               "return 'clicked'; })()")
 WORK_SECONDS = 180
 
@@ -95,8 +97,10 @@ def work(p, desk_host, seconds=WORK_SECONDS):
             if 'TimeoutError' in answer:            # a box stops the start page: closed first
                 p.key_events(['tap:esc'])
                 tried.append('Esc for a box')
+            elif '"clicked"' in answer:
+                tried.append('Work clicked')
             else:
-                tried.append('Work clicked' if 'clicked' in answer else 'no Work button yet')
+                tried.append('no click: ' + tclib.one_line(answer)[:80])
         time.sleep(3)
     return f'work: FAIL: the Desk did not load in {seconds} s (tried: {", ".join(tried) or "nothing"}); ' \
            f'kiosk: {tclib.one_line(kiosk_targets(p))[:200]}'
