@@ -27,6 +27,9 @@ def on_workflow_action(doc, method=None):
     the document, except those the document belongs to. ERPNext still decides who may approve when they open it."""
     if doc.get('status') != 'Open' or not doc.get('reference_doctype') or not doc.get('reference_name'):
         return
+    from erpnext_drive_integrations.custom_hr import approval_routes
+    if approval_routes.on(doc.reference_doctype):
+        return  # P118: only who can decide this one document is told (approval_routes.after_save), not every role holder
     if doc.get('user'):
         holders = [doc.user]
     else:
@@ -65,6 +68,11 @@ def on_document_update(doc, method=None):
     field = workflow and frappe.get_cached_value('Workflow', workflow, 'workflow_state_field')
     if field:
         service.resolve(doc.doctype, doc.name, doc.get(field) or '')
+        # P183: a computer that shows "Waiting" for this document learns that it moved on, whoever decided it.
+        before = doc.get_doc_before_save() if hasattr(doc, 'get_doc_before_save') else None
+        if before and before.get(field) and before.get(field) != doc.get(field):
+            from erpnext_drive_integrations.custom_hr import phone_requests
+            phone_requests.closed(doc.doctype, doc.name)
 
 
 def on_document_trash(doc, method=None):

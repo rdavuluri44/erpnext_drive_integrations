@@ -1,0 +1,315 @@
+"""The approval routes of leave, expense claims and shift requests (P118): the real rules, routes and events, with a
+small fake Frappe. The whole way through Frappe HR is tried on a real site (tools/new_site/routes.py).
+
+These checks fail if somebody other than the named approver could decide, if anybody could decide their own request, if
+HR could decide work from home, if a step would let the person approve, if an approver could change what was asked, if
+a route that somebody changed were taken for ours, if an older document were put into the wrong state, if every holder
+of a role were alerted, or if a computer kept waiting for a document that was decided.
+"""
+import sys
+import types
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_app_approvals as app  # noqa: E402  (its fake Frappe; imported as a module, so its tests run once, there)
+
+app.utils_module.getdate = app.utils_module.now_datetime = lambda value=None: value   # read when work_from_home is imported
+from erpnext_drive_integrations.custom_hr import approval_route_hooks, approval_routes, phone_requests  # noqa: E402
+from erpnext_drive_integrations.custom_hr import approval_route_rules as rules  # noqa: E402
+from erpnext_drive_integrations.custom_hr import presence, work_from_home  # noqa: E402
+from erpnext_drive_integrations.notifications import approvals, events, service  # noqa: E402
+from erpnext_drive_integrations.notifications import rules as notice_rules  # noqa: E402
+
+fake, Row = app.fake, app.Row
+USERS = {'E-ASK': 'ask@x', 'E-BOSS': 'boss@x', 'E-HR': 'hr@x'}
+ROLES = {'ask@x': ['Employee'], 'boss@x': ['Employee', 'Leave Approver', 'Expense Approver'],
+         'other@x': ['Employee', 'Leave Approver', 'Expense Approver'], 'hr@x': ['Employee', 'HR Manager', 'HR User'],
+         'hr2@x': ['Employee', 'HR Manager', 'HR User'], 'clerk@x': ['Employee', 'HR User']}
+LEAVE, CLAIM, SHIFT = rules.KINDS
+
+
+class Doc(Row):
+    flags = Row()
+
+    def __init__(self, before=None, **values):
+        super().__init__(values)
+        self.__dict__['before'] = before
+
+    def get_doc_before_save(self):
+        return self.__dict__['before']
+
+    def is_new(self):
+        return self.__dict__['before'] is None
+
+    def set(self, field, value):
+        self[field] = value
+
+    def as_dict(self):
+        return Row(self)
+
+
+def request(doctype, state=rules.WAITING, before=None, **more):
+    kind = rules.KINDS[doctype]
+    values = {'doctype': doctype, 'name': 'R-1', 'docstatus': 0, 'owner': 'ask@x', 'employee': 'E-ASK', kind.approver: 'boss@x',
+              kind.status: rules.status_of(doctype, state), 'workflow_state': state, **more}
+    return Doc(before, **values)
+
+
+def later(doc, **changes):
+    return Doc(doc, **{**doc, **changes})
+
+
+class Site(unittest.TestCase):
+    def setUp(self):
+        self.me, self.offered, self.on = 'ask@x', ['boss@x'], set(rules.KINDS)
+        db = types.SimpleNamespace(get_value=self.value, get_list=None)
+        globals_of = lambda: {'frappe': Row(db=Row(get_value=self.value), session=Row(user='whoever saves'))}  # noqa: E731
+        safe = lambda code, known, more: eval(code, {'__builtins__': {}}, {**known, **more})  # noqa: E731, S307
+        patches = [mock.patch.object(fake, 'db', db, create=True), mock.patch.object(fake, 'safe_eval', safe, create=True),
+                   mock.patch.object(fake, 'get_roles', lambda user=None: ROLES.get(user or self.me, []), create=True),
+                   mock.patch.object(fake, '_dict', Row, create=True), mock.patch.object(fake, 'session', types.SimpleNamespace(user='ask@x')),
+                   mock.patch.object(fake, 'local', types.SimpleNamespace(response={})), mock.patch.object(fake, 'flags', Row()),
+                   mock.patch.object(fake, 'clear_messages', lambda: None, create=True),
+                   mock.patch.object(app.workflow_module, 'get_workflow_safe_globals', globals_of, create=True),
+                   mock.patch.object(approvals, 'workflow_of', self.workflow), mock.patch.object(presence, 'guard', self.guard),
+                   mock.patch.object(approval_routes, 'offered', lambda employee, doctype: list(self.offered)),
+                   mock.patch.object(work_from_home, 'same_human', lambda user, employee: bool(user) and USERS.get(employee) == user)]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.guarded = []
+
+    def workflow(self, doctype):
+        return Row(rules.route(doctype), name=rules.KINDS[doctype].route) if doctype in self.on else None
+
+    def guard(self, *a, **k):
+        self.guarded.append(a)
+
+    def value(self, doctype, name, field=None, as_dict=False, **_):
+        if doctype == 'Employee' and field == 'user_id':
+            return USERS.get(name)
+        if doctype == 'User' and field == 'enabled':
+            return int(name != 'gone@x')
+        return None
+
+    def by(self, user):
+        fake.session.user = self.me = user
+        return self
+
+    def refused(self, code, act, *args):
+        fake.local.response = {}
+        with self.assertRaises((fake.PermissionError, fake.ValidationError)):
+            act(*args)
+        self.assertEqual(fake.local.response.get('code'), code)
+
+
+class WhoDecides(Site):
+    def who(self, doc):
+        return [user for user in ROLES if approval_routes.may_decide(doc, user)]
+
+    def test_only_the_named_approver(self):
+        for doctype in rules.KINDS:
+            self.assertEqual(self.who(request(doctype)), ['boss@x'], doctype)
+
+    def test_nobody_named_an_hr_manager_and_never_for_work_from_home(self):
+        for doctype, kind in rules.KINDS.items():
+            self.assertEqual(self.who(request(doctype, **{kind.approver: None})), ['hr@x', 'hr2@x'], doctype)
+        self.assertEqual(self.who(request(LEAVE, leave_approver=None, custom_work_from_home=1)), [])
+
+    def test_never_ones_own(self):
+        for doctype, kind in rules.KINDS.items():
+            self.assertEqual(self.who(request(doctype, employee='E-BOSS')), [], doctype)
+            self.assertEqual(self.who(request(doctype, owner='boss@x')), [], 'who made it for somebody')
+            self.assertEqual(self.who(request(doctype, employee='E-HR', **{kind.approver: None})), ['hr2@x'])
+
+    def test_an_approver_whose_account_is_off_decides_nothing(self):
+        self.assertFalse(approval_routes.may_decide(request(SHIFT, approver='gone@x'), 'gone@x'))
+
+    def test_only_while_it_waits(self):
+        for state in (rules.DRAFT, rules.APPROVED, rules.REJECTED, rules.CANCELLED):
+            self.assertEqual(self.who(request(CLAIM, state)), [], state)
+
+
+class TheRoute(unittest.TestCase):
+    def test_our_marks_and_our_check_of_them(self):
+        self.assertEqual((rules.SENDS, rules.WITHDRAWS), (notice_rules.SENDS, notice_rules.WITHDRAWS))
+        for doctype in rules.KINDS:
+            route = rules.route(doctype)
+            self.assertEqual(notice_rules.marks_refused(route['states'], route['transitions']), [], doctype)
+
+    def test_no_step_lets_the_person_approve(self):
+        for doctype, kind in rules.KINDS.items():
+            route = rules.route(doctype)
+            for new in (rules.APPROVED, rules.REJECTED):
+                self.assertFalse(notice_rules.own_person_may(rules.WAITING, new, kind.first, route['transitions'], route['states']), (doctype, new))
+
+    def test_a_submit_beside_the_route_is_refused_and_a_cancel_is_not(self):
+        for doctype in rules.KINDS:
+            route = rules.route(doctype)
+            self.assertTrue(notice_rules.docstatus_change_refused(0, 1, route['states'], route['transitions']))
+            self.assertFalse(notice_rules.docstatus_change_refused(1, 2, route['states'], route['transitions']))
+
+    def test_the_same_as_stored_or_what_differs(self):
+        for doctype in rules.KINDS:
+            stored = rules.route(doctype)
+            for row in stored['states'] + stored['transitions']:   # as the database gives them
+                row.update(idx=1, name='x', update_field=row.get('update_field') or None)
+            self.assertEqual(rules.differences(doctype, stored), [])
+            stored['transitions'][0]['condition'] = ''
+            self.assertEqual(len(rules.differences(doctype, stored)), 2, 'the row on the site and the one it should be')
+            stored = rules.route(doctype)
+            stored['states'].reverse()
+            self.assertTrue(rules.differences(doctype, stored), 'the first state counts')
+
+    def test_older_documents(self):
+        right = lambda doctype, **row: rules.put_right(doctype, row)  # noqa: E731
+        self.assertEqual(right(LEAVE, docstatus=0, status='Rejected', workflow_state=rules.WAITING), (rules.REJECTED, None))
+        self.assertEqual(right(LEAVE, docstatus=0, status='Approved', workflow_state=rules.WAITING), (None, 'Open'))
+        self.assertEqual(right(LEAVE, docstatus=1, status='Rejected', workflow_state=rules.APPROVED), (rules.REJECTED, None))
+        self.assertEqual(right(LEAVE, docstatus=2, status='Cancelled', workflow_state=rules.CANCELLED), (None, None))
+        self.assertEqual(right(CLAIM, docstatus=0, approval_status='Draft', workflow_state=rules.WAITING), (None, None), 'sent before a switch off')
+        self.assertEqual(right(CLAIM, docstatus=0, approval_status='Approved', workflow_state=rules.WAITING), (rules.DRAFT, 'Draft'))
+
+    def test_hooks_name_what_exists_and_do_nothing_without_a_route(self):
+        self.assertEqual(tuple(rules.KINDS), approval_route_hooks.TYPES)
+        with mock.patch.object(approvals, 'workflow_of', lambda doctype: None), mock.patch.object(fake, 'flags', Row()):
+            for doctype, events_of in approval_route_hooks.doc_events.items():
+                for path in events_of.values():
+                    doc = Doc(None, doctype=doctype, docstatus=0)
+                    getattr(approval_routes, path.rsplit('.', 1)[1])(doc)
+                    self.assertEqual(dict(doc), {'doctype': doctype, 'docstatus': 0})
+
+
+class EverySave(Site):
+    def test_a_request_gets_its_approver_and_its_open_state(self):
+        doc = Doc(None, doctype=CLAIM, employee='E-ASK', owner='ask@x', docstatus=0, approval_status='Cancelled')
+        approval_routes.fill(doc)
+        approval_routes.hold(doc)
+        self.assertEqual((doc['expense_approver'], doc['approval_status']), ('boss@x', 'Draft'))
+        self.offered = []
+        doc = Doc(None, doctype=LEAVE, employee='E-ASK', owner='ask@x', docstatus=0)
+        approval_routes.fill(doc)
+        self.assertIsNone(doc['leave_approver'])
+
+    def test_who_made_it_for_somebody_is_not_filled_in_as_the_approver(self):
+        doc = Doc(None, doctype=LEAVE, employee='E-ASK', owner='boss@x', docstatus=0)
+        self.by('boss@x')
+        approval_routes.fill(doc)
+        self.assertIsNone(doc['leave_approver'])
+
+    def test_the_approver_changes_nothing_of_what_was_asked(self):
+        for doctype, field in ((LEAVE, 'to_date'), (LEAVE, 'leave_type'), (LEAVE, 'employee'), (SHIFT, 'from_date'), (CLAIM, 'remark')):
+            before = request(doctype)
+            self.by('boss@x').refused('approver_fixed' if field == 'employee' else 'only_the_decision', approval_routes.hold, later(before, **{field: 'other'}))
+            if field != 'employee':
+                approval_routes.hold(self.by('ask@x') and later(before, **{field: 'other'}))   # the person may
+        self.by('boss@x').refused('only_the_decision', approval_routes.hold,
+                                  later(request(LEAVE), to_date='other', workflow_state=rules.APPROVED, status='Approved', docstatus=1))
+
+    def test_an_hr_manager_who_is_the_approver_does_not_either(self):
+        self.by('hr2@x').refused('only_the_decision', approval_routes.hold, later(request(LEAVE, leave_approver='hr2@x'), to_date='other'))
+        approval_routes.hold(self.by('hr@x') and later(request(LEAVE, leave_approver='hr2@x'), to_date='other'))   # HR corrects it
+
+    def test_less_may_be_granted_on_a_claim_not_more_asked(self):
+        line = Row(expense_type='Travel', amount=500, sanctioned_amount=500)
+        before = request(CLAIM, expenses=[line])
+        self.by('boss@x')
+        approval_routes.hold(later(before, expenses=[Row(line, sanctioned_amount=300, amount=500.0)]))
+        self.refused('only_the_decision', approval_routes.hold, later(before, expenses=[Row(line, amount=900)]))
+        self.refused('only_the_decision', approval_routes.hold, later(before, expenses=[line, line]))
+
+    def test_who_names_the_approver(self):
+        for doctype, kind in rules.KINDS.items():
+            named = lambda doc, user: later(doc, **{kind.approver: user})  # noqa: E731, B023
+            sent = request(doctype)
+            self.by('ask@x').refused('approver_fixed', approval_routes.hold, named(sent, 'other@x'))
+            self.by('clerk@x').refused('approver_fixed', approval_routes.hold, named(sent, 'other@x'))
+            approval_routes.hold(self.by('hr@x') and named(sent, 'other@x'))
+            approval_routes.hold(self.by('hr@x') and named(sent, 'hr@x'))
+            self.refused('own_document', approval_routes.hold, named(sent, 'ask@x'))
+            own = request(doctype, employee='E-HR', owner='hr@x')
+            self.refused('approver_fixed', approval_routes.hold, named(own, 'other@x'))
+            approval_routes.hold(self.by('hr2@x') and named(own, 'other@x'))
+            fresh = Doc(None, **{**own, kind.approver: 'other@x', 'workflow_state': None})
+            self.by('hr@x').refused('approver_not_offered', approval_routes.hold, fresh)
+        draft = request(CLAIM, rules.DRAFT, employee='E-HR', owner='hr@x')
+        self.refused('approver_not_offered', approval_routes.hold, later(draft, expense_approver='other@x'))
+
+    def test_an_import_holds_to_the_same(self):
+        fake.flags.in_import = True
+        self.by('ask@x').refused('approver_fixed', approval_routes.hold, later(request(LEAVE), leave_approver='other@x'))
+        self.refused('not_allowed', approval_routes.hold, later(request(LEAVE), status='Approved'))
+
+    def test_the_approval_field_and_a_submit_go_through_the_route(self):
+        for changes in ({'status': 'Approved'}, {'docstatus': 1}, {'status': 'Approved', 'docstatus': 1}, {'workflow_state': rules.APPROVED}):
+            self.by('other@x').refused('not_allowed', approval_routes.hold, later(request(LEAVE), **changes))
+            self.assertEqual(self.guarded, [])
+            self.by('boss@x').refused('not_through_workflow', approval_routes.hold, later(request(LEAVE), **changes))
+            self.assertEqual(self.guarded.pop(), ('approve', LEAVE, 'R-1'), 'at a computer this is what sends it to the phone')
+        approval_routes.hold(later(request(LEAVE), workflow_state=rules.APPROVED, status='Approved', docstatus=1))
+        approval_routes.hold(later(request(LEAVE), workflow_state=rules.REJECTED, status='Rejected'))
+
+    def test_a_claim_marked_as_paid_is_not_approved(self):
+        before = request(CLAIM, is_paid=1)
+        self.by('boss@x').refused('claim_is_paid', approval_routes.hold, later(before, workflow_state=rules.APPROVED, approval_status='Approved', docstatus=1))
+        approval_routes.hold(later(before, workflow_state=rules.REJECTED, approval_status='Rejected'))
+
+    def test_the_approver_does_not_take_it_away(self):
+        self.by('boss@x').refused('not_allowed', approval_routes.before_withdraw, request(LEAVE))
+        for user in ('ask@x', 'hr@x'):
+            approval_routes.before_withdraw(self.by(user) and request(LEAVE))
+
+
+class WhoIsTold(Site):
+    def test_only_who_can_decide_and_the_right_with_it(self):
+        told, shared, share = [], [], types.ModuleType('frappe.share')
+        share.add_docshare = lambda *a, **k: shared.append((a[2], k['write'], k['submit']))
+        share.remove = lambda *a, **k: shared.append(('removed', a[2]))
+        with mock.patch.object(service, 'notify', lambda users, *a, **k: told.append(list(users)) or list(users)), \
+                mock.patch.object(service, 'close_others', lambda doctype, name, keep: told.append(('only', list(keep)))), \
+                mock.patch.object(fake, 'has_permission', lambda *a, **k: False, create=True), \
+                mock.patch.object(fake, 'share', share, create=True), mock.patch.dict(sys.modules, {'frappe.share': share}):
+            before = request(SHIFT)
+            approval_routes.after_save(later(before, approver='other@x'))
+        self.assertEqual(told, [('only', ['other@x']), ['other@x']])
+        self.assertEqual(shared, [('removed', 'boss@x'), ('other@x', 1, 1)])
+
+    def test_frappes_own_record_tells_nobody_for_these_types(self):
+        told = []
+        action = Row(status='Open', reference_doctype=LEAVE, reference_name='R-1', permitted_roles=[Row(role='Leave Approver')])
+        with mock.patch.object(service, 'notify', lambda *a, **k: told.append(a)):
+            events.on_workflow_action(action)
+        self.assertEqual(told, [])
+
+    def test_a_computer_stops_waiting_once_the_document_moved_on(self):
+        closed = []
+        fake.get_cached_value = lambda *a: 'workflow_state'
+        app.workflow_module.get_workflow_name = lambda doctype: 'PO Approval'
+        with mock.patch.object(service, 'resolve', lambda *a: None), \
+                mock.patch.object(phone_requests, 'closed', lambda *a: closed.append(a)):
+            before = Doc(None, doctype='Purchase Order', name='PO-1', workflow_state='Pending')
+            events.on_document_update(later(before))
+            self.assertEqual(closed, [], 'saved, not decided')
+            events.on_document_update(later(before, workflow_state='Approved'))
+        self.assertEqual(closed, [('Purchase Order', 'PO-1')])
+
+    def test_frappe_hr_does_not_tell_the_approver_a_second_time(self):
+        class Theirs:
+            doctype, sent = LEAVE, 0
+
+            def notify_approver(self):
+                self.sent += 1
+
+            notify_leave_approver = notify_approver
+        doc = type('Both', (approval_routes.OneNotice, Theirs), {})()
+        doc.notify_approver(), doc.notify_leave_approver()
+        self.assertEqual(doc.sent, 0)
+        self.on = set()
+        doc.notify_approver(), doc.notify_leave_approver()
+        self.assertEqual(doc.sent, 2)
+
+
+if __name__ == '__main__':
+    unittest.main()

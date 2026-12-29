@@ -21,7 +21,8 @@ approve or reject with one fingerprint. An approval started on a computer is fin
 - Server: `notifications/service.py` (the one door for every message), `notifications/rules.py`,
   `notifications/events.py`, `notifications/approvals.py` (documents under a workflow),
   `notifications/entry_points.py` (the Desk's own routes), `mobile_push/sender.py`, `mobile_push/alert_watch.py` (the watch
-  that notices when alerts are stuck), `custom_hr/presence.py` (the decision's signature), `custom_hr/phone_requests.py` (started on a computer), `team_tasks/inbox.py`.
+  that notices when alerts are stuck), `custom_hr/presence.py` (the decision's signature), `custom_hr/phone_requests.py` (started on a computer), `team_tasks/inbox.py`,
+  `custom_hr/approval_routes.py` (leave, expense claims, shift requests).
 
 ## Server functions
 
@@ -69,7 +70,7 @@ manager, for HR's confirmations the HR Head or HR Exec. Being the admin does not
 ## Tests
 
 `tests/test_notifications.py`, `tests/test_notification_service.py`, `tests/test_app_approvals.py`,
-`tests/test_mobile_push.py`, `tests/test_mobile_push_behaviour.py`, `tests/test_phone_requests.py`,
+`tests/test_mobile_push.py`, `tests/test_mobile_push_behaviour.py`, `tests/test_phone_requests.py`, `tests/test_approval_routes.py`,
 `tests/test_decision_windows.py`, `tests/test_presence_gates.py`, `tests/test_alert_watch_host.py`; in the app
 `SignedDecisionTest.kt`, `LateChangesTest.kt`, `ClockAheadPagesTest.kt`, `DecisionReminderTest.kt`,
 `OtherApprovalsTest.kt`, `AlertsTest.kt`, `AlertCenterTest.kt`, `WaitCheckTest.kt`, `ServerApprovalsTest.kt`,

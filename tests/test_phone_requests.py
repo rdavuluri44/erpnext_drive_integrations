@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_presence_gates as gates  # noqa: E402  (the fake site; imported as a module so its tests run once, there)
 
 from erpnext_drive_integrations.custom_hr import kill_switch, phone_requests, presence  # noqa: E402
+from erpnext_drive_integrations.notifications import approvals  # noqa: E402
 from erpnext_drive_integrations.notifications import service as notices  # noqa: E402
 
 fake = gates.fake
@@ -54,10 +55,15 @@ class PhoneRequests(gates.Site):
             mock.patch.object(fake.db, 'exists', side_effect=self.exists),
             mock.patch.object(notices, '_sender', side_effect=lambda: self.sender),
             mock.patch.object(notices, '_mark', side_effect=lambda user, doctype, name: f'mark-{user}-{name}'),
+            # Whether the app opens it: the documents here are business documents with a route and a step for this person.
+            mock.patch.object(approvals, '_decided_here', side_effect=lambda doctype: doctype not in ('Data Import', REQUEST)),
+            mock.patch.object(approvals, '_why_not', side_effect=lambda doctype, name, user: self.closed.get(name)),
+            mock.patch.object(approvals, '_actions', side_effect=lambda doc, user: self.steps),
             mock.patch.object(kill_switch, 'record'),
             mock.patch.object(phone_requests, '_count', side_effect=self.count),
         ]
         self.window, self.cache_away = {}, False
+        self.closed, self.steps = {}, ['Approve', 'Reject']
         for patch in patches:
             patch.start()
             self.addCleanup(patch.stop)
@@ -96,8 +102,10 @@ class PhoneRequests(gates.Site):
         found = found[:limit] if limit else found
         return [r[pluck] for r in found] if pluck else [gates.Bag(r) for r in found]
 
-    def get_doc(self, data):
+    def get_doc(self, data, name=None):
         test = self
+        if name:
+            return gates.Bag(doctype=data, name=name)
 
         class Doc(gates.Bag):
             def insert(self, **_):
@@ -145,6 +153,27 @@ class PhoneRequests(gates.Site):
         return fake.local.response.get('code')
 
     # ---------- the checks ----------
+    def test_what_the_phone_cannot_open_is_not_said_to_be_sent_there(self):
+        # The computer said "Sent to your phone" for a document without a route, and nothing could be opened there.
+        self.closed = {'PAY-1': ('This document has no approval.', 'no_workflow', None)}
+        self.assertEqual(self.press('qr'), 'phone_only')
+        self.closed, self.steps = {}, []
+        self.assertEqual(self.press('qr', sid='no-step'), 'phone_only', 'opened, but there is nothing to decide for this person')
+        self.assertEqual((self.rows, self.sender.sent), ({}, []))
+
+    def test_pages_of_our_own_are_still_sent_to_the_phone(self):
+        self.documents[('Attendance Request', 'AR-1')] = self.documents[('Payment Entry', 'PAY-1')]
+        self.closed = {'AR-1': ('This document has no approval.', 'no_workflow', None)}
+        self.assertEqual(self.press('qr', 'Attendance Request', 'AR-1'), 'sent_to_phone')
+
+    def test_a_document_that_moved_on_closes_every_waiting_request_for_it(self):
+        # The app's approval_decide names no document to the guard, so the computer stayed on "Waiting".
+        self.press('qr')
+        self.press('qr', 'Purchase Order', 'PO-1')
+        self.assertEqual(phone_requests.closed('Payment Entry', 'PAY-1'), 1)
+        self.assertEqual(phone_requests.status('Payment Entry', 'PAY-1')['state'], 'done')
+        self.assertEqual(self.waiting(), ['PO-1'])
+
     def test_the_refusal_names_the_document_for_the_desk_panel(self):
         self.assertEqual(self.press('qr'), 'sent_to_phone')
         self.assertEqual(fake.local.response.get('phone_request'), {'doctype': 'Payment Entry', 'name': 'PAY-1'})

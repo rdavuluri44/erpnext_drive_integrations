@@ -4333,7 +4333,8 @@ Owner, 4 December 2026. When a person presses verify, approve or pay on a laptop
 (a `qr` or `tablet` session) for one saved document, and has a phone registered for alerts, the action is refused
 there with the code **`sent_to_phone`** instead of `phone_only`, and the item is sent to their phone. Nothing is
 decided on the computer. Every other route (an API key, a session without a device, an Apple sign-in, an import, a
-document that is not saved) is refused `phone_only` as before and sends nothing.
+document that is not saved) is refused `phone_only` as before and sends nothing. So is a business document the app cannot decide: one
+without an approval route, or without a step this person may take now (owner, 29 December 2026).
 
 **The alert** has the kind `approve_on_phone` and carries, like every alert, only `about` (the sort of thing),
 `mark` (the person's own mark for the document, the same as in `waiting`), `seq`, `needs` (`decide`) and `sound`.
@@ -4357,7 +4358,7 @@ From the key phone only (`phone_only`). Answers `items`, oldest first, and `coun
 
 One alert tapped: open the item whose `mark` it carries. Several waiting: show this list. The decision itself is
 made with the usual calls (`approval_decide` and the others) and their `version` and `request_id`; when it passes,
-the request is closed and leaves this list. A request also leaves the list when it is cancelled on the computer,
+or when the document's route moved on because somebody else decided, the request is closed and leaves this list. A request also leaves the list when it is cancelled on the computer,
 by the kill switch, when its document is deleted, or after `phone_request_keep_hours` (default 24, 1 to 72). The
 item itself then still waits in the Inbox as before.
 

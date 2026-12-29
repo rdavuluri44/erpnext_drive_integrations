@@ -93,6 +93,26 @@ would let them approve their own.
     submitted one: a move into a submitted state counts as an approval, so the phone refuses it without the amount. Payments
     (Payment Entry, Payment Order, Payroll Entry, Salary Slip, Journal Entry, Payment Request) cannot be listed: payments are amended on the Desk only for now (owner, 16 December 2026).
 
+## The three routes made for you: leave, expense claims, shift requests (P118)
+
+Who: the operator, on the server, with the admin. What they do is in the guide [approval routes](../guides/approval-routes.md). Each command is
+`bench --site <site> execute erpnext_drive_integrations.custom_hr.approval_routes.<command>`.
+
+1. **`make`**: makes the three routes, switched off. Run it again at any time: "there already", "LEFT ALONE, somebody changed it" with the
+   difference, or "NOT MADE, another route is on" with its name. It changes no route that exists.
+2. **`check`**: numbers only. Put right before switching on:
+   - people without an approver: set the approver in the Employee record or the Department (without one, an HR Manager decides; work from home cannot be asked);
+   - approvers without the role: give the role the line names in the User record (Leave Approver, Expense Approver; for shift requests Employee);
+   - approvers without a phone key, or whose account is off: they cannot decide; onboard them or name another approver;
+   - "to put right": older documents whose state will be set when the route is switched on.
+3. **`switch_on --args '["Leave Application"]'`** (then "Expense Claim", "Shift Request", one at a time): prints the same numbers, switches on, puts the older
+   documents right and alerts the approvers of what already waits.
+4. Try one of each: ask, approve on the phone, look at the computer.
+5. **The way back: `switch_off --args '["Leave Application"]'`.** The documents stay as they are; Frappe HR's own way holds again.
+
+**An approver left:** an HR Manager opens the waiting request and names another approver. **A claim marked "Is Paid":** the tick comes off first, by
+somebody who may write the claim (the person after taking it back, HR, or Accounts where the site gives them that right); the payment is made separately.
+
 ## What is recorded, and where
 
 - The workflow and its marks are in ERPNext (Workflow, Workflow Transition); changes are in the document's version

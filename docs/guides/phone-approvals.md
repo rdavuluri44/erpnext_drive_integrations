@@ -14,7 +14,8 @@ Approvers and every app user; the admin allows tablets.
 
 ## 3. The workflow
 
-1. The person presses Approve on a computer: it shows "Sent to your phone".
+1. The person presses Approve on a computer: it shows "Sent to your phone". For a business document this is said only when it has an approval route
+   and a step this person may take now (owner, 29 December 2026); otherwise "Approve this on your phone. It cannot be done on this device."
 2. A push opens exactly that item (or the selected list); fingerprint; the computer updates.
 3. Kill switch: More, "End all other sessions", confirm. Every other session ends, pending requests are cancelled,
    tablets are blocked until the admin allows them, the phone stays signed in, the admin is alerted.
@@ -33,7 +34,7 @@ Exceptions: no signal: the approval waits and the kill switch says "Not done yet
 
 ## 5. In the code
 
-- `custom_hr/phone_requests.py`: `offer` (asked by `presence.require_phone` just before a computer is refused), `pending` (the phone's list), `status`, `resend`, `cancel`; `done` closes a request when the decision passes on the phone.
+- `custom_hr/phone_requests.py`: `offer` (asked by `presence.require_phone` just before a computer is refused), `pending` (the phone's list), `status`, `resend`, `cancel`; `done` closes a request when the decision passes on the phone; `closed` closes every request for a document whose route moved on, whoever decided it, so the computer stops waiting (all types with a route).
 - Record: `Phone Approval Request`, one waiting for each person and document. It ends after `phone_request_keep_hours`.
 - Refusals: `sent_to_phone` (not done here, it waits on the phone), `phone_only`, `no_request`, `too_soon`.
 - The Desk's panel: `public/custom_hr/phone-request-20261205.js`. The kill switch: `custom_hr/kill_switch.py`.
@@ -42,6 +43,6 @@ Exceptions: no signal: the approval waits and the kill switch says "Not done yet
 
 ## 6. SOPs and related guides
 
-SOP [lost phone](../sop/lost-phone-end-all-sessions.md). Guide [sign-in](sign-in.md).
+SOP [lost phone](../sop/lost-phone-end-all-sessions.md). Guides [sign-in](sign-in.md), [leave, expense claims and shift requests](approval-routes.md).
 
 AI-assisted by Claude Code.

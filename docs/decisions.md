@@ -4,6 +4,23 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Leave, expense claims and shift requests get an approval route (owner, 29 December 2026, P118)
+
+- **What:** three routes, in one file, made switched off by one command and switched on type by type. **Why:** without a route the phone could not decide
+  these requests, and a computer may not.
+- **Who decides:** the approver named in the document; nobody named: an HR Manager; work from home: only the approver on record. Never one's own. The
+  route holds no rule about who the approver is, so the later page "Who decides what" (P407) only fills in the name.
+- **The approver decides, and changes nothing else of what was asked;** on a claim they may grant less. The right to the document lasts while it waits.
+- **A claim marked "Is Paid" is refused,** because approving never pays. **The approver of a sent request** is changed only by an HR Manager, never for
+  their own.
+- **One alert, to the person who can decide this one document.** Frappe HR's own notices to the approver stay out while the route is on.
+- **For every type with a route:** the computer says "Sent to your phone" only when the phone can open the document and there is a step for this person,
+  and stops waiting when the document moved on, whoever decided it.
+- **Alternatives:** Frappe HR's status field without a route (not decided in the app); a page of our own in the app for each type (three times the
+  work, and the app would change); a rule about the approver inside the route (it would have to be rewritten for P407).
+- **Where:** guides `docs/guides/approval-routes.md`, `docs/guides/phone-approvals.md`; SOP `docs/sop/workflow-approvals.md`; code
+  `custom_hr/approval_route_rules.py`, `custom_hr/approval_routes.py`, `custom_hr/phone_requests.py`, `notifications/events.py`; register HRMS-13.
+
 ### Mail signs in inside its own frame, and the Desk says when a new sign-in is needed (29 December 2026, P198)
 
 - **What:** the first opening of Mail no longer takes the whole window to the sign-in service. **Why:** the Desk was loaded again, and a half-written

@@ -22,7 +22,8 @@ can send it again, cancel it, and see when it is done.
   waits or sleeps, and no job reads another job's rows.
 * `pending` (the app's `phone_pending`, key phone only): the waiting requests with what the app needs to open each
   (`mark`, `doctype`, `name`), the version now, and when it was sent.
-* `done` closes the person's request when the decision passes the fixed rule on the phone; `cancel` (the computer),
+* `done` closes the person's request when the decision passes the fixed rule on the phone; `closed` every request for a
+  document that was decided or left its state, whoever decided it (P118: the app's `approval_decide`); `cancel` (the computer),
   `cancel_all` (the kill switch) and `expire` (hourly, after `phone_request_keep_hours`) close it otherwise.
 
 **Refusal codes:** `sent_to_phone` (the action was not done here; it waits on the phone), `phone_only`,
@@ -68,7 +69,7 @@ def offer(action, doctype, name, device, session=None):
         return False
     user = frappe.session.user
     try:
-        if not frappe.db.exists(doctype, name) or not _has_phone(user):
+        if not frappe.db.exists(doctype, name) or not _has_phone(user) or not _opens_there(doctype, name, user):
             return False
         frappe.enqueue(JOB + 'open_job', queue='short', enqueue_after_commit=False, user=user, action=action,
                        doctype=doctype, name=name, device=device, session=session)
@@ -76,6 +77,21 @@ def offer(action, doctype, name, device, session=None):
         frappe.log_error(title='Phone request not queued')
         return False
     return True
+
+
+# Business documents the app decides on pages of its own, without a workflow (P283).
+OWN_PAGES = ('Compensatory Leave Request', 'Attendance Request')
+
+
+def _opens_there(doctype, name, user):
+    """Whether the app can open this document for the person to decide it: "Sent to your phone" is said only then. A
+    business document needs an approval route and a step this person may take now; our own records have their pages."""
+    from erpnext_drive_integrations.notifications import approvals
+    if doctype in OWN_PAGES or not approvals._decided_here(doctype):
+        return True
+    if approvals._why_not(doctype, name, user):
+        return False
+    return bool(approvals._actions(frappe.get_doc(doctype, name), user))
 
 
 def name_document(doctype, name):
@@ -204,6 +220,13 @@ def done(user, doctype, name):
     if not doctype or not name:
         return 0
     return _close(_waiting(user, reference_doctype=doctype, reference_name=name), DONE)
+
+
+def closed(doctype, name, state=DONE, why=None):
+    """The document was decided, or is no longer in the state it was pressed in: nobody's computer waits for it. In the
+    deciding save's own transaction."""
+    return _close(frappe.get_all(REQUEST, filters={'reference_doctype': doctype, 'reference_name': name, 'state': WAITING},
+                                 pluck='name'), state, why)
 
 
 def cancel_all(user, why):
