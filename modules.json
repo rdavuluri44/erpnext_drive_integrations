@@ -668,6 +668,7 @@
       "readme": "erpnext_drive_integrations/file_links/README.md",
       "paths": [
         "erpnext_drive_integrations/file_links/**",
+        "erpnext_drive_integrations/public/mail_files/**",
         "erpnext_drive_integrations/www/file_link.*",
         "erpnext_drive_integrations/www/file_request.*",
         "erpnext_drive_integrations/www/received_file.*",

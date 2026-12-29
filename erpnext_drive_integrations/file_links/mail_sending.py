@@ -459,6 +459,9 @@ def hand_overs(sending, locked=False):
 
 
 def _prepared(name):
+    """The answer. A repeat that waited for the first call began to read before that call had ended, so it looks anew: the
+    commit ends its old view of the data. What the first call made is whole by then, and the same request ID finds it."""
+    frappe.db.commit()
     sending = frappe.get_doc(SENDING, name)
     files = json.loads(sending.files or '[]')
     return {'reference': rules.token(service.secret(), sending.token_seed), 'header': mails.HEADER,
