@@ -1129,6 +1129,9 @@ class Ctl:
             return False
         if box['support'] or self.mark_locked() or not self.window.desk_in_front():
             why = 'it waits in the Desk (lock, Guest or support)'
+        elif box['kind'] == 'other' and not tcbox.NET_RAISE:
+            # 29 December 2026: off until the owner's yes (tcbox.NET_RAISE): a Desk that does not answer is only logged
+            why = 'the Desk does not answer: only noted (not brought forward)'
         elif box['kind'] == 'other' and box['once']:
             # 29 December 2026: a Desk that does not answer comes forward once for each time it stops answering, never
             # again from tick (Ctrl+` brings the Browser back; a Desk that hangs must not take it away for good)
@@ -1151,7 +1154,10 @@ class Ctl:
 
     def _deaf_sync(self):
         """29 December 2026 (tcbox.py): sway takes Ctrl+` (tcbox.DEAF_MODE) while a Desk that does not answer is in
-        front and the Browser is open, so the way back never runs through the Desk's page (self.lock held)."""
+        front and the Browser is open, so the way back never runs through the Desk's page (self.lock held). Nothing while
+        tcbox.NET_RAISE is off (no raise, no way back to need)."""
+        if not tcbox.NET_RAISE:
+            return
         box = self.box_open
         on = bool(box and box['kind'] == 'other' and self.browser and not self.web_on_screen()
                   and not self.mark_locked() and self.window.desk_in_front())
@@ -1163,7 +1169,7 @@ class Ctl:
         """Ctrl+` taken by sway over a Desk that does not answer: the Web window is back in front."""
         with self.lock:
             box = self.box_open
-            if not (box and box['kind'] == 'other' and self.browser and not self.web_on_screen()
+            if not (tcbox.NET_RAISE and box and box['kind'] == 'other' and self.browser and not self.web_on_screen()
                     and not self.mark_locked() and self.window.desk_in_front()):
                 self._deaf_sync()       # e.g. Guest in front: the Work Browser never comes over it
                 return False

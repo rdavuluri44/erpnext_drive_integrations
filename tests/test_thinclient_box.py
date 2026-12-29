@@ -44,6 +44,9 @@ class Rules(unittest.TestCase):
         for bad in (None, 'print', 1, 'ALERT'):
             self.assertEqual(tcbox.kind_of(bad), 'other')
 
+    def test_the_raise_for_a_desk_that_does_not_answer_is_off_until_the_owner_says_yes(self):
+        self.assertIs(tcbox.NET_RAISE, False)
+
     def test_box_after_box_is_let_be_for_a_while(self):
         clock = Clock()
         raises = tcbox.Raises(clock)
@@ -186,6 +189,17 @@ class SwaySide(unittest.TestCase):
         self.fake.answers[tcwindow.GET_BINDING_STATE] = {'name': tcbox.DEAF_MODE}    # sway is still deaf
         self.assertTrue(self.sway.deaf(False))                        # the next round of tick
         self.assertEqual(self.fake.commands()[-1], 'mode default')
+
+    def test_the_keys_count_as_on_after_the_last_try_failed(self):
+        self.sway.box_front(tcbox.KEYS_OFF_SECONDS)
+
+        def refuse(text):
+            raise tcwindow.IpcError('sway refused: x')
+        with mock.patch.object(self.sway, 'command', refuse):
+            self.sway._box_keys_on(self.sway.box_serial, tries=1)
+        self.assertFalse(self.sway.box_keys_off)
+        self.assertTrue(self.sway.deaf(True), 'sent now, not only noted')
+        self.assertEqual(self.fake.commands()[-1], 'mode ' + tcbox.DEAF_MODE)
 
     def test_closed_while_the_timer_sends_the_deaf_mode(self):
         import threading
@@ -397,6 +411,7 @@ class WebCtlBox(unittest.TestCase):
         self.ctl.tick()                                                 # still open: it comes forward
         self.assertEqual(self.window.front, 'desk')
 
+    @mock.patch.object(tcbox, 'NET_RAISE', True)
     def test_a_desk_that_does_not_answer_comes_forward_once_and_ctrl_backtick_brings_the_web_back(self):
         self.ctl.show()
         self.assertEqual(self.box({'open': True, 'kind': 'other', 'place': 'desk'}), {'raised': True})
@@ -420,6 +435,7 @@ class WebCtlBox(unittest.TestCase):
         self.assertEqual(self.box({'open': True, 'kind': 'other'}), {'raised': True}, 'a new silent spell: once again')
         self.assertIn('brought forward once already', self.out.getvalue())
 
+    @mock.patch.object(tcbox, 'NET_RAISE', True)
     def test_ctrl_backtick_by_sway_only_for_a_desk_that_does_not_answer(self):
         self.ctl.show()
         self.box({'open': True, 'kind': 'alert'})
@@ -431,6 +447,7 @@ class WebCtlBox(unittest.TestCase):
         self.locked = True
         self.assertFalse(self.ctl.web_back(), 'never over the lock')
 
+    @mock.patch.object(tcbox, 'NET_RAISE', True)
     def test_ctrl_backtick_by_sway_never_brings_the_browser_over_guest(self):
         self.ctl.show()
         self.box({'open': True, 'kind': 'other'})
@@ -438,6 +455,7 @@ class WebCtlBox(unittest.TestCase):
         self.assertFalse(self.ctl.web_back())
         self.assertEqual(self.window.front, 'desk')
 
+    @mock.patch.object(tcbox, 'NET_RAISE', True)
     def test_tick_wipe_and_show_put_the_mode_right(self):
         self.ctl.show()
         n = len(self.window.deafs)
@@ -449,6 +467,19 @@ class WebCtlBox(unittest.TestCase):
         self.assertEqual(self.window.deafs[-1], True)
         self.ctl.wipe()
         self.assertEqual(self.window.deafs[-1], False, 'no Web window: no way back to it')
+
+    @mock.patch.object(tcbox, 'NET_RAISE', False)
+    def test_while_the_owner_has_not_said_yes_a_desk_that_does_not_answer_is_only_logged(self):
+        self.ctl.show()
+        self.assertEqual(self.box({'open': True, 'kind': 'other'}), {'raised': False})
+        self.ctl.tick()
+        self.assertEqual(self.window.front, 'web', 'the Browser stays in front')
+        self.assertEqual((self.window.boxed, self.window.deafs), ([], []), 'no raise, no deaf mode')
+        self.assertFalse(self.ctl.web_back())
+        self.assertIn('the Desk does not answer: only noted (not brought forward)', self.out.getvalue())
+        self.box({'open': False})
+        self.box({'open': True, 'kind': 'alert'})                       # a box the marks see: as before
+        self.assertEqual(self.window.front, 'desk')
 
     def test_every_box_told_says_whether_the_browser_was_in_front(self):
         self.box({'open': True, 'kind': 'alert', 'place': 'local'})
@@ -516,7 +547,8 @@ class WebCtlBox(unittest.TestCase):
 
     def test_an_unknown_kind_and_a_bad_request(self):
         self.ctl.show()
-        self.assertEqual(self.box({'open': True, 'kind': 'Some page text'}), {'raised': True})
+        # "other" is the net's kind (box.js sends only the four kinds): raised only with tcbox.NET_RAISE on
+        self.assertEqual(self.box({'open': True, 'kind': 'Some page text'}), {'raised': tcbox.NET_RAISE})
         self.assertEqual(self.ctl.status()['box']['kind'], 'other')
         with self.assertRaises(base.ctl_mod.CtlError):
             self.box({'open': 'yes'})

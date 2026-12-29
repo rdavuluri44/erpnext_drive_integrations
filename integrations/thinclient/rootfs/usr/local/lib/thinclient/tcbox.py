@@ -50,6 +50,11 @@ RAISES_WINDOW_SECONDS = 60
 QUIET_SECONDS = 300
 STAYS_SECONDS = 5               # the web-ctl tick (every 5 s) brings it forward
 MODE = 'thinclient-box'         # sway's mode without the keys that answer a box (sway config)
+# 29 December 2026 (review): whether a Desk that does not answer (the net's kind "other") comes forward, with sway's way
+# back (DEAF_MODE, Ctrl+` taken by sway). Both together or neither: without the way back a hung Desk would take the
+# Browser away for good. Off until the owner says yes (it changes the key list of 25 December 2026: "sway never binds"
+# Ctrl+`); while off, such a Desk is only logged. An owner's decision about behaviour: a constant, not a setting.
+NET_RAISE = False
 DEAF_MODE = 'thinclient-deaf'   # sway's mode while a Desk that does not answer is in front: Ctrl+` brings the Browser
 DEAF_BINDING = 'nop thinclient-web-back'   # the binding's command there, as sway reports it (the watch)
 

@@ -378,6 +378,8 @@ class Sway(Compositor):
     def __init__(self, socket_path=None, connect=None, proc='/proc', runtime=None):
         self.socket_path = socket_path or SWAYSOCK
         self.connect = connect or (lambda: SwayIPC(self.socket_path))
+        # 29 December 2026: the question asked at every round under the lock waits 1 s at most (a hanging sway)
+        self.connect_quick = connect or (lambda: SwayIPC(self.socket_path, timeout=1.0))
         self.proc = proc
         self.runtime = runtime          # the kiosk user's runtime folder (/run/user/<uid>); found when None
         self.web_uid = self.kiosk_uid = None
@@ -894,6 +896,10 @@ class Sway(Compositor):
                 self.box_mode_now = None
                 if tries > 1:               # sway did not answer: again shortly (no sway at all: the kiosk is starting)
                     self.later(BOX_KEYS_RETRY_SECONDS, lambda: self._box_keys_on(serial, tries - 1))
+                else:
+                    # the last try: the keys count as on again, so the next deaf() or box sets sway's mode and
+                    # Enter, Space, Esc and Tab never stay dead once sway is back (review of 29 December 2026)
+                    self.box_keys_off = False
                 return
             self.box_mode_now = self.box_then
             self.box_keys_off = False
@@ -915,7 +921,11 @@ class Sway(Compositor):
     def _sway_mode(self):
         """sway's key mode now, as it says, or the one it last accepted from here (None: not known)."""
         try:
-            name = self._query(GET_BINDING_STATE).get('name')
+            ipc = self.connect_quick()
+            try:
+                name = ipc.request(GET_BINDING_STATE).get('name')
+            finally:
+                ipc.close()
         except (IpcError, OSError, LookupError, TypeError, ValueError, AttributeError):
             return self.box_mode_now
         return name if isinstance(name, str) else self.box_mode_now
