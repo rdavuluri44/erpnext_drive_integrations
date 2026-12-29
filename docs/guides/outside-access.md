@@ -114,7 +114,7 @@ Project-wise Stock among them. None was proven to keep to the projects in every 
 - **The first time** the person enters the code from the mail. The computer proves itself first: it signs a word of the ERP's with the key it was approved with. Then the phone's
   passkey is made. The code is good for 7 days at most and never longer than the access, until that passkey has signed in.
 - **Wrong codes are counted by computer, not by code.** After five in a quarter of an hour that computer takes no code for 15 minutes, and the administrators are told. The code stays good, so
-  nobody can use up somebody else's, and no new yes is needed. A code has ten signs of 31; it is kept here as a hash with a secret of this site.
+  nobody can use up somebody else's, and no new yes is needed. Fifty wrong ones in a day on all computers together are told too; a wrong code names nobody, so they are not counted by person. A code has ten signs of 31; it is kept here as a hash with a secret of this site.
 - **Every sign-in there** asks for the computer's own proof as well, also when the setting for the staff's proof (P394) is off. The gate alone is not enough.
 - **The session** has a key of its own, made at that sign-in; every call is signed as on the laptop. It ends after `outside_idle_minutes` without use, and with the hours. Signing out
   wipes the browser's whole storage.

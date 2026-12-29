@@ -214,9 +214,11 @@ def make_frappe():
     frappe = types.ModuleType('frappe')
     frappe.PermissionError, frappe.AuthenticationError, frappe.ValidationError = Denied, NotSignedIn, Invalid
     frappe.db, frappe.names = DB, [0]
-    cache = {}
+    cache, expires = {}, {}
     frappe.enqueue = lambda path, **values: getattr(__import__(path.rpartition('.')[0], fromlist=['x']), path.rpartition('.')[2])(**values)
-    frappe.cache = types.SimpleNamespace(make_key=str, set=lambda key, value, nx, ex: key not in cache and not cache.update({key: value}), get_value=cache.get, set_value=lambda key, value, **_: cache.__setitem__(key, value), delete_value=lambda key: cache.pop(key, None))
+    frappe.cache = types.SimpleNamespace(make_key=str, set=lambda key, value, nx, ex: key not in cache and not cache.update({key: value}), get_value=cache.get, set_value=lambda key, value, **_: cache.__setitem__(key, value), delete_value=lambda key: cache.pop(key, None),
+                                         incr=lambda key: cache.update({key: cache.get(key, 0) + 1}) or cache[key], expire=lambda key, seconds: expires.__setitem__(key, seconds))
+    frappe.expires = expires
     frappe.session = Row(user='Guest', sid='sid')
     frappe.form_dict = {}
     frappe.local = types.SimpleNamespace(response={}, login_manager=types.SimpleNamespace(logout=lambda: OUT.append(frappe.session.user)))

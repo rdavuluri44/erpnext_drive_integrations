@@ -18527,9 +18527,9 @@ AI-assisted by Claude Code.
   (owner, 29 December 2026). Without a choice it is the own laptop.
 - **The gate alone does not say which computer it is.** So the business system lets the thin client or ERP Desktop sign its word, the first time and at every sign-in, whatever the setting for the
   staff's proof (P394) says. The session there has a key of its own and ends after 15 minutes without use (setting, 5 to 60).
-- **The code from the mail is checked by the business system, not by the sign-in service.** Replaces, from the same day: five wrong tries use the code up, counted at the sign-in service. That service
+- **The code from the mail is checked by the business system, not by the sign-in service** (our own design). That service
   sees only a gate's address, so anybody at any of our computers could have used up somebody's code. Now five wrong ones stop that one computer for 15 minutes, the administrators are told, and the code stays
-  good. **Alternatives:** counting by code (the fault above); counting by mail address and computer (the address would have to be typed too, and nothing is gained with ten signs of 31).
+  good. Fifty in a day on all computers together are told as well. **Alternatives:** counting by code (the fault above); counting by mail address and computer (the address would have to be typed too, and nothing is gained with ten signs of 31).
 - **The link in the mail is the business system's own,** so the sign-in service's link exists only for a quarter of an hour and only for the browser that has shown its key.
 - **Signed calls carry the server's time,** so a wrong clock keeps nobody out. **Alternatives:** the signature at the sign-in only (a copied cookie would then read until the evening), or a certificate
   of ours on the laptop (something to install on a computer that is not ours).

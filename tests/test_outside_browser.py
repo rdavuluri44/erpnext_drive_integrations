@@ -270,6 +270,15 @@ class TheCode(access.Base):
         self.assertEqual(self.enter(self.code), 'outside_code_pause', 'also the right one waits here')
         self.assertIn('signin.example', self.enter(self.code, device='pc-2'), 'and works at the next computer')
 
+    def test_slow_trying_from_many_computers_is_seen(self):
+        for number in range(49):
+            self.assertEqual(self.enter(self.wrong, device=f'pc-{number}'), 'outside_code_wrong')
+        self.assertIn('signin.example', self.enter(self.code), 'a right one is not counted')
+        self.assertEqual(self.alerts, [])
+        self.enter(self.wrong, device='pc-60')
+        self.enter(self.wrong, device='pc-61')
+        self.assertEqual((self.alerts, access.FRAPPE.expires), (['outside-code-many'], {'p415:code:all': 86400}))
+
     def test_right_codes_are_not_counted_and_nonsense_is(self):
         for _ in range(7):
             self.assertIn('signin.example', self.enter(self.code))

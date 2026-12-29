@@ -8,7 +8,8 @@ the key it was approved with, as it does for the staff (`thinclient_sessions/tic
 2. **at every sign-in**: `browser_key.prove`.
 
 **Wrong codes are counted by computer.** After five in a quarter of an hour that computer waits, and the administrators are told. The code itself stays good: nobody can use up
-somebody else's. A code has ten signs of 31, so trying them out leads nowhere. Written with AI assistance (Claude).
+somebody else's. Fifty wrong ones in a day on all computers together are told too, so that slow trying from many of them is seen; a wrong code names nobody, so they cannot
+be counted by person. A code has ten signs of 31, so trying them out leads nowhere. Written with AI assistance (Claude).
 """
 import json
 
@@ -19,6 +20,7 @@ from erpnext_drive_integrations.outside_access import browser_key, guards, reade
 
 WORD = 'outside-office'                 # the kind in private_network/once.py
 TRIES, PAUSE = 5, 900
+MANY, DAY = 50, 86400                  # wrong ones on all computers together
 
 
 def _said(computer):
@@ -108,11 +110,19 @@ def _slot(name):
 
 
 def _wrong(name):
+    from erpnext_drive_integrations.custom_hr import app_settings
+    key = frappe.cache.make_key('p415:code:all')
+    count = frappe.cache.incr(key)
+    if count == 1:
+        frappe.cache.expire(key, DAY)
+    if count % MANY == 0:
+        app_settings.alert(key='outside-code-many', title='Many wrong codes on the computers in the office', severity='warning',
+                           detail=f'{count} wrong codes for people from outside within a day, on all computers together. The last one: {name}.')
+        frappe.db.commit()
     left = _slot(name)
     if left:
         frappe.cache.delete_value(left)         # only asked whether there is one
         guards.refuse('outside_code_wrong')
-    from erpnext_drive_integrations.custom_hr import app_settings
     app_settings.alert(key=f'outside-code:{name}', title='Wrong codes on a computer in the office', severity='warning',
                        detail=f'{name}: {TRIES} wrong codes for people from outside. It takes no code for {PAUSE // 60} minutes. No code was used up.')
     frappe.db.commit()
