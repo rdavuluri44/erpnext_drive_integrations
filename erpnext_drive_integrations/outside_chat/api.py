@@ -68,6 +68,7 @@ def send_from_record(reference_doctype, reference_name, party_type, party, text,
     customer, from the Desk. Through the bot when the person has verified a number, else by mail with the bot's
     link; a sensitive text is refused unless a link to a secure page is given, and then only the link is sent.
     Refusals: `not_available`, `not_a_member`, `record_needed`, `record_not_permitted`, `rate_limited`,
-    `room_unknown`, `party_unknown`, `sensitive_text`, `link_invalid`, `text_empty`, `text_too_long`."""
+    `room_unknown`, `party_unknown`, `sensitive_text`, `link_invalid`, `text_empty`, `text_too_long`,
+    `file_not_sent`."""
     return service.send_from_record(reference_doctype, reference_name, party_type, party, text, room, link=link,
                                     number=number)

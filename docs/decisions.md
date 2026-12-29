@@ -4,6 +4,13 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### A file in an outsider's thread never goes to the outsider by itself (29 December 2026, P178, P181)
+
+- **What:** neither the file, its name nor our own address of it leaves the thread, also not in a copied text, a quote or an edit. The
+  thread is told that nothing was sent. Links made for outsiders still go out.
+- **Why:** files in Chat are links into Drive now, and the bot passed that text on as it stood. **Where:** `outside_chat/rules.py`,
+  `docs/guides/outside-communication.md`, `docs/sop/outside-communication.md`.
+
 ### Files sent in Chat on a computer go to Drive (owner, 4 December 2026; built 29 December 2026, P181, P73, P198)
 
 - **What:** every way to send a file in the chat screen puts it into Drive; the chat keeps a message with a link and draws the file from
