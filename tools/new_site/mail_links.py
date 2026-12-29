@@ -276,7 +276,7 @@ def running(log):
 
 
 def switch(on):
-    for words in (('set-config', '-p', 'cloud_features', json.dumps({'file_links': on})), ('clear-cache',)):
+    for words in (('set-config', '-p', 'cloud_features', str({'file_links': on})), ('clear-cache',)):        # -p reads a Python value
         subprocess.run([sys.executable, '-m', 'frappe.utils.bench_helper', 'frappe', '--site', SITE, *words], check=True, capture_output=True)
 
 
