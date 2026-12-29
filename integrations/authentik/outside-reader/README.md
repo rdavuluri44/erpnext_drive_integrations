@@ -106,14 +106,14 @@ Run `check` again after every change of a flow, an application or authentik's ve
 
 ## What a person reads
 
-**Not agreed yet:** until the owner has agreed the texts, the screen shows these codes, and the tool must not be used for real people. They stand in `TEXTS`.
+The words stand in `TEXTS`. They are in use as proposed; the owner reviews them later (29 December 2026).
 
 | Code | When |
 |:--|:--|
 | `outside_link` | the link was used, is too old, or a newer one was sent |
 | `outside_not_yet` | before the first day (the passkey can be made before) |
 | `outside_ended` | the period is over or was stopped |
-| `outside_key` | another passkey than the one made for this place |
+| `outside_key`, `outside_key_phone` | another passkey than the one made for this place: on the laptop, on our computers |
 | `outside_other` | another application than the ERP |
 | `outside_again` | the sign-in is older than `hours` |
 | `outside_only_office` | the person may read on our computers only, and comes with something else |

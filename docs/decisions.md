@@ -18474,6 +18474,8 @@ AI-assisted by Claude Code.
   of ours on the laptop (something to install on a computer that is not ours).
 - **Safari deletes such a key after seven days without a visit.** Chrome is named for a Mac. Alternatives: renewals by mail without an administrator, which would let whoever has the mailbox
   and the copied passkey move to another device.
+- **The words are in use as proposed,** and the owner reviews them later (owner, 29 December 2026: "later we can review texts"). They no longer hold the access back; the two answers and the
+  period do.
 - **One setting less:** how old a signed call may be (60 seconds) is no setting: it protects, and nobody would have a reason to change it.
 - **Where:** guide `docs/guides/outside-access.md` (the one browser); code `erpnext_drive_integrations/outside_access/browser_key.py`, `public/outside-key.js`, `www/outside_start`, `portal/sso.py`,
   `integrations/authentik/outside-reader`; tests `tests/test_outside_browser.py`, `tests/test_outside_signin.py`, `integrations/authentik/outside-reader/test_native.py`; SOP `docs/sop/outside-access.md`;

@@ -63,8 +63,6 @@ def _staff():
 def ask(people, firm, projects, kinds, first, last, reason):
     """The name of the request. By the head it is confirmed already."""
     from erpnext_drive_integrations.custom_hr import computer_changes
-    if not texts.AGREED:
-        _refuse('not_open_yet')
     user = _staff()
     department = department_of(user)
     if not department or not heads_of(department):
@@ -233,7 +231,7 @@ def _others(*people):
 
 def ask_release(address):
     """HR wants to link a staff record to somebody who read here from outside: the administrators are asked, once a day for each person."""
-    if texts.AGREED and frappe.cache.set(frappe.cache.make_key(f'outside_release:{address}'), 1, nx=True, ex=86400):
+    if frappe.cache.set(frappe.cache.make_key(f'outside_release:{address}'), 1, nx=True, ex=86400):
         from erpnext_drive_integrations.custom_hr import ownership
         ownership.tell(set(administrators()), 'notice_outside', line=texts.text('notice_release', address=address))
         frappe.db.commit()
@@ -442,9 +440,7 @@ def tick():
 
 
 def invite(doc):
-    """The link to each person who has none yet, after the approval is stored. Nothing is sent while the words are not agreed."""
-    if not texts.AGREED:
-        return
+    """The link to each person who has none yet, after the approval is stored."""
     for row in doc.people:
         if row.invited or (_next(row.user) or {}).get('case') != doc.name:
             continue            # an earlier access still runs: its passkey goes on, or the link follows when this one begins
@@ -471,8 +467,6 @@ def invite_again(name, person):
     doc = _case(name, rules.APPROVED)
     if not any(_same(row.user, person) for row in doc.people):
         _refuse('outside_closed')
-    if not texts.AGREED:
-        _refuse('not_open_yet')
     address = str(person).lower()
     try:
         _signin().invite(address, new_key=True)         # the old passkey and its sessions go; the link it makes is given to nobody
@@ -494,7 +488,7 @@ def _mail(doc, user, link):
     values = {'company': company, 'first': _shown(doc.first_day), 'last': _shown(doc.last_day), 'until': _shown(_day_of(until - 1))}
     said = html.escape(texts.text('mail', **values))
     button = f'<p><a href="{html.escape(link, quote=True)}">{html.escape(texts.TEXTS["mail_button"])}</a></p>'
-    frappe.sendmail(recipients=[user], subject=texts.text('mail_subject', company=company), message=f'<p>{said}</p>{button}', delayed=False)
+    frappe.sendmail(recipients=[user], subject=texts.text('mail_subject', company=company), message=f'<p>{said}</p>{button}<p>{html.escape(texts.text("mail_mac"))}</p>', delayed=False)
 
 
 def _day_of(seconds):
@@ -531,7 +525,7 @@ def compare():
 
 def soon():
     """Every day: the head hears three days before the end, once."""
-    if not frappe.db.table_exists(rules.CASE) or not texts.AGREED:
+    if not frappe.db.table_exists(rules.CASE):
         return
     now = readers.clock()
     for name in frappe.get_all(rules.CASE, filters={'state': rules.APPROVED, 'warned': 0, 'ends': ['<=', now + (rules.WARN_DAYS + 1) * 86400]}, pluck='name'):
@@ -545,9 +539,7 @@ def _shown(day):
 
 
 def _tell(people, code, doc, by=None):
-    """A notice to these people. 0 while the words are not agreed."""
-    if not texts.AGREED:
-        return 0
+    """A notice to these people."""
     from erpnext_drive_integrations.custom_hr import ownership
     line = texts.text(code, by=ownership.full_name(by) if by else '', firm=ownership.short(doc.firm), count=len(doc.people), first=_shown(doc.first_day), last=_shown(doc.last_day))
     return ownership.tell({each for each in people if each}, 'notice_outside', line=line)

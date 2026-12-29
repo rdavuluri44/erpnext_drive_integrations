@@ -6,7 +6,7 @@ itself.
 ## Purpose
 
 What it does and why, every rule, setting and refusal: [the guide](../../docs/guides/outside-access.md). What a person does by hand:
-[the procedure](../../docs/sop/outside-access.md). **No word a person would read is agreed yet** (`texts.py`): until then nobody can ask for an access.
+[the procedure](../../docs/sop/outside-access.md). The words are in `texts.py`: in use as proposed, reviewed by the owner later.
 
 ## Contents
 

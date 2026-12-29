@@ -57,10 +57,22 @@ PHONE_AAGUIDS = {
     'ea9b8d66-4d01-1d21-3ce4-b6b48cb575d4',     # Google Password Manager
 }
 
-# The texts are not agreed yet: until then the screen shows the code. Nothing else in this folder is read by a person.
-TEXTS = {code: code for code in (
-    'outside_link', 'outside_not_yet', 'outside_ended', 'outside_key', 'outside_other', 'outside_again', 'outside_passkey_title',
-    'outside_only_office', 'outside_only_laptop', 'outside_code_ask', 'outside_code_wrong', 'outside_code_over')}
+# The only words of this folder a person reads. In use as proposed; the owner reviews them later, with all other new words (29 December 2026).
+TEXTS = {
+    'outside_link': 'This link no longer works. Ask for a new one.',
+    'outside_not_yet': 'Your access has not started yet.',
+    'outside_ended': 'Your access has ended.',
+    'outside_key': "Use this laptop's own fingerprint, face or PIN.",
+    'outside_key_phone': 'Use the phone you started with. Or ask for a new code.',
+    'outside_other': 'This is not open to you.',
+    'outside_again': 'Sign in again.',
+    'outside_passkey_title': 'Make a passkey on this laptop',
+    'outside_only_office': 'Use a computer in our office.',
+    'outside_only_laptop': 'Use the browser on your own laptop.',
+    'outside_code_ask': 'Enter the code from your mail.',
+    'outside_code_wrong': 'Wrong code. Try again.',
+    'outside_code_over': 'This code no longer works. Ask for a new one.',
+}
 
 # Who is an outside reader. Every policy has this, and the claim for the ERP: so it passes on no attributes and runs nothing.
 CORE = '''
@@ -277,7 +289,7 @@ def code(request, message):
             return False
         if code_fits(row, mark, (request.context.get("prompt_data") or {}).get("outside_code")):
             return True
-        left = {**mark["code"], "tries": mark["code"]["tries"]}
+        left = {**mark["code"], "tries": mark["code"]["tries"] - 1}
         row.attributes = {**row.attributes, ATTRIBUTE: {**mark, "code": left}}
         row.save(update_fields=["attributes"])
     note(request.http_request, row, result="refused", where="code", code="outside_code_wrong")
@@ -325,7 +337,7 @@ def key(request):
             elif good:
                 good = mark.get("phone") == str(row.pk)
         if not good:
-            return stop(request, "outside_key", user)
+            return stop(request, "outside_key_phone" if place == "office" else "outside_key", user)
         context["pending_user"] = user
     note(request.http_request, user, result="accepted", where="signin", place=place)
     return True
@@ -404,7 +416,7 @@ def drop_holder(row):
     from authentik.core.models import User
     for one in list(User.objects.filter(path="outside-readers/phones")):
         if one.attributes.get("unformat_outside_holder") == row.pk:
-            pass
+            one.delete()
 
 
 def shut(row, mark, active=False):
@@ -443,7 +455,7 @@ def refuse_application(request, message):
         state = state_of(mark, now) if mark else "ended"
         if state != "runs":
             code = "outside_not_yet" if state == "not_yet" else "outside_ended"
-        elif here and young(event, now) and place_of(event) in ways_of(mark):
+        elif here and young(event, now) and place_of(event) in ways_of(mark) and through_a_gate(http) == (place_of(event) == "office"):
             params = request.context.get("goauthentik.io/providers/oauth2/params")
             if getattr(params, "client_id", None) in SETTINGS["erp_clients"]:
                 return False

@@ -1,9 +1,7 @@
-"""The words of the outside access (P409). NOT AGREED: a proposal for the owner (28 December 2026).
+"""The words of the outside access (P415, P414). In use as proposed; the owner reviews them later, together with all other new words (29 December 2026).
 
-While AGREED is False nobody can ask for an access, so no person meets any of these words. When the owner has agreed them, they are put in
-here word for word and AGREED becomes True, in the build that brings the screens.
+Every refusal a person can meet has words here (tests/test_outside_access.py).
 """
-AGREED = False
 TEXTS = {
     'outside_closed': 'This is not open to you.',
     'outside_read_only': 'You can only read here. Nothing was changed.',
@@ -26,8 +24,38 @@ TEXTS = {
     'notice_stopped': '{by} stopped the access of {firm}.',
     'notice_release': '{address} read here from outside and gets a staff record. Release the account?',
     'mail_subject': 'Your access to {company}',
-    'mail': 'You can read records of {company} from {first} to {last}. Open this link on your own laptop. It works once, until {until}.',
+    'mail': 'You can read records of {company} from {first} to {last}. Open this on your own laptop. It works once, until {until}.',
+    'mail_mac': 'On a Mac, use Chrome.',
     'mail_button': 'Open',
+    'outside_start': 'Always use this browser. No private window.',
+    'outside_continue': 'Continue',
+    'outside_use_chrome': 'On a Mac, use Chrome.',
+    'outside_link_over': 'This link no longer works. Ask for a new one.',
+    'outside_other_browser': 'Use the laptop and browser you started with. Or ask for a new link.',
+    'outside_failed': 'This did not work. Try again.',
+    'outside_time': 'This did not work. Try again.',
+    'outside_not_known': 'This did not work. Try again.',
+    'outside_not_started': 'Your access has not started yet.',
+    'outside_device': 'Use the browser on your own laptop.',
+    'outside_account_fixed': 'This account only reads. Nothing was saved.',
+    'file_not_here': "This file can't be shown.",
+    'file_not_shown': "This file can't be shown.",
+    'address_missing': 'Enter a mail address.',
+    'address_wrong': 'Check the mail addresses.',
+    'address_reads_already': 'One of them already has an access for these days.',
+    'too_many_people': 'Too many people. Ask for them in two requests.',
+    'firm_missing': 'Enter the firm.',
+    'reason_missing': 'Enter the reason.',
+    'projects_missing': 'Choose a project.',
+    'kinds_missing': 'Choose what they may see.',
+    'days_wrong': 'Check the days.',
+    'answered_already': 'Already answered.',
+    'head_only': 'Only the head of the department can do this.',
+    'head_changed': 'The department has a new head. Ask again.',
+    'administrator_only': 'Only an administrator can do this.',
+    'another_administrator': 'An administrator was asked.',
+    'signin_service_follows': 'It has ended here. Sign-in ends by itself soon.',
+    'server_only': "This can't be changed by hand.",
 }
 
 

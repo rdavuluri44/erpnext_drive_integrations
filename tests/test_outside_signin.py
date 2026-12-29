@@ -76,8 +76,9 @@ class AtTheErp(erp.Case):
         with self.assertRaises(fake.AuthenticationError) as caught:
             self.come(**kw)
         self.assertEqual(fake.session.user, 'Guest')
+        self.assertNotRegex(str(caught.exception), '_', 'words, no code')
         if code:
-            self.assertEqual(str(caught.exception), code)
+            self.assertEqual(fake.local.response['code'], code)
 
     def test_with_the_block_on_only_an_outside_reader_has_a_browser(self):
         self.assertEqual(self.come(), block.BROWSER)
@@ -139,7 +140,7 @@ class AtTheErp(erp.Case):
     def test_outside_the_period_also_with_the_block_off(self):
         self.on = 'no'
         self.record[MEENA][0]['starts'] = self.now + 5
-        self.refused()
+        self.refused('outside_not_yet')
         self.record[MEENA][0].update(starts=self.now - 5, ends=self.now)
         self.refused()
 

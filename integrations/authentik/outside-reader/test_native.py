@@ -240,7 +240,7 @@ def everything():
     check(said.get('component') == 'ak-stage-authenticator-webauthn' and said.get('response_errors') and not WebAuthnDevice.objects.filter(user=meena).exists(),
           f'a passkey of another kind is not made {told(said)}')
     said, _ = walk(Client(), 'outside-reader-passkey', key=laptop, query=f'itoken={link.pk}')
-    check('outside_link' in json.dumps(said), f'the link was used up when it was opened {told(said)}')
+    check(module['TEXTS']['outside_link'] in json.dumps(said), f'the link was used up when it was opened {told(said)}')
     check(call('invite'), 'a new link while there is no key')
     link = Invitation.objects.get(name__startswith='outside-')
     browser = Client()
@@ -250,7 +250,7 @@ def everything():
     for slug in OTHERS:
         done, page = opens(browser, slug)
         check(not done and page.startswith('200 '), f'{slug} is refused, by authentik\'s page of a refusal: {page[:40].split()}')
-    check('outside_other' in page, 'with our text on the page')
+    check(module['TEXTS']['outside_other'] in page, 'with our text on the page')
     check(who(browser) == MEENA and opens(browser, 'erp')[0], 'and the ERP goes on')
 
     # ---------- our own checks break ----------
@@ -294,7 +294,7 @@ def everything():
         check(not opens(browser, 'erp')[0], 'after the last day nothing opens, without a call of the ERP')
         late = Client()
         said, _ = walk(late, 'ordinary', MEENA, laptop)
-        check(who(late) is None and 'outside_ended' in json.dumps(said), f'and nobody signs in {told(said)}')
+        check(who(late) is None and module['TEXTS']['outside_ended'] in json.dumps(said), f'and nobody signs in {told(said)}')
     browser = Client()
     walk(browser, 'ordinary', MEENA, laptop)
     check(who(browser) == MEENA, 'in the period she does')
@@ -341,7 +341,7 @@ def our_computers(call):
     said, _ = walk(early, 'ordinary', ravi, mac)
     check(said.get('component') == 'ak-stage-prompt' and who(early) is None, f'on our computer the code is asked for first {told(said)}')
     said, _ = walk(early, 'ordinary', ravi, phone, code='WRONGWRONG')
-    check(said.get('component') == 'ak-stage-prompt' and 'outside_code_wrong' in json.dumps(said) and mark()['code']['tries'] == 4, f'a wrong code: once more, and counted {told(said)}')
+    check(said.get('component') == 'ak-stage-prompt' and module['TEXTS']['outside_code_wrong'] in json.dumps(said) and mark()['code']['tries'] == 4, f'a wrong code: once more, and counted {told(said)}')
     said, _ = walk(ours(), 'ordinary', ravi, Passkey(HELLO), code=code)
     check(said.get('component') == 'ak-stage-authenticator-webauthn' and said.get('response_errors') and not mark()['phone'], 'a passkey that is no phone\'s is not made there')
     office = ours()
@@ -384,15 +384,15 @@ def our_computers(call):
     check(call('admit', user=ravi, ways=('laptop',)) and not User.objects.filter(pk=holder.pk).exists() and mark()['key'] and who(outside) is None,
           'only the laptop from now on: the holder and the sessions are gone, the laptop\'s passkey stays')
     said, _ = walk(ours(), 'ordinary', ravi, mac)
-    check('outside_only_laptop' in json.dumps(said), 'and our computer says no')
+    check(module['TEXTS']['outside_only_laptop'] in json.dumps(said), 'and our computer says no')
     check(call('admit', user=ravi, ways=('office',)) and call('invite', user=ravi, ways=('office',), code=code) and not mark()['key'], 'only our computers: a new code, the laptop\'s passkey is gone')
     said, _ = walk(Client(), 'ordinary', ravi, mac)
-    check('outside_only_office' in json.dumps(said), 'and the laptop says no')
+    check(module['TEXTS']['outside_only_office'] in json.dumps(said), 'and the laptop says no')
     for _ in range(5):
         said, _ = walk(ours(), 'ordinary', ravi, phone, code='WRONGWRONG')
-    check('outside_code_over' in json.dumps(said), 'after five wrong codes it is over')
+    check(module['TEXTS']['outside_code_over'] in json.dumps(said), 'after five wrong codes it is over')
     said, _ = walk(ours(), 'ordinary', ravi, phone, code=code)
-    check('outside_code_over' in json.dumps(said) and not mark()['phone'], 'also for the right one')
+    check(module['TEXTS']['outside_code_over'] in json.dumps(said) and not mark()['phone'], 'also for the right one')
     check(call('dismiss', user=ravi) and not User.objects.filter(path='outside-readers/phones').exists(), 'stopped: no holder is left')
     check(not WebAuthnDevice.objects.filter(aaguid=APPLE).exists(), 'and with the holder its passkey is gone from the database')
 

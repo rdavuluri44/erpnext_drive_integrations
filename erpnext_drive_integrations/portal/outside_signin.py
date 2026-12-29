@@ -128,6 +128,17 @@ def claimed(claims):
 
 
 def check(email, claims, way):
+    """`_check`, and the person reads words instead of a code."""
+    try:
+        _check(email, claims, way)
+    except frappe.AuthenticationError as error:
+        from erpnext_drive_integrations.outside_access import texts
+        code = str(error)
+        frappe.local.response['code'] = code
+        raise frappe.AuthenticationError(texts.text('outside_not_started' if code == 'outside_not_yet' else code)) from None
+
+
+def _check(email, claims, way):
     """In `sso.callback`, before anything is kept. Token and record must say the same; an outside reader comes with a computer's own
     browser and in no other way, whether the browser block is on or not. An ordinary account passes untouched."""
     from erpnext_drive_integrations.outside_access import readers
