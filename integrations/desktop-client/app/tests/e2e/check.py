@@ -2633,9 +2633,8 @@ def boxes(wc):
         check(f"{name}: the keys of the Desk change nothing", in_front(), seen())
 
     def site():
-        sites.jobs.pop("bank", None)
         desk(f"desktopClient.web.sites({json.dumps([BANK])}); desktopClient.web.mark(null); desktopClient.web.open('bank'); 0")
-        return until(lambda: "bank" in sites.jobs and main.run("it.webCovered") is False, 20)
+        return until(lambda: "bank" in sites.jobs and main.run("[it.outside.shown, it.webCovered]") == [True, False], 20)
 
     for who, name in (("desk", "Desk"), ("frame", "embedded page")):
         check(f"{name}: a website is on top", site())
@@ -2650,6 +2649,7 @@ def boxes(wc):
         shut()
 
     # Two at once: the second waits for the first and is not lost behind the window.
+    at = len(log())
     sites.run("desk", "setTimeout(() => { window.said = confirm('One?') }, 100); window.said = 'open'; 0")
     until(open_, 10)
     sites.run("frame", "setTimeout(() => { window.said = confirm('Two?') }, 100); window.said = 'open'; 0")
@@ -2657,7 +2657,7 @@ def boxes(wc):
     check("two boxes at once: one is seen, and it is in front", len(open_()) == 1 and in_front(), (seen(), [win.style(h)[0] == wc.window for h in open_()]))
     for h in open_()[:1]:
         win.press("enter")
-    check("then the other, in front too", until(lambda: len(open_()) == 1 and "open" in (sites.run("frame", "window.said", 3), desk("window.said", 3)), 8) and in_front(), seen())
+    check("then the other, in front too", logged("box: open, embedded page", at) and in_front() and len(open_()) == 1, seen())
     win.press("enter")
     check("both have their answer", until(lambda: [sites.run(w, "window.said", 3) for w in ("desk", "frame")] == [True, True], 8), seen())
     shut()
