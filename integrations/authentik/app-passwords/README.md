@@ -7,7 +7,7 @@ and a restored backup.
 | Mode | An app password of an account that is not on the list |
 |:--|:--|
 | `short` (default) | ends some minutes after it was made, whatever was asked for. No later change gives it more time |
-| `refuse` | cannot be made |
+| `refuse` | cannot be made. A new value for one that is there already gives it a short end |
 
 In both modes:
 
@@ -41,9 +41,12 @@ The settings stand in the profile and not in the admin panel, because they becom
 3. `check(profile)` must be `[]`; `status(profile)` also lists every app password there is: whose, and until when.
 4. **Undo:** `take_off(profile)`. authentik is then as it was; app passwords that were shortened stay short.
 
-## After an update of authentik
+## Before and after an update of authentik
 
-Run `check(profile)`. The trigger names no column in its definition, so an update can change the table. If it renames one the trigger reads, authentik starts and
+If the update changes the table `authentik_core_token`: `take_off` before it and `apply` after it. The trigger refuses nothing for a row that already is an app
+password, so an update that rewrites them goes through; but new values would count as new app passwords, and those not on the list would end soon.
+
+Afterwards run `check(profile)`. The trigger names no column in its definition, so an update can change the table. If it renames one the trigger reads, authentik starts and
 works, but no new token of any kind can be stored (`APP_PASSWORDS_TABLE_CHANGED` in its log) until this tool is adapted or taken off. The daily check tells the
 administrators.
 

@@ -5,7 +5,8 @@ table of tokens, so the rule holds for every way a token is stored, now and afte
 
 * mode "short": an app password of an account that is not on the list ends a few minutes after it was made, and no later change
   lengthens it. One that was there before stays as it is, and is only never lengthened;
-* mode "refuse": none can be made for such an account;
+* mode "refuse": none can be made for such an account. A new value for one that is there gives it a short end instead, so an update of authentik that
+  rewrites its table is never stopped by a refusal;
 * every new one, also for an account on the list, leaves an entry in authentik's event log (never the value). The business system
   reads it and tells the administrators.
 
@@ -56,7 +57,7 @@ BEGIN
     -- Another value or another account is a new app password too.
     made := NOT was OR o->>'key' IS DISTINCT FROM n->>'key' OR o->>'user_id' IS DISTINCT FROM n->>'user_id';
     IF NOT (n->>'user_id')::bigint = ANY (listed) THEN
-        IF made AND mode = 'refuse' THEN
+        IF mode = 'refuse' AND NOT was THEN     -- never for a row that already was one: an update of authentik may rewrite them all
             RAISE EXCEPTION 'APP_PASSWORDS_REFUSED';
         END IF;
         -- The first end counts for good, also when the row was another kind of token in between.

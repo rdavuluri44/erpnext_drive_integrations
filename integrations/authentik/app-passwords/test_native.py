@@ -162,7 +162,7 @@ def short():
     found = tool['status'](PROFILE)
     check(found['installed'] and found['problems'] == [] and {'account': 'app-pw-listed', 'ends': None, 'listed': True} in found['app_passwords'],
           'status lists them')
-    Path('/tmp/for-the-business-system').write_text(Caller(account('app-pw-erp')).key)
+    Path('/tmp/for-the-business-system').write_text(Caller(account('app-pw-erp')).key + '\n' + root.key)
 
 
 def refuse():
@@ -176,6 +176,16 @@ def refuse():
     check(Event.objects.filter(action='custom_app_password').count() == count, 'a refused try is not noted')
     Token.objects.create(identifier='r3', user=account('app-pw-listed'), intent=APP, expiring=False)
     check(token('r3').expiring is False, 'an account on the list may')
+    # One of a person that is there already: whatever rewrites it is not refused, or an update of authentik that does would stop.
+    tool['_sql']('ALTER TABLE authentik_core_token DISABLE TRIGGER unformat_app_passwords')
+    for name in ('r4', 'r5'):
+        Token.objects.create(identifier=name, user=ann.user, intent=APP, expiring=False)
+    tool['_sql']('ALTER TABLE authentik_core_token ENABLE ALWAYS TRIGGER unformat_app_passwords')
+    tool['_sql']("UPDATE authentik_core_token SET description = 'rewritten' WHERE identifier = 'r4'")
+    check(token('r4').expiring is False, 'rewritten without a new value: untouched')
+    tool['_sql']("UPDATE authentik_core_token SET key = md5(key) WHERE identifier IN ('r4', 'r5')")
+    check(soon(token('r4'), 5) and soon(token('r5'), 5) and len(notes(token('r4'))) == 1, 'all values rewritten: not refused, they end soon and are noted')
+    check(tool['check'](profile) == [], 'and mode refuse is in place as before')
 
 
 def restart():

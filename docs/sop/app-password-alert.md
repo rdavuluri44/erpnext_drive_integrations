@@ -12,7 +12,7 @@ An administrator. Not the person the alert names.
 
 ## When
 
-At once, on the alert "App password made for ...", also by mail.
+At once, on the alert "App password made for ..." or "... app passwords made for ...", also by mail: at most once an hour for each account.
 
 ## Steps
 
@@ -23,10 +23,16 @@ At once, on the alert "App password made for ...", also by mail.
 5. **They did not do it, or you cannot reach them:** [block the person now](block-a-person-now.md) and tell the owner. An administrator's account: the
    [emergency pause](administrator-emergency-pause.md).
 
-**"App passwords have no short end any more" or "App passwords are not being checked":** tell the operator. The operator runs `check(profile)` of the
+**"Someone unknown":** the sign-in service has no note of who did it. Treat it as step 5.
+
+**"... more app passwords made":** many accounts at once. Tell the operator, and look at the list in the sign-in service.
+
+**"A record of an app password was deleted":** tell the operator and the owner.
+
+**"The rule for app passwords does not hold" or "App passwords are not being checked":** tell the operator. The operator runs `check(profile)` of the
 [tool](../../integrations/authentik/app-passwords/README.md) and looks who changed it.
 
-**"App passwords today":** comes once, at the start. Delete each that belongs to no service account of ours.
+**"App passwords today":** comes once, at the start. Delete each that belongs to no service account of ours. It closes when they are gone, or after a week.
 
 ## Checks
 

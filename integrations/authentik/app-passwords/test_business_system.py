@@ -24,8 +24,10 @@ job = offline.app_passwords
 class Real(offline.Base):
     def setUp(self):
         super().setUp()
+        self.conf['cloud_app_passwords'] = 'refuse' if MODE == 'refuse' else True
         self.now()
-        self.client = offline.signup_authentik.Client('http://127.0.0.1:9000', GIVEN.read_text().strip())
+        self.client = offline.signup_authentik.Client('http://127.0.0.1:9000', GIVEN.read_text().split()[0])
+        self.administrator = offline.signup_authentik.Client('http://127.0.0.1:9000', GIVEN.read_text().split()[1])
 
     def now(self, **more):
         offline.gates.NOW[0] = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None) + datetime.timedelta(**more)
@@ -42,14 +44,36 @@ class Real(offline.Base):
         # Its own one again, as if somebody else had made it: who did it is then read from the real log.
         state = job._state()
         number = state.pop('mine')[0]
-        rows = self.client.call('GET', 'events/events/?' + urllib.parse.urlencode({'action': job.ACTION, 'ordering': '-created', 'page_size': 50}))['results']
-        entry = next(r for r in rows if r['context'].get('token') == number)
+        entry = self.entry(number)
         self.assertIn(entry['pk'], state['log']['seen'])
         del state['log']['seen'][entry['pk']]
         job._keep(state)
         self.now(minutes=2)
         self.assertEqual(job.tick(), {'code': 'done'}, self.logs)
-        alert = next(a for a in self.inbox.values() if a['key'] == 'app-password.' + number)
+        self.told()
+        # One whose entry somebody deletes before it is read, which the list shows; and one whose entry is deleted afterwards.
+        self.inbox.clear()
+        name, number = job._make('app_password')
+        self.administrator.call('DELETE', 'events/events/' + self.entry(number)['pk'] + '/', ok=(204,))
+        self.now()                                            # it has not ended yet
+        self.assertEqual(job.tick(), {'code': 'done'}, self.logs)
+        self.told()
+        job._delete(name)
+        name, number = job._make('app_password')
+        self.now(minutes=2)
+        self.assertEqual(job.tick(), {'code': 'done'}, self.logs)
+        self.administrator.call('DELETE', 'events/events/' + self.entry(number)['pk'] + '/', ok=(204,))
+        job._delete(name)
+        self.now(minutes=3)
+        self.assertEqual(job.tick(), {'code': 'done'}, self.logs)
+        self.assertIn(job.TEXTS['deleted'][0], [a['title'] for a in self.inbox.values()])
+
+    def entry(self, number):
+        rows = self.client.call('GET', 'events/events/?' + urllib.parse.urlencode({'action': job.ACTION, 'ordering': '-created', 'page_size': 50}))['results']
+        return next(r for r in rows if r['context'].get('token') == number)
+
+    def told(self):
+        alert = next(a for a in self.inbox.values() if a['key'].startswith('app-password.'))
         self.assertEqual((alert['title'], alert['severity']), ('App password made for app-pw-erp', 'critical'))
         self.assertTrue(alert['detail'].startswith('By app-pw-erp, '), alert['detail'])
 
