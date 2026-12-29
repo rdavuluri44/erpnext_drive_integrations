@@ -526,6 +526,13 @@ has it or everything was cancelled.
 **The record** names every recipient of the mail, with the time the filter asked for their link and what became of it. The mail
 archive keeps only one of the hand-overs, so this record is the proof of who got which link.
 
+**Known limit: the archive's copy carries a working link** (that of the hand-over it kept). Before the recipient's first download, whoever reads
+the archive can download first without a code; the recipient then needs one, and both openings are in the record. Signed in as one of our
+people it does not use up the turn (section 4). The archive has one read-only reader account, each look is approved and its sign-ins are
+logged (`docs/sop/mail-archive-access.md`); the mail server's administrators can technically reach it too. A quoted answer carries the same
+link to everybody with that mailbox. The link is not taken out of the archive's copy: it would no longer be the mail that was sent, and the
+quoted answers would still have it.
+
 **A link of ours inside the text** (`/received-file?id=...`, a file that came in by mail and opens only for our own people).
 When somebody outside is among the recipients:
 - in a forward and in the person's own text the app shows each such file as an ordinary file card before Send, so the
