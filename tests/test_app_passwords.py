@@ -81,6 +81,10 @@ class Site(Base):
         self.rule, self.noted, self.down, self.closed, self.after_list = 'short', True, False, (), None
         self.tokens, self.events, self.asked = {}, [], []
 
+    def away_from_the_hour(self):
+        """An alert is for one hour. Never behind the real clock, at which the reader of the log starts."""
+        self.start = gates.NOW[0] = (self.start + datetime.timedelta(hours=1)).replace(minute=5)
+
     def later(self, **by):
         gates.NOW[0] += datetime.timedelta(**by)
 
@@ -142,7 +146,7 @@ class Site(Base):
 class TheAlerts(Site):
     def setUp(self):
         super().setUp()
-        self.start = gates.NOW[0] = self.start.replace(minute=5)          # not at the turn of an hour
+        self.away_from_the_hour()
 
     def test_a_new_one_is_a_serious_alert_with_who_and_when_and_without_its_name(self):
         app_passwords.tick()
@@ -248,7 +252,7 @@ class TheAlerts(Site):
 class WithoutAnEntry(Site):
     def setUp(self):
         super().setUp()
-        self.start = gates.NOW[0] = self.start.replace(minute=5)
+        self.away_from_the_hour()
 
     def test_one_whose_entry_was_deleted_before_it_was_read_is_told(self):
         app_passwords.tick()

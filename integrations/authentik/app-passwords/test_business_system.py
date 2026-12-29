@@ -57,7 +57,7 @@ class Real(offline.Base):
         self.administrator.call('DELETE', 'events/events/' + self.entry(number)['pk'] + '/', ok=(204,))
         self.now()                                            # it has not ended yet
         self.assertEqual(job.tick(), {'code': 'done'}, self.logs)
-        self.told()
+        self.told('2 app passwords made for app-pw-erp', 'The last by app-pw-erp, ')          # the second in this hour
         job._delete(name)
         name, number = job._make('app_password')
         self.now(minutes=2)
@@ -72,10 +72,10 @@ class Real(offline.Base):
         rows = self.client.call('GET', 'events/events/?' + urllib.parse.urlencode({'action': job.ACTION, 'ordering': '-created', 'page_size': 50}))['results']
         return next(r for r in rows if r['context'].get('token') == number)
 
-    def told(self):
+    def told(self, title='App password made for app-pw-erp', start='By app-pw-erp, '):
         alert = next(a for a in self.inbox.values() if a['key'].startswith('app-password.'))
-        self.assertEqual((alert['title'], alert['severity']), ('App password made for app-pw-erp', 'critical'))
-        self.assertTrue(alert['detail'].startswith('By app-pw-erp, '), alert['detail'])
+        self.assertEqual((alert['title'], alert['severity']), (title, 'critical'))
+        self.assertTrue(alert['detail'].startswith(start), alert['detail'])
 
 
 if __name__ == '__main__':
