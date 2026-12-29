@@ -15,11 +15,12 @@ An audit, an outside accountant, an inspection by a client or a bank.
 ## Steps
 1. **Department:** ask the firm in writing for the names and the business mail addresses of its people. One address for each person, never a shared one.
 2. **Department:** enter only the projects and the kinds of records the work needs, and the shortest period that is enough.
+   Choose where they read: own laptop, our computer, or both. For our computer they bring a phone, and the computer needs Bluetooth.
 3. **Head:** call the firm on a number you already have, not one from the mail, and confirm the addresses. Then confirm the request.
 4. **Head:** check that the records of these projects carry their project. What has none is not shown. Give journal entries on paper: they are never
    shown, because wages may be among them.
 5. **Administrator** (not the one who asked or confirmed): compare the firm, the addresses, the projects and the period with the head's words. Then approve, or refuse.
-6. **The laptop is lost, the link no longer works, or the person uses another laptop or browser or cleared its data:** the person calls the department. The head confirms who is calling. An administrator makes a
+6. **The laptop or the phone is lost, the code no longer works, the link no longer works, or the person uses another laptop or browser or cleared its data:** the person calls the department. The head confirms who is calling. An administrator makes a
    new link; the old passkey is gone from that moment.
 7. **The work is done earlier:** the head stops the access the same day.
    If a later access of the same people is approved already, each of them gets a new link by mail for it. If a mailbox is not safe, or nobody of the
@@ -29,6 +30,7 @@ An audit, an outside accountant, an inspection by a client or a bank.
 
 ## Checks
 - Every person has a link of their own, and opened it themselves. If somebody says that theirs is refused the first time, stop the access: another browser opened it before.
+- If the administrators are told of wrong codes on a computer in the office, somebody looks who sits there. The code of the person stays good.
 - On a Mac they use Chrome. Safari forgets after a week without a visit.
 - Nobody of the firm has an ordinary account.
 - The list of running accesses shows nobody whose work is over.

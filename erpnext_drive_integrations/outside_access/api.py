@@ -155,8 +155,8 @@ def take_out(how=None, doctype=None, first=None, last=None, text=None, project=N
 # ---------- the company ----------
 
 @frappe.whitelist(methods=['POST'])
-def ask(people=None, firm=None, projects=None, kinds=None, first=None, last=None, reason=None):
-    return {'name': service.ask(people, firm, projects, kinds, first, last, reason)}
+def ask(people=None, firm=None, projects=None, kinds=None, first=None, last=None, reason=None, reads_on=None):
+    return {'name': service.ask(people, firm, projects, kinds, first, last, reason, reads_on)}
 
 
 @frappe.whitelist(methods=['POST'])

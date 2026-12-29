@@ -106,6 +106,24 @@ Project-wise Stock among them. None was proven to keep to the projects in every 
 - **On a Mac, Chrome** is named on the page (owner's side, 29 December 2026): Safari deletes what a page has stored after seven days without a visit. The tie is not
   loosened for Safari; who used it and stayed away for a week needs a new link.
 
+**On our own computers** (P415; owner, 29 December 2026): a thin client or ERP Desktop, with the passkey in the person's phone, reached by QR code and Bluetooth. Nothing is installed on the phone.
+
+- **Where they read is chosen in the request:** own laptop, our computer, or both. The head confirms it on the key phone together with the rest. Without a choice it is the own laptop.
+- **Our computer needs** a phone and a computer with Bluetooth. Without Bluetooth the page says so and shows no QR code.
+- **The two never mix.** The laptop's passkey counts on no computer of ours, the phone's in no ordinary browser. Taking a place away takes its passkey and every session with it.
+- **The first time** the person enters the code from the mail. The computer proves itself first: it signs a word of the ERP's with the key it was approved with. Then the phone's
+  passkey is made. The code is good for 7 days at most and never longer than the access, until that passkey has signed in.
+- **Wrong codes are counted by computer, not by code.** After five in a quarter of an hour that computer takes no code for 15 minutes, and the administrators are told. The code stays good, so
+  nobody can use up somebody else's, and no new yes is needed. A code has ten signs of 31; it is kept here as a hash with a secret of this site.
+- **Every sign-in there** asks for the computer's own proof as well, also when the setting for the staff's proof (P394) is off. The gate alone is not enough.
+- **The session** has a key of its own, made at that sign-in; every call is signed as on the laptop. It ends after `outside_idle_minutes` without use, and with the hours. Signing out
+  wipes the browser's whole storage.
+- **The mail's link opens nothing on a computer of ours,** and does not make its browser the person's one.
+- **Another phone, or a lost one:** a new yes of an administrator renews the link and the code together.
+
+**What our computers do not close:** whoever has the mail and stands at one of our computers can make the passkey in the own phone before the person does. The person then sees that the code
+no longer works, and asks. A helper program of a computer of ours that was taken over could sign for somebody who is not there; removing that computer ends it.
+
 **What the one browser does not close:**
 
 - Whoever reads the mail and opens its link before the person does is the first browser. The person then sees that theirs is refused, and asks.
@@ -124,6 +142,7 @@ address lies faint over every page of an attachment.
 | Who is an outside reader, and until when: `reader(user)`; the check at the sign-in: `check_signin` | `outside_access/readers.py` |
 | The door and what stands behind it; the account | `outside_access/guards.py`, loaded always (`hooks.py`), asked through `outside_access/door.py`, which keeps a fault there from stopping the company |
 | The one browser: the mail's link, every sign-in, every call | `outside_access/browser_key.py`: `start` (open, 60 an hour from one address), `hold` and `prove` (at the sign-in, from `portal/sso.py`), `signed` (asked by the door). The page behind the link: `www/outside_start`; the browser's side: `public/outside-key.js`; the session remembers its browser in `bound` |
+| Our own computers: the proof, the code, the pause | `outside_access/our_computers.py`: `word`, `enter` (open, 600 an hour from one address), `proven` (also at every sign-in, from `browser_key.prove`). The page: `www/outside_office`. The place of the sign-in: `portal/outside_signin.py`; the phone's passkey: `integrations/authentik/outside-reader/` |
 | Lists, one record, the ledger, attachments | `outside_access/reading.py`; pictures of pages: `outside_access/pages.py` |
 | Asking, approving, stopping, the jobs, Monday's lines | `outside_access/service.py` |
 | The calls | `outside_access/api.py`. For the outside person: `mine`, `records`, `record`, `ledger`, `attachment`, `take_out`. For the company: `ask`, `question` (the code for the key phone), `withdraw`, `stop` (also a no), `invite_again`, `release`, `cases`, `accounts` |
@@ -132,7 +151,7 @@ address lies faint over every page of an attachment.
 | Names of accounts | `custom_hr/account_names.py`; the name on the screen: `portal/web_app.py` |
 | Every installed kind tried on a site: each right on a record, the lists, a record shared with everybody, saving | `outside_access/check.py`; on a new site at every change: `tools/new_site/outside_readers.py` |
 
-**Records:** `Outside Access` (one for each team), with its people and projects; `Outside Access Browser` (one for each person: the public half of the browser's key and the hash of the mail's link); `Outside Access Event` (what was opened, printed, exported or refused). Only the server
+**Records:** `Outside Access` (one for each team), with its people and projects; `Outside Access Browser` (one for each person: the public half of the browser's key, the hash of the mail's link and the hash of the code); `Outside Access Event` (what was opened, printed, exported or refused). Only the server
 writes them; no form, import or call changes or deletes one.
 
 **Settings** (Phone App Settings; the owner):
@@ -142,6 +161,7 @@ writes them; no form, import or call changes or deletes one.
 | `outside_days` | 30 | 1 to 90 |
 | `outside_days_most` | 90 | 1 to 90 |
 | `outside_session_hours` | 8 | 1 to 8 |
+| `outside_idle_minutes` | 15 | 5 to 60 |
 | `outside_report_rows` | 1000 | 50 to 5000 |
 | `outside_takes_per_day` | 20 | 1 to 100 |
 
@@ -150,6 +170,11 @@ writes them; no form, import or call changes or deletes one.
 | Code | When |
 |:--|:--|
 | `outside_closed`, `outside_read_only` | the address, call, kind or record is not open; something was to be changed |
+| `outside_only_office`, `outside_device` | read in our office only; read on the own laptop only |
+| `outside_thin`, `outside_pc` | the thin client, or the PC with ERP Desktop, did not prove itself |
+| `outside_code_wrong`, `outside_code_over`, `outside_code_pause` | another code; used or too old; five wrong ones on this computer |
+| `outside_no_bluetooth` | the computer cannot reach a phone (told by the page) |
+| `places_missing` | a request with another choice of places |
 | `outside_not_yet` (while signing in with the words of `outside_not_started`), `outside_ended`, `outside_sign_in_again` | before the first day; after the end or a stop; the hours of the sign-in are over |
 | `outside_not_known` | the record cannot be read, or the sign-in and the record do not agree |
 | `outside_link_over` | the mail's link was used, is too old, or a newer one was sent |

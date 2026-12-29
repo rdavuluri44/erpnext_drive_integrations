@@ -42,7 +42,7 @@ class AtTheErp(erp.Case):
     def setUp(self):
         super().setUp()
         self.at, self.now = {}, int(time.time())
-        self.record = {MEENA: [{'case': CASE, 'starts': self.now - 100, 'ends': self.now + 1000, 'on': True}]}
+        self.record = {MEENA: [{'case': CASE, 'starts': self.now - 100, 'ends': self.now + 1000, 'on': True, 'ways': ['laptop', 'office']}]}
         self.key = ec.generate_private_key(ec.SECP256R1())
         self.row = {'name': 'b', 'user': MEENA, 'browser_key': public(self.key), 'link': 'x', 'link_until': 1}
         for patch in (mock.patch.object(browser_key, '_row', side_effect=lambda *_a, **_k: self.row), mock.patch.object(fake.db, 'set_value', create=True), mock.patch.object(browser_key.guards, 'refused'),
@@ -89,6 +89,68 @@ class AtTheErp(erp.Case):
         self.assertTrue(block.refuses(block.BROWSER, MEENA))
         self.record[MEENA][0].update(ends=self.now + 1, on=False)
         self.assertTrue(block.refuses(block.BROWSER, MEENA))
+
+    # ---------- our own computers ----------
+
+    def office(self, gate=block.GATE_CLAIM, key=None, computer=None, signed=True, brought=None):
+        """Through a gate, with the phone: the way of the session, or the code of the refusal. `signed`: the computer's own proof is good."""
+        from erpnext_drive_integrations.private_network import thinclient_keys
+        self.wait({'case': CASE, 'ends': self.now + 1000, 'place': 'office'}, **{gate: True})
+        key, thin = key or ec.generate_private_key(ec.SECP256R1()), {'session_id': 'a' * 32, 'device': 'pc-1', 'key': 'k', 'signature': 's'}
+        windows = {'machine_key': 'm', 'name': 'pc-2', 'signature': 's'}
+        computer = (thin if gate == block.GATE_CLAIM else windows) if computer is None else computer
+        r, s = utils.decode_dss_signature(key.sign(browser_key.message('signin', self.challenge), ec.ECDSA(hashes.SHA256())))
+        self.ask('/api/method/erpnext_drive_integrations.outside_access.browser_key.prove', 'POST', jar=dict(self.jar))
+        with mock.patch.object(thinclient_keys, 'signer', return_value='TPM' if signed else None) as signer, \
+                mock.patch.object(block, 'proven', side_effect=lambda word, *_: 'pc-2' if signed and word == self.challenge else None), mock.patch.object(block, 'refused') as told:
+            self.signer = signer
+            try:
+                browser_key.prove(self.challenge, base64.b64encode(r.to_bytes(32, 'big') + s.to_bytes(32, 'big')).decode(), key=brought or public(key), computer=json.dumps(computer))
+            except erp.Page as page:
+                self.assertEqual((page.status, fake.session.user), (403, 'Guest'))
+                self.assertTrue(told.called, 'the login at the sign-in service ends too')
+                return fake.local.response['code']
+        self.mine = public(key)
+        return self.way()
+
+    def test_a_proven_computer_of_ours_signs_in_with_a_key_of_its_own(self):
+        self.row.update(browser_key=None, code='c', code_until=1)
+        for self.on in ('yes', 'no'):
+            for gate, way in ((block.GATE_CLAIM, block.THIN), (block.DESKTOP_GATE_CLAIM, block.WINDOWS)):
+                fake.db.set_value.reset_mock()
+                self.assertEqual(self.office(gate), way)
+                self.assertEqual(fake.session.user, MEENA)
+                session = sso.digest(fake.session.sid)
+                with sso.registry() as db:
+                    self.assertEqual(db.execute('SELECT bound FROM sessions WHERE hash=?', (session,)).fetchone()['bound'], 'office:' + self.mine)
+                self.assertTrue(fake.cache.get_value(browser_key._idle(session)))
+                self.assertIn(('Outside Access Browser', 'b', {'code': None, 'code_until': 0}), [call.args for call in fake.db.set_value.call_args_list], 'the code has done its work')
+                self.assertNotEqual(self.jar.get(sso.BY_NAME_COOKIE), '1', 'so signing out wipes the whole storage')
+                fake.session.user = 'Guest'
+                self.jar.clear()
+
+    def test_the_thin_client_signs_this_very_challenge(self):
+        self.office()
+        self.assertEqual(self.signer.call_args.args[2], '\n'.join(('tc-session-v2', browser_key.origin(), self.challenge, 'a' * 32, 'pc-1', 'work', '')).encode())
+        self.assertEqual(self.signer.call_args.args[3], 'pc-1')
+
+    def test_a_gate_without_a_proof_is_not_enough(self):
+        for self.on in ('yes', 'no'):
+            self.assertEqual(self.office(signed=False), 'outside_thin')
+            self.assertEqual(self.office(block.DESKTOP_GATE_CLAIM, signed=False), 'outside_pc')
+            self.assertEqual(self.office(computer='null'), 'outside_only_office')
+            self.assertEqual(self.office(computer={'machine_key': 'm', 'name': 'pc-2', 'signature': 's'}), 'outside_pc', 'a Windows client is not behind the thin clients\' gate')
+            self.assertEqual(self.office(brought=public(ec.generate_private_key(ec.SECP256R1()))), 'outside_failed', 'a key that did not sign')
+
+    def test_each_place_only_when_it_was_given(self):
+        self.record[MEENA][0]['ways'] = ['laptop']
+        for claim in (block.GATE_CLAIM, block.DESKTOP_GATE_CLAIM):
+            self.refused('outside_device', claim={'case': CASE, 'ends': self.now + 1000, 'place': 'office'}, **{claim: True})
+        self.come()
+        fake.session.user = 'Guest'
+        self.jar.clear()
+        self.record[MEENA][0]['ways'] = ['office']
+        self.refused('outside_only_office')
 
     def test_the_right_passkey_in_another_browser_gets_no_session(self):
         mine, other = self.key, ec.generate_private_key(ec.SECP256R1())
@@ -228,7 +290,7 @@ class TheCalls(there.Authentik):
             self.addCleanup(patch.stop)
 
     def let_in(self):
-        outside_signin.admit(MEENA, self.now[0], self.now[0] + 9 * there.DAY, CASE)
+        outside_signin.admit(MEENA, self.now[0], self.now[0] + 9 * there.DAY, CASE, ['laptop', 'office'])
         link = outside_signin.invite(MEENA)
         self.assertRegex(link, r'\Ahttps://signin\.example\.com/if/flow/outside-reader-passkey/\?itoken=\d+\Z')
         return link
@@ -236,12 +298,15 @@ class TheCalls(there.Authentik):
     def test_the_whole_way(self):
         self.assertIsNone(outside_signin.state(MEENA))
         first = self.let_in()
-        self.assertEqual(outside_signin.state(MEENA)['has_key'], False)
+        self.assertEqual((outside_signin.state(MEENA)['keys'], outside_signin.state(MEENA)['ways']), ([], ['laptop', 'office']))
         self.assertIsNone(self.walk('outside-reader-passkey', link=int(first.rpartition('=')[2]))[1])
-        self.assertEqual((outside_signin.state(MEENA)['active'], outside_signin.state(MEENA)['has_key']), (True, True))
+        self.assertEqual((outside_signin.state(MEENA)['active'], outside_signin.state(MEENA)['keys']), (True, ['laptop']))
+        office = outside_signin.invite(MEENA, 'office')
+        self.assertIsNone(self.walk('outside-reader-passkey', link=int(office.rpartition('=')[2]), new=there.APPLE, address=there.signin.THIN)[1])
+        self.assertEqual(outside_signin.state(MEENA)['keys'], ['laptop', 'office'])
         with self.assertRaises(signin_service.Refused) as caught:
             outside_signin.invite(MEENA)
-        self.assertEqual((caught.exception.code, len(self.t.Device_)), ('has_key', 1))
+        self.assertEqual((caught.exception.code, len(self.t.Device_)), ('has_key', 2))
         self.assertNotEqual(outside_signin.invite(MEENA, new_key=True), first)
         self.assertFalse(self.t.Device_)
         outside_signin.tidy()

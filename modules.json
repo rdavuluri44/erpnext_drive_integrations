@@ -644,6 +644,8 @@
       "paths": [
         "erpnext_drive_integrations/outside_access/**",
         "erpnext_drive_integrations/public/outside-key.js",
+        "erpnext_drive_integrations/www/outside_office.html",
+        "erpnext_drive_integrations/www/outside_office.py",
         "erpnext_drive_integrations/www/outside_start.html",
         "erpnext_drive_integrations/www/outside_start.py",
         "tests/test_outside_access.py",
@@ -654,7 +656,8 @@
         "erp-addon-shell",
         "custom-hr",
         "portal-sso",
-        "private-network-devices"
+        "private-network-devices",
+        "thinclient-sessions"
       ],
       "tests": [
         "tests/test_outside_access.py",

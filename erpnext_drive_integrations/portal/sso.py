@@ -214,7 +214,7 @@ def callback(code, state):
     way = browser_block.way(claims, app)
     outside_signin.check(email, claims, way)
     # An outside reader's browser starts at the name the next time.
-    if outside_signin.claimed(claims):
+    if outside_signin.claimed(claims) and claims[outside_signin.MARK]["place"] == "laptop":       # on a computer of ours nothing of them stays, not even this
         cookie(BY_NAME_COOKIE, "1", max_age=90 * 86400)
     elif frappe.request.cookies.get(BY_NAME_COOKIE):
         cookie(BY_NAME_COOKIE, "", max_age=0)
@@ -237,7 +237,7 @@ def callback(code, state):
             elif old and (old["revoked"] or old["user"] != email):
                 redirect(FINISH)
     ensure_app_user(email, info, claims)
-    if outside_signin.claimed(claims):      # P415: only the one browser of their laptop; nobody is signed in before it has signed
+    if outside_signin.claimed(claims):      # P415: only the one browser of their laptop, or a proven computer of ours; nobody is signed in before it has signed
         from erpnext_drive_integrations.outside_access import browser_key
         browser_key.hold(email, info, claims, way)
     # P198: in an ordinary browser nobody is let in, when that is switched on.

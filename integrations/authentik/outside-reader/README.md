@@ -10,9 +10,9 @@ Tried with stand-ins (`tests/test_outside_reader_signin.py`, `tests/test_outside
 | Object | What it does |
 |:--|:--|
 | group `Outside Readers` | who they are, together with the account's type `external` and its period (`unformat_outside`); the group alone gives nothing |
-| flow `outside-reader-passkey` | the link of the invitation: made when the ERP has seen the laptop's browser, lives a quarter of an hour, used up when it is opened; the laptop's own passkey is made and used once, and the ERP's sign-in goes on by itself |
+| flow `outside-reader-passkey` | the link of the invitation: made when the ERP has seen the laptop's browser, lives a quarter of an hour, used up when it is opened; the passkey of the one place it is for (the laptop's own, or on our computers the phone's) is made and used once, and the ERP's sign-in goes on by itself |
 | flow `outside-reader-signin` | every later sign-in. It cannot be opened by its address: a step right after the name in the ordinary flow leads an outside reader there |
-| in the same flow, on our own computers only (P415) | the code from the mail once, then the passkey in the person's phone; see below |
+| in the same flow, on our own computers only (P415) | the passkey in the person's phone; before there is one, on to the ERP's page `/outside-office`; see below |
 | a plain group rule on every other application without a staff group, and a policy beside it that says why | refuses an outside reader also when our own check breaks |
 | a policy on every authorization flow | an outside reader opens the ERP and nothing else, in the period, with a sign-in not older than `hours` |
 | a policy in the place of the staff group on the ERP's applications | the staff as before; an outside reader only with a sign-in of the own flow |
@@ -27,8 +27,9 @@ The ordinary flow, its key check and its list of passkeys are not changed. So Wi
 The ERP says for each person where they may read (`ways`): `laptop`, `office` or both. The place is the address the sign-in service itself sees: through one
 of `gate_addresses` it is `office`, else `laptop`. That is the gate, not yet the proof of the single computer; the ERP asks for that one.
 
-- **In the office** only a passkey in the person's phone counts (list `outside_readers_phones`), reached over QR and Bluetooth. It is made at the first sign-in there, with the
-  code from the mail: 10 signs, made by the ERP, which sends only a hash. It works once, ends with `link_days` and is worth nothing after five wrong tries.
+- **In the office** only a passkey in the person's phone counts (list `outside_readers_phones`), reached over QR and Bluetooth. Before there is one, the sign-in goes on to
+  `https://<site>/outside-office`. The ERP proves the single computer there, checks the code from its own mail, and asks for a link for `office`, which works through a gate only. The code
+  never comes to this service: it sees only the address of a gate, so it could not tell which of our computers a wrong one came from.
 - **Elsewhere** only the laptop's own passkey counts. A session opens the ERP only at the place where it was made.
 - **The holder.** The phone's passkey hangs on a second account, `<address> - office`: switched off, no mail address, in no group, in the folder `outside-readers/phones`. Nobody signs in as it;
   the login is always the person's one account. It is needed because a phone replaces a passkey by a new one of the same account, so with one Apple account the laptop's would be gone.
@@ -60,15 +61,13 @@ github.com/passkeydeveloper/passkey-authenticator-aaguids, commit `d6ec190a6127a
  "signin_flow": "default-authentication-flow",
  "gate_addresses": ["10.0.1.250", "10.0.1.251"],
  "hours": 8,
- "days": 90,
- "link_days": 7}
+ "days": 90}
 ```
 
    | Setting | Default | Range | Who |
    |:--|:--|:--|:--|
    | `hours` | 8 | 1 to 8; the same as the ERP's `outside_session_hours` | operator |
    | `days` | 90 | 1 to 90; the longest period; the ERP's own limit is asked first | operator |
-   | `link_days` | 7 | 1 to 7; never longer than the period | operator |
    | `name`, `group` | `outside-reader`, `Outside Readers` | small letters, digits, "-"; a group of its own. The ERP calls `outside-reader-commands`: keep the name | operator |
    | `site`, `public_key` | none | the ERP's site name and public key | operator |
    | `caller_group` | none | the group of the ERP's own service account | operator |
@@ -101,7 +100,7 @@ Run `check` again after every change of a flow, an application or authentik's ve
 | `period`, `case` | not a period, over, or longer than `days`; no case |
 | (`admit`) | the key stays when the new period joins the old one without a gap and nothing stopped it (`dismiss`, `tidy`); otherwise it is gone and a new link is needed |
 | `ended`, `has_key` | the period is over; there is a key, and the ERP did not say `again` (a new yes of an administrator) |
-| `ways`, `code` | not one of the three choices of places; an invitation for our computers without the hash of a code |
+| `ways` | not one of the three choices of places; an invitation that is not for exactly one of the places given |
 | `staff`, `no_period`, `holder_on` | `tidy`: one of the staff now, taken out; in the group by hand, taken out; a holder that somebody switched on, deleted |
 
 ## What a person reads
@@ -118,9 +117,6 @@ The words stand in `TEXTS`. They are in use as proposed; the owner reviews them 
 | `outside_again` | the sign-in is older than `hours` |
 | `outside_only_office` | the person may read on our computers only, and comes with something else |
 | `outside_only_laptop` | the person may read on the own laptop only, and comes through one of our gates |
-| `outside_code_ask` | the field for the code from the mail |
-| `outside_code_wrong` | a wrong code; it can be typed again |
-| `outside_code_over` | the code was used, is too old, or was wrong five times |
 | `outside_passkey_title` | the title over the making of the passkey |
 
 At an application with the plain rule (below) the page of the refusal shows `outside_other`. At one that a staff group closes, authentik shows only its own "Request has been denied.". What a flow's policy says it leaves out

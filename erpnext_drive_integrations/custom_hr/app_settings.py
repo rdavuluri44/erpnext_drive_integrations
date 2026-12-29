@@ -325,6 +325,8 @@ SETTINGS = (
             1, 90, owner_only=True, phone=False),
     Setting('outside_session_hours', 8, 'number', 'Hours until an outside reader must sign in again', 'counted from the sign-in, also while they work',
             1, 8, owner_only=True, phone=False),
+    Setting('outside_idle_minutes', 15, 'number', 'Minutes without use until an outside reader on our computer must sign in again', 'only on a thin client or in ERP Desktop; on the own laptop only the hours count',
+            5, 60, owner_only=True, phone=False),
     Setting('outside_report_rows', 1000, 'number', 'Most rows an outside reader sees, prints or exports in one report', 'a longer report is refused as a whole, never cut off',
             50, 5000, owner_only=True, phone=False),
     Setting('outside_takes_per_day', 20, 'number', 'Prints and exports of one outside reader in a day', 'both together, by the day of the site',

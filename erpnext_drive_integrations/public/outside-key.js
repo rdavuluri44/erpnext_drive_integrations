@@ -36,6 +36,46 @@
 		if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 		return pair();
 	});
+	// On a computer of ours: a new key for each sign-in; whatever an earlier person left counts for nothing.
+	const fresh = () => navigator.locks.request(NAME, async () => {
+		const made = await crypto.subtle.generateKey(KIND, false, ['sign', 'verify']);
+		await store('readwrite', (kept) => kept.put({ privateKey: made.privateKey, publicKey: made.publicKey }, 'pair'));
+		return pair();
+	});
+	const publicOf = async (mine) => base64(await crypto.subtle.exportKey('raw', mine.publicKey));
+
+	const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+	const inProgram = () => !!window.desktopClient && typeof window.desktopClient.helper === 'function';
+	// Whether this is a computer of ours: our Windows program, or a thin client, whose browser gets its word a moment after the page.
+	async function ours() {
+		for (let i = 0; i < 10 && !inProgram() && !window.thinclientWebToken; i++) await wait(500);
+		return inProgram() || !!window.thinclientWebToken;
+	}
+	// The computer's own helper signs the server's word. null: no computer of ours; without a signature: it could not.
+	async function computer(word) {
+		if (!await ours()) return null;
+		const post = async (address, token, data) => {
+			const answer = await fetch(address, { method: 'POST', cache: 'no-store', credentials: 'omit', body: JSON.stringify(data),
+				headers: { 'Content-Type': 'application/json', 'X-Thinclient-Web-Token': token } });
+			return answer.ok ? answer.json() : {};
+		};
+		if (inProgram()) {
+			for (let i = 0; i < 40; i++) {
+				if (i) await wait(500);
+				const helper = window.desktopClient.helper();
+				const said = helper ? await post(helper.base + '/renewal/proof', helper.token, { challenge: word }).catch(() => ({})) : {};
+				if (said.signature) return { machine_key: said.machine_key, name: said.name, signature: said.signature };
+			}
+			return { machine_key: '' };
+		}
+		const HELP = 'http://127.0.0.1:8768', token = window.thinclientWebToken;
+		try {
+			const now = await (await fetch(HELP + '/session/status', { cache: 'no-store', credentials: 'omit', headers: { 'X-Thinclient-Web-Token': token } })).json();
+			const said = await post(HELP + '/session/proof', token, { challenge: word, session_id: now.next_id, device: now.device, profile: 'work' });
+			return { session_id: now.next_id, device: now.device, was: now.was || '', key: said.key || '', signature: said.signature || '' };
+		} catch (_) { return { session_id: '' }; }
+	}
+
 	async function sign(kind, ...parts) {
 		const mine = await pair();
 		if (!mine) return '';
@@ -46,18 +86,33 @@
 	// The first time, with the secret of the mail's link. Answers the server's {url} or {code}.
 	async function first(secret) {
 		const mine = await make();
-		const body = { secret, key: base64(await crypto.subtle.exportKey('raw', mine.publicKey)), signature: await sign('first', await hash(secret)) };
-		const answer = await fetch(API + 'browser_key.start', { method: 'POST', credentials: 'omit', cache: 'no-store',
+		const body = { secret, key: await publicOf(mine), signature: await sign('first', await hash(secret)) };
+		return ask('browser_key.start', body);
+	}
+	async function ask(name, body) {
+		const answer = await fetch(API + name, { method: 'POST', credentials: 'omit', cache: 'no-store',
 			headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body) });
 		const said = await answer.json().catch(() => ({}));
 		return answer.ok && said.message ? said.message : { code: said.code || 'outside_failed' };
 	}
 
+	// The first time on a computer of ours, with the code of the mail. Answers {url} or {code}.
+	async function enter(code) {
+		const given = await ask('our_computers.word', {});
+		return given.word ? ask('our_computers.enter', { word: given.word, code, computer: await computer(given.word) }) : given;
+	}
+
 	// The page of a sign-in that waits: signs its challenge and sends it. Without a key it sends none, and the server says why.
+	// On a computer of ours the key is made now, and the computer signs too.
 	async function signIn(data) {
 		const form = document.createElement('form');
 		form.method = 'post'; form.action = data.action;
-		const said = { challenge: data.challenge, csrf_token: data.csrf, signature: await sign('signin', data.challenge).catch(() => '') };
+		const said = { challenge: data.challenge, csrf_token: data.csrf };
+		if (data.place === 'office') {
+			said.key = await fresh().then(publicOf).catch(() => '');
+			said.computer = JSON.stringify(await computer(data.challenge));
+		}
+		said.signature = await sign('signin', data.challenge).catch(() => '');
 		for (const [name, value] of Object.entries(said)) {
 			const field = document.createElement('input');
 			field.type = 'hidden'; field.name = name; field.value = value; form.append(field);
@@ -82,5 +137,5 @@
 			known = { time: said.outside_time, at: performance.now() };
 		}
 	}
-	window.outsideKey = { first, signIn, call };
+	window.outsideKey = { first, signIn, call, enter, ours };
 })();
