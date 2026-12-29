@@ -151,10 +151,11 @@ addEventListener('message',e=>{const d=e.data;if(!d||d.source!=='cloud-session')
   if(/refused/.test(d.name))return back({code:'type_refused',said:'Files of this type are not sent in chat.'});
   return setTimeout(()=>back({message:link('FL-NEW'+(++n),d)}),50);}
  if(d.call==='cards'){asked.push({call:'cards',links:d.links});return back({cards:d.links.map(l=>{const id='chat:'+l,c=CARDS[l];
+   if(l==='FL-DOC1'&&window.withdrawn)return {id,may_open:false,code:'link_revoked',message:'This link was withdrawn.',again:false};
    if(l==='FL-GONE')return {id,may_open:false,code:'file_gone',message:'The file is no longer in Drive.',again:false};
    if(l==='FL-LATE'&&window.late){window.late=0;return {id,may_open:false,code:'drive_unavailable',message:'Not now.',again:true};}
    return c?{id,may_open:true,file:c[0],name:c[1],size:c[2],kind:c[3],picture:c[4]}:{id,may_open:true,file:'x'+l,name:'new',size:70,kind:'picture',picture:!window.sensitive};})});}
- if(d.call==='picture'){asked.push({call:'picture',link:d.link});if(d.link==='FL-DOC1'&&window.busy){window.busy=0;return back({code:'busy',again:true,wait:1});}
+ if(d.call==='picture'){asked.push({call:'picture',link:d.link});if(window.ended)return back({code:'link_revoked',said:'This link was withdrawn.',again:false});if(d.link==='FL-DOC1'&&window.busy){window.busy=0;return back({code:'busy',again:true,wait:1});}
   return back({file:new Blob([PIC],{type:'image/jpeg'})});}
  asked.push({call:'get',link:d.link});
  if(d.link==='FL-GONE')return back({code:'file_gone',said:'The file is no longer in Drive.'});
@@ -266,6 +267,12 @@ with sync_playwright() as pw:
     page.evaluate('window.sensitive=1'); before = len(asked('cards')); go('two'); go('site')
     check('a chat opened again asks again', wait(lambda: len(asked('cards')) > before and 'FL-NEW1' in sum((a['links'] for a in asked('cards')[before:]), [])), asked('cards')[before:])
     check('without a picture now: the icon', wait(lambda: one('FL-NEW1').locator('svg').count() == 1 and one('FL-NEW1').locator('img').count() == 0), ''); page.evaluate('window.sensitive=0')
+
+    page.evaluate('window.withdrawn=1'); go('two'); go('site')
+    check('a right that ended leaves no picture', wait(lambda: 'withdrawn' in one('FL-DOC1').inner_text() and one('FL-DOC1').locator('img').count() == 0), one('FL-DOC1').inner_text())
+    page.evaluate('window.withdrawn=0;window.ended=1'); before = len(asked('picture')); go('two'); go('site'); seen('FL-DOC1')
+    check('nor in memory: it is asked for again, and refused', wait(lambda: 'withdrawn' in one('FL-DOC1').inner_text()) and one('FL-DOC1').locator('img').count() == 0 and 'FL-DOC1' in [a['link'] for a in asked('picture')[before:]], asked('picture')[before:])
+    page.evaluate('window.ended=0')
 
     # A reply keeps its relation.
     tile = frame().locator('.mx_EventTile', has=frame().locator('[data-file="FL-DOC1"]')).first

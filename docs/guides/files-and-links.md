@@ -112,11 +112,12 @@ its name and size.
 - When a chat is opened, Chat asks for the files shown, up to 50 in one call, and again at every opening. The name and size are the business
   system's, no longer the sender's word.
 - A picture is asked for only when the business system says there is one, one after the other, and only while the card is on the screen. The same
-  file in two places is asked for once. A busy server is asked again up to 8 times; then the icon stays.
+  file in two places is asked for once. A busy server is asked again up to 8 times, after the
+  other files waiting; then the icon stays.
 - A file the person may not open shows the reason under it and no picture. When it could not be found out, no refusal is shown; Chat asks again after
   15 seconds and after one minute.
 - A file without a picture (a sensitive one, for example) shows the icon to its sender too.
-- Pictures are in the page's memory only, at most 200, and are dropped at sign-out.
+- Pictures are in the page's memory only, at most 200. They are dropped at sign-out, and a file's own when the person may no longer open it.
 - Without an answer the card shows the name and size from the message, with the plain icon; opening works as before. A voice message has no card.
 
 **Built: a chat the business system is not in,** such as a chat between two people. The app names the people of the chat (`people`), and

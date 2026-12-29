@@ -72,8 +72,10 @@ export function joined(message, content) {
 
 export function chatFiles({ client, send, say = show }) {
     let on = false, most = 0, number = 0;
+    let turn = 0;                   // counts the sign-ins: what was asked for in an earlier one is not kept
     const asked = new Map();        // what the Desk was asked: number -> its waiting answer
     const previews = new Map();     // the file's number (the sender's own: its link) -> the picture's address in this page
+    const numbers = new Map();      // link -> the number its file had last
     const held = new Map();         // a voice message in Drive, until Element sends it
     const known = new Map();        // room -> the bot is in it
     const patched = new WeakSet();
@@ -145,6 +147,7 @@ export function chatFiles({ client, send, say = show }) {
     /** Element's client for one attachment: the file goes to Drive, the small picture Element makes goes nowhere. */
     function forOne(cli, roomId, who, file, name, failed) {
         let message = null;
+        const mine = turn;
         const own = {
             uploadContent: async (what, options = {}) => {
                 if (what !== file) return { content_uri: HELD + 'small' };
@@ -155,7 +158,7 @@ export function chatFiles({ client, send, say = show }) {
                     throw error;
                 }
                 const type = PICTURES.includes(file.type) && file.size < 8 * 1048576;
-                if (type) remember(fileOf(message).link, URL.createObjectURL(file));     // the sender sees it at once
+                if (type && mine === turn) remember(fileOf(message).link, URL.createObjectURL(file));     // the sender sees it at once
                 return { content_uri: HELD + 'file' };
             },
             sendMessage: (room, thread, content) => (room === roomId ? cli.sendMessage(room, thread, joined(message, content)) : Promise.reject(new Error('another chat'))),
@@ -238,12 +241,18 @@ export function chatFiles({ client, send, say = show }) {
     }
 
     function forget() {
+        turn++;
+        numbers.clear();
         for (const address of previews.values()) URL.revokeObjectURL(address);
         previews.clear();
     }
-    function drop(key) {
-        if (previews.has(key)) URL.revokeObjectURL(previews.get(key));
-        previews.delete(key);
+    /** The right to a file has ended, or it has no picture: none of its pictures stays. */
+    function drop(link) {
+        for (const key of [link, numbers.get(link)]) {
+            if (previews.has(key)) URL.revokeObjectURL(previews.get(key));
+            previews.delete(key);
+        }
+        numbers.delete(link);
     }
     function remember(key, address) {
         previews.set(key, address);
@@ -287,24 +296,30 @@ export function chatFiles({ client, send, say = show }) {
     /** One small picture after the other, only while its card is on the screen. {src}, {said} (the right has ended), {} (none: the
      *  icon stays), or null: the card had left the screen. */
     let line = Promise.resolve();
-    function pictureOf(link, number, wanted) {
-        const work = async () => {
-            for (let n = 0; n < BUSY_TRIES; n++) {
-                if (!wanted()) return null;
-                if (previews.has(number)) return { src: previews.get(number) };
-                const answer = await desk('picture', { link }, {}, SILENT);
-                if (answer.file instanceof Blob) {
-                    remember(number, URL.createObjectURL(answer.file));
-                    return { src: previews.get(number) };
-                }
-                if (answer.code !== 'busy') return answer.again === false && !QUIET.includes(answer.code) ? { said: answer.said || LATER } : {};
-                await new Promise((resolve) => setTimeout(resolve, 1000 * Math.min(30, Math.max(1, Number(answer.wait) || 2))));
+    async function pictureOf(link, number, wanted) {
+        const mine = turn;
+        const once = async () => {
+            if (!wanted() || mine !== turn) return null;
+            if (previews.has(number)) return { src: previews.get(number) };
+            const answer = await desk('picture', { link }, {}, SILENT);
+            if (mine !== turn) return {};           // signed out meanwhile: nothing of it is kept
+            if (answer.file instanceof Blob) {
+                remember(number, URL.createObjectURL(answer.file));
+                return { src: previews.get(number) };
             }
-            return {};
+            if (answer.code === 'busy') {
+                await new Promise((resolve) => setTimeout(resolve, 1000 * Math.min(30, Math.max(1, Number(answer.wait) || 2))));
+                return 'busy';
+            }
+            return answer.again === false && !QUIET.includes(answer.code) ? { said: answer.said || LATER } : {};
         };
-        const mine = line.then(work);
-        line = mine.catch(() => {});
-        return mine;
+        for (let n = 0; n < BUSY_TRIES; n++) {      // a busy one goes to the end of the line
+            const step = line.then(once);
+            line = step.catch(() => {});
+            const got = await step;
+            if (got !== 'busy') return got;
+        }
+        return {};
     }
 
     /** The card in the conversation, in Element's own React (`window.React`, part of its interface for modules). Until the business
@@ -323,7 +338,7 @@ export function chatFiles({ client, send, say = show }) {
             const ask = async (n) => {
                 const answer = await cardOf(file.link);
                 if (!here) return;
-                if (answer && answer.may_open) setCard(answer);
+                if (answer && answer.may_open) { numbers.set(file.link, answer.file); setCard(answer); }
                 else if (answer && !answer.again) { drop(file.link); setSrc(''); setProblem(answer.message || LATER); }
                 else if (n < ASK_AGAIN.length) later = setTimeout(() => ask(n + 1), ASK_AGAIN[n]);
             };
@@ -345,7 +360,7 @@ export function chatFiles({ client, send, say = show }) {
                 done = true;
                 if (!here) return;
                 if (got.src) setSrc(got.src);
-                if (got.said) setProblem(got.said);
+                if (got.said) { drop(file.link); setSrc(''); setProblem(got.said); }
             };
             const watch = new IntersectionObserver((entries) => { seen = entries[entries.length - 1].isIntersecting; look(); });
             watch.observe(place.current);

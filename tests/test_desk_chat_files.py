@@ -110,12 +110,11 @@ class InABrowser(shared.Browser):
         page.wait_for_timeout(300)
         self.assertEqual([d['code'] for d in self.frame(page, 'chat').evaluate('GOT')], [''])
 
-    def test_a_file_is_brought_back_whole_or_small(self):
+    def test_a_file_is_brought_back_whole(self):
         page = self.open()
-        self.assertEqual([(d['file'], d['name']) for d in self.ask(page, call='get', link='FL-1', small=False)], [(['application/octet-stream', 'four'], 'plan & x.pdf')])
-        self.file = (200, 'image/png', b'p')
-        self.assertEqual([d['file'] for d in self.ask(page, call='get', link='FL-1', small=True)], [['image/png', 'p']])
-        self.assertEqual(self.gets, ['link=FL-1', 'link=FL-1&preview=1'])
+        self.assertEqual([(d['file'], d['name']) for d in self.ask(page, call='get', link='FL-1')], [(['application/octet-stream', 'four'], 'plan & x.pdf')])
+        self.ask(page, call='get', link='FL-1', small=True)
+        self.assertEqual(self.gets, ['link=FL-1', 'link=FL-1'], 'small pictures come from `picture` only')
         self.file = (200, 'application/json', json.dumps({'message': {'ok': False, 'code': 'file_gone', 'message': 'Gone.'}}).encode())
         self.assertEqual([(d['code'], d['said']) for d in self.ask(page, call='get', link='FL-1')], [('file_gone', 'Gone.')])
         self.file = None
