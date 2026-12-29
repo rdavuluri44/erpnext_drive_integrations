@@ -449,6 +449,8 @@ def tried(check, in_site):
     finally:
         for server in servers:
             server.terminate()
+    # The later steps count the administrators of this site: ours goes.
+    trial.run('frappe.db.delete("Has Role", {"parent": %r, "role": "System Manager"}); frappe.db.set_value("User", %r, "enabled", 0); out(1)' % (ADMIN, ADMIN))
     errors = trial.run(f'out([[r.method, str(r.error)[-600:]] for r in frappe.get_all("Error Log", filters={{"creation": [">", {since!r}]}}, fields=["method", "error"], limit=0)])')
     for method, error in errors:
         print('    ERROR LOG', method, '|', error.strip()[-400:])
