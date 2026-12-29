@@ -86,7 +86,7 @@ def make(**values):
 for user, roles in PEOPLE.items():
     make(doctype="User", email=user, first_name=user.split("@")[0], send_welcome_email=0, roles=[{"role": r} for r in roles])
     update_password(user, PASSWORD)
-    make(doctype="Mobile Device", user=user, platform="android", enabled=1, token="x" + user, token_hash="x" + user)
+    make(doctype="Mobile Device", user=user, platform="Android", enabled=1, token="x" + user, token_hash="x" + user)
 top = [d for d in frappe.get_all("Department", filters={"is_group": 1}, fields=["name", "parent_department"]) if not d.parent_department][0].name
 plain = make(doctype="Department", department_name="Routes plain", company=company, parent_department=top).name
 listed = make(doctype="Department", department_name="Routes listed", company=company, parent_department=top,

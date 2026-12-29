@@ -45,14 +45,13 @@ def _feature_enabled(name, configured):
 _ALWAYS = {"personal": "erpnext_drive_integrations.custom_hr.personal_hooks",
            "pay": "erpnext_drive_integrations.custom_hr.pay_hooks",
            "presence": "erpnext_drive_integrations.custom_hr.presence_hooks",
-           "approval_routes": "erpnext_drive_integrations.custom_hr.approval_route_hooks",   # P118
            "api_keys": "erpnext_drive_integrations.custom_hr.api_key_hooks",      # P198
            # P398: what administrators do is written down, and the logs stay as they are.
            "admin_record": "erpnext_drive_integrations.admin_record.hooks",
            # P398: the owner and the administrators. Last of these: its check of the caller runs after every hook that signs
            # one in (the phone app's token, the send-only token of presence_hooks).
            "owner": "erpnext_drive_integrations.custom_hr.owner_hooks"}
-for _feature in ("portal", "custom_hr", "onboarding", "drive_store", "chat_rooms", "mobile_push", "notifications", "team_tasks", "admin_alerts", "thinclient_sessions", "phone_app", "file_links", "file_archive", "outside_chat", "support_help", "fault_logs", "personal", "pay", "presence", "approval_routes", "api_keys", "admin_record", "owner", "outside_access"):
+for _feature in ("portal", "custom_hr", "onboarding", "drive_store", "chat_rooms", "mobile_push", "notifications", "team_tasks", "admin_alerts", "thinclient_sessions", "phone_app", "file_links", "file_archive", "outside_chat", "support_help", "fault_logs", "personal", "pay", "presence", "api_keys", "admin_record", "owner", "outside_access"):
     if _feature not in _ALWAYS and not _feature_enabled(_feature, _configured):
         continue
     _fragment = import_module(_ALWAYS.get(_feature) or f"erpnext_drive_integrations.{_feature}.hooks")
@@ -127,6 +126,14 @@ from erpnext_drive_integrations.custom_hr import personal_hooks as _personal  # 
 for _joined, _rules in ((permission_query_conditions, _personal.joined_query_conditions), (has_permission, _personal.joined_has_permission)):
     for _doctype, _rule in _rules.items():
         _joined[_doctype] = _values(_joined.get(_doctype, [])) + [_rule]
+
+# P118: the approval routes of leave, expense claims and shift requests, whatever features are switched off; each does nothing
+# while its route is off.
+from erpnext_drive_integrations.custom_hr import approval_route_hooks as _routes  # noqa: E402
+for _doctype, _events in _routes.doc_events.items():
+    for _event, _handler in _events.items():
+        doc_events.setdefault(_doctype, {}).setdefault(_event, []).append(_handler)
+    extend_doctype_class[_doctype] = _values(extend_doctype_class.get(_doctype, [])) + [_routes.extend_doctype_class[_doctype]]
 
 boot_session = "erpnext_drive_integrations.bootstrap.boot_session"
 # Optional one-time compatibility aliases are supplied privately by the operator.

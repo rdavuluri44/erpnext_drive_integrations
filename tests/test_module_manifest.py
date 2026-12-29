@@ -93,7 +93,7 @@ CROSSED = {
     ('custom-hr', 'notifications'): (
         "a decision about attendance, a site, a phone or one personal record is told to the people it concerns; the word the phone app knows the "
         "notice of a cancelled day by stands with the notices' rules",
-        'custom_hr/admin_phone.py custom_hr/admin_tools.py custom_hr/attendance_exception.py custom_hr/exception_rules.py '
+        'custom_hr/admin_phone.py custom_hr/admin_tools.py custom_hr/approval_routes.py custom_hr/attendance_exception.py custom_hr/exception_rules.py '
         'custom_hr/face_service.py custom_hr/hr_writes.py custom_hr/mail_reach.py custom_hr/patches/hr_confirm_waiting.py custom_hr/personal_window.py custom_hr/phone_requests.py '
         'custom_hr/presence.py custom_hr/real_database_integration_tests.py custom_hr/send_token.py custom_hr/site_boundary_service.py '
         'custom_hr/site_zones.py custom_hr/teams.py'),
