@@ -4954,8 +4954,20 @@ Alt+tab rotation along with other apps". The Desk page's half (the bar, the cale
     the Desk records, a ticked site's recording is refused ("Device or resource busy") and its playing goes on; while
     a ticked site records, the Desk's recording is refused, and once the site stops, the Desk records again. The
     playing memory belongs to the group `audio` (mode 660), each microphone memory to its own user (mode 600).
-  Not tried there: locking and unlocking during a Desk call, a Desk call while the Web window plays, and a ticked
-  site recording alone, all with the real kiosk and Desk page (the full virtual PC, prepared); desks;
+  then the full virtual PC (29 December 2026; the test stick of 20261224-39b87bb with these files laid on, checked by
+  their SHA-256 inside the running PC; the real kiosk and Web window with a stand-in Desk and two sites, the first
+  ticked):
+  - a Desk call (tone and microphone) while the ticked site plays in the Web window: both play, the call's microphone
+    is live, the playing memory has both users and the Desk's microphone memory is its own, no "PcmOpen" error;
+  - locked and unlocked during that call: the call's microphone stays live and both sounds go on, no "PcmOpen"
+    error; a second microphone in the Desk after unlocking is live too;
+  - the ticked site records alone; the Desk's microphone meanwhile is refused ("Could not start audio source", the
+    price above); an unticked site's microphone is refused ("Permission denied"); once the site stops, the Desk
+    records again;
+  - the same PC with "default" as the bare device (as the SOF laptops had it before): the second sound fails with
+    "PcmOpen: default, Device or resource busy", the owner's fault. A second microphone in the same browser works
+    there too (the browser shares one recording), so that case cannot show the fault in a virtual PC.
+  Not tried there: desks;
   `tests/test_thinclient.py` (the module check with the new default).
 
 ### What only a real PC shows (not checked)
