@@ -211,6 +211,19 @@ echo "== start-up image (live-boot)"
 # initrd.img, and a delta update copies it from the running slot instead of fetching 40 MB again.
 initrd_epoch=$(stat -c %Y "$root"/boot/vmlinuz-* | sort -n | tail -1)
 in_root env SOURCE_DATE_EPOCH="$initrd_epoch" update-initramfs -u -k all
+# 29 December 2026 (review): the start line read back out of the finished start-up image, the same as the system's
+# (thinclient.py render writes etc/thinclient/this-system; hooks/thinclient-verify copies it and would skip a missing
+# one without a word): the build stops when it is missing or different
+want=$(head -n 1 "$root/etc/thinclient/this-system" 2>/dev/null || true)
+case "$want" in "this system: "*", settings "*) ;; *) echo "STOP: the system has no start line (etc/thinclient/this-system)" >&2; exit 1 ;; esac
+for initrd in "$root"/boot/initrd.img-*; do
+  rm -rf "$root/tmp/tc-initrd"
+  in_root unmkinitramfs "/boot/${initrd##*/}" /tmp/tc-initrd
+  got=$(cat "$root"/tmp/tc-initrd/etc/thinclient/this-system "$root"/tmp/tc-initrd/main/etc/thinclient/this-system 2>/dev/null | head -n 1 || true)
+  rm -rf "$root/tmp/tc-initrd"
+  [ "$got" = "$want" ] || { echo "STOP: ${initrd##*/} says \"${got:-no start line}\", the system \"$want\"" >&2; exit 1; }
+done
+echo "   start line in the start-up image: $want"
 
 echo "== package list"
 in_root dpkg-query -W -f '${Package}\t${Version}\n' | sort > "$work/packages.txt"

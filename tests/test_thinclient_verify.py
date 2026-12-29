@@ -361,6 +361,12 @@ class StartLine(unittest.TestCase):
         self.assertIn('thinclient.py" render --profile "$profile"', (MODULE / 'build.sh').read_text(encoding='utf-8'))
         hook = (MODULE / 'rootfs/etc/initramfs-tools/hooks/thinclient-verify').read_text(encoding='utf-8')
         self.assertIn('cp -p /etc/thinclient/this-system "${DESTDIR}/etc/thinclient/this-system"', hook)
+        # the build reads it back out of the finished start-up image and stops when it is missing or different
+        build = (MODULE / 'customize.sh').read_text(encoding='utf-8')
+        made = build.index('update-initramfs -u -k all')
+        check = build.index('in_root unmkinitramfs', made)
+        self.assertIn('[ "$got" = "$want" ] || {', build[check:])
+        self.assertIn('exit 1', build[check:build.index('done', check)])
 
     @unittest.skipUnless(SH and os.name != 'nt', 'needs a POSIX sh')
     def test_every_start_logs_the_line_first_also_a_refused_one(self):

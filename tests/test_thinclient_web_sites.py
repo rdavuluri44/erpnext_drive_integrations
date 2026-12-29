@@ -375,17 +375,24 @@ class Publisher(unittest.TestCase):
                 # One byte over BODY_MAX: the service refuses on the length alone and never reads the body, so the
                 # test sends only the headers (sending the body raced the server's close: a BrokenPipeError on CI).
                 import http.client
-                over = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=20)
-                try:
-                    over.putrequest('POST', '/publish')
-                    over.putheader('Authorization', 'Bearer the-token')
-                    over.putheader('Content-Length', str(pub.BODY_MAX + 1))
-                    over.endheaders()
-                    refused = over.getresponse()
-                    status, answer = refused.status, json.loads(refused.read())
-                finally:
-                    over.close()
-                self.assertEqual((status, answer['code']), (400, 'bad_request'))
+
+                def headers_only(length):
+                    over = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=20)
+                    try:
+                        over.putrequest('POST', '/publish', skip_accept_encoding=True)
+                        over.putheader('Authorization', 'Bearer the-token')
+                        if length is not None:
+                            over.putheader('Content-Length', length)
+                        over.endheaders()
+                        refused = over.getresponse()
+                        return refused.status, json.loads(refused.read())
+                    finally:
+                        over.close()
+                # 29 December 2026 (review): also a missing, a zero, a negative and a non-number length, headers only
+                for length in (str(pub.BODY_MAX + 1), None, '0', '-1', '-512', 'abc', '12x', ''):
+                    with self.subTest(content_length=length):
+                        status, answer = headers_only(length)
+                        self.assertEqual((status, answer['code']), (400, 'bad_request'))
                 self.assertEqual(len(published), 1)
         finally:
             server.shutdown()

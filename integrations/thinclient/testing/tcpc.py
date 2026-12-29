@@ -321,7 +321,7 @@ class PC:
 
     def shot(self, label, head=None):
         """The screen as a PNG; head: another output of a two-output graphics card (1: the second monitor)."""
-        png = self.path('shots', f'{self.name}-{label}.png')
+        png = self.shot_path(label)
         with __import__('contextlib').suppress(FileNotFoundError):
             os.unlink(png)
         where = f' video0 {head}' if head is not None else ''
@@ -330,9 +330,16 @@ class PC:
         except OSError:
             # 29 December 2026 (NEG1): the PC turned itself off (the image check's refusal ends in a power-off), so
             # its monitor socket is gone. Before, that stopped the case as a harness error ("No such file"); now
-            # there is no picture and a screen wait ends (wait_screen_any), so the case reports what it saw.
-            self.gone = True
-            self.note(f'   {self.name}: no screenshot {label}: the PC is off (it turned itself off)')
+            # there is no picture and a screen wait ends (wait_screen_any), so the case reports what it saw. Only
+            # when QEMU is really gone (review, 29 December 2026): any other error (a timeout on a loaded machine)
+            # is raised, and why it ended is QEMU's own SHUTDOWN event (switched_off), not the missing socket.
+            if self.alive():
+                raise
+            if not self.gone:
+                self.gone = True
+                self.note(f'   {self.name}: no screenshot {label}: '
+                          + ('the PC switched itself off' if self.switched_off()
+                             else f'the PC ended without switching off ({self.end_reason() or "no SHUTDOWN event"})'))
             return png
         # 30 s (was 10): on a loaded machine (two runners and the Windows PC) QEMU wrote a dump after 10 s, and the
         # reading then stopped the case with "No such file" (round 20261221-1354dea, erase-uefi-heading)
@@ -348,8 +355,35 @@ class PC:
         return text
 
     def screen_check(self, label, plus=(), minus=(), shoot=True):
-        ok, report = tclib.ocr_match(self.read_screen(label, shoot), plus, minus)
+        """A check of one picture: without a picture it fails (review, 29 December 2026: a check with only texts that
+        must not show passed on an empty reading)."""
+        text = self.read_screen(label, shoot)
+        if not os.path.exists(self.shot_path(label)):
+            return False, f'no picture {label}' + (' (the PC is off)' if self.gone else '')
+        ok, report = tclib.ocr_match(text, plus, minus)
         return ok, report
+
+    def shot_path(self, label):
+        return self.path('shots', f'{self.name}-{label}.png')
+
+    def end_reason(self):
+        """Why QEMU ended, from its own SHUTDOWN event on the event socket (inner qmplog): 'guest-shutdown' (the PC
+        switched itself off: ACPI, or the image check's power-off), 'host-qmp-quit' (the harness quit it), ...;
+        None when no such event was written (QEMU crashed or was killed, or the container ended)."""
+        reason = None
+        with contextlib.suppress(OSError):
+            with open(self.path('run', f'{self.name}.events'), encoding='utf-8') as handle:
+                for line in handle:
+                    with contextlib.suppress(ValueError):
+                        msg = json.loads(line)
+                        if msg.get('event') == 'SHUTDOWN':
+                            data = msg.get('data') or {}
+                            reason = data.get('reason') or ('guest' if data.get('guest') else 'host')
+        return reason
+
+    def switched_off(self):
+        """True when the PC switched itself off (QEMU's SHUTDOWN event, reason guest-shutdown) and QEMU is gone."""
+        return self.end_reason() == 'guest-shutdown' and not self.alive()
 
     def wait_screen(self, text, deadline, label, every=3.0):
         """Screenshots until the reading shows text; True or False at the deadline."""
@@ -680,19 +714,24 @@ def inner_start(spec):
     if extra != '-':
         args += ['-drive', f'if=none,id=extra,{drive(extra)}', '-device', 'usb-storage,bus=xhci.0,drive=extra']
     logf = f'/w/logs/{run}-{spec["stamp"]}.log'
-    for f in (f'/w/run/{run}.mon', f'/w/run/{run}.sh', f'/w/run/{run}.qmp'):
+    for f in (f'/w/run/{run}.mon', f'/w/run/{run}.sh', f'/w/run/{run}.qmp', f'/w/run/{run}.qmpev',
+              f'/w/run/{run}.events'):
         if os.path.exists(f):
             os.unlink(f)
     shape, zone = profile_args(spec, logf)
     args += ['-netdev', 'user,id=n0,restrict=on', '-device', 'e1000,netdev=n0'] + shape + ['-display', 'none',
              '-monitor', f'unix:/w/run/{run}.mon,server=on,wait=off',
              # QMP: keys pressed and let go one by one (a held Ctrl), and clicks at a place (the browser case)
-             '-qmp', f'unix:/w/run/{run}.qmp,server=on,wait=off', '-pidfile', f'/w/run/{run}.pid', '-daemonize',
-             '-name', run]
+             '-qmp', f'unix:/w/run/{run}.qmp,server=on,wait=off',
+             # a second QMP socket for QEMU's events only (inner qmplog): its SHUTDOWN event says why the PC ended
+             '-qmp', f'unix:/w/run/{run}.qmpev,server=on,wait=off',
+             '-pidfile', f'/w/run/{run}.pid', '-daemonize', '-name', run]
     if zone:   # QEMU reads its local time (-rtc base=localtime) from TZ
         subprocess.run(['env', f'TZ={zone}'] + args, check=True)
     else:
         subprocess.run(args, check=True)
+    subprocess.Popen([sys.executable, '/t/tcpc.py', 'inner', 'qmplog', run], start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     print(f'{run} started ({fw}, from {boot}, disk {disk}, extra {extra}, {spec.get("mem", 2048)} MB'
           + (f', profile {spec["profile"]}' if spec.get('profile') else '') + ')')
 
@@ -817,12 +856,43 @@ def inner_bootlines(run, stick_file=''):
     print(json.dumps({'entries': entries, 'grub': grub, 'part_ids': ids, 'dates': dates}))
 
 
+def inner_qmplog(run, tries=50, folder='/w/run'):
+    """QEMU's events, one JSON line each, into /w/run/RUN.events until QEMU ends (its SHUTDOWN event comes last:
+    PC.end_reason). Started by inner_start, detached; the container's init reaps it."""
+    s = socket.socket(socket.AF_UNIX)
+    for _ in range(tries):
+        try:
+            s.connect(f'{folder}/{run}.qmpev')
+            break
+        except OSError:
+            time.sleep(0.1)
+    else:
+        return
+    s.sendall(b'{"execute": "qmp_capabilities"}\n')
+    with open(f'{folder}/{run}.events', 'ab', buffering=0) as out:
+        buf = b''
+        while True:
+            try:
+                chunk = s.recv(65536)
+            except OSError:
+                break
+            if not chunk:
+                break
+            buf += chunk
+            while b'\n' in buf:
+                line, buf = buf.split(b'\n', 1)
+                if b'"event"' in line:
+                    out.write(line.strip() + b'\n')
+
+
 def inner(argv):
     op, rest = argv[0], argv[1:]
     if op == 'start':
         inner_start(json.loads(rest[0]))
     elif op == 'alive':
         sys.exit(0 if _alive(rest[0]) else 1)
+    elif op == 'qmplog':
+        inner_qmplog(rest[0])
     elif op == 'kill':
         pid = _pid(rest[0])
         if pid and _alive(rest[0]):

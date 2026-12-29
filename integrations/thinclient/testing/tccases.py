@@ -685,12 +685,15 @@ def addon_off(run, case='addon-off'):
         t1, off = time.monotonic(), None
         while stop and p.alive() and time.monotonic() - t1 < LATER_OFF_DEADLINE:
             time.sleep(5)
-        if stop and not p.alive():
+        ended = stop and not p.alive()
+        if ended and p.switched_off():   # QEMU's own SHUTDOWN event (guest-shutdown), not only a missing process
             off = round(time.monotonic() - t1)
         run.result(case, PASS if stop and off is not None else FAIL,
                    f"add-on {p.addon_report or '?'}; screen: "
                    f"{'the refusal shown' if stop else f'no refusal in 240 s (shots/{case}-refused.png)'}; "
-                   f"{f'off by itself after {off} s' if off is not None else 'not off by itself'}")
+                   + (f'off by itself after {off} s' if off is not None else
+                      f'the PC ended without switching off ({p.end_reason() or "no SHUTDOWN event"})' if ended else
+                      'not off by itself'))
     finally:
         if p.alive():
             p.off()
@@ -915,9 +918,13 @@ def untouched(run, case):
             secs = round(time.monotonic() - t0) if got else None
             seen = ''
             if not got:
-                text = p.read_screen(f'start{n}-end')
+                text = p.last_screen if p.gone else p.read_screen(f'start{n}-end')
                 seen = ('the start screen still shown' if tclib.ocr_match(text, [line])[0]
-                        else ('screen: ' + ' '.join(text.split())[:80]) if text.strip() else 'an empty screen')
+                        else ('last screen read: ' + ' '.join(text.split())[:80]) if text.strip()
+                        else 'an empty screen')
+                if p.gone:   # it ended during the wait (review, 29 December 2026): how, from QEMU's SHUTDOWN event
+                    seen += ('; the PC switched itself off' if p.switched_off()
+                             else f'; the PC ended without switching off ({p.end_reason() or "no SHUTDOWN event"})')
             results.append((n, secs, seen))
             p.say(f'start {n}: ' + (f'page in {secs} s' if got else f'no page in {UNTOUCHED_DEADLINE} s ({seen})')
                   + f'; then the {"power key" if end == "key" else "power cut"}')
@@ -1015,9 +1022,12 @@ def later(run, case):
             if not got:
                 text = p.last_screen if p.gone else p.read_screen(f'start{n}-end')
                 seen = ('only the start screen' if tclib.ocr_match(text, [line])[0]
-                        else ('screen: ' + ' '.join(text.split())[:80]) if text.strip() else 'an empty screen')
-                if p.gone:   # 29 December 2026 (NEG1): it turned itself off; its last screen says why
-                    bad.append(f'start {n}: no "{want}": the PC turned itself off ({seen})')
+                        else ('last screen read: ' + ' '.join(text.split())[:80]) if text.strip()
+                        else 'an empty screen')
+                if p.gone:   # 29 December 2026 (NEG1): it ended; QEMU's SHUTDOWN event says how, its last screen why
+                    how = ('the PC switched itself off' if p.switched_off()
+                           else f'the PC ended without switching off ({p.end_reason() or "no SHUTDOWN event"})')
+                    bad.append(f'start {n}: no "{want}": {how} ({seen})')
                 else:
                     bad.append(f'start {n}: no "{want}" in {UNTOUCHED_DEADLINE} s ({seen})')
             results.append(f'start {n}: ' + (f'"{want[:30]}" in {secs} s' if got else 'NOT SHOWN'))
@@ -1030,6 +1040,9 @@ def later(run, case):
                 if p.alive():
                     bad.append(f'start {n}: still on {LATER_OFF_DEADLINE} s after the refusal')
                     p.off()
+                elif not p.switched_off():   # gone, but not by its own power-off (a crash, a dead container)
+                    bad.append(f'start {n}: the PC ended without switching off '
+                               f'({p.end_reason() or "no SHUTDOWN event"})')
                 else:
                     results[-1] += f', off by itself after {round(time.monotonic() - t1)} s'
                 continue

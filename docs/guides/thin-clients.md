@@ -860,10 +860,16 @@ enrolment bundle. Section 8 and the SOP "Enrolling a company's thin clients" hav
 - **Every start says what started** (owner, 29 December 2026: "go, add that line"; the same line as the Windows
   client's, so one checker reads both). The build writes one line, `this system: <version>, settings <SHA-256 of the
   profile file>` (`sha256sum PROFILE` gives the same value; nothing else in the line), to `etc/thinclient/this-system`
-  in the system, and the initramfs hook copies it into the start-up image. The image check logs it first at every
-  start, before any check: the journal kept on `TC_DATA` has it for every start that came up, and a serial console
-  (test copies) shows it also for a refused start; a refused start keeps no journal, as nothing runs to write it. The
-  release gate reads it from the started copy's journal and compares it with the release folder's `build-info.json`.
+  in the system, and the initramfs hook copies it into the start-up image; the build reads it back out of the
+  finished `initrd.img` and stops when it is missing or different (`customize.sh`). **What the checksum covers:** the
+  profile file's own bytes only, so the settings built in from it (Wi-Fi, stick and universal flags, the update
+  keys, the start screen and the other values `thinclient.py render` writes from the profile). It does not cover the
+  files the build takes from elsewhere: the built-in logo (`start_screen.logo_file`, a file next to the profile), the
+  never-allowed hosts list or the personal block list; those are in the system image, which the signed list covers.
+  The image check logs the line first, before any check, at every start on which the image check runs: the journal
+  kept on `TC_DATA` has it for every start that came up, and a serial console (test copies) shows it also for a
+  refused start; a refused start keeps no journal, as nothing runs to write it. The release gate reads it from the
+  started copy's journal and compares it with the release folder's `build-info.json`.
 - **Only the listed system starts, and a release stick needs its list** (P221, owner, 12 December 2026: "go 1", after
   the combined build's tests found both gaps). live-boot starts every system layer it finds beside the system image
   (any `*.squashfs`, `*.ext2/3/4`, `*.xfs`, `*.jffs2` or `*.dir`, also in a per-PC subfolder, or what a `*.module`

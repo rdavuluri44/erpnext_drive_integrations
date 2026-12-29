@@ -1240,31 +1240,126 @@ class AddonWiringTest(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_FCNTL, 'the harness runs on Linux')
 class OffByItselfTest(unittest.TestCase):
-    """29 December 2026 (NEG1): a PC that turns itself off (the image check's refusal ends in a power-off) ends a
-    screen wait with "not shown"; before, its missing monitor socket stopped the case as a harness error."""
+    """29 December 2026 (NEG1, then the review): a PC that switches itself off (the image check's refusal ends in a
+    power-off) ends a screen wait; how it ended is QEMU's own SHUTDOWN event, never only a missing process."""
 
-    def pc(self, tmp):
+    def pc(self, tmp, alive=False, events=None):
         pc = object.__new__(tccases.tcpc.PC)
         pc.name, pc.factor, pc.gone, pc.last_screen = 'p', 1.0, False, 'The system in slot A was not started'
+        pc.work = tmp
+        os.makedirs(os.path.join(tmp, 'run'), exist_ok=True)
+        os.makedirs(os.path.join(tmp, 'shots'), exist_ok=True)
+        if events is not None:
+            with open(os.path.join(tmp, 'run', 'p.events'), 'w', encoding='utf-8') as handle:
+                handle.write(events)
         pc.path = lambda *parts: os.path.join(tmp, *parts)
         pc.hmp = mock.Mock(side_effect=FileNotFoundError(2, 'No such file or directory'))
         pc.note = mock.Mock()
+        pc.alive = mock.Mock(return_value=alive)
         return pc
 
-    def test_a_screen_wait_ends_when_the_pc_is_off(self):
+    GUEST = '{"event": "SHUTDOWN", "data": {"guest": true, "reason": "guest-shutdown"}}\n'
+
+    def test_a_screen_wait_ends_when_the_pc_switched_itself_off(self):
         with tempfile.TemporaryDirectory() as tmp:
-            pc = self.pc(tmp)
+            pc = self.pc(tmp, events=self.GUEST)
             self.assertIsNone(pc.wait_screen_any(['Set up this'], 600, 'start2', every=0.01))
             self.assertTrue(pc.gone)
+            self.assertTrue(pc.switched_off())
             self.assertEqual(pc.last_screen, 'The system in slot A was not started')   # the last reading is kept
             self.assertFalse(pc.wait_screen('Set up this', 600, 'start2', every=0.01))
             self.assertEqual(pc.hmp.call_count, 2)   # one try each: no waiting to the deadline
+            self.assertIn('switched itself off', pc.note.call_args_list[0][0][0])
+            self.assertEqual(pc.note.call_count, 1)   # said once
 
-    def test_the_later_case_reports_it(self):
+    def test_ended_without_its_shutdown_event_is_not_switched_off(self):
+        for events in (None, '{"event": "SHUTDOWN", "data": {"guest": false, "reason": "host-qmp-quit"}}\n'):
+            with self.subTest(events=events), tempfile.TemporaryDirectory() as tmp:
+                pc = self.pc(tmp, events=events)
+                self.assertIsNone(pc.wait_screen_any(['Set up this'], 600, 's', every=0.01))
+                self.assertTrue(pc.gone)
+                self.assertFalse(pc.switched_off())
+                self.assertIn('ended without switching off', pc.note.call_args_list[0][0][0])
+
+    def test_another_error_while_qemu_runs_is_raised(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pc = self.pc(tmp, alive=True)
+            pc.hmp = mock.Mock(side_effect=TimeoutError('timed out'))   # a loaded machine
+            with self.assertRaises(OSError):
+                pc.wait_screen_any(['Set up this'], 600, 's', every=0.01)
+            self.assertFalse(pc.gone)
+
+    def test_a_screen_check_without_a_picture_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pc = self.pc(tmp, events=self.GUEST)
+            ok, report = pc.screen_check('started', [], ['Started from: USB stick'])   # texts that must not show
+            self.assertFalse(ok)
+            self.assertIn('no picture', report)
+
+    def later_result(self, events):
+        """The case "later" itself, with a PC that refuses from start 2 on and then ends as events say."""
+        with tempfile.TemporaryDirectory() as tmp:
+            open(os.path.join(tmp, tccases.tcpc.NOLIST_STICK), 'w').close()
+            run = mock.Mock(version_dir=tmp, addon=False)
+            pc = self.pc(tmp, events=events)
+            state = {'n': 0}
+
+            def start():
+                state['n'] += 1
+                pc.gone = False
+
+            def wait_any(texts, deadline, label, every=3.0):
+                if state['n'] == 1:
+                    return texts[0]
+                pc.gone = True
+                return None
+            pc.start, pc.wait_screen_any = start, wait_any
+            pc.say, pc.off, pc.power_key = mock.Mock(), mock.Mock(), mock.Mock(return_value=True)
+            pc.boot_lines = mock.Mock(return_value={})
+            with mock.patch.object(tccases, '_pc', return_value=pc), \
+                    mock.patch.object(tccases, 'line_problems', return_value=[]), \
+                    mock.patch.object(tccases, 'later_rewritten', return_value=[]), \
+                    mock.patch.object(tccases, 'LATER_GOOD_WAIT', 0):
+                tccases.later(run, 'later')
+            return run.result.call_args[0]
+
+    def test_the_later_case_reports_how_and_what_it_last_read(self):
+        case, status, detail = self.later_result(self.GUEST)
+        self.assertEqual((case, status), ('later', tclib.FAIL))
+        self.assertIn('start 2: no "Set up this Universal Client": the PC switched itself off (last screen read: '
+                      'The system in slot A was not started)', detail)
+        case, status, detail = self.later_result(None)
+        self.assertIn('the PC ended without switching off (no SHUTDOWN event)', detail)
+
+    def test_the_off_cases_need_the_shutdown_event(self):
         src = (TESTING / 'tccases.py').read_text(encoding='utf-8')
-        self.assertIn("text = p.last_screen if p.gone else p.read_screen(f'start{n}-end')", src)
-        self.assertIn('the PC turned itself off', src)
+        self.assertIn('if ended and p.switched_off():', src)   # addon-off
+        self.assertIn("elif not p.switched_off():   # gone, but not by its own power-off", src)   # later-addon
+        tcpc_src = (TESTING / 'tcpc.py').read_text(encoding='utf-8')
+        self.assertIn("'-qmp', f'unix:/w/run/{run}.qmpev,server=on,wait=off'", tcpc_src)
+        self.assertIn("'inner', 'qmplog', run]", tcpc_src)
 
+    def test_the_event_logger_writes_qemus_events(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, 'run'))
+            sock_path = os.path.join(tmp, 'run', 'x.qmpev')
+            server = __import__('socket').socket(__import__('socket').AF_UNIX)
+            server.bind(sock_path)
+            server.listen(1)
+
+            def qemu():
+                conn, _ = server.accept()
+                conn.sendall(b'{"QMP": {"version": {}}}\n')
+                conn.recv(1024)   # qmp_capabilities
+                conn.sendall(b'{"return": {}}\n' + self.GUEST.encode())
+                conn.close()
+            t = threading.Thread(target=qemu)
+            t.start()
+            tccases.tcpc.inner_qmplog('x', folder=os.path.join(tmp, 'run'))
+            t.join(5)
+            server.close()
+            with open(os.path.join(tmp, 'run', 'x.events'), encoding='utf-8') as handle:
+                self.assertEqual(handle.read(), self.GUEST)
 
 if __name__ == '__main__':
     unittest.main()
