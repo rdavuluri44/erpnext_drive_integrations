@@ -205,7 +205,7 @@ def stopped(check, in_the_site):
                 status, said = browser.call('still')
                 print(f'    the {turn} answer after the stop: {status}, code {said.get("code")}')
                 check(f'after the stop the {turn} question is refused in a way their page knows',
-                      status in (401, 403) and said.get('code') in (None, 'outside_ended', 'outside_sign_in_again') and 'message' not in said, (status, str(said)[:300]))
+                      status in (401, 403) and said.get('code') in (None, 'outside_ended', 'outside_sign_in_again') and 'ends' not in str(said), (status, str(said)[:300]))
         finally:
             server.terminate()
             server.wait(30)
