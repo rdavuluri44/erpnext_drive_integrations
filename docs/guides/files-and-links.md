@@ -231,7 +231,7 @@ Planned exceptions: without signal a file waits encrypted on the phone for at mo
 | An ordinary file: no code for the first browser that downloads it, a code for every other. Only a download counts, not opening the page | owner, 29 December 2026 ("lighter plan instead of a code for every file") | built, for a link made for one mail address; older links keep their rule |
 | That code may go to a colleague of the recipient at the same mail domain, never at a public mail provider (`public_mail_domains`) | owner, 29 December 2026, as part of the lighter plan; exactly the same domain: agent default | built |
 | A sensitive file's code goes to the recipient's own address only, also when a colleague asks | agent proposal, 29 December (OWNER-AGENT) | built |
-| Our own people, signed in, open an ordinary file behind an outside recipient's link without a code and without using it up | owner (staff sign in, no code); the rest: agent default, 29 December | built. A colleague who is not signed in in that browser counts as an outsider |
+| One of our own people who is signed in and may open the file opens it behind an outside recipient's link without a code and without using it up. May open it: who sent it, who has a mailbox the same mail went to, who was sent it on by mail by somebody who could open it | owner, 29 December 2026; it replaces "every signed-in colleague" of the same day | built. Everybody else who is signed in gets `no_access`, never the recipient's turn; without a clear answer whether somebody is signed in, the page asks again and opens nothing. A colleague who is not signed in in that browser counts as an outsider |
 | The browser is remembered by a secret in its own storage, not a cookie: a cookie would bring a signed-in colleague's session along | agent default, 29 December | built |
 | Code valid 10 minutes, 5 tries, then the link locks for good | agent proposal, owner "go"; the lock for good: agent default, 5 December | built |
 | One link per recipient | agent proposal, owner "go" | built |
@@ -540,8 +540,8 @@ signed in and has the link"): the sender, who has now a mailbox it was sent to, 
 The link alone, for example pasted in a chat, opens nothing (`no_access`). The right begins when the mail server asks for the links, so a mail
 that never left gives nobody one. One function answers for every file that travels by mail, `who_opens.may_open`; the rules are in
 [files in mails](files-in-mail.md). While the mail server cannot say who has which mailbox, only the sender opens it, and the others get
-`mailbox_unknown`: "We can't check your mailbox right now. Try again in a few minutes." The links of outside recipients and the files in
-Chat keep their own rules.
+`mailbox_unknown`: "We can't check your mailbox right now. Try again in a few minutes." An outside recipient's link asks
+the same of a colleague who is signed in (section 4). Files in Chat keep their own rule.
 
 **A link of ours inside the text** (`/received-file?id=...`, a file that came in by mail and opens only for our own people).
 When somebody outside is among the recipients:

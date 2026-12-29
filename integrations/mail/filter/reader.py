@@ -18,7 +18,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mime_parts as mime  # noqa: E402
 
 INSIDE = re.compile(r'/received-file\?id=([A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])')
+OUTSIDE = re.compile(r'/file-link#([A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])')        # the address an outsider gets for a colleague's file
 LINKS_MAX = 50
+# Where the older mail begins. A reply in which none of these stands counts as a quote as a whole: then nobody is let in by mistake.
+QUOTE = {'text/plain': re.compile(r'(?m)^[ \t]*(?:>|-{5,}|_{10,})'),
+         'text/html': re.compile(r'(?i)<blockquote|data-quoted-html|gmail_quote|divRplyFwdMsg|appendonsend|moz-cite-prefix|yahoo_quoted|'
+                                 r'border-top: ?solid|-{5,}')}
 
 
 def limit(memory, seconds):
@@ -33,7 +38,19 @@ def limit(memory, seconds):
 
 def digests(texts):
     """The kept files whose links stand in these texts, by the fingerprint the ERP knows them by."""
-    return sorted({hashlib.sha256(ident.encode()).hexdigest() for text in texts for ident in INSIDE.findall(text)})[:LINKS_MAX]
+    return sorted({hashlib.sha256(ident.encode()).hexdigest() for text in texts for form in (INSIDE, OUTSIDE)
+                   for ident in form.findall(text)})[:LINKS_MAX]
+
+
+def told(texts, reply):
+    """What a mail that leaves says about links, from its [(kind, text)]: `links`, all of them; `quoted`: those a reply has only in
+    its quoted part; `inside`: whether one is only for our own people."""
+    links, quoted = digests(text for _, text in texts), []
+    if reply:
+        begins = [(text, QUOTE[kind].search(text)) for kind, text in texts]
+        own = digests(text[:at.start()] for text, at in begins if at)
+        quoted = [one for one in links if one not in own]
+    return {'links': links, 'quoted': quoted, 'inside': any(INSIDE.search(text) for _, text in texts)}
 
 
 class Out:
@@ -77,18 +94,18 @@ def arrived(raw, question, out):
 
 
 def sent(raw, question, out):
-    """{links, attached}: what a mail that leaves has in it."""
+    """{links, quoted, inside, attached}: what a mail that leaves has in it."""
     try:
-        texts = [mime.text(raw, part) for part in mime.texts(mime.parts(raw))]
+        texts = [(part.kind, mime.text(raw, part)) for part in mime.texts(mime.parts(raw))]
     except mime.Odd:
-        texts = [raw.decode('latin-1')]
-    return {'links': digests(texts), 'attached': [
+        texts = [('text/plain', raw.decode('latin-1'))]
+    return {**told(texts, question.get('reply')), 'attached': [
         {'name': name, 'size': len(data), 'sha256': hashlib.sha256(data).hexdigest(), 'inside': inside}
         for name, _, data, inside in (mime.attached(raw) if question['attached'] else [])]}
 
 
 def lines(raw, question, out):
-    """The recipient's lines in the place of the app's block: {refused} or {links, headers, body: its length or None}."""
+    """The recipient's lines in the place of the app's block: {refused} or {links, quoted, inside, headers, body: its length or None}."""
     blocks = {kind: tuple(text.replace('\r\n', '\n') for text in block) for kind, block in question['blocks'].items()}
     try:
         found = mime.parts(raw)
@@ -111,14 +128,14 @@ def lines(raw, question, out):
             if part.kind == 'text/html':
                 new, own = new.replace(html.escape(inside), html.escape(own)), html.escape(own)
             new = new.replace(inside, own)
-        last.append(new)
+        last.append((part.kind, new))
         if new != old:
             changed.append((part, new))
     if not changed:
-        return {'links': digests(last), 'headers': {}, 'body': None}
+        return {**told(last, question.get('reply')), 'headers': {}, 'body': None}
     body, headers = mime.with_texts(raw, changed)
     out.put(body)
-    return {'links': digests(last), 'headers': headers, 'body': len(body)}
+    return {**told(last, question.get('reply')), 'headers': headers, 'body': len(body)}
 
 
 WORK = {'arrived': arrived, 'sent': sent, 'lines': lines}

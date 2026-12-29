@@ -100,11 +100,12 @@ class Check(erp.Case):
         self.assertEqual(self.check(), {'there': 0, 'missing': 0, 'unread': 0})
         self.assertEqual({m for m in self.store.asked if not m.endswith(('/get', '/query'))}, set(), 'nothing is changed there')
 
-    def test_a_mail_that_is_not_there_is_told_with_date_and_mailbox_only_until_it_is_there(self):
+    def test_a_mail_that_is_not_there_is_told_with_date_and_record_only_until_it_is_there(self):
         raw = self.mail(to=(erp.RAVI, 'hr@example.com', 'friend@outside.example'))
-        day = base.NOW[0].strftime('%d %b %Y')
+        day, (name,) = base.NOW[0].strftime('%d %b %Y'), base.TABLES[asks.DOCTYPE]
         self.assertEqual(self.check()['missing'], 1)
-        self.assertEqual(self.missing(), ('A mail is missing in the archive.', 'critical', f'{day}, {erp.RAVI}, hr@example.com'))
+        self.assertEqual(self.missing(), ('A mail is missing in the archive.', 'critical', f'{day}, {name}'))
+        self.assertNotIn('@', self.missing()[2])
         self.store.put(raw, 'm1@x.example', hours=30)       # put back days later: found by its Message-ID
         self.assertEqual(self.check(24)['there'], 1)
         self.assertIsNone(self.missing(), 'the alert goes by itself')
@@ -139,6 +140,40 @@ class Check(erp.Case):
         self.assertIsNone(self.missing())
         self.store.broken = ()
         self.assertEqual(self.check()['there'], 1)
+
+    def test_a_signed_or_an_odd_twin_says_nothing_and_ends_no_check(self):
+        first = self.mail()
+        self.store.put(self.mail(ident='m2@x.example'), 'm2@x.example')
+        signed = (b'From: a@x.example\nMessage-ID: <m1@x.example>\nContent-Type: multipart/signed; boundary=b\n\n--b\n'
+                  b'Content-Type: application/pdf; name=p.pdf\n\n%PDF\n--b\nContent-Type: application/pkcs7-signature\n\nx\n--b--\n')
+        odd = b'From: a@x.example\nMessage-ID: <m1@x.example>\nContent-Type: multipart/mixed\n\nno boundary\n'
+        ask = mail_filter.ask_reader
+        for twin, left, others in ((signed, 'whole', 1), (odd, 'odd', 0)):
+            self.store.mails = self.store.mails[:1]
+            self.store.put(twin, 'm1@x.example')
+            answers = []
+            with mock.patch.object(mail_filter, 'ask_reader', lambda *a: answers.append(ask(*a)) or answers[-1]):
+                self.assertEqual(self.check(24), {'there': others, 'missing': 0, 'unread': 1}, left)
+            self.assertIn(left, [a['left'] for a in answers])
+        self.store.put(first, 'm1@x.example')
+        self.assertEqual(self.check()['there'], 1, 'the right one after the odd one')
+
+    def test_one_mail_that_fails_does_not_stop_the_others_but_a_server_that_is_away_does(self):
+        for n in range(3):
+            self.store.put(self.mail(ident=f'm{n}@x.example'), f'm{n}@x.example')
+        looked, candidates = [], archive_check.Archive.candidates
+
+        def fails(archive, mail):
+            looked.append(mail['message_id'])
+            if mail['message_id'] == 'm1@x.example':
+                raise KeyError('files')
+            return candidates(archive, mail)
+        with mock.patch.object(archive_check.Archive, 'candidates', fails):
+            self.assertEqual(self.check(), {'there': 2, 'missing': 0, 'unread': 1})
+        self.assertEqual(len(looked), 3)
+        with mock.patch.object(archive_check, 'FAILED_MAX', 1), mock.patch.object(archive_check, 'there', side_effect=OSError('away')), \
+                self.assertRaises(OSError):
+            self.check()
 
     def test_a_mail_of_this_hour_is_not_asked_about_yet(self):
         self.mail()

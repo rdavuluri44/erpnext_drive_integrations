@@ -335,8 +335,8 @@ class Sending(Mails):
         self.assertEqual(self.opened(token)['code'], 'link_not_found', 'the page for outsiders does not know it')
         for user, code in (('Guest', 'not_signed_in'), (ME, None), (OTHER, None)):
             base.as_user(user)
-            self.assertEqual(self.code(own_people.received, token) if code else own_people.received(token), code or PDF)
-        self.assertEqual(own_people.received(self.token(anna))['code'], 'link_not_found')
+            self.assertEqual(self.code(mail_files.received, token) if code else mail_files.received(token), code or PDF)
+        self.assertEqual(mail_files.received(self.token(anna))['code'], 'link_not_found')
         fake.local.response = {}
         self.assertEqual(mail_files.received(token), PDF, 'the bytes for the webmail and the phone app')
         self.assertEqual(own_people.open_file(token, ME)[0], {'file_name': 'Offer.pdf', 'size': len(PDF)})
@@ -365,6 +365,52 @@ class Sending(Mails):
             self.assertEqual(self.code(self.prepare, [], [ANNA], inside_links=[address], sent_from=OTHER), 'mailbox_unknown')
             base.as_user(ME)
             self.assertEqual(mail_files.received(ident), PDF, 'the sender needs no mailbox')
+
+    def page(self, ident):
+        """`/received-file` as Frappe asks for it: (bytes, name), or (code, status) of what the page shows."""
+        from erpnext_drive_integrations.www import received_file
+        context = types.SimpleNamespace()
+        shown = types.ModuleType('frappe.website.page_renderers.template_page')
+        shown.TemplatePage = lambda path, status: types.SimpleNamespace(render=lambda: received_file.get_context(context))
+        fake.form_dict.update(id=ident)
+        with mock.patch.dict(sys.modules, {shown.__name__: shown}), \
+                mock.patch.object(fake.local, 'response_headers', {}, create=True), \
+                mock.patch.object(fake, 'request', types.SimpleNamespace(cookies={}), create=True), \
+                mock.patch.object(public, '_file_response', lambda stream, name, size: (stream.read(), name)):
+            said = received_file.Page('received_file', 200).render()
+        return (context.code, context.http_status_code) if said is context else said
+
+    def test_the_link_in_the_mail_opens_for_the_sender_and_the_recipient_only(self):
+        found = self.prepare([self.upload()], [OTHER])
+        ident = re.search(r'id=([\w-]{43})', self.hand_over(found, [OTHER])['replace']['text']['put']).group(1)
+        self.assertFalse(kept_files.openable(), 'it needs neither the file requests nor the filter that takes files out')
+        for user in (ME, OTHER):
+            base.as_user(user)
+            self.assertEqual(self.page(ident), (PDF, 'Offer.pdf'))
+        base.as_user(links.ACCOUNTS)
+        self.assertEqual(self.page(ident), ('no_access', 403))
+        base.as_user(OTHER)
+        with mock.patch.object(Person, 'silent', True):
+            self.assertEqual(self.page(ident), ('mailbox_unknown', 503))
+        html = (ROOT / 'erpnext_drive_integrations/www/received_file.html').read_text(encoding='utf-8')
+        for code in ('no_access', 'mailbox_unknown'):
+            self.assertIn(f'"{code}": "{rules.MESSAGES[code]}"', html)
+
+    def test_a_colleague_opens_an_outsiders_link_only_with_a_right_to_the_file(self):
+        found = self.prepare([self.upload()], [ANNA, OTHER])
+        anna = self.token(self.hand_over(found, [ANNA]))
+        for user, code in ((ME, None), (OTHER, 'no_access'), (links.ACCOUNTS, 'no_access')):
+            base.as_user(user)
+            said = own_people.open_sent(anna)
+            self.assertEqual(said if code is None else said['code'], code or PDF, 'the mail to the colleague has not left')
+        self.hand_over(found, [OTHER])
+        for user, code in ((OTHER, None), (links.ACCOUNTS, 'no_access')):
+            base.as_user(user)
+            said = own_people.open_sent(anna)
+            self.assertEqual(said if code is None else said['code'], code or PDF, 'who got the file in this mail, behind either link')
+        rows = base.TABLES[rules.DOCTYPE].values()
+        self.assertTrue(all(row['link_digest'] and row['boxes'] for row in rows))
+        self.assertEqual(self.opened(anna), PDF, 'and the recipient is still the first browser')
 
     def test_the_same_question_gives_the_same_answer(self):
         file, rid = self.upload(), self.request()

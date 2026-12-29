@@ -9,7 +9,7 @@ no login that reads mail reaches this site. Both calls are signed (`mail_calls.p
   second mail with the id of one it has, whatever is in it.
 * **While a mail was not found, its files are not deleted here** (`kept_files.forget_old`), also after their time.
 * A mail that will never be there, for example a second one with the same Message-ID, is closed on the server with a reason (`close`).
-* The administrators get two alerts: a mail is missing, with the date and the mailbox of each and nothing else; and the check
+* The administrators get two alerts: a mail is missing, with the date and the record of each and nothing else; and the check
   itself did not run. Both go away by themselves.
 Guide: docs/guides/files-in-mail.md. Written with AI assistance (Claude).
 """
@@ -94,15 +94,12 @@ def close(name, reason):
 
 
 def _line(row):
-    from erpnext_drive_integrations.file_links import file_requests
-    ours = file_requests.our_domains()
-    boxes = [a for a in str(row.get('recipients') or '').split('\n') if asks.domain(a) in ours]
-    return f"{get_datetime(row['noticed_at']).strftime('%d %b %Y')}, {', '.join(boxes) or '-'}"
+    return f"{get_datetime(row['noticed_at']).strftime('%d %b %Y')}, {row['name']}"
 
 
 def watch():
     """Hourly and after each check. What was not asked about for a day tells that the check does not run, or cannot read a mail."""
-    missing = frappe.get_all(asks.DOCTYPE, filters=_open_mails(archive_missing=1), fields=['noticed_at', 'recipients'],
+    missing = frappe.get_all(asks.DOCTYPE, filters=_open_mails(archive_missing=1), fields=['name', 'noticed_at'],
                              order_by='noticed_at desc')
     lines = [_line(row) for row in missing[:LISTED]]
     if len(missing) > LISTED:

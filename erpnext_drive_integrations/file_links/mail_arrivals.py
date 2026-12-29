@@ -104,7 +104,8 @@ def _addresses(values):
 
 def _carried(digest, row):
     """A link went on in another mail: who sends a file on shares it (`who_opens.sent_on`). A mail from outside shares nothing."""
-    who_opens.sent_on(digest, _addresses(row.get('recipients') or []), str(row.get('by') or '').strip().lower())
+    who_opens.sent_on(digest, _addresses(row.get('recipients') or []), str(row.get('by') or '').strip().lower(),
+                      digest in (row.get('quoted') or []))
 
 
 def settle():
