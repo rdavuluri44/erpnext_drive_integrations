@@ -1,0 +1,89 @@
+{
+ "doctype": "DocType",
+ "name": "ERP Mail File",
+ "module": "File Links",
+ "engine": "InnoDB",
+ "creation": "2026-12-29 23:30:00.000000",
+ "modified": "2026-12-29 23:30:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "autoname": "hash",
+ "track_changes": 0,
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "description": "A file of a mail of the ERP (P182). Its bytes are here only until it is in Drive.",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1
+  }
+ ],
+ "field_order": [
+  "file_name",
+  "mail_set",
+  "position",
+  "size",
+  "sha256",
+  "source",
+  "content",
+  "attachment"
+ ],
+ "fields": [
+  {
+   "fieldname": "file_name",
+   "fieldtype": "Data",
+   "label": "File",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "mail_set",
+   "fieldtype": "Data",
+   "label": "Same mail",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "position",
+   "fieldtype": "Int",
+   "label": "Position",
+   "read_only": 1
+  },
+  {
+   "fieldname": "size",
+   "fieldtype": "Int",
+   "label": "Size in bytes",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "sha256",
+   "fieldtype": "Data",
+   "label": "SHA-256",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source",
+   "fieldtype": "Long Text",
+   "label": "Made from",
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "content",
+   "fieldtype": "Long Text",
+   "label": "Bytes",
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "attachment",
+   "fieldtype": "Data",
+   "label": "File in Drive",
+   "read_only": 1,
+   "in_list_view": 1
+  }
+ ]
+}

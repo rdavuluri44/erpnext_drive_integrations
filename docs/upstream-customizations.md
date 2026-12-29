@@ -1103,28 +1103,23 @@ Made against: v16.60.2 (`2df0425`).
 - **Tests:** `tests/test_mail_erp_links.py` (Frappe's upload stood in for).
 - **Workaround to retire:** no.
 
-### FRAPPE-39 Our call stands in front of Frappe's call for a mail from the Desk (P17, P20)
+### FRAPPE-39 Every mail of the ERP carries links: Frappe's mail queue, and its call for a mail from the Desk (P17, P20, P182)
 
-- **What:** `override_whitelisted_methods` maps `frappe.core.doctype.communication.email.make` to
-  `file_links.erp_mail.make`. While `cloud_features.file_links` and `cloud_features.erp_mail_links` are both true
-  and the mail is to be sent, it changes three of the call's arguments and then calls Frappe's own `make`:
-  `attachments` (a file row that points at a Drive-kept file is taken out), `content` (the links and their
-  validity lines are added under the text) and `print_format` / `print_html` (emptied when the document's PDF
-  goes as a link; the PDF is then made here with `frappe.attach_print` and kept in Drive). It makes Frappe's own
-  permission check (`email` on the record) first. Three arguments of ours ask for a full copy: `legal_copy`,
-  `legal_reason`, `legal_note`; then the Drive-kept files are passed on as `{fname, fcontent}`, which Frappe
-  attaches. Otherwise the call is Frappe's, unchanged. Why: mails the ERP sends carry links, not copies (owner,
-  4 December 2026). Only this call is covered: see the list of other ways a file can leave in the module README
-  and the guide. Made against Frappe 16.60.2 (`2df0425`) on 5 December 2026; not yet tried on a running site.
+- **What:** while `cloud_features.file_links` and `cloud_features.erp_mail_links` are both true, a class of ours is mixed into **Email Queue**
+  (`extend_doctype_class`): `before_insert` takes the files out of the MIME text and the `attachments` list and leaves one recipient, `after_insert`
+  makes a twin of the row for each other recipient (Frappe's `get_duplicate`), `send` first stores the files in Drive and makes the links, `claim`
+  gives the reloaded row its text with the links, in memory only. The same is mixed into Salary Slip (`email_salary_slip`: a fixed text, the PDF
+  made when the mail leaves; Frappe HR's mail template and PDF password are not used) and Auto Email Report (`send`, `get_html_table`).
+  `override_whitelisted_methods` maps `frappe.core.doctype.communication.email.make` to `file_links.erp_mail.make`, which checks what the person
+  may mail, writes the record of a full copy (`legal_copy`, `legal_reason`, `legal_note`) and calls Frappe's own.
+  Why: mails the ERP sends carry links, not files (owner, 4 and 29 December 2026).
 - **How:** hooks only; nothing of Frappe's is patched.
-- **Files:** `erpnext_drive_integrations/file_links/erp_mail.py`, `mail_links.py`, `hooks.py`.
-- **Upgrade:** **re-check** on the test site: mail a record of a listed type with one Drive-kept attachment, one
-  file on disk and "attach document print" from the Desk's dialog; the received mail carries two links and the
-  disk file; a salary document asks for the code. Compare the signature of Frappe's `make` and of
-  `frappe.attach_print` with the arguments we read (`doctype`, `name`, `content`, `recipients`, `cc`, `bcc`,
-  `attachments`, `send_email`, `print_format`, `print_html`, `print_language`, `print_letterhead`, `letterhead`,
-  `print_style`). **Silent** if the Desk starts sending mail through another call: files then leave attached.
-- **Tests:** `tests/test_mail_erp_links.py` (Frappe's `make` and `attach_print` stood in for).
+- **Files:** `erpnext_drive_integrations/file_links/erp_queue.py`, `erp_mail_rules.py`, `erp_senders.py`, `erp_mail.py`, `mail_links.py`, `hooks.py`.
+- **Upgrade:** **re-check**; the check "New site" sends real mails through the pinned Frappe (`tools/new_site/erp_mails.py`). Compare in
+  `email_queue.py`: `new`, `get_duplicate`, `send`, `claim` (that it reads the row again and `build_message` uses `queue_doc.message`),
+  `SendMailContext.attachments` (the three kinds `fid`, `file_url`, `print_format_attachment`); in `email_body.py` that texts are quoted-printable; in
+  `standard.html` the class `email-footer-cell`; Frappe HR's `email_salary_slip`. **Silent** if Frappe starts sending mail past Email Queue.
+- **Tests:** `tests/test_erp_queue.py`, `tests/test_mail_erp_links.py`, `tools/new_site/erp_mails.py`.
 - **Workaround to retire:** no.
 
 ### FRAPPE-40 The site's locale writes System Settings' formats while they are untouched (owner, 22 December 2026)
@@ -1355,6 +1350,17 @@ Made against: v16.60.0 (`886ab6a`). See also FRAPPE-5, -7, -8, -18.
   account, the sender's address and the line to unsubscribe stay. An administrator who takes the tick out loses that at the next migrate.
 - **Made against:** Frappe v16.63.1, ERPNext v16. **Upgrade:** **re-check**. **Loud**: the "New site" check writes a footer on a real site.
 - **Tests:** `tests/test_frappe_mcp_off.py`, `tools/new_site/trial.py`.
+
+### FRAPPE-50 Two settings of Frappe are held off, and two mails with open links are changed (P182)
+
+- **What and why:** only while `cloud_features.erp_mail_links` is on. System Settings "Attach view link" put a link into mails that opens the document
+  without signing in; "Store sent PDF" keeps a second copy beside the one in Drive. Both are put to 0 when the form is saved, after a migrate and
+  every hour. "Download your data" mailed a signed link that opened without signing in; it is now the file's own address. The mail with a backup's
+  links is refused (`backup_mail_off`); the download itself was refused before (`refuse_backup_download`).
+- **How:** hooks only: `doc_events` on System Settings, `extend_doctype_class` on Personal Data Download Request, `override_whitelisted_methods` on
+  `frappe.desk.page.backups.backups.schedule_files_backup`. **Files:** `file_links/erp_senders.py`, `hooks.py`.
+- **Before the update:** look at both settings in production and note them in the release record. View links mailed earlier open until they end.
+- **Upgrade:** **re-check** the method `generate_file_and_send_mail` against ours. **Tests:** `tools/new_site/erp_mails.py`.
 
 ## HRMS (Frappe HR)
 

@@ -4,6 +4,28 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Files in the ERP's own mails go out as links too, from one place, the mail queue (owner, 29 December 2026, P182, P17, P20)
+
+- **Decided (owner):** every file in a mail the ERP sends becomes a link. A colleague opens it signed in, only the one it was sent to; an outsider by the
+  rules for mail links; one mail for each recipient. A payslip opens for its employee only. If a PDF cannot be made or Drive is down, the mail waits.
+- **Decided with the coordinator:** an employee without an account gets a code at their own address (the rule for sensitive files, 4 December); Frappe's
+  "Attach view link" and "Store sent PDF" stay off; no backup links by mail; "Download your data" asks for the sign-in; a scheduled report's
+  table is a setting, in the mail as Frappe does it, until the owner answers.
+- **Why one place:** seven parts of the ERP write mails with files, and any app may add one. All end in Frappe's mail queue.
+- **Alternatives:** changing each sender (the next one is forgotten); the mail server's filter (it cannot make a PDF or know whose payslip it is).
+- **Not as before:** 5 December, one shared link for an ordinary file: now one for each recipient. 23 December, the owner kept
+  `erp_mail_print_as_link` off, so the PDF stayed attached: the setting is gone. A file on the ERP's disk stayed attached: now a link. A payslip's mail used
+  HR's template and PDF password: now a fixed line without either.
+- **To and Cc** name everybody, as in the webmail; only the links differ. Naming one person only would break "Reply all".
+- **The queue never holds a link's address:** it is added in memory when the mail leaves.
+- **A full copy for a legal reason:** the ERP and the mail server compare with one function; the record has every file, the PDF included, and the mail
+  server takes it only from the mail account the ERP sends with.
+- **Limits:** guide, section 8. **Way back:** the switch `cloud_features.erp_mail_links`.
+- **State:** built; tried on a brand-new site with the pinned Frappe on GitHub, not on the test site.
+- **Where:** guide `docs/guides/files-and-links.md`, section 8; `erpnext_drive_integrations/file_links/` (`erp_queue.py`, `erp_mail_rules.py`, `erp_mail.py`,
+  `erp_senders.py`); register FRAPPE-39 and FRAPPE-50; SOPs `docs/sop/erp-attachments-and-mail-links.md`, `docs/sop/legal-copy-by-email.md`; tests
+  `tests/test_erp_queue.py`, `tests/test_mail_erp_links.py`, `tools/new_site/erp_mails.py`.
+
 ### A mail's files go out as links from every client, one for each outside recipient, and never twice (owner, 4 and 29 December 2026, P182, P17)
 
 - **Decided (owner):** every attached file goes out as a link, whatever its size, from every client (4 December). Colleagues get a link too, also when a mail

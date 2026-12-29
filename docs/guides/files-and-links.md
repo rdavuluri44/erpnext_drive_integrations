@@ -149,13 +149,7 @@ A PDF preview of office files is not built (OWNER-AGENT: later).
 3. The answer carries each address and the validity line, and both as ready lines for the mail. The link keeps
    that it went by mail, and to whom.
 
-**Built: a document mailed from the ERP (P17, P20).**
-1. In the Desk, a person opens a record's mail dialog, ticks attachments and "attach document print", and sends.
-2. Every ticked attachment that is kept in Drive is taken off the mail and goes as a link under the text. With
-   `erp_mail_print_as_link` on (default), the document's PDF is made, kept in Drive with the record as a "Sent
-   document", and goes as a link too.
-3. A file still on the ERP's disk stays attached as before.
-4. The recipient opens the link page as above; a salary, bank or ID document asks for the one-time code.
+**Built: every mail of the ERP with a file** (P17, P20, P182): section 8.
 
 **Built: a file attached to an ERP record (P20).**
 1. A person attaches a file to a saved record of a type on the admin's list, in the Desk's attachment dialog.
@@ -184,11 +178,6 @@ list and a note; it is recorded (Full Copy Record). See the SOP.
 - **Mail written in the webmail or the phone app's mail client.** The webmail's Files picker still attaches the
   file itself (up to 25 MB), and nothing on the mail server refuses an attachment. The call `mail_links` is there
   for both clients to use; using it is their screens' work.
-- **Other mails the ERP sends.** Only the Desk's mail dialog is covered. Notifications that attach a print,
-  scheduled reports by mail, payslip mails and any other code that sends mail with a file do not pass through it.
-  Frappe's setting "attach a view link" adds its own public link to a print.
-- **Files that are still on the ERP's disk** stay attached to a mail: record types not on the list, attachments
-  from before, a field's own file, a file attached before the record was first saved.
 - **By hand.** A person who may read a file can download it and attach it to any mail.
 - **Other links.** Drive's own public links, and Frappe's public files, are not switched off by this work.
 
@@ -208,11 +197,11 @@ Planned exceptions: without signal a file waits encrypted on the phone for at mo
 | Rule | Decided | State |
 |:--|:--|:--|
 | Drive is the one home; links, not copies | owner, 4 December | the Drive file functions are built; the rest is planned |
-| Full documents by mail only where legally required; not negotiable | owner | built for the ERP's mail dialog and as a call for mail clients; see "Ways a full copy can still leave" |
-| Every size goes as a link in mail; small signature images stay | owner; images: agent proposal | built as a call (`mail_links`) and for the ERP's mail dialog; the mail clients' screens are planned. Images inside a mail's text are not touched |
-| Mails the ERP sends follow the same rule | owner | built for the Desk's mail dialog (`cloud_features.erp_mail_links`); other mails of the ERP are open |
-| ~~In a mail, an ordinary file gets one link for the mail's recipients; a file with a code gets one link for each recipient, and none for a hidden recipient~~ | agent default, 5 December | replaced 29 December: one link for each outside recipient, hidden ones too (section 7). Until that is built, `mail_links` and the ERP's mail dialog still work the old way |
-| The PDF of a mailed ERP document goes as a link too, kept in Drive as what was sent; the admin may leave it attached (`erp_mail_print_as_link`) | agent default, 5 December | built |
+| Full documents by mail only where legally required; not negotiable | owner | built for all mails of the ERP and as a call for mail clients; see "Ways a full copy can still leave" |
+| Every size goes as a link in mail; small signature images stay | owner; images: agent proposal | built as a call (`mail_links`) and for the ERP's own mails (section 8); the mail clients' screens are planned. Images inside a mail's text are not touched |
+| Mails the ERP sends follow the same rule | owner, 4 and 29 December | built for every mail of the ERP (`cloud_features.erp_mail_links`), section 8 |
+| ~~In a mail, an ordinary file gets one link for the mail's recipients; a file with a code gets one link for each recipient, and none for a hidden recipient~~ | agent default, 5 December | replaced 29 December: one link for each outside recipient, hidden ones too (section 7). `mail_links` still works the old way; the ERP's mails do not |
+| ~~The PDF of a mailed ERP document goes as a link too; the admin may leave it attached (`erp_mail_print_as_link`), and it was left attached (owner, 23 December)~~ | replaced 29 December: a link always, no choice | |
 | A document mailed from the ERP needs the ERP's permission to mail the record, not a maker role; its links count apart (`erp_mail_links_per_person_day`) | agent default, 5 December | built |
 | A full copy: outside recipients only, a reason from the admin's list, a note; recorded | agent proposal, owner "go" (4 December) | built; the reasons wait for the lawyer, so the list starts empty |
 | Who is outside: an address whose domain is none of `company_mail_domains` | agent default, 5 December | built |
@@ -387,7 +376,8 @@ records, besides those of the signed-in calls: `recipients_needed`, `too_many_re
 | `erp_mail_links_per_person_day` | 500 | 1 to 10000 | admin |
 | `erp_attachment_max_mb` | 25 | 1 to 2000 | admin |
 | `erp_attachments_per_person_day` | 200 | 1 to 5000 | admin |
-| `erp_mail_print_as_link` | on; set to off on sites updated before P371, as it ran (owner, 23 December 2026; release patch `decided_settings_values`) | on / off | admin |
+| `erp_report_in_text` | 1 | 0 to 1 | admin; section 8 |
+| `erp_mail_waiting_alert_minutes` | 60 | 10 to 1440 | admin; section 8 |
 | `file_request_auto_per_day` | 3 | 0 to 20 | admin; see [file requests](file-requests.md) (P397) |
 | `file_request_max_mb` | 100 | 1 to 500 | admin; as above |
 | `file_request_days` | 7 | 1 to 30 | admin; as above |
@@ -750,3 +740,47 @@ A colleague sees the file itself in the mail: a card with a small picture, the n
   no opening. For a file that always asks outsiders for a code (salary, ID proofs) there is only the kind's sign: a first page can show everything.
 - **An outside mail program** shows what it shows today: the plain line with the link. So does ours when the call fails.
 - **To be tried first:** how long the first page of a large drawing takes, and that a damaged PDF harms nothing but its own picture.
+
+## 8. The ERP's own mails
+
+Owner, 4 December 2026: "Emails the ERP sends follow the same rule"; 29 December: all of them, instead of attached files. Built 29 December 2026,
+on no server yet.
+
+**What happens**
+
+| Who gets the mail | What they do | Who can open it |
+|:--|:--|:--|
+| A colleague with an account | open the link, signed in | that person; who sends it; for a shared mailbox, who has it ([files in mails](files-in-mail.md)) |
+| An employee without an account | open the link, type the code sent to the same address | who gets the code |
+| Anybody else | open the link page; the first browser needs no code, a sensitive file always does | as every link to an outsider (section 7) |
+| The employee of a payslip | as above | only they: not the sender, not HR, not the department |
+| The recipients of a full copy for a legal reason | open the attached file | they have it |
+
+1. It holds for a mail written in the Desk, a payslip, a scheduled report, a notification, a reminder and any other mail of the ERP, for the
+   document's PDF, a file in Drive and a file on the ERP's disk.
+2. Each recipient gets a mail of their own with their own links. To and Cc name everybody as before, so "Reply all" works.
+3. The sender finds the links under their own links and can withdraw them. No address is shown there.
+4. When Drive is down or a PDF cannot be made, the mail waits and tries again. It never leaves without its file, and never with it attached.
+
+**The rules**
+
+| Rule | Decided |
+|:--|:--|
+| Every file goes as a link, whichever part of the ERP writes the mail; one place, the mail queue | owner, 29 December; the place: agreed with the coordinator |
+| One link for each recipient | as section 7; replaces one shared link for an ordinary file (agent default, 5 December) |
+| A payslip goes to its employee's own addresses only, opens for them only, and its mail says no amount | owner, 29 December |
+| An employee without an account gets a code | the rule for sensitive files, owner, 4 December |
+| The mail waits when the file cannot be stored | owner, 29 December |
+| The table of a scheduled report: a setting, in the mail as Frappe does it | open: the owner is asked |
+| Frappe's "Attach view link" and "Store sent PDF" are off and stay off; no backup links by mail; "Download your data" asks for the sign-in | 29 December: each opened a file without signing in, or kept a second copy |
+
+**In the code:** `erpnext_drive_integrations/file_links/erp_queue.py`, `erp_mail_rules.py`, `erp_mail.py`, `erp_senders.py`; who opens it
+`who_opens.py`; the mail server's question `mail_server.py`. Records: ERP Mail (who, which mail, why it waits) and ERP Mail File (its bytes only
+until they are in Drive); both go a day after the last of the mails has left. Refusal codes: `payslip_other`, `backup_mail_off`; on a mail that
+cannot leave `file_needed`, `file_too_large`, `file_gone`, `not_a_file`, `payslip_other`, `still_attached`, `full_copy_differs`.
+
+**Limits**
+- The queue keeps the text a person wrote and the files' names. An amount typed into a text by hand is not found.
+- A payslip that a program attaches as bare bytes, with no word of its record, is not known as one. Frappe HR's own way names it.
+- Switched off again, mails that already wait stay in the queue until it is on.
+- A mail waiting in the queue holds a file that comes from no record (a scheduled report) in the database until Drive has it.

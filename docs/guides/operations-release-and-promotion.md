@@ -152,11 +152,17 @@ tested.
   | Outside Chat Settings | `working_start_hour` | 9 | 9 | empty, 0 |
   | Outside Chat Settings | `move_messages_max` | 10 | 10 | empty, 0 |
   | Phone Sign-up Settings | `rekey_auto` (automatic re-key; owner only) | 0, off, as it ran | on | empty |
-  | File Link Settings | `erp_mail_print_as_link` | 0, off: the PDF stays attached, as it ran | on | empty |
+  | ~~File Link Settings~~ | ~~`erp_mail_print_as_link`~~ | ~~0, off~~: the setting is gone since 29 December 2026 (owner: a link always) | | |
 
-  The two kept at 0 are stored by the patch before the fill runs, so the fill does not give them their default 1.
+  The one kept at 0 is stored by the patch before the fill runs, so the fill does not give it its default 1.
   The release record keeps the migrate's `Decided settings` and `settings defaults filled` lines
   ([production release SOP](../sop/production-release.md), step 8).
+
+- **Before `cloud_features.erp_mail_links` is switched on** (P182, [files and links](files-and-links.md), section 8): look in production, and write into the release
+  record, what System Settings says for "Attach view link" (`attach_view_link`) and "Store sent PDF" (`store_attached_pdf_document`): both are put off and
+  held off from then on, and links they mailed before keep opening until Frappe ends them (`document_share_key_expiry`). Fill `company_mail_domains`. Look at the
+  mail queue: a mail with a file that waits there leaves with links. The mail server: the ERP's mail login is not on `mail_may_attach`.
+  **Way back:** the switch off; wait until no mail with a file is left in the queue, else those stay there until it is on again.
 
 - **An old record of somebody else does not end an update half done** (found on the test site, 28 December 2026). Rows of a record type that is
   gone are taken out of Log Settings, with one line in the error log; the other rows stay. Our fields, rights and histories are put back also

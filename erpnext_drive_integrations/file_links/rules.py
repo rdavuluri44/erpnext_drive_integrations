@@ -105,7 +105,8 @@ SETTINGS = (
     #   Frappe's own default for an upload). erp_attachments_per_person_day: files one person stores in a day.
     # erp_mail_links_per_person_day: links made for documents mailed from the ERP count on their own, not against
     #   links_per_person_day: a person may mail many documents in a day.
-    # erp_mail_print_as_link: 1 = the document's own PDF goes as a link too, 0 = it stays attached to the mail.
+    # erp_report_in_text: 1 = as Frappe does it; the file of a scheduled report is a link in any case (owner, 29 December 2026).
+    # erp_mail_waiting_alert_minutes: a mail waits while Drive is down or its PDF cannot be made; most of that is over in an hour.
     {'key': 'mail_recipients_max', 'label': 'Recipients one mail may send file links to', 'default': 20, 'low': 1,
      'high': 100},
     {'key': 'mail_files_max', 'label': 'Files one mail may carry as links', 'default': 10, 'low': 1, 'high': 50},
@@ -162,8 +163,10 @@ SETTINGS = (
     {'key': 'file_request_reminder_hours', 'label': 'Hours before each reminder', 'default': 24, 'low': 12, 'high': 168},
     {'key': 'file_request_waiting_max_mb', 'label': 'Space for files waiting for the virus scanner, in MB',
      'default': 5000, 'low': 500, 'high': 100000},
-    {'key': 'erp_mail_print_as_link', 'label': 'The PDF of a mailed ERP document goes as a link (1) or stays '
-                                               'attached (0)', 'default': 1, 'low': 0, 'high': 1},
+    {'key': 'erp_report_in_text', 'label': "A scheduled report's table stands in its mail (1) or only in its file (0)", 'default': 1,
+     'low': 0, 'high': 1, 'empty_is_default': True},
+    {'key': 'erp_mail_waiting_alert_minutes', 'label': 'Minutes a mail of the ERP may wait for its files before it is told', 'default': 60,
+     'low': 10, 'high': 1440},
     # Files in mails, done by the mail server's own filter (P17; owner, 29 December 2026). Each switch on its own, all
     # off until every app and sender works with links.
     {'key': 'mail_take_files', 'label': 'Files of arriving mails are kept here and the mail has links (1) or stay in the mail (0)',

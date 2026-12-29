@@ -684,6 +684,7 @@
         "tests/test_mail_files_erp.py",
         "tests/test_file_request_page.py",
         "tests/test_chat_files.py",
+        "tests/test_erp_queue.py",
         "tests/test_mail_erp_links.py"
       ],
       "depends_on": [
@@ -707,6 +708,7 @@
         "tests/test_mail_files_erp.py",
         "tests/test_file_request_page.py",
         "tests/test_chat_files.py",
+        "tests/test_erp_queue.py",
         "tests/test_mail_erp_links.py"
       ],
       "upstream": [

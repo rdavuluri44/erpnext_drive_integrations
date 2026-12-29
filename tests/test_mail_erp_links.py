@@ -4,8 +4,7 @@ stood in for at its client functions (`drive_files._propfind`, `_open`; `drive.c
 `put_file`), Frappe's own mail and upload calls at `frappe.get_attr`, and the PDF maker at `frappe.attach_print`.
 
 These checks fail if a person gets a link to a file, or reads a file, of a record they may not read; if a
-sensitive file leaves without its one-time code, or to a hidden recipient; if a Drive-kept attachment still leaves
-an ERP mail as a full copy where the rule says link; if a full copy goes inside the company, without a listed
+sensitive file leaves without its one-time code, or to a hidden recipient; if a payslip can be mailed to somebody else; if a full copy goes inside the company, without a listed
 reason, or without its record; if Drive's address, its token or a file's place reaches an answer, a mail or a log;
 if a limit does not hold; if anything answers while the switch is off; or if an ERP record's pointer does not say
 what is in Drive, or its read-back hands over something else.
@@ -21,9 +20,12 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_file_links as links  # noqa: E402  (its small Frappe and Drive; imported, so its tests run once, there)
 
+links.base.utils.extract_email_id = lambda text: text
+links.base.utils.add_to_date = lambda value, **more: value + links.timedelta(**more)
+
 from erpnext_drive_integrations.drive_store import drive  # noqa: E402
 from erpnext_drive_integrations.file_links import (  # noqa: E402
-    api, erp_files, erp_mail, guards, mail_links, mail_rules, rules, service)
+    api, erp_files, erp_mail, erp_queue, guards, mail_links, mail_rules, rules, service)
 
 base, fake = links.base, links.fake
 APP = ROOT / 'erpnext_drive_integrations'
@@ -31,6 +33,8 @@ SUP, OTHER_SUP, ACCOUNTS, ADMIN, RAVI = links.SUP, links.OTHER_SUP, links.ACCOUN
 BUYER = 'buyer@example.com'           # may read, write and mail purchase orders; holds no maker role
 A, B, C = 'vendor@example.com', 'engineer@example.net', 'audit@example.org'
 INSIDE = 'colleague@ours.example'
+WORKER = 'worker@example.net'
+DISK = b'the terms, on the disk'
 PO, SLIP = ('Purchase Order', 'PO-0001'), ('Salary Slip', 'SLIP-0001')
 PERMS, UPSTREAM, PRINTS = {}, [], []
 ERP_SPACE = 'erp-space$1'
@@ -81,7 +85,7 @@ def put_file(space_id, path, content, content_type='image/jpeg'):
 
 
 def upstream_make(**kwargs):
-    UPSTREAM.append(('make', kwargs))
+    UPSTREAM.append(('make', kwargs, fake.flags.erp_full_copy))
     return {'name': 'COMM-1', 'emails_not_sent_to': ''}
 
 
@@ -108,12 +112,15 @@ def setup(feature=True):
     tables = base.TABLES
     tables[mail_rules.POINTER], tables[mail_rules.FULL_COPY] = {}, {}
     tables['Purchase Order'] = {'PO-0001': {'name': 'PO-0001'}, 'PO-0002': {'name': 'PO-0002'}}
-    tables['Salary Slip'] = {'SLIP-0001': {'name': 'SLIP-0001'}}
+    tables['Salary Slip'] = {'SLIP-0001': {'name': 'SLIP-0001', 'employee': 'EMP-1'}}
+    tables['Employee'] = {'EMP-1': {'name': 'EMP-1', 'personal_email': WORKER, 'prefered_email': WORKER, 'status': 'Active'}}
+    fake.flags.erp_full_copy = None
     tables['User'][BUYER] = {'name': BUYER, 'email': BUYER, 'enabled': 1, 'user_type': 'System User'}
     base.ROLES[BUYER] = ['Purchase User']
     for user in (BUYER, SUP):
         PERMS[(user, *PO)] = ('read', 'write', 'email')
     PERMS[(ACCOUNTS, *SLIP)] = ('read', 'write', 'email')
+    PERMS[(BUYER, 'File', 'DISK-1')] = ('read',)
     tables['File']['DISK-1'] = {'name': 'DISK-1', 'file_name': 'terms.pdf', 'file_url': '/private/files/terms.pdf'}
     links.set_settings(erp_record_types='Purchase Order\nSalary Slip')
 
@@ -156,6 +163,7 @@ class Site(links.Site):
         setup()
         for patch in (mock.patch.object(drive, 'create_space', create_space),
                       mock.patch.object(drive, 'ensure_folders', lambda space_id, folder: None),
+                      mock.patch.object(erp_queue, 'bytes_of', lambda file: DISK),
                       mock.patch.object(drive, 'put_file', put_file)):
             patch.start()
             self.addCleanup(patch.stop)
@@ -458,79 +466,50 @@ class ErpFiles(Site):
 
 
 class ErpMail(Site):
-    def test_a_drive_kept_attachment_leaves_as_a_link_and_a_file_on_disk_as_before(self):
+    """What is checked while a person writes the mail. That its files become links: tests/test_erp_queue.py and tools/new_site/erp_mails.py."""
+
+    def test_the_mail_goes_to_frappe_as_it_is_and_the_queue_makes_the_links(self):
         attached = upload()
-        answer, given = mail(attachments=[attached['name'], 'DISK-1'], print_format='')
+        answer, given = mail(attachments=[attached['name'], 'DISK-1'], print_format='Standard')
         self.assertEqual(answer['name'], 'COMM-1')
-        self.assertEqual(given['attachments'], ['DISK-1'], 'the Drive-kept file is not attached')
-        (row,) = link_rows()
-        self.assertEqual((row['sent_through'], row['recipients'], row['reference_doctype'], row['reference_name'],
-                          row['made_by'], row['needs_code'], row['sha256']),
-                         ('ERP mail', f'{A}\n{B}', *PO, BUYER, 0, links.sha(b'%PDF the drawing, revision B')))
-        self.assertIn('Please find the order.', given['content'])
-        self.assertIn('https://erp.example.com/file-link#', given['content'])
-        self.assertIn('This link is valid for 30 days, until 1 January 2027.', given['content'])
-        self.assertIn('drawing.pdf', given['content'])
+        self.assertEqual((given['attachments'], given['print_format'], given['content']),
+                         (json.dumps([attached['name'], 'DISK-1']), 'Standard', '<p>Please find the order.</p>'))
         self.assertNotIn('cmd', given)
-        self.assertEqual(base.ROLES[BUYER], ['Purchase User'], 'the ERP\'s own permission decides, not a maker role')
-        # Mails from the ERP have their own count for the day; links made by hand are not used up by them.
-        links.set_settings(erp_mail_links_per_person_day=2, links_per_person_day=1)
-        mail(attachments=[attached['name']])
-        self.refused(lambda: mail(attachments=[attached['name']]), 'rate_limited')
-        # The recipient gets exactly the attached file.
-        links.visitor()
-        token = given['content'].split('/file-link#')[1].split('"')[0]
-        self.assertEqual(links.public.download(token)[3], b'%PDF the drawing, revision B')
+        self.assertEqual((link_rows(), PRINTS, UPSTREAM[-1][2]), ([], [], None))
+        # Three files for two recipients are six links of this person's day.
+        links.set_settings(erp_mail_links_per_person_day=11)
+        self.refused(lambda: mail(attachments=[attached['name'], 'DISK-1'], print_format='Standard'), 'rate_limited')
 
-    def test_the_documents_own_pdf_goes_as_a_link_or_stays_attached_by_the_setting(self):
-        _, given = mail(print_format='Standard', print_letterhead='0')
-        self.assertEqual((given['print_format'], given['print_html'], given['attachments']), (None, None, []))
-        self.assertEqual(PRINTS[0][:2], PO)
-        self.assertEqual(PRINTS[0][2]['print_format'], 'Standard')
-        self.assertFalse(PRINTS[0][2]['print_letterhead'])
-        (pointer,) = base.TABLES[mail_rules.POINTER].values()
-        self.assertEqual((pointer['kind'], pointer['file_name'], pointer.get('file')),
-                         ('Sent document', 'PO-0001.pdf', None))
-        self.assertEqual(links.FILES[(ERP_SPACE, pointer['path'])], b'%PDF the purchase order as printed')
-        self.assertIn('PO-0001.pdf', given['content'])
-        self.assertEqual(len(link_rows()), 1)
-        # Switched off by the admin: Frappe attaches the PDF itself, nothing is stored or linked.
-        links.set_settings(erp_mail_print_as_link=0)
-        _, given = mail(print_format='Standard')
-        self.assertEqual(given['print_format'], 'Standard')
-        self.assertNotIn('file-link', given['content'])
-        self.assertEqual((len(link_rows()), len(base.TABLES[mail_rules.POINTER])), (1, 1))
-
-    def test_a_sensitive_attachment_goes_with_a_code_to_each_recipient_and_never_to_a_hidden_one(self):
-        attached = upload(user=ACCOUNTS, record=SLIP, name='november.pdf', content=b'%PDF pay')
-        _, given = mail(user=ACCOUNTS, record=SLIP, attachments=[attached['name']])
-        self.assertEqual(given['attachments'], [])
-        self.assertEqual([(row['recipient_email'], row['needs_code']) for row in link_rows()], [(A, 1), (B, 1)])
-        self.assertIn('one-time code', given['content'])
-        links.visitor()
-        token = given['content'].split('/file-link#')[1].split('"')[0]
-        self.assertEqual(links.public.download(token)['code'], 'code_needed')
-        answer, given = None, None
-        self.refused(lambda: mail(user=ACCOUNTS, record=SLIP, attachments=[attached['name']], bcc=C),
-                     'sensitive_bcc')
-        self.assertEqual(UPSTREAM, [], 'the mail was not sent')
-
-    def test_nobody_mails_a_file_of_a_record_they_may_not_read_or_a_record_they_may_not_mail(self):
+    def test_nobody_mails_a_file_they_may_not_read_or_a_record_they_may_not_mail(self):
         slip = upload(user=ACCOUNTS, record=SLIP, name='november.pdf', content=b'%PDF pay')
         own = upload()
-        # The buyer names the salary slip's file among a purchase order's attachments.
+        # The buyer names the salary slip's file among a purchase order's attachments, or somebody's file on the disk.
         self.refused(lambda: mail(attachments=[own['name'], slip['name']]), 'no_access', fake.PermissionError)
         self.refused(lambda: mail(attachments=[{'fid': slip['name']}]), 'no_access', fake.PermissionError)
+        PERMS.pop((BUYER, 'File', 'DISK-1'))
+        self.refused(lambda: mail(attachments=['DISK-1']), 'no_access', fake.PermissionError)
+        self.refused(lambda: mail(attachments=['NO-SUCH']), 'not_found', fake.DoesNotExistError)
         # Read, but not mail.
         PERMS[(OTHER_SUP, *PO)] = ('read',)
         self.refused(lambda: mail(user=OTHER_SUP, attachments=[own['name']]), 'no_access', fake.PermissionError)
         self.refused(lambda: mail(user=OTHER_SUP, print_format='Standard'), 'no_access', fake.PermissionError)
-        self.refused(lambda: mail(user='Guest', attachments=[own['name']]), 'not_signed_in',
-                     fake.AuthenticationError)
+        self.refused(lambda: mail(user='Guest', attachments=[own['name']]), 'not_signed_in', fake.AuthenticationError)
         links.set_settings(mail_files_max=1)
         self.refused(lambda: mail(attachments=[own['name']], print_format='Standard'), 'too_many_files')
+        links.set_settings(mail_recipients_max=1)
+        self.refused(lambda: mail(attachments=[own['name']]), 'too_many_recipients')
         self.assertEqual((UPSTREAM, link_rows(), PRINTS), ([], [], []), 'nothing was sent, linked or printed')
-        self.assertEqual(len(base.TABLES[mail_rules.POINTER]), 2)
+
+    def test_a_payslip_goes_to_nobody_but_its_employee(self):
+        attached = upload(user=ACCOUNTS, record=SLIP, name='november.pdf', content=b'%PDF pay')
+        for how in ({'attachments': [attached['name']]}, {'print_format': 'Standard'}):
+            for people in ({'recipients': A}, {'recipients': f'{WORKER}, {A}'}, {'recipients': WORKER, 'bcc': INSIDE}, {'recipients': ACCOUNTS}):
+                self.refused(lambda: mail(user=ACCOUNTS, record=SLIP, **how, **people), 'payslip_other', fake.PermissionError)
+            _, given = mail(user=ACCOUNTS, record=SLIP, recipients=WORKER, **how)
+            self.assertEqual(given['recipients'], WORKER)
+        # Its file, put on another record's mail by somebody who may read it.
+        PERMS[(ACCOUNTS, *PO)] = ('read', 'email')
+        self.refused(lambda: mail(user=ACCOUNTS, attachments=[attached['name']]), 'payslip_other', fake.PermissionError)
 
     def test_without_the_switch_or_without_sending_the_call_is_frappes_own(self):
         attached = upload()
@@ -540,37 +519,38 @@ class ErpMail(Site):
             self.assertEqual((given['attachments'], given['print_format'], given['content']),
                              (json.dumps([attached['name']]), 'Standard', '<p>Please find the order.</p>'), features)
             self.assertNotIn('legal_copy', given)
+            self.assertIsNone(UPSTREAM[-1][2])
         fake.conf['cloud_features'] = {'file_links': True, 'erp_mail_links': True}
+        PERMS[(BUYER, *PO)] = ('read',)
         _, given = mail(attachments=[attached['name']], send_email='0')
-        self.assertEqual(given['attachments'], json.dumps([attached['name']]))
-        _, given = mail(attachments=['DISK-1'])
-        self.assertEqual(given['attachments'], json.dumps(['DISK-1']), 'a mail without a Drive file is untouched')
+        self.assertEqual(given['attachments'], json.dumps([attached['name']]), 'nothing leaves: a note on the record')
+        _, given = mail(attachments=[])
         self.assertEqual(link_rows(), [])
 
-    def test_a_full_copy_goes_only_outside_with_a_listed_reason_and_leaves_its_record(self):
+    def test_a_full_copy_goes_only_outside_with_a_listed_reason_and_its_record_has_every_file(self):
         content = b'%PDF the drawing, revision B'
         attached = upload(content=content)
-        legal = dict(attachments=[attached['name']], legal_copy='1', legal_reason='Notice under the contract',
-                     legal_note='Clause 14 asks for the document itself.', recipients=A)
+        legal = dict(attachments=[attached['name'], 'DISK-1'], legal_copy='1', legal_reason='Notice under the contract',
+                     legal_note='Clause 14 asks for the document itself.', recipients=A, print_format='Standard', send_me_a_copy=1)
         self.refused(lambda: mail(**legal), 'legal_copy_not_set_up')
         links.set_settings(legal_reasons='Notice under the contract', company_mail_domains='ours.example')
-        self.refused(lambda: mail(**dict(legal, recipients=f'{A}, {INSIDE}')), 'legal_copy_inside',
-                     fake.PermissionError)
+        self.refused(lambda: mail(**dict(legal, recipients=f'{A}, {INSIDE}')), 'legal_copy_inside', fake.PermissionError)
         self.refused(lambda: mail(**dict(legal, cc=INSIDE)), 'legal_copy_inside', fake.PermissionError)
         self.refused(lambda: mail(**dict(legal, bcc=INSIDE)), 'legal_copy_inside', fake.PermissionError)
         self.refused(lambda: mail(**dict(legal, legal_reason='Because')), 'legal_reason_needed')
         self.refused(lambda: mail(**dict(legal, legal_note='')), 'legal_note_needed')
-        self.assertEqual((UPSTREAM, base.TABLES[mail_rules.FULL_COPY]), ([], {}))
-        _, given = mail(print_format='Standard', **legal)
-        self.assertEqual(given['attachments'], [{'fname': 'drawing.pdf', 'fcontent': content}])
-        self.assertEqual(given['print_format'], 'Standard', 'the document\'s PDF stays attached in a full copy')
-        self.assertNotIn('file-link', given['content'])
-        self.assertEqual(link_rows(), [])
+        self.assertEqual((UPSTREAM, base.TABLES[mail_rules.FULL_COPY], PRINTS), ([], {}, []))
+        _, given = mail(**legal)
         (row,) = base.TABLES[mail_rules.FULL_COPY].values()
-        self.assertEqual((row['sent_by'], row['recipients'], row['reason'], row['sent_through'],
-                          row['reference_doctype'], row['reference_name']),
+        full = UPSTREAM[-1][2]
+        whole = [('PO-0001.pdf', b'%PDF the purchase order as printed'), ('drawing.pdf', content), ('terms.pdf', DISK)]
+        self.assertEqual((full['record'], full['recipients'], full['files']), (row['name'], A, whole))
+        self.assertEqual(given['send_me_a_copy'], 0)
+        self.assertIsNone(fake.flags.erp_full_copy, 'no other mail of this request is a full copy')
+        self.assertEqual(link_rows(), [])
+        self.assertEqual((row['sent_by'], row['recipients'], row['reason'], row['sent_through'], row['reference_doctype'], row['reference_name']),
                          (BUYER, A, 'Notice under the contract', 'ERP mail', *PO))
-        self.assertIn(f'drawing.pdf\t{len(content)}\t{links.sha(content)}', row['files'])
+        self.assertEqual(row['files'].split('\n'), [f'{name}\t{len(data)}\t{links.sha(data)}' for name, data in whole])
         # The record is written once and never changed or deleted.
         doc = lambda new, flag: mock.Mock(flags={'file_links_service': flag}, is_new=lambda: new)  # noqa: E731
         with self.assertRaises(fake.PermissionError):
@@ -630,21 +610,20 @@ class SettingsRecord(unittest.TestCase):
             form = Form(erp_record_types=' Purchase Order \nPurchase Order', company_mail_domains='Ours.Example')
             form.validate()
             self.assertEqual((form.values['erp_record_types'], form.values['mail_recipients_max'],
-                              form.values['erp_mail_print_as_link'], form.values['legal_reasons']),
+                              form.values['erp_report_in_text'], form.values['legal_reasons']),
                              ('Purchase Order', 20, 1, ''))
-            self.assertEqual(Form(erp_mail_print_as_link=0).values['erp_mail_print_as_link'], 0)
             for wrong in ({'erp_record_types': 'No Such Record'}, {'company_mail_domains': 'not a domain'},
                           {'mail_recipients_max': 101}, {'mail_files_max': 0}, {'erp_attachment_max_mb': 2001},
-                          {'erp_attachments_per_person_day': 0}, {'erp_mail_print_as_link': 2},
+                          {'erp_attachments_per_person_day': 0}, {'erp_report_in_text': 2}, {'erp_mail_waiting_alert_minutes': 9},
                           {'legal_reasons': '\n'.join(f'Reason {i}' for i in range(31))}):
                 with self.assertRaises(fake.ValidationError, msg=wrong):
                     Form(**wrong).validate()
-        self.assertEqual(rules.settings_from({'erp_mail_print_as_link': 0})['erp_mail_print_as_link'], 0,
+        self.assertEqual(rules.settings_from({'erp_report_in_text': 0})['erp_report_in_text'], 0,
                          'a switched-off setting is not read as the default')
 
 
 class Wiring(unittest.TestCase):
-    NEW = ('mail_rules.py', 'mail_links.py', 'erp_mail.py', 'erp_files.py')
+    NEW = ('mail_rules.py', 'mail_links.py', 'erp_mail.py', 'erp_files.py', 'erp_mail_rules.py', 'erp_senders.py')
 
     def test_the_two_calls_stand_in_front_of_frappes_own_and_are_in_the_register(self):
         source = (APP / 'file_links' / 'hooks.py').read_text(encoding='utf-8')
@@ -696,7 +675,7 @@ class Wiring(unittest.TestCase):
             self.assertIn(f'`{code_}`', readme, code_)
             self.assertIn(f'`{code_}`', guide, code_)
             self.assertIn(code_, sources, code_)
-        for key in ('erp_record_types', 'company_mail_domains', 'legal_reasons', 'erp_mail_print_as_link',
+        for key in ('erp_record_types', 'company_mail_domains', 'legal_reasons', 'erp_report_in_text', 'erp_mail_waiting_alert_minutes',
                     'mail_recipients_max', 'mail_files_max'):
             self.assertIn(f'`{key}`', guide, key)
         for word in ('erp_mail_links', 'mail_links', 'legal_reasons'):

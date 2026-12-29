@@ -195,8 +195,8 @@ through sender-only service accounts. Every message is kept in an archive.
 | Sender `allowed_networks` | required, not empty | per sender account |
 | `mail_files` | none | the filter for files in mails ([files in mails](files-in-mail.md)) |
 | `file_requests`: `mailbox`, `credential_file`, `slip_key_file`, `reader_networks` | none | where the ERP finds mails with file links ([file requests](file-requests.md)) |
-| `cloud_features.erp_mail_links` (ERP site config) | off | documents mailed from the ERP carry links |
-| `mail_recipients_max`, `mail_files_max`, `erp_mail_print_as_link`, `company_mail_domains`, `legal_reasons` (File Link Settings, admin) | 20, 10, on, empty, empty | ranges in [files-and-links.md](files-and-links.md) |
+| `cloud_features.erp_mail_links` (ERP site config) | off | every file in the ERP's own mails goes as a link ([files and links](files-and-links.md), section 8) |
+| `mail_recipients_max`, `mail_files_max`, `erp_report_in_text`, `erp_mail_waiting_alert_minutes`, `company_mail_domains`, `legal_reasons` (File Link Settings, admin) | 20, 10, 1, 60, empty, empty | ranges in [files-and-links.md](files-and-links.md) |
 
 ## 6. SOPs and related guides
 

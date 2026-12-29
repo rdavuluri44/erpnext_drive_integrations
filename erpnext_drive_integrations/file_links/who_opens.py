@@ -3,8 +3,9 @@ colleague with the link" of 26 December):
 
 * `KEPT`, a file kept here (Kept Mail File): it came in a mail, or a sender uploaded it through our link. It opens for who has a
   mailbox its mail arrived in, or a mailbox it was sent on to by mail by somebody who could open it.
-* `SENT`, a file a colleague sent by mail (File Link for our own people). It opens for the sender, for who has a mailbox it was sent to,
-  and for who has one it was sent on to in the same way.
+* `SENT`, a file a colleague or the ERP sent by mail (File Link for our own people). It opens for the sender, for who has a mailbox it
+  was sent to, and for who has one it was sent on to in the same way. The ERP also names the colleague it wrote to (`person`), whatever
+  their address; a payslip opens for nobody else (`person_only`).
 
 A mailbox is its id and the moment it was made (`mail_boxes.py`): an address given to somebody new opens nothing old. A link alone, for
 example one pasted in Chat, opens nothing. Files sent in Chat are not asked about here: they follow the chat's members.
@@ -25,6 +26,12 @@ NO, AGAIN = 'no_access', 'mailbox_unknown'      # AGAIN: nobody can say it at th
 
 def may_open(kind, name, user, person=None):
     """None: yes. Else a code: `no_access`, or `mailbox_unknown` (to be tried again)."""
+    if kind == SENT and frappe.db.has_column(rules.DOCTYPE, 'person'):
+        sent = frappe.db.get_value(rules.DOCTYPE, name, ['person', 'person_only'], as_dict=True) or {}
+        if sent.get('person') and sent.get('person') == user:
+            return None
+        if int(sent.get('person_only') or 0):
+            return NO           # a payslip: neither its sender nor who has the mailbox
     texts, sender = _texts(kind, name)
     if texts is None:
         return NO

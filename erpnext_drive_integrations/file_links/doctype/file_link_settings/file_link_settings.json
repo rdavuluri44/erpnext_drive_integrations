@@ -4,7 +4,7 @@
  "module": "File Links",
  "engine": "InnoDB",
  "creation": "2026-12-05 20:00:00.000000",
- "modified": "2026-12-29 23:00:00.000000",
+ "modified": "2026-12-29 23:30:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "issingle": 1,
@@ -65,7 +65,8 @@
   "erp_mail_links_per_person_day",
   "erp_attachment_max_mb",
   "erp_attachments_per_person_day",
-  "erp_mail_print_as_link",
+  "erp_report_in_text",
+  "erp_mail_waiting_alert_minutes",
   "erp_record_types",
   "company_mail_domains",
   "public_mail_domains",
@@ -408,11 +409,20 @@
    "description": "1 to 5000; default 200."
   },
   {
-   "fieldname": "erp_mail_print_as_link",
-   "fieldtype": "Check",
-   "label": "The PDF of a mailed ERP document goes as a link",
+   "fieldname": "erp_report_in_text",
+   "fieldtype": "Int",
+   "label": "A scheduled report's table stands in its mail (1) or only in its file (0)",
    "default": "1",
-   "description": "On (default): the PDF is kept in Drive and the mail carries a link. Off: the PDF stays attached to the mail."
+   "reqd": 1,
+   "description": "0 to 1; default 1."
+  },
+  {
+   "fieldname": "erp_mail_waiting_alert_minutes",
+   "fieldtype": "Int",
+   "label": "Minutes a mail of the ERP may wait for its files before it is told",
+   "default": "60",
+   "reqd": 1,
+   "description": "10 to 1440; default 60."
   },
   {
    "fieldname": "erp_record_types",

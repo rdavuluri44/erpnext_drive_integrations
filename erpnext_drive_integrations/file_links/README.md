@@ -62,12 +62,14 @@ at. This module is the server side of that:
   `api.py` (signed-in calls), `public.py` (the page's open calls), `drive_files.py` (P181), `inside_rules.py` and
   `inside.py` (files for signed-in people: chat and a project's space), `guards.py`, `hooks.py`, the record
   types. For mail and ERP records: `mail_rules.py` (the rules, without Frappe), `mail_links.py` (links for a
-  mail, the full copy), `erp_mail.py` (a document mailed from the ERP), `erp_files.py` (attachments in Drive),
-  and the record types Drive Attachment and Full Copy Record. For files in a mail from the webmail and the phone app:
+  mail, the full copy), `erp_files.py` (attachments in Drive), and the record types Drive Attachment and Full Copy Record.
+  For the ERP's own mails: `erp_mail.py` (what is checked while a person writes one), `erp_queue.py` (the mail queue, where every
+  file becomes a link), `erp_mail_rules.py` (the rules, without Frappe), `erp_senders.py` (payslips, scheduled reports, what stays
+  off), and the record types ERP Mail and ERP Mail File. For files in a mail from the webmail and the phone app:
   `mail_files.py` (their calls), `mail_sending.py` (the work and the jobs), `mail_sending_rules.py` (the rules, without
   Frappe), `mail_server.py` (the mail server's question), and the record types Mail File, Mail Sending and Mail Hand Over.
 - `erpnext_drive_integrations/www/file_link.*`: the page.
-- `tests/test_file_links.py`, `tests/test_chat_files.py`, `tests/test_mail_erp_links.py`
+- `tests/test_file_links.py`, `tests/test_chat_files.py`, `tests/test_mail_erp_links.py`, `tests/test_erp_queue.py`, `tools/new_site/erp_mails.py` (a real site)
 - Routes: `deployment/config/proxy/cloud-native-clients.yaml` (`cloud-native-file-link-*`).
 
 ### Calls for the Desk and the phone app (`erpnext_drive_integrations.file_links.api`, signed in)
@@ -206,19 +208,20 @@ days, until 4 January 2027."). The person holds a maker role and may read the fi
   one-time code goes to that recipient's own address. A hidden (Bcc) recipient gets none (`sensitive_bcc`).
 - Each link keeps what it was sent through (`Mail`), its recipients, and the ERP record when there is one.
 
-### A document mailed from the ERP (`erp_mail.make`)
+### The ERP's own mails (`erp_queue.py`, register FRAPPE-39)
 
-Stands in front of Frappe's call for a mail written in the Desk (register FRAPPE-39). It works only while
-`cloud_features.erp_mail_links` is `true` as well; otherwise the call is Frappe's own.
+Every mail of the ERP with a file, whoever or whatever writes it, goes through Frappe's mail queue, and there its files become links. It
+works only while `cloud_features.erp_mail_links` is `true` as well; otherwise the queue is Frappe's own. What the people see and the rules:
+[section 8 of the guide](../../docs/guides/files-and-links.md).
 
-- A Drive-kept attachment is taken off the mail and goes as a link under the mail's text, with the validity line;
-  a sensitive one with a link and a code for each recipient.
-- The document's own PDF: with `erp_mail_print_as_link` on (default) it is made at once, kept in Drive with the
-  record (kind `Sent document`) and sent as a link; with it off, Frappe attaches it as before.
-- A file that is still on the ERP's disk stays attached as before.
-- The sender needs the ERP's permission to mail the record and to read each file's record; no maker role.
-- The mail's text, with the links' addresses, is kept by Frappe (the Communication on the record, the mail
-  queue): whoever may read the record may read it.
+- **In:** the files are taken out of the mail (ERP Mail File), and each recipient gets a mail of their own (ERP Mail). Small pictures the
+  text shows stay (`mail_picture_max_kb`). To and Cc stay as written.
+- **Out:** each file is stored in Drive with its record (`Sent document`), a PDF is made now, each recipient has a link to each file, and only
+  then does the mail leave. The links are added in memory; the queue holds none.
+- **Fails:** Drive, the PDF maker or the mail server: the mail stays and tries again after 1, 2, 4 ... at most 60 minutes. After
+  `erp_mail_waiting_alert_minutes` the administrators have an alert, for a payslip the HR Heads a notice. What no second try can mend ends as
+  "Error" with a plain sentence, and its sender is told.
+- **A person's mail** (`erp_mail.make`): they need the ERP's permission to mail the record and to read every file they name; no maker role.
 
 ### A full copy for a legal reason (`legal_copy`, `legal_reason`, `legal_note` on the ERP's mail call; `api.mail_full_copy` for a mail client)
 
@@ -226,7 +229,9 @@ Allowed only when every recipient is outside the company (`company_mail_domains`
 list (`legal_reasons`) and there is a note of 5 to 500 characters. Both lists start empty, so no full copy is
 possible until the admin fills them with the lawyer. The **Full Copy Record** keeps who, to whom, with which
 record, the reason, the note and every file's size and SHA-256; nothing changes or deletes it. From the ERP the
-Drive-kept files are then attached in full; a mail client attaches the file itself after the call recorded it.
+document's PDF and every file named in the mail are then in the mail, in base64, with the record's name in one line `X-Cloud-Full-Copy`; the
+mail server lets exactly these through, and only from the mail account the ERP sends with. A mail client attaches the file itself after the call
+recorded it.
 
 ### Files attached to ERP records (`erp_files`, signed in)
 
@@ -253,11 +258,8 @@ Drive-kept files are then attached in full; a mail client attaches the file itse
 - **Mail written in the webmail or the phone app's mail client.** Until their screens use the calls of
   [section 7 of the guide](../../docs/guides/files-and-links.md), they attach the file itself. The mail server's filter refuses
   attached files once it is switched on ([files in mails](../../docs/guides/files-in-mail.md)).
-- **Other mails the ERP sends.** Only the Desk's mail dialog is covered. Notifications that attach a print,
-  scheduled reports by mail, payslip mails and any other code that sends mail with a file do not pass through it.
-  Frappe's setting "attach a view link" adds its own public link to a print.
-- **Files that are still on the ERP's disk** stay attached to a mail: record types not on the list, attachments
-  from before, a field's own file, a file attached before the record was first saved.
+- **The ERP's own mails:** closed for every mail that goes through Frappe's queue, whoever writes it. A server program that talks to a mail
+  server by itself would pass by; ours that do (`onboarding/respond.py`, the one-time codes) carry no file.
 - **By hand.** A person who may read a file can download it and attach it to any mail.
 - **Other links.** Drive's own public links, and Frappe's public files, are not switched off by this work.
 
@@ -272,7 +274,9 @@ only. The contract, with every call, state and refusal code, is
 `not_available`, `not_signed_in`, `not_allowed`, `no_access`, `not_found`, `rate_limited`, `email_invalid`,
 `recipients_needed`, `too_many_recipients`, `too_many_files`, `sensitive_bcc`, `legal_copy_not_set_up`,
 `legal_reason_needed`, `legal_note_needed`, `legal_copy_inside`, `record_type_not_listed`, `record_not_found`,
-`file_needed`, `file_too_large`, `file_not_found`, `file_changed`, `drive_unavailable`, `mailbox_unknown`, and those of `make`.
+`file_needed`, `file_too_large`, `file_not_found`, `file_changed`, `drive_unavailable`, `mailbox_unknown`, `payslip_other`, `backup_mail_off`,
+and those of `make`. On a mail that waits in the queue (ERP Mail, "Why"): the same, and `file_gone`, `not_a_file`, `still_attached`,
+`full_copy_differs`.
 
 ## A sender's file link becomes an upload to us (P397; built 26 December 2026, on no server yet)
 
@@ -362,7 +366,8 @@ Settings (Desk, **File Link Settings**, admin; limits checked on save; every cha
 | `erp_mail_links_per_person_day` | 500 | 1 to 10000 | links one person sends with ERP mails in a day (counted apart from `links_per_person_day`) |
 | `erp_attachment_max_mb` | 25 | 1 to 2000 | the largest file attached to an ERP record, in MB (it passes through the server's memory) |
 | `erp_attachments_per_person_day` | 200 | 1 to 5000 | files one person attaches to ERP records in a day |
-| `erp_mail_print_as_link` | 1 | 0 to 1 | a tick box: on, the PDF of a mailed ERP document goes as a link; off, it stays attached. Set to 0 on sites updated before P371, as it ran (owner, 23 December 2026; release patch `operations/patches/decided_settings_values.py`) |
+| `erp_report_in_text` | 1 | 0 to 1 | the table of a scheduled report stands in its mail (1) or only in its file (0); the file is a link in any case |
+| `erp_mail_waiting_alert_minutes` | 60 | 10 to 1440 | minutes a mail of the ERP waits for its files before it is told |
 | `file_request_auto_per_day` | 3 | 0 to 20 | automatic file requests to one sender in a day; 0: only by click (P397) |
 | `file_request_max_mb` | 100 | 1 to 500 | the largest file a sender may upload, in MB; never above the scanner's own limit |
 | `file_request_days` | 7 | 1 to 30 | days a file request stays open |
