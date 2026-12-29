@@ -240,8 +240,8 @@ reason, never for oneself. The phone first asks who blocked the person, when and
 mail within the life of their access token, chat through its own sign-in service. The answer names chat by itself (`chat`: `done`,
 `nothing_to_do` on a site without chat, `failed`, `not_set_up`), and `code` is `done` only when all of it is. The person's phones also get no
 more alerts: their records are deleted, and a phone registers again at its next sign-in. An unblock brings back no earlier sign-in.
-A person with a chat name counts as having chat, also where only the phone app uses it. When the step itself breaks (`chat_not_asked`), nothing is tried
-again and the alert says "End it by hand."
+A site has chat as soon as anybody has a chat name, also where only the phone app uses it. When the step itself breaks (`chat_not_asked`), it may not be
+tried again and the alert says "End it by hand."
 
 - **Mail:** a web mail that is open can show what it has loaded; within the life of its access token (5 minutes) every further request is refused, new mails too. A connection
   that is already open may still get the bare signal that something changed, without any content. An app password that an administrator of the mail

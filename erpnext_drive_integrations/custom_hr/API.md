@@ -4064,7 +4064,7 @@ Answers `code` (`done`, or `partly` when a step failed), `user` and `steps`: `fa
 and `failed` names when some phone was not revoked), `phone_key`, `sessions` (`outcome`, and for sessions
 `ended_here`) and `chat` (`outcome`; 29 December 2026). `outcome` is `done`, `nothing_to_do` or `failed`, for `chat` also
 `not_set_up` (the sign-in service has not been told how to end chat here); a site without chat answers `nothing_to_do`. `code` is
-`partly` for `not_set_up` too. Mail ends with `phone_key` and `sessions`. A failed `chat` carries `chat_not_asked` when the step broke here (nothing is tried again), or `chat_not_ended` (the server goes on
+`partly` for `not_set_up` too. Mail ends with `phone_key` and `sessions`. A failed `chat` carries `chat_not_asked` when the step broke here (it may not be tried again), or `chat_not_ended` (the server goes on
 asking for a day) or `signin_service_error`. An app that does not know a step passes over it and goes by `code`. A failed step carries `code`
 (`face_phone_not_revoked`, `signin_service_error`, `mark_not_kept`: the key is suspended, but the block's mark was not written, so block again; `send_token_not_ended`: the person's send-only token is still live).
 The step `phone_key` also writes the block's own mark (`Key Mark`: who, when, why), first, and it stays when the sign-in service fails (28 December 2026).

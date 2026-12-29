@@ -1084,12 +1084,14 @@ class AdminTools(gates.Site):
 
     def test_a_chat_name_is_chat_too(self):
         with mock.patch.dict(fake.conf, {'cloud_chat_web_url': None}):
-            for name, outcome in (('hari.admin', 'not_set_up'), (None, 'nothing_to_do'), (OSError('away'), 'not_set_up')):
-                with mock.patch.object(fake.db, 'has_column', return_value=True, create=True), mock.patch.object(fake.db, 'get_value', side_effect=name if isinstance(name, Exception) else None, return_value=name) as asked:
-                    self.assertEqual(admin_tools._chat('absent', PERSON)['outcome'], outcome)
-                asked.assert_called_once_with('User', PERSON, 'custom_chat_name')
+            # The person who is blocked has none; a colleague's is enough: nobody is asked for by name.
+            for found, outcome in ((ADMIN, 'not_set_up'), (None, 'nothing_to_do'), (OSError('away'), 'not_set_up')):
+                with self.subTest(found), mock.patch.object(fake.db, 'has_column', return_value=True, create=True), \
+                        mock.patch.object(fake.db, 'exists', side_effect=[found]) as asked:
+                    self.assertEqual(admin_tools._chat('absent')['outcome'], outcome)
+                asked.assert_called_once_with('User', {'custom_chat_name': ['is', 'set']})
             with mock.patch.object(fake.db, 'has_column', return_value=False, create=True):
-                self.assertEqual(admin_tools._chat('absent', PERSON)['outcome'], 'nothing_to_do')
+                self.assertEqual(admin_tools._chat('absent')['outcome'], 'nothing_to_do')
 
     def test_phone_records_that_stay_never_stop_a_block(self):
         self.forget_error = OSError('locked')

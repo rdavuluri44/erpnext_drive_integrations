@@ -45,7 +45,7 @@ LIST_CAP = 500   # as the sign-up `pending` list
 DONE, NOTHING, FAILED = 'done', 'nothing_to_do', 'failed'
 NOT_SET_UP = 'not_set_up'   # only the step `chat`
 NOT_DONE = (FAILED, NOT_SET_UP)
-NOT_ASKED = 'chat_not_asked'   # the step's code when it broke here: nothing may be remembered, so nothing is tried again
+NOT_ASKED = 'chat_not_asked'   # the step's code when it broke here: nothing may be remembered, so it may not be tried again
 CHAT_LEFT, CHAT_BY_HAND = 'Chat may still be open. We keep trying for a day.', 'Chat may still be open. End it by hand.'
 CHAT_NAME_FIELD = 'custom_chat_name'   # chat_rooms.sync's User field, as in app_start
 # Both agreed by the owner, 22 December 2026 (#225, P319).
@@ -279,20 +279,21 @@ def _forget_phones(user):
     events.forget_phones(user)
 
 
-def _has_chat(user):
-    """Whether the site has chat, or this person a chat name (chat only in the phone app). One that cannot be read counts as chat."""
+def _has_chat():
+    """Whether the site has chat: its screen or its rooms, or anybody with a chat name (chat only in the phone app). What cannot be read
+    counts as chat."""
     if frappe.conf.get('cloud_chat_web_url') or frappe.conf.get('chat_rooms'):
         return True
     try:
-        return bool(user and frappe.db.has_column('User', CHAT_NAME_FIELD) and frappe.db.get_value('User', user, CHAT_NAME_FIELD))
+        return bool(frappe.db.has_column('User', CHAT_NAME_FIELD) and frappe.db.exists('User', {CHAT_NAME_FIELD: ['is', 'set']}))
     except Exception:  # noqa: BLE001
         return True
 
 
-def _chat(result, user=None):
+def _chat(result):
     """The step `chat`, from what `phone_signout.end_all` answered; False: it broke here (`phone_signout.safely`)."""
     from erpnext_drive_integrations.portal import phone_signout
-    here = _has_chat(user)
+    here = _has_chat()
     if result is False:
         return {'outcome': FAILED, 'code': NOT_ASKED} if here else {'outcome': NOTHING}
     if result == phone_signout.DONE:
@@ -308,7 +309,7 @@ def end_sign_ins(user, reason, key):
     """The steps `sessions` and `chat`; `key` is the key's step."""
     said = {}
     sessions = _step(lambda: _end_sessions(user, reason, key['outcome'], said))
-    return {'sessions': sessions, 'chat': _step(lambda: _chat(said.get('all', False), user))}
+    return {'sessions': sessions, 'chat': _step(lambda: _chat(said.get('all', False)))}
 
 
 def not_done(steps):
