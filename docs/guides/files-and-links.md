@@ -579,6 +579,8 @@ takes the header out of every mail that leaves.
 - Undo and "Send later": all hand-overs of the mail are cancelled, oldest first. A new time for a mail that waits is a new sending with links of its own.
 - A mail that was on its way when the webmail closed is finished 20 seconds after the next start, or later in the same window (every 10 minutes), when it is
   older than 15 minutes: another computer of the same person may be sending it at this moment.
+- **Order of an update:** the business system first, then the webmail. A webmail whose Desk does not know these calls yet attaches nothing; mails without
+  files go out.
 
 ### For the apps (signed in)
 

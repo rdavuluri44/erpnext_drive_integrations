@@ -139,8 +139,11 @@ export function install(proto: Loose = JMAPClient.prototype): void {
   });
 
   wrap('sendEmail', async function (...args: never[]) {
-    const all = args as unknown as unknown[], html = all[9] as string | undefined, limits = await needed();
+    const all = args as unknown as unknown[], html = all[9] as string | undefined, inText = html ? insideFiles(html, false) : [];
     let parts = (all[10] ?? []) as Part[];
+    // A mail without files goes also while the Desk or the business system does not answer.
+    const limits = parts.length || inText.length ? await needed()
+      : await Promise.race([fileLimits().catch(() => null), new Promise<null>((done) => setTimeout(done, 2000, null))]);
     if (!limits) {
       if (parts.some((p) => fileId(p.blobId))) throw new Error(TEXTS.noDesk);
       return own.sendEmail.apply(this, withParts(all, 10, parts.filter((p) => !isOurs(p.blobId))));
@@ -148,10 +151,10 @@ export function install(proto: Loose = JMAPClient.prototype): void {
     parts = await Promise.all(parts.map(async (part) => {
       if (isOurs(part.blobId)) return part;
       const most = limits.picture_kb * 1024;
-      const inText = stays(part, html);
-      if (inText && part.size <= most) return part;
+      const shown = stays(part, html);
+      if (shown && part.size <= most) return part;
       const blob = await own.fetchBlob.call(this, part.blobId, part.name, part.type) as Blob;
-      if (inText) {
+      if (shown) {
         const made = await smaller(blob, most);
         if (!made) throw new Error(`${TEXTS.refused} (${part.name})`);
         const { blobId } = await own.uploadBlob.call(this, new File([made], part.name, { type: made.type }));
@@ -161,7 +164,7 @@ export function install(proto: Loose = JMAPClient.prototype): void {
       return { ...part, ...await uploadAttachment(this as never, new File([blob], part.name, { type: part.type })) };
     }));
     // A link the person put into the text by hand. What stands in a quoted part is left alone.
-    for (const found of html ? insideFiles(html, false) : []) if (!parts.some((p) => p.blobId === found.blobId)) parts.push(found);
+    for (const found of inText) if (!parts.some((p) => p.blobId === found.blobId)) parts.push(found);
     const ours = parts.filter((p) => isOurs(p.blobId)), draft = all[7] as string | undefined;
     const client = Object.create(this) as Loose;
     // Upstream repeats a send by itself when a picture's place has changed: with our files too.

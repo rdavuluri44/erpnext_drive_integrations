@@ -83,6 +83,12 @@ it('leaves a mail without files to upstream, and says that its links were looked
   expect(asked.map(([call]) => call)).not.toContain('prepare');
 });
 
+it('sends a mail without files also when the Desk is silent', async () => {
+  vi.stubGlobal('parent', { postMessage: () => undefined });
+  await send();
+  expect(handed).toHaveLength(1);
+});
+
 it('turns a file that came another way into a link', async () => {
   client.fetchBlob = undefined; delete client.fetchBlob;
   client.downloadUrl = 'https://mail.example.test/d/{accountId}/{blobId}/{name}?accept={type}';
