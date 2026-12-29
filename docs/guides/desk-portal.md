@@ -759,7 +759,14 @@ Mail, Chat, Drive and the documents rely on the sign-in service's session. The b
 
 **Logic:**
 - Asked before one of the four is opened, and when the person comes back to one; not again for ten minutes after a yes. No clock asks.
-- Only `login_required` counts as signed out. No network, no answer in four seconds or any other error: the application opens as always, no bar.
+- Signed out is: the sign-in service's own `login_required`, or a page of its own instead of an answer while it can be reached. That page means that it
+  refuses this person (a block, a pass that ended); Reload then shows its sentence in the whole window. The question is Mail's, so the second kind
+  counts only for a person who has Mail, and not after a Reload that came back.
+- No network, no answer in four seconds or any other error: the application opens as always, no bar, and nobody is asked again for a minute.
+- **Reload** asks the applications about unsaved work first. With some, the question of the sign-out shows, and its "Sign out anyway" signs out.
+- **Another person's account:** Mail, Chat, Drive and the documents tell the Desk who is signed in there. If that is not the person of the Desk, the same bar
+  shows when the application is in front, and Reload signs out of everything: only that ends the other person's session. A name that is not known is
+  not compared.
 - Mail and Chat, loaded behind the others for their numbers, wait for the same answer; nobody is told there.
 - An application that is open comes to the front also with the bar shown.
 - Mail says it too, when its own attempt gets `login_required` while it is in front.
@@ -771,8 +778,34 @@ service's ordinary address with `prompt=none`, a state, a nonce and a PKCE chall
 was a code, never the code. Only the Desk's own address can read it or show it in a frame (`portal/sso.py`, `frame-ancestors 'self'`). The nonce is not
 compared: it stands in a token, and the Desk never asks for one.
 
+The names compared come from `portal/own_accounts.py` (the sign-in username, the person's mailboxes, the chat name).
+
+**No page takes the whole window away.** The frames have no right to it (`SANDBOX`), but for Admin's own pages, whose "Sign in" does.
+
 **Settings:** none. **Setup:** nothing beside the return address of the phone app's mail sign-in; without it the Desk gets no answer and opens
 everything as before. **Tests:** `tests/test_desk_sign_in_ended.py`.
+
+### When the Desk leaves although nobody clicked
+
+The business system's session can end by itself, by a newer sign-in on another computer, or by a sign-out in another window. The whole window then leaves.
+Until 29 December 2026 a page with unsaved work raised the browser's own "Leave site?" box at that moment. Nobody had clicked, the box could stand where nobody
+saw it, everything waited for it, and after "Stay" the Desk never looked again.
+
+1. The Desk hides its content and asks Mail to save the message being written (at most 1.5 seconds).
+2. The applications are taken out of the page. That asks nothing.
+3. The window goes to the signed-out page. If it is still there after ten seconds, the check runs again.
+
+| Unsaved work | What happens to it |
+| --- | --- |
+| A message being written in Mail | Kept in Drafts. Mail saves two seconds after each pause anyway. Lost: what was typed last, if Mail's server does not answer in time or Mail's own sign-in is over too; an attachment still uploading |
+| A form of the business system that was not saved | **Lost.** Its session is over, so the server takes nothing more, and a copy in the browser would stay for the next person |
+| A document in the office editor | Kept up to the last change that reached the document server, normally within a second |
+| A file in Drive's own text editor, a contact or calendar entry in Mail, details of a document in the documents, not saved | **Lost** |
+| A chat message not sent | Kept by the chat screen in this browser until the chat itself is signed out |
+| A file still uploading to Drive or Chat | **Lost**, as when the tab is closed |
+
+**Code:** `public/session.js` (`leaveAlone`, `endFrames`), `www/place_holder.html` (`__cloudKeep`, `finish`); Mail: `lib/cloud-session.ts` (`keepDrafts`); Drive and
+the documents: their own scripts ask nothing when they leave because of a sign-out elsewhere.
 
 ## The Desk's keys, the menu, the command box and links (P198, third build)
 

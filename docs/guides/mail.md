@@ -156,6 +156,9 @@ through sender-only service accounts. Every message is kept in an archive.
 - **Webmail in the Desk** (P180): a mail page that the Desk loads hidden (for the unread number) starts no sign-in;
   opening Mail reloads it and that page signs in, in its own frame with `prompt=none` (P198; overlay `lib/cloud-frame-sign-in.ts`, the login page and
   `auth/callback`). `login_required` leads back to the sign-in page and is told to the Desk.
+- **When the Desk leaves by itself** (P198, 29 December 2026): the Desk says `keep`, the composer saves its draft at once and Mail answers `kept`
+  (`keepDrafts` in `lib/cloud-session.ts`); the same before Mail leaves because of a sign-out in another window. Mail also tells the Desk which account
+  it is signed in as (`ready`, `account`). See `desk-portal.md`, "When the Desk leaves although nobody clicked".
 - **Webmail version** (P163): Bulwark 1.22.1 with our overlay; upstream's own guard replaced our sign-in loop guard.
 
 - **Links, not copies** (P17; owner, 4 December 2026; server side built 5 December 2026): every document goes as

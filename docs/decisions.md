@@ -14,11 +14,18 @@ discussion that led to a decision is not repeated here.
   the documents, and when the person comes back to one, at most every ten minutes. After a clear "nobody is signed in" it shows the bar it already had
   ("Your sign-in expired ..."), opens nothing over it, and leaves what is open as it is. No answer or an error is not that: no bar. Reload leads
   through the sign-in and back to the same application. Before: the browser's grey box, or another sign-in page.
+- **The sign-in service refuses the person** (a block, a pass that ended): the bar too, and Reload shows its sentence in the whole window. No answer is
+  remembered for a minute. **Reload** asks about unsaved work first.
+- **An application signed in as somebody else than the Desk:** the bar; its Reload signs out of everything.
+- **The Desk leaves although nobody clicked** (the session ended by itself or in another window): Mail saves the message being written, then the
+  applications are taken out and the window goes, with no "Leave site?" box. **Why:** that box could stand unseen and stop the whole Desk. **Cost:** an
+  unsaved form of the business system is lost; its session is over, so nothing can save it, and a copy would stay in a shared browser.
+- **No application may take the whole window away,** but for Admin's own pages.
 - **Alternatives:** allow the sign-in service in frames (any page could then show it inside itself); only Mail's own sign-in page, without the bar.
 - **Also:** Ctrl+Shift+U in Chat opens the file window of the paperclip; "Reply all" names nobody twice and never the person who writes; the checks
   after an update no longer ask for the internet relay of calls (taken out on 25 December 2026).
-- **Where:** guides `docs/guides/desk-portal.md` ("When a new sign-in is needed"), `docs/guides/mail.md`, `docs/guides/chat.md`; code
-  `www/place_holder.html` (`askSignIn`), `public/session.js`, `www/mail_signed_in.html`, `integrations/mail/overlay/lib/cloud-frame-sign-in.ts`,
+- **Where:** guides `docs/guides/desk-portal.md` ("When a new sign-in is needed", "When the Desk leaves although nobody clicked"), `docs/guides/mail.md`, `docs/guides/chat.md`; code
+  `www/place_holder.html` (`askSignIn`, `accountSaid`, `finish`), `public/session.js` (`leaveAlone`), `portal/own_accounts.py`, `www/mail_signed_in.html`, `integrations/mail/overlay/lib/cloud-frame-sign-in.ts`,
   `integrations/chat/web-module/index.js`; register WEBMAIL-1, WEBMAIL-9, CHAT-8, DRIVE-1.
 
 ### "Auto fit row height" shows the whole text of merged cells (owner, 29 December 2026, P198)

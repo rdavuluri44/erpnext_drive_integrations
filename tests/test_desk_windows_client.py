@@ -282,7 +282,7 @@ def render(apps, commands=(), name=None):
         page = inner.sub(lambda m: (m.group(2).split('{% else %}') + [''])[0 if m.group(1) in true else 1], page)
     data = {'portal_apps': apps, '(web_app or {})': {'downloads_check_seconds': 4, 'handover_max_mb': 100},
             '(file_tabs or {})': {'files_open_max': 4}, '(thinclient_sessions or {})': {'user': 'asha@example.net', 'csrf': 'c'},
-            '(locale or {})': {}, '(screen_name or {})': name or {}, '(shortcuts or [])': SHORTCUTS, '(desk_commands or [])': list(commands)}
+            '(locale or {})': {}, '(own_accounts or {})': {'mail': ['asha@example.net'], 'chat': ['asha.r'], 'drive': ['asha'], 'dms': ['asha']}, '(screen_name or {})': name or {}, '(shortcuts or [])': SHORTCUTS, '(desk_commands or [])': list(commands)}
     page = re.sub(r'\{\{ ([^{}]*(?:\{\}[^{}]*)?) \| tojson \}\}', lambda m: json.dumps(data[m.group(1)]), page)
     page = re.sub(r'\{\{ user_name \| e \}\}', 'Asha Rao', page)
     page = re.sub(r'\{\{.*?\}\}', '', page)
@@ -322,12 +322,18 @@ ANSWER_PAGE = (ROOT / 'erpnext_drive_integrations/www/mail_signed_in.html').read
 
 def silent(route, says, steps):
     """The sign-in service's answer to the Desk's hidden question (askSignIn). yes, no: it sends the frame on to our page; the picture that never
-    comes keeps this step from counting as loaded, as a real redirect does. blocked: a page that refuses to be framed."""
+    comes keeps this step from counting as loaded, as a real redirect does. refused: a page of its own that nobody can read, while it runs.
+    blocked: it can't be reached."""
     url = route.request.url
+    if url.endswith('/.well-known/openid-configuration'):
+        return route.abort() if says == 'blocked' else route.fulfill(status=503 if says == 'broken' else 200, content_type='application/json', body='{}',
+                                                                      headers={'Access-Control-Allow-Origin': '*'})
     if '/application/o/authorize/' not in url:
         return steps.append(route)
     if says == 'blocked':
         return route.abort()
+    if says in ('refused', 'broken'):
+        return route.fulfill(status=403, content_type='text/html', body='Refused.')
     answer = {'yes': 'code=' + 'c' * 32, 'no': 'error=login_required', 'other': 'error=server_error', 'strange': 'error=login_required&state=x'}[says]
     return route.fulfill(status=200, content_type='text/html', body='<script>location.replace("https://erp.example.com/mail-signed-in?%s&state="+'
                          'new URLSearchParams(location.search).get("state"))</script><img src="https://sso.example.com/never">' % answer)

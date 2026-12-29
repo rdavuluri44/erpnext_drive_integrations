@@ -70,10 +70,10 @@ function OAuthCallbackInner() {
     }
 
     // Ours (P198): the attempt this frame made by itself, and nobody is signed in at the sign-in service: back to the
-    // sign-in page with its button. Its loop guard (30 seconds) keeps it from trying again at once. The Desk is told: it shows
-    // its bar ("Your sign-in expired ...") when Mail is in front.
+    // sign-in page with its button. Its loop guard (30 seconds) keeps it from trying again at once. The Desk is told only when
+    // nobody is signed in: it shows its bar ("Your sign-in expired ...") when Mail is in front.
     if (needsPerson(errorParam)) {
-      window.parent.postMessage({ source: 'cloud-auth', type: 'login_required' }, 'https://erp.example.com');
+      if (errorParam === 'login_required') window.parent.postMessage({ source: 'cloud-auth', type: 'login_required' }, 'https://erp.example.com');
       router.replace(toRouterPath(`${getPathPrefix(params.locale as string)}/${params.locale}/login`));
       return;
     }

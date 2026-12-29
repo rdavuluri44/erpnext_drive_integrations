@@ -912,6 +912,7 @@ function LoginPageContent() {
           window.location.href = silent;
           return;
         }
+        if (byItself) { setOauthLoading(false); return; }
         sessionStorage.setItem('cloud_return_portal', '1');
         window.parent.postMessage({source:'cloud-auth',type:'authorize',url:authorize_url}, 'https://erp.example.com');
         return;

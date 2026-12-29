@@ -150,9 +150,9 @@ class UniversalSearchAndNotifications(unittest.TestCase):
 
     def test_an_application_loaded_in_the_background_never_takes_the_person_away(self):
         # 28 November 2026, on the test site: searching loaded Mail hidden, Mail asked to sign in, and the Desk
-        # left for the sign-in page. Mail's sign-in is honoured only while Mail is the application shown; since P180
-        # a hidden page's request is held until the person opens Mail (dropping it left Mail on its sign-in button).
-        self.assertIn("e.data.type==='authorize'){if([...frames.values()].find(f=>f.contentWindow===e.source)?.hidden){mailAsked=e.data.url;return;}", SCRIPT)
+        # left for the sign-in page. Mail's sign-in is honoured only while Mail is the application shown; since 29 December
+        # 2026 Mail signs in inside its own frame, so what it asks for here is always a press on its button.
+        self.assertIn("if(idOf(e.source)==='mail'&&!frames.get('mail').hidden)signInMail(e.data.url);return;}", SCRIPT)
 
     def test_a_result_opens_only_a_path_of_that_application(self):
         self.assertIn(r"/^\/(?!\/)[^\s\\]*$/.test(path)", SCRIPT)

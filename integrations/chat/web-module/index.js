@@ -403,15 +403,15 @@ window.addEventListener('keydown', (event) => {
 }, true);
 
 // Ctrl+Shift+U, "Attach a file": Element lists the key and sends its action `upload_file`, but no part of it listens (1.12.36). So the
-// key presses the message box's own paperclip. That button is there only in an open room where the person may write; without it, or
-// behind a dialog, the key does nothing.
+// key does what the paperclip does: it opens the file field of the room's message box. Where the person may not write there is nothing
+// to type in; then, without an open room, or behind a dialog, the key does nothing.
 window.addEventListener('keydown', (event) => {
     if (event.code !== 'KeyU' || !event.shiftKey || event.altKey || event.ctrlKey === event.metaKey) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     if (event.repeat || document.querySelector('.mx_Dialog_wrapper')) return;
-    const clip = document.querySelector('.mx_RoomView .mx_MessageComposer button[aria-label="Attachment"]');
-    if (clip && !clip.disabled && clip.getAttribute('aria-disabled') !== 'true') clip.click();
+    if (!document.querySelector('.mx_RoomView .mx_MessageComposer [contenteditable="true"]')) return;
+    document.querySelector('.mx_RoomView .mx_MessageComposer ~ input[type="file"]')?.click();
 }, true);
 
 // The Desk's mode and font size, as Element's own settings on this device.
@@ -545,6 +545,9 @@ function narrow() {
     }
 }
 
+// Who is signed in here, without the server's part: the Desk compares it with its own person.
+const chatName = (id) => String(id || '').replace(/^@/, '').split(':')[0];
+
 function start() {
     const style = document.createElement('style');
     style.id = 'uf-chat-style';
@@ -572,13 +575,13 @@ function start() {
             cli.on('sync', (state) => {
                 if (!ready && (state === 'PREPARED' || state === 'SYNCING')) {
                     ready = true;
-                    tell({ type: 'ready', signedIn: true });
+                    tell({ type: 'ready', signedIn: true, account: chatName(cli.getUserId()) });
                 }
                 schedule();
             });
             if (cli.isInitialSyncComplete && cli.isInitialSyncComplete() && !ready) {
                 ready = true;
-                tell({ type: 'ready', signedIn: true });
+                tell({ type: 'ready', signedIn: true, account: chatName(cli.getUserId()) });
             }
             schedule();
         }

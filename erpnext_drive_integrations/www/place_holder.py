@@ -99,6 +99,7 @@ def get_context(context):
     # P189: each application only for the roles the admin named in Desk App Access (no row: everyone).
     from erpnext_drive_integrations.portal import app_access
     context.portal_apps = app_access.visible(apps)
+    boxes = None
     # P294: a person the ERP knows has no mailbox gets "You don't have a mailbox yet. Ask your administrator." in Mail
     # instead of webmail (whose sign-in would end on the sign-in service's error page). Not known: webmail as before.
     if any(app.get('id') == 'mail' for app in context.portal_apps):
@@ -110,6 +111,10 @@ def get_context(context):
             frappe.log_error(title='The Desk could not tell whether this person has a mailbox')
             boxes = None
         context.portal_apps = no_mailbox.apply(context.portal_apps, boxes)
+    # P198 (29 December 2026): the names this person has in the other applications; the Desk compares them with the account an
+    # application says it is signed in as. Not known: left out, and nothing is compared.
+    from erpnext_drive_integrations.portal import own_accounts
+    context.own_accounts = own_accounts.of(frappe.session.user, boxes)
     # P198, third build: the administrators' own commands for the command box (page "Commands"), only those of this
     # person's roles and applications. Without them the Desk still opens (before migrate, or when they cannot be read).
     from erpnext_drive_integrations.portal import commands as desk_commands

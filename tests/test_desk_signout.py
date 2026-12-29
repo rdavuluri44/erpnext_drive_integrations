@@ -105,15 +105,15 @@ class ApplicationSide(unittest.TestCase):
         self.assertEqual(DMS.count("if(window.self!==window.top)void leave(true);else location.assign('https://erp.example.com/');"), 2)
         self.assertIn("pngx-document-detail form.ng-dirty", DMS)
         middleware = (ROOT / "integrations/dms/cloud_session/middleware.py").read_text(encoding="utf-8")
-        self.assertIn("/cloud-session.js?v=20261228-keys", middleware)
+        self.assertIn("/cloud-session.js?v=20261229-account", middleware)
 
     def test_a_changed_script_gets_a_new_version_mark(self):
         # Browsers keep these scripts by their address: a changed script under the old mark reaches nobody who was here before.
         # Failed? Give the script a new mark (all places), then write its new mark and fingerprint here.
         for path, mark, fingerprint, places in (
-            ("erpnext_drive_integrations/public/session.js", "20261229-signin", "b5e5161541a7419f",
+            ("erpnext_drive_integrations/public/session.js", "20261229-signin", "6a22d05a067b1b00",
              {"erpnext_drive_integrations/portal/hooks.py": 2, "erpnext_drive_integrations/portal/sso.py": 1}),
-            ("integrations/dms/cloud_session/session.js", "20261228-keys", "5ca33efe054ab5c1",
+            ("integrations/dms/cloud_session/session.js", "20261229-account", "82a1b3a1a74f18f9",
              {"integrations/dms/cloud_session/middleware.py": 1}),
         ):
             with self.subTest(path):

@@ -202,6 +202,23 @@ function deskPaint(css){try{if(!deskSheet){deskSheet=new CSSStyleSheet({media:'s
     tellReady();
   }
   let busy = false, checking = false;
+  // P198 (29 December 2026): the whole page leaves although nobody clicked: the sign-in is over, or was ended in another window. A
+  // page inside it with unsaved work would raise the browser's own "Leave site?" box, which can stand where nobody sees it, and
+  // everything waits for its answer. So this page asks nothing, and the pages inside it are taken out first, which asks nothing either.
+  let leavingAlone = false;
+  addEventListener('beforeunload', e => { if (leavingAlone) e.stopImmediatePropagation(); }, true);
+  const endFrames = window.__cloudEndFrames = () => { leavingAlone = true; for (const f of document.querySelectorAll('iframe')) f.remove(); };
+  // Before that the Desk lets Mail save a message somebody is writing (__cloudKeep, at most 1.5 seconds). Should this page still be here
+  // after 10 seconds, the check below runs again.
+  const leaveAlone = window.__cloudLeaveAlone = async (to, wipe) => {
+    leavingAlone = true;
+    document.documentElement.style.visibility = 'hidden';
+    setTimeout(() => { busy = false; }, 10000);
+    try { await window.__cloudKeep?.(); } catch (_) { /* what could not be saved is lost */ }
+    endFrames();
+    if (wipe) { document.body?.replaceChildren(); sessionStorage.clear(); localStorage.clear(); }
+    location.replace(to);
+  };
   // Bounded requests: a stalled connection (for example after computer sleep)
   // must not leave checks waiting forever or piling up.
   const timedFetch = (url, options = {}, ms = 8000) => {
@@ -235,8 +252,8 @@ function deskPaint(css){try{if(!deskSheet){deskSheet=new CSSStyleSheet({media:'s
     // new logout cookie must not send it to /signed-out: that would cancel the sign-in service's sign-out page
     // before it ends the session, and the next sign-in would go straight in without a passkey.
     if (busy || window.__cloudSigningOut || location.pathname.includes('finish_logout')) return;
-    if (pending()) { busy = true; signedOut(); if (window.self !== window.top) { window.parent.postMessage({source:'cloud-session',type:'logout'},'https://erp.example.com'); } else location.replace(finish); return; }
-    if (changed()) { busy = true; signedOut(); document.body?.replaceChildren(); sessionStorage.clear(); localStorage.clear(); location.replace('/signed-out'); return; }
+    if (pending()) { busy = true; signedOut(); if (window.self !== window.top) { window.parent.postMessage({source:'cloud-session',type:'logout'},'https://erp.example.com'); setTimeout(() => { busy = false; }, 10000); } else await leaveAlone(finish); return; }
+    if (changed()) { busy = true; signedOut(); await leaveAlone('/signed-out', true); return; }
     // A test data restore deliberately replaces ERP sessions. Keep its
     // progress-only home visible until it can renew through normal SSO.
     // Explicit logout signals above still take precedence; server permissions
@@ -260,7 +277,7 @@ function deskPaint(css){try{if(!deskSheet){deskSheet=new CSSStyleSheet({media:'s
         // thin client's Work session as it goes (www/place_holder.html, pagehide). /signed-out leads to the website,
         // or, for a computer signed out by a newer sign-in elsewhere, to the sign-in page with the agreed line.
         window.__cloudSessionEnded = true;
-        location.replace('/signed-out');
+        await leaveAlone('/signed-out');
       }
     } catch (_) { /* Never treat a failed check as authentication. */ }
     finally { checking = false; }
@@ -311,7 +328,8 @@ function deskPaint(css){try{if(!deskSheet){deskSheet=new CSSStyleSheet({media:'s
     const button = document.createElement('button');
     button.type = 'button'; button.textContent = 'Reload';
     button.style.cssText = 'flex:none;padding:4px 12px;border:0;border-radius:6px;background:#fff;color:#1f2937;font:inherit;font-weight:600;cursor:pointer';
-    button.onclick = () => { if (signInAgain) signInAgain(); else location.reload(); };
+    // The Desk asks its applications about unsaved work first (__cloudMayReload).
+    button.onclick = async () => { if (window.__cloudMayReload && !(await window.__cloudMayReload())) return; if (signInAgain) signInAgain(); else location.reload(); };
     notice.append(text, button);
     document.body.append(notice);
   };

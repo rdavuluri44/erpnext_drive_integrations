@@ -38,21 +38,21 @@ class Module(unittest.TestCase):
         self.assertEqual(set(re.findall(r'https?://[^\'"\s)]+', MODULE)), {'https://erp.example.com'},
                          'the module talks to nothing else')
 
-    def test_the_key_of_attach_a_file_presses_the_paperclip(self):
+    def test_the_key_of_attach_a_file_opens_the_file_window(self):
         # Element 1.12.36 lists Ctrl+Shift+U and sends `upload_file`, and nothing in it listens. Seen in the real chat screen on 29 December 2026.
         node = shutil.which('node')
         if not node:
             self.skipTest('needs Node.js')
         part = MODULE[MODULE.index('// Ctrl+Shift+U, "Attach a file"'):MODULE.index("// The Desk's mode and font size, as")]
-        script = '''const assert=require('node:assert/strict');let hear,clicks=0,clip={disabled:false,getAttribute:()=>null,click(){clicks++}},box=null;
+        script = '''const assert=require('node:assert/strict');let hear,clicks=0,clip={click(){clicks++}},write={},box=null;
 const window={addEventListener:(t,f,c)=>{assert.deepEqual([t,c],['keydown',true]);hear=f;}};
-const document={querySelector:q=>q==='.mx_Dialog_wrapper'?box:q==='.mx_RoomView .mx_MessageComposer button[aria-label="Attachment"]'?clip:assert.fail(q)};
+const document={querySelector:q=>q==='.mx_Dialog_wrapper'?box:q==='.mx_RoomView .mx_MessageComposer [contenteditable="true"]'?write:q==='.mx_RoomView .mx_MessageComposer ~ input[type="file"]'?clip:assert.fail(q)};
 ''' + part + '''
 const press=(o={})=>{clicks=0;let stopped=0;hear({code:'KeyU',shiftKey:true,ctrlKey:true,metaKey:false,altKey:false,repeat:false,preventDefault(){stopped++},stopImmediatePropagation(){},...o});return [clicks,stopped];};
 assert.deepEqual(press(),[1,1]);assert.deepEqual(press({ctrlKey:false,metaKey:true}),[1,1]);assert.deepEqual(press({repeat:true}),[0,1]);
 for(const o of[{shiftKey:false},{altKey:true},{ctrlKey:false},{code:'KeyI'}])assert.deepEqual(press(o),[0,0]);
-box={};assert.deepEqual(press(),[0,1]);box=null;clip.disabled=true;assert.deepEqual(press(),[0,1]);
-clip=null;assert.deepEqual(press(),[0,1],'no room open, or one where the person may not write');'''
+box={};assert.deepEqual(press(),[0,1]);box=null;write=null;assert.deepEqual(press(),[0,1],'the person may not write there');
+clip=null;assert.deepEqual(press(),[0,1],'no room open');'''
         done = subprocess.run([node, '-e', script], capture_output=True, text=True, timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr[-800:])
 

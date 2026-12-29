@@ -1917,11 +1917,11 @@ clean upload 200, the EICAR test file 400).
   (`web`, mount `chat_web_1`). No file of Element's is replaced. The module reads Element's own objects that
   Element publishes for debugging (`window.mxMatrixClientPeg`, `mxSettingsStore`, `mxDispatcher`), Element's
   class names (`mx_SpacePanel`, `mx_LeftPanel_roomListContainer` and the others in the module's style), Element's
-  Ctrl+K shortcut for its search window, the message box's paperclip (`.mx_MessageComposer button[aria-label="Attachment"]`), the settings `baseFontSizeV2`, `theme` and
+  Ctrl+K shortcut for its search window, the room's file field beside its message box (`.mx_MessageComposer ~ input[type="file"]`), the settings `baseFontSizeV2`, `theme` and
   `use_system_theme`, and the translation keys `composer|placeholder`, `composer|placeholder_reply`,
   `composer|placeholder_thread`.
-- **Ctrl+Shift+U (P198):** Element 1.12.36 lists this key as "Upload a file" and sends `upload_file`, but nothing in it listens. The module presses the
-  paperclip. **Upgrade: re-check** the key; **silent** if the button's name changes. Retire once Element's key works.
+- **Ctrl+Shift+U (P198):** Element 1.12.36 lists this key as "Upload a file" and sends `upload_file`, but nothing in it listens. The module opens the
+  paperclip's file field, whatever Element's language. **Upgrade: re-check** the key; **silent** if that field moves. Retire once Element's key works.
 - **The Desk's tabs (P369):** the module shows one project or one room and tells the Desk the projects, rooms and unread counts. It goes to a room by Element's own
   address (`#/room/…`) and leaves drafts and a running call to Element. Element folds the left pane while a call is open and unfolds it afterwards. **Upgrade: re-check** with
   `integrations/chat/tabs-test/trial.py` (passed on 1.12.36 and 1.12.38 on 28 December 2026, with a stand-in chat server).
@@ -3971,6 +3971,9 @@ Made against: commit `c843a4a` (1.22.1, re-applied 2 December 2026, P163), `inte
   relatives) back to the sign-in page and tells the Desk. In a frame the button goes to the Desk, which takes the whole window. Files: `lib/cloud-frame-sign-in.ts`,
   the login page, `auth/callback`. Relies on authentik answering `prompt=none` with a redirect, never a page. **Upgrade (also authentik's): re-check** that
   the first opening of Mail leaves the Desk's page as it is. Test: `tests/test_desk_sign_in_ended.py`.
+- **The message being written is saved when the Desk leaves by itself (P198, 29 December 2026; made against 1.22.1):** the composer hears `cloud:keep`
+  (`keepDrafts` in `lib/cloud-session.ts`) and saves its draft with upstream's own `saveDraft`. **Upgrade: re-apply** with the file; **re-check**: write,
+  end the sign-in, sign in again: the text is in Drafts.
 - **How:** `integrations/mail/overlay/`, applied by `tools/prepare_mail.py`, which also
   packs the matching source for the AGPL (readable for the web server whatever the umask of the build).
 - **Upgrade:** **re-apply** by a three-way merge of each file against the new commit:
