@@ -33,8 +33,8 @@ discussion that led to a decision is not repeated here.
 
 - **What:** neither the file, its name nor our own address of it leaves the thread, also not in a copied text, a quote or an edit. The
   thread is told that nothing was sent. Links made for outsiders still go out.
-- **Why:** files in Chat are links into Drive now, and the bot passed that text on as it stood. **Where:** `outside_chat/rules.py`,
-  `docs/guides/outside-communication.md`, `docs/sop/outside-communication.md`.
+- **Why:** files in Chat are links into Drive now, and the bot passed that text on as it stood.
+- **Where:** `docs/guides/outside-communication.md`, `docs/sop/outside-communication.md`; `outside_chat/rules.py`.
 
 ### A file in Chat on a computer looks like the file: Chat's side of the file cards (owner, 29 December 2026; P181, P182)
 
@@ -548,6 +548,7 @@ owner, 29 December 2026.
 - One chat page and one mail page run, whatever the number of tabs. The same on the thin client, the Windows client and in a browser. An outside reader has none of it.
 - **Known limits:** the ERP's links are found by Frappe's own class names (in the register of our changes, for every upgrade); a site's room that somebody put by hand into another space is taken off that space by the next run; a change of the tabs is lost if the page closes before the server has taken it.
 - **Not tested yet:** a real thin client, a real chat server and a real ERP together.
+- **Where:** `docs/guides/desk-portal.md`, "Tabs in the business system, Chat and Mail".
 
 ### Jobs every minute, no advertisement in our mails, the webmail's source readable (28 December 2026, P198, P398)
 
