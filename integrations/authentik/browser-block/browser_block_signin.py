@@ -1033,6 +1033,19 @@ def _opens_without_a_sign_in(profile):
     return out
 
 
+def _chat_not_reached(profile):
+    """[] when chat's sign-in service answers here, at the address and ID of the profile. It is sent something that is no logout
+    token, which it refuses (400) and which ends nothing; a wrong ID is 404. Not a problem for apply: it may be down just now."""
+    if not profile['chat']:
+        return []
+    try:
+        from authentik.lib.utils.http import get_http_session
+        answer = get_http_session().post(profile['chat']['logout_uri'], data={'logout_token': 'check'}, timeout=5, allow_redirects=False).status_code
+    except Exception as error:
+        answer = type(error).__name__
+    return [] if answer == 400 else [f'chat: its sign-in service does not answer from here as it should ({answer}, not 400): nothing could end chat']
+
+
 def _policy_cache_seconds():
     from authentik.lib.config import CONFIG
     return CONFIG.get_int('cache.timeout_policies')
@@ -1053,14 +1066,15 @@ def _flow_binding_ok(policy, flow):
 def plan(profile):
     profile = checked(profile)
     problems, changes = _look(profile)
-    return {'problems': problems, 'changes': changes, 'stay_signed_in': _keeps_its_own_session(profile), 'no_sign_in': _opens_without_a_sign_in(profile)}
+    return {'problems': problems, 'changes': changes, 'stay_signed_in': _keeps_its_own_session(profile), 'no_sign_in': _opens_without_a_sign_in(profile),
+            'chat': _chat_not_reached(profile)}
 
 
 def check(profile):
     """[] when everything is in place. Run it after every change of a flow, a provider or authentik's version."""
     profile = checked(profile)
     problems, changes = _look(profile)
-    return problems + changes + _keeps_its_own_session(profile) + _opens_without_a_sign_in(profile)
+    return problems + changes + _keeps_its_own_session(profile) + _opens_without_a_sign_in(profile) + _chat_not_reached(profile)
 
 
 # ---------- changing it ----------

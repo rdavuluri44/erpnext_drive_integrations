@@ -170,6 +170,8 @@ class Authentik(unittest.TestCase):
         def post(url, data, timeout, allow_redirects):
             if self.chat_says is None:
                 raise OSError('down')
+            if data['logout_token'] == 'check':
+                return types.SimpleNamespace(status_code=400 if self.chat_says == 200 else self.chat_says)
             self.chat.append((url, *data['logout_token']))
             return types.SimpleNamespace(status_code=self.chat_says)
         put = {
@@ -1092,6 +1094,14 @@ class TheTool(Authentik):
         chat.redirect_uris = ['https://chat-auth.example.com/upstream/callback/01KBCHATSS0PR0V1DERAAAAAAA']
         self.assertIn('chat is false, but chat returns to a chat sign-in service', bb.plan({**PROFILE, 'chat': False})['problems'])
         self.assertEqual(bb.plan(PROFILE)['problems'], [])
+
+    def test_the_check_says_when_chat_cannot_be_told(self):
+        bb.apply(PROFILE, self.receipt)
+        for says, answer in ((None, 'OSError'), (404, '404'), (502, '502')):
+            self.chat_says = says
+            self.assertEqual(bb.check(PROFILE), [f'chat: its sign-in service does not answer from here as it should ({answer}, not 400): nothing could end chat'])
+            self.assertEqual(bb.plan(PROFILE)['problems'], [], 'it may be down just now')
+        self.assertEqual((bb.plan({**PROFILE, 'chat': False})['chat'], self.chat), ([], []))
 
     def test_it_stops_before_anything_changes(self):
         for says, over in (('client id', {'erp_clients': ['erp', 'typo']}), ('client id', {'app_returns': {'typo': [MAIL_RETURN]}}), ('not the one', {'expect_base_url': 'https://other.example.com'}), ('no group', {'caller_group': 'Nobody'})):

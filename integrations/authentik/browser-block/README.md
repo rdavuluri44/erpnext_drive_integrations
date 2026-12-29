@@ -93,6 +93,8 @@ says. A new passkey by an invitation, or by `first-admin.sh`, is made; only the 
 7. **Optional, only when the owner wants it:** `end_old_chats(profile)` ends every person's chat sign-ins once, the phones' too, so everybody signs in to chat again. Then "end all other sessions" can say
    "done" at once instead of after 90 days. It answers whose chat did not answer: run it again until the list is empty. Nothing runs it by itself.
 
+`plan` and `check` also ask chat's sign-in service whether it answers from here (`chat`; it ends nothing): on a server where that name leads elsewhere, chat would never be told.
+
 Run `check` again after every change of a flow, an application or authentik's version (register: AUTHENTIK-23).
 
 ## The way back
