@@ -145,9 +145,10 @@ def raised_for_someone(doc, user):
             and _employee_user(doc.get('employee')) != user)
 
 
-def _actions(doc, user):
+def _actions(doc, user, read=None):
     """The workflow's actions this person may take now, in the workflow's order; none on their own document. An action towards
-    the approval is left out when they are not shown every amount they would sign for (`_unsigned`); a reject stays."""
+    the approval is left out when they are not shown every amount they would sign for (`_unsigned`); a reject stays. `read`: `_amount`'s answer,
+    when the caller has it."""
     if _own(doc, user):
         return []
     moves = {}
@@ -155,7 +156,7 @@ def _actions(doc, user):
         if transition.get('action'):
             moves.setdefault(transition.get('action'), []).append(transition)
     forward = [action for action in moves if _forward(doc, moves[action])]
-    problem = _unsigned(doc) if forward else None
+    problem = _unsigned(doc, read) if forward else None
     if problem and problem[1]:
         _tell_unread(doc.doctype)
     return [action for action in moves if not (problem and action in forward)]
@@ -166,10 +167,10 @@ def _forward(doc, moves):
     return bool(workflow) and rules.moves_forward(moves, workflow.get('transitions'), workflow.get('states'))
 
 
-def _unsigned(doc):
+def _unsigned(doc, read=None):
     """Why this person cannot sign for the amounts of this document, as (sentence, whether their rights are the reason), or None
     when they are shown every one: the document's own amount with its currency, and each of `rules.amounts_shown`."""
-    amount, currency, money = _amount(doc)
+    amount, currency, money = read or _amount(doc)
     shown = rules.amounts_shown(doc.doctype, doc.get) if doc.doctype in rules.BOTH_AMOUNTS else ()
     hidden = any(doc.meta.get_field(name) and not _may_read_field(doc, name) for name in shown)
     if not hidden and (not money or (amount is not None and currency is not None)):
@@ -393,10 +394,10 @@ def _both_amounts(doc):
 
 def view(doc, user):
     """What the app's screen shows for one approval, as the person may see it now."""
-    actions = _actions(doc, user)
+    amount, currency, money = read = _amount(doc)
+    actions = _actions(doc, user, read)
     waiting = _waiting(doc.doctype, doc.name)
     mine = [row.get('waiting_since') for row in waiting if row.get('user') == user]
-    amount, currency, money = _amount(doc)
     facts = _both_amounts(doc)
     return {
         **({'facts': facts} if facts else {}),
@@ -542,7 +543,7 @@ def decide(doctype, name, action, version, state=None):
         if problem[1]:
             _tell_unread(doctype)
         _refuse(problem[0], 'amount_missing', frappe.PermissionError)
-    if action not in _actions(doc, user):
+    if not moves:
         _refuse(_('You cannot take this action on this document now.'), 'not_allowed', frappe.PermissionError)
     from frappe.model.workflow import apply_workflow
     try:

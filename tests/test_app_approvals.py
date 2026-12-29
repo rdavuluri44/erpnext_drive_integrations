@@ -801,6 +801,8 @@ class Deciding(unittest.TestCase):
         more = [('From advance', '980.40'), ('To be paid', '0.00')]
         self.assertEqual((said(), paper()), (('980.40', both + more), dict(both + more)))
         with unittest.mock.patch.object(Doc, 'hidden', {'grand_total'}):
+            self.assertNotIn('Approve', api.approval('Expense Claim', 'EXP-1')['actions'], 'what is to be paid is not shown')
+            claim.update(total_advance_amount='200', grand_total='780.4')
             self.assertIsNone(api.approval('Expense Claim', 'EXP-1')['amount'], 'never another amount in its place')
 
     def test_who_is_not_shown_an_amount_cannot_sign_for_it(self):
