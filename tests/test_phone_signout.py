@@ -530,6 +530,26 @@ class AtTheSignInService(Case):
         self.answers = [None]
         self.assertFalse(phone_signout.end_everything('pm@x'), 'not reached')
 
+    def test_everything_says_what_is_left(self):
+        for answers, said, left in (([True], 'done', []), ([False], 'open', ['all']), ([None], None, ['all']), ([404], 'absent', [])):
+            with self.subTest(answers):
+                self.answers = list(answers)
+                self.assertEqual(phone_signout.end_all('pm@x'), said)
+                self.assertEqual([r['sessions'] for r in phone_signout._ends('SELECT sessions FROM signin_ends')], left)
+                self.assertEqual(self.left(later=60), [], 'asked again')
+
+    def test_after_a_day_an_unfinished_everything_is_told_once_without_a_name(self):
+        from erpnext_drive_integrations.custom_hr import app_settings
+        self.answers = [None] * 2
+        with mock.patch.object(app_settings, 'alert') as alert:
+            phone_signout.end_all('pm@x')
+            phone_signout._remember('pm@x', UUIDS['a'])
+            self.assertEqual(self.left(later=86400 + 60), [])
+            self.assertEqual(self.left(later=86400 + 120), [])
+        (args, kwargs), = [(c.args, c.kwargs) for c in alert.call_args_list]
+        self.assertEqual((args[1:], kwargs), (phone_signout.NOT_FINISHED, {'severity': 'critical'}))
+        self.assertNotIn('pm@x', str(args))
+
     def test_all_but_the_phone(self):
         for answers, done, left in (([True], True, []), ([False], False, ['others']), ([None], False, ['others']), ([404], False, [])):
             with self.subTest(answers):

@@ -236,6 +236,11 @@ reason, never for oneself. The phone first asks who blocked the person, when and
 - The command on the server (`let_in_again`) stays for when no administrator has a working key phone, and for a suspended key without a
   mark. It does the same by the same code; `key_not_known` says that the sign-in service did not answer.
 
+**Chat is a step of its own** (29 December 2026). A block ends every session of the person the same way: the business system's at once, Drive and
+mail within the life of their access token, chat through its own sign-in service. The answer names chat by itself (`chat`: `done`,
+`nothing_to_do` on a site without chat, `failed`, `not_set_up`), and `code` is `done` only when all of it is. The person's phones also get no
+more alerts: their records are deleted, and a phone registers again at its next sign-in. An unblock brings back no earlier sign-in.
+
 **Code.** `custom_hr/admin_tools.py` (`block_person`, `face_phone_list`, `blocked_tablets`, `request_trace`, `block_state`, `unblock_person`; on the server only `let_in_again` and
 `earlier_blocks`; `UNBLOCK_TEXTS` holds the sentences of the rare answers, agreed by the owner on 29 December 2026), `custom_hr/presence.py` (`held_by_mark`, `decide_incident`), the record type `Key Mark`,
 `custom_hr/signin_service.py` (`blocked_tablets`, reading `attributes.app_keys_tablet_blocked`: `since`, `reason`),

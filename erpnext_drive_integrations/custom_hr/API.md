@@ -3492,7 +3492,7 @@ not away). The owner's own calls do not hang on them, so nobody can lock the own
 | Administrators | `administrators_list` (GET) | | `items` (`user`, `full_name`, `own`, `administrator`, `owner`, `enabled`, `paused`, `paused_at`, `paused_by_name`, `paused_reason`, `may_remove`, `may_lift`, `may_pause`), `count`, `may_add`, `may_leave` |
 | The owner adds or removes one | `administrator_add`, `administrator_remove` | `user` | `code`, `user`; remove also `owner_is_administrator` |
 | Step down | `administrator_leave` (approval) | | `code`, `owner_is_administrator` |
-| Emergency pause | `administrator_pause` (approval) | `user`, `reason` (5 to 1,000 characters) | as `person_block`, with `paused` |
+| Emergency pause | `administrator_pause` (approval) | `user`, `reason` (5 to 1,000 characters) | as `person_block` (also the step `chat`), with `paused` |
 | The owner lifts it | `administrator_lift` | `user` | `code`, `user`. After `signin_service_error` the owner's decision is stored all the same: the person stays paused for now, and the lift finishes by itself once the sign-in service answers. An app must not say "nothing was changed" for this answer |
 
 ### Getting ownership back
@@ -4061,8 +4061,11 @@ sign-in never counts; others `not_allowed`). Lists are capped at 500. No names g
 
 Takes `user`, `reason` (5 to 1,000 characters) and `request_id`. Also needs the day's check-in, as every approval.
 Answers `code` (`done`, or `partly` when a step failed), `user` and `steps`: `face_phones` (`outcome`, `phones`,
-and `failed` names when some phone was not revoked), `phone_key` and `sessions` (`outcome`, and for sessions
-`ended_here`). `outcome` is `done`, `nothing_to_do` or `failed`; a failed step carries `code`
+and `failed` names when some phone was not revoked), `phone_key`, `sessions` (`outcome`, and for sessions
+`ended_here`) and `chat` (`outcome`; 29 December 2026). `outcome` is `done`, `nothing_to_do` or `failed`, for `chat` also
+`not_set_up` (the sign-in service has not been told how to end chat here); a site without chat answers `nothing_to_do`. `code` is
+`partly` for `not_set_up` too. Mail ends with `phone_key` and `sessions`. A failed `chat` carries `chat_not_ended` (the server goes on
+asking for a day) or `signin_service_error`. An app that does not know a step passes over it and goes by `code`. A failed step carries `code`
 (`face_phone_not_revoked`, `signin_service_error`, `mark_not_kept`: the key is suspended, but the block's mark was not written, so block again; `send_token_not_ended`: the person's send-only token is still live).
 The step `phone_key` also writes the block's own mark (`Key Mark`: who, when, why), first, and it stays when the sign-in service fails (28 December 2026).
 `ended_here` is false while a send-only token is live, whatever the code. One failing step never stops the others.

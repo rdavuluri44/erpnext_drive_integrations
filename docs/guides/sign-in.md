@@ -142,7 +142,8 @@ server ended it, the person's thin-client, Windows-client and browser sessions e
 - **Somebody let back in** (a suspension or pause lifted, an account switched on): an "end everything" that is not finished goes on, so nothing of before stays open. It spares every sign-in made
   since, by its time.
 - **For 90 days after the set-up** "end all other sessions" says it is not done (`other_apps`), because a chat sign-in from before the sign-in service remembered them may still be open; it is asked again
-  for a day and then written in the error log. The operator can shorten this (`end_old_chats`, optional, `integrations/authentik/browser-block/README.md`).
+  for a day and then written in the error log.
+  When it was "end all sessions" that did not finish within the day, the admin gets a critical alert too (without a name; 29 December 2026). The operator can shorten this (`end_old_chats`, optional, `integrations/authentik/browser-block/README.md`).
 - The phone's own question at the sign-out, a tablet's, and a phone without signal are the phone app's side and not agreed yet.
 
 **The browser can be closed for everybody** (owner, 27 December 2026, P198; built and **off**; not tried with a real sign-in service yet): "browser is off the moment [our

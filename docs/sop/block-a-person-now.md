@@ -1,6 +1,6 @@
 # Block a person now, from the admin's phone
 
-**Status:** applies when the phone app's screen is released (server calls built, owner's go 6 December 2026) · **Owner of this SOP:** admin · **Last reviewed:** 28 December 2026
+**Status:** applies when the phone app's screen is released (server calls built, owner's go 6 December 2026) · **Owner of this SOP:** admin · **Last reviewed:** 29 December 2026
 
 The rules are in the guide [device and presence](../guides/device-and-presence.md), section "Block a person now".
 
@@ -31,10 +31,12 @@ When a phone is lost or stolen, a person is suspected of misuse, or a leaver mus
 
 1. Open the person in the admin screens (the lists of face phones, blocked tablets and sign-ups help find them).
 2. Press "Block now", write the reason (5 to 1,000 characters; who, when and why is kept) and confirm.
-3. Read the answer: each of the three steps (face phones, phone key, sessions) shows **done**, **nothing to do** or
-   **failed** with a code. For every **failed** step, finish it by hand: remove the face phone in the Desk (Field Face
-   Phone), suspend the key or end the sessions at the sign-in service. The sessions step also ends Drive, mail and chat
-   (P198); when it **failed** because the sign-in service or chat did not answer, the system goes on asking for a day. The admin also gets a critical alert when a
+3. Read the answer: each step (face phones, phone key, sessions, chat) shows **done**, **nothing to do** or
+   **failed** with a code, chat also **not set up**. For every **failed** step, finish it by hand: remove the face phone in the Desk (Field Face
+   Phone), suspend the key or end the sessions at the sign-in service. The sessions step also ends Drive and mail
+   (P198), within the life of their access token (5 minutes). When sessions or chat **failed** because the sign-in service or chat did not answer, the system goes on
+   asking for a day, and then alerts the admin again. **Not set up** for chat: the operator ends the person's chat by hand and finishes the set-up
+   (`integrations/authentik/browser-block/README.md`). The admin also gets a critical alert when a
    step failed. When it says "Not done: this person's phone may still send waiting work. Block the person again.", do
    just that: a send-only token is left (point 5), and the sign-in service cannot end it.
    When the step phone key **failed** with `mark_not_kept`, the key is suspended, but the block's own mark is missing: block the person again. The alert says "Block not finished. Block again."

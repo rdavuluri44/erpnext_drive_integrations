@@ -358,7 +358,7 @@ class OwnerSite(gates.Site):
                 mock.patch.object(signin_service, 'phone_public_key', side_effect=self.key),
                 mock.patch.object(signin_service, 'suspension', side_effect=self.key_locked),
                 mock.patch.object(signin_service, 'end_other_sessions', side_effect=lambda u, r: self.calls.append(('end_other', u))),
-                mock.patch.object(phone_signout, 'end_everything', return_value=True),
+                mock.patch.object(phone_signout, 'end_all', return_value='done'),
                 mock.patch.object(admin_tools, '_send_token_left', return_value=False),
                 mock.patch.object(owner_rules, 'is_common', side_effect=lambda text, names=(): 'password' in text.lower()),
                 mock.patch.object(owner_rules, 'SCRYPT', {'n': 2 ** 4, 'r': 8, 'p': 1}),

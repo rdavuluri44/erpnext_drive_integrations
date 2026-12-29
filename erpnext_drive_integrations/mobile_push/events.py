@@ -21,6 +21,12 @@ def clean_up():
     frappe.db.delete('Mobile Push Send', {'state': rules.FAILED, 'modified': ['<', now - datetime.timedelta(days=7)]})
 
 
+def forget_phones(user):
+    """This person's phones get nothing more: their records are deleted for good. A phone registers again at its next sign-in."""
+    for name in frappe.get_all('Mobile Device', filters={'user': user}, pluck='name'):
+        frappe.delete_doc('Mobile Device', name, ignore_permissions=True, force=True, delete_permanently=True)
+
+
 def _before(doc):
     return doc.get_doc_before_save() if hasattr(doc, 'get_doc_before_save') else None
 

@@ -446,7 +446,7 @@ class Areas(OwnerSite):
         self.follows(BOSS)
         self.act(A)
         with mock.patch.object(presence, 'end_all_sessions'), mock.patch.object(signin_service, 'end_other_sessions'), \
-                mock.patch.object(phone_signout, 'end_everything', return_value=True), mock.patch.object(send_token, '_live', return_value=None), \
+                mock.patch.object(phone_signout, 'end_all', return_value='done'), mock.patch.object(send_token, '_live', return_value=None), \
                 mock.patch.object(fake, 'get_hooks', return_value=hooks.person_locked, create=True), \
                 mock.patch.object(fake, 'get_attr', return_value=areas.locked, create=True):
             with mock.patch.object(areas, 'read', side_effect=OSError('no registry')):

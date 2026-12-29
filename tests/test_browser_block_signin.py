@@ -875,7 +875,7 @@ class TheErpsCall(Authentik):
     def test_without_chat_the_sessions_are_remembered_all_the_same(self):
         """Otherwise a thin client's Desk would look like an unlock that was left behind."""
         now = time.time()
-        run, quiet = self.run_policy, {**PROFILE, 'chat': None}
+        run, quiet = self.run_policy, {**PROFILE, 'chat': False}
         self.run_policy = lambda kind, request: run(kind, request, quiet)
         desk, unlock, before = (self.gate(self.signed_in(c, None, now - at)) for c, at in (('a', 900), ('b', 600), ('c', 9000)))
         for table in (self.t.Refresh, self.t.Device, self.t.Access):
@@ -894,6 +894,14 @@ class TheErpsCall(Authentik):
         self.used(self.signed_in('d', 'phone', 2100)).delete()       # let back in, signed in, that session has run out
         self.assertTrue(self.call(self.staff, 'end', sessions='all', at=2000)[0])
         self.assertEqual([c[4] for c in self.chat], ['key-c'], 'never everything of the person')
+
+    def test_an_all_asked_again_is_whole_only_when_every_earlier_chat_is_known(self):
+        self.signed_in('b', None, 2100)      # signed in again after it
+        for since, whole in ((time.time() - 5000, False), (time.time() - 91 * 86400, True)):
+            self.kept[SINCE] = since
+            self.chat.clear()
+            self.assertEqual(self.call(self.staff, 'end', sessions='all', at=2000)[0], whole)
+            self.assertEqual((self.left_of(self.staff), self.chat), ([1, 1, 1, 1], []), 'the new sign-in and its chat stay')
 
     def test_the_unlocks_of_a_thin_client_go_with_its_desk_and_end_nothing_themselves(self):
         now = time.time()
@@ -1074,8 +1082,16 @@ class TheTool(Authentik):
         bb.apply(PROFILE, self.receipt)
         self.assertEqual(bb.check(PROFILE), ['Documents (dms): no logout address; a browser signed in there may stay so'])
         self.assertEqual(bb.check({**PROFILE, 'ends_otherwise': {'dms': 'its own session of a day'}}), [])
-        self.assertEqual(len(bb.plan({**PROFILE, 'chat': None})['stay_signed_in']), 2)
-        self.assertIn('chat: no application has this client_id', bb.check({**PROFILE, 'chat': {**CHAT, 'client_id': 'x'}}))
+        self.assertEqual(len(bb.plan({**PROFILE, 'chat': False})['stay_signed_in']), 2)
+        self.assertIn("no application has the client id 'x' (chat)", bb.plan({**PROFILE, 'chat': {**CHAT, 'client_id': 'x'}})['problems'])
+        for profile in ({**PROFILE, 'chat': None}, {k: v for k, v in PROFILE.items() if k != 'chat'}):
+            with self.assertRaises(ValueError) as wrong:
+                bb.checked(profile)
+            self.assertIn('or false where this site has no chat', str(wrong.exception))
+        chat, = [p for p in self.t.OAuth if p.client_id == 'chat']
+        chat.redirect_uris = ['https://chat-auth.example.com/upstream/callback/01KBCHATSS0PR0V1DERAAAAAAA']
+        self.assertIn('chat is false, but chat returns to a chat sign-in service', bb.plan({**PROFILE, 'chat': False})['problems'])
+        self.assertEqual(bb.plan(PROFILE)['problems'], [])
 
     def test_it_stops_before_anything_changes(self):
         for says, over in (('client id', {'erp_clients': ['erp', 'typo']}), ('client id', {'app_returns': {'typo': [MAIL_RETURN]}}), ('not the one', {'expect_base_url': 'https://other.example.com'}), ('no group', {'caller_group': 'Nobody'})):

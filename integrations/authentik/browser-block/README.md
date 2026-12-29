@@ -81,7 +81,8 @@ says. A new passkey by an invitation, or by `first-admin.sh`, is made; only the 
    types"), and an application with the grant for programs or the password grant gives a token for it; no flow is known to run then, so our check would not. `plan` and `check` name each such application, one that
    names no grant types too: leave it only `authorization_code` and `refresh_token`.
    `chat`: the client, the issuer and the ID as in chat's own configuration (`UPSTREAM_CLIENT_ID`, `UPSTREAM_ISSUER`, `UPSTREAM_ID`); chat must run with
-   `on_backchannel_logout: logout_all` (`integrations/chat/configure.py`). `exempt`: accounts of no person that need a browser, each with the reason; an administrator
+   `on_backchannel_logout: logout_all` (`integrations/chat/configure.py`). A site without chat says `"chat": false`; leaving it out is a problem in `plan`, and so is `false` where an
+   application returns to a chat sign-in service. `exempt`: accounts of no person that need a browser, each with the reason; an administrator
    or the ERP's own account is refused there. `outside_readers` (optional): `{"group": ..., "staff": [every staff group]}`, the same groups as in `outside-reader/`. `apple_group`: the group of the app-keys rule; empty: nobody has the Apple exception.
 4. In `ak shell`: load `browser_block_signin.py`, then `plan(profile)`, `apply(profile, '<receipt>')`, `check(profile)` (must be `[]`).
 5. `login-claim/`: put the same address into `desktop_gate_addresses` of its profile and apply it, so the ERP sees the gate too.
