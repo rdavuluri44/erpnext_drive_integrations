@@ -39,8 +39,10 @@ discussion that led to a decision is not repeated here.
     company's server outside its lock, so `status` and `personal-end` are answered meanwhile; End reads a status that
     does not come as no answer and keeps what it last heard, counting on. Before, sending the log held the lock for up
     to 10 seconds and End, after 3 seconds without an answer, read "no session" and hid.
-  - **The planned end counts on a clock nobody can set:** from the server's `now` in the same answer (added to the
-    ERP's policy), on the steady clock; the PC's own date and time do not move it.
+  - **The planned end counts on a clock nobody can set:** from the server's `now` in the same answer (the ERP's
+    policy carries it, from the ERP branch), on the steady clock; the PC's own date and time do not move it.
+  - **A sign-out during a Guest start stops it** (review of 29 December 2026): while the start waits for the server,
+    a sign-out or End ends the session in the log, and the start then opens nothing.
   - **The personal browser's output goes nowhere** (`StandardOutput=null`, `StandardError=null`): nothing of it on the
     stick's journal.
   - **The lock screen above End:** End is on the top layer, the lock window is full screen on every monitor, which

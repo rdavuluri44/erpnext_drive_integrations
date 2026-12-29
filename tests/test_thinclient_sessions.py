@@ -406,8 +406,7 @@ class Policy(unittest.TestCase):
         p = rules.policy(s, DEVICE, 'ann@example.com', PEOPLE, at('2026-12-14 10:00'),
                          {'started': unix('2026-12-14 10:00')})
         self.assertEqual(set(p), {'allowed', 'idle_minutes', 'ends_at', 'end_reason', 'warn_seconds',
-                                  'extensions_allowed', 'extensions_blocked', 'now'})
-        self.assertEqual(p['now'], unix('2026-12-14 10:00'))       # the server's time: the thin client counts from it
+                                  'extensions_allowed', 'extensions_blocked'})
         self.assertEqual((p['allowed'], p['ends_at'], p['end_reason'], p['warn_seconds']),
                          (True, unix('2026-12-14 12:00'), 'restricted-hours', 300))
         p = rules.policy(s, DEVICE, 'ann@example.com', PEOPLE, at('2026-12-14 14:00'), {})

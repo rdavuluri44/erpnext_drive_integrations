@@ -147,7 +147,10 @@ class Heard:
         """The state to show now: the last one heard, its seconds left counted on since."""
         state = self.state
         if isinstance(state, dict) and isinstance(state.get('left'), int) and not isinstance(state.get('left'), bool):
-            state = dict(state, left=max(0, state['left'] - int(self.clock() - self.at)))
+            left = max(0, state['left'] - int(self.clock() - self.at))
+            warn = state.get('warn')
+            warning = left <= warn if isinstance(warn, int) and not isinstance(warn, bool) else state.get('warning')
+            state = dict(state, left=left, warning=bool(warning))
         return state
 
 

@@ -421,9 +421,7 @@ def decide(s, device, user, roles, now, shorts=()):
 
 def policy(s, device, user, roles, now, row=None):
     """What the thin client applies to a running Personal session (the answer to its ticket, its start and every
-    beat): {allowed, idle_minutes, ends_at, end_reason, warn_seconds, extensions_allowed, extensions_blocked, now}.
-    now: the server's time of this answer (unix seconds), so the thin client counts to ends_at on its own steady clock,
-    whatever its date and time are set to (items 177-177c review, 29 December 2026).
+    beat): {allowed, idle_minutes, ends_at, end_reason, warn_seconds, extensions_allowed, extensions_blocked}.
 
     - The role removed or the site switched off: allowed False, ends_at None (the thin client ends it now).
     - A short session: ends_at its start plus short_minutes, end_reason short-session, a warning 60 seconds before.
@@ -434,7 +432,7 @@ def policy(s, device, user, roles, now, row=None):
     row = row or {}
     out = {'allowed': True, 'idle_minutes': s['idle_minutes'], 'ends_at': None, 'end_reason': None,
            'warn_seconds': 0, 'extensions_allowed': list(s['extensions_allowed']),
-           'extensions_blocked': list(s['extensions_blocked']), 'now': _unix(now)}
+           'extensions_blocked': list(s['extensions_blocked'])}
     if not _site_on(s, _place(s, device)) or ROLE not in set(roles or ()):
         out['allowed'] = False
         return out

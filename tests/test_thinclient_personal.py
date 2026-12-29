@@ -806,6 +806,44 @@ class PersonalSessions(CtlCase):
         self.assertEqual(got, [{'session_id': SID, 'profile': 'personal'}])
         self.assertIsNotNone(self.ctl.status()['personal'])
 
+    def test_a_sign_out_while_the_start_waits_opens_nothing(self):
+        # Review of 3cb4e2002 (MUST 1): a sign-out (the Desk's end, or End) while the start waits for the server ends
+        # the session in the log; the server's yes then opens nothing in the name of somebody who has gone.
+        for verb in ('end', 'personal-end'):
+            sid = (SID[:-1] + ('1' if verb == 'end' else '2'))
+            self.answers[sid] = {'allowed': True, 'idle_minutes': 10, 'ends_at': None, 'extensions_allowed': [],
+                                 'extensions_blocked': []}
+            self.ctl.spawn = lambda call: threading.Thread(target=call, daemon=True).start()
+            entered, release = threading.Event(), threading.Event()
+            plain = self.ctl.post
+
+            def slow(event, entered=entered, release=release, plain=plain):
+                if event['kind'] == 'start':
+                    entered.set()
+                    release.wait(5)
+                return plain(event)
+            self.ctl.post = slow
+            self.ctl.choose('personal')
+            errors = []
+
+            def start(sid=sid, errors=errors):
+                try:
+                    self.ctl.begin(sid, TICKET, 'personal', 'a@example.com')
+                except ctl_mod.CtlError as exc:
+                    errors.append(exc.code)
+            starter = threading.Thread(target=start, daemon=True)
+            starter.start()
+            self.assertTrue(entered.wait(2))
+            answer = self.ctl.dispatch(1000, {'verb': verb, 'args': {'reason': 'sign-out'} if verb == 'end' else {}})
+            self.assertEqual(answer, {'ended': True}, verb)
+            release.set()
+            starter.join(5)
+            self.assertEqual(errors, ['busy'], verb)
+            self.assertIsNone(self.ctl.personal, verb)
+            self.assertNotIn(sid, self.log.open, verb)
+            self.assertNotIn(ctl_mod.UNIT, self.system.units, verb)
+            self.ctl.post = plain
+
     def test_the_plan_from_an_answer(self):
         self.assertEqual(tcpersonal.plan({'ends_at': 50}), (50, 'restricted-hours', 300))
         self.assertEqual(tcpersonal.plan({'ends_at': 50, 'end_reason': 'short-session'}), (50, 'short-session', 60))
@@ -1178,6 +1216,10 @@ class End(unittest.TestCase):
         self.assertEqual(end_mod.label(heard.now()), 'End (3 min)')
         clock.now += 1000
         self.assertEqual(heard.now()['left'], 0)
+        heard.answer({'ok': True, 'personal': {'warning': False, 'left': 400, 'warn': 300}})
+        clock.now += 101
+        heard.answer(None)                                   # no answer before the warning: End counts down anyway
+        self.assertEqual(end_mod.label(heard.now()), 'End (5 min)')
         heard.answer({'ok': True, 'personal': None})         # the answer "no session": End goes
         self.assertIsNone(end_mod.label(heard.now()))
         source = (LIB / 'tcpersonal-end').read_text(encoding='utf-8')
