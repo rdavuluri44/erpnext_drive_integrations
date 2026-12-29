@@ -335,9 +335,14 @@ class InABrowser(unittest.TestCase):
         self.assertEqual([each[0] for each in self.asked].count('mine'), 2, 'somebody who only scrolls stays signed in')
         with page.expect_navigation():
             page.clock.run_for(2 * 60000)
-        gone = [each[0] for each in self.asked]
-        self.assertIn('http://127.0.0.1:8768/session/end', gone)
-        self.assertTrue(gone[-1].endswith('portal.sso.finish_logout'), gone[-1])
+        # The wound clock also skips the moment the page gives the computer's helper, so here the two may arrive in either order.
+        wanted = ('http://127.0.0.1:8768/session/end', 'portal.sso.finish_logout')
+        for _ in range(100):
+            missing = [end for end in wanted if not any(str(each[0]).endswith(end) for each in self.asked)]
+            if not missing:
+                break
+            page.wait_for_timeout(50)
+        self.assertEqual(missing, [], self.asked[-4:])
 
 
 if __name__ == '__main__':
