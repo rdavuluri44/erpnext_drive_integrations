@@ -32,8 +32,9 @@ TAKEN = ("document.getElementById('taken').addEventListener('click',e=>e.prevent
 STUBS = {
     'react': 'export const useEffect=f=>{(window.EFFECTS=window.EFFECTS||[]).push(f());};',
     '@/stores/auth-store': 'const s={isAuthenticated:false,client:null};export const useAuthStore={getState:()=>s,subscribe:()=>()=>{}};',
+    '@/stores/account-store': 'export const useAccountStore={getState:()=>({accounts:[]})};',
     '@/stores/theme-store': "const s={theme:'light',setTheme(){}};export const useThemeStore={getState:()=>s};",
-    '@/lib/cloud-session': "export const DESK='https://erp.example.com',logoutEpoch=()=>'',markRemoteCleanup=()=>{},keepDrafts=async()=>{};",
+    '@/lib/cloud-session': "export const DESK='https://erp.example.com',logoutEpoch=()=>'',markRemoteCleanup=()=>{},keepDrafts=async()=>{},accountForDesk=()=>'';",
     '@/lib/desk-colours': 'export const applyDeskColour=()=>{};',
     '@/lib/plugin-hooks': """let all=[];export const uiHooks={onBeforeExternalLink:{register(id,f,order=100){const x={id,f,order};all=[...all,x].sort((a,b)=>a.order-b.order);
 return{dispose(){all=all.filter(y=>y!==x);}};}}};window.HOOKS=()=>all.map(x=>x.id);
