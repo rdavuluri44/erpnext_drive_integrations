@@ -75,6 +75,22 @@ colleague signs the app and we exchange the keys after the development", 1 Decem
   tries again by itself.
 - **Sign-in** (owner, 30 November 2026; P134): the app's OAuth client is made by code, public, PKCE S256 required;
   a native sign-in lasts at most 30 days from the passkey (owner, 1 December 2026; setting 1 to 90).
+- **Read one personal record** (owner and MD, 27 December 2026): when an administrator asks on the computer to read one
+  personal record, the HR Head (or the owner) finds the question in the app under More, "Read one personal record". The page
+  shows who asks (by name, or by mail address without a staff record), which record, whose it is and why, and says when that person will not be told. "Yes" and "No" need the fingerprint and signal. A yes is for this one
+  record, read only, and ends by itself; "End it now" ends it at once, without a fingerprint, and
+  stands only on a record this person may end. Nobody answers their own
+  request. A new question rings as any approval does and stands in Inbox; the alert does not say whose record it is, who
+  asks or what waits, and a tap opens this page. Windows and roles are handled on the computer only.
+- **Mailboxes** (owner and MD, 27 December 2026): the HR Head (and the owner, for the mailbox of an HR Head) sees in the app
+  under More, "Mailboxes", who may open a mailbox that is not their own. "Open a mailbox" asks which one, who should open it
+  and, for somebody's personal mailbox, why. Three kinds: a shared one stays open until somebody closes it; the one of somebody
+  who has left closes by itself after the days of the setting `mailbox_left_days`, and one tick says who takes over (also without opening it: "Who takes over from ...?", a person or nobody); the one of
+  somebody who still works here opens only in an emergency, closes by itself after `mailbox_emergency_hours`, and that person
+  reads the reason. "Extend" makes a leaver's opening longer, with a reason; "Close" ends any of them. Every step needs the
+  fingerprint and signal. The page shows no mail. Not in the app yet: a changed own mailbox, a new group for the list of shared
+  ones, holding back the message to the person, and who takes over at present. The rules are in
+  [content privacy](content-privacy.md).
 - **HR's requests for other people** (P283; Q6 on #383, 15 December 2026; decided by the owner, 16 December 2026): in "People in HR", HR asks for a day off for
   holiday work (compensatory leave), on-duty or work-from-home days (attendance request) or a shift for a person, each
   with the fingerprint and a reason; the person's approver on record who is HR (HR when none, and for a shift) approves or rejects it under "Requests waiting for a decision" on HR's home (an approver without an HR role cannot yet: open for the owner); a waiting request HR does not decide says why, without buttons;

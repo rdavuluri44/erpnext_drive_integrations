@@ -106,6 +106,10 @@ internal fun ChangePage(
     askedOut: String = "",
     /** With [askAgain]: false once it no longer asks by itself (the time is over); then "Try again" sends the same request. */
     asksItself: () -> Boolean = { true },
+    /** With [askAgain]: true: once the time is over nothing is sent again from here, only "Back to the list", read again. */
+    leavesWhenOver: Boolean = false,
+    /** With [askAgain]: said in place of a refusal that comes after a lost try and does not tell what became of it (core ComputerChanges.unsure); null: the refusal's own words. */
+    unsureWords: String? = null,
     form: @Composable ColumnScope.(submit: (AdminChange?, String?) -> Unit) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -120,6 +124,7 @@ internal fun ChangePage(
     var lines by remember { mutableStateOf<List<BlockLine>>(emptyList()) }
     var sentId by remember { mutableStateOf<String?>(null) }
     var timeOver by remember { mutableStateOf(false) }
+    var lostOne by remember { mutableStateOf(false) }
     // Said beside a "Partly done" that still stands: a second try the fingerprint did not sign.
     var notSigned by remember { mutableStateOf<String?>(null) }
     val shown = remember { AtomicBoolean(true) }
@@ -160,6 +165,7 @@ internal fun ChangePage(
                         answer = StatusKind.WAIT to (keptWords?.invoke() ?: got.sentence)
                     } else if (askAgain != null && ComputerChanges.lost(got, code)) {
                         kept = change
+                        lostOne = true
                         timeOver = !asksItself()
                         answer = StatusKind.WAIT to if (timeOver) askedOut else askAgain
                     } else when (got.outcome) {
@@ -186,7 +192,7 @@ internal fun ChangePage(
                         } else {
                             AdminListIds.forget(change.key)
                             kept = null
-                            val words = refusal(code, got.said.takeIf { askAgain != null } ?: got.sentence)
+                            val words = unsureWords.takeIf { lostOne && ComputerChanges.unsure(got, code) } ?: refusal(code, got.said.takeIf { askAgain != null } ?: got.sentence)
                             if (!onRefused(code, words)) {
                                 stale = AdminPhone.stale(code)
                                 answer = StatusKind.BAD to words
@@ -217,18 +223,19 @@ internal fun ChangePage(
             stale -> MainButton("Read the list again", back)
             held -> Notice(StatusKind.WAIT, keptWords?.invoke() ?: SignedDecision.KEPT)
             again != null -> {
-                Text("Reason: ${again.args["reason"]}", style = MaterialTheme.typography.bodyLarge, color = Look.Ink)
+                again.args["reason"]?.let { Text("Reason: $it", style = MaterialTheme.typography.bodyLarge, color = Look.Ink) }
                 if (askAgain == null) MainButton("Try again", { send(again) })
-                else if (timeOver) SmallAction("Try again", { send(again, SIGNED) })
+                else if (timeOver) (if (leavesWhenOver) MainButton("Back to the list", back) else SmallAction("Try again", { send(again, SIGNED) }))
                 else {
-                    AutoRecover(true) {
+                    val next: () -> Unit = {
                         if (asksItself()) send(again, SIGNED)
                         else {
                             timeOver = true
                             answer = StatusKind.WAIT to askedOut
                         }
                     }
-                    QuietRetry { send(again, SIGNED) }
+                    AutoRecover(true, next)
+                    QuietRetry { if (leavesWhenOver) next() else send(again, SIGNED) }
                 }
             }
             else -> form { change, problem -> if (change == null) answer = StatusKind.WARN to (problem ?: Presence.REASON_SHORT) else send(change) }

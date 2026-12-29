@@ -23,6 +23,8 @@ class OfflineCopiesTest {
         // Not a listed call: never kept, whatever it answered.
         assertFalse(OfflineCopies.keeps(Tasks.ACT, emptyMap()))
         assertFalse(OfflineCopies.keeps("erpnext_drive_integrations.custom_hr.api.anything_else", emptyMap()))
+        // Whose personal record is asked for, and why: read live, never kept.
+        assertFalse(OfflineCopies.keeps(PersonalRecords.LIST, emptyMap()))
     }
 
     @Test
