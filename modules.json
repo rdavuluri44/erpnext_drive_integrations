@@ -391,6 +391,7 @@
         "tests/test_custom_hr_face_enrolers.py",
         "tests/test_custom_hr_face_privacy.py",
         "tests/test_mobile_contract.py",
+        "tests/test_phone_app_guide.py",
         "tests/owner_site.py",
         "tests/test_api_keys.py",
         "tests/test_installed.py",
