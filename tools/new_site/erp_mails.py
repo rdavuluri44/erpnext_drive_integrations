@@ -87,6 +87,7 @@ def run():
     frappe.connect()
     from frappe.core.doctype.communication.communication import Communication
 
+    from erpnext_drive_integrations.custom_hr import access
     from erpnext_drive_integrations.drive_store import drive
     from erpnext_drive_integrations.file_links import (cards, drive_files, drive_history, erp_mail, erp_mail_rules, erp_queue, erp_senders, mail_boxes, mail_server,
                                                        rules, service, times)
@@ -409,9 +410,7 @@ def run():
         back()
         frappe.db.delete('Notification Log', {'document_type': 'Salary Slip'})
         frappe.db.commit()
-    if not frappe.db.exists('Role', 'HR Head'):
-        frappe.get_doc({'doctype': 'Role', 'role_name': 'HR Head', 'desk_access': 1}).insert(ignore_permissions=True)
-    frappe.get_doc('User', HR).add_roles('HR Head')
+    frappe.get_doc('User', HR).add_roles(access.HR_HEAD_ROLE)
     address = lambda name, value: frappe.db.set_value('Employee', name, {'personal_email': value, 'prefered_email': value})  # noqa: E731
     alone('another employee\'s', lambda: frappe.db.set_value('Employee', 'ERP-EMP-1', 'personal_email', WITHOUT),
           lambda: frappe.db.set_value('Employee', 'ERP-EMP-1', 'personal_email', None))
