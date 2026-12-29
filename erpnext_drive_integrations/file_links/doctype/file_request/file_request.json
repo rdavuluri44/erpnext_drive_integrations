@@ -4,7 +4,7 @@
  "module": "File Links",
  "engine": "InnoDB",
  "creation": "2026-12-26 12:00:00.000000",
- "modified": "2026-12-27 18:00:00.000000",
+ "modified": "2026-12-29 18:00:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "autoname": "hash",
@@ -68,7 +68,7 @@
    "fieldtype": "Select",
    "label": "State",
    "read_only": 1,
-   "options": "Noticed\nAsked\nReceived\nEnded\nLocked\nDeclined\nRefused",
+   "options": "Noticed\nAsked\nReceived\nEnded\nLocked\nDeclined\nRefused\nArrived",
    "in_list_view": 1,
    "in_standard_filter": 1,
    "search_index": 1

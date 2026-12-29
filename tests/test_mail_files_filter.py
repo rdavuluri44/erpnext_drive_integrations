@@ -1,0 +1,418 @@
+"""The mail server's filter for files in mails (P17): `integrations/mail/filter/` as it runs, asked over its own port the
+way the mail server asks, with a stand-in for the ERP. What the mail server's script then does with the lines was tried
+on the real server (docs/guides/files-in-mail.md, "Tried"), not here.
+
+These checks fail if a mail is changed that must stay whole; if one byte outside the changed text differs; if a file is
+lost, put in the wrong place or taken twice; if a recipient gets lines that are not theirs or an unfinished block; if a mail
+passes when something needed is not known; if an attached file goes to an outsider while that is refused; or if an address, a file
+name or a link gets into the log.
+"""
+import base64
+import contextlib
+import email
+import email.policy
+import hashlib
+import html
+import io
+import json
+import re
+import socket
+import struct
+import sys
+import threading
+import unittest
+from email.message import EmailMessage
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / 'integrations/mail/filter'))
+import mail_filter  # noqa: E402
+import mime_parts as mime  # noqa: E402
+
+LINE = 'x-' + 'ab' * 16
+OUTSIDER, OURS, OTHER = 'vendor@supplier.example', 'ravi@example.com', 'priya@example.com'
+PDF, PNG = b'%PDF-1.7 plan ' + bytes(range(256)) * 40, b'\x89PNG\r\n' + bytes(range(200))
+ID = 'k' * 43
+INSIDE = f'https://desk.example.com/received-file?id={ID}'
+SMTP = email.policy.SMTP
+
+
+class Erp:
+    """Keeps what the filter hands over and answers like the ERP."""
+
+    def __init__(self):
+        self.asked, self.files, self.fail, self.left = [], {}, {}, set()
+        self.switches = dict.fromkeys(mail_filter.SWITCHES, True)
+        self.answer = {}
+
+    def good(self, call, question, timeout):
+        self.asked.append((call, question))
+        if call in self.fail:
+            raise self.fail[call]
+        if call == 'mail_arrivals.beat':
+            return {'ok': True, 'switches': self.switches, 'domains': ['example.com'], 'picture_kb': 1}
+        if call == 'mail_arrivals.part':
+            have = self.files.setdefault((question['upload'], question['number']), bytearray())
+            assert len(have) == question['start']
+            have += base64.b64decode(question['data'])
+            return {'ok': True}
+        if call == 'mail_arrivals.finish':
+            rows = []
+            for row in question['files']:
+                data = bytes(self.files[question['upload'], row['number']])
+                assert (len(data), hashlib.sha256(data).hexdigest()) == (row['size'], row['sha256'])
+                rows.append({'number': row['number'], 'name': row['name'],
+                             'address': None if row['name'] in self.left else f"https://desk.example.com/received-file?id={row['sha256'][:43]}"})
+            return {'ok': True, 'files': rows}
+        return self.answer
+
+    def calls(self, name):
+        return [question for call, question in self.asked if call == name]
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        self.erp, self.log = Erp(), io.StringIO()
+        quiet = contextlib.redirect_stdout(self.log)
+        quiet.__enter__()
+        self.addCleanup(quiet.__exit__, None, None, None)
+        self.server = mail_filter.serve({'line': LINE}, '127.0.0.1', 0, self.erp)
+        self.addCleanup(self.server.server_close)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.shutdown)
+        self.filter = self.server.filter
+        self.filter.beat()
+
+    def ask(self, raw, user='', to=(OURS,), sender=OUTSIDER):
+        """One mail through the protocol: (the decision, the mail after the changes, the added lines)."""
+        head, body = raw.split(b'\r\n\r\n', 1)
+        rows = [(k.strip(), v.lstrip(b' ')) for k, _, v in (h.partition(b':') for h in re.split(rb'\r\n(?![ \t])', head))]
+        with socket.create_connection(self.server.server_address, 30) as conn:
+            stream = conn.makefile('rb')
+
+            def say(code, data=b''):
+                conn.sendall(struct.pack('>I', len(data) + 1) + code + data)
+
+            def hear():
+                size, = struct.unpack('>I', stream.read(4))
+                frame = stream.read(size)
+                return frame[:1], frame[1:]
+            say(b'O', struct.pack('>III', 6, 0x1ff, 0))
+            self.assertEqual(hear()[0], b'O')
+            macros = b'{auth_authen}\0' + user.encode() + b'\0' if user else b'{i}\0x\0'
+            say(b'D', b'M' + macros)
+            for code, data in [(b'M', f'<{sender}>\0'.encode())] + [(b'R', f'<{a}>\0'.encode()) for a in to] + [
+                    (b'L', k + b'\0' + v + b'\0') for k, v in rows] + [(b'N', b'')] + [
+                    (b'B', body[at:at + 65535]) for at in range(0, len(body), 65535)]:
+                say(code, data)
+                self.assertEqual(hear()[0], b'c')
+            say(b'E')
+            new, added = b'', {}
+            while True:
+                code, data = hear()
+                if code in (b'c', b'y'):
+                    break
+                if code == b'b':
+                    new += data
+                elif code == b'h':
+                    k, v = data.split(b'\0')[:2]
+                    added[k.decode()] = v.decode()
+                    rows.append((k, v))
+                elif code == b'm':
+                    number, (k, v) = struct.unpack('>I', data[:4])[0], data[4:].split(b'\0')[:2]
+                    at = [n for n, (name, _) in enumerate(rows) if name.lower() == k.lower()][number - 1]
+                    rows[at:at + 1] = [(rows[at][0], v)] if v else []
+        after = b''.join(k + b': ' + v + b'\r\n' for k, v in rows) + b'\r\n' + (new or body)
+        return ('pass' if code == b'c' else data.rstrip(b'\0').decode()), after, added
+
+
+def mail(files=(), text='Hello, the plan is here.', page=None, to=OURS, **headers):
+    made = EmailMessage()
+    made['From'], made['To'], made['Subject'], made['Message-ID'] = OUTSIDER, to, 'Plan', '<one@supplier.example>'
+    for name, value in headers.items():
+        made[name.replace('_', '-')] = value
+    made.set_content(text)
+    if page is not None:
+        made.add_alternative(page, subtype='html')
+    for name, data, kind in files:
+        made.add_attachment(data, maintype=kind.split('/')[0], subtype=kind.split('/')[1], filename=name)
+    return made
+
+
+def raw(made):
+    return made.as_bytes(policy=SMTP)
+
+
+def written(kind, body, extra=''):
+    return (f'From: {OUTSIDER}\r\nTo: {OURS}\r\nSubject: s\r\nMessage-ID: <w@supplier.example>\r\nMIME-Version: 1.0\r\n'
+            f'{extra}Content-Type: {kind}\r\n\r\n{body}').encode()
+
+
+class Arriving(Case):
+    def test_each_file_goes_to_the_erp_and_its_line_names_its_part_and_size(self):
+        sent = raw(mail([('plan.pdf', PDF, 'application/pdf'), ('नक्शा <1>.pdf', PDF + b'2', 'application/pdf')], page='<p>Hi</p>'))
+        said, after, added = self.ask(sent)
+        self.assertEqual(said, 'pass')
+        self.assertEqual([bytes(v) for v in self.erp.files.values()], [PDF, PDF + b'2'])
+        parts = [p.get_filename() for p in email.message_from_bytes(sent, policy=SMTP).walk()]
+        self.assertEqual(set(added), {LINE, f'{LINE}-4', f'{LINE}-5'})
+        self.assertEqual((parts[4], added[LINE]), ('plan.pdf', str(len(parts))))
+        self.assertEqual(added[f'{LINE}-4'], f'{len(PDF)} <p><a href="https://desk.example.com/received-file?id='
+                                             f'{hashlib.sha256(PDF).hexdigest()[:43]}">plan.pdf</a> (10 KB)</p>')
+        line = added[f'{LINE}-5']
+        self.assertTrue(line.isascii() and '<1>' not in line)
+        self.assertIn('नक्शा <1>.pdf', html.unescape(line))
+        self.assertTrue(after.endswith(sent.split(b'\r\n\r\n', 1)[1]), 'the mail itself is not touched here')
+        asked = self.erp.calls('mail_arrivals.finish')[0]
+        self.assertEqual((asked['from'], asked['recipients'], asked['message_id']), (OUTSIDER, [OURS], 'one@supplier.example'))
+
+    def test_a_large_file_goes_in_pieces(self):
+        big = b'%PDF' + bytes(9 * 1024 * 1024)
+        self.assertEqual(self.ask(raw(mail([('big.pdf', big, 'application/pdf')])))[0], 'pass')
+        self.assertEqual([len(base64.b64decode(q['data'])) for q in self.erp.calls('mail_arrivals.part')],
+                         [4 << 20, 4 << 20, len(big) - (8 << 20)])
+
+    def test_mails_that_must_stay_whole(self):
+        part = '--q\r\nContent-Type: application/pdf; name=a.pdf\r\n\r\nABC\r\n--q--\r\n'
+        inner = mail()
+        inner.add_attachment(mail([('in.pdf', PDF, 'application/pdf')]))
+        whole = {
+            'signed': written('multipart/signed; protocol="application/pkcs7-signature"; boundary=q', part),
+            'sealed': written('multipart/encrypted; protocol="application/pgp-encrypted"; boundary=q', part),
+            'smime': written('application/pkcs7-mime; name=smime.p7m', 'QUJD', 'Content-Transfer-Encoding: base64\r\n'),
+            'report': written('multipart/report; report-type=delivery-status; boundary=q', part),
+            'invitation': raw(mail([('invite.ics', b'BEGIN:VCALENDAR', 'text/calendar')])),
+            'outlook': raw(mail([('winmail.dat', b'\x78\x9f\x3e\x22aaa', 'application/ms-tnef')])),
+            'a mail inside': raw(inner),
+            'pgp in the text': raw(mail([('x.pdf', PDF, 'application/pdf')], text='-----BEGIN PGP MESSAGE-----\n\nabc')),
+            'no end mark': written('multipart/mixed; boundary=q', part.replace('--q--', '')),
+            'too many parts': raw(mail([(f'{n}.pdf', b'%PDF' + bytes([n]), 'application/pdf') for n in range(60)])),
+            'bad base64': written('multipart/mixed; boundary=q', '--q\r\nContent-Type: application/pdf; name=a.pdf\r\n'
+                                  'Content-Transfer-Encoding: base64\r\n\r\nQUJ*D\r\n--q--\r\n'),
+        }
+        for name, sent in whole.items():
+            said, after, added = self.ask(sent)
+            self.assertEqual((said, added), ('pass', {}), name)
+            self.assertEqual(after.split(b'\r\n\r\n', 1)[1], sent.split(b'\r\n\r\n', 1)[1], name)
+        self.assertEqual(self.erp.files, {})
+
+    def test_the_picture_in_the_text_stays_and_a_file_not_taken_too(self):
+        made = mail(page='<p>see <img src="cid:logo1"></p>')
+        made.get_payload()[1].add_related(PNG, maintype='image', subtype='png', cid='<logo1>', filename='logo.png')
+        made.add_attachment(PDF, maintype='application', subtype='pdf', filename='a.pdf')
+        made.add_attachment(b'MZ', maintype='application', subtype='octet-stream', filename='tool.exe')
+        self.erp.left = {'tool.exe'}
+        _, _, added = self.ask(raw(made))
+        self.assertEqual(sorted(added), [LINE, f'{LINE}-6'])
+        self.assertEqual([r['name'] for r in self.erp.calls('mail_arrivals.finish')[0]['files']], ['a.pdf', 'tool.exe'])
+
+    def test_when_the_erp_does_not_answer_the_sender_tries_again_but_only_with_files(self):
+        sent = raw(mail([('plan.pdf', PDF, 'application/pdf')]))
+        for call in ('mail_arrivals.part', 'mail_arrivals.finish'):
+            self.erp.fail = {call: mail_filter.Later('x')}
+            said, _, added = self.ask(sent)
+            self.assertEqual((said, added), ('451 4.3.0 later', {}))
+        self.erp.fail = {'mail_arrivals.finish': mail_filter.Refused('infected')}
+        self.assertEqual(self.ask(sent)[0], '554 5.7.1 infected')
+        self.filter.settings = None
+        self.assertEqual(self.ask(sent)[0], '451 4.3.0 later')
+        self.assertEqual(self.ask(raw(mail()))[0], 'pass')
+
+    def test_switched_off_nothing_is_taken(self):
+        self.erp.switches['take_files'] = False
+        self.filter.beat()
+        self.assertEqual(self.ask(raw(mail([('plan.pdf', PDF, 'application/pdf')])))[2], {})
+        self.assertEqual(self.erp.files, {})
+
+    def test_a_link_that_travels_on_is_told_to_the_erp_until_it_took_it(self):
+        self.ask(raw(mail(text='see ' + INSIDE)))
+        self.erp.fail = {'mail_arrivals.beat': mail_filter.Later('x')}
+        self.assertFalse(self.filter.beat())
+        self.erp.fail = {}
+        self.assertTrue(self.filter.beat())
+        told = self.erp.calls('mail_arrivals.beat')[-1]['carried']
+        self.assertEqual(told, [{'links': [hashlib.sha256(ID.encode()).hexdigest()], 'recipients': [OURS], 'by': ''}])
+        self.assertNotIn(ID, json.dumps(told))
+        self.filter.beat()
+        self.assertEqual(self.erp.calls('mail_arrivals.beat')[-1]['carried'], [])
+
+
+class Sending(Case):
+    BLOCK, PAGE = '[files 1]\nplan.pdf', '<div data-files="1"><p>plan.pdf</p></div>'
+
+    def setUp(self):
+        super().setUp()
+        self.erp.answer = {'ok': True, 'replace': {
+            'text': {'find': self.BLOCK, 'put': 'plan.pdf https://desk.example.com/file-link#AAA'},
+            'html': {'find': self.PAGE, 'put': '<p><a href="https://desk.example.com/file-link#AAA">plan.pdf – π</a></p>'}},
+            'swap': [{'find': INSIDE, 'put': 'https://desk.example.com/file-link#B&1'}]}
+
+    def send(self, made, to=('client@outside.example',), user=OURS):
+        return self.ask(raw(made), user=user, to=to, sender=OURS)
+
+    def with_block(self, **more):
+        return mail(text=f'Hello\n{INSIDE}\n{self.BLOCK}\n', page=f'<p>Héllo</p><a href="{INSIDE}">x</a>{self.PAGE}',
+                    X_Cloud_Files='ref-1', X_Cloud_Inside_Links='checked', **more)
+
+    def test_the_recipients_lines_come_in_and_our_headers_go(self):
+        said, after, _ = self.send(self.with_block())
+        self.assertEqual(said, 'pass')
+        self.assertNotIn(b'x-cloud-', after.lower())
+        got = email.message_from_bytes(after, policy=SMTP)
+        text = got.get_body(('plain',)).get_content().replace('\r\n', '\n')
+        page = got.get_body(('html',)).get_content()
+        self.assertEqual(text, 'Hello\nhttps://desk.example.com/file-link#B&1\nplan.pdf https://desk.example.com/file-link#AAA\n')
+        self.assertIn('Héllo', page)
+        self.assertIn('plan.pdf – π', page)
+        self.assertIn('file-link#B&amp;1', page)
+        self.assertNotIn('received-file', text + page)
+        self.assertNotIn(b'\n', after.replace(b'\r\n', b''), 'a bare line end breaks the signature')
+        self.assertLessEqual(max(map(len, after.split(b'\r\n'))), 998)
+        asked = self.erp.calls('mail_server.lines')[0]
+        self.assertEqual((asked['sender'], asked['from'], asked['recipients'], asked['reference'], asked['message_id']),
+                         (OURS, OURS, ['client@outside.example'], 'ref-1', 'one@supplier.example'))
+
+    def test_a_mail_of_one_text_only(self):
+        said, after, _ = self.send(mail(text=f'Hello\n{self.BLOCK}\n', X_Cloud_Files='ref-1'))
+        got = email.message_from_bytes(after, policy=SMTP)
+        self.assertEqual((said, got.get_content().replace('\r\n', '\n')), ('pass', 'Hello\nplan.pdf https://desk.example.com/file-link#AAA\n'))
+
+    def test_every_other_byte_stays(self):
+        made = self.with_block()
+        made.add_attachment(PNG, maintype='image', subtype='png', cid='<x>', disposition='inline')
+        sent = raw(made)
+        _, after, _ = self.send(made)
+        self.assertEqual(sent.split(b'image/png')[1], after.split(b'image/png')[1])
+
+    def test_an_unfinished_block_never_leaves(self):
+        for made in (mail(text='Hello', X_Cloud_Files='ref-1'),
+                     mail(text=self.BLOCK, page='<p>no block</p>', X_Cloud_Files='ref-1')):
+            self.assertEqual(self.send(made)[0], '554 5.7.1 block-missing')
+        sealed = written('multipart/signed; protocol="application/pkcs7-signature"; boundary=q',
+                         '--q\r\n\r\nABC\r\n--q--\r\n', 'X-Cloud-Files: ref-1\r\n')
+        self.assertEqual(self.ask(sealed, user=OURS, to=['c@outside.example'])[0], '554 5.7.1 cannot-change')
+        self.erp.fail = {'mail_server.lines': mail_filter.Later('x')}
+        self.assertEqual(self.send(self.with_block())[0], '451 4.3.0 later')
+        self.erp.fail = {'mail_server.lines': mail_filter.Refused('recipients-differ')}
+        self.assertEqual(self.send(self.with_block())[0], '554 5.7.1 recipients-differ')
+        self.erp.fail = {}
+        self.filter.settings = None
+        self.assertEqual(self.send(self.with_block())[0], '451 4.3.0 later')
+        self.erp.switches['put_links'] = False
+        self.filter.beat()
+        self.assertEqual(self.send(self.with_block())[0], '554 5.7.1 not-available')
+
+    def test_an_attached_file_to_an_outsider_is_refused_however_it_is_packed(self):
+        inner = mail()
+        inner.add_attachment(mail())
+        signed = written('multipart/signed; protocol="application/pkcs7-signature"; boundary=q',
+                         '--q\r\nContent-Type: application/pdf; name=a.pdf\r\n\r\nABC\r\n--q\r\n'
+                         'Content-Type: application/pkcs7-signature; name=smime.p7s\r\n\r\nQUJD\r\n--q--\r\n')
+        for name, sent in (('plain', raw(mail([('a.pdf', PDF, 'application/pdf')]))), ('a mail', raw(inner)), ('signed', signed),
+                           ('no end mark', written('multipart/mixed; boundary=q', '--q\r\nContent-Type: application/pdf; name=a.pdf\r\n\r\nA\r\n'))):
+            self.assertEqual(self.ask(sent, user=OURS, to=['c@outside.example'])[0], '554 5.7.1 attached-files', name)
+            self.assertEqual(self.ask(sent, user=OURS, to=[OTHER])[0], 'pass', name + ' among us')
+        for name, sent in (('invitation', raw(mail([('i.ics', b'BEGIN:VCALENDAR', 'text/calendar')]))), ('text', raw(mail()))):
+            self.assertEqual(self.ask(sent, user=OURS, to=['c@outside.example'])[0], 'pass', name)
+        self.erp.switches['refuse_files'] = False
+        self.filter.beat()
+        self.assertEqual(self.ask(signed, user=OURS, to=['c@outside.example'])[0], 'pass')
+
+    def test_a_small_picture_in_the_text_may_stay_a_large_one_not(self):
+        for size, said in ((900, 'pass'), (1100, '554 5.7.1 attached-files')):
+            made = mail(page='<img src="cid:logo1">')
+            made.get_payload()[1].add_related(bytes(size), maintype='image', subtype='png', cid='<logo1>', filename='logo.png')
+            self.assertEqual(self.send(made)[0], said, size)
+
+    def test_a_full_copy_for_a_legal_reason_only_with_the_erps_yes(self):
+        made = mail([('a.pdf', PDF, 'application/pdf')], X_Cloud_Full_Copy='FC-1')
+        said, after, _ = self.send(made)
+        self.assertEqual(said, 'pass')
+        self.assertNotIn(b'x-cloud-', after.lower())
+        asked = self.erp.calls('mail_server.lines')[0]
+        self.assertEqual((asked['full_copy'], asked['attachments']), ('FC-1', [
+            {'name': 'a.pdf', 'size': len(PDF), 'sha256': hashlib.sha256(PDF).hexdigest()}]))
+        self.erp.fail = {'mail_server.lines': mail_filter.Refused('full-copy-refused')}
+        self.assertEqual(self.send(made)[0], '554 5.7.1 full-copy-refused')
+
+    def test_an_inside_link_to_an_outsider_needs_the_apps_word(self):
+        self.assertEqual(self.send(mail(text=INSIDE))[0], '554 5.7.1 inside-link')
+        self.filter.beat()
+        self.assertEqual(self.send(mail(text=INSIDE), to=[OTHER])[0], 'pass')
+        self.filter.beat()
+        carried = self.erp.calls('mail_arrivals.beat')[-1]['carried'][-1]
+        self.assertEqual((carried['by'], carried['recipients']), (OURS, [OTHER]), 'who shares it with whom')
+        said, after, _ = self.send(mail(text=INSIDE, X_Cloud_Inside_Links='checked'))
+        self.assertEqual((said, b'X-Cloud' in after), ('pass', False))
+        self.erp.switches['check_inside_links'] = False
+        self.filter.beat()
+        self.assertEqual(self.send(mail(text=INSIDE))[0], 'pass')
+
+    def test_a_stranger_s_header_of_ours_is_left_and_means_nothing(self):
+        sent = raw(self.with_block())
+        said, after, _ = self.ask(sent)
+        self.assertEqual((said, self.erp.calls('mail_server.lines')), ('pass', []))
+        self.assertIn(b'X-Cloud-Files: ref-1', after)
+
+    def test_the_log_holds_no_address_name_or_link(self):
+        self.send(self.with_block())
+        self.send(mail([('secret-plan.pdf', PDF, 'application/pdf')]))
+        self.ask(raw(mail([('secret-plan.pdf', PDF, 'application/pdf')], text=INSIDE)))
+        said = self.log.getvalue()
+        self.assertIn('attached-files', said)
+        for word in ('@', 'secret-plan', 'file-link', 'received-file', 'ref-1', 'Plan'):
+            self.assertNotIn(word, said)
+
+
+class Calls(unittest.TestCase):
+    """The real call to the ERP: signed, and every unclear answer is "later"."""
+
+    def test_what_counts_as_an_answer(self):
+        from unittest import mock
+        erp = mail_filter.Erp({'erp': 'http://erp.example', 'site': 'erp.example.com', 'key': 'K' * 40, 'line': LINE})
+        sent = []
+
+        def answered(body):
+            def opened(request, timeout):
+                sent.append(request)
+                return contextlib.closing(io.BytesIO(body))
+            return mock.patch('urllib.request.urlopen', opened)
+        with answered(b'{"message": {"ok": true, "x": 1}}'):
+            self.assertEqual(erp.good('a.b', {'q': 1}, 5)['x'], 1)
+        for body in (b'<html>', b'{}', b'{"message": null}', b'{"message": {"ok": 1}}', b'{"message": {"ok": false}}',
+                     b'{"message": {"ok": false, "code": "busy", "retry": true}}'):
+            with answered(body), self.assertRaises(mail_filter.Later, msg=body):
+                erp.good('a.b', {}, 5)
+        with answered(b'{"message": {"ok": false, "code": "reference_ended", "retry": false}}'), \
+                self.assertRaisesRegex(mail_filter.Refused, '^reference-ended$'):
+            erp.good('a.b', {}, 5)
+        with mock.patch('urllib.request.urlopen', side_effect=OSError('erp.example')), \
+                self.assertRaisesRegex(mail_filter.Later, '^a.b OSError$'):
+            erp.good('a.b', {}, 5)
+        from erpnext_drive_integrations.notifications import mail_rules
+        request = sent[0]
+        self.assertTrue(mail_rules.signed(['K' * 40], request.data, request.get_header('X-signature')))
+        self.assertEqual(request.get_header('X-frappe-site-name'), 'erp.example.com')
+
+
+class Parts(unittest.TestCase):
+    def test_the_bytes_outside_a_changed_text_are_the_same_ones(self):
+        sent = (b'Subject: a\r\nContent-Type: multipart/mixed; boundary="b"\r\n\r\npre\r\n--b\r\nX-Odd:no space\r\n'
+                b'Content-Type: text/plain; charset=iso-8859-1; format=flowed\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n'
+                b'caf=E9 one\r\n--b  \r\nContent-Type: application/pdf; name=a.pdf\r\n\r\nABC\r\n\r\n--b--\r\nafter\r\n')
+        found = mime.parts(sent)
+        self.assertEqual([p.kind for p in found], ['multipart/mixed', 'text/plain', 'application/pdf'])
+        self.assertEqual(mime.text(sent, found[1]), 'café one')
+        body, top = mime.with_texts(sent, [(found[1], 'café two')])
+        after = sent.split(b'\r\n\r\n', 1)[0] + b'\r\n\r\n' + body
+        again = mime.parts(after)
+        self.assertEqual((top, mime.text(after, again[1])), ({}, 'café two'))
+        self.assertIn('format=flowed', again[1].headers['content-type'])
+        self.assertIn(b'X-Odd:no space\r\n', after)
+        self.assertTrue(after.startswith(sent.split(b'X-Odd')[0].rsplit(b'--b\r\n')[0]))
+        self.assertTrue(after.endswith(sent[sent.index(b'--b  \r\n'):]))
+
+
+if __name__ == '__main__':
+    unittest.main()

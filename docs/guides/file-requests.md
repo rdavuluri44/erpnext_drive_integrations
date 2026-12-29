@@ -294,6 +294,7 @@ job asks the scanner once whether it is there and scans for at most 60 seconds a
 | `locked_archive` | an archive that cannot be looked into, or that the scanner would not read whole (in the trail; the sender gets `refused_kind`) |
 | `infected` | the scanner found a virus (in the trail; the sender gets `refused_kind`) |
 | `not_company` | the account is not one of a colleague |
+| `not_recipient` | the file came to a strict mailbox, and this colleague neither has it nor was sent the file ([Files in mails](files-in-mail.md)) |
 | `file_not_found` | no kept file has this address |
 | `in_archive` | the file is in the archive; it can be asked for |
 | `file_changed` | the kept file is not the one that was scanned |

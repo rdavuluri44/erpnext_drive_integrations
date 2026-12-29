@@ -25,7 +25,7 @@ from datetime import datetime, timedelta, timezone
 import frappe
 from frappe.utils import get_datetime, get_url, now_datetime
 
-from erpnext_drive_integrations.file_links import (incoming, intake, kept_files, mail_rules, request_mail,
+from erpnext_drive_integrations.file_links import (incoming, intake, kept_files, mail_arrivals, mail_queued, mail_rules, request_mail,
                                                    request_rules as asks, rules, service)
 from erpnext_drive_integrations.phone_app import crash, signup
 
@@ -346,14 +346,14 @@ def ask(message_id=None, confirmed=None, link=None):
 @frappe.whitelist(methods=['GET'])
 def received(id=None):
     """The file of a "ready" mail's link, always as a download, for a signed-in colleague; the opening is recorded.
-    Refusals: not_available, not_signed_in, not_company, file_not_found, in_archive, file_changed."""
-    if not feature_on():
+    Refusals: not_available, not_signed_in, not_company, file_not_found, not_recipient, in_archive, file_changed."""
+    if not kept_files.openable():
         crash.refuse(asks.REFUSALS['not_available'], 'not_available', frappe.PermissionError)
     frappe.form_dict.pop('id', None)    # Frappe writes a failed call's values into its log
     row, found = kept_files.open_file(id, crash.require_user())
     if not row:
         crash.refuse(asks.REFUSALS[found], found,
-                     frappe.PermissionError if found == 'not_company' else frappe.DoesNotExistError)
+                     frappe.PermissionError if found in ('not_company', 'not_recipient') else frappe.DoesNotExistError)
     from erpnext_drive_integrations.file_links import public
     # A download is a GET, and Frappe keeps what a GET wrote only when it is told to: the row of the trail must stay.
     frappe.db.commit()
@@ -780,11 +780,17 @@ def every_minute():
     intake.poll(run)
     scan_waiting(run)
     remind()
+    mail_arrivals.watch()
 
 
 def sweep():
     """Hourly: requests past their time end, half uploads go, and what is as old as the mail archive keeps is removed."""
+    if mail_arrivals.on():
+        mail_arrivals.sweep()
+        mail_queued.sweep()
     if not feature_on():
+        if mail_arrivals.on():
+            kept_files.forget_old(intake.keep_days(), now_datetime())
         return
     now = utc_now()
     for name in frappe.get_all(DOCTYPE, filters={'state': asks.ASKED, 'ends_utc': ['<', now]}, pluck='name'):

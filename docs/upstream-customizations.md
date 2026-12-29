@@ -3842,6 +3842,20 @@ Made against: commit `c843a4a` (1.22.1, re-applied 2 December 2026, P163), `inte
 - **Not proved yet:** nothing of this has run on a server (26 December 2026).
 - **Tests:** `tests/test_file_mail.py`, `tests/test_file_requests.py` (fake server).
 
+### MAIL-13 Our own filter for files in mails, and links in the place of files (P17; tried against Stalwart 1.3.2)
+
+- **What and why:** files of arriving mails become links, links are put into mails that leave, and attached files can be
+  refused ([guide](guides/files-in-mail.md)). `integrations/mail/mail_files.py` makes a second `x:MtaMilter` (after the
+  virus scanner's), an `x:WebHook` with the reports of queued mails and unreachable filters, and the longer form of the
+  journal script of MAIL-7.
+- **Relies on:** filters being asked in the order they were made; `tempFailOnError`; headers added by a filter being
+  visible to the script; `foreverypart` with `replace :mime`, `editheader` and `mime_part_len()`, which counts the
+  decoded length; the archive's `redirect :copy` taking the mail as it was before `replace`; the event names
+  `queue.authenticated-message-queued` and `milter.*`; unaccepted reports being repeated.
+- **Upgrade:** **re-check** on the test site: `mail_files.py status`, one mail from outside with two files, compared
+  with its archive copy byte for byte, one mail with links that leaves, and one mail while the filter is stopped.
+- **Tests:** `tests/test_mail_files_filter.py`, `tests/test_mail_files_setup.py` (fake server).
+
 ### MAIL-11 A second mailbox given and taken by our program (P198; made against Stalwart 1.3.2, from its source)
 
 - **What and why:** the HR Head decides who opens another mailbox (owner, 27 December 2026); it stands beside the person's own.

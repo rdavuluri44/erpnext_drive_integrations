@@ -216,6 +216,7 @@ hour).
 ## Tests
 
 - `tests/test_rebuild_templates.py`
+- `tests/test_mail_files_filter.py`, `tests/test_mail_files_setup.py` (the filter for files in mails, P17: [guide](../../docs/guides/files-in-mail.md))
 - `tests/test_mail_retention.py` (retention tool against a fake server, webmail texts and policy)
 - `tests/test_mail_clients_only.py`
 - `tests/test_mail_alerts.py` (the alert webhook's set-up; the alerts themselves are the notification service's)

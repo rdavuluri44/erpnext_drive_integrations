@@ -4,7 +4,7 @@
  "module": "File Links",
  "engine": "InnoDB",
  "creation": "2026-12-05 20:00:00.000000",
- "modified": "2026-12-29 12:00:00.000000",
+ "modified": "2026-12-29 18:00:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "issingle": 1,
@@ -68,7 +68,15 @@
   "file_request_days",
   "file_request_reminders",
   "file_request_reminder_hours",
-  "file_request_waiting_max_mb"
+  "file_request_waiting_max_mb",
+  "mail_server_section",
+  "mail_take_files",
+  "mail_put_links",
+  "mail_refuse_files",
+  "mail_check_inside_links",
+  "mail_picture_max_kb",
+  "mail_files_open_for",
+  "mail_strict_mailboxes"
  ],
  "fields": [
   {
@@ -420,6 +428,65 @@
    "default": "5000",
    "reqd": 1,
    "description": "500 to 100000; default 5000. While the scanner does not answer, no more than this waits."
+  },
+  {
+   "fieldname": "mail_server_section",
+   "fieldtype": "Section Break",
+   "label": "Files in mails (mail server)"
+  },
+  {
+   "fieldname": "mail_take_files",
+   "fieldtype": "Int",
+   "label": "Files of arriving mails are kept here and the mail has links (1) or stay in the mail (0)",
+   "default": "0",
+   "reqd": 1,
+   "description": "0 to 1; default 0."
+  },
+  {
+   "fieldname": "mail_put_links",
+   "fieldtype": "Int",
+   "label": "The mail server puts the links of sent files into mails (1) or not (0)",
+   "default": "0",
+   "reqd": 1,
+   "description": "0 to 1; default 0."
+  },
+  {
+   "fieldname": "mail_refuse_files",
+   "fieldtype": "Int",
+   "label": "The mail server refuses mails to outsiders with attached files (1) or not (0)",
+   "default": "0",
+   "reqd": 1,
+   "description": "0 to 1; default 0."
+  },
+  {
+   "fieldname": "mail_check_inside_links",
+   "fieldtype": "Int",
+   "label": "The mail server refuses a link that opens only for our people in a mail to outsiders (1) or not (0)",
+   "default": "0",
+   "reqd": 1,
+   "description": "0 to 1; default 0."
+  },
+  {
+   "fieldname": "mail_picture_max_kb",
+   "fieldtype": "Int",
+   "label": "Largest picture inside the text of a mail that may stay, in KB",
+   "default": "300",
+   "reqd": 1,
+   "description": "20 to 2000; default 300."
+  },
+  {
+   "fieldname": "mail_files_open_for",
+   "fieldtype": "Int",
+   "label": "Files of arriving mails open for anyone signed in who has the link (0) or only for the mail's recipients (1)",
+   "default": "0",
+   "reqd": 1,
+   "description": "0 to 1; default 0."
+  },
+  {
+   "fieldname": "mail_strict_mailboxes",
+   "fieldtype": "Small Text",
+   "label": "Strict mailboxes: a file that came to one opens only for those who have the mailbox now, or were sent it on (one address a line)",
+   "description": "Up to 100 lines. Empty: none."
   }
  ]
 }

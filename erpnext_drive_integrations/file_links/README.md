@@ -268,6 +268,10 @@ reminders; the sender may also say that the file will not come. Nothing is fetch
 `file_requests.py`, `intake.py`, `incoming.py`, `kept_files.py`, `old_files.py`, `request_mail.py`, `request_public.py`.
 Set-up, rules, calls, refusal codes and limits: [file requests](../../docs/guides/file-requests.md).
 
+**Files in mails (P17)**, `mail_arrivals.py`, `mail_queued.py`, `mail_calls.py`: the ERP's side of the mail server's
+filter. Off without the site config `cloud_mail_files`. Settings, codes and limits:
+[files in mails](../../docs/guides/files-in-mail.md).
+
 ## Requirements
 
 Modules: `erp-addon-shell`, `custom-hr` (request IDs, the owner check), `drive-store` (the Drive account, its

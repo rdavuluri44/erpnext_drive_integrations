@@ -4,7 +4,7 @@
  "module": "File Links",
  "engine": "InnoDB",
  "creation": "2026-12-26 12:00:00.000000",
- "modified": "2026-12-26 12:00:00.000000",
+ "modified": "2026-12-29 18:00:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "autoname": "hash",
@@ -13,7 +13,7 @@
  "states": [],
  "title_field": "file_name",
  "show_title_field_in_link": 0,
- "description": "A file a sender gave us through a file request (P397): kept as long as mail, opened by any signed-in colleague with its link, each opening recorded. Nobody changes or deletes it earlier. The bytes are in the site's private folder file_requests, or in the archive.",
+ "description": "A file a sender gave us through a file request (P397) or in a mail (P17): kept as long as mail, opened by any signed-in colleague with its link, each opening recorded. Nobody changes or deletes it earlier. The bytes are in the site's private folder file_requests, or in the archive.",
  "permissions": [
   {
    "role": "System Manager",
@@ -25,6 +25,8 @@
   "request",
   "file_name",
   "received_at",
+  "last_mailed_at",
+  "forwarded_to",
   "source",
   "size",
   "sha256",
@@ -57,6 +59,18 @@
    "read_only": 1,
    "in_list_view": 1,
    "search_index": 1
+  },
+  {
+   "fieldname": "last_mailed_at",
+   "fieldtype": "Datetime",
+   "label": "Last mail with its link",
+   "read_only": 1
+  },
+  {
+   "fieldname": "forwarded_to",
+   "fieldtype": "Small Text",
+   "label": "Forwarded to (by somebody who could open it)",
+   "read_only": 1
   },
   {
    "fieldname": "source",

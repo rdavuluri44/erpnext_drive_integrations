@@ -139,6 +139,20 @@ SETTINGS = (
      'default': 5000, 'low': 500, 'high': 100000},
     {'key': 'erp_mail_print_as_link', 'label': 'The PDF of a mailed ERP document goes as a link (1) or stays '
                                                'attached (0)', 'default': 1, 'low': 0, 'high': 1},
+    # Files in mails, done by the mail server's own filter (P17; owner, 29 December 2026). Each switch on its own, all
+    # off until every app and sender works with links.
+    {'key': 'mail_take_files', 'label': 'Files of arriving mails are kept here and the mail has links (1) or stay in the mail (0)',
+     'default': 0, 'low': 0, 'high': 1, 'empty_is_default': True},
+    {'key': 'mail_put_links', 'label': 'The mail server puts the links of sent files into mails (1) or not (0)',
+     'default': 0, 'low': 0, 'high': 1, 'empty_is_default': True},
+    {'key': 'mail_refuse_files', 'label': 'The mail server refuses mails to outsiders with attached files (1) or not (0)',
+     'default': 0, 'low': 0, 'high': 1, 'empty_is_default': True},
+    {'key': 'mail_check_inside_links', 'label': 'The mail server refuses a link that opens only for our people in a mail to outsiders (1) or not (0)',
+     'default': 0, 'low': 0, 'high': 1, 'empty_is_default': True},
+    {'key': 'mail_picture_max_kb', 'label': 'Largest picture inside the text of a mail that may stay, in KB',
+     'default': 300, 'low': 20, 'high': 2000},
+    {'key': 'mail_files_open_for', 'label': "Files of arriving mails open for anyone signed in who has the link (0) or only for the mail's recipients (1)",
+     'default': 0, 'low': 0, 'high': 1, 'empty_is_default': True},
 )
 SETTING = {s['key']: s for s in SETTINGS}
 DEFAULTS = {s['key']: s['default'] for s in SETTINGS}
@@ -167,6 +181,8 @@ TEXT_SETTINGS = (
     # chat_refused_types: file endings that are not taken into chat (programs and scripts), one a line, no dot.
     {'key': 'chat_refused_types', 'label': 'File endings not accepted in chat (one a line, without the dot)',
      'default': '\n'.join(REFUSED_TYPES), 'lines': (0, 100), 'line_max': 12},
+    {'key': 'mail_strict_mailboxes', 'label': 'Strict mailboxes: a file that came to one opens only for those who have the mailbox now, or were sent it on (one address a line)',
+     'default': '', 'lines': (0, 100), 'line_max': 140},
     # P20: the record types whose attachments are kept in Drive (empty: none). P17: the mail domains that are the
     # company's own (anyone else is an outside recipient) and the legal reasons for a full copy (the lawyer
     # confirms them); while either is empty no full copy is allowed.
