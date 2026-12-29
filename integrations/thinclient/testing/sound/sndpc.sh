@@ -38,9 +38,11 @@ install)
   lay $S/thinclient-sound /usr/local/sbin/thinclient-sound 755
   lay $S/thinclient-sound.service /etc/systemd/system/thinclient-sound.service 644
   lay $S/thinclient-kiosk.service /etc/systemd/system/thinclient-kiosk.service 644
+  lay $S/thinclient-profile-ctl /usr/local/sbin/thinclient-profile-ctl 755
   [ -e /etc/asound.conf ] || [ -L /etc/asound.conf ] || ln -s /run/thinclient-sound/asound.conf /etc/asound.conf \
     || echo "no /etc/asound.conf link: device 0 needs none"
-  systemctl daemon-reload; systemctl restart thinclient-sound; sleep 2
+  systemctl daemon-reload; systemctl restart thinclient-sound thinclient-profile-ctl; sleep 2
+  echo "thinclient-profile-ctl $(systemctl is-active thinclient-profile-ctl)"
   echo "thinclient-sound $(systemctl is-active thinclient-sound); conf.d: $(ls /etc/alsa/conf.d | tr '\n' ' ')"
   journalctl -q -u thinclient-sound -o cat --no-pager | tail -3
   ;;
@@ -93,8 +95,8 @@ work)
   $P evalp 9223 start.html "(() => { const b = document.getElementById('work'); if (b === null) return 'no button'; b.click(); return 'clicked'; })()"
   ;;
 picked)
-  echo "profile-ctl lines about the pick: $(journalctl -q -b -u thinclient-profile-ctl --no-pager -o cat | grep -i -c choose)"
-  journalctl -q -b -u thinclient-profile-ctl --no-pager -o short-unix | grep -i choose | tail -3
+  echo "profile-ctl lines about the pick: $(journalctl -q -b -u thinclient-profile-ctl --no-pager -o cat | grep -c 'the start page chose')"
+  journalctl -q -b -u thinclient-profile-ctl --no-pager -o short-unix | grep 'the start page chose' | tail -3
   ;;
 bare)
   # VARIANT, not the branch: "default" as the image had it for a card without its own definition (the SOF laptops):

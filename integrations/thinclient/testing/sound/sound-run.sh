@@ -63,7 +63,8 @@ HEAD_REF=$(git -C "$ROOT" rev-parse --short=9 HEAD)
 say "GATE: the laid-on sound files read inside the running PC, against this checkout ($HEAD_REF)"
 bad=0
 for rel in etc/alsa/conf.d/60-thinclient-shared.conf usr/local/lib/thinclient/tcsound.py usr/local/sbin/thinclient-sound \
-           etc/systemd/system/thinclient-sound.service etc/systemd/system/thinclient-kiosk.service; do
+           etc/systemd/system/thinclient-sound.service etc/systemd/system/thinclient-kiosk.service \
+           usr/local/sbin/thinclient-profile-ctl; do
   want=$(sha256sum "$ROOT/integrations/thinclient/rootfs/$rel" | cut -d' ' -f1)
   got=$(S "sha256sum /$rel" | grep -o -E '^[0-9a-f]{64}')
   [ "$want" = "$got" ] && echo "same: /$rel" || { echo "DIFFERENT: /$rel (checkout $want, PC ${got:-none})"; bad=1; }
@@ -133,6 +134,7 @@ if has sound; then
 fi
 
 if has desks; then
+  say "CASE 5 is a STAND-IN for desk 1's QEMU: its users open ALSA's default as QEMU's ALSA sound does; no desk runs"
   say "CASE 5 [branch]: desk 1's QEMU user plays and records on default while the Desk plays"
   S "$D tone 9223 desk.tcdesk.example 440"
   S "$D as tcdesk1 play 8 & $D as tcdesk1 rec 8; wait"; S "$D hw"

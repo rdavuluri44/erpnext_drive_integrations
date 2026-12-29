@@ -18,7 +18,7 @@ ROOTFS = os.path.join(os.path.dirname(TESTING), 'rootfs')
 # this branch's files for "sndpc.sh install" (laid over the image's in the PC's memory), and what the gate compares
 SOUND_ROOTFS = ('etc/alsa/conf.d/60-thinclient-shared.conf', 'usr/local/lib/thinclient/tcsound.py',
                 'usr/local/sbin/thinclient-sound', 'etc/systemd/system/thinclient-sound.service',
-                'etc/systemd/system/thinclient-kiosk.service')
+                'etc/systemd/system/thinclient-kiosk.service', 'usr/local/sbin/thinclient-profile-ctl')
 
 
 def sound_files():
