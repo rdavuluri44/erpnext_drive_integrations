@@ -676,6 +676,14 @@ class Scanned(Site):
             self.assertEqual(base.code_of(lambda: send_upload())[0], code, found)
         self.assertEqual((PUTS, link_rows()), ([], []))
 
+    def test_the_administrators_learn_of_a_virus_whose_it_was_and_nothing_else(self):
+        for said, shown in (('Win.Test.EICAR_HDB-1', 'Win.Test.EICAR_HDB-1'), ('/tmp/photo.jpg: x', '(no name)'), ('', '(no name)')):
+            self.found, rows = (incoming.INFECTED, said), []
+            with mock.patch.object(fake, 'log_error', lambda **row: rows.append(row)):
+                base.code_of(lambda: send_upload())
+            self.assertEqual(rows, [{'title': 'File links: a file sent in chat had a virus; it was refused', 'message': 'The scanner calls it: ' + shown,
+                                     'reference_doctype': 'User', 'reference_name': SUP}])
+
     def test_with_a_scanner_that_hangs_only_two_wait_for_it(self):
         with mock.patch.object(incoming, 'SCAN_WAIT', 0.01), incoming.SCANNING, incoming.SCANNING:
             self.assertEqual(base.code_of(lambda: send_upload())[0], 'not_scanned')
@@ -764,8 +772,14 @@ class BetweenPeople(Site):
                 with mock.patch.object(drive_files, step, side_effect=lambda *a, **k: failing(*a)):
                     asked(room=ROOM_ELSE, project='PROJ-1', path=PLAN, people=people)
                     self.assertEqual(base.code_of(lambda: send_link(SUP, ROOM_ELSE, people=['pm.x']))[0], 'drive_unavailable')
-        self.assertEqual(len(written), 6, written)
-        self.assertIn('DriveError: Drive answered 507 for PUT', written[2])
+        self.assertEqual(len(written), 6, 'one row for each fault, and none for the refusal it ended in')
+        self.assertIn('had a virus', written[0])
+        self.assertIn('Eicar', written[0])
+        self.assertIn('DriveError 507', written[2])
+        for refused in (lambda: open_link(ACCOUNTS, answer['link']), lambda: open_link(PM, 'zzzzzzzzzz'), lambda: self.send(name='a.exe')):
+            with mock.patch.object(fake, 'log_error', log):
+                base.code_of(refused)
+        self.assertEqual(len(written), 6, 'a refusal is no fault')
         for text in written:
             for secret in ('photo', 'pm.x', ROOM_ELSE, 'Between people', PLAN, PLAN.rsplit('/', 1)[-1], 'PROJ-1', '/dav/'):
                 self.assertNotIn(secret, text, secret)

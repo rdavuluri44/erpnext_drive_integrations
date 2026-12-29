@@ -7,7 +7,10 @@ is compared.
 """
 
 
-def names(signin_user=None, mailboxes=None, chat_name=None):
-    """{application: [names]}: Drive and the DMS by the sign-in username, Mail by the person's mailboxes, Chat by the chat name."""
-    found = {'drive': [signin_user], 'dms': [signin_user], 'mail': list(mailboxes or []), 'chat': [chat_name]}
+def names(signin_user=None, mail_login=None, mailboxes=None, chat_name=None, address=None):
+    """{application: [names]}: Drive and the DMS by the sign-in username or the person's address (the DMS makes its people with the
+    address as their username, integrations/dms/bootstrap.py), Mail by the login it signs in as and the mailboxes that login reaches,
+    Chat by the chat name. Without the login Mail is left out: the mailboxes alone may be a guess (custom_hr/mail_reach.py)."""
+    own = [signin_user, address] if signin_user else []
+    found = {'drive': own, 'dms': own, 'mail': [mail_login, *(mailboxes or [])] if mail_login else [], 'chat': [chat_name]}
     return {app: kept for app, all_ in found.items() if (kept := [n for n in all_ if isinstance(n, str) and n])}

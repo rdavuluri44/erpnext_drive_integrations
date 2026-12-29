@@ -4045,6 +4045,10 @@ Made against: commit `c843a4a` (1.22.1, re-applied 2 December 2026, P163), `inte
   the real client): **loud** there; a missing method also stops the webmail itself.
 - **Tests:** `tests/test_webmail_mail_files.py`, `tests/test_webmail_overlay_base.py`; constants in
   `tests/test_logout_and_signin.py`, `tests/test_rebuild_templates.py`.
+- **Whose mail stands here (P198):** `accountForDesk` in `lib/cloud-session.ts` tells the Desk the login the mail server confirmed, from the real
+  client's `getSessionUsername`. Upstream's interface `IJMAPClient` does not name it, so `source-patches.json` adds it to
+  `lib/jmap/client-interface.ts` as one that may be missing (the demo client has none). **Upgrade: re-apply**; **re-check** that the client class
+  still has it: without it the Desk compares nothing. Test: `integrations/mail/trial/cloud-mail-client.test.ts`.
 - **Sign-out on the Desk (P53):** our added `components/cloud-session-guard.tsx` hides every
   control whose label is "Sign out", "Sign out of ..." or "Logout" inside the portal (account
   menu, navigation rail, settings row, command palette), and turns it into "Back to home"

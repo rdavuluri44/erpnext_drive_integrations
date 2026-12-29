@@ -24,5 +24,6 @@ python -m venv /bench/env
 printf '%s\n' frappe erpnext hrms india_compliance india_payroll payment_integration_utils razorpayx_integration insights erpnext_drive_integrations > /bench/sites/apps.txt
 cat > /bench/sites/common_site_config.json <<'J'
 {"db_host": "db", "redis_cache": "redis://redis:6379/0", "redis_queue": "redis://redis:6379/1", "redis_socketio": "redis://redis:6379/1",
- "socketio_port": 9000, "webserver_port": 8000}
+ "socketio_port": 9000, "webserver_port": 8000, "cloud_features": {"file_links": true}}
 J
+# file_links is off unless it is switched on; on from the start, so its pages and its record types are tried as on a site that uses them.

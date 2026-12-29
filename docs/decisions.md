@@ -55,7 +55,9 @@ discussion that led to a decision is not repeated here.
   through the sign-in and back to the same application. Before: the browser's grey box, or another sign-in page.
 - **The sign-in service refuses the person** (a block, a pass that ended): the bar too, and Reload shows its sentence in the whole window. No answer is
   remembered for a minute. **Reload** asks about unsaved work first.
-- **An application signed in as somebody else than the Desk:** the bar; its Reload signs out of everything.
+- **An application signed in as somebody else than the Desk:** the bar; its Reload signs out of everything. Compared are logins, never an address that
+  may be an alias. The same account within ten minutes of such a sign-out, the person's own not heard in between, is not told for 30 days; no
+  other sign-out counts. **Why:** a person whose names differ would get the bar for ever, and on a shared PC the next leftover must be told.
 - **The Desk leaves although nobody clicked** (the session ended by itself or in another window): Mail saves the message being written, then the
   applications are taken out and the window goes, with no "Leave site?" box. **Why:** that box could stand unseen and stop the whole Desk. **Cost:** an
   unsaved form of the business system is lost; its session is over, so nothing can save it, and a copy would stay in a shared browser.
