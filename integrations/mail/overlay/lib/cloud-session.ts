@@ -17,6 +17,12 @@ export function keepDrafts(ms = 1400): Promise<void> {
   window.dispatchEvent(new CustomEvent('cloud:keep', { detail: jobs }));
   return Promise.race([Promise.allSettled(jobs).then(() => undefined), new Promise<void>(done => setTimeout(done, ms))]);
 }
+/** Whose mail stands here, for the Desk, which compares it with its own person: the login the mail server confirmed, never the address of
+    a sender identity (an alias). '' (not compared) for an account somebody added beside the sign-in's own, and when that is not known. */
+export function accountForDesk(client: { getSessionUsername?: () => string | undefined } | null | undefined, account: { providerSession?: boolean } | null | undefined, accounts: number): string {
+  if (!client || !(account?.providerSession ?? accounts <= 1)) return '';
+  try { return client.getSessionUsername?.() || ''; } catch { return ''; }
+}
 export function finishWorkspaceLogout(userInitiated: boolean): boolean {
   if (typeof window === 'undefined') return false;
   if (remoteCleanup || !userInitiated) {
