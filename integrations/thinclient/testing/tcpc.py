@@ -111,6 +111,9 @@ class Box:
         return p.stdout
 
 
+GONE = object()   # wait_screen_any's check: the PC turned itself off
+
+
 class PC:
     def __init__(self, box, name, fw='uefi', boot='stick', disk='-', extra='-', memory_mb=2048, cpus=2):
         assert fw in ('uefi', 'bios') and boot in ('stick', 'disk')
@@ -121,6 +124,8 @@ class PC:
         self.biosdbg = None
         self.mark = 0
         self.started = False
+        self.gone = False   # the virtual PC turned itself off while a screen was read (its monitor socket is gone)
+        self.last_screen = ''   # the last reading of its screen
         self.started_at = time.time()
         self.factor = 1.0   # TC_DEADLINE_FACTOR: every deadline stretched on a loaded machine
         self.addon = 'on'   # 'on': the test add-on laid on before every power-on; 'off': taken off (release state);
@@ -155,6 +160,7 @@ class PC:
         self.biosdbg = tclib.Console(self.path('logs', f'{self.name}-{stamp}.bios.log')) if self.fw == 'bios' else None
         self.mark = 0
         self.started = True
+        self.gone = False
         self.started_at = time.time()
         if self.fw == 'uefi' and self.profile != 'hp':   # the hp profile has no serial log to read this from
             # under load OVMF can miss the USB stick ("No bootable option"): reset, twice at most
@@ -319,7 +325,15 @@ class PC:
         with __import__('contextlib').suppress(FileNotFoundError):
             os.unlink(png)
         where = f' video0 {head}' if head is not None else ''
-        self.hmp(f'screendump /w/shots/{self.name}-{label}.png -f png{where}')
+        try:
+            self.hmp(f'screendump /w/shots/{self.name}-{label}.png -f png{where}')
+        except OSError:
+            # 29 December 2026 (NEG1): the PC turned itself off (the image check's refusal ends in a power-off), so
+            # its monitor socket is gone. Before, that stopped the case as a harness error ("No such file"); now
+            # there is no picture and a screen wait ends (wait_screen_any), so the case reports what it saw.
+            self.gone = True
+            self.note(f'   {self.name}: no screenshot {label}: the PC is off (it turned itself off)')
+            return png
         # 30 s (was 10): on a loaded machine (two runners and the Windows PC) QEMU wrote a dump after 10 s, and the
         # reading then stopped the case with "No such file" (round 20261221-1354dea, erase-uefi-heading)
         if not tclib.wait_for(lambda: os.path.exists(png) and os.path.getsize(png) > 0, 30 * self.factor, every=0.2):
@@ -329,7 +343,9 @@ class PC:
     def read_screen(self, label, shoot=True):
         if shoot and not os.path.exists(self.shot(label)):
             return ''   # no picture: read as an empty screen, so a waiting loop tries again
-        return self.box.inner('ocr', self.name, label, timeout=120).stdout
+        text = self.box.inner('ocr', self.name, label, timeout=120).stdout
+        self.last_screen = text
+        return text
 
     def screen_check(self, label, plus=(), minus=(), shoot=True):
         ok, report = tclib.ocr_match(self.read_screen(label, shoot), plus, minus)
@@ -338,8 +354,10 @@ class PC:
     def wait_screen(self, text, deadline, label, every=3.0):
         """Screenshots until the reading shows text; True or False at the deadline."""
         def check():
-            return tclib.ocr_match(self.read_screen(label), [text])[0]
-        return bool(tclib.wait_for(check, deadline * self.factor, every))
+            seen = self.read_screen(label)
+            return GONE if self.gone else tclib.ocr_match(seen, [text])[0]
+        got = tclib.wait_for(check, deadline * self.factor, every)
+        return bool(got) and got is not GONE
 
     def wait_screen_any(self, texts, deadline, label, every=3.0):
         """Screenshots until the reading shows one of texts (checked in the order given: put a screen whose text
@@ -347,8 +365,11 @@ class PC:
         case that waits for one screen ends as soon as a final screen that rules it out is shown (P306)."""
         def check():
             seen = self.read_screen(label)
+            if self.gone:
+                return GONE   # the PC turned itself off: none of the texts can come any more
             return next((t for t in texts if tclib.ocr_match(seen, [t])[0]), None)
-        return tclib.wait_for(check, deadline * self.factor, every) or None
+        got = tclib.wait_for(check, deadline * self.factor, every)
+        return None if got is GONE else got or None
 
     # ---------------------------------------------------------------- console and the test shell
     def wait(self, pattern, deadline, count=1, since=None, fail=r'Kernel panic|end Kernel panic'):

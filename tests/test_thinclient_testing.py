@@ -1237,5 +1237,34 @@ class AddonWiringTest(unittest.TestCase):
         self.assertIn('none in this version folder', out.getvalue())
 
 
+
+@unittest.skipUnless(HAVE_FCNTL, 'the harness runs on Linux')
+class OffByItselfTest(unittest.TestCase):
+    """29 December 2026 (NEG1): a PC that turns itself off (the image check's refusal ends in a power-off) ends a
+    screen wait with "not shown"; before, its missing monitor socket stopped the case as a harness error."""
+
+    def pc(self, tmp):
+        pc = object.__new__(tccases.tcpc.PC)
+        pc.name, pc.factor, pc.gone, pc.last_screen = 'p', 1.0, False, 'The system in slot A was not started'
+        pc.path = lambda *parts: os.path.join(tmp, *parts)
+        pc.hmp = mock.Mock(side_effect=FileNotFoundError(2, 'No such file or directory'))
+        pc.note = mock.Mock()
+        return pc
+
+    def test_a_screen_wait_ends_when_the_pc_is_off(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pc = self.pc(tmp)
+            self.assertIsNone(pc.wait_screen_any(['Set up this'], 600, 'start2', every=0.01))
+            self.assertTrue(pc.gone)
+            self.assertEqual(pc.last_screen, 'The system in slot A was not started')   # the last reading is kept
+            self.assertFalse(pc.wait_screen('Set up this', 600, 'start2', every=0.01))
+            self.assertEqual(pc.hmp.call_count, 2)   # one try each: no waiting to the deadline
+
+    def test_the_later_case_reports_it(self):
+        src = (TESTING / 'tccases.py').read_text(encoding='utf-8')
+        self.assertIn("text = p.last_screen if p.gone else p.read_screen(f'start{n}-end')", src)
+        self.assertIn('the PC turned itself off', src)
+
+
 if __name__ == '__main__':
     unittest.main()

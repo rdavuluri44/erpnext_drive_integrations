@@ -1013,10 +1013,13 @@ def later(run, case):
             got = p.wait_screen_any([want], UNTOUCHED_DEADLINE, f'start{n}', every=5.0)
             secs = round(time.monotonic() - t0) if got else None
             if not got:
-                text = p.read_screen(f'start{n}-end')
+                text = p.last_screen if p.gone else p.read_screen(f'start{n}-end')
                 seen = ('only the start screen' if tclib.ocr_match(text, [line])[0]
                         else ('screen: ' + ' '.join(text.split())[:80]) if text.strip() else 'an empty screen')
-                bad.append(f'start {n}: no "{want}" in {UNTOUCHED_DEADLINE} s ({seen})')
+                if p.gone:   # 29 December 2026 (NEG1): it turned itself off; its last screen says why
+                    bad.append(f'start {n}: no "{want}": the PC turned itself off ({seen})')
+                else:
+                    bad.append(f'start {n}: no "{want}" in {UNTOUCHED_DEADLINE} s ({seen})')
             results.append(f'start {n}: ' + (f'"{want[:30]}" in {secs} s' if got else 'NOT SHOWN'))
             if n == 1 and got:
                 time.sleep(LATER_GOOD_WAIT)   # the first good start's rewrite of the boot lines
