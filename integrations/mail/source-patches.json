@@ -143,5 +143,22 @@
       "from": "import { isSharedOut } from '@/lib/mailbox-shared-out';",
       "to": "import { isSharedOut } from '@/lib/mailbox-shared-out';\nimport { useShownStore } from '@/stores/cloud-shown-store';"
     }
+  ],
+  "lib/reply-recipients.ts": [
+    {
+      "why": "P198 (register WEBMAIL-9): \"Reply all\" names nobody twice, and never the person who writes",
+      "from": "      return {\n        to: originalTo,\n        cc: mode === 'replyAll' ? withEmail(source.cc) : [],\n      };",
+      "to": "      if (mode === 'reply') return { to: originalTo, cc: [] };\n      const notMe = originalTo.filter((r) => !isOwnAddress(r.email, ownEmails));\n      const copies = withEmail(source.cc).filter((r) => !isOwnAddress(r.email, ownEmails));\n      return onceEach(notMe.length || copies.length ? notMe : originalTo, copies);"
+    },
+    {
+      "why": "P198 (register WEBMAIL-9): \"Reply all\" names nobody twice, and never the person who writes",
+      "from": "  return {\n    to: [...replyTarget, ...others(source.to)],\n    cc: others(source.cc),\n  };",
+      "to": "  // A Reply-To header may name the person who writes beside others.\n  const target = replyTarget.filter((r) => !isOwnAddress(r.email, ownEmails));\n  return onceEach([...(target.length ? target : replyTarget), ...others(source.to)], others(source.cc));"
+    },
+    {
+      "why": "P198 (register WEBMAIL-9): \"Reply all\" names nobody twice, and never the person who writes",
+      "from": "export function buildReplyRecipients(",
+      "to": "function onceEach(to: ReplyAddress[], cc: ReplyAddress[]): ReplyRecipientsResult {\n  const seen = new Set<string>();\n  const first = (r: ReplyAddress) => { const key = normalize(r.email ?? ''); return !seen.has(key) && !!seen.add(key); };\n  const once = to.filter(first);\n  return { to: once, cc: cc.filter(first) };\n}\n\nexport function buildReplyRecipients("
+    }
   ]
 }
