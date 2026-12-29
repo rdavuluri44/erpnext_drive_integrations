@@ -99,6 +99,8 @@ Set by the app before any page script, in the top frame of the Desk's own origin
 - `unsaved(names)`: the apps with unsaved work (`[]` when none), for the question on Quit
 - `keepOffline(inbox, tasks)`: the last-read lists, already without pay and amounts, kept in the app's memory only; each
   is at most 50 of `{title, detail}`, strings of up to 200 characters; two empty lists clear the copy
+  A thin client that names `offline-1229` in `tc-info.can` gets the same lists as `{source:"desk", type:"keep-offline", inbox, tasks}` in the Desk's own window.
+  It clears its copy itself when a Work session ends in any way, since a session that ends without the Desk's sign-out sends nothing any more
 - `signedOut()`: the person signed out; the app clears the offline copy and the notification counts, tells the node, stops
   running downloads and deletes their unfinished part, takes the strip about the last one away (finished files stay), and ends
   Chat (section 7). Until the next page loads no download begins. The same happens when the window leaves the Desk's address or goes to its `/login`. It may be called more than once
@@ -127,6 +129,8 @@ puts the window away. `rights` (the bar above the full rights, section 22) reads
 - Settings: `config.json` beside the program, written when the package is built for a deployment: server address, own
   sites, control server, product name, `publisher`, `update_url`, `trusted_phones` (section 11), optional `update_channel`. `sign_in_site` (`https://name`, one of `hosts`): only over it do the no-Bluetooth and
   sign-in-failed pages appear. The repository holds only `config.example.json`.
+- At every start the app's log says `this system: <version>, settings <sha256>`: the folder's version and the SHA-256 (64 hex digits) of
+  `config.json`'s bytes beside the program; `missing` without a file, `unreadable` when Windows does not give it. Nothing else is in that line.
 - The updater writes `update-ready.json` (`{"version"}`) when a checked update is ready; the app reads it at start and
   every 15 minutes. `update.exe apply` ends the app, switches and starts it again. `update.exe check` looks for one.
 - Installed in `%LOCALAPPDATA%\Programs\<product>\`: versions in `versions\<version>\`, app and node data in `data\`,
@@ -242,6 +246,8 @@ Where it differs from the sections above, this part counts. The owner of a part 
   single characters only, at most 100; Enter, Tab and Escape dropped. None comes when the page keeps the keyboard, or when `home` or an `app-*` word follows first. Never carried across a sign-out, never logged. The Desk puts the text before what the
   box holds, as plain text; it starts nothing by itself. An Enter pressed before the text is there waits, 500 ms at most, then it is dropped and the next one counts; after a text that moved the person's choice Enter does nothing for 500 ms.
 - `desktopClient.can`: a frozen list, here with `lock`, `keys-1225`, `put-away` (`desktopClient.putAway()`, the menu's "Minimise") and `over-web` (section 16). `desktopClient.lock()` gives a promise `{ok}`; it locks Windows.
+- **`keys-1229`** in a thin client's `tc-info.can`: it does Find, Print, larger, smaller and usual size itself. The Desk's shortcut list shows these lines on a thin client
+  only with this word (`needs` in `shortcuts.json`), on the Windows client always.
 - Thin client: `tc-info.can` `["lock","switch-off","keys-1225"]`, messages `lock` and `switch-off` with `{ok, error}`, `error` one of `busy`,
   `other-desk-signed-in`, `failed`. A menu entry or command is shown only when the host can do it.
 

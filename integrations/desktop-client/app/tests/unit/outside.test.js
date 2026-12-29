@@ -450,6 +450,80 @@ test('a late answer to the one who left sets no cookie, whatever page came since
   assert.equal(answer(2), 'as it is', 'the next person signs in');
 });
 
+test('the last copy is kept only from a page whose person is still in', () => {
+  const { App } = require('../../src/app.js'), core = require('../../src/core.js'), line = { title: 'A', detail: 'B' };
+  const it = Object.assign(Object.create(App.prototype), { page: 5, undressed: 4, due: null, wiping: null, out: null, offline: new core.OfflineCopy(), config: { deskOrigin: 'https://erp.example.com' }, settling: 0 });
+  const kept = more => { it.offline.clear(); const was = { ...it }; Object.assign(it, more); it.deskSaid({ what: 'keepOffline', inbox: [line], tasks: [] }); Object.assign(it, was); return !it.offline.empty; };
+  assert.deepEqual([kept({}), kept({ due: { told: false } })], [true, true]);
+  assert.deepEqual([kept({ undressed: 5 }), kept({ due: { told: true } }), kept({ wiping: Promise.resolve() }), kept({ out: { at: '' } })], [false, false, false, false]);
+});
+
+test('a sign-out waits for the server, and only its answer ends the wait', () => {
+  const { App } = require('../../src/app.js'), core = require('../../src/core.js'), erp = 'https://erp.example.com', out = erp + '/api/method/erpnext_drive_integrations.portal.sso.finish_logout';
+  const it = Object.assign(Object.create(App.prototype), { due: null, out: null, offline: new core.OfflineCopy(), config: { deskOrigin: erp }, settling: 0 });
+  it.offline.keep([{ title: 'A', detail: 'B' }], [], 0);
+  for (const other of [erp + '/app', erp + '/api/method/x?y=portal.sso.finish_logout', erp + '/api/method/other.portal.sso.finish_logout', out + '/x', 'https://other.example.net/api/method/a.portal.sso.finish_logout']) { it.goesOut(other); assert.equal(it.out, null, other); }
+  it.goesOut(out);
+  assert.deepEqual([it.out.at, it.offline.empty], [out, true]);
+  for (const [address, status] of [[out, 502], [out, 500], [out, 407], [erp + '/app', 200], [erp + '/login', 0]]) { it.wentOut(address, status); assert.ok(it.out, address + status); }
+  it.wentOut(erp + '/login', 200);
+  assert.equal(it.out, null);
+  it.goesOut(out);
+  it.out.reached = true;
+  it.wentOut(erp + '/app', 200);
+  assert.equal(it.out, null, 'the server itself led to the Desk');
+});
+
+test('a sign-out that the server always answers with an error ends, and the wipe runs; no answer never ends it', () => {
+  const { App } = require('../../src/app.js'), core = require('../../src/core.js'), erp = 'https://erp.example.com', out = erp + '/api/method/erpnext_drive_integrations.portal.sso.finish_logout';
+  const log = [], it = Object.assign(Object.create(App.prototype), { due: { told: true, since: 1, seen: false }, out: null, offline: new core.OfflineCopy(), config: { deskOrigin: erp }, settling: 0, navAt: 1, desk: { webContents: { getURL: () => out } }, log: t => log.push(t), refresh: nothing, state: { retries: 3 } });
+  const tries = status => { it.goesOut(out); it.wentOut(out, status); it.loaded(status, out); clearTimeout(it.settling); };
+  for (let n = 0; n < 12; n++) for (const status of [502, 503, 504]) tries(status);
+  assert.ok(it.out, 'the server was not there');
+  for (const status of [500, 501, 500, 502, 505]) tries(status);
+  assert.deepEqual([!!it.out, it.out.refusals], [true, 4]);
+  it.goesOut(out);
+  it.loaded(500, out);
+  assert.equal(it.out, null);
+  assert.ok(it.settling && !it.settling._destroyed, 'the wipe is on its way');
+  assert.deepEqual([it.due.told, it.state.deskFailed, it.state.retries], [true, true, 1], 'and the Desk is tried soon');
+  clearTimeout(it.settling);
+  assert.equal(log.filter(t => t.startsWith('sign-out: the server answers')).length, 1);
+});
+
+test("a page that goes to the sign-out without a word leaves the mark for the next start", t => {
+  const { App } = require('../../src/app.js'), core = require('../../src/core.js'), win = require('../../src/win.js'), fs = require('node:fs'), os = require('node:os'), path = require('node:path'), erp = 'https://erp.example.com';
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'wc-')), at = erp + '/api/method/erpnext_drive_integrations.portal.sso.finish_logout';
+  t.after(() => fs.rmSync(data, { recursive: true, force: true }));
+  const make = holds => Object.assign(Object.create(App.prototype), { holds, data, due: null, out: null, offline: new core.OfflineCopy(), config: { deskOrigin: erp }, settling: 0, navAt: 1, log: nothing, desk: { webContents: { getURL: () => erp + '/app' } } });
+  const nobody = make(false);
+  nobody.goesOut(at);
+  assert.deepEqual([nobody.due, win.marked(data)], [null, false], 'nobody was in');
+  const it = make(true);
+  it.goesOut(erp + '/app');
+  assert.deepEqual([it.due, win.marked(data)], [null, false]);
+  it.goesOut(at);
+  assert.deepEqual([it.due.told, win.marked(data), it.out.at], [true, true, at]);
+});
+
+test('a sign-out that ended only at the business system goes on at the sign-in service', () => {
+  const { App } = require('../../src/app.js'), core = require('../../src/core.js'), erp = 'https://erp.example.com', sso = 'https://login.example.com', out = erp + '/api/method/erpnext_drive_integrations.portal.sso.finish_logout';
+  for (const next of [erp + '/outpost.goauthentik.io/sign_out', sso + '/application/o/suite/end-session/']) {
+    const it = Object.assign(Object.create(App.prototype), { due: null, out: null, offline: new core.OfflineCopy(), config: { deskOrigin: erp, sign_in_site: sso }, settling: 0 });
+    it.ledOut(next);
+    assert.equal(it.out, null, 'no sign-out is on its way');
+    it.goesOut(out); it.ledOut(next);
+    assert.deepEqual(it.out, { at: next, reached: true, refusals: 0 });
+    it.ledOut(sso + '/if/flow/ends/');
+    assert.equal(it.out.at, next, 'a step of the service is not where to begin');
+    it.goesOut(next); it.wentOut(next, 502);
+    assert.equal(it.out.at, next);
+    it.wentOut(erp + '/login', 200);
+    assert.equal(it.out, null);
+  }
+  for (const other of [erp + '/x/end-session/', sso + '/outpost.goauthentik.io/sign_out', 'https://other.example.net/end-session/']) assert.equal(core.isServiceSignOut({ deskOrigin: erp, sign_in_site: sso }, other), false, other);
+});
+
 test('one answer about unsaved work is for one way out, and a sign-out is none', async () => {
   const { App } = require('../../src/app.js'), { up } = require('../../src/win.js');
   let asked = 0, says = true;

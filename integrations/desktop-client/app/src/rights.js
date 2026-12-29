@@ -72,6 +72,7 @@ class Rights {
       disableBlinkFeatures: 'FileSystemAccess,FileSystemAccessLocal,DocumentPictureInPictureAPI' } }), wc = view.webContents;
     view.setBackgroundColor(this.app.ground());
     wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
+    this.app.boxes(wc);
     wc.files = new Files(wc, { pdf: true, locks: LOCKS, may: () => { this.app.log('rights: a download was refused'); return false; }, file() {}, failed() {}, chooser: () => this.app.log('rights: an upload was refused'),
       lost: () => { if (this.view === view) { this.app.log('rights: the space could not be watched'); this.lost(); } } });
     const stay = e => { if (e.url !== 'about:blank' && !this.ours(e.url)) { e.preventDefault(); this.app.log('rights: another address was refused'); } };
