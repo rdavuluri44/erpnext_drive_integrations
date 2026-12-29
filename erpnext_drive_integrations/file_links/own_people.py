@@ -33,14 +33,3 @@ def open_file(id, user):  # noqa: A002 - as `kept_files.open_file`
     """For the page `/received-file`: (record with `file_name` and `size`, open file), or (None, code). The opening is recorded."""
     answer = service.open_company(id, user)
     return ({'file_name': answer['name'], 'size': answer['size']}, answer['file']) if answer.get('ok') else (None, answer['code'])
-
-
-@frappe.whitelist(methods=['GET', 'POST'])
-@quiet.call
-def received(id=None):
-    """The file behind the link for our own people in a mail (`/received-file`), always as a download; the opening is recorded.
-    Refusals: not_available, not_signed_in, no_access, rate_limited; or {ok: false, code, message} with link_not_found,
-    link_ended, link_revoked, file_changed, file_gone, file_too_large or drive_unavailable."""
-    answer = service.open_company(id)
-    frappe.db.commit()      # a download is a GET, and Frappe keeps what a GET wrote only when it is told to
-    return _send(answer) if answer.get('file') else answer

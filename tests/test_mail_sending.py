@@ -335,8 +335,8 @@ class Sending(Mails):
         self.assertEqual(self.opened(token)['code'], 'link_not_found', 'the page for outsiders does not know it')
         for user, code in (('Guest', 'not_signed_in'), (ME, None), (OTHER, None)):
             base.as_user(user)
-            self.assertEqual(self.code(own_people.received, token) if code else own_people.received(token), code or PDF)
-        self.assertEqual(own_people.received(self.token(anna))['code'], 'link_not_found')
+            self.assertEqual(self.code(mail_files.received, token) if code else mail_files.received(token), code or PDF)
+        self.assertEqual(mail_files.received(self.token(anna))['code'], 'link_not_found')
         fake.local.response = {}
         self.assertEqual(mail_files.received(token), PDF, 'the bytes for the webmail and the phone app')
         self.assertEqual(own_people.open_file(token, ME)[0], {'file_name': 'Offer.pdf', 'size': len(PDF)})

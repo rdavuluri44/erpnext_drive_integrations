@@ -16,7 +16,6 @@ from erpnext_drive_integrations.file_links import quiet  # noqa: E402
 HERE = ROOT / 'erpnext_drive_integrations/file_links'
 fake = links.fake
 # Takes over at the join with the mail server's branch: `mail_calls.log` writes a fixed text and the error's type.
-OTHERS = {'mail_calls.py'}
 
 
 class Quiet(unittest.TestCase):
@@ -34,7 +33,7 @@ class Quiet(unittest.TestCase):
             text = path.read_text(encoding='utf-8')
             calls = re.findall(r'^@frappe\.whitelist\(.*\n(.*)$', text, re.M)
             self.assertEqual([c for c in calls if not c.startswith('@quiet.call')], [], path.name)
-            if path.name not in OTHERS | {'quiet.py'}:
+            if path.name != 'quiet.py':
                 self.assertNotIn('log_error(', text, path.name)
 
     def test_the_values_go_before_the_call_begins_and_the_error_says_where_not_what(self):

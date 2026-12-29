@@ -227,7 +227,7 @@ def quiet(check, mail, rows):
                                    'inside_links': ['/received-file?id=' + word['inside']], 'request_id': secrets.token_hex(16)},
             'mail_files.sending': {'reference': word['reference']},
             'mail_files.outcome': {'reference': word['reference'], 'result': 'partly', 'missing': [word['to']]},
-            'own_people.received': {'id': word['inside']},
+            'mail_files.received': {'id': word['inside']},
             'own_people.open_sent': {'token': word['token']}}
         answers = {call: mail.ask('POST', call, json=values, extra={'Referer': link})[0] for call, values in calls.items()}
     finally:
