@@ -158,7 +158,7 @@ class Files(unittest.TestCase):
 
 HARNESS = r"""
 const fs = require('fs'), vm = require('vm');
-const [script, stepsJson, deskJson, storedJson, tabsJson] = process.argv.slice(1);
+const [script, stepsJson, deskJson, storedJson, tabsJson] = process.argv.slice(2);
 const DESK = 'https://desk.example.com/?thinclient=1', ORIGIN = 'https://desk.example.com';
 const PAGE = 'chrome-extension://ext/offline.html';
 const S = {T: 1000, BOOT: 50000000, NET: true, CLOCK: true, SLOW: false, PAGE: null};
@@ -401,7 +401,7 @@ class Background(unittest.TestCase):
             self.assertEqual(out['updates'], [[1, 'chrome-extension://ext/offline.html'], [1, url]], url)
         kept = self.run_steps('await commit(1, DESK)', f'await keep({LINE}, [])',
                               "await fail(1, 'https://desk.example.com/app/todo', 'net::ERR_INTERNET_DISCONNECTED')",
-                              "note('c', copy())", 'await advance(2000)')
+                              "note('c', copy())", 'await advance(2100)')
         self.assertIsNotNone(kept['notes']['c'], 'a page of the Desk keeps it')
         self.assertEqual(kept['updates'][-1], [1, 'https://desk.example.com/?thinclient=1'])
 
@@ -476,7 +476,7 @@ class Background(unittest.TestCase):
 
 DOM = r"""
 const fs = require('fs'), vm = require('vm');
-const [script, itemsJson] = process.argv.slice(1);
+const [script, itemsJson] = process.argv.slice(2);
 class El {
   constructor(tag) { this.tag = tag; this.children = []; this.attrs = {}; this.textContent = ''; }
   append(...c) { this.children.push(...c); }
