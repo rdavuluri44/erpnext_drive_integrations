@@ -1,0 +1,23 @@
+# P112: a person's page visit to the chat screen's own address opens the Desk's chat. This file is the switch for production, as the
+# profile key apps_only_inside_desk is on a site from the test builder: installed beside chat.traefik.yaml it is on, without it
+# it is off. The phone app, the bot and the sign-in service use other addresses and are not touched. Rendered like chat.traefik.yaml.
+# tests/test_rebuild_templates.py keeps the two files together equal to the test builder's routes.
+http:
+  routers:
+    chat-web-desk-only:
+      # P112, P198: a person's page visit to the chat screen's own address, any page of it, opens the Desk's chat.
+      rule: Host(`chat-web.example.com`) && (Method(`GET`) && Header(`Sec-Fetch-Dest`, `document`) && (PathPrefix(`/`)))
+      entryPoints:
+      - https
+      priority: 350
+      service: noop@internal
+      middlewares:
+      - chat-web-desk-only
+      tls:
+        certResolver: letsencrypt
+  middlewares:
+    chat-web-desk-only:
+      redirectRegex:
+        regex: '^https://chat\-web\.example\.com(/.*)?$'
+        replacement: 'https://erp.example.com/place_holder#chat:${1}'
+        permanent: false

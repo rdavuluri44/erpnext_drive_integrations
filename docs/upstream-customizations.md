@@ -2182,8 +2182,23 @@ clean upload 200, the EICAR test file 400).
   **Silent** if a member entry's `membership` values change meaning (people would be refused, never let in: only
   `join` passes). A room without a fixed address keeps its files under `Other rooms`.
 - **Tests:** `tests/test_chat_files.py` (the chat server stood in for at the bot's `send`).
-- **Workaround to retire:** no. Not built here: the chat server refusing a direct upload from another client
-  (P181); that is a change to Synapse's settings and gets its own entry.
+- **Workaround to retire:** no. The chat server refusing a direct upload is CHAT-18.
+
+### CHAT-18 Files sent in the chat screen go to Drive; the chat server can refuse its own uploads (P181; made against Element Web 1.12.36 and Synapse 1.166.0)
+
+- **What and why:** files are kept only in Drive (owner, 4 December 2026). Our module (`integrations/chat/web-module/files.js`) hands every
+  file a person sends in the chat screen to the Desk's page, which sends it to the business system (`chat_upload`), and draws the
+  message's file from there (`chat_file`).
+- **What we rely on in Element:** `window.mxContentMessages` (`sendContentToRoom`, `getCurrentUploads`, `cancelUpload`; it uploads with the
+  client's `uploadContent` and sends with its `sendMessage`); the voice recorder's nameless `audio/*` upload followed by `sendMessage` with
+  `org.matrix.msc1767.audio`; `api.customComponents.registerMessageRenderer` and `window.React`; an event's `getContent`; the menu entry labelled "View source".
+- **What we rely on in Synapse:** the rules module's `check_event_allowed` and `check_media_file_for_spam` (as CHAT-14). With
+  `DIRECT_FILES` `off` (default `on`) a message with a file of the chat server and a sticker are refused, and an upload that is not a
+  PNG, JPEG, GIF or WebP; people's and rooms' pictures stay, and files sent before stay readable.
+- **Upgrade:** **re-check** with `integrations/chat/files-test/trial.py` (GitHub runs it against the image we pin). **Silent** if Element
+  uploads some other way: the file then goes to the chat server, or is refused there when `DIRECT_FILES` is `off`.
+- **Tests:** the trial above; `tests/test_desk_chat_files.py`, `tests/test_chat_files.py`, `tests/test_chat_stack.py`, `tests/test_virus_scanning.py`.
+- **Workaround to retire:** no.
 
 ### CHAT-14 Every upload scanned through Synapse's media spam-check callback (P273; made against Synapse 1.166.0)
 
@@ -5387,7 +5402,7 @@ Found on 26 November 2026 and reported to the owner; none of them is changed by 
   touched; programs send no such header.
 - **How:** `tools/prepare_ingress.py` (`DESK_ONLY`, `desk_only_rule`), profile key `apps_only_inside_desk`
   (default on), for the test site; on production the same routers in `deployment/production/drive.traefik.yaml`,
-  `dms.traefik.yaml` and `mail.traefik.yaml` (8 December 2026: until then the rule was on test only). Production's
+  `dms.traefik.yaml`, `mail.traefik.yaml` and, for Chat, the switch file `chat-desk-only.traefik.yaml` (8 December 2026: until then the rule was on test only). Production's
   business-system pages (`/desk`, `/insights` opened on their own) are not covered yet: the ERP's production route is
   not a repository file.
 - **Relies on:** Traefik v3's `Header` and `PathRegexp` matchers; browsers sending

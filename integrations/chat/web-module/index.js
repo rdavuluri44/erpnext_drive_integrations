@@ -12,9 +12,12 @@
 //     ("Powered by Matrix" only; the other links are emptied in config.json) in grey on it;
 //   * answers the Desk (only when the Desk frames it): "ready", the Desk's mode and font size ("look"), "unsaved?"
 //     and "signout";
+//   * sends files to Drive and draws them from there (P181, files.js);
 //   * tells the Desk its spaces and rooms and shows the one the Desk names (P369, "tabs"), in this one running page.
 // It changes no file of Element's. It reads Element's own objects (window.mxMatrixClientPeg, mxSettingsStore,
 // mxDispatcher), which Element publishes for debugging: an upgrade is checked against this file (CHAT-5).
+import { chatFiles, FILE_STYLE, hideSource } from './files.js';
+
 const DESK = 'https://erp.example.com';
 const FRAMED = window.self !== window.top;
 const OPEN_KEY = 'uf-chat-open-spaces';
@@ -137,6 +140,15 @@ if (FRAMED) {
         event.preventDefault(); event.stopImmediatePropagation(); if (key !== 'none') toDesk(key);
     }, true);
     window.addEventListener('keyup', (event) => { if (deskKeysOn && event.key === 'Control') toDesk('ctrl-up'); }, true);
+}
+/* Files go to Drive (files.js). Element makes its object for attachments when it first needs it: it is taken over then. */
+const files = chatFiles({ client, send: tell });
+const noSource = hideSource();
+{
+    let messages = window.mxContentMessages;
+    files.takeAttachments(messages);
+    Object.defineProperty(window, 'mxContentMessages', { configurable: true, get: () => messages,
+        set(value) { messages = value; files.takeAttachments(value); } });
 }
 const byName = (a, b) => (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base' });
 const joinedOrInvited = (room) => ['join', 'invite'].includes(room.getMyMembership());
@@ -470,6 +482,7 @@ function applyColour(name, dark) {
 function onMessage(event) {
     if (!FRAMED || event.origin !== DESK || event.source !== window.parent || !event.data || event.data.source !== 'cloud-desk') return;
     const data = event.data;
+    if (files.hear(data)) return;
     if (data.type === 'keys') {
         deskKeysOn = data.on === true;
     } else if (data.type === 'links') {
@@ -551,7 +564,7 @@ const chatName = (id) => String(id || '').replace(/^@/, '').split(':')[0];
 function start() {
     const style = document.createElement('style');
     style.id = 'uf-chat-style';
-    style.textContent = STYLE;
+    style.textContent = STYLE + FILE_STYLE;
     document.head.appendChild(style);
     window.addEventListener('message', onMessage);
     window.addEventListener('hashchange', schedule);
@@ -564,12 +577,15 @@ function start() {
     let ready = false;
     const observer = new MutationObserver(() => {
         closeUnwanted();
+        noSource();
         narrow();
         if (!pane || !pane.isConnected) schedule();
         applyLook();
         const cli = client();
         if (cli && cli !== watched && cli.getUserId()) {
             watched = cli;
+            files.takeVoice(cli, currentRoomId);
+            cli.on('event', files.shortWords);
             for (const name of ['Room', 'Room.name', 'Room.myMembership', 'Room.timeline', 'Room.receipt',
                 'Room.UnreadNotifications', 'RoomState.events', 'accountData', 'deleteRoom']) cli.on(name, schedule);
             cli.on('sync', (state) => {
@@ -597,6 +613,7 @@ export default class CloudDesk {
     }
 
     async load() {
+        if (this.api && this.api.customComponents) files.draw(this.api);
         start();
     }
 }
