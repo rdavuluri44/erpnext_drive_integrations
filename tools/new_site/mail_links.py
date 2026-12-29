@@ -247,6 +247,39 @@ def quiet(check, mail, rows):
     check('files in a mail: and is no row in the Error Log', not [row for row in rows() if row[0] not in before], [row[1:3] for row in rows() if row[0] not in before][:3])
 
 
+def switched_off(check, link, password):
+    """`file_links` off, as every site starts: the address of a received file leads nowhere and every call says so."""
+    import requests
+    http = signed_in(SENDER, password)[1]
+    mail = Mail(http)
+    page = requests.get(f'{mail.web}/received-file', params={'id': link}, headers={'Host': SITE}, timeout=60, allow_redirects=False, cookies=http.cookies.get_dict())
+    check('files switched off: there is no page', page.status_code == 404, (page.status_code, page.text[-300:]))
+    calls = {'mail_files.start': {'name': 'a.pdf', 'size': 5, 'request_id': secrets.token_hex(16)}, 'mail_files.received': {'id': link},
+             'cards.cards': {'files': ['mail:' + link]}, 'public.look': {'token': 'z' * 43, 'browser': 'z' * 43}}
+    said = {call: mail.ask('POST', call, json=values) for call, values in calls.items()}
+    said['api.chat_file'] = mail.ask('GET', 'api.chat_file', params={'link': 'zzzzzzzzzz'})
+    wrong = {call: (status, code) for call, (status, message, code) in said.items()
+             if status >= 500 or 'not_available' not in (code, message.get('code') if isinstance(message, dict) else None)}
+    check('files switched off: every call says so', not wrong, wrong)
+
+
+def running(log):
+    import requests
+    server = subprocess.Popen([sys.executable, __file__, 'serve'], stdout=log, stderr=log)
+    for _ in range(60):
+        try:
+            requests.get(f'http://127.0.0.1:{PORT}/api/method/ping', headers={'Host': SITE}, timeout=5)
+            break
+        except requests.RequestException:
+            time.sleep(1)
+    return server
+
+
+def switch(on):
+    for words in (('set-config', '-p', 'cloud_features', json.dumps({'file_links': on})), ('clear-cache',)):
+        subprocess.run([sys.executable, '-m', 'frappe.utils.bench_helper', 'frappe', '--site', SITE, *words], check=True, capture_output=True)
+
+
 def signed_in(user, password):
     import requests
     http = requests.Session()
@@ -282,6 +315,7 @@ def page(check, mail, colleague):
           (other.status_code, other.text[-400:]))
     check('a file in a mail: a visitor signs in first', guest.status_code == 302 and '/login' in guest.headers.get('Location', '') and ident not in
           guest.headers.get('Location', ''), (guest.status_code, guest.headers.get('Location')))
+    return ident
 
 
 def file_cards(check, mail, colleague):
@@ -320,21 +354,14 @@ def file_cards(check, mail, colleague):
 
 def tried(check, in_the_site):
     import MySQLdb
-    import requests
     DRIVE.mkdir(exist_ok=True)
     Path(KEY).write_text(secrets.token_hex(32))
     fill = {'site': SITE, 'sender': SENDER, 'colleague': COLLEAGUE, 'password': secrets.token_hex(12) + 'Aa!'}
     known = set(in_the_site(START % fill))
     root = MySQLdb.connect(host='db', user='root', password=os.environ.get('DB_ROOT', 'throwaway'), autocommit=True).cursor()
     with open('/bench/logs/web.txt', 'a') as log:
-        server = subprocess.Popen([sys.executable, __file__, 'serve'], stdout=log, stderr=log)
+        server = running(log)
         try:
-            for _ in range(60):
-                try:
-                    requests.get(f'http://127.0.0.1:{PORT}/api/method/ping', headers={'Host': SITE}, timeout=5)
-                    break
-                except requests.RequestException:
-                    time.sleep(1)
             answer, http = signed_in(SENDER, fill['password'])
             check('the sender of the mails signs in', answer.status_code == 200, answer.text[-300:])
             for way in ('ON', 'OFF'):
@@ -345,12 +372,18 @@ def tried(check, in_the_site):
             check('files in a mail: no error was written', not errors, errors[:4])
             quiet(check, Mail(http), lambda: in_the_site(ROWS % fill))
             colleague = signed_in(COLLEAGUE, fill['password'])[1]
-            page(check, Mail(http), colleague)
+            link = page(check, Mail(http), colleague)
             file_cards(check, Mail(http), Mail(colleague))
+            server.terminate()
+            server.wait(30)
+            switch(False)
+            server = running(log)
+            switched_off(check, link, fill['password'])
         finally:
             root.execute('set global innodb_snapshot_isolation=ON')
             server.terminate()
             server.wait(30)
+            switch(True)
 
 
 if __name__ == '__main__' and sys.argv[1:] == ['serve']:

@@ -540,6 +540,8 @@ somebody makes by hand; here they would stop people from writing mails. The sett
 
 **Two calls at the same moment:** a call that lost against another one is run again by the server. Where that is refused too, the answer is
 `in_progress` (409): nothing was changed, and the app sends the same call again.
+The same answer comes when a record was there already that nobody expected. That is a fault of ours, so it also writes one row in the Error Log
+(the call and the place in the code, no name of a file or a person).
 
 **Colleagues get a link too**, also when a mail goes to outsiders as well (owner, 29 December 2026: "link is preferred to colleague also. we can
 save one duplicate file"). Whether mails among colleagues should carry the file itself was considered the same day and dropped.

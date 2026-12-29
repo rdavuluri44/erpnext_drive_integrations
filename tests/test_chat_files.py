@@ -678,7 +678,7 @@ class Scanned(Site):
             self.assertEqual(base.code_of(lambda: send_upload())[0], code, found)
         self.assertEqual((PUTS, link_rows()), ([], []))
 
-    def test_the_administrators_learn_of_a_virus_whose_it_was_and_nothing_else(self):
+    def test_a_virus_is_a_row_in_the_error_log_with_the_senders_account_and_alerts_nobody(self):
         for said, shown in (('Win.Test.EICAR_HDB-1', 'Win.Test.EICAR_HDB-1'), ('/tmp/photo.jpg: x', '(no name)'), ('', '(no name)')):
             self.found, rows = (incoming.INFECTED, said), []
             with mock.patch.object(fake, 'log_error', lambda **row: rows.append(row)):
