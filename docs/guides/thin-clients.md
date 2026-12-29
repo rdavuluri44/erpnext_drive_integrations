@@ -6891,3 +6891,94 @@ the Desk as words and no page sees them. A Desk page that does not say so gets t
   quickly after Alt+Space show in the Desk's command box, in order, within the 4 seconds).
 
 **Setup checklist.** Nothing to set: no setting (the numbers above are constants of the key handling).
+
+## Fault reports to the ERP, the thin client's part (P198; owner, 28 December 2026)
+
+**Why.** The owner, 28 December 2026: "build a feature for tc and wc to send logs automatically when something unusual
+happens. also build a mechanism they're analyzed and sent for admin review". The ERP's side and the Windows client's were
+built first; this is the thin client's, to the same form ([fault reports](fault-logs.md), section 3; shared contract
+section 23). The person at the PC sees nothing new: nothing is shown, and no word of ours goes on a screen.
+
+**Workflow.** Nothing for anybody to do on the PC. When one of these happens, the thin client keeps a report and sends it
+to the ERP by itself; the administrators find it in their alerts as the fault-logs guide says.
+
+| Kind | When, on the thin client | Part |
+|:--|:--|:--|
+| `screen_frozen` | sway takes the question on its IPC and gives no answer for 30 seconds; or the Desk's browser stops its beat (every 5 seconds, from the consent extension) for 30 seconds while its helper still runs and sway answers | `screen`; `desk` |
+| `page_hung` | the page in front of the Desk's browser (the top frame of the active tab of the window in front, and the editor's frame in it) has not answered for 15 seconds, while in sight and with no message box open in its tab | `desk`, `editor`, `sign_in` (the sign-in pages), `start` (our pages on 127.0.0.1) |
+| `page_crashed` | a document there that answered before is gone, or refuses, twice in a row, without a new page in its frame | as above |
+| `program_crashed` | the Desk's browser ended with a status other than 0 and nobody asked systemd to stop the kiosk; sway killed by a signal of its own; the Web app's browser killed by a signal of its own, or ended with a status other than 0 or 143, unasked | `program`; `screen`; `browser` |
+| `graphics_crashed` | Chromium's GPU process exited or hung (its own line), the kernel's GPU hang or reset lines, sway's renderer lost | `graphics` |
+| `helper_crashed` | Chromium's network service crashed or a child process did not start; one of our services that run all the time failed, unasked (`tcfaults.HELPERS`) | `program`; `node` for the private network's |
+| `out_of_memory` | the kernel's out-of-memory killer took a process of the Desk's or the Web app's unit (its line names the unit) | `desk`; `browser`; `program` for another unit |
+| `start_failed` | the start before never showed the kiosk (no beat; not a PC that only hosts desks) within 3 minutes | `start` |
+| `sign_in_failed` | a sign-in came back to the sign-in gateway's empty 400 more than three times in a minute in one tab, so the restart of P252 gave up | `sign_in` |
+| `update_failed` | the start before had written a new version for this start, and this start runs another one; once for each version | `update` |
+| `network_drops` | the default route went 5 times within 30 minutes | `network` |
+| `box_waits` | a message box in the Desk's window has been open for 5 minutes, somebody clicks, and 2 seconds later it is still open; once for each box | `desk` |
+
+**Logic.**
+- From the system side only (`thinclient-faults`, root), never through a page: a page that hangs or is gone changes
+  nothing. The consent extension's part is a word and a part over its helper; the report is made, kept and sent by root.
+- The Windows client's numbers, so both clients behave the same: a page is asked every 5 seconds and hangs after 15; 30
+  seconds without an answer is a frozen screen; 5 drops in 30 minutes; a box waits after 5 minutes; the same kind and part
+  once in 10 minutes; 20 reports for 7 days; each class within its hours and days; the serious ones first and dropped last;
+  the answers as the guide's table. They are fixed in code, not settings (as in the Windows client; the ERP's own switch
+  `cloud_features.fault_logs` turns reports off: the PC then deletes each one).
+- Codes and numbers only (`tcfaults.EVENTS`, all in the ERP's `events.json`), and up to 40 technical lines that
+  `tctech.clean` gives back. `tctech.py` is the ERP's `fault_logs/tech.py`, carried unchanged (a test compares the two).
+  Never a line of our own log, a text, an address, a file name, a title or a person's name: the extension sends only
+  `beat`, `hung`, `back`, `crashed`, `box` and `sign_in` with a part from a fixed list, and the helper and the service
+  check that form again (`tcfaults.from_kiosk`).
+- Signed with this start's session key (P394's, `tcproof.sign_with_session_key`): `pc-fault-v1`, the site, the SHA-256 of
+  the report. When the key does not count, the open Work session's ticket goes instead, without technical lines, only for
+  a ticket of this thin client's own name. Neither: the report waits.
+- Personal (Guest): only that it hung (`screen_frozen`, `page_hung`), part `browser`, `up_s` 0, nothing else. Nothing is
+  noted while Personal runs, and what was noted is forgotten when it starts and when it ends, so no later report holds
+  anything from before its end; the codes `personal_started` and `personal_ended` are never sent.
+- What systemd was asked to stop (a restart of the kiosk, the Web app's sign-out, the shutdown) is no fault: an end within
+  30 seconds after systemd's "Stopping", or while the PC is stopping, is left out. A line from before the service started
+  is a code only, so a restart of the service reports nothing twice. A fault of the reporting itself is never reported.
+- Clicks for `box_waits`: only the buttons of pointer devices and touch screens without letter keys, and only while a box
+  has been open for 5 minutes; never a key, never a position.
+- `up_s` is the seconds since the PC started; `version` the running build ID (a desk VM: its host's short number, with a
+  dash for the space); `mem` the PC's total and available memory and the kiosk's own.
+- No `can` word in tc-info: neither the Desk nor the ERP needs to know (contract section 23: the Desk has no part).
+
+**Code.**
+- `lib/thinclient/tcfaults.py`: the form, the queue (`Faults`: `note`, `tech`, `personal`, `happened`, `send_one`), the
+  limits and answers, the codes of the kernel's, the browsers' and systemd's lines (`kernel_line`, `browser_line`,
+  `systemd_line`, `unit_fault`), the watches (`Stalls`, `Drops`, `Box`), the start before (`after_start`), the network
+  (`post`), the pointer's buttons (`pointer_devices`, `presses`).
+- `lib/thinclient/tctech.py`: the ERP's `tech.py`, unchanged.
+- `sbin/thinclient-faults` and `thinclient-faults.service`: the journal of this start (`journalctl -b -f -o json`, the
+  kernel, PID 1 and the kiosk's and Web app's units), `/run/thinclient/faults.sock` (the kiosk user only), sway's IPC, the
+  default route, thinclient-profile-ctl's status (Work or Personal) and "work-ticket", the update's ready file, the mark of
+  each start and the queue in `TC_DATA/faults/` (`reports.json`, `start.json`; in memory without TC_DATA).
+- `consent-extension/alive.js` (every frame, the extension's world: answers `tc-alive`) and `background.js` (the round,
+  `faultRound`; the sign-in's 400 after the third restart); `thinclient-consent-host` (`fault_tell`, and every box told
+  from `box_tell`).
+- The sway configuration's exec line writes `thinclient-kiosk-browser: ended N` when the Desk's browser ends.
+- Tests: `tests/test_thinclient_faults.py`.
+
+**Not covered.**
+- The Web window's pages (websites): not asked. That window has no box marks, so a site's own `alert` would look like a
+  hang; a website tab that crashed is not reported either. The Web app's browser itself (its crash, its memory, its
+  graphics) is.
+- Personal's own pages: its browser is the person's, sealed, without an extension of ours, so its pages are not asked. A
+  frozen screen in Personal is sent.
+- Parts `drive`, `mail`, `chat`, `documents` and `rights`: the Desk's frames have no mark of their own, so they are `desk`
+  (as in the Windows client); `rights` is the Windows client's.
+- A sign-in page that does not load (its own "The sign-in page did not load" text runs in the page's world, with no road to
+  the extension) and a network error on it are not reported: a network outage would read as a serious fault.
+- A PC that hangs before its own programs start writes no mark; a start switched off within 3 minutes is no fault; without
+  TC_DATA no mark lasts to the next start.
+- An update that did not download, or was refused, is tried again every 15 minutes and is not reported; only a version
+  that did not come up is (as in the Windows client).
+- Not tried on a PC or a virtual PC yet: a page that really hangs, a crashed page ("Aw, Snap"), sway that stands still,
+  the exec line's status through sway, the journal's fields and the kernel's out-of-memory line on Debian 13, the
+  pointer's buttons, and the ERP's answers on the test site. The extension's files were only checked by GitHub's
+  `node --check`.
+
+**Setup checklist.** Nothing to set on the thin client. The ERP's side as the [fault reports guide](fault-logs.md)
+says, section 5 (the record, the site's `host_name`, the public proxy's rule for the one call).
