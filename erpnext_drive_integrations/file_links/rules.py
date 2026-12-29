@@ -109,6 +109,10 @@ SETTINGS = (
     {'key': 'mail_recipients_max', 'label': 'Recipients one mail may send file links to', 'default': 20, 'low': 1,
      'high': 100},
     {'key': 'mail_files_max', 'label': 'Files one mail may carry as links', 'default': 10, 'low': 1, 'high': 50},
+    # sent_folder_hour: a deleted folder with a sent file goes back for some seconds to be copied; at night no computer
+    #   that syncs is likely to notice (file_links/sent_files.py).
+    {'key': 'sent_folder_hour', 'label': 'Hour of the day when sent files are copied out of deleted folders', 'default': 2,
+     'low': 0, 'high': 23, 'empty_is_default': True},
     {'key': 'erp_mail_links_per_person_day', 'label': 'Links one person sends with ERP mails in a day',
      'default': 500, 'low': 1, 'high': 10000},
     {'key': 'erp_attachment_max_mb', 'label': 'Largest file attached to an ERP record, in MB', 'default': 25,

@@ -7,7 +7,9 @@ scheduler_events = {
                "erpnext_drive_integrations.file_links.file_requests.sweep"],
     # File requests (P397): the mails with file links that the mail server put aside. Does nothing while its switch
     # (cloud_features.file_requests) is off.
-    "cron": {"* * * * *": ["erpnext_drive_integrations.file_links.file_requests.every_minute"]},
+    "cron": {"* * * * *": ["erpnext_drive_integrations.file_links.file_requests.every_minute",
+                             # P182: a sent file that somebody deleted is copied out of Drive's bin.
+                             "erpnext_drive_integrations.file_links.sent_files.every_minute"]},
 }
 # The address a recipient opens (www/file_link); the link's secret is in its fragment.
 website_route_rules = [{'from_route': '/file-link', 'to_route': 'file_link'},

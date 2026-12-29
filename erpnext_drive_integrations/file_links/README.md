@@ -29,7 +29,9 @@ at. This module is the server side of that:
   of what was handed over. A row is written once and never changed or deleted.
 - **Proof of what was sent:** the file's SHA-256 and size when the link was made (with Drive's own version mark
   and checksums beside them). At every download the file is read again and fingerprinted before a single byte is
-  handed over; a file changed since the link was made is refused (`file_changed`). A link made with
+  handed over. A file changed, renamed, moved or deleted since: the version that was sent is found in Drive's history
+  or in the copy made when it was deleted (`sent_files.py`; guide, section 4, "The sent version"); it is refused
+  (`file_changed`, `file_gone`) only when that version is nowhere any more. A link made with
   `always_latest` hands over the current version instead, and the record keeps the fingerprint of what was
   really handed over. The default is the exact version.
 - **P181's server part:** `drive_files.resolve(space_id, path)` (space, path, Drive id, name, size, Drive's
@@ -319,6 +321,7 @@ Settings (Desk, **File Link Settings**, admin; limits checked on save; every cha
 | `parts_per_person_hour` | 600 | 10 to 10000 | parts one signed-in person fetches in an hour (counted apart from `fetches_per_person_hour`) |
 | `mail_recipients_max` | 20 | 1 to 100 | recipients one mail may send file links to |
 | `mail_files_max` | 10 | 1 to 50 | files one mail may carry as links |
+| `sent_folder_hour` | 2 | 0 to 23 | the hour of the day when sent files are copied out of deleted folders |
 | `erp_mail_links_per_person_day` | 500 | 1 to 10000 | links one person sends with ERP mails in a day (counted apart from `links_per_person_day`) |
 | `erp_attachment_max_mb` | 25 | 1 to 2000 | the largest file attached to an ERP record, in MB (it passes through the server's memory) |
 | `erp_attachments_per_person_day` | 200 | 1 to 5000 | files one person attaches to ERP records in a day |
@@ -367,7 +370,9 @@ time, in the form they always had.
 
 - Kept: the link, its proof, the download record. Nothing deletes them (no clean-up job yet: how long network
   addresses are kept is for the lawyer, P182).
-- Never kept by this module: the file's content, the link's secret, the one-time code. The code necessarily
+- Kept for the mail archive's keeping time: a copy of a sent file that was deleted in Drive (the space "Mail files"), and the
+  records **Sent File** and **Sent File Rescue**.
+- Never kept by this module otherwise: the file's content, the link's secret, the one-time code. The code necessarily
   travels in the mail to the recipient; Frappe's own mail queue keeps a sent mail until its usual clean-up. A code
   is useless without the link, ends after `code_minutes` and works once.
 - Never answered, shown or logged: Drive's address, the store account's token, a space's id; to a visitor of

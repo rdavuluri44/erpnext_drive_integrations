@@ -220,6 +220,9 @@ def make(project=None, path=None, for_whom=None, recipient_email=None, contact=N
         'always_latest': 1 if rules.flag(always_latest) else 0, 'code_tries_used': 0, 'request_id': request_id,
         'inside_only': 0, 'first_browser': 1 if mail and not code else 0,
         'token_seed': seed, 'token_digest': rules.token_digest(secret(), rules.token(secret(), seed))}))
+    if not doc.always_latest:
+        from erpnext_drive_integrations.file_links import sent_files
+        sent_files.went_out(doc.space_id, doc.file_id, doc.path, doc.file_name, doc.sha256, doc.size)
     return _shown(dict({key: doc.get(key) for key in LINK_FIELDS}, name=doc.name), times.utc_now())
 
 
@@ -468,6 +471,15 @@ def _fetch(doc, values):
         problem = 'drive_unavailable'
     if not problem and not doc.always_latest and rules.changed(doc.sha256, doc.size, sha256, size):
         problem = 'file_changed'
+    if problem in ('file_changed', 'file_gone') and not doc.always_latest and not doc.get('inside_only'):
+        # Changed, moved or deleted since: the version that was sent is handed over (sent_files.py; 29 December 2026).
+        from erpnext_drive_integrations.file_links import sent_files
+        try:
+            if sent_files.sent_version(doc.file_id, doc.sha256, doc.size, values['max_file_mb'] * MB, spool):
+                sha256, size, problem = doc.sha256, int(doc.size or 0), None
+        except drive.DriveError:
+            frappe.log_error(title='File links: Drive could not hand a file over')
+            problem = 'drive_unavailable'
     if problem:
         spool.close()
         return None, None, None, problem

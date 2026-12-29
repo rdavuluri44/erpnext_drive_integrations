@@ -4,6 +4,21 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### The version that was sent stays available, without a second copy (owner, 4 and 29 December 2026, P182)
+
+- **Decided (owner, 4 December):** the sent version is locked and kept 7 years. The pinned oCIS has no such lock, so until now a changed file
+  was refused. **Now:** the link finds the sent version in Drive's own history, by its SHA-256. Only when the file is deleted is that version copied
+  out of the bin into the space "Mail files".
+- **Why:** the owner wants no second copies, and a customer should get what was sent even after the drawing was revised.
+- **Alternatives:** a copy of every file at sending (a second copy of everything); locking the original (nobody could go on working on it);
+  refusing, as before (a customer's link dies with every revision).
+- **Limits:** a deleted file is visible again for a few seconds, and Drive then names our account as the one who deleted; our record keeps the
+  person. A bin emptied before the job comes, a space that is deleted, and `ocis revisions purge` end a sent version. Deleting a file no
+  longer stops its link: withdraw the link.
+- **State:** built; the job was tried against a throwaway oCIS of the pinned version, not on the test site.
+- **Where:** guide `docs/guides/files-and-links.md`, section 4, "The sent version"; `erpnext_drive_integrations/file_links/` (`sent_files.py`,
+  `drive_history.py`); setting `sent_folder_hour`; tests `tests/test_sent_files.py`.
+
 ### An ordinary file's link asks for no code in the first browser, and for one in every other (owner, 29 December 2026, P182, P17)
 
 - **Decided (owner):** a lighter plan instead of a code for every file. "too many restrictions will annoy users and they become reluctant to

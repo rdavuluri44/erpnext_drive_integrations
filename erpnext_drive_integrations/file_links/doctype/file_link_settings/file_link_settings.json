@@ -50,6 +50,8 @@
   "mail_erp_section",
   "mail_recipients_max",
   "mail_files_max",
+  "sent_folder_hour",
+  "mail_space_id",
   "erp_mail_links_per_person_day",
   "erp_attachment_max_mb",
   "erp_attachments_per_person_day",
@@ -276,6 +278,20 @@
    "default": "10",
    "reqd": 1,
    "description": "1 to 50; default 10."
+  },
+  {
+   "fieldname": "sent_folder_hour",
+   "fieldtype": "Int",
+   "label": "Hour of the day when sent files are copied out of deleted folders",
+   "default": "2",
+   "description": "0 to 23; default 2 (at night)."
+  },
+  {
+   "fieldname": "mail_space_id",
+   "fieldtype": "Data",
+   "label": "Drive space \"Mail files\" (written at its first use)",
+   "read_only": 1,
+   "hidden": 1
   },
   {
    "fieldname": "erp_mail_links_per_person_day",
