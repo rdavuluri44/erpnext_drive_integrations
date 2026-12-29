@@ -1142,7 +1142,7 @@ Made against: v16.60.2 (`2df0425`).
 - **Tests:** `tests/test_site_locale.py`.
 - **Workaround to retire:** no.
 
-### FRAPPE-OUTSIDE-READERS An account that opens six calls and nothing else; the name of an account (P409)
+### FRAPPE-OUTSIDE-READERS An account that opens a few calls and nothing else; the name of an account (P409)
 
 - **What:** the last check of who is calling (`custom_hr/administrators.py`, `check_request`, in `auth_hooks`) refuses every address but ours for an outside reader; `has_permission` and `permission_query_conditions` for
   `*` give such an account no record and no row; `get_shared` and `get_shared_doctypes` of `frappe/share.py` answer "none" for it (replaced in the running process,
@@ -1166,6 +1166,7 @@ Made against: v16.60.2 (`2df0425`).
 
 - **What:** Sales Order, Purchase Order, Sales Invoice, Purchase Invoice, Payment Entry, Purchase Receipt, Delivery Note, their lines, Payment Entry Reference and
   GL Entry are read by SQL with the field names of `outside_access/rules.py`; whose project a line has: its own, else that of the record.
+- **Relies on:** `accounts_controller.get_gl_dict` giving a ledger line the project of the record unless the line has its own; so a voucher with anything of another project is left out of the ledger as a whole.
 - **Upgrade:** **re-check** (a renamed field is loud, a new way to hold pay in one of these is silent). Read what is new in these kinds before adding a field.
 - **Tests:** `tests/test_outside_access.py` with `OUTSIDE_APPS` compares every field with the sources (ERPNext 16.62.0).
 
@@ -2896,6 +2897,8 @@ every authentik upgrade.**
   policy says no; a policy changing `flow_plan.context`; the deny stage's text from `deny_message`; an invitation deleted when it is opened and `continue_flow_without_invitation`; `device_type_restrictions` when a key is made and `webauthn_allowed_device_types` per
   step at the sign-in; `auth_method_args.mfa_devices`; `session_duration` as a fixed end and `terminate_other_sessions`; the login event's `context.http_request.path` naming the flow; `check_access`; `goauthentik.io/user/can-change-*`;
   authentik's list of kinds (`mds/aaguid.json`) knowing Windows Hello; an external account not opening the user pages; policy results not kept (`AUTHENTIK_CACHE__TIMEOUT_POLICIES=0`);
+  for our own computers (P415): the WebAuthn user id made from the account (`User.uid`), so a second account keeps the two passkeys apart; an account that is off refused at the login step; the redirect stage's mode
+  `static` leading to the ERP's page for the first time there; a policy's `redirect` in the plan's context as the address after the last step (`flows/views/executor.py`, `_flow_done`);
   a negated group binding answered by the engine itself (`policies/engine.py`, `compute_static_bindings`), while a policy that raises an error gives the binding's `failure_result` (`policies/process.py`).
 - **Upgrade:** **re-check:** "Real authentik" (`.github/workflows/full-rights-real.yml`) passes with the new version, `check(profile)` is `[]`, then step 6 of the tool's README. **Loud** if a name changes (nobody from outside gets in); a login event without its
   path refuses too.

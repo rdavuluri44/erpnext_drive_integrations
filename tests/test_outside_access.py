@@ -34,6 +34,9 @@ MEENA, LEELA = 'meena@audit.example', 'leela@audit.example'
 SOURCES = [ROOT / APP, *(Path(each) for each in os.environ.get('OUTSIDE_APPS', '').split(os.pathsep) if each)]
 
 
+GONE = set()        # departments and projects that were deleted since
+
+
 class Row(dict):
     __getattr__ = dict.get
     __setattr__ = dict.__setitem__
@@ -79,6 +82,8 @@ class Doc(Row):
     def save(self, **_):
         before = FRAPPE.get_doc(self['doctype'], self['name'])
         dict.__setitem__(self, '_before', before)
+        if not self.flags.ignore_links and GONE & {self.get('department'), *(row.get('project') for row in self.get('projects') or ())}:
+            raise Invalid('Could not find it')           # as Frappe does: every link, also one that did not change
         FRAPPE.hooks(self, 'validate')
         DB.write(self)
         FRAPPE.written(self)
@@ -210,13 +215,21 @@ class Invalid(Refusal):
     pass
 
 
+class Leads(Exception):
+    """As werkzeug's HTTPException with a redirect."""
+    def get_response(self):
+        return self
+
+
 def make_frappe():
     frappe = types.ModuleType('frappe')
     frappe.PermissionError, frappe.AuthenticationError, frappe.ValidationError = Denied, NotSignedIn, Invalid
     frappe.db, frappe.names = DB, [0]
-    cache = {}
+    cache, expires = {}, {}
     frappe.enqueue = lambda path, **values: getattr(__import__(path.rpartition('.')[0], fromlist=['x']), path.rpartition('.')[2])(**values)
-    frappe.cache = types.SimpleNamespace(make_key=str, set=lambda key, value, nx, ex: key not in cache and not cache.update({key: value}), get_value=cache.get, set_value=lambda key, value, **_: cache.__setitem__(key, value), delete_value=lambda key: cache.pop(key, None))
+    frappe.cache = types.SimpleNamespace(make_key=str, set=lambda key, value, nx, ex: key not in cache and not cache.update({key: value}), get_value=cache.get, set_value=lambda key, value, **_: cache.__setitem__(key, value), delete_value=lambda key: cache.pop(key, None),
+                                         incr=lambda key: cache.update({key: cache.get(key, 0) + 1}) or cache[key], expire=lambda key, seconds: expires.__setitem__(key, seconds))
+    frappe.expires = expires
     frappe.session = Row(user='Guest', sid='sid')
     frappe.form_dict = {}
     frappe.local = types.SimpleNamespace(response={}, login_manager=types.SimpleNamespace(logout=lambda: OUT.append(frappe.session.user)))
@@ -267,6 +280,9 @@ def make_frappe():
     frappe.get_site_path = lambda *parts: FILES
     # A record of every kind is shared with everybody. As in frappe/share.py; the real one is asked by tools/new_site/outside_readers.py.
     frappe.share = types.ModuleType('frappe.share')
+    frappe.conf = Row(host_name='https://erp.example.com')
+    limiter = types.ModuleType('frappe.rate_limiter')
+    limiter.rate_limit = lambda **_: lambda work: work
 
     def get_shared(doctype, user=None, rights=None, *, filters=None, limit=None):
         return ['shared']
@@ -281,12 +297,21 @@ def make_frappe():
     frappe.utils.get_system_timezone = lambda: ZONE
     frappe.utils.formatdate = str
     frappe.utils.get_datetime = lambda value: datetime.fromisoformat(str(value))
+    password = types.ModuleType('frappe.utils.password')
+    password.encrypt = lambda text: 'locked:' + text[::-1]
+
+    def decrypt(kept):
+        if not kept.startswith('locked:'):
+            raise ValueError('another key')
+        return kept[7:][::-1]
+    password.decrypt = decrypt
+    frappe.clear_messages = lambda: None
     model, document = types.ModuleType('frappe.model'), types.ModuleType('frappe.model.document')
     document.Document = object
-    return frappe, {'frappe': frappe, 'frappe.utils': frappe.utils, 'frappe.model': model, 'frappe.model.document': document}
+    return frappe, {'frappe': frappe, 'frappe.utils': frappe.utils, 'frappe.utils.password': password, 'frappe.model': model, 'frappe.model.document': document, 'frappe.rate_limiter': limiter}
 
 
-SETTINGS = {'outside_days': 30, 'outside_days_most': 90, 'outside_session_hours': 8, 'outside_report_rows': 1000, 'outside_takes_per_day': 20}
+SETTINGS = {'outside_days': 30, 'outside_days_most': 90, 'outside_session_hours': 8, 'outside_idle_minutes': 15, 'outside_report_rows': 1000}
 
 
 class SignIn:
@@ -300,12 +325,12 @@ class SignIn:
         if self.away or call[1:2] == (self.no,):
             raise RuntimeError('unavailable')
 
-    def admit(self, user, starts, ends, case):
+    def admit(self, user, starts, ends, case, ways):
         self._ask('admit', user)
         old = self.people.get(user)
         ended = not old or not old['active'] or int(CLOCK[0].timestamp()) >= old['ends']
         keeps = old and old['has_key'] and (not ended or old['active'] and starts <= old['ends'])       # one that joins keeps its passkey
-        self.people[user] = {'starts': starts, 'ends': ends, 'case': case, 'active': True, 'has_key': bool(keeps)}
+        self.people[user] = {'starts': starts, 'ends': ends, 'case': case, 'active': True, 'has_key': bool(keeps), 'ways': ways}
 
     def dismiss(self, user):
         self._ask('dismiss', user)
@@ -314,10 +339,11 @@ class SignIn:
 
     def state(self, user):
         self._ask('state', user)
-        return self.people.get(user)
+        one = self.people.get(user)
+        return one and {**one, 'keys': one.get('keys') or (one['ways'] if one['has_key'] else [])}
 
-    def invite(self, user, new_key=False):
-        self._ask('invite', user, new_key)
+    def invite(self, user, place='laptop', new_key=False):
+        self._ask('invite', user, place, new_key)
         self.people[user]['has_key'] = False
         return f'https://signin.example/once?<{user}>'
 
@@ -338,7 +364,8 @@ class Base(unittest.TestCase):
         for name, data in OURS.items():
             DB.make(name, [f['fieldname'] for f in data['fields'] if not f['fieldtype'].startswith('Table')])
         for table, fields in (('User', ['enabled', 'user_type', 'full_name', 'email', 'send_welcome_email', 'first_name', 'middle_name', 'last_name', 'api_key', 'new_password']), ('Employee', ['user_id', 'status', 'department', 'company_email', 'personal_email', 'prefered_email']),
-                              ('Has Role', ['role']), ('Project', []), ('File', ['file_url']), ('Department', ['company'])):
+                              ('Has Role', ['role']), ('Project', []), ('File', ['file_url']), ('Department', ['company']),
+                              ('Email Queue', ['reference_doctype', 'reference_name', 'status', 'message'])):
             DB.make(table, fields)
         self.signin, self.session = SignIn(), {'created': int(START.timestamp()), 'browser': 'b1'}
         self.ended = []
@@ -350,10 +377,15 @@ class Base(unittest.TestCase):
         sso.enabled, sso.current_record = lambda: True, lambda: self.session
         sso.end_sessions = lambda user: self.ended.append(user)
         sso.registry = lambda: context
+
+        def redirect(url):
+            raise Leads(url)
+        sso.redirect = redirect
         source = (ROOT / APP / 'portal/sso.py').read_text(encoding='utf-8')
         exec('import re\n' + source[source.index("CALL = re.compile"):source.index('\ndef from_outside')], sso.__dict__)  # noqa: S102 - the real ones
         ownership = types.ModuleType(f'{APP}.custom_hr.ownership')
         ownership.full_name = ownership.short = str
+        ownership.secret = lambda purpose: 'a secret of this site for ' + purpose
         ownership.tell = lambda people, code, line=None, **_: TOLD.append((sorted(people), line)) or len(people)
         settings = types.ModuleType(f'{APP}.custom_hr.app_settings')
         self.settings = dict(SETTINGS)
@@ -402,8 +434,8 @@ class Base(unittest.TestCase):
         self.rules, self.texts, self.readers, self.guards, self.reading, self.pages, self.service, self.api = (
             load(name) for name in ('rules', 'texts', 'readers', 'guards', 'reading', 'pages', 'service', 'api'))
         self.addCleanup(lambda: [sys.modules.pop(name) for name in list(sys.modules) if name.startswith(f'{APP}.outside_access')])
-        self.guard = load('door')
-        self.texts.AGREED = True
+        self.guard, self.browser = load('door'), load('browser_key')
+        self.signed_call, self.browser.signed = self.browser.signed, lambda record, path: None        # tests/test_outside_browser.py asks the real one
         self.readers.clock = lambda: int(CLOCK[0].timestamp())
         for user in (HEAD, HER, ADMIN, ADMIN2, 'other@x'):
             DB.put('User', name=user, enabled=1, user_type='System User', full_name=user)
@@ -426,9 +458,9 @@ class Base(unittest.TestCase):
             work(*args, **kwargs)
         self.assertEqual(FRAPPE.local.response.get('code'), code, caught.exception)
 
-    def ask(self, by=HER, people=(MEENA,), projects=('A',), kinds=('orders', 'invoices', 'payments', 'receipts', 'ledger'), first='2030-01-05', last='2030-01-20'):
+    def ask(self, by=HER, people=(MEENA,), projects=('A',), kinds=('orders', 'invoices', 'payments', 'receipts', 'ledger'), first='2030-01-05', last='2030-01-20', reads_on=None):
         self.as_(by)
-        return self.api.ask(list(people), 'Audit firm', list(projects), list(kinds), first, last, 'Yearly audit')['name']
+        return self.api.ask(list(people), 'Audit firm', list(projects), list(kinds), first, last, 'Yearly audit', reads_on)['name']
 
     def let_in(self, **values):
         name = self.ask(**values)
@@ -458,11 +490,13 @@ class Base(unittest.TestCase):
 
 
 class Asking(Base):
-    def test_nobody_can_ask_while_the_words_are_not_agreed(self):
-        self.texts.AGREED = False
-        self.refused('not_open_yet', self.ask)
-        source = (ROOT / APP / 'outside_access/texts.py').read_text(encoding='utf-8')
-        self.assertIn('\nAGREED = False\n', source, 'the owner has not agreed them yet')
+    def test_the_words_hold_nobody_back(self):
+        """They are in use as proposed and reviewed later (owner, 29 December 2026). What holds an access back is its two answers."""
+        name = self.ask()
+        self.assertEqual((DB.get_value('Outside Access', name, 'state'), MAILS, self.signin.people), (self.rules.ASKED, [], {}))
+        self.as_(HEAD)
+        self.yes(name)
+        self.assertEqual((DB.get_value('Outside Access', name, 'state'), MAILS, self.signin.people), (self.rules.CONFIRMED, [], {}), 'the head alone lets nobody in')
 
     def test_head_then_another_administrator_then_the_whole_team(self):
         name = self.ask(people=(MEENA, LEELA))
@@ -524,7 +558,7 @@ class Asking(Base):
         self.as_(HEAD)
         self.api.question(name)
         code = self.codes[-1]
-        self.assertEqual(code.new_value, f'Audit firm\n{MEENA}\nA\nSales Order, Purchase Order, Sales Invoice, Purchase Invoice, Payment Entry, Purchase Receipt, Delivery Note\n2030-01-05 - 2030-01-20')
+        self.assertEqual(code.new_value, f'Audit firm\n{MEENA}\nA\nSales Order, Purchase Order, Sales Invoice, Purchase Invoice, Payment Entry, Purchase Receipt, Delivery Note\nOwn laptop\n2030-01-05 - 2030-01-20')
         self.assertEqual(self.service.about(code), ('Outside Access', '', None))
         for field, other in (('new_value', code.new_value.replace('Sales Order, ', '')), ('reason', 'something else'), ('setting_key', 'n999')):
             wrong = types.SimpleNamespace(**{**vars(code), field: other})
@@ -618,8 +652,16 @@ class Asking(Base):
         self.service.tick()
         self.service.tick()
         self.assertEqual([mail['recipients'] for mail in MAILS], [[MEENA]])
-        self.assertIn('&lt;meena', MAILS[0]['message'])
-        self.assertFalse(any('signin.example' in str(line) for line in LOGGED))
+        self.assertRegex(MAILS[0]['message'], r'href="https://erp\.example\.com/outside-start#[0-9a-f]{64}"')
+        self.assertNotIn('signin.example', MAILS[0]['message'], 'the link of the sign-in service goes to the browser only')
+        self.assertFalse(any('outside-start' in str(line) for line in LOGGED))
+        self.assertEqual((MAILS[0]['redact_message_after_send'], MAILS[0]['reference_doctype']), (True, 'Outside Access'), 'and does not stay in the mail queue')
+
+    def test_a_mail_that_failed_keeps_no_link_in_the_queue(self):
+        for name, about, status in (('q1', 'Outside Access', 'Error'), ('q2', 'Outside Access', 'Not Sent'), ('q3', 'Task', 'Error')):
+            DB.put('Email Queue', name=name, reference_doctype=about, reference_name='x', status=status, message='link')
+        self.service.tick()
+        self.assertEqual([row['message'] for row in DB.all('Email Queue', None, ['message'])], ['', 'link', 'link'])
 
     def test_a_form_or_an_import_changes_no_request(self):
         name = self.let_in()
@@ -646,7 +688,7 @@ class Door(Base):
         self.during()
 
     def test_only_our_calls_open_and_only_as_a_post(self):
-        for name in ('mine', 'records', 'record', 'ledger', 'attachment', 'take_out'):
+        for name in ('mine', 'still', 'records', 'totals', 'record', 'ledger', 'attachment', 'notes', 'note_keep', 'note_drop'):
             path = '/api/method/' + self.guards.API + name
             self.door(path)
             self.refused('outside_closed', self.door, path, 'GET')
@@ -674,7 +716,6 @@ class Door(Base):
         for name in ('get', 'save_chat'):
             self.refused('outside_read_only', self.door, call + name, 'POST')
             self.door(call + name, 'GET' if name == 'get' else 'POST', HEAD)
-        self.refused('outside_closed', self.door, '/place_holder', 'GET')
 
     def test_every_kind_of_record_is_refused_for_reading_and_writing(self):
         found = kinds()
@@ -755,7 +796,7 @@ class Door(Base):
             self.assertEqual(found, self.READ_SHARES)
 
     def test_files_pages_and_other_ways(self):
-        for path in ('/', '/desk', '/app', '/private/files/a.pdf', '/files/a.pdf', '/backups/x', '/me', '/orders', '/printview', '/api/method/upload_file',
+        for path in ('/desk', '/app', '/private/files/a.pdf', '/files/a.pdf', '/backups/x', '/me', '/orders', '/printview', '/api/method/upload_file',
                      '/api/method/frappe.realtime.get_user_info', '/api/v2/mcp', '/login/x', '/update-password'):
             with self.assertRaises(Denied, msg=path):
                 self.door(path, 'GET')
@@ -914,6 +955,8 @@ class Records(Base):
             if spec['rows']:
                 DB.make(spec['rows'], ['project', *spec['line']])
         DB.make('GL Entry', [*self.rules.LEDGER, 'is_cancelled'])
+        DB.make('Stock Entry', ['project'])
+        DB.make('Stock Entry Detail', ['project'])
         DB.make('Payment Entry Reference', ['reference_doctype', 'reference_name', 'allocated_amount'])
         invoice = lambda name, project, *lines, **more: (
             DB.put('Sales Invoice', **{'name': name, 'project': project, 'docstatus': 1, 'posting_date': '2029-12-01', 'customer_name': 'Customer ' + name, 'grand_total': 100 * len(lines), **more}),
@@ -986,8 +1029,7 @@ class Reading(Records):
                 continue
             self.refused('outside_closed', self.call, 'records', doctype=name)
             self.refused('outside_closed', self.call, 'record', doctype=name, name='x')
-            if name != 'GL Entry':
-                self.refused('outside_closed', self.call, 'take_out', how='export', doctype=name)
+            self.refused('outside_closed', self.call, 'totals', doctype=name, by='party')
 
     def test_only_the_kinds_of_the_request(self):
         self.as_(HER)
@@ -995,33 +1037,121 @@ class Reading(Records):
         self.during()
         self.door('/api/method/' + self.guards.API + 'records', user=LEELA)
         self.api.records('Sales Order')
-        for work, values in ((self.api.records, {'doctype': 'Sales Invoice'}), (self.api.ledger, {}), (self.api.take_out, {'how': 'export', 'doctype': 'GL Entry'})):
+        for work, values in ((self.api.records, {'doctype': 'Sales Invoice'}), (self.api.ledger, {}), (self.api.totals, {'doctype': 'Sales Invoice', 'by': 'party'}), (self.api.note_keep, {'text': 'x', 'doctype': 'GL Entry'})):
             self.refused('outside_closed', work, **values)
 
     def test_the_ledger(self):
         found = self.call('ledger')
-        self.assertEqual([(row['account'], row['project']) for row in found['items']], [('g4', 'A'), ('g1', 'A')])
-        self.assertEqual((found['debit'], found['credit']), (10, 4))
+        self.assertEqual([(row['account'], row['project']) for row in found['items']], [('g1', 'A')], 'PE-A pays an invoice of B too')
+        self.assertEqual((found['debit'], found['credit']), (10, 0))
         self.refused('outside_closed', self.call, 'ledger', project='B')
         self.assertEqual(self.call('ledger', first='2030-01-01')['total'], 0)
         self.refused('days_wrong', self.call, 'ledger', first="2030' OR 1=1")
+        DB.put('GL Entry', name='g1b', posting_date='2029-12-01', account='tax', debit=0, credit=10, voucher_type='Sales Invoice', voucher_no='SI-A', project='A', party_type='', is_cancelled=0)
+        DB.commit()
         self.settings['outside_report_rows'] = 1
         self.refused('too_many_rows', self.call, 'ledger')
-        self.refused('too_many_rows', self.call, 'take_out', how='print', doctype='GL Entry')
-        self.refused('too_many_rows', self.call, 'take_out', how='export', doctype='Sales Invoice')
 
-    def test_prints_and_exports_are_counted_by_the_day(self):
-        self.settings['outside_takes_per_day'] = 2
-        DB.con.execute("UPDATE `tabSales Invoice` SET customer_name='=HYPERLINK(1)' WHERE name='SI-A'")
-        table = self.call('take_out', how='export', doctype='Sales Invoice')['table']
-        self.assertIn(",'=HYPERLINK(1)", table)
-        self.assertNotIn('SI-B', table)
-        self.assertEqual(self.call('mine')['takes_left'], 1)
-        self.call('take_out', how='print', doctype='GL Entry')
-        self.refused('no_more_today', self.call, 'take_out', how='print', doctype='GL Entry')
-        self.during(3)
-        self.call('take_out', how='print', doctype='GL Entry')
-        self.assertTrue(any('FOR UPDATE' in query for query in DB.asked))
+    def test_a_voucher_that_names_another_project_too_is_not_in_the_ledger(self):
+        """The line of the party carries the record's project and the sum of everything in it (ERPNext, get_gl_dict)."""
+        def voucher(kind, name, project, *lines, rows, party=''):
+            DB.put(kind, name=name, project=project, docstatus=1, posting_date='2029-12-01', party_type=party)
+            for i, each in enumerate(lines):
+                DB.put(rows, name=f'{name}-{i}', parent=name, parenttype=kind, idx=i, project=each)
+            DB.put('GL Entry', name=name, posting_date='2029-12-01', account=name, debit=1, credit=0, voucher_type=kind, voucher_no=name, project='A', party_type=party, is_cancelled=0)
+        item = lambda name, project, *lines: voucher('Sales Invoice', name, project, *lines, rows='Sales Invoice Item')
+        item('ok', 'A', 'A', None)
+        item('mix-line', 'A', 'A', 'B')
+        item('mix-none', None, 'A', None)
+        item('mix-head', 'B', 'A')
+        item('mix-tax', 'A', 'A')
+        DB.put('Sales Taxes and Charges', name='tx', parent='mix-tax', parenttype='Sales Invoice', project='B')
+        voucher('Stock Entry', 'ok-stock', 'A', 'A', rows='Stock Entry Detail')
+        voucher('Stock Entry', 'mix-stock', 'A', 'A', 'B', rows='Stock Entry Detail')
+        for name, *about in (('ok-pay', ('Sales Invoice', 'ok')), ('mix-pay', ('Sales Invoice', 'ok'), ('Sales Invoice', 'SI-B')), ('mix-pay-line', ('Sales Invoice', 'mix-line')), ('mix-pay-other', ('Journal Entry', 'JV-1'))):
+            voucher('Payment Entry', name, 'A', rows='', party='Customer')
+            for i, (kind, record) in enumerate(about):
+                DB.put('Payment Entry Reference', name=f'{name}-{i}', parent=name, parenttype='Payment Entry', idx=i, reference_doctype=kind, reference_name=record)
+        voucher('Payment Entry', 'mix-pay-cost', 'A', rows='', party='Supplier')
+        DB.put('Payment Entry Deduction', name='dd', parent='mix-pay-cost', parenttype='Payment Entry', project='B')
+        DB.commit()
+        shown = {row['account'] for row in self.call('ledger')['items']}
+        self.assertEqual(shown, {'g1', 'ok', 'ok-stock', 'ok-pay'})
+        self.assertEqual({row['account'] for row in self.call('ledger', project='A')['items']}, shown)
+        for name, kind in (('ok', 'Sales Invoice'), ('mix-line', 'Sales Invoice'), ('mix-none', 'Sales Invoice'), ('mix-head', 'Sales Invoice'), ('mix-tax', 'Sales Invoice'), ('ok-pay', 'Payment Entry'),
+                           ('mix-pay', 'Payment Entry'), ('mix-pay-line', 'Payment Entry'), ('mix-pay-other', 'Payment Entry'), ('mix-pay-cost', 'Payment Entry')):
+            self.assertEqual(self.call('record', doctype=kind, name=name)['whole'], name in shown, f'{name}: the record says the same')
+
+    def test_a_voucher_of_two_projects_that_are_both_open_is_shown(self):
+        self.as_(HER)
+        self.let_in(people=(LEELA,), projects=('A', 'B'), kinds=('ledger',), first='2030-01-06')
+        self.during()
+        self.door('/api/method/' + self.guards.API + 'ledger', user=LEELA)
+        shown = {row['account'] for row in self.api.ledger()['items']}
+        self.assertEqual(shown, {'g1', 'g2', 'g4'}, 'the payment too: whether invoices are open does not count, only their projects')
+        self.assertEqual({row['account'] for row in self.api.ledger(project='B')['items']}, {'g2'})
+
+    def test_strange_values_are_a_refusal(self):
+        for start in (float('inf'), float('nan'), 1e30, -1, 'x', [1]):
+            self.refused('outside_closed', self.call, 'records', doctype='Sales Invoice', start=start)
+
+    def test_a_list_is_sorted_by_named_fields_only(self):
+        order = lambda **values: [row['name'] for row in self.call('records', doctype='Sales Invoice', **values)['items']]
+        self.assertEqual(order(sort='name', down=False), ['SI-A', 'SI-GONE', 'SI-MIX', 'SI-ROW'])
+        self.assertEqual(order(sort='party', down=True), ['SI-ROW', 'SI-MIX', 'SI-GONE', 'SI-A'])
+        for wrong in ('grand_total', 'project', '1; --', None, ['name']):
+            self.refused('outside_closed', self.call, 'records', doctype='Sales Invoice', sort=wrong)
+
+    def test_totals_add_up_only_what_they_may_see_and_lead_to_its_records(self):
+        DB.con.execute("UPDATE `tabSales Invoice` SET currency='INR', status='Paid', customer='C1'")
+        DB.con.execute("UPDATE `tabSales Invoice` SET customer='C2', posting_date='2030-01-02' WHERE name='SI-ROW'")
+        DB.commit()
+        totals = lambda by, **values: [(row['value'], row['count'], row['amount']) for row in self.call('totals', doctype='Sales Invoice', by=by, **values)['items']]
+        # SI-MIX counts with its one line of A, SI-GONE is cancelled, the rest of B and of no project is nowhere.
+        self.assertEqual(totals('project'), [('A', 3, 400)])
+        self.assertEqual(totals('party'), [('C1', 2, 300), ('C2', 1, 100)])
+        self.assertEqual(totals('month'), [('2029-12', 2, 300), ('2030-01', 1, 100)])
+        self.assertEqual(totals('status', first='2030-01-01'), [('Paid', 1, 100)])
+        self.assertEqual(totals('party', text='SI-B'), [])
+        for by, value, names in (('party', 'C1', ['SI-A', 'SI-MIX']), ('month', '2030-01', ['SI-ROW']), ('project', 'A', ['SI-A', 'SI-MIX', 'SI-ROW']), ('status', 'x', [])):
+            self.assertEqual(self.names(only={'by': by, 'value': value}), names, by)
+        for only in ({'by': 'project', 'value': 'B'}, {'by': 'grand_total', 'value': '1'}, {'by': 'party'}, 'party', ['party', 'C1'], {'by': 'party', 'value': ['C1']}):
+            self.refused('outside_closed', self.call, 'records', doctype='Sales Invoice', only=only)
+        self.assertEqual(self.names('Payment Entry', only={'by': 'project', 'value': 'A'}), ['PE-A'])
+        for doctype, by in (('Payment Entry', 'party'), ('Sales Invoice', 'name'), ('Sales Invoice', None), ('Journal Entry', 'party'), ('GL Entry', 'party')):
+            self.refused('outside_closed', self.call, 'totals', doctype=doctype, by=by)
+        self.settings['outside_report_rows'] = 1
+        self.refused('too_many_rows', self.call, 'totals', doctype='Sales Invoice', by='party')
+
+    def test_nothing_gives_a_print_a_table_or_a_file(self):
+        """Owner, 29 December 2026; it replaces the prints and exports of 28 December."""
+        self.assertFalse(hasattr(self.api, 'take_out'))
+        for name in ('take_out', 'export', 'print'):
+            self.refused('outside_read_only', self.door, '/api/method/' + self.guards.API + name)
+        for path in ('/api/method/frappe.utils.print_format.download_pdf', '/printview', '/private/files/a.png', '/api/method/frappe.desk.reportview.export_query', '/api/method/upload_file',
+                     '/api/method/frappe.utils.file_manager.download_file'):
+            for way in ('GET', 'POST'):
+                with self.assertRaises(Denied, msg=path):
+                    self.door(path, way)
+        self.assertNotIn('takes_left', self.call('mine'))
+
+    def test_whom_to_ask_and_when_to_leave(self):
+        said = self.call('mine')
+        self.assertEqual((said['ask'], said['idle']), (HER, 0))
+        self.session['bound'] = 'office:k'
+        self.assertEqual(self.call('mine')['idle'], 15)
+
+    def test_their_first_address_leads_to_their_page(self):
+        for path in ('/', '/place_holder'):
+            with self.assertRaises(Leads) as caught:
+                self.door(path, 'GET')
+            self.assertEqual(caught.exception.args, ('/outside-read',))
+            self.door(path, 'GET', HEAD)
+        self.door('/outside-read', 'GET')
+        self.refused('outside_read_only', self.door, '/outside-read', 'POST')
+        self.assertEqual(LOGGED, [], 'and that is no fault of the door')
+        CLOCK[0] = START + timedelta(days=30)
+        self.refused('outside_ended', self.door, '/', 'GET')
 
     def test_what_was_opened_is_written_down_also_a_refused_try(self):
         self.call('record', doctype='Sales Invoice', name='SI-A')
@@ -1034,13 +1164,13 @@ class Reading(Records):
 
     def test_monday(self):
         self.call('record', doctype='Sales Invoice', name='SI-A')
-        self.call('take_out', how='print', doctype='GL Entry')
+        self.call('ledger')
         CLOCK[0] = START + timedelta(days=30)
         self.as_('Administrator')       # as every job of the scheduler
         self.service.tick()
         lines = self.service.report_lines(START - timedelta(days=1), START + timedelta(days=40))
-        self.assertEqual([(line[1], line[2].get('count'), line[2].get('approved'), line[2].get('opened'), line[2].get('taken')) for line in lines],
-                         [('line_outside_in', 1, ADMIN, None, None), ('line_outside_out', None, None, 1, 1)])
+        self.assertEqual([(line[1], line[2].get('count'), line[2].get('approved'), line[2].get('opened'), 'taken' in line[2]) for line in lines],
+                         [('line_outside_in', 1, ADMIN, None, False), ('line_outside_out', None, None, 2, False)])
         self.assertEqual(self.service.report_lines(START - timedelta(days=9), START - timedelta(days=2)), [])
 
     def test_every_field_named_here_is_one_of_the_kind(self):
@@ -1057,6 +1187,70 @@ class Reading(Records):
                 self.assertLessEqual({*spec['line'], 'project'} - {'idx'}, {field['fieldname'] for field in found[spec['rows']]['fields']}, doctype)
 
 
+class Notes(Records):
+    """Their own words: only they read them, they stay, and none tells of what they may not see."""
+
+    def test_written_read_changed_and_deleted_by_its_person_alone(self):
+        first = self.call('note_keep', text='  Ask for the contract.\nPage 2\x00 ', doctype='Sales Invoice', record='SI-A')['name']
+        self.call('note_keep', text='March is missing', doctype='GL Entry')
+        self.call('note_keep', text='Sort by date', doctype='Sales Invoice')
+        kept = {row['name']: row for row in self.call('notes')['items']}
+        self.assertEqual((len(kept), kept[first]['text'], kept[first]['record']), (3, 'Ask for the contract.\nPage 2', 'SI-A'))
+        self.call('note_keep', name=first, text='Done')
+        kept = DB.get_value('Outside Access Note', first, 'text')
+        self.assertTrue(kept.startswith('locked:'), 'a right somebody adds, or a report on the table, shows no words')
+        self.assertNotIn('Done', kept)
+        self.assertEqual({row['name']: row['text'] for row in self.call('notes')['items']}[first], 'Done')
+        DB.set_value('Outside Access Note', first, 'text', 'of another key')
+        lost = {row['name']: row for row in self.call('notes')['items']}
+        self.assertEqual((lost[first]['text'], lost[first]['unread']), ("This note can't be shown.", True))
+        self.assertFalse(any('unread' in row for name, row in lost.items() if name != first))
+        self.refused('note_unread', self.call, 'note_keep', name=first, text='written over')
+        self.assertEqual(DB.get_value('Outside Access Note', first, 'text'), 'of another key', 'the old key may come back')
+        self.as_(HER)
+        self.let_in(people=(LEELA,), first='2030-01-06')
+        self.during()
+        with mock.patch.object(self, 'door', lambda path, real=self.door: real(path, user=LEELA)):
+            self.assertEqual(self.call('notes')['items'], [])
+            for values in ({'name': first, 'text': 'mine now'}, {'name': 'x', 'text': 'y'}, {'name': [first], 'text': 'y'}):
+                self.refused('outside_closed', self.call, 'note_keep', **values)
+            self.refused('outside_closed', self.call, 'note_drop', name=first)
+        self.assertEqual(self.call('note_drop', name=first), {'name': first})
+        self.assertEqual(len(self.call('notes')['items']), 2)
+        for user in (HEAD, ADMIN):          # nobody of the company
+            self.as_(user)
+            FRAPPE.local.outside_reader = None
+            self.refused('outside_closed', self.api.notes)
+
+    def test_only_about_what_they_may_see(self):
+        for values in ({'doctype': 'Sales Invoice', 'record': 'SI-B'}, {'doctype': 'Sales Invoice', 'record': 'not there'}, {'doctype': 'User'}, {'doctype': 'GL Entry', 'record': 'g2'}, {},
+                       {'doctype': 'Salary Slip', 'record': 'x'}):
+            self.refused('outside_closed', self.call, 'note_keep', text='x', **values)
+
+    def test_the_length_and_the_number_have_an_end(self):
+        for text, code in (('', 'note_empty'), (' \n ', 'note_empty'), (None, 'note_empty'), (['x'], 'note_empty'), ('x' * 2001, 'note_too_long')):
+            self.refused(code, self.call, 'note_keep', text=text, doctype='GL Entry')
+        with mock.patch.object(self.rules, 'MOST_NOTES', 2):
+            for _ in range(2):
+                name = self.call('note_keep', text='x' * 2000, doctype='GL Entry')['name']
+            self.refused('too_many_notes', self.call, 'note_keep', text='x', doctype='GL Entry')
+            self.call('note_keep', name=name, text='changing is always possible')
+        self.assertTrue(any('FOR UPDATE' in query and 'Person' in query for query in DB.asked))
+
+    def test_they_stay_after_the_end_and_come_back_with_a_new_access(self):
+        self.call('note_keep', text='Kept', doctype='GL Entry')
+        CLOCK[0] = START + timedelta(days=30)
+        self.as_('Administrator')
+        self.service.tick()
+        self.let_in(first='2030-02-05', last='2030-02-10')
+        CLOCK[0] = START + timedelta(days=33)
+        self.session['created'] = int(CLOCK[0].timestamp())
+        self.assertEqual([row['text'] for row in self.call('notes')['items']], ['Kept'])
+
+    def test_no_role_has_a_right_on_them(self):
+        self.assertEqual(OURS['Outside Access Note']['permissions'], [])
+
+
 class Attachments(Records):
     def setUp(self):
         super().setUp()
@@ -1069,7 +1263,7 @@ class Attachments(Records):
         self.assertEqual([each['file'] for each in self.call('record', doctype='Sales Invoice', name='SI-A')['attachments']], ['f1', 'f6'])
         self.assertEqual(self.call('record', doctype='Sales Invoice', name='SI-MIX')['attachments'], [])
         self.assertNotIn('/files/', json.dumps(self.call('record', doctype='Sales Invoice', name='SI-A')))
-        for name, file in (('SI-A', 'f2'), ('SI-A', 'f4'), ('SI-A', 'f5'), ('SI-MIX', 'f3'), ('SI-B', 'f2'), ('SI-A', None)):
+        for name, file in (('SI-A', ['f1']), ('SI-A', {}), ('SI-A', 'f2'), ('SI-A', 'f4'), ('SI-A', 'f5'), ('SI-MIX', 'f3'), ('SI-B', 'f2'), ('SI-A', None)):
             self.refused('outside_closed', self.call, 'attachment', doctype='Sales Invoice', name=name, file=file)
 
     def test_whole_means_that_nothing_of_it_belongs_elsewhere(self):
@@ -1164,6 +1358,44 @@ class Ending(Base):
         self.assertEqual(TOLD[-1][0], [HEAD])
         self.refused('outside_ended', self.door, '/api/method/' + self.guards.API + 'mine')
 
+    def test_it_ends_also_when_what_it_names_is_gone(self):
+        old = DB.get_value('Outside Access', self.name, 'department')
+        self.addCleanup(GONE.clear)
+        for gone in ({'A'}, {old}, {'A', old}):
+            for how in ('stop', 'by itself'):
+                with self.subTest(gone=gone, how=how):
+                    GONE.clear()
+                    self.setUp()
+                    waits = self.ask(people=(LEELA,), first='2030-01-10')
+                    DB.commit()
+                    GONE.update(gone)
+                    if how == 'stop':
+                        self.as_(ADMIN2)
+                        self.assertEqual(self.api.stop(self.name), {'code': 'done'})
+                    else:
+                        CLOCK[0] = START + timedelta(days=30)
+                        self.as_('Administrator')
+                        self.service.tick()
+                        self.assertEqual(DB.get_value('Outside Access', waits, 'state'), 'Unanswered')
+                    self.assertEqual((DB.get_value('Outside Access', self.name, 'state'), DB.get_value('Outside Access', self.name, 'close_waits'), DB.get_value('User', MEENA, 'enabled'),
+                                      self.signin.people[MEENA]['active']), ('Stopped' if how == 'stop' else 'Ended', 0, 0, False))
+                    self.refused('outside_ended', self.door, '/api/method/' + self.guards.API + 'mine')
+
+    def test_a_yes_still_checks_what_it_names(self):
+        waits = self.ask(people=(LEELA,), first='2030-01-10')
+        self.addCleanup(GONE.clear)
+        GONE.add('A')
+        self.as_(HEAD)
+        with self.assertRaises(Refusal):
+            self.yes(waits)
+        self.assertEqual(DB.get_value('Outside Access', waits, 'state'), 'Asked')
+
+    def test_a_notice_that_fails_does_not_take_the_stop_back(self):
+        self.as_(ADMIN2)
+        with mock.patch.object(self.service, '_tell', side_effect=RuntimeError('the notices are broken')):
+            self.assertEqual(self.api.stop(self.name), {'code': 'done'})
+        self.assertEqual(DB.get_value('Outside Access', self.name, 'state'), 'Stopped')
+
     def test_stopped_here_also_when_the_signin_service_is_away(self):
         self.signin.away = True
         self.as_(HEAD)
@@ -1220,7 +1452,7 @@ class Ending(Base):
         self.signin.no, self.signin.calls = None, []
         self.service.tick()
         done = [call[0] for call in self.signin.calls if call[0] in ('dismiss', 'admit', 'invite')]
-        self.assertEqual((done, self.signin.people[MEENA]['case'], len(MAILS)), (['dismiss', 'admit', 'invite'], second, 1))
+        self.assertEqual((done, self.signin.people[MEENA]['case'], len(MAILS)), (['dismiss', 'admit'], second, 1))
         self.signin.people[MEENA]['has_key'] = True         # the new one, made with the new link
         DB.set_value('Outside Access', self.name, 'close_waits', 1)     # as when another person of the team failed
         self.service.tick()
@@ -1327,8 +1559,112 @@ class Ending(Base):
         self.as_(ADMIN)
         self.refused('outside_closed', self.api.invite_again, self.name, LEELA)
         self.api.invite_again(self.name, MEENA)
-        self.assertEqual(self.signin.calls[-1], ('invite', MEENA, True))
+        self.assertEqual([call for call in self.signin.calls if call[0] == 'invite'][-1], ('invite', MEENA, 'laptop', True))
         self.assertIn(MEENA, self.ended)
+
+    def nothing_counts(self):
+        """The old browser is out for good, and so is a link that reached nobody."""
+        self.assertIn(MEENA, self.ended)
+        DB.rollback()
+        row = self.browser._row({'user': MEENA})
+        self.assertEqual((row['browser_key'], row['link'], row['code']), (None, None, None))
+
+    def test_a_new_link_closes_the_old_browser_also_when_the_signin_service_is_away(self):
+        self.service.invite(FRAPPE.get_doc('Outside Access', self.name))
+        DB.set_value('Outside Access Browser', self.browser._row({'user': MEENA})['name'], 'browser_key', 'the lost laptop')
+        DB.commit()
+        self.signin.no = MEENA
+        self.as_(ADMIN)
+        self.refused('signin_service_unavailable', self.api.invite_again, self.name, MEENA)
+        self.nothing_counts()
+
+    def test_a_new_link_whose_mail_fails_brings_nothing_old_back(self):
+        self.service.invite(FRAPPE.get_doc('Outside Access', self.name))
+        DB.set_value('Outside Access Browser', self.browser._row({'user': MEENA})['name'], 'browser_key', 'the lost laptop')
+        DB.commit()
+        for commits in (True, False):
+            def fails(**mail):
+                DB.put('Email Queue', name=f'q{commits}', reference_doctype=mail['reference_doctype'], reference_name=mail['reference_name'], status='Not Sent', message=mail['message'])
+                if commits:
+                    DB.commit()
+                raise RuntimeError('no mail server')
+            self.as_(ADMIN)
+            with mock.patch.object(FRAPPE, 'sendmail', side_effect=fails):
+                self.refused('signin_service_unavailable', self.api.invite_again, self.name, MEENA)
+            self.nothing_counts()
+            self.assertEqual({(row['status'], row['message']) for row in DB.all('Email Queue', None, ['status', 'message'])}, {('Error', '')}, 'and it is not sent later')
+
+    CODE = r'[A-HJ-KM-NP-Z2-9]{5}-[A-HJ-KM-NP-Z2-9]{5}'
+
+    def mail(self, reads_on, people=(LEELA,)):
+        """(what the phone was shown, the one mail) of an access that is let in."""
+        self.as_('Administrator')
+        self.service.tick()
+        MAILS.clear()
+        self.let_in(people=people, first='2030-01-10', reads_on=reads_on)
+        self.as_('Administrator')
+        self.service.tick()
+        self.assertEqual(LOGGED, [], 'nobody is left without a link or a code')
+        said, = MAILS
+        return self.codes[-1].new_value, said['message']
+
+    def test_the_head_chooses_where_they_read_and_the_mail_follows(self):
+        for number, (choice, link, code) in enumerate((('Own laptop', True, False), ('Our computer', False, True), ('Both', True, True), (None, True, False))):
+            who = f'p{number}@auditfirm.example'
+            shown, mail = self.mail(choice, [who])
+            self.assertIn('\n' + (choice or 'Own laptop') + '\n', shown, 'the key phone shows and signs it')
+            self.assertEqual(('outside-start#' in mail, bool(re.search(self.CODE, mail))), (link, code))
+            self.assertEqual(self.signin.people[who]['ways'], self.rules.READS_ON[choice or 'Own laptop'])
+        for wrong in ('Home', ['Both'], 7):
+            self.refused('places_missing', self.ask, reads_on=wrong, people=['new@auditfirm.example'], first='2030-01-10')
+
+    def test_a_code_is_kept_as_a_hash_with_the_sites_secret(self):
+        import hashlib
+        code = re.search(self.CODE, self.mail('Our computer')[1]).group().replace('-', '')
+        kept = str([dict(row) for row in DB.con.execute('SELECT * FROM `tabOutside Access Browser`')])
+        self.assertIn(self.browser.code_hash(code), kept)
+        self.assertNotIn(code, kept)
+        self.assertNotIn(hashlib.sha256(code.encode()).hexdigest(), kept, 'ten signs could be tried out')
+
+    def test_only_what_is_missing_is_sent(self):
+        """The access that follows adds our computers: the laptop keeps its passkey and its browser, and only a code goes out."""
+        self.as_('Administrator')
+        self.service.tick()
+        self.signin.people[MEENA]['has_key'] = True
+        DB.set_value('Outside Access Browser', self.browser._row({'user': MEENA})['name'], 'browser_key', 'her laptop')
+        name = self.let_in(people=[MEENA], first='2030-01-21', last='2030-01-25', reads_on='Both')
+        MAILS.clear()
+        CLOCK[0] = START + timedelta(days=20)
+        self.signin.people[MEENA]['keys'] = ['laptop']
+        real = self.signin.admit
+        self.signin.admit = lambda *args: (real(*args), self.signin.people[MEENA].update(keys=['laptop']))
+        self.as_('Administrator')
+        self.service.tick()
+        self.service.tick()
+        self.assertEqual(LOGGED, [])
+        said, = MAILS
+        self.assertEqual((said['reference_name'], 'outside-start' in said['message'], bool(re.search(self.CODE, said['message']))), (name, False, True))
+        self.assertEqual(self.browser._row({'user': MEENA})['browser_key'], 'her laptop')
+
+    def test_the_hourly_look_sends_no_link_and_tells_the_administrators(self):
+        DB.set_value('Outside Access Person', DB.get_value('Outside Access Person', {'parent': self.name}), 'invited', 1)
+        self.signin.people[MEENA].update(active=False, has_key=False)       # switched off there by hand
+        MAILS.clear()
+        self.as_('Administrator')
+        self.service.compare()
+        self.service.tick()
+        self.assertEqual((MAILS, self.signin.people[MEENA]['active'], self.alerts), ([], True, ['outside-signin-changed']))
+        self.service.compare()
+        self.assertEqual(len(self.alerts), 1, 'nothing differs any more')
+
+
+class Words(Base):
+    def test_every_text_can_be_filled_in(self):
+        """Also one with a place named like the function's own parameter: the mail with the {code} was never sent for that reason."""
+        for name, words in self.texts.TEXTS.items():
+            places = set(re.findall(r'{(\w+)}', words))
+            said = self.texts.text(name, **{place: 'x' for place in places})
+            self.assertNotIn('{', said, name)
 
 
 class Hooks(unittest.TestCase):
@@ -1340,6 +1676,8 @@ class Hooks(unittest.TestCase):
         said |= {name for name in re.findall(r"'((?:outside|signin_service|too_many|no_more|file)_[a-z_]+)'", code) if name not in ('outside_access', 'outside_roles', 'outside_reader', 'outside_unread', 'outside_release', 'outside_maybe', 'outside_told', 'file_name', 'file_url', 'file_size')}
         self.assertGreater(len(said), 25)
         self.assertEqual(sorted(name for name in said if f'`{name}`' not in guide), [])
+        words = (here / 'outside_access/texts.py').read_text(encoding='utf-8')
+        self.assertEqual(sorted(name for name in said if f"'{name}': " not in words and name not in SETTINGS), [], 'nobody reads a code')
         calls = re.findall(r'^def ([a-z]\w*)', (here / 'outside_access/api.py').read_text(encoding='utf-8'), re.M)
         self.assertEqual([name for name in calls if f'`{name}`' not in guide], [])
 

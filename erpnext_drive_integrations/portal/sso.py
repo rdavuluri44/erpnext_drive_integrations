@@ -96,6 +96,7 @@ def init_state():
                        'client TEXT',      # P347: which of our Windows clients it proved to be (support_help.devices)
                        'kind TEXT',        # the kind of device the browser said it ran on (browser_block.report)
                        'passkey TEXT', 'asked INTEGER',      # P236: which passkey, and when Guest asked for this sign-in (guest_signin)
+                       'bound TEXT',       # P415: the hash of an outside reader's browser key (outside_access/browser_key.py)
                        'signin_name TEXT', 'acting INTEGER'):      # same_person.py; acting: 0, or empty when the claim did not come
             add_column(db, 'sessions', column)
         # P172 (one computer session per person): why a browser was ended (ENDED_BY_NEWER_SIGNIN), so the computer it
@@ -213,7 +214,7 @@ def callback(code, state):
     way = browser_block.way(claims, app)
     outside_signin.check(email, claims, way)
     # An outside reader's browser starts at the name the next time.
-    if outside_signin.claimed(claims):
+    if outside_signin.claimed(claims) and claims[outside_signin.MARK]["place"] == "laptop":       # on a computer of ours nothing of them stays, not even this
         cookie(BY_NAME_COOKIE, "1", max_age=90 * 86400)
     elif frappe.request.cookies.get(BY_NAME_COOKIE):
         cookie(BY_NAME_COOKIE, "", max_age=0)
@@ -236,6 +237,9 @@ def callback(code, state):
             elif old and (old["revoked"] or old["user"] != email):
                 redirect(FINISH)
     ensure_app_user(email, info, claims)
+    if outside_signin.claimed(claims):      # P415: only the one browser of their laptop, or a proven computer of ours; nobody is signed in before it has signed
+        from erpnext_drive_integrations.outside_access import browser_key
+        browser_key.hold(email, info, claims, way)
     # P198: in an ordinary browser nobody is let in, when that is switched on.
     if browser_block.refuses(way, email):
         browser_block.hold(email, info, claims, redirect_to)   # the page that asks for the proof; nobody is signed in
@@ -1244,7 +1248,9 @@ def after_request(response, request):
         except Exception:  # noqa: BLE001 - it only chooses a text
             pass
     if frappe.flags.get("cloud_logout_cleanup"):
-        response.headers["Clear-Site-Data"] = '"cache", "storage"'
+        # P415: on an outside reader's own laptop the browser's key lies in the storage; without it they would need a new link after every sign-out.
+        own = request.cookies.get(BY_NAME_COOKIE) == "1"
+        response.headers["Clear-Site-Data"] = '"cache"' if own else '"cache", "storage"'
     if enabled() and response.content_type and "text/html" in response.content_type and not response.direct_passthrough:
         html = response.get_data(as_text=True)
         script = '<script defer src="/assets/erpnext_drive_integrations/session.js?v=20261229-reload"></script>'

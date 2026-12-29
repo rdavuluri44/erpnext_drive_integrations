@@ -8,7 +8,7 @@ import html
 
 import frappe
 
-from erpnext_drive_integrations.outside_access import guards, readers, rules, texts
+from erpnext_drive_integrations.outside_access import browser_key, guards, readers, rules, texts
 
 Refused = rules.Refused
 
@@ -60,11 +60,9 @@ def _staff():
 
 # ---------- asking ----------
 
-def ask(people, firm, projects, kinds, first, last, reason):
-    """The name of the request. By the head it is confirmed already."""
+def ask(people, firm, projects, kinds, first, last, reason, reads_on=None):
+    """The name of the request. By the head it is confirmed already. `reads_on`: where they read; the head confirms it with the rest, on the key phone."""
     from erpnext_drive_integrations.custom_hr import computer_changes
-    if not texts.AGREED:
-        _refuse('not_open_yet')
     user = _staff()
     department = department_of(user)
     if not department or not heads_of(department):
@@ -82,6 +80,9 @@ def ask(people, firm, projects, kinds, first, last, reason):
         projects, kinds = _chosen(projects, 'projects_missing', rules.MOST_PROJECTS), _chosen(kinds, 'kinds_missing', len(rules.KINDS))
         if not set(kinds) <= set(rules.KINDS):
             raise Refused('kinds_missing')
+        reads_on = 'Own laptop' if reads_on in (None, '') else reads_on
+        if not isinstance(reads_on, str) or reads_on not in rules.READS_ON:
+            raise Refused('places_missing')
     except Refused as error:
         _refuse(error.code)
     if frappe.db.count('Project', {'name': ['in', projects]}) != len(projects):
@@ -91,7 +92,7 @@ def ask(people, firm, projects, kinds, first, last, reason):
     head = is_head(user, department)
     doc = frappe.get_doc({'doctype': rules.CASE, 'firm': firm, 'department': department, 'state': rules.CONFIRMED if head else rules.ASKED,
                           'people': [{'user': each} for each in people], 'projects': [{'project': each} for each in projects],
-                          'kinds': '\n'.join(kinds), 'first_day': str(first), 'last_day': str(last), 'reason': reason,
+                          'kinds': '\n'.join(kinds), 'reads_on': reads_on, 'first_day': str(first), 'last_day': str(last), 'reason': reason,
                           'asked_by': user, 'asked_at': _now(), **({'confirmed_by': user, 'confirmed_at': _now()} if head else {})})
     doc.flags.outside_access = True
     if len(_asked(doc)) > computer_changes.VALUE_MAX:
@@ -139,6 +140,13 @@ def _save(doc, **values):
     doc.save(ignore_permissions=True)
 
 
+def _end(doc, **values):
+    """What takes something away, or only notes it. It is saved also when a department, a project or an account named in the access is gone since: that must
+    keep nobody's access open, nor stop the job for everybody else. Making, confirming and approving an access go through `_save`, which checks them."""
+    doc.flags.ignore_links = True
+    _save(doc, **values)
+
+
 # ---------- the yes, on the key phone ----------
 
 PAGE = 'outside_access'
@@ -148,7 +156,7 @@ def _asked(doc):
     """What the phone shows and its signature covers: the facts of the request and no words of ours (none are agreed for it). The reason stands
     in its own place there."""
     return '\n'.join([doc.firm, *(row.user for row in doc.people), *(row.project for row in doc.projects), ', '.join(rules.doctypes(doc.kinds.split())),
-                      f'{doc.first_day} - {doc.last_day}'])
+                      doc.reads_on or 'Own laptop', f'{doc.first_day} - {doc.last_day}'])
 
 
 def question(name):
@@ -202,7 +210,7 @@ def withdraw(name):
     doc = _case(name, *rules.WAITING)
     if not _same(user, doc.asked_by):
         _refuse('outside_closed')
-    _save(doc, state=rules.WITHDRAWN, closed_by=user, closed_at=_now(), closed_seconds=readers.clock())
+    _end(doc, state=rules.WITHDRAWN, closed_by=user, closed_at=_now(), closed_seconds=readers.clock())
 
 
 def _say_no(doc, user):
@@ -212,7 +220,7 @@ def _say_no(doc, user):
             _refuse('head_only')
     else:
         _administrator()
-    _save(doc, state=rules.REFUSED, closed_by=user, closed_at=_now(), closed_seconds=readers.clock())
+    _end(doc, state=rules.REFUSED, closed_by=user, closed_at=_now(), closed_seconds=readers.clock())
     _tell({doc.asked_by, doc.confirmed_by}, 'notice_no', doc, by=user)
 
 
@@ -233,7 +241,7 @@ def _others(*people):
 
 def ask_release(address):
     """HR wants to link a staff record to somebody who read here from outside: the administrators are asked, once a day for each person."""
-    if texts.AGREED and frappe.cache.set(frappe.cache.make_key(f'outside_release:{address}'), 1, nx=True, ex=86400):
+    if frappe.cache.set(frappe.cache.make_key(f'outside_release:{address}'), 1, nx=True, ex=86400):
         from erpnext_drive_integrations.custom_hr import ownership
         ownership.tell(set(administrators()), 'notice_outside', line=texts.text('notice_release', address=address))
         frappe.db.commit()
@@ -270,7 +278,7 @@ def _approve(name):
         for each in people:
             if _next(each)['case'] == doc.name:       # else an earlier access still runs; this one follows when it ends
                 done.append(each)
-                _let_in(each, {'case': doc.name, 'starts': starts, 'ends': ends})
+                _let_in(each, _next(each))
     except Exception:  # noqa: BLE001 - whatever failed there, nobody is let in
         frappe.db.rollback()
         readers.forget()
@@ -307,14 +315,19 @@ def stop(name):
     if not head:
         _administrator()
     close(doc, rules.STOPPED, user)
+    frappe.db.commit()              # first of all: nothing after this can take the stop back
     if not head:
-        _tell(heads_of(doc.department), 'notice_stopped', doc, by=user)
-    frappe.db.commit()
+        try:
+            _tell(heads_of(doc.department), 'notice_stopped', doc, by=user)
+            frappe.db.commit()
+        except Exception:  # noqa: BLE001
+            frappe.db.rollback()
+            frappe.log_error(title='P409: a head was not told of a stop')
     return follow(doc.name)
 
 
 def close(doc, state, user=None):
-    _save(doc, state=state, closed_by=user, closed_at=_now(), closed_seconds=readers.clock(), close_waits=1)
+    _end(doc, state=state, closed_by=user, closed_at=_now(), closed_seconds=readers.clock(), close_waits=1)
 
 
 def _next(user):
@@ -342,15 +355,16 @@ def follow(name):
             if frappe.db.exists('User', row.user) and frappe.db.get_value('User', row.user, 'enabled'):
                 user = frappe.get_doc('User', row.user)
                 user.enabled = 0
-                user.flags.outside_access = True
+                user.flags.outside_access = user.flags.ignore_links = True
                 user.save(ignore_permissions=True)
             _signin().dismiss(row.user)
+            browser_key.forget(row.user)
             frappe.db.set_value(rules.PERSON, row.name, 'key_ended', 1, update_modified=False)
         except Exception:  # noqa: BLE001 - one person's failure keeps nobody else's access open
             whole = False
             frappe.log_error(title='P409: an outside access has ended here, the sign-in service follows')
     if whole:
-        _save(frappe.get_doc(rules.CASE, name), close_waits=0)
+        _end(frappe.get_doc(rules.CASE, name), close_waits=0)
     frappe.db.commit()
     return whole
 
@@ -360,19 +374,20 @@ def _again(user):
     _let_in(user, _next(user))
 
 
-def _let_in(user, one):
+def _let_in(user, one, link=True):
     """The sign-in service gets this access. An access that joins the one before keeps the passkey (its `admit` sees to that). But after a
     stop the old passkey never works again: it goes first, once, and only then the next access exists there. Whoever has none gets a link by
-    itself (`invite`)."""
+    itself (`invite`), but not with `link` False: a difference found by the hourly look is told, and no link goes out for it."""
     rows = _rows(user)
     stopped = [row for row in rows if not row['key_ended'] and row['parent'] != one['case'] and _ran_and_was_stopped(row['parent'])]
     before = None if stopped else _held(user)
     if stopped:
         _signin().dismiss(user)
-    _signin().admit(user, one['starts'], one['ends'], one['case'])
+        browser_key.forget(user)
+    _signin().admit(user, one['starts'], one['ends'], one['case'], one['ways'])
     for row in stopped:
         frappe.db.set_value(rules.PERSON, row['name'], 'key_ended', 1, update_modified=False)
-    if before != (one['starts'], one['ends']) and not (_signin().state(user) or {}).get('has_key'):
+    if link and before != _wants(one) and _missing(user, one['ways']):
         for row in rows:
             if row['parent'] == one['case']:
                 frappe.db.set_value(rules.PERSON, row['name'], 'invited', 0, update_modified=False)
@@ -391,10 +406,20 @@ def _ran_and_was_stopped(case):
     return bool(case) and case['state'] == rules.STOPPED and int(case['starts'] or 0) <= int(case['closed_seconds'] or 0)
 
 
+def _wants(one):
+    return one['starts'], one['ends'], one['ways']
+
+
 def _held(user):
-    """(start, end) of the access that the sign-in service has for this person, or None."""
+    """(start, end, places) of the access that the sign-in service has for this person, or None."""
     holds = _signin().state(user)
-    return (holds.get('starts'), holds.get('ends')) if holds and holds.get('active') else None
+    return _wants(holds) if holds and holds.get('active') else None
+
+
+def _missing(user, ways):
+    """The places that have no passkey yet."""
+    keys = (_signin().state(user) or {}).get('keys') or ()
+    return [way for way in ways if way not in keys]
 
 
 def release(person):
@@ -411,6 +436,7 @@ def release(person):
     for row in rows:
         frappe.db.set_value(rules.PERSON, row['name'], {'released': 1, 'released_by': user}, update_modified=False)
     readers.forget()
+    browser_key.forget(address)
     if frappe.db.exists('User', address):
         frappe.db.delete('Has Role', {'parent': address, 'parenttype': 'User', 'role': rules.ROLE})
         frappe.clear_cache(user=address)
@@ -423,6 +449,8 @@ def tick():
     if not frappe.db.table_exists(rules.CASE):
         return
     now = readers.clock()
+    # A mail that Frappe gave up (one that still waits must keep its text, or it could not be sent).
+    frappe.db.sql("UPDATE `tabEmail Queue` SET `message`='' WHERE `reference_doctype`=%s AND `status`='Error' AND `message`<>''", (rules.CASE,))
     for name in frappe.get_all(rules.CASE, filters={'state': rules.APPROVED, 'ends': ['<=', now]}, pluck='name'):
         close(frappe.get_doc(rules.CASE, name, for_update=True), rules.ENDED)
         frappe.db.commit()
@@ -430,7 +458,7 @@ def tick():
     for name in frappe.get_all(rules.CASE, filters={'state': ['in', list(rules.WAITING)], 'last_day': ['<', str(_today())]}, pluck='name'):
         doc = frappe.get_doc(rules.CASE, name, for_update=True)
         if doc.state in rules.WAITING:
-            _save(doc, state=rules.UNANSWERED, closed_at=_now(), closed_seconds=now)
+            _end(doc, state=rules.UNANSWERED, closed_at=_now(), closed_seconds=now)
         frappe.db.commit()
     for name in frappe.get_all(rules.CASE, filters={'close_waits': 1}, pluck='name'):
         follow(name)
@@ -439,54 +467,78 @@ def tick():
 
 
 def invite(doc):
-    """The link to each person who has none yet, after the approval is stored. Nothing is sent while the words are not agreed."""
-    if not texts.AGREED:
-        return
+    """The link for the laptop, the code for our computers, or both: to each person whatever has no passkey yet, after the approval is stored."""
     for row in doc.people:
-        if row.invited or (_next(row.user) or {}).get('case') != doc.name:
+        one = None if row.invited else _next(row.user)
+        if not one or one['case'] != doc.name:
             continue            # an earlier access still runs: its passkey goes on, or the link follows when this one begins
         try:
-            if _held(row.user) != (int(doc.starts), int(doc.ends)):
+            if _held(row.user) != _wants(one):
                 continue        # the sign-in service does not have this access yet: asked again in a minute
-            link = None if _signin().state(row.user).get('has_key') else _signin().invite(row.user)
+            # Ours, not the sign-in service's: that one is made when the first browser has shown its key (browser_key.start).
+            missing = _missing(row.user, one['ways'])
             frappe.db.set_value(rules.PERSON, row.name, 'invited', 1, update_modified=False)       # undone below when the mail fails
-            if link:
-                _mail(doc, row.user, link)
+            if missing:
+                _mail(doc, row.user, missing)
             frappe.db.commit()
         except Exception:  # noqa: BLE001 - asked again in a minute; the link itself is written nowhere
             frappe.db.rollback()
             # The mail queue may have committed the mark on its way: taken off by name, or nobody would send the link again.
             frappe.db.set_value(rules.PERSON, row.name, 'invited', 0, update_modified=False)
+            _empty_mails(doc.name)
             frappe.db.commit()
             frappe.log_error(title='P409: a link for an outside reader was not sent', message='The next minute tries again.')
 
 
 def invite_again(name, person):
-    """A new link after a new yes of an administrator: the old one is used, too old, or the laptop is lost. The old key goes first."""
+    """A new link, and a new code, after a new yes of an administrator: the old one is used, too old, or the laptop or the phone is lost. The old keys go first."""
     _administrator()
     doc = _case(name, rules.APPROVED)
     if not any(_same(row.user, person) for row in doc.people):
         _refuse('outside_closed')
-    if not texts.AGREED:
-        _refuse('not_open_yet')
-    address = str(person).lower()
-    try:
-        link = _signin().invite(address, new_key=True)
-    except Exception:  # noqa: BLE001
-        frappe.log_error(title='P409: no new link for an outside reader', message='The sign-in service did not make one.')
-        _refuse('signin_service_unavailable')
     from erpnext_drive_integrations.portal import sso
+    address = str(person).lower()
+    # First what is ours, and kept whatever fails after it: the laptop may be in the wrong hands now.
+    browser_key.forget(address)
     sso.end_sessions(address)
-    _mail(doc, address, link)
+    frappe.db.commit()
+    try:
+        ways = rules.READS_ON.get(doc.reads_on) or ['laptop']
+        _signin().invite(address, ways[0], new_key=True)         # the old passkeys of both places and their sessions go; the link it makes is given to nobody
+        _mail(doc, address, ways)
+    except Exception:  # noqa: BLE001
+        frappe.db.rollback()
+        browser_key.forget(address)             # a mail queue commits on its way: a link nobody got does not count either
+        _empty_mails(doc.name)
+        frappe.db.commit()
+        frappe.log_error(title='P409: no new link for an outside reader', message='The old browser is out. The sign-in service or the mail server did not answer.')
+        _refuse('signin_service_unavailable')
 
 
-def _mail(doc, user, link):
+def _link_until(doc):
+    return min(readers.clock() + 7 * 86400, int(doc.ends))
+
+
+def _mail(doc, user, places):
+    """What this person needs for these places, made here and written nowhere else: the link for the own laptop, the code for our computers."""
     company = frappe.db.get_value('Department', doc.department, 'company') or frappe.defaults.get_global_default('company')
-    until = min(readers.clock() + 7 * 86400, int(doc.ends))
+    until = _link_until(doc)
     values = {'company': company, 'first': _shown(doc.first_day), 'last': _shown(doc.last_day), 'until': _shown(_day_of(until - 1))}
-    said = html.escape(texts.text('mail', **values))
-    button = f'<p><a href="{html.escape(link, quote=True)}">{html.escape(texts.TEXTS["mail_button"])}</a></p>'
-    frappe.sendmail(recipients=[user], subject=texts.text('mail_subject', company=company), message=f'<p>{said}</p>{button}', delayed=False)
+    say = lambda name, **more: f'<p>{html.escape(texts.text(name, **values, **more))}</p>'
+    said = ''
+    if 'laptop' in places:
+        link = browser_key.new_link(user, until)
+        said = f'{say("mail")}<p><a href="{html.escape(link, quote=True)}">{html.escape(texts.TEXTS["mail_button"])}</a></p>{say("mail_mac")}'
+    if 'office' in places:
+        said += say('mail_both' if said else 'mail_office', code=browser_key.new_code(user, until))
+    frappe.sendmail(recipients=[user], subject=texts.text('mail_subject', company=company), message=said, delayed=False,
+                    reference_doctype=rules.CASE, reference_name=doc.name, redact_message_after_send=True)
+
+
+def _empty_mails(name):
+    """Whoever reads the mail queue could be the first browser. Frappe empties a mail that was sent; one that was not is emptied here, and never sent later: its
+    link counts for nothing any more."""
+    frappe.db.sql("UPDATE `tabEmail Queue` SET `message`='', `status`='Error' WHERE `reference_doctype`=%s AND `reference_name`=%s AND `status`<>'Sent'", (rules.CASE, name))
 
 
 def _day_of(seconds):
@@ -502,6 +554,7 @@ def compare():
     known = readers.everybody()
     if not known:
         return
+    changed = []
     for user in known:
         try:
             holds = _signin().state(user)
@@ -510,11 +563,16 @@ def compare():
                 if holds and holds.get('active'):
                     _signin().dismiss(user)
                 continue
-            if not holds or not holds.get('active') or (holds.get('starts'), holds.get('ends')) != (one['starts'], one['ends']):
-                _let_in(user, one)
+            if not holds or not holds.get('active') or _wants(holds) != _wants(one):
+                _let_in(user, one, link=False)
                 frappe.db.commit()
+                changed.append(user)
         except Exception:  # noqa: BLE001 - the next person is still compared
             frappe.log_error(title='P409: the sign-in service could not be compared with the outside accesses')
+    if changed:
+        from erpnext_drive_integrations.custom_hr import app_settings
+        app_settings.alert(key='outside-signin-changed', title='People from outside: the sign-in service had other days', severity='warning',
+                           detail=f'{len(changed)} put right from the record. Who can no longer sign in needs a new link from an administrator.')
     try:
         _signin().tidy()
     except Exception:  # noqa: BLE001
@@ -523,13 +581,13 @@ def compare():
 
 def soon():
     """Every day: the head hears three days before the end, once."""
-    if not frappe.db.table_exists(rules.CASE) or not texts.AGREED:
+    if not frappe.db.table_exists(rules.CASE):
         return
     now = readers.clock()
     for name in frappe.get_all(rules.CASE, filters={'state': rules.APPROVED, 'warned': 0, 'ends': ['<=', now + (rules.WARN_DAYS + 1) * 86400]}, pluck='name'):
         doc = frappe.get_doc(rules.CASE, name, for_update=True)
         if doc.ends > now and _tell(heads_of(doc.department), 'notice_soon', doc):
-            _save(doc, warned=1)
+            _end(doc, warned=1)
 
 
 def _shown(day):
@@ -537,9 +595,7 @@ def _shown(day):
 
 
 def _tell(people, code, doc, by=None):
-    """A notice to these people. 0 while the words are not agreed."""
-    if not texts.AGREED:
-        return 0
+    """A notice to these people."""
     from erpnext_drive_integrations.custom_hr import ownership
     line = texts.text(code, by=ownership.full_name(by) if by else '', firm=ownership.short(doc.firm), count=len(doc.people), first=_shown(doc.first_day), last=_shown(doc.last_day))
     return ownership.tell({each for each in people if each}, 'notice_outside', line=line)
@@ -563,7 +619,7 @@ def report_lines(first, until):
                                                   'approved': ownership.full_name(doc.approved_by)}])
         if doc.closed_seconds and begin <= doc.closed_seconds < end:
             count = lambda *acts: frappe.db.count(rules.EVENT, {'access': name, 'act': ['in', acts]})  # noqa: B023
-            found.append([doc.closed_seconds, 'line_outside_out', {**values, 'opened': count('record', 'ledger', 'attachment'), 'taken': count('print', 'export')}])
+            found.append([doc.closed_seconds, 'line_outside_out', {**values, 'opened': count('record', 'ledger', 'attachment')}])
     return found
 
 

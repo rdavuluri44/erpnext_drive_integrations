@@ -429,10 +429,12 @@ approves, and what they may read, is the business system's own part. Its guide: 
 **Workflow**
 1. After the administrator's yes the business system tells the sign-in service the person's mail address, the first and the last day (`admit`) and asks for a link (`invite`). The account is new, of the type
    *external*, named by its mail address only; nobody, also not the person, can give it a name. An address that already has an ordinary account is refused (`taken`).
-2. The person opens the link from the mail on their own laptop and makes a passkey there: Windows Hello, or Apple Passwords or Chrome on a Mac. Nothing on a phone, no password. The link works once, for at most 7 days, and an older one dies with a newer one.
+2. The person opens the link from the mail on their own laptop and makes a passkey there: Windows Hello, or Apple Passwords or Chrome on a Mac. No password. The link works once, for at most 7 days, and an older one dies with a newer one.
    A mail program that only fetches the page does not use it up; opening it in a browser does.
 3. From the first to the last day they sign in on the ordinary sign-in page with their mail address and that passkey, in a browser. After 8 hours they sign in again; nothing renews a session by itself.
 4. The end comes by itself: the sign-in service refuses by its own clock, also while the business system is down. When the period is stopped or over, the account is off and its passkey, links, sessions and tokens are gone.
+   **On our own computers** (P415), when the request says so, the passkey lies in the person's phone: the sign-in page leads on to the business system's `/outside-office`, which proves the computer and checks the
+   code from the mail, and only then is a link made for that place. The two passkeys never count at each other's place ([outside access](outside-access.md)).
 5. **A lost laptop:** a new link only after a new yes of an administrator (`invite` with `new_key`). The old passkey and its sessions are gone before the new link exists.
 6. **An outside reader becomes an employee:** as soon as the account is in a staff group it is no outside reader any more: the old session opens nothing, and within the hour the passkey, the period and the group are taken away.
    In the business system an administrator releases them first (`outside_access.api.release`); until then their sign-in there is refused. They are then invited like everybody else ([SOP](../sop/invite-a-user.md)).
@@ -444,7 +446,8 @@ approves, and what they may read, is the business system's own part. Its guide: 
 | A browser and a passkey of the person's own laptop, for outside readers only, only in their period. It changes "the browser is off for everybody" and "Windows Hello is not accepted" for them alone. | Owner, 28 December 2026: they cannot be asked to install our app and to make a key on their phone |
 | Windows Hello stays refused for everybody else, when a key is made and at each sign-in. | Owner, 25 November 2026 (P79), unchanged |
 | Google Password Manager and Bitwarden are not on the outside readers' list: they carry a key to other devices, phones too. | Design, 28 December 2026: "nothing on a phone" |
-| The ERP only: no Drive, mail, chat, documents, no app password, no phone app, thin client or Windows client. | Owner, 28 December 2026 |
+| The ERP only: no Drive, mail, chat, documents, no app password, no phone app. | Owner, 28 December 2026 |
+| On a thin client or in our Windows client only when the request says so, with a passkey in the person's phone, on a computer that proved itself. Replaces "no thin client or Windows client" and "nothing on a phone". | Owner, 29 December 2026 (P415) |
 | Every other application refuses them a second time by a plain group rule, which holds when our own check breaks. | Design, 28 December 2026: a broken check lets the sign-in go on for everybody, so that a fault does not close the company |
 | At most 8 hours, at most 90 days. | Owner, 28 December 2026 |
 | An access that joins the last one without a gap keeps the passkey; after a gap or a stop it is gone and a new link goes out. | Design, 28 December 2026: nobody loses their passkey at midnight between two approved accesses |
@@ -460,7 +463,7 @@ not check it against the maker's. Certain is: the key was made with the one link
 of the sign-in: `outside_not_known`, `outside_ended`, `outside_not_yet`, `outside_device`); `portal/browser_block.py` and `integrations/authentik/browser-block/` (setting `outside_readers`: both layers ask the period);
 `outside_access/readers.py` (the record). Tests: `tests/test_outside_reader_signin.py`, `tests/test_outside_signin.py`, `integrations/authentik/outside-reader/test_native.py`.
 
-**Setup checklist:** (1) the texts are agreed and stand in `TEXTS`; (2) `outside_reader.py`: plan, apply, check; (3) both flows into the app-keys rule's `exempt_flows`; (4) `outside_readers` into the browser block's profile, apply it again;
+**Setup checklist:** (1) the texts stand in `TEXTS`; (2) `outside_reader.py`: plan, apply, check; (3) both flows into the app-keys rule's `exempt_flows`; (4) `outside_readers` into the browser block's profile, apply it again;
 (5) `check` of all three is empty; (6) the real try of the tool's README on the test site.
 
 ## 4. The rules
