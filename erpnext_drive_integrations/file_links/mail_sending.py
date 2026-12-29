@@ -237,8 +237,9 @@ def _into_drive(doc, path):
         if sent_files._stored(space_id, place) != (doc.sha256, int(doc.size)):
             raise drive.DriveError('What Drive kept is not the file.')
         found = drive_files.resolve(space_id, place)
-    except (drive.DriveError, ValueError):
-        frappe.log_error(title='Files in a mail: Drive could not take a file')
+    except (drive.DriveError, ValueError) as error:
+        # Only the kind: Frappe would write the file's name and place into the log.
+        frappe.log_error(title='Files in a mail: Drive could not take a file', message=type(error).__name__)
         service.refuse(rules.MESSAGES['drive_unavailable'], 'drive_unavailable')
     doc.space_id, doc.path, doc.file_id, doc.state = space_id, found['path'], found['file_id'], mails.READY
     return _used(doc)

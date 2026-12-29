@@ -474,8 +474,9 @@ def send_code(token=None, browser=None, address=None):
     ends = times.utc_now() + timedelta(minutes=minutes)
     try:
         _mail_code(to, value, minutes)
-    except Exception:  # noqa: BLE001 - whatever the mail server said, the visitor is told to try again
-        frappe.log_error(title='File links: the one-time code could not be mailed')
+    except Exception as error:  # noqa: BLE001 - whatever the mail server said, the visitor is told to try again
+        # Only the kind: Frappe would write the code and the address into the log.
+        frappe.log_error(title='File links: the one-time code could not be mailed', message=type(error).__name__)
         _event(name, rules.REFUSED, 'mail_failed', code_to=to)
         return _no('mail_failed')
     doc.code_digest = rules.code_digest(secret(), name, value)
