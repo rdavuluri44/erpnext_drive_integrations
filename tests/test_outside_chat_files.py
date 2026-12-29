@@ -7,6 +7,7 @@ press, or in a second browser; if a file somebody else sent, of another room, or
 person who is not one clean match of our records gets a file; if a member who may not send files does; if a sensitive file
 shows its name or opens without the code from the person's own chat; or if a file goes on opening after it was taken back.
 """
+import ast
 import hashlib
 import json
 import re
@@ -403,6 +404,13 @@ class Words(unittest.TestCase):
             self.assertIn(f'`{code}`', readme, code)
             self.assertIn(f'`{code}`', guide, code)
         self.assertEqual({c for c in rules.FILE_PRESS_CODES.values() if c} | {'rate_limited'}, set(rules.FILE_PRESS_REFUSED))
+
+    def test_the_link_page_reaches_the_bot_through_the_main_hooks(self):
+        main = ast.parse((ROOT / 'erpnext_drive_integrations/hooks.py').read_text(encoding='utf-8'))
+        taken = next(ast.literal_eval(node.value) for node in main.body
+                     if isinstance(node, ast.Assign) and node.targets[0].id == '_list_hooks')
+        self.assertIn('file_link_outsiders', taken)
+        self.assertEqual(HOOKS.file_link_outsiders, [f'{files.__name__}.{files.for_link.__name__}'])
 
     def test_a_files_button_is_told_from_the_others(self):
         self.assertEqual(rules.file_press('file:abc123def4'), 'abc123def4')
