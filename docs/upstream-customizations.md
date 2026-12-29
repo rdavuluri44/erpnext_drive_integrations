@@ -3255,6 +3255,25 @@ re-checked on the test site from main before that release, and again for the fin
   the `tcp://` address form change.
 - **Tests:** `tests/test_virus_scanning.py`.
 
+### DRIVE-11 Drive's own public links are off (owner, 29 December 2026; P181; made against oCIS 9.0.0-rc.3)
+
+- **What and why:** a file goes outside through our own link page only, with its code and its record. `OCIS_ENABLE_PUBLIC_SHARING`
+  (upstream default `true`, in oCIS since 8.2.0) is `false` by a stack setting, `CI_DRIVE_OCIS_OCIS_ENABLE_PUBLIC_SHARING`.
+- **What we rely on** (source at v9.0.0-rc.3): the sharing service refuses a new link, and an internal link opened up, at the one
+  place every call goes through (reva `publicshareprovider.go`, `CreatePublicShare` and `UpdatePublicShare`); the same value goes
+  out as the capability `files_sharing.public.enabled`, by which ownCloud Web hides "Public links" and "Shared via link".
+- **Chosen over** a set of our own role definitions without the permission `PublicLink.Write` (`SETTINGS_BUNDLES_PATH`): that
+  replaces all of upstream's roles with a copy to maintain at every upgrade, and works per role, not for everybody. Over a front
+  door rule: the calls that make links are many, and share their addresses with sharing between colleagues.
+- **What it does not do:** links made before still open; their maker can still change or delete them by a call; a quick link asked
+  for where one exists answers the existing one. Internal links (signed-in people only) can still be made.
+- **How:** `deployment/stacks/drive.compose.json`, `deployment/stacks/inputs.json`; the value is checked by
+  `tools/prepare_runtime.py` (`check_drive_links`). Drive must be restarted, then the editor bridge (DRIVE-5).
+- **Upgrade:** **re-check:** set the new release in `.github/workflows/drive-links-trial.yml` and read its result. **Silent** if the
+  variable is renamed: links would be on again.
+- **Tests:** `tests/test_drive_store.py` (the setting); `integrations/drive/links_trial.py` on GitHub (links on, off and on again:
+  Graph, OCS 1 and 2, a whole space, upload boxes, quick links, an internal link opened up, the page in a browser).
+
 ## ONLYOFFICE Docs (office editor)
 
 Made against: 10.0.0 build 169 (package `onlyoffice-documentserver` 10.0.0-169, checked
