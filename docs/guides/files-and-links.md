@@ -438,6 +438,27 @@ recipient when `lines` was answered, and refuses `not_sent` with `already_sent` 
 minute. An app that did see every submission `canceled` takes `already_sent` as done: those links lie with nobody and
 end on their date.
 
+**No answer from the mail server** (the connection broke) means "not known", never "not sent". If `sending` says `asked` for
+that recipient, the mail reached the filter and may be on its way. If it still says not `asked` 180 seconds after the
+hand-over (the virus scanner may take most of that), the mail did not leave.
+
+**Open (29 December 2026):** how `sending` learns for certain what became of such a mail. The mail server's side looks for the
+place that knows (its queue, a delivery event, the archive). `sending` shall then answer `sent` or `not sent` by itself
+within seconds, and the app ends in one of the two. Settled already: it never sends again on a guess and never asks the
+person.
+
+**A link of ours inside the text** (`/received-file?id=...`, a file that came in by mail and opens only for our own people).
+When somebody outside is among the recipients:
+- in a forward and in the person's own text the app shows each such file as an ordinary file card before Send, so the
+  person sees what goes outside and can take it away. The ones that stay it names in `inside_links`; `prepare` checks that
+  the person may open the file and makes a link for each outside recipient; the filter puts it in the place of the
+  inside one;
+- in the quoted part of a reply it stays as it is and is not shown: the outsider usually sent us that file, and a "Reply
+  all" must not hand out files of older mails unseen;
+- on every mail it has looked through, the app sets the header `X-Cloud-Inside-Links: checked`. The filter removes it, and
+  refuses (554) an inside link to an outsider without it. It is a reminder for apps, not a security line: an outsider with
+  an inside link meets our sign-in page. The check has its own switch, off until both apps send the header.
+
 **How long a reference lives:** `mail_file_send_hours` from `prepare` (default 72, 1 to 168). The time without signal or as
 an old draft comes before `prepare` and does not count. On `reference_ended`: nobody has the mail, so `prepare` anew with
 a new Message-ID; or somebody has, so `partly` as above. Links that were never asked for are withdrawn when the
@@ -453,7 +474,8 @@ called; the mail server names the mailbox's account at the hand-over, not the pe
 from it can use it. Only the person who started a sending can go on with it.
 
 **A refusal as the app sees it:** `notCreated` with the type `forbiddenToSend` in both cases; only the description tells
-them apart: `Server rejected DATA: 451 ...` (for now) or `554 ...` (for good). A cancel that comes too late answers
+them apart: `Server rejected DATA: 451 ...` (for now) or `554 ...` (for good), each with a fixed code (`later`,
+`inside-link`, `attached-files` and others). The app shows its own agreed words for each, never the server's. A cancel that comes too late answers
 `cannotUnsend`.
 
 **While the business system does not answer** the filter refuses the hand-over for now (451). The mail server takes a
@@ -473,7 +495,7 @@ unless it says GET. `request_id` as elsewhere: a repeat with the same id gives t
 | `finish` | `file`, `sha256` of the whole | `{file, name, size, ready: true, needs_code}`; `needs_code` is true for a sensitive file |
 | `from_drive` | `project` and `path`, or `attachment` (a file of an ERP record); `request_id` | as `finish` |
 | `remove` | `file` | `{code: done}`; a file nobody sent is removed by itself after `mail_file_unsent_days` |
-| `prepare` | `files` (list of ids), `from` (the address it is sent from), `to`, `cc`, `bcc`, `message_id` (without `<` `>`), `request_id` | `{reference, header, text, html, hand_overs: [{recipients: [..]}], hold_seconds}`. **With the same `request_id`, also after a crash: exactly the same answer again**, same reference and list, no new links |
+| `prepare` | `files` (list of ids), `from` (the address it is sent from), `to`, `cc`, `bcc`, `message_id` (without `<` `>`), optional `inside_links` (list of addresses), `request_id` | `{reference, header, text, html, hand_overs: [{recipients: [..]}], hold_seconds}`. **With the same `request_id`, also after a crash: exactly the same answer again**, same reference and list, no new links |
 | `sending` (GET) | `reference` | `{state: open or ended, hand_overs: [{recipients, asked}], can_withdraw, until}` |
 | `outcome` | `reference`, `result`: `sent`, `not_sent` or `partly`; with `partly` also `missing` (list of addresses) | `{code: done}` |
 | `open` (GET) | `file` | the file as a download, for its sender (the card in Sent) |
@@ -508,11 +530,15 @@ body with a key of its own (site config `cloud_mail_files.signature_key_file`, a
 
 Answers, always HTTP 200 for a signed question:
 
-    {"ok": true, "replace": {"text": {"find": "..", "put": ".."}, "html": {"find": "..", "put": ".."}}}
+    {"ok": true, "replace": {"text": {"find": "..", "put": ".."}, "html": {"find": "..", "put": ".."}},
+     "swap": [{"find": "<an inside address>", "put": "<this recipient's address>"}]}
     {"ok": false, "code": "..", "retry": true|false}
 
 The filter decodes each text part, finds `find` exactly once (the last one, if a person typed the same) and puts `put`
-in its place, then removes `X-Cloud-Files`. A part without its block, or no block at all: refuse the mail for good. `ok:
+in its place, then removes `X-Cloud-Files`. `swap` is
+for outside recipients only and may be empty: every occurrence is replaced, in the text part as it stands, in the HTML
+part HTML-escaped; one that is not there is no fault. A mail with `inside_links` and no files has empty `find` values:
+nothing is looked for then. A part without its block, or no block at all: refuse the mail for good. `ok:
 false` with `retry` true, no answer in 10 seconds, or an HTTP error: 451. `retry` false: 554. Nothing of the answer is
 logged: it holds the links.
 
