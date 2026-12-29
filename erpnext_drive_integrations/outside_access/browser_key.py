@@ -34,7 +34,7 @@ PREFIX = 'unformat-outside-browser-1'
 HELD, COOKIE = 'outside-sign-in', '__Secure-cloud_outside_check'
 HEADER = 'X-Outside-Proof'
 START = '/outside-start'
-SCRIPT = '/assets/erpnext_drive_integrations/outside-key.js?v=20261229'
+SCRIPT = '/assets/erpnext_drive_integrations/outside-key.js?v=20261229b'
 STILL = '/api/method/' + guards.API + 'still'      # the page asks it by itself, so it keeps no session awake
 SLACK = 60                      # seconds a signed call may be old or early
 OFFICE = 'office:'              # before the public key in a session's `bound`: a computer of ours

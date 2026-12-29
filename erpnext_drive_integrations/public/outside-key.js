@@ -133,7 +133,8 @@
 				headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Frappe-CSRF-Token': csrf || '', 'X-Outside-Proof': [at, once, signature].join('.') } });
 			const said = await answer.json().catch(() => ({}));
 			if (answer.ok) return { message: said.message };
-			if (said.code !== 'outside_time' || again) return { code: said.code || 'outside_failed' };
+			// After a stop the session is gone, and Frappe refuses the call before anything of ours is asked: no code of ours, only a 401 or 403.
+			if (said.code !== 'outside_time' || again) return { code: said.code || ([401, 403].includes(answer.status) ? 'outside_sign_in_again' : 'outside_failed') };
 			known = { time: said.outside_time, at: performance.now() };
 		}
 	}

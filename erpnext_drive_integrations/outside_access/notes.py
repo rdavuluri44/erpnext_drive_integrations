@@ -17,17 +17,24 @@ def _hide(text):
 
 
 def _show(kept):
+    """The words, or None when they cannot be read."""
     from frappe.utils.password import decrypt
     try:
         return decrypt(kept)
     except Exception:  # noqa: BLE001 - written with another key of the site
         frappe.clear_messages()
-        return texts.text('note_unread')
+        return None
+
+
+def _shown(row):
+    """`unread`: the page offers no change of it, only the deletion."""
+    said = _show(row['text'])
+    return {**row, 'text': texts.text('note_unread'), 'unread': True} if said is None else {**row, 'text': said}
 
 
 def of(user):
     """Their notes, the newest first; of an earlier access too."""
-    return [{**row, 'text': _show(row['text'])} for row in frappe.db.sql(f"SELECT {', '.join(f'`{field}`' for field in FIELDS)} FROM `tab{rules.NOTE}` WHERE `user`=%s ORDER BY `at` DESC, `name` LIMIT {rules.MOST_NOTES}",
+    return [_shown(row) for row in frappe.db.sql(f"SELECT {', '.join(f'`{field}`' for field in FIELDS)} FROM `tab{rules.NOTE}` WHERE `user`=%s ORDER BY `at` DESC, `name` LIMIT {rules.MOST_NOTES}",
                                                (user,), as_dict=True)]
 
 
@@ -49,7 +56,10 @@ def _own(user, name):
 def keep(mine, projects, kinds, text, name=None, about=None, record=None):
     text = _text(text)
     if name:
-        frappe.db.set_value(rules.NOTE, _own(mine['user'], name), {'text': _hide(text), 'at': readers.clock()}, update_modified=False)
+        # One that cannot be read now may be readable again with the site's old key: it is never written over.
+        if _show(frappe.db.get_value(rules.NOTE, _own(mine['user'], name), 'text')) is None:
+            raise rules.Refused('note_unread')
+        frappe.db.set_value(rules.NOTE, name, {'text': _hide(text), 'at': readers.clock()}, update_modified=False)
         return name
     # Only about what this person may see, or a note would tell whether a record exists.
     if about == 'GL Entry':

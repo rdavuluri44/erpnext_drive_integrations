@@ -50,6 +50,14 @@ def made(user=WHO, outside=True):
 
 
 class ThePage(unittest.TestCase):
+    def test_every_address_of_theirs_leads_to_a_file(self):
+        """Frappe takes the address as the name of the file, unless a route says another one."""
+        import runpy
+        routes = {each['from_route']: each['to_route'] for each in runpy.run_path(str(APP / 'outside_access/hooks.py'))['website_route_rules']}
+        self.assertEqual(set(routes), {'/outside-start', '/outside-office', '/outside-read'})
+        for page in routes.values():
+            self.assertTrue((APP / 'www' / (page + '.html')).is_file(), page)
+
     def test_who_gets_it(self):
         self.assertEqual(made('Guest'), (None, '/login'))
         self.assertEqual(made('head@x', outside=False), (None, '/'))
@@ -78,6 +86,7 @@ class InABrowser(unittest.TestCase):
         values, policy = made()
         self.html, self.policy = jinja2.Template((APP / 'www/outside_read.html').read_text(encoding='utf-8')).render(**values), policy
         self.asked, self.errors, self.notes, self.code, self.idle, self.ends = [], [], [], None, 0, NOW + 9 * 86400
+        self.bare = None        # refused as Frappe does it, with no code of ours: 401 or 403; 'gone': no answer at all
         self.context = self.browser.new_context(viewport={'width': 1200, 'height': 800}, accept_downloads=True)
         self.addCleanup(self.context.close)
 
@@ -122,6 +131,10 @@ class InABrowser(unittest.TestCase):
             if API in url:
                 name, body = url.rsplit('.', 1)[1], json.loads(r.request.post_data)
                 self.asked.append((name, body))
+                if self.bare == 'gone':
+                    return r.abort('internetdisconnected')
+                if self.bare:
+                    return r.fulfill(status=self.bare, content_type='application/json', body=json.dumps({'exc_type': 'PermissionError', '_server_messages': '[]'}))
                 if self.code:
                     return r.fulfill(status=403, content_type='application/json', body=json.dumps({'code': self.code}))
                 return r.fulfill(status=200, content_type='application/json', body=json.dumps({'message': self.answer(name, body)}))
@@ -242,6 +255,59 @@ class InABrowser(unittest.TestCase):
         page.wait_for_selector('text=Your access has ended.')
         self.assertEqual(self.asked[-1][0], 'still')
         self.assertNotIn('SI-1', page.inner_text('body'))
+
+    def test_after_a_real_stop_the_answers_carry_no_code_of_ours(self):
+        for status in (401, 403):
+            for touched in (False, True):
+                with self.subTest(status=status, touched=touched):
+                    self.bare = None
+                    page = self.open()
+                    self.bare = status
+                    if touched:
+                        page.click('td button:has-text("SI-1")')
+                    else:
+                        page.clock.run_for(80000)
+                    page.wait_for_selector('text=Sign in again.')
+                    self.assertEqual(self.asked[-1][0], 'record' if touched else 'still')
+                    for word in ('SI-1', 'First & Co'):
+                        self.assertNotIn(word, page.inner_text('body'))
+                    self.assertEqual(page.locator('table, header button').count(), 0)
+
+    def still_asked(self, page, times):
+        for _ in range(100):            # each call is signed first, which takes real time
+            if [each[0] for each in self.asked].count('still') >= times:
+                return page.wait_for_timeout(100)
+            page.wait_for_timeout(50)
+        self.fail(f'asked {self.asked}')
+
+    def test_three_minutes_without_an_answer_empty_the_screen(self):
+        page = self.open()
+        self.bare = 'gone'
+        for turn in range(1, 3):
+            page.clock.run_for(75000)
+            self.still_asked(page, turn)
+        self.assertIn('SI-1', page.inner_text('body'), 'a short gap in the network closes nothing')
+        page.clock.run_for(120000)
+        page.wait_for_selector('text=This did not work. Try again.')
+        self.assertNotIn('SI-1', page.inner_text('body'))
+        self.assertNotIn('First & Co', page.inner_text('body'))
+
+    def test_an_answer_in_between_starts_the_three_minutes_anew(self):
+        page = self.open()
+        for turn in range(1, 7):
+            self.bare = None if turn in (2, 4, 6) else 'gone'
+            page.clock.run_for(75000)
+            self.still_asked(page, turn)
+        self.assertIn('SI-1', page.inner_text('body'))
+
+    def test_a_note_that_cannot_be_read_is_not_written_over(self):
+        self.notes = [{'name': 'n1', 'about': 'Sales Invoice', 'record': 'SI-1', 'text': "This note can't be shown.", 'unread': True, 'at': NOW},
+                      {'name': 'n2', 'about': 'Sales Invoice', 'record': 'SI-1', 'text': 'Mine', 'at': NOW}]
+        page = self.open()
+        self.tab(page, 'My notes')
+        page.wait_for_selector('.note')
+        cards = page.locator('.note')
+        self.assertEqual([[cards.nth(i).locator(f'button:has-text("{name}")').count() for name in ('Change', 'Delete')] for i in range(2)], [[0, 1], [1, 1]])
 
     def test_the_end_comes_by_itself(self):
         self.ends = NOW + 60

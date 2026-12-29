@@ -7,7 +7,8 @@
 	const LEDGER = 'GL Entry', NOTES = 'notes', NAMES = { [LEDGER]: 'Ledger', [NOTES]: 'My notes' };
 	const FIELDS = { name: 'No.', docstatus: 'State', po_no: 'Order no.', posting_date: 'Date', transaction_date: 'Date', idx: '#', qty: 'Quantity', uom: 'Unit', voucher_no: 'Record', voucher_type: 'Kind',
 		reference_doctype: 'Kind', reference_name: 'Record', allocated_amount: 'Amount', is_return: 'Return' };
-	let me = null, over = false, last = 0, used = 0, looked = 0, turn = 0;
+	const ENDS = ['outside_ended', 'outside_sign_in_again', 'outside_other_browser', 'outside_not_known'], SILENT = 180000;
+	let me = null, over = false, last = 0, used = 0, looked = 0, turn = 0, silent = 0;
 
 	const label = (field) => FIELDS[field] || (field.charAt(0).toUpperCase() + field.slice(1)).replaceAll('_', ' ');
 	const say = (code, more) => { $('say').textContent = code ? (T[code] || T.outside_failed).replace(/\{(\w+)\}/g, (_, key) => ({ ...me, ...more })[key] ?? '') : ''; };
@@ -26,19 +27,24 @@
 		over = true; turn++;
 		$('page').replaceChildren(button('Sign in', () => location.replace('/login'))); $('tabs').replaceChildren(); say(code);
 	}
+	// `silent`: since when the server has not said that this may still be shown; 0 when it has.
+	async function call(name, values) {
+		silent = silent || performance.now();
+		const said = await outsideKey.call(name, values, D.csrf).catch(() => ({ code: 'outside_failed' }));
+		if (said.code !== 'outside_failed') silent = 0;
+		if (!over && ENDS.includes(said.code)) close(said.code);
+		return said;
+	}
 	async function ask(name, values) {
 		last = performance.now();
-		const said = await outsideKey.call(name, values, D.csrf).catch(() => ({ code: 'outside_failed' }));
-		if (['outside_ended', 'outside_sign_in_again', 'outside_other_browser', 'outside_not_known'].includes(said.code)) { close(said.code); return null; }
+		const said = await call(name, values);
+		if (over) return null;
 		say(said.code || '', said.code === 'note_too_long' ? { longest: 2000 } : said.code === 'too_many_notes' ? { most: 500 } : {});
 		return said.code ? null : said.message;
 	}
 
 	// Once a minute, and when the page is looked at again: may it still show this? It does not count as reading, so on a computer of ours it keeps nobody signed in.
-	async function still() {
-		const said = await outsideKey.call('still', {}, D.csrf).catch(() => ({}));
-		if (!over && ['outside_ended', 'outside_sign_in_again', 'outside_other_browser', 'outside_not_known'].includes(said.code)) close(said.code);
-	}
+	const still = () => call('still', {});
 
 	// ---------- a table ----------
 	/* columns: [{field, number, open}]; sort: {field, down}, asked for with onsort(field) */
@@ -157,7 +163,7 @@
 			const opens = note.record ? () => void record(note.about, note.record, () => void notes()) : note.about === LEDGER ? () => void ledger() : () => void list(note.about);
 			const card = el('div', { className: 'note' }), draw = () => card.replaceChildren(el('p', { textContent: note.text }), el('div', { className: 'row' },
 				me.lists.includes(note.about) || note.about === LEDGER && me.kinds.includes('ledger') ? button(note.record || NAMES[note.about] || note.about, opens) : null, el('span', { className: 'soft', textContent: new Date(note.at * 1000).toLocaleString('en-GB') }),
-				button('Change', () => {
+				note.unread ? null : button('Change', () => {
 					const text = el('textarea', { maxLength: 2000, value: note.text, ariaLabel: 'Note' });
 					card.replaceChildren(text, el('div', { className: 'row' }, button('Save note', async () => { if (await ask('note_keep', { name: note.name, text: text.value })) { note.text = text.value.trim(); draw(); } }), button('Cancel', draw)));
 				}), button('Delete', () => card.replaceChildren(el('p', { textContent: note.text }), el('div', { className: 'row' }, T.read_drop, button('Delete', async () => { if (await ask('note_drop', { name: note.name })) card.remove(); }), button('Cancel', draw))))));
@@ -197,6 +203,7 @@
 		paint();
 		if (!me || over) return;
 		if (seconds() >= me.ends) return close('outside_ended');
+		if (silent && performance.now() - silent >= SILENT) return close('outside_failed');
 		if (!document.hidden && performance.now() - looked >= 60000) { looked = performance.now(); void still(); }
 		if (!me.idle) return;
 		// On a computer of ours: nobody there, so nothing stays on the screen; somebody who only reads and scrolls stays signed in.

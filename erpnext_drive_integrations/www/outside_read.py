@@ -8,7 +8,7 @@ import frappe
 from erpnext_drive_integrations.outside_access import browser_key, readers, texts
 
 no_cache = 1
-SCRIPT = '/assets/erpnext_drive_integrations/outside-read.js?v=20261229'
+SCRIPT = '/assets/erpnext_drive_integrations/outside-read.js?v=20261229b'
 WORDS = ('read_ask', 'read_notes_stay', 'read_until', 'read_nothing', 'read_part', 'read_ledger', 'read_drop', 'outside_failed', 'outside_ended', 'outside_sign_in_again', 'outside_closed', 'outside_other_browser',
          'outside_read_only', 'too_many_rows', 'too_many_notes', 'note_empty', 'note_too_long', 'days_wrong', 'file_not_here', 'file_not_shown')
 
@@ -24,7 +24,7 @@ def get_context(context):
     user = frappe.session.user
     if user == 'Guest' or not readers.is_outside(user):
         frappe.local.flags.redirect_location = '/login' if user == 'Guest' else '/'
-        raise frappe.Redirect
+        raise frappe.Redirect(302)          # not for good: after the sign-in the same address is their page
     here = browser_key.origin()
     # Sandboxed without allow-downloads and allow-modals: no download starts and print() does nothing. 127.0.0.1: the computer's own helper, told of the sign-out.
     frappe.local.response_headers['Content-Security-Policy'] = (

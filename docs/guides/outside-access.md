@@ -141,9 +141,11 @@ no longer works, and asks. A helper program of a computer of ours that was taken
   the whole sum on the line of the customer, the taxes and the bank, under the project of the record. The page says that the totals leave them out.
 - **The mail address and the time** lie faint over the whole page, as for the staff, and are drawn into every page of a file. They cannot be switched off for people from outside.
 - **Nothing that was read is kept in the browser:** no storage, no cache. At the end of the access, after a sign-out and on our computers after `outside_idle_minutes` without use, the screen is emptied. The page asks once a minute whether the access still runs, so a stop
-  reaches it too; on our computers that question keeps nobody signed in.
+  reaches it too; on our computers that question keeps nobody signed in. After a stop the session is gone, and the server refuses with 401 or 403 and no code of ours: the page takes
+  that as "sign in again" and empties the screen. When the server says nothing for three minutes (the network is unplugged), the screen is emptied too (fixed: it protects what is shown).
 - **Notes** hang on a record, a list or the ledger: 500 for a person, 2,000 letters each (both fixed: they protect the server). The person changes and deletes them. They come back with a later
-  access of the same person. The page says that they cannot be saved as a file. Nobody of the company has a call or a right to read them.
+  access of the same person. The page says that they cannot be saved as a file. Nobody of the company has a call or a right to read them. A note that cannot be read any more (the site has another key)
+  can only be deleted, not changed, so the old key can still bring it back.
 - **No print, no file:** the server has no call that gives one. The page is also sandboxed (no download starts, a script cannot print), hidden on paper, and keeps the shortcuts, the menu of a picture and copying away.
 
 **What the page does not close:** what is shown has reached the browser. It can be photographed or written down by hand, and on their own laptop somebody who knows a browser's tools can take the text of
@@ -167,7 +169,7 @@ site's own key: a right that somebody adds, a report on the table or a copy of t
 | The yes on the key phone | `custom_hr/computer_changes.py`; a head of a department can use it for this one question only |
 | Where the door is called | `custom_hr/administrators.py`, `check_request`: the last check of who is calling. It changes nothing for the phone app, so the app's contract number does not count it |
 | Names of accounts | `custom_hr/account_names.py`; the name on the screen: `portal/web_app.py` |
-| Every installed kind tried on a site: each right on a record, the lists, a record shared with everybody, saving | `outside_access/check.py`; on a new site at every change: `tools/new_site/outside_readers.py` |
+| Every installed kind tried on a site: each right on a record, the lists, a record shared with everybody, saving | `outside_access/check.py`; on a new site at every change: `tools/new_site/outside_readers.py`, which also signs such a person in, stops the access and looks at the next answers |
 
 **Records:** `Outside Access` (one for each team), with its people and projects; `Outside Access Browser` (one for each person: the public half of the browser's key, the hash of the mail's link and the hash of the code); `Outside Access Event` (what was opened or refused). Only the server
 writes them; no form, import or call changes or deletes one.

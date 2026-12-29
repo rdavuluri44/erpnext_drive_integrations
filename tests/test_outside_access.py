@@ -1197,7 +1197,11 @@ class Notes(Records):
         self.assertNotIn('Done', kept)
         self.assertEqual({row['name']: row['text'] for row in self.call('notes')['items']}[first], 'Done')
         DB.set_value('Outside Access Note', first, 'text', 'of another key')
-        self.assertIn("This note can't be shown.", [row['text'] for row in self.call('notes')['items']])
+        lost = {row['name']: row for row in self.call('notes')['items']}
+        self.assertEqual((lost[first]['text'], lost[first]['unread']), ("This note can't be shown.", True))
+        self.assertFalse(any('unread' in row for name, row in lost.items() if name != first))
+        self.refused('note_unread', self.call, 'note_keep', name=first, text='written over')
+        self.assertEqual(DB.get_value('Outside Access Note', first, 'text'), 'of another key', 'the old key may come back')
         self.as_(HER)
         self.let_in(people=(LEELA,), first='2030-01-06')
         self.during()
