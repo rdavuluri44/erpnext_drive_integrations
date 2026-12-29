@@ -51,7 +51,11 @@ DESK_REAL = HERE + '/desk-real.html'
 UPLOAD_PAGE = """<!doctype html><meta charset=utf-8><title>Upload</title><body style="font:20px sans-serif">
 <p>Upload stand-in</p><input type=file id=f style="font-size:20px">
 <script>f.onchange = () => { document.title = 'Upload picked ' + f.files.length + ' ' + (f.files[0] || {}).name; };
-f.oncancel = () => { document.title = 'Upload cancel'; };</script>"""
+f.oncancel = () => { document.title = 'Upload cancel'; };
+// as an app in the Desk says it is ready (session.js, no_mailbox.html): the Desk then takes its "Loading" cover off the
+// frame; without it the cover stayed up to 20 seconds over the input, and the dialog cases' click landed on the cover
+if (window.parent !== window) try { window.parent.postMessage({source: 'cloud-session', type: 'ready'},
+                                                               location.origin); } catch (_) {}</script>"""
 LETTERS = 'abcdefgh'
 NAMES = ['Site Alpha', 'Site Bravo', 'Site Charlie', 'Site Delta', 'Site Echo', 'Site Foxtrot', 'Site Golf',
          'Site Hotel']
