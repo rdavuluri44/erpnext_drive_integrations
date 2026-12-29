@@ -142,20 +142,22 @@ def short():
     # How long does what it opened live on?
     provider = OAuth2Provider.objects.create(name='app-pw', client_id='app-pw', grant_types=['client_credentials'], redirect_uris=[],
                                              authorization_flow=Flow.objects.create(slug='app-pw', name='app-pw', title='x', designation='authorization'))
-    provider.property_mappings.add(*ScopeMapping.objects.filter(scope_name='openid'))
+    provider.property_mappings.add(ScopeMapping.objects.create(name='app-pw', scope_name='openid', expression='return {}'))
     Application.objects.create(slug='app-pw', name='app-pw', provider=provider)
     ann.make('last')
     key = token('last').key
     access = works('app-pw-ann', key)
-    check(access is not None, 'while it lasts, it opens an application')
+    asks = lambda: Client(raise_request_exception=False).get('/application/o/userinfo/', HTTP_AUTHORIZATION='Bearer ' + (access or '')).status_code
+    first = asks()
+    check(access is not None and first == 200, f'while it lasts, it opens an application {first}')
     row = AccessToken.objects.filter(token=access).first()
     print('the access it gave ends after', round((row.expires - timezone.now()).total_seconds() / 60) if row else None, 'minutes; the setting is',
           provider.access_token_validity)
     time.sleep(62)
     check(works('app-pw-ann', key) is None, 'after its end it opens nothing')
     Token.objects.including_expired().filter(identifier='last').delete()
-    answer = Client(raise_request_exception=False).get('/application/o/userinfo/', HTTP_AUTHORIZATION='Bearer ' + (access or ''))
-    check(answer.status_code == 200, f'KNOWN LIMIT: the access it gave lives on until its own end {answer.status_code}')
+    after = asks()
+    check(after == 200, f'KNOWN LIMIT: the access it gave lives on until its own end {after}')
     found = tool['status'](PROFILE)
     check(found['installed'] and found['problems'] == [] and {'account': 'app-pw-listed', 'ends': None, 'listed': True} in found['app_passwords'],
           'status lists them')
