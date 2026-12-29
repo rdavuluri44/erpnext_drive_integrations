@@ -269,6 +269,9 @@ object Outbox {
         Route("C64", HrWrites.ALLOCATE, null, SendClass.NEVER, false, "a signed decision (HR gives an employee leave days, a Leave Allocation; Q5 on #383): SD6 as C57"),
         Route("C65", HrWrites.DECIDE_ALLOCATION, null, SendClass.NEVER, false, "a signed decision (a second HR manager approves or rejects leave days, Q5): SD6 as C57"),
         Route("C69", HrWrites.RELINK, null, SendClass.NEVER, false, "a signed decision (the HR Head sets a staff record's link to its user again, with the `modified` read; #391): SD6 as C57"),
+        // One personal record (core PersonalRecords): a person's data, answered now or not at all; only the open page asks again.
+        Route("C71", PersonalRecords.DECIDE, null, SendClass.NEVER, false, "a signed decision (the HR Head lets an administrator read one record, or not): never kept, sent again only by its open page within the signature's seconds"),
+        Route("C72", PersonalRecords.END, null, SendClass.NEVER, false, "ends the reading of one record now; sent again only by its open page"),
     )
 
     /**

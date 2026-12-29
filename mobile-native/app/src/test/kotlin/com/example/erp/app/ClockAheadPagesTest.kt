@@ -17,6 +17,7 @@ import com.example.erp.core.OtherApprovals
 import com.example.erp.core.OtherDecision
 import com.example.erp.core.Outbox
 import com.example.erp.core.Pending
+import com.example.erp.core.PersonalRecords
 import com.example.erp.core.PhoneStep
 import com.example.erp.core.Presence
 import com.example.erp.core.PrivateNetwork
@@ -108,6 +109,7 @@ class ClockAheadPagesTest {
         NumberCheck.IN_PERSON to Page { send -> ServerNumberCheck(none, send, Tracer()) { _, _ -> false }.inPerson(ID, noArgs).or(NumberCheck::inPersonRefusal) },
         zone(Zones.SETTINGS), zone(Zones.DECIDE), zone(Zones.RETIRE), zone(Zones.CIRCLE),
         PrivateNetwork.JOIN_CALL to Page(PrivateNetwork.REFUSED_SIGN_AGAIN) { send -> PrivateNetwork.refusal(send.call(PrivateNetwork.JOIN_CALL, noArgs, ID)) },
+        change(PersonalRecords.DECIDE, PersonalRecords.TOO_LATE) { code, said -> PersonalRecords.refusal(code, said) },
         change(ApprovedDays.CANCEL, ApprovedDays.refusal(SignedDecision.EXPIRED_CODE)!!) { code, _ -> ApprovedDays.refusal(code) },
         change(AdminPhone.SETTING_SET, words = AdminPhone::settingRefusal), change(HrWrites.DECIDE_ALLOCATION) { code, _ -> HrWrites.decideRefusal(code) },
     ) + SignupDecision.entries.associate { d -> d.method to Page { send -> ServerSignups(none, send, Tracer()) { null }.decide(d, ID, noArgs).sentence } } +

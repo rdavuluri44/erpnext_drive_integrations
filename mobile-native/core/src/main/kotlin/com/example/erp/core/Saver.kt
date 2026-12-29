@@ -46,7 +46,8 @@ enum class Outcome { SAVED, STORED_DIFFERENTLY, REFUSED, NOT_ALLOWED, NOT_SIGNED
 /** [kept] (S10, SD6): a signed decision kept on the phone that sends by itself; [sentence] says so, no Try again. */
 /** [framed] (b110): a 403, 404, 409 or 417 refusal in Frappe's own JSON frame: its rules said no, never a gateway's page. */
 /** [said] (P364): a refusal's sentence as the server wrote it, also where [sentence] is the app's own for its code. */
-data class SaveResult(val outcome: Outcome, val sentence: String, val trace: Trace, val fields: Map<String, String?> = emptyMap(), val unsafe: Boolean = false, val slowDown: Boolean = false, val paused: Boolean = false, val kept: Boolean = false, val framed: Boolean = false, val said: String? = null)
+/** [coded]: a refusal with a `code`: this system's own rules said no, never a gateway or a sign-in page. */
+data class SaveResult(val outcome: Outcome, val sentence: String, val trace: Trace, val fields: Map<String, String?> = emptyMap(), val unsafe: Boolean = false, val slowDown: Boolean = false, val paused: Boolean = false, val kept: Boolean = false, val framed: Boolean = false, val said: String? = null, val coded: Boolean = false)
 
 class Saver(private val tracer: Tracer, private val transport: Transport) {
     /**
@@ -120,7 +121,7 @@ class Saver(private val tracer: Tracer, private val transport: Transport) {
             reply.status in 200..299 -> tracer.mark(id, Point.SERVER, true, if (Requests.repeated(reply.fields)) "accepted earlier: the first answer, sent again (${reply.status})" else "accepted (${reply.status})")
             reply.status == 403 -> {
                 tracer.mark(id, Point.SERVER, false, "not allowed (403)", detail = reply.message)
-                return done(started, Outcome.NOT_ALLOWED, readable(reply.message) ?: "You are not allowed to do this.").copy(framed = reply.frappe)
+                return done(started, Outcome.NOT_ALLOWED, readable(reply.message) ?: "You are not allowed to do this.").copy(framed = reply.frappe, coded = reply.fields["code"] != null)
             }
             // b56 S10: "slow down" without a code (a gateway's 429, or the phone's own hold): a refusal as before, but
             // marked [SaveResult.slowDown], so the outbox keeps unsent work instead of dropping it.
@@ -135,7 +136,7 @@ class Saver(private val tracer: Tracer, private val transport: Transport) {
                 // P311: a phone's clock that is ahead is no late decision: the server's own sentence, and its code and `reason` handed on.
                 val ahead = SignedDecision.clockAhead(reply.fields)
                 return done(started, Outcome.REFUSED, Requests.sentence(reply.fields["code"]) ?: SignedDecision.sentence(reply.fields["code"]).takeUnless { ahead } ?: readable(reply.message) ?: "The company system did not accept this, and gave no reason.")
-                    .copy(slowDown = reply.status == 429, framed = reply.frappe && reply.status in FRAMED, said = readable(reply.message), fields = if (ahead) mapOf("code" to SignedDecision.EXPIRED_CODE, "reason" to SignedDecision.CLOCK_AHEAD) else emptyMap())
+                    .copy(coded = reply.fields["code"] != null, slowDown = reply.status == 429, framed = reply.frappe && reply.status in FRAMED, said = readable(reply.message), fields = if (ahead) mapOf("code" to SignedDecision.EXPIRED_CODE, "reason" to SignedDecision.CLOCK_AHEAD) else emptyMap())
             }
             // P216 (S9): the server does not take this app for now (`client_revoked` at the renewal): kept, tried again later.
             reply.fields["code"] == SignIn.CLIENT_REVOKED -> {

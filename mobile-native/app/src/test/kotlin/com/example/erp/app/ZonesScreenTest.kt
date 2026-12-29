@@ -88,10 +88,14 @@ class ZonesScreenTest {
          "proposed_by_role_word": "Admin", "proposed_on": "2026-12-09 09:00:00", "decided_by": "admin@example.com", "decided_by_name": "Asha", "decided_by_role_word": "Admin", "decided_on": "2026-12-09 09:00:00"}
     ]"""
 
+    /** What the reading of the zones gets instead of them; null: the zones. */
+    @Volatile
+    private var zonesReply: Reply? = null
+
     private val reader = Transport { method, args, _ ->
         when (method) {
             ServerAttendance.BOOTSTRAP -> Reply.Answer(200, fields = mapOf("user" to "admin@example.com", "sites" to BOOT, "contract" to contract))
-            Zones.ZONES -> Reply.Answer(
+            Zones.ZONES -> zonesReply ?: Reply.Answer(
                 200,
                 fields = mapOf(
                     "ok" to "true", "site" to args["site"], "main_boundary" to "[]", "zones" to zones, "zone_approver" to "project_manager",
@@ -306,6 +310,44 @@ class ZonesScreenTest {
         shown("Back to the zones")
         assertEquals(1, sent.size)
     }
+
+    /** The zones were read; then a reading gets [answer], and the one after it finds no signal. */
+    private fun answeredThenWithoutSignal(answer: Reply) {
+        show()
+        tap("Approve North camp")
+        type(Zones.REASON_LABEL, "Checked on the map")
+        answers += Reply.NoConnection("timeout", sent = true)
+        tap("Approve with your fingerprint")
+        waitFor("Back to the zones")
+        zonesReply = answer
+        tap("Back to the zones")
+        waitFor("Try again")
+        absent("North camp")
+        zonesReply = Reply.NoConnection("offline")
+        tap("Try again")
+    }
+
+    /** A failure of the company system is no refusal: the zones read before still help, to look at. */
+    @Test
+    fun afterAFailureTheZonesReadBeforeAreStillShownWithoutSignal() {
+        answeredThenWithoutSignal(Reply.Answer(500))
+        shown("As of ")
+        shown("North camp")
+        absent("Approve North camp")
+    }
+
+    private fun goneAfter(refusal: Reply) {
+        answeredThenWithoutSignal(refusal)
+        shown(com.example.erp.core.Why.NO_CONNECTION.sentence)
+        for (text in listOf("As of ", "North camp", "Plant")) absent(text)
+    }
+
+    @Test
+    fun afterNotAllowedTheZonesReadBeforeNeverComeBack() = goneAfter(Reply.Answer(403))
+
+    /** A refusal in the zones' own words stays one, whatever its status. */
+    @Test
+    fun afterARefusalInItsOwnWordsTheZonesReadBeforeNeverComeBack() = goneAfter(Reply.Answer(417, fields = mapOf("ok" to "false", "code" to "site_unknown")))
 
     @Test
     fun nothingSentWithoutSignalKeepsTheForm() {

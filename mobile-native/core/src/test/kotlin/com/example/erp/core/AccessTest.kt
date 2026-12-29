@@ -262,6 +262,15 @@ class AccessTest {
     }
 
     @Test
+    fun r22_oneRecordOnlyForWhoTheServerNames() {
+        assertEquals(true, Access.personalRecords(Access.facts(answer("answers_personal_records" to true))))
+        for (no in listOf(false, null, "yes", "true", 1)) assertEquals("$no", false, Access.personalRecords(Access.facts(answer("answers_personal_records" to no))))
+        // An older server does not send it; no role stands in for it, not even the HR Head's or the admin's.
+        assertEquals(false, Access.personalRecords(Access.facts(answer("hr_head" to true, "hr" to true, "manager" to true))))
+        assertEquals(false, Access.personalRecords(null))
+    }
+
+    @Test
     fun siteZonesForTheAdminAndTheProjectManagerOnly() {
         assertEquals(true, Access.zones(Facts(manager = true)))
         assertEquals(true, Access.zones(Facts(approves = true)))

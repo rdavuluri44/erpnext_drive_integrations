@@ -543,8 +543,12 @@ object SignIn {
         "0782269b987a",
         // 27 Dec 2026 (additive): fa5cc7eaf751, the two above joined (P390 with P398); no call of the app changed.
         "fa5cc7eaf751",
+        // 27 Dec 2026 (additive): 7adbca8070a2, P398, the calls of the app's page "Read one personal record" and its record are covered (`custom_hr/personal_api.py`, `Personal Data Case`); no call changed.
+        "7adbca8070a2",
         // 28 Dec 2026 (additive): 21a43dea1f24, `person_block_state` and `person_unblock` for the admin's phone; no call of the app changed.
         "21a43dea1f24",
+        // 29 Dec 2026 (additive): 89ba94512a0b, both joined; no call changed.
+        "89ba94512a0b",
     )
 
     private val encoder = Base64.getUrlEncoder().withoutPadding()

@@ -341,7 +341,7 @@ class MobileNativeTests(unittest.TestCase):
         # More's three groups and the admin's (AD0); the "Test builds only" group holds nothing a real build shows.
         self.assertIn('enum class Group(val title: String) { WORK("Work"), APP("This phone and the app"), ADMIN("Admin"), TEST("Test builds only") }', frame)
         groups = dict(re.findall(r'^    ([A-Z_]+)\([^\n]*Group\.([A-Z]+)', tool_block, re.M))
-        self.assertEqual(groups, {'ATTENDANCE': 'WORK', 'TEAM': 'WORK', 'FACES': 'WORK', 'MAIL': 'WORK', 'HR': 'WORK', 'FILES': 'WORK', 'PRESENCE': 'WORK', 'WALK': 'WORK', 'TEAMS': 'WORK', 'EXCEPTIONS': 'WORK', 'HR_PEOPLE': 'WORK', 'ALERTS': 'APP', 'SESSIONS': 'APP', 'DISPLAY': 'APP', 'PHONE': 'APP', 'NUMBER': 'APP', 'RECEIVER': 'APP', 'TRACE': 'APP', 'COMPUTER': 'APP', 'LICENCES': 'APP', 'ADMIN_HOME': 'ADMIN', 'ACCESS': 'ADMIN', 'PHONES': 'ADMIN', 'RECEIVERS': 'ADMIN', 'PEOPLE': 'ADMIN', 'ADMIN_SETTINGS': 'ADMIN', 'COMPUTER_CHANGE': 'ADMIN', 'SITES': 'ADMIN', 'ZONES': 'ADMIN', 'FACE_CHECKS': 'WORK', 'FACE_TEST': 'TEST', 'FACE_PHONE': 'TEST',
+        self.assertEqual(groups, {'ATTENDANCE': 'WORK', 'TEAM': 'WORK', 'FACES': 'WORK', 'MAIL': 'WORK', 'HR': 'WORK', 'FILES': 'WORK', 'PRESENCE': 'WORK', 'WALK': 'WORK', 'TEAMS': 'WORK', 'EXCEPTIONS': 'WORK', 'HR_PEOPLE': 'WORK', 'READ_RECORD': 'WORK', 'ALERTS': 'APP', 'SESSIONS': 'APP', 'DISPLAY': 'APP', 'PHONE': 'APP', 'NUMBER': 'APP', 'RECEIVER': 'APP', 'TRACE': 'APP', 'COMPUTER': 'APP', 'LICENCES': 'APP', 'ADMIN_HOME': 'ADMIN', 'ACCESS': 'ADMIN', 'PHONES': 'ADMIN', 'RECEIVERS': 'ADMIN', 'PEOPLE': 'ADMIN', 'ADMIN_SETTINGS': 'ADMIN', 'COMPUTER_CHANGE': 'ADMIN', 'SITES': 'ADMIN', 'ZONES': 'ADMIN', 'FACE_CHECKS': 'WORK', 'FACE_TEST': 'TEST', 'FACE_PHONE': 'TEST',
                                   'DELEGATION': 'TEST', 'WELCOME': 'TEST', 'INVITE': 'TEST', 'SETTINGS': 'TEST'})
         for tool, group in groups.items():
             if group == 'TEST':
@@ -532,6 +532,7 @@ class MobileNativeTests(unittest.TestCase):
         # app takes by itself has no picture. A new such page carries the mark too; none of these loses it.
         self.assertEqual({n: main[n].count('NoErrorPicture()') for n in sorted(main) if 'NoErrorPicture()' in main[n] and n != 'Parts.kt'},
                          {'ApprovalDocumentPage.kt': 1, 'CockpitCards.kt': 1, 'DocListPage.kt': 1, 'FileOpen.kt': 1, 'HrScreen.kt': 1,
+                          'PersonalRecordsScreen.kt': 2,
                           'ServerApprovals.kt': 1, 'ServerHr.kt': 2, 'ServerInbox.kt': 1})
         # The owner, 10:38Z: the parts that work as keys are blanked, always, no switch; marked by the screens themselves.
         self.assertIn('for (key in KeyFields.now()) canvas.drawRect(', screens)
@@ -2314,6 +2315,41 @@ class MobileNativeTests(unittest.TestCase):
         self.assertLess(screen.index('KeepOffScreenshots()\n'), screen.index('AdminPage('))
         for other in ('hybrid', 'FIDO', 'SharedPreferences', 'OutboxStore', 'Log.', 'rememberSaveable'):
             self.assertNotIn(other, screen, other)
+
+    def test_one_personal_record_is_opened_by_its_rows_only(self):
+        # The owner and the MD, 27 Dec 2026: the questions about one personal record open from their row under More and from
+        # their Inbox row with its alert (an ordinary approval, without a name): no link, no other app. No lock-screen text
+        # is added, so none can carry a name.
+        frame = (KOTLIN / 'AppFrame.kt').read_text(encoding='utf-8')
+        self.assertIn('(it != Tool.READ_RECORD || state.personalRecords?.notThere == false)', frame)
+        for path in KOTLIN.rglob('*.kt'):
+            text = path.read_text(encoding='utf-8')
+            if path.name != 'AppFrame.kt':
+                self.assertNotIn('Tool.READ_RECORD', text, path.name)
+            if path.name not in ('AppFrame.kt', 'PersonalRecordsScreen.kt'):
+                self.assertNotIn('PersonalRecords.', text.replace('Access.personalRecords(', ''), path.name)
+        self.assertNotIn('personal_record', (NATIVE / 'app/src/main/AndroidManifest.xml').read_text(encoding='utf-8'))
+        for path in (ROOT / 'erpnext_drive_integrations/mobile_push').rglob('*.py'):
+            self.assertNotRegex(path.read_text(encoding='utf-8'), r'owner_data|personal_record', path.name)
+        # Read live, not through the reader that keeps copies; signed as every other decision (act).
+        activity = (KOTLIN / 'MainActivity.kt').read_text(encoding='utf-8')
+        self.assertIn('ServerPersonalRecords(account.reader, serverAdminLists)', activity)
+        # Only for who the server's start answer names.
+        self.assertIn('personalRecords = if (Access.personalRecords((now as? Door.In)?.facts)) serverPersonalRecords else null,', activity)
+        # Its Inbox row and its alert open this page, never the page of the other approvals.
+        inbox = (NATIVE / 'core/src/main/kotlin/com/example/erp/core/Inbox.kt').read_text(encoding='utf-8')
+        self.assertIn('const val PERSONAL_CASE = "Personal Data Case"', inbox)
+        self.assertIn('PERSONAL_CASE -> Lead.READ_RECORD', inbox)
+        self.assertEqual((KOTLIN / 'ServerInbox.kt').read_text(encoding='utf-8').count('Lead.READ_RECORD'), 2)
+        self.assertIn('state.personalRecords?.let { PersonalRecordsScreen(it, act, onLeave = { onTool(null) }) }', frame)
+        screen = (KOTLIN / 'PersonalRecordsScreen.kt').read_text(encoding='utf-8')
+        self.assertLess(screen.index('KeepOffScreenshots()\n'), screen.index('AdminPage('))
+        self.assertEqual(screen.count('NoErrorPicture()'), 2)
+        for other in ('SharedPreferences', 'OutboxStore', 'Log.', 'rememberSaveable', 'Notification', 'File('):
+            self.assertNotIn(other, screen, other)
+        # What the owner's answer also carries is not sent from here.
+        rules = (NATIVE / 'core/src/main/kotlin/com/example/erp/core/PersonalRecords.kt').read_text(encoding='utf-8')
+        self.assertNotIn('"hold_back"', rules + screen)
 
     def test_calm_camera_only_for_the_self_check_in(self):
         # P318 (owner and MD 20 Dec): calm hints and the check-in voice only where the self check-in asks for the camera.

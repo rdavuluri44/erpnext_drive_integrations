@@ -115,9 +115,6 @@ custom_hr.personal_api.finish
 custom_hr.personal_api.message_decide
 custom_hr.personal_api.message_hold
 custom_hr.personal_api.mine
-custom_hr.personal_api.owner_data_decide
-custom_hr.personal_api.owner_data_end
-custom_hr.personal_api.owner_data_list
 custom_hr.personal_api.owner_role_set
 custom_hr.personal_api.owner_window_open
 custom_hr.personal_api.question

@@ -58,7 +58,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** A list as read: [value] with the time it was read, or [problem] in words ([offline]: no connection) and [why] the server gave none. */
-class Listed<out T>(val value: T?, val problem: String?, val offline: Boolean = false, val at: LocalDateTime = LocalDateTime.now(), val why: com.example.erp.core.Why? = null)
+class Listed<out T>(val value: T?, val problem: String?, val offline: Boolean = false, val at: LocalDateTime = LocalDateTime.now(), val why: com.example.erp.core.Why? = null) {
+    /**
+     * The server answered and gave no list for a reason that does not pass by itself ("not allowed" before all; without a
+     * [why] too): what was read before may no longer be shown. A lost, failed or unsafe connection is no such answer.
+     */
+    val refused: Boolean get() = value == null && !offline && when (why) {
+        null, com.example.erp.core.Why.NOT_ALLOWED, com.example.erp.core.Why.SIGNED_OUT, com.example.erp.core.Why.SWITCHED_OFF, com.example.erp.core.Why.NOT_THERE -> true
+        else -> false
+    }
+}
 
 /**
  * The admin's lists against the server (rules in core `AdminLists`): [reader] for the lists and the receiver's test
@@ -81,7 +90,7 @@ class ServerAdminLists(
     private fun <T> read(method: String, args: Map<String, String?> = emptyMap(), parse: (Map<String, String?>) -> T?): Listed<T> {
         val reply = reader.call(method, args, UUID.randomUUID().toString())
         AdminLists.listProblem(reply)?.let { return Listed(null, it, offline = reply is Reply.NoConnection, why = com.example.erp.core.HrRead.why(reply)) }
-        return parse((reply as Reply.Answer).fields)?.let { Listed(it, null) } ?: Listed(null, com.example.erp.core.Why.UNREADABLE.sentence)
+        return parse((reply as Reply.Answer).fields)?.let { Listed(it, null) } ?: Listed(null, com.example.erp.core.Why.UNREADABLE.sentence, why = com.example.erp.core.Why.UNREADABLE)
     }
 
     fun phones(): Listed<List<FacePhoneRow>> = read(AdminLists.PHONES) { AdminLists.phones(ServerAttendance.nested(it["items"])) }
@@ -129,12 +138,12 @@ class ServerAdminLists(
     /** b113: the sites and the choices for a site (`setup_options`), read together. */
     fun siteSetup(): Listed<Pair<List<SiteRow>, SetupOptions>> {
         val sites = read(com.example.erp.core.HrRead.LIST, AdminPhone.SITE_LIST_ARGS) { AdminPhone.sites(ServerAttendance.nested(it["value"])) }
-        val list = sites.value ?: return Listed(null, sites.problem, sites.offline)
+        val list = sites.value ?: return Listed(null, sites.problem, sites.offline, why = sites.why)
         val options = read(AdminPhone.SETUP_OPTIONS) { f ->
             fun n(key: String) = ServerAttendance.nested(f[key])
             AdminPhone.options(n("companies"), n("projects"), n("shifts"), n("users"), n("assets"))
         }
-        return options.value?.let { Listed(list to it, null) } ?: Listed(null, options.problem, options.offline)
+        return options.value?.let { Listed(list to it, null) } ?: Listed(null, options.problem, options.offline, why = options.why)
     }
 
     /** b113: one site with its members and assets, as the form edits it. */
@@ -217,20 +226,22 @@ internal fun asOf(at: LocalDateTime) = "As of ${Format.time(at)}, no connection.
 
 /**
  * Reads a list with [read] each time [version] changes; a reading without signal keeps the list read before on this
- * screen (memory only), with its time. Answers what to show, or null while the first reading runs.
+ * screen (memory only), with its time; a [Listed.refused] one drops that list for good. [refusals] counts the refusals the
+ * screen met elsewhere (a second look, a signed step): each new one drops the list too, and it is read again. Answers what
+ * to show, or null while a reading runs.
  */
 @Composable
-internal fun <T> rememberListed(version: Int, read: () -> Listed<T>): Listed<T>? {
-    var shown by remember { mutableStateOf<Listed<T>?>(null) }
-    var last by remember { mutableStateOf<Listed<T>?>(null) }
-    LaunchedEffect(version) {
+internal fun <T> rememberListed(version: Int, refusals: Int = 0, read: () -> Listed<T>): Listed<T>? {
+    var shown by remember(refusals) { mutableStateOf<Listed<T>?>(null) }
+    var last by remember(refusals) { mutableStateOf<Listed<T>?>(null) }
+    LaunchedEffect(version, refusals) {
         // Nothing read before this reading is offered while it runs: it may be from before a step landed.
         shown = null
         // b80 (cleanup 3.44b a): a read that hangs ends after OfflineReads.LIMIT_MS with the no-connection words.
         val now = OfflineReads.within({ Listed<T>(null, com.example.erp.core.Why.NO_CONNECTION.sentence, offline = true) }) { read() }
         val before = last
         shown = if (now.offline && before != null) Listed(before.value, asOf(before.at), offline = true, at = before.at) else now
-        if (now.value != null) last = now
+        if (now.value != null) last = now else if (now.refused) last = null
     }
     return shown
 }

@@ -104,6 +104,11 @@ class ComputerChangeTest {
     fun cc6NoClearAnswer() {
         for (outcome in listOf(Outcome.NO_CONNECTION, Outcome.SERVER_FAILED)) assertTrue(ComputerChanges.lost(result(outcome), null))
         for (code in listOf("in_progress", "busy", "signature_used")) assertTrue(code, ComputerChanges.lost(result(Outcome.REFUSED), code))
+        // After a lost try: only a refusal of the call itself tells that nothing was done.
+        fun saved(reply: Reply) = Saver(Tracer(), Transport { _, _, _ -> reply }).save("req-0000000000000001", "a", "m", emptyMap())
+        for (bare in listOf(Reply.Answer(401), Reply.Answer(302), Reply.Answer(403), Reply.Answer(404), Reply.Answer(417, "Not this.", frappe = true))) assertTrue("$bare", ComputerChanges.unsure(saved(bare), "not_found".takeIf { bare.status == 404 }))
+        for (status in listOf(403, 404, 417)) assertFalse("$status", ComputerChanges.unsure(saved(Reply.Answer(status, "No.", mapOf("code" to "not_found"), frappe = true)), "not_found"))
+        for (code in listOf("admin_paused", "not_signed_in", "phone_not_confirmed", "signature_invalid", "key_check_unavailable", "no_check_in", SignedDecision.NOT_SIGNED_CODE)) assertTrue(code, ComputerChanges.unsure(saved(Reply.Answer(403, "No.", mapOf("code" to code), frappe = true)), code))
         assertTrue("slow down", ComputerChanges.lost(refused(429, null, null), null))
         assertFalse("not safe: nothing was sent, and nothing goes again", ComputerChanges.lost(result(Outcome.SERVER_FAILED).copy(unsafe = true), null))
         assertFalse(ComputerChanges.lost(result(Outcome.SAVED), null))

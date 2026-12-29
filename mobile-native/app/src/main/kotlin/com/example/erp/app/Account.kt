@@ -2054,7 +2054,7 @@ class Account(
                         // The lists of `bootstrap` (API.md; P142 `role_words`, M3 `mailboxes`): kept as text, read as lists.
                         name in LISTS -> settingsMap(JSONObject().put("list", JSONArray(value)))["list"]
                         // `bootstrap`'s yes/no fields (API.md): `manager`, `hr` (P158), `hr_head` (P159) and `has_mailbox`.
-                        name == "manager" || name == "hr" || name == "hr_head" || name == "has_mailbox" || name == "fence_times" -> value == "true" || value == "1"
+                        name == "manager" || name == "hr" || name == "hr_head" || name == "has_mailbox" || name == "fence_times" || name == "answers_personal_records" -> value == "true" || value == "1"
                         else -> value
                     }
                 } catch (e: JSONException) {

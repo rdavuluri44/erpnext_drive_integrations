@@ -36,7 +36,9 @@ MODULES = ('custom_hr/api.py', 'custom_hr/face_api.py', 'drive_store/api.py', 't
            'custom_hr/owner_api.py',
            # P390 (24 December 2026): the app's Files page and its pay page call these two, so every call of ours
            # the app makes is covered (tests/test_mobile_contract.py keeps it so).
-           'file_links/api.py', 'custom_hr/pay_privacy.py')
+           'file_links/api.py', 'custom_hr/pay_privacy.py',
+           # P398 (27 December 2026): "Read one personal record" (owner_data_list, owner_data_decide, owner_data_end).
+           'custom_hr/personal_api.py')
 # P331: the reader calls in `phone_app/test_reports.py` are left out on purpose: only the agents' reader account calls them.
 # P158: functions that are no calls but whose output the app reads, by name: what a phone alert carries.
 # P390 (24 December 2026): also what the admin's calls answer and take (admin_phone.py holds no call itself: the
@@ -69,11 +71,12 @@ RECORDS = ('custom_hr/doctype/field_attendance_entry/field_attendance_entry.json
            'custom_hr/doctype/field_face_enrolment/field_face_enrolment.json',
            'custom_hr/doctype/field_team_request/field_team_request.json',
            'custom_hr/doctype/presence_incident/presence_incident.json',
+           'custom_hr/doctype/personal_data_case/personal_data_case.json',
            'phone_app/doctype/phone_sign_up_request/phone_sign_up_request.json',
            'phone_app/doctype/number_check_receiver/number_check_receiver.json',
            'team_tasks/doctype/team_task/team_task.json',
            'team_tasks/doctype/team_task_step/team_task_step.json')
-FINGERPRINT = '21a43dea1f24'  # renewed 28 December 2026: `person_block_state` and `person_unblock` (P411), additive, no minimum raised; before it, on 'fa5cc7eaf751': renewed 27 December 2026: this branch joined with main (P390, P398), no call, field or answer changed by the join, no minimum raised; before it, on main '0782269b987a': renewed 25 December 2026: P390, more modules, hooks and records are covered, on '2e05b45a4edb' (P24 merged with #225); no call, field or answer changed, no minimum raised. And on this branch 'df1c4ee31634': renewed 25 December 2026: the new calls of `custom_hr/owner_api.py` (P398), additive, no minimum raised; before it, on '0bdd580b3682': renewed 25 December 2026: `team_tasks.inbox.home` takes an optional `offline`, sent only by the Desk in the Windows client (P198); no phone app calls it; before it, on '2e05b45a4edb': P24 ('5d0e217dae26': `attendance_day_cancel`, `attendance_days_approved`, `attendance_day_cancelled` with `shift`; entry state Cancelled and exception kind Approved day cancelled, sent only to an app that asks (`cancelled_days`); `half_day` in `my_attendance`, `team` and `entry`) merged with one fingerprint for a new zone and its approval ('dae1d1feaab7', #225: `approve_signed` in `zones`, `may_decide` in `propose_drawn` and `close`), both on 'f23f9c9640d5' (#457); both sides kept, additive, no minimum raised.
+FINGERPRINT = '89ba94512a0b'  # renewed 29 December 2026: this branch (P398) joined with p198/v4 (P411), no call, field or answer changed by the join, no minimum raised; '7adbca8070a2': renewed 27 December 2026: P398, the calls of the app's page "Read one personal record" and its record are covered (`custom_hr/personal_api.py`, `Personal Data Case`), no call, field or answer changed, no minimum raised; and '21a43dea1f24': renewed 28 December 2026: `person_block_state` and `person_unblock` (P411), additive, no minimum raised; before it, on 'fa5cc7eaf751': renewed 27 December 2026: this branch joined with main (P390, P398), no call, field or answer changed by the join, no minimum raised; before it, on main '0782269b987a': renewed 25 December 2026: P390, more modules, hooks and records are covered, on '2e05b45a4edb' (P24 merged with #225); no call, field or answer changed, no minimum raised. And on this branch 'df1c4ee31634': renewed 25 December 2026: the new calls of `custom_hr/owner_api.py` (P398), additive, no minimum raised; before it, on '0bdd580b3682': renewed 25 December 2026: `team_tasks.inbox.home` takes an optional `offline`, sent only by the Desk in the Windows client (P198); no phone app calls it; before it, on '2e05b45a4edb': P24 ('5d0e217dae26': `attendance_day_cancel`, `attendance_days_approved`, `attendance_day_cancelled` with `shift`; entry state Cancelled and exception kind Approved day cancelled, sent only to an app that asks (`cancelled_days`); `half_day` in `my_attendance`, `team` and `entry`) merged with one fingerprint for a new zone and its approval ('dae1d1feaab7', #225: `approve_signed` in `zones`, `may_decide` in `propose_drawn` and `close`), both on 'f23f9c9640d5' (#457); both sides kept, additive, no minimum raised.
 VERSION = re.compile(r'\d{1,4}\.\d{1,4}\.\d{1,4}')
 NO_MINIMUM = '0.0.0'
 

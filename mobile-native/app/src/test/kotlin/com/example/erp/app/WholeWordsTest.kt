@@ -232,4 +232,84 @@ class WholeWordsTest {
         compose.waitForIdle()
         compose.onNodeWithTag(MORE_BELOW).assertDoesNotExist() // read to its end
     }
+
+    /** "Read one personal record": the list, the question, its answer, a refusal and the end, then every sentence it can say (core PersonalRecords). */
+    private fun oneRecord() {
+        val at = java.time.LocalDateTime.of(2026, 12, 27, 11, 30)
+        val named = com.example.erp.core.RecordRequest("PDC-1", "Meena", "Ravi", "Salary Slip", "SAL-0001", "Bank asks for the slip", at, at)
+        val said = with(com.example.erp.core.PersonalRecords) {
+            listOf(ROW, READING, NOBODY_ASKS, UNREAD_ROW, ANSWERED_THERE, OPEN_NOW, NO_NAME, TOO_LATE, CANNOT_END, CHANGED, CLOSED, GONE, askerGone("Meena"), askerGone(null), ADMINISTRATOR, NOT_DONE, NO_ANSWER_YET, limits(null), limits(60)) +
+                listOf("hr_head_only", "own_request", "owner_only", "no_hr_head", "phone_only", "phone_not_confirmed").map { refusal(it, null) } +
+                listOf(named, named.copy(asker = null)).flatMap { row -> listOf("left", "asker").mapNotNull { notTold(row.copy(personIs = it)) } } +
+                listOf(named, named.copy(asker = null, whose = null)).flatMap { row ->
+                    listOf(
+                        rowTitle(row), rowText(row), question(row), about(row), why(row), yes(row), signs(row, true), signs(row, false), openText(row), endQuestion(row),
+                        result(row, mapOf("code" to "done", "state" to "Open", "until" to "2026-12-27T11:30:00")).second, result(row, mapOf("code" to "done", "state" to "Refused")).second,
+                    )
+                }
+        }
+        fun row(name: String, state: String) =
+            """[{"name": "$name", "kind": "record", "state": "$state", "administrator_name": "Meena", "whose": "Ravi", "person_is": "asker", "reason": "Bank asks for the slip", "record_type": "Salary Slip", "record_name": "SAL-0001", "creation": "2026-12-27 10:42:07", "ends_at": "2026-12-27 11:30:00"}]"""
+        val lists = Transport { _, _, _ -> Reply.Answer(200, fields = mapOf("waiting" to row("PDC-1", "Waiting"), "open" to row("PDC-2", "Open"), "minutes" to "60")) }
+        val sends = Transport { _, args, _ ->
+            if (args["approve"] == "1") Reply.Answer(200, fields = mapOf("code" to "done", "state" to "Open", "until" to "2026-12-27T11:30:00"))
+            else Reply.Answer(403, "case_closed", mapOf("code" to "case_closed"), frappe = true)
+        }
+        val server = ServerPersonalRecords(lists, ServerAdminLists(lists, sends, Tracer(), openSms = { _, _ -> true }))
+        fun everyWord(look: Drawn) {
+            val texts = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true).fetchSemanticsNodes()
+            assertTrue("$look: nothing is drawn", texts.size > 2)
+            for (text in texts) assertTrue("$look: 15 sp or more", whole(text, look).layoutInput.style.fontSize.value >= 15f)
+        }
+        fun tap(label: String) {
+            waitFor(label)
+            compose.onNode(hasText(label) and hasClickAction()).performScrollTo().performClick()
+            compose.waitForIdle()
+        }
+        var first = true
+        for (palette in listOf(Palettes.LIGHT, Palettes.OUTDOOR)) for (text in listOf(1.0f, 1.3f, 2.0f)) for (turn in 0..1) {
+            AdminListIds.clear()
+            look = Drawn(text, palette, turn)
+            if (first) compose.setContent {
+                key(look) {
+                    val context = LocalContext.current
+                    val phone = Density(context.createConfigurationContext(Configuration(LocalConfiguration.current).apply { fontScale = if (look.text == 1.3f) 1f else look.text }))
+                    CompositionLocalProvider(LocalDensity provides phone) {
+                        ErpTheme(look.palette, if (look.text == 1.3f) TextSize.LARGE else TextSize.PHONE) {
+                            if (look.turn == 0) PersonalRecordsScreen(server, { _, done -> done(true, null) }, onLeave = {})
+                            else AdminPage({}, com.example.erp.core.PersonalRecords.TITLE) { for (words in said) Notice(StatusKind.BAD, words) }
+                        }
+                    }
+                }
+            }
+            first = false
+            compose.waitForIdle()
+            if (turn == 1) {
+                waitFor(said.last())
+                everyWord(look)
+                continue
+            }
+            waitFor("Allowed")
+            everyWord(look)
+            tap(com.example.erp.core.PersonalRecords.rowTitle(named))
+            waitFor("Nobody will be told.")
+            everyWord(look)
+            tap("Yes, let Meena read it")
+            waitFor("Done. ")
+            everyWord(look)
+            tap("Back to the list")
+            tap(com.example.erp.core.PersonalRecords.rowTitle(named))
+            tap("No")
+            waitFor(com.example.erp.core.PersonalRecords.CLOSED)
+            waitFor("Allowed")
+            everyWord(look)
+            tap("End it now")
+            waitFor("End it now?")
+            everyWord(look)
+        }
+    }
+
+    @Test fun s7_oneRecordsPagesAndSentencesAreNeverBroken() = oneRecord()
+
+    @Test @Config(qualifiers = "w360dp-h640dp") fun s7_oneRecordsPagesAndSentencesAreNeverBrokenAt360() = oneRecord()
 }
