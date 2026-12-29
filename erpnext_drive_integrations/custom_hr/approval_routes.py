@@ -473,16 +473,15 @@ def _fresh(doctype):
 
 def _whole(doctype, act):
     """All of it or nothing. A process that asked in between kept the old answer, so the caches are emptied after the commit
-    and after the way back, too; what was to be sent goes only with the commit."""
+    and after the way back, too; what was to be sent goes only with the commit, which `bench execute` makes at the end."""
     at = ['the route itself']
+    frappe.db.after_commit.add(lambda: _fresh(doctype))
     try:
         said = act(at)
-        frappe.db.commit()   # noqa: before the caches are emptied
     except Exception as wrong:
         frappe.db.rollback()
         _fresh(doctype)
         frappe.throw(f'{doctype}: STOPPED, nothing was changed and nobody was told. It stopped at {at[0]}: {type(wrong).__name__}: {wrong}')
-    _fresh(doctype)
     return _said(said)
 
 
