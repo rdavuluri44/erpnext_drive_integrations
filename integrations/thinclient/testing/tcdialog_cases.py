@@ -54,7 +54,6 @@ FILE = 'apick.txt'
 HOMES = {'kiosk': '/home/kiosk', 'tcweb': '/home/tcweb/Files', 'tcpersonal': '/home/tcpersonal'}
 GTK = 'chromium'                      # the app_id of GTK's dialogs in all three browsers (recorded 28 December 2026)
 KEYS = {'/': 'slash', '.': 'dot', '-': 'minus', '_': 'shift-minus', ' ': 'spc', ':': 'shift-semicolon'}
-TOGGLE = ['down:ctrl', 'tap:grave_accent', 'up:ctrl']
 UPLOAD_FRAME = "[...document.querySelectorAll('iframe')].find(f=>(f.src||'').includes('/upload'))"
 # the fault each case shows on the image's own code (the reasons good() and the cases give)
 OLD_FAULT = {'3': ('no keyboard', 'tiled', 'under another floating window', 'not visible', 'on workspace', 'gone'),
@@ -415,10 +414,25 @@ class Run:
         return {'site-a': 'tcsitea', 'site-b': 'tcsiteb'}[site]
 
     def toggle(self, to):
-        """Ctrl+` and the side now in front read back (need): to 'web' or 'desk'."""
-        self.keys(TOGGLE)
+        """The switch to the other side, as the Desk makes it, and the side now in front read back (need): to 'web' or
+        'desk'. Since 28 December 2026 Ctrl+` in a Web window leaves it shown and is told to the Desk, whose page
+        decides (its hello "over-1228"); the Desk then calls thinclient-web-ctl's "desk" (hide the Web window, its
+        /web/hide) or "show". The stand-in Desk has no Web app in its context and never decides, so Ctrl+` changed
+        nothing here (first live runs, 29 December 2026): the cases make the same two calls themselves. The key itself
+        is the browser case's (tcbrowser.py, ctrl-backquote), not proved here."""
+        if to == 'web':
+            top = round(self.desk_top() * self.screen()[2])
+            verb = f"'show',{{'top':{top}}}"
+        else:
+            verb = "'desk'"
+        got = self.sh("python3 -c \"import sys; sys.path.insert(0,'/usr/local/lib/thinclient'); import tcweb; "
+                      f"print(tcweb.Client().call({verb}))\"")
+        time.sleep(1.5)
+        if to == 'web':     # the window service loads its firewall table again at a start: the test rule back in
+            self.sh('python3 /run/tc-test/tcb.py rules')
         st = self.state()
-        self.need(self.web_front(st) == (to == 'web'), f'after Ctrl+` the {to} side is not in front')
+        self.need(self.web_front(st) == (to == 'web'),
+                  f'after the switch the {to} side is not in front ({got.strip()[-80:]})')
         return st
 
     def guest_up(self):
@@ -488,8 +502,9 @@ class Run:
 
     def case_top_row(self, label='top-row'):
         """The reviewer's first case: a Desk chooser open while the Web app is in front; every button of the Desk's top
-        row clicked, Ctrl+` back and forth: whenever the Desk is in front its chooser is good, with the keyboard. Then
-        Cancel: the Desk hears the mouse again. Then a chooser in the app's frame while a second document loads."""
+        row clicked, the switch (as on Ctrl+`) back and forth: whenever the Desk is in front its chooser is good, with
+        the keyboard. Then Cancel: the Desk hears the mouse again. Then a chooser in the app's frame while a second
+        document loads."""
         self.desk_home()
         d = self.desk_chooser()
         top = self.desk_top()
@@ -508,14 +523,14 @@ class Run:
         self.shot(f'{label}-clicked')
         self.show_web()
         st = self.toggle('desk')
-        self.check_dialog(st, d, top, 'Ctrl+` back to the Desk')
-        self.check_keyboard(st, 'kiosk', 'Ctrl+` back to the Desk')
+        self.check_dialog(st, d, top, 'switch back to the Desk')
+        self.check_keyboard(st, 'kiosk', 'switch back to the Desk')
         st = self.toggle('web')
         mine = [w for w in self.dialogs(st, 'kiosk') if w['id'] == d['id']]
-        self.check(mine and mine[0]['rect'][1] >= int(top), 'Ctrl+` to the Web app: the Desk chooser over the top row')
-        self.check_keyboard(st, 'tcweb', 'Ctrl+` to the Web app')
+        self.check(mine and mine[0]['rect'][1] >= int(top), 'switch to the Web app: the Desk chooser over the top row')
+        self.check_keyboard(st, 'tcweb', 'switch to the Web app')
         st = self.toggle('desk')
-        self.check_dialog(st, d, top, 'Ctrl+` back again')
+        self.check_dialog(st, d, top, 'switch back again')
         self.keys(['tap:esc'])
         _st, left = self.wait_dialog('kiosk', 5, gone=True)
         self.need(not left, 'the chooser did not close on Esc')
@@ -682,8 +697,8 @@ class Run:
         self.desk_alive('after the asks')
 
     def case_two_sites(self):
-        """7: two Web sites, the chooser belongs to site A: site B shown, A again, Ctrl+` to the Desk and back: the
-        chooser good whenever A is in front; on the Desk, the Desk's own chooser (opened first) good."""
+        """7: two Web sites, the chooser belongs to site A: site B shown, A again, the switch (as on Ctrl+`) to the Desk
+        and back: the chooser good whenever A is in front; on the Desk, the Desk's own chooser (opened first) good."""
         self.desk_home()
         d = self.desk_chooser()
         top = self.desk_top()
