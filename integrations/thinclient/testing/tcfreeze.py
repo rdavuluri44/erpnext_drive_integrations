@@ -21,6 +21,10 @@ Commands:
     move XF YF             the pointer to a place, no click
     shot LABEL             a screenshot (shots/freeze-LABEL.png)
     ocr LABEL              a screenshot and its reading
+    work                   the Desk's own address in the kiosk window before any case: the start page's Work is
+                           clicked when its choice shows (a box open on the start page is closed with Esc first);
+                           "work: the Desk is loaded" or "work: FAIL ..."; after a FAIL the rest of that file is
+                           not run (a case on the start page tells nothing about the Desk)
     push TARGZ             a tar.gz on the build machine unpacked into the PC's test folder (product files under
                            test, laid over the image with "sh cp -a"; the PC's root is in its memory, gone at power off)
     sleep SECONDS
@@ -67,7 +71,38 @@ def move(p, xf, yf):
         {'type': 'abs', 'data': {'axis': 'y', 'value': int(max(0.0, min(1.0, yf)) * 32767)}}]}}])
 
 
-def one(p, line, log):
+WORK_CLICK = ("(() => { const b = document.getElementById('work'); if (!b) return 'no button'; b.click(); "
+              "return 'clicked'; })()")
+WORK_SECONDS = 180
+
+
+def kiosk_targets(p):
+    return p.sh(f'{tcbrowser.TCB} targets {tcbrowser.KIOSK_PORT}', 30)
+
+
+def work(p, desk_host, seconds=WORK_SECONDS):
+    """The Desk's own address loaded in the kiosk window (checked, not assumed: after a kiosk restart the window can
+    stay on the start page's Work or Personal choice, and a case run there says nothing about the Desk)."""
+    desk = f'"url": "https://{desk_host}/'
+    p.sh(f'{tcbrowser.WEB_CTL} call desk', 30)        # the Desk's window in front, so Esc and the click reach it
+    end, tried = time.monotonic() + seconds, []
+    while time.monotonic() < end:
+        got = kiosk_targets(p)
+        if desk in got:
+            return 'work: the Desk is loaded' + (f' (after: {", ".join(tried)})' if tried else '')
+        if 'start.html' in got:
+            answer = p.sh(f"{tcbrowser.TCB} eval {tcbrowser.KIOSK_PORT} start.html \"{WORK_CLICK}\"", 30)
+            if 'TimeoutError' in answer:            # a box stops the start page: closed first
+                p.key_events(['tap:esc'])
+                tried.append('Esc for a box')
+            else:
+                tried.append('Work clicked' if 'clicked' in answer else 'no Work button yet')
+        time.sleep(3)
+    return f'work: FAIL: the Desk did not load in {seconds} s (tried: {", ".join(tried) or "nothing"}); ' \
+           f'kiosk: {tclib.one_line(kiosk_targets(p))[:200]}'
+
+
+def one(p, line, log, desk_host=''):
     """One command; its output as text."""
     word, _, rest = line.strip().partition(' ')
     if word == 'sh':
@@ -91,6 +126,8 @@ def one(p, line, log):
         return p.shot(rest or 'x')
     if word == 'ocr':
         return p.read_screen(rest or 'x')
+    if word == 'work':
+        return work(p, desk_host)
     if word == 'push':
         with open(rest.strip(), 'rb') as f:
             tcbrowser.push(p, base64.b64encode(f.read()).decode())
@@ -111,7 +148,7 @@ def one(p, line, log):
 
 
 def freeze(run, case, shell_line, kiosk_line):
-    _helper, names = tcbrowser.stand_in_names(2)
+    helper, names = tcbrowser.stand_in_names(2)
     p = run.pc(case, case, 'uefi', 'stick', f'{case}-disk', memory_mb=MEMORY_MB)
     p.kind, p.extra_kind = 'blank', '-'
     p.make_disks()
@@ -157,11 +194,15 @@ def freeze(run, case, shell_line, kiosk_line):
                     return
                 log('> ' + line)
                 try:
-                    got = one(p, line, log)
+                    got = one(p, line, log, helper.DESK_HOST)
                 except Exception as exc:   # noqa: BLE001 - a command's trouble never ends the case
                     got = f'error: {type(exc).__name__}: {exc}'
                 log(got)
                 outs.append(f'> {line}\n{got}')
+                if got.startswith('work: FAIL'):
+                    log(f'{name}: the rest of this file is not run')
+                    outs.append('(the rest of this file is not run)')
+                    break
             with open(os.path.join(out_dir, name[:-4] + '.out'), 'w') as f:
                 f.write('\n'.join(outs) + '\n')
         log(f'{MINUTES} minutes are up')
