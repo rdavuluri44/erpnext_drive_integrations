@@ -16,20 +16,20 @@ archive lacks such a mail, the file kept in the ERP may be the only copy. It is 
 
 ## When
 
-The alert inbox shows "A mail is missing in the archive." with a date and a mailbox, or "The daily check of the mail archive did not
+The alert inbox shows "A mail is missing in the archive." with a date and the name of a record, or "The daily check of the mail archive did not
 run. Look at the timer mail-archive-check on the mail server."
 
 ## Steps
 
 1. **The check did not run:** the operator looks at the timer and the last run of `mail-archive-check` on the mail host, repairs it and
-   runs the service once. Its output is three counts. A mail counted as `unread` was too large or too slow to read, and is
-   asked about again the next day.
+   runs the service once. Its output is three counts. A mail counted as `unread` was too large or too slow to read, or only a
+   signed or damaged mail with its Message-ID was found. It is asked about again the next day. When it stays so, this alert comes although
+   the check runs: go on with step 2 for that mail.
 2. **A mail is missing:** the operator looks in the mail server's log at that date for the copy to the archive: was it refused, or did it
    wait and fail?
 3. Is the archive's account there, and has it room? Repair what stopped the copy, so that no further mail is missing.
 4. Another mail with the same Message-ID and subject may be in the archive: the archive keeps only the first of two. Then nothing is broken.
-   In the ERP, the list File Request with the filter "The mail is missing in the archive" shows which one is missing: sender, time and
-   Message-ID.
+   In the ERP, the record File Request with the name in the alert shows which one is missing: mailboxes, sender, time and Message-ID.
 5. Do not delete the mail in the colleague's mailbox, and do not switch the mailbox off, until it is settled. Nobody opens the mail to
    repair this; looking into a mailbox follows [reading the mail archive](mail-archive-access.md).
 
@@ -40,7 +40,7 @@ run. Look at the timer mail-archive-check on the mail server."
 
 ## Record
 
-The alert note: date, mailbox, the cause, and what was repaired. No subject and no file name.
+The alert note: date, name of the record, the cause, and what was repaired. No subject and no file name.
 
 ## When it goes wrong
 

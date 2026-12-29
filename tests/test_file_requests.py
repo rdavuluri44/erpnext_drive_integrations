@@ -1800,9 +1800,16 @@ class Kept(Case):
         self.assertEqual(told[-1], ('mail-files-boxes', 'resolved'))
 
     def test_a_request_from_before_the_rule_follows_it_too(self):
-        next(iter(base.TABLES[asks.DOCTYPE].values())).update(boxes=None, boxes_wait=0)
+        from erpnext_drive_integrations.file_links import who_opens
+        row = next(iter(base.TABLES[asks.DOCTYPE].values()))
+        row.update(boxes=None, boxes_wait=0)
         user('new@example.com')
         self.boxes.add('new@example.com')
+        self.assertEqual(kept_files.open_file(self.link, OURS[0]), (None, 'mailbox_unknown'), 'not looked up at an opening')
+        with mock.patch.object(fake, 'get_all', lambda kind, **k: [dict(row)] if kind == asks.DOCTYPE else []), \
+                mock.patch.object(fake.db, 'set_value', lambda kind, name, values, **k: row.update(values), create=True):
+            self.assertEqual(who_opens.settle_old(), 1)
+        mail_arrivals.settle()
         self.assertEqual(kept_files.open_file(self.link, 'new@example.com'), (None, 'not_recipient'))
         kept_files.open_file(self.link, OURS[0])[1].close()
 
