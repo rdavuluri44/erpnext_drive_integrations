@@ -544,7 +544,9 @@ object SignIn {
         // 27 Dec 2026 (additive): fa5cc7eaf751, the two above joined (P390 with P398); no call of the app changed.
         "fa5cc7eaf751",
         // 28 Dec 2026 (additive): 21a43dea1f24, `person_block_state` and `person_unblock` for the admin's phone; no call of the app changed.
-        "21a43dea1f24", "a2ccf9adb229",
+        "21a43dea1f24",
+        // 29 Dec 2026 (additive): ffdc48e7c906, `people` for `chat_link` and `chat_upload` (P181); no call of the app changed.
+        "ffdc48e7c906",
     )
 
     private val encoder = Base64.getUrlEncoder().withoutPadding()

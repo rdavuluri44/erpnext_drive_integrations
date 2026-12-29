@@ -103,8 +103,8 @@ hrms.api.get_doctype_fields hrms.api.get_doctype_states hrms.api.get_permitted_f
 erpnext_drive_integrations.custom_hr.api.phone_request_status'''.split())
 NAMES_A_KIND = re.compile(r'doctype|(^|_)doc_type$|^document_type$|^dt$|^docs?$|^reference_type$')
 # Our own calls that hand out a file, by names that do not say so.
-FILES = {'erpnext_drive_integrations.' + name for name in ('file_links.erp_files.read', 'file_links.api.fetch', 'file_links.api.chat_file', 'file_links.file_requests.received', 'drive_store.api.file',
-                                                          'file_links.own_people.received', 'file_links.mail_files.open', 'file_links.mail_files.received',
+FILES = {'erpnext_drive_integrations.' + name for name in ('file_links.erp_files.read', 'file_links.api.fetch', 'file_links.api.chat_file', 'drive_store.api.file',
+                                                          'file_links.mail_files.open', 'file_links.mail_files.received',
                                                           'onboarding.respond.document_pdf')}
 BANK = {'hrms.hr.page.employee_profile.employee_profile.get_bank_number', 'erpnext_drive_integrations.custom_hr.pay_privacy.get_bank_number'}
 BEFORE = frozenset({'delete', 'rights', 'export'})             # written before the act too

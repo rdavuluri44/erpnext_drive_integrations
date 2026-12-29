@@ -227,7 +227,7 @@ def quiet(check, mail, rows):
                                    'inside_links': ['/received-file?id=' + word['inside']], 'request_id': secrets.token_hex(16)},
             'mail_files.sending': {'reference': word['reference']},
             'mail_files.outcome': {'reference': word['reference'], 'result': 'partly', 'missing': [word['to']]},
-            'own_people.received': {'id': word['inside']},
+            'mail_files.received': {'id': word['inside']},
             'own_people.open_sent': {'token': word['token']}}
         answers = {call: mail.ask('POST', call, json=values, extra={'Referer': link})[0] for call, values in calls.items()}
     finally:
@@ -241,6 +241,77 @@ def quiet(check, mail, rows):
           [key for key, value in word.items() if value in kept])
     check('files in a mail: but with the kind of error and its place', all('RuntimeError' in row[2] and 'mail_links.py' in row[2] for row in new),
           [row[2][:200] for row in new[:2]])
+
+
+def signed_in(user, password):
+    import requests
+    http = requests.Session()
+    answer = requests.post(f'http://127.0.0.1:{PORT}/api/method/login', headers={'Host': SITE}, data={'usr': user, 'pwd': password}, timeout=60)
+    http.cookies.set('sid', answer.cookies.get('sid'))
+    return answer, http
+
+
+def sent_inside(mail, name, content):
+    """One file in a mail to the colleague, up to the moment it leaves: (the file, the id in the mail's link)."""
+    file = mail.post('start', name=name, size=len(content), request_id=secrets.token_hex(16))[1]['file']
+    mail.ask('POST', 'mail_files.part', data={'file': file, 'start': 0}, files={'part': content})
+    mail.post('finish', file=file, sha256=hashlib.sha256(content).hexdigest())
+    message = f'{secrets.token_hex(8)}@example.com'
+    found = mail.post('prepare', files=[file], to=[COLLEAGUE], message_id=message, request_id=secrets.token_hex(16), **{'from': SENDER})[1]
+    said = mail.lines(found, [COLLEAGUE], message)[1]
+    return file, re.search(r'/received-file\?id=([\w-]{43})', json.dumps(said)).group(1)
+
+
+def page(check, mail, colleague):
+    """The link in a colleague's mail, as a browser opens it. The trial has no mail server, so nobody can say who has which mailbox."""
+    import requests
+    content = b'%PDF-1.7 ' + secrets.token_bytes(3000)
+    _, ident = sent_inside(mail, 'Offer.pdf', content)
+
+    def opened(http):
+        return requests.get(f'{mail.web}/received-file', params={'id': ident}, headers={'Host': SITE}, timeout=60, allow_redirects=False,
+                            cookies=http.cookies.get_dict() if http else {})
+    own, other, guest = opened(mail.http), opened(colleague), opened(None)
+    check('a file in a mail: the link opens it for the sender', (own.status_code, own.content) == (200, content), (own.status_code, own.text[:300]))
+    check('a file in a mail: a colleague is told to try again while the mail server does not answer',
+          other.status_code == 503 and 'We can&#39;t check your mailbox' in other.text.replace("can't", 'can&#39;t') and content not in other.content,
+          (other.status_code, other.text[-400:]))
+    check('a file in a mail: a visitor signs in first', guest.status_code == 302 and '/login' in guest.headers.get('Location', '') and ident not in
+          guest.headers.get('Location', ''), (guest.status_code, guest.headers.get('Location')))
+
+
+def file_cards(check, mail, colleague):
+    """A real picture and a real PDF, through the real picture maker in its own process, on the real tables."""
+    import io
+    from PIL import Image
+    made = {}
+    for name, form in (('Photo.jpg', 'JPEG'), ('Plan.pdf', 'PDF')):
+        out = io.BytesIO()
+        Image.new('RGB', (1200, 800), (30, 90, 160)).save(out, form)
+        made[name] = (out.getvalue(), *sent_inside(mail, name, out.getvalue()))
+
+    def ask(who, call, **values):
+        return who.ask('POST', 'cards.' + call, json=values)
+    ids = [f'mail:{ident}' for _, _, ident in made.values()] + [f'sent:{file}' for _, file, _ in made.values()]
+    status, said, text = ask(mail, 'cards', files=[*ids, 'mail:' + 'z' * 43, 'nothing'])
+    cards = (said or {}).get('cards') or []
+    check('file cards: the sender sees both files, in the mail and among the own ones', status == 200 and [
+        (c.get('may_open'), c.get('name'), c.get('kind'), c.get('show'), c.get('picture'), c.get('size')) for c in cards[:4]] == [
+        (True, name, kind, 'app', True, len(made[name][0])) for name, kind in (('Photo.jpg', 'picture'), ('Plan.pdf', 'pdf'))] * 2, (status, text[:300], cards[:4]))
+    check('file cards: the same content has one number', len({c.get('file') for c in cards[:4]}) == 2, [c.get('file') for c in cards[:4]])
+    check('file cards: an unknown id spoils nothing', [c.get('code') for c in cards[4:]] == ['link_not_found'] * 2, cards[4:])
+    for ident, name in zip(ids, made):
+        status, picture, text = ask(mail, 'picture', id=ident)
+        size = None
+        if status == 200 and isinstance(picture, bytes):
+            with Image.open(io.BytesIO(picture)) as found:
+                size = (found.format, max(found.size))
+        check(f'file cards: a small picture of {name}', size == ('JPEG', 256), (status, size, text[:300]))
+    status, said, text = ask(colleague, 'cards', files=ids[:1])
+    check('file cards: while the mail server does not answer, a colleague is told nothing of the file', status == 200 and said['cards'] == [
+        {'id': ids[0], 'may_open': False, 'code': 'mailbox_unknown', 'message': said['cards'][0]['message'], 'again': True}], (status, said, text[:300]))
+    status, said, text = ask(colleague, 'picture', id=ids[0])
+    check('file cards: nor is the picture that is already made shown', (status, said.get('code') if isinstance(said, dict) else said) == (503, 'mailbox_unknown'), (status, text[:300]))
 
 
 def tried(check, in_the_site):
@@ -260,13 +331,8 @@ def tried(check, in_the_site):
                     break
                 except requests.RequestException:
                     time.sleep(1)
-            http = requests.Session()
-            http.headers['Host'] = SITE
-            answer = http.post(f'http://127.0.0.1:{PORT}/api/method/login', data={'usr': SENDER, 'pwd': fill['password']}, timeout=60)
+            answer, http = signed_in(SENDER, fill['password'])
             check('the sender of the mails signs in', answer.status_code == 200, answer.text[-300:])
-            sid = http.cookies.get('sid') or answer.cookies.get('sid')
-            http.cookies.clear()
-            http.cookies.set('sid', sid)
             for way in ('ON', 'OFF'):
                 root.execute(f'set global innodb_snapshot_isolation={way}')
                 for again in (1, 2, 3):
@@ -274,6 +340,9 @@ def tried(check, in_the_site):
             errors = [row for row in in_the_site(STATE % fill)['errors'] if row[0] not in known]
             check('files in a mail: no error was written', not errors, errors[:4])
             quiet(check, Mail(http), lambda: in_the_site(ROWS % fill))
+            colleague = signed_in(COLLEAGUE, fill['password'])[1]
+            page(check, Mail(http), colleague)
+            file_cards(check, Mail(http), Mail(colleague))
         finally:
             root.execute('set global innodb_snapshot_isolation=ON')
             server.terminate()

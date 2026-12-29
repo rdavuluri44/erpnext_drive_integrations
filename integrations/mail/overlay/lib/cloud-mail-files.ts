@@ -59,7 +59,9 @@ export interface DeskWindow {
 export class Refusal extends Error {
   readonly code: string;
   readonly files: string[];
-  constructor(code: string, message: string, files: string[] = []) { super(message); this.name = 'Refusal'; this.code = code; this.files = files; }
+  /** Seconds until it is worth asking again, or 0. */
+  readonly wait: number;
+  constructor(code: string, message: string, files: string[] = [], wait = 0) { super(message); this.name = 'Refusal'; this.code = code; this.files = files; this.wait = wait; }
 }
 export interface Desk {
   call<T>(name: string, args?: Record<string, unknown>, more?: { file?: File; progress?: (sent: number, total: number) => void; signal?: AbortSignal; wait?: number }): Promise<T>;
@@ -84,7 +86,7 @@ export function deskFor(win: DeskWindow, desk: string): Desk {
           if (typeof data.sent === 'number') { again(); progress?.(data.sent, data.total); return; }
           end();
           if (data.ok === true) resolve(data.answer as T);
-          else reject(new Refusal(String(data.code || 'no_answer'), String(data.message || TEXTS.noDesk), Array.isArray(data.files) ? data.files.map(String) : []));
+          else reject(new Refusal(String(data.code || 'no_answer'), String(data.message || TEXTS.noDesk), Array.isArray(data.files) ? data.files.map(String) : [], Number(data.wait) || 0));
         };
         if (signal?.aborted) { reject(new Refusal('stopped', 'stopped')); return; }
         win.addEventListener('message', heard);

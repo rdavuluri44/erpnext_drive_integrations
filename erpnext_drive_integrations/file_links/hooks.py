@@ -9,6 +9,8 @@ scheduler_events = {
                "erpnext_drive_integrations.file_links.mail_sending.sweep",
                # P17: old numbers of mails between colleagues go.
                "erpnext_drive_integrations.file_links.inside_mail.sweep"],
+    # P182: small pictures on file cards that nobody looked at go.
+    "daily": ["erpnext_drive_integrations.file_links.pictures.sweep"],
     # File requests (P397): the mails with file links that the mail server put aside. Does nothing while its switch
     # (cloud_features.file_requests) is off.
     "cron": {"* * * * *": ["erpnext_drive_integrations.file_links.file_requests.every_minute",

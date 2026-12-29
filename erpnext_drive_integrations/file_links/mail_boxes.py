@@ -9,7 +9,10 @@ for who has the mailbox it arrived in, for every mailbox, and for whom it was se
   (`custom_hr/mailbox_access.py`).
 * **An address becomes mailboxes** right after the mail: the account with this address or second address, everybody on a
   mailing list, or the mailbox that takes a domain's unknown addresses. A mailbox made after the mail is never one of them.
-* **What is not known is not guessed** (`Unknown`): nobody is let in by an address alone; the page says to try again.
+* **What is not known is not guessed** (`Unknown`): nobody is let in by an address alone; the page says to try again. So also for an
+  account the mail server names without the moment it was made; the administrators hear of it like of a list that cannot be read.
+* **A quote lets nobody in by the back door.** The mailboxes of whoever mailed the link without being able to open the file are kept in
+  `out`. A reply with the link only in its quoted part does not share the file with them; a link its writer put in does.
 
 The list comes from the mail server through the account-listing login of the mail alerts (`cloud_mail_alerts`); it needs
 the rights to read accounts, mailing lists and domains. Written with AI assistance (Claude).
@@ -31,7 +34,8 @@ FAILED, FAILED_SECONDS = 'failed', 60
 CLOCKS = 60             # two servers' clocks may differ by so much
 LATE = 86400            # an address nobody has: so long it may still become known, for example a list that could not be read
 WAITS_MAX = 1000
-NONE = {'ids': (), 'wait': ()}
+NONE = {'ids': (), 'wait': (), 'out': ()}
+OLD = json.dumps({'ids': [], 'wait': [['', 0, None]]})      # from before the rule: `who_opens.settle_old` has not run yet
 ASK = (('x:Account/get', {'properties': ['id', '@type', 'name', 'emailAddress', 'memberGroupIds', 'domainId', 'aliases', 'createdAt']}),
        ('x:MailingList/get', {'properties': ['id', 'name', 'domainId', 'aliases', 'recipients']}),
        ('x:Domain/get', {'properties': ['id', 'name', 'aliases', 'catchAllAddress']}))
@@ -68,6 +72,7 @@ class Directory:
 
     def __init__(self, accounts, lists, domains):
         self.complete = lists is not None and domains is not None
+        self.unborn, self.unborn_ids = set(), set()     # accounts without the moment they were made
         self.born, self.logins, self.by_id, self.members = {}, {}, {}, {}
         self.addresses, self.lists, self.others, self.shared = {}, {}, {}, set()
         named = {}
@@ -82,6 +87,9 @@ class Directory:
         for row in accounts:
             born = _born(row)
             if born is None or not row.get('id'):
+                self.complete = False
+                self.unborn |= {_low(row.get('name')), *self._addresses(row, named)} - {''}
+                self.unborn_ids.add(row.get('id'))
                 continue
             key = f"{row['id']}@{born}"
             self.born[key], self.by_id[row['id']] = born, key
@@ -108,62 +116,86 @@ class Directory:
         """Whether this is a shared mailbox, and not the account of a person or a program."""
         return _low(login) in self.shared
 
-    def boxes(self, address, at, seen=()):
-        """The mailboxes a mail to this address reached at that moment."""
+    def boxes(self, address, at, seen=(), missed=None):
+        """The mailboxes a mail to this address reached at that moment. `missed` gets the addresses whose account is not known well enough."""
         address = _low(address)
         name, _, domain = address.partition('@')
         plain = f"{name.partition('+')[0]}@{domain}"
         if plain in seen or len(seen) > 5:
             return set()
         for one in dict.fromkeys((address, plain)):
+            if one in self.unborn:
+                if missed is not None:
+                    missed.append(one)
+                return set()
             if one in self.addresses:
                 return {key for key in self.addresses[one] if self.born[key] <= at + CLOCKS}
             if one in self.lists:
-                return set().union(*(self.boxes(each, at, (*seen, plain)) for each in self.lists[one]))
+                return set().union(*(self.boxes(each, at, (*seen, plain), missed) for each in self.lists[one]))
         catch = self.others.get(domain)
-        return self.boxes(catch, at, (*seen, plain)) if catch else set()
+        return self.boxes(catch, at, (*seen, plain), missed) if catch else set()
 
     def of_login(self, login):
         """The mailboxes a mail login has now: its own and the shared ones it is a member of."""
         own = self.logins.get(_low(login)) or set()
         return own | {self.by_id[g] for key in own for g in self.members[key] if g in self.by_id} if len(own) == 1 else set()
 
+    def unsure(self, login):
+        """Whether this login may have a mailbox that is not known well enough."""
+        login = _low(login)
+        return login in self.unborn or any(g in self.unborn_ids for key in self.logins.get(login) or () for g in self.members[key])
+
 
 # ---------- what is kept with a file ----------
 
 def fresh(addresses, at):
-    """The text kept with a mail or a file: `ids`, its mailboxes; `wait`: [address, when, by whom], not looked up yet. `by`
-    is the mail account that sent it on, None when nobody needs to be asked."""
+    """The text kept with a mail or a file: `ids`, its mailboxes; `wait`: [address, when, by whom, whether the link stood only in a
+    quote], not looked up yet; `out`: the mailboxes a quote does not let in. `by` is the mail account that sent it on, None when
+    nobody needs to be asked."""
     return json.dumps({'ids': [], 'wait': [[a, int(at), None] for a in addresses][:WAITS_MAX]})
 
 
 def read(text):
     try:
         found = json.loads(text or '{}')
-        return {'ids': list(found.get('ids') or []), 'wait': [list(w) for w in found.get('wait') or [] if len(w) == 3]}
+        return {'ids': list(found.get('ids') or []), 'wait': [[*w, False][:4] for w in found.get('wait') or [] if len(w) in (3, 4)],
+                'out': list(found.get('out') or [])}
     except (ValueError, TypeError, AttributeError):
-        return {'ids': [], 'wait': []}
+        return {'ids': [], 'wait': [], 'out': []}
 
 
 def settled(kept, first, directory, may, now):
     """`kept` with what can be looked up now. `first`: the same of the mail itself, for a file. `may(account)`: the mailboxes
     of the account that sent it on: only who could open the file shares it."""
-    ids, wait = set(kept['ids']), []
-    for address, at, by in kept['wait']:
+    ids, wait, out, doubt = set(kept['ids']), [], set(kept['out']), set()
+    for address, at, by, quoted in kept['wait']:
+        if not address:                 # `OLD`
+            wait.append([address, at, by, quoted])
+            continue
+        theirs, missed = set(), []
+        found = directory.boxes(address, at, missed=missed)
         if by is not None:
             try:
-                if not may(by) & {*ids, *first['ids']}:
-                    if not (first['wait'] or wait) or now - at > LATE:
-                        continue
-                    raise Unknown
+                theirs = may(by)
+                if not theirs & {*ids, *first['ids']}:
+                    if directory.unsure(by) or ((first['wait'] or wait) and now - at <= LATE):
+                        raise Unknown
+                    out |= theirs
+                    continue
             except Unknown:
-                wait.append([address, at, by])
+                wait.append([address, at, by, quoted])
+                doubt |= theirs or directory.of_login(by)       # a quote after it waits for these
                 continue
-        found = directory.boxes(address, at)
+        wait += [[one, at, None, quoted] for one in missed]     # only this one: a list is taken as it was
+        if not found and not missed and not (directory.complete and now - at > LATE):
+            wait.append([address, at, None, quoted])
+        if quoted:
+            found -= out - ids
+            if found & doubt - ids:
+                wait.append([address, at, None, True])
+                found -= doubt - ids
         ids |= found
-        if not found and not (directory.complete and now - at > LATE):
-            wait.append([address, at, None])
-    return {'ids': sorted(ids), 'wait': wait}
+    return {'ids': sorted(ids), 'wait': wait, 'out': sorted(out)}
 
 
 # ---------- asking ----------
@@ -248,14 +280,16 @@ class Person:
     """The mailboxes a person has now, looked up once and only when they are needed."""
 
     def __init__(self, user):
-        self.user, self.own, self.lent = user, None, None
+        self.user, self.own, self.lent, self.login = user, None, None, ''
 
     def has(self, mail, file):
         """Whether they have one of the mailboxes in the two kept texts: the mail's, and the file's own (it was sent on to them)."""
         if self.own is None:
-            login = login_of(self.user)
-            self.own = directory().of_login(login) if login else set()
+            self.login = login_of(self.user)
+            self.own = directory().of_login(self.login) if self.login else set()
         if not self.own:
+            if self.login and directory().unsure(self.login):
+                raise Unknown
             return False
         found, now = directory(), int(time.time())
         first = settled(read(mail), NONE, found, lambda by: set(), now)
@@ -267,6 +301,7 @@ class Person:
             self.lent = _lent(found, self.own)
         if self.lent & theirs:
             return True
-        if (first['wait'] or then['wait']) and not found.complete:
-            raise Unknown       # it may have come through a list we could not read
+        waits = [*first['wait'], *then['wait']]
+        if (waits and not found.complete) or any(not one[0] for one in waits) or found.unsure(self.login):
+            raise Unknown       # it may have come through a list or an account we could not read, or it is from before the rule
         return False

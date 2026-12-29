@@ -130,6 +130,32 @@ class Configuration(unittest.TestCase):
         self.assertEqual(asyncio.run(registered['check_event_allowed'](event('m.room.encryption'), {})), (False, None))
         self.assertEqual(asyncio.run(registered['check_event_allowed'](event('m.room.message'), {})), (True, None))
 
+    def test_files_sent_straight_to_the_chat_server_are_refused_only_when_the_setting_says_so(self):
+        import asyncio
+        self.assertEqual(INPUTS['CI_CHAT_CONFIGURE_DIRECT_FILES'], {'kind': 'setting', 'default': 'on'})
+        off = configure.homeserver(configure.settings({**ENV, 'DIRECT_FILES': 'Off'}))['modules'][0]['config']
+        self.assertIs(off['files_only_in_drive'], True)
+        with self.assertRaises(ValueError):
+            configure.settings({**ENV, 'DIRECT_FILES': 'maybe'})
+        module = types.ModuleType('company_rules')
+        exec(compile(configure.COMPANY_RULES, 'company_rules.py', 'exec'), module.__dict__)
+
+        def allowed(config, kind, content):
+            registered = {}
+            module.CompanyRules(config, types.SimpleNamespace(register_third_party_rules_callbacks=lambda **kw: registered.update(kw),
+                                                              register_spam_checker_callbacks=lambda **kw: None))
+            return asyncio.run(registered['check_event_allowed'](types.SimpleNamespace(type=kind, content=content), {}))[0]
+        link = {'msgtype': 'm.text', 'body': 'plan.pdf (1 KB)', 'com.unformat.file_link': {'link': 'FL-0001'}}
+        file = {'msgtype': 'm.file', 'body': 'plan.pdf', 'url': 'mxc://x/y'}
+        for kind, content, good in (('m.room.message', link, True), ('m.room.message', {'msgtype': 'm.text', 'body': 'hello'}, True),
+                                    ('m.room.avatar', {'url': 'mxc://x/y'}, True), ('m.room.member', {'avatar_url': 'mxc://x/y'}, True),
+                                    ('m.room.message', file, False), ('m.room.message', {'msgtype': 'm.image', 'file': {}}, False),
+                                    ('m.room.message', {'msgtype': 'm.text', 'body': 'x', 'url': 'mxc://x/y'}, False),
+                                    ('m.room.message', {'msgtype': 'm.text', 'body': '* x', 'm.new_content': file}, False),
+                                    ('m.sticker', {'url': 'mxc://x/y'}, False)):
+            self.assertIs(allowed({'files_only_in_drive': True}, kind, content), good, (kind, content))
+            self.assertIs(allowed({}, kind, content), True, 'as before without the setting')
+
     def test_the_business_system_has_a_bot_and_needs_no_admin_right(self):
         bridge = configure.bridge(self.values)
         self.assertEqual(self.synapse['app_service_config_files'], ['/config/bridge.yaml'])
@@ -204,7 +230,7 @@ class Configuration(unittest.TestCase):
         hooks = (ROOT / 'erpnext_drive_integrations/portal/hooks.py').read_text()
         self.assertIn("{'from_route':'/chat-signed-in','to_route':'chat_signed_in'}", hooks)
         nginx = (ROOT / 'deployment/erp/frappe.conf.template').read_text()
-        block = nginx[nginx.index('location ~ ^/((mail|chat)-signed-in|received-file|'):]   # exact names: the regular expression ends in $
+        block = nginx[nginx.index('location ~ ^/((mail|chat)-signed-in|received-file)$'):]   # exact names: the regular expression ends in $
         self.assertIn('access_log off;', block[:block.index('}')])
 
     def test_both_sides_share_one_value_and_name_each_other(self):

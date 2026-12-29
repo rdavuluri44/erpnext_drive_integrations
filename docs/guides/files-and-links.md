@@ -6,8 +6,8 @@ One home for files and the links that replace copies (owner, 4 December 2026; P1
 (P182), the Drive file functions under it (P181), a file sent in chat kept in Drive with a link only the room
 opens (P181, P73, P106), and a project's Drive space for the phone app (P74); a file in a mail as a link,
 documents mailed from the ERP carrying links, files attached to ERP records kept in Drive, and the full copy by
-mail for a legal reason (P17, P20). **Planned, not built:** the chat server refusing other upload routes, the
-computer chat's upload to Drive, Telegram, the screens in the Desk and the phone app, the locked sent version,
+mail for a legal reason (P17, P20). Built 29 December 2026: the computer chat sends its files to Drive, and the chat
+server can refuse other uploads (off). **Planned, not built:** Telegram, the screens in the Desk and the phone app, the locked sent version,
 incoming mail attachments through Paperless, moving existing ERP attachments to Drive. Each
 part below says which it is.
 
@@ -109,10 +109,57 @@ part below says which it is.
    small preview made by Drive.
 5. The sender (or the admin) sees who opened it (`record`) and may withdraw the link (`revoke`).
 
+**Built: the same in Chat on a computer** (Desk, thin client, Windows client). A person attaches, drops, pastes or records as before, with the
+same progress bar and Cancel. The Desk's page sends the file; the chat shows a picture, a file's name and size, or a voice message to play,
+and opens it from Drive. No address is shown on the computer. The message carries one for apps that do not draw files yet: the phone app shows
+its text, address included. Where the feature is off, or somebody of another server is in the chat, a file goes to the chat server as before.
+
+**File cards in Chat on a computer** (owner, 29 December 2026: "if you can make the link look like a thumbnail of the file"; Chat's side is built,
+it is joined together with the business system's calls `cards` and `picture`). A file in a chat shows its small picture or an icon for its kind, with
+its name and size.
+- When a chat is opened, Chat asks for the files shown, up to 50 in one call, and again at every opening. The name and size are the business
+  system's, no longer the sender's word.
+- A picture is asked for only when the business system says there is one, one after the other, and only while the card is on the screen. The same
+  file in two places is asked for once. A busy server is asked again up to 8 times, after the
+  other files waiting; then the icon stays.
+- A file the person may not open shows the reason under it and no picture. When it could not be found out, no refusal is shown; Chat asks again after
+  15 seconds and after one minute.
+- A file without a picture (a sensitive one, for example) shows the icon to its sender too.
+- Pictures are in the page's memory only, at most 200. They are dropped at sign-out, and a file's own when the person may no longer open it.
+- Without an answer the card shows the name and size from the message, with the plain icon; opening works as before. A voice message has no card.
+
+**Built: a chat the business system is not in,** such as a chat between two people. The app names the people of the chat (`people`), and
+only they and the sender open the file, by their accounts, wherever its message goes. The business system cannot check the names against the
+chat: who shares decides with whom, as with a mail. The file is kept in "Chat files" under `Between people/<year-month>/`. Somebody without an
+active account is left out; alone in a chat, or when nobody is left, only the sender opens it.
+**Not as agreed on 4 December 2026** ("only the people in the room open its files"): here somebody who joins later does not open older files,
+and somebody who leaves still does, because the business system cannot ask who is in the chat.
+What the file is and who may open it is content of a private chat: the lists of links and their records show an administrator only that somebody
+sent a file in a private chat, and when; not its name, size or fingerprint. The sender sees them and who opened it. The Error Log holds neither
+the file's name or place nor the chat or its people, for any file sent in chat.
+
+**The business system leaves a room it was in:** the files sent there open for nobody (`room_unknown`) until it is back. A file sent meanwhile
+goes to the people in the room by name, as above, and stays bound to them.
+
+**The end of a file in chat:** `chat_link_days`, 30 days as every link (4 December 2026). 0 = no end, also for the files sent before, those that
+had already ended included; withdrawn ones stay withdrawn. When a number is set again, a file sent before 0 ends on its first date, and one
+sent while it was 0 has no end. The line "valid for 30 days" in a message already sent does not change; the computer does not show it.
+
+**When something is down:** a file is sent or it is not. Without a word for two minutes the sending ends and Element says that it failed; a
+voice message stays to be sent again. A repeat may leave the first copy in Drive, unused.
+
+**Built: the scan.** An uploaded file is checked for viruses before it is kept: infected (`infected`) or not checked (`not_scanned`) is refused.
+Two files at once are scanned in one server process, those of chats and of mails being written together; others wait 20 seconds. So a scanner
+that hangs (45 seconds each) does not hold every request.
+
+**The same file in a chat and in a mail** is kept once in Drive, with a link for each. They have nothing to do with each other: withdrawing or
+ending one leaves the other, and `chat_link_days` counts for chat only. When the file is changed in Drive afterwards, a mail's link still gives
+the version that was sent; the chat says that the file was changed.
+
 **Exceptions (built):**
 - A person who is not in the room (never joined, only invited, left, removed) neither sends into it nor opens its
   files, also not with the address. Someone who leaves a room loses its files from that moment.
-- A chat between two people, or any room the bot is not in: files cannot be sent there (`room_unknown`).
+- A chat the bot is not in, and the app names nobody: files cannot be sent there (`room_unknown`).
 - The link ended or was withdrawn, or the file was changed, moved or deleted in Drive: refused, and the refusal
   is on the download record.
 - A deleted chat message leaves the file in Drive; so does an ended link.
@@ -190,7 +237,29 @@ list and a note; it is recorded (Full Copy Record). See the SOP.
 - **Files that are still on the ERP's disk** stay attached to a mail: record types not on the list, attachments
   from before, a field's own file, a file attached before the record was first saved.
 - **By hand.** A person who may read a file can download it and attach it to any mail.
-- **Other links.** Drive's own public links, and Frappe's public files, are not switched off by this work.
+- **Other links.** Drive's own public links are off (below), but one made before still opens. Frappe's public files are not
+  switched off: see "Files anybody can open in the ERP" below.
+
+**Drive's own public links are off (built 29 December 2026; not yet on the test site).** Such a link opened for whoever had it,
+without our page, its code and its record.
+- **Nobody can make one,** the administrator included, in the browser, with Drive's programs or with a call of one's own. In the
+  sharing panel the part "Public links" is gone, and so is "Shared via link" on the Shares page.
+- **What stays:** sharing with colleagues inside Drive, "Copy permanent link" (it opens only for somebody who may see the file),
+  the office editor's way to the files, and our own link page, which reads the file with the store's account.
+- **To send a file outside,** use our own link (the workflow at the top).
+- **Links made before still open,** and their maker no longer sees them listed in the browser. How many there are:
+  `python3 integrations/drive/count_links.py <Drive's data folder>` on the server prints numbers only. **Proposal, not built,
+  the owner decides:** count first; when there are any, close them at Drive's front door, for everybody and without deleting
+  anything: `/s/`, `/dav/public-files/`, `/remote.php/dav/public-files/`, and every address with a `public-token` in it or in the
+  request's headers. Taking that rule away opens them again. The other way is to leave them until their makers delete them.
+- **Back on:** the setting `CI_DRIVE_OCIS_OCIS_ENABLE_PUBLIC_SHARING` = `"true"`, render, restart Drive and then the editor
+  bridge ([SOP](../sop/editor-bridge-after-drive-restart.md)). Nothing is lost meanwhile.
+
+**Files anybody can open in the ERP (Frappe, no change made; listed 29 December 2026 from the versions we pin).** A file whose
+"Private" is not ticked lies under `/files/` and opens without a sign-in for whoever has its address. The upload window ticks
+"Private" by itself, except for files added to these records: Item, User, Communication, Email Account, Letter Head, Web Page.
+Anybody may also take the tick away. Our own code makes no public file. Frappe has a switch for the tick, "Only allow System
+Managers to upload public files" (System Settings); it is not set by us.
 
 **Planned, not built:**
 1. A file received in mail, ERP or Telegram is saved to Drive; documents are processed by Paperless (a picture
@@ -198,7 +267,9 @@ list and a note; it is recorded (Full Copy Record). See the SOP.
 2. Sending a file on to someone outside creates a link per recipient on our page, with the validity line under
    it (built for a file in a project's space, `make`, and for the recipients of a mail, `mail_links`; planned
    from chat to someone outside).
-3. The chat server refuses a file uploaded to it directly, and the computer chat uploads to Drive.
+3. The chat server's refusal of a file uploaded to it directly is built and off (`CI_CHAT_CONFIGURE_DIRECT_FILES`, `on`). Switched to `off`
+   it stops files from any app that still uploads there: today only an app that is not ours, and a chat with people of another server. The
+   phone app, the bot and the Telegram bridge send no files through the chat server. Pictures of people and rooms stay.
 4. The send record and the locked sent version stay for the keeping period after the link ends.
 
 Planned exceptions: without signal a file waits encrypted on the phone for at most one day (the phone app).
@@ -219,7 +290,7 @@ Planned exceptions: without signal a file waits encrypted on the phone for at mo
 | Files attached to ERP records live in Drive; the record keeps a pointer | owner (P20) | built for the record types in `erp_record_types` (the list starts empty); existing attachments are not moved |
 | ERP files sit in one company space that only the store's account reaches, in `<record type>/<record>/`; they are read only through the ERP record's permission | agent default, 5 December | built |
 | A file changed in Drive after it was attached is not handed over | agent default, 5 December | built |
-| Chat files only in Drive; other upload routes refused | owner; refusal: agent proposal, owner "go" | built on the business system's side (`chat_link`, `chat_upload`); the chat server's refusal of other uploads is planned |
+| Chat files only in Drive; other upload routes refused | owner; refusal: agent proposal, owner "go" | built on the business system's side (`chat_link`, `chat_upload`); the chat server's refusal of other uploads is built, off |
 | Only the people in the room open its files; deleting a message does not delete the file | agent proposal, owner "go" | built: an inside link, checked against the room at every opening |
 | A room's files are kept in its project's Drive space; rooms without a project use a company chat folder arranged by space and room | agent proposal, owner "go"; the folder names: agent default, 5 December | built (`inside_rules.chat_home`) |
 | A file sent in chat needs no maker role: a place in the room, and for a file from Drive the right to read it | agent default, 5 December | built |
@@ -242,7 +313,7 @@ Planned exceptions: without signal a file waits encrypted on the phone for at mo
 | An ordinary file: no code for the first browser that downloads it, a code for every other. Only a download counts, not opening the page | owner, 29 December 2026 ("lighter plan instead of a code for every file") | built, for a link made for one mail address; older links keep their rule |
 | That code may go to a colleague of the recipient at the same mail domain, never at a public mail provider (`public_mail_domains`) | owner, 29 December 2026, as part of the lighter plan; exactly the same domain: agent default | built |
 | A sensitive file's code goes to the recipient's own address only, also when a colleague asks | agent proposal, 29 December (OWNER-AGENT) | built |
-| Our own people, signed in, open an ordinary file behind an outside recipient's link without a code and without using it up | owner (staff sign in, no code); the rest: agent default, 29 December | built. A colleague who is not signed in in that browser counts as an outsider |
+| One of our own people who is signed in and may open the file opens it behind an outside recipient's link without a code and without using it up. May open it: who sent it, who has a mailbox the same mail went to, who was sent it on by mail by somebody who could open it | owner, 29 December 2026; it replaces "every signed-in colleague" of the same day | built. Everybody else who is signed in gets `no_access`, never the recipient's turn; without a clear answer whether somebody is signed in, the page asks again and opens nothing. A colleague who is not signed in in that browser counts as an outsider |
 | The browser is remembered by a secret in its own storage, not a cookie: a cookie would bring a signed-in colleague's session along | agent default, 29 December | built |
 | Code valid 10 minutes, 5 tries, then the link locks for good | agent proposal, owner "go"; the lock for good: agent default, 5 December | built |
 | One link per recipient | agent proposal, owner "go" | built |
@@ -250,6 +321,7 @@ Planned exceptions: without signal a file waits encrypted on the phone for at mo
 | The proof is the SHA-256 and size when the link was made, checked before every download; a changed file is refused; "always the latest" is the maker's choice per link, off by default | agent default, 5 December | built |
 | The download record is written once and never changed or deleted | owner (the send record nobody can edit) | built |
 | The file passes through the business system; Drive's address and token never reach the visitor; Drive's own public links and their passwords are not used | agent default, 5 December | built |
+| Drive's own public links are off, for everybody and every program; sharing with colleagues stays. Replaces "all Drive users may make them" (P127, 30 November) | owner, 29 December 2026 ("build all five") | built, `OCIS_ENABLE_PUBLIC_SHARING`; links made before still open, see the proposal above |
 | The secret is in the address's fragment and kept only as a keyed hash | agent default, 5 December | built |
 | Who may make links is a list of roles (default: admin, HR Head, Accounts Manager), and only for a file the person may read | agent default, 5 December | built |
 | Locked sent version kept 7 years | agent proposal, owner "go", 4 December 2026 | built 29 December 2026 without a second copy, see "The sent version" |
@@ -307,8 +379,9 @@ something changed there, and only if it holds files that were sent (0.2 to 0.4 s
 | The sent version: Drive's history, and copies of deleted files | `erpnext_drive_integrations/file_links/sent_files.py`, `drive_history.py` |
 | Records | **File Link**, **File Link Event** (the download record), **File Link Settings**, **Drive Attachment** (the pointer), **Full Copy Record**, **Sent File**, **Sent File Rescue** |
 | Routes | `deployment/config/proxy/cloud-native-clients.yaml` (`cloud-native-file-link-*`) |
-| Tests | `tests/test_file_links.py`, `tests/test_sent_files.py`, `tests/test_chat_files.py`, `tests/test_mail_erp_links.py` |
-| Upstream register | DRIVE-7b, DRIVE-7c, CHAT-13, FRAPPE-14, FRAPPE-37, FRAPPE-38, FRAPPE-39 in `docs/upstream-customizations.md` |
+| Tests | `tests/test_file_links.py`, `tests/test_sent_files.py`, `tests/test_chat_files.py`, `tests/test_files_chat_and_mail.py`, `tests/test_mail_erp_links.py` |
+| Drive's own public links off | `deployment/stacks/drive.compose.json`, checked by `check_drive_links` in `tools/prepare_runtime.py`; trial `integrations/drive/links_trial.py` |
+| Upstream register | DRIVE-7b, DRIVE-7c, DRIVE-11, CHAT-13, FRAPPE-14, FRAPPE-37, FRAPPE-38, FRAPPE-39 in `docs/upstream-customizations.md` |
 | Module README | `erpnext_drive_integrations/file_links/README.md` |
 
 **Calls.** Signed in (`erpnext_drive_integrations.file_links.api`): `make` (POST, with a request ID), `mine`
@@ -331,7 +404,8 @@ calls (answered as `{ok: false, code, message}`): `not_available`, `rate_limited
 `link_revoked`, `link_locked`, `download_limit`, `code_needed`, `code_expired`, `wrong_code`, `code_not_needed`,
 `address_not_allowed`, `mail_failed`, `file_changed`, `file_gone`, `file_too_large`, `drive_unavailable`. A project's space and files in
 chat, besides the signed-in ones: `room_invalid`, `room_unknown`, `not_a_member`, `no_chat_name`,
-`chat_unavailable`, `file_needed`, `file_empty`, `name_invalid`, `type_refused`, `not_an_image`, `not_found`,
+`chat_unavailable`, `file_needed`, `file_empty`, `name_invalid`, `type_refused`, `infected`, `not_scanned`,
+`not_an_image`, `not_found`,
 `part_invalid` and `file_changed` (`fetch` in parts), `log_unavailable` (`fetch`: the Access Log could not be
 written; the app tries again); and
 `chat_file` answers `link_ended`, `link_revoked`, `file_changed`, `file_gone`, `file_too_large` and
@@ -339,6 +413,9 @@ written; the app tries again); and
 records, besides those of the signed-in calls: `recipients_needed`, `too_many_recipients`, `too_many_files`,
 `sensitive_bcc`, `legal_copy_not_set_up`, `legal_reason_needed`, `legal_note_needed`, `legal_copy_inside`,
 `record_type_not_listed`, `record_not_found`, `file_needed`.
+
+**Stack setting:** `CI_DRIVE_OCIS_OCIS_ENABLE_PUBLIC_SHARING`, default `"false"`, `"true"` or `"false"`; the owner decides, the
+admin sets it in the private profile. Drive reads it at its start.
 
 **Settings** (File Link Settings; the admin, except where it says owner):
 
@@ -358,6 +435,9 @@ records, besides those of the signed-in calls: `recipients_needed`, `too_many_re
 | `links_per_person_day` | 50 | 1 to 1000 | admin |
 | `max_file_mb` | 100 | 1 to 2000 | admin |
 | `fetches_per_person_hour` | 120 | 10 to 2000 | admin |
+| `previews_per_person_hour` | 600 | 10 to 10000 | admin |
+| `chat_link_days` | 30 | 0 (no end) to 3650 | admin |
+| `card_picture_sensitive`, `card_picture_source_mb`, `card_picture_days`, `cards_per_person_hour`, `card_ids_per_person_hour` | see "File cards" in section 7 | | admin |
 | `chat_files_per_person_day` | 200 | 1 to 5000 | admin |
 | `chat_upload_mb` | 25 | 1 to 500 | admin |
 | `part_file_mb` | 1000 | 1 to 10000 | admin |
@@ -403,15 +483,15 @@ records, besides those of the signed-in calls: `recipients_needed`, `too_many_re
 
 Open: Paperless's second copy, the "This is a document" tick, and the folder and permission rules for mail, ERP and Telegram (P181).
 
-Open: the chat server still takes a file uploaded to it directly, and the computer chat has no upload to Drive yet (P181).
+Open: when the chat server starts to refuse direct uploads (P181).
 
-Open: a file sent in a chat between two people, or in any room the bot is not in, is refused; whether such rooms get files is not decided (P181).
+Open: the phone app shows the text of a file's message, with its address, until it draws files itself (P73).
 
 Open: an upload through the business system is one request and cannot be resumed; whether the phone uploads to Drive itself and the business system then links the file is not decided (P74).
 
 Open: Drive accepting the app's own sign-in token, and a person's own files with their quota, are set in the Drive stack and are not built (P74, P86).
 
-Open: whether a link in chat should outlive `link_days` (the file stays in Drive, the link in the message stops opening) (P181).
+Open: how long a file in chat opens there (`chat_link_days`); the file stays in Drive (P181).
 
 The pinned oCIS cannot lock one version of a file. So the sent version is found again by its SHA-256 in Drive's history, or copied when the file is deleted (section 4, "The sent version").
 
@@ -550,8 +630,8 @@ signed in and has the link"): the sender, who has now a mailbox it was sent to, 
 The link alone, for example pasted in a chat, opens nothing (`no_access`). The right begins when the mail server asks for the links, so a mail
 that never left gives nobody one. One function answers for every file that travels by mail, `who_opens.may_open`; the rules are in
 [files in mails](files-in-mail.md). While the mail server cannot say who has which mailbox, only the sender opens it, and the others get
-`mailbox_unknown`: "We can't check your mailbox right now. Try again in a few minutes." The links of outside recipients and the files in
-Chat keep their own rules.
+`mailbox_unknown`: "We can't check your mailbox right now. Try again in a few minutes." An outside recipient's link asks
+the same of a colleague who is signed in (section 4). Files in Chat keep their own rule.
 
 **A link of ours inside the text** (`/received-file?id=...`, a file that came in by mail and opens only for our own people).
 When somebody outside is among the recipients:
@@ -734,19 +814,130 @@ these files, and is not older than `mail_file_send_hours`; else `full_copy_refus
 
 A person's mail login, when it is not their address: private site config `cloud_mail_logins` (`{user: login}`).
 
-### Proposal, not built: how the link looks to a colleague (owner's wish, 29 December 2026; waits for the owner's word)
+### File cards: how a link looks to our own people
 
-A colleague sees the file itself in the mail: a card with a small picture, the name and the size.
+**State:** the calls and the cards in Mail and Chat are built and tested without a site; the phone app's cards are not joined yet (owner, 29 December 2026: "a link is better for colleagues too. if you can make the link look like a thumbnail of
+the file"; "we can save one duplicate file"). This section is the contract for Mail, Chat and the phone app.
 
-- **The mail holds no picture.** One in the mail would open for anybody and leave the company with a forward. The webmail draws the card when
-  a signed-in person reads the mail; the phone app the same.
-- **How a client knows the link:** by its address `/received-file?id=...` in the text. It asks the business system about all of a mail's
-  links in one call; the answer gives name, size and kind only for files this person may open now, by the same check as an opening. For any
-  other link the plain line stays.
-- **The picture comes from one signed-in call** `picture(id)`, about 256 pixels wide, with the same check. A photo: Drive's own preview, which the pinned
-  Drive makes for png, jpg, gif, tiff, bmp and text only. The first page of a PDF: the business system draws it with the PDF reader it
-  already has (as for outside readers, P409). Everything else, or a picture that cannot be made: the sign of the file's kind.
-- **It is made from the version that was sent,** by its SHA-256, at the first look, and kept on the server beside no name. Looking at a picture counts as
-  no opening. For a file that always asks outsiders for a code (salary, ID proofs) there is only the kind's sign: a first page can show everything.
-- **An outside mail program** shows what it shows today: the plain line with the link. So does ours when the call fails.
-- **To be tried first:** how long the first page of a large drawing takes, and that a damaged PDF harms nothing but its own picture.
+A signed-in colleague sees the file itself: a card with a small picture, the name, the size and the kind. One tap opens it. There is one stored
+file, never a copy for each reader. **The mail holds no picture and no name for the card**: a picture in the mail would open for anybody and leave
+the company with a forward. Any other mail program shows the plain line with the link, and so does ours when the call gives no answer.
+
+`/api/method/erpnext_drive_integrations.file_links.cards.<call>`, signed in, POST, no `request_id` (nothing is written).
+
+**`cards`** takes `files`, a list of up to 50 ids:
+
+| Id | Which file | Where a client finds it |
+|:--|:--|:--|
+| `mail:<id>` | a file in a mail, sent by one of us or taken out of an arriving mail | the address `/received-file?id=<id>` in the mail's text, on our own business system only |
+| `chat:<link>` | a file sent in a chat | the `link` in the chat message |
+| `sent:<file>` | a file the person put into a mail | the ids in the person's own drafts and sent mails |
+
+It answers `{cards: [..]}`, one for each id, in the order asked. One bad id never spoils the others.
+
+    {"id": "mail:..", "may_open": true, "file": "<number>", "name": "Plan.pdf", "size": 482113, "type": "application/pdf",
+     "kind": "pdf", "show": "app", "picture": true, "again": false}
+    {"id": "chat:..", "may_open": false, "code": "link_revoked", "message": "..", "again": false}
+
+| Field | Meaning |
+|:--|:--|
+| `file` | the file's stable number, a keyed hash: the same content has the same number in Mail and Chat, so a client asks for one picture only. A chat file sent as "always the latest" has a number of its own, which changes with each version and is never equal to a sent copy's. It is no secret and opens nothing |
+| `size` | in bytes |
+| `type`, `kind` | what the file **is**, read from its bytes when it was checked for viruses, not from its name. When the two do not agree, the bytes count. Only for a file from before these cards do they come from the name, and `show` is then `computer`. `kind` is for the icon: `picture`, `pdf`, `document`, `sheet`, `slides`, `drawing`, `archive`, `sound`, `video`, `other` |
+| `show` | how a phone can show the file: `app` (the app itself: JPEG, PNG, WebP, GIF, PDF, plain text), `preview` (a PDF made by the server; **nothing answers this today**), `computer` (only there: Excel, Word, slides, drawings and the rest). The server decides, so an app needs no list of its own. An unknown word counts as `computer` |
+| `picture` | whether `picture` may be asked for. `false`: show the icon |
+| `may_open` | whether this person may open the file now, by the check of an opening. With `false` there is **no name, size, kind or picture**, only `code` and the agreed `message` |
+| `again` | always there. `true`: not known now, ask again later and show no lasting refusal |
+
+**Every `code` a card can have.** An unknown one counts as `no_access`; a new one is told to the phone side before it is used.
+
+| `code` | Means | `again` |
+|:--|:--|:--|
+| `no_access` | not for this person: another mailbox, somebody else's draft. For `chat:` also when there is no such file: both look the same, so nobody learns from the answer which files a room has | false |
+| `link_not_found` | there is no such file (never for `chat:`), or the id is none | false |
+| `link_ended`, `link_revoked` | its time is over, or it was withdrawn | false |
+| `file_gone` | deleted, nothing left to open | false |
+| `in_archive` | only in the archive | false |
+| `file_unsafe` | refused by the check: a virus, a program, or a program under another name | false |
+| `not_checked` | the check for viruses is still to come | true |
+| `mailbox_unknown`, `chat_unavailable`, `drive_unavailable` | the mail server, the chat server or Drive could not be asked. For `chat:` an id we do not know has the same answer then, so it tells nobody that a file exists | true |
+
+**The bytes of a file.** A browser opens `/received-file?id=`. The webmail and the phone app call, with the app's own sign-in:
+
+| Card | Call |
+|:--|:--|
+| `mail:<id>` | `mail_files.received`, POST, `id` ("For the apps", above) |
+| `chat:<link>` | `file_links.api.chat_file` |
+| `sent:<file>` | `mail_files.open` |
+
+All three answer the file with `X-File-SHA256`, so a client knows that it came whole.
+
+**`picture`** takes `id` and answers a JPEG of at most 256 by 256 pixels, after the same check: status 200, `Content-Type: image/jpeg`,
+`Cache-Control: no-store`. A refusal is `application/json` and **never 200**: `{ok: false, code, message, again}` with 404 (`no_picture`, and whatever ended),
+403 (`no_access`), 429 (`rate_limited`) or 503 (every `again: true`).
+
+| `code` | Means | `again` |
+|:--|:--|:--|
+| `no_picture` | this file has none, or none could be made: show the icon | false |
+| `busy` | the server is making others; ask again after `wait` seconds | true |
+| `rate_limited` | more than `previews_per_person_hour`; ask again after `wait` seconds | true |
+| the codes of `cards` | the right has ended since | as there |
+
+**Rules**
+
+| Rule | Who |
+|:--|:--|
+| Colleagues get a link that looks like the file, also when the mail goes to outsiders as well | owner, 29 December 2026 |
+| The picture follows the right of the file: asked every time, for the card and for the picture | owner's order, 29 December 2026 |
+| **A sensitive file has the icon, no picture** (a payslip's first page shows everything to whoever stands behind the reader). What is sensitive is decided by `sensitive_words`, the one list the links use | proposal, waits for the owner; one setting, `card_picture_sensitive` |
+| Pictures of images and of the first page of a PDF. Excel, Word, slides, drawings and the rest have an icon | with the build |
+| Looking at a card or a picture is no opening and leaves no line in the record | with the build |
+| **`may_open` says what our record knows.** A chat file that was changed or deleted in Drive since shows its card, and the opening may still refuse it: asking Drive for 50 files would take too long. A chat's picture asks Drive for its one file and is refused then | with the build, agreed with the chat side |
+
+**A picture is made without risk to the server**
+
+- From the version that was sent, compared by its SHA-256; for "always the latest", from the version of now.
+- In a process of its own for each picture, which gets the bytes and nothing else: no network, no files, no secrets, limits on time and
+  memory. A damaged or hostile file costs its own picture only.
+- **Two at once on the whole site and one for each person; nobody waits in line.** Whoever comes third gets `busy` at once, so a mail with 50 large
+  PDFs keeps no one else's work waiting. Reading the file out of Drive counts as part of it. A client asks for one picture after the other, only for cards on the screen.
+- A file above `card_picture_source_mb` has no picture (known before it is read).
+- A made picture is kept on the server under a keyed hash, without a name, outside the site's files and its backup, until nobody has looked for
+  `card_picture_days`. It goes within a day after the last record of that content that can be opened. One that has none is remembered as long, so it is tried once; where the maker was stopped for its time or memory, for one day only. **For a chat between people nothing is kept**: the picture is made fresh
+  each time, because a kept one would outlive a withdrawn link.
+
+**In the webmail** (`integrations/mail/overlay/components/cloud-file-cards.tsx`, inside the Desk only)
+
+- The cards stand above the text of the mail, for each link of ours in it. In an answer the files of the quoted mail get none: they stand in that mail.
+- A tap opens the address that stands in the mail, so the same check and the same record hold. No second copy is made.
+- A file the reader may not open has the icon, the name as the mail's own text gives it, and the words of the refusal. A mail marked as phishing has no cards.
+- While something cannot be known (`again`), it asks again each minute, five times. In a window of its own, or without an answer, the plain links do the same.
+- The sender's own sent mail lists its files as attachments, without a small picture of a PDF.
+
+**What a client must do**
+
+- Keep a picture in memory only, never in the browser's storage or the phone's gallery, and drop it at sign-out and when the account changes. The
+  answers carry `Cache-Control: no-store`.
+- One picture for one content: a picture that a client still holds may stand on another card with the same `file`, also in a chat between
+  people, but only when that card itself says `may_open: true`.
+- Without a signal: the plain line with the link, no card from before.
+- Ask `cards` again when the mail or the chat is opened again; never show a card from an earlier answer as still open.
+- Take ids only from addresses on our own business system.
+- Show name and message as plain text, never as HTML.
+
+**Settings** (File Link Settings; administrators)
+
+| Setting | Default | Range | What it does |
+|:--|:--|:--|:--|
+| `card_picture_sensitive` | 0 | 0, 1 | 1: sensitive files have a picture too |
+| `card_picture_source_mb` | 25 | 1 to 100 | the largest file a picture is made of |
+| `card_picture_days` | 30 | 1 to 365 | how long a picture is kept that nobody looked at |
+| `cards_per_person_hour` | 600 | 60 to 6000 | how often one person may ask `cards` in an hour; a call with 50 ids counts once |
+| `card_ids_per_person_hour` | 6000 | 500 to 60000 | how many ids one person may ask for in an hour |
+| `previews_per_person_hour` | 600 | 10 to 10000 | (as today) small pictures one person is shown in an hour, chat and cards together |
+
+**Refusals** of the whole call: `not_available`, `not_signed_in`, `no_access` (not one of our own people), `rate_limited` with `wait`, `files_invalid`
+(no list, or more than 50). Neither the ids nor the names reach the Error Log.
+
+**Not covered:** a file that lies in a mail as a real attachment (an older mail, or one from another mail program) stays an attachment; delivered
+mails are not changed afterwards.

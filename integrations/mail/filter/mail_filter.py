@@ -75,6 +75,7 @@ BEAT_SECONDS = 30
 CARRIED_MAX = 10000
 CARRIED_TRIES = 20              # so often a link that went on is told again when the ERP could not note it
 CODE = re.compile(r'[a-z0-9_]{1,40}')
+FORWARD = re.compile(r'(?i)\s*(?:fwd?|wg|tr|rv)\s*:')
 SWITCHES = ('take_files', 'put_links', 'refuse_files', 'check_inside_links', 'refuse_programs', 'refuse_files_inside', 'inside_mail')
 ATTACHED, ATTACHED_INSIDE = 'attached-files', 'attached-inside Send the file as a link.'     # any mail program shows this sentence
 INSIDE_MAIL = 'internal-mail Write to colleagues in Chat.'
@@ -444,11 +445,11 @@ class Filter:
         except (KeyError, TypeError, ValueError, AttributeError):
             raise Later('finish form') from None
 
-    def notice(self, links, mail, user=''):
+    def notice(self, links, mail, user='', quoted=()):
         """Links to kept files that travel on in this mail: the ERP keeps the file as long as this mail, and
         a colleague who forwards a file shares it."""
         if links:
-            self.remember({'links': links, 'recipients': mail.recipients, 'by': user})
+            self.remember({'links': links, 'recipients': mail.recipients, 'by': user, 'quoted': list(quoted)})
             self.wake.set()
 
     def outside(self, mail):
@@ -496,15 +497,13 @@ class Filter:
         question = {'sender': user, 'from': mail.sender, 'recipients': mail.recipients, 'message_id': message_id(mail)}
         self.inside_mail(mail, dict(question, reference=reference[0] if reference else None), outside)
         no_files = self.no_files(mail, user)
-        found = self.read(mail, 'sent', {'work': 'sent', 'attached': bool(no_files)}, ends, gone)
+        found = self.read(mail, 'sent', {'work': 'sent', 'attached': bool(no_files), 'reply': reply(mail)}, ends, gone)
         self.check_attached(found['attached'], question, mail.header(FULL_COPY), no_files)
-        links = found['links']
         if reference:
             answer = self.erp.good('mail_server.lines', dict(question, reference=reference[0]), LINES_SECONDS)
-            found = self.read(mail, 'sent', self.lines(answer, outside), ends, gone)
+            found = self.read(mail, 'sent', dict(self.lines(answer, outside), reply=reply(mail)), ends, gone)
             if found.get('refused'):
                 raise Refused(found['refused'])
-            links = found['links']
             if found['body'] is not None:
                 have = {key.lower() for key, _ in mail.headers}
                 for name, value in found['headers'].items():
@@ -512,9 +511,9 @@ class Filter:
                     changes.append((b'm', struct.pack('>I', 1) + line) if name.lower().encode() in have else (b'h', line))
                 body = piece(mail, 0, found['body'])
                 changes += [(b'b', body[at:at + 65535]) for at in range(0, len(body), 65535)]
-        if links and outside and mail.header(CHECKED) != ['checked'] and self.on('check_inside_links'):
+        if found['inside'] and outside and mail.header(CHECKED) != ['checked'] and self.on('check_inside_links'):
             raise Refused('inside-link')
-        self.notice(links, mail, user)
+        self.notice(found['links'], mail, user, found['quoted'])
         return changes
 
     def inside_mail(self, mail, question, outside):
@@ -610,6 +609,11 @@ def no_answer():
 
 def message_id(mail):
     return (mail.header('Message-ID') or [''])[0].strip('<> ')[:900]
+
+
+def reply(mail):
+    """Whether this mail answers another one. A forward says so in its subject; one that says it unreadably counts as a reply."""
+    return bool(mail.header('In-Reply-To') or mail.header('References')) and not FORWARD.match((mail.header('Subject') or [''])[0])
 
 
 def size_text(size):

@@ -14,6 +14,7 @@ import os
 import re
 import socket
 import struct
+import threading
 import time
 import unicodedata
 import zipfile
@@ -299,10 +300,15 @@ class Run:
 
 def scan(path, host=None, port=None, timeout=SCAN_SECONDS):
     """(`clean`, ''), (`infected`, the virus's name), (`locked_archive`, the limit) or (`not_scanned`, why). Never raises for the scanner."""
+    with open(path, 'rb') as stream:
+        return scan_stream(stream, host, port, timeout)
+
+
+def scan_stream(stream, host=None, port=None, timeout=SCAN_SECONDS):
+    """The same for an open file, read from where it stands to its end."""
     reply = b''
     try:
-        with socket.create_connection((host or SCANNER_HOST, port or SCANNER_PORT), timeout=timeout) as conn, \
-                open(path, 'rb') as stream:
+        with socket.create_connection((host or SCANNER_HOST, port or SCANNER_PORT), timeout=timeout) as conn:
             try:
                 conn.sendall(b'zINSTREAM\0')
                 while True:
@@ -321,6 +327,21 @@ def scan(path, host=None, port=None, timeout=SCAN_SECONDS):
         if not reply:
             return NOT_SCANNED, type(error).__name__
     return read_answer(reply)
+
+
+SCANNING = threading.BoundedSemaphore(2)
+SCAN_WAIT = 20
+
+
+def in_turn(look):
+    """`look` scans a file our own people send, in chat or in a mail: two at once in one server process, together, so a scanner
+    that hangs does not hold every request. One that waited 20 seconds in vain is `not_scanned`, and the app may ask again."""
+    if not SCANNING.acquire(timeout=SCAN_WAIT):
+        return NOT_SCANNED, 'busy'
+    try:
+        return look()
+    finally:
+        SCANNING.release()
 
 
 def read_answer(reply):

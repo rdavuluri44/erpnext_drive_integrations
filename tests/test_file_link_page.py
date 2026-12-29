@@ -31,7 +31,7 @@ class InABrowser(links.Site):
     def setUp(self):
         super().setUp()
         self.made = links.make(recipient_email=links.RECIPIENT)
-        self.token, self.calls = links.token_of(self.made), []
+        self.token, self.calls, self.signed_in = links.token_of(self.made), [], {'status': 403, 'json': {}}
 
     def row(self):
         return links.base.TABLES[rules.DOCTYPE][self.made['link']]
@@ -48,7 +48,8 @@ class InABrowser(links.Site):
                 return route.fulfill(content_type='text/html', body=PAGE.read_text(encoding='utf-8'))
             method = url.rpartition('.')[2]
             if '.file_links.own_people.' in url:
-                return route.fulfill(status=403, json={})
+                self.calls += ['open_sent'] if method == 'open_sent' else []
+                return route.fulfill(**(self.signed_in if method == 'signed_in' else {'json': {'message': {'ok': False, 'code': 'no_access', 'message': 'Not for you.'}}}))
             if '.file_links.public.' not in url:
                 return route.abort()
             links.visitor(address)
@@ -76,6 +77,16 @@ class InABrowser(links.Site):
             page.get_by_role('button', name='Download').click()
         self.assertEqual(Path(found.value.path()).read_bytes(), links.FILES[(links.SPACE, links.PLAN)])
         self.assertTrue(self.row()['browser_digest'])
+
+    def test_a_signed_in_colleague_never_takes_the_recipients_place(self):
+        for status, body, said, calls in ((200, {'message': {'colleague': True, 'csrf_token': 'x'}}, 'Not for you.', ['look', 'open_sent']),
+                                          (500, {}, 'Something went wrong. Try again in a few minutes.', ['look'])):
+            self.signed_in, self.calls = {'status': status, 'json': body}, []
+            page = self.visit(PERSON)
+            page.get_by_role('button', name='Download').click()
+            page.get_by_text(said).wait_for(timeout=5000)
+            self.assertEqual(self.calls, calls)
+        self.assertEqual((self.row().get('browser_digest'), self.row()['downloads_used']), (None, 0))
 
     def test_a_scanner_that_pressed_does_not_shut_the_person_out(self):
         page = self.visit(SCANNERS[0])

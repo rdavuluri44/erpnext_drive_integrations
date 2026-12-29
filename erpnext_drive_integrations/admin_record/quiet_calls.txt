@@ -556,6 +556,8 @@ erpnext_drive_integrations.file_links.api.details
 erpnext_drive_integrations.file_links.api.mine
 erpnext_drive_integrations.file_links.api.places
 erpnext_drive_integrations.file_links.api.record
+erpnext_drive_integrations.file_links.cards.cards
+erpnext_drive_integrations.file_links.cards.picture
 erpnext_drive_integrations.file_links.erp_files.attachments
 erpnext_drive_integrations.file_links.file_requests.news
 erpnext_drive_integrations.file_links.file_requests.seen

@@ -1800,9 +1800,16 @@ class Kept(Case):
         self.assertEqual(told[-1], ('mail-files-boxes', 'resolved'))
 
     def test_a_request_from_before_the_rule_follows_it_too(self):
-        next(iter(base.TABLES[asks.DOCTYPE].values())).update(boxes=None, boxes_wait=0)
+        from erpnext_drive_integrations.file_links import who_opens
+        row = next(iter(base.TABLES[asks.DOCTYPE].values()))
+        row.update(boxes=None, boxes_wait=0)
         user('new@example.com')
         self.boxes.add('new@example.com')
+        self.assertEqual(kept_files.open_file(self.link, OURS[0]), (None, 'mailbox_unknown'), 'not looked up at an opening')
+        with mock.patch.object(fake, 'get_all', lambda kind, **k: [dict(row)] if kind == asks.DOCTYPE else []), \
+                mock.patch.object(fake.db, 'set_value', lambda kind, name, values, **k: row.update(values), create=True):
+            self.assertEqual(who_opens.settle_old(), 1)
+        mail_arrivals.settle()
         self.assertEqual(kept_files.open_file(self.link, 'new@example.com'), (None, 'not_recipient'))
         kept_files.open_file(self.link, OURS[0])[1].close()
 
@@ -1880,6 +1887,27 @@ class Kept(Case):
                 return page.render()
             except Redirected as error:
                 return error.args[0], fake.flags.redirect_location
+
+    def test_the_page_hands_over_a_colleagues_file_too_and_every_failure_is_a_sentence(self):
+        from erpnext_drive_integrations.file_links import own_people
+        logged = []
+        ident = 'c' * 43
+        for answer, code, status in ((({'file_name': 'Offer.pdf', 'size': 3}, io.BytesIO(b'abc')), None, None),
+                                     ((None, 'no_access'), 'no_access', 403), ((None, 'mailbox_unknown'), 'mailbox_unknown', 503),
+                                     ((None, 'file_changed'), 'link_ended', 404), ((None, 'drive_unavailable'), 'drive_unavailable', 503),
+                                     (type('Busy', (Exception,), {'http_status_code': 429})(ident), 'rate_limited', 429),
+                                     (RuntimeError(ident), 'failed', 503)):
+            opens = mock.Mock(side_effect=answer if isinstance(answer, Exception) else [answer])
+            with mock.patch.object(service, 'feature_on', lambda: True), mock.patch.object(service, 'company_link', lambda token: token == ident), \
+                    mock.patch.object(own_people, 'open_file', opens), \
+                    mock.patch.object(fake, 'log_error', lambda **row: logged.append(row), create=True):
+                shown = self.page(OURS[0], ident)
+            if code:
+                self.assertEqual((shown.code, shown.http_status_code), (code, status))
+            else:
+                self.assertEqual(shown, (b'abc', 'Offer.pdf'))
+        self.assertEqual([row['title'] for row in logged], ['File links: a file could not be handed over'])
+        self.assertNotIn(ident, str(logged))
 
     def test_the_page_hands_the_file_over_itself(self):
         transactions(self)
@@ -2324,7 +2352,7 @@ class Off(Case):
         self.assertEqual(file_requests.finish('x' * 43, 'x' * 43, 'a', '1')['code'], 'not_available')
         self.assertEqual(file_requests.decline('x' * 43, 'x' * 43)['code'], 'not_available')
         self.assertEqual(file_requests.news(), {'ok': False, 'code': 'not_available'})
-        for call in (file_requests.state, file_requests.ask, file_requests.received, file_requests.seen):
+        for call in (file_requests.state, file_requests.ask, file_requests.seen):
             with self.assertRaises(fake.PermissionError):
                 call('a@b.example')
         with mock.patch.object(intake, 'Mailbox', side_effect=AssertionError):

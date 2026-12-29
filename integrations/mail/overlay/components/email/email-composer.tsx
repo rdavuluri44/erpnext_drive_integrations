@@ -2443,8 +2443,18 @@ export function EmailComposer({
       saveDraftRef.current();
       event.preventDefault();
     };
+    // Ours (P198): the Desk leaves by itself because the sign-in is over (lib/cloud-session.ts, keepDrafts).
+    const keep = (event: Event) => {
+      if (isDirtyRef.current && !isSendingRef.current && !closedRef.current && !sentRef.current) {
+        (event as CustomEvent<Promise<unknown>[]>).detail.push(saveDraftRef.current());
+      }
+    };
+    window.addEventListener('cloud:keep', keep);
     window.addEventListener('beforeunload', handleBeforeUnload);
-    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+    return () => {
+      window.removeEventListener('cloud:keep', keep);
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+    };
   }, []);
 
   // The first focus waits a moment for the fields to render. If the user has already

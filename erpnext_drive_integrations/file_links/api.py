@@ -128,28 +128,31 @@ def fetch(project=None, path=None, start=None, version=None):
 
 @frappe.whitelist(methods=['POST'])
 @quiet.call
-def chat_link(room=None, project=None, path=None, always_latest=None, request_id=None):
+def chat_link(room=None, project=None, path=None, always_latest=None, request_id=None, people=None):
     """A file of a project's Drive space, sent in a chat room I am in. Answers {link, state: open, inside: true,
     room, room_name, file_name, size, sha256, type, image, valid_until, valid_text, always_latest, address,
     message}. `message` is the content to post in the room; `address` opens the file for a signed-in person who is
     in the room. Once per request ID. Refusals: not_available, not_signed_in, rate_limited, room_invalid,
     chat_unavailable, no_chat_name, room_unknown, not_a_member, no_access, path_invalid, file_not_found,
     file_too_large, drive_unavailable, request_id_needed, request_id_invalid, request_id_mismatch."""
+    _forget('room', 'people', 'project', 'path')
     from erpnext_drive_integrations.custom_hr import request_log
     service.require_feature()
     service.crash.require_user()
-    content = {'room': room, 'project': project, 'path': path, 'always_latest': always_latest}
-    return request_log.once('file_link_chat_link', request_id, lambda: inside.chat_link(
-        request_id=request_id, **content), content={k: str(v) for k, v in content.items() if v is not None})
+    content = {'room': room, 'project': project, 'path': path, 'always_latest': always_latest, 'people': people}
+    return inside.sent(request_log.once('file_link_chat_link', request_id, lambda: inside.chat_link(
+        request_id=request_id, **content), content={k: str(v) for k, v in content.items() if v is not None}))
 
 
 @frappe.whitelist(methods=['POST'])
 @quiet.call
-def chat_upload(room=None, name=None, always_latest=None, request_id=None):
+def chat_upload(room=None, name=None, always_latest=None, request_id=None, people=None):
     """A file from the phone, sent in a chat room I am in: a multipart request with the file in the part `file`.
     It is kept in the room's folder in Drive and answered as `chat_link`. Once per request ID (the same ID with
     another file is refused). Refusals: those of `chat_link` without the file's own, and file_needed, file_empty,
-    file_too_large, name_invalid, type_refused."""
+    file_too_large, name_invalid, type_refused, infected, not_scanned. `people` (a JSON list of chat names, empty for a chat I am alone in) names
+    who may open the file in a chat the business system is not in, those with an active account; it counts for nothing in a room it is in."""
+    _forget('room', 'people', 'name')
     from erpnext_drive_integrations.custom_hr import request_log
     service.require_feature()
     service.crash.require_user()
@@ -157,8 +160,11 @@ def chat_upload(room=None, name=None, always_latest=None, request_id=None):
     try:
         content = {'room': str(room or ''), 'name': str(name or ''), 'sha256': taken[1], 'size': str(taken[2]),
                    'always_latest': str(always_latest or '')}
-        return request_log.once('file_link_chat_upload', request_id, lambda: inside.chat_upload(
-            room=room, name=name, always_latest=always_latest, request_id=request_id, taken=taken), content=content)
+        if people:
+            content['people'] = str(people)
+        return inside.sent(request_log.once('file_link_chat_upload', request_id, lambda: inside.chat_upload(
+            room=room, name=name, always_latest=always_latest, request_id=request_id, taken=taken, people=people),
+            content=content))
     finally:
         taken[0].close()
 
@@ -177,6 +183,15 @@ def chat_file(link=None, preview=None):
                                       'display_content_as': 'inline'})
         return None
     return _send(answer) if answer.get('file') else answer
+
+
+def _forget(*names):
+    """What a chat file is, its chat and its people never reach a log: they are taken out of the request before anything else runs.
+    Frappe writes a request's values into its Error Log, which no rollback empties."""
+    form = getattr(frappe.local, 'form_dict', None)
+    if isinstance(form, dict):
+        for name in names:
+            form.pop(name, None)
 
 
 def _upload():

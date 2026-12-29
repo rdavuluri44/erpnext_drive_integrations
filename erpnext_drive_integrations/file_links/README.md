@@ -66,6 +66,8 @@ at. This module is the server side of that:
   and the record types Drive Attachment and Full Copy Record. For files in a mail from the webmail and the phone app:
   `mail_files.py` (their calls), `mail_sending.py` (the work and the jobs), `mail_sending_rules.py` (the rules, without
   Frappe), `mail_server.py` (the mail server's question), and the record types Mail File, Mail Sending and Mail Hand Over.
+  File cards: `cards.py` (the two calls), `kinds.py` (what a file is, by its bytes; record type File Kind), `pictures.py`
+  (places, kept pictures) and `picture_child.py` (makes one picture in a process of its own, with limits and a seccomp filter).
 - `erpnext_drive_integrations/www/file_link.*`: the page.
 - `tests/test_file_links.py`, `tests/test_chat_files.py`, `tests/test_mail_erp_links.py`
 - Routes: `deployment/config/proxy/cloud-native-clients.yaml` (`cloud-native-file-link-*`).
@@ -96,7 +98,7 @@ points U4 to U7:
 | `details` (GET) | `project`, `path` | `{project, path, name, size, modified, type, version, image, sensitive, too_large, part_bytes, too_large_for_parts}`. `version` changes when the file does (the app's cache key); `too_large` says `fetch` will refuse the whole file (`max_file_mb`), `too_large_for_parts` that it refuses its parts too (`part_file_mb`); `part_bytes` is the length of one part (`part_mb`). |
 | `fetch` (GET) | `project`, `path`; for one part also `start` (a byte offset) and `version` (from `details`) | the file, as a download (`application/octet-stream`, attachment, `Content-Length`, `X-File-SHA256`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`). With `start`: bytes `start` to the end of the part (`part_bytes` long, shorter at the file's end), with the same headers but `X-Part-SHA256` (the part's) instead of `X-File-SHA256`, and `X-Part-Start`, `X-File-Size`, `X-File-Version`, `X-File-Checksum` (Drive's own checksums of the whole file, `SHA1:... MD5:... ADLER32:...`). The next part starts at `start` + `Content-Length`. See "A large file in parts" below. |
 | `chat_link` (POST) | `room` (the room's Matrix ID, `!...:server`), `project`, `path`, optional `always_latest`, `request_id` | `{link, state: open, inside: true, room, room_name, file_name, size, sha256, type, image, valid_until, valid_text, always_latest, address, message}`. Nothing is copied. Once per request ID. |
-| `chat_upload` (POST, multipart) | `room`, `name` (the file's name), the file in the part `file`, optional `always_latest`, `request_id` | as `chat_link`. The file is kept in the room's folder in Drive first. Once per request ID; the same ID with another file is refused (`request_id_mismatch`). |
+| `chat_upload` (POST, multipart) | `room`, `name` (the file's name), the file in the part `file`, optional `always_latest`, `people` (a JSON list of chat names, for a chat the bot is not in), `request_id` | as `chat_link`. The file is kept in the room's folder in Drive first. Once per request ID; the same ID with another file is refused (`request_id_mismatch`). |
 | `chat_file` (GET) | `link`, optional `preview=1` | the file, as `fetch` answers it; with `preview=1` a 256-pixel picture made by Drive (pictures only, shown inline). |
 
 - **A large file in parts** (P244, #225 need 11, 13 December 2026). A file larger than `max_file_mb` (or any file, over a
@@ -158,7 +160,7 @@ and later. Any other browser needs a one-time code. Only opening the page change
   after a broken download in a private window, or when the browser forgot its storage, the same person needs the code.
 - After `code_tries` wrong codes only the code's way is closed, for good, also for the right code and for new ones. The first browser
   goes on; a stranger who guesses cannot take the file from the recipient. A file that always asks has no first browser: there the link locks.
-- One of our own people who is signed in gets an ordinary file through `own_people.open_sent` (the page asks `own_people.signed_in`
+- One of our own people who is signed in and may open the file (`who_opens.py`; else `no_access`, never the recipient's turn) gets an ordinary one through `own_people.open_sent` (the page asks `own_people.signed_in`
   first). It is on the record with their name, and takes neither the recipient's turn nor one of their downloads.
 
 ### Refusal codes
@@ -173,7 +175,8 @@ and later. Any other browser needs a one-time code. Only opening the page change
   business system's bot is not in the room, for example a chat between two people), `not_a_member` (not in the
   room now: never joined, only invited, left or removed), `no_chat_name` (the account has no chat name),
   `chat_unavailable` (the chat server cannot be asked, or chat is not set up on the site), `file_needed` (no part
-  `file`), `file_empty`, `name_invalid`, `type_refused` (an ending of `chat_refused_types`), `not_an_image` (a
+  `file`), `file_empty`, `name_invalid`, `type_refused` (an ending of `chat_refused_types`), `infected` (the scanner found a virus),
+  `not_scanned` (the scanner did not read it), `not_an_image` (a
   preview of something that is no picture), `not_found` (no such file sent in chat), `part_invalid` (`fetch` with a
   `start` that is no whole number inside the file, or without a `version`), `file_changed` (`fetch` in parts: the
   file changed since `version`), `log_unavailable` (`fetch`: the Access Log could not be written; nothing is handed
@@ -259,7 +262,8 @@ Drive-kept files are then attached in full; a mail client attaches the file itse
 - **Files that are still on the ERP's disk** stay attached to a mail: record types not on the list, attachments
   from before, a field's own file, a file attached before the record was first saved.
 - **By hand.** A person who may read a file can download it and attach it to any mail.
-- **Other links.** Drive's own public links, and Frappe's public files, are not switched off by this work.
+- **Other links.** Drive's own public links are off (register DRIVE-11); one made before still opens. Frappe's public files are
+  not switched off. Both: `docs/guides/files-and-links.md`, section 3.
 
 ### Files in a mail (webmail and phone app; built 29 December 2026, on no server yet)
 
@@ -332,10 +336,18 @@ Settings (Desk, **File Link Settings**, admin; limits checked on save; every cha
 | `links_per_person_day` | 50 | 1 to 1000 | links one person makes in a day |
 | `max_file_mb` | 100 | 1 to 2000 | the largest file a link hands over, in MB (also `fetch` and `chat_file`) |
 | `fetches_per_person_hour` | 120 | 10 to 2000 | files one signed-in person opens through the business system in an hour (`fetch` whole or the opening of a file in parts, `chat_file`) |
+| `previews_per_person_hour` | 600 | 10 to 10000 | small pictures of chat files one person is shown in an hour (`chat_file` with `preview`; counted apart from `fetches_per_person_hour`) |
+| `chat_link_days` | 30 | 0 to 3650 | days a file sent in chat opens there; 0: no end, also for files sent before, while it is 0. The file stays in Drive |
 | `chat_files_per_person_day` | 200 | 1 to 5000 | files one person sends into chat in a day (`chat_link`, `chat_upload`) |
 | `chat_upload_mb` | 25 | 1 to 500 | the largest file uploaded into chat through the business system, in MB. Above 25 the site's own `max_file_size` and the proxy's request size must allow it too |
 | `part_file_mb` | 1000 | 1 to 10000 | the largest file the phone app fetches in parts, in MB (`fetch` with `start`) |
 | `part_mb` | 4 | 1 to 32 | the length of one part, in MB |
+| `previews_per_person_hour` | 600 | 10 to 10000 | small pictures one person is shown in an hour, of chat files and on cards together (counted apart from `fetches_per_person_hour`) |
+| `card_picture_sensitive` | 0 | 0 to 1 | 1: a sensitive file has a small picture on its card; 0: an icon only |
+| `card_picture_source_mb` | 25 | 1 to 100 | the largest file a small picture is made of |
+| `card_picture_days` | 30 | 1 to 365 | days a small picture is kept that nobody looked at |
+| `cards_per_person_hour` | 600 | 60 to 6000 | how often one person may ask `cards` in an hour |
+| `card_ids_per_person_hour` | 6000 | 500 to 60000 | files one person may ask cards for in an hour |
 | `parts_per_person_hour` | 600 | 10 to 10000 | parts one signed-in person fetches in an hour (counted apart from `fetches_per_person_hour`) |
 | `mail_recipients_max` | 20 | 1 to 100 | recipients one mail may send file links to |
 | `mail_files_max` | 10 | 1 to 50 | files one mail may carry as links |
