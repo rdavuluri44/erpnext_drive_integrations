@@ -23,7 +23,9 @@ discussion that led to a decision is not repeated here.
   tests its own address too (Local Network Access); a clearing while the clock is asked is not undone. After the review
   of f0c7f28e4: a parked tab's address outlives a worker restart (a tab it cannot place goes to the sign-out, never to
   the Desk); only the sign-out, the sign-in page and the sign-in service are tried again, any other address goes to the
-  Desk; Get help's question and strip show on our page too.
+  Desk; Get help's question and strip show on our page too. After the review of a6062137f: the sign-in gate's `sign_out`
+  and any `end-session` count as steps of the sign-out; without `signin_hosts` any address outside the Desk goes back to
+  itself.
 - **Swap, accepted** (review of 29 December 2026): on a PC that runs desks the copy can reach that PC's swap, which is
   encrypted with a key that is gone at power-off. "Memory only" means we write no file; every open Desk page on such a PC
   goes to that swap in the same way. A thin client alone has no swap.

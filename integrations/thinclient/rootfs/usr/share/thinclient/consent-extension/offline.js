@@ -167,8 +167,15 @@ const tcOffline = (() => {
     return !!u && u.origin === deskOrigin && u.pathname !== '/login' && !u.pathname.startsWith('/login/');
   };
   const onDesk = (url) => { const u = deskOrigin && typeof url === 'string' ? urlOf(url) : null; return !!u && u.origin === deskOrigin; };
-  // The Desk's sign-out (its finish_logout, Frappe's logout): a load of it that failed never reached the server.
-  const signOut = (url) => { const u = onDesk(url) ? urlOf(url) : null; return !!u && /logout/i.test(u.pathname); };
+  // A step of the sign-out: on the Desk's address its finish_logout, Frappe's logout or the sign-in gate's sign_out
+  // (portal/sso.py finish_logout redirects there); the sign-in service's end-session on any address. A load of one that
+  // failed may have left a session alive.
+  const signOut = (url) => {
+    const u = web(url) ? urlOf(url) : null;
+    if (!u) return false;
+    if (/end-session/i.test(u.pathname)) return true;
+    return u.origin === deskOrigin && /logout|sign_out/i.test(u.pathname);
+  };
   const atLogin = (url) => {
     const u = onDesk(url) ? urlOf(url) : null;
     return !!u && (u.pathname === '/login' || u.pathname.startsWith('/login/'));
@@ -301,7 +308,8 @@ const tcOffline = (() => {
       // The sign-out, the Desk's sign-in page or the sign-in service: the person was leaving; the copy goes first, and
       // the tab goes back to that same address (never to the Desk, which would sign the same person back in). Any
       // other address outside the Desk: the copy goes too, and the tab goes to the Desk.
-      const same = signOut(url) || atLogin(url) || atSignin(url);
+      // without signin_hosts any address outside the Desk may be the sign-in service: the same address too
+      const same = signOut(url) || atLogin(url) || atSignin(url) || (!signinHosts.length && !onDesk(url));
       if (same || !atDesk(url)) clear('left');
       park(e.tabId, same ? url : desk);
       chrome.tabs.update(e.tabId, {url: PAGE}, () => void chrome.runtime.lastError);
@@ -314,7 +322,10 @@ const tcOffline = (() => {
   chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (!msg || typeof msg.type !== 'string' || !msg.type.startsWith('offline-') || sender.id !== chrome.runtime.id || !sender.tab) return;
     if (msg.type === 'offline-page-hello') {
-      if ((sender.url || '').startsWith(PAGE)) { reply({items: items()}); }
+      if ((sender.url || '').startsWith(PAGE)) {
+        restored.then(() => reply({items: items()}));   // a worker that just woke reads the copy back first
+        return true;
+      }
       return;
     }
     let origin = sender.origin || '';

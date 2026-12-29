@@ -394,7 +394,8 @@ class Background(unittest.TestCase):
         # review of 29 December 2026, MUST 1: the sign-out, the sign-in page or another address that failed: the copy
         # goes first, and the tab goes back to that same address, never to the Desk
         for url in (SIGN_OUT, 'https://desk.example.com/api/method/logout', 'https://desk.example.com/login?redirect-to=%2Fdesk',
-                    'https://signin.example.com/if/flow/logout/'):
+                    'https://signin.example.com/if/flow/logout/', 'https://desk.example.com/outpost.goauthentik.io/sign_out',
+                    'https://signin.example.com/application/o/erp/end-session/', 'https://other-signin.example.net/end-session/'):
             out = self.run_steps('await commit(1, DESK)', f'await keep({LINE}, [])', 'S.NET = false',
                                  f"await fail(1, {json.dumps(url)}, 'net::ERR_INTERNET_DISCONNECTED')", "note('c', copy())",
                                  'await advance(4000)', "note('page', await page({type: 'offline-page-hello'}, {url: PAGE}))",
@@ -409,6 +410,19 @@ class Background(unittest.TestCase):
                                "note('c', copy())", 'await advance(2100)', desk=SIGNIN)
         self.assertIsNone(other['notes']['c'])
         self.assertEqual(other['updates'][-1], [1, 'https://desk.example.com/?thinclient=1'])
+        # review of a6062137f: without signin_hosts (the default) any address outside the Desk goes back to itself
+        for url in ('https://files.example.com/x', 'https://signin.example.com/application/o/erp/end-session/'):
+            empty = self.run_steps('await commit(1, DESK)', f'await keep({LINE}, [])',
+                                   f"await fail(1, {json.dumps(url)}, 'net::ERR_INTERNET_DISCONNECTED')",
+                                   "note('c', copy())", 'await advance(2100)')
+            self.assertIsNone(empty['notes']['c'], url)
+            self.assertEqual(empty['updates'][-1], [1, url], url)
+        # the gate's sign_out on the Desk's address is a step of the sign-out, not a page of the Desk
+        gate = self.run_steps('await commit(1, DESK)', f'await keep({LINE}, [])',
+                              "await fail(1, 'https://desk.example.com/outpost.goauthentik.io/sign_out', 'net::ERR_CONNECTION_RESET')",
+                              "note('c', copy())", 'await advance(2100)')
+        self.assertIsNone(gate['notes']['c'])
+        self.assertEqual(gate['updates'][-1], [1, 'https://desk.example.com/outpost.goauthentik.io/sign_out'])
         # where a parked tab goes is kept for a new worker (review of f0c7f28e4, SHOULD 1)
         n = self.notes('await commit(1, DESK)', f"await fail(1, {json.dumps(SIGN_OUT)}, 'net::ERR_INTERNET_DISCONNECTED')",
                        "note('p', session()['tc-offline-parked'])", 'await advance(2100)',
@@ -509,6 +523,11 @@ class Background(unittest.TestCase):
         copy = {'inbox': [{'title': 'a', 'detail': ''}], 'tasks': [], 'user': 'a@example.com', 'at': 49000000}
         n = self.notes("note('h', await hello())", stored={'tc-offline-copy': copy})
         self.assertEqual(n['h'], {'on': False, 'items': {'inbox': [{'title': 'a', 'detail': ''}], 'tasks': []}})
+        # our page's first ask after the worker woke gets the copy read back, not empty lists (review of a6062137f)
+        first = self.run_steps("note('p', await page({type: 'offline-page-hello'}, {url: PAGE}))",
+                               stored={'tc-offline-copy': copy, 'tc-offline-parked': {'1': 'https://desk.example.com/?thinclient=1'}},
+                               tabs={'1': {'id': 1, 'url': 'chrome-extension://ext/offline.html'}})
+        self.assertEqual(first['notes']['p'], {'items': {'inbox': [{'title': 'a', 'detail': ''}], 'tasks': []}})
         for bad in ({**copy, 'user': ''}, {**copy, 'at': 'x'}, {**copy, 'inbox': 'x'}, 'x'):
             self.assertEqual(self.notes("note('h', await hello())", stored={'tc-offline-copy': bad})['h']['items'],
                              {'inbox': [], 'tasks': []}, bad)
