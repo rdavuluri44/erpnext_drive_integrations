@@ -738,8 +738,8 @@ A person's mail login, when it is not their address: private site config `cloud_
 
 ### File cards: how a link looks to our own people
 
-**State:** agreed for building (owner, 29 December 2026: "a link is better for colleagues too. if you can make the link look like a thumbnail of
-the file"; "we can save one duplicate file"). This section is the contract for Mail, Chat and the phone app; the calls are not built yet.
+**State:** the calls and the webmail's cards are built and tested without a site; the ids of Chat (`chat:`) and the phone app's cards are not joined yet (owner, 29 December 2026: "a link is better for colleagues too. if you can make the link look like a thumbnail of
+the file"; "we can save one duplicate file"). This section is the contract for Mail, Chat and the phone app.
 
 A signed-in colleague sees the file itself: a card with a small picture, the name, the size and the kind. One tap opens it. There is one stored
 file, never a copy for each reader. **The mail holds no picture and no name for the card**: a picture in the mail would open for anybody and leave
@@ -827,6 +827,14 @@ All three answer the file with `X-File-SHA256`, so a client knows that it came w
 - A made picture is kept on the server under a keyed hash, without a name, outside the site's files and its backup, until nobody has looked for
   `card_picture_days`. One that could not be made is remembered as long, so it is tried once. **For a chat between people nothing is kept**: the picture is made fresh
   each time, because a kept one would outlive a withdrawn link.
+
+**In the webmail** (`integrations/mail/overlay/components/cloud-file-cards.tsx`, inside the Desk only)
+
+- The cards stand above the text of the mail, for each link of ours in it. In an answer the files of the quoted mail get none: they stand in that mail.
+- A tap opens the address that stands in the mail, so the same check and the same record hold. No second copy is made.
+- A file the reader may not open has the icon, the name as the mail's own text gives it, and the words of the refusal. A mail marked as phishing has no cards.
+- While something cannot be known (`again`), it asks again each minute, five times. In a window of its own, or without an answer, the plain links do the same.
+- The sender's own sent mail lists its files as attachments, without a small picture of a PDF.
 
 **What a client must do**
 

@@ -4124,6 +4124,16 @@ Made against: commit `c843a4a` (1.22.1, re-applied 2 December 2026, P163), `inte
 - **Upgrade:** **re-apply**; the build stops when a snippet changed. **Re-check** on the test site: switch, a half-written mail, a mailbox given and taken away, one open for an emergency (no tab).
 - **Tests:** `tests/test_webmail_mailbox_tabs.py` (the rules and the added method run in Node.js).
 
+### WEBMAIL-9 The files of a mail as cards with a small picture (P182; made against 1.22.1)
+
+- **What and why:** a file of ours comes in a mail as a plain link. Inside the Desk the webmail shows each as a card: a small picture or an icon, the name and the size, or the
+  words why it can't be opened. Upstream knows only real attachments. Other mail programs show the link.
+- **How:** our files `components/cloud-file-cards.tsx`, `lib/cloud-file-cards.ts`, and in `source-patches.json` one import and one line beside `CloudFileRequest` (WEBMAIL-5) in
+  `components/email/email-viewer.tsx` and `components/email/thread-conversation-view.tsx`. The pictures come through the Desk, stay in memory and go with the mail.
+- **Relies on:** `attachmentIcon`, `formatFileSize`, `cn`; the fields `htmlBody`, `textBody`, `bodyValues` and `inReplyTo` of a mail.
+- **Upgrade:** **re-apply**; the build stops when a snippet changed. **Re-check** on the test site: a mail from a colleague with a PDF, a sheet and a file you may not open.
+- **Tests:** `integrations/mail/trial/cloud-file-cards.test.tsx` (in the prepared webmail, GitHub), `tests/test_desk_mail_files.py` (the Desk's part).
+
 ## Paperless-ngx (documents)
 
 Made against: 3.4.2.

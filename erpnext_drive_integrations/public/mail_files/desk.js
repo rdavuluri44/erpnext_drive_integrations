@@ -4,7 +4,7 @@
    The page calls `deskMailFiles.attach({mail, frame, origin, csrf})` once. */
 (() => {
   'use strict';
-  const BASE = '/api/method/erpnext_drive_integrations.file_links.mail_files.';
+  const PLACE = '/api/method/erpnext_drive_integrations.file_links.', BASE = PLACE + 'mail_files.';
   const NO_ANSWER = 'no_answer', AT_ONCE = 3;
   const text = most => v => typeof v === 'string' && v.length <= most ? v : undefined;
   const texts = (count, most) => v => Array.isArray(v) && v.length <= count && v.every(one => typeof one === 'string' && one.length <= most) ? v : undefined;
@@ -14,6 +14,7 @@
     from_drive: {take: {space_id: word, path: text(4000), request_id: word}},
     prepare: {take: {files: texts(500, 300), from: text(320), to: people, cc: people, bcc: people, message_id: text(1000), inside_links: texts(500, 300), hold_for: word, request_id: word}},
     sending: {take: {reference: word}},
+    cards: {at: 'cards.', take: {files: texts(50, 160)}},
     outcome: {take: {reference: word, result: word, missing: people}},
   };
 
@@ -76,11 +77,11 @@
   const sleep = ms => new Promise(done => setTimeout(done, ms));
 
   /** One call; a refusal has the business system's own code and words. No answer, or a fault of the server's: `no_answer`. */
-  async function erp(csrf, name, data, {get, form, signal} = {}) {
+  async function erp(csrf, name, data, {get, form, signal, at} = {}) {
     let answer, body;
     try {
       const query = get ? '?' + new URLSearchParams(Object.entries(data || {}).filter(([, v]) => v !== undefined)) : '';
-      answer = await fetch(BASE + name + query, {
+      answer = await fetch((at ? PLACE + at : BASE) + name + query, {
         method: get ? 'GET' : 'POST', cache: 'no-store', credentials: 'same-origin', signal,
         headers: Object.assign({Accept: 'application/json'}, get ? {} : {'X-Frappe-CSRF-Token': csrf()}, get || form ? {} : {'Content-Type': 'application/json'}),
         ...(get ? {} : {body: form || JSON.stringify(data || {})}),
@@ -144,6 +145,18 @@
     return answer.blob();
   }
 
+  /** The small picture of a file, or the refusal with the seconds to wait. Never kept by the browser. */
+  async function picture(csrf, args) {
+    let answer, body = {};
+    try {
+      answer = await fetch(PLACE + 'cards.picture', {method: 'POST', cache: 'no-store', credentials: 'same-origin', body: JSON.stringify({id: text(160)(args.id)}),
+        headers: {'Content-Type': 'application/json', 'X-Frappe-CSRF-Token': csrf()}});
+      if (answer.ok && answer.headers.get('Content-Type') === 'image/jpeg') return await answer.blob();
+      body = (await answer.json()).message || {};
+    } catch (_) { throw new Refused(NO_ANSWER); }
+    throw new Refused(typeof body.code === 'string' && body.code ? body.code : NO_ANSWER, '', body);
+  }
+
   function attach({mail, frame, origin, csrf}) {
     const running = new Map(), waiting = [];
     let busy = 0;
@@ -170,17 +183,18 @@
             try { if (stop.signal.aborted) throw new Refused('stopped'); found = await upload(csrf, d.file, stop.signal, (sent, total) => answer({sent, total})); } finally { next(); }
           } finally { clearInterval(beat); }
         } else if (d.call === 'open') found = await opened(csrf, args);
+        else if (d.call === 'picture') found = await picture(csrf, args);
         else {
           const call = Object.hasOwn(CALLS, d.call) ? CALLS[d.call] : null;
           if (!call) throw new Refused('not_available');
           const data = Object.fromEntries(Object.entries(call.take).map(([key, check]) => [key, check(args[key])]).filter(([, v]) => v !== undefined));
           const ask = () => erp(csrf, d.call, data, call);
-          found = d.call === 'sending' || d.call === 'limits' ? await ask() : await sure(ask);
+          found = ['sending', 'limits', 'cards'].includes(d.call) ? await ask() : await sure(ask);
         }
         answer({ok: true, answer: found});
       } catch (error) {
         const refused = error instanceof Refused ? error : new Refused(NO_ANSWER);
-        answer({ok: false, code: refused.code, message: refused.message === refused.code ? '' : refused.message, files: Array.isArray(refused.more.files) ? refused.more.files : []});
+        answer({ok: false, code: refused.code, message: refused.message === refused.code ? '' : refused.message, files: Array.isArray(refused.more.files) ? refused.more.files : [], ...(Number(refused.more.wait) ? {wait: Number(refused.more.wait)} : {})});
       } finally { running.delete(d.id); }
     });
   }

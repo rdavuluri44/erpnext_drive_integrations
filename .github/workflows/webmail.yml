@@ -24,7 +24,7 @@ jobs:
       - name: Upstream at the pinned commit, with our files
         run: |
           python3 -c "import sys; sys.path.insert(0, 'tools'); import prepare_mail; prepare_mail.prepare('.', '$RUNNER_TEMP/webmail')"
-          cp integrations/mail/trial/*.test.ts "$RUNNER_TEMP/webmail/lib/"
+          cp integrations/mail/trial/*.test.ts* "$RUNNER_TEMP/webmail/lib/"
       - name: What it is built with, in the image it is built in
         run: |
           image=$(sed -n 's/^FROM \(node:[^ ]*\) AS builder$/\1/p' "$RUNNER_TEMP/webmail/Dockerfile")
@@ -32,6 +32,6 @@ jobs:
           docker exec webmail npm ci --no-audit --no-fund
       - name: Types
         run: docker exec -e NODE_OPTIONS=--max-old-space-size=6144 webmail npm run typecheck
-      - name: Our wrapper around the real mail client
+      - name: Our wrapper around the real mail client, and the file cards
         if: always()
-        run: docker exec webmail npx vitest run lib/cloud-mail-client.test.ts
+        run: docker exec webmail npx vitest run lib/cloud-mail-client.test.ts lib/cloud-file-cards.test.tsx

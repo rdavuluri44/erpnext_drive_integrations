@@ -4,6 +4,18 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### A link to a file looks like the file to our own people: a card with a small picture (owner, 29 December 2026, P182)
+
+- **Decided (owner):** "a link is better for colleagues too. if you can make the link look like a thumbnail of the file". It opens with one tap and there is no second copy.
+- **How:** the mail or the message holds the plain link only. Two calls say what the reader may see now, and give the picture after the same check as an opening.
+- **Why not a picture in the mail:** it would open for anybody and leave the company with a forward.
+- **What a file is** is read from its bytes, not from its name. A program is refused when it is attached.
+- **The picture maker** is a process of its own for each picture, without network or files, with limits on time and memory; two at once on the site, one for each
+  person. Alternatives: a preview service beside the ERP (one more program to run and patch); pictures made in the browser (each reader would fetch the whole file).
+- **Open with the owner:** a sensitive file shows the icon only; the setting `card_picture_sensitive` changes it.
+- **Where:** guide `docs/guides/files-and-links.md`, section 7, "File cards"; `erpnext_drive_integrations/file_links/` (`cards.py`, `kinds.py`, `pictures.py`,
+  `picture_child.py`); webmail `integrations/mail/overlay/components/cloud-file-cards.tsx`, register WEBMAIL-9; tests `tests/test_file_cards.py`.
+
 ### A mail's files go out as links from every client, one for each outside recipient, and never twice (owner, 4 and 29 December 2026, P182, P17)
 
 - **Decided (owner):** every attached file goes out as a link, whatever its size, from every client (4 December). Colleagues get a link too, also when a mail
