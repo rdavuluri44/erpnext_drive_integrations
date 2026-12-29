@@ -34,6 +34,11 @@
 # Written with AI assistance (Claude).
 
 TC_SCREEN_DEV=${TC_SCREEN_DEV:-/dev/tty1}   # the PC's screen (the tests give a file)
+# 29 December 2026 (owner: "go, add that line"): what this start-up image was built as, one line written at build
+# time (thinclient.py render, etc/thinclient/this-system; copied here by hooks/thinclient-verify): "this system:
+# <version>, settings <SHA-256 of the profile file>". Logged first at every start, so the journal (and a serial
+# console) says what started; a refused start keeps no journal (nothing runs to write it), only a serial console has it.
+TC_THIS_SYSTEM=${TC_THIS_SYSTEM:-/etc/thinclient/this-system}
 
 # The check's own line: the log, and a serial console named on the start line; never the PC's screen.
 Tc_log ()
@@ -219,6 +224,10 @@ Tc_unsafe_options ()
 Verify_checksums ()
 {
 	_TC_MEDIUM="${1}"
+	_TC_THIS=$(head -n 1 "${TC_THIS_SYSTEM}" 2>/dev/null || true)
+	case "${_TC_THIS}" in
+		"this system: "*) Tc_log "${_TC_THIS}" ;;
+	esac
 	# The slot whose image this start boots: tc_slot= on the thin client's lines. A tool's line (tc_mode=) carries no
 	# tc_slot (the slot helpers, the vault and the private network stay off) but tc_check=, the slot of the image it
 	# boots, read here only: a tool start is checked as a normal start is (20 December 2026, after P313 put the tools on

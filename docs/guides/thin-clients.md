@@ -857,6 +857,13 @@ enrolment bundle. Section 8 and the SOP "Enrolling a company's thin clients" hav
   at each start. **Its limit:** the checker is on the stick too, in the start-up image, which Secure Boot does not
   check (on UEFI or BIOS); someone who can write to the stick could replace both. It stops damage and casual changes,
   not a determined attacker with the stick in hand; the TPM seal (P224) is what keeps such a stick out of our network.
+- **Every start says what started** (owner, 29 December 2026: "go, add that line"; the same line as the Windows
+  client's, so one checker reads both). The build writes one line, `this system: <version>, settings <SHA-256 of the
+  profile file>` (`sha256sum PROFILE` gives the same value; nothing else in the line), to `etc/thinclient/this-system`
+  in the system, and the initramfs hook copies it into the start-up image. The image check logs it first at every
+  start, before any check: the journal kept on `TC_DATA` has it for every start that came up, and a serial console
+  (test copies) shows it also for a refused start; a refused start keeps no journal, as nothing runs to write it. The
+  release gate reads it from the started copy's journal and compares it with the release folder's `build-info.json`.
 - **Only the listed system starts, and a release stick needs its list** (P221, owner, 12 December 2026: "go 1", after
   the combined build's tests found both gaps). live-boot starts every system layer it finds beside the system image
   (any `*.squashfs`, `*.ext2/3/4`, `*.xfs`, `*.jffs2` or `*.dir`, also in a per-PC subfolder, or what a `*.module`
@@ -1085,7 +1092,7 @@ client](../sop/thin-client-approval.md).
 | `rootfs/usr/local/lib/thinclient/tcwinjob.py`, `rootfs/usr/local/sbin/thinclient-winjob` (+ timer), `windows/boot-guard.ps1` (`Run-Job`) | Windows jobs (owner, 21 December 2026, section 26): a job only Windows can do, by a restart into Windows and back; tests `tests/test_thinclient_winjob.py` |
 | `thinclient.py` | Checks the profile (defaults in `DEFAULTS`, ranges in `check_profile`) and renders the files below |
 | `build_stick.sh` (P221 part), `templates/stick-grub.cfg` | Partition 7 `TC_BIOS` and GRUB's BIOS loader (core.img in the gap, the start code in the protective MBR, written by hand: no loop device); GRUB's BIOS modules in `EFI/debian/i386-pc`; `--signed-list` puts the release's signed list into slot A; `--pmbr-active` for a BIOS that wants an active entry; the BIOS-only menu line for the PC's own disk |
-| `rootfs/usr/local/lib/thinclient/tc-verify-slot`, `rootfs/usr/lib/live/boot/0031-thinclient-verify`, `rootfs/etc/initramfs-tools/hooks/thinclient-verify` | The image check at every start (P221): results `verified`, `unverified` (no list; exit 10, or no key; 11) and `refused` (signature 2, a file 3, the version 4, no list or key on a release stick 5, a system layer the list does not name 6); unsafe start options stop the start; written to `/run/thinclient-verify` (with `release=1` on a release stick) and the console. Release marks: `build_stick.sh --signed-list`, `thinclient-stick` (update, install drive), both installers |
+| `rootfs/usr/local/lib/thinclient/tc-verify-slot`, `rootfs/usr/lib/live/boot/0031-thinclient-verify`, `rootfs/etc/initramfs-tools/hooks/thinclient-verify` | The image check at every start (P221): results `verified`, `unverified` (no list; exit 10, or no key; 11) and `refused` (signature 2, a file 3, the version 4, no list or key on a release stick 5, a system layer the list does not name 6); unsafe start options stop the start; written to `/run/thinclient-verify` (with `release=1` on a release stick) and the console. First, the start line `this system: <version>, settings <profile SHA-256>` (`etc/thinclient/this-system`, written by `thinclient.py render`, copied by the hook; 29 December 2026). Release marks: `build_stick.sh --signed-list`, `thinclient-stick` (update, install drive), both installers |
 | `build.sh`, `customize-base.sh`, `customize.sh`, `tcbase.py`, `build_in_container.sh`, `tctools.sh` | The build (P303, section 16): the cached Debian base (mmdebstrap from a pinned Debian snapshot and stage 1, the package-only work), then stage 2 on a copy (our files, kiosk user, masks, initramfs), then the squashfs |
 | `rootfs/etc/systemd/system/thinclient-kiosk.service` | sway (P219, in place of cage) and the browser for the user `kiosk`, restarted when it ends |
 | `templates/thinclient-browser.template` | The browser's flags; the profile wiped at every start |

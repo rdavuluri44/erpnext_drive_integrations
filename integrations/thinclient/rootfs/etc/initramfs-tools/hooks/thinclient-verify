@@ -12,6 +12,8 @@ copy_exec /usr/bin/gpgv /usr/bin/gpgv
 # P274: the EFI variables' file system, so the start-up image reads which EFI partition systemd-boot started from
 # (0032-thinclient-own-device)
 manual_add_modules efivarfs
+# 29 December 2026: the line saying what this image was built as (0031-thinclient-verify logs it at every start)
+[ -s /etc/thinclient/this-system ] && cp -p /etc/thinclient/this-system "${DESTDIR}/etc/thinclient/this-system"
 for keyring in /etc/thinclient/update-keyring*.gpg; do
   [ -s "$keyring" ] && cp -p "$keyring" "${DESTDIR}/etc/thinclient/"
 done

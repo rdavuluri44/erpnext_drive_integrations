@@ -17,6 +17,7 @@ import argparse
 import base64
 import binascii
 import copy
+import hashlib
 import ipaddress
 import json
 import os
@@ -998,9 +999,24 @@ def web_never_text(path=None):
     return json.dumps({'version': 1, 'hosts': groups}, indent=2) + '\n', None
 
 
-def render(s, out, version, logo=None):
+THIS_SYSTEM = 'etc/thinclient/this-system'   # in the system and (hooks/thinclient-verify) in its start-up image
+
+
+def this_system_line(version, profile_sha256):
+    """29 December 2026 (owner: "go, add that line"): the start's line saying what was built, the same as the Windows
+    client's, so one checker reads both: the version and the SHA-256 of the profile file's bytes (`sha256sum PROFILE`
+    gives the same), nothing else."""
+    if not re.fullmatch(r'[0-9a-f]{64}', profile_sha256 or ''):
+        raise ProfileError('the profile file\'s SHA-256 is needed for the start line')
+    return f'this system: {version}, settings {profile_sha256}'
+
+
+def render(s, out, version, logo=None, profile_sha256=''):
     if not VERSION.match(version):
         raise ProfileError('version: letters, digits, dot, dash or underscore (up to 64)')
+    # the build always renders through main (build.sh: thinclient.py render --profile FILE), which gives the file's
+    # SHA-256; a caller without one (a library use) writes no start line
+    line = this_system_line(version, profile_sha256) if profile_sha256 else None
     # P374: the never-allowed hosts first, so a build without them stops before anything is written
     never, warning = web_never_text()
     out = Path(out)
@@ -1037,6 +1053,11 @@ def render(s, out, version, logo=None):
         pages = out / 'rootfs' / tcsettings.PAGES_DIR.lstrip('/')
         (pages / name).write_bytes(blob)
         (pages / 'logo.js').write_text(tcsettings.logo_script(name), encoding='utf-8', newline='\n')
+    # the start line (0031-thinclient-verify logs it; the initramfs hook copies it into the start-up image)
+    if line:
+        this = out / 'rootfs' / THIS_SYSTEM
+        this.parent.mkdir(parents=True, exist_ok=True)
+        this.write_text(line + '\n', encoding='utf-8', newline='\n')
     (out / 'build.env').write_text(build_env(s, version), encoding='utf-8', newline='\n')
     (out / 'stick-cmdline.txt').write_text(kernel_args(s, version, stick=True) + '\n', encoding='utf-8', newline='\n')
     # The boot menus and the PC's boot entry: always BOOT_NAME (15 December 2026; P206 named them by brand_name).
@@ -1057,7 +1078,8 @@ def main(argv=None):
         if a.command == 'render':
             if not a.out:
                 raise ProfileError('render needs --out')
-            render(s, a.out, a.version, logo=builtin_logo(profile, a.profile))
+            render(s, a.out, a.version, logo=builtin_logo(profile, a.profile),
+                   profile_sha256=hashlib.sha256(Path(a.profile).read_bytes()).hexdigest())
         if a.command == 'settings':
             if not a.out:
                 raise ProfileError('settings needs --out (the settings.json to sign)')

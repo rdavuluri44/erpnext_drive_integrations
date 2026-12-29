@@ -1,7 +1,10 @@
 """P221: the start-time image check (tc-verify-slot), the stick's BIOS loader and the signed list kept in a slot."""
 import contextlib
+import hashlib
+import io
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -196,7 +199,7 @@ class StartUpImage(unittest.TestCase):
                 self.assertEqual(release(), 'rc=0')
                 (root / place).unlink()
 
-    def run_check(self, line, bad=(), screen_fifo=False, console_fifo=False):
+    def run_check(self, line, bad=(), screen_fifo=False, console_fifo=False, this=None):
         """Verify_checksums on an office desktop's TC_DATA (no mounts), with a stand-in for tc-verify-slot that refuses
         a slot folder holding a file named bad. Returns (console and stand-in output lines, grubenv text)."""
         root = Path(tempfile.mkdtemp())
@@ -232,6 +235,9 @@ class StartUpImage(unittest.TestCase):
                 if k not in ('MODULE', 'PERSISTENCE', 'FETCH', 'MODULETORAM', 'PLAIN_ROOT')}
         keep['TC_SCREEN_DEV'] = str(root / 'screen')
         keep['TC_CONSOLE_DEV'] = str(root / 'console')
+        keep['TC_THIS_SYSTEM'] = str(root / 'this-system')
+        if this is not None:   # the start line the build wrote (thinclient.py render)
+            (root / 'this-system').write_text(this + '\n', encoding='utf-8', newline='\n')
         if screen_fifo:   # a named pipe nobody reads: opening it blocks, as a screen that does not answer
             os.mkfifo(root / 'screen')
         if console_fifo:  # the same for the console itself (no serial port named: /dev/console is the screen)
@@ -244,6 +250,7 @@ class StartUpImage(unittest.TestCase):
             (root / 'console').unlink()
         console = (root / 'console').read_text(encoding='utf-8') if (root / 'console').exists() else ''
         kmsg = (root / 'kmsg').read_text(encoding='utf-8') if (root / 'kmsg').exists() else ''
+        self.last_kmsg = kmsg
         self.last_console = console
         self.last_screen = (root / 'screen').read_text(encoding='utf-8') if (root / 'screen').exists() else ''
         return console.splitlines() + kmsg.splitlines() + done.stdout.split(), \
@@ -329,6 +336,46 @@ class StartUpImage(unittest.TestCase):
         customize = (MODULE / 'customize.sh').read_text(encoding='utf-8')
         self.assertIn('hooks/thinclient-verify', customize)          # made executable in the image
 
+
+class StartLine(unittest.TestCase):
+    """29 December 2026 (owner: "go, add that line"): every start logs "this system: <version>, settings <SHA-256 of
+    the profile file>", the same line as the Windows client's, written at build time and logged by the image check."""
+
+    LINE = re.compile(r'this system: [A-Za-z0-9._-]{1,64}, settings [0-9a-f]{64}')
+
+    def test_the_build_writes_the_line_with_the_profile_files_own_sha256(self):
+        sys.path.insert(0, str(MODULE))
+        import thinclient as tc
+        profile = MODULE / 'profile.example.json'
+        want = f'this system: 20261229-abc1234, settings {hashlib.sha256(profile.read_bytes()).hexdigest()}'
+        with tempfile.TemporaryDirectory() as d:
+            with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(tc.main(['render', '--profile', str(profile), '--out', d, '--version', '20261229-abc1234']), 0)
+            got = (Path(d) / 'rootfs' / tc.THIS_SYSTEM).read_text(encoding='utf-8')
+        self.assertEqual(got, want + '\n')   # exactly the line: nothing else in the file
+        self.assertRegex(got.strip(), '^' + self.LINE.pattern + '$')
+        with self.assertRaises(tc.ProfileError):
+            tc.this_system_line('v1', 'not-a-sha')
+
+    def test_the_build_uses_the_cli_render_and_the_hook_copies_the_line(self):
+        self.assertIn('thinclient.py" render --profile "$profile"', (MODULE / 'build.sh').read_text(encoding='utf-8'))
+        hook = (MODULE / 'rootfs/etc/initramfs-tools/hooks/thinclient-verify').read_text(encoding='utf-8')
+        self.assertIn('cp -p /etc/thinclient/this-system "${DESTDIR}/etc/thinclient/this-system"', hook)
+
+    @unittest.skipUnless(SH and os.name != 'nt', 'needs a POSIX sh')
+    def test_every_start_logs_the_line_first_also_a_refused_one(self):
+        this = 'this system: 20261229-abc1234, settings ' + 'a' * 64
+        base = 'boot=live verify-checksums toram tc_route=desktop live-media-path=/live tc_data=1A2B'
+        runs = StartUpImage('run_check')
+        runs.addCleanup = self.addCleanup
+        for bad in ((), ('live', 'live-b')):
+            with self.subTest(refused=bool(bad)):
+                runs.run_check(f'{base} tc_slot=A tc_boot=current', bad=bad, this=this)
+                first = runs.last_kmsg.splitlines()[0]
+                self.assertEqual(first, f'<5>thinclient-verify: {this}')   # the journal shows "this system: ..."
+                self.assertEqual(runs.last_kmsg.count('this system: '), 1)
+        runs.run_check(f'{base} tc_slot=A tc_boot=current', this=None)   # an image without the file: no such line
+        self.assertNotIn('this system:', runs.last_kmsg)
 
 class BiosLoader(unittest.TestCase):
     def test_the_stick_gets_a_bios_loader_in_the_gap_and_keeps_its_partition_numbers(self):
