@@ -161,7 +161,7 @@ const tcOffline = (() => {
   }
   function park(tab, url) { unstick(tab); parked.set(tab, {url, at: clock()}); saveParked(); }
   // A step of the sign-out answered with a page (an error of the server's, e.g. 500) and no sign-in page within
-  // STUCK_MS: thinclient-profile-ctl signs out the PC's way, the kiosk restarts (owner, 29 December 2026; the Windows
+  // STUCK_MS: thinclient-profile-ctl signs out the PC's way, the kiosk restarts (design, 29 December 2026; the Windows
   // client, without a kiosk to restart, gives up after about five error answers). Each answered step starts it anew,
   // so a slow sign-out that works is not cut; the sign-in page, a failed load (tried again until it is answered) or a
   // closed tab stops it. Nothing goes with it: it can only sign out.

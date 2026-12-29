@@ -609,7 +609,7 @@ class Background(unittest.TestCase):
         return self.notes('await commit(1, DESK)', *steps, self.STUCK, **kw)['n']
 
     def test_an_answered_sign_out_without_the_sign_in_page_restarts_the_kiosk_once(self):
-        # review of eb20f82a6 (owner, 29 December 2026): a 500 answer, no sign-in page within 15 s
+        # review of eb20f82a6 (design, 29 December 2026): a 500 answer, no sign-in page within 15 s
         answered = f'await commit(1, {json.dumps(SIGN_OUT)})'
         self.assertEqual(self.stuck(answered, 'await advance(14900)'), 0)
         self.assertEqual(self.stuck(answered, 'await advance(15100)'), 1)
@@ -650,7 +650,7 @@ class StuckSystem:
 
 
 class StuckSignOut(unittest.TestCase):
-    """Review of eb20f82a6 (owner, 29 December 2026): thinclient-profile-ctl's "signout-stuck" and its relay."""
+    """Review of eb20f82a6 (design, 29 December 2026): thinclient-profile-ctl's "signout-stuck" and its relay."""
 
     def setUp(self):
         import tcsession, tcupdate, tcwindow  # noqa: E401
@@ -663,7 +663,7 @@ class StuckSignOut(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         t = Path(self.tmp.name)
-        self.now = [1_800_000_000]
+        self.now, self.mono = [1_800_000_000], [5000.0]
         clock = lambda: self.now[0]  # noqa: E731
         self.system = StuckSystem()
 
@@ -675,7 +675,8 @@ class StuckSignOut(unittest.TestCase):
                                 base=str(t / 'personal'), settings_path=str(t / 'none.json'),
                                 company_path=str(t / 'none'), offer_sign=str(t / 'pages' / 'personal-offered.js'),
                                 device='thinclient-abcdef', zone='UTC',
-                                update=tcupdate.Notice(clock, str(t / 'u.json'), str(t / 'n.json'), test_seconds=''))
+                                update=tcupdate.Notice(clock, str(t / 'u.json'), str(t / 'n.json'), test_seconds=''),
+                                steady=lambda: self.mono[0])
         self.ctl.spawn = lambda call: None
         self.said = []
         patcher = mock.patch.object(self.mod, 'log', side_effect=self.said.append)
@@ -691,9 +692,13 @@ class StuckSignOut(unittest.TestCase):
     def restarts(self):
         return self.system.calls.count(('restart-kiosk', 0))
 
+    def later(self, seconds):
+        self.now[0] += seconds
+        self.mono[0] += seconds
+
     def test_it_ends_the_work_session_and_restarts_the_kiosk(self):
         self.sign_in()
-        self.now[0] += 120
+        self.later(120)
         # whatever comes with it is never read: it can only sign out
         self.assertEqual(self.call('signout-stuck', {'url': 'https://elsewhere.example', 'reason': 'idle'}),
                          {'restarted': True})
@@ -701,15 +706,18 @@ class StuckSignOut(unittest.TestCase):
         self.assertIsNone(self.ctl.log_.current('work')[0])
         self.assertIn('the kiosk restarts', self.said[-1])
         self.assertEqual(self.call('signout-stuck'), {'restarted': False}, 'at most once a minute')
-        self.now[0] += 61
+        self.now[0] += 3600             # the wall clock set forward: still within the minute
+        self.assertEqual(self.call('signout-stuck'), {'restarted': False}, 'the steady clock counts')
+        self.later(61)
         self.assertEqual(self.call('signout-stuck'), {'restarted': True})
         self.assertEqual(self.restarts(), 2)
 
     def test_a_late_one_after_a_new_work_session_does_nothing(self):
         self.sign_in()
-        self.now[0] += 120
+        self.later(120)
         self.sign_in('b' * 32)          # a new person signed in after that step
-        self.now[0] += 5
+        self.later(5)
+        self.now[0] += 3600             # a wall-clock correction does not make the new session look old
         self.assertEqual(self.call('signout-stuck'), {'restarted': False})
         self.assertEqual(self.restarts(), 0)
         self.assertEqual(self.ctl.log_.current('work')[0], 'b' * 32)

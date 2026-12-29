@@ -1,5 +1,5 @@
-// The last copy's screen (P198, 29 December 2026; the same as the Windows client's pages/offline.html, owner's "go" on its
-// screen table of 24 December 2026, and the owner's rule of 29 December 2026: "whatever is done at one place, also
+// The last copy's screen (P198, 29 December 2026; the same as the Windows client's pages/offline.html, whose screens
+// the owner agreed on 24 December 2026 (its guide), and the owner's rule of 29 December 2026: "whatever is done at one place, also
 // changes in the other"). Used twice: the cover over the Desk's own page (desk-offline.js, in a closed shadow root) and
 // our own page for a Desk that did not load (offline.html). The agreed texts stand here, word for word; the lines come
 // from the background (offline.js) and are shown as text only. Written with AI assistance (Claude).

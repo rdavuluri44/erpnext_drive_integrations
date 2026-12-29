@@ -356,7 +356,7 @@ def switch_off_answer(call=None, clock=time.monotonic):
 
 
 def signout_stuck(call=None):
-    """P198 (owner, 29 December 2026): the verb alone, nothing from the message: it can only sign out."""
+    """P198 (design, 29 December 2026): the verb alone, nothing from the message: it can only sign out."""
     call = call or (lambda verb, args: tcweb.Client(PROFILE_SOCK).call(verb, args)[0])
     try:
         call('signout-stuck', {})
