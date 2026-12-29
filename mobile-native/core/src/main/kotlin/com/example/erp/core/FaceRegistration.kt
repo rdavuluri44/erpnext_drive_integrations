@@ -82,9 +82,32 @@ sealed interface Enrolled {
 
 /**
  * `face_people` for the person's sites: the workers, or null when not readable; [off]: an older server's `face_off`;
- * [retry]: not read for the connection or a server failure, so read again by itself (b42, Recovery R13), never a refusal.
+ * [unread]: why there is no list (null: it was read, or its answer could not be understood).
  */
-data class People(val list: List<FacePerson>?, val off: Boolean = false, val retry: Boolean = false)
+data class People(val list: List<FacePerson>?, val off: Boolean = false, val unread: Unread? = null)
+
+/**
+ * A reading that failed (the faces page, an approval's whole document): [why], and [retry]: for the connection or a server failure, so read again by
+ * itself (b42, Recovery R13), never a refusal.
+ */
+data class Unread(val why: Why, val retry: Boolean) {
+    /**
+     * What the faces page says: [what] didn't load, and why. Only no connection asks to check it; another failure says that
+     * the app tries while it does ([offline]: without a network it tries nothing), and nothing more once its tries slowed
+     * down ([slow]) or it was asked to wait and tries nothing: "Try again" shows then.
+     */
+    fun sentence(what: String, slow: Boolean = false, offline: Boolean = false): String = when {
+        why == Why.NO_CONNECTION || (retry && offline) -> "$what Check your connection."
+        slow || (!retry && why == Why.SLOW_DOWN) -> what
+        !retry -> "$what ${why.sentence}"
+        else -> "$what Trying..."
+    }
+
+    companion object {
+        /** An answer came that could not be understood. */
+        val ANSWER = Unread(Why.UNREADABLE, retry = false)
+    }
+}
 
 /** A face save that got no final answer: sent again exactly, under its own request ID, only by "Send again" (R4). */
 data class Unanswered(val method: String, val employee: String, val args: Map<String, String?>)
@@ -125,7 +148,8 @@ object FaceRegistration {
     const val REGISTERED = "Registered."
     const val OWN_FACE = "You cannot register your own face. HR registers it."
     const val AFTER_DELETION = "This worker's face was deleted. Only HR or the admin can register it again."
-    const val NO_AGREEMENT = "The face agreement could not be loaded. Try again with signal."
+    const val NO_AGREEMENT = "Agreement didn't load."
+    const val NO_WORKERS = "Workers didn't load."
     const val NO_AGREEMENT_TEXT = "The face agreement's text is not in the company system yet. Ask your admin."
     const val TOO_FEW = "Not enough straight-on photos were taken. Take it again."
     /** R13: `face_off` is retired (no face switch since #218 c27242c1); an older server's answer still reads plainly. */
@@ -386,7 +410,7 @@ object NewFaces {
     const val LIST = "erpnext_drive_integrations.custom_hr.api.face_registrations_list"
 
     /** N1: the contracts with the call: P290's (17 Dec 2026, on the owner's main 462bbf62); 272004e00d84, P288 on his main b3d1db70 (20 Dec 2026); P310 merged with his mains 2f9786dc (6fb98e0d2abf) 83b6feab (274a0b14753c) and 399fd2dd (3318ed07602a). */
-    val CONTRACTS = setOf("d594da4ad1f9", "272004e00d84", "16a549d1e82a", "020a21ee72f5", "cd5d3d2ab7ee", "8e95269e8bd6", "fe2180b24980", "1311a1388d16", "6798e23f5201", "490ec160f0ec", "b1d0ba18307e", "72a591ce189d", "b931936690b6", "cf96263c3e3f", "98e28489cc68", "6fb98e0d2abf", "274a0b14753c", "3318ed07602a", "1c7fd88a7909", "bfb2db5c9d8d", "dc89fc661a31", "e3f44921a022", "3140ae79b584", "18bc581c5304", "5612f99a564c", "95a2582b83b6", "29eb5338091d", "b71032abb88e", "132a8f3b2130", "253800c10e1c", "0286ab0788c0", "38d2e50222a1", "d9f69f66ef7c", "cbed8e6f3223", "a425e6c41bbe", "dd07727b38fe", "329b15b3ff9e", "89153dbb3a2b", "6b84afbca833", "015040a7ec2c", "e48a71ca195e", "43c4b34fe2cb", "0d1b73eaf3e8", "e793d4c20318", "670cb2b9816b", "af5aaa1d110a", "fc477f994ced", "adeba4b6ab75", "f23f9c9640d5", "6b6a70fde74a", "5d0e217dae26", "dae1d1feaab7", "2e05b45a4edb", "0bdd580b3682", "df1c4ee31634", "0782269b987a", "fa5cc7eaf751", "21a43dea1f24", "602210afa813")
+    val CONTRACTS = setOf("d594da4ad1f9", "272004e00d84", "16a549d1e82a", "020a21ee72f5", "cd5d3d2ab7ee", "8e95269e8bd6", "fe2180b24980", "1311a1388d16", "6798e23f5201", "490ec160f0ec", "b1d0ba18307e", "72a591ce189d", "b931936690b6", "cf96263c3e3f", "98e28489cc68", "6fb98e0d2abf", "274a0b14753c", "3318ed07602a", "1c7fd88a7909", "bfb2db5c9d8d", "dc89fc661a31", "e3f44921a022", "3140ae79b584", "18bc581c5304", "5612f99a564c", "95a2582b83b6", "29eb5338091d", "b71032abb88e", "132a8f3b2130", "253800c10e1c", "0286ab0788c0", "38d2e50222a1", "d9f69f66ef7c", "cbed8e6f3223", "a425e6c41bbe", "dd07727b38fe", "329b15b3ff9e", "89153dbb3a2b", "6b84afbca833", "015040a7ec2c", "e48a71ca195e", "43c4b34fe2cb", "0d1b73eaf3e8", "e793d4c20318", "670cb2b9816b", "af5aaa1d110a", "fc477f994ced", "adeba4b6ab75", "f23f9c9640d5", "6b6a70fde74a", "5d0e217dae26", "dae1d1feaab7", "2e05b45a4edb", "0bdd580b3682", "df1c4ee31634", "0782269b987a", "fa5cc7eaf751", "21a43dea1f24", "602210afa813", "0481f82df58f")
 
     fun server(contract: String?): Boolean = contract != null && contract !in SignIn.KNOWN_CONTRACTS - CONTRACTS
 

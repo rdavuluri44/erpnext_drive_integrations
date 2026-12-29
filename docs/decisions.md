@@ -299,7 +299,7 @@ discussion that led to a decision is not repeated here.
 - **Nobody is told a rule they don't need** (owner: "why would anil have to know the policy?"): an administrator who asked or confirmed is not sent the question and has no button.
 - **They sign in with their own laptop's passkey, for a time, to the ERP only** (owner: "passkey"). Why: they can't be asked to install our app or keep a key on their phone. Changes for them alone: "the browser is off for everybody" and "Windows Hello is
   not accepted". Design: a way of its own at the sign-in service, so the ordinary list of keys stays as it is; the ERP's calls are signed; at most 8 hours for one sign-in, 90 days for one access, 7 days for a link.
-- **No download of attachments; print and export with a limit** (owner: "can't download attachments. can print /export reports with a safe limit"): 1,000 rows, 20 a day, settings of the owner. An attachment is shown as pictures.
+- **(The second half replaced on 29 December 2026, see P414: no print and no export.)** **No download of attachments; print and export with a limit** (owner: "can't download attachments. can print /export reports with a safe limit"): 1,000 rows, 20 a day, settings of the owner. An attachment is shown as pictures.
 - **Every report of ERPNext and Frappe HR stays closed, and journal entries are never shown** (design). None was proven to keep to the projects; a journal entry may be wages typed in by hand. So the ledger of a project is not complete here.
 - **The end needs no job** (design): every request compares the clock with the record. A request nobody answered closes after its last day.
 - **State:** built without screens; the words are not agreed, so nobody can ask for an access. Not tried on a real site with a real sign-in service.
@@ -18738,3 +18738,44 @@ AI-assisted by Claude Code.
 - **Where:** guide `docs/guides/files-and-links.md`, section 3; register DRIVE-11; trial `integrations/drive/links_trial.py`.
 
 AI-assisted by Claude Code.
+
+### People from outside: only the first browser of their own laptop (P415, 29 December 2026)
+
+- **The passkey alone does not say which laptop it is:** an Apple passkey is copied to every Apple device of its owner. So the first browser that opens the mail's link makes a second
+  key that cannot be read out; every sign-in and every call that reads needs its signature. Another device or browser is refused, also with the right passkey; a new one needs a new yes
+  of an administrator (owner, 29 December 2026).
+- **On our own computers** the passkey lies in the person's phone and counts only there. It hangs on a second, switched-off account at the sign-in service, because a phone replaces a passkey by
+  a new one of the same account. The department's head confirms where they read: own laptop, our computer, or both
+  (owner, 29 December 2026). Without a choice it is the own laptop.
+- **The gate alone does not say which computer it is.** So the business system lets the thin client or ERP Desktop sign its word, the first time and at every sign-in, whatever the setting for the
+  staff's proof (P394) says. The session there has a key of its own and ends after 15 minutes without use (setting, 5 to 60).
+- **The code from the mail is checked by the business system, not by the sign-in service** (our own design). That service
+  sees only a gate's address, so anybody at any of our computers could have used up somebody's code. Now five wrong ones stop that one computer for 15 minutes, the administrators are told, and the code stays
+  good. Fifty in a day on all computers together are told as well. **Alternatives:** counting by code (the fault above); counting by mail address and computer (the address would have to be typed too, and nothing is gained with ten signs of 31).
+- **The link in the mail is the business system's own,** so the sign-in service's link exists only for a quarter of an hour and only for the browser that has shown its key.
+- **Signed calls carry the server's time,** so a wrong clock keeps nobody out. **Alternatives:** the signature at the sign-in only (a copied cookie would then read until the evening), or a certificate
+  of ours on the laptop (something to install on a computer that is not ours).
+- **Safari deletes such a key after seven days without a visit.** Chrome is named for a Mac. Alternatives: renewals by mail without an administrator, which would let whoever has the mailbox
+  and the copied passkey move to another device.
+- **The words are in use as proposed,** and the owner reviews them later (owner, 29 December 2026: "later we can review texts"). They no longer hold the access back; the two answers and the
+  period do.
+- **One setting less:** how old a signed call may be (60 seconds) is no setting: it protects, and nobody would have a reason to change it.
+- **Where:** guide `docs/guides/outside-access.md` (the one browser); code `erpnext_drive_integrations/outside_access/browser_key.py` and `our_computers.py`, `public/outside-key.js`, `www/outside_start`, `www/outside_office`, `portal/sso.py`,
+  `integrations/authentik/outside-reader`; tests `tests/test_outside_browser.py`, `tests/test_outside_signin.py`, `integrations/authentik/outside-reader/test_native.py`; SOP `docs/sop/outside-access.md`;
+  register AUTHENTIK-26. AI-assisted by Claude Code.
+
+### People from outside only read: a page of their own, no print and no file, notes of their own (P414, 29 December 2026)
+
+- **They see, analyse and note; they take nothing along** (owner, 29 December 2026: "restrict them from uploading, downloading, printing, etc. they can see and analyze and make a notes. if they need something in saved or
+  printed, they ask. for now, the asking is offline"). **Replaces** the owner's words of 28 December 2026, "can print /export reports with a safe limit": the call for prints and tables and its setting
+  (20 a day) are taken out, not only set to 0, so nothing is left that a later change could open again. Attachments stay pictures.
+- **Totals lead to their records.** They add up only lines the person may see, and are asked of the server; the ledger is added up in the page. Alternative: ERPNext's own reports; they do not keep to a project.
+- **The ledger leaves out a record that also names another project,** with all its lines (design): ERPNext books the whole sum of the customer's line under the record's project, and that would tell of the other one. Alternative:
+  only the lines for the party, taxes and bank; then the sums of the ledger would not balance and nobody could say why.
+- **The name and time lie over every page** with the same code as for the staff, and are always on for them. Alternative: a second drawing of our own, which would drift from the first.
+- **The page is locked twice:** the server gives no file, print or table; the page's policy starts no download and lets no script print. **Not closed:** a photo, and the tools of a browser on their own laptop. The guide says so.
+- **Notes: only the person reads them, and they stay after the end** (proposal, open for the owner: who else may read them, and how long they are kept). Built the closed way, because opening is easy later and closing is not; the words are encrypted
+  with the site's key, so no added right and no report shows them.
+  Alternatives: the head of the department reads them (an auditor would then write nothing), or deleting them with the access (lost when it is prolonged).
+- **Where:** guide `docs/guides/outside-access.md` (the page); code `outside_access/reading.py`, `outside_access/notes.py`, `outside_access/guards.py`, `www/outside_read`, `public/outside-read.js`; tests `tests/test_outside_access.py`,
+  `tests/test_outside_page.py`; SOP `docs/sop/outside-access.md`. AI-assisted by Claude Code.

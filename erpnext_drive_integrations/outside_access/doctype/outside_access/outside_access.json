@@ -26,6 +26,7 @@
   "people",
   "projects",
   "kinds",
+  "reads_on",
   "first_day",
   "last_day",
   "starts",
@@ -92,6 +93,15 @@
    "label": "Kinds of records",
    "read_only": 1,
    "reqd": 1
+  },
+  {
+   "fieldname": "reads_on",
+   "fieldtype": "Select",
+   "label": "Reads on",
+   "read_only": 1,
+   "options": "Own laptop\nOur computer\nBoth",
+   "default": "Own laptop",
+   "description": "Our computer: needs a phone and a computer with Bluetooth."
   },
   {
    "fieldname": "first_day",

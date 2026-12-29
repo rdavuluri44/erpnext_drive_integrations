@@ -44,6 +44,7 @@ import com.example.erp.core.FacePerson
 import com.example.erp.core.Identified
 import com.example.erp.core.People
 import com.example.erp.core.Unanswered
+import com.example.erp.core.Unread
 import com.example.erp.core.Fence
 import com.example.erp.core.Format
 import com.example.erp.core.HrRead
@@ -144,8 +145,8 @@ fun interface FaceIdentifier {
  * saving face call (`face_enrol`, `face_reregistration_request`) with its arguments.
  */
 class FaceRegistrar(
-    /** The agreement, or null; and whether its failure is read again by itself (b42: no connection or a server failure). */
-    val agreement: (done: (Agreement?, retry: Boolean) -> Unit) -> Unit,
+    /** The agreement, or null; and why it could not be read (null: its answer could not be understood). */
+    val agreement: (done: (Agreement?, unread: Unread?) -> Unit) -> Unit,
     val people: (done: (People) -> Unit) -> Unit,
     val save: (method: String, args: Map<String, String?>, done: (Enrolled) -> Unit) -> Unit,
 )

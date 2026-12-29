@@ -1,9 +1,7 @@
-"""The words of the outside access (P409). NOT AGREED: a proposal for the owner (28 December 2026).
+"""The words of the outside access (P415, P414). In use as proposed; the owner reviews them later, together with all other new words (29 December 2026).
 
-While AGREED is False nobody can ask for an access, so no person meets any of these words. When the owner has agreed them, they are put in
-here word for word and AGREED becomes True, in the build that brings the screens.
+Every refusal a person can meet has words here (tests/test_outside_access.py).
 """
-AGREED = False
 TEXTS = {
     'outside_closed': 'This is not open to you.',
     'outside_read_only': 'You can only read here. Nothing was changed.',
@@ -11,7 +9,17 @@ TEXTS = {
     'outside_not_yet': 'Your access starts on {first}.',
     'outside_sign_in_again': 'Sign in again.',
     'too_many_rows': 'More than {rows} rows. Choose a shorter period.',
-    'no_more_today': "You have used today's {count} prints and exports.",
+    'too_many_notes': 'You have {most} notes. Delete one first.',
+    'note_empty': 'Write something first.',
+    'note_unread': "This note can't be shown.",
+    'note_too_long': 'At most {longest} letters.',
+    'read_ask': 'Need a print or a file? Ask {who}.',
+    'read_notes_stay': 'Your notes stay here. Only you see them. You cannot save them as a file.',
+    'read_until': 'Until {last}',
+    'read_nothing': 'Nothing here.',
+    'read_part': 'Lines of other projects are not shown.',
+    'read_ledger': 'Journal entries, and records that also belong to other projects, are not shown. The totals leave them out.',
+    'read_drop': 'Delete this note?',
     'too_many_days': 'At most {days} days.',
     'address_has_account': '{address} already has an account here.',
     'no_head': 'Your department has no head yet. Ask HR.',
@@ -26,11 +34,52 @@ TEXTS = {
     'notice_stopped': '{by} stopped the access of {firm}.',
     'notice_release': '{address} read here from outside and gets a staff record. Release the account?',
     'mail_subject': 'Your access to {company}',
-    'mail': 'You can read records of {company} from {first} to {last}. Open this link on your own laptop. It works once, until {until}.',
+    'mail': 'You can read records of {company} from {first} to {last}. Open this on your own laptop. It works once, until {until}.',
+    'mail_office': 'You can read records of {company} from {first} to {last}, in our office. Your code: {code}',
+    'mail_both': 'In our office, use this code: {code}',
+    'mail_mac': 'On a Mac, use Chrome.',
     'mail_button': 'Open',
+    'outside_start': 'Always use this browser. No private window.',
+    'outside_continue': 'Continue',
+    'outside_use_chrome': 'On a Mac, use Chrome.',
+    'outside_link_over': 'This link no longer works. Ask for a new one.',
+    'outside_other_browser': 'Use the laptop and browser you started with. Or ask for a new link.',
+    'outside_code_ask': 'Enter the code from your mail.',
+    'outside_code_wrong': 'Wrong code. Try again.',
+    'outside_code_over': 'This code no longer works. Ask for a new one.',
+    'outside_code_pause': 'Too many wrong codes on this PC. Try again in 15 minutes.',
+    'outside_no_bluetooth': 'Phone sign-in is not available on this PC right now. Ask your administrator.',
+    'outside_only_office': 'Use a computer in our office.',
+    'outside_thin': 'This thin client could not be confirmed. Switch it off and on again. If it still fails, tell your administrator.',
+    'outside_pc': 'This PC could not be confirmed. Close ERP Desktop and open it again. If it still fails, tell your administrator.',
+    'outside_failed': 'This did not work. Try again.',
+    'outside_time': 'This did not work. Try again.',
+    'outside_not_known': 'This did not work. Try again.',
+    'outside_not_started': 'Your access has not started yet.',
+    'outside_device': 'Use the browser on your own laptop.',
+    'outside_account_fixed': 'This account only reads. Nothing was saved.',
+    'file_not_here': "This file can't be shown.",
+    'file_not_shown': "This file can't be shown.",
+    'address_missing': 'Enter a mail address.',
+    'address_wrong': 'Check the mail addresses.',
+    'address_reads_already': 'One of them already has an access for these days.',
+    'too_many_people': 'Too many people. Ask for them in two requests.',
+    'firm_missing': 'Enter the firm.',
+    'reason_missing': 'Enter the reason.',
+    'projects_missing': 'Choose a project.',
+    'places_missing': 'Choose where they read.',
+    'kinds_missing': 'Choose what they may see.',
+    'days_wrong': 'Check the days.',
+    'answered_already': 'Already answered.',
+    'head_only': 'Only the head of the department can do this.',
+    'head_changed': 'The department has a new head. Ask again.',
+    'administrator_only': 'Only an administrator can do this.',
+    'another_administrator': 'An administrator was asked.',
+    'signin_service_follows': 'It has ended here. Sign-in ends by itself soon.',
+    'server_only': "This can't be changed by hand.",
 }
 
 
-def text(code, **values):
-    """The words for a code, else the code itself: a refusal without words of its own shows no invented ones."""
-    return TEXTS[code].format(**values) if code in TEXTS else code
+def text(name, /, **values):
+    """`name` by place only: a text may have a {code} of its own. The words for a code, else the code itself: a refusal without words of its own shows no invented ones."""
+    return TEXTS[name].format(**values) if name in TEXTS else name

@@ -486,6 +486,19 @@ class AccessRequestsScreenTest {
         assertEquals("Not our employee", sent.single().args["reason"])
     }
 
+    /** On a tablet the list beside an answered decision is asked to wait: "Didn't work." would be taken for the decision. */
+    @Test
+    @Config(qualifiers = "w1100dp-h800dp")
+    fun anAccessListThatMustWaitNeverReadsAsAFailedDecision() {
+        show()
+        tap("Worker A")
+        pendingFails = Reply.Answer(429)
+        tap("Approve with fingerprint")
+        shown("Approved. The person's phone makes its key the next time the app is open.")
+        waitFor("Please try again later.")
+        absent("Didn't work.")
+    }
+
     /** While a decision is on its way no reading starts by itself; once it ended, the list is read once. */
     @Test
     @Config(qualifiers = "w1100dp-h800dp")

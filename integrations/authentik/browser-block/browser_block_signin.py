@@ -296,7 +296,7 @@ def tell_chat(user, session_key=None):
     while the application's access token lives (5 minutes), so it is sent from here."""
     chat = SETTINGS["chat"]
     if not chat:
-        return True
+        return chat is False        # the profile says that this site has no chat
     try:
         from authentik.lib.utils.http import get_http_session
         from authentik.providers.oauth2.id_token import IDToken
@@ -438,6 +438,7 @@ def end_everything(user, at):
     from authentik.core.models import AuthenticatedSession
     from authentik.events.signals import get_login_event
     from authentik.providers.oauth2.models import AccessToken, DeviceToken, RefreshToken
+    import time
     from django.core.cache import cache
     ended, newer, slot = 0, False, f"unformat-all-{user.pk}-{at}"
     for auth in list(AuthenticatedSession.objects.filter(user=user).select_related("session")):
@@ -459,7 +460,9 @@ def end_everything(user, at):
         cache.set(slot, True, 2 * 86400)
     names = [name for name, row in chats_of(user).items() if row[2] <= int(at) + LATER_SECONDS]
     if newer or len(names) < len(chats_of(user)):       # also where that newer session is over by now: its chat may go on
-        return ended, tell_chats(user, names)
+        # A chat sign-in from before anything was remembered has no key here, so it cannot be said that all is done.
+        known = not SETTINGS["chat"] or remembering_since() <= time.time() - CHAT_SECONDS
+        return ended, tell_chats(user, names) and known
     told = tell_chat(user)
     if told:
         keep_chats(user, drop=names)
@@ -846,9 +849,10 @@ def checked(profile):
     if set(p['erp_clients']) & set(p['app_returns']):
         problems.append('app_returns: never a client of the ERP')
     chat = p['chat']
-    if chat is not None and not (isinstance(chat, dict) and set(chat) == {'client_id', 'issuer', 'logout_uri'} and all(isinstance(v, str) and v for v in chat.values())
+    if chat is not False and not (isinstance(chat, dict) and set(chat) == {'client_id', 'issuer', 'logout_uri'} and all(isinstance(v, str) and v for v in chat.values())
                                  and re.fullmatch(r'https://[^/?#]+/upstream/backchannel-logout/[0-9A-HJKMNP-TV-Z]{26}', chat['logout_uri'])):
-        problems.append('chat: client_id, issuer and logout_uri (https://<chat-auth host>/upstream/backchannel-logout/<UPSTREAM_ID>)')
+        problems.append('chat: client_id, issuer and logout_uri (https://<chat-auth host>/upstream/backchannel-logout/<UPSTREAM_ID>), or false where this '
+                        'site has no chat')
     if not isinstance(p['ends_otherwise'], dict) or not all(isinstance(v, str) and v.strip() for v in p['ends_otherwise'].values()):
         problems.append('ends_otherwise: {client id: why}')
     if not isinstance(p['no_sign_in'], dict) or not all(isinstance(v, str) and v.strip() for v in p['no_sign_in'].values()):
@@ -957,6 +961,11 @@ def _look(profile):
     for client, returns in profile['app_returns'].items():
         for missing in set(returns) - {getattr(uri, 'url', uri) for uri in getattr(providers.get(client), 'redirect_uris', None) or returns}:
             problems.append(f'{client} does not return to {missing} (app_returns)')
+    chats = {p.client_id for p in providers.values() for uri in getattr(p, 'redirect_uris', None) or [] if '/upstream/callback/' in str(getattr(uri, 'url', uri))}
+    if chats and not profile['chat']:
+        problems.append(f'chat is false, but {", ".join(sorted(chats))} returns to a chat sign-in service')
+    elif profile['chat'] and profile['chat']['client_id'] not in providers:
+        problems.append(f'no application has the client id {profile["chat"]["client_id"]!r} (chat)')
     policies = _policies(profile)
     for kind, policy in policies.items():
         if policy is not None and not policy.expression.startswith(HEAD):
@@ -1001,8 +1010,6 @@ def _keeps_its_own_session(profile):
     from authentik.providers.oauth2.models import OAuth2Provider
     chat, out = (profile['chat'] or {}).get('client_id'), []
     providers = list(OAuth2Provider.objects.all())
-    if chat and chat not in [p.client_id for p in providers]:
-        out.append('chat: no application has this client_id')
     for provider in providers:
         if not provider.logout_uri and provider.client_id != chat and provider.client_id not in profile['ends_otherwise']:
             out.append(f'{provider.name} ({provider.client_id}): no logout address; a browser signed in there may stay so')
@@ -1026,6 +1033,19 @@ def _opens_without_a_sign_in(profile):
     return out
 
 
+def _chat_not_reached(profile):
+    """[] when chat's sign-in service answers here, at the address and ID of the profile. It is sent something that is no logout
+    token, which it refuses (400) and which ends nothing; a wrong ID is 404. Not a problem for apply: it may be down just now."""
+    if not profile['chat']:
+        return []
+    try:
+        from authentik.lib.utils.http import get_http_session
+        answer = get_http_session().post(profile['chat']['logout_uri'], data={'logout_token': 'check'}, timeout=5, allow_redirects=False).status_code
+    except Exception as error:
+        answer = type(error).__name__
+    return [] if answer == 400 else [f'chat: its sign-in service does not answer from here as it should ({answer}, not 400): nothing could end chat']
+
+
 def _policy_cache_seconds():
     from authentik.lib.config import CONFIG
     return CONFIG.get_int('cache.timeout_policies')
@@ -1046,14 +1066,15 @@ def _flow_binding_ok(policy, flow):
 def plan(profile):
     profile = checked(profile)
     problems, changes = _look(profile)
-    return {'problems': problems, 'changes': changes, 'stay_signed_in': _keeps_its_own_session(profile), 'no_sign_in': _opens_without_a_sign_in(profile)}
+    return {'problems': problems, 'changes': changes, 'stay_signed_in': _keeps_its_own_session(profile), 'no_sign_in': _opens_without_a_sign_in(profile),
+            'chat': _chat_not_reached(profile)}
 
 
 def check(profile):
     """[] when everything is in place. Run it after every change of a flow, a provider or authentik's version."""
     profile = checked(profile)
     problems, changes = _look(profile)
-    return problems + changes + _keeps_its_own_session(profile) + _opens_without_a_sign_in(profile)
+    return problems + changes + _keeps_its_own_session(profile) + _opens_without_a_sign_in(profile) + _chat_not_reached(profile)
 
 
 # ---------- changing it ----------

@@ -437,12 +437,16 @@ class AtTheSignInService(Case):
         self.assertEqual((kwargs.pop('queue'), kwargs.pop('enqueue_after_commit')), ('short', False))
         return phone_signout.end_signin_sessions(**kwargs)
 
+    def commit(self):
+        pass
+
     def left(self, later=None):
         """The ends that wait; with `later`, `retry` runs that many seconds after them first."""
         if later is not None:
             now = time.time()
             with mock.patch.object(phone_signout.time, 'time', return_value=now + later):
-                phone_signout.retry()
+                with mock.patch.object(fake.db, 'commit', self.commit, create=True):
+                    phone_signout.retry()
         phone_signout._ends()
         return [row['sessions'] for row in phone_signout._ends('SELECT * FROM signin_ends')]
 
@@ -529,6 +533,71 @@ class AtTheSignInService(Case):
         self.assertEqual((self.left(later=120), self.gone), ([], []))
         self.answers = [None]
         self.assertFalse(phone_signout.end_everything('pm@x'), 'not reached')
+
+    def test_everything_says_what_is_left(self):
+        for answers, said, left in (([True], 'done', []), ([False], 'open', ['all']), ([None], None, ['all']), ([404], 'absent', [])):
+            with self.subTest(answers):
+                self.answers = list(answers)
+                self.assertEqual(phone_signout.end_all('pm@x'), said)
+                self.assertEqual([r['sessions'] for r in phone_signout._ends('SELECT sessions FROM signin_ends')], left)
+                self.assertEqual(self.left(later=60), [], 'asked again')
+
+    def test_after_a_day_an_unfinished_everything_is_told_once_without_a_name(self):
+        from erpnext_drive_integrations.custom_hr import admin_tools, app_settings
+        for answer, said in ((None, 'Sign-ins and chat of a person may still be open.'), (False, 'Chat of a person may still be open.')):
+            with self.subTest(answer), mock.patch.object(app_settings, 'alert') as alert, \
+                    mock.patch.object(admin_tools, 'person_mark', side_effect=lambda user, what: f'mark-{what}'):
+                self.answers = [answer] * 2
+                phone_signout.end_all('pm@x')
+                phone_signout._remember('pm@x', UUIDS['a'])
+                self.assertEqual(self.left(later=86400 + 60), [])
+                self.assertEqual(self.left(later=86400 + 120), [])
+                (args, kwargs), = [(c.args, c.kwargs) for c in alert.call_args_list]
+                self.assertEqual((args, kwargs), (('sign-out-not-finished-mark-sign-out', said, phone_signout.BY_HAND), {'severity': 'critical'}))
+
+    def test_everything_whose_part_there_goes_missing_meanwhile_is_asked_again_and_told(self):
+        from erpnext_drive_integrations.custom_hr import admin_tools, app_settings
+        self.answers = [False, 404, 404]
+        with mock.patch.object(app_settings, 'alert') as alert, mock.patch.object(admin_tools, 'person_mark', return_value='mark'):
+            self.assertEqual(phone_signout.end_all('pm@x'), 'open')
+            self.assertEqual((self.left(later=60), alert.call_count), (['all'], 0))
+            self.assertEqual(self.left(later=86400 + 60), [])
+        (args, _), = [(c.args, c.kwargs) for c in alert.call_args_list]
+        self.assertEqual(args[1], 'Chat of a person may still be open.')
+
+    def test_after_a_day_a_broken_one_is_told_and_holds_up_no_other(self):
+        from erpnext_drive_integrations.custom_hr import admin_tools, app_settings
+        for user in ('p1@x', 'p2@x'):
+            phone_signout._remember(user, 'all')
+        with mock.patch.object(app_settings, 'alert') as alert, mock.patch.object(admin_tools, 'person_mark', side_effect=lambda user, _: user), \
+                mock.patch.object(phone_signout, 'end_there', side_effect=[KeyError('broken'), 'done']):
+            self.assertEqual(self.left(later=86400 + 60), [])
+        self.assertEqual([c.args[1] for c in alert.call_args_list], ['Sign-ins and chat of a person may still be open.'])
+
+    def test_after_a_day_the_row_stays_until_the_alert_is_stored(self):
+        from erpnext_drive_integrations.custom_hr import admin_tools, app_settings
+        self.answers = [None] * 3
+        with mock.patch.object(app_settings, 'alert'), mock.patch.object(admin_tools, 'person_mark', return_value='mark'):
+            phone_signout.end_all('pm@x')
+            with mock.patch.object(self, 'commit', side_effect=OSError('database')):
+                self.assertEqual(self.left(later=86400 + 60), ['all'])
+            self.assertEqual(self.left(later=86400 + 120), [])
+
+    def test_after_a_day_one_that_ends_at_last_is_not_told(self):
+        from erpnext_drive_integrations.custom_hr import app_settings
+        self.answers = [None]
+        with mock.patch.object(app_settings, 'alert') as alert:
+            phone_signout.end_all('pm@x')
+            self.assertEqual((self.left(later=86400 + 60), alert.call_count), ([], 0))
+
+    def test_after_a_day_an_alert_that_was_not_written_is_written_later(self):
+        from erpnext_drive_integrations.custom_hr import admin_tools, app_settings
+        self.answers = [None] * 3
+        with mock.patch.object(app_settings, 'alert', side_effect=[OSError('database'), None]) as alert, \
+                mock.patch.object(admin_tools, 'person_mark', return_value='mark'):
+            phone_signout.end_all('pm@x')
+            self.assertEqual(self.left(later=86400 + 60), ['all'])
+            self.assertEqual((self.left(later=86400 + 120), alert.call_count), ([], 2))
 
     def test_all_but_the_phone(self):
         for answers, done, left in (([True], True, []), ([False], False, ['others']), ([None], False, ['others']), ([404], False, [])):

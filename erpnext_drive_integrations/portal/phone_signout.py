@@ -44,6 +44,9 @@ OLDER_JOB = 'erpnext_drive_integrations.portal.phone_signout.end_kept'
 ALL_JOB = 'erpnext_drive_integrations.portal.phone_signout.end_everything'
 DONE, OPEN, ABSENT = 'done', 'open', 'absent'
 KEEP_TRYING = 86400        # `retry`: every minute for an hour, then every hour, for a day
+BY_HAND = 'End it by hand. The Error Log says whose: "P198: a sign-out was not finished".'
+NOT_FINISHED = {OPEN: 'Chat of a person may still be open.', ABSENT: 'Chat of a person may still be open.',
+                None: 'Sign-ins and chat of a person may still be open.'}   # None: the sign-in service is not reached
 PHONE_SYSTEMS = ('android', 'ios', 'ipados')
 LINE = '''WITH RECURSIVE up(hash,parent) AS (
     SELECT hash,parent FROM mobile_tokens WHERE hash=:hash
@@ -217,19 +220,25 @@ def end_signin_sessions(user, sessions=(), unknown=False, at=None):
 
 
 def end_everything(user, at=None):
+    """`end_all`, as yes or no."""
+    return end_all(user, at) == DONE
+
+
+def end_all(user, at=None):
     """"End all sessions": every session and token of the person at the sign-in service, the phone's and a tablet's too, and all
-    their chat sign-ins. One try now; False: not all of it, and `retry` goes on, unless that part is not set up there."""
+    their chat sign-ins. One try now. DONE; OPEN: not all of it, `retry` goes on; None: the sign-in service was not reached, `retry`
+    goes on; ABSENT: that part is not set up there, nothing goes on."""
     from erpnext_drive_integrations.custom_hr import signin_service
     if at and not _ends('SELECT 1 FROM signin_ends WHERE site=? AND user=? AND sessions=? AND at=?', frappe.local.site, user, EVERYTHING, at):
-        return True     # done by `retry` before this job ran
+        return DONE     # done by `retry` before this job ran
     at = at or _remember(user, EVERYTHING)
     try:
         result = end_there(user, EVERYTHING, at)
     except signin_service.Unavailable:
-        return False
+        return None
     if result != OPEN:
         _forget(user, EVERYTHING, at)
-    return result == DONE
+    return result
 
 
 # ---------- a newer sign-in, and a second device's limits ----------
@@ -324,24 +333,48 @@ def end_others(user):
     return result == DONE
 
 
+def _give_up(key):
+    """A day is over. "Everything" is tried once more, so the alert says what is left. The row goes last, after a commit that
+    succeeded; when that fails, the next minute tries again. (`app_settings.alert` keeps its own errors to itself.)"""
+    user, sessions, _at = key
+    if sessions == EVERYTHING:
+        from erpnext_drive_integrations.custom_hr import admin_tools, app_settings
+        try:
+            left = end_there(*key, plainly=False)
+        except Exception:  # noqa: BLE001 - not reached, or broken: told all the same, and the others go on
+            left = None
+        if left == DONE:
+            _forget(*key)
+            return
+    try:
+        if sessions == EVERYTHING:
+            app_settings.alert(f'sign-out-not-finished-{admin_tools.person_mark(user, "sign-out")}', NOT_FINISHED[left], BY_HAND, severity='critical')
+        frappe.log_error(title='P198: a sign-out was not finished', message=f'{user}: end their sessions at the sign-in service and in chat by hand')
+        frappe.db.commit()
+    except Exception:  # noqa: BLE001 - the others go on
+        frappe.log_error(title='P198: the alert about a sign-out was not written')
+        return
+    _forget(*key)
+
+
 def retry():
     """Every minute: the ends that did not succeed. A sign-in made since then is never ended by it: sessions are named by their
-    uuid, and "everything" is known at the sign-in service by its time."""
+    uuid, and "everything" is known at the sign-in service by its time. "Everything" goes only when it is done: where that part is
+    gone there meanwhile (ABSENT), it is asked for again, and told after the day."""
     from erpnext_drive_integrations.custom_hr import signin_service
     _ends()
     now, failed = int(time.time()), 0
     for row in _ends('SELECT * FROM signin_ends WHERE site=? AND tried<=? ORDER BY tried', frappe.local.site, now - 50):
         key = (row['user'], row['sessions'], row['at'])
         if now - row['at'] > KEEP_TRYING:
-            _forget(*key)
-            frappe.log_error(title='P198: a sign-out was not finished', message=f'{row["user"]}: end their sessions at the sign-in '
-                             'service and in chat by hand')
+            _give_up(key)
             continue
         if now - row['at'] > 3600 and now - row['tried'] < 3600:
             continue
         _ends('UPDATE signin_ends SET tried=? WHERE site=? AND user=? AND sessions=? AND at=?', now, frappe.local.site, *key)
         try:
-            if end_there(*key, plainly=row['sessions'] != EVERYTHING) != OPEN:
+            result = end_there(*key, plainly=row['sessions'] != EVERYTHING)
+            if result == DONE or (result == ABSENT and row['sessions'] != EVERYTHING):
                 _forget(*key)
         except signin_service.Unavailable:
             failed += 1

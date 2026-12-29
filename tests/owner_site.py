@@ -274,6 +274,9 @@ class World:
                 module, name = each.rsplit('.', 1)
                 getattr(importlib.import_module(module), name)(doc, event, **more)
 
+    def has_column(self, doctype, column):
+        return False        # this site has no chat, so no chat names
+
     def exists(self, doctype, filters=None):
         if doctype == 'DocType':
             return True
@@ -335,7 +338,7 @@ class OwnerSite(gates.Site):
             world=w, delete=w.delete,
             get_tables=lambda cached=True: [f'tab{each}' for each in (
                 'Singles', 'Sessions', 'User', 'Employee', 'Customer', 'File', 'Communication', *w.rows('DocType'))],
-            sql=w.sql, get_value=w.get_value, set_value=w.set_value, get_global=lambda key: None, exists=w.exists, commit=w.commit, rollback=w.rollback, savepoint=w.savepoint,
+            sql=w.sql, get_value=w.get_value, set_value=w.set_value, get_global=lambda key: None, exists=w.exists, has_column=w.has_column, commit=w.commit, rollback=w.rollback, savepoint=w.savepoint,
             escape=lambda value: "'" + str(value).replace("'", "''") + "'",
             after_commit=types.SimpleNamespace(add=lambda call: w.tx().after.append(call)), is_table_missing=lambda e: False)
         fake.local = Each(site='site1', response={}, request=None, request_ip='203.0.113.7', headers={})
@@ -358,7 +361,7 @@ class OwnerSite(gates.Site):
                 mock.patch.object(signin_service, 'phone_public_key', side_effect=self.key),
                 mock.patch.object(signin_service, 'suspension', side_effect=self.key_locked),
                 mock.patch.object(signin_service, 'end_other_sessions', side_effect=lambda u, r: self.calls.append(('end_other', u))),
-                mock.patch.object(phone_signout, 'end_everything', return_value=True),
+                mock.patch.object(phone_signout, 'end_all', return_value='done'),
                 mock.patch.object(admin_tools, '_send_token_left', return_value=False),
                 mock.patch.object(owner_rules, 'is_common', side_effect=lambda text, names=(): 'password' in text.lower()),
                 mock.patch.object(owner_rules, 'SCRYPT', {'n': 2 ** 4, 'r': 8, 'p': 1}),

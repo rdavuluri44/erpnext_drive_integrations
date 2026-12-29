@@ -1,0 +1,32 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer"><title>ERP</title>
+<style>body{margin:0;background:#f8fafc;color:#26364b;font:18px/1.5 system-ui;min-height:100dvh;display:grid;place-items:center}main{max-width:460px;width:100%;box-sizing:border-box;padding:24px}p{overflow-wrap:anywhere}button{font:inherit;width:100%;min-height:48px;padding:12px 28px;margin-top:12px;border:0;border-radius:9px;background:#086b9f;color:#fff;cursor:pointer}button:disabled{opacity:.55;cursor:default}button:focus-visible{outline:3px solid #9bc5e5;outline-offset:3px}[hidden]{display:none!important}</style></head>
+<body><main>
+<p id="text" role="status"></p>
+<p id="mac" hidden></p>
+<button type="button" id="go" hidden></button>
+</main>
+<script src="{{ script }}"></script>
+<script>
+(function () {
+	const T = {{ words }}, $ = (id) => document.getElementById(id);
+	const secret = location.hash.replace(/^#/, "");
+	history.replaceState(null, "", location.pathname);      // it does not stay in the address or in the list of pages visited
+	const say = (code, button) => { $("text").textContent = T[code] || code; $("go").hidden = !button; };
+	$("go").textContent = T.outside_continue;
+	// On a Mac only Chrome is named: Safari deletes such a key after seven days without a visit.
+	$("mac").textContent = T.outside_use_chrome;
+	$("mac").hidden = !(/Macintosh/.test(navigator.userAgent) && !/Chrome\//.test(navigator.userAgent));
+	if (!/^[0-9a-f]{64}$/.test(secret)) return say("outside_link_over");
+	// Opened on a computer of ours, this would make its browser the person's one: it is theirs that counts.
+	if (window.desktopClient || {{ ours }}) return say("outside_device");
+	say("outside_start", true);
+	$("go").onclick = async () => {
+		$("go").disabled = true;
+		let answer;
+		try { answer = await outsideKey.first(secret); } catch (_) { answer = { code: "outside_failed" }; }
+		if (answer.url) return location.replace(answer.url);
+		$("go").disabled = false;
+		say(answer.code, ["signin_service_unavailable", "outside_failed"].includes(answer.code));
+	};
+})();
+</script></body></html>

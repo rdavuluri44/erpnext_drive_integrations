@@ -71,7 +71,7 @@ ACCOUNT = re.compile(r'(\S+): account (on|off)')
 SITE_SAVED = re.compile(r'(?:save_site|create_shifts) (.+)')
 SITE_SETTINGS = re.compile(r'(.+?) settings \w+=[^,=]*(?:, \w+=[^,=]*)*')
 BLOCKED = re.compile(r'(\S+) blocked')
-STEPS = re.compile(r'face_phones: \w+, phone_key: \w+, sessions: \w+(?:, owners not told)?\. (.*)', re.S)
+STEPS = re.compile(r'face_phones: \w+, phone_key: \w+, sessions: \w+(?:, chat: \w+)?(?:, owners not told)?\. (.*)', re.S)
 
 
 def _refuse(message, code):

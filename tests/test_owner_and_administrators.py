@@ -649,7 +649,7 @@ class ThePause(OwnerSite):
         answer = self.pause()
         self.assertEqual((answer['code'], answer['paused']), ('done', True), answer)
         self.assertEqual({k: v['outcome'] for k, v in answer['steps'].items()},
-                         {'face_phones': 'nothing_to_do', 'phone_key': 'done', 'sessions': 'done', 'api_key': 'done'})
+                         {'face_phones': 'nothing_to_do', 'phone_key': 'done', 'sessions': 'done', 'chat': 'nothing_to_do', 'api_key': 'done'})
         self.assertIn(('suspend', B), self.calls)
         self.assertIn(('end_other', B), self.calls)
         self.assertIn(B, gates.CLEARED)

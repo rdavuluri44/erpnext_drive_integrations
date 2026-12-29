@@ -272,10 +272,10 @@ def pause(user, reason):
         state['paused'][person] = {'by': actor, 'at': ownership.now().isoformat(), 'reason': reason}
     told = ownership.tell(ownership.users(), 'notice_admin_paused', name=ownership.full_name(person), by=ownership.full_name(actor))
     steps = {'face_phones': admin_tools._step(lambda: admin_tools._revoke_phones(person, reason)),
-             'phone_key': admin_tools._step(lambda: admin_tools._suspend_key(person, reason)),
-             'sessions': admin_tools._step(lambda: admin_tools._end_sessions(person, reason)),
-             'api_key': admin_tools._step(lambda: _end_api_key(person))}
-    failed = sorted(name for name, step in steps.items() if step['outcome'] == admin_tools.FAILED)
+             'phone_key': admin_tools._step(lambda: admin_tools._suspend_key(person, reason))}
+    steps.update(admin_tools.end_sign_ins(person, reason, steps['phone_key']))
+    steps['api_key'] = admin_tools._step(lambda: _end_api_key(person))
+    failed = admin_tools.not_done(steps)
     admin_tools.record(actor, person, steps, reason, failed, owners_told=bool(told))
     return {'code': 'partly' if failed else 'done', 'user': person, 'steps': steps, 'paused': True}
 

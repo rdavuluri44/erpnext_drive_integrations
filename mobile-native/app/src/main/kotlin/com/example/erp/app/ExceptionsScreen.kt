@@ -221,7 +221,8 @@ fun ExceptionsScreen(server: ServerExceptions, sign: (String, (Boolean, String?)
                 }
                 when (val shown = read) {
                     null -> Status(StatusKind.WAIT, "Reading the attendance problems.")
-                    is Part.Missing -> ActionMessage(if (shown.why == Why.NO_CONNECTION) StatusKind.NONE else StatusKind.BAD, shown.why.sentence, "Try again", onAct = again)
+                    // Beside an open problem (a tablet) its answer may stand at the right: as on its own page.
+                    is Part.Missing -> ActionMessage(if (shown.why == Why.NO_CONNECTION) StatusKind.NONE else StatusKind.BAD, if (opened != null && shown.why == Why.SLOW_DOWN) SlowDown.SLOW_DOWN else shown.why.sentence, "Try again", onAct = again)
                     is Part.Shown -> {
                         if (shown.value.isEmpty()) {
                             Column(Modifier.fillMaxWidth().widthIn(max = 460.dp).padding(top = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {

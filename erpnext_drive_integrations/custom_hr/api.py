@@ -932,8 +932,8 @@ def tablet_allow(user, reason, request_id=None):
 def person_block(user, reason, request_id=None):
     """The admin blocks one person now, with a reason (5 to 1,000 characters): their face phones are revoked, their
     phone key suspended at the sign-in service and all their sessions ended. Answers `code` (`done` or `partly`),
-    `user` and `steps` (`face_phones`, `phone_key`, `sessions`, each `outcome` `done`, `nothing_to_do` or `failed`
-    with a `code`). On the admin's key phone; never oneself, and another admin only while a second admin with an
+    `user` and `steps` (`face_phones`, `phone_key`, `sessions`, `chat`, each `outcome` `done`, `nothing_to_do` or `failed`
+    with a `code`; `chat` also `not_set_up`). On the admin's key phone; never oneself, and another admin only while a second admin with an
     enrolled key is left. Refusals: not_allowed, own_request, reason_needed, not_found, last_admin,
     signin_service_error, phone_only, no_check_in."""
     from erpnext_drive_integrations.custom_hr import admin_tools

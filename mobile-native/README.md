@@ -107,7 +107,7 @@ tap leads to a finished screen. This folder currently holds the foundation every
     and while any screen still fails, all wait the same steps. "Try again" shows only after the fast tries, or after a
     minute of failing (a network the phone never marks validated), as a quiet text button. Refusals keep their card and
     are never read again by themselves (core `Recovery` R11, R13) where the screen knows the reason: Cockpit's figures,
-    HR, number checks, away-day incidents, other sign-ins (by `Why`), Tasks' list and the faces' agreement and workers
+    HR, number checks, away-day incidents, other sign-ins (by `Why`), Tasks' list, an approval's whole document and the faces' agreement and workers
     (by the answer's code, R13). Cockpit's attendance, My attendance, My team, Inbox, approvals and sign-up checks do
     not yet carry the reason out of their reads: a refusal there is read again at the passes (a read only; cleanup row).
     The admin's pages and Files are read again only without a connection or when asked to wait (a 429 without a code;

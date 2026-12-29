@@ -40,6 +40,8 @@ The system keeps who, when and the reason. The owner writes the outcome into the
 ## When it goes wrong
 
 - **The wrong person was paused:** only the owner can lift it. Call them.
+- **The phone key of an administrator of the sign-in service** is not suspended there: the step shows **failed** and the answer is `partly`. Finish it by hand: another
+  administrator takes the person out of the administrators' group at the sign-in service and switches the account off. Chat by hand: [block a person now](block-a-person-now.md), step 3.
 - **A step failed** (face phones, phone key, sessions, API key): the pause holds all the same, the person is refused at every request. Finish the step by hand as in
   [block a person now](block-a-person-now.md).
 - **There is no owner yet (`no_owner`):** nobody could lift a pause, so there is none. Use [block a person now](block-a-person-now.md).

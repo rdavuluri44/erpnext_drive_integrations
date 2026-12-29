@@ -10,7 +10,8 @@ text and the blueprint stores literal lists, so this tool rewrites those copies:
   * configuration.json                  webauthn_allowed_device_types, and the
                                         embedded copies of native_recovery.py
   * outside-reader/outside_reader.py    ALLOWED_AAGUIDS, from the list `outside_readers` (P409): Windows Hello
-                                        stands only there, never in the list for everybody
+                                        stands only there, never in the list for everybody; and
+                                        PHONE_AAGUIDS, from `outside_readers_phones` (P415)
 
     python3 tools/sync_passkey_providers.py          # rewrite the copies
     python3 tools/sync_passkey_providers.py --check  # exit 1 if any copy differs
@@ -70,9 +71,10 @@ def rendered():
             if head.strip() in (old_native, native.strip()) or "ALLOWED_AAGUIDS" in head:
                 attrs["expression"] = native.rstrip("\n") + "\n" + EMBED_SPLIT.lstrip("\n") + tail
     blueprint = json.dumps(graph, indent=2, ensure_ascii=False) + "\n"
-    outside = replace_block(OUTSIDE.read_text(encoding="utf-8"), r"ALLOWED_AAGUIDS = \{\n.*?\}",
-                            "ALLOWED_AAGUIDS = {\n" + "".join(f"    '{a}',     # {n}\n" for a, n in providers("outside_readers")) + "}",
-                            OUTSIDE.name)
+    outside = OUTSIDE.read_text(encoding="utf-8")
+    for name, key in (("ALLOWED_AAGUIDS", "outside_readers"), ("PHONE_AAGUIDS", "outside_readers_phones")):
+        outside = replace_block(outside, name + r" = \{\n.*?\}",
+                                name + " = {\n" + "".join(f"    '{a}',     # {n}\n" for a, n in providers(key)) + "}", OUTSIDE.name)
     return {OUTSIDE: outside, NATIVE: native, POLICY: policy, INSTALL: install, BLUEPRINT: blueprint}
 
 

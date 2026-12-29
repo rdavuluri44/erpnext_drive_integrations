@@ -1,0 +1,70 @@
+{
+ "doctype": "DocType",
+ "name": "Outside Access Note",
+ "module": "Outside Access",
+ "engine": "InnoDB",
+ "creation": "2026-12-29 18:00:00.000000",
+ "modified": "2026-12-29 18:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "states": [],
+ "autoname": "hash",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "permissions": [],
+ "description": "What an outside reader wrote down for themselves (P414). Only that person reads it, in their own page; no role has a right on it.",
+ "field_order": [
+  "user",
+  "access",
+  "about",
+  "record",
+  "text",
+  "at"
+ ],
+ "fields": [
+  {
+   "fieldname": "user",
+   "fieldtype": "Data",
+   "label": "Who",
+   "read_only": 1,
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "access",
+   "fieldtype": "Link",
+   "label": "Access",
+   "read_only": 1,
+   "options": "Outside Access",
+   "reqd": 1
+  },
+  {
+   "fieldname": "about",
+   "fieldtype": "Data",
+   "label": "Kind",
+   "read_only": 1
+  },
+  {
+   "fieldname": "record",
+   "fieldtype": "Data",
+   "label": "Record",
+   "read_only": 1
+  },
+  {
+   "fieldname": "text",
+   "fieldtype": "Long Text",
+   "label": "Note",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "at",
+   "fieldtype": "Int",
+   "label": "At (seconds)",
+   "read_only": 1,
+   "reqd": 1
+  }
+ ],
+ "track_changes": 0,
+ "in_create": 1
+}

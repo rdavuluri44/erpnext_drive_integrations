@@ -221,7 +221,8 @@ fun FaceChecksScreen(
             when (val now = read) {
                 null -> Status(StatusKind.WAIT, "Reading what waits for you.")
                 // The list alone reads again by itself (an open page keeps its own copy and what was typed), never while a decision is on its way.
-                is Part.Missing -> MissingRead(now.why, again = { if (!FaceCheckIds.sending) again() }, tap = again)
+                // [said], or on a tablet the open one's answer, may stand beside the list.
+                is Part.Missing -> MissingRead(now.why, again = { if (!FaceCheckIds.sending) again() }, sent = said != null || open != null, tap = again)
                 is Part.Shown -> FaceLists(now.value, key, onOpen = { if (!FaceCheckIds.sending) { said = null; open = it } }, again)
             }
         }

@@ -43,6 +43,7 @@ service.with_names = _with_names
 service.sole_site = lambda user, cache=None: None
 service.role_word = lambda user, site=None, cache=None: WORDS.get(user)  # the request trace's person (S9)
 from erpnext_drive_integrations.portal import phone_signout  # noqa: E402
+from erpnext_drive_integrations.mobile_push import events as push_events  # noqa: E402
 from erpnext_drive_integrations.custom_hr import presence  # noqa: E402
 from erpnext_drive_integrations.custom_hr import (access, admin_tools, app_settings, request_log, send_token,  # noqa: E402
                                                        signin_service)
@@ -70,7 +71,8 @@ class AdminTools(gates.Site):
         self.mark_error = None
         fake.db.marks.clear()
         self.revoked, self.enrolled = [], {ADMIN, ADMIN2}
-        self.everything, self.everything_done = [], True
+        self.everything, self.everything_done = [], 'done'
+        self.forgotten, self.forget_error = [], None
         self.roles = {}  # user -> ERPNext roles besides the admin's (access.is_manager is patched)
         self.phones = {k: dict(v) for k, v in PHONES.items()}
         self.suspend_error = self.end_error = self.revoke_error = self.tablets_error = None
@@ -92,7 +94,9 @@ class AdminTools(gates.Site):
             mock.patch.object(face_phone, 'revoke', side_effect=self.revoke),
             mock.patch.object(signin_service, 'suspend_key', side_effect=self.suspend),
             mock.patch.object(signin_service, 'end_other_sessions', side_effect=self.end_other),
-            mock.patch.object(phone_signout, 'end_everything', side_effect=self.end_everything),
+            mock.patch.object(phone_signout, 'end_all', side_effect=self.end_everything),
+            mock.patch.object(push_events, 'forget_phones', side_effect=self.forget),
+            mock.patch.dict(fake.conf, {'cloud_chat_web_url': 'https://chat.example.com/'}),
             mock.patch.object(signin_service, 'phone_public_key', side_effect=self.key),
             mock.patch.object(signin_service, 'blocked_tablets', side_effect=self.blocked),
         ]
@@ -165,6 +169,11 @@ class AdminTools(gates.Site):
             raise self.everything_done
         return self.everything_done
 
+    def forget(self, user):
+        if self.forget_error:
+            raise self.forget_error
+        self.forgotten.append(user)
+
     def end_other(self, user, reason=None):
         if self.end_error:
             raise signin_service.Unavailable('down')
@@ -201,7 +210,9 @@ class AdminTools(gates.Site):
         self.assertEqual(answer['code'], 'done')
         self.assertEqual(answer['steps'], {'face_phones': {'outcome': 'done', 'phones': ['FP-1']},
                                            'phone_key': {'outcome': 'done'},
-                                           'sessions': {'outcome': 'done', 'ended_here': True}})
+                                           'sessions': {'outcome': 'done', 'ended_here': True},
+                                           'chat': {'outcome': 'done'}})
+        self.assertEqual(self.forgotten, [PERSON], 'their phones get no more alerts')
         self.assertEqual(self.revoked, [('FP-1', 'phone lost, person left the site')], 'a removed phone is not touched again')
         self.assertEqual([c[0] for c in self.calls if c[0] in ('suspend', 'end_other')], ['suspend', 'end_other'])
         self.assertIn(PERSON, gates.CLEARED, 'the ERP sessions end')
@@ -1036,12 +1047,56 @@ class AdminTools(gates.Site):
                          {'outcome': 'failed', 'code': 'send_token_not_ended', 'ended_here': False}, 'not known is not ended')
 
     def test_drive_mail_and_chat_end_too_and_what_is_left_is_said(self):
-        for done, off, outcome in ((True, None, 'done'), (False, None, 'failed'), (OSError('registry'), None, 'failed'),
-                                   (True, signin_service.Unavailable('off'), 'failed')):
-            self.everything_done, self.everything = done, []
-            with mock.patch.object(signin_service, 'end_other_sessions', side_effect=off):
-                step = admin_tools._end_sessions(PERSON, 'x')
-            self.assertEqual((step['outcome'], self.everything), (outcome, [PERSON]), 'asked whatever the call before it did')
+        # With the key suspended the sign-in service has ended every session and token itself: only chat can be left.
+        for done, off, key, sessions, chat in (('done', None, 'done', 'done', 'done'), ('open', None, 'done', 'done', 'failed'),
+                                               ('open', None, 'failed', 'failed', 'failed'), ('absent', None, 'done', 'done', 'not_set_up'),
+                                               ('absent', None, 'failed', 'failed', 'not_set_up'), (None, None, 'done', 'failed', 'failed'),
+                                               (OSError('registry'), None, 'done', 'failed', 'failed'),
+                                               ('done', signin_service.Unavailable('off'), 'done', 'failed', 'done')):
+            with self.subTest((done, off, key)):
+                self.everything_done, self.everything = done, []
+                with mock.patch.object(signin_service, 'end_other_sessions', side_effect=off):
+                    steps = admin_tools.end_sign_ins(PERSON, 'x', {'outcome': key})
+                self.assertEqual((steps['sessions']['outcome'], steps['chat']['outcome'], self.everything), (sessions, chat, [PERSON]),
+                                 'asked whatever the call before it did')
+
+    def test_a_block_is_done_only_when_chat_is_too(self):
+        for answer, outcome, said in (('open', 'failed', 'Chat may still be open. We keep trying for a day.'),
+                                      ('absent', 'not_set_up', 'Chat may still be open. End it by hand.'),
+                                      (False, 'failed', 'Not done: sessions. Finish it at the sign-in service by hand. Chat may still be open. End it by hand.')):
+            with self.subTest(answer):
+                self.doCleanups()
+                self.tearDown()
+                self.setUp()
+                self.everything_done = answer
+                self.as_admin()
+                block = admin_tools.block_person(PERSON, 'left the company')
+                self.assertEqual((block['code'], block['steps']['chat']['outcome']), ('partly', outcome))
+                self.assertEqual({name: step['outcome'] for name, step in block['steps'].items() if name != 'chat'},
+                                 {'face_phones': 'done', 'phone_key': 'done', 'sessions': 'failed' if answer is False else 'done'})
+                (_, severity, text), = self.alerts
+                self.assertEqual((severity, text.endswith('"block-person"). ' + said)), ('critical', True), text)
+
+    def test_a_site_without_chat_has_nothing_to_do_for_it(self):
+        with mock.patch.dict(fake.conf, {'cloud_chat_web_url': None}), mock.patch.object(fake.db, 'has_column', return_value=False, create=True):
+            for answer, outcome in (('done', 'nothing_to_do'), ('absent', 'nothing_to_do'), (None, 'nothing_to_do'), (False, 'nothing_to_do'), ('open', 'failed')):
+                self.assertEqual(admin_tools._chat(answer)['outcome'], outcome, answer)
+
+    def test_a_chat_name_is_chat_too(self):
+        with mock.patch.dict(fake.conf, {'cloud_chat_web_url': None}):
+            # The person who is blocked has none; a colleague's is enough: nobody is asked for by name.
+            for found, outcome in ((ADMIN, 'not_set_up'), (None, 'nothing_to_do'), (OSError('away'), 'not_set_up')):
+                with self.subTest(found), mock.patch.object(fake.db, 'has_column', return_value=True, create=True), \
+                        mock.patch.object(fake.db, 'exists', side_effect=[found]) as asked:
+                    self.assertEqual(admin_tools._chat('absent')['outcome'], outcome)
+                asked.assert_called_once_with('User', {'custom_chat_name': ['is', 'set']})
+            with mock.patch.object(fake.db, 'has_column', return_value=False, create=True):
+                self.assertEqual(admin_tools._chat('absent')['outcome'], 'nothing_to_do')
+
+    def test_phone_records_that_stay_never_stop_a_block(self):
+        self.forget_error = OSError('locked')
+        self.as_admin()
+        self.assertEqual(admin_tools.block_person(PERSON, 'left the company')['code'], 'done')
 
     def test_the_token_is_looked_at_after_the_sign_in_service_was_asked(self):
         self.as_admin()
