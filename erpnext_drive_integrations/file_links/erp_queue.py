@@ -42,7 +42,7 @@ class Queue:
     def before_insert(self):
         if hasattr(super(), 'before_insert'):
             super().before_insert()
-        if not erp_mail.on():
+        if not erp_mail.on() or self.flags.erp_twin:
             return
         files = take(self)
         if files:
@@ -142,6 +142,7 @@ def _keep(doc, files, rest):
     for address in rest:
         twin = doc.get_duplicate([address])
         twin.status, twin.retry, twin.error = 'Not Sent', 0, None
+        twin.flags.erp_twin = True      # its files are beside the first one already
         twin.insert(ignore_permissions=True)
         twins.append(twin)
     for twin in twins:
@@ -232,11 +233,15 @@ def _into_drive(name, doc, one, values):
 
 def _made(row, doc):
     """(name, bytes, (record type, record), None), or a file that is in Drive already as the last."""
-    reference = (doc.reference_doctype, doc.reference_name) if doc.reference_doctype and doc.reference_name else (QUEUE, doc.name)
+    reference = (doc.reference_doctype, doc.reference_name)
+    if not _there(*reference):       # none, or deleted while the mail waited: the file belongs to the mail itself
+        reference = (QUEUE, doc.name)
     if row.content is not None or not row.source:
         return row.file_name, base64.b64decode(row.content or ''), reference, None
     source = json.loads(row.source)
     if source.pop('print_format_attachment', None):
+        if source.get('name') and not _there(source.get('doctype'), source.get('name')):
+            raise Final('file_gone')
         name, content = _printed(source, doc)
         return name, content, (source.get('doctype'), source.get('name')) if source.get('name') else reference, None
     found = frappe.db.get_value('File', source['fid'] if source.get('fid') else {'file_url': source.get('file_url')}, 'name')
@@ -255,6 +260,10 @@ def _made(row, doc):
         return file.file_name, bytes_of(file), reference, None
     except FileNotFoundError:
         raise Final('file_gone') from None
+
+
+def _there(doctype, name):
+    return bool(doctype and name and frappe.db.exists(doctype, name))
 
 
 def bytes_of(file):

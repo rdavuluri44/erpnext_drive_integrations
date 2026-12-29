@@ -14,6 +14,9 @@ import traceback
 from email import message_from_bytes, policy
 from pathlib import Path
 
+from werkzeug.test import EnvironBuilder
+from werkzeug.wrappers import Request
+
 SITE = 'new.localhost'
 CONFIG = Path('/bench/sites') / SITE / 'site_config.json'
 CLERK, MATE, STAFF, HR = (f'erp.{name}@example.com' for name in ('clerk', 'mate', 'staff', 'hr'))
@@ -101,21 +104,25 @@ def run():
     drive_files.resolve = resolve
     drive_files.stream = lambda space_id, path, limit_bytes=None: iter([DRIVE[(space_id, path)]])
     drive_history.by_id = lambda file_id: {'size': 1}
-    mail_boxes.directory = lambda *a, **k: (_ for _ in ()).throw(mail_boxes.Unknown())     # no mail server to ask: an address of ours opens nothing yet
+    # Who has which mailbox: each their own, and MATE is in the shared one.
+    there = [{'id': name, 'name': name, 'emailAddress': name, 'domainId': 'd', 'createdAt': '2026-01-01T00:00:00Z', 'memberGroupIds': {STORES: name == MATE}}
+             for name in (CLERK, MATE, STAFF, HR, STORES)]
+    mail_boxes.directory = lambda *a, **k: mail_boxes.Directory(there, [], [{'id': 'd', 'name': 'example.com'}])
+    mail_boxes.login_of = lambda user: user
     import frappe.utils.pdf as pdf
 
-    def get_pdf(html, *a, **k):
+    def made(html):
         if BROKEN[0]:
             raise OSError('the PDF maker is gone')
         return b'%PDF ' + re.sub('<[^>]+>', ' ', html).encode()
-    pdf.get_pdf = get_pdf
-    import frappe.utils.print_utils as printing
-    printing.renders_through_generator = lambda *a, **k: False
+    pdf.get_pdf = lambda html, *a, **k: made(html)
+    pdf.get_chrome_pdf = lambda print_format, html, *a, **k: made(html)
 
     def at_once(method, *a, **k):
         from inspect import signature
         frappe.get_attr(method)(**k) if isinstance(method, str) else method(**{n: v for n, v in k.items() if n in signature(method).parameters})
     server = socketserver.ThreadingTCPServer(('127.0.0.1', 0), Listener)
+    server.daemon_threads = True     # Frappe keeps its connection open
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
     # ---------- the people and the records ----------
@@ -169,10 +176,13 @@ def run():
         return [frappe.db.get_value('Email Queue', r.name, 'status') for r in rows]
 
     def opened(call):
+        frappe.local.request = Request(EnvironBuilder(method='POST').get_environ())
         try:
             said = call()
         except Exception as error:  # noqa: BLE001 - a refusal is an answer here
-            return type(error).__name__
+            return f'{type(error).__name__}: {error}'
+        finally:
+            del frappe.local.request
         return said['file'].read() if said.get('ok') else said['code']
 
     def links():
@@ -205,7 +215,8 @@ def run():
     own = token(mails[MATE])
     seen = {who: opened(lambda: service.open_company(own, who)) for who in (MATE, CLERK, STAFF, HR)}
     check('the colleague and the sender open it, others do not', seen == {MATE: b'%PDF one', CLERK: b'%PDF one', STAFF: 'no_access', HR: 'no_access'}, seen)
-    check('a shared mailbox is asked about, not guessed', opened(lambda: service.open_company(token(mails[STORES]), MATE)) in ('mailbox_unknown', 'no_access'))
+    seen = {who: opened(lambda: service.open_company(token(mails[STORES]), who)) for who in (MATE, STAFF, HR)}
+    check('of a shared mailbox, who has it opens it', seen == {MATE: b'%PDF one', STAFF: 'no_access', HR: 'no_access'}, seen)
     check('sent again it does not leave twice', leave(rows) == {} and state(rows) == ['Sent'] * 5, state(rows))
     frappe.set_user(CLERK)
     mine = [link for link in service.mine()['links'] if link['recipient_email'] == ANNA]
@@ -243,6 +254,14 @@ def run():
     check('the mail server says later: it stays in the queue', state(rows) == ['Not Sent'], state(rows))
     check('and leaves with the same link', sorted(leave(rows)) == [ANNA] and links() == before + 1, (state(rows), links() - before))
 
+    row('ToDo', 'ERP-GONE', description='Soon gone', status='Open', owner=CLERK, allocated_to=CLERK)
+    gone = {'reference_doctype': 'ToDo', 'reference_name': 'ERP-GONE'}
+    rows = new(lambda: frappe.sendmail(recipients=[ANNA], subject='File', message='<p>File</p>', attachments=[{'fname': 'a.pdf', 'fcontent': b'%PDF a'}], **gone))
+    rows += new(lambda: frappe.sendmail(recipients=[BEN], subject='Print', message='<p>Print</p>', attachments=[dict(printed, name='ERP-GONE')], **gone))
+    frappe.db.delete('ToDo', {'name': 'ERP-GONE'})
+    check('its record deleted meanwhile: a file leaves, a print of it is refused as gone', sorted(leave(rows)) == [ANNA] and state(rows) == ['Sent', 'Error']
+          and frappe.db.get_value('Email Queue', rows[1].name, 'error') == 'A file of this mail is gone.', state(rows))
+
     # ---------- payslips ----------
     slip = lambda number: new(lambda: frappe.get_doc('Salary Slip', f'ERP-SLIP-{number}').email_salary_slip(), HR)  # noqa: E731
     rows = slip('1')
@@ -252,7 +271,7 @@ def run():
         check('its mail holds no amount', mails[STAFF]['Subject'] == 'Your payslip for November 2026 is ready.' and '98' not in re.sub(r'<[^>]+>|https?://\S+', '', text_of(mails[STAFF])).replace('ERP-SLIP', ''),
               text_of(mails[STAFF])[-800:])
         seen = {who: opened(lambda: service.open_company(token(mails[STAFF]), who)) for who in (STAFF, HR, CLERK, 'Administrator')}
-        check('only the employee opens it, not its sender', seen.pop(STAFF).startswith(b'%PDF') and set(seen.values()) == {'no_access'}, seen)
+        check('only the employee opens it, not its sender', str(seen.pop(STAFF)).startswith("b'%PDF") and set(seen.values()) == {'no_access'}, seen)
     rows = slip('2')
     mails = leave(rows)
     check('without an account it asks for a code', list(mails) == [WITHOUT] and opened(lambda: service.download(token(mails[WITHOUT]), None, 'b' * 43)) == 'code_needed', list(mails))
@@ -274,7 +293,7 @@ def run():
     rows = new(lambda: erp_mail.make(recipients=f'{ANNA}, {MATE}', **write))
     mails = leave(rows)
     check('a mail from the Desk: links to its PDF and to the file on the disk', sorted(mails) == [ANNA, MATE] and not any(files_of(m) for m in mails.values())
-          and all('terms.txt' in text_of(m) and 'ERP-TODO.pdf' in text_of(m) for m in mails.values()), (sorted(mails), state(rows)))
+          and all('>terms' in re.sub(r'>\s+', '>', text_of(m)) and 'ERP-TODO.pdf' in text_of(m) for m in mails.values()), [text_of(m)[-3000:] for m in mails.values()])
     rows = new(lambda: erp_mail.make(recipients=f'{ANNA}, {BEN}', legal_copy=1, legal_reason='Notice under the contract', legal_note='Clause 14 asks for it.', **write))
     record = frappe.get_all('Full Copy Record', fields=['name', 'files'], order_by='creation desc', limit=1)[0]
     mails = leave(rows)
@@ -284,7 +303,7 @@ def run():
         copy = mails[ANNA]
         kept = files_of(copy)
         check('exactly the recorded bytes, in base64, with one header', [f'{name}\t{len(data)}\t{erp_mail_rules.digest(data)}' for name, data in kept] == record.files.split('\n')
-              and dict(kept).get('terms.txt') == BOM and copy.get_all(erp_mail_rules.FULL_COPY_HEADER) == [record.name], (record.files, kept))
+              and dict(kept).get(terms.file_name) == BOM and copy.get_all(erp_mail_rules.FULL_COPY_HEADER) == [record.name], (record.files, kept))
         ask = {'full_copy': record.name, 'recipients': [ANNA], 'attachments': [{'size': len(d), 'sha256': erp_mail_rules.digest(d)} for _, d in kept]}
         said = {who: bool(mail_server._full_copy(dict(ask, sender=who)).get('ok')) for who in (ERP_LOGIN, CLERK, MATE)}
         check('the mail server lets it through from the ERP only', said == {ERP_LOGIN: True, CLERK: False, MATE: False}, said)
@@ -311,24 +330,24 @@ def run():
     erp_senders.held_off()
     check('the two switches of Frappe stay off', held == [0, 0] and [frappe.db.get_single_value('System Settings', f) for f in erp_senders.HELD] == [0, 0], held)
     call = frappe.get_attr(frappe.get_hooks('override_whitelisted_methods')['frappe.desk.page.backups.backups.schedule_files_backup'][-1])
-    check('a backup\'s links are not mailed', opened(lambda: call('x@example.com')) == 'ValidationError')
+    check('a backup\'s links are not mailed', 'Backups are not sent by mail.' in str(opened(lambda: call('x@example.com'))))
     enqueue, frappe.enqueue = frappe.enqueue, at_once
     try:
-        report = frappe.get_doc({'doctype': 'Auto Email Report', 'report': 'Stock', 'format': 'XLSX', 'email_to': ANNA, 'user': 'Administrator'})
-        report.name = 'Stock'
-        plain = type(report).__mro__[-1]
-        for cls in type(report).__mro__:
-            if cls.__name__ == 'AutoEmailReport':
-                plain = cls
+        row('Auto Email Report', 'Stock', report='Stock', format='XLSX', email_to=ANNA, user='Administrator')
+        report = frappe.get_doc('Auto Email Report', 'Stock')
+        plain = next(cls for cls in type(report).__mro__ if cls.__name__ == 'AutoEmailReport')
         plain.get_report_content, plain.get_html_table = lambda self: b'XLSX', lambda self, *a: '<table><tr><td>4711</td></tr></table>'
         shown = {}
         for setting in (1, 0):
             frappe.db.set_single_value('File Link Settings', 'erp_report_in_text', setting)
-            mails = leave(new(report.send))
+            del SENT[:]
+            new(report.send)        # Frappe's job for these sends them itself
+            mails = {people[0]: mail for people, mail, _ in SENT}
             shown[setting] = [('4711' in text_of(m), 'Stock is ready.' in text_of(m), files_of(m), 'Stock' in text_of(m) and bool(token(m))) for m in mails.values()]
         check('a scheduled report: its file a link, its table by the setting', shown == {1: [(True, False, [], True)], 0: [(False, True, [], True)]}, shown)
         request = frappe.get_doc({'doctype': 'Personal Data Download Request', 'user': CLERK, 'user_name': 'Clerk'})
-        rows = new(lambda: request.insert(ignore_permissions=True))
+        request.insert(ignore_permissions=True)
+        rows = new(lambda: request.generate_file_and_send_mail({'mine': 1}))
         mails = leave(rows)
         check('"Download your data" asks for the sign-in', list(mails) == [CLERK] and '/private/files/' in text_of(mails[CLERK])
               and '_signature' not in text_of(mails[CLERK]), [text_of(m)[-700:] for m in mails.values()])
@@ -340,8 +359,8 @@ def run():
     frappe.db.sql('update `tabERP Mail` set modified=%s', add_to_date(now_datetime(), days=-2))
     erp_queue.sweep()
     left = frappe.get_all('ERP Mail', pluck='queue')
-    # The mail that was refused is still there, and with it what belongs to the same mail.
-    check('a day after, what was kept beside sent mails is gone, and the links stay', len(left) == 2 and links() == before, len(left))
+    # The two mails that were refused are still there, and with them what belongs to the same mail.
+    check('a day after, what was kept beside sent mails is gone, and the links stay', len(left) == 3 and links() == before, len(left))
     server.shutdown()
 
 
@@ -368,4 +387,4 @@ if __name__ == '__main__' and sys.argv[1:] == ['run']:
         run()
     except BaseException:  # noqa: BLE001 - what was seen so far is told in any case
         DONE.append(['mails of the ERP: the whole run', False, traceback.format_exc()[-3000:]])
-    print('LOOK' + json.dumps(DONE))
+    print('LOOK' + json.dumps(DONE), flush=True)
