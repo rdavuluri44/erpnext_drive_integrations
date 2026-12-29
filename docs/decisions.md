@@ -18375,6 +18375,9 @@ AI-assisted by Claude Code.
   2026). A check presses Ctrl+P over a website and waits for a print window that must not come.
 - **Not changed:** "Esc twice" on Windows only; the calculator's keys on the thin client only.
 - **Every line that the Windows client shows is pressed in its checks**; a line without one fails a test.
+- **The texts of 16 more lines, for Mail, Chat, Drive and the Browser, are agreed** (owner: "yes, these texts are fine") and stand under `waiting` in the list. No page
+  shows them until the key was pressed in the real application on that client and worked: the checks here use stand-in pages, so they show only that the client passes
+  the key on. Alternative: show them now (a person could meet a key that does nothing).
 - **Where:** guide `docs/guides/desk-portal.md` ("Shortcuts"); code `erpnext_drive_integrations/portal/shortcuts.json`, `shortcuts.py`,
   `www/place_holder.html` (`shortcutsHere`); tests `tests/test_desk_shortcuts.py`,
   `integrations/desktop-client/app/tests/e2e/check.py` (`app_keys`, `find_and_zoom`, `outside`). No manual step. AI-assisted by Claude Code.

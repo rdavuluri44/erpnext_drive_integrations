@@ -27,6 +27,24 @@
  {"name": "Admin pages", "keys": [
   {"keys": ["/"], "does": "Go to the search field", "on": ["windows", "thin", "browser"], "code": ["/"]}]}
 ],
+"waiting": [
+ {"app": "Mail", "keys": ["C"], "does": "Write a new mail", "on": ["windows", "thin", "browser"], "code": ["c"], "why": "The Windows client passes the key to the page (tried); not yet pressed in the real application."},
+ {"app": "Mail", "keys": ["R"], "does": "Reply", "on": ["windows", "thin", "browser"], "code": ["r"], "why": "The Windows client passes the key to the page (tried); not yet pressed in the real application."},
+ {"app": "Mail", "keys": ["A"], "does": "Reply to all", "on": ["windows", "thin", "browser"], "code": ["a"], "why": "The Windows client passes the key to the page (tried); not yet pressed in the real application."},
+ {"app": "Mail", "keys": ["Delete"], "does": "Delete the mail", "on": ["windows", "thin", "browser"], "code": ["Delete"], "why": "The Windows client passes the key to the page (tried); not yet pressed in the real application."},
+ {"app": "Mail", "keys": ["/"], "does": "Go to the search field", "on": ["windows", "thin", "browser"], "code": ["/"], "why": "The Windows client passes the key to the page (tried); not yet pressed in the real application."},
+ {"app": "Mail", "keys": ["Ctrl + Enter"], "does": "Send the mail", "on": ["windows", "thin", "browser"], "code": ["Enter"], "why": "The Windows client passes the key to the page (tried); not yet pressed in the real application."},
+ {"app": "Chat", "keys": ["Ctrl + K"], "does": "Find a person or room", "on": ["windows", "thin", "browser"], "code": ["k"], "why": "The Windows client passes the key to the page (tried); not yet pressed in the real application."},
+ {"app": "Chat", "keys": ["Alt + Up", "Alt + Down"], "does": "Go to the previous or next room", "on": ["windows", "thin", "browser"], "code": ["ArrowUp", "ArrowDown"], "why": "The Windows client passes the key to the page (tried); not yet pressed in the real application."},
+ {"app": "Chat", "keys": ["Ctrl + Shift + U"], "does": "Send a file", "on": ["windows", "thin", "browser"], "code": ["u"], "why": "The Windows client passes the key to the page (tried); not yet pressed in the real application."},
+ {"app": "Chat", "keys": ["Up"], "does": "Change your last message", "on": ["windows", "thin", "browser"], "code": ["ArrowUp"], "why": "The Windows client passes the key to the page (tried); not yet pressed in the real application."},
+ {"app": "Chat", "keys": ["Ctrl + D"], "does": "Switch the microphone off or on in a call", "on": ["windows", "thin", "browser"], "code": ["d"], "why": "Read in the sources: our calls do not know Ctrl + D, their key is M. The line needs another key or goes."},
+ {"app": "Drive", "keys": ["Ctrl + A"], "does": "Select all files", "on": ["windows", "thin", "browser"], "code": ["a"], "why": "The Windows client passes the key to the page (tried); not yet pressed in the real application."},
+ {"app": "Drive", "keys": ["Ctrl + C", "Ctrl + X"], "does": "Copy or cut the selected files", "on": ["windows", "thin", "browser"], "code": ["c", "x"], "why": "The Windows client passes the key to the page (tried); not yet pressed in the real application."},
+ {"app": "Drive", "keys": ["Ctrl + V"], "does": "Paste the files here", "on": ["windows", "thin", "browser"], "code": ["v"], "why": "The Windows client passes the key to the page (tried); not yet pressed in the real application."},
+ {"app": "Drive", "keys": ["Space"], "does": "Select or unselect the file", "on": ["windows", "thin", "browser"], "code": ["Space"], "why": "The Windows client passes the key to the page (tried); not yet pressed in the real application."},
+ {"app": "Browser", "keys": ["F5", "Ctrl + R"], "does": "Load the page again", "on": ["thin"], "code": ["F5", "R"], "why": "Not yet pressed on a thin client, and an older one must not show it: it needs a word in `needs`. On Windows the keys do nothing on purpose."}
+],
 "unlisted": [
  {"code": ["F5", "BrowserRefresh", "F4", "R", "r", "KeyR", "N", "n"], "in": ["desk", "windows", "thin"], "why": "They do nothing on purpose: no page loads again and the window never closes by a key."},
  {"code": ["Home"], "in": ["desk", "windows", "thin"], "why": "With Alt the key before 28 December 2026, still works. In an open menu: its first line."},

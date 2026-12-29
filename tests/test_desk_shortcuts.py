@@ -146,12 +146,21 @@ class Listed(unittest.TestCase):
         self.assertTrue(all(u['code'] and u['why'] and u['in'] and set(u['in']) <= {own[0] for own in {**SOURCES, **THIN_SOURCES}.values()} for u in LIST['unlisted']))
         self.assertLessEqual({part for own in SOURCES.values() for part in own[1]}, {app['name'] for app in LIST['apps']})
 
+    def test_a_line_that_waits_is_not_shown(self):
+        shown = {(app['name'], line['does']) for app in for_desk().for_desk() for line in app['keys']}
+        self.assertTrue(shown)
+        for line in LIST['waiting']:
+            self.assertEqual(set(line), {'app', 'keys', 'does', 'on', 'code', 'why'})
+            self.assertTrue(all(line.values()), line)
+            self.assertLessEqual(set(line['on']), {'windows', 'thin', 'browser'})
+            self.assertNotIn((line['app'], line['does']), shown)
+
     def test_every_line_of_the_windows_client_is_pressed_in_its_checks(self):
         source = (ROOT / 'integrations/desktop-client/app/tests/e2e/check.py').read_text(encoding='utf-8')
         tree = ast.parse(source)
         tables = {node.targets[0].id: ast.literal_eval(node.value) for node in tree.body if isinstance(node, ast.Assign) and getattr(node.targets[0], 'id', '') in ('APP_KEYS', 'KEYS_ELSEWHERE')}
         parts = next(ast.get_source_segment(source, node) for node in tree.body if isinstance(node, ast.Assign) and getattr(node.targets[0], 'id', '') == 'PARTS')
-        listed_here = {key for app in LIST['apps'] for line in app['keys'] if 'windows' in line['on'] for key in line['keys']}
+        listed_here = {key for line in [line for app in LIST['apps'] for line in app['keys']] + LIST['waiting'] if 'windows' in line['on'] for key in line['keys']}
         self.assertEqual(sorted(listed_here - set(tables['APP_KEYS']) - set(tables['KEYS_ELSEWHERE'])), [])
         for name in {'app_keys', *tables['KEYS_ELSEWHERE'].values()}:
             self.assertRegex(parts, r'\b%s\b' % name, 'a check that runs')

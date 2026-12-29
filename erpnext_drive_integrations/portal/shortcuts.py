@@ -3,6 +3,7 @@
 A line: `keys` the combinations as a person reads them (more than one: either of them), `does` the text, `on` where it works (`windows`, `thin`, `browser`: a plain browser on a
 computer), `code` the names the source uses for it, `needs` for a client of `on` a word of its list `can` without which the line is not shown there: `{"thin": "keys-1229"}`. A
 client that `needs` does not name shows the line always.
+`waiting`: lines whose texts are agreed and whose key has not been pressed in the real application yet, each with the reason. No page gets them; a line that worked moves to its `app`.
 `unlisted`: keys the code handles and no line shows, each with its reason. tests/test_desk_shortcuts.py fails for a key in neither.
 """
 import json

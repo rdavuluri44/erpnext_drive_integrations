@@ -703,6 +703,7 @@ so both windows show the same.
   whichever the Desk runs in; in an ordinary browser nothing. No Close button: a click anywhere or Escape closes it.
 - **Shortcuts** lists the keys by application, only those that work on this computer. **One list:** `portal/shortcuts.json` (its form: `portal/shortcuts.py`). A key is added there with the code that
   handles it: `tests/test_desk_shortcuts.py` reads the sources it names and fails for a key in neither part of the list. Not read by it: ONLYOFFICE's own keys and those of Mail, Chat and Drive.
+  The agreed lines for those (29 December 2026) stand under `waiting` in the list and are not shown: each moves to its application once its key was pressed there, on that client, and worked.
   `needs` holds a word for one client: Find, Print, larger, smaller and usual size show on a thin client only when it names `keys-1229` (an older stick does not do them), on Windows always (owner, 29 December 2026).
   "Print" stands under "Desk", because websites in the Browser do not print. Every line of the Windows client is pressed in its own checks (`app_keys` and others in `integrations/desktop-client/app/tests/e2e/check.py`)
 
