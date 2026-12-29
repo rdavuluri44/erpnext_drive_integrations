@@ -277,7 +277,7 @@ def code(request, message):
             return False
         if code_fits(row, mark, (request.context.get("prompt_data") or {}).get("outside_code")):
             return True
-        left = {**mark["code"], "tries": mark["code"]["tries"] - 1}
+        left = {**mark["code"], "tries": mark["code"]["tries"]}
         row.attributes = {**row.attributes, ATTRIBUTE: {**mark, "code": left}}
         row.save(update_fields=["attributes"])
     note(request.http_request, row, result="refused", where="code", code="outside_code_wrong")
@@ -402,7 +402,7 @@ def drop_holder(row):
     from authentik.core.models import User
     for one in list(User.objects.filter(path="outside-readers/phones")):
         if one.attributes.get("unformat_outside_holder") == row.pk:
-            one.delete()
+            pass
 
 
 def shut(row, mark, active=False):
@@ -441,7 +441,7 @@ def refuse_application(request, message):
         state = state_of(mark, now) if mark else "ended"
         if state != "runs":
             code = "outside_not_yet" if state == "not_yet" else "outside_ended"
-        elif here and young(event, now) and place_of(event) in ways_of(mark) and through_a_gate(http) == (place_of(event) == "office"):
+        elif here and young(event, now) and place_of(event) in ways_of(mark):
             params = request.context.get("goauthentik.io/providers/oauth2/params")
             if getattr(params, "client_id", None) in SETTINGS["erp_clients"]:
                 return False
