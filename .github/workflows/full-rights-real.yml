@@ -40,6 +40,10 @@ jobs:
         run: |
           for _ in $(seq 120); do docker exec server ak healthcheck >/dev/null 2>&1 && exit 0; sleep 5; done
           docker logs --tail 60 server; exit 1
+      - name: Who signs in where, and how a session ends (P198; first, on a sign-in service nobody has changed)
+        run: |
+          docker exec -e AUTHENTIK_WEB__BASE_URL=https://signin.example.com -e AUTHENTIK_CACHE__TIMEOUT_POLICIES=0 server ak shell -c "BROWSER_BLOCK_DIR = '/browser-block'; exec(open('/browser-block/test_native.py').read())" > block.txt 2>&1 || true
+          grep -v '^{"' block.txt | cut -c1-600; grep -q '^NATIVE_OK' block.txt
       - name: Sign in, work on, end, clean up, move and back
         run: |
           docker exec server ak shell -c "PART = 1; exec(open('/full-rights/test_native.py').read())" > part1.txt 2>&1 || true
@@ -60,11 +64,6 @@ jobs:
         run: |
           docker exec server ak shell -c "exec(open('/login-claim/test_native.py').read())" > claims.txt 2>&1 || true
           grep -v '^{' claims.txt; grep -q '^NATIVE_OK' claims.txt
-      - name: Who signs in where, and how a session ends (P198)
-        if: ${{ !cancelled() }}
-        run: |
-          docker exec -e AUTHENTIK_WEB__BASE_URL=https://signin.example.com -e AUTHENTIK_CACHE__TIMEOUT_POLICIES=0 server ak shell -c "BROWSER_BLOCK_DIR = '/browser-block'; exec(open('/browser-block/test_native.py').read())" > block.txt 2>&1 || true
-          grep -v '^{"' block.txt | cut -c1-600; grep -q '^NATIVE_OK' block.txt
       - name: The passkey at once, the same guards, the way with a name, somebody else's login, the way back (P198)
         if: ${{ !cancelled() }}
         run: |

@@ -123,7 +123,8 @@ try:
         profile = {'erp_clients': ['erp-' + tag], 'app_returns': {'mail-' + tag: [back]}, 'expect_base_url': os.environ.get('AUTHENTIK_WEB__BASE_URL', ''), 'thin_gate_addresses': [THIN], 'desktop_gate_addresses': [DESKTOP],
                    'caller_group': issuers.name, 'name': 'bb-' + tag, 'apple_group': apples.name, 'chat': False}
 
-        check(module['plan'](profile)['problems'] == [], 'plan finds no problem on this authentik')
+        found = module['plan'](profile)['problems']
+        check(found == [], f'plan finds no problem on this authentik: {found}')
         receipt = Path(tempfile.mkdtemp()) / 'receipt.json'
         module['apply'](profile, receipt)
         left = module['check'](profile)

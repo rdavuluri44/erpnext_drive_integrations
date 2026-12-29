@@ -274,6 +274,9 @@ class World:
                 module, name = each.rsplit('.', 1)
                 getattr(importlib.import_module(module), name)(doc, event, **more)
 
+    def has_column(self, doctype, column):
+        return False        # this site has no chat, so no chat names
+
     def exists(self, doctype, filters=None):
         if doctype == 'DocType':
             return True
