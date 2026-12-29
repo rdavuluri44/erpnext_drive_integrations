@@ -50,6 +50,7 @@ process.CACHE_TIMEOUT = 0           # read once at the start: what the setting d
 module = {'__name__': 'outside_reader'}
 exec(compile((HERE / 'outside_reader.py').read_text(), 'outside_reader.py', 'exec'), module)
 HELLO, GOOGLE = '08987058-cadc-4b81-b6e1-30de50dcbe96', 'ea9b8d66-4d01-1d21-3ce4-b6b48cb575d4'
+APPLE, GATE = 'fbfc3007-154e-4ecc-8c0b-6e020557d7bd', '10.0.1.250'
 DAY, MEENA, CASE = 86400, 'meena@auditfirm.example', 'CASE-1'
 OTHERS = ('mail', 'files', 'chat', 'documents', 'editor', 'app-of-tomorrow')
 REAL_TIME = time.time
@@ -102,21 +103,25 @@ def step(client, flow, data=None, query=''):
     return answer.json()
 
 
-def walk(client, flow, name=None, key=None, query=''):
+def walk(client, flow, name=None, key=None, query='', code=None):
     """Answers every step until the end: (the last answer, the flow it ended in)."""
     said, used = step(client, flow, query=query), 0
-    for _ in range(8):
+    for _ in range(10):
         kind = said.get('component')
         if kind == 'ak-stage-identification' and name:
             said, name = step(client, flow, {'component': kind, 'uid_field': name}), None
         elif kind == 'xak-flow-redirect' and '/if/flow/' in said.get('to', ''):
             flow = said['to'].split('/if/flow/')[1].split('/')[0]
             said = step(client, flow)
+        elif kind == 'ak-stage-prompt-form' and code:
+            said, code = step(client, flow, {'component': kind, 'outside_code': code}), None
         elif kind == 'ak-stage-authenticator-webauthn' and key and used < 2:
             used += 1
+            key.asked = said['registration']
             said = step(client, flow, {'component': kind, 'response': key.made(said['registration']['challenge'])})
         elif kind == 'ak-stage-authenticator-validate' and key and said['device_challenges'] and used < 4:
             used += 1
+            key.offered = [each['id'] for each in said['device_challenges'][0]['challenge'].get('allowCredentials') or []]
             said = step(client, flow, {'component': kind, 'webauthn': key.answer(said['device_challenges'][0]['challenge']['challenge'])})
         else:
             break
@@ -159,7 +164,7 @@ def person(name, *groups, kind='internal'):
 
 
 def everything():
-    for aaguid in {*module['ALLOWED_AAGUIDS'], GOOGLE}:
+    for aaguid in {*module['ALLOWED_AAGUIDS'], *module['PHONE_AAGUIDS'], GOOGLE}:
         WebAuthnDeviceType.objects.get_or_create(aaguid=aaguid, defaults={'description': 'test'})
     staff, callers = Group.objects.create(name='Outside test staff'), Group.objects.create(name='Outside test callers')
     plain, erp = person('plain@staff.example', staff), person('erp@staff.example', callers, kind='service_account')
@@ -184,16 +189,19 @@ def everything():
     signer = Ed25519PrivateKey.generate()
     public = base64.b64encode(signer.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)).decode()
     profile = {'expect_base_url': BASE, 'site': 'erp.example.com', 'public_key': public, 'caller_group': callers.name, 'staff_groups': [staff.name], 'erp_clients': ['erp'],
-               'applications': ['erp'], 'signin_flow': 'ordinary'}
+               'applications': ['erp'], 'signin_flow': 'ordinary', 'gate_addresses': [GATE]}
     last = [0]
 
-    def call(action, user=MEENA, again=False, token=None):
+    def call(action, user=MEENA, again=False, token=None, ways=('laptop',), code=''):
         last[0], now = max(last[0] + 1, int(time.time() * 1000)), int(time.time())
-        said = json.dumps({'action': action, 'user': user, 'starts': now, 'ends': now + 14 * DAY, 'case': CASE, 'again': again, 'at': last[0]}, separators=(',', ':'))
+        said = json.dumps({'action': action, 'user': user, 'starts': now, 'ends': now + 14 * DAY, 'case': CASE, 'again': again, 'ways': list(ways), 'code': hashed(user, code) if code else '', 'at': last[0]}, separators=(',', ':'))
         proof = signer.sign(json.dumps(['unformat-outside-1', 'erp.example.com', said], separators=(',', ':')).encode())
         answer = Client().get('/api/v3/core/applications/outside-reader-commands/check_access/', HTTP_AUTHORIZATION='Bearer ' + (token or caller.key),
                               HTTP_X_UNFORMAT_OUTSIDE=base64.b64encode(said.encode()).decode() + '.' + base64.b64encode(proof).decode())
         return answer.status_code == 200 and answer.json().get('passing') is True
+
+    def hashed(user, code):
+        return hashlib.pbkdf2_hmac('sha256', code.encode(), ('erp.example.com|' + user).encode(), 100000).hex()
 
     receipt = Path(tempfile.mkdtemp()) / 'receipt.json'
     found = module['plan'](profile)['problems']
@@ -302,13 +310,96 @@ def everything():
     meena = User.objects.get(pk=meena.pk)
     check([g.name for g in meena.groups.all()] == [staff.name] and 'unformat_outside' not in meena.attributes and not WebAuthnDevice.objects.filter(user=meena).exists(),
           'and is an ordinary account from then on')
+    our_computers(call)
     call('admit', user='second@auditfirm.example')
     check(call('dismiss', user='second@auditfirm.example') and not User.objects.get(username='second@auditfirm.example').is_active, 'stopped: the account is off')
 
     module['rollback'](receipt)
-    check(not Flow.objects.filter(slug__startswith='outside-reader').exists() and not ExpressionPolicy.objects.filter(name__startswith='outside-reader').exists()
+    check(not User.objects.filter(path='outside-readers/phones').exists() and not Flow.objects.filter(slug__startswith='outside-reader').exists() and not ExpressionPolicy.objects.filter(name__startswith='outside-reader').exists()
           and PolicyBinding.objects.filter(target=Application.objects.get(slug='erp'), group=staff).count() == 1
           and not PolicyBinding.objects.filter(group__name='Outside Readers').exists() and Application.objects.get(slug='files').policy_engine_mode == 'any', 'the way back leaves nothing')
+
+
+def our_computers(call):
+    """P415: the same person with the laptop's passkey, and on our computers with one in the phone; both of one Apple account."""
+    ravi, code = 'ravi@auditfirm.example', 'K7QM2XWP4T'
+    before = set(User.objects.values_list('pk', flat=True))
+    check(call('admit', user=ravi, ways=('laptop', 'office')) and call('invite', user=ravi, ways=('laptop', 'office'), code=code), 'both places: a link and a code')
+    row = User.objects.get(username=ravi)
+    mark = lambda: User.objects.get(pk=row.pk).attributes['unformat_outside']
+    holder = User.objects.get(pk=mark()['holder'])
+    check(set(User.objects.values_list('pk', flat=True)) - before == {row.pk, holder.pk} and not holder.is_active and holder.email == '' and not holder.groups.exists()
+          and code not in json.dumps(mark()), 'one account and one switched-off holder without an address; the code itself is nowhere')
+    mac, phone = Passkey(APPLE), Passkey(APPLE)
+    link = Invitation.objects.get(name=mark()['link'])
+    browser = Client()
+    said, _ = walk(browser, 'outside-reader-passkey', key=mac, query=f'itoken={link.pk}')
+    check(who(browser) == ravi, f'the laptop, as before {told(said)}')
+    ours = lambda: Client(REMOTE_ADDR=GATE)
+    early = ours()
+    said, _ = walk(early, 'ordinary', ravi, mac)
+    check(said.get('component') == 'ak-stage-prompt-form' and who(early) is None, f'on our computer the code is asked for first {told(said)}')
+    said, _ = walk(early, 'ordinary', ravi, phone, code='WRONGWRONG')
+    check(said.get('component') == 'ak-stage-prompt-form' and 'outside_code_wrong' in json.dumps(said) and mark()['code']['tries'] == 4, f'a wrong code: once more, and counted {told(said)}')
+    said, _ = walk(ours(), 'ordinary', ravi, Passkey(HELLO), code=code)
+    check(said.get('component') == 'ak-stage-authenticator-webauthn' and said.get('response_errors') and not mark()['phone'], 'a passkey that is no phone\'s is not made there')
+    office = ours()
+    said, _ = walk(office, 'ordinary', ravi, phone, code='k7qm-2xwp 4t')
+    check(who(office) == ravi and mark()['phone'] and mark()['code'] is None, f'with the code the phone\'s passkey is made, and it signs in as the one account {told(said)}')
+    check(phone.asked['user']['id'] != mac.asked['user']['id'], 'the phone is told another account id than the laptop: neither passkey takes the place of the other')
+    check(phone.asked['authenticatorSelection']['authenticatorAttachment'] == 'cross-platform' and phone.asked['hints'] == ['hybrid'], 'and the browser is asked for a phone')
+    check(AuthenticatedSession.objects.filter(user=holder).count() == 0 and AuthenticatedSession.objects.filter(user=row).count() == 1, 'the holder has no session; the person has one')
+    claim = ScopeMapping.objects.get(name='outside-reader-claim')
+    told_erp = claim.evaluate(user=row, request=None, token=SimpleNamespace(user=row, session=row_of(office))).get('unformat_outside', {})
+    check(told_erp.get('place') == 'office', 'the ERP is told that it was one of our computers')
+    check(opens(office, 'erp')[0] and not any(opens(office, slug)[0] for slug in OTHERS), 'the ERP opens there and nothing else')
+    moved = Client()
+    for name, morsel in office.cookies.items():
+        moved.cookies[name] = morsel.value
+    check(not opens(moved, 'erp')[0], 'its cookie in a browser outside opens nothing')
+    again = ours()
+    said, _ = walk(again, 'ordinary', ravi, phone)
+    check(who(again) == ravi and phone.offered == [b64(phone.id)], f'the next time without a code, and only the phone\'s passkey is offered {told(said)}')
+    said, _ = walk(ours(), 'ordinary', ravi, mac)
+    check('Invalid device' in json.dumps(said), f'the laptop\'s passkey does not count on our computer {told(said)}')
+    outside = Client()
+    said, _ = walk(outside, 'ordinary', ravi, phone)
+    check(who(outside) is None and phone.offered == [b64(mac.id)], f'the phone\'s does not count in a browser outside {told(said)}')
+    walk(outside, 'ordinary', ravi, mac)
+    check(who(outside) == ravi, 'where the laptop\'s still does')
+    direct = [Client(), ours()]
+    for one in direct:
+        walk(one, 'ordinary', holder.username, phone)
+    check(not any(who(one) for one in direct), 'nobody signs in as the holder by its name')
+    bare = Flow.objects.create(slug='any-passkey', name='any-passkey', title='x', designation='authentication')
+    use = AuthenticatorValidateStage.objects.create(name='any-use', device_classes=['webauthn'], not_configured_action='deny')
+    for order, stage in ((20, use), (100, UserLoginStage.objects.create(name='any-login'))):
+        FlowStageBinding.objects.create(target=bare, stage=stage, order=order)
+    one = Client()
+    said, _ = walk(one, 'any-passkey', key=phone)
+    check(who(one) is None, f'nor by the passkey alone, without a name, also where no rule of ours stands {told(said)}')
+    api = Client().get('/api/v3/core/users/?' + urlencode({'email': ravi}), HTTP_AUTHORIZATION='Bearer ' + admin_token())
+    check([r['username'] for r in api.json()['results']] == [ravi], 'who looks for the mail address finds one account')
+    check(call('admit', user=ravi, ways=('laptop',)) and not User.objects.filter(pk=holder.pk).exists() and mark()['key'] and who(outside) is None,
+          'only the laptop from now on: the holder and the sessions are gone, the laptop\'s passkey stays')
+    said, _ = walk(ours(), 'ordinary', ravi, mac)
+    check('outside_only_laptop' in json.dumps(said), 'and our computer says no')
+    check(call('admit', user=ravi, ways=('office',)) and call('invite', user=ravi, ways=('office',), code=code) and not mark()['key'], 'only our computers: a new code, the laptop\'s passkey is gone')
+    said, _ = walk(Client(), 'ordinary', ravi, mac)
+    check('outside_only_office' in json.dumps(said), 'and the laptop says no')
+    for _ in range(5):
+        said, _ = walk(ours(), 'ordinary', ravi, phone, code='WRONGWRONG')
+    check('outside_code_over' in json.dumps(said), 'after five wrong codes it is over')
+    said, _ = walk(ours(), 'ordinary', ravi, phone, code=code)
+    check('outside_code_over' in json.dumps(said) and not mark()['phone'], 'also for the right one')
+    check(call('dismiss', user=ravi) and not User.objects.filter(path='outside-readers/phones').exists(), 'stopped: no holder is left')
+
+
+def admin_token():
+    boss = User.objects.filter(username='trial-boss').first() or person('trial-boss')
+    group, _ = Group.objects.get_or_create(name='trial-bosses', defaults={'is_superuser': True})
+    boss.groups.add(group)
+    return Token.objects.get_or_create(identifier='trial-boss', defaults={'user': boss, 'intent': TokenIntents.INTENT_API, 'expiring': False})[0].key
 
 
 try:

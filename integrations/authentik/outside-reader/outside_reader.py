@@ -14,6 +14,10 @@ ordinary account, and nothing here gives an ordinary account anything.
 * **The way in is a flow of its own.** The ordinary sign-in page asks for the name; one step after that leads an outside reader into
   `<name>-signin`. The ordinary flow's own checks and its list of passkeys stay as they are, so a laptop's own key (Windows Hello) opens
   nothing for anybody else. In the own flow only one key counts: the one made with the invitation.
+* **Our own computers** (P415), for whom the ERP says so (`ways`): through a gate of ours only a passkey in the person's phone counts, made there once with the
+  code from the mail; the laptop's own never does, and the phone's never outside a gate. The phone's key hangs on an account of its own, the holder: switched
+  off, without a mail address, in no group, so nobody signs in as it. It exists because a phone replaces a passkey by a new one for the same account:
+  on an iPhone and a Mac with one Apple account the laptop's would be gone. Whoever signs in is always the person's one account.
 * **One link, one use.** `<name>-passkey`: the link is used up when it is opened. A new one takes the old key away first.
 * **The ERP only.** Every application's sign-in asks `refuse_application`, also applications that are added later.
 * **And once more without code.** Every other application also refuses the group itself: by its staff group, or by a plain rule "not this group"
@@ -46,9 +50,17 @@ ALLOWED_AAGUIDS = {
     'adce0002-35bc-c60a-648b-0b25f1f05503',     # Chrome on Mac
 }
 
+# The same tool writes this list from `outside_readers_phones`: a passkey in the person's phone, on our own computers only.
+PHONE_AAGUIDS = {
+    'fbfc3007-154e-4ecc-8c0b-6e020557d7bd',     # Apple Passwords (iCloud Keychain)
+    'dd4ec289-e01d-41c9-bb89-70fa845d4bf2',     # Apple Passwords (managed iCloud Keychain)
+    'ea9b8d66-4d01-1d21-3ce4-b6b48cb575d4',     # Google Password Manager
+}
+
 # The texts are not agreed yet: until then the screen shows the code. Nothing else in this folder is read by a person.
 TEXTS = {code: code for code in (
-    'outside_link', 'outside_not_yet', 'outside_ended', 'outside_key', 'outside_other', 'outside_again', 'outside_passkey_title')}
+    'outside_link', 'outside_not_yet', 'outside_ended', 'outside_key', 'outside_other', 'outside_again', 'outside_passkey_title',
+    'outside_only_office', 'outside_only_laptop', 'outside_code_ask', 'outside_code_wrong', 'outside_code_over')}
 
 # Who is an outside reader. Every policy has this, and the claim for the ERP: so it passes on no attributes and runs nothing.
 CORE = '''
@@ -94,6 +106,11 @@ def young(event, now):
     return created is not None and 0 <= now + 60 - created.timestamp() < SETTINGS["hours"] * 3600 + 60
 
 
+def place_of(event):
+    """Where that login was made: "office" through a gate of ours, else "laptop"."""
+    return "office" if str(getattr(event, "client_ip", None) or "") in SETTINGS["gates"] else "laptop"
+
+
 def now_():
     import time
     return int(time.time())
@@ -108,7 +125,7 @@ def claim(token):
         if mark and state_of(mark, now) == "runs":
             event = get_login_event(token.session)
             if made_here(event) and young(event, now):
-                return {"unformat_outside": {"case": mark["case"], "ends": mark["ends"]}}
+                return {"unformat_outside": {"case": mark["case"], "ends": mark["ends"], "place": place_of(event)}}
     except Exception:
         pass
     return {}
@@ -165,7 +182,7 @@ def stop(request, code, user=None):
 
 
 def through_a_gate(http):
-    """The thin clients and the Windows clients come through gates of ours; an outside reader has neither."""
+    """The thin clients and the Windows clients come through gates of ours."""
     from authentik.root.middleware import ClientIPMiddleware
     return str(ClientIPMiddleware.get_client_ip(http)) in SETTINGS["gates"]
 
@@ -175,9 +192,44 @@ def lead(request):
     return outside(plan_of(request).get("pending_user")) is not None
 
 
-def begin(request):
-    """First in the own flow. True: go on."""
-    user = plan_of(request).get("pending_user")
+def ways_of(mark):
+    """Where this person may read: "laptop", "office" or both. One let in before there was a choice reads on the own laptop."""
+    return mark.get("ways") or ["laptop"]
+
+
+def holder_of(row, mark):
+    """The account the phone's passkey hangs on, or None."""
+    from authentik.core.models import User
+    if not mark.get("holder"):
+        return None
+    found = User.objects.filter(pk=mark["holder"], is_active=False).first()
+    return found if found is not None and found.attributes.get("unformat_outside_holder") == row.pk else None
+
+
+def person_of(holder):
+    """The outside reader whose phone's passkey hangs on this account, or None."""
+    from authentik.core.models import User
+    owner = getattr(holder, "attributes", {}).get("unformat_outside_holder")
+    row = User.objects.filter(pk=owner, is_active=True).first() if type(owner) is int else None
+    mark = outside(row)
+    return row if mark and mark.get("holder") == holder.pk else None
+
+
+def code_lives(mark):
+    code = mark.get("code")
+    return isinstance(code, dict) and code["until"] > now_() and code["tries"] > 0
+
+
+def code_fits(row, mark, typed):
+    import hashlib
+    import hmac
+    typed = "".join(c for c in str(typed or "").upper() if c.isascii() and c.isalnum())[:40]
+    made = hashlib.pbkdf2_hmac("sha256", typed.encode(), (SETTINGS["site"] + "|" + row.username).encode(), 100000).hex()
+    return hmac.compare_digest(made, mark["code"]["hash"])
+
+
+def runs(request, user):
+    """The period, for `begin`, and once more after the passkey."""
     mark = outside(user)
     if not mark:
         return stop(request, "outside_ended")
@@ -187,7 +239,53 @@ def begin(request):
     return True
 
 
-def key_of(request, user):
+def begin(request):
+    """First in the own flow: the period, and the place, by the address the sign-in service itself sees. True: go on."""
+    context = plan_of(request)
+    user = context.get("pending_user")
+    if not runs(request, user):
+        return False
+    mark, place = outside(user), "office" if through_a_gate(request.http_request) else "laptop"
+    if place not in ways_of(mark):
+        return stop(request, "outside_only_laptop" if place == "office" else "outside_only_office", user)
+    context.update(outside_place=place, outside_person=user.pk, outside_first=False)
+    if place == "office":
+        holder = holder_of(user, mark)
+        first = not mark.get("phone")
+        if holder is None or first and not code_lives(mark):
+            return stop(request, "outside_code_over", user)
+        context.update(pending_user=holder, outside_first=first)
+    return True
+
+
+def at(request, place, first=False):
+    """Whether a step of this place belongs to this sign-in. An error leaves the step out, and `key` refuses then."""
+    context = plan_of(request)
+    return context.get("outside_place") == place and (not first or context.get("outside_first") is True)
+
+
+def code(request, message):
+    """The code from the mail, typed on a computer of ours. Asked by the step itself, so without a plan: the person is the holder's."""
+    from django.db import transaction
+    from authentik.core.models import User
+    row = person_of(request.user)
+    with transaction.atomic():
+        row = User.objects.select_for_update().filter(pk=getattr(row, "pk", None)).first()
+        mark = outside(row)
+        if not mark or not code_lives(mark) or not through_a_gate(request.http_request):
+            message(text("outside_code_over"))
+            return False
+        if code_fits(row, mark, (request.context.get("prompt_data") or {}).get("outside_code")):
+            return True
+        left = {**mark["code"], "tries": mark["code"]["tries"] - 1}
+        row.attributes = {**row.attributes, ATTRIBUTE: {**mark, "code": left}}
+        row.save(update_fields=["attributes"])
+    note(request.http_request, row, result="refused", where="code", code="outside_code_wrong")
+    message(text("outside_code_wrong" if left["tries"] else "outside_code_over"))
+    return False
+
+
+def key_of(request, user, kinds="keys"):
     """The one passkey this flow has just checked, when it is the person's and of an allowed kind, else None."""
     from authentik.stages.authenticator_webauthn.models import WebAuthnDevice
     args = plan_of(request).get("auth_method_args") or {}
@@ -195,18 +293,41 @@ def key_of(request, user):
     if not used or any(not isinstance(d, WebAuthnDevice) for d in used) or len({str(d.pk) for d in used}) != 1:
         return None
     row = WebAuthnDevice.objects.filter(pk=used[0].pk, user=user, confirmed=True).first()
-    return row if row is not None and str(row.aaguid).lower() in SETTINGS["keys"] else None
+    return row if row is not None and str(row.aaguid).lower() in SETTINGS[kinds] else None
 
 
 def key(request):
-    """After the passkey, before the login: it is the one made with the invitation. True: go on."""
-    if not begin(request):
-        return False
-    user = plan_of(request)["pending_user"]
-    mark, row = outside(user), key_of(request, user)
-    if row is None or not mark.get("key") or str(row.pk) != mark["key"] or through_a_gate(request.http_request):
-        return stop(request, "outside_key", user)
-    note(request.http_request, user, result="accepted", where="signin")
+    """After the passkey, before the login: it is the one made for this place. True: go on, as the person's own account."""
+    from django.db import transaction
+    from authentik.core.models import User
+    context = plan_of(request)
+    place, used = context.get("outside_place"), context.get("pending_user")
+    with transaction.atomic():
+        user = User.objects.select_for_update().filter(pk=context.get("outside_person"), is_active=True).first()
+        if not runs(request, user):
+            return False
+        mark = outside(user)
+        gate = through_a_gate(request.http_request)
+        if place == "laptop":
+            row = key_of(request, user)
+            good = row is not None and bool(mark.get("key")) and str(row.pk) == mark["key"] and not gate and used == user
+        else:
+            holder = holder_of(user, mark)
+            row = key_of(request, holder, "phones") if holder is not None and used == holder else None
+            good = place == "office" and "office" in ways_of(mark) and row is not None and gate
+            if good and context.get("outside_first") is True:
+                # The code once more, as it was typed: from here on it is used up, and this is the one key.
+                good = not mark.get("phone") and code_lives(mark) and code_fits(user, mark, (context.get("prompt_data") or {}).get("outside_code"))
+                if good:
+                    type(row).objects.filter(user=holder).exclude(pk=row.pk).delete()
+                    user.attributes = {**user.attributes, ATTRIBUTE: {**mark, "phone": str(row.pk), "code": None}, "cloud_verified_email": user.email}
+                    user.save(update_fields=["attributes"])
+            elif good:
+                good = mark.get("phone") == str(row.pk)
+        if not good:
+            return stop(request, "outside_key", user)
+        context["pending_user"] = user
+    note(request.http_request, user, result="accepted", where="signin", place=place)
     return True
 
 
@@ -276,10 +397,19 @@ def drop_links(user):
             link.delete()
 
 
+def drop_holder(row):
+    """Every holder of this person, with the phone's passkey."""
+    from authentik.core.models import User
+    for one in list(User.objects.filter(path="outside-readers/phones")):
+        if one.attributes.get("unformat_outside_holder") == row.pk:
+            one.delete()
+
+
 def shut(row, mark, active=False):
-    """Under the lock: no key, no link, no session and no token is left."""
+    """Under the lock: no key, no link, no code, no session and no token is left."""
     from authentik.stages.authenticator import devices_for_user
-    row.attributes = {**row.attributes, ATTRIBUTE: {**mark, "key": None, "link": None, "on": active}}
+    drop_holder(row)
+    row.attributes = {**row.attributes, ATTRIBUTE: {**mark, "key": None, "link": None, "holder": None, "phone": None, "code": None, "on": active}}
     row.is_active = active
     row.save(update_fields=["attributes", "is_active"])
     drop_links(row)
@@ -311,7 +441,7 @@ def refuse_application(request, message):
         state = state_of(mark, now) if mark else "ended"
         if state != "runs":
             code = "outside_not_yet" if state == "not_yet" else "outside_ended"
-        elif here and young(event, now) and not through_a_gate(http):
+        elif here and young(event, now) and place_of(event) in ways_of(mark) and through_a_gate(http) == (place_of(event) == "office"):
             params = request.context.get("goauthentik.io/providers/oauth2/params")
             if getattr(params, "client_id", None) in SETTINGS["erp_clients"]:
                 return False
@@ -339,7 +469,9 @@ def refuse_application(request, message):
 
 # ---------- the ERP's calls ----------
 
-FIELDS = {"action", "user", "starts", "ends", "case", "again", "at"}
+FIELDS = {"action", "user", "starts", "ends", "case", "again", "ways", "code", "at"}
+WAYS = (["laptop"], ["office"], ["laptop", "office"])
+TRIES = 5             # wrong codes until it is worth nothing
 CLOCK = 300          # seconds a call is good for
 
 
@@ -392,11 +524,14 @@ def older(call, mark):
 
 def admit(call, caller):
     from authentik.core.models import Group, User
+    from authentik.stages.authenticator import devices_for_user
     starts, ends, now = call["starts"], call["ends"], now_()
     if type(starts) is not int or type(ends) is not int or not starts < ends or ends <= now or ends - max(starts, now) > SETTINGS["days"] * 86400 + 7200:
         return "period", None          # 7200: a day can be longer where the clocks change
     if not isinstance(call["case"], str) or not 0 < len(call["case"]) <= 140:
         return "case", None
+    if call["ways"] not in WAYS:
+        return "ways", None
     group = Group.objects.select_for_update().get(name=SETTINGS["group"])      # one after the other
     row, taken = find(call["user"])
     if taken:
@@ -406,7 +541,7 @@ def admit(call, caller):
                                   attributes={"goauthentik.io/user/can-change-name": False, "goauthentik.io/user/can-change-username": False,
                                               "goauthentik.io/user/can-change-email": False})
         row.set_unusable_password()
-        mark = {"key": None, "link": None}
+        mark = {"key": None, "link": None, "holder": None, "phone": None, "code": None}
     else:
         mark = row.attributes[ATTRIBUTE]
         if older(call, mark):
@@ -415,7 +550,17 @@ def admit(call, caller):
         if state_of(mark, now) == "ended" and not follows:
             shut(row, mark)            # after a gap or a stop no key is left for the next one
             mark = row.attributes[ATTRIBUTE]
-    row.attributes = {**row.attributes, ATTRIBUTE: {**mark, "starts": starts, "ends": ends, "case": call["case"], "on": True, "at": call["at"]}}
+    if row.pk and any(way not in call["ways"] for way in ways_of(mark)):       # a place that is gone takes its key and every session with it
+        if "office" not in call["ways"]:
+            drop_holder(row)
+            mark = {**mark, "holder": None, "phone": None, "code": None}
+        if "laptop" not in call["ways"]:
+            drop_links(row)
+            for device in list(devices_for_user(row, confirmed=None)):
+                device.delete()
+            mark = {**mark, "key": None, "link": None}
+        close_sessions(row)
+    row.attributes = {**row.attributes, ATTRIBUTE: {**mark, "starts": starts, "ends": ends, "case": call["case"], "ways": call["ways"], "on": True, "at": call["at"]}}
     row.name, row.is_active = row.username, True
     row.save()
     row.groups.add(group)
@@ -425,6 +570,7 @@ def admit(call, caller):
 def invite(call, caller):
     from datetime import datetime, timezone
     from uuid import uuid4
+    from authentik.core.models import User
     from authentik.flows.models import Flow
     from authentik.stages.invitation.models import Invitation
     row, _ = find(call["user"])
@@ -435,14 +581,29 @@ def invite(call, caller):
         return "late", row
     if state_of(mark, now_()) == "ended":
         return "ended", row
-    if mark.get("key") and call["again"] is not True:
-        return "has_key", row          # the ERP says `again` only after a new yes of an administrator
-    shut(row, mark, active=True)
-    name = "outside-" + uuid4().hex
-    until = datetime.fromtimestamp(min(now_() + SETTINGS["link_days"] * 86400, mark["ends"]), timezone.utc)
-    Invitation.objects.create(name=name, flow=Flow.objects.get(slug=SETTINGS["flows"][1]), single_use=True, expiring=True, expires=until,
-                              created_by=caller, fixed_data={"user_id": row.pk})
-    row.attributes = {**row.attributes, ATTRIBUTE: {**row.attributes[ATTRIBUTE], "link": name, "at": call["at"]}}
+    if call["again"] is True:              # the ERP says so only after a new yes of an administrator: nothing old is left, in neither place
+        shut(row, mark, active=True)
+        mark = row.attributes[ATTRIBUTE]
+    missing = [way for way in ways_of(mark) if not mark.get({"laptop": "key", "office": "phone"}[way])]
+    if not missing:
+        return "has_key", row
+    until = min(now_() + SETTINGS["link_days"] * 86400, mark["ends"])
+    if "office" in missing:
+        if not isinstance(call["code"], str) or len(call["code"]) != 64:
+            return "code", row             # the ERP mails the code; here only what it is compared with
+        drop_holder(row)
+        holder = User.objects.create(username=row.username + " - office", name=row.username, email="", type="external", path="outside-readers/phones", is_active=False,
+                                     attributes={"unformat_outside_holder": row.pk})
+        holder.set_unusable_password()
+        holder.save()
+        mark = {**mark, "holder": holder.pk, "code": {"hash": call["code"], "until": until, "tries": TRIES}}
+    if "laptop" in missing:
+        drop_links(row)
+        name = "outside-" + uuid4().hex
+        Invitation.objects.create(name=name, flow=Flow.objects.get(slug=SETTINGS["flows"][1]), single_use=True, expiring=True,
+                                  expires=datetime.fromtimestamp(until, timezone.utc), created_by=caller, fixed_data={"user_id": row.pk})
+        mark = {**mark, "link": name}
+    row.attributes = {**row.attributes, ATTRIBUTE: {**mark, "at": call["at"]}}
     row.save(update_fields=["attributes"])
     return None, row
 
@@ -478,13 +639,20 @@ def tidy(call=None, caller=None):
             row.groups.remove(group)           # put in by hand: this group is only for accounts the ERP's call made
             note(None, row, result="refused", where="tidy", code="no_period", account=row.pk)
         elif state_of(mark, now_()) == "ended":
-            if row.is_active or mark.get("key") or mark.get("link"):
+            if row.is_active or any(mark.get(name) for name in ("key", "link", "holder")):
                 shut(row, mark)
         else:
             Token.objects.filter(user=row).delete()
             for device in list(devices_for_user(row, confirmed=None)) if mark.get("key") else []:
                 if str(device.pk) != mark["key"] or type(device).__name__ != "WebAuthnDevice":
                     device.delete()
+            holder = holder_of(row, mark)
+            for device in list(devices_for_user(holder, confirmed=None)) if holder is not None else []:
+                if str(device.pk) != mark.get("phone") and (mark.get("phone") or not code_lives(mark)):
+                    device.delete()
+    for one in list(User.objects.filter(path="outside-readers/phones")):
+        if not person_of(one):
+            one.delete()                   # nobody's any more
     return None, None
 
 
@@ -522,6 +690,10 @@ CALLS = {
     'lead': 'return lead(request)\n',
     'begin': 'return begin(request)\n',
     'key': 'return key(request)\n',
+    'laptop': 'return at(request, "laptop")\n',
+    'phone': 'return at(request, "office")\n',
+    'first': 'return at(request, "office", first=True)\n',
+    'code': 'return code(request, ak_message)\n',
     'invited': 'return invited(request)\n',
     'made': 'return made(request)\n',
     'application': 'return refuse_application(request, ak_message)\n',
@@ -532,19 +704,20 @@ CALLS = {
 def names(profile):
     base = profile['name']
     return {**{kind: f'{base}-{kind}' for kind in CALLS}, 'signin': f'{base}-signin', 'enroll': f'{base}-passkey', 'stage': f'{base}-refused',
-            'redirect': f'{base}-lead', 'make': f'{base}-make-passkey', 'use': f'{base}-use-passkey', 'login_stage': f'{base}-login',
+            'redirect': f'{base}-lead', 'make': f'{base}-make-passkey', 'use': f'{base}-use-passkey',
+            'make_phone': f'{base}-make-phone-passkey', 'use_phone': f'{base}-use-phone-passkey', 'ask': f'{base}-ask-code', 'login_stage': f'{base}-login',
             'link': f'{base}-link', 'app': f'{base}-commands', 'claim': f'{base}-claim', 'other': f'{base}-other'}
 
 
 def _settings(p):
     n = names(p)
     return {'group': p['group'], 'staff': sorted({ADMINS, *p['staff_groups'], *p['other_groups']}), 'flows': [n['signin'], n['enroll']], 'hours': p['hours'],
-            'gates': sorted(p['gate_addresses']), 'keys': sorted(ALLOWED_AAGUIDS), 'erp_clients': sorted(p['erp_clients']), 'texts': TEXTS, 'app': n['app'],
+            'gates': sorted(p['gate_addresses']), 'keys': sorted(ALLOWED_AAGUIDS), 'phones': sorted(PHONE_AAGUIDS), 'erp_clients': sorted(p['erp_clients']), 'texts': TEXTS, 'app': n['app'],
             'caller_group': p['caller_group'], 'public_key': p['public_key'], 'site': p['site'], 'days': p['days'], 'link_days': p['link_days']}
 
 
 def _core_settings(p):
-    return {key: value for key, value in _settings(p).items() if key in ('group', 'staff', 'flows', 'hours')}
+    return {key: value for key, value in _settings(p).items() if key in ('group', 'staff', 'flows', 'hours', 'gates')}
 
 
 def expression(p, kind):
@@ -663,9 +836,10 @@ def _bound(rows, policy, negate, on_error):
 
 
 def _steps(p):
-    """The two flows: (order, stage, the policy without whose yes this step refuses)."""
+    """The two flows: (order, stage, a policy). At the step that refuses: without its yes nobody passes. At any other: without its yes the step is left out."""
     n = names(p)
-    return {n['signin']: [(10, n['stage'], n['begin']), (20, n['use'], None), (30, n['stage'], n['key']), (100, n['login_stage'], None)],
+    return {n['signin']: [(10, n['stage'], n['begin']), (20, n['use'], n['laptop']), (30, n['ask'], n['first']), (40, n['make_phone'], n['first']),
+                          (50, n['use_phone'], n['phone']), (60, n['stage'], n['key']), (100, n['login_stage'], None)],
             n['enroll']: [(10, n['link'], None), (20, n['stage'], n['invited']), (30, n['make'], None), (40, n['use'], None), (50, n['stage'], n['made']),
                           (100, n['login_stage'], None)]}
 
@@ -676,6 +850,7 @@ def _stage_wants(p):
     from authentik.stages.authenticator_webauthn.models import AuthenticatorWebAuthnStage
     from authentik.stages.deny.models import DenyStage
     from authentik.stages.invitation.models import InvitationStage
+    from authentik.stages.prompt.models import PromptStage
     from authentik.stages.redirect.models import RedirectStage
     from authentik.stages.user_login.models import UserLoginStage
     n = names(p)
@@ -687,6 +862,11 @@ def _stage_wants(p):
                                                  'authenticator_attachment': 'platform', 'hints': ['client-device'], 'max_attempts': 5}),
         n['use']: (AuthenticatorValidateStage, {'device_classes': ['webauthn'], 'not_configured_action': 'deny', 'last_auth_threshold': 'seconds=0',
                                                 'webauthn_user_verification': 'required'}),
+        n['ask']: (PromptStage, {}),
+        n['make_phone']: (AuthenticatorWebAuthnStage, {'user_verification': 'required', 'resident_key_requirement': 'required',
+                                                       'authenticator_attachment': 'cross-platform', 'hints': ['hybrid'], 'max_attempts': 5}),
+        n['use_phone']: (AuthenticatorValidateStage, {'device_classes': ['webauthn'], 'not_configured_action': 'deny', 'last_auth_threshold': 'seconds=0',
+                                                      'webauthn_user_verification': 'required', 'webauthn_hints': ['hybrid']}),
         n['login_stage']: (UserLoginStage, {'session_duration': f'hours={p["hours"]}', 'remember_me_offset': 'seconds=0', 'remember_device': 'seconds=0',
                                             'terminate_other_sessions': True}),
     }
@@ -700,13 +880,31 @@ def _flow_wants(p):
                           'authentication': 'require_unauthenticated', 'denied_action': 'message', 'policy_engine_mode': 'any'}}
 
 
-def _types():
+def _types(which):
     from authentik.stages.authenticator_webauthn.models import WebAuthnDeviceType
-    return list(WebAuthnDeviceType.objects.filter(aaguid__in=sorted(ALLOWED_AAGUIDS)))
+    return list(WebAuthnDeviceType.objects.filter(aaguid__in=sorted(which)))
 
 
 def _kinds(stage, name, n):
-    return stage.device_type_restrictions if name == n['make'] else stage.webauthn_allowed_device_types
+    """(the stage's list of passkeys, what it must hold), or None for a stage without one."""
+    if name in (n['make'], n['make_phone']):
+        return stage.device_type_restrictions, ALLOWED_AAGUIDS if name == n['make'] else PHONE_AAGUIDS
+    if name in (n['use'], n['use_phone']):
+        return stage.webauthn_allowed_device_types, ALLOWED_AAGUIDS if name == n['use'] else PHONE_AAGUIDS
+    return None
+
+
+def _kinds_right(stage, name, n):
+    found = _kinds(stage, name, n)
+    return found is None or {str(t.aaguid) for t in found[0].all()} == set(found[1])
+
+
+QUESTION = {'field_key': 'outside_code', 'label': TEXTS['outside_code_ask'], 'type': 'text', 'required': True, 'placeholder': '', 'order': 0}
+
+
+def _asks_right(stage, n, policy):
+    fields = list(stage.fields.all())
+    return [{key: getattr(f, key) for key in QUESTION} for f in fields] == [QUESTION] and [x.pk for x in stage.validation_policies.all()] == [getattr(policy, 'pk', None)]
 
 
 def _lead_place(p):
@@ -749,8 +947,8 @@ def _look(p):
     for user in User.objects.filter(groups__name=p['group']):
         if user.type != 'external' or not isinstance((user.attributes or {}).get('unformat_outside'), dict):
             problems.append(f'account {user.pk} was not put into the group by the ERP\'s call: take it out (the group gives it nothing)')
-    missing = set(ALLOWED_AAGUIDS) - {str(t.aaguid) for t in _types()}
-    if missing or not ALLOWED_AAGUIDS:
+    missing = {*ALLOWED_AAGUIDS, *PHONE_AAGUIDS} - {str(t.aaguid) for t in _types({*ALLOWED_AAGUIDS, *PHONE_AAGUIDS})}
+    if missing or not ALLOWED_AAGUIDS or not PHONE_AAGUIDS:
         problems.append('authentik does not know these passkeys: ' + (', '.join(sorted(missing)) or 'the list is empty'))
     texts = _policies(p)
     found = {name: ExpressionPolicy.objects.filter(name=name).first() for name in texts}
@@ -762,7 +960,7 @@ def _look(p):
     for name, (model, wants) in _stage_wants(p).items():
         stage = model.objects.filter(name=name).first()
         if stage is None or any(getattr(stage, key) != value for key, value in wants.items()) \
-                or name in (n['make'], n['use']) and {str(t.aaguid) for t in _kinds(stage, name, n).all()} != set(ALLOWED_AAGUIDS) \
+                or not _kinds_right(stage, name, n) or name == n['ask'] and not _asks_right(stage, n, found[n['code']]) \
                 or name == n['redirect'] and getattr(stage.target_flow, 'slug', None) != n['signin']:
             changes.append(f'{"make" if stage is None else "renew"} the stage {name}')
     for slug, wants in _flow_wants(p).items():
@@ -773,7 +971,7 @@ def _look(p):
         for order, stage, policy in _steps(p)[slug] if flow else []:
             row = rows.get(order)
             if row is None or row.stage.name != stage or row.evaluate_on_plan or not row.re_evaluate_policies or row.policy_engine_mode != 'all' or not (
-                    _bound(PolicyBinding.objects.filter(target=row), found[policy], True, True) if policy else not PolicyBinding.objects.filter(target=row).exists()):
+                    _bound(PolicyBinding.objects.filter(target=row), found[policy], *(2 * [stage == n['stage']])) if policy else not PolicyBinding.objects.filter(target=row).exists()):
                 changes.append(f'{slug}: step {order}')
     flow, order = _lead_place(p)
     if flow is None or flow.designation != 'authentication':
@@ -849,6 +1047,7 @@ def apply(profile, receipt_path):
     from authentik.policies.expression.models import ExpressionPolicy
     from authentik.policies.models import PolicyBinding
     from authentik.providers.oauth2.models import OAuth2Provider, ScopeMapping
+    from authentik.stages.prompt.models import Prompt
     p, receipt = checked(profile), Path(receipt_path)
     n = names(p)
     problems, todo = _look(p)
@@ -886,8 +1085,12 @@ def apply(profile, receipt_path):
         for name, (model, wants) in _stage_wants(p).items():
             extra = {'target_flow': flows[n['signin']]} if name == n['redirect'] else {}
             stages[name] = model.objects.update_or_create(name=name, defaults={**wants, **extra})[0]
-            if name in (n['make'], n['use']):
-                _kinds(stages[name], name, n).set(_types())
+            listed = _kinds(stages[name], name, n)
+            if listed:
+                listed[0].set(_types(listed[1]))
+            if name == n['ask']:
+                stages[name].fields.set([Prompt.objects.update_or_create(name=n['ask'], defaults=QUESTION)[0]])
+                stages[name].validation_policies.set([policies[n['code']]])
         for slug, steps in _steps(p).items():
             for order, stage, policy in steps:
                 rows = FlowStageBinding.objects.filter(target=flows[slug], order=order)
@@ -902,7 +1105,8 @@ def apply(profile, receipt_path):
                     row.save()
                 PolicyBinding.objects.filter(target=row).delete()
                 if policy:
-                    _bind(row, policies[policy], True, True)      # the step refuses unless the policy says yes; an error refuses
+                    refuses = stage == n['stage']                 # it refuses unless the policy says yes; any other step is left out then. An error is no yes
+                    _bind(row, policies[policy], refuses, refuses)
         flow, order = _lead_place(p)
         for row in list(FlowStageBinding.objects.filter(target=flow, stage=stages[n['redirect']])):
             row.delete()
@@ -982,6 +1186,7 @@ def rollback(receipt_path):
     from authentik.policies.expression.models import ExpressionPolicy
     from authentik.policies.models import PolicyBinding
     from authentik.providers.oauth2.models import ScopeMapping
+    from authentik.stages.prompt.models import Prompt
     said = json.loads(Path(receipt_path).read_text(encoding='utf-8'))
     if os.environ.get('AUTHENTIK_WEB__BASE_URL', '').rstrip('/') != said['for'].rstrip('/'):
         raise RuntimeError('the receipt was written for another sign-in service')
@@ -1008,7 +1213,7 @@ def rollback(receipt_path):
                 flow.policy_engine_mode = said['modes'][flow.slug]
                 flow.save(update_fields=['policy_engine_mode'])
         for rows in (Application.objects.filter(slug=n['app']), Flow.objects.filter(slug__in=[n['signin'], n['enroll']]), ScopeMapping.objects.filter(name=n['claim']),
-                     *(model.objects.filter(name=name) for name, (model, _) in _stage_wants({**said, 'hours': HOURS}).items()),
+                     Prompt.objects.filter(name=n['ask']), *(model.objects.filter(name=name) for name, (model, _) in _stage_wants({**said, 'hours': HOURS}).items()),
                      ExpressionPolicy.objects.filter(name__in=[n['other'], *(n[kind] for kind in CALLS), *(_open_name(said, slug) for slug in said['staff'])])):
             for row in list(rows):
                 row.delete()                  # steps and bindings go with them
