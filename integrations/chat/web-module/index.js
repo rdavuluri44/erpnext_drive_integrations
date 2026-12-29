@@ -69,6 +69,8 @@ html.uf-chat-open:not(.uf-chat-home) #left-panel #uf-chat-pane{max-height:calc(1
 .mx_MatrixChat>[data-group]>#left-panel .mx_LeftPanel_panel,.mx_MatrixChat>[data-group]>#left-panel .mx_LeftPanel_outerWrapper,.mx_MatrixChat>[data-group]>#left-panel .mx_LeftPanel_wrapper,.mx_MatrixChat>[data-group]>#left-panel .mx_LeftPanel{width:100%!important;min-width:0!important;max-width:none!important}
 html.uf-chat-open:not(.uf-chat-home) #uf-chat-backdrop{display:block;position:fixed;inset:0;z-index:59;background:rgba(0,0,0,.18)}
 }
+#uf-chat-letter{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:200;display:flex;align-items:center;gap:10px;max-width:calc(100vw - 24px);box-sizing:border-box;padding:10px 14px;border:1px solid var(--cpd-color-border-interactive-secondary);border-radius:12px;background:var(--cpd-color-bg-canvas-default);color:var(--cpd-color-text-primary);font:var(--cpd-font-body-md-regular);box-shadow:0 4px 16px rgba(0,0,0,.2)}
+#uf-chat-letter button{flex:none;padding:6px 14px;border:0;border-radius:8px;background:var(--cpd-color-bg-action-primary-rest);color:var(--cpd-color-text-on-solid-primary);font:inherit;cursor:pointer}
 `;
 
 const client = () => {
@@ -479,6 +481,92 @@ function applyColour(name, dark) {
     deskPaint(':root,body{' + Object.keys(values).map((key) => '--cpd-color-' + key + ':' + values[key] + '!important').join(';') + '}'
         + '#left-panel,.mx_LeftPanel,.mx_SpacePanel{background-color:' + c.side + '!important}');
 }
+// P17 (owner, 29 December 2026): a mail to a colleague comes here instead, with what was written ("Take me to Chat" in the webmail). The text
+// stands unsent in the message field, after what is there already. The mail stays in the person's drafts.
+let composer = null;            // Element's own way to put text into the message field
+let letter = null;              // the text on its way, with the room and the message field that were open when it came
+const BOX = '.mx_MessageComposer .mx_BasicMessageComposer_input';
+function bar(text, buttons) {
+    const old = document.getElementById('uf-chat-letter');
+    if (old) old.remove();
+    if (!text) return;
+    const line = element('div', { id: 'uf-chat-letter', role: 'status', text });
+    for (const [name, act] of buttons || [['OK', () => bar('')]]) {
+        const button = element('button', { type: 'button', text: name });
+        button.addEventListener('click', act);
+        line.append(button);
+    }
+    document.body.append(line);
+}
+function notNow() { letter = null; bar('Chat is not there now. Your text is in Drafts.'); }
+/** The open chat with this person, the last used first. */
+function chatWith(cli, user) {
+    const event = cli.getAccountData('m.direct');
+    const ids = (event && event.getContent()[user]) || [];
+    return ids.map((id) => cli.getRoom(id)).filter((room) => room && room.getMyMembership() === 'join'
+        && ['join', 'invite'].includes((room.getMember(user) || {}).membership))
+        .sort((a, b) => b.getLastActiveTimestamp() - a.getLastActiveTimestamp())[0];
+}
+async function noteDirect(cli, user, id) {
+    const event = cli.getAccountData('m.direct');
+    const all = { ...((event && event.getContent()) || {}) };
+    all[user] = [id, ...(all[user] || []).filter((one) => one !== id)];
+    await Promise.race([cli.setAccountData('m.direct', all), sleep(5000)]);
+}
+/** The chat this person has asked us into, not answered yet. */
+const askedBy = (cli, user) => cli.getRooms().find((one) => one.getMyMembership() === 'invite' && one.getDMInviter() === user);
+async function answer(cli, user, room) {
+    await cli.joinRoom(room.roomId);
+    await noteDirect(cli, user, room.roomId);
+    return until(() => { const now = cli.getRoom(room.roomId); return now && now.getMyMembership() === 'join' ? now : null; }, 10000);
+}
+async function newChat(cli, user) {
+    const made = await cli.createRoom({ preset: 'trusted_private_chat', visibility: 'private', is_direct: true, invite: [user] });
+    await noteDirect(cli, user, made.room_id);
+    return until(() => cli.getRoom(made.room_id), 10000);
+}
+/** Each room has a message field of its own, and the address is ahead of the page: the field that was open before is not this room's. */
+async function writeIn(room) {
+    const { text, files, box: old, room: here } = letter;
+    letter = null;
+    bar('');
+    if (currentRoomId(client()) !== room.roomId) goTo(room);
+    const box = await until(() => {
+        const now = document.querySelector(BOX);
+        return now && currentRoomId(client()) === room.roomId && (now !== old || here === room.roomId) ? now : null;
+    }, 10000);
+    if (!box || !composer) { notNow(); return; }
+    await sleep(300);
+    if (text) composer.insertPlaintextIntoComposer(((box.textContent || '').trim() ? '\n' : '') + text);
+    if (files) bar('Your files are in Mail, under Drafts.');
+}
+async function takeLetter(data) {
+    const cli = client();
+    if (!cli || !cli.getUserId()) { notNow(); return; }
+    const mine = { ...data, room: currentRoomId(cli), box: document.querySelector(BOX) };
+    letter = mine;
+    const user = data.name ? '@' + data.name + ':' + cli.getDomain() : '';
+    if (user && user !== cli.getUserId()) {
+        try {
+            let room = chatWith(cli, user);
+            if (!room) {
+                const asked = askedBy(cli, user);
+                room = await (asked ? answer(cli, user, asked) : newChat(cli, user));
+            }
+            if (letter !== mine) return;
+            if (room) await writeIn(room);
+            else notNow();
+        } catch (_) { if (!letter || letter === mine) notNow(); }     // also when it broke while the text was put in
+        return;
+    }
+    const here = mine.box && mine.room && cli.getRoom(mine.room);
+    bar('Choose a chat. Your text comes with you.', [...(here ? [['This chat', () => writeIn(here)]] : []),
+        ['Cancel', () => { letter = null; bar(''); }]]);
+}
+function letterPicked() {
+    const cli = client(), room = letter && !letter.name && cli && cli.getRoom(currentRoomId(cli));
+    if (room && !room.isSpaceRoom() && room.getMyMembership() === 'join') writeIn(room);
+}
 function onMessage(event) {
     if (!FRAMED || event.origin !== DESK || event.source !== window.parent || !event.data || event.data.source !== 'cloud-desk') return;
     const data = event.data;
@@ -490,6 +578,8 @@ function onMessage(event) {
     } else if (data.type === 'open' && typeof data.path === 'string' && /^\/(#\/[^\s\\]*)?$/.test(data.path)) {
         // P198: a link to a room, opened in the running Desk; Element's own address after the #.
         if (data.path.length > 1) window.location.hash = data.path.slice(1);
+    } else if (data.type === 'write' && typeof data.text === 'string') {
+        takeLetter({ name: typeof data.name === 'string' ? data.name : '', text: data.text, files: data.files === true });
     } else if (data.type === 'tabs?') {
         tabsAsked = true;
         tellTabs();
@@ -568,6 +658,7 @@ function start() {
     document.head.appendChild(style);
     window.addEventListener('message', onMessage);
     window.addEventListener('hashchange', schedule);
+    window.addEventListener('hashchange', letterPicked);
     window.addEventListener('hashchange', () => { document.documentElement.classList.remove('uf-chat-open'); narrow(); });
     document.addEventListener('keydown', (event) => { if (event.key === 'Escape') document.documentElement.classList.remove('uf-chat-open'); });
     // a room picked in the panel closes it, also the room already open (its address does not change)
@@ -610,6 +701,7 @@ export default class CloudDesk {
 
     constructor(api) {
         this.api = api;
+        composer = api.composer;
     }
 
     async load() {

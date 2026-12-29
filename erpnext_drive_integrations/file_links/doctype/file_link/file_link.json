@@ -4,7 +4,7 @@
  "module": "File Links",
  "engine": "InnoDB",
  "creation": "2026-12-05 20:00:00.000000",
- "modified": "2026-12-29 23:30:00.000000",
+ "modified": "2026-12-30 01:00:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "autoname": "hash",
@@ -27,6 +27,7 @@
   "file_name",
   "for_whom",
   "contact",
+  "outside_contact",
   "recipient_email",
   "recipients",
   "reference_doctype",
@@ -77,6 +78,7 @@
   "token_digest",
   "code_digest",
   "ends_utc",
+  "opens_utc",
   "code_ends_utc",
   "boxes",
   "boxes_wait",
@@ -113,6 +115,13 @@
    "label": "Contact",
    "read_only": 1,
    "options": "Contact"
+  },
+  {
+   "fieldname": "outside_contact",
+   "fieldtype": "Link",
+   "options": "Outside Chat Contact",
+   "label": "For this person on Telegram",
+   "read_only": 1
   },
   {
    "fieldname": "recipient_email",
@@ -436,6 +445,13 @@
    "fieldname": "ends_utc",
    "fieldtype": "Datetime",
    "label": "Valid until (UTC)",
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "opens_utc",
+   "fieldtype": "Datetime",
+   "label": "The newest address opens until (UTC)",
    "hidden": 1,
    "read_only": 1
   },

@@ -4,7 +4,7 @@
  "module": "Outside Chat",
  "engine": "InnoDB",
  "creation": "2026-12-05 22:00:00.000000",
- "modified": "2026-12-05 23:30:00.000000",
+ "modified": "2026-12-30 00:00:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "autoname": "hash",
@@ -39,6 +39,7 @@
   "record_section",
   "reference_doctype",
   "reference_name",
+  "file_link",
   "mail_to",
   "ids_section",
   "telegram_chat_id",
@@ -64,7 +65,7 @@
    "fieldname": "kind",
    "fieldtype": "Select",
    "label": "Kind",
-   "options": "Message\nContact share\nMenu choice\nBot\nAlert\nConsent request\nConsent answer\nThread moved\nDeleted for the outsider",
+   "options": "Message\nContact share\nMenu choice\nBot\nAlert\nConsent request\nConsent answer\nThread moved\nDeleted for the outsider\nFile",
    "in_standard_filter": 1,
    "read_only": 1
   },
@@ -218,6 +219,14 @@
    "label": "Record",
    "options": "reference_doctype",
    "read_only": 1
+  },
+  {
+   "fieldname": "file_link",
+   "fieldtype": "Link",
+   "options": "File Link",
+   "label": "File",
+   "read_only": 1,
+   "search_index": 1
   },
   {
    "fieldname": "mail_to",

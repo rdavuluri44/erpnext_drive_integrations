@@ -50,7 +50,7 @@ class Erp:
 
     def __init__(self):
         self.asked, self.files, self.fail, self.left = [], {}, {}, set()
-        self.switches = dict.fromkeys(mail_filter.SWITCHES, True)
+        self.switches = dict(dict.fromkeys(mail_filter.SWITCHES, True), inside_mail=False)       # it has a class of its own
         self.answer, self.may_attach = {}, []
 
     def good(self, call, question, timeout):
@@ -729,6 +729,72 @@ class Parts(unittest.TestCase):
         self.assertIn(b'X-Odd:no space\r\n', after)
         self.assertTrue(after.startswith(sent.split(b'X-Odd')[0].rsplit(b'--b\r\n')[0]))
         self.assertTrue(after.endswith(sent[sent.index(b'--b  \r\n'):]))
+
+
+
+class BetweenColleagues(Case):
+    """A new mail only to our own people (docs/guides/mail-between-colleagues.md)."""
+    REFUSED = '554 5.7.1 internal-mail Write to colleagues in Chat.'
+
+    def setUp(self):
+        super().setUp()
+        self.erp.switches.update(inside_mail=True, refuse_files_inside=False)
+        self.erp.answer = {'ok': True, 'verdict': 'refused'}
+        self.filter.beat()
+
+    def send(self, made=None, to=(OTHER,), user=OURS):
+        said, after, _ = self.ask(raw(made or mail(to=OTHER)), user=user, to=to, sender=OURS)
+        self.assertNotIn(b'x-cloud-', after.lower() if said == 'pass' else b'')
+        return said
+
+    def counted(self):
+        found = {name: number for name, number in self.filter.counts.items() if name.startswith('inside_')}
+        self.filter.counts.clear()
+        return found
+
+    def test_a_new_mail_is_refused_with_a_sentence_and_the_erp_hears_only_who_sends_to_whom(self):
+        self.assertEqual((self.send(), self.counted()), (self.REFUSED, {'inside_refused': 1}))
+        (call, question), = [row for row in self.erp.asked if row[0] != 'mail_arrivals.beat']
+        self.assertEqual((call, question), ('inside_mail.may_send', {'sender': OURS, 'from': OURS, 'recipients': [OTHER],
+                                                                     'message_id': 'one@supplier.example', 'reference': None}))
+
+    def test_the_other_answers_let_it_go_and_are_counted(self):
+        for verdict, counts in (('warn', {'inside_sent': 1}), ('allowed', {'inside_allowed': 1}), ('mixed', {'inside_mixed': 1}), ('unknown', {'inside_unchecked': 1}), ('other', {})):
+            self.erp.answer = {'ok': True, 'verdict': verdict}
+            self.assertEqual((self.send(), self.counted()), ('pass', counts), verdict)
+        for fault in (mail_filter.Later('x'), mail_filter.Refused('x'), mail_filter.Left('limit')):
+            self.erp.fail = {'inside_mail.may_send': fault}
+            self.assertEqual((self.send(), self.counted()), ('pass', {'inside_unchecked': 1}), 'no fault of ours stops a mail')
+
+    def test_an_answer_and_a_forward_go_and_our_header_leaves_with_no_mail(self):
+        for more in ({'In_Reply_To': '<a@b.example>'}, {'References': '<a@b.example>'}, {'X_Cloud_Forwarded': 'a@b.example'}, {'X_Cloud_Forwarded': 'yes'}):
+            self.assertEqual((self.send(mail(to=OTHER, **more)), self.counted()), ('pass', {'inside_answer': 1}), more)
+        self.assertFalse(self.erp.calls('inside_mail.may_send'))
+        self.assertEqual(self.send(mail(to='c@outside.example', X_Cloud_Forwarded='yes'), to=['c@outside.example']), 'pass')
+        self.erp.switches['inside_mail'] = False
+        self.filter.beat()
+        self.assertEqual(self.send(mail(to=OTHER, X_Cloud_Forwarded='yes')), 'pass', 'the header goes also when the rule is off')
+
+    def test_the_addresses_it_really_goes_to_count_and_not_the_written_ones(self):
+        self.assertEqual((self.send(mail(to='c@outside.example')), self.counted()), (self.REFUSED, {'inside_refused': 1}))
+        self.assertEqual((self.send(to=[OTHER, 'c@outside.example']), self.counted()), ('pass', {'inside_copy': 1}))
+        self.assertEqual((self.send(mail(to='c@outside.example'), to=['c@outside.example', OTHER]), self.counted()), ('pass', {}))
+
+    def test_an_address_under_our_domain_is_ours_as_in_the_business_system(self):
+        from erpnext_drive_integrations.file_links import mail_rules
+        own = OURS.partition('@')[2]
+        for domain in (own, 'site.' + own, 'not' + own, own + '.example', 'outside.example'):
+            address = 'c@' + domain
+            self.assertEqual(self.filter.ours(address), not mail_rules.outside(address, [own]), domain)
+        self.assertEqual(self.send(mail(to='c@site.' + own), to=['c@site.' + own]), self.REFUSED)
+
+    def test_what_is_no_letter_of_a_person_goes(self):
+        self.assertEqual((self.send(user=''), self.counted()), ('pass', {}), 'an arriving mail')
+        receipt = written('multipart/report; report-type=disposition-notification; boundary=q', '--q\r\n\r\nread\r\n--q--\r\n')
+        self.assertEqual(self.ask(receipt, user=OURS, to=[OTHER], sender=OURS)[0], 'pass')
+        self.erp.switches['inside_mail'] = False
+        self.filter.beat()
+        self.assertEqual((self.send(), self.erp.calls('inside_mail.may_send')), ('pass', []))
 
 
 if __name__ == '__main__':

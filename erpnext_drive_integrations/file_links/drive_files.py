@@ -43,10 +43,10 @@ class FileChanged(drive.DriveError):
 
 # ---------- the two Drive calls (a test stands in for these) ----------
 
-def _propfind(space_id, path):
-    """The file's properties as Drive answers them (WebDAV PROPFIND, Depth 0)."""
+def _propfind(space_id, path, seconds=None):
+    """The file's properties as Drive answers them (WebDAV PROPFIND, Depth 0). `seconds`: how long to wait for its answer."""
     return drive._call('PROPFIND', drive._dav(space_id, path), drive._auth(), data=_PROPFIND,
-                       headers={'Depth': '0', 'Content-Type': 'application/xml'}).content
+                       headers={'Depth': '0', 'Content-Type': 'application/xml'}, timeout=seconds or drive.TIMEOUT_S).content
 
 
 def _open(space_id, path):
@@ -98,7 +98,7 @@ def _gone(error):
     return ' 404 ' in str(error)
 
 
-def resolve(space_id, path):
+def resolve(space_id, path, seconds=None):
     """A file in Drive as the business system refers to it: `space_id`, `path`, `file_id`, `name`, `size`, `etag`,
     `checksum`, `modified`, `type`. `path` is inside the space, cleaned (`drive.clean_path`: no `..`). Raises
     `FileGone` when there is no file there, `drive.DriveError` when Drive cannot be asked, ValueError for a path
@@ -107,7 +107,7 @@ def resolve(space_id, path):
     if not space_id or not path:
         raise ValueError('path')
     try:
-        found = parse_file(_propfind(space_id, path))
+        found = parse_file(_propfind(space_id, path, seconds) if seconds else _propfind(space_id, path))
     except FileGone:
         raise
     except drive.DriveError as error:

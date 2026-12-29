@@ -2,7 +2,7 @@
 
 import { OwncloudAttachButton } from "@/components/email/owncloud-attach-button";
 import { fileLimits, insideFiles, uploadAttachment } from "@/lib/cloud-mail-client";
-import { insideId, isOurs, Refusal } from "@/lib/cloud-mail-files";
+import { forwardMark, insideId, isForward, isOurs, Refusal } from "@/lib/cloud-mail-files";
 
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from "react";
 import { useCloseBesideControls } from "@/hooks/use-close-beside-controls";
@@ -1668,10 +1668,13 @@ export function EmailComposer({
   // Drafts store it too, so a reply stays in its thread when re-opened or
   // re-sent after Undo.
   const replyThreadingHeaders = useMemo<ReplyThreadingHeaders | null>(() => {
-    if (mode === 'reply' || mode === 'replyAll') return computeReplyThreadingHeaders(replyTo);
+    // Our mail server lets an answer and a forward to colleagues pass, and only we can say that this is one (cloud-mail-files.ts).
+    if (mode === 'reply' || mode === 'replyAll') return computeReplyThreadingHeaders(replyTo) ?? { inReplyTo: [], references: [forwardMark()] };
+    if (mode === 'forward') return { inReplyTo: [], references: [forwardMark()] };
     if (initialData?.inReplyTo?.length) {
       return { inReplyTo: initialData.inReplyTo, references: initialData.references ?? [] };
     }
+    if (isForward(initialData?.references)) return { inReplyTo: [], references: initialData!.references! };
     return null;
   }, [mode, replyTo, initialData?.inReplyTo, initialData?.references]);
   // A From override is asked for as the envelope MAIL FROM too, but a server
@@ -4639,6 +4642,15 @@ export function EmailComposer({
       sender: currentIdentity
         ? { name: currentIdentity.name, email: currentIdentity.email, accountId: composingAccountId }
         : undefined,
+      cloud: {
+        answers: !!replyThreadingHeaders,
+        // "Take me to Chat": the mail stays in the drafts, and its words go along. Not saved, nobody leaves Mail.
+        letter: async () => {
+          if (!await saveDraft()) { toast.error(t('save_failed')); return null; }
+          const written = plainTextMode ? plainTextBodyWithoutSignature(body, signatureIdentity) : htmlToPlainText(stripEmbeddedSignatureHtml(body));
+          return { text: [subject.trim(), written.trim()].filter(Boolean).join('\n\n'), files: attachments.length > 0 };
+        },
+      },
     };
     preSendCheckingRef.current = true;
     let checksPassed = false;

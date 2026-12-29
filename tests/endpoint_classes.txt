@@ -182,11 +182,13 @@ file_links.file_requests.ask
 file_links.file_requests.news
 file_links.file_requests.seen
 file_links.file_requests.state
+file_links.inside_mail.may_send
 file_links.mail_archive.ask
 file_links.mail_archive.tell
 file_links.mail_arrivals.beat
 file_links.mail_arrivals.finish
 file_links.mail_arrivals.part
+file_links.mail_files.check_inside
 file_links.mail_files.finish
 file_links.mail_files.from_drive
 file_links.mail_files.limits

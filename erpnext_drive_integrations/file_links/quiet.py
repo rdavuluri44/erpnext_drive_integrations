@@ -59,6 +59,15 @@ def log(title, error=None, virus=None, **more):
     frappe.log_error(title=title, message=said, **more)
 
 
+def _twice(error):
+    """A record that was there already and that nobody expected: a fault of ours, although Frappe gives it the status of a refusal (409).
+    `in_progress` is of the same class, and is a refusal."""
+    if not isinstance(error, frappe.DuplicateEntryError):
+        return False
+    from erpnext_drive_integrations.custom_hr import request_log
+    return str(error) != request_log.IN_PROGRESS
+
+
 def call(function=None, *, keep=False):
     """`keep`: the call hands over to Frappe's own, which reads the request; its values go when it fails."""
     if function is None:
@@ -72,9 +81,13 @@ def call(function=None, *, keep=False):
             return function(*args, **values)
         except Exception as error:
             forget()
-            if int(getattr(error, 'http_status_code', 500) or 500) >= 500 and not getattr(error, 'skip_error_log', False):
+            twice = not keep and _twice(error)
+            if (twice or int(getattr(error, 'http_status_code', 500) or 500) >= 500) and not getattr(error, 'skip_error_log', False):
                 error.skip_error_log = True         # Frappe's own row would have every local variable
                 log(f'File links: {function.__module__.rpartition(".")[2]}.{function.__name__} failed', error, defer_insert=True)
+            if twice:
+                from erpnext_drive_integrations.custom_hr import request_log
+                request_log.in_progress()           # Frappe undoes what was not stored yet; its own answer would name the record
             raise
     # Frappe reads the names of a call's values from its signature, not through a wrapper.
     quietly.__signature__ = inspect.signature(function)

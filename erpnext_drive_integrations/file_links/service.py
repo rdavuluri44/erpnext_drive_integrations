@@ -31,7 +31,7 @@ encryption key.
 `no_access`, `path_invalid`, `file_not_found`, `file_too_large`, `drive_unavailable`, `for_whom_needed`,
 `email_invalid`, `email_needed`, `contact_not_found`, `days_out_of_range`, `downloads_out_of_range`, `not_found`,
 `not_open`, and the request log's. Of the open calls: `not_available`, `rate_limited`, `link_not_found`,
-`link_ended`, `link_revoked`, `link_locked`, `download_limit`, `code_needed`, `code_expired`, `wrong_code`,
+`link_ended`, `link_revoked`, `link_locked`, `download_limit`, `open_again`, `code_needed`, `code_expired`, `wrong_code`,
 `code_not_needed`, `address_not_allowed`, `mail_failed`, `file_changed`, `file_gone`, `file_too_large`, `drive_unavailable`.
 
 A file sent in chat, and a project's Drive space in the app, are in `inside.py` (signed-in people only).
@@ -316,12 +316,13 @@ def with_address(answer):
     """A link's answer with its address, for the person who made it and only while it is open (so a kept answer
     or a list read by someone else never holds the secret). An inside link (a file sent in chat, `inside.py`) has
     no secret and no page: its address is the signed-in call that opens it for the people in the room. The address of a link
-    that went out with a mail is shown to nobody: only the mail server's filter gets it (`mail_server.py`)."""
+    that went out with a mail is shown to nobody: only the mail server's filter gets it (`mail_server.py`); that of a file sent
+    through the bot goes to its person in Telegram only (`telegram_links.py`)."""
     out = dict(answer or {})
     row = out.get('link') and frappe.db.get_value(DOCTYPE, {'name': out['link'], 'made_by': frappe.session.user},
                                                   times.fields(DOCTYPE, ['state', 'expires_at', 'ends_utc', 'token_seed',
-                                                                         'inside_only', 'sent_through', *_mail_fields()]), as_dict=True)
-    if row and not row.get('mail_sending') and not row.get('erp_mail') and rules.shown_state(*life(row), times.utc_now()) == rules.SHOWN[rules.OPEN]:
+                                                                         'inside_only', 'sent_through', 'outside_contact', *_mail_fields()]), as_dict=True)
+    if row and not row.get('mail_sending') and not row.get('outside_contact') and not row.get('erp_mail') and rules.shown_state(*life(row), times.utc_now()) == rules.SHOWN[rules.OPEN]:
         if row.get('inside_only'):
             from erpnext_drive_integrations.file_links import inside_rules
             out['address'] = inside_rules.inside_address(get_url(), out['link'])
@@ -362,6 +363,9 @@ def revoke(link=None):
     doc.state, doc.revoked_by, doc.revoked_at = rules.REVOKED, user, now
     doc.code_digest = doc.code_expires_at = doc.code_ends_utc = None
     _save(doc)
+    if doc.get('outside_contact'):
+        from erpnext_drive_integrations.file_links import telegram_links
+        telegram_links.bot('withdrawn', doc.name, user)
     return {'code': 'done', 'link': doc.name, 'state': rules.SHOWN[rules.REVOKED]}
 
 
@@ -438,6 +442,12 @@ def _refusal(doc):
     return rules.refusal(doc.state, times.ends(doc), times.utc_now(), doc.downloads_used, doc.downloads_allowed)
 
 
+def _closed(doc, browser):
+    """Why this browser gets nothing, as a refusal code, or None."""
+    from erpnext_drive_integrations.file_links import telegram_links
+    return _refusal(doc) or telegram_links.problem(doc, browser)
+
+
 def _asks_code(doc, browser):
     """Whether this browser needs the code (`rules.asks_code`)."""
     given = rules.read_browser(browser)
@@ -460,7 +470,7 @@ def look(token=None, browser=None):
         return no
     doc = frappe.get_doc(DOCTYPE, name)
     asks = _asks_code(doc, browser)
-    code = _refusal(doc) or ('link_locked' if asks and _code_way_closed(doc, values) else None)
+    code = _closed(doc, browser) or ('link_locked' if asks and _code_way_closed(doc, values) else None)
     _event(name, rules.LOOK, code or 'ok')
     if code:
         return _no(code)
@@ -468,7 +478,8 @@ def look(token=None, browser=None):
             'needs_code': asks, 'sent_to': rules.mask_email(doc.recipient_email) if asks else '',
             'colleagues': asks and rules.colleagues(doc.recipient_email, doc.needs_code, values['public_mail_domains']),
             'downloads_left': int(doc.downloads_allowed or 0) - int(doc.downloads_used or 0),
-            'always_latest': bool(doc.always_latest), 'notice': values['notice']}
+            'always_latest': bool(doc.always_latest), 'notice': values['notice'],
+            **({'telegram': True} if doc.get('outside_contact') else {})}
 
 
 def _mail_code(to, value, minutes):
@@ -499,10 +510,11 @@ def send_code(token=None, browser=None, address=None):
     if no:
         return no
     doc = _lock(name)
-    code = (_refusal(doc) or (None if doc.recipient_email and _asks_code(doc, browser) else 'code_not_needed')
+    ours = doc.get('outside_contact')       # a file sent through the bot: the code goes into that person's chat
+    code = (_closed(doc, browser) or (None if (doc.recipient_email or ours) and _asks_code(doc, browser) else 'code_not_needed')
             or ('link_locked' if _code_way_closed(doc, values) else None))
     to = None
-    if not code:
+    if not code and not ours:
         try:
             to = rules.code_address(doc.recipient_email, address, doc.needs_code, values['public_mail_domains'])
         except rules.LinkError:
@@ -513,8 +525,11 @@ def send_code(token=None, browser=None, address=None):
         if code != 'rate_limited':
             _event(name, rules.REFUSED, code)
         return _no(code)
-    value = rules.new_code(secrets.randbelow(1000000))
     minutes = values['code_minutes']
+    if ours:
+        from erpnext_drive_integrations.file_links import telegram_links
+        return telegram_links.send_code(doc, minutes)
+    value = rules.new_code(secrets.randbelow(1000000))
     ends = times.utc_now() + timedelta(minutes=minutes)
     # Kept before it is mailed: sending commits, which frees the lock, and from then on another call must find the truth.
     ours = rules.code_digest(secret(), name, value)
@@ -622,7 +637,7 @@ def download(token=None, code=None, browser=None):
         return no
     doc = _lock(name)   # one download of a link at a time, so its downloads are counted exactly
     now = now_datetime()
-    problem = _refusal(doc)
+    problem = _closed(doc, browser)
     if problem:
         _event(name, rules.REFUSED, problem)
         return _no(problem)
@@ -645,13 +660,13 @@ def download(token=None, code=None, browser=None):
             return _no(problem, tries_left=left)
         if problem:
             _event(name, rules.REFUSED, problem)
-            return _no(problem)
+            return _no(problem, **({'message': rules.TELEGRAM_CODE} if problem == 'code_needed' and doc.get('outside_contact') else {}))
         said, code_to = rules.CODE_RIGHT, doc.get('code_to')
     spool, sha256, size, problem = _fetch(doc, values)
     if problem:
         _event(name, rules.REFUSED, problem, said, code_to=code_to)
         return _no(problem)
-    if doc.get('first_browser') and not doc.get('browser_digest'):
+    if (doc.get('first_browser') or doc.get('outside_contact')) and not doc.get('browser_digest'):
         # A caller that brings no secret is remembered as nobody: then every later download needs the code.
         doc.browser_digest = rules.browser_digest(secret(), name, rules.read_browser(browser) or secrets.token_urlsafe(32))
     doc.downloads_used = int(doc.downloads_used or 0) + 1
@@ -661,6 +676,9 @@ def download(token=None, code=None, browser=None):
         doc.code_digest = doc.code_expires_at = doc.code_ends_utc = None   # a code works once
     _save(doc)
     _event(name, rules.DOWNLOAD, 'ok', said, sha256, size, code_to=code_to)
+    if doc.get('outside_contact') and doc.downloads_used == 1:
+        from erpnext_drive_integrations.file_links import telegram_links
+        telegram_links.bot('downloaded', name)
     spool.seek(0)
     return {'ok': True, 'file': spool, 'name': doc.file_name, 'size': size, 'sha256': sha256}
 

@@ -9,6 +9,7 @@ an outside one is, or a blind copy is named; if the file opens for a guest, a cu
 leaves no row; if anything is changed or deleted before the mail archive's time; or if anything happens while the
 switch is off.
 """
+import ast
 import http.server
 import io
 import json
@@ -2444,7 +2445,9 @@ class Wiring(unittest.TestCase):
         source = (APP / 'file_links/hooks.py').read_text(encoding='utf-8')
         scope = {}
         exec(source, scope)
-        self.assertIn('"page_renderer"]', (APP / 'hooks.py').read_text(encoding='utf-8'), 'the main hooks take it over')
+        taken = next(ast.literal_eval(node.value) for node in ast.parse((APP / 'hooks.py').read_text(encoding='utf-8')).body
+                     if isinstance(node, ast.Assign) and node.targets[0].id == '_list_hooks')
+        self.assertIn('page_renderer', taken, 'the main hooks take it over')
         self.assertIn('erpnext_drive_integrations.file_links.file_requests.sweep', scope['scheduler_events']['hourly'])
         self.assertEqual(scope['scheduler_events']['cron'],
                          {'* * * * *': [f'erpnext_drive_integrations.file_links.{name}.every_minute'

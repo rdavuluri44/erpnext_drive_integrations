@@ -62,7 +62,8 @@
 	const openSent = () => fetch(inside + "open_sent", { method: "POST", credentials: "same-origin",
 		headers: { "Content-Type": "application/json", Accept: "application/json", "X-Frappe-CSRF-Token": csrf }, body: JSON.stringify({ token }) });
 	function askCode(a) {
-		$("code-about").textContent = "This file needs a one-time code. We send it to " + a.sent_to + ".";
+		$("code-about").textContent = a.telegram ? "This file needs a code. We send it to you in Telegram."
+			: "This file needs a one-time code. We send it to " + a.sent_to + ".";
 		$("colleague").hidden = !a.colleagues;
 		$("code").hidden = false;
 	}
@@ -82,7 +83,7 @@
 	$("send").addEventListener("click", async () => {
 		$("send").disabled = true; say("");
 		const a = await ask("send_code", { token, browser, address: $("colleague").hidden ? "" : $("address").value.trim() });
-		say(a.ok ? "We sent a code to " + a.sent_to + ". It is valid for " + a.minutes + " minutes." : a.message, a.ok ? "ok" : "err");
+		say(a.ok ? (a.telegram ? "We sent a code to you in Telegram." : "We sent a code to " + a.sent_to + ".") + " It is valid for " + a.minutes + " minutes." : a.message, a.ok ? "ok" : "err");
 		$("send").disabled = false;
 		if (a.ok) $("typed").focus();
 	});

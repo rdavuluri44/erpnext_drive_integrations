@@ -201,7 +201,7 @@ def run():
     tables, frappe.db.table_exists = frappe.db.table_exists, lambda kind, cached=True: kind not in new_tables
     rows = new(lambda: frappe.sendmail(recipients=[ANNA], subject='No file', message='<p>No file</p>', **todo))
     check('before the migrate a mail without a file leaves', sorted(leave(rows)) == [ANNA], state(rows))
-    rows = new(lambda: frappe.sendmail(recipients=[ANNA], subject='Early', message='<p>Early</p>', attachments=[dict(printed)], **todo))
+    rows = new(lambda: frappe.sendmail(recipients=['early@customer.example'], subject='Early', message='<p>Early</p>', attachments=[dict(printed)], **todo))
     check('before the migrate a mail with a file is taken and waits as it is', len(rows) == 1 and leave(rows) == {} and state(rows) == ['Not Sent']
           and not frappe.db.get_value('Email Queue', rows[0].name, 'send_after'), state(rows))
     frappe.conf['cloud_features']['erp_mail_links'] = False
@@ -213,7 +213,8 @@ def run():
     for kind in new_tables:
         frappe.db.sql_ddl(f'rename table `away{kind}` to `tab{kind}`')
     mails = leave(rows)
-    check('after it, it leaves with its link', sorted(mails) == [ANNA] and not files_of(mails[ANNA]) and token(mails[ANNA]), state(rows))
+    check('after it, it leaves with its link', sorted(mails) == ['early@customer.example'] and not files_of(mails['early@customer.example'])
+          and token(mails['early@customer.example']), state(rows))
 
     # ---------- one mail, several people ----------
     rows = new(lambda: frappe.sendmail(recipients=[ANNA, MATE, WITHOUT], cc=[STORES], bcc=[BEN], subject='Order', message='<p>Grüße, the order.</p>', **todo,
@@ -348,6 +349,8 @@ def run():
             (list(mails), state(rows)))
         back()
         frappe.db.commit()
+    if not frappe.db.exists('Role', 'HR Head'):
+        frappe.get_doc({'doctype': 'Role', 'role_name': 'HR Head', 'desk_access': 1}).insert(ignore_permissions=True)
     frappe.get_doc('User', HR).add_roles('HR Head')
     address = lambda name, value: frappe.db.set_value('Employee', name, {'personal_email': value, 'prefered_email': value})  # noqa: E731
     alone('another employee\'s', lambda: frappe.db.set_value('Employee', 'ERP-EMP-1', 'personal_email', WITHOUT),

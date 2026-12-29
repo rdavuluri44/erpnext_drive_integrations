@@ -106,7 +106,8 @@ part below says which it is.
    for 30 days, until <date>." The chat server gets no file.
 4. A person in the room opens the file (`chat_file`): the business system checks the sign-in, the room, the link
    and the file's fingerprint, and hands it over. Staff sign in as usual; there is no code. A picture shows a
-   small preview made by Drive.
+   small preview made by Drive (`preview=1`). A sensitive one has none while `card_picture_sensitive` is 0: the refusal is
+   `no_picture`, final, and the app shows its icon. Opening the file is not touched by it.
 5. The sender (or the admin) sees who opened it (`record`) and may withdraw the link (`revoke`).
 
 **Built: the same in Chat on a computer** (Desk, thin client, Windows client). A person attaches, drops, pastes or records as before, with the
@@ -314,6 +315,7 @@ Planned exceptions: without signal a file waits encrypted on the phone for at mo
 | The secret is in the address's fragment and kept only as a keyed hash | agent default, 5 December | built |
 | Who may make links is a list of roles (default: admin, HR Head, Accounts Manager), and only for a file the person may read | agent default, 5 December | built |
 | Locked sent version kept 7 years | agent proposal, owner "go", 4 December 2026 | built 29 December 2026 without a second copy, see "The sent version" |
+| A person without mail gets a file through the company's Telegram bot, as such a link: only for the checked person, it ends and can be withdrawn. The address is made at each press of the button and works some minutes; the first browser keeps it | owner, 29 December 2026; the minutes and presses are agent defaults | built, see [Outside communication](outside-communication.md) |
 
 ### The sent version (owner, 4 and 29 December 2026)
 
@@ -391,10 +393,10 @@ takes and answers, and the content of the chat message, is in the module README.
 `email_needed`, `contact_not_found`, `days_out_of_range`, `downloads_out_of_range`, `not_found`, `not_open`. Open
 calls (answered as `{ok: false, code, message}`): `not_available`, `rate_limited`, `link_not_found`, `link_ended`,
 `link_revoked`, `link_locked`, `download_limit`, `code_needed`, `code_expired`, `wrong_code`, `code_not_needed`,
-`address_not_allowed`, `mail_failed`, `file_changed`, `file_gone`, `file_too_large`, `drive_unavailable`. A project's space and files in
+`address_not_allowed`, `mail_failed`, `open_again`, `file_changed`, `file_gone`, `file_too_large`, `drive_unavailable`. A project's space and files in
 chat, besides the signed-in ones: `room_invalid`, `room_unknown`, `not_a_member`, `no_chat_name`,
 `chat_unavailable`, `file_needed`, `file_empty`, `name_invalid`, `type_refused`, `infected`, `not_scanned`,
-`not_an_image`, `not_found`,
+`not_an_image`, `no_picture`, `not_found`,
 `part_invalid` and `file_changed` (`fetch` in parts), `log_unavailable` (`fetch`: the Access Log could not be
 written; the app tries again); and
 `chat_file` answers `link_ended`, `link_revoked`, `file_changed`, `file_gone`, `file_too_large` and
@@ -426,6 +428,7 @@ admin sets it in the private profile. Drive reads it at its start.
 | `fetches_per_person_hour` | 120 | 10 to 2000 | admin |
 | `previews_per_person_hour` | 600 | 10 to 10000 | admin |
 | `chat_link_days` | 30 | 0 (no end) to 3650 | admin |
+| `inside_mail_on`, `inside_mail`, `inside_mail_designations` | off, Restrict, empty | see [mail between colleagues](mail-between-colleagues.md) | admin |
 | `card_picture_sensitive`, `card_picture_source_mb`, `card_picture_days`, `cards_per_person_hour`, `card_ids_per_person_hour` | see "File cards" in section 7 | | admin |
 | `chat_files_per_person_day` | 200 | 1 to 5000 | admin |
 | `chat_upload_mb` | 25 | 1 to 500 | admin |
@@ -440,6 +443,9 @@ admin sets it in the private profile. Drive reads it at its start.
 | `mail_files_max` | 10 | 1 to 50 | admin |
 | `first_browser` | on | on / off | admin; off is the way back, for links made from then on |
 | `mail_files_for_everybody` | on, until the owner decides | on / off | admin |
+| `telegram_files_for_everybody` | on | on / off | admin; off leaves it to the maker roles |
+| `telegram_link_minutes` | 10 | 5 to 60 | owner |
+| `telegram_opens_per_hour` | 10 | 1 to 60 | admin |
 | `mail_hold_seconds` | 30 | 10 to 120 | admin |
 | `mail_send_later_days` | 30 | 1 to 90 | admin |
 | `mail_file_send_hours` | 72 | 1 to 168 | admin |
@@ -530,6 +536,8 @@ somebody makes by hand; here they would stop people from writing mails. The sett
 
 **Two calls at the same moment:** a call that lost against another one is run again by the server. Where that is refused too, the answer is
 `in_progress` (409): nothing was changed, and the app sends the same call again.
+The same answer comes when a record was there already that nobody expected. That is a fault of ours, so it also writes one row in the Error Log
+(the call and the place in the code, no name of a file or a person).
 
 **Colleagues get a link too**, also when a mail goes to outsiders as well (owner, 29 December 2026: "link is preferred to colleague also. we can
 save one duplicate file"). Whether mails among colleagues should carry the file itself was considered the same day and dropped.
@@ -754,6 +762,19 @@ secret (`file_links/quiet.py`; every call of the module has it, tried on a new s
 
 An app never gets, shows or stores a link's address. A mail that is signed or encrypted by the app (S/MIME, OpenPGP)
 cannot be changed by the server, so it cannot carry files.
+
+**A new mail to colleagues** ([Mail between colleagues](mail-between-colleagues.md)). `POST ...file_links.mail_files.check_inside` with `to`, `cc`,
+`bcc` (addresses, as in `prepare`; a `from` changes nothing), before a **new** mail is sent; never for an answer or a forward:
+
+    {"verdict": "allowed" | "warn" | "refused", "message": "<the sentence to show, or empty>", "chat_name": "<the one colleague in Chat>" | null}
+
+- `allowed` also for a mail with an outside address, one to a program's address, one only to oneself, and while the rule is off. `warn`: show the sentence with "Take me to Chat" and "Ignore"; Ignore sends.
+  `refused`: show the sentence with "Take me to Chat". `chat_name` is the name without `@` and server; null for several people and for a shared mailbox.
+- It may be asked at each change of the recipients, up to 60 times a minute for one person. `rate_limited`, any other refusal, or no answer in 3
+  seconds: send. The mail server decides.
+- **An answer has `In-Reply-To` or `References`. A forward has the header `X-Cloud-Forwarded: yes`**, always this word and nothing of the forwarded mail. The mail server takes the header off. Without it a forward to colleagues counts as a new mail.
+- **The mail server's own refusal** is the answer to the sending (`EmailSubmission/set`): `notCreated` with type `forbiddenToSend`, and the description
+  holds the word `internal-mail`. Look for this word first; the sentence is `check_inside`'s `message`. The mail stays in Drafts.
 
 ### For the mail server's filter
 

@@ -9,7 +9,9 @@ scheduler_events = {
                "erpnext_drive_integrations.file_links.mail_sending.sweep",
                # The ERP's own mails: what is kept beside a mail that has left; two switches of Frappe that stay off.
                "erpnext_drive_integrations.file_links.erp_queue.sweep",
-               "erpnext_drive_integrations.file_links.erp_senders.held_off"],
+               "erpnext_drive_integrations.file_links.erp_senders.held_off",
+               # P17: old numbers of mails between colleagues go.
+               "erpnext_drive_integrations.file_links.inside_mail.sweep"],
     # P182: small pictures on file cards that nobody looked at go.
     "daily": ["erpnext_drive_integrations.file_links.pictures.sweep"],
     # File requests (P397): the mails with file links that the mail server put aside. Does nothing while its switch

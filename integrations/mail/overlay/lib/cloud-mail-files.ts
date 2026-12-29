@@ -10,12 +10,26 @@ const INSIDE = 'cloud-inside:';
 export const SENDING_HEADER = 'X-Cloud-Files';
 export const DRAFT_HEADER = 'X-Cloud-Draft-Files';
 export const CHECKED_HEADER = 'X-Cloud-Inside-Links';
+/** Says to our mail server's filter that a mail sends another one on, or is about an appointment: then it is no new mail to colleagues
+ *  (docs/guides/mail-between-colleagues.md). It leaves with no mail. */
+export const FORWARD_HEADER = 'X-Cloud-Forwarded';
+const FORWARD = 'cloud-forward:';
+
+/** The composer has no field of its own for "this is a forward", so it stands among the ids of earlier mails until it is saved or sent. */
+export const forwardMark = () => FORWARD + 'yes';
+export const isForward = (references?: string[]) => !!references?.some((one) => one.startsWith(FORWARD));
+/** [what the header says, the real references] */
+export function splitForward(references?: string[]): [string, string[] | undefined] {
+  const mark = references?.find((one) => one.startsWith(FORWARD));
+  return mark ? ['yes', references!.filter((one) => !one.startsWith(FORWARD))] : ['', references];
+}
 
 // Reviewed by the owner in the next version (29 December 2026).
 export const TEXTS = {
   later: 'The mail was not sent. Try again in a few minutes.',
   refused: 'The mail was not sent. It is in your drafts.',
   virus: 'The mail was not sent. A file has a virus.',
+  colleagues: 'Write to colleagues in Chat.',
   noDesk: 'This file cannot be attached now. Try again in a few minutes.',
   readOnly: 'Read only.',
   left: 'The mail has been sent.',
@@ -119,6 +133,10 @@ export function header(mail: MailShown, name: string): string {
 /** A draft or a sent mail of ours as the person knows it: its files are attachments, and the lines that stood in for the links are gone.
  *  A mail that arrived is left alone, whatever its headers say: it has a `Received` line, which a stored one never has. */
 export function withFiles<M extends MailShown>(mail: M): M {
+  const forwarded = mail.keywords?.$draft && !header(mail, 'Received') ? header(mail, FORWARD_HEADER) : '';
+  return withParts(forwarded ? { ...mail, references: [...((mail as { references?: string[] }).references ?? []), forwardMark()] } : mail);
+}
+function withParts<M extends MailShown>(mail: M): M {
   const parts = header(mail, 'Received') ? [] : readDraftHeader(header(mail, DRAFT_HEADER));
   if (!parts.length) return mail;
   const names = parts.filter((p) => fileId(p.blobId)).map((p) => `${p.name} (`);
@@ -180,10 +198,13 @@ function partOf(create: Loose, type: string): string | undefined {
   return listed?.[0]?.partId ?? inside(create.bodyStructure);
 }
 
+/** The mail server's word for a new mail only to colleagues (docs/guides/mail-between-colleagues.md). */
+export const COLLEAGUES = /\binternal-mail\b/;
+
 /** The words for a refusal of the mail server. Its own text never reaches the person. */
 export function refusalText(description: string): { text: string; forNow: boolean } {
   const forNow = /\b4\d\d\b/.test(description) && !/\b55\d\b/.test(description);
-  return { forNow, text: /infected/.test(description) ? TEXTS.virus : forNow ? TEXTS.later : TEXTS.refused };
+  return { forNow, text: /infected/.test(description) ? TEXTS.virus : COLLEAGUES.test(description) ? TEXTS.colleagues : forNow ? TEXTS.later : TEXTS.refused };
 }
 
 async function sending(road: Road, reference: string): Promise<Sending | null> {
