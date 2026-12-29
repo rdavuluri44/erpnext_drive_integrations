@@ -77,6 +77,8 @@ rec({type: 'loaded', mb: keep.length});
 
 # 28 December 2026 (tcbox.py): message boxes and "Leave site?" in a page or a frame, on any of the stand-in's names (and
 # on a second port: another address of the same name). /box?k=KIND&d=MS; every answer and click is recorded (/ev).
+# 29 December 2026: k=top-assign&to=URL moves the whole window (top.location.assign) after d ms, as a page in a frame
+# that sends the Desk to the sign-in service does.
 BOX = '''<!doctype html><meta charset="utf-8"><title>Box stand-in</title><body%(body)s style="margin:0;font:14px sans-serif;
 background:#cde"><p style="margin:4px">box stand-in %(k)s</p><script>
 const q = new URLSearchParams(location.search), k = q.get('k') || '', d = +(q.get('d') || 500);
@@ -94,6 +96,8 @@ if (k === 'fake') setTimeout(() => { dispatchEvent(new Event('beforeunload', {ca
 if (k === 'steal') { const call = Function.prototype.call; Function.prototype.call = function (...a) {
   rec({type: 'call', what: String(a[0] && a[0].localName)}); return Reflect.apply(call, this, a); };
   setTimeout(() => alert('steal'), d); }
+if (k === 'top-assign') setTimeout(() => { try { top.location.assign(q.get('to') || '/'); rec({type: 'assigned'}); }
+  catch (e) { rec({type: 'assign-refused', e: String(e && e.name)}); } }, d);
 addEventListener('pageshow', () => rec({type: 'shown'}));
 document.addEventListener('mousedown', () => rec({type: 'click'}), true);
 </script>'''
