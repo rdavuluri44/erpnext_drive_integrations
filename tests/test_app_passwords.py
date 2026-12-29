@@ -140,6 +140,12 @@ class TheAlerts(Site):
         app_passwords.tick()
         self.assertEqual(self.open()['app-password.' + made['pk']]['detail'], f"By the server, {self.at()}. Ends never. Delete it if you don't know why.")
 
+    def test_what_authentiks_own_shell_did_was_the_server(self):
+        app_passwords.tick()
+        made = self.make('x', by=app_passwords.SHELL)
+        app_passwords.tick()
+        self.assertTrue(self.open()['app-password.' + made['pk']]['detail'].startswith('By the server, '))
+
     def test_many_at_once_are_ten_alerts_and_one_with_the_number_of_the_rest(self):
         app_passwords.tick()
         for number in range(13):

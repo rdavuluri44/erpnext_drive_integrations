@@ -31,6 +31,7 @@ ASKED = datetime.timedelta(hours=3)        # what the check asks for: too long, 
 DAY, AGAIN = datetime.timedelta(days=1), datetime.timedelta(hours=1)
 SILENT = datetime.timedelta(hours=1)       # so long the sign-in service may give no answer before it is told
 SINGLY = 10                                # so many alerts of their own in one minute; the rest in one
+SHELL = 'authentik-shell'                  # the name under which authentik notes what is done in its own shell
 WHO = datetime.timedelta(minutes=1)        # the note of who did it may come a moment after the other
 
 # Proposals, not agreed with the owner yet.
@@ -112,7 +113,10 @@ def _who(token, at):
     rows = (_call('GET', 'events/events/?' + urllib.parse.urlencode([('context_model_pk', token), ('context_model_name', 'token'), ('actions', 'model_created'),
                                                                      ('actions', 'model_updated'), ('ordering', '-created'), ('page_size', 20)])) or {}).get('results') or []
     near = [(abs(content_guard._at(r) - at), r) for r in rows if abs(content_guard._at(r) - at) <= WHO]
-    return str(((min(near, key=lambda n: n[0])[1]).get('user') or {}).get('username') or '') or None if near else None
+    if not near:
+        return None
+    name = str((min(near, key=lambda n: n[0])[1].get('user') or {}).get('username') or '')
+    return TEXTS['server'] if name in ('', SHELL) else name
 
 
 def _tell(state):
