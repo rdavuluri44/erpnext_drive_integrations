@@ -571,11 +571,12 @@ unless it says GET. `request_id` as elsewhere: a repeat with the same id gives t
 
 | Call | Takes | Answers |
 |:--|:--|:--|
+| `limits` (GET) | nothing | `{on: false}` while this person cannot send files in a mail, else `{on: true}` with the limits below; for the webmail, which has no start answer |
 | `start` | `name`, `size` (bytes), `request_id` | `{file, part_bytes, received: 0}` |
 | `part` | `file`, `start` (first byte), the piece as multipart part `part`, at most `part_bytes` | `{file, received}`: bytes held; after a lost signal ask `state` and go on from there |
 | `state` (GET) | `file` | `{file, name, size, received, ready}` |
 | `finish` | `file`, `sha256` of the whole | `{file, name, size, ready: true, needs_code}`; `needs_code` is true for a sensitive file |
-| `from_drive` | `project` and `path`, or `attachment` (a file of an ERP record); `request_id` | as `finish` |
+| `from_drive` | `project` (or `space_id`, Drive's id of the project's space) and `path`, or `attachment` (a file of an ERP record); `request_id` | as `finish`; `no_access` for a person's own space: send the file itself then |
 | `remove` | `file` | `{code: done}` |
 | `prepare` | `files` (list of ids), `from` (the address it is sent from), `to`, `cc`, `bcc`, `message_id` (without `<` `>`), optional `inside_links` (list of addresses), `request_id` | `{reference, header, text, html, hand_overs: [{recipients: [..]}], hold_seconds}`. **With the same `request_id`, also after a crash: exactly the same answer again**, same reference and list, no new links |
 | `sending` (GET) | `reference` | `{state: open or ended, hand_overs: [{recipients, state}], can_withdraw, until}` |
@@ -593,7 +594,8 @@ attached and never sent: ten a day of 5 MB are 4.5 GB after 90 days. `prepare` n
 (`file_not_found` with `files: [..]`), so the app asks the person for exactly those.
 
 **The limits before a file is chosen** come with the app's start answer (`mail_files`; `null` while files in mails are switched off): `file_mb` (largest file), `files` (most files),
-`recipients` (most recipients), `refused_types` (file endings), so the app can say no without signal.
+`recipients` (most recipients), `refused_types` (file endings), `picture_kb` (the largest picture that may stay in the text; a client makes a
+larger one smaller), so the app can say no without signal.
 
 Refusals carry a `code` as everywhere: `not_available`, `not_signed_in`, `not_allowed`, `rate_limited`, `name_invalid`,
 `type_refused`, `file_empty`, `file_too_large`, `part_invalid` (with `received`), `file_changed` (the SHA-256 differs),

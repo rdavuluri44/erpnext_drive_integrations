@@ -5,6 +5,13 @@ import frappe
 from erpnext_drive_integrations.file_links import mail_sending, request_rules as asks, service
 
 
+@frappe.whitelist(methods=['GET'])
+def limits():
+    """{on: false} while this person cannot send files in a mail, else {on: true, file_mb, files, recipients, refused_types,
+    picture_kb}; the app has the same in its start answer."""
+    return service.again(mail_sending.current_limits)
+
+
 @frappe.whitelist(methods=['POST'])
 def start(name=None, size=None, request_id=None):
     """A file from the person's computer or phone: {file, part_bytes, received}. Refusals: name_invalid, type_refused, file_empty,
@@ -37,10 +44,10 @@ def finish(file=None, sha256=None):
 
 
 @frappe.whitelist(methods=['POST'])
-def from_drive(project=None, path=None, attachment=None, request_id=None):
-    """A file that is in Drive, or an ERP record's: as `finish`. Refusals: path_invalid, no_access, file_not_found, not_found,
+def from_drive(project=None, path=None, attachment=None, space_id=None, request_id=None):
+    """A file that is in Drive (its project's or its space's id, and the path there), or an ERP record's: as `finish`. Refusals: path_invalid, no_access, file_not_found, not_found,
     file_too_large, drive_unavailable, rate_limited."""
-    return service.again(lambda: mail_sending.from_drive(project, path, attachment, request_id))
+    return service.again(lambda: mail_sending.from_drive(project, path, attachment, space_id, request_id))
 
 
 @frappe.whitelist(methods=['POST'])

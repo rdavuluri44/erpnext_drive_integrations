@@ -55,8 +55,10 @@ def _may(user, values):
 
 
 def _enter_to_send():
-    """Not asked where a mail is on its way already: it goes on also when the switch changes."""
+    """Not asked where a mail is on its way already: it goes on also when a switch changes."""
     user, values = _enter()
+    if not values['mail_put_links']:        # the mail server would not put the links in
+        _refuse('not_available', frappe.PermissionError)
     if not _may(user, values):
         service.require_maker(user, values)
     return user, values
@@ -91,7 +93,8 @@ def _list(value):
 def limits(values):
     """What the app may say no to before it uploads anything; also in the app's start answer."""
     return {'file_mb': min(values['max_file_mb'], incoming.SCANNER_MAX_MB), 'files': values['mail_files_max'],
-            'recipients': values['mail_recipients_max'], 'refused_types': rules.lines(values['chat_refused_types'])}
+            'recipients': values['mail_recipients_max'], 'refused_types': rules.lines(values['chat_refused_types']),
+            'picture_kb': values['mail_picture_max_kb']}
 
 
 def for_start():
@@ -241,10 +244,22 @@ def _into_drive(doc, path):
     return _used(doc)
 
 
-def from_drive(project=None, path=None, attachment=None, request_id=None):
+def current_limits():
+    """For the webmail, which has no start answer: {on: false}, or the limits."""
+    _enter()
+    found = for_start()
+    return dict(found, on=True) if found else {'on': False}
+
+
+def from_drive(project=None, path=None, attachment=None, space_id=None, request_id=None):
     """A file that lies in Drive already: no copy is made. The version of now is what goes out, also when it is changed before
-    the mail is sent."""
+    the mail is sent. Drive's own chooser names the space; a space that is no project's (a person's own) is `no_access`, and the
+    client sends the file itself."""
     user, values = _enter_to_send()
+    if space_id and not project and not attachment:
+        project = frappe.db.get_value('Drive Project Space', {'space_id': str(space_id)}, 'project')
+        if not project:
+            service.refuse('You do not have access to this file.', 'no_access', frappe.PermissionError)
 
     def make():
         signup.limited('mail-file', user, service.DAY, values['mail_files_per_person_day'])
