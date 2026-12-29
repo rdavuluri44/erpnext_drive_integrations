@@ -416,6 +416,7 @@ def run():
     doc.apply_fieldlevel_read_permissions()
     listed = opened(lambda: {'code': json.dumps(frappe.get_list('ERP Mail File', filters={'name': file}, fields=['name', 'content', 'source']), default=str)})
     frappe.set_user('Administrator')
+    frappe.get_doc('User', HR).remove_roles('System Manager')      # the trial counts the administrators later
     check('an administrator sees the file\'s name, not its bytes', doc.file_name == 'k.pdf' and not doc.get('content') and not doc.get('source')
           and base64.b64encode(b'%PDF k').decode() not in listed, listed)
     frappe.db.set_value('Email Queue', rows[0].name, 'status', 'Error')
