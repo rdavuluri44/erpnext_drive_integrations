@@ -426,8 +426,10 @@ for) and the mail server (`EmailSubmission/query` with the mail's `emailIds`).
 - **Some have, and all of those are still held** (`can_withdraw` is true): go on, or cancel all and start again.
 - **Some have, and the hold of the first is over: only forward.** The mail may have arrived, so nothing is taken back.
   The app hands over the missing ones: same mail, same Message-ID, same reference; the filter's answer is the same.
-- **The filter was asked, but the mail server knows no submission:** hand it over once more. A mail that arrives twice
-  with one Message-ID is better than one that never arrives.
+- **The filter was asked, but the mail server knows no submission:** the mail counts as handed over. Tried: when the
+  connection breaks while the filter works, the mail leaves and the mail server keeps no record of it. The app does not
+  send it again by itself, and it cannot be cancelled either, so from here it is only forward (`can_withdraw` is the
+  business system's view; a hand-over the app cannot find at the mail server makes it false for the app).
 - **One of the missing is refused for good:** the others have the mail, so it goes to Sent and `outcome` is `partly`
   with `missing`. The app tells the person who did not get it.
 
@@ -442,13 +444,17 @@ a new Message-ID; or somebody has, so `partly` as above. Links that were never a
 reference ends.
 
 **Many recipients.** Each outside recipient is one hand-over. `prepare` refuses more than `mail_recipients_max` recipients
-(default 20, 1 to 100) with `too_many_recipients`, before anything goes out. The mail server's own limits have to stay
-above that; they are checked in the trial.
+(default 20, 1 to 100) with `too_many_recipients`, before anything goes out. Tried with the pinned mail server:
+100 held hand-overs one after another were all taken. It keeps at most 500 submission records for each account by
+default (read, not tried), so the app deletes the records of mails that are done.
 
 **From a group's mailbox.** `prepare` gets the address the mail is sent from. The files belong to the signed-in person who
-called; the mail server names the mailbox's account at the hand-over, not the person (read in its source, 1.3.2; to be
-confirmed in the trial). So the reference is bound to that address, and only an account that the mail server lets send
+called; the mail server names the mailbox's account at the hand-over, not the person (tried with 1.3.2). So the reference is bound to that address, and only an account that the mail server lets send
 from it can use it. Only the person who started a sending can go on with it.
+
+**A refusal as the app sees it:** `notCreated` with the type `forbiddenToSend` in both cases; only the description tells
+them apart: `Server rejected DATA: 451 ...` (for now) or `554 ...` (for good). A cancel that comes too late answers
+`cannotUnsend`.
 
 **While the business system does not answer** the filter refuses the hand-over for now (451). The mail server takes a
 mail into its queue only after the filter, so nothing waits there: the app learns it at once and the mail stays in
