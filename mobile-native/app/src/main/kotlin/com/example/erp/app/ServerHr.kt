@@ -44,6 +44,7 @@ import com.example.erp.core.LeaveSend
 import com.example.erp.core.LeaveRequest
 import com.example.erp.core.LeaveType
 import com.example.erp.core.MyHr
+import com.example.erp.core.NO_ANSWER
 import com.example.erp.core.Outbox
 import com.example.erp.core.Outcome
 import com.example.erp.core.OwnEntry
@@ -64,6 +65,7 @@ import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -75,6 +77,31 @@ import org.json.JSONObject
  * by itself ([kept]); [sentence] to read.
  */
 data class LeaveAnswer(val done: Boolean, val sentence: String, val kept: Boolean = false, val lost: Boolean = false)
+
+/**
+ * Whose unsent work a call began with, read before the call: the person, how often the outbox was erased and the app
+ * key's ID, which is known while locked too. After the answer [ifStill] acts only while all three are the same, under the
+ * outbox's own lock, which every keep and the end of every wipe take: the look and the act are one step. A
+ * lock and unlock in between changes none of them. The same person signed in again after an erase counts as a change:
+ * they were told that the work is gone.
+ */
+internal class WorkOwner(private val box: OutboxStore?) {
+    // The erases are read first.
+    private val erasures = box?.erasures
+    private val key = box?.lockKey
+    val user = box?.user()
+
+    private fun still(box: OutboxStore) = box.erasures == erasures && box.user() == user && box.lockKey == key
+
+    /** [act] for the same person's work; otherwise the call ends as cancelled, so its page is told nothing either. */
+    fun <T> ifStill(act: () -> T): T {
+        if (box == null) return act()
+        return synchronized(box) {
+            if (!still(box)) throw CancellationException("the work this call began with is gone")
+            act()
+        }
+    }
+}
 
 /** What HR's first page shows, part by part. [me] null with [boot] shown: the account has no employee record. */
 class HrHome(
@@ -198,8 +225,12 @@ class ServerHr(
     /** P2: the person's own salary package and bank details (`my_pay_details`). */
     fun pay(): Part<List<PayRecord>> = read(HrRead.PAY) { HrRead.pay(ServerAttendance.nested(it["employees"])) }
 
-    /** R1 (LS2): ask for leave under [requestId] (the same for every try of this request). */
-    fun ask(form: LeaveForm, requestId: String, me: String): LeaveAnswer {
+    /**
+     * R1 (LS2): ask for leave under [requestId] (the same for every try of this request). [again]: an earlier try got no
+     * answer, so it may have arrived: "nothing was sent" is never said then ([UNSENT]), and the request keeps its ID.
+     */
+    fun ask(form: LeaveForm, requestId: String, me: String, again: Boolean = false): LeaveAnswer {
+        val owner = WorkOwner(outbox)
         val key = "leave|new|$requestId"
         if (outbox?.idOf(key) != null) {
             if (!draftUnreadable()) saveDraft(null)
@@ -215,11 +246,11 @@ class ServerHr(
             val made = clock()
             // The clock offset only when the phone's clock is trusted now; null: never adopted later (Try again here).
             val offset = outbox?.takeIf { !it.unreadable }?.checked(CLOCK_RESTARTED, CLOCK_CHANGED, CLOCK_RESTARTED)?.offsetS
-            if (!saveDraft(draftText(me, outbox?.user(), form, requestId, made, offset))) return LeaveAnswer(false, NOT_SEALED)
+            if (!saveDraft(draftText(me, owner.user, form, requestId, made, offset))) return if (again) LeaveAnswer(false, UNSENT, lost = true) else LeaveAnswer(false, NOT_SEALED)
             val what = leaveWhat(form)
-            return write(requestId, "Leave request", LeaveSend.APPLY, LeaveSend.applyArgs(form, requestId), SENT, key, Outbox.leaveDoc("new|$requestId"), what, made) { late ->
+            return write(requestId, "Leave request", LeaveSend.APPLY, LeaveSend.applyArgs(form, requestId), SENT, key, Outbox.leaveDoc("new|$requestId"), what, made, owner, again) { late ->
                 LeaveSend.applyArgs(form, requestId, late)
-            }.also { if (!it.lost) saveDraft(null) }
+            }.also { owner.ifStill { if (!it.lost) saveDraft(null) } }
         } finally {
             InFlight.ids.remove(requestId)
         }
@@ -304,29 +335,40 @@ class ServerHr(
 
     /** R1 (LS3, LS5): cancel [request], the person's own Open draft, under [requestId]. */
     fun cancel(request: LeaveRequest, requestId: String): LeaveAnswer {
+        val owner = WorkOwner(outbox)
         val key = "leave|cancel|${request.id}"
         if (outbox?.idOf(key) != null) return LeaveAnswer(true, Outbox.KEPT, kept = true)
         val what = "Cancel leave request: ${Inbox.short(request.type)}, ${MyHr.span(request.from, request.to)}"
-        return write(requestId, "Cancel leave request", LeaveSend.CANCEL, LeaveSend.cancelArgs(request, requestId), CANCELLED, key, Outbox.leaveDoc(request.id), what, clock()) { late ->
+        return write(requestId, "Cancel leave request", LeaveSend.CANCEL, LeaveSend.cancelArgs(request, requestId), CANCELLED, key, Outbox.leaveDoc(request.id), what, clock(), owner) { late ->
             LeaveSend.cancelArgs(request, requestId, late)
-        }
+        }.also { owner.ifStill {} }
     }
 
     /** One write: the server's answer, or kept on the phone when none came (L1); a refusal in its plain words (LS4). */
-    private fun write(id: String, action: String, method: String, args: Map<String, String?>, done: String, key: String, doc: String, what: String, made: Long, late: (Map<String, String>) -> Map<String, String?>): LeaveAnswer {
+    private fun write(id: String, action: String, method: String, args: Map<String, String?>, done: String, key: String, doc: String, what: String, made: Long, owner: WorkOwner, again: Boolean = false, late: (Map<String, String>) -> Map<String, String?>): LeaveAnswer {
         val result = saver.save(id, action, method, args)
         val code = codes.take(id)
         val noMethod = synchronized(missing) { missing.remove(id) }
         val shape = Pending(id, method, emptyMap(), what, doc, key, "", made)
+        // Not signed in (the server's 401, the sign-in page's redirect, or the phone's own 401 while locked) is about the
+        // sign-in, never a decision on the leave: kept in the outbox as without an answer. Locked now (the copy just sealed
+        // cannot be read), or not taken by the outbox: the sealed request stays, and [adoptUnsent] moves it there later.
+        if (method == LeaveSend.APPLY && result.outcome == Outcome.NOT_SIGNED_IN) {
+            return owner.ifStill { if (loadDraft() == null) null else keep(shape, late, result.paused) } ?: LeaveAnswer(false, UNSENT, lost = true)
+        }
+        // This try did not leave the phone, but an earlier one may have arrived.
+        val notSent = UNSENT.takeIf { again && result.outcome == Outcome.NO_CONNECTION && result.sentence != NO_ANSWER }
         return when {
             result.outcome == Outcome.SAVED || result.outcome == Outcome.STORED_DIFFERENTLY -> LeaveAnswer(true, done)
             // No answer, a busy or paused server (503), or asked to slow down (429): kept and sent again by itself.
             result.outcome == Outcome.NO_CONNECTION || (result.outcome == Outcome.SERVER_FAILED && !result.unsafe) || result.slowDown ->
-                keep(shape, late, result.paused) ?: LeaveAnswer(false, result.sentence, lost = true)
+                owner.ifStill { keep(shape, late, result.paused) } ?: LeaveAnswer(false, notSent ?: result.sentence, lost = true)
             // Still being done on the server under this ID: kept and asked again by itself (as Outbox.settle does).
-            code == "in_progress" -> keep(shape, late, false) ?: LeaveAnswer(false, LeaveSend.refusal(code) ?: result.sentence, lost = true)
+            code == "in_progress" -> owner.ifStill { keep(shape, late, false) } ?: LeaveAnswer(false, LeaveSend.refusal(code) ?: result.sentence, lost = true)
             // A newer server without the leave calls (Frappe's "Failed to get method"): as if switched off.
             noMethod -> LeaveAnswer(false, LeaveSend.OFF)
+            // Refused as not safe: this try did not leave the phone. An earlier one may have arrived: its copy and ID stay.
+            result.unsafe -> LeaveAnswer(false, result.sentence, lost = again)
             else -> LeaveAnswer(false, LeaveSend.refusal(code) ?: result.sentence)
         }
     }
@@ -508,7 +550,8 @@ fun ServerHrScreen(server: ServerHr, onLeave: () -> Unit, settings: AppSettings,
     fun signed(what: String, go: () -> Unit) {
         if (!fingerprint) return go()
         asking = true
-        sign(what) { ok, why -> asking = false; if (ok) go() else trouble = why }
+        // The question that did not open says "nothing was sent": not of a request whose earlier try may have arrived.
+        sign(what) { ok, why -> asking = false; if (ok) go() else trouble = if (why == FINGERPRINT_NOT_OPENED && page == HrPage.FORM && draft.unanswered) UNSENT else why }
     }
 
     fun answered(answer: LeaveAnswer, done: () -> Unit) {
@@ -531,8 +574,9 @@ fun ServerHrScreen(server: ServerHr, onLeave: () -> Unit, settings: AppSettings,
         signed("Ask for ${Inbox.short(sent.type.orEmpty())}: ${MyHr.span(sent.from!!, sent.to!!, MyHr.halfDayOf(sent).takeIf { sent.halfDay })}") {
             sending = true
             val id = draft.requestId
+            val again = draft.unanswered
             scope.launch {
-                val answer = withContext(Dispatchers.IO) { server.ask(sent, id, me) }
+                val answer = withContext(Dispatchers.IO) { server.ask(sent, id, me, again) }
                 answered(answer) { draft.sent() }
             }
         }
@@ -651,6 +695,8 @@ private fun factsOf(home: HrHome): HrFacts? {
         checkIns = null,
         holidays = (home.holidays as? Part.Shown)?.value,
         payslips = null,
+        // Always yes, on purpose: without signal the form stays usable, because the request is kept and sent later (Outbox C51).
+        online = true,
     )
 }
 
@@ -680,7 +726,7 @@ private fun HomeParts(
     // b42: parts lost to the connection are read again by itself; a refusal among them keeps the "Try again" card.
     if (missing.isNotEmpty() && missing.all { Recovery.auto(it.why) }) {
         AutoRecover(true, onAgain)
-        Notice(StatusKind.WARN, "Some parts could not be read. Each says why. ${Recovery.BY_ITSELF}")
+        Notice(StatusKind.WARN, "Some parts could not be read. Each says why. ${byItselfNow(if (missing.any { it.why == Why.NO_CONNECTION }) Why.NO_CONNECTION else Why.SERVER_FAILED)}")
         QuietRetry(onAgain)
     } else if (missing.isNotEmpty()) ActionMessage(StatusKind.WARN, "Some parts could not be read. Each says why.", "Try again", onAgain)
 
@@ -761,8 +807,9 @@ private fun MonthPart(entries: List<OwnEntry>, today: LocalDate, settings: AppSe
     val shownMonth = months[at.coerceIn(months.indices)]
     val byMonth = full && !shownMonth.isAfter(listed.last())
     var read by remember { mutableStateOf<Pair<YearMonth, Part<List<OwnEntry>>>?>(null) }
-    LaunchedEffect(shownMonth, byMonth) {
-        if (byMonth && read?.first != shownMonth) {
+    var round by remember { mutableIntStateOf(0) }
+    LaunchedEffect(shownMonth, byMonth, round) {
+        if (byMonth && (read?.first != shownMonth || read?.second is Part.Missing)) {
             read = null
             read = shownMonth to withContext(Dispatchers.IO) { readMonth?.invoke(shownMonth) ?: Part.Missing(Why.NOT_THERE) }
         }
@@ -772,7 +819,11 @@ private fun MonthPart(entries: List<OwnEntry>, today: LocalDate, settings: AppSe
     val month = if (!byMonth) HrRead.month(entries, shownMonth) else when (val got = read?.takeIf { it.first == shownMonth }?.second) {
         null -> return Status(StatusKind.WAIT, "Reading ${MyHr.month(shownMonth)}.")
         // A server without `month` (before P237): the newest 100 only, said as such.
-        is Part.Missing -> if (got.why == Why.NOT_THERE) HrRead.month(entries, shownMonth) else return Status(if (got.why == Why.NO_CONNECTION) StatusKind.NONE else StatusKind.BAD, got.why.sentence, report = true)
+        is Part.Missing -> if (got.why == Why.NOT_THERE) HrRead.month(entries, shownMonth) else {
+            // Not read again by itself (it is no part of the page's own reading), so it has the button.
+            Status(if (got.why == Why.NO_CONNECTION) StatusKind.NONE else StatusKind.BAD, got.why.sentence, report = true)
+            return SmallAction("Try again", { round++ })
+        }
         is Part.Shown -> HrRead.month(got.value, shownMonth).copy(partial = false)
     }
     Panel {

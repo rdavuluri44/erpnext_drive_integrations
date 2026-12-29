@@ -23,13 +23,17 @@ import org.robolectric.annotation.Config
 
 /** The chip of the second safe, played (the test phone has no key store): it locks by a fixed pattern while its key lives. */
 internal class PlayedChip(private val makes: Boolean = true, private val says: SendSafe.Made = SendSafe.Made(true, 256, false)) : SendSafe.Chip {
+    /** False once made: the key store does not answer now. */
     var made = false
+    /** The key store clearly says that the key is lost. */
+    var gone = false
     var forgot = 0
     var strongBoxAsked: Boolean? = null
 
     override fun make(strongBox: Boolean): SendSafe.Made? {
         strongBoxAsked = strongBox
         made = makes
+        gone = false
         return says.takeIf { makes }
     }
 
@@ -37,7 +41,7 @@ internal class PlayedChip(private val makes: Boolean = true, private val says: S
     /** Called at every opening (a test locks the app there, to make the outbox's next write fail). */
     var onUnwrap: () -> Unit = {}
 
-    override fun unwrap(locked: ByteArray): ByteArray? = onUnwrap().let { if (made) locked.map { (it.toInt() xor 0x5a).toByte() }.toByteArray() else null }
+    override fun unwrap(locked: ByteArray): ByteArray? = onUnwrap().let { if (gone) throw SendSafe.KeyGone() else if (made) locked.map { (it.toInt() xor 0x5a).toByte() }.toByteArray() else null }
     /** P323: false plays a chip that does not let the key go. */
     var lets = true
 
@@ -290,6 +294,47 @@ class SendSafeTest {
         t.join()
         assertEquals(false, kept)
         assertFalse(SendBox.ids(app)!!.any { it.first == other.id })
+    }
+
+    /** Lost only when the store clearly says so at two looks, as for the lock's key (P399); every other error is a passing fault. */
+    @Test
+    fun aLostKeyIsToldFromAStoreThatDoesNotAnswer() {
+        val key = byteArrayOf(1)
+        val lost = listOf<() -> ByteArray?>(
+            { null },
+            { throw java.security.UnrecoverableKeyException("destroyed") },
+            { throw android.security.keystore.KeyPermanentlyInvalidatedException() },
+            { throw javax.crypto.AEADBadTagException() },
+        )
+        val passing = listOf<() -> ByteArray?>(
+            { throw java.security.UnrecoverableKeyException("busy").apply { initCause(IllegalStateException("the store")) } },
+            { throw java.security.KeyStoreException("no answer") },
+            { throw java.security.ProviderException("no answer") },
+            { throw java.security.InvalidKeyException("no answer") },
+        )
+        /** The looks answer in turn; what came of it, and how many there were. */
+        fun looked(vararg looks: () -> ByteArray?): Pair<Result<ByteArray?>, Int> {
+            var n = 0
+            return runCatching { SendSafe.opened(pause = {}) { looks[n++]() } } to n
+        }
+        for (a in lost) {
+            for (b in lost) looked(a, b).let { (got, n) -> assertTrue(got.exceptionOrNull() is SendSafe.KeyGone); assertEquals(2, n) }
+            for (b in passing) assertEquals("not sure at the second look", Result.success(null) to 2, looked(a, b))
+            assertEquals("there at the second look", key, looked(a, { key }).first.getOrThrow())
+        }
+        for (a in passing) assertEquals("one look: nothing final follows", Result.success(null) to 1, looked(a))
+        assertEquals(Result.success(key) to 1, looked({ key }))
+        // The count of the openings without an answer: not for a lost key.
+        filled()
+        val before = SendSafe.silences
+        chip.gone = true
+        assertNull(SendSafe.read(app, SendSafe.TOKEN))
+        assertEquals(before, SendSafe.silences)
+        chip.gone = false
+        chip.made = false
+        assertNull(SendSafe.read(app, SendSafe.TOKEN))
+        assertEquals(before + 1, SendSafe.silences)
+        chip.made = true
     }
 
     @Test

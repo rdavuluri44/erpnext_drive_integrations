@@ -34,9 +34,11 @@ import com.example.erp.core.Reply
 import com.example.erp.core.Transport
 import com.example.erp.core.Why
 import java.time.LocalDate
+import java.util.concurrent.CancellationException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -56,6 +58,7 @@ import org.robolectric.annotation.GraphicsMode
 class ServerHrTest {
     private companion object {
         const val WAIT_MS = 30_000L
+        const val T0 = 1_800_000_000_000L
     }
 
     @get:Rule
@@ -139,8 +142,11 @@ class ServerHrTest {
             if (method == HrRead.LIST) onlyAsked(reply, args["fields"]) else reply
         },
         loadDraft = { stored },
-        saveDraft = { stored = it; true },
+        saveDraft = { text -> (text == null || !signingOut).also { if (it) stored = text } },
     )
+
+    /** A sign-out was confirmed: no write is taken ([Account.whileIn]). */
+    private var signingOut = false
     private var view: android.view.View? = null
     private var settingsNow by mutableStateOf(AppSettings.DEFAULTS)
 
@@ -367,6 +373,21 @@ class ServerHrTest {
         absent("web")
     }
 
+    /** A month is no part of the page's own reading again, so a failure there has its button. */
+    @Test
+    fun aMonthThatDidNotLoadHasItsButton() {
+        replies[ServerAttendance.MY_ATTENDANCE] = ok("value" to hundredDays())
+        show()
+        shown("4.5 days left of 12 days.")
+        replies[ServerAttendance.MY_ATTENDANCE] = Reply.Answer(429)
+        month("Aug")
+        shown("Didn't work.")
+        replies[ServerAttendance.MY_ATTENDANCE] = ok("value" to hundredDays())
+        tap("Try again")
+        shown("August 2026")
+        absent("Didn't work.")
+    }
+
     /** R3 on a server before P237 (no `month`): the newest 100 only, said plainly, no web pointer. */
     @Test
     fun aServerWithoutMonthSaysOlderCheckInsAreNotSent() {
@@ -542,6 +563,20 @@ class ServerHrTest {
         assertEquals(payload(0).getString("request_id"), payload(1).getString("request_id"))
     }
 
+    /** Without signal the leave form keeps its Send button: the request is kept and sent later (Outbox C51), so the form never says to wait for signal. */
+    @Test
+    fun aLeaveFormKeepsItsSendButtonWithoutSignal() {
+        show(settings = applyOn)
+        shown("4.5 days left of 12 days.")
+        // HR is read; now the signal goes, for every call.
+        for (method in healthy.keys + LeaveSend.APPLY) replies[method] = Reply.NoConnection("no signal")
+        tap("Ask for leave")
+        tap("Casual Leave, 4.5 days left")
+        shown("This asks for 1 day of Casual Leave.")
+        reach(compose.onNode(hasText("Send") and hasClickAction())).assertIsDisplayed()
+        absent("No connection: you can send it when you have signal.")
+    }
+
     /** An app stopped mid-send: the request and its ID are sealed in the safe and offered again, the same request. */
     @Test
     fun anAppStoppedMidSendKeepsTheSameId() {
@@ -560,6 +595,97 @@ class ServerHrTest {
         shown(ServerHr.SENT)
         assertEquals(first, payload(1).getString("request_id"))
         assertEquals(null, stored)
+    }
+
+    /** After "Sign out" a new request is refused before any call: only then "nothing was sent" is said. */
+    @Test
+    fun onceASignOutIsConfirmedNoLeaveRequestIsTaken() {
+        signingOut = true
+        show(settings = applyOn)
+        fillAndSend()
+        shown(ServerHr.NOT_SEALED)
+        assertEquals(0, calls.count { it == LeaveSend.APPLY })
+        assertEquals(null, stored)
+    }
+
+    /** The first try may have arrived: neither the refused write, nor a missing connection, says "nothing was sent" of it. */
+    @Test
+    fun aLeaveRequestThatMayHaveArrivedIsNotCalledUnsent() {
+        replies[LeaveSend.APPLY] = Reply.NoConnection("timeout", sent = true)
+        show(settings = applyOn)
+        fillAndSend()
+        shown("No answer came back")
+        replies[LeaveSend.APPLY] = Reply.NoConnection("no signal")
+        tap("Try again")
+        shown(UNSENT)
+        absent("othing was sent")
+        assertEquals("the same request", payload(0).getString("request_id"), payload(1).getString("request_id"))
+        signingOut = true
+        tap("Try again")
+        shown(UNSENT)
+        absent("othing was sent")
+        assertEquals("no call once the sign-out is confirmed", 2, calls.count { it == LeaveSend.APPLY })
+        assertTrue("its sealed copy stays for the wipe", stored!!.contains(payload(0).getString("request_id")))
+    }
+
+    /** The fingerprint question that did not open: its own words for a new request, not for one whose first try may have arrived. */
+    @Test
+    fun aQuestionThatDidNotOpenIsSaidAsItIs() {
+        var opens = false
+        val asks = applyOn.with(AppSettings.OWN_REQUEST_FINGERPRINT, true)!!
+        compose.setContent {
+            ErpTheme(Palettes.LIGHT) {
+                ServerHrScreen(server, onLeave = {}, settings = asks, today = today, sign = { _, done -> if (opens) done(true, null) else done(false, FINGERPRINT_NOT_OPENED) })
+            }
+        }
+        tap("Ask for leave")
+        tap("Casual Leave, 4.5 days left")
+        val send = compose.onNode(hasText("Send", substring = true) and hasClickAction())
+        reach(send).performClick()
+        shown(FINGERPRINT_NOT_OPENED)
+        assertEquals(0, calls.count { it == LeaveSend.APPLY })
+        opens = true
+        replies[LeaveSend.APPLY] = Reply.NoConnection("timeout", sent = true)
+        reach(send).performClick()
+        shown("No answer came back")
+        opens = false
+        reach(compose.onNode(hasText("Try again", substring = true) and hasClickAction())).performClick()
+        shown(UNSENT)
+        absent("othing was sent")
+        assertEquals(1, calls.count { it == LeaveSend.APPLY })
+    }
+
+    /** The answers [ServerHr.ask] gives for both: before any call, and when an earlier try may have arrived. */
+    @Test
+    fun aRequestNotTakenSaysWhetherAnEarlierTryMayHaveArrived() {
+        var asked = 0
+        val hr = ServerHr({ _, _, _ -> noAnswer }, { _, _, _ -> asked++; noAnswer }, saveDraft = { false })
+        assertEquals(LeaveAnswer(false, ServerHr.NOT_SEALED), hr.ask(dayOff, "req-0000000000000001", "EMP-A"))
+        assertEquals(LeaveAnswer(false, UNSENT, lost = true), hr.ask(dayOff, "req-0000000000000001", "EMP-A", again = true))
+        assertEquals(0, asked)
+    }
+
+    /** Refused as not safe: a first try left nothing behind and frees the form; after a try that may have arrived the sealed copy and its ID stay. */
+    @Test
+    fun anUnsafeConnectionKeepsARequestThatMayHaveArrived() {
+        val id = "req-0000000000000001"
+        var sealed: String? = null
+        val hr = ServerHr({ _, _, _ -> noAnswer }, { _, _, _ -> Reply.Unsafe("SSLHandshakeException") }, loadDraft = { sealed }, saveDraft = { sealed = it; true })
+        assertEquals(LeaveAnswer(false, com.example.erp.core.UNSAFE), hr.ask(dayOff, id, "EMP-A"))
+        assertEquals(null, sealed)
+        assertEquals(LeaveAnswer(false, com.example.erp.core.UNSAFE, lost = true), hr.ask(dayOff, id, "EMP-A", again = true))
+        assertTrue(sealed!!.contains(id))
+        // On the page: the third try is still the same request.
+        replies[LeaveSend.APPLY] = noAnswer
+        show(settings = applyOn)
+        fillAndSend()
+        shown("No answer came back")
+        replies[LeaveSend.APPLY] = Reply.Unsafe("SSLHandshakeException")
+        tap("Try again")
+        shown(com.example.erp.core.UNSAFE)
+        tap("Try again")
+        compose.waitUntil(WAIT_MS) { calls.count { it == LeaveSend.APPLY } == 3 }
+        assertEquals(1, (0..2).map { payload(it).getString("request_id") }.toSet().size)
     }
 
     /** Discard forgets the unanswered request on this phone (and in the safe). */
@@ -776,5 +902,162 @@ class ServerHrTest {
             hang?.countDown()
             OfflineReads.limitMs = OfflineReads.LIMIT_MS
         }
+    }
+
+    // ---- Answers matched to the work their call began with (WorkOwner).
+
+    private val phoneApp get() = org.robolectric.RuntimeEnvironment.getApplication()
+    private var holder = "a@example.com"
+
+    private fun openBox(key: Byte = 7): OutboxStore {
+        Session.open(ByteArray(32) { key })
+        phoneApp.getSharedPreferences("lock", 0).edit().putString("wrapped", "key $key").commit() // PhoneLock.keyId
+        return OutboxStore.of(phoneApp).also {
+            it.user = { holder }
+            it.phoneClock = { com.example.erp.core.ClockMark(T0, 50_000, 3) }
+            it.keepClock(0)
+        }
+    }
+
+    /** The outbox, new for this test; left empty and locked after it. */
+    private fun withBox(run: (OutboxStore) -> Unit) {
+        OutboxStoreTest.newStore()
+        holder = "a@example.com"
+        try {
+            run(openBox())
+        } finally {
+            OutboxStore.of(phoneApp).forgetMemory()
+            Safe.wipe(phoneApp)
+            Session.lock()
+        }
+    }
+
+    /** The stores made anew for [next], with a new key. */
+    private fun newStoresFor(next: String) {
+        Safe.wipe(phoneApp)
+        Session.lock()
+        OutboxStore.of(phoneApp).forgetMemory()
+        holder = next
+        openBox(key = 8)
+    }
+
+    private val noAnswer = Reply.NoConnection("SocketTimeoutException", sent = true)
+
+    private val dayOff = com.example.erp.core.LeaveForm("Casual Leave", today, today)
+
+    /** One leave request; [during] runs while its call is on its way, then [reply] comes. */
+    private fun leaveCall(box: OutboxStore, draft: Array<String?>, reply: Reply = noAnswer, during: () -> Unit) = ServerHr(
+        { _, _, _ -> noAnswer }, { _, _, _ -> during(); reply }, outbox = box, clock = { T0 }, loadDraft = { draft[0].takeIf { Session.isOpen } }, saveDraft = { draft[0] = it; true },
+    ).ask(dayOff, "req-0000000000000001", "EMP-A")
+
+    @Test
+    fun aLeaveAnswerIsMatchedToTheWorkItBeganWith() {
+        for (reply in listOf(noAnswer, ok("name" to "LA-1", "status" to "Open"), Reply.Answer(409, fields = mapOf("code" to "in_progress")), Reply.Answer(401))) {
+            // Whoever [holder] names then: nothing is kept.
+            for (next in listOf("b@example.com", "a@example.com")) withBox { box ->
+                val draft = arrayOf<String?>(null)
+                assertThrows(CancellationException::class.java) { leaveCall(box, draft, reply) { newStoresFor(next); draft[0] = "another draft" } }
+                assertEquals("$next, $reply", emptyList<com.example.erp.core.Pending>(), box.waiting)
+                assertEquals("$next, $reply", "another draft", draft[0])
+            }
+        }
+    }
+
+    @Test
+    fun aLeaveAnswerIsMatchedToTheKeyItBeganWith() = withBox { box ->
+        // The same person, another key of the lock.
+        val draft = arrayOf<String?>(null)
+        assertThrows(CancellationException::class.java) {
+            leaveCall(box, draft) { Safe.wipe(phoneApp); Session.lock(); openBox(key = 8) }
+        }
+        assertEquals(emptyList<com.example.erp.core.Pending>(), box.waiting)
+    }
+
+    @Test
+    fun aCancelAnswerIsMatchedToTheWorkItBeganWith() = withBox { box ->
+        val hr = ServerHr({ _, _, _ -> noAnswer }, { _, _, _ -> newStoresFor("b@example.com"); noAnswer }, outbox = box, clock = { T0 })
+        val asked = com.example.erp.core.LeaveRequest("LA-1", "EMP-A", "Casual Leave", today, today, java.math.BigDecimal.ONE, com.example.erp.core.LeaveState.OPEN)
+        assertThrows(CancellationException::class.java) { hr.cancel(asked, "req-0000000000000002") }
+        assertEquals(emptyList<com.example.erp.core.Pending>(), box.waiting)
+    }
+
+    /** No change of person, also with a lock and unlock during the call: kept as before, and the sealed copy goes. */
+    @Test
+    fun aLeaveAnswerThatMatchesIsKept() {
+        for (during in listOf({}, { Session.lock(); Session.open(ByteArray(32) { 7 }) })) withBox { box ->
+            val draft = arrayOf<String?>(null)
+            assertEquals(LeaveAnswer(true, com.example.erp.core.Outbox.KEPT, kept = true), leaveCall(box, draft, during = during))
+            assertEquals("a@example.com", box.waiting.single().user)
+            assertEquals(null, draft[0])
+        }
+    }
+
+    /** The app locked, so the phone itself answered "401" and nothing left: the sealed request stays. */
+    @Test
+    fun aLeaveRequestTheAppsLockStoppedStaysSealed() = withBox { box ->
+        val draft = arrayOf<String?>(null)
+        val answer = leaveCall(box, draft, Reply.Answer(401)) { Session.lock() }
+        assertEquals(LeaveAnswer(false, UNSENT, lost = true), answer)
+        assertTrue(draft[0]!!.contains("req-0000000000000001"))
+    }
+
+    /** The server's decision on the leave takes the sealed copy, also when the app locked meanwhile. */
+    @Test
+    fun aLeaveRequestTheServerRefusedGoes() {
+        val refused = Reply.Answer(417, "Not enough leave balance.", tookMs = 40, frappe = true)
+        for (locks in listOf(false, true)) withBox { box ->
+            val draft = arrayOf<String?>(null)
+            val answer = leaveCall(box, draft, refused) { if (locks) Session.lock() }
+            assertEquals("locked: $locks", false, answer.lost)
+            assertEquals("locked: $locks", null, draft[0])
+        }
+    }
+
+    /** The server's 401, with or without a code, and the sign-in page's redirect decide nothing about the leave: it is kept. */
+    @Test
+    fun aLeaveRequestIsKeptWhenOnlyTheSignInWasRefused() {
+        val replies = listOf(Reply.Answer(401, tookMs = 40), Reply.Answer(401, "Please sign in again.", mapOf("code" to "sign_in_ended"), tookMs = 40), Reply.Answer(302, tookMs = 40))
+        for (reply in replies) for (locks in listOf(false, true)) withBox { box ->
+            val draft = arrayOf<String?>(null)
+            val answer = leaveCall(box, draft, reply) { if (locks) Session.lock() }
+            assertEquals("$reply, locked: $locks", if (locks) LeaveAnswer(false, UNSENT, lost = true) else LeaveAnswer(true, com.example.erp.core.Outbox.KEPT, kept = true), answer)
+            // Locked: it stays sealed. Open: the outbox has it, and the sealed copy goes.
+            assertEquals("$reply, locked: $locks", locks, draft[0]?.contains("req-0000000000000001") == true)
+            assertEquals("$reply, locked: $locks", if (locks) 0 else 1, box.waiting.size)
+        }
+    }
+
+    /** Kept after a 401, open or locked: the server is asked about it before it is sent, and it goes once, under its own request ID. */
+    @Test
+    fun aLeaveRequestKeptAfterA401IsAskedAboutFirst() {
+        for (locks in listOf(false, true)) withBox { box ->
+            val id = "req-0000000000000001"
+            val draft = arrayOf<String?>(null)
+            leaveCall(box, draft, Reply.Answer(401, tookMs = 40)) { if (locks) Session.lock() }
+            Session.open(ByteArray(32) { 7 })
+            val hr = ServerHr({ _, _, _ -> noAnswer }, outbox = box, clock = { T0 }, loadDraft = { draft[0] }, saveDraft = { draft[0] = it; true })
+            assertEquals("locked: it is taken from the sealed copy", locks, hr.adoptUnsent())
+            assertEquals(null, draft[0])
+            assertEquals(id, box.waiting.single().id)
+            val asked = mutableListOf<Pair<String, String?>>()
+            val server = com.example.erp.core.Transport { method, args, tracking ->
+                asked += method to (if (method == LeaveSend.APPLY) tracking else args["request_id"])
+                if (method == LeaveSend.APPLY) ok("name" to "LA-1", "status" to "Open")
+                else Reply.Answer(200, fields = mapOf("received" to "false", "state" to "not_received", "keep_days" to "90"))
+            }
+            box.flush(server, server, com.example.erp.core.Tracer(), now = { T0 }, pause = {})
+            assertEquals("locked: $locks", listOf<Pair<String, String?>>(com.example.erp.core.Requests.STATUS to id, LeaveSend.APPLY to id), asked)
+            assertEquals(emptyList<com.example.erp.core.Pending>(), box.waiting)
+        }
+    }
+
+    /** The key's ID is known while locked: a call begun locked is matched by it too. */
+    @Test
+    fun aCallBegunWhileLockedIsMatchedToItsKey() = withBox { box ->
+        Session.lock()
+        val hr = ServerHr({ _, _, _ -> noAnswer }, { _, _, _ -> Safe.wipe(phoneApp); openBox(key = 8); noAnswer }, outbox = box, clock = { T0 })
+        val asked = com.example.erp.core.LeaveRequest("LA-1", "EMP-A", "Casual Leave", today, today, java.math.BigDecimal.ONE, com.example.erp.core.LeaveState.OPEN)
+        assertThrows(CancellationException::class.java) { hr.cancel(asked, "req-0000000000000004") }
+        assertEquals(emptyList<com.example.erp.core.Pending>(), box.waiting)
     }
 }

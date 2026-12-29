@@ -986,10 +986,11 @@ class Account(
 
     /**
      * P370: a page's write of its unsent work (the site walk, the leave request, a drawn fence): only for a person who is in, and under
-     * the lock [forgetUnsent] runs in: a page still open when the account was switched off puts nothing back.
+     * the lock [forgetUnsent] runs in: a page still open when the account was switched off puts nothing back. Nor once a
+     * sign-out was confirmed ([signOutDue]): nothing new is taken, and what is kept stays as it is for the wipe.
      */
     @Synchronized
-    fun whileIn(write: () -> Boolean): Boolean = door is Door.In && write()
+    fun whileIn(write: () -> Boolean): Boolean = door is Door.In && !signOutDue && write()
 
     /**
      * b93 (MD, 11 Dec 2026): a 401 after a renewal, by its code: a server's ending code ([SignIn.ENDING_CODES],
@@ -1184,7 +1185,7 @@ class Account(
                 // ([MailLink.check]); only its own clear answer takes mail from this phone. On its own thread.
                 if ((door as? Door.In)?.facts?.mailbox == false) kotlin.concurrent.thread { mail().check() }
                 // BG-1 (N1): the send-only token, only from the open app and the phone's own sign-in.
-                user?.let { me -> if (door is Door.In && Session.isOpen) SendJob.issue(app, me, transport) }
+                user?.let { me -> if (door is Door.In && Session.isOpen) SendJob.issue(app, me, transportFor(mine), person = { user }) }
                 // P288: the site circles of the key phone (its token), from this start answer; none: nothing is watched.
                 user?.let { me -> (door as? Door.In)?.let { d -> com.example.erp.app.fence.FenceWatch.update(app, me, d.contract, keptStart(), SettingsInUse.now, outbox.clockOffsetS) } }
                 if (door is Door.In) Crashes.send(app, transport, tracer)
@@ -1213,13 +1214,14 @@ class Account(
                     freshStart = null
                     safe.remove(START)
                     show(Door.Stuck(SignInFailure.NOT_ALLOWED.sentence + (if (erased != 0) " " + Outbox.erasedWords(erased) else ""), retry = false))
+                    // Under this lock to the last, in the order of [ended].
+                    KeptCopies.wipe(app)
+                    ServerSiteMaps.wipe(app) // P298: the kept site maps go with the account's refusal too
+                    forgetServerFiles(app) // DF14
+                    endMail() // b61: mail goes with the account's refusal too
+                    com.example.erp.face.FaceKit.withdraw(app)
+                    ChatStore.forget(app) // a deactivation ends chat on this phone too (C19; review of b60, L1)
                 }
-                KeptCopies.wipe(app)
-                ServerSiteMaps.wipe(app) // P298: the kept site maps go with the account's refusal too
-                forgetServerFiles(app) // DF14
-                endMail() // b61: mail goes with the account's refusal too
-                com.example.erp.face.FaceKit.withdraw(app)
-                ChatStore.forget(app) // a deactivation ends chat on this phone too (C19; review of b60, L1)
             }
             // No answer, or one that is not a start: what the last start said stays (S27); without one, try again (S26).
             // S34: after a restart of the phone without the server's time, the phone's clock decides (offline).

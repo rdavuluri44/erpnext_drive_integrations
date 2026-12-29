@@ -3,6 +3,7 @@ package com.example.erp.app
 import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -65,6 +66,8 @@ class ChatLinkTest {
 
         /** The library telling that something changed. */
         override val changes = kotlinx.coroutines.flow.MutableStateFlow(0L)
+
+        @Volatile override var syncing = false
 
         override fun spaces() = if (empty) emptyList() else listOf(
             Space("site-a", "Site A", listOf(Room("r1", "Engineers", RoomKind.DEPARTMENT, member = true, mayPost = true, listOf(ChatThread("t1", listOf(Message("m1", "Engineer", false, "Concrete at 11:00", now.minusMinutes(5)))))))),
@@ -675,6 +678,47 @@ class ChatLinkTest {
         assertFalse(shows(SIGN_IN_TO_MAIL))
     }
 
+    /** A test build's frame on More, with the real parts handed in and the stand-ins' numbers for the rest. */
+    private fun testBuildOnMore(chat: ChatHere? = null, mail: MailHere? = null) {
+        compose.setContent {
+            ErpTheme(com.example.erp.core.Palettes.LIGHT) {
+                AppFrame(
+                    FrameState(com.example.erp.core.Palettes.LIGHT, testBuild = true, emptyList(), PhoneCheck(emptyList(), usable = true), "Test Phone", "0.1.0", true, true, false, lux = 24f, settings = STAND_IN_SETTINGS.settings, chat = chat, mail = mail),
+                    { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, { false }, {}), {}, {}, {},
+                )
+            }
+        }
+        compose.onNode(androidx.compose.ui.test.hasText(Place.MORE.label) and androidx.compose.ui.test.isSelectable()).performClick()
+        compose.waitForIdle()
+    }
+
+    /** Whether the bar has a number at [place], as it is spoken ("Chat: 2"). */
+    private fun numbered(place: Place) = compose.onAllNodesWithContentDescription("${place.label}: ", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+
+    /** Whether More's Mail row says how many are unread. */
+    private fun mailRowCounts() = compose.onAllNodesWithText("unread. ${Tool.MAIL.text}", substring = true).fetchSemanticsNodes().isNotEmpty()
+
+    /** The real Chat has no number yet, so none is shown; Mail, still the stand-in, keeps its made-up one. */
+    @Test
+    fun theRealChatShowsNoMadeUpNumberOnTheBar() {
+        val chat = link()
+        testBuildOnMore(chat = ChatHere(chat, 0, start = { start(chat) }, walk = noWalk))
+        assertFalse(numbered(Place.CHAT))
+        assertTrue(numbered(Place.MORE))
+        assertTrue(mailRowCounts())
+    }
+
+    /** The real Mail has no number yet: none on More and no "unread" in its row; Chat, still the stand-in, keeps its own. */
+    @Test
+    fun theRealMailShowsNoMadeUpNumberOnMore() {
+        val box = MailLink(app, com.example.erp.core.MailSignInConfig("https://$signInHost", "office-mail", appHost, "/mail-signed-in", "https://$appHost/jmap"), http = null, running = { 1_000L }, user = { null })
+        testBuildOnMore(mail = MailHere(box, 0, gate = { box.gate(listOf("mail"), hasMailbox = true, open = Session.isOpen, offlineDue = false) }, mailboxes = emptyList(), open = { true }, walk = noWalk))
+        assertFalse(numbered(Place.MORE))
+        assertFalse(mailRowCounts())
+        assertTrue("the row itself is there", shows(Tool.MAIL.text))
+        assertTrue(numbered(Place.CHAT))
+    }
+
     /** The stand-in has read no rooms yet. */
     private var empty = false
 
@@ -1174,6 +1218,48 @@ class ChatLinkTest {
         assertFalse(shows("Site A"))
     }
 
+    /** P406: "No connection" at once with no network at all, whatever the sync says; on one the phone does not call good only when the sync does not run. */
+    @Test
+    fun p406ChatThatRunsNeverSaysNoConnection() {
+        val chat = link()
+        assertTrue(signIn(chat))
+        Recover.reset()
+        try {
+            showChat(chat)
+            compose.waitUntil(5_000) { shows("Site A") }
+            val notice = "No connection. You can read the last 7 days and write; your messages are sent when you are back online."
+            fun check(what: String, connected: Boolean) {
+                compose.waitForIdle()
+                assertEquals(what, connected, chat.online(Recover.online, Recover.anyNetwork))
+                assertEquals("shown: $what", !connected, shows(notice))
+            }
+            fun sync(runs: Boolean) = compose.runOnIdle {
+                made.single().syncing = runs
+                made.single().changes.value++
+            }
+            check("not known yet", true)
+            sync(true)
+            // Only the network changes from here: the open page follows it without a word from the library.
+            compose.runOnIdle { Recover.known(false) }
+            check("no network, the sync says it runs", false)
+            compose.runOnIdle { Recover.network(false, any = true) }
+            check("a network not called good, the sync runs", true)
+            compose.runOnIdle { Recover.network(false) }
+            check("the network went", false)
+            compose.runOnIdle { Recover.network(false, any = true) }
+            sync(false)
+            check("a network not called good, no sync", false)
+            compose.runOnIdle { Recover.network(true) }
+            check("a good network, no sync", true)
+            sync(true)
+            check("a good network, the sync runs", true)
+        } finally {
+            Recover.reset()
+        }
+        chat.stop()
+        assertFalse("chat closed", chat.online(false, any = true))
+    }
+
     /** Review SF2: a renewal the safe could not keep pauses chat, and the place says so at once. */
     @Test
     fun sf2APauseRedrawsAtOnce() {
@@ -1366,5 +1452,33 @@ class ChatLinkTest {
         val actions = chat.actions { _, _ -> }!!
         compose.setContent { ChatScreen(chat.spaces(), now, online = true, manager = false, people = emptyMap(), actions = actions) }
         compose.onNodeWithText("Site A").assertExists()
+    }
+
+    /** What a chat's library says counts only for the chat it was opened for. */
+    @Test
+    fun theLibrarysWordIsMatchedToItsChat() {
+        val chat = link()
+        assertTrue(signIn(chat))
+        assertEquals(ChatGate.RUN, start(chat))
+        val earlier = made.single().with
+        ChatStore.forget(app)
+        val second = session.copy(access = "access-2", refresh = "refresh-2")
+        assertTrue(signIn(chat, second))
+        assertEquals(ChatGate.RUN, start(chat))
+        assertFalse(earlier.renewed(session.copy(access = "access-3")))
+        assertEquals(second, ChatSession.parse(Safe(app).get(ChatStore.SESSION)))
+        earlier.ended()
+        assertEquals(second, ChatSession.parse(Safe(app).get(ChatStore.SESSION)))
+        assertEquals(ChatGate.RUN, chat.gate)
+        assertFalse(made.last().closed)
+        // The safe takes nothing now: the open chat is not paused.
+        Session.lock()
+        assertFalse(earlier.renewed(session.copy(access = "access-3")))
+        assertEquals(ChatGate.RUN, chat.gate)
+        // The open chat's own ending is obeyed, also after that lock.
+        unlock()
+        made.last().with.ended()
+        assertEquals(ChatGate.ENDED, chat.gate)
+        assertNull(Safe(app).get(ChatStore.SESSION))
     }
 }

@@ -319,7 +319,9 @@ internal const val WALK_UNREADABLE = "A walk saved on this phone cannot be read,
 internal const val WALK_REMOVED = "The walk was removed from this phone."
 internal const val WALK_ALREADY_ENDED = "This walk had already ended on the company system, so there was nothing to cancel. Open the walk again to see whether a walk can be started."
 internal const val WALK_OPEN_HERE = "A walk is still open at this site. If it is yours, cancel it and walk again."
-internal const val WALK_NO_ZONES = "This company system cannot record a zone by walking yet. Nothing was sent."
+/** Alone for a walk kept from before: calls of it may have been sent, so "nothing was sent" is not said of it. */
+internal const val WALK_NO_ZONES_YET = "This company system cannot record a zone by walking yet."
+internal const val WALK_NO_ZONES = "$WALK_NO_ZONES_YET Nothing was sent."
 internal const val WALK_NEW = "The walk kept on this phone had been ended by the company system, so a new walk is started."
 
 /** Between two readings of the place while recording (each reading takes a fresh fix, up to 20 s). */
@@ -390,6 +392,9 @@ internal class WalkRun(private val server: ServerWalk, private val scope: Corout
     /** The walk the held points were sent under (null: none sent yet, a fresh walk). */
     private var heldSession: String? = null
     private var seq: Boolean? = null
+
+    /** A walk was kept when the page opened: calls of it may have been sent. */
+    private var resumed = false
     private var closing: Pair<String, String>? = null
 
     /**
@@ -459,7 +464,7 @@ internal class WalkRun(private val server: ServerWalk, private val scope: Corout
                     go(Next.CloseAgain(open, BoundaryWalk.CloseSend.UNCHECKED))
                 else -> {
                     removable = true
-                    go(Next.Stop(WALK_NO_ZONES))
+                    go(Next.Stop(WALK_NO_ZONES_YET))
                 }
             }
         }
@@ -566,7 +571,8 @@ internal class WalkRun(private val server: ServerWalk, private val scope: Corout
                 }
                 KeyOutcome.Cancelled -> told = WALK_NOT_SIGNED
                 KeyOutcome.Gone -> told = WALK_NO_KEY
-                is KeyOutcome.Trouble -> told = outcome.sentence
+                // The walk's points were sent before: the question that did not open must not say "nothing was sent".
+                is KeyOutcome.Trouble -> told = if (outcome.sentence == FINGERPRINT_NOT_OPENED) WALK_NOT_SIGNED else outcome.sentence
                 else -> told = WALK_NOT_SIGNED
             }
         }
@@ -645,7 +651,7 @@ internal class WalkRun(private val server: ServerWalk, private val scope: Corout
                 signedOut(reply)?.let { return@call go(it) }
                 if (zoneWalk && (contract == null || !Zones.zonesServer(contract))) {
                     removable = points.isNotEmpty() || heldSession != null
-                    return@call go(Next.Stop(WALK_NO_ZONES))
+                    return@call go(Next.Stop(if (resumed) WALK_NO_ZONES_YET else WALK_NO_ZONES))
                 }
                 seq = contract?.let(BoundaryWalk::takesSeq) ?: false
                 start()
@@ -818,6 +824,7 @@ internal class WalkRun(private val server: ServerWalk, private val scope: Corout
 
     private fun restore() {
         val text = server.kept() ?: return
+        resumed = true
         try {
             val json = JSONObject(text)
             if (json.getString("site") != site) {

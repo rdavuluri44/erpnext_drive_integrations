@@ -2,10 +2,12 @@
 a card the person may not read is left out, cards the phone cannot read are listed with a reason, and the figure is
 always asked from ERPNext's own call. Frappe is faked; the module's own code is imported for real."""
 import json
+import pathlib
 import sys
 import types
 import unittest
 
+ROOT = pathlib.Path(__file__).resolve().parents[1]
 fake = types.ModuleType('frappe')
 fake.conf = {}
 fake.session = types.SimpleNamespace(user='pm@example.com')
@@ -27,9 +29,50 @@ fake.utils = utils
 model = types.ModuleType('frappe.model')
 document = types.ModuleType('frappe.model.document')
 document.Document = object
-sys.modules.update({'frappe': fake, 'frappe.utils': utils, 'frappe.model': model, 'frappe.model.document': document})
+workflow = types.ModuleType('frappe.model.workflow')
+sys.modules.update({'frappe': fake, 'frappe.utils': utils, 'frappe.model': model, 'frappe.model.document': document,
+                    'frappe.model.workflow': workflow})
 
+from erpnext_drive_integrations.notifications import approvals  # noqa: E402
 from erpnext_drive_integrations.phone_app import api, cockpit, cockpit_rules as rules  # noqa: E402
+
+
+class Row(dict):
+    __getattr__ = dict.get
+
+
+# The business apps' document types as those apps define them; ours are read from their own files (`meta_of`).
+BUSINESS = {'Leave Application': {'autoname': 'naming_series:', 'is_submittable': 1, 'title_field': 'employee_name'},
+            'Payment Entry': {'autoname': 'naming_series:', 'is_submittable': 1, 'title_field': 'title'},
+            'Employee': {'autoname': 'naming_series:', 'title_field': 'employee_name'},
+            'ToDo': {'autoname': 'hash'}}
+MODULES = {'Leave Application': 'HR', 'Payment Entry': 'Accounts', 'Employee': 'Setup', 'ToDo': 'Desk'}
+APPS = {'HR': 'hrms', 'Accounts': 'erpnext', 'Setup': 'erpnext', 'Desk': 'frappe', 'Ours': 'erpnext_drive_integrations'}
+
+
+class Meta(Row):
+    """A document type as Frappe's `get_meta` gives it, with the calls the module uses."""
+
+    def get_field(self, name):
+        return next((f for f in self['fields'] if f['fieldname'] == name), None)
+
+    def get_title_field(self):
+        return self.get('title_field') or ('title' if self.get_field('title') else 'name')
+
+    def get_permlevel_access(self, permission_type='read', parenttype=None, *, user=None):
+        return list(self['levels'])
+
+
+def meta_of(doctype, levels=(0,), **changes):
+    if doctype in BUSINESS:
+        found = dict(BUSINESS[doctype])
+        found['fields'] = [Row(fieldname=found['title_field'])] if found.get('title_field') else []
+    else:
+        name = doctype.lower().replace(' ', '_')
+        path = next((ROOT / 'erpnext_drive_integrations').glob(f'*/doctype/{name}/{name}.json'), None)
+        found = json.loads(path.read_text(encoding='utf-8')) if path else {'autoname': 'hash', 'fields': []}
+        found['fields'] = [Row(f) for f in found['fields']]
+    return Meta({**found, 'levels': levels, **changes})
 
 
 def card(name, **extra):
@@ -44,18 +87,24 @@ def card(name, **extra):
 
 
 class Site:
-    def __init__(self, roles, readable, cards=None, own=0, table=(), methods='', made_before=None, failing=()):
+    def __init__(self, roles, readable, cards=None, own=0, table=(), methods='', made_before=None, failing=(),
+                 workflows=(), metas=None):
         self.roles, self.readable, self.own, self.table = roles, readable, own, list(table)
         self.cards = cards if cards is not None else {s['label']: card(s['label']) for s in rules.DEFAULT_CARDS}
         self.single = {'use_own_cards': own, 'allowed_custom_methods': methods,
                        'defaults_made': json.dumps(made_before) if made_before is not None else None}
-        self.made, self.failing, self.doctypes_gone = [], set(failing), set()
+        self.made, self.failing, self.doctypes_gone = [], set(failing), {'Leave Application'}  # a site without HRMS
+        self.workflows, self.metas, self.asked = list(workflows), metas or {}, []
 
     def install(self):
         fake.get_roles = lambda user=None: list(self.roles)
-        fake.has_permission = lambda doctype, ptype='read', user=None: doctype in self.readable
-        fake.get_all = lambda doctype, filters=None, fields=None, order_by=None, pluck=None: [
-            types.SimpleNamespace(role=r, number_card=c, sequence=s, idx=i) for i, (r, c, s) in enumerate(self.table)]
+        fake.has_permission = lambda doctype, ptype='read', doc=None, user=None: doctype in self.readable
+        fake.get_all = self.get_all
+        fake.get_meta = lambda doctype: self.metas.get(doctype) or meta_of(doctype)
+        fake.get_cached_value = lambda doctype, name, field: (
+            MODULES.get(name, 'Ours') if doctype == 'DocType' else APPS[name])
+        fake.get_cached_doc = lambda doctype, name: Row(name=name)
+        workflow.get_workflow_name = lambda doctype: doctype if doctype in self.workflows else None
         fake.db = types.SimpleNamespace(
             exists=self.exists, get_single_value=lambda doctype, field: self.single.get(field),
             set_single_value=lambda doctype, field, value: self.single.__setitem__(field, value),
@@ -64,6 +113,13 @@ class Site:
         fake.get_doc = self.get_doc
         fake.session.user = 'pm@example.com'
         fake.conf = {}
+
+    def get_all(self, doctype, filters=None, fields=None, order_by=None, pluck=None):
+        self.asked.append(doctype)
+        if doctype == 'Workflow':
+            return list(self.workflows)
+        return [types.SimpleNamespace(role=r, number_card=c, sequence=s, idx=i)
+                for i, (r, c, s) in enumerate(self.table)]
 
     def get_doc(self, values):
         def insert(ignore_permissions=False):
@@ -74,7 +130,7 @@ class Site:
 
     def exists(self, doctype, name=None):
         if doctype == 'DocType':
-            return name != 'Leave Application' and name not in self.doctypes_gone  # a site without HRMS
+            return name not in self.doctypes_gone
         return name in self.cards
 
 
@@ -206,7 +262,7 @@ class CallTests(unittest.TestCase):
 
     def test_a_card_whose_document_type_is_gone(self):
         site = Site([rules.PROJECT_MANAGER], {'Field Attendance Entry', 'Field Face Capture'})
-        site.doctypes_gone = {'Field Face Capture'}
+        site.doctypes_gone |= {'Field Face Capture'}
         site.install()
         self.assertEqual(api.cockpit_cards()['skipped'], [{'name': rules.FACES_WAITING, 'reason': 'no_doctype'}])
 
@@ -246,6 +302,90 @@ class CallTests(unittest.TestCase):
         self.assertIn(rules.CRASHES_WEEK, made)
         self.assertEqual(LOGGED, [f'Cockpit default card not made: {rules.ALERTS_OPEN}'])
         self.assertNotIn(rules.ALERTS_OPEN, json.loads(site.single['defaults_made']))  # tried again next migrate
+
+
+# Where each default figure ends on the phone: a page of its own, the approval page (while the site has a workflow for
+# the type) or a list in plain text. A new default figure without a line here fails below.
+ENDS = {'Field Attendance Entry': 'page', 'Field Attendance Exception': 'page', 'Field Face Capture': 'page',
+        'Leave Application': 'approval', 'Payment Entry': 'approval', 'Employee': 'text', 'System Alert': 'text',
+        'App Crash Report': 'text'}
+
+
+class ListFactsTests(unittest.TestCase):
+    """What each card says about its list (`cockpit.list_facts`), so that no figure leads to a dead end."""
+
+    def shown(self, workflows=(), metas=None):
+        """Every default figure, for a person who may read them all, by its document type."""
+        site = Site(['R'], set(ENDS), own=1, workflows=workflows, metas=metas,
+                    table=[('R', s['label'], n) for n, s in enumerate(rules.DEFAULT_CARDS)])
+        site.doctypes_gone = set()
+        site.install()
+        answer = api.cockpit_cards()
+        self.assertEqual(answer['skipped'], [])
+        return {c['args']['doc']['document_type']: c for c in answer['cards']}
+
+    def test_a_card_opens_only_what_the_app_decides(self):
+        # A workflow somebody attached to a type of ours never makes it an approval.
+        shown = self.shown(workflows=['Payment Entry', 'System Alert'])
+        self.assertEqual(shown['Payment Entry']['opens'], 'approval')
+        for doctype in ('System Alert', 'App Crash Report', 'Employee', 'Leave Application', 'Field Face Capture'):
+            self.assertEqual(shown[doctype]['opens'], '', doctype)
+
+    def test_opens_and_the_approval_page_never_disagree(self):
+        for workflows in ([], ['Leave Application'], ['Leave Application', 'Payment Entry', 'Employee', 'System Alert']):
+            for doctype, described in self.shown(workflows=workflows).items():
+                problem = approvals._why_not(doctype, 'X-1', 'pm@example.com')
+                refused = bool(problem) and problem[1] in ('own_screen', 'no_workflow')
+                self.assertEqual(described['opens'] == '', refused, (doctype, workflows))
+
+    def test_submittable_is_the_document_type_s_own_mark(self):
+        shown = self.shown()
+        for doctype in ('System Alert', 'App Crash Report', 'Field Face Capture', 'Employee'):
+            self.assertIs(shown[doctype]['submittable'], False, doctype)
+        for doctype in ('Leave Application', 'Payment Entry'):
+            self.assertIs(shown[doctype]['submittable'], True, doctype)
+
+    def test_a_title_field_the_person_may_not_read_is_not_named(self):
+        shown = self.shown()
+        self.assertEqual(shown['System Alert']['title_field'], 'title')
+        self.assertEqual(shown['App Crash Report']['title_field'], 'exception_class')
+        self.assertEqual(shown['Field Face Capture']['title_field'], '')  # it has none
+        protected = [Row(fieldname='title', permlevel=1)]
+        for levels, named in (((0,), ''), ((), ''), ((0, 1), 'title')):
+            metas = {'System Alert': meta_of('System Alert', levels, fields=protected)}
+            self.assertEqual(self.shown(metas=metas)['System Alert']['title_field'], named, levels)
+        # A title that is no column of the table, or no field at all, would make the whole list unreadable.
+        for fields in ([Row(fieldname='title', is_virtual=1)], []):
+            metas = {'System Alert': meta_of('System Alert', fields=fields)}
+            self.assertEqual(self.shown(metas=metas)['System Alert']['title_field'], '')
+
+    def test_random_names_are_said_to_be_codes(self):
+        shown = self.shown()
+        for doctype in ('System Alert', 'Field Face Capture', 'App Crash Report'):
+            self.assertIs(shown[doctype]['code_names'], True, doctype)
+        for doctype in ('Leave Application', 'Payment Entry', 'Employee'):
+            self.assertIs(shown[doctype]['code_names'], False, doctype)
+        for rule, naming, code in (('UUID', None, True), ('', None, True), ('', 'By script', False),
+                                   ('field:code', None, False), ('prompt', None, False)):
+            meta = meta_of('ToDo', autoname=rule, naming_rule=naming)
+            self.assertIs(cockpit._code_names(meta), code, (rule, naming))
+
+    def test_decided_types_are_asked_once_for_twelve_cards(self):
+        cards = {f'c{n}': card(f'c{n}') for n in range(rules.MAX_CARDS)}
+        site = Site(['R'], {'ToDo'}, cards=cards, own=1, table=[('R', name, 1) for name in cards])
+        site.install()
+        self.assertEqual(len(api.cockpit_cards()['cards']), rules.MAX_CARDS)
+        self.assertEqual(site.asked.count('Workflow'), 1)
+
+    def test_every_default_figure_ends_somewhere(self):
+        self.assertEqual({s['document_type'] for s in rules.DEFAULT_CARDS}, set(ENDS))
+        with_steps = self.shown(workflows=[d for d, end in ENDS.items() if end == 'approval'])
+        without = self.shown()
+        for doctype, end in ENDS.items():
+            self.assertEqual(with_steps[doctype]['opens'], 'approval' if end == 'approval' else '', doctype)
+            self.assertEqual(without[doctype]['opens'], '', doctype)
+            if end == 'text':  # a plain row still says something to a person: a title, never only a code
+                self.assertTrue(without[doctype]['title_field'], doctype)
 
 
 class RecordTests(unittest.TestCase):

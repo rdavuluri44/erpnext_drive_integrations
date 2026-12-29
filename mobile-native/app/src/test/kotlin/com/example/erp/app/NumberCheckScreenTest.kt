@@ -435,6 +435,18 @@ class NumberCheckScreenTest {
         reach(compose.onNode(hasText("Verify my number") and !hasClickAction())).assertIsDisplayed()
     }
 
+    /** A code waits and the messaging app opened, then the status was asked to wait: "Didn't work." would be taken for the check. */
+    @Test
+    fun aStatusThatMustWaitNeverReadsAsAFailedCheck() {
+        show()
+        shown("5 tries left today")
+        statusReply = Reply.Answer(429)
+        tap("Verify my number")
+        shown("Please try again later.")
+        absent("Didn't work.")
+        assertEquals(1, opened.size)
+    }
+
     @Test
     fun noConnectionAndADamagedAnswer() {
         statusReply = Reply.NoConnection("timeout")

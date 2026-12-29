@@ -125,6 +125,98 @@ class FenceWatchTest {
         }
     }
 
+    /** A plan that does not open now (the key store does not answer) is not "no plan": the circles stay. */
+    @Test
+    fun aPlanThatDoesNotOpenNowStopsNoCircle() {
+        planned()
+        val before = stopped
+        val chip = SendSafe.chip as PlayedChip
+        chip.made = false
+        assertFalse(FenceWatch.heard(app, "SITE-A", true, ms("2026-12-16T08:45:00"), 10f))
+        chip.made = true
+        assertEquals(before, stopped)
+        assertTrue("the next crossing", FenceWatch.heard(app, "SITE-A", false, ms("2026-12-16T18:10:00"), 10f))
+        SendSafe.remove(app, SendSafe.FENCE_PLAN)
+        assertFalse(FenceWatch.heard(app, "SITE-A", true, ms("2026-12-16T08:45:00"), 10f))
+        assertEquals("no plan at all", before + 1, stopped)
+    }
+
+    /** A start answer or a restart while the key store does not answer: the plan and the circles stay. What ends them still does. */
+    @Test
+    fun aKeyStoreThatDoesNotAnswerTakesNoPlanAndNoCircleAway() {
+        org.robolectric.Shadows.shadowOf(app as android.app.Application).grantPermissions(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        val chip = SendSafe.chip as PlayedChip
+
+        /** [act] with no answer at the opening [failAt] (0: at none of them all). */
+        fun silent(failAt: Int, act: () -> Unit) {
+            var opened = 0
+            chip.onUnwrap = { chip.made = failAt != 0 && ++opened != failAt }
+            try {
+                act()
+            } finally {
+                chip.onUnwrap = {}
+                chip.made = true
+            }
+        }
+        fun update(user: String = me, answer: Map<String, Any?> = start) = FenceWatch.update(app, user, FenceTimes.CONTRACTS.first(), answer, on, 0)
+        planned()
+        val before = stopped
+        for (at in 0..3) { // the token, the plan written, the plan read again
+            silent(at) { update() }
+            assertEquals("opening $at", before, stopped)
+            assertEquals("opening $at", me, FenceWatch.plan(app)?.user)
+        }
+        silent(0) { FenceWatch.rewatch(app) }
+        assertEquals(before, stopped)
+        // What ends them, silent or not.
+        silent(0) { update(answer = start + ("fence_times" to false)) }
+        assertFalse("no plan from the server", SendSafe.has(app, SendSafe.FENCE_PLAN))
+        assertEquals(before + 1, stopped)
+        for (at in 0..1) { // 0: every opening is answered; 1: only the token does not open, the kept plan does
+            planned()
+            if (at == 0) update("b@example.com") else silent(at) { update("b@example.com") }
+            assertFalse("another person's", SendSafe.has(app, SendSafe.FENCE_PLAN))
+            assertEquals(before + 2 + at, stopped)
+        }
+        planned()
+        val note = app.getSharedPreferences(Account.WIPING, Context.MODE_PRIVATE)
+        note.edit().putBoolean(Account.WIPE_STARTED, true).commit()
+        try {
+            silent(0) { update() }
+            assertEquals("a sign-out is not finished", before + 4, stopped)
+        } finally {
+            note.edit().clear().commit()
+        }
+        chip.gone = true
+        FenceWatch.rewatch(app)
+        assertEquals("a lost key: nothing to watch by", before + 5, stopped)
+    }
+
+    /** A crossing is matched to the safe its plan was read from. */
+    @Test
+    fun aCrossingIsKeptOnlyInTheSafeItsPlanCameFrom() {
+        for (at in 1..2) { // the openings of the safe in [FenceWatch.heard]: the plan, then the token of its first look
+            planned()
+            val chip = SendSafe.chip as PlayedChip
+            var opened = 0
+            chip.onUnwrap = {
+                if (++opened == at) {
+                    chip.onUnwrap = {}
+                    SendSafe.wipe(app)
+                    assertTrue(SendSafe.ready(app))
+                    assertTrue(SendBox.keepToken(app, SendToken("B".repeat(43), me, 2L)))
+                }
+            }
+            try {
+                assertFalse("opening $at", FenceWatch.heard(app, "SITE-A", true, ms("2026-12-16T08:45:00"), 10f))
+            } finally {
+                chip.onUnwrap = {}
+            }
+            assertEquals("opening $at", at, opened)
+            assertFalse("opening $at", FenceWatch.waiting(app))
+        }
+    }
+
     @Test
     fun aMadeUpLocationIsDropped() {
         planned()

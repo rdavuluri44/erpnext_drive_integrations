@@ -96,7 +96,7 @@ data class TodayFacts(
     val setUp: Boolean = true,
     /** What could not be asked just now. */
     val failed: List<Source> = emptyList(),
-    val online: Boolean = true,
+    val online: Boolean,
     /** When the numbers were last fetched; shown when the phone is offline. */
     val asOf: LocalDateTime? = null,
     /** Minutes the phone's clock differs from the server's. */

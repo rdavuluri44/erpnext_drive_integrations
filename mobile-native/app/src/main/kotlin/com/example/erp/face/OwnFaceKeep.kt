@@ -343,7 +343,8 @@ object OwnFaceKeep {
         val reply = l.reader.call(OwnFace.CALL, OwnFace.args(held, o.consentVersion), UUID.randomUUID().toString())
         if (reply !is Reply.Answer || reply.status != 200) return
         when (val a = OwnFace.read(reply.fields, me, held, ::jsonOf)) {
-            OwnFace.Answer.None -> wipe(app)
+            // Only when the answer matches the copy that is here.
+            OwnFace.Answer.None -> synchronized(this) { if (token == wipes || user?.let { it == me || com.example.erp.app.Account.samePerson(it, me) } != false) wipe(app) }
             OwnFace.Answer.OtherModel -> otherModel(app, token, l, o)
             OwnFace.Answer.Unreadable -> Log.e(TAG, "the own face answer was not readable; nothing kept")
             is OwnFace.Answer.Unchanged -> keep(app, token, l, null, a.serverNowUtc, a.wipeAfterDays)

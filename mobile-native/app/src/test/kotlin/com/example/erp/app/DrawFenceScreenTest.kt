@@ -140,6 +140,10 @@ class DrawFenceScreenTest {
     @Volatile
     private var locked = false
 
+    /** A sign-out was confirmed: no write is taken ([Account.whileIn]) and every call answers 401 on the phone. */
+    @Volatile
+    private var signingOut = false
+
     /** The sealed copy cannot be opened although the app is open (a damaged seal). */
     @Volatile
     private var sealBroken = false
@@ -209,7 +213,7 @@ class DrawFenceScreenTest {
         loadDrawn = { onRead?.invoke(); if (locked || sealBroken) null else stored }, saveDrawn = { text ->
             onSave?.invoke()
             // As the real safe: removing needs no key (works while locked); writing does.
-            if (text == null) true.also { stored = null } else if (locked) false else true.also { stored = text }
+            if (text == null) true.also { stored = null } else if (locked || signingOut) false else true.also { stored = text }
         },
         drawnStored = { stored != null }, sessionOpen = { !locked }, siteMaps = maps,
         // As Account.transportFor: once that sign-in is over, every call answers 401 and nothing goes.
@@ -221,7 +225,7 @@ class DrawFenceScreenTest {
             if (!hold) open()
         },
         clockOffsetS = { 7 },
-        drawnWriter = { signIn?.let { made -> Transport { m, a, i -> if (signIn == made) writer.call(m, a, i) else Reply.Answer(401) } } },
+        drawnWriter = { signIn?.let { made -> Transport { m, a, i -> if (signIn == made && !signingOut) writer.call(m, a, i) else Reply.Answer(401) } } },
         drawnLock = wipeLock,
     )
 
@@ -434,6 +438,35 @@ class DrawFenceScreenTest {
         assertEquals(2, proposals().size)
         assertEquals("the same proposal again", proposals()[0].args, proposals()[1].args)
         assertEquals("one fingerprint", 1, signedDocs.size)
+    }
+
+    /** After "Sign out" a new fence is neither kept nor sent; one already on its way is never called unsent. */
+    @Test
+    fun onceASignOutIsConfirmedNoFenceIsTaken() {
+        drawAndClose()
+        type("Name of the zone", "Yard")
+        signingOut = true
+        tap("Save with your fingerprint")
+        shown(Why.SIGNED_OUT.sentence)
+        gone("Nothing was sent")
+        assertNull("not kept", stored)
+        assertTrue("no call began", proposals().isEmpty())
+    }
+
+    @Test
+    fun aFenceSentBeforeASignOutIsConfirmedIsNotCalledUnsent() {
+        answers += Reply.NoConnection("timeout", sent = true)
+        drawAndClose()
+        type("Name of the zone", "Yard")
+        tap("Save with your fingerprint")
+        shown("No answer yet. The fence is kept on this phone and is sent by itself.")
+        val before = stored
+        signingOut = true
+        passNow()
+        shown(Why.SIGNED_OUT.sentence)
+        gone("Nothing was sent")
+        assertEquals("as it was, for the wipe", before, stored)
+        assertEquals("not sent again", 1, proposals().size)
     }
 
     private fun type(label: String, text: String) = reach(compose.onNode(hasSetTextAction() and hasText(label, substring = true))).performTextInput(text)

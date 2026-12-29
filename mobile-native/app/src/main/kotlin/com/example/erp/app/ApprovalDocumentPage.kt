@@ -76,12 +76,13 @@ internal fun ServerApprovals.fetch(file: DocFile, root: File): DriveGot<File> {
  * (`approval_document`): its stage and amount, its fields, every table (items, taxes) line by line, and its
  * attachments, opened inside the app. A cancelled document offers "Make a corrected copy" (`approval_amend`): a
  * reason, one fingerprint, one request ID kept for Try again. Nothing is kept: an opened attachment is deleted when it
- * closes and at every lock. Back returns to the approval (not while a request is on its way).
+ * closes and at every lock. Back returns to the approval (not while a request is on its way); [backLabel] is the button at
+ * the end that does the same, null (a figure's list, which has no approval behind it): only the arrow at the top.
  */
 @Composable
 internal fun DocumentPage(
     server: ServerApprovals, doctype: String, name: String, title: String, sign: (String, (Boolean, String?) -> Unit) -> Unit, onBack: () -> Unit,
-    maxSide: Int = 4096, metered: () -> Boolean = rememberMetered(),
+    maxSide: Int = 4096, metered: () -> Boolean = rememberMetered(), backLabel: String? = "Back to the approval",
 ) {
     // A whole document (lines, amounts, attachments) is never in a screenshot, in any build.
     KeepOffScreenshots()
@@ -245,7 +246,7 @@ internal fun DocumentPage(
                     }
                 }
             }
-            OutlineButton("Back to the approval", back)
+            if (backLabel != null) OutlineButton(backLabel, back)
         }
     }
     askingFile?.let { each ->

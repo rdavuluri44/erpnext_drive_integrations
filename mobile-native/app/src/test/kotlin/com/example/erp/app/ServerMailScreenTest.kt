@@ -80,6 +80,14 @@ class ServerMailScreenTest {
     @Volatile
     private var withSecondMail = false
 
+    /** This many mails more in the received mail. */
+    @Volatile
+    private var moreMails = 0
+
+    /** The host can say what changed since a kept list: "Rebar delivery" came. Else it knows no repeat's question. */
+    @Volatile
+    private var knowsChanges = false
+
     /** Set: the next readings wait until the test lets them go. */
     @Volatile
     private var readGate: java.util.concurrent.CountDownLatch? = null
@@ -145,10 +153,16 @@ class ServerMailScreenTest {
             calls += asked.joinToString(",") { it.first }
             readGate?.await(20, java.util.concurrent.TimeUnit.SECONDS)
             val responses = if (asked.any { it.second == "o" }) listOf(listOf("Email/get", mapOf("state" to "e1", "list" to listOf(openedMail)), "o"))
+            else if (knowsChanges && asked.any { it.second == "c" }) listOf(
+                listOf("Mailbox/get", mapOf("list" to listOf(folder("i", "Inbox", "inbox", 1, 1), folder("s", "Sent", "sent", 2, 0))), "f"),
+                listOf("Email/changes", mapOf("newState" to "e2", "hasMoreChanges" to false, "destroyed" to emptyList<String>()), "c"),
+                listOf("Email/get", mapOf("list" to listOf(item("m3", "i", "Rebar delivery", seen = true))), "n"),
+                listOf("Email/get", mapOf("list" to emptyList<Any>()), "u"),
+            )
             else listOf(
                 listOf("Mailbox/get", mapOf("list" to listOf(folder("i", "Inbox", "inbox", 1, 1), folder("s", "Sent", "sent", 2, 0))), "f"),
                 listOf("Email/query", mapOf("ids" to listOf("m1", "m2")), "q"),
-                listOf("Email/get", mapOf("state" to "e1", "list" to listOf(item("m1", "i", "Pour checklist", seen = false), item("m2", "s", "Cement order", seen = true)) + if (withSecondMail) listOf(item("m3", "i", "Rebar delivery", seen = true)) else emptyList()), "m"),
+                listOf("Email/get", mapOf("state" to "e1", "list" to listOf(item("m1", "i", "Pour checklist", seen = false), item("m2", "s", "Cement order", seen = true)) + (if (withSecondMail) listOf(item("m3", "i", "Rebar delivery", seen = true)) else emptyList()) + List(moreMails) { item("n${it + 1}", "i", "Delivery ${it + 1}", seen = true) }), "m"),
             )
             return MailReply.Answer(200, mapOf("methodResponses" to responses, "sessionState" to "s1"))
         }
@@ -853,6 +867,170 @@ class ServerMailScreenTest {
         } finally {
             Recover.reset()
             Recover.clock = android.os.SystemClock::elapsedRealtime
+        }
+    }
+
+    /** Audit fault 24: "Read it again" stands on top, seen without scrolling however long the list is, and only once. */
+    private fun readAgainOnTop(palette: Palette) {
+        moreMails = 98 // with the two others the 100 the phone holds
+        signedIn()
+        show(palette)
+        waitFor("Pour checklist")
+        compose.waitForIdle()
+        val height = compose.onAllNodes(isRoot()).fetchSemanticsNodes().first().size.height
+        val last = compose.onAllNodesWithText("Delivery 98", substring = true).fetchSemanticsNodes().first()
+        assertTrue("the test needs a list longer than the window", last.positionInRoot.y > height)
+        val again = compose.onAllNodes(hasText("Read it again") and hasClickAction())
+        val button = again.fetchSemanticsNodes().single()
+        assertTrue("whole in the window: ${button.positionInRoot.y} + ${button.size.height} of $height", button.positionInRoot.y >= 0 && button.positionInRoot.y + button.size.height <= height)
+        checkLayout("${palette.name} / a hundred mails")
+        val read = calls.size
+        again[0].performClick()
+        compose.waitUntil(WAIT_MS) { calls.size > read }
+    }
+
+    @Test fun readItAgainIsSeenWithoutScrollingWithAHundredMails() = readAgainOnTop(Palettes.LIGHT)
+
+    @Test fun readItAgainIsSeenWithoutScrollingDark() = readAgainOnTop(Palettes.DARK)
+
+    @Test fun readItAgainIsSeenWithoutScrollingOutdoor() = readAgainOnTop(Palettes.OUTDOOR)
+
+    @Test @Config(fontScale = 2.0f) fun readItAgainIsSeenWithoutScrollingAtDoubleFontSize() = readAgainOnTop(Palettes.LIGHT)
+
+    /** Mail read earlier is shown from the phone, its reading has ended with a trouble ([signal]: the host's, else no connection), then [test] at the recovery's passes. */
+    private fun keptListInTrouble(signal: Boolean = false, test: () -> Unit) {
+        signedIn()
+        val session = (link.session(listOf(me)) as com.example.erp.core.MailResult.Got).value
+        link.refresh(session, "a")
+        noSignal = !signal
+        val asks = java.util.concurrent.atomic.AtomicInteger()
+        hiddenIn = { asks.incrementAndGet(); 600_000L }
+        Recover.reset()
+        try {
+            show()
+            shown((if (signal) MailTrouble.UNREADABLE else MailTrouble.NO_CONNECTION).sentence)
+            shown("Pour checklist")
+            compose.waitUntil(WAIT_MS) { asks.get() >= 2 } // the second ask comes after the reading and its gate
+            compose.waitForIdle()
+            calls.clear()
+            test()
+        } finally {
+            Recover.reset()
+            Recover.clock = android.os.SystemClock::elapsedRealtime
+        }
+    }
+
+    /** Audit fault 24: the connection is back: the kept list is read again at the recovery's pass, long before its own minute. */
+    @Test
+    fun theConnectionReturnsAndMailReadsAgainWithoutATap() {
+        knowsChanges = true
+        keptListInTrouble {
+            shown(KEPT_MAIL)
+            noSignal = false
+            val before = compose.mainClock.currentTime
+            passNow()
+            shown("Rebar delivery")
+            assertTrue("not its own minute", compose.mainClock.currentTime - before < 30_000)
+            absent(MailTrouble.NO_CONNECTION.sentence)
+            absent(KEPT_MAIL)
+        }
+    }
+
+    /** The trouble is still said while the new reading is on its way: further passes start nothing. */
+    @Test
+    fun aRunningMailReadingIsNotStartedAgain() {
+        knowsChanges = true
+        keptListInTrouble {
+            noSignal = false
+            readGate = java.util.concurrent.CountDownLatch(1)
+            passNow()
+            compose.waitUntil(WAIT_MS) { calls.size == 1 }
+            shown(MailTrouble.NO_CONNECTION.sentence)
+            val asked = gateAsks.size
+            repeat(3) {
+                passNow()
+                compose.mainClock.advanceTimeBy(5_000)
+                compose.waitForIdle()
+            }
+            Thread.sleep(500) // a second reading would ask the gate on another thread
+            assertEquals("the same reading", 1 to asked, calls.size to gateAsks.size)
+            readGate!!.countDown()
+            shown("Rebar delivery")
+            assertEquals(1, calls.size)
+        }
+    }
+
+    /** The reading after a return is a background read: it waits for its place, and never pushes in front. */
+    @Test
+    fun theReadingAfterAReturnWaitsWhileThePhoneIsBusy() {
+        knowsChanges = true
+        keptListInTrouble {
+            // Two other background reads hold both places.
+            val release = java.util.concurrent.CountDownLatch(1)
+            val onWay = java.util.concurrent.atomic.AtomicInteger()
+            repeat(2) { Thread { APP_LANES.slot({ }) { onWay.incrementAndGet(); release.await(20, java.util.concurrent.TimeUnit.SECONDS); Unit } }.start() }
+            try {
+                compose.waitUntil(WAIT_MS) { onWay.get() == 2 }
+                noSignal = false
+                val asked = gateAsks.size
+                passNow()
+                compose.waitUntil(WAIT_MS) { gateAsks.size > asked }
+                Thread.sleep(500)
+                compose.waitForIdle()
+                assertEquals("waits for its place", 0, calls.size)
+                shown("Pour checklist")
+                release.countDown()
+                shown("Rebar delivery")
+            } finally {
+                release.countDown()
+            }
+        }
+    }
+
+    /** A trouble that does not pass by itself keeps its button: no pass reads for it. */
+    @Test
+    fun aMailAnswerThatCannotBeReadIsNotReadAgainAtAPass() = keptListInTrouble(signal = true) {
+        val asked = gateAsks.size
+        repeat(3) {
+            passNow()
+            compose.waitForIdle()
+        }
+        Thread.sleep(500)
+        assertEquals("nothing started", 0 to asked, calls.size to gateAsks.size)
+    }
+
+    /** The recovery asks the gate first: past the offline limit it hides the kept list, reads nothing and never brings it back. */
+    @Test
+    fun pastTheOfflineLimitTheRecoveryShowsNothingKept() {
+        knowsChanges = true
+        keptListInTrouble {
+            noSignal = false
+            offline = true
+            passNow()
+            shown(MailGate.OFFLINE_TOO_LONG.sentence!!)
+            repeat(3) {
+                passNow()
+                compose.waitForIdle()
+                hiddenByTheLimit()
+            }
+            assertEquals("nothing read", 0, calls.size)
+        }
+    }
+
+    /** The offline limit ends while the recovery's own reading is on its way: its answer shows nothing. */
+    @Test
+    fun theLimitThatEndsDuringTheRecoverysReadingHidesMail() {
+        knowsChanges = true
+        keptListInTrouble {
+            noSignal = false
+            readGate = java.util.concurrent.CountDownLatch(1)
+            passNow()
+            compose.waitUntil(WAIT_MS) { calls.size == 1 }
+            offline = true
+            readGate!!.countDown()
+            shown(MailGate.OFFLINE_TOO_LONG.sentence!!)
+            hiddenByTheLimit()
+            absent("Rebar delivery")
         }
     }
 

@@ -291,9 +291,9 @@ class OutboxTest {
     }
 
     @Test
-    fun ob5_noConnectionOrSignedOutKeepsItAndStops() {
+    fun ob5_noConnectionStopsAndNotSignedInHoldsOnlyTheItem() {
         assertEquals(Settled.Keep(stop = true), Outbox.settle(item(), result(Outcome.NO_CONNECTION), null))
-        assertEquals(Settled.Keep(stop = true), Outbox.settle(item(), result(Outcome.NOT_SIGNED_IN), null))
+        assertEquals(Settled.Keep(stop = false, soon = false, signedOut = true), Outbox.settle(item(), result(Outcome.NOT_SIGNED_IN), null))
     }
 
     @Test

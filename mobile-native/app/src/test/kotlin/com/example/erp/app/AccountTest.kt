@@ -3424,6 +3424,33 @@ class AccountTest {
         assertFalse(kept(account, ServerHr.DRAFT, keptLeave))
     }
 
+    /**
+     * From the tap that confirms "Sign out": no new site walk, leave request or drawn fence is taken, and none of them leaves
+     * the phone; what was kept stays as it was for the wipe. The write is refused before a call, so "nothing was sent" is true.
+     */
+    @Test
+    fun onceASignOutIsConfirmedNoNewWalkLeaveRequestOrFenceIsTaken() = Pretend().use { server ->
+        OutboxStoreTest.newStore()
+        val account = signedInAndOpen(server)
+        until("the start answer is used") { account.door is Door.In }
+        keepWalkAndLeave(account)
+        val sends = listOf(com.example.erp.core.LeaveSend.APPLY, com.example.erp.core.BoundaryWalk.START, com.example.erp.core.DrawnFence.PROPOSE)
+        fun sent() = server.requests.count { request -> sends.any { request.path.endsWith(it) } }
+        signOutAsked(true)
+        try {
+            for (name in listOf(ServerWalk.KEPT, ServerHr.DRAFT, ServerWalk.DRAWN)) assertFalse(name, kept(account, name, "new"))
+            for (method in sends) assertEquals(method, 401, (account.transport.call(method, emptyMap(), callId) as Reply.Answer).status)
+            val hr = ServerHr(account.reader, account.transport, Tracer(), loadDraft = { null }, saveDraft = { text -> text != null && kept(account, ServerHr.DRAFT, text) })
+            val day = java.time.LocalDate.of(2026, 12, 28)
+            assertEquals(LeaveAnswer(false, ServerHr.NOT_SEALED), hr.ask(com.example.erp.core.LeaveForm("Casual Leave", day, day), "req-leave-0000000002", "EMP-A"))
+            assertEquals("no call began", 0, sent())
+            assertEquals(listOf<String?>(keptWalk, keptLeave, null), listOf(ServerWalk.KEPT, ServerHr.DRAFT, ServerWalk.DRAWN).map(::stored))
+        } finally {
+            signOutAsked(false)
+        }
+        assertTrue("without the mark it is taken", kept(account, ServerWalk.DRAWN, "{}"))
+    }
+
     /** P370 with SD22: an admin change the server takes only within minutes goes with the erase and is counted; its page's next try sends nothing. */
     @Test
     fun p370_anAdminChangeBetweenItsTriesGoesWithTheEraseAndIsNotSentAgain() {
@@ -3904,6 +3931,33 @@ class AccountTest {
         account.start()
         assertEquals(listOf(com.example.erp.core.Outbox.erasedWords(2)), OutboxStore.of(app).told.map { it.sentence })
         assertEquals(0, unsaid())
+    }
+
+    /** `no_access`: what goes with it goes under the account's lock, to the last (here chat, held up). */
+    @Test
+    fun theAccountsRefusalHoldsTheLockToTheLast() = Pretend().use { server ->
+        OutboxStoreTest.newStore()
+        val account = signedInAndOpen(server)
+        until("the start answer is used") { account.door is Door.In }
+        Account.countWaitMs = countWaitBefore
+        server.bootstrapStatus = 403
+        server.bootstrapCode = "no_access"
+        val (held, go) = java.util.concurrent.CountDownLatch(1) to java.util.concurrent.CountDownLatch(1)
+        val holder = thread { synchronized(ChatStore) { held.countDown(); go.await() } }
+        held.await()
+        val refusal = thread { account.start() }
+        val next = java.util.concurrent.CountDownLatch(1)
+        try {
+            until("the start answer goes", 20_000) { Safe(app).sealed(Account.START) == null }
+            thread { synchronized(account) { next.countDown() } }
+            assertFalse("the lock is held", next.await(2, java.util.concurrent.TimeUnit.SECONDS))
+        } finally {
+            go.countDown()
+            holder.join()
+            refusal.join(20_000)
+        }
+        assertTrue("and then free", next.await(20, java.util.concurrent.TimeUnit.SECONDS))
+        assertEquals(Door.Stuck(erased(com.example.erp.core.Outbox.UNCOUNTED), retry = false), account.door)
     }
 
     @Test

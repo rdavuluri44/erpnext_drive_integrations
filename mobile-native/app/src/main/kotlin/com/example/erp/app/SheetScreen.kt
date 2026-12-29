@@ -59,7 +59,6 @@ import com.example.erp.core.Approvals
 import com.example.erp.core.Format
 import com.example.erp.core.Inbox
 import com.example.erp.core.Outcome
-import com.example.erp.core.Recovery
 import com.example.erp.core.Said
 import com.example.erp.core.SheetReview
 import com.example.erp.core.SignedDecision
@@ -373,7 +372,7 @@ internal fun SheetPage(
                         if (failed?.again != false) {
                             // b42: read again by itself; the quiet "Try again" once the tries slowed down.
                             AutoRecover(true) { readCount++ }
-                            Notice(StatusKind.NONE, "${failed?.trouble ?: SheetReview.NO_CONNECTION} ${Recovery.BY_ITSELF}")
+                            Notice(StatusKind.NONE, "${failed?.trouble ?: SheetReview.NO_CONNECTION} ${byItselfNow()}")
                             QuietRetry { readCount++ }
                         } else {
                             // Not allowed, damaged or refused: reading again by itself would not help.

@@ -120,12 +120,16 @@ class WalkScreenTest {
     private var hold = false
     private var open: () -> Unit = {}
 
+    /** A sign-out was confirmed: no write is taken ([Account.whileIn]). */
+    @Volatile
+    private var signingOut = false
+
     /** b97: what the key's question answers; null: signed. */
     private var keyAnswer: KeyOutcome<ByteArray>? = null
 
     private val server = ServerWalk(
         reader, writer, Tracer(), user = { "walker@example.com" }, grants = { grants },
-        load = { stored }, save = { stored = it; true },
+        load = { stored }, save = { text -> (text == null || !signingOut).also { if (it) stored = text } },
         sign = { _, signed, done -> signedDocs += signed; done(keyAnswer ?: KeyOutcome.Done(byteArrayOf(1, 2, 3))) },
         signApproval = { _, drawn, what, signed, done ->
             assertTrue("the walk's own first line", !drawn)
@@ -570,6 +574,63 @@ class WalkScreenTest {
         assertTrue("not even a start: the walk would replace the site's edge", sent.isEmpty())
     }
 
+    /** Points of this zone walk were sent before the app stopped: "nothing was sent" is not said of it. */
+    @Test
+    fun aZoneWalkSentBeforeIsNotCalledUnsent() {
+        contract = "ca5cbfaaff58"
+        keptWalk(zone = "Camp")
+        show(zone = true)
+        tap("Go on with the walk")
+        shown(WALK_NO_ZONES_YET)
+        absent("Nothing was sent")
+        assertTrue(sent.isEmpty())
+    }
+
+    /** The fingerprint question of the close does not open: the points were sent, so only "not signed" is said. */
+    @Test
+    fun aQuestionThatDidNotOpenNeverCallsAWalkUnsent() {
+        show()
+        fixes += listOf(fix(0), fix(1), fix(2))
+        tap("Start the walk")
+        shown("Points: 3")
+        shown("All points are sent.")
+        tap("Finish the walk")
+        keyAnswer = keyOutcome(null, LockResult.Trouble(FINGERPRINT_NOT_OPENED))
+        tap("Save with your fingerprint")
+        shown(WALK_NOT_SIGNED)
+        absent("Nothing was sent")
+    }
+
+    /** After "Sign out" a new walk is neither kept nor started; a walk that had begun is never called unsent. */
+    @Test
+    fun onceASignOutIsConfirmedNoWalkIsTaken() {
+        signingOut = true
+        answers += Reply.Answer(401) // the phone's own: the call does not leave ([Account])
+        show()
+        tap("Start the walk")
+        shown(com.example.erp.core.Why.SIGNED_OUT.sentence)
+        absent("Nothing was sent")
+        assertNull("not kept", stored)
+        assertEquals("nothing after the refused start", listOf(BoundaryWalk.START), sent.map { it.method })
+    }
+
+    @Test
+    fun aWalkUnderWayWhenASignOutIsConfirmedIsNotCalledUnsent() {
+        show()
+        fixes += listOf(fix(0), fix(1), fix(2))
+        tap("Start the walk")
+        shown("Points: 3")
+        shown("All points are sent.")
+        tap("Finish the walk")
+        val before = stored
+        signingOut = true
+        answers += Reply.Answer(401)
+        tap("Save with your fingerprint")
+        shown(com.example.erp.core.Why.SIGNED_OUT.sentence)
+        absent("Nothing was sent")
+        assertEquals("as it was, for the wipe", before, stored)
+    }
+
     @Test
     fun aZoneWalkIsOfferedOnlyOnAZoneServer() {
         grants = listOf(Grant.SiteBoundary("SITE-A", "Site A", LocalDateTime.of(2026, 12, 12, 10, 0), 3600))
@@ -643,7 +704,8 @@ class WalkScreenTest {
         keptWalk(signed = true, zone = "Camp")
         show(zone = true)
         tap("Go on with the walk")
-        shown(WALK_NO_ZONES)
+        shown(WALK_NO_ZONES_YET)
+        absent("Nothing was sent") // its points were sent before, and its close may have been
         assertTrue(sent.isEmpty())
     }
 
@@ -653,7 +715,7 @@ class WalkScreenTest {
         keptWalk(signed = true, zone = "Camp")
         show(zone = true)
         tap("Go on with the walk")
-        shown(WALK_NO_ZONES)
+        shown(WALK_NO_ZONES_YET)
         tap("Remove the walk from this phone")
         shown("Its points are thrown away.")
         assertTrue("asked first", stored != null)
@@ -689,7 +751,7 @@ class WalkScreenTest {
         show(zone = true)
         tap("Go on with the walk")
         shown(com.example.erp.core.Why.SIGNED_OUT.sentence)
-        absent(WALK_NO_ZONES)
+        absent(WALK_NO_ZONES_YET)
         assertTrue(sent.isEmpty())
     }
 

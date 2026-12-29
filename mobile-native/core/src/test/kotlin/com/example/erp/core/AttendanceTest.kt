@@ -538,7 +538,7 @@ class AttendanceTest {
         val b = teamSite.copy(name = "B", supervisor = false, approver = true)
         val c = teamSite.copy(name = "C", supervisor = false, verifier = true)
         fun sheet(vararg ids: String) = TeamSheet(ids.map { worker(it) }, ids.size, false, null, 0)
-        val facts = TeamFacts("ME", listOf(a, b, c), mapOf("A" to sheet("W1", "ME"), "B" to sheet("W2"), "C" to sheet("W3")), emptyList())
+        val facts = TeamFacts("ME", listOf(a, b, c), mapOf("A" to sheet("W1", "ME"), "B" to sheet("W2"), "C" to sheet("W3")), emptyList(), online = true)
         assertEquals(listOf("W1", "W3"), Attendance.facePeople(facts, everywhere = false).map { it.employee })
         assertEquals(listOf("W1", "W2", "W3"), Attendance.facePeople(facts, everywhere = true).map { it.employee })
     }

@@ -420,7 +420,7 @@ class CallBudgetTest {
         )
         val fingerprint = AppSettings.DEFAULTS.with(AppSettings.OWN_REQUEST_FINGERPRINT, true)!!
         shown = true
-        compose.setContent { ErpTheme(Palettes.LIGHT) { AttendanceScreen(OwnFacts("EMP-A", listOf(site), emptyList(), user = ME), actions, onLeave = {}, draft = AttendanceDraft(), settings = fingerprint) } }
+        compose.setContent { ErpTheme(Palettes.LIGHT) { AttendanceScreen(OwnFacts("EMP-A", listOf(site), emptyList(), user = ME, online = true), actions, onLeave = {}, draft = AttendanceDraft(), settings = fingerprint) } }
         val calls = step {
             row("Take a selfie and check in, with your fingerprint")
             try {

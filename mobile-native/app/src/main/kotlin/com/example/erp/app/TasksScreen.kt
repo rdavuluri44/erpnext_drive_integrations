@@ -43,7 +43,6 @@ import androidx.compose.ui.unit.dp
 import com.example.erp.core.AppSettings
 import com.example.erp.core.DayWords
 import com.example.erp.core.FinishedPage
-import com.example.erp.core.Recovery
 import com.example.erp.core.Format
 import com.example.erp.core.NO_ANSWER
 import com.example.erp.core.NewTask
@@ -61,6 +60,7 @@ import com.example.erp.core.Pending
 import com.example.erp.core.Tasks
 import com.example.erp.core.TeamTask
 import com.example.erp.core.Tone
+import com.example.erp.core.Why
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -557,7 +557,7 @@ private fun FinishedList(
             // b42: a reading lost to the connection is read again by itself, with the quiet "Try again"; a refusal keeps its own.
             if (why.second) {
                 AutoRecover(true, onMore)
-                Notice(StatusKind.NONE, "${why.first} ${Recovery.BY_ITSELF}")
+                Notice(StatusKind.NONE, "${why.first} ${byItselfNow(if (why.first == Tasks.NO_CONNECTION) Why.NO_CONNECTION else Why.SERVER_FAILED)}")
                 QuietRetry(onMore)
             } else {
                 Notice(StatusKind.NONE, why.first)

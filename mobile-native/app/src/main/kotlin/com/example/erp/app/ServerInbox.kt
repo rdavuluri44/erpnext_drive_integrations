@@ -85,7 +85,6 @@ import com.example.erp.core.OtherApprovals
 import com.example.erp.core.Outcome
 import com.example.erp.core.PendingTeamRequest
 import com.example.erp.core.PhonePending
-import com.example.erp.core.Recovery
 import com.example.erp.core.RefusalCodes
 import com.example.erp.core.Reply
 import com.example.erp.core.Said
@@ -692,7 +691,7 @@ fun ServerInboxScreen(
             when {
                 !loaded -> Status(StatusKind.WAIT, "Reading what waits for you.")
                 items == null -> {
-                    Notice(StatusKind.NONE, "No connection, or no answer came. Nothing could be read. ${Recovery.BY_ITSELF}")
+                    Notice(StatusKind.NONE, "No connection, or no answer came. Nothing could be read. ${byItselfNow()}")
                     QuietRetry { loaded = false; version++ }
                 }
                 nothing && later.isEmpty() && doneToday.isEmpty() -> AllDone(asOf)
@@ -740,7 +739,7 @@ fun ServerInboxScreen(
             // b120: not without a connection (the kept copy, or the list as last read): the line on top says it already.
             if (loaded && items != null && pending == null && listAsOf == null && !stale) Notice(StatusKind.NONE, "Which approvals were sent from your computer could not be read. Each one still waits here.")
             if (loaded && hrFailed) {
-                Notice(StatusKind.NONE, "Check-ins waiting for HR could not be read. ${Recovery.BY_ITSELF}")
+                Notice(StatusKind.NONE, "Check-ins waiting for HR could not be read. ${byItselfNow()}")
                 QuietRetry { loaded = false; version++ }
             }
             // S4 (T10): `team_requests` came full: more may wait.
@@ -1139,7 +1138,7 @@ private fun ItemView(
             !pageLoaded -> Status(StatusKind.WAIT, "Reading the entry.")
             entry == null -> {
                 AutoRecover(true) { pageVersion++ }
-                Notice(StatusKind.NONE, "This could not be read: no connection, or it no longer waits for you. ${Recovery.BY_ITSELF}")
+                Notice(StatusKind.NONE, "This could not be read: no connection, or it no longer waits for you. ${byItselfNow()}")
                 QuietRetry { pageVersion++ }
             }
             else -> KeptCopy(asOf, {

@@ -137,11 +137,15 @@ class ExceptionsScreenTest {
         else -> Reply.Answer(404, fields = mapOf("code" to "not_found"))
     }
 
+    /** Set: every exception's page is answered with this. */
+    @Volatile
+    private var detailReply: Reply? = null
+
     private val reader = Transport { method, args, id ->
         read += Call(method, args, id)
         when (method) {
             Exceptions.LIST -> listReply ?: Reply.Answer(200, fields = mapOf("value" to rows))
-            Exceptions.DETAIL -> detail(args["name"]).also { pageGate?.await(20, java.util.concurrent.TimeUnit.SECONDS) }
+            Exceptions.DETAIL -> (detailReply ?: detail(args["name"])).also { pageGate?.await(20, java.util.concurrent.TimeUnit.SECONDS) }
             else -> Reply.Answer(404)
         }
     }
@@ -398,6 +402,20 @@ class ExceptionsScreenTest {
         // The exception is read again after the save.
         compose.waitUntil(WAIT_MS) { read.count { it.method == Exceptions.DETAIL } >= 2 }
         assertTrue(ExceptionIds.isEmpty())
+    }
+
+    /** The review was saved, then the page was asked to wait: "Didn't work." would be taken for the review. */
+    @Test
+    fun aPageThatMustWaitNeverReadsAsAFailedReview() {
+        show(open = "FAX-1")
+        tap("Phone or app problem")
+        shown(Exceptions.FOLLOW_UP)
+        detailReply = Reply.Answer(429)
+        tap("Save - with your fingerprint")
+        waitSent(1)
+        shown("Saved. It stays open until someone writes what was done.")
+        shown("Please try again later.")
+        absent("Didn't work.")
     }
 
     /** P316 (designer's X2): a cause is a card read out as chosen; "More details" opens and closes; the bar's button only after the cause. */
