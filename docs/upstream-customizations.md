@@ -1169,6 +1169,7 @@ Made against: v16.60.2 (`2df0425`).
 
 - **What:** Sales Order, Purchase Order, Sales Invoice, Purchase Invoice, Payment Entry, Purchase Receipt, Delivery Note, their lines, Payment Entry Reference and
   GL Entry are read by SQL with the field names of `outside_access/rules.py`; whose project a line has: its own, else that of the record.
+- **Relies on:** `accounts_controller.get_gl_dict` giving a ledger line the project of the record unless the line has its own; so a voucher with anything of another project is left out of the ledger as a whole.
 - **Upgrade:** **re-check** (a renamed field is loud, a new way to hold pay in one of these is silent). Read what is new in these kinds before adding a field.
 - **Tests:** `tests/test_outside_access.py` with `OUTSIDE_APPS` compares every field with the sources (ERPNext 16.62.0).
 

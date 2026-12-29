@@ -35,6 +35,7 @@ HELD, COOKIE = 'outside-sign-in', '__Secure-cloud_outside_check'
 HEADER = 'X-Outside-Proof'
 START = '/outside-start'
 SCRIPT = '/assets/erpnext_drive_integrations/outside-key.js?v=20261229'
+STILL = '/api/method/' + guards.API + 'still'      # the page asks it by itself, so it keeps no session awake
 SLACK = 60                      # seconds a signed call may be old or early
 OFFICE = 'office:'              # before the public key in a session's `bound`: a computer of ours
 SIGNS, LENGTH = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', 10       # of a code; none that looks like another
@@ -255,7 +256,7 @@ def signed(record, path):
         return 'outside_other_browser'
     if not frappe.cache.set(frappe.cache.make_key(f'p415:call:{_hash(bound)[:16]}:{word}'), 1, ex=4 * SLACK, nx=True):
         return 'outside_closed'
-    if office:
+    if office and path != STILL:
         _busy(record['hash'])
     return None
 

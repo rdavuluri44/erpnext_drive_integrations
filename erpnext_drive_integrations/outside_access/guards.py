@@ -16,7 +16,7 @@ import frappe
 from erpnext_drive_integrations.outside_access import readers, rules, texts
 
 API = 'erpnext_drive_integrations.outside_access.api.'
-CALLS = frozenset(API + name for name in ('mine', 'records', 'totals', 'record', 'ledger', 'attachment', 'notes', 'note_keep', 'note_drop'))
+CALLS = frozenset(API + name for name in ('mine', 'still', 'records', 'totals', 'record', 'ledger', 'attachment', 'notes', 'note_keep', 'note_drop'))
 READ = '/outside-read'           # their one page (www/outside_read.py); it knows nothing, all it shows comes through CALLS
 PAGES = frozenset({'/login', '/signed-out', READ})
 HOMES = frozenset({'/', '/place_holder'})        # where a browser of ours, or a typed address, starts

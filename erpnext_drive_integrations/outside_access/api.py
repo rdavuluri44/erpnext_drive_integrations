@@ -1,6 +1,6 @@
 """The calls of the outside access (P409).
 
-For the outside reader, and the only ones open to such an account (guards.CALLS): `mine`, `records`, `totals`, `record`, `ledger`,
+For the outside reader, and the only ones open to such an account (guards.CALLS): `mine`, `still`, `records`, `totals`, `record`, `ledger`,
 `attachment`, and for their own notes `notes`, `note_keep`, `note_drop`. No call gives a file, a print or a table (owner, 29 December 2026). Each takes the access from the session, never from the caller, and writes down what was opened.
 For the company: `ask`, `question`, `withdraw`, `stop`, `invite_again`, `release`, `cases`.
 A yes is given on the key phone with its signature, never here: `question` only draws the code the phone scans (custom_hr/computer_changes.py).
@@ -45,7 +45,7 @@ def _most():
 def _number(value, least, most):
     try:
         value = int(value or 0)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise rules.Refused('outside_closed') from None
     if not least <= value <= most:
         raise rules.Refused('outside_closed')
@@ -61,6 +61,12 @@ def mine():
     return {'person': mine['user'], 'ends': mine['ends'], 'last_day': str(frappe.db.get_value(rules.CASE, mine['case'], 'last_day')), 'projects': projects,
             'kinds': kinds, 'lists': rules.doctypes(kinds), 'rows': _most(), 'ask': ownership.full_name(asked),
             'idle': readers.setting('outside_idle_minutes') if mine.get('office') else 0}
+
+
+@frappe.whitelist(methods=['POST'])
+def still():
+    """The page asks once a minute whether it may still show what it shows; after a stop or an end the door refuses it."""
+    return {'ends': guards.here()['ends']}
 
 
 @frappe.whitelist(methods=['POST'])
@@ -115,7 +121,7 @@ def attachment(doctype=None, name=None, file=None, page=0):
 
     def work():
         seen = reading.record(doctype, name, projects, kinds)
-        if file not in {each['file'] for each in reading.attachments(doctype, seen)}:
+        if not isinstance(file, str) or file not in {each['file'] for each in reading.attachments(doctype, seen)}:
             raise rules.Refused('outside_closed')
         doc = frappe.get_doc('File', file)
         data = pages.read(doc.get_full_path(), (frappe.get_site_path('private', 'files'), frappe.get_site_path('public', 'files')))

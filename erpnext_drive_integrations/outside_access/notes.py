@@ -1,19 +1,33 @@
 """The own notes of an outside reader (P414): short texts about a record or a list they read (owner, 29 December 2026: "they can see and analyze and make a notes").
 
 Only the person who wrote them reads, changes and deletes them, through our calls; no role has a right on them, an administrator's neither, and what is written is not in the record of
-what was opened. They stay after the end: an auditor whose access starts again finds them. There is no way to take them out as a file. Not closed: whoever has the
-server itself, or Frappe's own Administrator, can read the table. Written with AI assistance (Claude).
+what was opened. They stay after the end: an auditor whose access starts again finds them. There is no way to take them out as a file. The words are encrypted with the site's own key
+(Frappe's encryption_key), so a right somebody adds, a report on the table or a copy of the database alone shows none. Not closed: whoever has the server itself. Written with AI assistance (Claude).
 """
 import frappe
 
-from erpnext_drive_integrations.outside_access import readers, reading, rules
+from erpnext_drive_integrations.outside_access import readers, reading, rules, texts
 
 FIELDS = ('name', 'about', 'record', 'text', 'at')
 
 
+def _hide(text):
+    from frappe.utils.password import encrypt
+    return encrypt(text)
+
+
+def _show(kept):
+    from frappe.utils.password import decrypt
+    try:
+        return decrypt(kept)
+    except Exception:  # noqa: BLE001 - written with another key of the site
+        frappe.clear_messages()
+        return texts.text('note_unread')
+
+
 def of(user):
     """Their notes, the newest first; of an earlier access too."""
-    return [dict(row) for row in frappe.db.sql(f"SELECT {', '.join(f'`{field}`' for field in FIELDS)} FROM `tab{rules.NOTE}` WHERE `user`=%s ORDER BY `at` DESC, `name` LIMIT {rules.MOST_NOTES}",
+    return [{**row, 'text': _show(row['text'])} for row in frappe.db.sql(f"SELECT {', '.join(f'`{field}`' for field in FIELDS)} FROM `tab{rules.NOTE}` WHERE `user`=%s ORDER BY `at` DESC, `name` LIMIT {rules.MOST_NOTES}",
                                                (user,), as_dict=True)]
 
 
@@ -35,7 +49,7 @@ def _own(user, name):
 def keep(mine, projects, kinds, text, name=None, about=None, record=None):
     text = _text(text)
     if name:
-        frappe.db.set_value(rules.NOTE, _own(mine['user'], name), {'text': text, 'at': readers.clock()}, update_modified=False)
+        frappe.db.set_value(rules.NOTE, _own(mine['user'], name), {'text': _hide(text), 'at': readers.clock()}, update_modified=False)
         return name
     # Only about what this person may see, or a note would tell whether a record exists.
     if about == 'GL Entry':
@@ -49,7 +63,7 @@ def keep(mine, projects, kinds, text, name=None, about=None, record=None):
     frappe.db.sql(f'SELECT `name` FROM `tab{rules.PERSON}` WHERE `parent`=%s AND `user`=%s FOR UPDATE', (mine['case'], mine['user']))
     if frappe.db.count(rules.NOTE, {'user': mine['user']}) >= rules.MOST_NOTES:
         raise rules.Refused('too_many_notes')
-    doc = frappe.get_doc({'doctype': rules.NOTE, 'user': mine['user'], 'access': mine['case'], 'about': about, 'record': record or None, 'text': text, 'at': readers.clock()})
+    doc = frappe.get_doc({'doctype': rules.NOTE, 'user': mine['user'], 'access': mine['case'], 'about': about, 'record': record or None, 'text': _hide(text), 'at': readers.clock()})
     doc.flags.outside_access = True
     doc.insert(ignore_permissions=True)
     return doc.name

@@ -52,7 +52,7 @@ name in the staff record, and linking an account to it. Any other name is refuse
 administrator how many accounts have no staff record, by kind and without names; `link_missing` counts those whose address stands in a staff record that
 does not name the account. It has no screen yet.
 
-**How it is closed.** Nothing is forbidden by a list. What is open is a list: nine calls (six to read, three for their own notes), their one page, seven kinds of records, and named fields of them. Everything
+**How it is closed.** Nothing is forbidden by a list. What is open is a list: ten calls (seven to read, three for their own notes), their one page, seven kinds of records, and named fields of them. Everything
 else is refused, also what a later app brings.
 
 - **At the door**, after every way of signing somebody in: any other address is refused, for reading and for writing. That covers saving,
@@ -137,16 +137,18 @@ no longer works, and asks. A helper program of a computer of ours that was taken
 **The page** (`/outside-read`, P414):
 
 - **Totals** of a list add up the lines this person may see, by party, month, status or project, and never mix currencies. Cancelled records are left out. A click on a total shows its records.
-- **The ledger** is filtered, sorted and added up in the page. Journal entries are not shown, and the page says that the totals leave them out.
+- **The ledger** is filtered, sorted and added up in the page. Journal entries are not shown. Neither is a record that also names a project outside the access, nor a payment that also pays such a record: ERPNext writes
+  the whole sum on the line of the customer, the taxes and the bank, under the project of the record. The page says that the totals leave them out.
 - **The mail address and the time** lie faint over the whole page, as for the staff, and are drawn into every page of a file. They cannot be switched off for people from outside.
-- **Nothing that was read is kept in the browser:** no storage, no cache. At the end of the access, after a sign-out and on our computers after `outside_idle_minutes` without use, the screen is emptied.
+- **Nothing that was read is kept in the browser:** no storage, no cache. At the end of the access, after a sign-out and on our computers after `outside_idle_minutes` without use, the screen is emptied. The page asks once a minute whether the access still runs, so a stop
+  reaches it too; on our computers that question keeps nobody signed in.
 - **Notes** hang on a record, a list or the ledger: 500 for a person, 2,000 letters each (both fixed: they protect the server). The person changes and deletes them. They come back with a later
   access of the same person. The page says that they cannot be saved as a file. Nobody of the company has a call or a right to read them.
 - **No print, no file:** the server has no call that gives one. The page is also sandboxed (no download starts, a script cannot print), hidden on paper, and keeps the shortcuts, the menu of a picture and copying away.
 
 **What the page does not close:** what is shown has reached the browser. It can be photographed or written down by hand, and on their own laptop somebody who knows a browser's tools can take the text of
-what they opened out of it. The page's locks stop the ordinary ways; the limits are what the server gives, the name on the screen, and the record of what was opened. Notes lie readable in the
-database: whoever has the server, or Frappe's own `Administrator`, can read them.
+what they opened out of it. The page's locks stop the ordinary ways; the limits are what the server gives, the name on the screen, and the record of what was opened. The words of a note are encrypted with the
+site's own key: a right that somebody adds, a report on the table or a copy of the database alone shows none. Whoever has the server itself can read them. If the site loses that key, the notes are lost.
 
 ## 3. Code
 
@@ -161,7 +163,7 @@ database: whoever has the server, or Frappe's own `Administrator`, can read them
 | Their page | `www/outside_read`, `public/outside-read.js`; the name and time over it is the Desk's own code, taken from `www/place_holder.html`. `/` and `/place_holder` lead there (`guards.HOMES`) |
 | Their notes | `outside_access/notes.py`, the record `Outside Access Note` |
 | Asking, approving, stopping, the jobs, Monday's lines | `outside_access/service.py` |
-| The calls | `outside_access/api.py`. For the outside person: `mine`, `records`, `totals`, `record`, `ledger`, `attachment`, `notes`, `note_keep`, `note_drop`. For the company: `ask`, `question` (the code for the key phone), `withdraw`, `stop` (also a no), `invite_again`, `release`, `cases`, `accounts` |
+| The calls | `outside_access/api.py`. For the outside person: `mine`, `still`, `records`, `totals`, `record`, `ledger`, `attachment`, `notes`, `note_keep`, `note_drop`. For the company: `ask`, `question` (the code for the key phone), `withdraw`, `stop` (also a no), `invite_again`, `release`, `cases`, `accounts` |
 | The yes on the key phone | `custom_hr/computer_changes.py`; a head of a department can use it for this one question only |
 | Where the door is called | `custom_hr/administrators.py`, `check_request`: the last check of who is calling. It changes nothing for the phone app, so the app's contract number does not count it |
 | Names of accounts | `custom_hr/account_names.py`; the name on the screen: `portal/web_app.py` |
@@ -195,11 +197,11 @@ writes them; no form, import or call changes or deletes one.
 | `outside_link_over` | the mail's link was used, is too old, or a newer one was sent |
 | `outside_other_browser` | not the browser that opened the mail's link first, or its data was cleared |
 | `outside_time` | the signed call is older or newer than a minute; the answer carries the server's time and the page sends it once more by itself |
-| `outside_start`, `outside_continue`, `outside_use_chrome`, `outside_failed` | not refusals: the places of the words on the page behind the mail's link |
+| `outside_start`, `outside_continue`, `outside_use_chrome`, `outside_failed`, `outside_code_ask` | not refusals: the places of the words on the page behind the mail's link and on the one of our computers |
 | `outside_device` | the sign-in came from a phone, a thin client or our Windows client (`portal/sso.py`) |
 | `outside_account_fixed` | the account was to be changed into something else |
 | `too_many_rows` | the limit of a report |
-| `note_empty`, `note_too_long`, `too_many_notes` | a note without words, over 2,000 letters, or the 501st |
+| `note_empty`, `note_too_long`, `too_many_notes`, `note_unread` | a note without words, over 2,000 letters, or the 501st; written with another key of the site |
 | `read_ask`, `read_notes_stay`, `read_until`, `read_nothing`, `read_part`, `read_ledger`, `read_drop` | not refusals: words on their page |
 | `file_not_here`, `file_not_shown` | the attachment is not stored here; it cannot be made into a picture |
 | `no_head`, `head_only`, `head_changed`, `another_administrator`, `administrator_only`, `answered_already` | who may answer, and once |

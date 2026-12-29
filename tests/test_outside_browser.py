@@ -197,6 +197,8 @@ class EveryCall(Case):
         with mock.patch.object(access.FRAPPE.cache, 'set_value') as kept:
             self.assertEqual(self.call(self.mine), 'outside_other_browser')
             kept.assert_not_called()                # a refused call keeps nothing open
+            self.assertIsNone(self.call(here, path=self.browser.STILL))
+            kept.assert_not_called()                # nor does the page's own question, once a minute
             self.assertIsNone(self.call(here))
         self.assertEqual((kept.call_args.args[0], kept.call_args.kwargs['expires_in_sec']), (self.browser._idle('h1'), 900))
         access.FRAPPE.cache.delete_value(self.browser._idle('h1'))              # as after 15 minutes

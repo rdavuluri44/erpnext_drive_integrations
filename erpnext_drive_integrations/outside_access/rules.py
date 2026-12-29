@@ -40,6 +40,7 @@ KINDS = ('orders', 'invoices', 'payments', 'receipts', 'ledger')
 # The lines of the ledger that are shown: of these vouchers, and of a payment only one to or from a customer or a supplier. A journal
 # entry may be pay, typed by hand, with nothing in it that says so: none is shown.
 LEDGER_VOUCHERS = ('Sales Invoice', 'Purchase Invoice', 'Purchase Receipt', 'Delivery Note', 'Stock Entry', 'Payment Entry')
+LEDGER_ROWS = {**{name: spec['rows'] for name, spec in TYPES.items()}, 'Stock Entry': 'Stock Entry Detail'}
 LEDGER_PARTIES = ('', 'Customer', 'Supplier')
 LEDGER = ('posting_date', 'account', 'party_type', 'party', 'debit', 'credit', 'voucher_type', 'voucher_no', 'project')
 PAGE = 50                       # records in one page of a list

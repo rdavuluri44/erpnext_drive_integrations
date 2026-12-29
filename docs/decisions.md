@@ -18550,9 +18550,12 @@ AI-assisted by Claude Code.
   printed, they ask. for now, the asking is offline"). **Replaces** the owner's words of 28 December 2026, "can print /export reports with a safe limit": the call for prints and tables and its setting
   (20 a day) are taken out, not only set to 0, so nothing is left that a later change could open again. Attachments stay pictures.
 - **Totals lead to their records.** They add up only lines the person may see, and are asked of the server; the ledger is added up in the page. Alternative: ERPNext's own reports; they do not keep to a project.
+- **The ledger leaves out a record that also names another project,** with all its lines (design): ERPNext books the whole sum of the customer's line under the record's project, and that would tell of the other one. Alternative:
+  only the lines for the party, taxes and bank; then the sums of the ledger would not balance and nobody could say why.
 - **The name and time lie over every page** with the same code as for the staff, and are always on for them. Alternative: a second drawing of our own, which would drift from the first.
 - **The page is locked twice:** the server gives no file, print or table; the page's policy starts no download and lets no script print. **Not closed:** a photo, and the tools of a browser on their own laptop. The guide says so.
-- **Notes: only the person reads them, and they stay after the end** (proposal, open for the owner: who else may read them, and how long they are kept). Built the closed way, because opening is easy later and closing is not.
+- **Notes: only the person reads them, and they stay after the end** (proposal, open for the owner: who else may read them, and how long they are kept). Built the closed way, because opening is easy later and closing is not; the words are encrypted
+  with the site's key, so no added right and no report shows them.
   Alternatives: the head of the department reads them (an auditor would then write nothing), or deleting them with the access (lost when it is prolonged).
 - **Where:** guide `docs/guides/outside-access.md` (the page); code `outside_access/reading.py`, `outside_access/notes.py`, `outside_access/guards.py`, `www/outside_read`, `public/outside-read.js`; tests `tests/test_outside_access.py`,
   `tests/test_outside_page.py`; SOP `docs/sop/outside-access.md`. AI-assisted by Claude Code.

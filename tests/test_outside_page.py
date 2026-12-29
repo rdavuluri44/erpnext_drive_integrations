@@ -84,6 +84,8 @@ class InABrowser(unittest.TestCase):
     def answer(self, name, body):
         if name == 'mine':
             return {'person': WHO, 'ends': self.ends, 'last_day': '2030-01-20', 'projects': ['A'], 'kinds': ['invoices', 'ledger'], 'lists': ['Sales Invoice'], 'rows': 1000, 'ask': 'Asha Rao', 'idle': self.idle}
+        if name == 'still':
+            return {'ends': self.ends}
         if name == 'records':
             rows = [{'name': 'SI-1', 'docstatus': 1, 'posting_date': '2029-12-01', 'customer': 'C1', 'customer_name': 'First & Co', 'status': 'Paid'}]
             return {'total': 1, 'items': rows}
@@ -233,6 +235,14 @@ class InABrowser(unittest.TestCase):
         self.assertNotIn('SI-1', page.inner_text('body'))
         self.assertNotIn('First & Co', page.inner_text('body'))
 
+    def test_a_stop_reaches_a_page_nobody_touches(self):
+        page = self.open()
+        self.code = 'outside_ended'
+        page.clock.run_for(80000)
+        page.wait_for_selector('text=Your access has ended.')
+        self.assertEqual(self.asked[-1][0], 'still')
+        self.assertNotIn('SI-1', page.inner_text('body'))
+
     def test_the_end_comes_by_itself(self):
         self.ends = NOW + 60
         page = self.open()
@@ -246,7 +256,7 @@ class InABrowser(unittest.TestCase):
         page.clock.run_for(4 * 60000)
         page.mouse.wheel(0, 10)
         page.clock.run_for(4 * 60000)
-        self.assertEqual(self.asked[-1][0], 'mine', 'somebody who only scrolls stays signed in')
+        self.assertEqual([each[0] for each in self.asked].count('mine'), 2, 'somebody who only scrolls stays signed in')
         with page.expect_navigation():
             page.clock.run_for(2 * 60000)
         gone = [each[0] for each in self.asked]

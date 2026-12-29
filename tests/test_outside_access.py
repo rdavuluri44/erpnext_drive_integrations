@@ -292,9 +292,18 @@ def make_frappe():
     frappe.utils.get_system_timezone = lambda: ZONE
     frappe.utils.formatdate = str
     frappe.utils.get_datetime = lambda value: datetime.fromisoformat(str(value))
+    password = types.ModuleType('frappe.utils.password')
+    password.encrypt = lambda text: 'locked:' + text[::-1]
+
+    def decrypt(kept):
+        if not kept.startswith('locked:'):
+            raise ValueError('another key')
+        return kept[7:][::-1]
+    password.decrypt = decrypt
+    frappe.clear_messages = lambda: None
     model, document = types.ModuleType('frappe.model'), types.ModuleType('frappe.model.document')
     document.Document = object
-    return frappe, {'frappe': frappe, 'frappe.utils': frappe.utils, 'frappe.model': model, 'frappe.model.document': document, 'frappe.rate_limiter': limiter}
+    return frappe, {'frappe': frappe, 'frappe.utils': frappe.utils, 'frappe.utils.password': password, 'frappe.model': model, 'frappe.model.document': document, 'frappe.rate_limiter': limiter}
 
 
 SETTINGS = {'outside_days': 30, 'outside_days_most': 90, 'outside_session_hours': 8, 'outside_idle_minutes': 15, 'outside_report_rows': 1000}
@@ -544,7 +553,7 @@ class Asking(Base):
         self.as_(HEAD)
         self.api.question(name)
         code = self.codes[-1]
-        self.assertEqual(code.new_value, f'Audit firm\n{MEENA}\nA\nSales Order, Purchase Order, Sales Invoice, Purchase Invoice, Payment Entry, Purchase Receipt, Delivery Note\n2030-01-05 - 2030-01-20')
+        self.assertEqual(code.new_value, f'Audit firm\n{MEENA}\nA\nSales Order, Purchase Order, Sales Invoice, Purchase Invoice, Payment Entry, Purchase Receipt, Delivery Note\nOwn laptop\n2030-01-05 - 2030-01-20')
         self.assertEqual(self.service.about(code), ('Outside Access', '', None))
         for field, other in (('new_value', code.new_value.replace('Sales Order, ', '')), ('reason', 'something else'), ('setting_key', 'n999')):
             wrong = types.SimpleNamespace(**{**vars(code), field: other})
@@ -674,7 +683,7 @@ class Door(Base):
         self.during()
 
     def test_only_our_calls_open_and_only_as_a_post(self):
-        for name in ('mine', 'records', 'totals', 'record', 'ledger', 'attachment', 'notes', 'note_keep', 'note_drop'):
+        for name in ('mine', 'still', 'records', 'totals', 'record', 'ledger', 'attachment', 'notes', 'note_keep', 'note_drop'):
             path = '/api/method/' + self.guards.API + name
             self.door(path)
             self.refused('outside_closed', self.door, path, 'GET')
@@ -941,6 +950,8 @@ class Records(Base):
             if spec['rows']:
                 DB.make(spec['rows'], ['project', *spec['line']])
         DB.make('GL Entry', [*self.rules.LEDGER, 'is_cancelled'])
+        DB.make('Stock Entry', ['project'])
+        DB.make('Stock Entry Detail', ['project'])
         DB.make('Payment Entry Reference', ['reference_doctype', 'reference_name', 'allocated_amount'])
         invoice = lambda name, project, *lines, **more: (
             DB.put('Sales Invoice', **{'name': name, 'project': project, 'docstatus': 1, 'posting_date': '2029-12-01', 'customer_name': 'Customer ' + name, 'grand_total': 100 * len(lines), **more}),
@@ -1026,13 +1037,56 @@ class Reading(Records):
 
     def test_the_ledger(self):
         found = self.call('ledger')
-        self.assertEqual([(row['account'], row['project']) for row in found['items']], [('g4', 'A'), ('g1', 'A')])
-        self.assertEqual((found['debit'], found['credit']), (10, 4))
+        self.assertEqual([(row['account'], row['project']) for row in found['items']], [('g1', 'A')], 'PE-A pays an invoice of B too')
+        self.assertEqual((found['debit'], found['credit']), (10, 0))
         self.refused('outside_closed', self.call, 'ledger', project='B')
         self.assertEqual(self.call('ledger', first='2030-01-01')['total'], 0)
         self.refused('days_wrong', self.call, 'ledger', first="2030' OR 1=1")
         self.settings['outside_report_rows'] = 1
         self.refused('too_many_rows', self.call, 'ledger')
+
+    def test_a_voucher_that_names_another_project_too_is_not_in_the_ledger(self):
+        """The line of the party carries the record's project and the sum of everything in it (ERPNext, get_gl_dict)."""
+        def voucher(kind, name, project, *lines, rows, party=''):
+            DB.put(kind, name=name, project=project, docstatus=1, posting_date='2029-12-01', party_type=party)
+            for i, each in enumerate(lines):
+                DB.put(rows, name=f'{name}-{i}', parent=name, parenttype=kind, idx=i, project=each)
+            DB.put('GL Entry', name=name, posting_date='2029-12-01', account=name, debit=1, credit=0, voucher_type=kind, voucher_no=name, project='A', party_type=party, is_cancelled=0)
+        item = lambda name, project, *lines: voucher('Sales Invoice', name, project, *lines, rows='Sales Invoice Item')
+        item('ok', 'A', 'A', None)
+        item('mix-line', 'A', 'A', 'B')
+        item('mix-none', None, 'A', None)
+        item('mix-head', 'B', 'A')
+        item('mix-tax', 'A', 'A')
+        DB.put('Sales Taxes and Charges', name='tx', parent='mix-tax', parenttype='Sales Invoice', project='B')
+        voucher('Stock Entry', 'ok-stock', 'A', 'A', rows='Stock Entry Detail')
+        voucher('Stock Entry', 'mix-stock', 'A', 'A', 'B', rows='Stock Entry Detail')
+        for name, *about in (('ok-pay', ('Sales Invoice', 'ok')), ('mix-pay', ('Sales Invoice', 'ok'), ('Sales Invoice', 'SI-B')), ('mix-pay-line', ('Sales Invoice', 'mix-line')), ('mix-pay-other', ('Journal Entry', 'JV-1'))):
+            voucher('Payment Entry', name, 'A', rows='', party='Customer')
+            for i, (kind, record) in enumerate(about):
+                DB.put('Payment Entry Reference', name=f'{name}-{i}', parent=name, parenttype='Payment Entry', idx=i, reference_doctype=kind, reference_name=record)
+        voucher('Payment Entry', 'mix-pay-cost', 'A', rows='', party='Supplier')
+        DB.put('Payment Entry Deduction', name='dd', parent='mix-pay-cost', parenttype='Payment Entry', project='B')
+        DB.commit()
+        shown = {row['account'] for row in self.call('ledger')['items']}
+        self.assertEqual(shown, {'g1', 'ok', 'ok-stock', 'ok-pay'})
+        self.assertEqual({row['account'] for row in self.call('ledger', project='A')['items']}, shown)
+        for name, kind in (('ok', 'Sales Invoice'), ('mix-line', 'Sales Invoice'), ('mix-none', 'Sales Invoice'), ('mix-head', 'Sales Invoice'), ('mix-tax', 'Sales Invoice'), ('ok-pay', 'Payment Entry'),
+                           ('mix-pay', 'Payment Entry'), ('mix-pay-line', 'Payment Entry'), ('mix-pay-other', 'Payment Entry'), ('mix-pay-cost', 'Payment Entry')):
+            self.assertEqual(self.call('record', doctype=kind, name=name)['whole'], name in shown, f'{name}: the record says the same')
+
+    def test_a_voucher_of_two_projects_that_are_both_open_is_shown(self):
+        self.as_(HER)
+        self.let_in(people=(LEELA,), projects=('A', 'B'), kinds=('ledger',), first='2030-01-06')
+        self.during()
+        self.door('/api/method/' + self.guards.API + 'ledger', user=LEELA)
+        shown = {row['account'] for row in self.api.ledger()['items']}
+        self.assertEqual(shown, {'g1', 'g2', 'g4'}, 'the payment too: whether invoices are open does not count, only their projects')
+        self.assertEqual({row['account'] for row in self.api.ledger(project='B')['items']}, {'g2'})
+
+    def test_strange_values_are_a_refusal(self):
+        for start in (float('inf'), float('nan'), 1e30, -1, 'x', [1]):
+            self.refused('outside_closed', self.call, 'records', doctype='Sales Invoice', start=start)
 
     def test_a_list_is_sorted_by_named_fields_only(self):
         order = lambda **values: [row['name'] for row in self.call('records', doctype='Sales Invoice', **values)['items']]
@@ -1136,7 +1190,12 @@ class Notes(Records):
         kept = {row['name']: row for row in self.call('notes')['items']}
         self.assertEqual((len(kept), kept[first]['text'], kept[first]['record']), (3, 'Ask for the contract.\nPage 2', 'SI-A'))
         self.call('note_keep', name=first, text='Done')
-        self.assertEqual(DB.get_value('Outside Access Note', first, 'text'), 'Done')
+        kept = DB.get_value('Outside Access Note', first, 'text')
+        self.assertTrue(kept.startswith('locked:'), 'a right somebody adds, or a report on the table, shows no words')
+        self.assertNotIn('Done', kept)
+        self.assertEqual({row['name']: row['text'] for row in self.call('notes')['items']}[first], 'Done')
+        DB.set_value('Outside Access Note', first, 'text', 'of another key')
+        self.assertIn("This note can't be shown.", [row['text'] for row in self.call('notes')['items']])
         self.as_(HER)
         self.let_in(people=(LEELA,), first='2030-01-06')
         self.during()
@@ -1193,7 +1252,7 @@ class Attachments(Records):
         self.assertEqual([each['file'] for each in self.call('record', doctype='Sales Invoice', name='SI-A')['attachments']], ['f1', 'f6'])
         self.assertEqual(self.call('record', doctype='Sales Invoice', name='SI-MIX')['attachments'], [])
         self.assertNotIn('/files/', json.dumps(self.call('record', doctype='Sales Invoice', name='SI-A')))
-        for name, file in (('SI-A', 'f2'), ('SI-A', 'f4'), ('SI-A', 'f5'), ('SI-MIX', 'f3'), ('SI-B', 'f2'), ('SI-A', None)):
+        for name, file in (('SI-A', ['f1']), ('SI-A', {}), ('SI-A', 'f2'), ('SI-A', 'f4'), ('SI-A', 'f5'), ('SI-MIX', 'f3'), ('SI-B', 'f2'), ('SI-A', None)):
             self.refused('outside_closed', self.call, 'attachment', doctype='Sales Invoice', name=name, file=file)
 
     def test_whole_means_that_nothing_of_it_belongs_elsewhere(self):
@@ -1462,6 +1521,7 @@ class Ending(Base):
         self.assertEqual((row['browser_key'], row['link'], row['code']), (None, None, None))
 
     def test_a_new_link_closes_the_old_browser_also_when_the_signin_service_is_away(self):
+        self.service.invite(FRAPPE.get_doc('Outside Access', self.name))
         DB.set_value('Outside Access Browser', self.browser._row({'user': MEENA})['name'], 'browser_key', 'the lost laptop')
         DB.commit()
         self.signin.no = MEENA
@@ -1470,6 +1530,7 @@ class Ending(Base):
         self.nothing_counts()
 
     def test_a_new_link_whose_mail_fails_brings_nothing_old_back(self):
+        self.service.invite(FRAPPE.get_doc('Outside Access', self.name))
         DB.set_value('Outside Access Browser', self.browser._row({'user': MEENA})['name'], 'browser_key', 'the lost laptop')
         DB.commit()
         for commits in (True, False):
@@ -1494,6 +1555,7 @@ class Ending(Base):
         self.let_in(people=people, first='2030-01-10', reads_on=reads_on)
         self.as_('Administrator')
         self.service.tick()
+        self.assertEqual(LOGGED, [], 'nobody is left without a link or a code')
         said, = MAILS
         return self.codes[-1].new_value, said['message']
 
@@ -1530,6 +1592,7 @@ class Ending(Base):
         self.as_('Administrator')
         self.service.tick()
         self.service.tick()
+        self.assertEqual(LOGGED, [])
         said, = MAILS
         self.assertEqual((said['reference_name'], 'outside-start' in said['message'], bool(re.search(self.CODE, said['message']))), (name, False, True))
         self.assertEqual(self.browser._row({'user': MEENA})['browser_key'], 'her laptop')
@@ -1544,6 +1607,15 @@ class Ending(Base):
         self.assertEqual((MAILS, self.signin.people[MEENA]['active'], self.alerts), ([], True, ['outside-signin-changed']))
         self.service.compare()
         self.assertEqual(len(self.alerts), 1, 'nothing differs any more')
+
+
+class Words(Base):
+    def test_every_text_can_be_filled_in(self):
+        """Also one with a place named like the function's own parameter: the mail with the {code} was never sent for that reason."""
+        for name, words in self.texts.TEXTS.items():
+            places = set(re.findall(r'{(\w+)}', words))
+            said = self.texts.text(name, **{place: 'x' for place in places})
+            self.assertNotIn('{', said, name)
 
 
 class Hooks(unittest.TestCase):

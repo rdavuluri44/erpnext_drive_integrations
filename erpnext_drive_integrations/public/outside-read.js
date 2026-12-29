@@ -7,7 +7,7 @@
 	const LEDGER = 'GL Entry', NOTES = 'notes', NAMES = { [LEDGER]: 'Ledger', [NOTES]: 'My notes' };
 	const FIELDS = { name: 'No.', docstatus: 'State', po_no: 'Order no.', posting_date: 'Date', transaction_date: 'Date', idx: '#', qty: 'Quantity', uom: 'Unit', voucher_no: 'Record', voucher_type: 'Kind',
 		reference_doctype: 'Kind', reference_name: 'Record', allocated_amount: 'Amount', is_return: 'Return' };
-	let me = null, over = false, last = 0, used = 0, turn = 0;
+	let me = null, over = false, last = 0, used = 0, looked = 0, turn = 0;
 
 	const label = (field) => FIELDS[field] || (field.charAt(0).toUpperCase() + field.slice(1)).replaceAll('_', ' ');
 	const say = (code, more) => { $('say').textContent = code ? (T[code] || T.outside_failed).replace(/\{(\w+)\}/g, (_, key) => ({ ...me, ...more })[key] ?? '') : ''; };
@@ -32,6 +32,12 @@
 		if (['outside_ended', 'outside_sign_in_again', 'outside_other_browser', 'outside_not_known'].includes(said.code)) { close(said.code); return null; }
 		say(said.code || '', said.code === 'note_too_long' ? { longest: 2000 } : said.code === 'too_many_notes' ? { most: 500 } : {});
 		return said.code ? null : said.message;
+	}
+
+	// Once a minute, and when the page is looked at again: may it still show this? It does not count as reading, so on a computer of ours it keeps nobody signed in.
+	async function still() {
+		const said = await outsideKey.call('still', {}, D.csrf).catch(() => ({}));
+		if (!over && ['outside_ended', 'outside_sign_in_again', 'outside_other_browser', 'outside_not_known'].includes(said.code)) close(said.code);
 	}
 
 	// ---------- a table ----------
@@ -186,10 +192,12 @@
 	for (const kind of ['pointerdown', 'keydown', 'wheel']) document.addEventListener(kind, () => { used = performance.now(); }, { capture: true, passive: true });
 	addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); });
 	addEventListener('resize', paint);
+	document.addEventListener('visibilitychange', () => { if (!document.hidden && me && !over) { looked = performance.now(); void still(); } });
 	setInterval(() => {
 		paint();
 		if (!me || over) return;
 		if (seconds() >= me.ends) return close('outside_ended');
+		if (!document.hidden && performance.now() - looked >= 60000) { looked = performance.now(); void still(); }
 		if (!me.idle) return;
 		// On a computer of ours: nobody there, so nothing stays on the screen; somebody who only reads and scrolls stays signed in.
 		if (performance.now() - used > me.idle * 60000) return void leave();

@@ -342,6 +342,14 @@ def our_computers(call):
     said, _ = walk(office, 'outside-reader-passkey', key=phone, query=f"itoken={Invitation.objects.get(name=mark()['link']).pk}")
     check(who(office) == ravi and mark()['phone'] and mark()['link'] is None, f'the phone\'s passkey is made, and it signs in as the one account {told(said)}')
     check(said.get('to', '').startswith('https://erp.example.com/api/method/') and said['to'].endswith('.start_signin'), 'and goes on to the ERP by itself')
+    claim = ScopeMapping.objects.get(name='outside-reader-claim')
+    told_erp = claim.evaluate(user=row, request=None, token=SimpleNamespace(user=row, session=row_of(office))).get('unformat_outside', {})
+    check(told_erp.get('place') == 'office', 'the ERP is told that it was one of our computers')
+    check(opens(office, 'erp')[0] and not any(opens(office, slug)[0] for slug in OTHERS), 'the ERP opens there and nothing else')
+    moved = Client()
+    for name, morsel in office.cookies.items():
+        moved.cookies[name] = morsel.value
+    check(not opens(moved, 'erp')[0], 'its cookie in a browser outside opens nothing')
     check(call('invite', user=ravi, ways=('laptop',)) and mark()['phone'], 'the link for the laptop leaves the phone alone')
     link = Invitation.objects.get(name=mark()['link'])
     browser = Client()
@@ -351,14 +359,6 @@ def our_computers(call):
     check(phone.asked['user']['id'] != mac.asked['user']['id'], 'the phone is told another account id than the laptop: neither passkey takes the place of the other')
     check(phone.asked['authenticatorSelection']['authenticatorAttachment'] == 'cross-platform' and phone.asked['hints'] == ['hybrid'], 'and the browser is asked for a phone')
     check(AuthenticatedSession.objects.filter(user=holder).count() == 0 and AuthenticatedSession.objects.filter(user=row).count() == 1, 'the holder has no session; the person has one')
-    claim = ScopeMapping.objects.get(name='outside-reader-claim')
-    told_erp = claim.evaluate(user=row, request=None, token=SimpleNamespace(user=row, session=row_of(office))).get('unformat_outside', {})
-    check(told_erp.get('place') == 'office', 'the ERP is told that it was one of our computers')
-    check(opens(office, 'erp')[0] and not any(opens(office, slug)[0] for slug in OTHERS), 'the ERP opens there and nothing else')
-    moved = Client()
-    for name, morsel in office.cookies.items():
-        moved.cookies[name] = morsel.value
-    check(not opens(moved, 'erp')[0], 'its cookie in a browser outside opens nothing')
     again = ours()
     said, _ = walk(again, 'ordinary', ravi, phone)
     check(who(again) == ravi and phone.offered == [b64(phone.id)], f'the next time without a code, and only the phone\'s passkey is offered {told(said)}')
