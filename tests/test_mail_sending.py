@@ -525,6 +525,28 @@ class InTheMail(Mails):
         self.assertEqual(self.code(self.prepare, [], [ANNA], inside_links=['https://erp.example.com/received-file?id=' + 'z' * 43]),
                          'file_not_found')
 
+    def test_a_file_that_came_by_mail_is_sent_on_from_one_copy(self):
+        ident, path = 'k' * 43, os.path.join(self.folder, 'kept.file')
+        Path(path).write_bytes(PDF)
+        row = {'name': 'KEPT-0001', 'file_name': 'Plan.pdf', 'size': len(PDF), 'sha256': hashlib.sha256(PDF).hexdigest(), 'in_archive': 0}
+        said = [(row, None)]
+        address = kept_files.address(ident)
+        with mock.patch.object(kept_files, 'find', lambda i, user: said[0] if i == ident else (None, 'file_not_found')), \
+                mock.patch.object(kept_files, 'path', lambda name: path):
+            for _ in range(2):
+                found = self.prepare([], [ANNA, OTHER], inside_links=[address])
+                answer = self.ask(found, [ANNA])
+                self.assertEqual([s['find'] for s in answer['swap']], [address])
+                self.assertEqual(self.opened(answer['swap'][0]['put'].partition('#')[2]), PDF)
+                self.assertEqual(self.ask(found, [OTHER])['swap'], [])
+            self.assertEqual(len(self.drive_paths()), 1, 'copied once')
+            self.assertTrue(os.path.exists(path), 'the kept file stays')
+            self.prepare([], [OTHER], inside_links=[address])
+            for problem, code in (((dict(row, in_archive=1), None), 'in_archive'), ((None, 'not_recipient'), 'no_access'),
+                                  ((None, 'file_not_found'), 'file_not_found')):
+                said[0] = problem
+                self.assertEqual(self.code(self.prepare, [], [ANNA], inside_links=[address]), code)
+
     def test_a_full_copy_only_as_its_record_says(self):
         sha = hashlib.sha256(PDF).hexdigest()
         self.message_id = 'full@example.com'
