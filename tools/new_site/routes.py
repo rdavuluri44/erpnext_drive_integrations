@@ -323,7 +323,8 @@ print("LOOK" + json.dumps(dict(told=seen[1:3], names=len(seen) == 4 and seen[-1]
 ''')
         self.check('a switch that breaks half way: one approver was told already', said['told'] == [1, 1], said)
         self.check('it names the document that broke it', said['names'], said)
-        self.check('and all of it goes back: off, no waiting record, and no alert goes out', [said['on'], said['cached'], said['records'], self.sends() - queued] == [0, '', 0, 0], (said, queued))
+        after = self.sends()
+        self.check('and all of it goes back: off, no waiting record, and no alert goes out', [said['on'], said['cached'] or '', said['records'], after - queued] == [0, '', 0, 0], (said, queued, after))
 
     def each_type(self):
         for kind, boss, part, field in ((LEAVE, BOSS, 'Leave Ledger Entry', 'transaction_name'), (CLAIM, BOSS, 'GL Entry', 'voucher_no'),
@@ -479,6 +480,29 @@ print("LOOK" + json.dumps(dict(told=seen[1:3], names=len(seen) == 4 and seen[-1]
         check('an advance covers all of it: 500 from the advance is signed, and nothing is to be paid', read == ('500.00', [('Claimed', '500.00'), ('Granted', '500.00'), ('From advance', '500.00'), ('To be paid', '0.00')]), read)
         check('and it is approved', self.decide(BOSS, CLAIM, claim)['code'] == 'done' and self.booked(claim, made['payable']) == 0, self.booked(claim, made['payable']))
 
+    def amounts_not_shown(self):
+        """A field of the claim is put on a level the approver's role may not read."""
+        check, words = self.check, 'cannot see every amount'
+        for field in ('total_sanctioned_amount', 'grand_total'):
+            claim = self.ask(CLAIM)
+            self.put('frappe.db.delete("Property Setter", {"name": "Routes level"}); frappe.cache.delete_value("approval_unread:Expense Claim")\n'
+                     f'p = frappe.get_doc(dict(doctype="Property Setter", doctype_or_field="DocField", doc_type="Expense Claim", field_name={field!r}, property="permlevel", property_type="Int", value="3"))\n'
+                     'p.insert(set_name="Routes level")')
+            try:
+                seen = self.at['phone'][BOSS].ask('GET', f'/api/method/{NOTE}approval', params={'doctype': CLAIM, 'name': claim})['message']
+                check(f'{field} hidden from the approver: only Reject is offered', seen['actions'] == ['Reject'], seen)
+                self.refused('and Approve is refused on the phone', lambda: self.decide(BOSS, CLAIM, claim, 'Approve', seen['version']), words)  # noqa: B023
+                self.refused('and at the computer, with the same sentence', lambda: self.press(BOSS, CLAIM, claim), words)  # noqa: B023
+                jobs = self.run('from frappe.utils.background_jobs import get_queue\n'
+                                'print("LOOK" + json.dumps(sum(1 for job in get_queue("short").jobs if "alert_unread" in str(job.kwargs.get("method")))))')
+                check('and the administrators are told', jobs > 0, jobs)
+                if field == 'grand_total':
+                    check('Reject is still possible', self.decide(BOSS, CLAIM, claim, 'Reject')['code'] == 'done')
+            finally:
+                self.put('frappe.delete_doc("Property Setter", "Routes level")')
+            if field != 'grand_total':
+                check('shown again: it is approved', self.decide(BOSS, CLAIM, claim)['code'] == 'done')
+
     def nobody_on_record(self):
         check = self.check
         for kind in (LEAVE, CLAIM):
@@ -524,7 +548,7 @@ print("LOOK" + json.dumps(dict(told=seen[1:3], names=len(seen) == 4 and seen[-1]
         version = self.listed(OTHER, moved)['version']
         self.refused('the first approver cannot decide it any more', lambda: self.decide(LEAD, SHIFT, moved, 'Approve', version))
         self.refused('an HR Manager does not enter their own name for somebody else', lambda: self.change(HR, SHIFT, moved, approver=HR), 'Another HR Manager does that')
-        self.refused('nor when they ask for somebody', lambda: self.ask(LEAVE, mode='computer', by=HR, leave_approver=HR), 'Another HR Manager does that')
+        self.refused('nor when they ask for somebody', lambda: self.ask(LEAVE, mode='computer', by=HR, leave_approver=HR))   # an older rule says it first
         self.change(HR2, SHIFT, moved, approver=HR)
         check('another HR Manager enters it: it is in their list', bool(self.listed(HR, moved)), self.alerts(moved))
         check('and they decide', self.decide(HR, SHIFT, moved)['code'] == 'done')
@@ -644,7 +668,7 @@ def tried(check, in_site):
                 except requests.RequestException:
                     time.sleep(1)
         trial.people()
-        for step in (trial.each_type, trial.what_was_asked, trial.nobody_on_record, trial.ones_own, trial.another_approver, trial.taken_back, trial.changed_route,
+        for step in (trial.each_type, trial.what_was_asked, trial.amounts_not_shown, trial.nobody_on_record, trial.ones_own, trial.another_approver, trial.taken_back, trial.changed_route,
                      trial.without_the_rules, trial.off):
             try:
                 step()

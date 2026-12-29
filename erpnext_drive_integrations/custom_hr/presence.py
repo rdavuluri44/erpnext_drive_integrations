@@ -847,6 +847,9 @@ def on_save(doc, method=None):
         return
     action = workflow_action(doc) or field_decision(doc)
     if action:
+        if action == rules.APPROVE and request_device() in rules.SECOND_DEVICES:
+            from erpnext_drive_integrations.notifications import approvals
+            approvals.refuse_unsigned(doc)
         guard(action, doc.doctype, doc.name, pay_amount(doc) if pays(doc) else None)
 
 

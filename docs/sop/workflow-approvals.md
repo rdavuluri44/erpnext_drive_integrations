@@ -122,6 +122,9 @@ Workflow's version history who changed it, and why.
 **What HR still can do.** The route decides who approves a request. HR can still edit employee records and the departments' lists of approvers, and can reach the same
 result with other documents (a Shift Assignment, attendance, a journal entry with Accounts' rights). Administrator skips the checks: Frappe exempts it. Use it on the server only.
 
+**The alert "An approver cannot see every amount of ...":** a field of the document is on a permission level their role may not read. Let the role read that level (Role
+Permissions Manager), or name another approver. Then close the alert.
+
 **An approver left:** an HR Manager opens the waiting request and names another approver, never themselves: another HR Manager enters that name. **A claim marked "Is Paid":** the tick comes off first, by
 somebody who may write the claim (the person after taking it back, HR, or Accounts where the site gives them that right); the payment is made separately.
 

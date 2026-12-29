@@ -16,6 +16,8 @@ discussion that led to a decision is not repeated here.
 - **A claim marked "Is Paid" is refused,** because approving never pays. **The approver of a sent request** is changed only by an HR Manager, never for
   their own and never with their own name: another HR Manager enters that. Nobody named: the HR Managers decide, as before. An approver without the
   role is refused when the request is saved.
+- **What a person is not shown they cannot sign for,** for every type with an amount: Approve is not offered and is refused, on the phone and on a computer;
+  Reject stays; the administrators are alerted.
 - **A route that somebody changed decides nothing** until it is right again, and the administrators are alerted. **Switching on** prints numbers and stops
   without "yes"; it is all or nothing. **Switching off** gives the approver Frappe HR's own share back.
 - **A document type without a route** says so on a computer, instead of pointing at the phone, which could not open it either.

@@ -783,6 +783,9 @@ class Deciding(unittest.TestCase):
         claim = site.docs[('Expense Claim', 'EXP-1')]
         said = lambda: (lambda seen: (seen['amount'], [(each['label'], each['value']) for each in seen['facts']]))(api.approval('Expense Claim', 'EXP-1'))  # noqa: E731
         paper = lambda: {each['label']: each['value'] for each in api.approval_document('Expense Claim', 'EXP-1')['fields'] if each['type'] == 'Currency'}  # noqa: E731
+        reads = unittest.mock.patch.object(Doc, 'apply_fieldlevel_read_permissions', lambda self: None, create=True)
+        reads.start()
+        self.addCleanup(reads.stop)
         both = [('Claimed', '980.40'), ('Granted', '980.40')]
         self.assertEqual(said(), ('980.40', both), 'nothing more is said where there is nothing more')
         self.assertEqual(paper(), {**dict(both), 'To be paid': '980.40'})
@@ -799,6 +802,39 @@ class Deciding(unittest.TestCase):
         self.assertEqual((said(), paper()), (('980.40', both + more), dict(both + more)))
         with unittest.mock.patch.object(Doc, 'hidden', {'grand_total'}):
             self.assertIsNone(api.approval('Expense Claim', 'EXP-1')['amount'], 'never another amount in its place')
+
+    def test_who_is_not_shown_an_amount_cannot_sign_for_it(self):
+        told = []
+        cache = types.SimpleNamespace(get_value=lambda key: key in [each[0] for each in told], set_value=lambda key, value, expires_in_sec: told[-1].insert(0, key))
+        with unittest.mock.patch.object(fake, 'cache', cache, create=True), \
+                unittest.mock.patch.object(fake, 'enqueue', lambda path, **k: told.append([k['doctype'], k['enqueue_after_commit']]), create=True), \
+                unittest.mock.patch.object(Doc, 'hidden', set()):
+            for hidden, extra, name, doctype in (({'total_sanctioned_amount'}, {}, 'EXP-1', 'Expense Claim'), ({'grand_total'}, {}, 'EXP-1', 'Expense Claim'),
+                                                 ({'total_taxes_and_charges'}, {'total_taxes_and_charges': '50', 'grand_total': '1030.4'}, 'EXP-1', 'Expense Claim'),
+                                                 ({'grand_total'}, {}, 'PO-1', 'Purchase Order'), ({'currency'}, {}, 'PO-1', 'Purchase Order')):
+                site = Site()   # nothing is hidden after this
+                site.docs[(doctype, name)].update(extra)
+                self.assertIn('Approve', api.approval(doctype, name)['actions'], hidden)
+                before, after = Doc(site.docs[(doctype, name)]), Doc(site.docs[(doctype, name)], workflow_state='Approved', docstatus=1)
+                if doctype == 'Purchase Order':
+                    after.update(workflow_state='Checked', docstatus=0)
+                after['_before'] = before
+                approvals.refuse_unsigned(after)   # shown: the computer goes on as before
+                Doc.hidden = hidden
+                self.assertNotIn('Approve', api.approval(doctype, name)['actions'], hidden)
+                if doctype == 'Purchase Order':
+                    self.assertIn('Reject', api.approval(doctype, name)['actions'], 'a reject signs for no amount')
+                with self.assertRaisesRegex(fake.PermissionError, 'cannot see every amount'):
+                    decide(name, doctype=doctype)
+                self.assertEqual((code(), site.applied), ('amount_missing', []))
+                with self.assertRaisesRegex(fake.PermissionError, 'cannot see every amount'):
+                    approvals.refuse_unsigned(after)
+            Doc.hidden = {'total_taxes_and_charges'}
+            Site.current.docs[('Expense Claim', 'EXP-1')].update(total_taxes_and_charges='0', grand_total='980.4')
+            Doc.hidden = {'total_taxes_and_charges'}
+            self.assertIn('Approve', api.approval('Expense Claim', 'EXP-1')['actions'], 'a tax of 0 is not sent, so nothing is missing')
+        self.assertEqual(told, [['approval_unread:Expense Claim', 'Expense Claim', False], ['approval_unread:Purchase Order', 'Purchase Order', False]],
+                         'the administrators, once a day for each type, apart from the refused request')
 
     def test_no_line_of_the_admin_changes_the_amount_a_claim_is_signed_for(self):
         site = Site()

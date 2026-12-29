@@ -146,15 +146,74 @@ def raised_for_someone(doc, user):
 
 
 def _actions(doc, user):
-    """The workflow's actions this person may take now, in the workflow's order; none on their own document."""
+    """The workflow's actions this person may take now, in the workflow's order; none on their own document. An action towards
+    the approval is left out when they are not shown every amount they would sign for (`_unsigned`); a reject stays."""
     if _own(doc, user):
         return []
-    actions = []
+    moves = {}
     for transition in _my_transitions(doc):
-        action = transition.get('action')
-        if action and action not in actions:
-            actions.append(action)
-    return actions
+        if transition.get('action'):
+            moves.setdefault(transition.get('action'), []).append(transition)
+    forward = [action for action in moves if _forward(doc, moves[action])]
+    problem = _unsigned(doc) if forward else None
+    if problem and problem[1]:
+        _tell_unread(doc.doctype)
+    return [action for action in moves if not (problem and action in forward)]
+
+
+def _forward(doc, moves):
+    workflow = workflow_of(doc.doctype)
+    return bool(workflow) and rules.moves_forward(moves, workflow.get('transitions'), workflow.get('states'))
+
+
+def _unsigned(doc):
+    """Why this person cannot sign for the amounts of this document, as (sentence, whether their rights are the reason), or None
+    when they are shown every one: the document's own amount with its currency, and each of `rules.amounts_shown`."""
+    amount, currency, money = _amount(doc)
+    shown = rules.amounts_shown(doc.doctype, doc.get) if doc.doctype in rules.BOTH_AMOUNTS else ()
+    hidden = any(doc.meta.get_field(name) and not _may_read_field(doc, name) for name in shown)
+    if not hidden and (not money or (amount is not None and currency is not None)):
+        return None
+    if not hidden and amount is None and _read_amount(doc)[0] is not None:   # a 0 on lines that carry value
+        return (_('The amount reads 0 while its lines carry value or cannot be read by you, so it cannot be approved here.'),
+                any(value is rules.UNREAD for value in _line_values(doc)))
+    return _('You cannot see every amount here, so you cannot approve this. The administrators were told.'), True
+
+
+def _tell_unread(doctype):
+    """The administrators hear of it once a day for each type. A job of its own: reading and a refusal keep nothing they write."""
+    try:
+        key = f'approval_unread:{doctype}'
+        if not frappe.cache.get_value(key):
+            frappe.enqueue(__name__ + '.alert_unread', queue='short', enqueue_after_commit=False, doctype=doctype)
+            frappe.cache.set_value(key, 1, expires_in_sec=86400)
+    except Exception:  # noqa: BLE001 - the alert never changes what the person gets
+        pass
+
+
+def alert_unread(doctype):
+    from erpnext_drive_integrations.custom_hr import app_settings
+    app_settings.alert('approval-amounts-unread-' + ''.join(c if c.isascii() and c.isalnum() else '-' for c in doctype.lower())[:50],
+                       f'An approver cannot see every amount of {doctype}'[:140],
+                       'They can only reject. Let their role read every amount of this document type, or name another approver.')
+
+
+def refuse_unsigned(doc):
+    """At a computer: a move towards the approval by a person who is not shown every amount is not sent to their phone, which would
+    refuse it too. It only chooses the sentence: without it the computer refuses as before."""
+    problem = None
+    try:
+        before, workflow = doc.get_doc_before_save(), workflow_of(doc.doctype)
+        if before and workflow and _decided_here(doc.doctype):
+            old, new = _state(before, workflow), _state(doc, workflow)
+            if _forward(doc, [t for t in workflow.get('transitions') or [] if (t.get('state'), t.get('next_state')) == (old, new)]):
+                problem = _unsigned(before)
+    except Exception:  # noqa: BLE001
+        return
+    if problem:
+        if problem[1]:
+            _tell_unread(doc.doctype)
+        _refuse(problem[0], 'amount_missing', frappe.PermissionError)
 
 
 def _my_transitions(doc):
@@ -475,21 +534,16 @@ def decide(doctype, name, action, version, state=None):
                 frappe.PermissionError)
     if _own(doc, user):
         _refuse(_('You cannot approve your own document.'), 'own_document', frappe.PermissionError)
-    if action not in _actions(doc, user):
-        _refuse(_('You cannot take this action on this document now.'), 'not_allowed', frappe.PermissionError)
     moves = [t for t in _my_transitions(doc) if t.get('action') == action]
     target, target_status = _target(workflow, moves)
-    if rules.moves_forward(moves, workflow.get('transitions'), workflow.get('states')):
-        amount, currency, money = _amount(doc)
-        if money and (amount is None or currency is None):
-            # Also for an older app or another client of our approval calls: money is never approved here without its
-            # amount and currency. Frappe's own apply_workflow and bulk approval on the Desk stay outside this guard.
-            if amount is None and _read_amount(doc)[0] is not None:   # a 0 on lines that carry value
-                _refuse(_('The amount reads 0 while its lines carry value or cannot be read by you, so it '
-                          'cannot be approved here.'),
-                        'amount_missing', frappe.PermissionError)
-            _refuse(_("This document's amount cannot be read by you, so this step cannot be taken here."),
-                    'amount_missing', frappe.PermissionError)
+    # Also for an older app or another client of our approval calls: what a person is not shown they cannot sign for.
+    problem = _unsigned(doc) if _forward(doc, moves) else None
+    if problem:
+        if problem[1]:
+            _tell_unread(doctype)
+        _refuse(problem[0], 'amount_missing', frappe.PermissionError)
+    if action not in _actions(doc, user):
+        _refuse(_('You cannot take this action on this document now.'), 'not_allowed', frappe.PermissionError)
     from frappe.model.workflow import apply_workflow
     try:
         done = apply_workflow(doc.as_dict(), action)

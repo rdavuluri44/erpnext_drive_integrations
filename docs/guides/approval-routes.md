@@ -32,6 +32,7 @@ time. Nothing is ticked by hand. There are no settings: `switch_on` prints numbe
 | Less is granted than the advance on the claim | Frappe HR refuses it. HR or Accounts lowers what is taken from the advance first, or the approver rejects |
 | An HR Manager wants to decide somebody's request themselves | Another HR Manager enters their name |
 | The approver lacks the role of approver | The request is not saved, and it says that an administrator gives the role |
+| The approver may not read one of the amounts | Approve is not offered and is refused, on the phone and on a computer; Reject stays. The administrators are alerted |
 | Somebody changes the approval steps in the Workflow page | Nothing of that type is decided until they are right again, and the administrators are alerted |
 | A claim was open before the route was switched on | It is a draft now. Its person gets a line in the Inbox: press "Send for approval" |
 | An amount changes after the approver read it | The decision is refused and the claim is shown again |
@@ -46,6 +47,7 @@ time. Nothing is ticked by hand. There are no settings: `switch_on` prints numbe
 | Work from home: only the approver on record, never HR | owner, 17 December 2026 (#391) |
 | The approver decides and changes nothing else of what was asked. On a claim they may grant less | owner, 29 December 2026 |
 | Whoever approves a claim reads what was claimed and granted, the taxes and the advance if there are any, and signs for the amount to be paid: that is what is booked as owed | 29 December 2026; replaces, the same day, signing for the granted amount |
+| What a person is not shown they cannot sign for: every type with an amount | 29 December 2026 |
 | The approver changes no tax, no advance, no account, no cost centre | 29 December 2026 |
 | An HR Manager does not enter their own name as approver on somebody else's request; another HR Manager does. Where nobody is named, the HR Managers decide as before | 29 December 2026 |
 | A route that somebody changed decides nothing | 29 December 2026 |
@@ -78,6 +80,7 @@ time. Nothing is ticked by hand. There are no settings: `switch_on` prints numbe
 | `own_name` | an HR Manager entered their own name on somebody else's request |
 | `approver_without_role` | the approver named lacks the role that decides this type |
 | `route_changed` | the stored route differs from the one in the file (`differences`) |
+| `amount_missing` | the approver is not shown every amount they would sign for |
 | `approver_not_offered` | the person named somebody who is not one of their approvers |
 | `own_document` | the approver would be the person |
 | `claim_is_paid` | the claim is marked "Is Paid" |
