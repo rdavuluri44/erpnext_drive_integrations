@@ -74,7 +74,14 @@ github.com/passkeydeveloper/passkey-authenticator-aaguids, commit `d6ec190a6127a
 6. The list of a real try, on the test site: `test_native.py`'s run is green for this version; a made-up person with Windows Hello and one with a Mac make a key and read; the same person on a phone, at Drive, mail, chat and the
    documents is refused; a member of the staff with Windows Hello is refused; the end is seen with a period of a few minutes.
 
-Run `check` again after every change of a flow, an application or authentik's version (register: AUTHENTIK-26).
+## Afterwards
+
+- **Every day:** whoever installs it sets up `check(profile)` on a schedule, at least daily, with a message to an administrator when it is not `[]`. An
+  application added later is named by it until the next `apply`. Nothing here sets the schedule up; it counts as done when it has run once and said so.
+- **After every change** of a flow or an application, and after each run of another tool that changes them: `check(profile)`, and `apply` when it names something.
+- **After every upgrade of authentik** (register: AUTHENTIK-26), before the upgrade counts as done: `check(profile)` is `[]`, and one member of the staff signs
+  in to the ERP afresh. Our policy stands in the place of the staff group there and refuses when it breaks, so a fault would stop everybody's sign-in to the ERP.
+  The way out is `rollback('<receipt>')`, which puts the staff group back; keep the receipt at hand during the upgrade.
 
 ## The ERP's calls and their codes
 
