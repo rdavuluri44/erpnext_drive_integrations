@@ -302,6 +302,17 @@ and record the result in `filter-view-check.json`; the tests fail until the reco
 `patch_sdkjs.py` also makes "Auto fit row height" count every line of a text that is wrapped in cells merged across columns.
 It is made for exactly one build; on any other the start log says `NOT applied ... (register OFFICE-14)` and the command stays ONLYOFFICE's own.
 
+## Filters in a view that does not know the table (register OFFICE-15)
+
+ONLYOFFICE stops when a person filters in a sheet view that has no entry for the table, for example after the table was renamed. `patch_sdkjs.py`
+makes the entry at that filter. Our page (`makePrivateViewKeeper` in `editor-wopi.ejs`) runs every changing call through `act`, so an error opens
+ONLYOFFICE's error window and ends the editing; it is never dropped.
+
+`filter_trial.py` tries both in the editor we pin, with a made-up workbook. GitHub runs it when the editor's files change; after an image change
+it stops when a correction no longer fits. It needs Docker, so run it there:
+
+    gh workflow run editor-filter-trial.yml --ref <branch>
+
 ## India: typed dates read dd-mmm-yy (register OFFICE-11)
 
 With the India region (en-IN), `patch_sdkjs.py` gives a date typed as numbers (22-12-26, 22/12/2026, 2026-12-22) the

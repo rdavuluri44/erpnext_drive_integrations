@@ -131,6 +131,13 @@ saves and recovers stuck files.
   click on the row's lower edge. One Ctrl+Z takes it back. The row then keeps this height, as if set by hand: give the command again when the text
   grows. Hidden rows, turned text and cells merged over several rows stay as they are. If an editor upgrade changes ONLYOFFICE's code, the
   start log says "NOT applied (register OFFICE-14)" and the command shows one line again.
+- **A filter in one's own view works also after a table was renamed** (owner, 29 December 2026; P61, register OFFICE-15). A view that does not know
+  a table gets what it lacks at the first filter. A filter it held under the table's old name is not taken over: filter again. If an editor upgrade
+  changes ONLYOFFICE's code, the start log says "NOT applied (register OFFICE-15)"; then the way out is: View, Sheet View, Default; the same menu, View
+  manager, delete the own view "Private - ..."; filter again.
+- **An error ends the editing, it never passes unseen** (owner, 29 December 2026; P61). When a filter, a sort or the own view fails inside the editor,
+  ONLYOFFICE's error window opens, the document can only be read, and the server's log has a `changesError` line. Open the file again to go on.
+  ~~Our page dropped such an error~~ (what was typed after it was not saved).
 - **The Open dialog is large, closes with Esc and lists files changed recently** (owner, 16 December 2026, "agreed,
   go"; P275, first version of P268). The size: about 75% of the screen (87% of its width and height; before, Drive's
   own 80% by 60%). "Changed", not "opened": Drive keeps no record of who opened a file, and its search has no
@@ -183,12 +190,13 @@ saves and recovers stuck files.
 | File safety | `tools/editor_safety.py` (`forgotten`, `rescue`, `unstick KEY [--yes]`, `watch`), examples in `integrations/onlyoffice/` |
 | Repair of unreadable sheet views | `sheetview_sanitize.py` |
 | Upgrade helper | `tools/refresh_editor_original.py` |
+| Filters in sheet views, tried in the real editor | `integrations/onlyoffice/filter_trial.py`, run by `.github/workflows/editor-filter-trial.yml` |
 | Date-filter re-check | `tools/onlyoffice_filter_check.py`, record `integrations/onlyoffice/filter-view-check.json` |
 | Tests | `tests/test_onlyoffice_editor.py`, `test_onlyoffice_private_views.py`, `test_onlyoffice_sheetview_filter.py`, `test_editor_safety.py`, `test_drive_open_dialog.py`, `test_site_locale.py` |
 | Locale (ERP and editor region) | `erpnext_drive_integrations/portal/site_locale.py`, Desk Web Settings, patch `portal/patches/locale_defaults.py` |
-| Date-filter correction, India typed dates (dd-mmm-yy), row height of merged cells | `integrations/onlyoffice/patch_sdkjs.py`, run before the editor starts |
+| Date-filter correction, India typed dates (dd-mmm-yy), row height of merged cells, filter in a view that does not know the table | `integrations/onlyoffice/patch_sdkjs.py`, run before the editor starts |
 | The editor's own browser process | the header `Origin-Agent-Cluster: ?1` in `deployment/production/office-onlyoffice.traefik.yaml` and `tools/prepare_ingress.py`; `tests/test_editor_own_process.py`; trial with the real editor `integrations/onlyoffice/own-process-test/trial.py` |
-| Upstream register | OFFICE-1 to OFFICE-14 |
+| Upstream register | OFFICE-1 to OFFICE-15 |
 
 **Settings:**
 

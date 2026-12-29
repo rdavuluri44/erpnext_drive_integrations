@@ -4,6 +4,19 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### A filter in one's own sheet view no longer stops the editor, and an error never passes unseen (owner, 29 December 2026, P61)
+
+- **What:** a sheet view that does not know a table (for example after the table was renamed) gets what it lacks at the first filter, instead of
+  stopping the editor. **Why:** people had to close the file, and the next filter stopped it again.
+- **An error while our page makes the view or applies the filter** ends as ONLYOFFICE's own errors do: their window, reading only, a line in the log.
+  **Why:** our page dropped it, and what the person typed after it was never saved.
+- **Alternatives:** switching private views off (everyone's filters would mix again, against the decision of 26 November 2026); repairing the file when it is
+  opened (the view would break again at the next rename); only telling people the way out (each would meet it once).
+- **Way back:** the editor's two files of before and a restart; files saved in between stay good.
+- **State:** built; tried in the real editor on GitHub with a made-up file, not on the test site.
+- **Where:** guide `docs/guides/office-editor.md`; SOP `docs/sop/file-will-not-open.md`; `integrations/onlyoffice/patch_sdkjs.py`, `editor-wopi.ejs`,
+  `filter_trial.py`; register OFFICE-15.
+
 ### Leave, expense claims and shift requests get an approval route (owner, 29 December 2026, P118)
 
 - **What:** three routes, in one file, made switched off by one command and switched on type by type. **Why:** without a route the phone could not decide

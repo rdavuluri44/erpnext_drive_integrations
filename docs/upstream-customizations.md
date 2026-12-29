@@ -3732,6 +3732,35 @@ on the pinned image 26 November 2026).
   "expected behavior"; not our post).
 - **Workaround to retire:** yes, when ONLYOFFICE's own command fits these rows.
 
+### OFFICE-15 A filter in a sheet view that does not know the table (owner, 29 December 2026; re-apply)
+
+- **What and why:** a sheet view keeps an entry for every table and filter range of its sheet. Without the entry, a filter in that view stopped
+  the editor: `applyAutoFilter` (`cell/model/autofilters.js`) looks the entry up and has no branch for "not found" ("Cannot read properties of
+  undefined (reading 'mMg')", mMg = createFilter). The person got "An error occurred during the work with the document" and could only read.
+  Our private views make people work in views, so they meet it; it happens on ONLYOFFICE's own page too.
+- **How an entry goes missing:** seen: a table is renamed (the views keep its old name). By the code also: a table or filter made in another program
+  while the file already has views. The view stays like that in the file, so every later filter in it failed too.
+- **Made against:** 10.0.0 build 169. **How:** `integrations/onlyoffice/patch_sdkjs.py`, four changes in `sdkjs/cell/sdk-all.js`, all or none:
+  1. and 2. `applyAutoFilter`: a missing entry is made at that filter, without any column (such a view showed the table unfiltered);
+  3. inserting or deleting columns passes over a view without the entry ("reading 'wB'");
+  4. `CT_NsvFilter.clone` can copy a view with a stored sort rule ("Cannot set properties of null (setting '0')").
+- **The server** makes the same changes again when it saves, from the same file, so both have the correction or neither.
+- **Our own page:** the filter that waits for the person's own view ran inside a timer whose errors were dropped (`editor-wopi.ejs`,
+  `makePrivateViewKeeper`): no message, and what was typed after it was never saved. Now every changing call there runs through `act`: an error
+  goes into the server's log (`changesError`, which `tools/editor_safety.py` looks for), the document becomes read-only and ONLYOFFICE's own error window
+  opens. The page does this itself because ONLYOFFICE's handler acts once a visit and never hears a timer or a button of our page.
+- **Limits:** after a table was renamed, a filter stored in a view before is not taken over; people filter again. The entry under the old name stays in the
+  file and does nothing. A stored sort rule is kept, not applied.
+- **Relies on (re-check at every upgrade):** `VIEW_CHANGES` and `VIEW_RELIES_ON`, by this build's short names; in our page `sendClientLog`, `sendEvent`,
+  `asc_coAuthoringDisconnect` and `c_oAscError`, by their public names.
+- **Upgrade:** **re-apply**. On a site an editor of another build starts without it and says `view-without-entry correction NOT applied ... (register
+  OFFICE-15)`; the trial on GitHub stops there, so the change is seen before a release.
+- **Tests:** `integrations/onlyoffice/filter_trial.py` in the real editor (`.github/workflows/editor-filter-trial.yml`, when the editor's files change);
+  `tests/test_onlyoffice_sdk_correction.py`, `tests/test_onlyoffice_private_views.py`.
+- **Upstream:** not reported yet. Similar, another place: [DocumentServer 3954](https://github.com/ONLYOFFICE/DocumentServer/issues/3954). sdkjs `master` and
+  `develop` had the same code on 29 December 2026.
+- **Workaround to retire:** yes, when ONLYOFFICE handles a view without an entry.
+
 ## Stalwart mail
 
 Made against: 1.1.1; re-checked on 1.2.2 and moved to 1.2.3 (P163); moved to 1.2.4 and re-checked on the test site (P254, 14 December 2026); moved to 1.3.1 and re-checked on the test

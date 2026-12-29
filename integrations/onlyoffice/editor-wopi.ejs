@@ -839,7 +839,7 @@ div {
                     var busy = false, created = {}, tries = {}, pending = null, wanted = {}, touched = {}, failed = {};
                     var sortAgreed = false;                          /* "Sort" pressed once since the file was opened */
                     var HOLD_MS = 20000;                            /* the longest a filter or sort waits for the view */
-                    var held = null, heldTimer = null;
+                    var held = null, heldTimer = null, stopped = false;
                     var views = function () { return api.asc_getNamedSheetViews() || []; };
                     var mineIn = function (list) { return list.filter(function (v) { return v.asc_getName() === name; })[0]; };
                     var sheetKey = function () {
@@ -851,22 +851,43 @@ div {
                         var active = views().filter(function (v) { return v.asc_getIsActive(); })[0];
                         return !!(active && isMine(active));
                     };
+                    /* An error inside one of the editor's own calls leaves it half-way: the person could type on, see
+                       the text, and it was never saved (29 December 2026: a filter held here, its error caught and
+                       dropped). So every call that changes something runs through act, and an error ends as
+                       ONLYOFFICE's own do: the server's log, their window, no more editing. Called here directly:
+                       their handler (window.onerror in sdkjs common/apiBase.js) acts once a visit and never hears
+                       an error from a timer or a button of this page. */
+                    var stop = function (error) {
+                        if (stopped) return;
+                        stopped = true;
+                        release();
+                        var step = function (f) { try { f(); } catch (e) { if (w.console) w.console.error(e); } };
+                        step(function () {
+                            w.AscCommon.sendClientLog('error', 'changesError: Error: ' + error + '\n StackTrace: ' + ((error && error.stack) || ''), api);
+                        });
+                        step(function () { api.asc_coAuthoringDisconnect(); });
+                        step(function () { api.sendEvent('asc_onError', w.Asc.c_oAscError.ID.EditingError, w.Asc.c_oAscError.Level.NoCritical); });
+                    };
+                    var act = function (f) {
+                        if (stopped) return undefined;
+                        try { return f(); } catch (e) { stop(e); return undefined; }
+                    };
                     var later = function (ms) {
                         if (pending) w.clearTimeout(pending);
                         pending = w.setTimeout(run, ms);
                     };
                     var run = function () {
                         try {
-                            if (busy) return;
+                            if (busy || stopped) return;
                             if (api.asc_isProtectedSheet && api.asc_isProtectedSheet()) return;
                             var list = views(), mine = mineIn(list), key = sheetKey();
-                            if (mine) { delete created[key]; if (!mine.asc_getIsActive()) api.asc_setActiveNamedSheetView(name); return; }
+                            if (mine) { delete created[key]; if (!mine.asc_getIsActive()) act(function () { api.asc_setActiveNamedSheetView(name); }); return; }
                             if (!wanted[key]) return;                   /* no filter or sort yet on this sheet: no view */
                             if ((tries[key] || 0) >= MAX_TRIES) return;
                             tries[key] = (tries[key] || 0) + 1;
                             var own = created[key];
                             if (own && list.indexOf(own) >= 0) {    /* created earlier, the rename was refused: rename again */
-                                own.asc_setName(name);
+                                act(function () { own.asc_setName(name); });
                                 later(RETRY_MS);
                                 return;
                             }
@@ -876,7 +897,7 @@ div {
                                editor has named new views "Temporary View N" and "ViewN" (28 November 2026:
                                seven "ViewN" in one file, none renamed, because only the first name was known). */
                             var before = list.map(function (v) { return v.asc_getName(); });
-                            api.asc_addNamedSheetView(null, true);
+                            act(function () { api.asc_addNamedSheetView(null, true); });
                             var ticks = 0;
                             var timer = w.setInterval(function () {
                                 ticks++;
@@ -886,7 +907,7 @@ div {
                                     if (mineIn(now)) finished = true;
                                     else if (!created[key]) {
                                         var fresh = now.filter(function (v) { return v.asc_getIsActive() && before.indexOf(v.asc_getName()) < 0; })[0];
-                                        if (fresh) { created[key] = fresh; fresh.asc_setName(name); }
+                                        if (fresh) { created[key] = fresh; act(function () { fresh.asc_setName(name); }); }
                                     }
                                 } catch (e) {}
                                 if (finished) {
@@ -913,7 +934,7 @@ div {
                                 if (sheetKey() !== key) { release(); return; }
                                 if (inOwn()) { var go = release(); if (go) go(); return; }
                                 if (Date.now() - since > HOLD_MS || ((tries[key] || 0) >= MAX_TRIES && !busy)) { release(); failed[key] = true; }
-                            } catch (e) { release(); }
+                            } catch (e) { release(); failed[key] = true; }   /* the views could not be read: nothing was filtered, the notice says so */
                         }, 250);
                     };
                     var passes = function () {
@@ -927,12 +948,13 @@ div {
                         if (typeof original !== 'function' || original.cloudHeld) return;
                         var wrapped = function () {
                             var self = this, args = arguments;
-                            if (method === 'asc_setSortProps' && args[1]) return original.apply(self, args);   /* a cancel */
+                            var call = function () { return act(function () { return original.apply(self, args); }); };
+                            if (method === 'asc_setSortProps' && args[1]) return call();   /* a cancel */
                             var key = sheetKey();
                             var go = function () {
                                 touched[key] = true;
-                                if (passes()) return original.apply(self, args);
-                                hold(key, function () { original.apply(self, args); });
+                                if (passes()) return call();
+                                hold(key, call);
                                 return undefined;
                             };
                             /* The first sort since opening asks before anything else (before a view is made or the
@@ -953,8 +975,8 @@ div {
                         /* "Back to my view": a fresh round of attempts on this sheet */
                         back: function () { var key = sheetKey(); tries[key] = 0; wanted[key] = true; delete failed[key]; run(); },
                         isMine: isMine,
-                        touched: function () { return !!touched[sheetKey()]; },
-                        failed: function () { return !!failed[sheetKey()]; }
+                        touched: function () { return !stopped && !!touched[sheetKey()]; },
+                        failed: function () { return !stopped && !!failed[sheetKey()]; }
                     };
                 };
                 /* A notice while the person works in a view that is not their own (the shared Default view or
