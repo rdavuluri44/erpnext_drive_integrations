@@ -286,7 +286,8 @@ const [script] = process.argv.slice(2);
 const ev = () => { const l = []; return {addListener: (f) => l.push(f), fire: (...a) => l.forEach((f) => f(...a))}; };
 const W = new Map(), updates = [], removedWins = [], removedTabs = [], posted = [];
 const chrome = {
-  runtime: {connectNative: () => ({onMessage: ev(), onDisconnect: ev(), postMessage: (m) => posted.push(m)}),
+  runtime: {onConnect: {addListener: () => {}},
+            connectNative: () => ({onMessage: ev(), onDisconnect: ev(), postMessage: (m) => posted.push(m)}),
             onMessage: ev(), getURL: (x) => x, id: 'x', lastError: undefined},
   tabs: {query: () => {}, sendMessage: (id, m, o, cb) => { chrome.runtime.lastError = {message: 'no receiver'}; cb && cb(); chrome.runtime.lastError = undefined; },
          onCreated: ev(), onUpdated: ev(), onRemoved: ev(),
@@ -371,7 +372,8 @@ const W = new Map(), updates = [], removedWins = [], removedTabs = [], posted = 
 const history = new Set(c.history || []);
 const isDesk = [];
 const chrome = {
-  runtime: {connectNative: () => ({onMessage: ev(), onDisconnect: ev(), postMessage: (m) => posted.push(m)}),
+  runtime: {onConnect: {addListener: () => {}},
+            connectNative: () => ({onMessage: ev(), onDisconnect: ev(), postMessage: (m) => posted.push(m)}),
             onMessage: ev(), getURL: (x) => x, id: 'x', lastError: undefined},
   tabs: {query: () => {}, onCreated: ev(), onUpdated: ev(), onRemoved: ev(),
          sendMessage: (id, m, o, cb) => {

@@ -827,7 +827,8 @@ let fromNative = null, onMsg = null;
 const commits = [], removals = [];
 const ev = () => ({addListener: () => {}});
 const chrome = {
-  runtime: {connectNative: () => ({onMessage: {addListener: (f) => { fromNative = f; }}, onDisconnect: ev(),
+  runtime: {onConnect: {addListener: () => {}},
+            connectNative: () => ({onMessage: {addListener: (f) => { fromNative = f; }}, onDisconnect: ev(),
                                    postMessage: (m) => native.push(m)}),
             onMessage: {addListener: (f) => { onMsg = f; }}, getURL: (x) => x, id: 'x', lastError: undefined},
   tabs: {query: (q, cb) => cb([]), sendMessage: () => {}, update: () => {}, onCreated: ev(), onUpdated: ev(),

@@ -803,7 +803,8 @@ let fromNative = null, onMsg = null;
 const ev = () => ({addListener: () => {}});
 const tabs = [{id: 1, url: 'https://desk.example.com/app/home'}, {id: 2, url: 'https://files.example.com/x'}];
 const chrome = {
-  runtime: {connectNative: () => ({onMessage: {addListener: (f) => { fromNative = f; }}, onDisconnect: ev(), postMessage: () => {}}),
+  runtime: {onConnect: {addListener: () => {}},
+            connectNative: () => ({onMessage: {addListener: (f) => { fromNative = f; }}, onDisconnect: ev(), postMessage: () => {}}),
             onMessage: {addListener: (f) => { onMsg = f; }}, getURL: (x) => x, id: 'x', lastError: undefined},
   tabs: {query: (q, cb) => cb(tabs), sendMessage: (id, msg, opts, cb) => toTabs.push([id, msg, typeof opts === 'function' ? null : opts]),
          update: () => {}, onCreated: ev(), onUpdated: ev(), onRemoved: ev()},
