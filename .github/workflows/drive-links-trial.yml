@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['p198/**', main]
-    paths: &paths ['integrations/drive/links_trial.py', 'integrations/file-archive/drive_trial.py', 'deployment/stacks/drive.compose.json', '.github/workflows/drive-links-trial.yml']
+    paths: &paths ['integrations/drive/links_trial.py', 'integrations/drive/count_links.py', 'integrations/file-archive/drive_trial.py', 'deployment/stacks/drive.compose.json', '.github/workflows/drive-links-trial.yml']
   pull_request:
     paths: *paths
 permissions:

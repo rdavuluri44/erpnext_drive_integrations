@@ -25,6 +25,8 @@ import time
 import urllib.parse
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'file-archive'))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import count_links  # noqa: E402
 from drive_trial import BASE, WRONG, call, graph, props, say  # noqa: E402
 
 OCS = '/ocs/v{}.php/apps/files_sharing/api/v1/shares'
@@ -89,7 +91,11 @@ def capability(user):
 
 def every_way(user, home, ids, space, opened):
     """What each way to a public link answers: {name: allowed}."""
-    file_id, folder_id, inner = ids
+    file_id, folder_id, _ = ids
+    name = 'new-' + secrets.token_hex(4)       # a folder without a link: for a quick link Drive hands back one that is there already
+    call(user, 'MKCOL', f'/dav/spaces/{home}/{name}')
+    time.sleep(1)
+    new_id = re.search(r'<oc:fileid>([^<]+)', props(user, f'/dav/spaces/{home}/{name}'))[1]
     out = {}
     for kind in ('view', 'edit'):
         out[f'Graph, file, {kind}'] = make(user, home, file_id, kind)[0] == 200
@@ -101,7 +107,7 @@ def every_way(user, home, ids, space, opened):
         out[f'OCS {version}, by id'] = ocs(user, version, {'shareType': 3, 'space_ref': file_id, 'permissions': 1}) == good
         out[f'OCS {version}, no permission named'] = ocs(user, version, {'shareType': 3, 'space_ref': file_id}) == good
         out[f'OCS {version}, upload box'] = ocs(user, version, {'shareType': 3, 'space_ref': folder_id, 'permissions': 4}) == good
-        out[f'OCS {version}, quick link'] = ocs(user, version, {'shareType': 3, 'space_ref': folder_id, 'permissions': 1, 'quicklink': 'true'}) == good
+        out[f'OCS {version}, quick link'] = ocs(user, version, {'shareType': 3, 'space_ref': new_id, 'permissions': 1, 'quicklink': 'true'}) == good
     out['an internal link opened up'] = change(user, home, file_id, opened, {'link': {'type': 'view'}}) == 200
     if out['an internal link opened up']:      # back again for the next round
         change(user, home, file_id, opened, {'link': {'type': 'internal'}})
@@ -192,17 +198,16 @@ def trial(drive):
     on_the_page(priya, file_id, False)
 
     print('--- a link made before')
+    rows = count_links.count(count_links.links(drive.work / 'data'), time.time())
+    print('       count_links.py says:', rows)
+    everybodys = call(priya, 'GET', OCS.format(1) + '?format=json&share_types=3&reshares=true', headers={'OCS-APIRequest': 'true'})[2]
+    listed = [one for one in json.loads(everybodys)['ocs']['data'] if str(one['share_type']) == '3']
+    say('it counts as many as Drive lists (its person made them all)', rows['internal'] + rows['public'], len(listed))
+    say('internal ones among them', rows['internal'], sum(int(one['permissions']) == 0 for one in listed))
     say('it still opens at the same addresses', ways_in(old_token), opened)
     say('its maker can still let it write', change(priya, home, file_id, old['id'], {'link': {'type': 'edit'}}), 200)
     say('and still delete it', call(priya, 'DELETE', f'/graph/v1beta1/drives/{home}/items/{file_id}/permissions/{old["id"]}')[0], 204)
     say('after that it is closed', call(None, 'GET', f'/dav/public-files/{old_token}/report.txt')[0], 404)
-    kept = [p for p in (drive.work / 'data').rglob('publicshares*') if p.is_file()]
-    print('       where Drive keeps its links:', [str(p.relative_to(drive.work / 'data')) for p in kept])
-    for path in kept[:1]:
-        rows = json.loads(path.read_text())
-        rows = rows if isinstance(rows, dict) else {}
-        print('       links in it:', len(rows), 'fields of one:', sorted(next(iter(rows.values()), {})) if rows else [])
-
     print('--- on again')
     drive.start('true')
     say('every way works again', sorted(k for k, v in every_way(priya, home, ids, space, internal).items() if not v), [])
