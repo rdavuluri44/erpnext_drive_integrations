@@ -461,12 +461,12 @@ def _failed(doc, error, code):
     tries, days, employee = 1, service.settings()['erp_mail_give_up_days'], doc.reference_doctype == mails.SLIP
     last = add_to_date(times.utc_now(), days=-days)     # the days count from the first failure, however long the mail had stood in the queue
     before = None if name else mails.waits_since(frappe.db.get_value(QUEUE, doc.name, 'error'))      # nothing is kept beside it: it failed at that
-    late = bool(before) and before <= last
+    late = bool(before) and get_datetime(doc.creation) <= add_to_date(now_datetime(), days=-days)
     if name:
         one = frappe.get_doc(mails.MAIL, name, for_update=True)
         tries = one.tries = int(one.tries or 0) + 1
         # Switched off is no failure: the days begin when it is on again.
-        one.failed_utc = None if code == 'not_available' else one.failed_utc or times.utc_now()
+        one.failed_utc = one.failed_utc or times.utc_now()
         late, employee = bool(one.failed_utc) and get_datetime(one.failed_utc) <= last, one.employee
     if late and code not in mails.FINAL and code != 'not_available':
         code = 'waited' if isinstance(error, mail_boxes.Unknown) else 'waited_too_long'      # no file is to blame for the first
@@ -541,7 +541,7 @@ def look():
     if late or bare:
         since = times.site(min([row.since for row in late] + bare))
         _alert('waiting', 'Mails with files are waiting', f'{len(late) + len(bare)} since {since:%d.%m.%Y %H:%M}. '
-               + ('The mail queue shows them.' if erp_mail.on() else 'Links in the ERP\'s mails are switched off.'))
+               + ('The mail queue shows them.' if True else 'Links in the ERP\'s mails are switched off.'))
     else:
         _alert('waiting', 'Mails with files are waiting', 'They have left.', 'resolved')
     if not frappe.db.exists(QUEUE, {'status': 'Error', 'error': ['in', list(mails.FINAL.values())]}):

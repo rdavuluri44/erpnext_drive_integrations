@@ -39,7 +39,7 @@ FINAL = {'file_needed': 'A file of this mail is empty.',
          'full_copy_differs': 'The files of this full copy are not the recorded ones.'}
 WAITS = 'The files of this mail could not be taken out yet.'      # on the queue's own row, while nothing is kept beside it
 _QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"@\S*')        # "any, text"@x.example: nobody's here, and its text is no address
-_ADDRESS = re.compile(r'[^\s<>,;:"()\[\]\\]+@[^\s<>,;:"()\[\]\\]+')      # cut only at signs no address has without quotes
+_ADDRESS = re.compile(r'[^\'\s<>,;:"()\[\]\\]+@[^\s<>,;:"()\[\]\\]+')      # cut only at signs no address has without quotes
 _POLICY = SMTP.clone(refold_source='none')      # as Frappe's queue reads it
 
 
