@@ -514,7 +514,10 @@ chrome.webRequest.onCompleted.addListener((d) => {
     if (!desk) return;
     const now = Date.now();
     const recent = (restarts.get(d.tabId) || []).filter((t) => now - t < 60000);
-    if (recent.length >= 3) return;
+    if (recent.length >= 3) {   // it keeps failing: it stays on its page, and the ERP hears of it (P198, fault reports)
+      faultTell({what: 'sign_in', n: 400});
+      return;
+    }
     recent.push(now);
     restarts.set(d.tabId, recent);
     chrome.tabs.update(d.tabId, {url: desk}, () => void chrome.runtime.lastError);
@@ -796,3 +799,106 @@ function ctrlWordsMessage(msg, sender, reply) {
   }
   return false;
 }
+
+// P198 fault reports (owner, 28 December 2026: "build a feature for tc and wc to send logs automatically when something
+// unusual happens"; docs/guides/fault-logs.md, the thin client's section). As the Windows client's main process does
+// (faults.js, Hangs), every 5 seconds this asks the page in front of the Desk's browser whether it answers: the top frame
+// of the active tab of the window in front, and the editor's frame inside it (its own process). alive.js answers in
+// every frame. Not answered for 15 seconds while in sight and with no message box open in its tab (a box stops its page,
+// and that is no hang): "hung"; answered again: "back"; a document that answered and then is gone, or refuses, twice in
+// a row, without a new page in its frame: "crashed". Every round also beats, so thinclient-faults sees when this browser
+// itself stands still. Only a word and a part go to the helper (tcfaults.from_kiosk), never an address or a title.
+const FAULT_EVERY = 5000, FAULT_HUNG = 15000, FAULT_MINUTE = 60000, FAULT_FRAMES = 4;
+const faultDocs = new Map();   // documentId -> what is known of it
+let faultTicked = -Infinity;
+function faultTell(word) { if (port) port.postMessage(Object.assign({type: 'fault'}, word)); }
+function faultPart(url, frameId) {
+  let u = null;
+  try { u = new URL(url); } catch (e) { return 'desk'; }
+  if (frameId && /\/web-apps\/apps\//.test(u.pathname)) return 'editor';
+  if (/^\/if\/flow\//.test(u.pathname)) return 'sign_in';
+  if (u.hostname === '127.0.0.1' || u.hostname === 'localhost') return 'start';
+  return 'desk';
+}
+function faultBoxTabs() {
+  const tabs = new Set();
+  for (const line of boxFrames.keys()) if (line.sender && line.sender.tab) tabs.add(line.sender.tab.id);
+  return tabs;
+}
+function faultMoved(tabId, frameId) {
+  for (const doc of faultDocs.values()) {
+    if (doc.tabId === tabId && (frameId === 0 || doc.frameId === frameId)) doc.moved = true;
+  }
+}
+function faultMissed(doc) {
+  if (!doc.answered || doc.moved || doc.crashed) return;
+  doc.misses += 1;
+  if (doc.misses >= 2) {
+    doc.crashed = true;
+    faultTell({what: 'crashed', part: doc.part});
+  }
+}
+chrome.webNavigation.onBeforeNavigate.addListener((d) => faultMoved(d.tabId, d.frameId));
+chrome.webNavigation.onCommitted.addListener((d) => faultMoved(d.tabId, d.frameId));
+chrome.tabs.onRemoved.addListener((tabId) => {
+  for (const [id, doc] of faultDocs) if (doc.tabId === tabId) faultDocs.delete(id);
+});
+async function faultRound() {
+  const now = performance.now();
+  if (now - faultTicked < FAULT_EVERY - 1000) return;
+  const stood = now - faultTicked > 3 * FAULT_EVERY;   // the PC slept, or this worker stood still
+  faultTicked = now;
+  faultTell({what: 'beat'});
+  let tab = null;
+  try {
+    const win = await chrome.windows.getLastFocused({populate: true});
+    if (win && win.state !== 'minimized') tab = (win.tabs || []).find((t) => t.active) || null;
+  } catch (e) { tab = null; }
+  let frames = [];
+  if (tab) {
+    try { frames = (await chrome.webNavigation.getAllFrames({tabId: tab.id})) || []; } catch (e) { frames = []; }
+  }
+  const chosen = frames.filter((f) => f.documentId && (f.frameId === 0 || /\/web-apps\/apps\//.test(f.url || '')))
+    .slice(0, FAULT_FRAMES);
+  const ids = new Set(chosen.map((f) => f.documentId));
+  for (const [id, doc] of faultDocs) {
+    if (ids.has(id)) continue;
+    if (!tab || doc.tabId !== tab.id || doc.moved || !doc.answered || doc.crashed) { faultDocs.delete(id); continue; }
+    faultMissed(doc);   // its tab is in front, it is gone, and no new page came into its frame
+  }
+  const boxed = faultBoxTabs();
+  for (const f of chosen) {
+    const id = f.documentId;
+    let doc = faultDocs.get(id);
+    if (!doc) {
+      doc = {tabId: tab.id, frameId: f.frameId, part: faultPart(f.url, f.frameId), waits: false, from: now,
+             asked: -Infinity, told: false, answered: false, misses: 0, hidden: false, moved: false, crashed: false};
+      faultDocs.set(id, doc);
+    }
+    if (doc.crashed) continue;
+    if (!doc.waits || stood || boxed.has(doc.tabId)) doc.from = now;
+    if (doc.waits && !doc.told && !doc.hidden && now - doc.from >= FAULT_HUNG) {
+      doc.told = true;
+      faultTell({what: 'hung', part: doc.part});
+    }
+    if (doc.told && now - doc.asked < FAULT_MINUTE) continue;   // it hangs: its questions would only pile up
+    doc.waits = true;
+    doc.asked = now;
+    chrome.tabs.sendMessage(doc.tabId, {type: 'tc-alive'}, {documentId: id}).then((a) => {
+      if (faultDocs.get(id) !== doc) return;
+      doc.waits = false;
+      doc.answered = true;
+      doc.misses = 0;
+      doc.hidden = !!(a && a.hidden);
+      if (doc.told) {
+        doc.told = false;
+        faultTell({what: 'back', part: doc.part});
+      }
+    }, () => {
+      if (faultDocs.get(id) !== doc) return;
+      doc.waits = false;   // a no is an answer too: that document has gone
+      faultMissed(doc);
+    });
+  }
+}
+setInterval(() => { faultRound().catch(() => {}); }, FAULT_EVERY);

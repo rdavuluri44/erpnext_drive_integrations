@@ -151,6 +151,9 @@ in_root systemctl enable thinclient-start-key.service   # P313: a stick's "Press
 # speaker (thinclient-consent-host "volume" asks it over its socket)
 chmod 755 "$root/usr/local/sbin/thinclient-sound"
 in_root systemctl enable thinclient-sound.service
+# Fault reports (P198; owner, 28 December 2026): what goes wrong goes to the ERP by itself, codes only (thinclient-faults)
+chmod 755 "$root/usr/local/sbin/thinclient-faults"
+in_root systemctl enable thinclient-faults.service
 in_root systemctl enable thinclient-kiosk.service thinclient-downloads.service thinclient-printers.service thinclient-printers.timer \
   thinclient-report.timer systemd-networkd.service systemd-resolved.service systemd-timesyncd.service cups.service
 if [ "$TC_TIME_WAIT" -gt 0 ]; then

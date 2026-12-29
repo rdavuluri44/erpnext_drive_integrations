@@ -77,7 +77,8 @@ class Config(unittest.TestCase):
                              line)
             self.assertNotRegex(line, r'\breload\b')
         exits = [line for line in config_lines() if 'exit' in line]
-        self.assertEqual(exits, ["exec sh -c '/usr/local/bin/thinclient-browser; swaymsg exit'"],
+        self.assertEqual(exits, ['exec sh -c \'/usr/local/bin/thinclient-browser; echo "thinclient-kiosk-browser: ended $?"; '
+                                 'swaymsg exit\''],
                          'sway ends only when the kiosk browser ends')
 
     def test_locked_down(self):
