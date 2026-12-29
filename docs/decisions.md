@@ -2151,6 +2151,7 @@ affected. The points are design, not the owner's words.
   before, the start stays 0: with 9 the page would refuse every save.
 - **Three switches stay off (owner, the same answer):** `rekey_auto`, `erp_mail_print_as_link` and `notice_mail`, although
   their default is on. `notice_mail` is decided later, with #512.
+  (`erp_mail_print_as_link` replaced 29 December 2026: the setting is gone, every file is a link).
 - **The rare case:** a number of Notification Service Settings stored as empty text is read as 0, which is out of range,
   and then the page's defaults apply instead of everything saved there. Once it is filled, the saved values apply again.
 - **Why:** Frappe writes a page's defaults only when the page is first made. A setting that comes with an update is stored
@@ -5955,6 +5956,7 @@ wrote from the first boot entry. The rest stands.*
     (`erp_mail_print_as_link`, on by default; off leaves it attached as before). Why on: the owner's rule names
     every document; why a setting: many recipients expect the PDF in the mail, and the admin can go back without
     a release. A file still on the ERP's disk stays attached.
+    (`erp_mail_print_as_link` replaced 29 December 2026: the setting is gone, every file is a link).
   - **Who may:** for a mail client, a person with a maker role who may read the file; for the ERP's mail dialog,
     whoever the ERP lets mail that record and read each file's record, without a maker role, with a count of its
     own (`erp_mail_links_per_person_day`, 500). Why: mailing a record is the ERP's own permission, and a person
