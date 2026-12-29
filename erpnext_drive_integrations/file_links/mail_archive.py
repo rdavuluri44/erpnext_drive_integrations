@@ -8,6 +8,7 @@ no login that reads mail reaches this site. Both calls are signed (`mail_calls.p
 * "There" means a mail with the same files, by size and content, not only one with the same Message-ID: the archive drops a
   second mail with the id of one it has, whatever is in it.
 * **While a mail was not found, its files are not deleted here** (`kept_files.forget_old`), also after their time.
+* A mail that will never be there, for example a second one with the same Message-ID, is closed on the server with a reason (`close`).
 * The administrators get two alerts: a mail is missing, with the date and the mailbox of each and nothing else; and the check
   itself did not run. Both go away by themselves.
 Guide: docs/guides/files-in-mail.md. Written with AI assistance (Claude).
@@ -39,7 +40,7 @@ def tell():
 
 
 def _open_mails(**more):
-    return dict({'state': asks.ARRIVED, 'archived': 0}, **more)
+    return dict({'state': asks.ARRIVED, 'archived': 0, 'archive_closed': 0}, **more)
 
 
 def _ask(question):
@@ -70,8 +71,24 @@ def _tell(question):
 
 def waits(request):
     """Whether files of this mail must stay because the archive is not known to have it."""
-    row = frappe.db.get_value(asks.DOCTYPE, request, ['state', 'archived'], as_dict=True)
-    return bool(row and row.get('state') == asks.ARRIVED and not int(row.get('archived') or 0))
+    row = frappe.db.get_value(asks.DOCTYPE, request, ['state', 'archived', 'archive_closed'], as_dict=True)
+    return bool(row and row.get('state') == asks.ARRIVED and not int(row.get('archived') or 0) and not int(row.get('archive_closed') or 0))
+
+
+def close(name, reason):
+    """On the server only (`bench execute`): this mail will not come into the archive, and somebody has looked at why. Its alert ends,
+    and its files go when their normal time is over. The reason stands in the trail."""
+    reason = ' '.join(str(reason or '').split())
+    if not reason:
+        raise ValueError('say why')
+    if not frappe.db.exists(asks.DOCTYPE, _open_mails(name=name, archive_missing=1)):
+        raise ValueError('no missing mail has this name')
+    doc = frappe.get_doc(asks.DOCTYPE, name, for_update=True)
+    doc.archive_closed = 1
+    kept_files.write(doc)
+    kept_files.event(name, asks.GAP_CLOSED, reason, by=frappe.session.user)
+    frappe.db.commit()
+    watch()
 
 
 def _line(row):

@@ -23,6 +23,8 @@ Nothing here has been run on a server yet: do it on the test site first.
    `queue-short` and `queue-long` reach it at `clamav:3310` ([virus scanning](virus-scanning.md); without it every
    upload waits, and is never opened), and `company_mail_domains` in File Link Settings lists all our mail
    domains. **With an empty `company_mail_domains` nobody is noticed as ours and nothing happens.**
+   The ERP also needs the login that lists the mailboxes (`cloud_mail_alerts` with `jmap_url` and `account_reader_file`; step 3 of
+   [Files in mails](files-in-mail.md)). **Without it no received file opens for anybody:** the page says "try again".
 2. **On the mail host**, add this to the private profile of `retention.py`:
 
    ```json

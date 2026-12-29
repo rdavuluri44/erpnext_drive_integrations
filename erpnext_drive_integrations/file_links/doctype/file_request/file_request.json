@@ -65,7 +65,8 @@
   "unseen",
   "archived",
   "archive_missing",
-  "archive_checked_at"
+  "archive_checked_at",
+  "archive_closed"
  ],
  "fields": [
   {
@@ -392,6 +393,13 @@
    "fieldtype": "Datetime",
    "label": "Archive last checked",
    "read_only": 1
+  },
+  {
+   "fieldname": "archive_closed",
+   "fieldtype": "Check",
+   "label": "Closed without a copy in the archive",
+   "read_only": 1,
+   "default": "0"
   }
  ]
 }

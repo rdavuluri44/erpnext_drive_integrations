@@ -36,9 +36,10 @@ NOTICED, ASKED, RECEIVED, ENDED, LOCKED = 'Noticed', 'Asked', 'Received', 'Ended
 DECLINED, REFUSED = 'Declined', 'Refused'      # refused: what came had to wait for the scanner and was then not kept
 ARRIVED = 'Arrived'     # no request: the record of a mail whose files the mail server took out (P17, mail_arrivals.py)
 STATES = (NOTICED, ASKED, RECEIVED, ENDED, LOCKED, DECLINED, REFUSED, ARRIVED)
+GAP_CLOSED = 'Archive gap closed'
 KINDS = ('Mail noticed', 'Not asked', 'Request sent', 'Link opened', 'Code sent', 'Code right', 'Wrong code', 'Uploaded',
          'Attached to an answer', 'Kept', 'Virus', 'Refused', 'Told', 'Opened', 'Ended',
-         'Reminder sent', 'Declined')
+         'Reminder sent', 'Declined', GAP_CLOSED)
 
 PART_BYTES = 4 * 1024 * 1024    # an upload comes in parts: Frappe takes at most 25 MB in one request
 RESEND_SECONDS = 60             # opening the page again within a minute sends no second code

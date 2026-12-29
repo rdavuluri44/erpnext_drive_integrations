@@ -58,6 +58,7 @@ server to show it no mail; only a short greeting is exchanged.
 | A file is kept as long as the last mail that has its link, also after it was sent on. The time is `keep_days` of the site config `cloud_file_requests`, the same as for mails | with the build, 29 December 2026 |
 | When the filter or the ERP does not answer, a mail that needs them waits at the sender's server. Nothing is lost and nothing passes half done | with the build |
 | Every day it is checked that each mail whose files were taken out is in the archive with its files | owner, 29 December 2026 |
+| "Sent on" counts the links in the quoted part too: a reply that adds somebody shares the quoted files, if the sender could open them then | builder; an ordinary forward has the link only there |
 | Files to colleagues go as links too. A mail to colleagues with a file attached is refused by a switch of its own; services on a list may still attach | owner, 29 December 2026; it replaces "files between colleagues are left alone" of the first build |
 | Before the ERP has ever told its switches, arriving mails pass whole. After that the last known switches count, also after a restart | after the review, 29 December 2026 |
 | When attached files are refused, every part that is not a text counts, with a name or without. A calendar label or a signature label hides no file | after the review, 29 December 2026 |
@@ -84,8 +85,8 @@ files, and cannot let themselves in by mailing the link. A link pasted in Chat o
   26 December): a file a sender uploaded to us ([file requests](file-requests.md)) opens for who has a mailbox its first mail arrived in; a
   file a colleague sends by mail opens for the sender and for who has a mailbox it was sent to. Links sent before the rule follow it
   too: their mailboxes are those their recipients had at that time.
-- **Sent on** means: the link stands in a mail that somebody who may open the file sends, also in the quoted part. So whoever answers
-  a mail and adds a colleague gives them its files as well. It is noticed by the mail server's filter; on a site without it nothing is
+- **Sent on** means: the link stands in a mail that somebody who may open the file sends, also in the quoted part. **So a reply that adds
+  somebody shares the quoted files with them too,** if the sender could open them at that moment. It is noticed by the mail server's filter; on a site without it nothing is
   shared by sending on.
 - **Not asked here:** a file sent in Chat follows the chat's members. A file somebody saved in their own Drive is theirs.
 
@@ -104,11 +105,18 @@ the Message-ID and subject of one it has, and the mail server delivers a mail al
 - The ERP hears only "there" or "not there" for each mail. It gets no login that reads mail.
 - When one is not there, the administrators get "A mail is missing in the archive." with the date and our mailboxes of each, no
   subject and no file name. The alert goes away by itself when the mail is there.
+- The mail server's search by Message-ID found nothing in our trial, so the program also looks through the mails of that time: from an hour
+  before the mail came to a day after. A mail that is put back later must keep its original time.
 - **While a mail is not known to be in the archive, its files are not deleted here,** also when their time is over: they may be the
   only copy.
+- **Which one is missing:** of two mails with one Message-ID the alert means the one whose files were taken and are not in the archive. The
+  list File Request in the ERP, filtered by "The mail is missing in the archive", shows its sender, time and Message-ID, and its files.
+- **An alert that will never go away by itself** is closed on the server with a reason ([its steps](../sop/mail-missing-in-the-archive.md)).
+  From then on the files go at their normal time.
 - When the check does not run for more than a day, the alert is
   "The daily check of the mail archive did not run. Look at the timer mail-archive-check on the mail server."
-- Nothing puts a missing mail back by itself. The administrator of the mail server looks for the mail in the mailbox and in its log.
+- **Nothing puts a missing mail back** (decided 29 December 2026). The mail as it came exists nowhere any more: the colleague's copy has
+  links, and the ERP has only the files. A copy put together again would not be the original, and its signature would not fit.
 
 **Did a mail leave?** When the connection breaks during sending, the app asks the ERP. The ERP looks in two places: the
 mail server's report of queued mails and the slip its script writes. It says "not sent" only when both are silent
@@ -185,6 +193,9 @@ Other codes come from the ERP's answer for the links, with `-` for `_` ([Files a
    asks through it who has which mailbox. That login needs three rights that only read: `sysAccountGet`, `sysMailingListGet` and
    `sysDomainGet`. A login made before 29 December 2026 has only the first: run the mail set-up again and copy `reader_file` to the ERP
    again. While the two new rights are missing, a file that came through a mailing list stays closed with "try again", never open.
+   **This login is a must** for `mail_take_files`, `mail_put_links` and [file requests](file-requests.md): without it no such file opens
+   for anybody but the sender. When it stops working, the administrators get "Received files do not open for everyone. The mail server
+   does not say who has which mailbox." after about five minutes.
 4. Run `mail_files.py back`. It begins the hand-over only when the ERP has just taken a report of the filter, and says so if not.
    `mail_files.py status` must then show no problem.
 5. Find out which mailboxes a program reads, for example a mail import. A program cannot sign in and open a link, so it would

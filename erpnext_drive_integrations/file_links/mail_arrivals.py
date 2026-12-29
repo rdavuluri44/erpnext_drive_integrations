@@ -110,7 +110,8 @@ def settle():
     rows = [(kind, name) for kind in (asks.DOCTYPE, asks.KEPT, rules.DOCTYPE)
             for name in frappe.get_all(kind, filters={'boxes_wait': 1}, pluck='name', limit=SETTLED_AT_ONCE)]
     known = True
-    if rows or switches()['take_files']:
+    # Asked for also when nothing waits: with this login gone, no file opens for anybody, and somebody must hear of it.
+    if rows or kept_files.openable() or service.settings()['mail_put_links']:
         try:
             found = mail_boxes.directory()
             known = found.complete
@@ -219,7 +220,7 @@ def _keep(question, files, paths):
             'sender': sender[:140] if rules.EMAIL.fullmatch(sender) else '',
             'mail_id': str(question.get('message_id') or '')[:140],
             'recipients': '\n'.join(people := _addresses(question.get('recipients') or [])[:asks.RECIPIENTS_MAX]),
-            'boxes': mail_boxes.fresh(people, time.time()), 'boxes_wait': 1, 'archived': 0, 'archive_missing': 0}))
+            'boxes': mail_boxes.fresh(people, time.time()), 'boxes_wait': 1, 'archived': 0, 'archive_missing': 0, 'archive_closed': 0}))
         links = {}
         for number, path, name, found in clean:
             # The same file twice in one mail is kept once, and both places have its link.

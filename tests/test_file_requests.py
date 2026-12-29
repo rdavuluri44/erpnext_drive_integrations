@@ -37,7 +37,7 @@ import test_phone_signup as base  # noqa: E402  (the small Frappe; imported as a
 from erpnext_drive_integrations.custom_hr import mail_reach  # noqa: E402
 from erpnext_drive_integrations.file_archive.kinds import links  # noqa: E402
 from erpnext_drive_integrations.www import received_file  # noqa: E402
-from erpnext_drive_integrations.file_links import (file_requests, guards, incoming, intake, kept_files, mail_boxes, old_files,  # noqa: E402
+from erpnext_drive_integrations.file_links import (file_requests, guards, incoming, intake, kept_files, mail_arrivals, mail_boxes, old_files,  # noqa: E402
                                                    public, request_mail, request_public, request_rules as asks, rules, service)
 
 fake = base.fake
@@ -359,6 +359,25 @@ class Case(unittest.TestCase):
         clock.start()
         self.addCleanup(clock.stop)
         self.boxes = mail_server(self)
+
+    def alerts(self, enabled=True):
+        api = types.ModuleType('erpnext_drive_integrations.admin_alerts.api')
+        api.DOCTYPE, rows, told = 'System Alert', base.TABLES.setdefault('System Alert', {}), []
+        rows.clear()
+        self.addCleanup(rows.clear)
+        api.enabled = lambda: enabled
+        api.validate = lambda body: body
+
+        def upsert(source, alert):
+            told.append((alert['key'], alert['state']))
+            key = f"{source}:{alert['key']}"
+            rows[key] = {'name': key, 'alert_key': key, 'status': 'Open' if alert['state'] == 'open' else 'Resolved',
+                         'detail': alert['detail']}
+        api.upsert = upsert
+        patch = mock.patch.dict(sys.modules, {api.__name__: api})
+        patch.start()
+        self.addCleanup(patch.stop)
+        return rows, told
 
 
 # ---------- the rules ----------
@@ -1100,25 +1119,6 @@ class Sender(Case):
         file_requests.scan_waiting()
         self.assertEqual((scanner.pings, scanner.scans), (1, 0))
 
-    def alerts(self, enabled=True):
-        api = types.ModuleType('erpnext_drive_integrations.admin_alerts.api')
-        api.DOCTYPE, rows, told = 'System Alert', base.TABLES.setdefault('System Alert', {}), []
-        rows.clear()
-        self.addCleanup(rows.clear)
-        api.enabled = lambda: enabled
-        api.validate = lambda body: body
-
-        def upsert(source, alert):
-            told.append((alert['key'], alert['state']))
-            key = f"{source}:{alert['key']}"
-            rows[key] = {'name': key, 'alert_key': key, 'status': 'Open' if alert['state'] == 'open' else 'Resolved',
-                         'detail': alert['detail']}
-        api.upsert = upsert
-        patch = mock.patch.dict(sys.modules, {api.__name__: api})
-        patch.start()
-        self.addCleanup(patch.stop)
-        return rows, told
-
     def test_administrators_get_one_alert_after_an_hour_that_ends_by_itself(self):
         _, told = self.alerts()
         scanner.silent = True
@@ -1779,6 +1779,24 @@ class Kept(Case):
         self.boxes.away = True
         self.boxes.changed()
         self.assertEqual(kept_files.open_file(self.link, OURS[1]), (None, 'mailbox_unknown'))
+
+    def test_administrators_hear_that_no_file_opens_also_when_nothing_waits(self):
+        """Without the login that lists the mailboxes everybody would be shut out, and nobody would know."""
+        _, told = self.alerts()
+        fake.cache.delete_value(mail_arrivals.UNKNOWN_FROM)
+        self.addCleanup(fake.cache.delete_value, mail_arrivals.UNKNOWN_FROM)
+        mail_arrivals.settle()
+        self.assertEqual(told, [])
+        self.boxes.away = True
+        for seconds in (0, 400):
+            self.boxes.changed()
+            with mock.patch.object(mail_arrivals.time, 'time', lambda now=time.time() + seconds: now):
+                mail_arrivals.settle()
+        self.assertEqual(told, [('mail-files-boxes', 'open')])
+        self.boxes.away = False
+        self.boxes.changed()
+        mail_arrivals.settle()
+        self.assertEqual(told[-1], ('mail-files-boxes', 'resolved'))
 
     def test_a_request_from_before_the_rule_follows_it_too(self):
         next(iter(base.TABLES[asks.DOCTYPE].values())).update(boxes=None, boxes_wait=0)

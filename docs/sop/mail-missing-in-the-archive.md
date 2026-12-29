@@ -28,6 +28,8 @@ run. Look at the timer mail-archive-check on the mail server."
    wait and fail?
 3. Is the archive's account there, and has it room? Repair what stopped the copy, so that no further mail is missing.
 4. Another mail with the same Message-ID and subject may be in the archive: the archive keeps only the first of two. Then nothing is broken.
+   In the ERP, the list File Request with the filter "The mail is missing in the archive" shows which one is missing: sender, time and
+   Message-ID.
 5. Do not delete the mail in the colleague's mailbox, and do not switch the mailbox off, until it is settled. Nobody opens the mail to
    repair this; looking into a mailbox follows [reading the mail archive](mail-archive-access.md).
 
@@ -44,7 +46,11 @@ The alert note: date, mailbox, the cause, and what was repaired. No subject and 
 
 - Many mails are missing at once: tell the owner the same day. Consider switching `mail_take_files` off until the archive takes mails
   again; new mails then keep their files.
-- The mail cannot come back: the alert stays open and the file stays in the ERP. There is no tool yet to put a mail back.
+- **The mail will never be in the archive:** nothing puts it back, because the mail as it came exists nowhere any more. The ERP keeps its
+  files. If the original matters, ask the sender to send the mail again. Then close it, with the record's name and the reason:
+  `bench --site <site> execute erpnext_drive_integrations.file_links.mail_archive.close --kwargs "{'name': '<File Request>', 'reason': '<why>'}"`.
+  The alert ends, the reason stands in the trail, and the files are kept for their normal time and no longer. Close it only when nobody
+  needs the files beyond that.
 
 ## Private companion
 

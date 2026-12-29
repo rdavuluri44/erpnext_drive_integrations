@@ -173,6 +173,25 @@ class Check(erp.Case):
         self.assertEqual(kept_files.forget_old(365), (1, 1))
         self.assertEqual(self.kept(), [])
 
+    def test_a_gap_is_closed_on_the_server_with_a_reason(self):
+        self.mail()
+        name, = base.TABLES[asks.DOCTYPE]
+        with self.assertRaises(ValueError):
+            mail_archive.close(name, 'not missing yet')
+        self.check()
+        with self.assertRaises(ValueError):
+            mail_archive.close(name, ' ')
+        self.assertTrue(self.missing())
+        mail_archive.close(name, 'the sender used one Message-ID twice')
+        self.assertIsNone(self.missing())
+        self.assertEqual(self.check(24), {'there': 0, 'missing': 0, 'unread': 0}, 'nobody asks about it again')
+        event = [e for e in base.TABLES[asks.EVENT].values() if e['kind'] == asks.GAP_CLOSED]
+        self.assertEqual([e['outcome'] for e in event], ['the sender used one Message-ID twice'])
+        self.assertEqual(kept_files.forget_old(365), (0, 0), 'not before its time')
+        base.NOW[0] += timedelta(days=400)
+        self.assertEqual(kept_files.forget_old(365)[0], 1)
+        self.assertFalse(getattr(mail_archive.close, 'whitelisted', False))
+
     def test_a_file_of_a_file_request_does_not_wait_for_it(self):
         self.mail()
         row = next(iter(base.TABLES[asks.DOCTYPE].values()))
