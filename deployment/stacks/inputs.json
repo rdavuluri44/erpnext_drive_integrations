@@ -191,6 +191,10 @@
     "kind": "setting",
     "default": "false"
   },
+  "CI_DRIVE_OCIS_OCIS_ENABLE_PUBLIC_SHARING": {
+    "kind": "setting",
+    "default": "false"
+  },
   "CI_DRIVE_OCIS_PROXY_ENABLE_APP_AUTH": {
     "kind": "setting",
     "default": "true"

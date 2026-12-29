@@ -208,7 +208,29 @@ list and a note; it is recorded (Full Copy Record). See the SOP.
 - **Files that are still on the ERP's disk** stay attached to a mail: record types not on the list, attachments
   from before, a field's own file, a file attached before the record was first saved.
 - **By hand.** A person who may read a file can download it and attach it to any mail.
-- **Other links.** Drive's own public links, and Frappe's public files, are not switched off by this work.
+- **Other links.** Drive's own public links are off (below), but one made before still opens. Frappe's public files are not
+  switched off: see "Files anybody can open in the ERP" below.
+
+**Drive's own public links are off (built 29 December 2026; not yet on the test site).** Such a link opened for whoever had it,
+without our page, its code and its record.
+- **Nobody can make one,** the administrator included, in the browser, with Drive's programs or with a call of one's own. In the
+  sharing panel the part "Public links" is gone, and so is "Shared via link" on the Shares page.
+- **What stays:** sharing with colleagues inside Drive, "Copy permanent link" (it opens only for somebody who may see the file),
+  the office editor's way to the files, and our own link page, which reads the file with the store's account.
+- **To send a file outside,** use our own link (the workflow at the top).
+- **Links made before still open,** and their maker no longer sees them listed in the browser. How many there are:
+  `python3 integrations/drive/count_links.py <Drive's data folder>` on the server prints numbers only. **Proposal, not built,
+  the owner decides:** count first; when there are any, close them at Drive's front door, for everybody and without deleting
+  anything: `/s/`, `/dav/public-files/`, `/remote.php/dav/public-files/`, and every address with a `public-token` in it or in the
+  request's headers. Taking that rule away opens them again. The other way is to leave them until their makers delete them.
+- **Back on:** the setting `CI_DRIVE_OCIS_OCIS_ENABLE_PUBLIC_SHARING` = `"true"`, render, restart Drive and then the editor
+  bridge ([SOP](../sop/editor-bridge-after-drive-restart.md)). Nothing is lost meanwhile.
+
+**Files anybody can open in the ERP (Frappe, no change made; listed 29 December 2026 from the versions we pin).** A file whose
+"Private" is not ticked lies under `/files/` and opens without a sign-in for whoever has its address. The upload window ticks
+"Private" by itself, except for files added to these records: Item, User, Communication, Email Account, Letter Head, Web Page.
+Anybody may also take the tick away. Our own code makes no public file. Frappe has a switch for the tick, "Only allow System
+Managers to upload public files" (System Settings); it is not set by us.
 
 **Planned, not built:**
 1. A file received in mail, ERP or Telegram is saved to Drive; documents are processed by Paperless (a picture
@@ -265,6 +287,7 @@ Planned exceptions: without signal a file waits encrypted on the phone for at mo
 | The proof is the SHA-256 and size when the link was made, checked before every download; a changed file is refused; "always the latest" is the maker's choice per link, off by default | agent default, 5 December | built |
 | The download record is written once and never changed or deleted | owner (the send record nobody can edit) | built |
 | The file passes through the business system; Drive's address and token never reach the visitor; Drive's own public links and their passwords are not used | agent default, 5 December | built |
+| Drive's own public links are off, for everybody and every program; sharing with colleagues stays. Replaces "all Drive users may make them" (P127, 30 November) | owner, 29 December 2026 ("build all five") | built, `OCIS_ENABLE_PUBLIC_SHARING`; links made before still open, see the proposal above |
 | The secret is in the address's fragment and kept only as a keyed hash | agent default, 5 December | built |
 | Who may make links is a list of roles (default: admin, HR Head, Accounts Manager), and only for a file the person may read | agent default, 5 December | built |
 | Locked sent version kept 7 years | agent proposal, owner "go" | planned: see the open point below |
@@ -288,7 +311,8 @@ Planned exceptions: without signal a file waits encrypted on the phone for at mo
 | Records | **File Link**, **File Link Event** (the download record), **File Link Settings**, **Drive Attachment** (the pointer), **Full Copy Record** |
 | Routes | `deployment/config/proxy/cloud-native-clients.yaml` (`cloud-native-file-link-*`) |
 | Tests | `tests/test_file_links.py`, `tests/test_chat_files.py`, `tests/test_mail_erp_links.py` |
-| Upstream register | DRIVE-7b, DRIVE-7c, CHAT-13, FRAPPE-14, FRAPPE-37, FRAPPE-38, FRAPPE-39 in `docs/upstream-customizations.md` |
+| Drive's own public links off | `deployment/stacks/drive.compose.json`, checked by `check_drive_links` in `tools/prepare_runtime.py`; trial `integrations/drive/links_trial.py` |
+| Upstream register | DRIVE-7b, DRIVE-7c, DRIVE-11, CHAT-13, FRAPPE-14, FRAPPE-37, FRAPPE-38, FRAPPE-39 in `docs/upstream-customizations.md` |
 | Module README | `erpnext_drive_integrations/file_links/README.md` |
 
 **Calls.** Signed in (`erpnext_drive_integrations.file_links.api`): `make` (POST, with a request ID), `mine`
@@ -319,6 +343,9 @@ written; the app tries again); and
 records, besides those of the signed-in calls: `recipients_needed`, `too_many_recipients`, `too_many_files`,
 `sensitive_bcc`, `legal_copy_not_set_up`, `legal_reason_needed`, `legal_note_needed`, `legal_copy_inside`,
 `record_type_not_listed`, `record_not_found`, `file_needed`.
+
+**Stack setting:** `CI_DRIVE_OCIS_OCIS_ENABLE_PUBLIC_SHARING`, default `"false"`, `"true"` or `"false"`; the owner decides, the
+admin sets it in the private profile. Drive reads it at its start.
 
 **Settings** (File Link Settings; the admin, except where it says owner):
 
