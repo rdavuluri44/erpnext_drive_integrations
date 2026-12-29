@@ -58,10 +58,10 @@ data class WholeDocument(
     val files: List<DocFile>,
 )
 
-/** The whole document's reading: the document, or the sentence and whether Try again can help. */
+/** The whole document's reading: the document, or the sentence, whether Try again can help, and [unread] when a pass reads it again by itself (Recovery R13; null: a refusal or a damaged answer). */
 sealed interface DocGot {
     data class Yes(val document: WholeDocument) : DocGot
-    data class No(val sentence: String, val again: Boolean = true) : DocGot
+    data class No(val sentence: String, val again: Boolean = true, val unread: Unread? = null) : DocGot
 }
 
 /** What one amendment sends, apart from its request ID: a Try again resends exactly this. */

@@ -43,7 +43,13 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import com.example.erp.app.AppDialog
 import com.example.erp.app.FaceRegistrar
 import com.example.erp.app.ServerFaceUnanswered
+import com.example.erp.app.ActionMessage
+import com.example.erp.app.AutoRecover
+import com.example.erp.app.Panel
+import com.example.erp.app.QuietRetry
+import com.example.erp.app.Recover
 import com.example.erp.core.Unanswered
+import com.example.erp.core.Unread
 import com.example.erp.core.Agreement
 import com.example.erp.core.EnrolShot
 import com.example.erp.core.FacePerson
@@ -51,6 +57,7 @@ import com.example.erp.app.FaceWho
 import com.example.erp.core.Enrolled
 import com.example.erp.core.FacePicks
 import com.example.erp.core.FaceRegistration
+import com.example.erp.core.Why
 import com.example.erp.core.WorkerFace
 import com.example.erp.app.TopBar
 import com.example.erp.app.Look
@@ -278,12 +285,10 @@ internal fun ServerFaceRegister(
     capture: (employee: String, done: (EnrolCapture?) -> Unit) -> Unit,
 ) {
     var agreement by remember { mutableStateOf<Agreement?>(null) }
-    var agreementFailed by remember { mutableStateOf(false) }
-    // b42: the failure was the connection's or the server's (read again by itself), never a refusal.
-    var agreementRetry by remember { mutableStateOf(false) }
-    var peopleRetry by remember { mutableStateOf(false) }
+    // Why each could not be read; null while it is read or was read.
+    var agreementUnread by remember { mutableStateOf<Unread?>(null) }
+    var peopleUnread by remember { mutableStateOf<Unread?>(null) }
     var people by remember { mutableStateOf<List<FacePerson>?>(null) }
-    var peopleFailed by remember { mutableStateOf(false) }
     var faceOff by remember { mutableStateOf(false) }
     var consentFor by remember { mutableStateOf<String?>(null) }
     var accepted by remember { mutableStateOf(false) }
@@ -292,14 +297,13 @@ internal fun ServerFaceRegister(
     var reason by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val said = remember { mutableStateMapOf<String, String>() }
-    fun loadAgreement() { agreementFailed = false; registrar.agreement { got, retry -> agreement = got; agreementFailed = got == null; agreementRetry = retry } }
+    fun loadAgreement() { agreementUnread = null; registrar.agreement { got, unread -> agreement = got; agreementUnread = if (got == null) unread ?: Unread.ANSWER else null } }
     fun loadPeople() {
-        peopleFailed = false
+        peopleUnread = null
         registrar.people { answer ->
             people = answer.list?.filter { p -> FaceRegistration.blocked(me, p.employee, false, true) != FaceRegistration.OWN_FACE }
             faceOff = answer.off
-            peopleFailed = answer.list == null && !answer.off
-            peopleRetry = answer.retry
+            peopleUnread = if (answer.list == null && !answer.off) answer.unread ?: Unread.ANSWER else null
         }
     }
     LaunchedEffect(registrar) { loadAgreement(); loadPeople() }
@@ -352,24 +356,20 @@ internal fun ServerFaceRegister(
         Text("Faces of the team", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Look.Ink)
         if (broken != null) Text(if (com.example.erp.app.BuildConfig.DEBUG) "⚠ $broken" else "Sign out and sign in again; this deletes the face data on this phone.", fontSize = 16.sp, color = Look.Bad)
         else if (status != null) Text(status, fontSize = 16.sp, color = Look.Bad)
-        if (!online) Text(FaceRegistration.NEEDS_SERVER, fontSize = 16.sp, color = Look.Bad)
         // b42: the agreement and the workers are read again by itself after no connection or a server failure, with
         // "Try again" once the automatic tries slowed down; a refusal keeps its "Try again" and is never read again by
-        // itself (each read of a withdrawn face part withdraws it again).
-        com.example.erp.app.AutoRecover(agreementFailed && agreementRetry) { loadAgreement() }
-        com.example.erp.app.AutoRecover(peopleFailed && peopleRetry) { loadPeople() }
-        if (agreementFailed) {
-            Text(FaceRegistration.NO_AGREEMENT, fontSize = 16.sp, color = Look.Bad)
-            if (!agreementRetry || com.example.erp.app.Recover.slow) OutlinedButton(onClick = { loadAgreement() }, modifier = Modifier.height(56.dp)) { Text("Try again", fontSize = 16.sp) }
-        }
+        // itself (each read of a withdrawn face part withdraws it again). Both unread for one reason: it is said once.
+        val noAgreement = agreementUnread
+        val noWorkers = peopleUnread
+        val both = noAgreement != null && noAgreement == noWorkers
+        if (noAgreement != null && !both) NotLoaded(noAgreement, FaceRegistration.NO_AGREEMENT) { loadAgreement() }
         val list = people
         when {
             // R13: an older server's retired `face_off`: its sentence, and no "Try again" (it would change nothing).
             faceOff -> Text(FaceRegistration.FACE_OFF, fontSize = 16.sp, color = Look.Bad)
-            peopleFailed -> {
-                Text("The workers could not be loaded. " + FaceRegistration.NEEDS_SERVER, fontSize = 16.sp, color = Look.Bad)
-                if (!peopleRetry || com.example.erp.app.Recover.slow) OutlinedButton(onClick = { loadPeople() }, modifier = Modifier.height(56.dp)) { Text("Try again", fontSize = 16.sp) }
-
+            noWorkers != null -> NotLoaded(noWorkers, if (both) "${FaceRegistration.NO_WORKERS} ${FaceRegistration.NO_AGREEMENT}" else FaceRegistration.NO_WORKERS) {
+                if (both) loadAgreement()
+                loadPeople()
             }
             list == null -> Text("Reading the workers.", fontSize = 16.sp, color = Look.Ink)
             list.isEmpty() -> Text("Nobody is on the list to register.", fontSize = 16.sp, color = Look.Ink)
@@ -401,7 +401,8 @@ internal fun ServerFaceRegister(
                 val a = agreement
                 Text("Registering $shown", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Look.Ink)
                 when {
-                    a == null -> Text(FaceRegistration.NO_AGREEMENT, fontSize = 16.sp, color = Look.Bad)
+                    // Silent only while it is read; after a failure said here too (the card above may be out of view), the reason in the card.
+                    a == null -> if (agreementUnread != null) Text(FaceRegistration.NO_AGREEMENT, fontSize = 16.sp, color = Look.Bad)
                     a.text.isEmpty() -> Text(FaceRegistration.NO_AGREEMENT_TEXT, fontSize = 16.sp, color = Look.Bad)
                     else -> {
                         Text("The face agreement (version ${a.version})", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Look.Ink)
@@ -428,6 +429,17 @@ internal fun ServerFaceRegister(
                 OutlinedButton(onClick = { asking = null }, modifier = Modifier.height(56.dp)) { Text("Do not ask", fontSize = 16.sp) }
             }
         }
+    }
+}
+
+/** The workers or the agreement ([what]) not loaded: read again by itself after no connection or a server failure (b42), else the reason with "Try again". */
+@Composable
+private fun NotLoaded(unread: Unread, what: String, again: () -> Unit) {
+    if (!unread.retry) return ActionMessage(StatusKind.BAD, unread.sentence(what), "Try again", again)
+    AutoRecover(true, again)
+    Panel {
+        Status(if (unread.why == Why.NO_CONNECTION) StatusKind.NONE else StatusKind.BAD, unread.sentence(what, Recover.slow, offline = Recover.online == false), report = true)
+        QuietRetry(again)
     }
 }
 

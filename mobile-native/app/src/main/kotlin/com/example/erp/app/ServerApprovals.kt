@@ -31,11 +31,13 @@ import com.example.erp.core.ApprovalDocument
 import com.example.erp.core.Approvals
 import com.example.erp.core.DocGot
 import com.example.erp.core.Format
+import com.example.erp.core.HrRead
 import com.example.erp.core.Inbox
 import com.example.erp.core.OtherApprovals
 import com.example.erp.core.OtherDecision
 import com.example.erp.core.OtherItem
 import com.example.erp.core.OtherOpen
+import com.example.erp.core.Recovery
 import com.example.erp.core.Reply
 import com.example.erp.core.RequestProgress
 import com.example.erp.core.RequestStatus
@@ -47,7 +49,9 @@ import com.example.erp.core.SignedDecision
 import com.example.erp.core.ThenStep
 import com.example.erp.core.Tracer
 import com.example.erp.core.Transport
+import com.example.erp.core.Unread
 import com.example.erp.core.WaitingItem
+import com.example.erp.core.Why
 import java.time.LocalDateTime
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
@@ -135,7 +139,7 @@ class ServerApprovals(private val reader: Transport, writer: Transport, tracer: 
     fun document(doctype: String, name: String): DocGot {
         val reply = get(ApprovalDocument.READ, ApprovalDocument.args(doctype, name))
         if (reply is Reply.Unsafe) return DocGot.No(reply.sentence)
-        if (reply !is Reply.Answer) return DocGot.No(ApprovalDocument.UNREADABLE)
+        if (reply !is Reply.Answer) return DocGot.No(ApprovalDocument.UNREADABLE, unread = Unread(Why.NO_CONNECTION, retry = true))
         if (reply.status in 200..299) {
             return ApprovalDocument.document(reply.fields.mapValues { ServerAttendance.nested(it.value) }, doctype, name)?.let { DocGot.Yes(it) }
                 ?: DocGot.No(ApprovalDocument.UNREADABLE)
@@ -144,7 +148,9 @@ class ServerApprovals(private val reader: Transport, writer: Transport, tracer: 
         // The same refusals as `approval` (P21), in the same words.
         return when (val refused = OtherApprovals.refusal(reply.status, reply.fields["code"])) {
             is OtherOpen.Refused -> DocGot.No(refused.sentence, again = false)
-            else -> DocGot.No(ApprovalDocument.UNREADABLE)
+            // A busy or failing server says so itself: "no connection" would be wrong.
+            else -> HrRead.why(reply)?.takeIf { Recovery.retries(reply) }?.let { DocGot.No(it.sentence, unread = Unread(it, retry = true)) }
+                ?: DocGot.No(ApprovalDocument.UNREADABLE)
         }
     }
 

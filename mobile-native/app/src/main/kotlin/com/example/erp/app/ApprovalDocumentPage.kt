@@ -38,6 +38,9 @@ import com.example.erp.core.DriveView
 import com.example.erp.core.Inbox
 import com.example.erp.core.Jmap
 import com.example.erp.core.Said
+import com.example.erp.core.Unread
+import com.example.erp.core.SlowDown
+import com.example.erp.core.Why
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
@@ -110,7 +113,7 @@ internal fun DocumentPage(
     BackHandler(onBack = back)
     LaunchedEffect(again) {
         got = null
-        got = OfflineReads.within({ DocGot.No(ApprovalDocument.UNREADABLE) }) { server.document(doctype, name) }
+        got = OfflineReads.within({ DocGot.No(ApprovalDocument.UNREADABLE, unread = Unread(Why.NO_CONNECTION, retry = true)) }) { server.document(doctype, name) }
     }
     val file = shown
     if (file != null) {
@@ -200,8 +203,15 @@ internal fun DocumentPage(
             when (val read = got) {
                 null -> Status(StatusKind.WAIT, "Reading the whole document.")
                 is DocGot.No -> {
-                    Notice(StatusKind.NONE, read.sentence)
-                    if (read.again) MainButton("Try again", { again++ })
+                    val unread = read.unread
+                    // Read again by itself only where nothing could be read (never a refusal), and not while a corrected copy
+                    // is asked, sent or held.
+                    if (unread?.retry == true && !asking && !sending && !held) MissingRead(unread.why, { again++ }, read.sentence, auto = true, sent = said != null)
+                    else {
+                        // Beside the corrected copy "Didn't work." would be taken for the copy.
+                        Notice(StatusKind.NONE, if (unread?.why == Why.SLOW_DOWN) SlowDown.SLOW_DOWN else read.sentence)
+                        if (read.again) MainButton("Try again", { again++ })
+                    }
                 }
                 is DocGot.Yes -> {
                     val doc = read.document

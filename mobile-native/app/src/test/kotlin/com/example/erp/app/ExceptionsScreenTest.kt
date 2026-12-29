@@ -418,6 +418,20 @@ class ExceptionsScreenTest {
         absent("Didn't work.")
     }
 
+    /** The same for the list at the left of a tablet, read again after the save. */
+    @Test @Config(qualifiers = "w1100dp-h800dp")
+    fun atTabletWidth_aListThatMustWaitNeverReadsAsAFailedReview() {
+        show(open = "FAX-1")
+        tap("Phone or app problem")
+        shown(Exceptions.FOLLOW_UP)
+        listReply = Reply.Answer(429)
+        tap("Save - with your fingerprint")
+        waitSent(1)
+        shown("Saved. It stays open until someone writes what was done.")
+        shown("Please try again later.")
+        absent("Didn't work.")
+    }
+
     /** P316 (designer's X2): a cause is a card read out as chosen; "More details" opens and closes; the bar's button only after the cause. */
     @Test
     fun x2_causeCardsAndMoreDetails() {

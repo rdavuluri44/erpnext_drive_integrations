@@ -65,6 +65,22 @@ class FaceRegistrationTest {
         assertTrue((FaceRegistration.answered(Reply.Answer(500)) as Enrolled.TryAgain).sentence.startsWith("The company system has a problem right now."))
     }
 
+    /** The owner's texts of 29 December 2026: the reason once; "Trying..." only while the app's own tries run. */
+    @Test
+    fun whatTheFacesPageSaysWhenSomethingDidNotLoad() {
+        val both = "${FaceRegistration.NO_WORKERS} ${FaceRegistration.NO_AGREEMENT}"
+        val noSignal = Unread(Why.NO_CONNECTION, retry = true)
+        assertEquals("Workers didn't load. Agreement didn't load. Check your connection.", noSignal.sentence(both))
+        assertEquals("Workers didn't load. Check your connection.", noSignal.sentence(FaceRegistration.NO_WORKERS, slow = true))
+        for (why in listOf(Why.SERVER_FAILED, Why.SLOW_DOWN)) {
+            assertEquals("Agreement didn't load. Trying...", Unread(why, retry = true).sentence(FaceRegistration.NO_AGREEMENT))
+            assertEquals("Agreement didn't load.", Unread(why, retry = true).sentence(FaceRegistration.NO_AGREEMENT, slow = true))
+            assertEquals("nothing is tried without a network", "Agreement didn't load. Check your connection.", Unread(why, retry = true).sentence(FaceRegistration.NO_AGREEMENT, offline = true))
+        }
+        assertEquals("the button alone", "Workers didn't load.", Unread(Why.SLOW_DOWN, retry = false).sentence(FaceRegistration.NO_WORKERS))
+        assertEquals("Workers didn't load. ${Why.NOT_ALLOWED.sentence}", Unread(Why.NOT_ALLOWED, retry = false).sentence(FaceRegistration.NO_WORKERS))
+    }
+
     @Test
     fun r5_theWorkersFromFaceSitesAndFacePeople() {
         val workers = listOf(
