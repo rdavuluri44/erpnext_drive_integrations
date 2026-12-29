@@ -688,11 +688,12 @@ class Background(unittest.TestCase):
         self.assertEqual(kept['notes']['s'], {'1': 50000000})
         tab = {'1': {'id': 1, 'url': SIGN_OUT}}
         # a new worker 10 s after the answer: 5 s left
-        late = self.notes('S.BOOT += 10000', 'await advance(4800)', self.STUCK, desk=None,
+        # (the worker reads the clock as it starts, so the clock is 10 s on from the start)
+        late = self.notes('await advance(4800)', self.STUCK, desk=None, start={'BOOT': 50010000},
                           stored={'tc-offline-stuck': {'1': 50000000}}, tabs=tab)
         self.assertEqual(late['n'], 0)
-        late = self.notes('S.BOOT += 10000', 'await advance(5300)', self.STUCK, stored={'tc-offline-stuck': {'1': 50000000}},
-                          tabs=tab)
+        late = self.notes('await advance(5300)', self.STUCK, start={'BOOT': 50010000},
+                          stored={'tc-offline-stuck': {'1': 50000000}}, tabs=tab)
         self.assertEqual(late['n'], 1)
         # the sign-in page came meanwhile: nothing, and the mark is dropped (review of 2a14da9e8, MUST); then the next
         # person signs in in the same tab, and a third worker starts: still nothing
