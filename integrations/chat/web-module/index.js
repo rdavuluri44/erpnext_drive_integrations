@@ -490,9 +490,9 @@ function bar(text, buttons) {
     const old = document.getElementById('uf-chat-letter');
     if (old) old.remove();
     if (!text) return;
-    const line = element('div', { id: 'uf-chat-letter', role: 'status' }, [text]);
+    const line = element('div', { id: 'uf-chat-letter', role: 'status', text });
     for (const [name, act] of buttons || [['OK', () => bar('')]]) {
-        const button = element('button', { type: 'button' }, [name]);
+        const button = element('button', { type: 'button', text: name });
         button.addEventListener('click', act);
         line.append(button);
     }
@@ -542,7 +542,7 @@ async function takeLetter(data) {
             if (letter !== mine) return;
             if (room) await writeIn(room);
             else notNow();
-        } catch (_) { if (letter === mine) notNow(); }
+        } catch (_) { if (!letter || letter === mine) notNow(); }     // also when it broke while the text was put in
         return;
     }
     const here = mine.box && mine.room && cli.getRoom(mine.room);
