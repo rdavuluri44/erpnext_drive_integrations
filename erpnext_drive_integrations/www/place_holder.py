@@ -113,11 +113,12 @@ def get_context(context):
         context.portal_apps = no_mailbox.apply(context.portal_apps, boxes)
     # P198 (29 December 2026): the names this person has in the other applications; the Desk compares them with the account an
     # application says it is signed in as. Not known: left out, and nothing is compared.
-    from erpnext_drive_integrations.custom_hr import app_start
+    from erpnext_drive_integrations.custom_hr import app_start, mail_reach
     from erpnext_drive_integrations.portal import own_accounts, signin_name
     try:
-        context.own_accounts = own_accounts.names(signin_name.signin_user(frappe.session.user), boxes,
-                                                  app_start.chat_name(frappe.session.user).get('chat_name'))
+        me = frappe.session.user
+        context.own_accounts = own_accounts.names(signin_name.signin_user(me), mail_reach.login_of(me) if boxes else None, boxes,
+                                                  app_start.chat_name(me).get('chat_name'), frappe.db.get_value('User', me, 'email'))
     except Exception:  # noqa: BLE001 - the Desk always opens
         frappe.log_error(title="The Desk could not read the person's names in the applications")
         context.own_accounts = {}

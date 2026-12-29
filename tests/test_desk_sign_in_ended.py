@@ -184,6 +184,65 @@ class InTheDesk(unittest.TestCase):
         self.run_on(page, 4000)
         page.wait_for_url('**/api/method/erpnext_drive_integrations.portal.sso.finish_logout')
 
+    def says(self, page, name, who):
+        self.app(page, name).evaluate("w=>parent.postMessage({source:'cloud-session',type:'ready',signedIn:true,account:w},'https://erp.example.com')", who)
+        page.wait_for_timeout(150)
+
+    def test_the_same_account_after_a_sign_out_through_the_bar_is_not_told_again(self):
+        page = self.desk()
+        self.click(page, 'mail')
+        self.says(page, 'mail', 'a.rao@old.example')
+        self.assertEqual(self.bar(page), 1)
+        page.click('button:text-is("Reload")')
+        self.run_on(page, 4000)
+        page.wait_for_url('**/api/method/erpnext_drive_integrations.portal.sso.finish_logout')
+        kept = [c for c in page.context.cookies('https://erp.example.com') if c['name'] == 'cloud_accounts_known']
+        self.assertRegex(kept[0]['value'], r'^[0-9a-z]{1,7}$', 'a short number, never a name')
+        page.goto('https://erp.example.com/place_holder')
+        page.add_script_tag(content=wc.SESSION)
+        self.click(page, 'mail')
+        self.says(page, 'mail', 'A.Rao@old.example')
+        self.assertEqual(self.bar(page), 0, 'asked once')
+        self.says(page, 'mail', 'ravi@example.net')
+        self.assertEqual(self.bar(page), 1, 'somebody else is told')
+
+    def test_who_stays_after_the_bar_is_asked_again(self):
+        page = self.desk()
+        self.click(page, 'drive')
+        self.says(page, 'drive', 'ravi')
+        self.assertEqual(self.bar(page), 1)
+        self.app(page, 'drive').evaluate('window.DIRTY=true')
+        page.click('button:text-is("Reload")')
+        self.run_on(page, 2000)
+        page.click('#ph-leave button[value=stay]')
+        self.assertFalse([c for c in page.context.cookies('https://erp.example.com') if c['name'] == 'cloud_accounts_known'])
+
+    def test_a_desk_that_could_not_leave_is_loaded_again(self):
+        page = self.desk()
+        page.context.route('**/signed-out', lambda route: None)      # no answer ever comes
+        loads = []
+        page.on('framenavigated', lambda f: loads.append(f.url) if f == page.main_frame else None)
+        self.erp['session_status'] = {'authenticated': False}
+        page.clock.run_for(6000)
+        page.wait_for_timeout(500)
+        self.assertEqual((loads, page.evaluate('document.documentElement.style.visibility')), ([], 'hidden'))
+        page.clock.run_for(32000)
+        page.wait_for_timeout(700)
+        self.assertEqual(loads[:1], ['https://erp.example.com/place_holder'])
+        self.assertEqual(page.evaluate('document.documentElement.style.visibility'), '')
+
+    def test_a_sign_out_that_does_not_get_through_is_asked_for_again(self):
+        page = self.desk()
+        asked = []
+        page.context.route('**/*finish_logout', lambda route: asked.append(1))      # no answer ever comes
+        page.evaluate("document.cookie='cloud_logout_pending=1'")
+        page.clock.run_for(6000)
+        page.wait_for_timeout(500)
+        self.assertEqual(len(asked), 1)
+        page.clock.run_for(32000)
+        page.wait_for_timeout(500)
+        self.assertEqual((len(asked), page.url), (2, 'https://erp.example.com/place_holder'))
+
     def leaves(self, name, mark=''):
         page = self.desk()
         boxes = []
@@ -327,14 +386,40 @@ markRemoteCleanup(); hears.beforeunload[0]({ stopImmediatePropagation: () => { q
 class TheAccounts(unittest.TestCase):
     def test_only_known_names_are_compared(self):
         from erpnext_drive_integrations.portal.own_accounts import names
-        self.assertEqual(names('asha', ['asha@example.net'], 'asha.r'), {'drive': ['asha'], 'dms': ['asha'], 'mail': ['asha@example.net'], 'chat': ['asha.r']})
-        self.assertEqual(names(None, None, None), {})
+        self.assertEqual(names('arao', 'office', ['asha.rao@example.net'], 'asha.r', 'asha.rao@example.net'),
+                         {'drive': ['arao', 'asha.rao@example.net'], 'dms': ['arao', 'asha.rao@example.net'],
+                          'mail': ['office', 'asha.rao@example.net'], 'chat': ['asha.r']}, 'the DMS names its people by their address')
+        self.assertEqual(names(), {})
+        self.assertEqual(names(mailboxes=['a@example.net'], address='a@example.net'), {}, 'a guess is not compared')
+
+    def test_the_mail_login_is_the_sign_in_service_s_or_unknown(self):
+        import sys
+        import types
+        from unittest import mock
+        from erpnext_drive_integrations.custom_hr import mail_reach
+        user = 'asha@example.net'
+        for conf, said, want in (({'cloud_signup_authentik': {}}, 'office', 'office'), ({'cloud_signup_authentik': {}}, None, None), ({'cloud_signup_authentik': {}}, '', None),
+                                 ({}, None, user), ({'cloud_mail_logins': {user: 'asha'}}, None, 'asha')):
+            with mock.patch.dict(sys.modules, {'frappe': types.SimpleNamespace(conf=conf)}), mock.patch.object(mail_reach, 'signin_login', lambda u: said):
+                self.assertEqual(mail_reach.login_of(user), want, (conf, said))
+
+    def test_mail_tells_the_login_and_never_a_second_account(self):
+        run({'session.ts': (MAIL / 'lib/cloud-session.ts').read_text(encoding='utf-8')}, '''
+import { accountForDesk } from './session.ts';
+const client = { username: 'alias@example.net', getSessionUsername: () => 'asha@example.net' };
+assert.equal(accountForDesk(client, { providerSession: true }, 1), 'asha@example.net', 'an alias as first sender changes nothing');
+assert.equal(accountForDesk(client, { providerSession: true }, 2), 'asha@example.net');
+assert.equal(accountForDesk({ getSessionUsername: () => 'site@example.net' }, { providerSession: false }, 2), '', 'a second account in front');
+assert.equal(accountForDesk(client, {}, 1), 'asha@example.net'); assert.equal(accountForDesk(client, {}, 2), '');
+assert.equal(accountForDesk(client, undefined, 1), 'asha@example.net'); assert.equal(accountForDesk(null, { providerSession: true }, 1), '');
+assert.equal(accountForDesk({ getSessionUsername() { throw new Error('not connected'); } }, { providerSession: true }, 1), ''); assert.equal(accountForDesk({}, { providerSession: true }, 1), '');
+''')
 
     def test_each_application_says_whose_it_is(self):
         for path, word in (('integrations/drive/workspace.js', "reply('ready',{signedIn,account:signedIn?account():''});"),
                            ('integrations/dms/cloud_session/session.js', "reply('ready',{signedIn:true,account:name});"),
                            ('integrations/chat/web-module/index.js', "account: chatName(cli.getUserId()) });"),
-                           ('integrations/mail/overlay/components/cloud-session-guard.tsx', "account: useAuthStore.getState().client ? useAuthStore.getState().username || '' : ''")):
+                           ('integrations/mail/overlay/components/cloud-session-guard.tsx', "return accountForDesk(client, accounts.find(a => a.id === activeAccountId), accounts.length);")):
             self.assertIn(word, (ROOT / path).read_text(encoding='utf-8'), path)
 
 

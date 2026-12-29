@@ -778,7 +778,17 @@ service's ordinary address with `prompt=none`, a state, a nonce and a PKCE chall
 was a code, never the code. Only the Desk's own address can read it or show it in a frame (`portal/sso.py`, `frame-ancestors 'self'`). The nonce is not
 compared: it stands in a token, and the Desk never asks for one.
 
-The names compared come from `portal/own_accounts.py` (the sign-in username, the person's mailboxes, the chat name).
+The names compared come from `portal/own_accounts.py`:
+
+| Application | What it says | What the Desk accepts |
+| --- | --- | --- |
+| Mail | the login the mail server confirmed, never the address of a sender identity; nothing for an account the person added beside it | the login of the sign-in service's list and the mailboxes it reaches (`mail_reach.login_of`); without that list's answer nothing is compared |
+| Drive, the documents | the username there | the sign-in username, or the person's address (the documents name people by it) |
+| Chat | the first part of the chat address | the chat name |
+
+After a sign-out through this bar the same account in the same application is not told again to this person in this browser: it is then theirs under a name
+the Desk does not know. The browser keeps that as a short number in the cookie `cloud_accounts_known` (400 days, 20 at most). A thin client forgets it when
+the session ends.
 
 **No page takes the whole window away.** The frames have no right to it (`SANDBOX`), but for Admin's own pages, whose "Sign in" does.
 
@@ -793,7 +803,9 @@ saw it, everything waited for it, and after "Stay" the Desk never looked again.
 
 1. The Desk hides its content and asks Mail to save the message being written (at most 1.5 seconds).
 2. The applications are taken out of the page. That asks nothing.
-3. The window goes to the signed-out page. If it is still there after 30 seconds, the check runs again.
+3. The window goes to the signed-out page. If it is still there after 30 seconds (no network), the page is loaded again; a sign-out that was begun
+   is asked for again instead, so that it is never skipped.
+4. On `/signed-out` the server lets the browser clear what it kept for the site, as after every sign-out. The thin client's mark stays, in its cookie.
 
 | Unsaved work | What happens to it |
 | --- | --- |
@@ -804,7 +816,7 @@ saw it, everything waited for it, and after "Stay" the Desk never looked again.
 | A chat message not sent | Kept by the chat screen in this browser until the chat itself is signed out |
 | A file still uploading to Drive or Chat | **Lost**, as when the tab is closed |
 
-**Code:** `public/session.js` (`leaveAlone`, `endFrames`), `www/place_holder.html` (`__cloudKeep`, `finish`); Mail: `lib/cloud-session.ts` (`keepDrafts`); Drive and
+**Code:** `public/session.js` (`leaveAlone`, `endFrames`), `portal/sso.py` (`/signed-out`), `www/place_holder.html` (`__cloudKeep`, `finish`); Mail: `lib/cloud-session.ts` (`keepDrafts`); Drive and
 the documents: their own scripts ask nothing when they leave because of a sign-out elsewhere.
 
 ## The Desk's keys, the menu, the command box and links (P198, third build)

@@ -189,6 +189,15 @@ def reach(user):
     return addresses(accounts, login)
 
 
+def login_of(user):
+    """The login this person signs in to the mail server as, or None when that is not known. With a sign-in service its list decides
+    alone: without its answer the older table could name another login."""
+    import frappe
+    if isinstance(frappe.conf.get('cloud_signup_authentik'), dict):
+        return signin_login(user) or None
+    return logins_by_address([user], frappe.conf.get('cloud_mail_logins')).get(user)
+
+
 def mailboxes_for(user):
     """The addresses of the mailboxes this person reaches; [] when that is not known (see `reach`)."""
     return reach(user) or []
