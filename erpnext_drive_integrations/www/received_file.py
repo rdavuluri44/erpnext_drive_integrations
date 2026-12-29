@@ -1,4 +1,4 @@
-"""The link in "The file you were sent is ready" (P397) and in a mail whose files were taken out (P17):
+"""The link in "The file you were sent is ready" (P397), in a mail whose files were taken out (P17) and to a file a colleague sent (P182):
 `/received-file?id=<id>`. A signed-in colleague gets the file as a download from this very address; a guest signs in
 first. A file in the archive shows the archive's own note and button, and the trail notes who came with its link: only
 they may ask for it.
@@ -13,6 +13,7 @@ from erpnext_drive_integrations.file_links import kept_files
 
 no_cache = 1
 COOKIE, COOKIE_SECONDS = 'cloud_received_file', 600
+STATUS = {'mailbox_unknown': 503, 'file_changed': 503, 'drive_unavailable': 503, 'failed': 503, 'rate_limited': 429, 'no_access': 403}      # the others are over
 
 
 def link_id():
@@ -34,6 +35,28 @@ def to_sign_in(ident):
     raise frappe.Redirect(302)      # not 301: a browser may keep that, and would not come here again
 
 
+def open_file(ident, user):
+    """(record, open file) or (None, code), for both kinds of link. Whatever goes wrong is a code: Frappe's own row of an error would hold
+    the id."""
+    from erpnext_drive_integrations.file_links import own_people, quiet, service
+    try:
+        if service.feature_on() and service.company_link(ident):
+            row, found = own_people.open_file(ident, user)
+            found = 'link_ended' if found == 'file_changed' else found      # it stays so: "try again" would be wrong
+        else:
+            row, found = kept_files.open_file(ident, user) if kept_files.openable() else (None, 'not_available')
+            found = 'no_access' if found == 'not_recipient' else found
+        frappe.db.commit()      # a page is a GET, and Frappe keeps what a GET wrote only when it is told to
+        return row, found
+    except Exception as error:  # noqa: BLE001 - see above
+        frappe.db.rollback()
+        status = int(getattr(error, 'http_status_code', 500) or 500)
+        if status < 500:
+            return None, 'rate_limited' if status == 429 else 'no_access'
+        quiet.log('File links: a file could not be handed over', error)
+        return None, 'failed'
+
+
 class Page:
     """Frappe asks this first for the page (`page_renderer`): it answers with the file itself, or lets Frappe show the page."""
 
@@ -47,10 +70,9 @@ class Page:
         ident = link_id()
         if frappe.session.user == 'Guest':
             to_sign_in(ident)
-        row, found = kept_files.open_file(ident, frappe.session.user) if kept_files.openable() else (None, 'not_available')
+        row, found = open_file(ident, frappe.session.user)
         if row:
             from erpnext_drive_integrations.file_links import public
-            frappe.db.commit()      # a page is a GET, and Frappe keeps what a GET wrote only when it is told to
             return public._file_response(found, row.get('file_name'), row.get('size'))
         frappe.local.received_file = (ident, found)
         from frappe.website.page_renderers.template_page import TemplatePage
@@ -72,5 +94,5 @@ def get_context(context):
     context.code = '' if row else code
     context.csrf_token = frappe.sessions.get_csrf_token() if row else ''
     if not row:
-        context.http_status_code = 503 if code in ('mailbox_unknown', 'file_changed') else 404
+        context.http_status_code = STATUS.get(code, 404)
     return context

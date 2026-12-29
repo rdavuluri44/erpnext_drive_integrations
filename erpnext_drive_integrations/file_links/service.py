@@ -12,7 +12,7 @@ The flow:
 3. For a link that asks for a code, `send_code` mails a 6-digit code to the recipient's address on the link. An ordinary
    file made for one mail address asks for none of the first browser that downloads it, and for one of every other
    (`rules.asks_code`; owner, 29 December 2026); that code may go to a colleague at the recipient's mail domain.
-   One of our own people who is signed in gets an ordinary file through `open_sent`, without a code: it neither takes the
+   One of our own people who is signed in and may open the file (`who_opens`) gets an ordinary one through `open_sent`, without a code: it neither takes the
    recipient's first browser nor one of their downloads.
 4. `download` checks the link, the code, and then the file itself: it is read from Drive with the store's account
    into a temporary spool (memory first, then a temporary file that is deleted when the answer is sent), its
@@ -236,7 +236,7 @@ def make(project=None, path=None, for_whom=None, recipient_email=None, contact=N
     now = now_datetime()
     ends = now + timedelta(days=life, seconds=wait)       # a mail that is sent later: its days begin when it leaves
     seed = secrets.token_urlsafe(32)
-    from erpnext_drive_integrations.file_links import kept_files
+    from erpnext_drive_integrations.file_links import kept_files, who_opens
     doc = _insert(frappe.get_doc({
         'doctype': DOCTYPE, 'state': rules.OPEN, 'made_by': user, 'made_at': now, 'for_whom': whom,
         'contact': contact or None, 'recipient_email': address, 'sent_through': through if through in THROUGH else 'Desk',
@@ -250,7 +250,7 @@ def make(project=None, path=None, for_whom=None, recipient_email=None, contact=N
         'inside_only': 1 if inside else 0, 'first_browser': 1 if values['first_browser'] and address and not code else 0,
         **({'mail_sending': sending, 'mail_hand_over': hand_over} if mail else {}),
         # The mail server's filter names a link that is sent on by this plain hash (`who_opens.sent_on`).
-        **({'link_digest': kept_files.digest(rules.token(secret(), seed))} if inside and mail else {}),
+        'link_digest': kept_files.digest(rules.token(secret(), seed)), **who_opens.begin([*(recipients or ()), address], bool(mail)),
         'token_seed': seed, 'token_digest': rules.token_digest(secret(), rules.token(secret(), seed))}))
     if not doc.always_latest:
         from erpnext_drive_integrations.file_links import sent_files
@@ -549,19 +549,18 @@ def company_link(token):
 def open_company(token=None, user=None):
     """The file behind the link for our own people in a mail, for who sent it and who has a mailbox it was sent to (`who_opens`);
     recorded with the name. Answers as `download`, also with `no_access` and `mailbox_unknown`."""
-    from erpnext_drive_integrations.file_links import who_opens
-    return _open_signed_in(token, company_link, user, lambda name, who: who_opens.may_open(who_opens.SENT, name, who))
+    return _open_signed_in(token, company_link, user)
 
 
 def open_sent(token=None):
-    """An ordinary file behind an outside recipient's link, for one of our own people who is signed in (the link stood in
-    a mail they got): no code, and neither the recipient's first browser nor one of their downloads is used up. A file
-    that always asks for the code asks here too (`code_needed`). Answers as `download`."""
+    """An ordinary file behind an outside recipient's link, for one of our own people who is signed in and may open it (`who_opens`:
+    who sent it, who has a mailbox it was sent to, or was sent it on): no code, and neither the recipient's first browser nor one of
+    their downloads is used up. A file that always asks for the code asks here too (`code_needed`). Answers as `open_company`."""
     return _open_signed_in(token, _find)
 
 
-def _open_signed_in(token, find, user=None, may_open=lambda name, user: None):
-    from erpnext_drive_integrations.file_links import kept_files
+def _open_signed_in(token, find, user=None):
+    from erpnext_drive_integrations.file_links import kept_files, who_opens
     require_feature()
     user = user or crash.require_user()
     if not kept_files.colleague(user):
@@ -572,7 +571,7 @@ def _open_signed_in(token, find, user=None, may_open=lambda name, user: None):
     if not name:
         return _no('link_not_found')
     doc = frappe.get_doc(DOCTYPE, name)
-    problem = may_open(name, user) or rules.refusal(doc.state, times.ends(doc), times.utc_now(), 0, 1) or ('code_needed' if doc.needs_code else None)
+    problem = who_opens.may_open(who_opens.SENT, name, user) or rules.refusal(doc.state, times.ends(doc), times.utc_now(), 0, 1) or ('code_needed' if doc.needs_code else None)
     if not problem:
         spool, sha256, size, problem = _fetch(doc, values)
     if problem:

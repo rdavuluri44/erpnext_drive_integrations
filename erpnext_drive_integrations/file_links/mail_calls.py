@@ -48,10 +48,9 @@ def _from_the_mail_server():
 
 
 def log(text, error=None):
-    """A fixed text and at most the error's type, at most once an hour of each."""
+    """A fixed text and the kind of error (`quiet.py`), at most once an hour of each."""
     if frappe.cache.set(frappe.cache.make_key('mail-files-logged:' + text), 1, ex=3600, nx=True):
-        # never an empty message: Frappe then writes the traceback, with the values of every variable
-        frappe.log_error(title='Files in mail: ' + text, message=type(error).__name__ if error else text)
+        quiet.log('Files in mail: ' + text, error)
 
 
 def body():
