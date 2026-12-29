@@ -90,6 +90,8 @@ class Site(unittest.TestCase):
     def value(self, doctype, name, field=None, as_dict=False, **_):
         if doctype == 'Employee' and field == 'user_id':
             return USERS.get(name)
+        if doctype == 'DocShare':
+            return f"share of {name['user']}"
         if doctype == 'User' and field == 'enabled':
             return int(name != 'gone@x')
         return None
@@ -276,15 +278,17 @@ class WhoIsTold(Site):
     def test_only_who_can_decide_and_the_right_with_it(self):
         told, shared, share = [], [], types.ModuleType('frappe.share')
         share.add_docshare = lambda *a, **k: shared.append((a[2], k['write'], k['submit']))
-        share.remove = lambda *a, **k: shared.append(('removed', a[2]))
+        # The right of the approver before is taken away whoever saves, so without a check of the saver's own rights.
+        delete = lambda what, name, ignore_permissions=False, flags=None: shared.append((what, name, ignore_permissions))  # noqa: E731
         with mock.patch.object(service, 'notify', lambda users, *a, **k: told.append(list(users)) or list(users)), \
                 mock.patch.object(service, 'close_others', lambda doctype, name, keep: told.append(('only', list(keep)))), \
                 mock.patch.object(fake, 'has_permission', lambda *a, **k: False, create=True), \
+                mock.patch.object(fake, 'delete_doc', delete, create=True), \
                 mock.patch.object(fake, 'share', share, create=True), mock.patch.dict(sys.modules, {'frappe.share': share}):
             before = request(SHIFT)
             approval_routes.after_save(later(before, approver='other@x'))
         self.assertEqual(told, [('only', ['other@x']), ['other@x']])
-        self.assertEqual(shared, [('removed', 'boss@x'), ('other@x', 1, 1)])
+        self.assertEqual(shared, [('DocShare', 'share of boss@x', True), ('other@x', 1, 1)])
 
     def test_frappes_own_record_tells_nobody_for_these_types(self):
         told = []

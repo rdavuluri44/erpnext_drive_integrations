@@ -120,7 +120,8 @@ for day, status in OLD:
     frappe.db.set_value("Leave Application", doc.name, "status", status)
     older[status] = doc.name
 frappe.db.commit(); frappe.clear_cache()
-print("LOOK" + json.dumps({"company": company, "employees": employees, "shift": shift, "older": older, "payable": payable}))
+print("LOOK" + json.dumps({"company": company, "employees": employees, "shift": shift, "older": older, "payable": payable,
+                          "center": frappe.db.get_value("Company", company, "cost_center")}))
 '''
 
 
@@ -168,8 +169,9 @@ class Trial:
         elif kind == SHIFT:
             values.update(shift_type=self.made['shift'], status='Draft', approver=LEAD, **self.next_day(days))
         else:
-            values.update(posting_date=today, approval_status='Draft', payable_account=self.made['payable'], currency='INR', exchange_rate=1,
-                          expenses=[{'doctype': 'Expense Claim Detail', 'expense_date': today, 'expense_type': 'Routes travel', 'amount': 500, 'sanctioned_amount': 500}])
+            values.update(posting_date=today, approval_status='Draft', payable_account=self.made['payable'], currency='INR', exchange_rate=1, cost_center=self.made['center'],
+                          expenses=[{'doctype': 'Expense Claim Detail', 'expense_date': today, 'expense_type': 'Routes travel', 'amount': 500, 'sanctioned_amount': 500,
+                                     'cost_center': self.made['center']}])
         desk = self.at[mode][who]
         doc = desk.save(new(kind, **{**values, **more}))
         if kind == CLAIM:

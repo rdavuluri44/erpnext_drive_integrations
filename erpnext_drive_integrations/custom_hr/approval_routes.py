@@ -196,8 +196,10 @@ def after_save(doc, method=None):
         kind, before = rules.KINDS[doc.doctype], doc.get_doc_before_save()
         old = before and before.get(kind.approver)
         if old and old != doc.get(kind.approver):
-            from frappe import share
-            share.remove(doc.doctype, doc.name, old, flags={'ignore_permissions': True, 'ignore_share_permission': True})
+            # Not `frappe.share.remove`: it asks whoever saves for a right on the share itself.
+            shared = frappe.db.get_value('DocShare', {'user': old, 'share_name': doc.name, 'share_doctype': doc.doctype})
+            if shared:
+                frappe.delete_doc('DocShare', shared, ignore_permissions=True, flags={'ignore_share_permission': True})
         _tell(doc, workflow)
 
 
