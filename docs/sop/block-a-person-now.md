@@ -36,7 +36,8 @@ When a phone is lost or stolen, a person is suspected of misuse, or a leaver mus
    Phone), suspend the key or end the sessions at the sign-in service. The sessions step also ends Drive and mail
    (P198), within the life of their access token (5 minutes). When sessions or chat **failed** because the sign-in service or chat did not answer, the system goes on
    asking for a day, and then alerts the admin again. **Not set up** for chat: the operator ends the person's chat by hand and finishes the set-up
-   (`integrations/authentik/browser-block/README.md`). The admin also gets a critical alert when a
+   (`integrations/authentik/browser-block/README.md`). By hand is two steps, always both: switch the person's account off at the sign-in service (sign-in, Drive, mail), and
+   on chat's server `mas-cli manage kill-sessions <chat name>` (`--dry-run` first shows whom it means). The admin also gets a critical alert when a
    step failed. When it says "Not done: this person's phone may still send waiting work. Block the person again.", do
    just that: a send-only token is left (point 5), and the sign-in service cannot end it.
    When the step phone key **failed** with `mark_not_kept`, the key is suspended, but the block's own mark is missing: block the person again. The alert says "Block not finished. Block again."

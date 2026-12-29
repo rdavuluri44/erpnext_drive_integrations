@@ -1062,7 +1062,8 @@ class AdminTools(gates.Site):
 
     def test_a_block_is_done_only_when_chat_is_too(self):
         for answer, outcome, said in (('open', 'failed', 'Chat may still be open. We keep trying for a day.'),
-                                      ('absent', 'not_set_up', 'Chat may still be open. End it by hand.')):
+                                      ('absent', 'not_set_up', 'Chat may still be open. End it by hand.'),
+                                      (False, 'failed', 'Not done: sessions. Finish it at the sign-in service by hand. Chat may still be open. End it by hand.')):
             with self.subTest(answer):
                 self.doCleanups()
                 self.tearDown()
@@ -1072,14 +1073,23 @@ class AdminTools(gates.Site):
                 block = admin_tools.block_person(PERSON, 'left the company')
                 self.assertEqual((block['code'], block['steps']['chat']['outcome']), ('partly', outcome))
                 self.assertEqual({name: step['outcome'] for name, step in block['steps'].items() if name != 'chat'},
-                                 {'face_phones': 'done', 'phone_key': 'done', 'sessions': 'done'})
+                                 {'face_phones': 'done', 'phone_key': 'done', 'sessions': 'failed' if answer is False else 'done'})
                 (_, severity, text), = self.alerts
                 self.assertEqual((severity, text.endswith('"block-person"). ' + said)), ('critical', True), text)
 
     def test_a_site_without_chat_has_nothing_to_do_for_it(self):
         with mock.patch.dict(fake.conf, {'cloud_chat_web_url': None}):
-            for answer, outcome in (('done', 'nothing_to_do'), ('absent', 'nothing_to_do'), (None, 'nothing_to_do'), ('open', 'failed')):
+            for answer, outcome in (('done', 'nothing_to_do'), ('absent', 'nothing_to_do'), (None, 'nothing_to_do'), (False, 'nothing_to_do'), ('open', 'failed')):
                 self.assertEqual(admin_tools._chat(answer)['outcome'], outcome, answer)
+
+    def test_a_chat_name_is_chat_too(self):
+        with mock.patch.dict(fake.conf, {'cloud_chat_web_url': None}):
+            for name, outcome in (('hari.admin', 'not_set_up'), (None, 'nothing_to_do'), (OSError('away'), 'not_set_up')):
+                with mock.patch.object(fake.db, 'has_column', return_value=True, create=True), mock.patch.object(fake.db, 'get_value', side_effect=name if isinstance(name, Exception) else None, return_value=name) as asked:
+                    self.assertEqual(admin_tools._chat('absent', PERSON)['outcome'], outcome)
+                asked.assert_called_once_with('User', PERSON, 'custom_chat_name')
+            with mock.patch.object(fake.db, 'has_column', return_value=False, create=True):
+                self.assertEqual(admin_tools._chat('absent', PERSON)['outcome'], 'nothing_to_do')
 
     def test_phone_records_that_stay_never_stop_a_block(self):
         self.forget_error = OSError('locked')

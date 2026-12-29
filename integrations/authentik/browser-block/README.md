@@ -95,6 +95,13 @@ says. A new passkey by an invitation, or by `first-admin.sh`, is made; only the 
 
 `plan` and `check` also ask chat's sign-in service whether it answers from here (`chat`; it ends nothing): on a server where that name leads elsewhere, chat would never be told.
 
+**The order, where chat is in use:**
+
+1. Chat's own setting first: `on_backchannel_logout: logout_all`, live. Neither `plan` nor `check` can see it: chat answers the same without it. On chat's server:
+   `select on_backchannel_logout from upstream_oauth_providers;` in the database of its sign-in service says `logout_all`. Then end every session of a made-up person once, and see that their
+   chat sign-in from before is refused.
+2. This tool's new version (`plan`, `apply`, `check` = `[]`) before the ERP is updated: the ERP says chat is done only when this tool said so.
+
 Run `check` again after every change of a flow, an application or authentik's version (register: AUTHENTIK-23).
 
 ## The way back

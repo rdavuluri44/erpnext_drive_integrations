@@ -5,7 +5,8 @@
 Builds a sign-in and an authorization flow, applies browser_block_signin.py to every flow there is, and asks authentik's own policy
 engine and planner, with its own request, session and login event: who is stopped, where, and with which text; that only
 the caller group's account switches and gives a pass; that a broken policy stops nobody; that rollback removes everything. It does not
-show a real browser, a gate or a key phone: the README's list does. On a test site run it when nobody works there: it asks for the end of everybody's browser sign-ins before it rolls back. **Written without a server to try it on.**
+show a real browser, a gate or a key phone: the README's list does. On a test site run it when nobody works there: it asks for the end of everybody's browser sign-ins before it rolls back.
+It needs `AUTHENTIK_WEB__BASE_URL` (an https address) and `AUTHENTIK_CACHE__TIMEOUT_POLICIES=0`. The workflow "Real authentik" runs it.
 """
 import json
 import os
@@ -21,7 +22,7 @@ from django.contrib.sessions.middleware import SessionMiddleware
 from django.db import transaction
 from django.test import RequestFactory
 from authentik.core.models import Application, Group, User
-from authentik.events.models import Event
+from authentik.events.models import Event, EventAction
 from authentik.events.signals import SESSION_LOGIN_EVENT
 from authentik.flows.exceptions import FlowNonApplicableException
 from authentik.flows.models import Flow, FlowDesignation, FlowStageBinding
@@ -76,7 +77,7 @@ def refused_at_login(binding, user, address, agent=PC, device=None):
 def refused_at_application(flow, user, made_from, used_from, device=None, agent=PC, client=None, back='', owner=None):
     http = request_from(made_from, user, agent=agent)
     django_login(http, user, backend='django.contrib.auth.backends.ModelBackend')
-    event = Event.new('login', auth_method='auth_mfa', auth_method_args={'unformat_device': device} if device else {}).from_http(http, user=user)
+    event = Event.new(EventAction.LOGIN, auth_method='auth_mfa', auth_method_args={'unformat_device': device} if device else {}).from_http(http, user=user)
     http.session[SESSION_LOGIN_EVENT] = event
     http.session.save()
     later = request_from(used_from, user, agent=agent)
@@ -117,7 +118,7 @@ try:
         FlowStageBinding.objects.create(target=to_app, stage=DummyStage.objects.create(name='dummy-' + tag), order=0)
         back = 'https://erp.example.com/mail-signed-in'
         for name in ('erp-', 'mail-'):
-            OAuth2Provider.objects.create(name=name + tag, client_id=name + tag, authorization_flow=to_app,
+            OAuth2Provider.objects.create(name=name + tag, client_id=name + tag, authorization_flow=to_app, grant_types=['authorization_code', 'refresh_token'],
                                           redirect_uris=[RedirectURI(RedirectURIMatchingMode.STRICT, back)])
         profile = {'erp_clients': ['erp-' + tag], 'app_returns': {'mail-' + tag: [back]}, 'expect_base_url': os.environ.get('AUTHENTIK_WEB__BASE_URL', ''), 'thin_gate_addresses': [THIN], 'desktop_gate_addresses': [DESKTOP],
                    'caller_group': issuers.name, 'name': 'bb-' + tag, 'apple_group': apples.name, 'chat': False}
@@ -216,3 +217,4 @@ finally:
     module['_forget_plans']()
 check(not User.objects.filter(username__endswith='-' + tag).exists(), 'all throwaway objects rolled back')
 print(json.dumps({'passed': len(passed), 'checks': passed}, indent=1))
+print('NATIVE_OK', len(passed))

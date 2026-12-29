@@ -45,7 +45,9 @@ LIST_CAP = 500   # as the sign-up `pending` list
 DONE, NOTHING, FAILED = 'done', 'nothing_to_do', 'failed'
 NOT_SET_UP = 'not_set_up'   # only the step `chat`
 NOT_DONE = (FAILED, NOT_SET_UP)
-CHAT_LEFT = {FAILED: 'Chat may still be open. We keep trying for a day.', NOT_SET_UP: 'Chat may still be open. End it by hand.'}
+NOT_ASKED = 'chat_not_asked'   # the step's code when it broke here: nothing may be remembered, so nothing is tried again
+CHAT_LEFT, CHAT_BY_HAND = 'Chat may still be open. We keep trying for a day.', 'Chat may still be open. End it by hand.'
+CHAT_NAME_FIELD = 'custom_chat_name'   # chat_rooms.sync's User field, as in app_start
 # Both agreed by the owner, 22 December 2026 (#225, P319).
 UNFINISHED = 'A block of a person was not finished. Open the app and block the person again.'
 TOKEN_LEFT = "Not done: this person's phone may still send waiting work. Block the person again."
@@ -277,10 +279,22 @@ def _forget_phones(user):
     events.forget_phones(user)
 
 
-def _chat(result):
-    """The step `chat`, from what `phone_signout.end_all` answered."""
+def _has_chat(user):
+    """Whether the site has chat, or this person a chat name (chat only in the phone app). One that cannot be read counts as chat."""
+    if frappe.conf.get('cloud_chat_web_url') or frappe.conf.get('chat_rooms'):
+        return True
+    try:
+        return bool(user and frappe.db.has_column('User', CHAT_NAME_FIELD) and frappe.db.get_value('User', user, CHAT_NAME_FIELD))
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def _chat(result, user=None):
+    """The step `chat`, from what `phone_signout.end_all` answered; False: it broke here (`phone_signout.safely`)."""
     from erpnext_drive_integrations.portal import phone_signout
-    here = bool(frappe.conf.get('cloud_chat_web_url') or frappe.conf.get('chat_rooms'))
+    here = _has_chat(user)
+    if result is False:
+        return {'outcome': FAILED, 'code': NOT_ASKED} if here else {'outcome': NOTHING}
     if result == phone_signout.DONE:
         return {'outcome': DONE if here else NOTHING}
     if result == phone_signout.OPEN:
@@ -294,7 +308,7 @@ def end_sign_ins(user, reason, key):
     """The steps `sessions` and `chat`; `key` is the key's step."""
     said = {}
     sessions = _step(lambda: _end_sessions(user, reason, key['outcome'], said))
-    return {'sessions': sessions, 'chat': _step(lambda: _chat(said.get('all')))}
+    return {'sessions': sessions, 'chat': _step(lambda: _chat(said.get('all', False), user))}
 
 
 def not_done(steps):
@@ -372,16 +386,21 @@ def tell_unfinished(user):
     _unfinished(user, 'open')
 
 
+def person_mark(user, what):
+    """A person inside an alert's key (`what` it is about): a keyed mark, the same in any letter case, which nobody can
+    turn back into the person. Never the sign-in name."""
+    from frappe.utils.password import get_encryption_key
+
+    from erpnext_drive_integrations.notifications import rules as notice_rules
+    return notice_rules.mark(get_encryption_key(), str(user or '').strip().casefold(), 'User', what)
+
+
 def _unfinished(user, state, what='unfinished', said=UNFINISHED):
     """One entry per person, so a second undone block repeats it and the finished block closes it. The key is a keyed
     mark, which nobody can turn back into the person. `what` 'unblock': an unblock whose key is not known to be closed again."""
-    from frappe.utils.password import get_encryption_key
-
     from erpnext_drive_integrations.custom_hr import app_settings
-    from erpnext_drive_integrations.notifications import rules as notice_rules
     try:
-        key = notice_rules.mark(get_encryption_key(), str(user or '').strip().casefold(), 'User', RECORD)
-        app_settings.alert(f'{RECORD}-{what}-{key}', said, '', state=state, severity='critical')
+        app_settings.alert(f'{RECORD}-{what}-{person_mark(user, RECORD)}', said, '', state=state, severity='critical')
     except Exception:  # noqa: BLE001 - the block stands
         frappe.log_error(title=f'{RECORD} alert not sent')
 
@@ -400,7 +419,8 @@ def _not_done(steps, failed):
                and (name != 'sessions' or sessions.get('code') != 'send_token_not_ended')]
     said = ['Not done: ' + ', '.join(by_hand) + '. Finish it at the sign-in service by hand.'] if by_hand else []
     if 'chat' in failed:
-        said.append(CHAT_LEFT[steps['chat']['outcome']])
+        chat = steps['chat']
+        said.append(CHAT_LEFT if chat.get('code') in ('chat_not_ended', 'signin_service_error') else CHAT_BY_HAND)
     if unmarked:
         said.append(MARK_MISSING)
     if sessions.get('ended_here') is False:
@@ -531,8 +551,8 @@ def _let_in(person, admin, reason, block=None):
 def _close(person):
     """The key of a person whose block stands is suspended, and who signed in with it meanwhile is signed out. Called under the locks of the
     marks. Whether both are done."""
-    return all([_step(lambda: _suspend_key(person, 'a block stands'))['outcome'] == DONE,
-                _step(lambda: _end_sessions(person, 'a block stands'))['outcome'] == DONE])
+    key = _step(lambda: _suspend_key(person, 'a block stands'))['outcome']
+    return _step(lambda: _end_sessions(person, 'a block stands', key))['outcome'] == DONE == key
 
 
 def _note_not_finished(person, admin):
