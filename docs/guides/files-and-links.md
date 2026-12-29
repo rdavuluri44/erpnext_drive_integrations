@@ -688,19 +688,92 @@ these files, and is not older than `mail_file_send_hours`; else `full_copy_refus
 
 A person's mail login, when it is not their address: private site config `cloud_mail_logins` (`{user: login}`).
 
-### Proposal, not built: how the link looks to a colleague (owner's wish, 29 December 2026; waits for the owner's word)
+### File cards: how a link looks to our own people
 
-A colleague sees the file itself in the mail: a card with a small picture, the name and the size.
+**State:** agreed for building (owner, 29 December 2026: "a link is better for colleagues too. if you can make the link look like a thumbnail of
+the file"; "we can save one duplicate file"). This section is the contract for Mail, Chat and the phone app; the calls are not built yet.
 
-- **The mail holds no picture.** One in the mail would open for anybody and leave the company with a forward. The webmail draws the card when
-  a signed-in person reads the mail; the phone app the same.
-- **How a client knows the link:** by its address `/received-file?id=...` in the text. It asks the business system about all of a mail's
-  links in one call; the answer gives name, size and kind only for files this person may open now, by the same check as an opening. For any
-  other link the plain line stays.
-- **The picture comes from one signed-in call** `picture(id)`, about 256 pixels wide, with the same check. A photo: Drive's own preview, which the pinned
-  Drive makes for png, jpg, gif, tiff, bmp and text only. The first page of a PDF: the business system draws it with the PDF reader it
-  already has (as for outside readers, P409). Everything else, or a picture that cannot be made: the sign of the file's kind.
-- **It is made from the version that was sent,** by its SHA-256, at the first look, and kept on the server beside no name. Looking at a picture counts as
-  no opening. For a file that always asks outsiders for a code (salary, ID proofs) there is only the kind's sign: a first page can show everything.
-- **An outside mail program** shows what it shows today: the plain line with the link. So does ours when the call fails.
-- **To be tried first:** how long the first page of a large drawing takes, and that a damaged PDF harms nothing but its own picture.
+A signed-in colleague sees the file itself: a card with a small picture, the name, the size and the kind. One tap opens it. There is one stored
+file, never a copy for each reader. **The mail holds no picture and no name for the card**: a picture in the mail would open for anybody and leave
+the company with a forward. Any other mail program shows the plain line with the link, and so does ours when the call gives no answer.
+
+`/api/method/erpnext_drive_integrations.file_links.cards.<call>`, signed in, POST, no `request_id` (nothing is written).
+
+**`cards`** takes `files`, a list of up to 50 ids:
+
+| Id | Which file | Where a client finds it |
+|:--|:--|:--|
+| `mail:<id>` | a file in a mail, sent by one of us or taken out of an arriving mail | the address `/received-file?id=<id>` in the mail's text, on our own business system only |
+| `chat:<link>` | a file sent in a chat | the `link` in the chat message |
+| `sent:<file>` | a file the person put into a mail | the ids in the person's own drafts and sent mails |
+
+It answers `{cards: [..]}`, one for each id, in the order asked. One bad id never spoils the others.
+
+    {"id": "mail:..", "may_open": true, "file": "<number>", "name": "Plan.pdf", "size": 482113, "type": "application/pdf",
+     "kind": "pdf", "picture": true}
+    {"id": "chat:..", "may_open": false, "code": "link_revoked", "message": "..", "again": false}
+
+| Field | Meaning |
+|:--|:--|
+| `file` | the file's stable number, a keyed hash: the same content has the same number in Mail and Chat, so a client asks for one picture only. A chat file sent as "always the latest" has a number of its own, which changes with each version and is never equal to a sent copy's. It is no secret and opens nothing |
+| `kind` | for the icon: `picture`, `pdf`, `document`, `sheet`, `slides`, `drawing`, `archive`, `sound`, `video`, `other` |
+| `picture` | whether `picture` may be asked for. `false`: show the icon |
+| `may_open` | whether this person may open the file now, by the check of an opening. With `false` there is **no name, size, kind or picture**, only `code` and the agreed `message` |
+| `again` | `true`: it could not be found out (`chat_unavailable`, `drive_unavailable`). Ask again later and show no lasting refusal |
+
+A client opens the file as today: `/received-file?id=` (mail), `chat_file` (chat), `mail_files.open` (sent).
+
+**`picture`** takes `id` and answers a JPEG of at most 256 by 256 pixels, after the same check. Otherwise `{ok: false, code, message, again}`:
+
+| `code` | Means | `again` |
+|:--|:--|:--|
+| `no_picture` | this file has none, or none could be made: show the icon | false |
+| `busy` | the server is making others; ask again after `wait` seconds | true |
+| the codes of `cards` | the right has ended since | as there |
+
+**Rules**
+
+| Rule | Who |
+|:--|:--|
+| Colleagues get a link that looks like the file, also when the mail goes to outsiders as well | owner, 29 December 2026 |
+| The picture follows the right of the file: asked every time, for the card and for the picture | owner's order, 29 December 2026 |
+| **A sensitive file has the icon, no picture** (a payslip's first page shows everything to whoever stands behind the reader). What is sensitive is decided by `sensitive_words`, the one list the links use | proposal, waits for the owner; one setting, `card_picture_sensitive` |
+| Pictures of images and of the first page of a PDF. Excel, Word, slides, drawings and the rest have an icon | with the build |
+| Looking at a card or a picture is no opening and leaves no line in the record | with the build |
+| **`may_open` says what our record knows.** A chat file that was changed or deleted in Drive since shows its card, and the opening may still refuse it: asking Drive for 50 files would take too long. A chat's picture asks Drive for its one file and is refused then | with the build, agreed with the chat side |
+
+**A picture is made without risk to the server**
+
+- From the version that was sent, compared by its SHA-256; for "always the latest", from the version of now.
+- In a process of its own for each picture, which gets the bytes and nothing else: no network, no files, no secrets, limits on time and
+  memory. A damaged or hostile file costs its own picture only.
+- **Two at once on the whole site and one for each person; nobody waits in line.** Whoever comes third gets `busy` at once, so a mail with 50 large
+  PDFs keeps no one else's work waiting. Reading the file out of Drive counts as part of it. A client asks for one picture after the other, only for cards on the screen.
+- A file above `card_picture_source_mb` has no picture (known before it is read).
+- A made picture is kept on the server under a keyed hash, without a name, outside the site's files and its backup, until nobody has looked for
+  `card_picture_days`. One that could not be made is remembered as long, so it is tried once. **For a chat between people nothing is kept**: the picture is made fresh
+  each time, because a kept one would outlive a withdrawn link.
+
+**What a client must do**
+
+- Keep a picture in memory only, never in the browser's storage or the phone's gallery, and drop it at sign-out and when the account changes. The
+  answers carry `Cache-Control: no-store`. The phone app may keep one in its own encrypted store if it deletes it at sign-out.
+- Ask `cards` again when the mail or the chat is opened again; never show a card from an earlier answer as still open.
+- Take ids only from addresses on our own business system.
+- Show name and message as plain text, never as HTML.
+
+**Settings** (File Link Settings; administrators)
+
+| Setting | Default | Range | What it does |
+|:--|:--|:--|:--|
+| `card_picture_sensitive` | 0 | 0, 1 | 1: sensitive files have a picture too |
+| `card_picture_source_mb` | 25 | 1 to 100 | the largest file a picture is made of |
+| `card_picture_days` | 30 | 1 to 365 | how long a picture is kept that nobody looked at |
+| `cards_per_person_hour` | 600 | 60 to 6000 | how often one person may ask `cards` in an hour |
+| `previews_per_person_hour` | 600 | 10 to 10000 | (as today) small pictures one person is shown in an hour, chat and cards together |
+
+**Refusals** of the whole call: `not_available`, `not_signed_in`, `no_access` (not one of our own people), `rate_limited`, `files_invalid`
+(no list, or more than 50). Neither the ids nor the names reach the Error Log.
+
+**Not covered:** a file that lies in a mail as a real attachment (an older mail, or one from another mail program) stays an attachment; delivered
+mails are not changed afterwards.
