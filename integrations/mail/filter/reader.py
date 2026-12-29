@@ -134,6 +134,8 @@ def main(argv):
         pieces.append(piece)
     raw = b''.join(pieces)
     del pieces, piece
+    if len(raw) > 1 << 20 and hasattr(os, 'nice'):
+        os.nice(10)         # the small mails beside it go first
     sys.stdout.write(json.dumps(WORK[question['work']](raw, question, Out(file))))
     sys.stdout.flush()
 

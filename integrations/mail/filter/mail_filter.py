@@ -66,6 +66,8 @@ SMALL = MB                      # a mail up to this size has room to be read wha
 # The container has 1 GB: mails held 200, large ones being read 450, six small ones 53 each (48 and five times the mail).
 HELD_MAX, WORK_MAX, READ_BASE, READ_TIMES = 200 * MB, 450 * MB, 48 * MB, 5
 READ_SECONDS, READ_SECONDS_MB = 5, 0.3
+READ_SECONDS_SENT = 30          # a person waits, and the mail may not leave unseen
+CACHE = '/tmp/mail-filter'      # in memory: the image has no compiled files, and compiling them for every mail takes longer than the mail
 PLACES = {'sent': 2, 'files': 2, 'light': 2}    # so many mails of each sort are read at one time
 BEAT_SECONDS = 30
 CARRIED_MAX = 10000
@@ -347,7 +349,7 @@ class Filter:
             say('a mail could not be handled', type(error).__name__)
             word = 'error'
         if user and self.needed(mail):
-            if word != 'busy':
+            if word != 'busy' and (word != 'slow' or self.tried(mail)):
                 return self.refuse('attached-files' if word == 'large' and not mail.header(REFERENCE) else 'cannot-change')
             self.count('later')
             say('later', word)
@@ -378,7 +380,7 @@ class Filter:
             raise Left(mail.missing)
         limit = min(READ_BASE + READ_TIMES * mail.size, WORK_MAX)
         memory = limit if mail.size > SMALL else 0
-        seconds = READ_SECONDS + READ_SECONDS_MB * mail.size / MB
+        seconds = (READ_SECONDS_SENT if sort == 'sent' else READ_SECONDS) + READ_SECONDS_MB * mail.size / MB
         self.room.take(sort, memory, min(ends, time.monotonic() + PLACE_SECONDS), gone)
         try:
             return ask_reader(mail.file.fileno(), question, limit, min(seconds, ends - time.monotonic()), gone)
@@ -523,12 +525,15 @@ def piece(mail, at, size):
     return bytes(out)
 
 
+COMPILED = ['-B']        # `main` lets the readers keep compiled files
+
+
 def ask_reader(file, question, memory, seconds, gone):
     if seconds <= 0:
-        raise Left('unread')
+        raise Left('slow')
     ends, given = time.monotonic() + seconds, json.dumps(question).encode()
     more = {'pass_fds': (file,)} if os.name == 'posix' else {'close_fds': False}
-    run = subprocess.Popen([sys.executable, '-ISB', READER, str(file), str(memory), str(int(seconds) + 1)],
+    run = subprocess.Popen([sys.executable, '-IS', *COMPILED, READER, str(file), str(memory), str(int(seconds) + 1)],
                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **more)
     try:
         while True:
@@ -540,7 +545,7 @@ def ask_reader(file, question, memory, seconds, gone):
                 if gone():
                     raise Gone from None
                 if time.monotonic() >= ends:
-                    raise Left('unread') from None
+                    raise Left('slow') from None
     finally:
         if run.poll() is None:
             run.kill()
@@ -686,6 +691,7 @@ def main():
         while True:
             time.sleep(3600)
     server = serve(dict(config, state=os.environ.get('MAIL_FILTER_STATE', '/state/mail-filter.json')))
+    COMPILED[:] = ['-X', 'pycache_prefix=' + CACHE]
     threading.Thread(target=server.filter.beats, daemon=True).start()
     say('ready')
     server.serve_forever()

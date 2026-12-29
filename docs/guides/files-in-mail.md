@@ -33,10 +33,11 @@ with files and the other arriving mails have places of their own.
 
 - An arriving mail that is too much, cannot be read, or meets a mistake of ours arrives whole and is counted.
 - An arriving mail whose files do not fit into the 100 seconds waits at the sender's server; at the third try it arrives whole.
-- A sent mail with files as links never leaves without them. A sent mail that a switched-on rule must look at waits or is
-  refused when it cannot be read. Every other sent mail leaves.
+- A sent mail with files as links never leaves without them, and a sent mail that a switched-on rule must look at never leaves
+  unseen: it gets `later` when we are busy, and is refused when it cannot be read or was too slow three times. Every other
+  sent mail leaves.
 
-`mail_files.py status` shows the counts since the filter's last start: `left_unread`, `left_busy`, `left_error`, `left_late`,
+`mail_files.py status` shows the counts since the filter's last start: `left_unread`, `left_slow`, `left_busy`, `left_error`, `left_late`,
 `left_limit` and so on are mails that passed without their files being taken.
 
 **With every switch off** the mail server asks the filter nothing. If the hand-over was begun already, the filter tells the mail

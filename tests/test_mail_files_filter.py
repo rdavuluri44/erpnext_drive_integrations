@@ -421,7 +421,7 @@ class Heavy(Case):
         self.addCleanup(folder.cleanup)
         path = Path(folder.name) / 'slow.py'
         path.write_text(SLOW)
-        for name, value in (('READER', str(path)), ('READ_SECONDS', seconds)):
+        for name, value in (('READER', str(path)), ('READ_SECONDS', seconds), ('READ_SECONDS_SENT', seconds)):
             patch = mock.patch.object(mail_filter, name, value)
             patch.start()
             self.addCleanup(patch.stop)
@@ -433,7 +433,7 @@ class Heavy(Case):
             said, after, added = self.ask(sent)
             self.assertEqual((said, bool(added)), ('pass', name == 'many parameters'), name)     # that one is only slow, and read
             self.assertLess(time.monotonic() - began, 15, name)
-            self.assertEqual(self.ask(sent, user=OURS, to=['c@outside.example'])[0][:3], '554', name + ', leaving')
+            self.assertTrue(self.ask(sent, user=OURS, to=['c@outside.example'])[0][:3] in ('554', '451'), name + ', leaving')
         waited, threads = [], [threading.Thread(target=self.ask, args=(sent,)) for sent in list(hostile().values()) * 3]
         for thread in threads:
             thread.start()
@@ -452,10 +452,13 @@ class Heavy(Case):
         self.slow()
         file = raw(mail([('plan.pdf', PDF, 'application/pdf')]))
         self.assertEqual(self.ask(file)[0], 'pass')
-        self.assertEqual(self.filter.counts['left_unread'], 1)
-        self.assertEqual(self.ask(file, user=OURS, to=['c@outside.example'])[0], '554 5.7.1 cannot-change')
+        self.assertEqual(self.filter.counts['left_slow'], 1)
+        self.assertEqual([self.ask(file, user=OURS, to=['c@outside.example'])[0] for _ in range(3)],
+                         ['451 4.3.0 later'] * 2 + ['554 5.7.1 cannot-change'], 'a busy hour refuses no mail at once')
         self.assertEqual(self.ask(file, user=OURS, to=[OTHER])[0], 'pass', 'no rule asks about it')
-        self.assertEqual(self.ask(raw(mail(X_Cloud_Files='ref-1')), user=OURS, to=[OTHER])[0], '554 5.7.1 cannot-change')
+        self.assertEqual(self.ask(raw(mail(X_Cloud_Files='ref-1')), user=OURS, to=[OTHER])[0], '451 4.3.0 later')
+        with mock.patch.object(mail_filter, 'READER', '/nothing'):
+            self.assertEqual(self.ask(raw(mail(X_Cloud_Files='ref-1')), user=OURS, to=[OTHER])[0], '554 5.7.1 cannot-change')
         self.erp.switches.update(refuse_files=False, check_inside_links=False)
         self.filter.beat()
         said, after, _ = self.ask(b'X-Cloud-Draft-Files: b25l\r\n' + file, user=OURS, to=['c@outside.example'])
