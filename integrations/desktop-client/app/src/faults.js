@@ -50,6 +50,19 @@ function eventsOf(log) {
   return all.filter(x => x.at <= last && last - x.at <= BEFORE).slice(-EVENTS);
 }
 
+// What the ERP takes (fault_logs/rules.py). A report that comes back from the disk is made again of these and of numbers, whatever stood in the file.
+const KINDS = new Set(['screen_frozen', 'page_hung', 'page_crashed', 'program_crashed', 'graphics_crashed', 'helper_crashed', 'out_of_memory', 'start_failed', 'sign_in_failed', 'update_failed', 'network_drops', 'box_waits']);
+const PARTS = new Set(['screen', 'desk', 'editor', 'drive', 'mail', 'chat', 'documents', 'browser', 'rights', 'sign_in', 'start', 'update', 'network', 'node', 'graphics', 'program', 'unknown']);
+const NAMES = new Set([...CODES.map(c => c[1]), 'other']), VERSION = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/;
+function again(r) {
+  if (!r || typeof r.id !== 'string' || !/^[0-9a-f]{32}$/.test(r.id) || !Number.isFinite(r.at) || Math.abs(r.at) > 8e15 || !KINDS.has(r.kind) || !PARTS.has(r.part) || typeof r.version !== 'string' || !VERSION.test(r.version)) return null;
+  const made = { v: 1, id: r.id, client: 'windows', name: 'windows', version: r.version, at: r.at, kind: r.kind, part: r.part, mode: r.mode === 'work' ? 'work' : 'none', again: whole(r.again, 9999), up_s: whole(r.up_s, 366 * 86400),
+    log: (Array.isArray(r.log) ? r.log : []).filter(x => x && NAMES.has(x.e)).slice(-EVENTS).map(x => ({ s: whole(x.s, 600), e: x.e, ...(Number.isFinite(x.n) ? { n: whole(x.n, 2 ** 31 - 1) } : {}) })) };
+  const mem = r.mem && typeof r.mem === 'object' ? ['total_mb', 'free_mb', 'app_mb'].filter(k => Number.isFinite(r.mem[k])).map(k => [k, whole(r.mem[k], 2 ** 31 - 1)]) : [];
+  if (mem.length) made.mem = Object.fromEntries(mem);
+  return made;
+}
+
 const stamp = ms => new Date(ms).toISOString().slice(0, 19) + 'Z';
 const sha256 = text => crypto.createHash('sha256').update(text, 'utf8').digest('hex');
 const whole = (n, most) => Math.max(0, Math.min(most, Math.round(Number(n) || 0)));
@@ -74,25 +87,39 @@ function post(origin, body, done) {
 }
 
 class Faults {
-  #events = []; #queue = []; #sent = []; #drops = []; #last = new Map(); #tries = 0; #timer = null; #busy = false; #beatAt = 0; #beat = null; #woke = -Infinity; #held = 0; #held_back = new Map(); #offer = '';
-  // {data, version, origin ('' without a server), now, up, write(file, text) -> whether, read(file), post, memory() -> {total_mb, free_mb, app_mb}, sign(sha) -> Promise of {signature, machine_key} or null, mode() -> 'work' or 'none'}
+  #events = []; #queue = []; #sent = []; #drops = []; #last = new Map(); #tries = 0; #timer = null; #busy = false; #beatAt = 0; #beat = null; #woke = -Infinity; #held = 0; #held_back = new Map(); #offer = ''; #base = 0; #late = null;
+  // {data, version, origin ('' without a server), now, up, write(file, text) -> whether, read(file), post, memory() -> {total_mb, free_mb, app_mb}, sign(sha) -> Promise of {signature, machine_key} or null, mode() -> 'work' or 'none', boxed() -> whether a box of Windows is open over the window}
   constructor(start) {
-    Object.assign(this, { post, sign: async () => null, mode: () => 'none', memory: () => ({ total_mb: whole(os.totalmem() / 2 ** 20, 2 ** 31 - 1), free_mb: whole(os.freemem() / 2 ** 20, 2 ** 31 - 1) }) }, start);
+    Object.assign(this, { post, sign: async () => null, mode: () => 'none', boxed: () => false, memory: () => ({ total_mb: whole(os.totalmem() / 2 ** 20, 2 ** 31 - 1), free_mb: whole(os.freemem() / 2 ** 20, 2 ** 31 - 1) }) }, start);
     this.file = path.join(this.data, 'faults.json');
     this.mark = path.join(this.data, 'running');
     this.began = this.up();
     this.ending = false;
+    this.#base = this.now() - this.up();
     try {
       const kept = JSON.parse(this.read(this.file, 1 << 20) || '{}');
-      if (Array.isArray(kept.queue)) this.#queue = kept.queue.filter(r => r && /^[0-9a-f]{32}$/.test(r.id) && Number.isFinite(r.at)).slice(-KEPT);
+      if (Array.isArray(kept.queue)) this.#queue = kept.queue.map(again).filter(Boolean).slice(-KEPT);
       if (Array.isArray(kept.sent)) this.#sent = kept.sent.filter(x => Array.isArray(x) && ALLOWED[x[0]] && Number.isFinite(x[1]));
       if (typeof kept.offer === 'string') this.#offer = kept.offer;
     } catch { /* damaged: nothing waits */ }
   }
 
+  // The PC's clock was set (right, mostly): what we noted by the old one moves along, so a report is not taken for a week old and dropped, or sent with a wrong time.
+  #clock() {
+    const base = this.now() - this.up(), by = base - this.#base;
+    this.#base = base;
+    if (Math.abs(by) <= MINUTE) return;
+    for (const x of [...this.#events, ...this.#queue, ...this.#last.values()]) x.at += by;
+    for (const x of this.#sent) x[1] += by;
+    this.#drops = this.#drops.map(t => t + by);
+    for (const [id, t] of this.#held_back) this.#held_back.set(id, t + by);
+    if (this.#queue.length || this.#sent.length) this.#keep();
+  }
+
   // ---- what our log says
 
   line(text) {
+    this.#clock();
     const at = this.now();
     this.#events.push({ at, ...eventOf(String(text)) });
     while (this.#events.length > EVENTS || (this.#events.length && at - this.#events[0].at > BEFORE)) this.#events.shift();
@@ -102,10 +129,11 @@ class Faults {
 
   happened(kind, part, { at = this.now(), events = this.#events, memory = true, version = this.version, up = this.up() - this.began, mode = this.mode() } = {}) {
     if (this.ending || !this.origin) return;
+    this.#clock();
     const key = `${kind} ${part}`, last = this.#last.get(key);
     if (last && at - last.at >= 0 && at - last.at < AGAIN) {      // the same once more: a count, no second report
       const waits = this.#queue.find(r => r.id === last.id);
-      if (waits) { waits.again = Math.min(9999, waits.again + 1); this.#keep(); } else last.again++;
+      if (waits) { waits.again = Math.min(9999, waits.again + 1); this.#keepSoon(); } else last.again++;
       return;
     }
     const report = { v: 1, id: crypto.randomBytes(16).toString('hex'), client: 'windows', name: 'windows', version, at, kind, part, mode, again: last ? last.again : 0, up_s: whole(up / 1000, 366 * 86400),
@@ -118,15 +146,19 @@ class Faults {
     this.#keep();
     this.soon();
   }
-  #keep() { this.write(this.file, JSON.stringify({ queue: this.#queue, sent: this.#sent, offer: this.#offer })); }      // a full disk: it is sent all the same, or lost
+  // A fault that comes again and again is written once a minute, not each time.
+  #keepSoon() { this.#late ??= setTimeout(() => this.#keep(), MINUTE); if (this.#late.unref) this.#late.unref(); }
+  #keep() { clearTimeout(this.#late); this.#late = null; this.write(this.file, JSON.stringify({ queue: this.#queue, sent: this.#sent, offer: this.#offer })); }      // a full disk: it is sent all the same, or lost
   get waiting() { return this.#queue.length; }
 
   // The page and process events of the engine, from one place for all of them. part: of the app; '' when it closes this page itself.
-  slow(part) { if (part) this.happened('page_hung', part); }
+  // A page behind an open box (print, a file window, a message) cannot answer: no hang.
+  slow(part) { if (part && !this.boxed()) this.happened('page_hung', part); }
   gone(part, reason) { if (part && reason !== 'clean-exit') this.happened(reason === 'oom' ? 'out_of_memory' : 'page_crashed', part); }
   helper(type, reason) { if (reason !== 'clean-exit') this.happened(type === 'GPU' ? 'graphics_crashed' : 'helper_crashed', type === 'GPU' ? 'graphics' : 'program'); }
   // The private network was there and is not any more.
   dropped() {
+    this.#clock();
     const at = this.now();
     this.#drops = [...this.#drops.filter(t => at - t < DROPS_IN), at];
     if (this.#drops.length >= DROPS) { this.#drops = []; this.happened('network_drops', 'network'); }
@@ -135,8 +167,13 @@ class Faults {
   updater(text) {
     let s = null;
     try { s = JSON.parse(text || ''); } catch { return; }
-    if (!s || s.reason !== 'version_failed' || typeof s.offered !== 'string' || !/^[0-9.]{1,40}$/.test(s.offered) || s.offered === this.#offer) return;
-    this.#offer = s.offered;
+    if (!s || s.reason !== 'version_failed' || typeof s.offered !== 'string' || !/^[0-9.]{1,40}$/.test(s.offered)) return;
+    this.update(s.offered);
+  }
+  // An update did not work: once for each version, also after a restart. Without a version (none could be had) as every other fault.
+  update(version) {
+    if (version && version === this.#offer) return;
+    this.#offer = version || this.#offer;
     this.happened('update_failed', 'update');
     this.#keep();
   }
@@ -149,7 +186,7 @@ class Faults {
     let last = null;
     try { last = JSON.parse(text || ''); } catch { /* none, or damaged */ }
     this.write(this.mark, JSON.stringify({ boot, version: this.version, up: false }));
-    if (!last || !Number.isFinite(last.boot) || Math.abs(last.boot - boot) > 5 * MINUTE || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/.test(last.version)) return;
+    if (!last || !Number.isFinite(last.boot) || Math.abs(last.boot - boot) > 5 * MINUTE || !VERSION.test(last.version)) return;
     const events = eventsOf(log), at = events.length ? Math.min(events[events.length - 1].at, this.now()) : this.now();
     if (last.up) this.happened('program_crashed', 'program', { at, events, memory: false, version: last.version, up: 0, mode: 'none' });
     else this.happened('start_failed', 'start', { at, events, memory: false, version: last.version, up: 0, mode: 'none' });
@@ -170,7 +207,7 @@ class Faults {
     setTimeout(() => { if (Math.abs(this.#woke - now) > MINUTE) this.happened('screen_frozen', 'screen'); }, 3000);
   }
   // Ended as it should, or it says itself why not.
-  ends() { this.ending = true; clearInterval(this.#beat); clearTimeout(this.#timer); try { fs.rmSync(this.mark, { force: true }); } catch { /* then the next start tells of an end that was none */ } }
+  ends() { if (this.#late) this.#keep(); this.ending = true; clearInterval(this.#beat); clearTimeout(this.#timer); try { fs.rmSync(this.mark, { force: true }); } catch { /* then the next start tells of an end that was none */ } }
 
   // ---- sending
 
@@ -193,7 +230,8 @@ class Faults {
   }
   #later() { return TRIES[Math.min(this.#tries++, TRIES.length - 1)]; }
   async #one() {
-    const now = this.now(), fresh = r => Math.abs(now - r.at) <= WEEK, kept = this.#queue.filter(fresh);
+    this.#clock();
+    const now = this.now(), fresh = r => now - r.at <= WEEK, kept = this.#queue.filter(fresh);
     if (kept.length !== this.#queue.length) { this.#queue = kept; this.#keep(); }
     if (!this.#queue.length) return 0;
     this.#sent = this.#sent.filter(([, t]) => now - t >= 0 && now - t < 24 * HOUR);
@@ -292,4 +330,4 @@ class Hangs {
   }
 }
 
-module.exports = { Faults, Hangs, processes, stands, eventOf, eventsOf, CODES };
+module.exports = { Faults, Hangs, processes, stands, eventOf, eventsOf, KINDS, PARTS, CODES };

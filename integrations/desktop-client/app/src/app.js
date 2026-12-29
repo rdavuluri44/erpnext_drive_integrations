@@ -38,6 +38,7 @@ class App {
     this.drop = path.join(this.data, 'drop');
     this.logger = new win.Log(this.data, t => this.faults.line(t));
     this.faults.sign = sha => (this.node ? this.node.signFault(sha) : Promise.resolve(null));
+    this.faults.boxed = () => this.boxes.open;
     this.faults.mode = () => (this.holds && !this.due ? 'work' : 'none');
     this.proxy = new core.ProxyRule(this.config.hostNames);
     this.hold = new core.KeyHold();
@@ -87,6 +88,7 @@ class App {
     this.pasts = 0;             // Desk pages in a row that came with one
     this.pastAt = -1;           // when one of them came back last
     this.out = null;      // the sign-out that the server has not answered yet: {at, reached}
+    this.failed = false;      // the engine's own page of an error is in the Desk's place
     this.leftAt = this.wipedTo = 0;      // when a person's page went away; and what was set before this went with the last wipe
     this.began = new Map();     // requests on their way, but not of a whole page: id -> when
     this.leftover = this.waits = false;      // cookies that the last wipe could not remove; the Desk waits for a wipe
@@ -1162,7 +1164,7 @@ class App {
     wc.on('will-redirect', e => this.goes(wc, e, true));
     wc.setWindowOpenHandler(d => { const click = this.takeClick(wc), from = wc.focusedFrame; setImmediate(() => this.newWindow(wc, from, d.url, click)); return { action: 'deny' }; });
     wc.on('will-attach-webview', e => e.preventDefault());
-    wc.on('did-start-navigation', d => { if (d.isMainFrame && !d.isSameDocument) { this.navAt = up(); clearTimeout(this.settling); this.goesOut(d.url); this.lower(); this.watch.goes(); this.coverAgain(); } });
+    wc.on('did-start-navigation', d => { if (d.isMainFrame && !d.isSameDocument) { this.navAt = up(); clearTimeout(this.settling); this.failed = false; this.goesOut(d.url); this.lower(); this.watch.goes(); this.coverAgain(); } });
     wc.on('did-redirect-navigation', d => { if (d.isMainFrame && this.out && !core.isSignOut(config, d.url)) this.out.reached = true; });
     const stays = () => { this.watch.stays(); this.coverAgain(); };
     wc.on('did-stop-loading', () => { this.settle(); if (!wc.isLoadingMainFrame()) stays(); });
@@ -1174,8 +1176,9 @@ class App {
       if (f) this.emptying.delete(f.frameTreeNodeId);
     });
     wc.on('did-navigate-in-page', (e, address, main) => { if (main) this.moved(address); });
-    wc.on('did-finish-load', () => this.loaded(this.status, wc.getURL()));
-    wc.on('did-fail-load', (e, code, text, address, main) => { if (main) { if (code === -3) { stays(); this.stayed(); } else { this.pageGone(); this.watch.stays(); this.loadFailed(code, address); } } });
+    // The engine's page of an error finishes too, with the address that failed: that is no page of ours, and the tries go on.
+    wc.on('did-finish-load', () => { if (!this.failed) this.loaded(this.status, wc.getURL()); });
+    wc.on('did-fail-load', (e, code, text, address, main) => { if (main) { if (code === -3) { stays(); this.stayed(); } else { this.failed = true; this.pageGone(); this.watch.stays(); this.loadFailed(code, address); } } });
     wc.on('page-title-updated', (e, title) => this.window.setTitle(title));
     wc.on('will-prevent-unload', e => { if (this.leaving || this.empties || this.mayLeave()) e.preventDefault(); });
     wc.on('render-process-gone', () => { view.ground = null; this.pageGone(); if (this.empties) return; this.log('page: its process ended by itself'); this.loadFailed(0, ''); });
@@ -1699,7 +1702,7 @@ class App {
     if (tried && tried.good === good) return;
     if (!win.writeWhole(this.pauseFile, core.pauseTry.write({ good, until: this.away ? String(Math.floor(Date.now() / 1000) + core.STARTS_AWAY_SECONDS) : '' }))) { this.log('update: the try could not be kept, so there is none'); return; }
     this.log('update: installs while paused');
-    this.apply(() => { this.log('update: did not work'); this.faults.happened('update_failed', 'update'); this.forgetAway(); });
+    this.apply(() => { this.log('update: did not work'); this.faults.update(s.ready); this.forgetAway(); });
   }
   // It says no within a moment (nothing ready, a damaged file); otherwise it is waiting for us to end.
   apply(failed) {
@@ -1726,7 +1729,7 @@ class App {
     if (s.updateState === 'working' && !ready) return;
     s.updateState = 'working';
     this.refresh();
-    const failed = () => { this.log('update: did not work'); this.faults.happened('update_failed', 'update'); s.updateState = 'failed'; this.refresh(); };
+    const failed = () => { this.log('update: did not work'); this.faults.update(s.ready); s.updateState = 'failed'; this.refresh(); };
     if (ready) return this.apply(failed);
     win.runQuietly(this.updater, ['check'], () => { this.readUpdateFiles(); if (s.ready) this.update(true); else failed(); });
   }

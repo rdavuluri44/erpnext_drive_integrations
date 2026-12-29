@@ -18424,3 +18424,11 @@ AI-assisted by Claude Code.
 - **Alternative:** wipe at once and send the sign-out from the program with the cookie kept in memory: it would end the business system's sign-in, not the one at the sign-in service.
 - **Where:** guide `docs/guides/desktop-client.md` (point 11); code `integrations/desktop-client/app/src/app.js` (`goesOut`, `wentOut`, `settle`, `loadDesk`), `src/core.js` (`isSignOut`), `erpnext_drive_integrations/public/team_tasks/inbox.js`; tests
   `integrations/desktop-client/app/tests/e2e/check.py` (`no_connection`, `support`), `tests/unit/outside.test.js`, `tests/test_desk_last_copy.py`. No setting and no manual step. AI-assisted by Claude Code.
+
+### Windows client: a page that did not load is tried again, and fault reports from the disk (P198, 29 December 2026)
+
+- **The engine's own page of an error no longer counts as a loaded page:** the window goes on trying, for the Desk and for a sign-out.
+- **Fault reports:** a page behind an open box is no hang; an update that failed is told once for its version, over restarts too; reports from the disk are made again of the known fields; a clock that is set moves them along;
+  a fault that repeats is written once a minute. **Alternative** for the clock: never drop by age (a PC back after months would send what helps nobody).
+- **Where:** guide `docs/guides/fault-logs.md`; code `integrations/desktop-client/app/src/faults.js` (`again`, `#clock`, `update`, `#keepSoon`, `slow`), `src/app.js` (`did-finish-load`); tests `integrations/desktop-client/app/tests/unit/faults.test.js`,
+  `tests/e2e/check.py` (`ends_in_print`, `no_connection`). No setting and no manual step. AI-assisted by Claude Code.

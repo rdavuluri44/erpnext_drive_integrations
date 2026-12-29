@@ -1,7 +1,7 @@
 // Fault reports (src/faults.js): what sets one off, what is in it, what never is, and how it is sent. Written with AI assistance (Claude).
 'use strict';
 const test = require('node:test'), assert = require('node:assert/strict'), fs = require('node:fs'), os = require('node:os'), path = require('node:path'), crypto = require('node:crypto');
-const { Faults, Hangs, processes, stands, eventOf, eventsOf, CODES } = require('../../src/faults.js');
+const { KINDS, PARTS, Faults, Hangs, processes, stands, eventOf, eventsOf, CODES } = require('../../src/faults.js');
 const win = require('../../src/win.js');
 const EVENTS = JSON.parse(fs.readFileSync(path.join(__dirname, '../../../../../erpnext_drive_integrations/fault_logs/events.json'), 'utf8')).events;
 const T0 = Date.parse('2026-12-28T15:00:00Z'), MIN = 60000;
@@ -296,6 +296,63 @@ test('the network drops again and again; an update that did not come up is told 
   const again = make({ data });
   again.f.updater(status('0.5.0'));
   assert.equal(again.f.waiting, 2);
+});
+
+test('an update that did not work is told once for its version, by whichever way it is seen and after a restart too', () => {
+  const { f, data } = make();
+  f.update('0.5.0'); f.update('0.5.0');
+  const next = make({ data, t: T0 + 60 * MIN });
+  next.f.update('0.5.0'); next.f.updater('{"reason":"version_failed","offered":"0.5.0"}');
+  assert.equal(next.f.waiting, 1);
+  next.f.update('0.6.0'); next.f.update('');
+  assert.equal(next.f.waiting, 2, 'the same kind within ten minutes is a count');
+});
+
+test('a page behind an open box is no hang', () => {
+  let open = true;
+  const { f } = make({ over: { boxed: () => open } });
+  f.slow('desk'); assert.equal(f.waiting, 0);
+  open = false;
+  f.slow('desk'); assert.equal(f.waiting, 1);
+});
+
+test('what comes back from the disk is made again of the known fields', async () => {
+  const id = 'c'.repeat(32), good = { v: 1, id, client: 'windows', name: 'windows', version: '0.4.0', at: T0, kind: 'page_hung', part: 'desk', mode: 'work', again: 2, up_s: 9, log: [{ s: 3, e: 'page_slow', n: 4 }], mem: { total_mb: 8, free_mb: 1 } };
+  const back = queue => { const data = fs.mkdtempSync(path.join(os.tmpdir(), 'wc-faults-')); fs.writeFileSync(path.join(data, 'faults.json'), JSON.stringify({ queue, sent: {}, offer: 7 })); return make({ data }); };
+  for (const bad of [null, 1, 'x', [], { ...good, id: 7 }, { ...good, id: [id] }, { ...good, at: 'now' }, { ...good, at: 1e300 }, { ...good, kind: 'Ravi' }, { ...good, part: 'letter' }, { ...good, version: 'x y' }, { ...good, version: {} }]) assert.equal(back([bad]).f.waiting, 0, JSON.stringify(bad));
+  const planted = back([{ ...good, name: 'PC of Ravi', title: 'letter', mode: 'letter', again: 'x', log: [{ s: 3, e: 'page_slow', n: 4, text: 'letter' }, { s: 1, e: 'letter' }, null, 5], mem: { total_mb: 8, free_mb: 1, who: 'Ravi' } }]);
+  await planted.goes();
+  const { machine_key, now, ...sent } = planted.report(0);
+  assert.deepEqual(sent, { ...good, at: '2026-12-28T15:00:00Z', mode: 'none', again: 0 });
+  for (const log of [undefined, 7, {}]) { const it = back([{ ...good, log }]); await it.goes(); assert.deepEqual(it.report(0).log, []); }
+  const rules = fs.readFileSync(path.join(__dirname, '../../../../../erpnext_drive_integrations/fault_logs/rules.py'), 'utf8');
+  for (const [name, ours] of [['KINDS', KINDS], ['PARTS', PARTS]]) assert.deepEqual([...new RegExp(`^${name} = \\(([^)]*)\\)`, 'm').exec(rules)[1].matchAll(/'(\w+)'/g)].map(m => m[1]).sort(), [...ours].sort(), name);
+});
+
+test('a clock that is set right keeps the reports and their distance in time', async () => {
+  for (const by of [400 * 24 * 60 * MIN, -400 * 24 * 60 * MIN]) {
+    const { f, clock, sent, goes, pass, report } = make({ answers: [[0, '']] });
+    f.line('node: lost'); pass(1 * MIN); f.slow('desk'); await goes();
+    pass(2 * MIN); clock.t += by;      // the clock only, not the time since Windows started
+    f.line('node: connected'); f.slow('desk');
+    assert.equal(f.waiting, 1, 'still the same fault');
+    await goes();
+    assert.deepEqual([f.waiting, Date.parse(report(1).now) - Date.parse(report(1).at), report(1).again, report(1).log], [0, 2 * MIN, 1, [{ s: 60, e: 'private_network_lost' }, { s: 0, e: 'other' }].slice(0, report(1).log.length)]);
+    assert.equal(sent.length, 2);
+  }
+});
+
+test('one fault that repeats fast is written once a minute, and at the end', t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  let writes = 0;
+  const { f } = make({ over: { write: () => { writes++; return true; } } });
+  f.slow('desk');
+  const first = writes;
+  for (let i = 0; i < 500; i++) f.slow('desk');
+  assert.equal(writes, first);
+  t.mock.timers.tick(MIN); assert.equal(writes, first + 1);
+  f.slow('desk'); f.ends();
+  assert.equal(writes, first + 2);
 });
 
 test('a damaged file, a full disk and a server that is not there stop nothing', async () => {

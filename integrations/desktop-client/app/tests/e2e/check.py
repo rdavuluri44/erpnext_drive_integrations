@@ -582,6 +582,10 @@ def ends_in_print(wc):
     win.click(220, strip(wc) + 350)
     win.press("ctrl+p")
     check("the print window is open when Windows shuts down", until(print_window, 40))
+    check("the program knows of it as an open box", main.run("it.boxes.open") is True)
+    time.sleep(35)
+    kept = root / "data" / "faults.json"
+    check("35 seconds later no page counts as hung", "page: slow to answer" not in log()[-400:] and "page_hung" not in (kept.read_text() if kept.exists() else ""))
 
 
 def print_window():
@@ -2769,15 +2773,16 @@ def no_connection(wc):
     desk_again()
     keep = "desktopClient.keepOffline([{title: 'Leave request', detail: 'Two days'}], []); 0"
     seen = lambda: main.run("[it.deskInFront(), it.slots.page.view.getVisible(), it.pageNow()[0]]")
+    shows = lambda: any("Leave request" in n for n in win.names(wc.window))
     lost = lambda: (node.say(t="state", state="lost", code=""), logged("page: offline", at, 15))[1]
     crash = "(() => { it.slots.page.view.webContents.forcefullyCrashRenderer() })()"
 
     at = len(log())
     desk(keep)
-    check("no connection: the last copy is shown", lost() and until(lambda: win.named(wc.window, "Leave request"), 15))
+    check("no connection: the last copy is shown", lost() and until(shows, 15))
     at = len(log())
     main.run(crash)
-    check("its page crashed: it comes again", logged("page: offline", at, 10) and until(lambda: win.named(wc.window, "Leave request"), 15))
+    check("its page crashed: it comes again", logged("page: offline", at, 10) and until(shows, 15))
     main.run(crash)
     node.up()
     time.sleep(3)
@@ -2811,7 +2816,7 @@ def no_connection(wc):
         desk(f"desktopClient.signedOut(); {keep}; setTimeout(() => {{ location.href = '{out}' }}, 300); 0")
         time.sleep(0.2)
         check(f"sign-out, {name}: the copy is gone at once, and one that comes late is not taken", main.run("it.offline.empty") is True)
-        check(f"sign-out, {name}: the page says that there is no connection", logged("page: offline", at, 15) and not win.named(wc.window, "Leave request"))
+        check(f"sign-out, {name}: the page says that there is no connection", logged("page: offline", at, 15) and not shows())
         until(lambda: len(sites.outs) >= 3, 30)
         check(f"sign-out, {name}: it is tried again, as the one who leaves", len(sites.outs) >= 3 and all("sid=" in c for c in sites.outs), len(sites.outs))
         check(f"sign-out, {name}: never the Desk, and nothing is wiped before", len(sites.opened) == asked and "kept is wiped" not in log()[at:], log()[at:])
