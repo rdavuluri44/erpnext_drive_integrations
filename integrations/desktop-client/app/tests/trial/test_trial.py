@@ -86,6 +86,11 @@ class Trial(unittest.TestCase):
         (self.folder / 'answers.json').write_text(json.dumps({k: v for k, v in answers.items() if v != 'gone'}), encoding='utf-8')
         return ' '.join(f'"{pathlib.Path(p).as_posix()}"' for p in (sys.executable, self.folder / 'bench.py', self.folder / 'answers.json'))
 
+    def test_the_relay_that_was_taken_out_is_not_asked(self):
+        old = self.folder / 'old.json'
+        old.write_text(json.dumps({'hosts': {'chat-turn': 'gone.invalid', 'erp': 'erp.invalid', 'dms': ''}}), encoding='utf-8')
+        self.assertEqual(trial.hosts_of(old), {'erp': 'erp.invalid'})
+
     def test_a_site_that_behaves(self):
         code, said = self.site()
         self.assertEqual(code, 0, said)

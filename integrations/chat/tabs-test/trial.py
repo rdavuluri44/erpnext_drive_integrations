@@ -112,8 +112,8 @@ class Web(Quiet):
         if p.startswith('/config'):
             return self.out(200, dict(json.loads((MOD.parent / 'element-config.json').read_text('utf-8')), default_server_config={'m.homeserver': {'base_url': 'http://127.0.0.1:%d' % HS, 'server_name': S}},
                                       modules=['/modules/cloud-desk/index.js'], custom_translations_url=None, oidc_static_clients={}, sso_redirect_options={}))
-        if p == '/modules/cloud-desk/index.js':
-            return self.out(200, (MOD / 'index.js').read_text('utf-8').replace('https://erp.example.com', ORIGIN).encode(), 'text/javascript')
+        if p in ('/modules/cloud-desk/index.js', '/modules/cloud-desk/files.js'):
+            return self.out(200, (MOD / p.rsplit('/', 1)[1]).read_text('utf-8').replace('https://erp.example.com', ORIGIN).encode(), 'text/javascript')
         if p.startswith('/widgets/element-call/'): return self.out(200, CALL, 'text/html')
         if p == '/seed': return self.out(200, SEED.encode(), 'text/html')
         f = EL / (p.strip('/') or 'index.html')

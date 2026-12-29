@@ -75,7 +75,7 @@ const location={pathname:'/place_holder',href:'https://erp.example.com/place_hol
 const innerWidth=1200,innerHeight=800,outerWidth=1400,outerHeight=900;
 const TOLD=[];const tell=(f,type,extra)=>{TOLD.push([f.name,type,extra&&extra.path||'']);return true;};
 const sendLook=()=>{},showCovers=()=>{},uncover=()=>{},appCount=()=>{},clean=x=>x,finish=()=>{};let asking=null,leaving=null;const answers={notes:new Map()};
-const SANDBOX='allow-same-origin';const inside=(app,p)=>typeof p==='string'&&p.startsWith('/')?'https://drive.example.com'+p:'';
+const SANDBOX='allow-same-origin',SANDBOX_ADMIN=SANDBOX;const inside=(app,p)=>typeof p==='string'&&p.startsWith('/')?'https://drive.example.com'+p:'';
 const frames=new Map(),tabFrames=new Set();
 const APPS=[{id:'drive',name:'Drive',url:'https://drive.example.com/files/spaces/projects'},{id:'admin',name:'Admin',url:'/admin-board',tabs:TABS}];
 const manifest=new Map(APPS.filter(a=>a.id!=='admin'||TABS.length).map(a=>[a.id,a]));

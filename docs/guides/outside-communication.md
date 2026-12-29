@@ -55,6 +55,7 @@ Short communication with everyone outside the company, through one company Teleg
 | Conversation | One permanent thread per outsider in a department's outside room; the bot posts the outsider's messages there; members are alerted by the chat app; any member replies in the thread | yes |
 | A member's reply | Read from the room within about a minute, saved in the log, sent to the outsider as "department's name: text" | yes |
 | What is typed elsewhere | Outside a thread, a file, an edit, or by someone not on the list: not sent; the bot says so in the room | yes |
+| A file attached in a thread | It is kept in Drive and the room's people open it. The outsider gets nothing: not the file, not its name, not our address for it, also when a text or an edit quotes that address. The bot says so in the thread | yes |
 | The record | Every message in and out is saved on arrival in the ERP log; an outsider's edit is a second row | yes |
 | Not delivered | Telegram refuses or cannot be reached: tried again each minute, then marked; the thread is told | yes |
 | ERP alert or notice | An ERP module, or a room's member from a record, sends a short text about one record. It goes through the bot under the department's name; the department's thread is told what was sent, for whom, and whether it arrived; a reply comes back to that department | yes (the call; **no ERP document uses it yet**) |
@@ -111,7 +112,7 @@ of 5 December 2026 to keep building the agreed plan; each can be changed):
 | A member's department changes | Taken off every outside room's list; the admin is told and adds them again if wanted | Only told |
 | A person not on the list found in a room | Removed and reported as critical | Only reported |
 | An outsider writing too fast | Above `inbound_per_sender_minute` the messages are dropped unread, not saved; told once | Save everything |
-| Files, photos, voice | Not passed on; the thread shows that one was sent | Pass files on |
+| Files, photos, voice | Not passed on; the thread shows that one was sent, and the outsider is told that we could not take it | Pass files on |
 | Who may read the log in the Desk | The admin | Also the room's members |
 
 **Settled while building the second part** (5 December 2026; defaults chosen by the agent under the owner's "go"
@@ -222,7 +223,7 @@ bot's public name (`bot_username`).
 rooms `room_label_needed`, `room_department_needed`, `department_taken`, `front_desk_exists`; members
 `member_user_invalid`, `project_staff`, `member_duplicate`; routes `route_invalid`, `route_duplicate`; settings
 `setting_out_of_range`; the kept records `service_only`, `log_unchangeable`, `kept_record`; a member's message not
-sent `text_empty`, `text_too_long`; a message not passed on `telegram_blocked`, `telegram_unreachable`,
+sent `text_empty`, `text_too_long`, `file_not_sent`; a message not passed on `telegram_blocked`, `telegram_unreachable`,
 `telegram_failed`, `not_configured`, `not_test_recipient`, `chat_not_configured`, `room_not_made`, `room_not_ours`,
 `chat_failed`, `no_front_desk`, `not_started`, `several_accounts`; a message about a record `room_unknown`,
 `record_needed`, `party_unknown`, `sensitive_text`, `link_invalid`, and from the Desk `not_a_member`,

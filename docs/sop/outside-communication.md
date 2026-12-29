@@ -17,7 +17,7 @@ describe what happens once a record uses them. Workflow, rules and settings:
 2. Write only inside a thread. A message typed in the room outside a thread is not sent to anyone; the bot says
    so in the room.
 3. Only text is sent for now. A file, a photo or a voice message is not sent; the bot says so. Send documents by
-   mail.
+   mail. Do not copy the address of a file from our chat into a message: it does not go out either.
 4. Do not use personal numbers, personal accounts or private mail for outside communication. Project staff pass an
    outsider's request to head office and send them the bot link.
 5. Do not sign with your name unless the department wants the outsider to see it. The bot adds no name; a name

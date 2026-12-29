@@ -32,7 +32,9 @@ encryption key.
 
 A file sent in chat, and a project's Drive space in the app, are in `inside.py` (signed-in people only).
 """
+import json
 import secrets
+import sys
 import tempfile
 from datetime import timedelta
 
@@ -52,7 +54,7 @@ LINK_FIELDS = ['name', 'state', 'made_by', 'for_whom', 'contact', 'recipient_ema
                'reference_name', 'sent_through', 'project',
                'path', 'file_name', 'size', 'sha256', 'made_at', 'expires_at', 'ends_utc', 'days', 'downloads_allowed',
                'downloads_used', 'needs_code', 'always_latest', 'last_download_at', 'revoked_by', 'revoked_at',
-               'inside_only', 'chat_room', 'chat_room_name']
+               'inside_only', 'chat_room', 'chat_room_name', 'chat_private']
 
 
 def feature_on():
@@ -138,8 +140,14 @@ def readable_file(user, project, path):
     except drive_files.FileGone:
         refuse('This file was not found in Drive.', 'file_not_found', frappe.DoesNotExistError)
     except (drive.DriveError, ValueError):
-        frappe.log_error(title='File links: Drive could not be asked about a file')
+        frappe.log_error(title='File links: Drive could not be asked about a file', message=drive_said())
         refuse(rules.MESSAGES['drive_unavailable'], 'drive_unavailable')
+
+
+def drive_said():
+    """What Drive answered, for the Error Log: the kind of failure, without the file's place, which has its name in it."""
+    error = sys.exc_info()[1]
+    return f"{type(error).__name__}: {str(error).split(' /')[0]}" if isinstance(error, drive.DriveError) else type(error).__name__
 
 
 def proof(found, values, into=None):
@@ -155,7 +163,7 @@ def proof(found, values, into=None):
     except drive_files.FileGone:
         refuse('This file was not found in Drive.', 'file_not_found', frappe.DoesNotExistError)
     except drive.DriveError:
-        frappe.log_error(title='File links: Drive could not hand a file over for its fingerprint')
+        frappe.log_error(title='File links: Drive could not hand a file over for its fingerprint', message=drive_said())
         refuse(rules.MESSAGES['drive_unavailable'], 'drive_unavailable')
 
 
@@ -221,8 +229,9 @@ def make(project=None, path=None, for_whom=None, recipient_email=None, contact=N
 
 def _shown(row, now):
     """A link as its maker (or the admin) is shown it: no seed, no hash, nothing of Drive but the file's place."""
-    ends = times.shown(row)
-    return {'link': row.get('name'), 'state': rules.shown_state(row.get('state'), times.ends(row), now),
+    state, end = life(row)
+    ends = times.site(end) if end else None
+    return {'link': row.get('name'), 'state': rules.shown_state(state, end, now),
             'for_whom': row.get('for_whom'), 'contact': row.get('contact'),
             'recipient_email': row.get('recipient_email'), 'recipients': rules.lines(row.get('recipients')),
             'reference_doctype': row.get('reference_doctype'), 'reference_name': row.get('reference_name'),
@@ -239,6 +248,24 @@ def _shown(row, now):
             'room': row.get('chat_room') or None, 'room_name': row.get('chat_room_name') or None}
 
 
+def life(row):
+    """A link's state and end now, `(state, ends in UTC or None)`. A file sent in chat has no end while the setting `chat_link_days`
+    is 0, whenever it was sent: what its row says of an end counts again when a number is set. A withdrawn link stays withdrawn."""
+    state, ends = row.get('state'), times.ends(row)
+    if row.get('inside_only') and state in (rules.OPEN, rules.ENDED) and settings()['chat_link_days'] == 0:
+        return rules.OPEN, None
+    return state, ends
+
+
+def _full(row, user):
+    """A file of a chat between people has its name, size and fingerprint only for the person who sent it; the lists keep them out."""
+    kept = row.get('chat_private') if row.get('made_by') == user else None
+    if not kept:
+        return row
+    kept = json.loads(kept)
+    return {**{k: row.get(k) for k in LINK_FIELDS}, 'file_name': kept['name'], 'size': kept['size'], 'sha256': kept['sha256']}
+
+
 def with_address(answer):
     """A link's answer with its address, for the person who made it and only while it is open (so a kept answer
     or a list read by someone else never holds the secret). An inside link (a file sent in chat, `inside.py`) has
@@ -247,7 +274,7 @@ def with_address(answer):
     row = out.get('link') and frappe.db.get_value(DOCTYPE, {'name': out['link'], 'made_by': frappe.session.user},
                                                   times.fields(DOCTYPE, ['state', 'expires_at', 'ends_utc', 'token_seed',
                                                                          'inside_only']), as_dict=True)
-    if row and rules.shown_state(row.get('state'), times.ends(row), times.utc_now()) == rules.SHOWN[rules.OPEN]:
+    if row and rules.shown_state(*life(row), times.utc_now()) == rules.SHOWN[rules.OPEN]:
         if row.get('inside_only'):
             from erpnext_drive_integrations.file_links import inside_rules
             out['address'] = inside_rules.inside_address(get_url(), out['link'])
@@ -264,7 +291,7 @@ def mine(start=0):
     rows = frappe.get_all(DOCTYPE, filters={'made_by': user}, fields=times.fields(DOCTYPE, LINK_FIELDS))
     rows = sorted(rows, key=lambda row: (get_datetime(row['made_at']), row['name']), reverse=True)
     start = max(int(start or 0), 0) if str(start or '0').isdigit() else 0
-    return {'links': [with_address(_shown(row, now)) for row in rows[start:start + rules.PAGE]],
+    return {'links': [with_address(_shown(_full(row, user), now)) for row in rows[start:start + rules.PAGE]],
             'more': len(rows) > start + rules.PAGE}
 
 
@@ -283,7 +310,7 @@ def revoke(link=None):
     _own_link(link, user)
     doc = _lock(link)
     now = now_datetime()
-    if doc.state == rules.REVOKED or rules.shown_state(doc.state, times.ends(doc), times.utc_now()) == rules.SHOWN[rules.ENDED]:
+    if doc.state == rules.REVOKED or rules.shown_state(*life(doc), times.utc_now()) == rules.SHOWN[rules.ENDED]:
         refuse('This link is no longer open.', 'not_open')
     doc.state, doc.revoked_by, doc.revoked_at = rules.REVOKED, user, now
     doc.code_digest = doc.code_expires_at = doc.code_ends_utc = None
@@ -296,16 +323,17 @@ def record(link=None, start=0):
     require_feature()
     user = crash.require_user()
     row = _own_link(link, user)
+    mine = row.get('made_by') == user
     events = frappe.get_all(EVENT, filters={'link': link},
-                            fields=['name', 'kind', 'at', 'address', 'user_agent', 'code', 'outcome', 'sha256', 'size',
-                                    'opened_by'])
+                            fields=times.fields(EVENT, ['name', 'kind', 'at', 'address', 'user_agent', 'code', 'outcome', 'sha256',
+                                                        'size', 'opened_by', 'opened_private']))
     events = sorted(events, key=lambda e: (get_datetime(e['at']), e['name']))
     start = max(int(start or 0), 0) if str(start or '0').isdigit() else 0
-    return {'link': _shown({k: row.get(k) for k in LINK_FIELDS}, times.utc_now()),
+    return {'link': _shown({k: _full(row, user).get(k) for k in LINK_FIELDS}, times.utc_now()),
             'events': [{'kind': e['kind'], 'at': str(e['at']), 'address': e.get('address') or '',
                         'user_agent': e.get('user_agent') or '', 'code': e.get('code') or rules.CODE_NONE,
                         'outcome': e.get('outcome') or 'ok', 'sha256': e.get('sha256') or '',
-                        'size': int(e.get('size') or 0), 'by': e.get('opened_by') or None}
+                        'size': int(e.get('size') or 0), 'by': e.get('opened_by') or (mine and e.get('opened_private')) or None}
                        for e in events[start:start + 200]],
             'more': len(events) > start + 200}
 
@@ -323,13 +351,14 @@ def _visitor():
             rules.user_agent(header('User-Agent') if header else ''))
 
 
-def _event(link, kind, outcome='ok', code=rules.CODE_NONE, sha256=None, size=None, opened_by=None):
+def _event(link, kind, outcome='ok', code=rules.CODE_NONE, sha256=None, size=None, opened_by=None, private=False):
     """One row of the download record. Nothing changes it afterwards. `opened_by` is the signed-in person, for an
-    inside link (a visitor of the link page has no name)."""
-    address, agent = _visitor()
+    inside link (a visitor of the link page has no name). `private`: a chat between people; who opened it is then shown to the
+    sender only, and the row says nothing else that tells it."""
+    address, agent = ('', '') if private else _visitor()
     _insert(frappe.get_doc({'doctype': EVENT, 'link': link, 'kind': kind, 'at': now_datetime(), 'address': address,
-                            'user_agent': agent, 'code': code, 'outcome': outcome, 'sha256': sha256, 'size': size,
-                            'opened_by': opened_by}))
+                            'user_agent': agent, 'code': code, 'outcome': outcome, 'sha256': None if private else sha256, 'size': None if private else size,
+                            'opened_by': None if private else opened_by, 'opened_private': opened_by if private else None}))
 
 
 def _find(token):
@@ -496,8 +525,11 @@ def sweep():
     if not feature_on():
         return 0
     now, done, migrated = times.utc_now(), 0, times.migrated(DOCTYPE)
-    for row in frappe.get_all(DOCTYPE, filters={'state': rules.OPEN}, fields=times.fields(DOCTYPE, ['name', 'expires_at', 'ends_utc'])):
+    no_end = settings()['chat_link_days'] == 0
+    for row in frappe.get_all(DOCTYPE, filters={'state': rules.OPEN}, fields=times.fields(DOCTYPE, ['name', 'expires_at', 'ends_utc', 'days', 'inside_only'])):
         ends = times.ends(row)
+        if row.get('inside_only') and (no_end or not ends and row.get('days') == 0):
+            continue        # a file in chat without an end
         if ends and ends >= now:
             if migrated and (not row.get('ends_utc') or get_datetime(row['expires_at']) != times.site(ends)):
                 frappe.db.set_value(DOCTYPE, row['name'], {'ends_utc': ends, 'expires_at': times.site(ends)}, update_modified=False)

@@ -47,7 +47,7 @@ REQUIRED = ('CHAT_SERVER_NAME', 'CHAT_PUBLIC_URL', 'CHAT_AUTH_URL', 'SYNAPSE_DB_
             'CHAT_WEB_URL', 'APP_REDIRECT', 'CALLS', 'CALL_URL', 'CALL_KEY', 'CALL_SECRET', 'CALL_SIGNAL_ADDRESS',
             'CALL_AS_TOKEN', 'CALL_HS_TOKEN')
 # Settings with a default here, so an older stack definition without them still renders.
-OPTIONAL = ('VIRUS_SCAN', 'CALL_PUBLIC_ADDRESS')
+OPTIONAL = ('VIRUS_SCAN', 'CALL_PUBLIC_ADDRESS', 'DIRECT_FILES')
 FEDERATION_VALUES = ('off', 'on')
 # Calls (P140, owner 1 December 2026): voice and video calls with screen sharing, through Element Call and our own
 # call server (LiveKit) with Element's token service (lk-jwt-service), both services of this stack (compose profile
@@ -56,6 +56,10 @@ CALL_VALUES = ('off', 'on')
 # Virus scanning of every upload (P273, owner 16 December 2026): the shared scanner of the `scanner` stack, reached on
 # the scanner network under this name. `on` by default; `off` only for a deployment without the scanner stack.
 VIRUS_SCAN_VALUES = ('on', 'off')
+# Files uploaded to the chat server itself (P181, owner 4 December 2026: files are kept only in Drive). `on` until every app sends
+# them through the business system; `off` refuses a message that carries one, and every upload that is not a picture
+# (people's and rooms' pictures stay). Files sent before stay readable.
+DIRECT_FILES_VALUES = ('on', 'off')
 SCANNER = {'host': 'clamav', 'port': 3310, 'timeout': 120}
 # The call server's two fixed ports on the host: signalling (TCP, behind the proxy) and media (UDP, one port for every
 # call). LiveKit's other two ways in are off: its media port over TCP (7881) can only listen on every address of the
@@ -106,6 +110,7 @@ import socket
 import struct
 
 ENCRYPTION = 'm.room.encryption'
+PICTURES = (b'\\x89PNG\\r\\n', b'\\xff\\xd8\\xff', b'GIF8')
 logger = logging.getLogger(__name__)
 
 
@@ -145,13 +150,33 @@ def scan_file(path, host, port, timeout):
     return 'error:' + (text[:120] or 'no answer')
 
 
+def carries_a_file(event):
+    """Whether a message brings a file of the chat server itself: a picture, a sound, a video, a document or a sticker, also as
+    the new version of an edited message. A link to a file in Drive is text and has none of these."""
+    if event.type == 'm.sticker':
+        return True
+    if event.type != 'm.room.message':
+        return False
+    content = getattr(event, 'content', None) or {}
+    return any(hasattr(part, 'get') and (part.get('url') or part.get('file') or part.get('msgtype') in
+                                         ('m.image', 'm.audio', 'm.video', 'm.file'))
+               for part in (content, content.get('m.new_content')))
+
+
+def is_picture(path):
+    with open(path, 'rb') as stream:
+        start = stream.read(12)
+    return start.startswith(PICTURES) or (start[:4] == b'RIFF' and start[8:12] == b'WEBP')
+
+
 class CompanyRules:
     def __init__(self, config, api):
         self.api = api
         self.scanner = config.get('virus_scan') or None
+        self.files_only_in_drive = config.get('files_only_in_drive') is True
         api.register_third_party_rules_callbacks(on_create_room=self.on_create_room,
                                                  check_event_allowed=self.check_event_allowed)
-        if self.scanner:
+        if self.scanner or self.files_only_in_drive:
             # P273: every uploaded file is scanned before it is stored; an infected file, or one that could not be
             # scanned (the scanner down), is refused and the person's app shows the upload as failed.
             api.register_spam_checker_callbacks(check_media_file_for_spam=self.check_media_file_for_spam)
@@ -167,6 +192,8 @@ class CompanyRules:
                                                 if not (isinstance(event, dict) and event.get('type') == ENCRYPTION)]
 
     async def check_event_allowed(self, event, state_events):
+        if self.files_only_in_drive and carries_a_file(event):
+            return False, None
         return event.type != ENCRYPTION, None
 
     async def check_media_file_for_spam(self, file_wrapper, file_info):
@@ -174,6 +201,10 @@ class CompanyRules:
         from synapse.api.errors import Codes
         # Thumbnails are made by the server itself from a file that was already scanned.
         if getattr(file_info, 'thumbnail', None):
+            return NOT_SPAM
+        if self.files_only_in_drive and not await self.api.defer_to_thread(is_picture, file_wrapper.path):
+            return Codes.FORBIDDEN      # P181: only the pictures of people and rooms are kept here
+        if not self.scanner:
             return NOT_SPAM
         result = await self.api.defer_to_thread(scan_file, file_wrapper.path, self.scanner['host'],
                                                 int(self.scanner['port']), int(self.scanner.get('timeout', 120)))
@@ -258,6 +289,9 @@ def settings(env):
     values['VIRUS_SCAN'] = str(env.get('VIRUS_SCAN') or 'on').strip().lower()
     if values['VIRUS_SCAN'] not in VIRUS_SCAN_VALUES:
         raise ValueError('VIRUS_SCAN must be on or off')
+    values['DIRECT_FILES'] = str(env.get('DIRECT_FILES') or 'on').strip().lower()
+    if values['DIRECT_FILES'] not in DIRECT_FILES_VALUES:
+        raise ValueError('DIRECT_FILES must be on or off')
     values['CALLS'] = values['CALLS'].lower()
     if values['CALLS'] not in CALL_VALUES:
         raise ValueError('CALLS must be off or on')
@@ -331,7 +365,8 @@ def homeserver(values):
         # No room is encrypted (COMPANY_RULES, above); chat apps are told so through the client discovery file.
         'encryption_enabled_by_default_for_room_type': 'off',
         'modules': [{'module': 'company_rules.CompanyRules',
-                     'config': {'virus_scan': dict(SCANNER)} if values['VIRUS_SCAN'] == 'on' else {}}],
+                     'config': {**({'virus_scan': dict(SCANNER)} if values['VIRUS_SCAN'] == 'on' else {}),
+                                **({'files_only_in_drive': True} if values['DIRECT_FILES'] == 'off' else {})}}],
         'extra_well_known_client_content': {'io.element.e2ee': {'default': False, 'force_disable': True}},
         'url_preview_enabled': False,
         'enable_room_list_search': True,

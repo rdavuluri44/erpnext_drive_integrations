@@ -294,7 +294,7 @@ alone), POST, signed, with `request_id`.
 **What a comparison costs:** four requests up to 100 accounts and 100 events and one more for each further 100, every five minutes; one more
 when somebody signed in. The number of accounts has no limit.
 
-## 6. Drive's own log (not built)
+## 6. Drive's own log (P398, not built)
 
 Drive has a service that writes down who read, shared and deleted which file. What it needs is with the owner; it is not switched on.
 
