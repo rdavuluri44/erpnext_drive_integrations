@@ -961,10 +961,13 @@ class Ctl:
         report with "Web" is; the Web window, when shown, and every open dialog go below the row again."""
         if not isinstance(top, int) or isinstance(top, bool):
             raise CtlError('bad-request', 'top must be a whole number of pixels', 400)
-        self.window.set_top(top)
-        if self.web_on_screen():
-            self.mark_top = self.web_area_top()
-            self.mark_sync()
+        # under the lock show() holds: a report during a slow show (the Web app starting) waits for it and so is the
+        # newer number, never overwritten by the click's older one (review of 2cd722055)
+        with self.lock:
+            self.window.set_top(top)
+            if self.web_on_screen():
+                self.mark_top = self.web_area_top()
+                self.mark_sync()
         return {'ok': True}
 
     def end(self):

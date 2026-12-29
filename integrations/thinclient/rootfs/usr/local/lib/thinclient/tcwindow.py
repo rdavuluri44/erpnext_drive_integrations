@@ -919,15 +919,22 @@ class Sway(Compositor):
         self.top = start_top(browser_scale(log=log))
 
     def _place_again(self):
+        """The Web window and each open dialog, each on its own: one refused (a window gone in a hide race, no sway while
+        the kiosk starts) never leaves the others where they were (review of 2cd722055). The number is kept for the next
+        placing in any case."""
         try:
             with self.lock:
                 if self.shown:
                     self._apply(focus=False)
-                dialogs = list(self.dialogs)
-            for cid in dialogs:
-                self.keep_inside(cid)
         except (IpcError, OSError):
-            pass                        # no sway (the kiosk is starting): the number is kept for the next placing
+            pass
+        with self.lock:
+            dialogs = list(self.dialogs)
+        for cid in dialogs:
+            try:
+                self.keep_inside(cid)
+            except (IpcError, OSError):
+                pass
 
     def show_web(self, top=None):
         top = clamp_top(top)

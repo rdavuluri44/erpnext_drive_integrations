@@ -814,6 +814,20 @@ class StartTop(unittest.TestCase):
             self.assertFalse(sway.set_top(wrong))
             self.assertEqual(sway.top, 83, wrong)
 
+    def test_a_refused_web_window_does_not_stop_the_dialogs(self):
+        # review of 2cd722055: the Web window gone in a hide race (its placing refused); the open dialog still goes
+        # below the reported row
+        sway = self.window("--force-device-scale-factor=1.25\n")
+        dialog = dict(view(9, DESK_PID), rect={'x': 340, 'y': 55, 'width': 600, 'height': 745})
+        self.fake.answers[tcwindow.GET_TREE] = tree(tiled=[view(5, DESK_PID, 'chrome-desk')], floating=[dialog])
+        sway.dialogs[9] = DESK_PID
+        sway.shown = True
+        with mock.patch.object(sway, '_apply', side_effect=tcwindow.IpcError('no such window')):
+            self.assertTrue(sway.set_top(83))
+        self.assertEqual(sway.top, 83)
+        self.assertIn('[con_id=9] resize set width 600 px height 717 px; [con_id=9] move position 340 px 83 px',
+                      self.fake.commands())
+
     def test_a_later_show_wins_and_the_session_end_goes_back_to_the_start_height(self):
         sway = self.window("--force-device-scale-factor=1.5\n")
         self.assertEqual(sway.top, 66)

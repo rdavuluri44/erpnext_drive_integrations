@@ -387,6 +387,7 @@ class FakeWindow(tcwindow.Compositor):
 
     def set_top(self, top):
         self.set_tops.append(top)
+        self.top_now = top
         return True
 
     def reset_top(self):
@@ -413,6 +414,8 @@ class FakeWindow(tcwindow.Compositor):
     def show_web(self, top=None):
         self.front = 'web'
         self.tops.append(top)
+        if top is not None:
+            self.top_now = top
 
     def web_running(self):
         return self.front == 'web'
@@ -970,6 +973,30 @@ class Helper(CtlCase):
         self.peer = 990                                                 # another user on this machine
         self.assertEqual(self.ask('POST', '/web/top', body=b'{"top": 90}')[0], 403)
         self.assertEqual(len(self.window.set_tops), 3)                  # none of the refused ones reached the window
+
+    def test_a_report_during_a_slow_show_is_the_newer_number(self):
+        # review of 2cd722055: the Desk zoomed while the Web app was starting; its report waits for the show, so the
+        # click's older number never overwrites it (the Desk does not repeat an unchanged number)
+        entered, release = threading.Event(), threading.Event()
+        plain = self.window.show_web
+
+        def slow(top=None):
+            entered.set()
+            release.wait(5)
+            plain(top)
+        self.window.show_web = slow
+        shown = threading.Thread(target=self.ctl.show, args=(None, 60))
+        shown.start()
+        self.assertTrue(entered.wait(5))
+        reported = threading.Thread(target=self.ctl.set_top, args=(83,))
+        reported.start()
+        reported.join(0.3)
+        self.assertTrue(reported.is_alive())                            # waits for the show
+        self.assertEqual(self.window.set_tops, [])
+        release.set()
+        shown.join(5)
+        reported.join(5)
+        self.assertEqual((self.window.tops, self.window.set_tops, self.window.top_now), ([60], [83], 83))
 
     def test_the_top_row_goes_back_to_the_start_height_when_the_session_ends(self):
         self.ask('POST', '/web/top', body=b'{"top": 83}')
