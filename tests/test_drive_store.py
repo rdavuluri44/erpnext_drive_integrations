@@ -5,7 +5,9 @@ Covers: one fixed Drive path per photo (a retry writes the same file, no folder 
 token's renewal (same account checked before use, old token revoked, never on mismatch), the access rule
 (custom_hr site membership), idempotent uploads, and that nobody deletes a photo record.
 """
+import contextlib
 import datetime
+import io
 import json
 import sys
 import tempfile
@@ -333,6 +335,23 @@ class ProjectFiles(unittest.TestCase):
 
 
 class PreviewSize(unittest.TestCase):
+    def test_drives_own_public_links_are_off(self):
+        """Owner, 29 December 2026: "build all five". Register DRIVE-11; the trial is integrations/drive/links_trial.py."""
+        sys.path.insert(0, str(ROOT / 'tools'))
+        import prepare_runtime
+        stacks = ROOT / 'deployment' / 'stacks'
+        name = 'CI_DRIVE_OCIS_OCIS_ENABLE_PUBLIC_SHARING'
+        self.assertEqual(json.loads((stacks / 'inputs.json').read_text(encoding='utf-8'))[name], {'kind': 'setting', 'default': 'false'})
+        env = json.loads((stacks / 'drive.compose.json').read_text(encoding='utf-8'))['services']['ocis']['environment']
+        self.assertTrue(env['OCIS_ENABLE_PUBLIC_SHARING'].startswith('${' + name + ':?'))
+        prepare_runtime.check_drive_links({name: 'false'})
+        for wrong in (None, '', 'no', 'False', False, True):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                prepare_runtime.check_drive_links({name: wrong})
+        with contextlib.redirect_stderr(io.StringIO()) as said:
+            prepare_runtime.check_drive_links({name: 'true'})
+        self.assertIn('without a sign-in', said.getvalue())
+
     def test_drive_makes_the_preview_size_the_store_asks_for(self):
         # oCIS serves only listed thumbnail sizes; any other request gets the next larger one (1080 px on test).
         inputs = json.loads((ROOT / 'deployment/stacks/inputs.json').read_text())
