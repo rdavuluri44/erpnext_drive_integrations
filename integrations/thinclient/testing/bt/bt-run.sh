@@ -5,7 +5,7 @@
 # PublicKeyCredential.getClientCapabilities(), then make a passkey and use one; every prompt is photographed and read.
 #
 #   bt-run.sh --config tc.conf --work DIR --stick VERSION_TEST_DIR --tools TESTING_DIR_WITH_TCEND_TRY --btvirt FILE \
-#             --build-lock FILE --vm-lock FILE [--queue REGEX] [--since EPOCH] [--box NAME]
+#             --build-lock FILE --vm-lock FILE [--queue REGEX] [--since EPOCH] [--part states|clicks] [--box NAME]
 #
 #   States: a  no Bluetooth adapter (the virtual PC has none)
 #           b  a virtual adapter (hci_vhci with BlueZ's btvirt), powered on by BlueZ and the image's radio switch step
@@ -13,6 +13,11 @@
 #           c2 that adapter's radio switch blocked in software (rfkill), as a laptop that kept another system's
 #              "Bluetooth off"
 #           c1-fresh  powered off as c1, and the kiosk started again, so the browser starts with it off
+#   --part clicks (29 December 2026): b with both browsers started after the adapter came up, then c1 and c2 with the
+#           prompt's own buttons pressed: "Turn on" on the making prompt, "Use a phone or tablet" on the using prompt
+#           (a click at the place the states run's pictures show them), each followed by a picture and BlueZ's state.
+#           Before every picture a Shift tap wakes the screen: the thin client switches its monitor off when idle
+#           (thinclient-power), and DevTools steps are no input to it (the states run's b pictures were black).
 #   Two desks sharing one adapter cannot run in one virtual PC (a desk is a third level of virtualisation; two desks need
 #   16 GB): not in this run.
 #
@@ -25,14 +30,14 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../../.." && pwd)
-CONF= WORK= STICK= TOOLS= BTVIRT= BLOCK= VLOCK= QUEUE= SINCE=$(date +%s) BOX=tcd-bt-try
+CONF= WORK= STICK= TOOLS= BTVIRT= BLOCK= VLOCK= QUEUE= SINCE=$(date +%s) PART=states BOX=tcd-bt-try
 # Debian's bluez-test-tools 5.82-1.1 (amd64), usr/bin/btvirt: the image carries BlueZ 5.82-1.1
 BTVIRT_SHA256=1d32b60851c34c2fbca88776ca1fc13fb9d104a95cd08f0a7826cf1d1d73ee9f
 while [ $# -gt 0 ]; do
   case "$1" in
     --config) CONF=$2; shift 2 ;; --work) WORK=$2; shift 2 ;; --stick) STICK=$2; shift 2 ;;
     --tools) TOOLS=$2; shift 2 ;; --btvirt) BTVIRT=$2; shift 2 ;; --build-lock) BLOCK=$2; shift 2 ;;
-    --vm-lock) VLOCK=$2; shift 2 ;; --queue) QUEUE=$2; shift 2 ;; --since) SINCE=$2; shift 2 ;; --box) BOX=$2; shift 2 ;;
+    --vm-lock) VLOCK=$2; shift 2 ;; --queue) QUEUE=$2; shift 2 ;; --since) SINCE=$2; shift 2 ;; --part) PART=$2; shift 2 ;; --box) BOX=$2; shift 2 ;;
     *) sed -n 7,9p "$0"; exit 2 ;;
   esac
 done
@@ -113,10 +118,11 @@ web_up() {
   S "$D show $1"
   for i in $(seq 1 30); do S "python3 /run/tc-test/tcb.py targets 9222" | grep -q "tcsite" && break; sleep 5; done
 }
-ask() {   # STATE WINDOW PORT MATCH WHAT(make|use) [enter]
+ask() {   # STATE WINDOW PORT MATCH WHAT(make|use) [enter | click X Y NAME]
   local label="$1-$2-$5"
   say "CASE $1 [$2, $5]"
   S "$D $5 $3 $4"; sleep 7
+  $T keys tap:shift; sleep 1
   $T ocr "$label" | tee "$WORK/ocr-$label.txt" | grep -v -E '^\s*$' | head -30
   S "$D bt"; S "$D result $3 $4"
   if [ "${6:-}" = enter ]; then
@@ -125,7 +131,16 @@ ask() {   # STATE WINDOW PORT MATCH WHAT(make|use) [enter]
     $T ocr "$label-enter" | tee "$WORK/ocr-$label-enter.txt" | grep -v -E '^\s*$' | head -20
     S "$D bt"; S "$D result $3 $4"
   fi
+  if [ "${6:-}" = click ]; then
+    say "CASE $1 [$2, $5]: \"$9\" pressed (a click at $7,$8)"
+    $T keys tap:shift; sleep 1
+    $T click "$7" "$8"; sleep 8
+    $T keys tap:shift; sleep 1
+    $T ocr "$label-click" | tee "$WORK/ocr-$label-click.txt" | grep -v -E '^\s*$' | head -20
+    S "$D bt"; S "$D result $3 $4"
+  fi
   S "$D abort $3 $4"; sleep 2
+  $T keys tap:shift; sleep 1
   $T shot "$label-after"
 }
 round() {   # STATE [enter]
@@ -141,6 +156,38 @@ round() {   # STATE [enter]
   S "$D hide"; sleep 2
 }
 desk_up first
+
+if [ "$PART" = clicks ]; then
+  say "STATE b: a virtual adapter, both browsers started after it"
+  S "$D vhci" | tee "$WORK/vhci.txt"
+  grep -q 'Powered: yes' "$WORK/vhci.txt" || { say "the virtual adapter did not come up: stopping"; exit 1; }
+  grep -q "btvirt to run: $BTVIRT_SHA256" "$WORK/vhci.txt" || { say "GATE: the btvirt that runs is not Debian's: stopping"; exit 1; }
+  S "$D kiosk"; desk_up b-fresh
+  S "$D caps 9223 desk.tcdesk.example"
+  ask b desk 9223 desk.tcdesk.example make
+  ask b desk 9223 desk.tcdesk.example use click 556 218 "Use a phone or tablet"
+  web_up site-a; S "$D caps 9222 www.tcsitea.example"
+  ask b web 9222 www.tcsitea.example make
+  ask b web 9222 www.tcsitea.example use click 556 306 "Use a phone or tablet"
+  S "$D hide"; sleep 2
+  for st in c1 c2; do
+    if [ $st = c1 ]; then say "STATE c1: powered off by BlueZ"; off=poweroff; else say "STATE c2: radio switch blocked"; off=block; S "$D poweron"; fi
+    S "$D $off"
+    S "$D caps 9223 desk.tcdesk.example"
+    ask $st desk 9223 desk.tcdesk.example make click 802 280 "Turn on"
+    S "$D $off"
+    ask $st desk 9223 desk.tcdesk.example use click 556 218 "Use a phone or tablet"
+    S "$D $off"
+    web_up site-a; S "$D caps 9222 www.tcsitea.example"
+    ask $st web 9222 www.tcsitea.example make click 802 368 "Turn on"
+    S "$D $off"
+    ask $st web 9222 www.tcsitea.example use click 556 306 "Use a phone or tablet"
+    S "$D hide"; sleep 2
+    [ $st = c2 ] && S "$D unblock"
+  done
+  say "done"
+  exit 0
+fi
 
 say "STATE a: no Bluetooth adapter"
 round a
