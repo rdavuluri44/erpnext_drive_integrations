@@ -1917,9 +1917,11 @@ clean upload 200, the EICAR test file 400).
   (`web`, mount `chat_web_1`). No file of Element's is replaced. The module reads Element's own objects that
   Element publishes for debugging (`window.mxMatrixClientPeg`, `mxSettingsStore`, `mxDispatcher`), Element's
   class names (`mx_SpacePanel`, `mx_LeftPanel_roomListContainer` and the others in the module's style), Element's
-  Ctrl+K shortcut for its search window, the settings `baseFontSizeV2`, `theme` and
+  Ctrl+K shortcut for its search window, the room's file field beside its message box (`.mx_MessageComposer ~ input[type="file"]`), the settings `baseFontSizeV2`, `theme` and
   `use_system_theme`, and the translation keys `composer|placeholder`, `composer|placeholder_reply`,
   `composer|placeholder_thread`.
+- **Ctrl+Shift+U (P198):** Element 1.12.36 lists this key as "Upload a file" and sends `upload_file`, but nothing in it listens. The module opens the
+  paperclip's file field, whatever Element's language. **Upgrade: re-check** the key; **silent** if that field moves. Retire once Element's key works.
 - **The Desk's tabs (P369):** the module shows one project or one room and tells the Desk the projects, rooms and unread counts. It goes to a room by Element's own
   address (`#/room/…`) and leaves drafts and a running call to Element. Element folds the left pane while a call is open and unfolds it afterwards. **Upgrade: re-check** with
   `integrations/chat/tabs-test/trial.py` (passed on 1.12.36 and 1.12.38 on 28 December 2026, with a stand-in chat server).
@@ -2923,6 +2925,9 @@ re-checked on the test site from main before that release, and again for the fin
   **Upgrade: re-check** both views and the text editor answer. **Silent** if either id changes.
   Test: `tests/test_desk_signout.py` (static).
 
+- **Theirs, left as it is (seen on 29 December 2026):** after cutting and pasting, ownCloud Web 12.5.0 says "2 items were copied successfully", although they were
+  moved. Its `useFileActionsPaste.ts` empties the clipboard before the work is done and then takes the kind of transfer from it; the same on its main branch.
+  Not reported upstream yet.
 - **Inside the Desk (P111, P115; made against ownCloud Web 12.5.0):** a second block of the same
   script, which does nothing when Drive is not inside the Desk. It flattens `#web-content-header`
   (the blue band) to no height and makes it invisible, except in the editors (P138: not drawn at all, it took
@@ -3276,6 +3281,25 @@ re-checked on the test site from main before that release, and again for the fin
   file usable, uploads held while the scanner is stopped. **Silent** if the variable names, the outcome on errors or
   the `tcp://` address form change.
 - **Tests:** `tests/test_virus_scanning.py`.
+
+### DRIVE-11 Drive's own public links are off (owner, 29 December 2026; P181; made against oCIS 9.0.0-rc.3)
+
+- **What and why:** a file goes outside through our own link page only, with its code and its record. `OCIS_ENABLE_PUBLIC_SHARING`
+  (upstream default `true`, in oCIS since 8.2.0) is `false` by a stack setting, `CI_DRIVE_OCIS_OCIS_ENABLE_PUBLIC_SHARING`.
+- **What we rely on** (source at v9.0.0-rc.3): the sharing service refuses a new link, and an internal link opened up, at the one
+  place every call goes through (reva `publicshareprovider.go`, `CreatePublicShare` and `UpdatePublicShare`); the same value goes
+  out as the capability `files_sharing.public.enabled`, by which ownCloud Web hides "Public links" and "Shared via link".
+- **Chosen over** a set of our own role definitions without the permission `PublicLink.Write` (`SETTINGS_BUNDLES_PATH`): that
+  replaces all of upstream's roles with a copy to maintain at every upgrade, and works per role, not for everybody. Over a front
+  door rule: the calls that make links are many, and share their addresses with sharing between colleagues.
+- **What it does not do:** links made before still open; their maker can still change or delete them by a call; a quick link asked
+  for where one exists answers the existing one. Internal links (signed-in people only) can still be made.
+- **How:** `deployment/stacks/drive.compose.json`, `deployment/stacks/inputs.json`; the value is checked by
+  `tools/prepare_runtime.py` (`check_drive_links`). Drive must be restarted, then the editor bridge (DRIVE-5).
+- **Upgrade:** **re-check:** set the new release in `.github/workflows/drive-links-trial.yml` and read its result. **Silent** if the
+  variable is renamed: links would be on again.
+- **Tests:** `tests/test_drive_store.py` (the setting); `integrations/drive/links_trial.py` on GitHub (links on, off and on again:
+  Graph, OCS 1 and 2, a whole space, upload boxes, quick links, an internal link opened up, the page in a browser).
 
 ## ONLYOFFICE Docs (office editor)
 
@@ -3975,6 +3999,14 @@ Made against: commit `c843a4a` (1.22.1, re-applied 2 December 2026, P163), `inte
   (same with 1.21.2 and 1.22.1). Relies on a hidden frame reporting `innerWidth` 0 and on the Desk reloading it when shown (`wake` in
   `place_holder.html`).
   **Upgrade: re-apply**; **re-check**: open the Desk, wait 5 s, reload, wait 20 s, open Mail: signed in by itself.
+- **The sign-in stays in Mail's frame (P198, 29 December 2026; made against 1.22.1, authentik 2026.8.7):** the page's own attempt goes to the sign-in service in its frame, with
+  `prompt=none`; before, the Desk took the whole window there and lost what was open in it. The callback page leads `login_required` (and its three
+  relatives) back to the sign-in page and tells the Desk. In a frame the button goes to the Desk, which takes the whole window. Files: `lib/cloud-frame-sign-in.ts`,
+  the login page, `auth/callback`. Relies on authentik answering `prompt=none` with a redirect, never a page. **Upgrade (also authentik's): re-check** that
+  the first opening of Mail leaves the Desk's page as it is. Test: `tests/test_desk_sign_in_ended.py`.
+- **The message being written is saved when the Desk leaves by itself (P198, 29 December 2026; made against 1.22.1):** the composer hears `cloud:keep`
+  (`keepDrafts` in `lib/cloud-session.ts`) and saves its draft with upstream's own `saveDraft`. **Upgrade: re-apply** with the file; **re-check**: write,
+  end the sign-in, sign in again: the text is in Drafts.
 - **How:** `integrations/mail/overlay/`, applied by `tools/prepare_mail.py`, which also
   packs the matching source for the AGPL (readable for the web server whatever the umask of the build).
 - **Upgrade:** **re-apply** by a three-way merge of each file against the new commit:
@@ -4111,6 +4143,14 @@ Made against: commit `c843a4a` (1.22.1, re-applied 2 December 2026, P163), `inte
 - **Relies on:** `openMailLink` for folder links, `confirmLeave`, `usePinnedPerSession`, `refreshSession`, `startSecondaryAccountPoll`, `buildMailboxTree`; on Stalwart naming a group as a `group` principal.
 - **Upgrade:** **re-apply**; the build stops when a snippet changed. **Re-check** on the test site: switch, a half-written mail, a mailbox given and taken away, one open for an emergency (no tab).
 - **Tests:** `tests/test_webmail_mailbox_tabs.py` (the rules and the added method run in Node.js).
+
+### WEBMAIL-9 "Reply all" names nobody twice (P198; made against 1.22.1)
+
+- **What and why:** a sender who stands among the recipients too was there twice, and a "Reply all" to one's own mail kept one's own address. Now everybody
+  stands there once, in To before Cc, and the person who writes not at all, unless nobody else is there. "Reply" is as upstream made it.
+- **How:** three replacements in `lib/reply-recipients.ts` (`source-patches.json`).
+- **Upgrade:** **re-apply**; the build stops when a snippet changed. Retire once upstream removes doubles. Not reported upstream yet.
+- **Tests:** `tests/test_webmail_reply_all.py` (runs in Node.js).
 
 ## Paperless-ngx (documents)
 

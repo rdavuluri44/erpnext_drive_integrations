@@ -77,7 +77,9 @@ through sender-only service accounts. Every message is kept in an archive.
   with a reason from the admin's list (`legal_reasons`) and a note, and it is recorded
   ([legal copy by email](../sop/legal-copy-by-email.md)).
 - **After a sign-out,** Mail inside the Desk signs in again by itself; there is no "press the blue button" step
-  (P139).
+  (P139). It does so inside its own frame: the Desk and what is open in it stay (P198, 29 December 2026). If a new sign-in is needed, the Desk says
+  so ([the Desk](desk-portal.md#when-a-new-sign-in-is-needed-p198-29-december-2026)); Mail's own button takes the whole window to the sign-in.
+- **Reply all** names each address once and leaves out the person's own. A mail to nobody but oneself still answers oneself.
 - **A person asks for a mail app on another device:** refused. Only our two clients can sign in (P18).
 - **Purge:** mail older than `retention_days` is removed from every account, the archive included, and only after a
   reviewed counting run.
@@ -152,7 +154,11 @@ through sender-only service accounts. Every message is kept in an archive.
   starts anyway so mail keeps arriving, and restarts itself once the sign-in service answers. Mail can therefore be up
   to five minutes late after a restart while sign-in is down; senders retry.
 - **Webmail in the Desk** (P180): a mail page that the Desk loads hidden (for the unread number) starts no sign-in;
-  opening Mail reloads it and that page signs in.
+  opening Mail reloads it and that page signs in, in its own frame with `prompt=none` (P198; overlay `lib/cloud-frame-sign-in.ts`, the login page and
+  `auth/callback`). `login_required` leads back to the sign-in page and is told to the Desk.
+- **When the Desk leaves by itself** (P198, 29 December 2026): the Desk says `keep`, the composer saves its draft at once and Mail answers `kept`
+  (`keepDrafts` in `lib/cloud-session.ts`); the same before Mail leaves because of a sign-out in another window. Mail also tells the Desk which account
+  it is signed in as (`ready`, `account`). See `desk-portal.md`, "When the Desk leaves although nobody clicked".
 - **Webmail version** (P163): Bulwark 1.22.1 with our overlay; upstream's own guard replaced our sign-in loop guard.
 
 - **Links, not copies** (P17; owner, 4 December 2026; server side built 5 December 2026): every document goes as

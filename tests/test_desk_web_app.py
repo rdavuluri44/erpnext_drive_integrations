@@ -472,7 +472,7 @@ const addEventListener=(t,f)=>{(listeners[t]=listeners[t]||[]).push(f);};
 const document={hidden:false,addEventListener(){}};
 const setTimeout=(f,ms)=>{timers.push([f,ms]);return timers.length;};const clearTimeout=()=>{};
 const look=async()=>{looks.push(window.thinclientWebToken||null);return !!window.thinclientWebToken;};
-const sweep=async()=>{};const manifest=new Map();const frameFor=()=>{};const EVERY=4000;
+const sweep=async()=>{};const manifest=new Map();const frameFor=()=>{};const mayLoad=async()=>true;const EVERY=4000;
 const settle=async()=>{for(let i=0;i<20;i++)await null;};
 """
 

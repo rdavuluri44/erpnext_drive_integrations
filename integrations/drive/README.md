@@ -74,6 +74,8 @@ The workspace adapter hides duplicate Drive chrome in editors, retains filename/
 
 Preview sizes: oCIS makes thumbnails only in the sizes listed in `THUMBNAILS_RESOLUTIONS` and serves the next larger one for any other request. The stack setting `CI_DRIVE_OCIS_THUMBNAILS_RESOLUTIONS` keeps the upstream default list and adds `256x256` for the photo store's previews (P74); without it a 256 px request returns a 1080 px image.
 
+Drive's own public links are off (owner, 29 December 2026): `OCIS_ENABLE_PUBLIC_SHARING`, stack setting `CI_DRIVE_OCIS_OCIS_ENABLE_PUBLIC_SHARING`, default `"false"`. `links_trial.py` shows it on the pinned release (`.github/workflows/drive-links-trial.yml`); `count_links.py <data folder>` prints how many links exist, numbers only. See `docs/guides/files-and-links.md` and register DRIVE-11.
+
 Per-owner worker credentials and application data remain private. Editing-format policies affect creation choices; they do not convert existing documents or prohibit uploads.
 
 ## Tests

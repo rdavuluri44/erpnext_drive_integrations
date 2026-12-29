@@ -6,7 +6,17 @@ let remoteCleanup = false;
 export function logoutEpoch(): string {
   return typeof document === 'undefined' ? '' : document.cookie.split(';').find(v => v.trim().startsWith('cloud_logout_epoch='))?.trim() || '';
 }
-export function markRemoteCleanup(): void { remoteCleanup = true; }
+/** Nobody clicked here: no form of this page may hold the sign-out up with the browser's own "Leave site?" box, which can stand unseen. */
+export function markRemoteCleanup(): void {
+  remoteCleanup = true;
+  window.addEventListener('beforeunload', e => e.stopImmediatePropagation(), true);
+}
+/** Saves the messages being written here (email-composer.tsx listens) before this page goes; not waited for longer than `ms`. */
+export function keepDrafts(ms = 1400): Promise<void> {
+  const jobs: Promise<unknown>[] = [];
+  window.dispatchEvent(new CustomEvent('cloud:keep', { detail: jobs }));
+  return Promise.race([Promise.allSettled(jobs).then(() => undefined), new Promise<void>(done => setTimeout(done, ms))]);
+}
 export function finishWorkspaceLogout(userInitiated: boolean): boolean {
   if (typeof window === 'undefined') return false;
   if (remoteCleanup || !userInitiated) {

@@ -8,12 +8,43 @@ discussion that led to a decision is not repeated here.
 
 - **Decided (owner):** an alert when an app password is made, and a short lifetime for them.
 - **How** (design): a trigger in the sign-in service's own database. App passwords of accounts that are not on the list end after five minutes (1 to 60); each new
-  one is a serious alert with who and when. Our service accounts keep theirs, by name. Those that are there are listed once, none is removed. A daily check tries it.
+  one raises a serious alert with who and when, one for an account and an hour, with the number. The list is compared with the log every minute. Our service accounts keep theirs, by name. Those that are there are listed once, none is removed. A daily check tries it.
 - **Why a trigger:** the rule then holds for everything that stores one, also after an update, and needs no change of authentik's code.
 - **Alternatives:** authentik's own limit for lifetimes (a setting on every group, to be kept there for good); a job that deletes them later; changing authentik's code (carried at
   each update).
 - **Open:** refusing them altogether (mode `refuse`, built and off), and the words of the alerts.
 - **Where:** guide `docs/guides/app-passwords.md`; SOP `docs/sop/app-password-alert.md`; `integrations/authentik/app-passwords/`; `custom_hr/app_passwords.py`; register AUTHENTIK-28.
+
+### Mail signs in inside its own frame, and the Desk says when a new sign-in is needed (29 December 2026, P198)
+
+- **What:** the first opening of Mail no longer takes the whole window to the sign-in service. **Why:** the Desk was loaded again, and a half-written
+  form in the business system and Drive's open files were lost.
+- **How:** Mail's own attempt runs in its frame with `prompt=none`: the sign-in service answers at once and never shows a page, which it refuses in a
+  frame. Only a press on Mail's sign-in button takes the whole window. This replaces "the Desk opens Mail's sign-in in the whole window".
+- **Nobody signed in at the sign-in service, while the business system's session goes on:** the Desk asks silently before it opens Mail, Chat, Drive or
+  the documents, and when the person comes back to one, at most every ten minutes. After a clear "nobody is signed in" it shows the bar it already had
+  ("Your sign-in expired ..."), opens nothing over it, and leaves what is open as it is. No answer or an error is not that: no bar. Reload leads
+  through the sign-in and back to the same application. Before: the browser's grey box, or another sign-in page.
+- **The sign-in service refuses the person** (a block, a pass that ended): the bar too, and Reload shows its sentence in the whole window. No answer is
+  remembered for a minute. **Reload** asks about unsaved work first.
+- **An application signed in as somebody else than the Desk:** the bar; its Reload signs out of everything.
+- **The Desk leaves although nobody clicked** (the session ended by itself or in another window): Mail saves the message being written, then the
+  applications are taken out and the window goes, with no "Leave site?" box. **Why:** that box could stand unseen and stop the whole Desk. **Cost:** an
+  unsaved form of the business system is lost; its session is over, so nothing can save it, and a copy would stay in a shared browser.
+- **No application may take the whole window away,** but for Admin's own pages.
+- **Alternatives:** allow the sign-in service in frames (any page could then show it inside itself); only Mail's own sign-in page, without the bar.
+- **Also:** Ctrl+Shift+U in Chat opens the file window of the paperclip; "Reply all" names nobody twice and never the person who writes; the checks
+  after an update no longer ask for the internet relay of calls (taken out on 25 December 2026).
+- **Where:** guides `docs/guides/desk-portal.md` ("When a new sign-in is needed", "When the Desk leaves although nobody clicked"), `docs/guides/mail.md`, `docs/guides/chat.md`; code
+  `www/place_holder.html` (`askSignIn`, `accountSaid`, `finish`), `public/session.js` (`leaveAlone`), `portal/own_accounts.py`, `www/mail_signed_in.html`, `integrations/mail/overlay/lib/cloud-frame-sign-in.ts`,
+  `integrations/chat/web-module/index.js`; register WEBMAIL-1, WEBMAIL-9, CHAT-8, DRIVE-1.
+
+### Every setting and refusal code of the phone app stands in its guide (owner, 24 and 29 December 2026, P376)
+
+- **What:** the guide lists every admin setting and every refusal code of the app, and a test fails when one is missing.
+- **Why:** who sets the app up reads the guide, not the code.
+- **Alternative:** a list kept by hand; it had 84 codes missing.
+- **Where:** `tests/test_phone_app_guide.py`, `docs/guides/phone-app.md` section 5.
 
 ### "Auto fit row height" shows the whole text of merged cells (owner, 29 December 2026, P198)
 
@@ -18459,3 +18490,16 @@ AI-assisted by Claude Code.
   a fault that repeats is written once a minute. **Alternative** for the clock: never drop by age (a PC back after months would send what helps nobody).
 - **Where:** guide `docs/guides/fault-logs.md`; code `integrations/desktop-client/app/src/faults.js` (`again`, `#clock`, `update`, `#keepSoon`, `slow`), `src/app.js` (`did-finish-load`); tests `integrations/desktop-client/app/tests/unit/faults.test.js`,
   `tests/e2e/check.py` (`ends_in_print`, `no_connection`). No setting and no manual step. AI-assisted by Claude Code.
+
+### Drive's own public links are off (P181, 29 December 2026)
+
+- **Nobody can make a public link in Drive any more,** in the browser, with Drive's programs or by a call (owner: "build all five";
+  this is the fifth). A file goes outside through our own link page, which has the code and the record. Sharing with colleagues
+  inside Drive stays. This replaces "we do not restrict public links for anyone" (P127, 30 November 2026).
+- **With Drive's own setting,** on by one word again. Alternatives: roles of our own without that permission (a copy of upstream's
+  roles to keep up at every upgrade), or a rule at the front door (the same addresses serve sharing between colleagues).
+- **Open, the owner decides:** links made before still open. Proposal: count them, then close them at Drive's front door without
+  deleting any.
+- **Where:** guide `docs/guides/files-and-links.md`, section 3; register DRIVE-11; trial `integrations/drive/links_trial.py`.
+
+AI-assisted by Claude Code.
