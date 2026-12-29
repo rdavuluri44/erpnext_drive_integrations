@@ -224,9 +224,9 @@ class Fill(unittest.TestCase):
                 '0', '10', 'by an update (not the default, because something else applied: '
                 'Working hours start (hour of the day))'))
 
-    def test_the_three_switches_stay_off(self):
+    def test_the_switches_stay_off(self):
         """Owner, 24 December 2026 (#225): kept off, although their default is on."""
-        switches = {'Phone Sign-up Settings': 'rekey_auto', 'File Link Settings': 'erp_mail_print_as_link',
+        switches = {'Phone Sign-up Settings': 'rekey_auto',
                     'Notification Service Settings': 'notice_mail'}
         self.singles = {name: {'modified': '2026-12-01 09:00:00'} for name in switches}
         self.fill.fill()
@@ -324,7 +324,7 @@ class Fill(unittest.TestCase):
         # Empty, these are 0 or off in force, whatever their default: nobody may ever have chosen that. By label.
         fields = {name: {f.fieldname: f.label for f in PAGES[name]} for name in PAGES}
         other = {
-            'Phone Sign-up Settings': ['rekey_auto'], 'File Link Settings': ['erp_mail_print_as_link'],
+            'Phone Sign-up Settings': ['rekey_auto'],
             'Notification Service Settings': ['notice_mail', 'mail_alerts', 'mail_quiet_at_night']}
         for name, label in said.items():
             self.assertEqual(label, 'by an update' + (

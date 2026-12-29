@@ -33,8 +33,8 @@ When a document must travel in full, for example a notice a contract requires to
    (`legal_copy_inside`): send a link.
 2. Mark "legal copy", choose a listed reason and add a note of at least 5 characters saying why the document
    itself is needed (which clause, which notice).
-   - From the ERP: the mail call takes `legal_copy`, `legal_reason` and `legal_note`; the Drive-kept attachments
-     are then attached in full and the document's PDF stays attached.
+   - From the ERP: the mail call takes `legal_copy`, `legal_reason` and `legal_note`; the document's PDF and every
+     file named in the mail are then attached, exactly as recorded. No copy goes to yourself.
    - From a mail client: `mail_full_copy` records the send first; then attach the file.
 3. Send.
 
@@ -51,6 +51,7 @@ file with its size and SHA-256, reason, note, time.
 
 ## When it goes wrong
 
+- The mail stays in the queue as "The files of this full copy are not the recorded ones.": nothing left. Write the mail again.
 - No reason fits: send a link and ask the admin; the admin asks the lawyer whether a reason should be added.
 - The call is refused with `legal_copy_not_set_up`: the admin has not listed the reasons or our domains yet.
 - A full copy went to the wrong person: tell the admin at once; a copy cannot be withdrawn, unlike a link. The

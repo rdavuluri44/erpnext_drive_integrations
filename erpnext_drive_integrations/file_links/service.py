@@ -184,7 +184,7 @@ def proof(found, values, into=None):
 
 def make(project=None, path=None, for_whom=None, recipient_email=None, contact=None, days=None, downloads=None,
          needs_code=None, always_latest=None, through=None, request_id=None, file=None, any_role=False,
-         recipients=None, reference=None, mail=None):
+         recipients=None, reference=None, mail=None, erp=None):
     """A new link for one recipient to one file. The answer names the link and what it promises; the address is
     added by `with_address`.
 
@@ -196,14 +196,17 @@ def make(project=None, path=None, for_whom=None, recipient_email=None, contact=N
 
     `mail` (`mail_sending.py`): (sending, hand-over, inside, the seconds until it leaves). The mail was counted, so its links are not. Inside: for all our
     own people, opened after sign-in at `/received-file` and never by the link page; it needs no code, counts no downloads
-    and lives as long as mail is kept."""
+    and lives as long as mail is kept.
+
+    `erp` (`erp_queue.py`): {mail, user, person, person_only} of a mail of the ERP. It leaves by a job, so who wrote it is named;
+    `person` is the colleague it was sent to, and `person_only` (a payslip) lets nobody else open it, not even its sender."""
     require_feature()
-    user = crash.require_user()
+    user = erp['user'] if erp else crash.require_user()
     values = settings()
     sending, hand_over, inside, wait = mail or (None, None, False, 0)
     if mail:
         pass
-    elif any_role:
+    elif any_role and not erp:      # a mail of the ERP was counted where a person wrote it (`erp_mail.check`)
         signup.limited('file-link-erp-mail', user, DAY, values['erp_mail_links_per_person_day'])
     else:
         require_maker(user, values)
@@ -250,6 +253,7 @@ def make(project=None, path=None, for_whom=None, recipient_email=None, contact=N
         'always_latest': 1 if rules.flag(always_latest) else 0, 'code_tries_used': 0, 'request_id': request_id,
         'inside_only': 1 if inside else 0, 'first_browser': 1 if values['first_browser'] and address and not code else 0,
         **({'mail_sending': sending, 'mail_hand_over': hand_over} if mail else {}),
+        **({'erp_mail': erp['mail'], 'person': erp['person'], 'person_only': int(erp['person_only'])} if erp else {}),
         # The mail server's filter names a link that is sent on by this plain hash (`who_opens.sent_on`).
         'link_digest': kept_files.digest(rules.token(secret(), seed)), **who_opens.begin([*(recipients or ()), address], bool(mail)),
         'token_seed': seed, 'token_digest': rules.token_digest(secret(), rules.token(secret(), seed))}))
@@ -305,7 +309,7 @@ def _full(row, user):
 
 def _mail_fields():
     """New code may run for some minutes before `bench migrate`."""
-    return ['mail_sending'] if frappe.db.has_column(DOCTYPE, 'mail_sending') else []
+    return [name for name in ('mail_sending', 'erp_mail') if frappe.db.has_column(DOCTYPE, name)]
 
 
 def with_address(answer):
@@ -318,7 +322,7 @@ def with_address(answer):
     row = out.get('link') and frappe.db.get_value(DOCTYPE, {'name': out['link'], 'made_by': frappe.session.user},
                                                   times.fields(DOCTYPE, ['state', 'expires_at', 'ends_utc', 'token_seed',
                                                                          'inside_only', 'sent_through', 'outside_contact', *_mail_fields()]), as_dict=True)
-    if row and not row.get('mail_sending') and not row.get('outside_contact') and rules.shown_state(*life(row), times.utc_now()) == rules.SHOWN[rules.OPEN]:
+    if row and not row.get('mail_sending') and not row.get('outside_contact') and not row.get('erp_mail') and rules.shown_state(*life(row), times.utc_now()) == rules.SHOWN[rules.OPEN]:
         if row.get('inside_only'):
             from erpnext_drive_integrations.file_links import inside_rules
             out['address'] = inside_rules.inside_address(get_url(), out['link'])
@@ -583,8 +587,8 @@ def company_link(token):
     never opens one (`_find`), and this never opens another."""
     token = rules.read_token(token)
     row = token and _mail_fields() and frappe.db.get_value(
-        DOCTYPE, {'token_digest': rules.token_digest(secret(), token)}, ['name', 'inside_only', 'mail_sending'], as_dict=True)
-    return row.get('name') if row and row.get('inside_only') and row.get('mail_sending') else None
+        DOCTYPE, {'token_digest': rules.token_digest(secret(), token)}, ['name', 'inside_only', *_mail_fields()], as_dict=True)
+    return row.get('name') if row and row.get('inside_only') and (row.get('mail_sending') or row.get('erp_mail')) else None
 
 
 def open_company(token=None, user=None):
