@@ -49,6 +49,14 @@ CHROMIUM_D = '/etc/chromium.d/zz-tc-test-personal'
 POLICY_D = '/etc/thinclient-personal/policy.d'
 SWAYSOCK = '/run/thinclient-sway/ipc.sock'
 CA_BUNDLE = '/etc/ssl/certs/ca-certificates.crt'
+# 29 December 2026: the lock's sign-in stand-in (thinclient-lock, tclock.signin_url and whoami): the Desk's address,
+# asked by the lock service itself (Python, no cookies), redirects to this name's flow page; the flow page sets a
+# cookie and goes on to "who am I", which answers for SIGNIN_USER while the cookie is sent. The same name in tcfreeze.py.
+SIGNIN_HOST = 'signin.tcdesk.example'
+SIGNIN_USER = 'person@tcdesk.example'
+SIGNIN_FLOW = '/if/flow/tc-test-passkey/'
+ME_PATH = '/api/v3/core/users/me/'
+SIGNIN_ON = '/run/tc-test/signin-on'     # only while a case asks for it: other checks of the Desk see the Desk
 out, sh = tcb.out, tcb.sh
 
 HEAVY = '''<!doctype html><meta charset="utf-8"><title>Heavy stand-in %(tag)s</title>
@@ -98,6 +106,23 @@ if (k === 'steal') { const call = Function.prototype.call; Function.prototype.ca
   setTimeout(() => alert('steal'), d); }
 if (k === 'top-assign') setTimeout(() => { try { top.location.assign(q.get('to') || '/'); rec({type: 'assigned'}); }
   catch (e) { rec({type: 'assign-refused', e: String(e && e.name)}); } }, d);
+// 29 December 2026 (the net, background.js): pages that take box-main.js's watch away. opened-*: document.open() (the
+// window's listeners go), then "Leave site?" set again; written: document.write() on the finished page; blank-*: a
+// function kept from a fresh about:blank frame; srcdoc: a box in a srcdoc frame; print: window.print().
+const reopen = (how) => { if (how === 'write') { document.write('<p>written ' + k + '</p>'); } else { document.open();
+  document.write('<p>opened ' + k + '</p>'); document.close(); } };
+if (k === 'opened-listener' || k === 'written-listener') setTimeout(() => { reopen(k[0] === 'w' ? 'write' : 'open');
+  addEventListener('beforeunload', (e) => { e.preventDefault(); }); rec({type: 'reopened'}); }, d);
+if (k === 'opened-prop') setTimeout(() => { reopen('open'); onbeforeunload = () => 'x'; rec({type: 'reopened'}); }, d);
+if (k === 'blank-alert' || k === 'blank-leave') { const f = document.createElement('iframe'); f.style.display = 'none';
+  document.documentElement.append(f); const w = f.contentWindow;
+  if (k === 'blank-alert') { const a = w.alert; setTimeout(() => { const t = Date.now(); a.call(window, 'blank');
+    rec({type: 'answered', ms: Date.now() - t}); }, d); }
+  else { const pd = w.Event.prototype.preventDefault; addEventListener('beforeunload', (e) => { pd.call(e); }); } }
+if (k === 'srcdoc') { const f = document.createElement('iframe'); f.style = 'width:90%%;height:60px';
+  f.srcdoc = '<p>srcdoc</p><script>setTimeout(() => alert("srcdoc"), ' + d + ')<' + '/script>';
+  document.body.append(f); }
+if (k === 'print') setTimeout(() => { const t = Date.now(); window.print(); rec({type: 'printed', ms: Date.now() - t}); }, d);
 addEventListener('pageshow', () => rec({type: 'shown'}));
 document.addEventListener('mousedown', () => rec({type: 'click'}), true);
 </script>'''
@@ -112,11 +137,30 @@ def load_erp():
 
 
 class Handler(tcb.Handler):
-    def _json(self, obj):
-        return self._send(200, json.dumps(obj), 'application/json')
+    def _json(self, obj, code=200):
+        return self._send(code, json.dumps(obj), 'application/json')
+
+    def _go(self, where, cookie=None):
+        self.send_response(302)
+        self.send_header('Location', where)
+        if cookie:
+            self.send_header('Set-Cookie', cookie)
+        self.send_header('Content-Length', '0')
+        self.send_header('Cache-Control', 'no-store')
+        self.end_headers()
 
     def do_GET(self):
         path = self.path.split('?', 1)[0]
+        host = (self.headers.get('Host') or '').split(':')[0]
+        if host == tcb.DESK_HOST and path == '/' and os.path.exists(SIGNIN_ON) and \
+                (self.headers.get('User-Agent') or '').startswith('Python-urllib'):
+            return self._go(f'https://{SIGNIN_HOST}{SIGNIN_FLOW}')
+        if host == SIGNIN_HOST and path == SIGNIN_FLOW:
+            return self._go(ME_PATH, cookie='tc_signin=ok; Path=/; Secure')
+        if host == SIGNIN_HOST and path == ME_PATH:
+            if 'tc_signin=ok' not in (self.headers.get('Cookie') or ''):
+                return self._json({'detail': 'not signed in'}, 403)
+            return self._json({'user': {'pk': 7, 'email': SIGNIN_USER, 'is_active': True, 'username': 'person'}})
         if path == API + 'offer':
             return self._json({'message': {'personal': True, 'until': None}})
         if path == '/box':
@@ -190,6 +234,7 @@ def setup(screen_off):
     with open(os.path.join(POLICY_D, 'zz-tc-test.json'), 'w') as f:
         json.dump({'DeveloperToolsAvailability': 1, 'RemoteDebuggingAllowed': True}, f)
     tcb.setup(2)
+    tcb.add_hosts('/etc/hosts', [SIGNIN_HOST])
 
 
 def personal_port():
@@ -201,13 +246,13 @@ def personal_port():
     return 'added'
 
 
-def begin(idle):
+def begin(idle, profile='personal', user='test'):
     with open(ERP, 'w') as f:
         json.dump({'policy': {'allowed': True, 'idle_minutes': int(idle)}}, f)
     sid = os.urandom(16).hex()
     ticket = 'v1.tctest.' + os.urandom(18).hex()
     p = sh(['/usr/local/sbin/thinclient-profile-ctl', 'call', 'begin',
-            json.dumps({'session_id': sid, 'ticket': ticket, 'profile': 'personal', 'user': 'test'})])
+            json.dumps({'session_id': sid, 'ticket': ticket, 'profile': profile, 'user': user})])
     out({'begin': (p.stdout or p.stderr).strip()[-300:], 'sid': sid, 'port': personal_port()})
 
 
@@ -386,7 +431,7 @@ def main(argv):
     if cmd == 'personal-port':
         return out({'rule': personal_port()})
     if cmd == 'begin':
-        return begin(argv[2] if len(argv) > 2 else 2)
+        return begin(argv[2] if len(argv) > 2 else 2, *argv[3:5])
     if cmd == 'state':
         return state()
     if cmd == 'procs':

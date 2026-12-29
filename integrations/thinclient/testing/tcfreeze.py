@@ -48,6 +48,7 @@ from tclib import FAIL, LOOK, PASS
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PC_HELPER = os.path.join(HERE, 'tcfreeze_pc.py')
+SIGNIN_HOST = 'signin.tcdesk.example'   # the lock's sign-in stand-in; the same name in tcfreeze_pc.py
 IN_PC = tcbrowser.IN_PC
 TCF = f'python3 {IN_PC}/tcf.py'
 MEMORY_MB = int(os.environ.get('TC_FREEZE_MEMORY_MB') or 3072)
@@ -153,6 +154,7 @@ def one(p, line, log, desk_host=''):
 
 def freeze(run, case, shell_line, kiosk_line):
     helper, names = tcbrowser.stand_in_names(2)
+    names = names + [SIGNIN_HOST]
     p = run.pc(case, case, 'uefi', 'stick', f'{case}-disk', memory_mb=MEMORY_MB)
     p.kind, p.extra_kind = 'blank', '-'
     p.make_disks()
