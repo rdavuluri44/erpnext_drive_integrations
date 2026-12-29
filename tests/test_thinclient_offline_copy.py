@@ -161,7 +161,8 @@ const fs = require('fs'), vm = require('vm');
 const [script, stepsJson, deskJson, storedJson, tabsJson] = process.argv.slice(2);
 const DESK = 'https://desk.example.com/?thinclient=1', ORIGIN = 'https://desk.example.com';
 const PAGE = 'chrome-extension://ext/offline.html';
-const S = {T: 1000, BOOT: 50000000, NET: true, CLOCK: true, SLOW: false, PAGE: null};
+const S = Object.assign({T: 1000, BOOT: 50000000, NET: true, CLOCK: true, SLOW: false, PAGE: null},
+                       JSON.parse(process.env.TC_START || '{}'));   // as the worker starts
 const timers = []; let tid = 0;
 const listeners = {commit: [], error: [], removed: [], msg: []};
 const out = {native: [], covers: [], runtime: [], updates: [], probes: [], pageProbes: [], notes: {}, storage: []};
@@ -192,7 +193,7 @@ const ctx = {
     storage: {session: {
       set: (o) => { out.storage.push('set'); Object.assign(stored, JSON.parse(JSON.stringify(o))); return Promise.resolve(); },
       remove: (k) => { out.storage.push('remove'); delete stored[k]; return Promise.resolve(); },
-      get: (k) => Promise.resolve(k in stored ? {[k]: stored[k]} : {})},
+      get: (k) => Promise.resolve(Object.fromEntries((Array.isArray(k) ? k : [k]).filter((x) => x in stored).map((x) => [x, stored[x]])))},
       get local() { throw new Error('storage.local used'); }},
     tabs: {get: (id, cb) => cb(tabs[id]),
            update: (id, p, cb) => { out.updates.push([id, p.url]); if (tabs[id]) tabs[id].url = p.url; if (cb) cb(); },
@@ -264,14 +265,15 @@ TASK = "[{title: 'Check the drawings'}]"
 
 @unittest.skipUnless(shutil.which('node'), 'needs node')
 class Background(unittest.TestCase):
-    def run_steps(self, *steps, desk=None, stored=None, tabs=None):
+    def run_steps(self, *steps, desk=None, stored=None, tabs=None, start=None):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'run.js'
             path.write_text(HARNESS, encoding='utf-8')
             done = subprocess.run(['node', str(path), str(EXTENSION / 'offline.js'), json.dumps(list(steps)),
                                    json.dumps(desk if desk is not None else {'desk': '', 'offline_hours': 12}),
                                    json.dumps(stored or {}), json.dumps(tabs if tabs is not None else TABS)],
-                                  capture_output=True, text=True, encoding='utf-8', timeout=60)
+                                  env=dict(os.environ, TC_START=json.dumps(start or {})), capture_output=True, text=True,
+                                  encoding='utf-8', timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr)
         return json.loads(done.stdout.strip().splitlines()[-1])
 
@@ -441,6 +443,14 @@ class Background(unittest.TestCase):
                                    tabs={'1': {'id': 1, 'url': 'https://desk.example.com/app/todo'}})
         self.assertFalse(restarted['notes']['h']['on'])
         self.assertTrue(restarted['notes']['on']['on'])
+        # the cover was up when the worker ended: up at once in the new one, and gone at the first answer
+        up = self.run_steps("note('h', await hello({url: 'https://desk.example.com/app/todo'}))",
+                            'S.NET = true', 'await advance(2100)', "note('after', cover())", "note('s', copy())",
+                            tabs={'1': {'id': 1, 'url': 'https://desk.example.com/app/todo'}}, stored={'tc-offline-shown': True},
+                            start={'NET': False})
+        self.assertTrue(up['notes']['h']['on'])
+        self.assertFalse(up['notes']['after']['on'])
+        self.assertIn('remove', up['storage'])
         parked = self.run_steps('await advance(2100)', tabs={'1': {'id': 1, 'url': 'chrome-extension://ext/offline.html'}})
         self.assertEqual(parked['updates'], [[1, 'https://desk.example.com/?thinclient=1']], 'a parked tab goes back')
 

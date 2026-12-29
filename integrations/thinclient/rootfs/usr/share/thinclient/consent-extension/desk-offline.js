@@ -89,12 +89,16 @@
   }, true);
   // The background still says "on"? Without an answer the cover goes.
   function ask() {
-    chrome.runtime.sendMessage({type: 'offline-hello'}, (state) => {
-      void chrome.runtime.lastError;
+    const answer = (state) => {
       if (!on) return;
       if (!state || state.on !== true) { on = false; } else { items = state.items; }
       draw();
-    });
+    };
+    try {
+      chrome.runtime.sendMessage({type: 'offline-hello'}, (state) => { void chrome.runtime.lastError; answer(state); });
+    } catch (e) {
+      answer(null);   // the extension was reloaded: this page's script can no longer reach it
+    }
   }
   async function probe() {
     const stop = new AbortController();

@@ -43,6 +43,7 @@ const tcOffline = (() => {
   const CHECK_MS = 60000;       // how often the copy's age is looked at
   const UPTIME_MS = 3000;       // the helper's clock's longest wait
   const KEY = 'tc-offline-copy';
+  const SHOWN = 'tc-offline-shown';   // the cover was up when the worker ended: a new worker starts with it up
   const PROBE_PATH = '/api/method/ping';
   // A load that failed for want of a connection; other errors (a refused page, a certificate) are not ours.
   const NET_ERRORS = new Set(['net::ERR_INTERNET_DISCONNECTED', 'net::ERR_NAME_NOT_RESOLVED',
@@ -62,6 +63,8 @@ const tcOffline = (() => {
 
   // ---- the copy ----
   let copy = null;     // {inbox, tasks, user, at}; at: milliseconds since the PC started, sleep included
+  let lostAt = null;   // clock() of the first failed test; null while the Desk answers
+  let shown = false;   // the cover is up
   let clears = 0;      // raised by every clearing: a copy whose clock came after a clearing is not kept
   function lines(list) {
     if (!Array.isArray(list) || list.length > MOST_LINES) return null;
@@ -80,7 +83,8 @@ const tcOffline = (() => {
     if (!session) return;
     try { (copy ? session.set({[KEY]: copy}) : session.remove(KEY)).catch(() => {}); } catch (e) { /* in memory only */ }
   }
-  const restored = !session ? Promise.resolve() : Promise.resolve().then(() => session.get(KEY)).then((got) => {
+  const restored = !session ? Promise.resolve() : Promise.resolve().then(() => session.get([KEY, SHOWN])).then((got) => {
+    if (got && got[SHOWN] === true) { shown = true; lostAt = clock() - AFTER_MS; }   // tested again at once (below)
     const c = got && got[KEY];
     if (copy || !c || typeof c !== 'object') return;
     const inbox = lines(c.inbox), tasks = lines(c.tasks), user = userOf(c.user);
@@ -133,8 +137,6 @@ const tcOffline = (() => {
 
   // ---- the connection ----
   let deskEver = false;       // a tab showed the Desk since this browser started
-  let lostAt = null;          // clock() of the first failed test; null while the Desk answers
-  let shown = false;          // the cover is up
   let fast = 0, late = 0, testing = null;
   const deskTabs = new Set();   // tabs whose top frame shows the Desk
   const parked = new Map();     // Desk tabs on our page after a failed load: {url (where it goes back to), at}
@@ -203,7 +205,11 @@ const tcOffline = (() => {
   async function update() {
     const lost = deskEver && lostAt !== null && clock() - lostAt >= AFTER_MS;
     if (lost || parked.size) await check();
-    if (lost !== shown) { shown = lost; tell(); }
+    if (lost !== shown) {
+      shown = lost;
+      if (session) { try { (shown ? session.set({[SHOWN]: true}) : session.remove(SHOWN)).catch(() => {}); } catch (e) { /* memory */ } }
+      tell();
+    }
     if (lostAt === null) back();
   }
   // Parked tabs go back once the Desk answers, at least TEST_MS after their load failed.
@@ -286,7 +292,7 @@ const tcOffline = (() => {
     try { origin = origin || new URL(sender.url).origin; } catch (e) { origin = ''; }
     const fromDesk = () => !!deskOrigin && origin === deskOrigin && sender.frameId === 0;
     if (msg.type === 'offline-hello') {
-      deskReady.then(() => reply(fromDesk() ? {on: covered(sender.tab.id, sender.url), items: items()} : null));
+      Promise.all([deskReady, restored, found]).then(() => reply(fromDesk() ? {on: covered(sender.tab.id, sender.url), items: items()} : null));
       return true;   // the answer comes later
     }
     deskReady.then(() => {
@@ -303,8 +309,8 @@ const tcOffline = (() => {
   });
 
   // A worker that started again (Chromium ends an idle one) finds the Desk's tabs and our parked pages again.
-  deskReady.then(() => {
-    if (!deskOrigin) return;
+  const found = deskReady.then(() => new Promise((done) => {
+    if (!deskOrigin) { done(); return; }
     chrome.tabs.query({}, (tabs) => {
       void chrome.runtime.lastError;
       for (const t of tabs || []) {
@@ -317,9 +323,10 @@ const tcOffline = (() => {
         deskTabs.add(t.id);
         deskEver = true;
       }
-      if (deskEver) void test();
+      done();
+      restored.then(() => { if (deskEver || shown) void test(); });
     });
-  });
+  }));
 
   setInterval(() => void check(), CHECK_MS);
   setInterval(() => {
