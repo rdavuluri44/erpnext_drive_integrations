@@ -2,16 +2,17 @@
 
     bench --site <test site> execute erpnext_drive_integrations.outside_access.check.every_kind
 
-It makes an account of its own inside a transaction that is never stored. For each kind it asks for every right on a record and on the ones that
-are shared, asks for the list in both of Frappe's ways, then shares a record with everybody and asks again, and tries to save a new one. So a kind
-that would open only once somebody shares a record of it is found too. The unit tests ask the same of the sources; this asks it of the site as it
-is, with its custom fields, rights and every app it runs.
+It makes an account of its own inside a transaction that is never stored, and chat hears nothing of it. That is one long transaction over whole
+tables: run it at a quiet time. For each kind it asks for every right there is, also a site's own, on a record and on the ones that are shared,
+asks for the list in both of Frappe's ways, then shares a record with everybody and asks again, and tries to save a new one. So a kind that would
+open only once somebody shares a record of it is found too. The unit tests ask the same of the sources; this asks it of the site as it is, with
+its custom fields, rights and every app it runs.
 
 Answers {kinds, open, own, empty, not_tried}:
 
 - `open`: [what, kind, how many records]. It must be empty.
 - `own`: the same for records of the account itself, counted apart.
-- `empty`: how many kinds have no record here; of those only the list was asked for.
+- `empty`: how many kinds have no record here; of those only the list and saving were tried.
 - `not_tried`: [kind, why]. Neither open nor closed: look at it by hand.
 
 It cannot see code that reads the database without asking for rights. Only the door closes that (guards.py).
@@ -21,7 +22,6 @@ import frappe
 from erpnext_drive_integrations.outside_access import door, guards, readers, rules
 
 WHO = 'outside-check@example.com'
-RIGHTS = ('select', 'read', 'write', 'submit', 'cancel', 'delete', 'print', 'email', 'report', 'export', 'share')
 MOST = 20                       # shared records of one kind that are tried
 
 
@@ -30,10 +30,12 @@ def every_kind():
         raise frappe.PermissionError('server_only')
     if frappe.db.exists('User', WHO):
         raise ValueError(f'{WHO} is there already; look at it first')
-    wide, commit = readers.everybody, frappe.db.commit
+    from erpnext_drive_integrations.chat_rooms import sync
+    wide, commit, follow = readers.everybody, frappe.db.commit, sync.follow
     said = {'kinds': 0, 'open': [], 'own': [], 'empty': 0, 'not_tried': []}
     try:
         frappe.db.commit = lambda *_, **__: None      # nothing of this is stored, whatever a hook does
+        sync.follow = lambda *_: None   # who waits for the chat server stands in the sign-in registry, which no rollback here reaches
         now = readers.clock()
         readers.everybody = lambda: {WHO: [{'case': 'check', 'starts': now - 60, 'ends': now + 3600, 'on': True}]}
         door.no_shares()                # as at the start of every request
@@ -54,7 +56,7 @@ def every_kind():
                 frappe.clear_messages()
         return said
     finally:
-        readers.everybody, frappe.db.commit = wide, commit
+        readers.everybody, frappe.db.commit, sync.follow = wide, commit, follow
         frappe.set_user('Administrator')
         frappe.db.rollback()
         frappe.clear_cache(user=WHO)
@@ -117,11 +119,12 @@ def _records(kind, said):
 
 def _ask(kind, names, when, said):
     """Every right on these records, and what the lists bring."""
+    from frappe.permissions import get_rights
     name = kind['name']
     own = set() if kind['issingle'] else {str(each) for each in frappe.get_all(name, filters={'owner': WHO}, pluck='name', limit=0)}
     if name == 'User':
         own.add(WHO)
-    opened = {right: [each for each in names if _allowed(name, right, each)] for right in RIGHTS}
+    opened = {right: [each for each in names if _allowed(name, right, each)] for right in get_rights(name)}
     if not kind['issingle']:
         from frappe.model.db_query import DatabaseQuery
         # Frappe makes a list in two ways, each with its own look at the rights.

@@ -734,6 +734,26 @@ class Door(Base):
             self.assertIn('def get_shared(doctype, user=None,', found)
             self.assertIn('def get_shared_doctypes(user=None)', found)
 
+    # Who reads the table of shares itself, and how often. docs/upstream-customizations.md (FRAPPE-OUTSIDE-READERS) says what each is.
+    READ_SHARES = {'frappe/share.py': 6, 'frappe/utils/user.py': 1, 'frappe/desk/doctype/event/event.py': 1, 'frappe/flow/api/api.py': 1,
+                   'insights/permissions.py': 1, 'insights/api/list_filters.py': 1, 'insights/api/workbooks.py': 3,
+                   'insights/insights/doctype/insights_dashboard_v3/insights_dashboard_v3.py': 2}
+
+    def test_who_reads_the_table_of_shares_is_known(self):
+        """With OUTSIDE_APPS: such a place does not ask the two functions that are closed. A new one is looked at before it is written down here."""
+        reads = re.compile(r'''(?:get_all|get_list|get_values?|exists|count|get_query|DocType)\(\s*(?:doctype=|table=)?["']DocShare["']|(?:from|join)\s+[`"]?tabDocShare\b''', re.I)
+        for text in ('frappe.get_all(\n "DocShare", {})', "frappe.qb.DocType('DocShare')", 'SELECT name\nFROM `tabDocShare`', 'LEFT JOIN tabDocShare s'):
+            self.assertRegex(text, reads)
+        found = {}
+        for source in SOURCES[1:]:
+            for path in source.rglob('*.py'):
+                name = path.relative_to(source).as_posix()
+                many = len(reads.findall(path.read_text(encoding='utf-8', errors='replace')))
+                if many and not re.search(r'(^|/)((tests?|patches)/|test_)', name):
+                    found[name] = many
+        if SOURCES[1:]:
+            self.assertEqual(found, self.READ_SHARES)
+
     def test_files_pages_and_other_ways(self):
         for path in ('/', '/desk', '/app', '/private/files/a.pdf', '/files/a.pdf', '/backups/x', '/me', '/orders', '/printview', '/api/method/upload_file',
                      '/api/method/frappe.realtime.get_user_info', '/api/v2/mcp', '/login/x', '/update-password'):

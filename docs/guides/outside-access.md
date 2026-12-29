@@ -57,7 +57,7 @@ else is refused, also what a later app brings.
 - **Behind the door**, should something get past it: no right on any record, every list is empty, nothing is shared with them, no document is saved or
   deleted, and no job runs in the person's name. Sharing is closed for every kind of record and every app at once: Frappe lets a share outweigh its other rules, so
   the two functions that Frappe and the apps ask for shares answer "none" for such an account. A share with everybody stays as it is for the company.
-  This layer holds where rights are asked for. Code that reads the database without asking (some calls and reports of the apps do) is closed by the door alone.
+  This layer holds where rights are asked for. Code that reads the database without asking is closed by the door alone.
 - **The end** is a moment in real time that every request compares with the clock. The job that follows switches the account off and tells the sign-in
   service; if it is late, nothing stays open.
 - **An outside account stays one after its end, and no other account becomes one.** The role is taken out of any other account that is given it (the setup
@@ -150,7 +150,7 @@ writes them; no form, import or call changes or deletes one.
 - [ ] The sign-in service's side is set up ([sign-in](sign-in.md)).
 - [ ] After the migrate: the role `Outside Reader` is there and has no right on anything.
 - [ ] On the test site: `bench --site <test site> execute erpnext_drive_integrations.outside_access.check.every_kind` answers an empty `open`; `own` counts the account's own records apart, and the kinds under
-  `not_tried` are looked at by hand (those marked `virtual` are no rows of the database; the door closes them. `no record above`: rows that belong to no record, so there is no right to ask for).
+  `not_tried` are looked at by hand (those marked `virtual` are no rows of the database; the door closes them. `no record above`: rows that belong to no record, so there is no right to ask for). Run it at a quiet time: it is one long transaction over whole tables.
 - [ ] On the test site: one access from the request to its end, with a record that has lines of two projects.
 - [ ] Records carry their project. A record without one is never shown.
 

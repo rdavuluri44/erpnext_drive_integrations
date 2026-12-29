@@ -7,8 +7,18 @@ import json, frappe
 frappe.init(site="new.localhost"); frappe.connect()
 from erpnext_drive_integrations.outside_access import check, door
 '''
+# With chat set up (nothing answers there), so that a saved account is written into the sign-in registry: "seen" shows that it would be.
 WELL = START + '''
+import tempfile
+from pathlib import Path
+from erpnext_drive_integrations.chat_rooms import sync
+from erpnext_drive_integrations.portal import sso
+sso.STATE_PATH = str(Path(tempfile.mkdtemp()) / "sessions.sqlite3")
+frappe.conf.chat_rooms = {"url": "http://127.0.0.1:9", "server_name": "chat.example", "token": "made-up"}
+frappe.get_doc({"doctype": "User", "email": "seen@example.com", "first_name": "Seen", "send_welcome_email": 0}).insert(ignore_permissions=True)
+frappe.db.rollback()
 said = check.every_kind()
+said["waiting"] = [row["user"] for row in sync._waiting("SELECT user FROM chat_follow")]
 print("LOOK" + json.dumps({**said, "left": frappe.db.exists("User", check.WHO), "shares": frappe.db.count("DocShare", {"everyone": 1})}, default=str))
 '''
 # The same with the part taken out that closes shares: the check has to name what is open then.
@@ -51,6 +61,7 @@ def tried(check, in_the_site):
     left = [each for each in said['not_tried'] if each[1] != 'virtual' and each != ['DefaultValue', 'no record above']]
     check('every kind that is a table was tried', not left, left)
     check('the check leaves nothing behind', not said['left'], said['left'])
+    check('nor in the sign-in registry, where any other new account waits for chat', said['waiting'] == ['seen@example.com'], said['waiting'])
     without = in_the_site(WITHOUT)
     named = {kind for what, kind, _ in without['open'] if what in ('read when shared', 'list when shared')}
     check('without the part that closes shares the check names the kinds that open', len(named) > 100, without['open'][:20])

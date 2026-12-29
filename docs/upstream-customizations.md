@@ -1153,8 +1153,14 @@ Made against: v16.60.2 (`2df0425`).
   `Website User` after Frappe chose the kind of account, and refuses a typed name (a new account gets HR's name or its address); `Employee.on_update` writes HR's corrected name into the account.
 - **How:** `outside_access/hooks.py`, `outside_access/door.py`, `outside_access/guards.py`, `custom_hr/account_names.py`, root `hooks.py`.
 - **Relies on:** `auth_hooks` running on every request after keys and tokens; hooks named `*` being asked for every kind of record; `on_trash`,
-  `before_rename` and `before_change` (also for `db_set`) running for `*`. Every question for shares going through those two functions as `frappe.share.<name>`,
-  with the account in second and in first place. Read in Frappe 16.63.1 and Insights 3.51.0.
+  `before_rename` and `before_change` (also for `db_set`) running for `*`. The questions for rights and lists going through those two functions as `frappe.share.<name>`,
+  with the account in second and in first place. These places read the table of shares themselves (Frappe 16.63.1, Insights 3.51.0):
+  - `frappe/utils/user.py`, `build_permissions`: which kinds the Desk names as readable; it opens no record. Closed by the door.
+  - `frappe/desk/doctype/event/event.py`, `get_events`: its own SQL for the calendar. Closed by the door.
+  - `insights/permissions.py`, `_build_docshare_query`: Insights' own rules. Closed by the door, and by the hooks for `*`, which are asked beside them.
+  - `frappe/flow/api/api.py`, and in Insights `api/list_filters.py`, `api/workbooks.py` and the dashboard: with whom something is shared. They give no right. Closed by the door.
+
+  The test fails when an app gets another such place, or one more in the same file.
 - **Upgrade:** **re-check** (silent). Run `outside_access.check.every_kind` on the test site, and `tests/test_outside_access.py` with `OUTSIDE_APPS`
   set to the sources of the new versions.
 - **Tests:** `tests/test_outside_access.py`, `tests/test_account_names.py`.
