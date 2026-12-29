@@ -1051,6 +1051,9 @@ def before_request():
     if path == "/signed-out":
         if frappe.session.user != "Guest":
             redirect(FINISH)
+        # A session the server ended comes here without /finish_logout: what this browser kept for the person goes here too. The
+        # thin client's mark is also a cookie, which stays (www/place_holder.html).
+        frappe.flags.cloud_logout_cleanup = True
         if not framed and signed_out_elsewhere():
             redirect(signin_page())
         if not framed:
@@ -1250,7 +1253,7 @@ def after_request(response, request):
         response.headers["Clear-Site-Data"] = '"cache"' if own else '"cache", "storage"'
     if enabled() and response.content_type and "text/html" in response.content_type and not response.direct_passthrough:
         html = response.get_data(as_text=True)
-        script = '<script defer src="/assets/erpnext_drive_integrations/session.js?v=20261229-signin"></script>'
+        script = '<script defer src="/assets/erpnext_drive_integrations/session.js?v=20261229-reload"></script>'
         if "</head>" in html and "/assets/erpnext_drive_integrations/session.js" not in html:
             html = html.replace("</head>", script + "</head>", 1)
         # P172: the sign-in page of a computer signed out by a newer sign-in elsewhere shows the agreed line.
