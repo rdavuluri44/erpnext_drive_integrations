@@ -787,9 +787,11 @@ The names compared come from `portal/own_accounts.py`:
 | Drive, the documents | the username there | the sign-in username, or the person's address (the documents name people by it) |
 | Chat | the first part of the chat address | the chat name |
 
-After a sign-out through this bar the same account in the same application is not told again to this person in this browser: it is then theirs under a name
-the Desk does not know. The browser keeps that as a short number in the cookie `cloud_accounts_known` (400 days, 20 at most). A thin client forgets it when
-the session ends.
+After a sign-out through this bar, the same account in the same application within ten minutes, with the person's own not heard there in between, is
+theirs under a name the Desk does not know: this browser does not tell it to this person for 30 days, and writes one line without names into the
+browser's console. Any other sign-out counts for nothing, and one that did not get through neither. So the next person's session left behind on a
+shared PC is told every time. The marks are short numbers in the cookie `cloud_accounts_known` (20 at most). A thin client forgets them when the
+session ends.
 
 **No page takes the whole window away.** The frames have no right to it (`SANDBOX`), but for Admin's own pages, whose "Sign in" does.
 
