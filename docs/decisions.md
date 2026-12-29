@@ -18448,3 +18448,16 @@ AI-assisted by Claude Code.
   a fault that repeats is written once a minute. **Alternative** for the clock: never drop by age (a PC back after months would send what helps nobody).
 - **Where:** guide `docs/guides/fault-logs.md`; code `integrations/desktop-client/app/src/faults.js` (`again`, `#clock`, `update`, `#keepSoon`, `slow`), `src/app.js` (`did-finish-load`); tests `integrations/desktop-client/app/tests/unit/faults.test.js`,
   `tests/e2e/check.py` (`ends_in_print`, `no_connection`). No setting and no manual step. AI-assisted by Claude Code.
+
+### Drive's own public links are off (P181, 29 December 2026)
+
+- **Nobody can make a public link in Drive any more,** in the browser, with Drive's programs or by a call (owner: "build all five";
+  this is the fifth). A file goes outside through our own link page, which has the code and the record. Sharing with colleagues
+  inside Drive stays. This replaces "we do not restrict public links for anyone" (P127, 30 November 2026).
+- **With Drive's own setting,** on by one word again. Alternatives: roles of our own without that permission (a copy of upstream's
+  roles to keep up at every upgrade), or a rule at the front door (the same addresses serve sharing between colleagues).
+- **Open, the owner decides:** links made before still open. Proposal: count them, then close them at Drive's front door without
+  deleting any.
+- **Where:** guide `docs/guides/files-and-links.md`, section 3; register DRIVE-11; trial `integrations/drive/links_trial.py`.
+
+AI-assisted by Claude Code.
