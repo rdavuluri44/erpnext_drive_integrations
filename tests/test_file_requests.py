@@ -2448,7 +2448,8 @@ class Wiring(unittest.TestCase):
         self.assertIn('erpnext_drive_integrations.file_links.file_requests.sweep', scope['scheduler_events']['hourly'])
         self.assertEqual(scope['scheduler_events']['cron'],
                          {'* * * * *': [f'erpnext_drive_integrations.file_links.{name}.every_minute'
-                                        for name in ('file_requests', 'sent_files', 'mail_sending')]})
+                                        for name in ('file_requests', 'sent_files', 'mail_sending')],
+                          '*/5 * * * *': ['erpnext_drive_integrations.file_links.erp_queue.look']})
         self.assertIn({'from_route': '/received-file', 'to_route': 'received_file'}, scope['website_route_rules'])
 
 
