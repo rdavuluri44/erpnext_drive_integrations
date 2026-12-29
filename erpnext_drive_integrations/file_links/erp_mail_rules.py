@@ -29,15 +29,44 @@ FINAL = {'file_needed': 'A file of this mail is empty.',
          'not_a_file': 'An attachment of this mail is only a web address.',
          'payslip_other': 'A payslip can go only to its employee.',
          'payslip_address': 'The mail address for this payslip is not the employee\'s alone.',
+         'payslip_two_addresses': 'The employee record has more than one mail address in one field.',
+         'recipient_changed': 'The recipient of this mail was changed after it was written.',
          'waited_too_long': 'A file of this mail could not be prepared.',
+         'waited': 'This mail could not be prepared.',
          'still_attached': 'A file of this mail could not be taken out.',
          'full_copy_differs': 'The files of this full copy are not the recorded ones.'}
+WAITS = 'The files of this mail could not be taken out yet.'      # on the queue's own row, while nothing is kept beside it
+_ADDRESS = re.compile(r'[^\s<>,;:"\'()\[\]]+@[^\s<>,;:"\'()\[\]]+')
 _POLICY = SMTP.clone(refold_source='none')      # as Frappe's queue reads it
 
 
 def wait_minutes(tries):
     """After a first failure one minute, then two, four ... at most an hour."""
     return min(2 ** max(int(tries) - 1, 0), 60)
+
+
+def addresses(text):
+    """Every mail address in a field a person filled: 'a@x.example, Name <b@x.example>'."""
+    return {found.lower() for found in _ADDRESS.findall(str(text or ''))}
+
+
+def plain(address):
+    """`family+pay@` and `family@` are one mailbox."""
+    name, _, domain = str(address).strip().lower().rpartition('@')
+    return f"{name.partition('+')[0] or name}@{domain}"
+
+
+def about(text, doctype, name):
+    return f'{doctype} {name}: {text}'
+
+
+def without_word(message):
+    """A mail that comes into the queue never carries the word for the mail server's filter: only `with_links` gives it, when the mail leaves."""
+    if CHECKED_HEADER.lower() not in re.split(r'\r?\n\r?\n', str(message or ''), maxsplit=1)[0].lower():
+        return message
+    mail = read(message)
+    del mail[CHECKED_HEADER]
+    return mail.as_string()
 
 
 def read(message):

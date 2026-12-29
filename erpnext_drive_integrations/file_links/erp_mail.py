@@ -14,7 +14,7 @@ on the ERP's disk alike. Here:
 Off unless `cloud_features.file_links` and `cloud_features.erp_mail_links` are both true: then the call is Frappe's own, unchanged.
 
 **Refusal codes** (besides `mail_links`'s): `not_signed_in`, `no_access`, `not_found`, `file_not_found`, `file_changed`, `drive_unavailable`,
-`too_many_files`, `too_many_recipients`, `rate_limited`, `payslip_other`.
+`too_many_files`, `too_many_recipients`, `rate_limited`, `payslip_other`, `payslip_two_addresses`.
 """
 import json
 
@@ -130,7 +130,8 @@ def _payslip(printed, found, reference, everyone):
     for employee in {frappe.db.get_value(erp_mail_rules.SLIP, slip, 'employee') for slip in slips}:
         own = erp_queue.own_addresses(employee) if employee else []
         if any(address not in own for address in everyone):
-            service.refuse(erp_mail_rules.FINAL['payslip_other'], 'payslip_other', frappe.PermissionError)
+            code = erp_queue.not_own(employee, everyone) if employee else 'payslip_other'
+            service.refuse(erp_mail_rules.FINAL[code], code, frappe.PermissionError)
 
 
 def _full_copy(user, kwargs, reference, prints, found, everyone, reason, note, values):

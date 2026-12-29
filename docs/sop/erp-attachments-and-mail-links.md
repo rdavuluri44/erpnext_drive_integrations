@@ -24,7 +24,8 @@ attachment does not open or a mail was refused.
 **Switching on (admin; first on the test site)**
 1. The link page is set up and switched on (`cloud_features.file_links`; SOP
    [file links](file-links.md)).
-2. Switch on `cloud_features.erp_mail_links` (private profile), render and redeploy the ERP stack. Do this
+2. First bring the new version out and let `bench migrate` finish, with the switch still off. Then, as a second step, switch on
+   `cloud_features.erp_mail_links` (private profile), render and redeploy the ERP stack. Do this
    **before** step 3: without it, a mail cannot carry a Drive-kept attachment at all.
 3. In File Link Settings, list the record types in `erp_record_types`, one a line, starting with one or two (for
    example Purchase Order). From then on, new attachments of those types go to Drive. Earlier attachments stay
@@ -35,7 +36,7 @@ attachment does not open or a mail was refused.
    with a code. Nobody else opens either.
 
 **Before the first payslips go (HR, and again for every new employee)**
-1. Every employee has a mail address of their own in the employee record ("Preferred Email"). Not a family's or a colleague's address, and not a shared
+1. Every employee has a mail address of their own in the employee record ("Preferred Email"), and only one address in each field. Not a family's or a colleague's address, and not a shared
    mailbox: whoever reads the address gets the code that opens the payslip. The system finds an address that another employee, an account or a
    shared mailbox of ours has; one shared at home it cannot find, so ask the employee.
 2. A changed address is confirmed with the employee in person or by phone, not by a mail from the new address.
@@ -65,10 +66,10 @@ listed, and when.
   account ([Drive and work photos](../guides/drive-and-work-photos.md)).
 - **The alert "Mails with files are waiting", or "Payslip mails are waiting.":** open the mail queue and ERP Mail
   ("Why"). Most often Drive or the PDF maker does not answer. Mend that; the mails leave by themselves within the hour. After
-  `erp_mail_give_up_days` a mail is given up and its sender told. Do not send the file another way.
-- **"The mail address for this payslip is not the employee's alone.":** HR corrects the address in the employee record and sends the payslip again.
+  `erp_mail_give_up_days` a mail is given up and its sender told, for a payslip the HR Heads too. Do not send the file another way.
+- **"The mail address for this payslip is not the employee's alone."** or **"The employee record has more than one mail address in one field.":** HR corrects the address in the employee record and sends the payslip again.
 - **The alert "A mail with a file was not sent":** open the mail queue; the mail's error says why in one sentence (a file is gone, too large, empty,
-  or a payslip was addressed to somebody else). Correct it and send a new mail; delete nothing.
+  a payslip was addressed to somebody else, or the recipient was changed in the queue). Correct it and send a new mail; delete nothing.
 - **A mail is refused with "too many requests":** the person reached `erp_mail_links_per_person_day`; the admin
   raises it if the work needs it.
 - **A recipient cannot open a link:** SOP [file links](file-links.md).

@@ -110,6 +110,23 @@ class Taking(unittest.TestCase):
         other = mail(PAGE.format('<a href="https://erp.example.com/received-file?id=1">another file</a>'))
         self.assertIsNone(word(mails.with_links(other, '<p>x</p>', 'x', to_outside=True)), 'a link somebody wrote is not checked by us')
 
+    def test_a_mail_loses_the_word_for_the_filter_when_it_comes_into_the_queue(self):
+        clean = mail()
+        self.assertEqual(mails.without_word(clean), clean)
+        for name in (mails.CHECKED_HEADER, mails.CHECKED_HEADER.lower()):
+            out = mails.without_word(f'{name}: checked\n{clean}')
+            self.assertIsNone(mails.read(out)[mails.CHECKED_HEADER])
+            self.assertEqual((texts(out), mails.read(out)['Subject']), (texts(clean), 'Order'))
+        said = mail(PAGE.format(f'{mails.CHECKED_HEADER}: checked'))
+        self.assertEqual(mails.without_word(said), said, 'in the text it is only a word')
+        self.assertIsNone(mails.without_word(None))
+
+    def test_an_address_is_found_and_compared_whatever_way_a_person_wrote_it(self):
+        for text, found in ((None, set()), ('none', set()), (' A@X.example ', {'a@x.example'}), ('Ann <a@x.example>', {'a@x.example'}),
+                            ('a@x.example, B <b@x.example>;c@x.example\nd+e@x.example', {'a@x.example', 'b@x.example', 'c@x.example', 'd+e@x.example'})):
+            self.assertEqual(mails.addresses(text), found)
+        self.assertEqual([mails.plain(a) for a in ('Family+a@x.example', 'family@x.example', '+a@x.example')], ['family@x.example'] * 2 + ['+a@x.example'])
+
     def test_only_a_small_picture_the_text_shows_stays(self):
         logo, big, loose = b'\x89PNG' + b'1' * 500, b'\x89PNG' + b'2' * 21 * KB, b'\x89PNG' + b'3' * 500
         page = PAGE.format('<img src="cid:logo"><img src="cid:big">')
