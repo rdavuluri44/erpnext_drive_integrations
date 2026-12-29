@@ -55,6 +55,7 @@ from datetime import timedelta
 import frappe
 from frappe.utils import escape_html, get_datetime, now_datetime
 
+from erpnext_drive_integrations import cache_hash
 from erpnext_drive_integrations.outside_chat import rules, telegram
 from erpnext_drive_integrations.phone_app import crash
 
@@ -705,8 +706,7 @@ def flush(contact=None):
 
 def _asked():
     """Who asked for a run and was not served yet."""
-    names = frappe.cache.smembers(ASKED) or ()
-    return sorted(name.decode() if isinstance(name, bytes) else name for name in names)
+    return cache_hash.members(ASKED)
 
 
 def _lock_run():
