@@ -317,6 +317,22 @@ PROGRAM = """(()=>{if(window.top!==window||location.origin!=='https://erp.exampl
 Object.defineProperty(document,'hidden',{get:()=>window.AWAY});
 Object.defineProperty(window,'desktopClient',{value:Object.freeze({version:'v0.1',can:Object.freeze(window.CAN||['lock','keys-1225']),lock:()=>{SAID.push(['lock']);return Promise.resolve({ok:window.LOCKS!==false});},helper:()=>window.HELPER,notify:(k,n)=>{SAID.push(['notify',k,n]);},
 unsaved:n=>{SAID.push(['unsaved',n]);},keepOffline:(i,t)=>{SAID.push(['keep',i,t]);},signedOut:()=>{SAID.push(['signedOut']);window.OUT&&window.OUT();},on:(e,f)=>{ON[e]=f;},restartForUpdate:()=>{SAID.push(['restart']);},...(window.EXTRA||{})})});})();"""
+ANSWER_PAGE = (ROOT / 'erpnext_drive_integrations/www/mail_signed_in.html').read_text(encoding='utf-8')
+
+
+def silent(route, says, steps):
+    """The sign-in service's answer to the Desk's hidden question (askSignIn). yes, no: it sends the frame on to our page; the picture that never
+    comes keeps this step from counting as loaded, as a real redirect does. blocked: a page that refuses to be framed."""
+    url = route.request.url
+    if '/application/o/authorize/' not in url:
+        return steps.append(route)
+    if says == 'blocked':
+        return route.abort()
+    answer = {'yes': 'code=' + 'c' * 32, 'no': 'error=login_required', 'other': 'error=server_error', 'strange': 'error=login_required&state=x'}[says]
+    return route.fulfill(status=200, content_type='text/html', body='<script>location.replace("https://erp.example.com/mail-signed-in?%s&state="+'
+                         'new URLSearchParams(location.search).get("state"))</script><img src="https://sso.example.com/never">' % answer)
+
+
 BROWSER = "Object.defineProperty(document,'hidden',{get:()=>window.AWAY===true});"
 
 
@@ -348,6 +364,7 @@ class InABrowser(unittest.TestCase):
         page.on('pageerror', lambda e: self.errors.append(str(e)))
         page.clock.install()
 
+        steps = []
         page.waiting = set()    # asked and not answered yet, but for those a test holds back
         page.on('request', lambda r: page.waiting.add(r) if '/api/' in r.url or '//127.0.0.1' in r.url else None)
         for over in ('requestfinished', 'requestfailed'):
@@ -399,6 +416,12 @@ class InABrowser(unittest.TestCase):
                 return send({'message': {'items': []}})
             if 'inbox.js' in url:
                 return route.fulfill(status=200, content_type='text/javascript; charset=utf-8', body=INBOX)
+            if '//sso.example.com/' in url:
+                return silent(route, getattr(self, 'sso', 'yes'), steps)
+            if '//erp.example.com/mail-signed-in' in url:
+                while steps:
+                    steps.pop().abort()
+                return route.fulfill(status=200, content_type='text/html; charset=utf-8', body=ANSWER_PAGE)
             if 'erp.example.com/place_holder' in url:
                 return route.fulfill(status=200, content_type='text/html; charset=utf-8', body=whole)
             if '/assets/' in url or url.endswith('.svg'):

@@ -729,6 +729,33 @@ no script; it is given no way back to the Desk. A key or a click there is done t
 and when the thin client closes it, that is cancel. A quick press opens none. While a helper sees the screen it is not used. Code: `layThin`, `smallDraw`; test: `SmallWindow` in
 `tests/test_desk_over_web.py`, with a stand-in for the thin client.
 
+## When a new sign-in is needed (P198, 29 December 2026)
+
+Mail, Chat, Drive and the documents rely on the sign-in service's session. The business system has a session of its own, which can go on after that one.
+
+**Workflow:**
+1. The person opens Mail, Chat, Drive or the documents. The Desk asks the sign-in service silently and opens it. Nothing is seen of the question.
+2. Nobody is signed in there any more: the application is not opened. The bar at the bottom says "Your sign-in expired while this page was idle. Copy any
+   unsaved text, then reload to continue." The business system and what is already open stay as they are.
+3. **Reload** leads through the sign-in and back to the application that was wanted.
+
+**Logic:**
+- Asked before one of the four is opened, and when the person comes back to one; not again for ten minutes after a yes. No clock asks.
+- Only `login_required` counts as signed out. No network, no answer in four seconds or any other error: the application opens as always, no bar.
+- Mail and Chat, loaded behind the others for their numbers, wait for the same answer; nobody is told there.
+- An application that is open comes to the front also with the bar shown.
+- Mail says it too, when its own attempt gets `login_required` while it is in front.
+- A file's own window (`own_window=1`) does not ask.
+
+**Code:** `www/place_holder.html` (`askSignIn`, `heldBySignIn`, `signedOut`), `public/session.js` (the bar, `__cloudSignedOut`). The question is the sign-in
+service's ordinary address with `prompt=none`, a state, a nonce and a PKCE challenge nobody has the word for, in a hidden frame. It comes back to
+`/mail-signed-in` on the Desk's own address (client `office-mail`, already registered for the phone app); that page keeps the state, the error and whether there
+was a code, never the code. Only the Desk's own address can read it or show it in a frame (`portal/sso.py`, `frame-ancestors 'self'`). The nonce is not
+compared: it stands in a token, and the Desk never asks for one.
+
+**Settings:** none. **Setup:** nothing beside the return address of the phone app's mail sign-in; without it the Desk gets no answer and opens
+everything as before. **Tests:** `tests/test_desk_sign_in_ended.py`.
+
 ## The Desk's keys, the menu, the command box and links (P198, third build)
 
 **State:** built 25 December 2026, not released. Tried with real key presses in a headless browser; not on a thin client. The Windows

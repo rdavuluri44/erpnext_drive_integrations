@@ -1909,9 +1909,11 @@ clean upload 200, the EICAR test file 400).
   (`web`, mount `chat_web_1`). No file of Element's is replaced. The module reads Element's own objects that
   Element publishes for debugging (`window.mxMatrixClientPeg`, `mxSettingsStore`, `mxDispatcher`), Element's
   class names (`mx_SpacePanel`, `mx_LeftPanel_roomListContainer` and the others in the module's style), Element's
-  Ctrl+K shortcut for its search window, the settings `baseFontSizeV2`, `theme` and
+  Ctrl+K shortcut for its search window, the message box's paperclip (`.mx_MessageComposer button[aria-label="Attachment"]`), the settings `baseFontSizeV2`, `theme` and
   `use_system_theme`, and the translation keys `composer|placeholder`, `composer|placeholder_reply`,
   `composer|placeholder_thread`.
+- **Ctrl+Shift+U (P198):** Element 1.12.36 lists this key as "Upload a file" and sends `upload_file`, but nothing in it listens. The module presses the
+  paperclip. **Upgrade: re-check** the key; **silent** if the button's name changes. Retire once Element's key works.
 - **The Desk's tabs (P369):** the module shows one project or one room and tells the Desk the projects, rooms and unread counts. It goes to a room by Element's own
   address (`#/room/…`) and leaves drafts and a running call to Element. Element folds the left pane while a call is open and unfolds it afterwards. **Upgrade: re-check** with
   `integrations/chat/tabs-test/trial.py` (passed on 1.12.36 and 1.12.38 on 28 December 2026, with a stand-in chat server).
@@ -2901,6 +2903,9 @@ re-checked on the test site from main before that release, and again for the fin
   **Upgrade: re-check** both views and the text editor answer. **Silent** if either id changes.
   Test: `tests/test_desk_signout.py` (static).
 
+- **Theirs, left as it is (seen on 29 December 2026):** after cutting and pasting, ownCloud Web 12.5.0 says "2 items were copied successfully", although they were
+  moved. Its `useFileActionsPaste.ts` empties the clipboard before the work is done and then takes the kind of transfer from it; the same on its main branch.
+  Not reported upstream yet.
 - **Inside the Desk (P111, P115; made against ownCloud Web 12.5.0):** a second block of the same
   script, which does nothing when Drive is not inside the Desk. It flattens `#web-content-header`
   (the blue band) to no height and makes it invisible, except in the editors (P138: not drawn at all, it took
@@ -3953,6 +3958,11 @@ Made against: commit `c843a4a` (1.22.1, re-applied 2 December 2026, P163), `inte
   (same with 1.21.2 and 1.22.1). Relies on a hidden frame reporting `innerWidth` 0 and on the Desk reloading it when shown (`wake` in
   `place_holder.html`).
   **Upgrade: re-apply**; **re-check**: open the Desk, wait 5 s, reload, wait 20 s, open Mail: signed in by itself.
+- **The sign-in stays in Mail's frame (P198, 29 December 2026; made against 1.22.1, authentik 2026.8.7):** the page's own attempt goes to the sign-in service in its frame, with
+  `prompt=none`; before, the Desk took the whole window there and lost what was open in it. The callback page leads `login_required` (and its three
+  relatives) back to the sign-in page and tells the Desk. In a frame the button goes to the Desk, which takes the whole window. Files: `lib/cloud-frame-sign-in.ts`,
+  the login page, `auth/callback`. Relies on authentik answering `prompt=none` with a redirect, never a page. **Upgrade (also authentik's): re-check** that
+  the first opening of Mail leaves the Desk's page as it is. Test: `tests/test_desk_sign_in_ended.py`.
 - **How:** `integrations/mail/overlay/`, applied by `tools/prepare_mail.py`, which also
   packs the matching source for the AGPL (readable for the web server whatever the umask of the build).
 - **Upgrade:** **re-apply** by a three-way merge of each file against the new commit:
@@ -4089,6 +4099,14 @@ Made against: commit `c843a4a` (1.22.1, re-applied 2 December 2026, P163), `inte
 - **Relies on:** `openMailLink` for folder links, `confirmLeave`, `usePinnedPerSession`, `refreshSession`, `startSecondaryAccountPoll`, `buildMailboxTree`; on Stalwart naming a group as a `group` principal.
 - **Upgrade:** **re-apply**; the build stops when a snippet changed. **Re-check** on the test site: switch, a half-written mail, a mailbox given and taken away, one open for an emergency (no tab).
 - **Tests:** `tests/test_webmail_mailbox_tabs.py` (the rules and the added method run in Node.js).
+
+### WEBMAIL-9 "Reply all" names nobody twice (P198; made against 1.22.1)
+
+- **What and why:** a sender who stands among the recipients too was there twice, and a "Reply all" to one's own mail kept one's own address. Now everybody
+  stands there once, in To before Cc, and the person who writes not at all, unless nobody else is there. "Reply" is as upstream made it.
+- **How:** three replacements in `lib/reply-recipients.ts` (`source-patches.json`).
+- **Upgrade:** **re-apply**; the build stops when a snippet changed. Retire once upstream removes doubles. Not reported upstream yet.
+- **Tests:** `tests/test_webmail_reply_all.py` (runs in Node.js).
 
 ## Paperless-ngx (documents)
 

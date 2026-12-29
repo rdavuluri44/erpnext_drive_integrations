@@ -188,6 +188,9 @@ module). The ERP's bot `@erp` keeps the spaces and rooms in step with the sites 
 - **Chat has no administrator** and no route to Synapse's admin interface; `tests/test_content_privacy_setup.py` fails when one appears. A changed chat name is told to
   the owner ([content privacy](content-privacy.md)).
 
+- **Ctrl+Shift+U** opens the file window of the paperclip (P198, 29 December 2026): only in an open room where the person may write. Our module does it;
+  the chat screen names the key but does nothing.
+
 ## 5. In the code
 
 | Part | Where |

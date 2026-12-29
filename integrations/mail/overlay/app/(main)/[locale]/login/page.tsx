@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { useAuthStore, consumeSignedOut, SESSION_EXPIRED_DRAFTS_UNSAVED_KEY } from "@/stores/auth-store";
+import { inFrame, silentSignIn } from "@/lib/cloud-frame-sign-in";
 import { claimAutoSsoAttempt } from "@/lib/auto-sso-guards";
 import { consumeLost } from "@/lib/offline/lost";
 import { consumeWipeNote, onRefusedLoginsChanged, refusedWaits, type RefusedWait, type WipeNote } from "@/lib/devices/wipe-state";
@@ -848,7 +849,7 @@ function LoginPageContent() {
     setFrameShown(!inDesk || window.innerWidth > 0);
   }, []);
 
-  const startServerSideSso = useCallback(async () => {
+  const startServerSideSso = useCallback(async (byItself = false) => {
     // The device's OS policy, as for a password: nothing starts towards a refused server.
     if (serverUrl && !jmapServerAllowedByDesktopPolicy(serverUrl, desktopPolicy)) {
       setDesktopPolicyNotice(tDesktopPolicy("server_refused"));
@@ -903,6 +904,14 @@ function LoginPageContent() {
       // Navigate to the authorize URL
       const isIframe = (() => { try { return window.self !== window.top; } catch { return true; } })();
       if (isIframe) {
+        // Ours (P198): the page's own attempt stays in this frame, so the Desk and what is open in it stay as they are.
+        // prompt=none: the sign-in service answers at once or says that somebody has to sign in; it never has to show
+        // a page, which it refuses in a frame. Only a press on the button takes the whole window.
+        const silent = byItself ? silentSignIn(authorize_url) : null;
+        if (silent) {
+          window.location.href = silent;
+          return;
+        }
         sessionStorage.setItem('cloud_return_portal', '1');
         window.parent.postMessage({source:'cloud-auth',type:'authorize',url:authorize_url}, 'https://erp.example.com');
         return;
@@ -947,7 +956,7 @@ function LoginPageContent() {
     if (!claimAutoSsoAttempt()) return;
 
     autoSsoTriggered.current = true;
-    startServerSideSso();
+    startServerSideSso(true);
   }, [autoSsoEnabled, oauthOnly, oauthDiscoveryDone, oauthMetadata, passwordFallbackMode, ssoError, isAddAccountMode, isAuthenticated, jmapServers.length, startServerSideSso, frameShown]);
 
   // Lite on Stalwart: a link that names the account (?login_hint=) and an
@@ -1211,7 +1220,9 @@ function LoginPageContent() {
     // mobile app couldn't read them. Route through the server-side SSO
     // path instead, which has the mobile-aware /api/auth/sso/complete
     // branch.
-    if (isMobileHandoff) {
+    // Ours (P198): in the Desk too, a press goes to the Desk, which opens the sign-in in the whole window. This page's own
+    // frame would only show the browser's "refused to connect".
+    if (isMobileHandoff || (inFrame() && !isAddAccountMode)) {
       await startServerSideSso();
       return;
     }

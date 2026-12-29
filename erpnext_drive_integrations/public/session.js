@@ -298,7 +298,9 @@ function deskPaint(css){try{if(!deskSheet){deskSheet=new CSSStyleSheet({media:'s
     frame.src = probeUrl + '?renew=' + Date.now();
     document.body.append(frame);
   });
-  const hideNotice = () => { notice?.remove(); notice = null; };
+  // The Desk shows the same bar when Mail, Chat, Drive or the DMS need a new sign-in (www/place_holder.html, askSignIn).
+  let proxyOut = false, signInAgain = null;
+  const hideNotice = () => { if (proxyOut || signInAgain) return; notice?.remove(); notice = null; };
   const showNotice = () => {
     if (notice) return;
     notice = document.createElement('div');
@@ -309,10 +311,11 @@ function deskPaint(css){try{if(!deskSheet){deskSheet=new CSSStyleSheet({media:'s
     const button = document.createElement('button');
     button.type = 'button'; button.textContent = 'Reload';
     button.style.cssText = 'flex:none;padding:4px 12px;border:0;border-radius:6px;background:#fff;color:#1f2937;font:inherit;font-weight:600;cursor:pointer';
-    button.onclick = () => location.reload();
+    button.onclick = () => { if (signInAgain) signInAgain(); else location.reload(); };
     notice.append(text, button);
     document.body.append(notice);
   };
+  window.__cloudSignedOut = (out, again) => { signInAgain = out ? again : null; if (out) showNotice(); else hideNotice(); };
   const reconnectRealtime = () => {
     try { const s = window.frappe?.realtime?.socket; if (s && !s.connected) s.connect(); } catch (_) {}
   };
@@ -323,9 +326,10 @@ function deskPaint(css){try{if(!deskSheet){deskSheet=new CSSStyleSheet({media:'s
     try {
       // Valid session: still restore realtime, which gives up after three
       // failed retries (for example while the network was down during sleep).
-      if (!(await proxyExpired())) { hideNotice(); reconnectRealtime(); return; }
+      if (!(await proxyExpired())) { proxyOut = false; hideNotice(); reconnectRealtime(); return; }
       await renew();
-      if (await proxyExpired()) showNotice(); else { hideNotice(); reconnectRealtime(); }
+      proxyOut = await proxyExpired();
+      if (proxyOut) showNotice(); else { hideNotice(); reconnectRealtime(); }
     } catch (_) { /* Offline or timed out: leave the page alone; retry on the next resume. */ }
     finally { proxyBusy = false; }
   };

@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { useAuthStore } from "@/stores/auth-store";
 import { apiFetch, getPathPrefix, toRouterPath } from "@/lib/browser-navigation";
+import { needsPerson } from "@/lib/cloud-frame-sign-in";
 import { buildSettingsPath } from "@/lib/deep-links";
 import { LITE_OAUTH_AVAILABLE, getLiteOAuthRedirectUri } from "@/lib/auth/lite-oauth";
 import { IS_LITE } from "@/lib/lite";
@@ -65,6 +66,15 @@ function OAuthCallbackInner() {
     // 4.1.2, RFC 9207); an address that repeats one is not taken.
     if (["code", "state", "iss"].some((name) => searchParams.getAll(name).length > 1)) {
       setError("token_exchange_failed");
+      return;
+    }
+
+    // Ours (P198): the attempt this frame made by itself, and nobody is signed in at the sign-in service: back to the
+    // sign-in page with its button. Its loop guard (30 seconds) keeps it from trying again at once. The Desk is told: it shows
+    // its bar ("Your sign-in expired ...") when Mail is in front.
+    if (needsPerson(errorParam)) {
+      window.parent.postMessage({ source: 'cloud-auth', type: 'login_required' }, 'https://erp.example.com');
+      router.replace(toRouterPath(`${getPathPrefix(params.locale as string)}/${params.locale}/login`));
       return;
     }
 
