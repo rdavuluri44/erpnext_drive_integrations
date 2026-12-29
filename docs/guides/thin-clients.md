@@ -6853,7 +6853,9 @@ own window and need nothing of ours (a notification question was seen working in
   there, with the keyboard. On the Desk's workspace (the Desk's and the Web app's dialogs) the box starts below the
   Desk's top row, as the Web window does: a Desk dialog left open while the Web app is in front shows nothing over
   the top row, and is in front again with the keyboard when the person goes back to the Desk (case 7 of the review
-  of 29 December 2026). Guest's box is its workspace. The dialog is placed once more half a second later. One that
+  of 29 December 2026). Guest's box starts below End (`tcwindow.END_HEIGHT`, 40 pixels at display scale 1, times the
+  browsers' display scale from the kiosk's flags), across the whole width: a click on the dialog's corner never lands
+  on End (review of the End branch, 29 December 2026). The dialog is placed once more half a second later. One that
   grew past its box or was dragged out of it is put back only at the next time it, or a window of its program, gets
   the keyboard, and when the Web app is shown (GTK's chooser asks for 822 pixels again on an 800-pixel screen when it
   gets the keyboard back); not while it is being dragged.

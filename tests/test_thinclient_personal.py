@@ -708,6 +708,72 @@ class PersonalSessions(CtlCase):
         self.ctl.tick()
         self.assert_wiped('short-session')
 
+    def test_the_planned_end_counts_on_a_clock_nobody_can_set(self):
+        # Review of a6c7cf359 (SHOULD 4): the PC's own date and time do not move the end; it counts from the server's
+        # "now" in the same answer, on the steady clock.
+        steady = Clock()
+        steady.now = 50
+        self.ctl.steady = steady
+        server_now = self.clock.now - 1000                               # the PC's clock is 1000 seconds ahead
+        self.personal(ends_at=server_now + 900, end_reason='restricted-hours', warn_seconds=300, now=server_now)
+        self.assertEqual(self.ctl.status()['personal']['left'], 900)
+        self.clock.now += 5000                                           # someone sets the PC's clock forward
+        self.ctl.tick()
+        self.assertIsNotNone(self.ctl.personal)
+        self.assertEqual(self.ctl.status()['personal']['left'], 900)
+        steady.now += 600
+        self.ctl.tick()
+        self.assertEqual(end_mod.label(self.ctl.status()['personal']), 'End (5 min)')
+        self.clock.now -= 9000                                           # and back
+        steady.now += 299
+        self.ctl.tick()
+        self.assertIsNotNone(self.ctl.personal)
+        steady.now += 1
+        self.ctl.tick()
+        self.assert_wiped('restricted-hours')
+
+    def test_an_answer_without_the_servers_time_counts_on_the_pcs_clock(self):
+        self.personal(ends_at=self.clock.now + 120, end_reason='short-session', warn_seconds=60)
+        self.assertEqual(self.ctl.status()['personal']['left'], 120)
+        self.clock.now += 120
+        self.ctl.tick()
+        self.assert_wiped('short-session')
+
+    def test_status_and_end_are_answered_while_the_company_server_is_slow(self):
+        # Review of a6c7cf359 (MUST 1): sending the log waits for the server outside the service's lock, so End's
+        # status and its press are answered meanwhile (before, End heard nothing for 10 seconds and went away).
+        self.personal()
+        self.ctl.spawn = lambda call: threading.Thread(target=call, daemon=True).start()     # as in the service
+        entered, release = threading.Event(), threading.Event()
+
+        def slow(event):
+            entered.set()
+            release.wait(5)
+            return 'retry', None
+        self.ctl.post = slow
+        self.log.beat(SID)
+        sender = threading.Thread(target=ctl_mod.Ctl.send, args=(self.ctl,), kwargs={'force': True}, daemon=True)
+        sender.start()
+        self.assertTrue(entered.wait(2))
+        answers = []
+        asker = threading.Thread(target=lambda: answers.append(self.ctl.dispatch(1000, {'verb': 'status'})),
+                                 daemon=True)
+        asker.start()
+        asker.join(1)
+        self.assertEqual(len(answers), 1, 'the status waited for the company server')
+        self.assertIsNotNone(answers[0]['personal'])
+        ender = threading.Thread(target=lambda: answers.append(self.ctl.dispatch(1000, {'verb': 'personal-end'})),
+                                 daemon=True)
+        ender.start()
+        ender.join(1)
+        self.assertEqual(answers[-1], {'ended': True})
+        release.set()
+        sender.join(5)
+        self.assertFalse(sender.is_alive())
+        self.assertIsNone(self.ctl.personal)
+        self.assertTrue(self.log.stuck)                                  # tried again later, nothing lost
+        self.assertEqual([e['kind'] for e in self.log.queue][:1], ['beat'])
+
     def test_the_plan_from_an_answer(self):
         self.assertEqual(tcpersonal.plan({'ends_at': 50}), (50, 'restricted-hours', 300))
         self.assertEqual(tcpersonal.plan({'ends_at': 50, 'end_reason': 'short-session'}), (50, 'short-session', 60))
@@ -1022,6 +1088,7 @@ class End(unittest.TestCase):
         self.assertEqual(end_mod.size(30, 1.25), (130, 50))
         self.assertEqual(end_mod.size(30, 1.5), (156, 60))
         self.assertEqual(end_mod.size(100, 1.0), (128, 40))          # longer words: wider, never cut
+        self.assertEqual(end_mod.HEIGHT, tcwindow.END_HEIGHT)         # Guest's dialogs stand below it
         self.assertEqual(end_mod.scale_of({'scale': 1.25}), 1.25)
         for odd in (None, {}, {'scale': 'x'}, {'scale': True}, {'scale': 9}):
             self.assertEqual(end_mod.scale_of(odd), 1.0)
@@ -1033,7 +1100,7 @@ class End(unittest.TestCase):
         self.assertIn("struct.pack('=I', 0)))                   # keyboard: never", source)
         self.assertIn("text = None if screen_locked() else label(state)", source)
         self.assertIn("elif what == 'press' and", source)           # on the press, not the release
-        self.assertIn("call('personal-end')", source)
+        self.assertIn("'personal-end'", source)
 
     @unittest.skipUnless(hasattr(socket, 'AF_UNIX') and os.name == 'posix', 'needs Unix sockets')
     def test_it_asks_thinclient_profile_ctl_and_never_waits_long(self):
@@ -1057,13 +1124,33 @@ class End(unittest.TestCase):
         try:
             self.assertEqual(end_mod.call('status', path), {'ok': True, 'personal': {'warning': False}})
             started = time.monotonic()
-            self.assertEqual(end_mod.call('personal-end', path, timeout=0.2), {})
+            self.assertIsNone(end_mod.call('status', path, timeout=0.2))           # never answers: no answer
             self.assertLess(time.monotonic() - started, 0.5)
             thread.join(2)
-            self.assertEqual(heard, ['status', 'personal-end'])
-            self.assertEqual(end_mod.call('status', os.path.join(TMP.name, 'none.sock')), {})
+            self.assertEqual(heard, ['status', 'status'])
+            self.assertIsNone(end_mod.call('status', os.path.join(TMP.name, 'none.sock')))
         finally:
             server.close()
+
+    def test_no_answer_is_not_no_session(self):
+        # Review of a6c7cf359 (MUST 1): a status that does not come keeps End as it was, its countdown going on.
+        clock = Clock()
+        heard = end_mod.Heard(clock)
+        self.assertIsNone(end_mod.label(heard.now()))
+        heard.answer({'ok': True, 'personal': {'warning': False, 'left': None}})
+        heard.answer(None)
+        self.assertEqual(end_mod.label(heard.now()), 'End')
+        heard.answer({'ok': True, 'personal': {'warning': True, 'left': 300}})
+        clock.now += 130
+        heard.answer(None)                                   # thinclient-profile-ctl busy: End stays, counting on
+        self.assertEqual(end_mod.label(heard.now()), 'End (3 min)')
+        clock.now += 1000
+        self.assertEqual(heard.now()['left'], 0)
+        heard.answer({'ok': True, 'personal': None})         # the answer "no session": End goes
+        self.assertIsNone(end_mod.label(heard.now()))
+        source = (LIB / 'tcpersonal-end').read_text(encoding='utf-8')
+        self.assertIn("threading.Thread(target=asker", source)                       # beside the drawing
+        self.assertIn("threading.Thread(target=call, args=('personal-end',)", source)
 
     def test_the_words_are_drawn(self):
         try:
@@ -1135,7 +1222,8 @@ class Definitions(unittest.TestCase):
         for line in ('User=tcpersonal', 'ProtectHome=tmpfs', 'ProtectSystem=strict', 'NoNewPrivileges=yes',
                      'BindPaths=/run/thinclient-personal/session/home:/home/tcpersonal',
                      'BindReadOnlyPaths=/run/thinclient-personal/session/policy:/etc/chromium/policies/managed',
-                     'DeviceAllow=char-drm rw', 'KillMode=control-group'):
+                     'DeviceAllow=char-drm rw', 'KillMode=control-group',
+                     'StandardOutput=null', 'StandardError=null'):     # nothing of the browser's in the journal
             self.assertIn(line, unit.splitlines())
         for hidden in ('/run/thinclient ', '/run/thinclient-web', '/etc/thinclient ', '/run/thinclient-data',
                        '/run/thinclient-vault', '/etc/chromium/native-messaging-hosts', 'io.systemd.Resolve'):

@@ -104,7 +104,7 @@ texts agreed with the owner on 28 December 2026, word for word); the internal na
 | Many tabs | the tabs get narrower; never under End | |
 | A page opens a sign-in or payment window, or a link opens in a new window | a new tab in the same window, still linked to the page that opened it | finish there; it may close itself |
 | A website asks for full screen | nothing happens (refused, as since 13 December 2026) | |
-| A site's upload button, Save as | the file chooser over the browser, in the middle, End above it | pick a file or Cancel; a click on the browser behind brings the chooser back in front |
+| A site's upload button, Save as | the file chooser over the browser, in the middle, below End | pick a file or Cancel; a click on the browser behind brings the chooser back in front |
 | The screen is locked | the lock screen; End is not shown over it | unlock |
 
 How it holds:
@@ -113,7 +113,9 @@ How it holds:
   and started again whenever it ends) drawing a layer surface at the screen's top right corner. It is drawn and pressed
   while the browser hangs (tried with every browser process stopped, 28 December 2026). It asks
   `thinclient-profile-ctl` for `personal-end`, the kiosk user's right the bar had; the personal browser gets no new
-  right.
+  right. It asks for the status every second beside its drawing; an answer that does not come is no answer, not "no
+  session": End stays as it was, its countdown going on by itself, and goes only on the answer that no session runs
+  (review of 29 December 2026: End must not go away while the company's server is slow).
 - **No page can cover it or take its press:** the personal browser's own Wayland socket has no layer shell, and its
   full screen stays refused (the policy `FullscreenAllowed` false and `tcwindow`), so End always lies over the
   browser's own tab row, which no page can draw on. A page can draw a red box inside its own area, never in that row.
@@ -130,7 +132,8 @@ How it holds:
   over its buttons too; closing it shows the first again.
 - **Dialogs:** a dialog window (the file chooser, Save as) floats over the browser, centred, with the keyboard, and
   comes back in front when the browser behind it is clicked (guide [thin clients](thin-clients.md), "Dialog windows
-  stay above their window"). End stays above it.
+  stay above their window"). It stands below End (its box starts End's height down, at the browser's display scale),
+  so a click on the dialog's corner or its close button never lands on End.
 - **The lock screen lies above End:** End is on sway's "top" layer and the lock window is full screen on every monitor
   (drawn above that layer); while the screen is locked End is taken away as well.
 
@@ -228,7 +231,10 @@ Machine settings in the signed thin-client settings (operator):
   the helper's `/choose?profile=work&late=1`; the helper opens the Desk even when `thinclient-profile-ctl` is down.
 - `thinclient-profile-ctl` (root): the offer, the choice, the session log, the personal session, its planned end and
   warning (`tcpersonal.plan`: the ERP's `ends_at`, `end_reason` and `warn_seconds`, kept within 30 to 600 seconds),
-  and its wipe.
+  and its wipe. The planned end counts on the steady clock from the server's `now` in the same answer, so setting the
+  PC's date or time does not move it (an ERP without `now`: the PC's clock). Sending the log waits for the ERP outside
+  the service's lock: `status` and `personal-end` (End) are answered while the company's server is slow (review of
+  29 December 2026).
 - `tcsession.py`: the queue. Events wait on TC_DATA (memory when there is none) until the ERP answers; a session id
   makes a resend harmless; sessions left open are ended as `unknown` at the next start.
 - `tcpersonal.py`, `thinclient-personal-dns`, `thinclient-personal.service`: the firewall rule (lookups to the DNS
@@ -241,8 +247,9 @@ Machine settings in the signed thin-client settings (operator):
   agreed 28 December 2026, word for word): `not-offered` says "Guest is closed at this hour." when the offer went at its
   `until`, otherwise "Guest is off on this computer." (the ERP offers none: the site's switch off, or restricted hours
   without short sessions; the thin client cannot tell which); `not-allowed` says "Guest is not open to you. Ask your
-  administrator." (the ERP's policy says `allowed: false`: the role removed or the site switched off). The Desk shows
-  them after its own words ("Personal could not start: ", ERP side, `www/place_holder.html`).
+  administrator." (the ERP's policy says `allowed: false`: the role removed or the site switched off). The person
+  sees the text alone, as agreed. Open on the ERP side: the Desk's page (`www/place_holder.html`) still puts its own
+  words in front of it; that prefix goes in the ERP's change, not here.
 
 **The block list:** StevenBlack/hosts at a pinned release (`integrations/thinclient/blocklist-lock.json`), only its
 sources whose licence allows commercial use (MIT, CC BY 4.0, CC BY-SA 4.0), each file checked by SHA-256 at the build.

@@ -17,7 +17,10 @@ the three buttons are never seen or reached. In the minutes before a planned end
 - **The lock screen lies above it:** the lock window is full screen on every monitor ("fullscreen enable global"),
   which sway draws above the top layer; and while the screen is locked (tclock) the surface is taken away anyway.
 - **When:** while a personal session runs (thinclient-profile-ctl's status, asked every second), and the screen is
-  not locked.
+  not locked. A status that does not come (thinclient-profile-ctl busy or hanging) is no answer, not "no session":
+  End keeps what it last heard, its countdown going on by itself (review of a6c7cf359, 29 December 2026: End must not
+  go away exactly when the company's server is slow). The asking and the press's request run beside the drawing, so
+  End is drawn and hears presses while they wait.
 - **The press:** End acts on the press of the button, not its release (the trial of 28 December 2026: sway's first
   press on a new surface arranged the screen again and the release was lost). It asks thinclient-profile-ctl for
   "personal-end" on its socket, as the bar did: the kiosk user's right of P236, nothing new for the personal browser.
@@ -33,6 +36,7 @@ import select
 import socket
 import struct
 import sys
+import threading
 import time
 
 sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
@@ -111,8 +115,8 @@ def text_width(font, text, scale):
 # ---------- thinclient-profile-ctl ----------
 
 def call(verb, path=None, timeout=ASK_TIMEOUT):
-    """One request to thinclient-profile-ctl (tcweb's header protocol), never waiting long: End keeps drawing and
-    hearing presses whatever happens elsewhere. {} when it does not answer."""
+    """One request to thinclient-profile-ctl (tcweb's header protocol), never waiting long. Its answer, or None when
+    it does not answer (not running, busy beyond the timeout, or a refusal)."""
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     sock.settimeout(timeout)
     try:
@@ -120,11 +124,41 @@ def call(verb, path=None, timeout=ASK_TIMEOUT):
         tcweb.send_header(sock, {'verb': verb, 'args': {}, 'size': 0})
         with sock.makefile('rb') as stream:
             answer = tcweb.read_header(stream)
-        return answer if answer.get('ok') else {}
+        return answer if answer.get('ok') else None
     except (OSError, tcweb.CtlError):
-        return {}
+        return None
     finally:
         sock.close()
+
+
+class Heard:
+    """What End last heard of the personal session (pure; the clock is a steady one)."""
+
+    def __init__(self, clock=time.monotonic):
+        self.clock, self.state, self.at = clock, None, clock()
+
+    def answer(self, answer):
+        """A status answer, or None for no answer: no answer keeps the last state (it is not "no session")."""
+        if answer is not None:
+            state = answer.get('personal')
+            self.state, self.at = (state if isinstance(state, dict) else None), self.clock()
+
+    def now(self):
+        """The state to show now: the last one heard, its seconds left counted on since."""
+        state = self.state
+        if isinstance(state, dict) and isinstance(state.get('left'), int) and not isinstance(state.get('left'), bool):
+            state = dict(state, left=max(0, state['left'] - int(self.clock() - self.at)))
+        return state
+
+
+def asker(heard, lock, path=None, every=ASK_SECONDS):
+    """Beside the drawing: the status every second, into `heard`."""
+    while True:
+        started = time.monotonic()
+        answer = call('status', path)
+        with lock:
+            heard.answer(answer)
+        time.sleep(max(0.0, every - (time.monotonic() - started)))
 
 
 def screen_locked():
@@ -350,6 +384,8 @@ def main():
     b = Button(sock)
     ui_scale = 1.0
     last_press = 0.0
+    heard, lock = Heard(), threading.Lock()
+    threading.Thread(target=asker, args=(heard, lock), daemon=True).start()
     try:
         b.start()
         while not b.synced:
@@ -362,8 +398,9 @@ def main():
         while True:
             now = time.monotonic()
             if now >= next_ask:
-                next_ask = now + ASK_SECONDS
-                state = call('status').get('personal')
+                next_ask = now + ASK_SECONDS / 4
+                with lock:
+                    state = heard.now()
                 text = None if screen_locked() else label(state)
                 if text is None:
                     b.hide()
@@ -380,8 +417,7 @@ def main():
                     elif what == 'press' and time.monotonic() - last_press >= PRESS_PAUSE:
                         last_press = time.monotonic()
                         log('End pressed')
-                        call('personal-end')
-                        next_ask = 0.0
+                        threading.Thread(target=call, args=('personal-end',), daemon=True).start()
     except (WireError, OSError) as exc:
         log(f'stopped: {exc if isinstance(exc, WireError) else type(exc).__name__}')
         return 3

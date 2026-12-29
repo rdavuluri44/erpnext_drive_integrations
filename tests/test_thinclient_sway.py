@@ -512,10 +512,26 @@ class Dialogs(unittest.TestCase):
         self.sway.watch(WEB_UID, KIOSK_UID, self.fake.stop, retry_seconds=0)
         commands = self.fake.commands()
         self.assertIn('[con_id=10] mark --add tc-dialog-10; [con_id=10] move container to workspace personal; '
-                      '[con_id=10] floating enable; [con_id=10] resize set width 1124 px height 800 px; '
-                      '[con_id=10] move position 78 px 0 px; [con_id=10] focus', commands)   # 822 high: made to fit
+                      '[con_id=10] floating enable; [con_id=10] resize set width 1124 px height 760 px; '
+                      '[con_id=10] move position 78 px 40 px; [con_id=10] focus', commands)   # below End, made to fit
         self.assertFalse([c for c in commands if '[con_id=10]' in c and ('layout tabbed' in c or 'floating disable' in c)])
         self.assertEqual(commands[-1], '[con_id=10] focus')       # the click behind it: the chooser keeps the keyboard
+
+    def test_a_guest_dialog_stands_below_end_at_the_browsers_scale(self):
+        # Review of a6c7cf359: End (40 px at scale 1, times the browser's scale) at the top right; at 1280 by 800 the
+        # chooser reached under it, and a click on the chooser's corner would have ended the session.
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        flags = Path(tmp.name) / 'browser-flags'
+        for words, top in (('', 40), ("--lang=en '--force-device-scale-factor=1.5'", 60),
+                           ('--force-device-scale-factor=1.25', 50), ('--force-device-scale-factor=9', 40)):
+            flags.write_text(words, encoding='utf-8')
+            with mock.patch.object(tcwindow, 'BROWSER_FLAGS', str(flags)):
+                self.assertEqual(tcwindow.browser_scale(), {40: 1.0, 60: 1.5, 50: 1.25}[top])
+                self.fake.answers[tcwindow.GET_WORKSPACES] = [
+                    {'name': 'personal', 'rect': {'x': 0, 'y': 0, 'width': 1280, 'height': 800}}]
+                self.assertEqual(self.sway._box('personal'), (0, top, 1280, 800 - top))
+        self.assertEqual(tcwindow.browser_scale(str(Path(tmp.name) / 'none')), 1.0)
 
     def test_recorded_web_file_chooser(self):
         self.sway.shown = True
@@ -569,12 +585,12 @@ class Dialogs(unittest.TestCase):
                               '[con_id=9] move position 0 px 272 px; [con_id=9] focus')
         self.assertTrue(self.sway.refuse_fullscreen({'id': 9, 'pid': DESK_PID, 'fullscreen_mode': 1},
                                                     WEB_UID, KIOSK_UID).startswith('[con_id=9] mark --add'))
-        # Guest's workspace is smaller than the screen (by its bar): its own size counts
+        # Guest's workspace's own size counts, less End's 40 pixels at its top
         self.fake.answers[tcwindow.GET_WORKSPACES].append(
             {'name': 'personal', 'output': 'Virtual-1', 'rect': {'x': 0, 'y': 25, 'width': 1280, 'height': 775}})
         self.sway.personal_uid = 1201
         self.sway.dialogs[10] = 44
-        self.assertIn('resize set width 600 px height 775 px',
+        self.assertIn('resize set width 600 px height 735 px',
                       self.sway.place({'id': 10, 'pid': 44, 'rect': {'width': 600, 'height': 800}}, WEB_UID, KIOSK_UID))
 
     def test_a_desk_dialog_never_stands_over_the_desks_top_row(self):

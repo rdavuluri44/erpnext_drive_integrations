@@ -32,8 +32,17 @@ discussion that led to a decision is not repeated here.
     opens a page's new window as a tab (`window.open` without its size words; the opener link stays) and moves stray
     windows' tabs into the first. A window it cannot move floats over the first, the whole screen, so End still covers
     its buttons. Sway's tabbed layout is gone, so there is no title row.
-  - **Dialogs** (the file chooser, Save as) float above the Guest window, under End: see "Dialog windows stay above
-    their window" below.
+  - **Dialogs** (the file chooser, Save as) float above the Guest window, below End (their box starts End's height
+    down; the review of 29 December 2026 found GTK's chooser reaching under End at 1280 x 800, where a click on its
+    close button would have ended the session): see "Dialog windows stay above their window" below.
+  - **End never goes away for a slow server** (review of 29 December 2026): `thinclient-profile-ctl` waits for the
+    company's server outside its lock, so `status` and `personal-end` are answered meanwhile; End reads a status that
+    does not come as no answer and keeps what it last heard, counting on. Before, sending the log held the lock for up
+    to 10 seconds and End, after 3 seconds without an answer, read "no session" and hid.
+  - **The planned end counts on a clock nobody can set:** from the server's `now` in the same answer (added to the
+    ERP's policy), on the steady clock; the PC's own date and time do not move it.
+  - **The personal browser's output goes nowhere** (`StandardOutput=null`, `StandardError=null`): nothing of it on the
+    stick's journal.
   - **The lock screen above End:** End is on the top layer, the lock window is full screen on every monitor, which
     sway draws above it; End is also taken away while the screen is locked.
 - **Alternatives set aside:** End inside the browser (an extension's toolbar button or page: hangs with the browser, a

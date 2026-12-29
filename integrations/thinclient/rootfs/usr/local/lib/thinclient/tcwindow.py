@@ -68,6 +68,11 @@ SWAYSOCK = os.environ.get('THINCLIENT_SWAYSOCK', '/run/thinclient-sway/ipc.sock'
 DESK = 'desk'               # the Desk's workspace (sway config)
 PERSONAL = 'personal'       # P236: the personal profile's own workspace (items 177-177c: End over its tab row)
 PERSONAL_USER = 'tcpersonal'
+# End over the personal browser's tab row (tcpersonal-end's HEIGHT at display scale 1, times the browser's scale): a
+# Guest dialog stands below it, so a click on the dialog's corner never lands on End (review of a6c7cf359, 29 December
+# 2026: at 1280 by 800 GTK's file chooser reached under End and its close button would have ended the session).
+END_HEIGHT = 40
+BROWSER_FLAGS = os.environ.get('THINCLIENT_BROWSER_FLAGS', '/etc/thinclient/browser-flags')
 DIALOG_TYPES = ('dialog', 'utility', 'toolbar', 'splash')     # X11 window types sway floats too
 OWN_APP_IDS = ('chrome-', 'thinclient-')    # the names Chromium gives its own windows: an app window, its --class
 DIALOG_MARK = 'tc-dialog-'  # sway's mark on a dialog window (with its id: a mark names one window only), so a
@@ -338,6 +343,25 @@ def wayland_display(runtime):
         if not path.endswith('.lock') and os.path.exists(path + '.lock'):
             return path
     return None
+
+
+def browser_scale(path=None):
+    """The browsers' display scale (--force-device-scale-factor in the kiosk's flags, which the personal browser uses
+    too); 1.0 when there is none."""
+    try:
+        with open(path or BROWSER_FLAGS, encoding='utf-8') as handle:
+            words = handle.read().split()
+    except OSError:
+        return 1.0
+    for w in words:
+        w = w.strip("'")
+        if w.startswith('--force-device-scale-factor='):
+            try:
+                scale = float(w.split('=', 1)[1])
+            except ValueError:
+                return 1.0
+            return scale if 0.5 <= scale <= 3.0 else 1.0
+    return 1.0
 
 
 def user_uid(name):
@@ -1023,11 +1047,15 @@ class Sway(Compositor):
         """Where a dialog of that workspace may stand, relative to the workspace: (x, y, width, height) in sway's pixels,
         or None. On the Desk's workspace (the Desk's and the Web app's dialogs) below the Desk's top row, as the Web
         window is (area): a Desk dialog left open while the Web app is in front never shows a strip over the top row
-        (the reviewer of a0569f91b, case 7, 29 December 2026). Elsewhere (Guest) the workspace itself."""
+        (the reviewer of a0569f91b, case 7, 29 December 2026). On Guest's workspace below End (END_HEIGHT at the
+        browser's display scale), across the whole width."""
         room = self._room(name)
         if room is None:
             return None
         width, height = room
+        if name == PERSONAL:
+            top = min(round(END_HEIGHT * browser_scale()), height - 1)
+            return 0, top, width, height - top
         area = self.area() if name == DESK else None
         if area is not None:
             top = min(area[0], height - 1)
@@ -1045,7 +1073,7 @@ class Sway(Compositor):
         return cmds + [f'{c} move position {x + (width - w) // 2} px {y + (height - h) // 2} px']
 
     def _room(self, name):
-        """A workspace's own size in sway's pixels (Guest's is smaller than the screen by its bar), or None."""
+        """A workspace's own size in sway's pixels, or None."""
         try:
             for ws in self._query(GET_WORKSPACES):
                 rect = ws.get('rect') or {}
