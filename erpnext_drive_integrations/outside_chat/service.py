@@ -461,6 +461,8 @@ def receive(update):
             _where(contact, ask=rules.command(update['text']) == 'department')
         else:
             _message(contact, update, values)
+            if update['content'] in rules.FILES and _once('file-told-' + contact.name, rules.FILE_TOLD_SECONDS):
+                send_text(contact, rules.FILE_NOT_TAKEN)
     _queue(contact.name)
     return {'ok': True}
 
