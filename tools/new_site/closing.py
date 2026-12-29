@@ -449,8 +449,10 @@ def tried(check, in_site):
     finally:
         for server in servers:
             server.terminate()
-    # The later steps count the administrators of this site: ours goes.
-    trial.run('frappe.db.delete("Has Role", {"parent": %r, "role": "System Manager"}); frappe.db.set_value("User", %r, "enabled", 0); out(1)' % (ADMIN, ADMIN))
+    # The later steps count the administrators of this site: ours goes, from the owner's record too.
+    left = trial.run('frappe.get_doc("User", %r).remove_roles("System Manager")\nfrom erpnext_drive_integrations.custom_hr import administrators, ownership\n'
+                     'out([administrators.holders(), ownership.read()["admins"]])' % ADMIN)
+    check('the administrator of this trial is gone again', ADMIN not in left[0] + left[1], left)
     errors = trial.run(f'out([[r.method, str(r.error)[-600:]] for r in frappe.get_all("Error Log", filters={{"creation": [">", {since!r}]}}, fields=["method", "error"], limit=0)])')
     for method, error in errors:
         print('    ERROR LOG', method, '|', error.strip()[-400:])
