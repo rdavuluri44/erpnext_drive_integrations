@@ -280,6 +280,40 @@ def page(check, mail, colleague):
           guest.headers.get('Location', ''), (guest.status_code, guest.headers.get('Location')))
 
 
+def file_cards(check, mail, colleague):
+    """A real picture and a real PDF, through the real picture maker in its own process, on the real tables."""
+    import io
+    from PIL import Image
+    made = {}
+    for name, form in (('Photo.jpg', 'JPEG'), ('Plan.pdf', 'PDF')):
+        out = io.BytesIO()
+        Image.new('RGB', (1200, 800), (30, 90, 160)).save(out, form)
+        made[name] = (out.getvalue(), *sent_inside(mail, name, out.getvalue()))
+
+    def ask(who, call, **values):
+        return who.ask('POST', 'cards.' + call, json=values)
+    ids = [f'mail:{ident}' for _, _, ident in made.values()] + [f'sent:{file}' for _, file, _ in made.values()]
+    status, said, text = ask(mail, 'cards', files=[*ids, 'mail:' + 'z' * 43, 'nothing'])
+    cards = (said or {}).get('cards') or []
+    check('file cards: the sender sees both files, in the mail and among the own ones', status == 200 and [
+        (c.get('may_open'), c.get('name'), c.get('kind'), c.get('show'), c.get('picture'), c.get('size')) for c in cards[:4]] == [
+        (True, name, kind, 'app', True, len(made[name][0])) for name, kind in (('Photo.jpg', 'picture'), ('Plan.pdf', 'pdf'))] * 2, (status, text[:300], cards[:4]))
+    check('file cards: the same content has one number', len({c.get('file') for c in cards[:4]}) == 2, [c.get('file') for c in cards[:4]])
+    check('file cards: an unknown id spoils nothing', [c.get('code') for c in cards[4:]] == ['link_not_found'] * 2, cards[4:])
+    for ident, name in zip(ids, made):
+        status, picture, text = ask(mail, 'picture', id=ident)
+        size = None
+        if status == 200 and isinstance(picture, bytes):
+            with Image.open(io.BytesIO(picture)) as found:
+                size = (found.format, max(found.size))
+        check(f'file cards: a small picture of {name}', size == ('JPEG', 256), (status, size, text[:300]))
+    status, said, text = ask(colleague, 'cards', files=ids[:1])
+    check('file cards: while the mail server does not answer, a colleague is told nothing of the file', status == 200 and said['cards'] == [
+        {'id': ids[0], 'may_open': False, 'code': 'mailbox_unknown', 'message': said['cards'][0]['message'], 'again': True}], (status, said, text[:300]))
+    status, said, text = ask(colleague, 'picture', id=ids[0])
+    check('file cards: nor is the picture that is already made shown', (status, said.get('code') if isinstance(said, dict) else said) == (503, 'mailbox_unknown'), (status, text[:300]))
+
+
 def tried(check, in_the_site):
     import MySQLdb
     import requests
@@ -306,7 +340,9 @@ def tried(check, in_the_site):
             errors = [row for row in in_the_site(STATE % fill)['errors'] if row[0] not in known]
             check('files in a mail: no error was written', not errors, errors[:4])
             quiet(check, Mail(http), lambda: in_the_site(ROWS % fill))
-            page(check, Mail(http), signed_in(COLLEAGUE, fill['password'])[1])
+            colleague = signed_in(COLLEAGUE, fill['password'])[1]
+            page(check, Mail(http), colleague)
+            file_cards(check, Mail(http), Mail(colleague))
         finally:
             root.execute('set global innodb_snapshot_isolation=ON')
             server.terminate()
