@@ -14,10 +14,10 @@ import struct
 import sys
 
 NONE = 3
-# read write close fstat lseek mmap mprotect munmap brk rt_sigaction rt_sigprocmask rt_sigreturn mremap madvise getpid gettid tgkill futex
+# read write close fstat lseek mmap mprotect munmap brk rt_sigaction rt_sigprocmask rt_sigreturn mremap madvise getpid gettid futex
 # sched_yield clock_gettime exit exit_group getrandom restart_syscall
-CALLS = {'x86_64': (0xC000003E, (0, 1, 3, 5, 8, 9, 10, 11, 12, 13, 14, 15, 25, 28, 39, 186, 234, 202, 24, 228, 60, 231, 318, 219)),
-         'aarch64': (0xC00000B7, (63, 64, 57, 80, 62, 222, 226, 215, 214, 134, 135, 139, 216, 233, 172, 178, 131, 98, 124, 113, 93, 94, 278, 128))}
+CALLS = {'x86_64': (0xC000003E, (0, 1, 3, 5, 8, 9, 10, 11, 12, 13, 14, 15, 25, 28, 39, 186, 202, 24, 228, 60, 231, 318, 219)),
+         'aarch64': (0xC00000B7, (63, 64, 57, 80, 62, 222, 226, 215, 214, 134, 135, 139, 216, 233, 172, 178, 98, 124, 113, 93, 94, 278, 128))}
 _LOAD, _EQUAL, _GIVE = 0x20, 0x15, 0x06
 _KILL, _REFUSE, _ALLOW = 0x80000000, 0x00050001, 0x7FFF0000        # the whole process; "not permitted"; yes
 

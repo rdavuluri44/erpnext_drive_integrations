@@ -124,8 +124,9 @@ def _sent(asked, user):
 
 
 def _chat(asked, user):
-    from erpnext_drive_integrations.file_links import inside
-    return inside.for_cards(asked, user, _Found, _drive)
+    """The files of chats are not joined yet. Whoever joins them asks for the right now, from the file's own room, and answers `no_access`
+    both for a file that is not there and for one of another room: the two must look the same."""
+    return dict.fromkeys(asked, 'chat_unavailable')
 
 
 _LOOK = {'mail': _links, 'sent': _sent, 'chat': _chat}
@@ -141,8 +142,8 @@ def _look(asked, user):
         else:
             out[whole] = 'link_not_found'
     for kind, idents in groups.items():
-        found = _LOOK[kind](list(idents), user)
-        out.update({whole: found.get(ident) or 'link_not_found' for ident, whole in idents.items()})
+        found, none = _LOOK[kind](list(idents), user), 'no_access' if kind == 'chat' else 'link_not_found'
+        out.update({whole: found.get(ident) or none for ident, whole in idents.items()})
     return out
 
 
@@ -233,7 +234,7 @@ def picture(id=None):  # noqa: A002 - the name the contract gives it
         frappe.db.commit()      # nothing of ours is written yet; a snapshot is not held while the file is fetched
         try:
             with pictures.place(user):
-                made, problem = _make(found, keep)
+                made, problem = _make(found, keep, values)
         except pictures.Busy:
             return _refused('busy', wait=pictures.WAIT)
     if problem:
@@ -241,16 +242,22 @@ def picture(id=None):  # noqa: A002 - the name the contract gives it
     return _jpeg(made) if made else _refused('no_picture')
 
 
-def _make(found, keep):
+def _make(found, keep, values):
     stream, problem = found.read()
     if problem:
         return None, problem
     with stream:
+        if stream.seek(0, 2) > values['card_picture_source_mb'] * service.MB:
+            return None, 'no_picture'       # "always the latest" may have grown
         stream.seek(0)
         head = stream.read(kinds.HEAD)
         word = kinds.remember(found.sha256, head) if not found.latest else kinds.family(head)
         try:
             made = pictures.make(stream) if word in pictures.KINDS else b''
+        except pictures.Stopped:
+            if keep:
+                pictures.leave(found.sha256)
+            return None, 'no_picture'
         except (RuntimeError, OSError) as error:
             quiet.log('File cards: the picture maker broke', error)
             return None, 'no_picture'       # not remembered: the next one tries again

@@ -775,14 +775,14 @@ It answers `{cards: [..]}`, one for each id, in the order asked. One bad id neve
 
 | `code` | Means | `again` |
 |:--|:--|:--|
-| `no_access` | not for this person: another mailbox, not in the chat room, somebody else's draft | false |
-| `link_not_found` | there is no such file, or the id is none | false |
+| `no_access` | not for this person: another mailbox, somebody else's draft. For `chat:` also when there is no such file: both look the same, so nobody learns from the answer which files a room has | false |
+| `link_not_found` | there is no such file (never for `chat:`), or the id is none | false |
 | `link_ended`, `link_revoked` | its time is over, or it was withdrawn | false |
 | `file_gone` | deleted, nothing left to open | false |
 | `in_archive` | only in the archive | false |
 | `file_unsafe` | refused by the check: a virus, a program, or a program under another name | false |
 | `not_checked` | the check for viruses is still to come | true |
-| `mailbox_unknown`, `chat_unavailable`, `drive_unavailable` | the mail server, the chat server or Drive could not be asked | true |
+| `mailbox_unknown`, `chat_unavailable`, `drive_unavailable` | the mail server, the chat server or Drive could not be asked. Until Chat's files are joined, every `chat:` id has `chat_unavailable` | true |
 
 **The bytes of a file.** A browser opens `/received-file?id=`. The webmail and the phone app call, with the app's own sign-in:
 
@@ -825,7 +825,7 @@ All three answer the file with `X-File-SHA256`, so a client knows that it came w
   PDFs keeps no one else's work waiting. Reading the file out of Drive counts as part of it. A client asks for one picture after the other, only for cards on the screen.
 - A file above `card_picture_source_mb` has no picture (known before it is read).
 - A made picture is kept on the server under a keyed hash, without a name, outside the site's files and its backup, until nobody has looked for
-  `card_picture_days`. One that could not be made is remembered as long, so it is tried once. **For a chat between people nothing is kept**: the picture is made fresh
+  `card_picture_days`. It goes within a day after the last record of that content that can be opened. One that has none is remembered as long, so it is tried once; where the maker was stopped for its time or memory, for one day only. **For a chat between people nothing is kept**: the picture is made fresh
   each time, because a kept one would outlive a withdrawn link.
 
 **In the webmail** (`integrations/mail/overlay/components/cloud-file-cards.tsx`, inside the Desk only)

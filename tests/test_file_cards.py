@@ -183,33 +183,64 @@ class Cards(sendings.Mails):
             self.assertEqual(self.refused(ident)[0], 'no_picture')
         self.assertEqual(self.picture(ident).content, JPEG)
 
+    @unittest.skipUnless(sys.platform == 'linux', 'the real lock is the kernel\'s')
     def test_nobody_waits_in_line(self):
         ident, _ = self.inside()
-        held, taken = [], self.timed_out
+        said = mock.Mock()
+        with mock.patch.object(fake, 'log_error', said, create=True):
+            with pictures.place('one'), pictures.place('two'):
+                with self.assertRaises(pictures.Busy), pictures.place('three'):
+                    self.fail('a third')
+                started = time.time()
+                self.assertEqual(self.refused(ident), ('busy', 503, True))
+                self.assertLess(time.time() - started, 1)
+                self.assertEqual(self.picture(ident)['wait'], pictures.WAIT)
+            with pictures.place('one'), self.assertRaises(pictures.Busy), pictures.place('one'):
+                self.fail('two for one person')
+            with self.assertRaises(ZeroDivisionError), pictures.place('one'):
+                raise ZeroDivisionError
+            self.assertEqual(self.picture(ident).content, JPEG)
+        said.assert_not_called()
 
-        class Lock:
-            def __init__(self, name, timeout=30):
-                self.name, self.timeout = name, timeout
-
-            def __enter__(self):
-                assert self.timeout == 0, 'never waits'
-                if self.name in held:
-                    raise taken('held')
-                held.append(self.name)
-
-            def __exit__(self, *_):
-                held.remove(self.name)
-        self.locks.filelock = Lock
+    @unittest.skipUnless(sys.platform == 'linux', 'the real lock is the kernel\'s')
+    def test_a_place_counts_for_every_process_and_ends_with_it(self):
+        code = ('import fcntl, sys\nheld = [open(one, "r+") for one in sys.argv[1:]]\n[fcntl.flock(one, fcntl.LOCK_EX) for one in held]\n'
+                'print("held", flush=True)\nsys.stdin.read()')
         with pictures.place('one'), pictures.place('two'):
-            with self.assertRaises(pictures.Busy), pictures.place('three'):
-                self.fail('a third')
-            self.assertEqual(self.refused(ident), ('busy', 503, True))
-            self.assertEqual(self.picture(ident)['wait'], pictures.WAIT)
-        self.assertEqual(held, [])
-        with pictures.place('one'), self.assertRaises(pictures.Busy), pictures.place('one'):
-            self.fail('two for one person')
-        self.assertEqual(held, [])
+            pass
+        names = [os.path.join(self.folder, 'locks', f'card-picture-{number}.lock') for number in range(pictures.AT_ONCE)]
+        other = subprocess.Popen([sys.executable, '-c', code, *names], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        try:
+            self.assertEqual(other.stdout.readline().strip(), b'held')
+            with self.assertRaises(pictures.Busy), pictures.place('one'):
+                self.fail('the other process has them')
+        finally:
+            other.kill()
+            other.communicate()
+        with pictures.place('one'):
+            pass
+
+    def test_a_maker_that_was_stopped_is_left_alone_for_a_day(self):
+        ident, _ = self.inside()
+        with mock.patch.object(pictures, 'make', mock.Mock(side_effect=pictures.Stopped)) as make:
+            self.assertEqual(self.refused(ident)[0], 'no_picture')
+            self.assertEqual(self.refused(ident)[0], 'no_picture')
+        self.assertEqual(make.call_count, 1)
+        self.assertIs(self.card(ident)['picture'], False)
+        mark = pictures._path(hashlib.sha256(PDF).hexdigest()) + '.stopped'
+        os.utime(mark, (time.time() - 86000,) * 2)
+        self.card(ident)
+        self.assertLess(os.stat(mark).st_mtime, time.time() - 80000, 'a look does not renew it')
+        os.utime(mark, (time.time() - 86401,) * 2)
         self.assertEqual(self.picture(ident).content, JPEG)
+        pictures.sweep()
+        self.assertFalse(os.path.exists(mark))
+
+    def test_a_file_that_grew_is_not_read(self):
+        ident, _ = self.inside()
+        with mock.patch.object(cards.service, 'MB', 0):
+            self.assertEqual(self.refused(ident)[0], 'no_picture')
+        self.assertEqual(self.made, [])
 
     def test_limits_say_when_to_ask_again(self):
         ident, _ = self.inside()
@@ -220,14 +251,36 @@ class Cards(sendings.Mails):
             self.assertEqual((said['code'], said['again'], fake.local.response['http_status_code']), ('rate_limited', True, 429))
             self.assertTrue(0 < said['wait'] <= 3600)
 
+    def test_a_chat_is_not_joined_yet(self):
+        ident, _ = self.inside()
+        said = cards.cards([ident, 'chat:LINK-0001', 'chat:LINK-0002'])['cards']
+        self.assertEqual([one.get('code') for one in said], [None, 'chat_unavailable', 'chat_unavailable'])
+        self.assertEqual(self.refused('chat:LINK-0001'), ('chat_unavailable', 503, True))
+
     def test_a_chat_between_people_keeps_no_picture(self):
-        def look(asked, user, found, read):
+        def look(asked, user):
             row = {'file_name': 'a.pdf', 'size': 9, 'sha256': 'a' * 64, 'path': 'x'}
-            return {asked[0]: found(row, lambda: (io.BytesIO(PDF), None), private=True)}
-        with mock.patch.object(inside, 'for_cards', look, create=True):
+            return {asked[0]: cards._Found(row, lambda: (io.BytesIO(PDF), None), private=True)}
+        with mock.patch.dict(cards._LOOK, chat=look):
             for _ in range(2):
                 self.assertEqual(self.picture('chat:LINK-0001').content, JPEG)
+            with mock.patch.object(pictures, 'make', mock.Mock(side_effect=pictures.Stopped)):
+                self.assertEqual(self.refused('chat:LINK-0001')[0], 'no_picture')
         self.assertEqual((len(self.made), pictures.kept('a' * 64)), (2, None))
+        with mock.patch.dict(cards._LOOK, chat=lambda asked, user: {}):
+            self.assertEqual(self.refused('chat:LINK-0009')[0], 'no_access', 'one that is not there looks like one of another room')
+
+    def test_a_picture_goes_with_the_last_record_of_its_content(self):
+        ident, name = self.inside()
+        self.picture(ident)
+        path = pictures._path(hashlib.sha256(PDF).hexdigest())
+        pictures.sweep()
+        self.assertTrue(os.path.exists(path))
+        fake.db.set_value(service.DOCTYPE, name, 'state', 'Ended')
+        for row in base.TABLES['Mail File'].values():
+            row['state'] = 'Gone'
+        pictures.sweep()
+        self.assertFalse(os.path.exists(path))
 
     def test_old_pictures_go(self):
         ident, _ = self.inside()
@@ -285,7 +338,7 @@ class Maker(unittest.TestCase):
     def test_whoever_takes_it_over_reaches_nothing(self):
         """The same limits, then what a hostile file would try."""
         code = textwrap.dedent('''
-            import importlib.util, os, socket, sys
+            import importlib.util, os, signal, socket, sys, threading
             spec = importlib.util.spec_from_file_location('child', sys.argv[1])
             child = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(child)
@@ -293,7 +346,8 @@ class Maker(unittest.TestCase):
             child.shut(1024, 10)
             tries = {'read': lambda: open('/etc/hostname').read(), 'write': lambda: open('/tmp/p182', 'w'), 'net': lambda: socket.socket(),
                      'unix': lambda: socket.socket(socket.AF_UNIX), 'fork': os.fork, 'run': lambda: os.execv('/bin/true', ['true']),
-                     'list': lambda: os.listdir('/'), 'kill': lambda: os.kill(os.getppid(), 0), 'gone': lambda: os.unlink('/tmp/p182')}
+                     'list': lambda: os.listdir('/'), 'kill': lambda: os.kill(os.getppid(), 0), 
+                     'thread': lambda: signal.pthread_kill(threading.get_ident(), 0), 'gone': lambda: os.unlink('/tmp/p182')}
             got = []
             for name, call in tries.items():
                 try:
@@ -312,7 +366,8 @@ class Maker(unittest.TestCase):
     def test_a_file_that_takes_too_long_is_stopped(self):
         with mock.patch.object(pictures, 'SECONDS', 0.01):
             started = time.time()
-            self.assertEqual(pictures.make(self.png(300)), b'')
+            with self.assertRaises(pictures.Stopped):
+                pictures.make(self.png(300))
             self.assertLess(time.time() - started, 5)
 
     def test_it_is_started_with_nothing_of_the_site(self):
