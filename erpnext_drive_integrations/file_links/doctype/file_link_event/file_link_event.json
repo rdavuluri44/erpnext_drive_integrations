@@ -31,6 +31,7 @@
   "column_visitor",
   "address",
   "opened_by",
+  "opened_private",
   "user_agent",
   "sha256",
   "size"
@@ -101,6 +102,16 @@
    "label": "Signed-in person (an inside link)",
    "read_only": 1,
    "options": "User"
+  },
+  {
+   "fieldname": "opened_private",
+   "fieldtype": "Data",
+   "label": "Who opened a file of a private chat (for its sender)",
+   "hidden": 1,
+   "read_only": 1,
+   "permlevel": 1,
+   "print_hide": 1,
+   "report_hide": 1
   },
   {
    "fieldname": "user_agent",

@@ -36,6 +36,8 @@
   "links_per_person_day",
   "max_file_mb",
   "fetches_per_person_hour",
+  "previews_per_person_hour",
+  "chat_link_days",
   "chat_files_per_person_day",
   "chat_upload_mb",
   "part_file_mb",
@@ -54,6 +56,11 @@
   "mail_files_for_everybody",
   "mail_hold_seconds",
   "mail_send_later_days",
+  "card_picture_sensitive",
+  "card_picture_source_mb",
+  "card_picture_days",
+  "cards_per_person_hour",
+  "card_ids_per_person_hour",
   "mail_file_send_hours",
   "mail_unfinished_minutes",
   "mail_file_unsent_days",
@@ -67,6 +74,8 @@
   "erp_attachments_per_person_day",
   "erp_report_in_text",
   "erp_mail_waiting_alert_minutes",
+  "erp_mail_give_up_days",
+  "erp_mail_refused_days",
   "erp_record_types",
   "company_mail_domains",
   "public_mail_domains",
@@ -203,6 +212,21 @@
    "reqd": 1
   },
   {
+   "fieldname": "previews_per_person_hour",
+   "fieldtype": "Int",
+   "label": "Small pictures of chat files one person is shown in an hour",
+   "default": "600",
+   "reqd": 1,
+   "description": "10 to 10000; default 600."
+  },
+  {
+   "fieldname": "chat_link_days",
+   "fieldtype": "Int",
+   "label": "Days a file sent in chat opens there (0: no end)",
+   "default": "30",
+   "description": "0 to 3650; default 30. 0: no end, also for files sent before. The file itself stays in Drive."
+  },
+  {
    "fieldname": "chat_files_per_person_day",
    "fieldtype": "Int",
    "label": "Files one person sends into chat in a day",
@@ -329,6 +353,41 @@
    "description": "1 to 90."
   },
   {
+   "fieldname": "card_picture_sensitive",
+   "fieldtype": "Int",
+   "label": "Sensitive files show a small picture on their card (1) or an icon only (0)",
+   "default": "0",
+   "description": "0 or 1."
+  },
+  {
+   "fieldname": "card_picture_source_mb",
+   "fieldtype": "Int",
+   "label": "Largest file a small picture is made of, in MB",
+   "default": "25",
+   "description": "1 to 100; default 25."
+  },
+  {
+   "fieldname": "card_picture_days",
+   "fieldtype": "Int",
+   "label": "Days a small picture is kept that nobody looked at",
+   "default": "30",
+   "description": "1 to 365; default 30."
+  },
+  {
+   "fieldname": "cards_per_person_hour",
+   "fieldtype": "Int",
+   "label": "How often one person may ask for file cards in an hour",
+   "default": "600",
+   "description": "60 to 6000; default 600."
+  },
+  {
+   "fieldname": "card_ids_per_person_hour",
+   "fieldtype": "Int",
+   "label": "Files one person may ask cards for in an hour",
+   "default": "6000",
+   "description": "500 to 60000; default 6000."
+  },
+  {
    "fieldname": "mail_file_send_hours",
    "fieldtype": "Int",
    "label": "Hours a mail with files may take to be sent",
@@ -423,6 +482,22 @@
    "default": "60",
    "reqd": 1,
    "description": "10 to 1440; default 60."
+  },
+  {
+   "fieldname": "erp_mail_give_up_days",
+   "fieldtype": "Int",
+   "label": "Days a mail of the ERP waits for its files before it is given up",
+   "default": "7",
+   "reqd": 1,
+   "description": "1 to 30; default 7."
+  },
+  {
+   "fieldname": "erp_mail_refused_days",
+   "fieldtype": "Int",
+   "label": "Days the files beside a refused mail of the ERP are kept",
+   "default": "30",
+   "reqd": 1,
+   "description": "1 to 365; default 30."
   },
   {
    "fieldname": "erp_record_types",

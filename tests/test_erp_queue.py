@@ -8,10 +8,12 @@ of the two texts, or outside the page; if a text with other letters breaks; or i
 import base64
 import sys
 import unittest
-from email import policy
+from email import encoders, message_from_bytes, policy
 from email.charset import QP, Charset
 from email.mime.application import MIMEApplication
+from email.mime.base import MIMEBase
 from email.mime.image import MIMEImage
+from email.mime.message import MIMEMessage
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from pathlib import Path
@@ -82,6 +84,31 @@ class Taking(unittest.TestCase):
         self.assertEqual(texts(thin), texts(mail()))
         for header in ('Subject', 'To', 'Message-Id'):
             self.assertEqual(mails.read(thin)[header], mails.read(message)[header])
+
+    def test_an_attached_mail_is_one_file_and_its_text_gets_no_links(self):
+        inner = b'Subject: The offer\r\nContent-Type: text/plain\r\n\r\nTheir own words\r\n'
+        as_frappe = MIMEBase('message', 'rfc822')       # as Frappe adds an .eml: base64, although it is a mail
+        as_frappe.set_payload(inner)
+        encoders.encode_base64(as_frappe)
+        for part in (as_frappe, MIMEMessage(message_from_bytes(inner, policy=policy.SMTP))):
+            part.add_header('Content-Disposition', 'attachment', filename='offer.eml')
+            message = mail(files=[part])
+            (name, content), = mails.files_in(message, 300 * KB)
+            self.assertEqual((name, content.replace(b'\r\n', b'\n')), ('offer.eml', inner.replace(b'\r\n', b'\n')))
+            linked = mails.with_links(message, '<p>LINK</p>', 'LINK')
+            self.assertEqual(linked.count('LINK'), 2, 'not into the mail inside')
+            thin = mails.without_files(message, 300 * KB)
+            self.assertNotIn('rfc822', thin)
+            self.assertEqual(mails.files_in(thin, 300 * KB), [])
+        self.assertEqual(mails.files_in(mails.with_files(mail(), [('offer.eml', inner)], 'FC-1'), 300 * KB), [('offer.eml', inner)])
+
+    def test_the_word_for_the_filter_is_ours_alone(self):
+        word = lambda message: mails.read(message).get_all(mails.CHECKED_HEADER)  # noqa: E731
+        forged = mails.CHECKED_HEADER + ': checked\n' + mail()
+        self.assertIsNone(word(mails.with_links(forged, '<p>x</p>', 'x')))
+        self.assertEqual(word(mails.with_links(forged, '<p>x</p>', 'x', to_outside=True)), ['checked'])
+        other = mail(PAGE.format('<a href="https://erp.example.com/received-file?id=1">another file</a>'))
+        self.assertIsNone(word(mails.with_links(other, '<p>x</p>', 'x', to_outside=True)), 'a link somebody wrote is not checked by us')
 
     def test_only_a_small_picture_the_text_shows_stays(self):
         logo, big, loose = b'\x89PNG' + b'1' * 500, b'\x89PNG' + b'2' * 21 * KB, b'\x89PNG' + b'3' * 500

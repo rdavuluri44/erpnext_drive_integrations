@@ -37,7 +37,7 @@ must be `true`. The chat server is reached through the chat rooms module's `chat
 `failed`; saving the admin's records `room_label_needed`, `room_department_needed`, `department_taken`,
 `front_desk_exists`, `member_user_invalid`, `project_staff`, `member_duplicate`, `route_invalid`,
 `route_duplicate`, `setting_out_of_range`; the kept records `service_only`, `log_unchangeable`, `kept_record`; a
-member's message that is not sent `text_empty`, `text_too_long`; a message not passed on keeps one of
+member's message that is not sent `text_empty`, `text_too_long`, `file_not_sent`; a message not passed on keeps one of
 `telegram_blocked`, `telegram_unreachable`, `telegram_failed`, `not_configured`, `not_test_recipient`,
 `chat_not_configured`, `room_not_made`, `room_not_ours`, `chat_failed`, `no_front_desk`, `not_started`,
 `several_accounts`; a message from a record `room_unknown`, `record_needed`, `party_unknown`, `sensitive_text`,
@@ -461,6 +461,8 @@ def receive(update):
             _where(contact, ask=rules.command(update['text']) == 'department')
         else:
             _message(contact, update, values)
+            if update['content'] in rules.FILES and _once('file-told-' + contact.name, rules.FILE_TOLD_SECONDS):
+                send_text(contact, rules.FILE_NOT_TAKEN)
     _queue(contact.name)
     return {'ok': True}
 

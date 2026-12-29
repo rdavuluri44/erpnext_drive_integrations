@@ -68,6 +68,7 @@
    "fieldname": "source",
    "fieldtype": "Long Text",
    "label": "Made from",
+   "permlevel": 9,
    "read_only": 1,
    "hidden": 1
   },
@@ -75,6 +76,7 @@
    "fieldname": "content",
    "fieldtype": "Long Text",
    "label": "Bytes",
+   "permlevel": 9,
    "read_only": 1,
    "hidden": 1
   },

@@ -56,6 +56,10 @@ PAGE = 30                 # links or record rows answered at a time
 # max_file_mb: the largest file a link hands over; the file passes through the business system's server.
 # fetches_per_person_hour: files a signed-in person opens through the business system (a project's Drive space in
 #   the app, whole or in parts, a file sent in chat); 120 lets a person page through a folder of photos, and stops a scraper.
+# previews_per_person_hour: small pictures of files sent in chat; counted apart from the files a person opens, because a
+#   room full of photos asks for one each while the person only reads.
+# chat_link_days: how long a file sent in chat opens there: 30 days, as every link (4 December 2026). 0: no end, also for the
+#   files sent before, for as long as it is 0 (`service.life`).
 # chat_files_per_person_day: files one person sends into chat rooms in a day (chosen from Drive or uploaded).
 # chat_upload_mb: the largest file uploaded into chat through the business system. 25 MB is what Frappe accepts in
 #   one request unless the site's own `max_file_size` is raised, and holds a 60-second 720p clip (P106).
@@ -91,6 +95,10 @@ SETTINGS = (
      'high': 2000},
     {'key': 'fetches_per_person_hour', 'label': 'Files one signed-in person opens through the business system in '
                                                 'an hour', 'default': 120, 'low': 10, 'high': 2000},
+    {'key': 'previews_per_person_hour', 'label': 'Small pictures of chat files one person is shown in an hour',
+     'default': 600, 'low': 10, 'high': 10000},
+    {'key': 'chat_link_days', 'label': 'Days a file sent in chat opens there (0: no end)', 'default': 30, 'low': 0,
+     'high': 3650, 'empty_is_default': True},
     {'key': 'chat_files_per_person_day', 'label': 'Files one person sends into chat in a day', 'default': 200,
      'low': 1, 'high': 5000},
     {'key': 'chat_upload_mb', 'label': 'Largest file uploaded into chat through the business system, in MB',
@@ -107,6 +115,7 @@ SETTINGS = (
     #   links_per_person_day: a person may mail many documents in a day.
     # erp_report_in_text: 1 = as Frappe does it; the file of a scheduled report is a link in any case (owner, 29 December 2026).
     # erp_mail_waiting_alert_minutes: a mail waits while Drive is down or its PDF cannot be made; most of that is over in an hour.
+    # erp_mail_give_up_days: longer than a weekend; after it the sender is told. erp_mail_refused_days: time to look at why it was refused.
     {'key': 'mail_recipients_max', 'label': 'Recipients one mail may send file links to', 'default': 20, 'low': 1,
      'high': 100},
     {'key': 'mail_files_max', 'label': 'Files one mail may carry as links', 'default': 10, 'low': 1, 'high': 50},
@@ -143,6 +152,15 @@ SETTINGS = (
     #   The copy is kept either way.
     {'key': 'link_after_delete', 'label': 'A link goes on after its file is deleted in Drive (1) or stops (0)', 'default': 0,
      'low': 0, 'high': 1},
+    # File cards (`cards.py`): a sensitive file has an icon only, until the owner says otherwise.
+    {'key': 'card_picture_sensitive', 'label': 'Sensitive files show a small picture on their card (1) or an icon only (0)', 'default': 0,
+     'low': 0, 'high': 1, 'empty_is_default': True},
+    {'key': 'card_picture_source_mb', 'label': 'Largest file a small picture is made of, in MB', 'default': 25, 'low': 1, 'high': 100},
+    {'key': 'card_picture_days', 'label': 'Days a small picture is kept that nobody looked at', 'default': 30, 'low': 1, 'high': 365},
+    {'key': 'cards_per_person_hour', 'label': 'How often one person may ask for file cards in an hour', 'default': 600, 'low': 60,
+     'high': 6000},
+    {'key': 'card_ids_per_person_hour', 'label': 'Files one person may ask cards for in an hour', 'default': 6000, 'low': 500,
+     'high': 60000},
     {'key': 'erp_mail_links_per_person_day', 'label': 'Links one person sends with ERP mails in a day',
      'default': 500, 'low': 1, 'high': 10000},
     {'key': 'erp_attachment_max_mb', 'label': 'Largest file attached to an ERP record, in MB', 'default': 25,
@@ -167,6 +185,8 @@ SETTINGS = (
      'low': 0, 'high': 1, 'empty_is_default': True},
     {'key': 'erp_mail_waiting_alert_minutes', 'label': 'Minutes a mail of the ERP may wait for its files before it is told', 'default': 60,
      'low': 10, 'high': 1440},
+    {'key': 'erp_mail_give_up_days', 'label': 'Days a mail of the ERP waits for its files before it is given up', 'default': 7, 'low': 1, 'high': 30},
+    {'key': 'erp_mail_refused_days', 'label': 'Days the files beside a refused mail of the ERP are kept', 'default': 30, 'low': 1, 'high': 365},
     # Files in mails, done by the mail server's own filter (P17; owner, 29 December 2026). Each switch on its own, all
     # off until every app and sender works with links.
     {'key': 'mail_take_files', 'label': 'Files of arriving mails are kept here and the mail has links (1) or stay in the mail (0)',

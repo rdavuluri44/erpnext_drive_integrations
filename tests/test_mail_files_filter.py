@@ -35,6 +35,8 @@ sys.path.insert(0, str(ROOT / 'integrations/mail/filter'))
 import mail_filter  # noqa: E402
 import mime_parts as mime  # noqa: E402
 
+from erpnext_drive_integrations.file_links import erp_mail_rules  # noqa: E402
+
 LINE = 'x-' + 'ab' * 16
 OUTSIDER, OURS, OTHER = 'vendor@supplier.example', 'ravi@example.com', 'priya@example.com'
 PDF, PNG = b'%PDF-1.7 plan ' + bytes(range(256)) * 40, b'\x89PNG\r\n' + bytes(range(200))
@@ -380,6 +382,17 @@ class Sending(Case):
         self.erp.switches['check_inside_links'] = False
         self.filter.beat()
         self.assertEqual(self.send(mail(text=INSIDE))[0], 'pass')
+
+    def test_the_erp_mails_a_payslips_link_to_the_employees_address_outside(self):
+        """The ERP's own mail (`file_links/erp_mail_rules.py`), as its queue writes it."""
+        block = f'<div><a href="{INSIDE}">Payslip.pdf</a></div>'
+        for to_outside, said in ((True, 'pass'), (False, '554 5.7.1 inside-link')):
+            made = erp_mail_rules.with_links(raw(mail(text='Your payslip is ready.')).decode(), block, INSIDE, to_outside=to_outside)
+            now, after, _ = self.send(email.message_from_string(made, policy=SMTP))
+            self.assertEqual(now, said)
+            if to_outside:
+                self.assertIn(ID, email.message_from_bytes(after, policy=SMTP).get_content(), 'the link is in it')
+                self.assertNotIn(b'X-Cloud', after)
 
     def test_the_outsiders_address_is_told_too_but_is_no_inside_link(self):
         link = 'https://desk.example.com/file-link#' + ID

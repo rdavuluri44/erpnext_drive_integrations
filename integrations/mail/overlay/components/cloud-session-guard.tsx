@@ -1,8 +1,9 @@
 'use client';
 import { useEffect } from 'react';
 import { useAuthStore } from '@/stores/auth-store';
+import { useAccountStore } from '@/stores/account-store';
 import { useThemeStore } from '@/stores/theme-store';
-import { DESK, logoutEpoch, markRemoteCleanup } from '@/lib/cloud-session';
+import { DESK, accountForDesk, keepDrafts, logoutEpoch, markRemoteCleanup } from '@/lib/cloud-session';
 import { applyDeskColour } from '@/lib/desk-colours';
 import { uiHooks } from '@/lib/plugin-hooks';
 import type { ExternalLinkContext } from '@/lib/plugin-types';
@@ -47,7 +48,7 @@ export function CloudSessionGuard() {
       if (busy || initial === logoutEpoch() || !useAuthStore.getState().isAuthenticated) return;
       busy = true; markRemoteCleanup();
       // Preserve drafts/offline data while revoking every authenticated account slot.
-      void useAuthStore.getState().logoutAll({endProviderSession:false,keepLocalData:true});
+      void keepDrafts().then(() => useAuthStore.getState().logoutAll({endProviderSession:false,keepLocalData:true}));
     };
     const timer = window.setInterval(check, 500);
     window.addEventListener('focus', check); window.addEventListener('pageshow', check);
@@ -104,6 +105,9 @@ export function CloudSessionGuard() {
       if (!framed || e.origin !== DESK || e.source !== window.parent || e.data?.source !== 'cloud-desk') return;
       if (e.data.type === 'unsaved?') {
         window.parent.postMessage({ source: 'cloud-session', type: 'unsaved', value: !!document.querySelector('[data-testid="email-composer"]') }, DESK);
+      } else if (e.data.type === 'keep') {
+        // P198 (29 December 2026): the Desk leaves by itself (the sign-in is over): what is being written is saved as a draft now.
+        void keepDrafts().then(() => window.parent.postMessage({ source: 'cloud-session', type: 'kept' }, DESK));
       } else if (e.data.type === 'signout') {
         if (useAuthStore.getState().isAuthenticated) void useAuthStore.getState().logoutAll();
         else window.parent.postMessage({ source: 'cloud-session', type: 'logout' }, DESK);
@@ -139,13 +143,18 @@ export function CloudSessionGuard() {
     };
     window.addEventListener('message', onMessage);
     // P53: the Desk holds a search for Mail until Mail says it is ready, and again once it has signed in.
-    const ready = () => {
-      if (framed) window.parent.postMessage({ source: 'cloud-session', type: 'ready', signedIn: !!useAuthStore.getState().client }, DESK);
+    const whose = () => {
+      const { client, activeAccountId } = useAuthStore.getState(), { accounts } = useAccountStore.getState();
+      return accountForDesk(client, accounts.find(a => a.id === activeAccountId), accounts.length);
     };
-    let signedIn = !!useAuthStore.getState().client;
+    const ready = () => {
+      if (framed) window.parent.postMessage({ source: 'cloud-session', type: 'ready', signedIn: !!useAuthStore.getState().client, account: whose() }, DESK);
+    };
+    let signedIn = !!useAuthStore.getState().client, account = whose();
     const unsubscribe = useAuthStore.subscribe(state => {
-      const now = !!state.client;
-      if (now !== signedIn) { signedIn = now; if (now) ready(); }
+      const now = !!state.client, who = whose();
+      // also when the account changes, or is named after the sign-in: the Desk compares it with its own person
+      if (now !== signedIn || who !== account) { signedIn = now; account = who; if (now) ready(); }
     });
     ready();
     return () => { observer.disconnect(); window.removeEventListener('message', onMessage); unsubscribe(); };

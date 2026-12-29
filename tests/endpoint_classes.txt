@@ -170,6 +170,8 @@ file_links.api.chat_upload
 file_links.api.mail_full_copy
 file_links.api.mail_links
 file_links.api.record
+file_links.cards.cards
+file_links.cards.picture
 file_links.erp_files.attach
 file_links.erp_files.attachments
 file_links.erp_files.read

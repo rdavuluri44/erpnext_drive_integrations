@@ -20,7 +20,7 @@ import json
 import frappe
 from frappe.utils import add_to_date, extract_email_id, get_datetime, get_url, now_datetime
 
-from erpnext_drive_integrations.file_links import (erp_files, erp_mail, erp_mail_rules as mails, kept_files, mail_rules, quiet, rules, service,
+from erpnext_drive_integrations.file_links import (erp_files, erp_mail, erp_mail_rules as mails, kept_files, mail_boxes, mail_rules, quiet, rules, service,
                                                    times, who_opens)
 
 QUEUE = 'Email Queue'
@@ -42,8 +42,9 @@ class Queue:
     def before_insert(self):
         if hasattr(super(), 'before_insert'):
             super().before_insert()
-        if not erp_mail.on() or self.flags.erp_twin:
+        if not erp_mail.on() or self.flags.erp_twin or not installed():
             return
+        self.flags.erp_full = erp_mail.full_copy_of(self.communication)
         files = take(self)
         if files:
             people = _people(self)
@@ -60,7 +61,11 @@ class Queue:
         force = more.get('force_send') or (len(args) > 2 and args[2])
         if self.is_to_be_sent() and (force or self.can_send_now()) and not ready(self):
             return None
-        return super().send(*args, **more)
+        was, frappe.flags.erp_mail_leaves = frappe.flags.erp_mail_leaves, bool(self.flags.erp_message)
+        try:
+            return super().send(*args, **more)
+        finally:
+            frappe.flags.erp_mail_leaves = was
 
     def claim(self):
         message = self.flags.erp_message
@@ -68,6 +73,20 @@ class Queue:
         if claimed and message:
             self.message = message
         return claimed
+
+
+class Account:
+    """Mixed into Frappe's Email Account. A mail with links or a full copy is not put into the ERP's own Sent folder: whoever reads that mailbox
+    would have the recipients' links. The ERP keeps the mail's text, the files' names and who got them."""
+
+    def append_email_to_sent_folder(self, message):
+        return None if frappe.flags.erp_mail_leaves else super().append_email_to_sent_folder(message)
+
+
+def installed():
+    """New code may run for some minutes before `bench migrate`."""
+    there = any(all(frappe.db.table_exists(kind, cached=cached) for kind in (mails.MAIL, mails.FILE)) for cached in (True, False))
+    return there and frappe.db.has_column(rules.DOCTYPE, 'person_only')
 
 
 # ---------- into the queue ----------
@@ -91,7 +110,7 @@ def _people(doc):
 
 def take(doc):
     """The files of a mail, taken out of it: [{'name', 'content', 'source'}], `source` where Frappe would make or read it when it sends."""
-    full, limit = frappe.flags.erp_full_copy, _picture_max()
+    full, limit = doc.flags.erp_full, _picture_max()
     inside = mails.files_in(doc.message, limit) if doc.message else []
     later = [each for each in doc.attachments_list if isinstance(each, dict) and not each.get('fcontent')
              and (each.get('fid') or each.get('file_url') or each.get('print_format_attachment'))]
@@ -128,7 +147,7 @@ def _payslip_of(doc, files):
 
 def _keep(doc, files, rest):
     """The files beside the mail, and a mail of its own for each of the other recipients."""
-    mail_set, employee, full = frappe.generate_hash(length=20), _payslip_of(doc, files), frappe.flags.erp_full_copy
+    mail_set, employee, full = frappe.generate_hash(length=20), _payslip_of(doc, files), doc.flags.erp_full
     allowed = rules.lines(full['recipients']) if full else []
     for position, one in enumerate(files):
         content = one['content']
@@ -167,13 +186,19 @@ def _adopt(doc):
 
 # ---------- out of the queue ----------
 
+def _has_files(doc):
+    return bool(doc.attachments_list or mails.files_in(doc.message, _picture_max()))
+
+
 def ready(doc):
     """Whether this mail may leave now, with a link for each of its files (or as the recorded full copy). Else it is put back."""
+    if not installed():
+        return not erp_mail.on() or not _has_files(doc)     # it waits for the migrate as it is
     said, response = len(frappe.local.message_log or []), frappe.local.response
     before = response.get('code')
     try:
         if not frappe.db.exists(mails.MAIL, {'queue': doc.name}):
-            if not erp_mail.on() or not (doc.attachments_list or mails.files_in(doc.message, _picture_max())):
+            if not erp_mail.on() or not _has_files(doc):
                 return True
             _adopt(doc)
         frappe.db.commit()      # as Frappe itself does before it sends; each step below stands on its own
@@ -200,6 +225,8 @@ def _prepared(doc):
     one = frappe.get_doc(mails.MAIL, name)
     if one.employee and one.recipient not in own_addresses(one.employee):
         raise Final('payslip_other')
+    if one.employee and not reader(one.recipient, _domains(values), one.employee)[0] and _somebody_elses(one.recipient, one.employee, _domains(values)):
+        raise Final('payslip_address')
     files = frappe.get_all(mails.FILE, filters={'mail_set': one.mail_set}, order_by='position asc', pluck='name')
     if not one.full_copy:
         for file in files:
@@ -236,8 +263,10 @@ def _made(row, doc):
     reference = (doc.reference_doctype, doc.reference_name)
     if not _there(*reference):       # none, or deleted while the mail waited: the file belongs to the mail itself
         reference = (QUEUE, doc.name)
-    if row.content is not None or not row.source:
-        return row.file_name, base64.b64decode(row.content or ''), reference, None
+    if row.content is not None:
+        return row.file_name, base64.b64decode(row.content), reference, None
+    if not row.source:
+        raise Final('file_gone')        # the mail was refused, and its files are gone since (`sweep`)
     source = json.loads(row.source)
     if source.pop('print_format_attachment', None):
         if source.get('name') and not _there(source.get('doctype'), source.get('name')):
@@ -296,6 +325,27 @@ def own_addresses(employee):
     return [str(each).strip().lower() for each in (*[row.get(field) for field in OWN], account) if each and '@' in str(each)]
 
 
+def _domains(values):
+    return mail_rules.domains(values['company_mail_domains'])
+
+
+def _somebody_elses(address, employee, domains):
+    """Whether others read this address too: then a code sent there would open the payslip for them. Asked for an employee without an account."""
+    if any(frappe.db.exists('Employee', {field: address, 'status': 'Active', 'name': ['!=', employee]}) for field in OWN):
+        return True
+    account = frappe.db.get_value('Employee', employee, 'user_id') or ''
+    if frappe.db.exists('User', {'email': address, 'enabled': 1, 'name': ['!=', account]}):
+        return True
+    if mail_rules.outside(address, domains):
+        return False
+    found = mail_boxes.directory()      # Unknown: the payslip waits
+    if address in found.unborn:
+        raise mail_boxes.Unknown
+    boxes = found.addresses.get(address) or set()
+    groups = {found.by_id.get(group) for member in found.members.values() for group in member}
+    return len(boxes) != 1 or bool(boxes & groups) or address in found.lists        # none of its own: a list or the domain's collecting mailbox
+
+
 def reader(address, domains, employee=None):
     """(the colleague's account or None, inside, always with a code) for one recipient."""
     account = None
@@ -313,7 +363,7 @@ def reader(address, domains, employee=None):
 
 def _linked(doc, one, files, values):
     """The mail's text with this recipient's own links. Asked again, the same links."""
-    domains = mail_rules.domains(values['company_mail_domains'])
+    domains = _domains(values)
     person, inside, code = reader(one.recipient, domains, one.employee)
     names, items = [], []
     for name in files:
@@ -329,9 +379,10 @@ def _linked(doc, one, files, values):
                 erp={'mail': one.name, 'user': doc.owner, 'person': person, 'person_only': bool(one.employee)})['link']
         names.append(link)
         items.append(_item(frappe.get_doc(rules.DOCTYPE, link)))
-    if inside and not one.employee and not mail_rules.outside(one.recipient, domains):
+    outside = mail_rules.outside(one.recipient, domains)
+    if inside and not one.employee and not outside:
         who_opens.sent_to(names, [one.recipient])
-    return mails.with_links(doc.message, mail_rules.links_html(items), mail_rules.links_text(items))
+    return mails.with_links(doc.message, mail_rules.links_html(items), mail_rules.links_text(items), to_outside=inside and outside)
 
 
 def _item(link):
@@ -361,21 +412,30 @@ def _full_copy(doc, one, names):
 
 def _failed(doc, error, code):
     name = frappe.db.get_value(mails.MAIL, {'queue': doc.name}, 'name')
-    final, tries = code in mails.FINAL, 1
+    tries = 1
     if name:
         one = frappe.get_doc(mails.MAIL, name, for_update=True)
         tries = one.tries = int(one.tries or 0) + 1
-        one.failed_utc, one.problem = one.failed_utc or times.utc_now(), code or type(error).__name__
+        one.failed_utc = one.failed_utc or times.utc_now()
+        last = add_to_date(times.utc_now(), days=-service.settings()['erp_mail_give_up_days'])
+        if code not in mails.FINAL and code != 'not_available' and get_datetime(one.failed_utc) <= last:
+            code = 'waited_too_long'
+        one.problem = code or type(error).__name__
         service._save(one)
-    if final:
+    if code in mails.FINAL:
         doc.update_status(status='Error', error=mails.FINAL[code])
-        _tell([doc.owner], mails.FINAL[code], doc.name)
+        _tell(dict.fromkeys([doc.owner, *(_hr() if code == 'payslip_address' else [])]), mails.FINAL[code], doc.name)
         _alert('refused', 'A mail with a file was not sent', 'Open the mail queue: the mail says why.')
     else:
         frappe.db.set_value(QUEUE, doc.name, {'send_after': add_to_date(now_datetime(), minutes=mails.wait_minutes(tries))})
         if tries == 1:
             quiet.log('ERP mail: a mail waits for its files', error)
     frappe.db.commit()
+
+
+def _hr():
+    from erpnext_drive_integrations.custom_hr import mailbox_access
+    return mailbox_access.access_holders()
 
 
 def _alert(key, title, detail, state='open'):
@@ -403,15 +463,14 @@ def look():
     late = [row for row in rows if row.problem not in mails.FINAL and states.get(row.queue) in OPEN_STATES and get_datetime(row.failed_utc) <= limit]
     if late:
         since = times.site(min(get_datetime(row.failed_utc) for row in late))
-        _alert('waiting', 'Mails with files are waiting', f'{len(late)} since {since:%d.%m.%Y %H:%M}. They leave when Drive and the PDF maker work.')
+        _alert('waiting', 'Mails with files are waiting', f'{len(late)} since {since:%d.%m.%Y %H:%M}. The mail queue shows them.')
     else:
         _alert('waiting', 'Mails with files are waiting', 'They have left.', 'resolved')
     if not any(row.problem in mails.FINAL and states.get(row.queue) == 'Error' for row in rows):
         _alert('refused', 'A mail with a file was not sent', 'None is left.', 'resolved')
     slips = [row for row in late if row.employee and not row.told]
     if slips:
-        from erpnext_drive_integrations.custom_hr import mailbox_access
-        _tell(mailbox_access.access_holders(), 'Payslip mails are waiting.', slips[0].queue)
+        _tell(_hr(), 'Payslip mails are waiting.', slips[0].queue)
         for row in slips:
             one = frappe.get_doc(mails.MAIL, row.name, for_update=True)
             one.told = 1
@@ -419,10 +478,12 @@ def look():
 
 
 def sweep():
-    """Every hour: what is kept beside a mail goes a day after all its mails have left (or Frappe has cleared them). The files and their links stay."""
+    """Every hour: what is kept beside a mail goes a day after all its mails have left (or Frappe has cleared them). The files and their links
+    stay. The bytes beside a refused mail go after `erp_mail_refused_days`; sent again after that, it says that its file is gone."""
     if not frappe.db.table_exists(mails.MAIL):
         return
     old, groups = add_to_date(now_datetime(), days=-1), {}
+    refused = add_to_date(now_datetime(), days=-service.settings()['erp_mail_refused_days'])
     for row in frappe.get_all(mails.MAIL, filters={'modified': ['<', old]}, fields=['mail_set', 'queue']):
         groups.setdefault(row.mail_set, []).append(row.queue)
     for mail_set, queues in groups.items():
@@ -430,3 +491,7 @@ def sweep():
                 QUEUE, {'name': ['in', queues], 'status': ['!=', 'Sent']}):
             frappe.db.delete(mails.FILE, {'mail_set': mail_set})
             frappe.db.delete(mails.MAIL, {'mail_set': mail_set})
+        elif not frappe.db.exists(QUEUE, {'name': ['in', queues], 'status': ['in', OPEN_STATES]}) and not frappe.db.exists(
+                mails.MAIL, {'mail_set': mail_set, 'modified': ['>=', refused]}):
+            for name in frappe.get_all(mails.FILE, filters={'mail_set': mail_set, 'attachment': ['is', 'not set']}, pluck='name'):
+                frappe.db.set_value(mails.FILE, name, {'content': None, 'source': None})

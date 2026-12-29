@@ -10,6 +10,8 @@ scheduler_events = {
                # The ERP's own mails: what is kept beside a mail that has left; two switches of Frappe that stay off.
                "erpnext_drive_integrations.file_links.erp_queue.sweep",
                "erpnext_drive_integrations.file_links.erp_senders.held_off"],
+    # P182: small pictures on file cards that nobody looked at go.
+    "daily": ["erpnext_drive_integrations.file_links.pictures.sweep"],
     # File requests (P397): the mails with file links that the mail server put aside. Does nothing while its switch
     # (cloud_features.file_requests) is off.
     "cron": {"* * * * *": ["erpnext_drive_integrations.file_links.file_requests.every_minute",
@@ -38,9 +40,12 @@ override_whitelisted_methods = {
 }
 # The Desk's file row of a Drive-kept attachment is deleted: its pointer is marked removed (the file stays in Drive).
 doc_events = {"File": {"on_trash": "erpnext_drive_integrations.file_links.erp_files.file_removed"},
+              # Which mail of a request is the full copy (FRAPPE-39).
+              "Communication": {"after_insert": "erpnext_drive_integrations.file_links.erp_mail.written"},
               "System Settings": {"validate": "erpnext_drive_integrations.file_links.erp_senders.hold"}}
 # Every mail of the ERP carries links, not files (FRAPPE-39): Frappe's mail queue, and the few senders with a text of their own.
 extend_doctype_class = {"Email Queue": "erpnext_drive_integrations.file_links.erp_queue.Queue",
+                        "Email Account": "erpnext_drive_integrations.file_links.erp_queue.Account",
                         "Salary Slip": "erpnext_drive_integrations.file_links.erp_senders.Slip",
                         "Auto Email Report": "erpnext_drive_integrations.file_links.erp_senders.ScheduledReport",
                         "Personal Data Download Request": "erpnext_drive_integrations.file_links.erp_senders.OwnData"}

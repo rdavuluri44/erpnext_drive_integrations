@@ -20,11 +20,97 @@ discussion that led to a decision is not repeated here.
 - **The queue never holds a link's address:** it is added in memory when the mail leaves.
 - **A full copy for a legal reason:** the ERP and the mail server compare with one function; the record has every file, the PDF included, and the mail
   server takes it only from the mail account the ERP sends with.
+- **After the review:** a payslip for somebody without an account is not sent while others read its address; a file that cannot be made is given up after
+  some days instead of waiting for ever; the ERP's own Sent folder gets no mail with links, because whoever reads that mailbox would have them.
 - **Limits:** guide, section 8. **Way back:** the switch `cloud_features.erp_mail_links`.
 - **State:** built; tried on a brand-new site with the pinned Frappe on GitHub, not on the test site.
 - **Where:** guide `docs/guides/files-and-links.md`, section 8; `erpnext_drive_integrations/file_links/` (`erp_queue.py`, `erp_mail_rules.py`, `erp_mail.py`,
   `erp_senders.py`); register FRAPPE-39 and FRAPPE-50; SOPs `docs/sop/erp-attachments-and-mail-links.md`, `docs/sop/legal-copy-by-email.md`; tests
   `tests/test_erp_queue.py`, `tests/test_mail_erp_links.py`, `tools/new_site/erp_mails.py`.
+
+### A file in an outsider's thread never goes to the outsider by itself (29 December 2026, P178, P181)
+
+- **What:** neither the file, its name nor our own address of it leaves the thread, also not in a copied text, a quote or an edit. The
+  thread is told that nothing was sent. Links made for outsiders still go out.
+- **Why:** files in Chat are links into Drive now, and the bot passed that text on as it stood. **Where:** `outside_chat/rules.py`,
+  `docs/guides/outside-communication.md`, `docs/sop/outside-communication.md`.
+
+### A file in Chat on a computer looks like the file: Chat's side of the file cards (owner, 29 December 2026; P181, P182)
+
+- **What:** a file in a chat shows its small picture or an icon for its kind, with the business system's name and size. **Why:** "if you can make
+  the link look like a thumbnail of the file" (owner).
+- **How:** Chat asks the Desk's page, and the Desk asks the business system (`cards` for up to 50 files, `picture` for one). Asked at every opening of
+  a chat, because a right can end; pictures only for cards on the screen, one after the other, in memory only.
+- **Changed by this:** a photo in a chat now has its name and size under it. Chat no longer asks Drive's own preview (`chat_file` with `preview=1`),
+  so a file that is to have no picture has none in Chat either. **Alternative:** the old preview when `cards` gives no answer; set aside, because it
+  would show a picture the rule holds back.
+- **The right** is asked of the chat server for each file's own room, at the card and at the picture; between people it is the list the sender named.
+  An unknown file and one of another room have the same answer, also while the chat server is away.
+- **State:** on no site yet.
+- **Where:** guide `docs/guides/files-and-links.md`; `integrations/chat/web-module/files.js`; `erpnext_drive_integrations/www/place_holder.html`; register
+  CHAT-18. AI-assisted by Claude Code.
+
+### Files sent in Chat on a computer go to Drive (owner, 4 December 2026; built 29 December 2026, P181, P73, P198)
+
+- **What:** every way to send a file in the chat screen puts it into Drive; the chat keeps a message with a link and draws the file from
+  there. **Why:** one place for files, one set of rights, no copies on the chat server.
+- **A chat the business system is not in:** the file is bound to the people the sender's app names, not to the room. **Alternatives:** the
+  bot in every private chat (it would read them); no files there; files on the chat server as before. Administrators' lists show neither
+  the file's name nor the people.
+- **Not as agreed: on 4 December 2026 we agreed that only the people in the room open its files.** In such a chat somebody who left still
+  opens the old files, and somebody who joined does not, because the business system cannot ask who is in the chat. For the owner to accept.
+- **A file in chat opens for 30 days**, as every link (agreed on 4 December 2026), in a setting of its own (`chat_link_days`). 0 means no end and
+  counts for the files sent before too. Whether it stays 30 is an open question to the owner: files on the chat server open without an end today.
+- **Scanned before it is kept** and refused when infected or not checked: the chat server did that until now, and Drive's own scan comes later.
+- **The chat server's refusal of direct uploads** is a setting, off until every app sends files this way.
+- **State:** on no site yet. Two refusal sentences (virus, not checked) are not agreed.
+- **Where:** guide `docs/guides/files-and-links.md`; `integrations/chat/web-module/files.js`; `erpnext_drive_integrations/file_links/inside.py`;
+  `integrations/chat/configure.py`; register CHAT-18. AI-assisted by Claude Code.
+
+### Mail signs in inside its own frame, and the Desk says when a new sign-in is needed (29 December 2026, P198)
+
+- **What:** the first opening of Mail no longer takes the whole window to the sign-in service. **Why:** the Desk was loaded again, and a half-written
+  form in the business system and Drive's open files were lost.
+- **How:** Mail's own attempt runs in its frame with `prompt=none`: the sign-in service answers at once and never shows a page, which it refuses in a
+  frame. Only a press on Mail's sign-in button takes the whole window. This replaces "the Desk opens Mail's sign-in in the whole window".
+- **Nobody signed in at the sign-in service, while the business system's session goes on:** the Desk asks silently before it opens Mail, Chat, Drive or
+  the documents, and when the person comes back to one, at most every ten minutes. After a clear "nobody is signed in" it shows the bar it already had
+  ("Your sign-in expired ..."), opens nothing over it, and leaves what is open as it is. No answer or an error is not that: no bar. Reload leads
+  through the sign-in and back to the same application. Before: the browser's grey box, or another sign-in page.
+- **The sign-in service refuses the person** (a block, a pass that ended): the bar too, and Reload shows its sentence in the whole window. No answer is
+  remembered for a minute. **Reload** asks about unsaved work first.
+- **An application signed in as somebody else than the Desk:** the bar; its Reload signs out of everything. Compared are logins, never an address that
+  may be an alias. The same account within ten minutes of such a sign-out, the person's own not heard in between, is not told for 30 days; no
+  other sign-out counts. **Why:** a person whose names differ would get the bar for ever, and on a shared PC the next leftover must be told.
+- **The Desk leaves although nobody clicked** (the session ended by itself or in another window): Mail saves the message being written, then the
+  applications are taken out and the window goes, with no "Leave site?" box. **Why:** that box could stand unseen and stop the whole Desk. **Cost:** an
+  unsaved form of the business system is lost; its session is over, so nothing can save it, and a copy would stay in a shared browser.
+- **No application may take the whole window away,** but for Admin's own pages.
+- **Alternatives:** allow the sign-in service in frames (any page could then show it inside itself); only Mail's own sign-in page, without the bar.
+- **Also:** Ctrl+Shift+U in Chat opens the file window of the paperclip; "Reply all" names nobody twice and never the person who writes; the checks
+  after an update no longer ask for the internet relay of calls (taken out on 25 December 2026).
+- **Where:** guides `docs/guides/desk-portal.md` ("When a new sign-in is needed", "When the Desk leaves although nobody clicked"), `docs/guides/mail.md`, `docs/guides/chat.md`; code
+  `www/place_holder.html` (`askSignIn`, `accountSaid`, `finish`), `public/session.js` (`leaveAlone`), `portal/own_accounts.py`, `www/mail_signed_in.html`, `integrations/mail/overlay/lib/cloud-frame-sign-in.ts`,
+  `integrations/chat/web-module/index.js`; register WEBMAIL-1, WEBMAIL-9, CHAT-8, DRIVE-1.
+
+### Every setting and refusal code of the phone app stands in its guide (owner, 24 and 29 December 2026, P376)
+
+- **What:** the guide lists every admin setting and every refusal code of the app, and a test fails when one is missing.
+- **Why:** who sets the app up reads the guide, not the code.
+- **Alternative:** a list kept by hand; it had 84 codes missing.
+- **Where:** `tests/test_phone_app_guide.py`, `docs/guides/phone-app.md` section 5.
+
+### A link to a file looks like the file to our own people: a card with a small picture (owner, 29 December 2026, P182)
+
+- **Decided (owner):** "a link is better for colleagues too. if you can make the link look like a thumbnail of the file". It opens with one tap and there is no second copy.
+- **How:** the mail or the message holds the plain link only. Two calls say what the reader may see now, and give the picture after the same check as an opening.
+- **Why not a picture in the mail:** it would open for anybody and leave the company with a forward.
+- **What a file is** is read from its bytes, not from its name. A program is refused when it is attached.
+- **The picture maker** is a process of its own for each picture, without network or files, with limits on time and memory; two at once on the site, one for each
+  person. Alternatives: a preview service beside the ERP (one more program to run and patch); pictures made in the browser (each reader would fetch the whole file).
+- **Open with the owner:** a sensitive file shows the icon only; the setting `card_picture_sensitive` changes it.
+- **Where:** guide `docs/guides/files-and-links.md`, section 7, "File cards"; `erpnext_drive_integrations/file_links/` (`cards.py`, `kinds.py`, `pictures.py`,
+  `picture_child.py`); webmail `integrations/mail/overlay/components/cloud-file-cards.tsx`, register WEBMAIL-10; tests `tests/test_file_cards.py`.
 
 ### A mail's files go out as links from every client, one for each outside recipient, and never twice (owner, 4 and 29 December 2026, P182, P17)
 
@@ -18530,3 +18616,16 @@ AI-assisted by Claude Code.
   a fault that repeats is written once a minute. **Alternative** for the clock: never drop by age (a PC back after months would send what helps nobody).
 - **Where:** guide `docs/guides/fault-logs.md`; code `integrations/desktop-client/app/src/faults.js` (`again`, `#clock`, `update`, `#keepSoon`, `slow`), `src/app.js` (`did-finish-load`); tests `integrations/desktop-client/app/tests/unit/faults.test.js`,
   `tests/e2e/check.py` (`ends_in_print`, `no_connection`). No setting and no manual step. AI-assisted by Claude Code.
+
+### Drive's own public links are off (P181, 29 December 2026)
+
+- **Nobody can make a public link in Drive any more,** in the browser, with Drive's programs or by a call (owner: "build all five";
+  this is the fifth). A file goes outside through our own link page, which has the code and the record. Sharing with colleagues
+  inside Drive stays. This replaces "we do not restrict public links for anyone" (P127, 30 November 2026).
+- **With Drive's own setting,** on by one word again. Alternatives: roles of our own without that permission (a copy of upstream's
+  roles to keep up at every upgrade), or a rule at the front door (the same addresses serve sharing between colleagues).
+- **Open, the owner decides:** links made before still open. Proposal: count them, then close them at Drive's front door without
+  deleting any.
+- **Where:** guide `docs/guides/files-and-links.md`, section 3; register DRIVE-11; trial `integrations/drive/links_trial.py`.
+
+AI-assisted by Claude Code.

@@ -56,6 +56,20 @@ const json = (body, ok = true) => ({ ok, json: async () => body, headers: new He
   p.away(); await p.say({ call: 'limits' });
   assert.equal(p.got.length, 1, 'another page is in the frame now');
 }
+{ // the cards and their pictures: asked at their own place; a refusal says how long to wait
+  let busy = true;
+  const p = page((url) => url.endsWith('cards.cards') ? json({ message: { cards: [{ id: 'mail:x' }] } }) : busy ? json({ message: { ok: false, code: 'busy', message: 'm', wait: 4 } }, false)
+    : { ok: true, headers: new Headers({ 'Content-Type': 'image/jpeg' }), blob: async () => 'the picture' });
+  await p.say({ call: 'cards', args: { files: ['mail:x'], more: 1 } });
+  assert.equal(p.asked[0][0], '/api/method/erpnext_drive_integrations.file_links.cards.cards');
+  assert.deepEqual([JSON.parse(p.asked[0][1].body), p.asked[0][1].method, p.got[0][0].answer.cards.length], [{ files: ['mail:x'] }, 'POST', 1]);
+  await p.say({ call: 'picture', args: { id: 'mail:x' } });
+  assert.deepEqual([p.got[1][0].ok, p.got[1][0].code, p.got[1][0].wait], [false, 'busy', 4]);
+  busy = false;
+  await p.say({ call: 'picture', args: { id: 'mail:x' } });
+  assert.deepEqual([p.got[2][0].ok, p.got[2][0].answer, p.asked[2][1].cache, p.asked[2][1].method], [true, 'the picture', 'no-store', 'POST']);
+  assert.ok(!p.asked[2][0].includes('mail:x'), 'the id stands in no address');
+}
 { // only the calls of the list, only their own fields
   const p = page(() => json({ message: { reference: 'r' } }));
   for (const call of ['start', 'finish', 'constructor', '__proto__', '../x']) { await p.say({ call }); assert.equal(p.got.at(-1)[0].code, 'not_available'); }

@@ -4,6 +4,7 @@ A mail waits in Frappe's queue as one text (MIME). Here its files are taken out,
 full copy for a legal reason, exactly the recorded files are put back. Nothing here knows people, Drive or the database.
 Written with AI assistance (Claude).
 """
+import base64
 import hashlib
 import mimetypes
 import re
@@ -17,6 +18,7 @@ MAIL, FILE = 'ERP Mail', 'ERP Mail File'
 WAITING, LINKED = 'Waiting', 'Linked'
 SLIP = 'Salary Slip'
 FULL_COPY_HEADER = 'X-Cloud-Full-Copy'
+CHECKED_HEADER = 'X-Cloud-Inside-Links'       # the filter's word for: this link for our own people may go to an address outside
 FOOTER = 'email-footer-cell'
 SLIP_TEXT = 'Your payslip for {month} is ready.'
 REPORT_TEXT = '{report} is ready.'
@@ -26,6 +28,8 @@ FINAL = {'file_needed': 'A file of this mail is empty.',
          'file_gone': 'A file of this mail is gone.',
          'not_a_file': 'An attachment of this mail is only a web address.',
          'payslip_other': 'A payslip can go only to its employee.',
+         'payslip_address': 'The mail address for this payslip is not the employee\'s alone.',
+         'waited_too_long': 'A file of this mail could not be prepared.',
          'still_attached': 'A file of this mail could not be taken out.',
          'full_copy_differs': 'The files of this full copy are not the recorded ones.'}
 _POLICY = SMTP.clone(refold_source='none')      # as Frappe's queue reads it
@@ -40,8 +44,27 @@ def read(message):
     return Parser(policy=_POLICY).parsestr(str(message or ''))
 
 
+def _is_mail(part):
+    return part.get_content_maintype() == 'message'
+
+
+def _holds(part):
+    """Whether it is a container of this mail. A mail that is attached is one file, whatever is in it."""
+    return part.is_multipart() and not _is_mail(part)
+
+
 def _leaves(mail):
-    return [part for part in mail.walk() if not part.is_multipart()]
+    return [leaf for each in mail.get_payload() for leaf in _leaves(each)] if _holds(mail) else [mail]
+
+
+def _bytes(part):
+    if not _is_mail(part):
+        return part.get_payload(decode=True) or b''
+    inner = part.get_payload()      # read as a mail, also when Frappe wrote it as base64
+    text = inner if isinstance(inner, str) else ''.join(each.as_string() for each in inner)
+    if str(part.get('Content-Transfer-Encoding') or '').strip().lower() == 'base64':
+        return base64.b64decode(re.sub(r'\s', '', text))
+    return text.encode('utf-8', 'surrogateescape')
 
 
 def _body(part):
@@ -64,7 +87,7 @@ def files_in(message, picture_max):
     """[(name, bytes)] of every attached part, in order. Only small pictures the text shows are none (the mail server counts the same way)."""
     mail = read(message)
     shown = ''.join(_text(part) for part in _leaves(mail) if part.get_content_type() == 'text/html')
-    return [(_name(part), part.get_payload(decode=True) or b'') for part in _leaves(mail) if _is_file(part, shown, picture_max)]
+    return [(_name(part), _bytes(part)) for part in _leaves(mail) if _is_file(part, shown, picture_max)]
 
 
 def _name(part):
@@ -77,8 +100,8 @@ def without_files(message, picture_max):
     shown = ''.join(_text(part) for part in _leaves(mail) if part.get_content_type() == 'text/html')
 
     def thin(part):
-        if part.is_multipart():
-            kept = [each for each in part.get_payload() if each.is_multipart() or not _is_file(each, shown, picture_max)]
+        if _holds(part):
+            kept = [each for each in part.get_payload() if _holds(each) or not _is_file(each, shown, picture_max)]
             part.set_payload(kept)
             for each in kept:
                 thin(each)
@@ -106,9 +129,13 @@ def _with_html(text, block):
     return f'{text[:at]}\n{block}\n{text[at:]}'
 
 
-def with_links(message, block_html, block_text):
-    """The mail with the lines of its links in both of its texts. ValueError: it has no text to put them in."""
+def with_links(message, block_html, block_text, to_outside=False):
+    """The mail with the lines of its links in both of its texts. ValueError: it has no text to put them in. `to_outside`: the links are for one of
+    our own people, at an address outside; the mail server's filter needs our word for that. A text that has such a link already gets no word."""
     mail, done = read(message), 0
+    del mail[CHECKED_HEADER]
+    if to_outside and not any('/received-file' in _text(part) for part in _leaves(mail) if _body(part)):
+        mail[CHECKED_HEADER] = 'checked'
     for part in _leaves(mail):
         if not _body(part):
             continue
@@ -128,6 +155,8 @@ def with_files(message, files, record):
         raise ValueError('no place for a file')
     for name, content in files:
         kind = (mimetypes.guess_type(name)[0] or 'application/octet-stream').split('/', 1)
+        if kind[0] == 'message':        # an attached mail may not be base64, and then its bytes would not be the recorded ones
+            kind = ['application', 'octet-stream']
         part = MIMEBase(*kind)
         part.set_payload(content)
         encoders.encode_base64(part)

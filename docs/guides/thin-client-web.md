@@ -153,6 +153,7 @@ carries the start's token as `X-Thinclient-Web-Token` when the thin client gave 
 |:--|:--|
 | `GET /web/status` | the button (available), the window (open; `shown`: on the screen), the sites, the downloads not saved yet |
 | `POST /web/show` `{"site": id, "top": px}` (both optional) | open or show the web window below the Desk bar (with `site`: that site's tab, opened when it is not open; P257); `top`: the bar's height in screen pixels (CSS pixels times `devicePixelRatio`, rounded up), a whole number from 24 to 400 (refused otherwise: `bad-request`) |
+| `POST /web/top` `{"top": px}` | the bar's height in screen pixels (24 to 400, a whole number), told by the Desk page also while the web window is hidden, so a box or a strip of the thin client sits right below the bar. Once after the sign-in, then at each change, at most once a second. It shows, hides and starts nothing. An image that does not know the call answers with an error; the page then stops telling and says nothing (P198, P219) |
 | `POST /web/hide` | hide the web window, its pages kept (P231) |
 | `POST /web/handover?name=` (bytes, at most 100 MB) | a file from Drive into the web browser |
 | `GET /web/downloads`, `GET /web/downloads/<id>` | the downloads, and one download's bytes |

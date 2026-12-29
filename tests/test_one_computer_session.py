@@ -360,6 +360,17 @@ class TheEndedComputer(Rule):
             self.request('/signed-out', user='Guest')
         self.assertEqual(caught.exception.url, sso.LANDING)
 
+    def test_a_session_the_server_ended_leaves_nothing_in_the_browser(self):
+        for cookies in ({}, {sso.ELSEWHERE_COOKIE: '1'}):
+            fake.flags.cloud_logout_cleanup = None
+            with self.assertRaises(Redirected):
+                self.request('/signed-out', user='Guest', cookies=cookies)
+            self.assertTrue(fake.flags.cloud_logout_cleanup, 'after_request then sends Clear-Site-Data')
+        fake.flags.cloud_logout_cleanup = None
+        with self.assertRaises(Redirected) as caught:
+            self.request('/signed-out', user='b@example.com')
+        self.assertEqual((caught.exception.url, fake.flags.cloud_logout_cleanup), (sso.FINISH, None), 'still signed in: the sign-out itself clears')
+
     def test_the_computer_signed_in_now_is_not_touched(self):
         self.on('', None, sid='a')
         b = self.on('', None, sid='b')
@@ -501,7 +512,7 @@ class TheDeskAndTheThinClient(unittest.TestCase):
     desk = (ROOT / 'erpnext_drive_integrations/www/place_holder.py').read_text(encoding='utf-8')
 
     def test_the_desk_marks_a_leave_it_did_not_start(self):
-        self.assertIn("window.__cloudSessionEnded = true;\n        location.replace('/signed-out');", self.session)
+        self.assertIn("window.__cloudSessionEnded = true;\n        await leaveAlone('/signed-out');", self.session)
         self.assertIn("addEventListener('pagehide',()=>{if(window.__cloudSigningOut||window.__cloudSessionEnded)end(true);});",
                       self.page)
 

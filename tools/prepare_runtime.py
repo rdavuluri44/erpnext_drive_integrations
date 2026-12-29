@@ -155,6 +155,16 @@ SCAN_SIZE=re.compile(r'([0-9]+)(KB|KiB|MB|MiB|GB|GiB)')
 POSTPROCESSING_STEPS={'virusscan','policies','delay'}
 
 
+def check_drive_links(values):
+    """Drive's own public links are off (owner, 29 December 2026: "build all five"; docs/guides/files-and-links.md). Another word
+    would stop Drive at its start; `true` brings them back and is said aloud."""
+    value=values.get('CI_DRIVE_OCIS_OCIS_ENABLE_PUBLIC_SHARING')
+    if value not in ('true','false'):
+        raise ValueError('CI_DRIVE_OCIS_OCIS_ENABLE_PUBLIC_SHARING must be "true" or "false", in quotes')
+    if value=='true':
+        print('WARNING: Drive\'s own public links are on: anybody in Drive can make a link that opens without a sign-in',file=sys.stderr)
+
+
 def check_scanner_settings(values):
     """P273: the scanner's settings and Drive's scan settings, checked when they are rendered (defaults in
     deployment/stacks/inputs.json; ranges in docs/guides/virus-scanning.md)."""
@@ -205,6 +215,8 @@ def check_scanner_settings(values):
                          'is true (P273: Drive\'s virus scan fetches uploads there)')
     if str(values.get('CI_CHAT_CONFIGURE_VIRUS_SCAN','on')).lower() not in ('on','off'):
         raise ValueError('CI_CHAT_CONFIGURE_VIRUS_SCAN must be on or off')
+    if str(values.get('CI_CHAT_CONFIGURE_DIRECT_FILES','on')).lower() not in ('on','off'):
+        raise ValueError('CI_CHAT_CONFIGURE_DIRECT_FILES must be on or off')
 
 
 # Settings of the call relay, which is gone (P140; owner, 25 December 2026: calls only over the private network).
@@ -435,6 +447,7 @@ def prepare(source, output, profile):
         if spec['kind']=='setting' and name not in profile.get('settings',{}) and isinstance(values[name],str):
             values[name]=public(values[name])
     check_scanner_settings(values)
+    check_drive_links(values)
     check_call_public(source,values)
 
     def substitute(value):

@@ -1110,6 +1110,8 @@ Made against: v16.60.2 (`2df0425`).
   makes a twin of the row for each other recipient (Frappe's `get_duplicate`), `send` first stores the files in Drive and makes the links, `claim`
   gives the reloaded row its text with the links, in memory only. The same is mixed into Salary Slip (`email_salary_slip`: a fixed text, the PDF
   made when the mail leaves; Frappe HR's mail template and PDF password are not used) and Auto Email Report (`send`, `get_html_table`).
+  Mixed into Email Account: `append_email_to_sent_folder` does nothing for a mail with links. Communication, `after_insert`: which mail of a
+  request is the full copy.
   `override_whitelisted_methods` maps `frappe.core.doctype.communication.email.make` to `file_links.erp_mail.make`, which checks what the person
   may mail, writes the record of a full copy (`legal_copy`, `legal_reason`, `legal_note`) and calls Frappe's own.
   Why: mails the ERP sends carry links, not files (owner, 4 and 29 December 2026).
@@ -1923,9 +1925,11 @@ clean upload 200, the EICAR test file 400).
   (`web`, mount `chat_web_1`). No file of Element's is replaced. The module reads Element's own objects that
   Element publishes for debugging (`window.mxMatrixClientPeg`, `mxSettingsStore`, `mxDispatcher`), Element's
   class names (`mx_SpacePanel`, `mx_LeftPanel_roomListContainer` and the others in the module's style), Element's
-  Ctrl+K shortcut for its search window, the settings `baseFontSizeV2`, `theme` and
+  Ctrl+K shortcut for its search window, the room's file field beside its message box (`.mx_MessageComposer ~ input[type="file"]`), the settings `baseFontSizeV2`, `theme` and
   `use_system_theme`, and the translation keys `composer|placeholder`, `composer|placeholder_reply`,
   `composer|placeholder_thread`.
+- **Ctrl+Shift+U (P198):** Element 1.12.36 lists this key as "Upload a file" and sends `upload_file`, but nothing in it listens. The module opens the
+  paperclip's file field, whatever Element's language. **Upgrade: re-check** the key; **silent** if that field moves. Retire once Element's key works.
 - **The Desk's tabs (P369):** the module shows one project or one room and tells the Desk the projects, rooms and unread counts. It goes to a room by Element's own
   address (`#/room/…`) and leaves drafts and a running call to Element. Element folds the left pane while a call is open and unfolds it afterwards. **Upgrade: re-check** with
   `integrations/chat/tabs-test/trial.py` (passed on 1.12.36 and 1.12.38 on 28 December 2026, with a stand-in chat server).
@@ -2186,8 +2190,23 @@ clean upload 200, the EICAR test file 400).
   **Silent** if a member entry's `membership` values change meaning (people would be refused, never let in: only
   `join` passes). A room without a fixed address keeps its files under `Other rooms`.
 - **Tests:** `tests/test_chat_files.py` (the chat server stood in for at the bot's `send`).
-- **Workaround to retire:** no. Not built here: the chat server refusing a direct upload from another client
-  (P181); that is a change to Synapse's settings and gets its own entry.
+- **Workaround to retire:** no. The chat server refusing a direct upload is CHAT-18.
+
+### CHAT-18 Files sent in the chat screen go to Drive; the chat server can refuse its own uploads (P181; made against Element Web 1.12.36 and Synapse 1.166.0)
+
+- **What and why:** files are kept only in Drive (owner, 4 December 2026). Our module (`integrations/chat/web-module/files.js`) hands every
+  file a person sends in the chat screen to the Desk's page, which sends it to the business system (`chat_upload`), and draws the
+  message's file from there (`chat_file`), as a card with a small picture (`cards`, `picture`).
+- **What we rely on in Element:** `window.mxContentMessages` (`sendContentToRoom`, `getCurrentUploads`, `cancelUpload`; it uploads with the
+  client's `uploadContent` and sends with its `sendMessage`); the voice recorder's nameless `audio/*` upload followed by `sendMessage` with
+  `org.matrix.msc1767.audio`; `api.customComponents.registerMessageRenderer` and `window.React`; an event's `getContent`; the menu entry labelled "View source".
+- **What we rely on in Synapse:** the rules module's `check_event_allowed` and `check_media_file_for_spam` (as CHAT-14). With
+  `DIRECT_FILES` `off` (default `on`) a message with a file of the chat server and a sticker are refused, and an upload that is not a
+  PNG, JPEG, GIF or WebP; people's and rooms' pictures stay, and files sent before stay readable.
+- **Upgrade:** **re-check** with `integrations/chat/files-test/trial.py` (GitHub runs it against the image we pin). **Silent** if Element
+  uploads some other way: the file then goes to the chat server, or is refused there when `DIRECT_FILES` is `off`.
+- **Tests:** the trial above; `tests/test_desk_chat_files.py`, `tests/test_chat_files.py`, `tests/test_chat_stack.py`, `tests/test_virus_scanning.py`.
+- **Workaround to retire:** no.
 
 ### CHAT-14 Every upload scanned through Synapse's media spam-check callback (P273; made against Synapse 1.166.0)
 
@@ -2915,6 +2934,9 @@ re-checked on the test site from main before that release, and again for the fin
   **Upgrade: re-check** both views and the text editor answer. **Silent** if either id changes.
   Test: `tests/test_desk_signout.py` (static).
 
+- **Theirs, left as it is (seen on 29 December 2026):** after cutting and pasting, ownCloud Web 12.5.0 says "2 items were copied successfully", although they were
+  moved. Its `useFileActionsPaste.ts` empties the clipboard before the work is done and then takes the kind of transfer from it; the same on its main branch.
+  Not reported upstream yet.
 - **Inside the Desk (P111, P115; made against ownCloud Web 12.5.0):** a second block of the same
   script, which does nothing when Drive is not inside the Desk. It flattens `#web-content-header`
   (the blue band) to no height and makes it invisible, except in the editors (P138: not drawn at all, it took
@@ -3270,6 +3292,25 @@ re-checked on the test site from main before that release, and again for the fin
   file usable, uploads held while the scanner is stopped. **Silent** if the variable names, the outcome on errors or
   the `tcp://` address form change.
 - **Tests:** `tests/test_virus_scanning.py`.
+
+### DRIVE-11 Drive's own public links are off (owner, 29 December 2026; P181; made against oCIS 9.0.0-rc.3)
+
+- **What and why:** a file goes outside through our own link page only, with its code and its record. `OCIS_ENABLE_PUBLIC_SHARING`
+  (upstream default `true`, in oCIS since 8.2.0) is `false` by a stack setting, `CI_DRIVE_OCIS_OCIS_ENABLE_PUBLIC_SHARING`.
+- **What we rely on** (source at v9.0.0-rc.3): the sharing service refuses a new link, and an internal link opened up, at the one
+  place every call goes through (reva `publicshareprovider.go`, `CreatePublicShare` and `UpdatePublicShare`); the same value goes
+  out as the capability `files_sharing.public.enabled`, by which ownCloud Web hides "Public links" and "Shared via link".
+- **Chosen over** a set of our own role definitions without the permission `PublicLink.Write` (`SETTINGS_BUNDLES_PATH`): that
+  replaces all of upstream's roles with a copy to maintain at every upgrade, and works per role, not for everybody. Over a front
+  door rule: the calls that make links are many, and share their addresses with sharing between colleagues.
+- **What it does not do:** links made before still open; their maker can still change or delete them by a call; a quick link asked
+  for where one exists answers the existing one. Internal links (signed-in people only) can still be made.
+- **How:** `deployment/stacks/drive.compose.json`, `deployment/stacks/inputs.json`; the value is checked by
+  `tools/prepare_runtime.py` (`check_drive_links`). Drive must be restarted, then the editor bridge (DRIVE-5).
+- **Upgrade:** **re-check:** set the new release in `.github/workflows/drive-links-trial.yml` and read its result. **Silent** if the
+  variable is renamed: links would be on again.
+- **Tests:** `tests/test_drive_store.py` (the setting); `integrations/drive/links_trial.py` on GitHub (links on, off and on again:
+  Graph, OCS 1 and 2, a whole space, upload boxes, quick links, an internal link opened up, the page in a browser).
 
 ## ONLYOFFICE Docs (office editor)
 
@@ -3987,6 +4028,14 @@ Made against: commit `c843a4a` (1.22.1, re-applied 2 December 2026, P163), `inte
   (same with 1.21.2 and 1.22.1). Relies on a hidden frame reporting `innerWidth` 0 and on the Desk reloading it when shown (`wake` in
   `place_holder.html`).
   **Upgrade: re-apply**; **re-check**: open the Desk, wait 5 s, reload, wait 20 s, open Mail: signed in by itself.
+- **The sign-in stays in Mail's frame (P198, 29 December 2026; made against 1.22.1, authentik 2026.8.7):** the page's own attempt goes to the sign-in service in its frame, with
+  `prompt=none`; before, the Desk took the whole window there and lost what was open in it. The callback page leads `login_required` (and its three
+  relatives) back to the sign-in page and tells the Desk. In a frame the button goes to the Desk, which takes the whole window. Files: `lib/cloud-frame-sign-in.ts`,
+  the login page, `auth/callback`. Relies on authentik answering `prompt=none` with a redirect, never a page. **Upgrade (also authentik's): re-check** that
+  the first opening of Mail leaves the Desk's page as it is. Test: `tests/test_desk_sign_in_ended.py`.
+- **The message being written is saved when the Desk leaves by itself (P198, 29 December 2026; made against 1.22.1):** the composer hears `cloud:keep`
+  (`keepDrafts` in `lib/cloud-session.ts`) and saves its draft with upstream's own `saveDraft`. **Upgrade: re-apply** with the file; **re-check**: write,
+  end the sign-in, sign in again: the text is in Drafts.
 - **How:** `integrations/mail/overlay/`, applied by `tools/prepare_mail.py`, which also
   packs the matching source for the AGPL (readable for the web server whatever the umask of the build).
 - **Upgrade:** **re-apply** by a three-way merge of each file against the new commit:
@@ -4004,6 +4053,10 @@ Made against: commit `c843a4a` (1.22.1, re-applied 2 December 2026, P163), `inte
   the real client): **loud** there; a missing method also stops the webmail itself.
 - **Tests:** `tests/test_webmail_mail_files.py`, `tests/test_webmail_overlay_base.py`; constants in
   `tests/test_logout_and_signin.py`, `tests/test_rebuild_templates.py`.
+- **Whose mail stands here (P198):** `accountForDesk` in `lib/cloud-session.ts` tells the Desk the login the mail server confirmed, from the real
+  client's `getSessionUsername`. Upstream's interface `IJMAPClient` does not name it, so `source-patches.json` adds it to
+  `lib/jmap/client-interface.ts` as one that may be missing (the demo client has none). **Upgrade: re-apply**; **re-check** that the client class
+  still has it: without it the Desk compares nothing. Test: `integrations/mail/trial/cloud-mail-client.test.ts`.
 - **Sign-out on the Desk (P53):** our added `components/cloud-session-guard.tsx` hides every
   control whose label is "Sign out", "Sign out of ..." or "Logout" inside the portal (account
   menu, navigation rail, settings row, command palette), and turns it into "Back to home"
@@ -4129,6 +4182,24 @@ Made against: commit `c843a4a` (1.22.1, re-applied 2 December 2026, P163), `inte
 - **Relies on:** `openMailLink` for folder links, `confirmLeave`, `usePinnedPerSession`, `refreshSession`, `startSecondaryAccountPoll`, `buildMailboxTree`; on Stalwart naming a group as a `group` principal.
 - **Upgrade:** **re-apply**; the build stops when a snippet changed. **Re-check** on the test site: switch, a half-written mail, a mailbox given and taken away, one open for an emergency (no tab).
 - **Tests:** `tests/test_webmail_mailbox_tabs.py` (the rules and the added method run in Node.js).
+
+### WEBMAIL-9 "Reply all" names nobody twice (P198; made against 1.22.1)
+
+- **What and why:** a sender who stands among the recipients too was there twice, and a "Reply all" to one's own mail kept one's own address. Now everybody
+  stands there once, in To before Cc, and the person who writes not at all, unless nobody else is there. "Reply" is as upstream made it.
+- **How:** three replacements in `lib/reply-recipients.ts` (`source-patches.json`).
+- **Upgrade:** **re-apply**; the build stops when a snippet changed. Retire once upstream removes doubles. Not reported upstream yet.
+- **Tests:** `tests/test_webmail_reply_all.py` (runs in Node.js).
+
+### WEBMAIL-10 The files of a mail as cards with a small picture (P182; made against 1.22.1)
+
+- **What and why:** a file of ours comes in a mail as a plain link. Inside the Desk the webmail shows each as a card: a small picture or an icon, the name and the size, or the
+  words why it can't be opened. Upstream knows only real attachments. Other mail programs show the link.
+- **How:** our files `components/cloud-file-cards.tsx`, `lib/cloud-file-cards.ts`, and in `source-patches.json` one import and one line beside `CloudFileRequest` (WEBMAIL-5) in
+  `components/email/email-viewer.tsx` and `components/email/thread-conversation-view.tsx`. The pictures come through the Desk, stay in memory and go with the mail.
+- **Relies on:** `attachmentIcon`, `formatFileSize`, `cn`; the fields `htmlBody`, `textBody`, `bodyValues` and `inReplyTo` of a mail.
+- **Upgrade:** **re-apply**; the build stops when a snippet changed. **Re-check** on the test site: a mail from a colleague with a PDF, a sheet and a file you may not open.
+- **Tests:** `integrations/mail/trial/cloud-file-cards.test.tsx` (in the prepared webmail, GitHub), `tests/test_desk_mail_files.py` (the Desk's part).
 
 ## Paperless-ngx (documents)
 
@@ -5379,7 +5450,7 @@ Found on 26 November 2026 and reported to the owner; none of them is changed by 
   touched; programs send no such header.
 - **How:** `tools/prepare_ingress.py` (`DESK_ONLY`, `desk_only_rule`), profile key `apps_only_inside_desk`
   (default on), for the test site; on production the same routers in `deployment/production/drive.traefik.yaml`,
-  `dms.traefik.yaml` and `mail.traefik.yaml` (8 December 2026: until then the rule was on test only). Production's
+  `dms.traefik.yaml`, `mail.traefik.yaml` and, for Chat, the switch file `chat-desk-only.traefik.yaml` (8 December 2026: until then the rule was on test only). Production's
   business-system pages (`/desk`, `/insights` opened on their own) are not covered yet: the ERP's production route is
   not a repository file.
 - **Relies on:** Traefik v3's `Header` and `PathRegexp` matchers; browsers sending

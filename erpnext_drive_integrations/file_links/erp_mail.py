@@ -51,6 +51,19 @@ def make(legal_copy=None, legal_reason=None, legal_note=None, **kwargs):
         frappe.flags.erp_full_copy = None
 
 
+def written(doc, method=None):
+    """Communication, after_insert: which one the full copy of this request belongs to, the first about its record."""
+    full = frappe.flags.erp_full_copy
+    if full and not full.get('communication') and doc.sent_or_received == 'Sent' and (doc.reference_doctype or None, doc.reference_name or None) == full['reference']:
+        full['communication'] = doc.name
+
+
+def full_copy_of(communication):
+    """The full copy this mail carries, or None: another mail of the same request (a notification, a rule) goes with links."""
+    full = frappe.flags.erp_full_copy
+    return full if full and communication and full.get('communication') == communication else None
+
+
 def _list(value):
     if isinstance(value, str):
         try:
@@ -144,4 +157,4 @@ def _full_copy(user, kwargs, reference, prints, found, everyone, reason, note, v
         erp_files.refuse('file_needed')
     record = mail_links.full_copy(user, mail_rules.THROUGH_ERP, everyone, reason, note,
                                   [(name, len(content), erp_mail_rules.digest(content)) for name, content in files], reference, values)
-    return {'record': record, 'recipients': '\n'.join(everyone), 'files': files}
+    return {'record': record, 'recipients': '\n'.join(everyone), 'files': files, 'reference': reference or (None, None)}

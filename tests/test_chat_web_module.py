@@ -5,11 +5,14 @@ it answers only the Desk, and that a new Element image cannot be pinned without 
 """
 import json
 import re
+import subprocess
+import shutil
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = (ROOT / 'integrations/chat/web-module/index.js').read_text(encoding='utf-8')
+FILES = (ROOT / 'integrations/chat/web-module/files.js').read_text(encoding='utf-8')
 BASE = json.loads((ROOT / 'integrations/chat/web-module-base.json').read_text(encoding='utf-8'))
 STACK = json.loads((ROOT / 'deployment/stacks/chat.compose.json').read_text(encoding='utf-8'))
 
@@ -35,6 +38,24 @@ class Module(unittest.TestCase):
                       'messages go to the Desk\'s own address only')
         self.assertEqual(set(re.findall(r'https?://[^\'"\s)]+', MODULE)), {'https://erp.example.com'},
                          'the module talks to nothing else')
+
+    def test_the_key_of_attach_a_file_opens_the_file_window(self):
+        # Element 1.12.36 lists Ctrl+Shift+U and sends `upload_file`, and nothing in it listens. Seen in the real chat screen on 29 December 2026.
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('needs Node.js')
+        part = MODULE[MODULE.index('// Ctrl+Shift+U, "Attach a file"'):MODULE.index("// The Desk's mode and font size, as")]
+        script = '''const assert=require('node:assert/strict');let hear,clicks=0,clip={click(){clicks++}},write={},box=null;
+const window={addEventListener:(t,f,c)=>{assert.deepEqual([t,c],['keydown',true]);hear=f;}};
+const document={querySelector:q=>q==='.mx_Dialog_wrapper'?box:q==='.mx_RoomView .mx_MessageComposer [contenteditable="true"]'?write:q==='.mx_RoomView .mx_MessageComposer ~ input[type="file"]'?clip:assert.fail(q)};
+''' + part + '''
+const press=(o={})=>{clicks=0;let stopped=0;hear({code:'KeyU',shiftKey:true,ctrlKey:true,metaKey:false,altKey:false,repeat:false,preventDefault(){stopped++},stopImmediatePropagation(){},...o});return [clicks,stopped];};
+assert.deepEqual(press(),[1,1]);assert.deepEqual(press({ctrlKey:false,metaKey:true}),[1,1]);assert.deepEqual(press({repeat:true}),[0,1]);
+for(const o of[{shiftKey:false},{altKey:true},{ctrlKey:false},{code:'KeyI'}])assert.deepEqual(press(o),[0,0]);
+box={};assert.deepEqual(press(),[0,1]);box=null;write=null;assert.deepEqual(press(),[0,1],'the person may not write there');
+clip=null;assert.deepEqual(press(),[0,1],'no room open');'''
+        done = subprocess.run([node, '-e', script], capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr[-800:])
 
     def test_the_desk_s_messages(self):
         for kind in ("data.type === 'look'", "data.type === 'unsaved?'", "data.type === 'signout'"):
@@ -125,7 +146,8 @@ class Hidden(unittest.TestCase):
         desk = """<iframe style="display:none" src="https://chat.example.com/"></iframe><script>window.told = [];
             addEventListener('message', (event) => { if (event.data.type === 'tabs') told.push(event.data.rooms.map((room) => room.unread).join()); });</script>"""
         pages = {'https://erp.example.com/': ('text/html', desk), 'https://chat.example.com/': ('text/html', chat),
-                 'https://chat.example.com/module.js': ('text/javascript', MODULE)}
+                 'https://chat.example.com/module.js': ('text/javascript', MODULE),
+                 'https://chat.example.com/files.js': ('text/javascript', FILES)}
 
         def answer(route):
             kind, body = pages.get(route.request.url, ('text/plain', ''))

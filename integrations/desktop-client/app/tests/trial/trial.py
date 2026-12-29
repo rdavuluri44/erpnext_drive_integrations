@@ -30,7 +30,9 @@ E = 'erpnext_drive_integrations.'
 CLOSED = (301, 302, 303, 307, 401, 403, 404)      # to the sign-in, or refused
 CERTIFICATE_DAYS = 14
 ALIVE = {'chat': '/_matrix/client/versions', 'chat-call': '/livekit/jwt/healthz'}      # these have no page at "/"
-NO_PAGE = ('chat-turn', 'relay')     # no web page at all: only the certificate, and the relay's own check below
+NO_PAGE = ('relay',)     # no web page at all: only the certificate, and the relay's own check below
+# The internet relay of calls was taken out on 25 December 2026. An older profile may still name it; nothing answers there.
+GONE = ('chat-turn',)
 PAGES = ('/admin-report', '/admin-updates', '/admin-board', '/admin-computer', '/admin-console', '/received-file', '/data-window', '/full-rights', '/app')
 CALLS = ('admin_record.api.report', 'admin_record.api.copy', 'custom_hr.owner_api.owner_state', 'custom_hr.owner_api.administrators_list',
          'custom_hr.personal_api.mine', 'custom_hr.personal_api.waiting', 'custom_hr.personal_api.owner_data_list',
@@ -79,7 +81,7 @@ def hosts_of(path):
     try:
         with open(path, encoding='utf-8') as file:
             whole = json.load(file)
-        hosts = {name: host for name, host in whole['hosts'].items() if isinstance(host, str) and host}
+        hosts = {name: host for name, host in whole['hosts'].items() if isinstance(host, str) and host and name not in GONE}
         relay = whole.get('support_relay')
     except (OSError, ValueError, KeyError, AttributeError, TypeError):
         raise SystemExit('The profile cannot be read, or has no "hosts".') from None
