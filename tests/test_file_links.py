@@ -619,7 +619,7 @@ class Visiting(Site):
         seen = public.look(token)
         self.assertEqual(seen, {'ok': True, 'name': 'plan.pdf', 'size': len(FILES[(SPACE, PLAN)]),
                                 'valid_until': str(base.NOW[0] + timedelta(days=30)), 'needs_code': False,
-                                'sent_to': '', 'downloads_left': 5, 'always_latest': False, 'notice': rules.NOTICE})
+                                'sent_to': '', 'colleagues': False, 'downloads_left': 5, 'always_latest': False, 'notice': rules.NOTICE})
         self.assertEqual(events(answer['link']), [('Look', 'ok', 'Not asked')])
         event = next(iter(base.TABLES[rules.EVENT].values()))
         self.assertEqual((event['address'], event['user_agent'], event['at']),

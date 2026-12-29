@@ -136,6 +136,21 @@ points U4 to U7:
 A refusal of an open call is an ordinary answer `{ok: false, code, message}`, so the record's row and the count
 of wrong codes are saved with it.
 
+### The first browser (owner, 29 December 2026)
+
+A link to an ordinary file that was made for one mail address asks the first browser that downloads it for nothing, now
+and later. Any other browser needs a one-time code. Only opening the page changes nothing, because mail scanners do that.
+
+- The page makes a random secret for this browser, keeps it in the browser's storage and sends it as `browser` in the
+  body of `look`, `send_code` and `download`. The record keeps a keyed hash bound to the link (`browser_digest`). A first
+  download without a secret counts too: afterwards everybody needs a code.
+- The code goes to the recipient, or to `address`: a colleague's at exactly the same mail domain, not at a public mail
+  provider. The record says where it went (`code_to`).
+- A sensitive file, or one whose maker asked for the code, always asks, and only at the recipient's address.
+- Links made before this, and links without a mail address, stay as they were (`first_browser` 0).
+- One of our own people who is signed in gets an ordinary file through `api.open_sent` (the page asks `api.signed_in`
+  first). It is on the record with their name, and takes neither the recipient's turn nor one of their downloads.
+
 ### Refusal codes
 
 - Signed-in calls: `not_available` (the switch is off), `not_signed_in`, `not_allowed` (no maker role),
@@ -156,7 +171,8 @@ of wrong codes are saved with it.
   `chat_file`: `link_ended`, `link_revoked`, `file_changed`, `file_gone`, `file_too_large`, `drive_unavailable`.
 - Open calls: `not_available`, `rate_limited`, `link_not_found` (the same for every wrong secret), `link_ended`,
   `link_revoked`, `link_locked`, `download_limit`, `code_needed`, `code_expired`, `wrong_code` (with
-  `tries_left`), `code_not_needed`, `mail_failed`, `file_changed`, `file_gone`, `file_too_large`,
+  `tries_left`), `code_not_needed`, `address_not_allowed` (the code goes to the recipient, or to a colleague at the same mail
+  domain), `mail_failed`, `file_changed`, `file_gone`, `file_too_large`,
   `drive_unavailable`.
 
 ## Files in mail and on ERP records (P17, P20; built 5 December 2026, server side)
@@ -174,7 +190,8 @@ comma-separated text); optional `days`, `downloads`, `needs_code`; `request_id`.
 `html` are the lines to put into the mail (the file, its address, and the validity line "This link is valid for 30
 days, until 4 January 2027."). The person holds a maker role and may read the file.
 
-- An ordinary file gets **one link for the mail's recipients** (they all read the same mail).
+- An ordinary file gets **one link for the mail's recipients** (they all read the same mail). With exactly one recipient
+  the first browser's rule applies; a link shared by several stays without a code.
 - A sensitive file, or one whose sender asks for the code, gets **one link for each recipient**, because the
   one-time code goes to that recipient's own address. A hidden (Bcc) recipient gets none (`sensitive_bcc`).
 - Each link keeps what it was sent through (`Mail`), its recipients, and the ERP record when there is one.
@@ -321,6 +338,7 @@ Settings (Desk, **File Link Settings**, admin; limits checked on save; every cha
 | `chat_refused_types` | apk, bat, cmd, com, dll, exe, hta, jar, js, lnk, msi, ps1, scr, sh, vbs | at most 100 lines of 12 characters | file endings chat does not take (programs and scripts), without the dot |
 | `erp_record_types` | empty | at most 200 existing record types, one a line | the ERP record types whose attachments are kept in Drive |
 | `company_mail_domains` | empty | at most 20 domains, one a line | our own mail domains; a recipient at any other is outside the company |
+| `public_mail_domains` | gmail.com, outlook.com, yahoo.com and others (`rules.PUBLIC_MAIL`) | at most 300 lines of 100 characters | mail providers anybody can have an address at: the code goes to the recipient only, never to a colleague |
 | `legal_reasons` | empty | at most 30 lines of 140 characters | the legal reasons for a full copy by mail (the lawyer confirms them) |
 
 Fixed in code: the secret's length (256 bits), the code's length (6 digits), the user agent's cut (200

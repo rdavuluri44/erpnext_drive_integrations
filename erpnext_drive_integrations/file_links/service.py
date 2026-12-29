@@ -9,7 +9,11 @@ The flow:
    holds the address (`with_address` adds it for the maker while the link is open), so no kept answer holds it.
 2. The recipient opens `/file-link#<secret>`. The page reads the secret from the fragment and asks `look`: the
    file's name and size, the end date, whether a code is needed, and the notice that openings are recorded.
-3. For a link that asks for a code, `send_code` mails a 6-digit code to the recipient's address on the link.
+3. For a link that asks for a code, `send_code` mails a 6-digit code to the recipient's address on the link. An ordinary
+   file made for one mail address asks for none of the first browser that downloads it, and for one of every other
+   (`rules.asks_code`; owner, 29 December 2026); that code may go to a colleague at the recipient's mail domain.
+   One of our own people who is signed in gets an ordinary file through `open_sent`, without a code: it neither takes the
+   recipient's first browser nor one of their downloads.
 4. `download` checks the link, the code, and then the file itself: it is read from Drive with the store's account
    into a temporary spool (memory first, then a temporary file that is deleted when the answer is sent), its
    SHA-256 and size are compared with the proof, and only then is it handed over. A file changed since the link
@@ -28,7 +32,7 @@ encryption key.
 `email_invalid`, `email_needed`, `contact_not_found`, `days_out_of_range`, `downloads_out_of_range`, `not_found`,
 `not_open`, and the request log's. Of the open calls: `not_available`, `rate_limited`, `link_not_found`,
 `link_ended`, `link_revoked`, `link_locked`, `download_limit`, `code_needed`, `code_expired`, `wrong_code`,
-`code_not_needed`, `mail_failed`, `file_changed`, `file_gone`, `file_too_large`, `drive_unavailable`.
+`code_not_needed`, `address_not_allowed`, `mail_failed`, `file_changed`, `file_gone`, `file_too_large`, `drive_unavailable`.
 
 A file sent in chat, and a project's Drive space in the app, are in `inside.py` (signed-in people only).
 """
@@ -214,7 +218,7 @@ def make(project=None, path=None, for_whom=None, recipient_email=None, contact=N
         'drive_checksum': found['checksum'], 'days': life, 'expires_at': ends, 'ends_utc': times.real(ends),
         'downloads_allowed': allowed, 'downloads_used': 0, 'needs_code': 1 if code else 0,
         'always_latest': 1 if rules.flag(always_latest) else 0, 'code_tries_used': 0, 'request_id': request_id,
-        'inside_only': 0,
+        'inside_only': 0, 'first_browser': 1 if mail and not code else 0,
         'token_seed': seed, 'token_digest': rules.token_digest(secret(), rules.token(secret(), seed))}))
     return _shown(dict({key: doc.get(key) for key in LINK_FIELDS}, name=doc.name), times.utc_now())
 
@@ -298,14 +302,15 @@ def record(link=None, start=0):
     row = _own_link(link, user)
     events = frappe.get_all(EVENT, filters={'link': link},
                             fields=['name', 'kind', 'at', 'address', 'user_agent', 'code', 'outcome', 'sha256', 'size',
-                                    'opened_by'])
+                                    'opened_by', *(['code_to'] if frappe.db.has_column(EVENT, 'code_to') else [])])
     events = sorted(events, key=lambda e: (get_datetime(e['at']), e['name']))
     start = max(int(start or 0), 0) if str(start or '0').isdigit() else 0
     return {'link': _shown({k: row.get(k) for k in LINK_FIELDS}, times.utc_now()),
             'events': [{'kind': e['kind'], 'at': str(e['at']), 'address': e.get('address') or '',
                         'user_agent': e.get('user_agent') or '', 'code': e.get('code') or rules.CODE_NONE,
                         'outcome': e.get('outcome') or 'ok', 'sha256': e.get('sha256') or '',
-                        'size': int(e.get('size') or 0), 'by': e.get('opened_by') or None}
+                        'size': int(e.get('size') or 0), 'by': e.get('opened_by') or None,
+                        'code_to': e.get('code_to') or None}
                        for e in events[start:start + 200]],
             'more': len(events) > start + 200}
 
@@ -323,13 +328,13 @@ def _visitor():
             rules.user_agent(header('User-Agent') if header else ''))
 
 
-def _event(link, kind, outcome='ok', code=rules.CODE_NONE, sha256=None, size=None, opened_by=None):
+def _event(link, kind, outcome='ok', code=rules.CODE_NONE, sha256=None, size=None, opened_by=None, code_to=None):
     """One row of the download record. Nothing changes it afterwards. `opened_by` is the signed-in person, for an
-    inside link (a visitor of the link page has no name)."""
+    inside link (a visitor of the link page has no name); `code_to` the address the code went to."""
     address, agent = _visitor()
     _insert(frappe.get_doc({'doctype': EVENT, 'link': link, 'kind': kind, 'at': now_datetime(), 'address': address,
                             'user_agent': agent, 'code': code, 'outcome': outcome, 'sha256': sha256, 'size': size,
-                            'opened_by': opened_by}))
+                            'opened_by': opened_by, 'code_to': code_to}))
 
 
 def _find(token):
@@ -361,9 +366,17 @@ def _refusal(doc):
     return rules.refusal(doc.state, times.ends(doc), times.utc_now(), doc.downloads_used, doc.downloads_allowed)
 
 
-def look(token=None):
+def _asks_code(doc, browser):
+    """Whether this browser needs the code (`rules.asks_code`)."""
+    given = rules.read_browser(browser)
+    return rules.asks_code(doc.needs_code, doc.get('first_browser'), doc.get('browser_digest'),
+                           given and rules.browser_digest(secret(), doc.name, given))
+
+
+def look(token=None, browser=None):
     """What the link page shows before the download: the file's name and size, until when the link is valid,
-    whether a code is needed (and the masked address it goes to), and the recording notice."""
+    whether this browser needs a code (the masked address it goes to, and whether a colleague may get it), and the
+    recording notice."""
     values = settings()
     name, no = _enter(token, 'look', values)
     if no:
@@ -373,8 +386,10 @@ def look(token=None):
     _event(name, rules.LOOK, code or 'ok')
     if code:
         return _no(code)
+    asks = _asks_code(doc, browser)
     return {'ok': True, 'name': doc.file_name, 'size': int(doc.size or 0), 'valid_until': str(times.shown(doc)),
-            'needs_code': bool(doc.needs_code), 'sent_to': rules.mask_email(doc.recipient_email) if doc.needs_code else '',
+            'needs_code': asks, 'sent_to': rules.mask_email(doc.recipient_email) if asks else '',
+            'colleagues': asks and rules.colleagues(doc.recipient_email, doc.needs_code, values['public_mail_domains']),
             'downloads_left': int(doc.downloads_allowed or 0) - int(doc.downloads_used or 0),
             'always_latest': bool(doc.always_latest), 'notice': values['notice']}
 
@@ -399,15 +414,21 @@ def _mail_code(to, value, minutes):
     frappe.sendmail(recipients=[to], subject=subject, message=message, delayed=False)
 
 
-def send_code(token=None):
-    """Mail a new one-time code to the recipient's address on the link. Only its keyed hash is kept; an earlier
-    code stops working."""
+def send_code(token=None, browser=None, address=None):
+    """Mail a new one-time code to the recipient's address on the link, or to `address` when that is a colleague's
+    (`rules.code_address`). Only its keyed hash is kept; an earlier code stops working."""
     values = settings()
     name, no = _enter(token, 'look', values)
     if no:
         return no
     doc = _lock(name)
-    code = _refusal(doc) or (None if doc.needs_code and doc.recipient_email else 'code_not_needed')
+    code = _refusal(doc) or (None if doc.recipient_email and _asks_code(doc, browser) else 'code_not_needed')
+    to = None
+    if not code:
+        try:
+            to = rules.code_address(doc.recipient_email, address, doc.needs_code, values['public_mail_domains'])
+        except rules.LinkError:
+            code = 'address_not_allowed'
     if not code and not signup.count('file-link-code', name, HOUR, values['codes_per_link_hour']):
         code = 'rate_limited'
     if code:
@@ -418,50 +439,23 @@ def send_code(token=None):
     minutes = values['code_minutes']
     ends = times.utc_now() + timedelta(minutes=minutes)
     try:
-        _mail_code(doc.recipient_email, value, minutes)
+        _mail_code(to, value, minutes)
     except Exception:  # noqa: BLE001 - whatever the mail server said, the visitor is told to try again
         frappe.log_error(title='File links: the one-time code could not be mailed')
-        _event(name, rules.REFUSED, 'mail_failed')
+        _event(name, rules.REFUSED, 'mail_failed', code_to=to)
         return _no('mail_failed')
     doc.code_digest = rules.code_digest(secret(), name, value)
-    doc.code_expires_at, doc.code_ends_utc = times.site(ends), ends
+    doc.code_expires_at, doc.code_ends_utc, doc.code_to = times.site(ends), ends, to
     _save(doc)
-    _event(name, rules.CODE_SENT)
-    return {'ok': True, 'sent_to': rules.mask_email(doc.recipient_email), 'minutes': minutes}
+    _event(name, rules.CODE_SENT, code_to=to)
+    return {'ok': True, 'sent_to': rules.mask_email(to), 'minutes': minutes}
 
 
-def download(token=None, code=None):
-    """Hand the file over, or say why not. Answers `{ok: false, code, message}` or `{ok: true, file, name, size,
-    sha256}`, where `file` is an open temporary spool holding exactly the bytes that were fingerprinted; the
-    caller sends it and closes it."""
-    values = settings()
-    name, no = _enter(token, 'download', values)
-    if no:
-        return no
-    doc = _lock(name)   # one download of a link at a time, so its downloads are counted exactly
-    now = now_datetime()
-    problem = _refusal(doc)
-    if problem:
-        _event(name, rules.REFUSED, problem)
-        return _no(problem)
-    said = rules.CODE_NONE
-    if doc.needs_code:
-        problem = rules.code_outcome(code, doc.code_digest, times.code_ends(doc), times.utc_now(), secret(), name)
-        if problem == 'wrong_code':
-            doc.code_tries_used = int(doc.code_tries_used or 0) + 1
-            left = rules.tries_left(doc.code_tries_used, values['code_tries'])
-            if not left:
-                doc.state, doc.locked_at = rules.LOCKED, now
-                doc.code_digest = doc.code_expires_at = doc.code_ends_utc = None
-                problem = 'link_locked'
-            _save(doc)
-            _event(name, rules.WRONG_CODE, problem, rules.CODE_WRONG)
-            return _no(problem, tries_left=left)
-        if problem:
-            _event(name, rules.REFUSED, problem)
-            return _no(problem)
-        said = rules.CODE_RIGHT
+def _fetch(doc, values):
+    """The file behind a link, read into a spool and compared with the link's proof. Answers (spool, sha256, size,
+    None), or (None, None, None, refusal code)."""
     spool = tempfile.SpooledTemporaryFile(max_size=SPOOL_MEMORY)
+    sha256 = size = None
     try:
         sha256, size = drive_files.fingerprint(doc.space_id, doc.path, values['max_file_mb'] * MB, into=spool)
         problem = None
@@ -476,14 +470,80 @@ def download(token=None, code=None):
         problem = 'file_changed'
     if problem:
         spool.close()
-        _event(name, rules.REFUSED, problem, said)
+        return None, None, None, problem
+    return spool, sha256, size, None
+
+
+def open_sent(token=None):
+    """An ordinary file behind an outside recipient's link, for one of our own people who is signed in (the link stood in
+    a mail they got): no code, and neither the recipient's first browser nor one of their downloads is used up. A file
+    that always asks for the code asks here too (`code_needed`). Answers as `download`."""
+    from erpnext_drive_integrations.file_links import kept_files
+    require_feature()
+    user = crash.require_user()
+    if not kept_files.colleague(user):
+        refuse('You do not have access to this file.', 'no_access', frappe.PermissionError)
+    values = settings()
+    signup.limited('file-fetch', user, HOUR, values['fetches_per_person_hour'])
+    name = _find(token)
+    if not name:
+        return _no('link_not_found')
+    doc = frappe.get_doc(DOCTYPE, name)
+    problem = rules.refusal(doc.state, times.ends(doc), times.utc_now(), 0, 1) or ('code_needed' if doc.needs_code else None)
+    if not problem:
+        spool, sha256, size, problem = _fetch(doc, values)
+    if problem:
+        _event(name, rules.REFUSED, problem, opened_by=user)
         return _no(problem)
+    _event(name, rules.DOWNLOAD, 'ok', rules.CODE_NONE, sha256, size, opened_by=user)
+    spool.seek(0)
+    return {'ok': True, 'file': spool, 'name': doc.file_name, 'size': size, 'sha256': sha256}
+
+
+def download(token=None, code=None, browser=None):
+    """Hand the file over, or say why not. Answers `{ok: false, code, message}` or `{ok: true, file, name, size,
+    sha256}`, where `file` is an open temporary spool holding exactly the bytes that were fingerprinted; the
+    caller sends it and closes it."""
+    values = settings()
+    name, no = _enter(token, 'download', values)
+    if no:
+        return no
+    doc = _lock(name)   # one download of a link at a time, so its downloads are counted exactly
+    now = now_datetime()
+    problem = _refusal(doc)
+    if problem:
+        _event(name, rules.REFUSED, problem)
+        return _no(problem)
+    said, code_to = rules.CODE_NONE, None
+    if _asks_code(doc, browser):
+        problem = rules.code_outcome(code, doc.code_digest, times.code_ends(doc), times.utc_now(), secret(), name)
+        if problem == 'wrong_code':
+            doc.code_tries_used = int(doc.code_tries_used or 0) + 1
+            left = rules.tries_left(doc.code_tries_used, values['code_tries'])
+            if not left:
+                doc.state, doc.locked_at = rules.LOCKED, now
+                doc.code_digest = doc.code_expires_at = doc.code_ends_utc = None
+                problem = 'link_locked'
+            _save(doc)
+            _event(name, rules.WRONG_CODE, problem, rules.CODE_WRONG, code_to=doc.get('code_to'))
+            return _no(problem, tries_left=left)
+        if problem:
+            _event(name, rules.REFUSED, problem)
+            return _no(problem)
+        said, code_to = rules.CODE_RIGHT, doc.get('code_to')
+    spool, sha256, size, problem = _fetch(doc, values)
+    if problem:
+        _event(name, rules.REFUSED, problem, said, code_to=code_to)
+        return _no(problem)
+    if doc.get('first_browser') and not doc.get('browser_digest'):
+        # A caller that brings no secret is remembered as nobody: then every later download needs the code.
+        doc.browser_digest = rules.browser_digest(secret(), name, rules.read_browser(browser) or secrets.token_urlsafe(32))
     doc.downloads_used = int(doc.downloads_used or 0) + 1
     doc.last_download_at = now
     doc.code_tries_used = 0
     doc.code_digest = doc.code_expires_at = doc.code_ends_utc = None   # a code works once
     _save(doc)
-    _event(name, rules.DOWNLOAD, 'ok', said, sha256, size)
+    _event(name, rules.DOWNLOAD, 'ok', said, sha256, size, code_to=code_to)
     spool.seek(0)
     return {'ok': True, 'file': spool, 'name': doc.file_name, 'size': size, 'sha256': sha256}
 

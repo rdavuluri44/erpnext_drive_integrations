@@ -70,7 +70,10 @@ part below says which it is.
 2. The person sends the address to the recipient themself (mail, chat). One link is for one recipient.
 3. The recipient opens the address. The page shows the file's name and size, until when the link is valid, and
    the notice that openings and downloads are recorded.
-4. For a sensitive file (or when the maker asked), the recipient presses "Send me the code", gets a 6-digit code
+4. An ordinary file made for one mail address: the first browser that downloads it needs no code, now or later. Any
+   other browser needs one, sent to the recipient or to a colleague's own address at the same company. One of our own
+   people who is signed in needs none and does not take the recipient's turn.
+   For a sensitive file (or when the maker asked), the recipient presses "Send me the code", gets a 6-digit code
    by mail at the address on the link, and types it.
 5. The recipient presses Download. The business system checks the link and the code, reads the file from Drive
    with the store's account, checks its fingerprint against the proof, and hands it over.
@@ -203,7 +206,7 @@ Planned exceptions: without signal a file waits encrypted on the phone for at mo
 | Full documents by mail only where legally required; not negotiable | owner | built for the ERP's mail dialog and as a call for mail clients; see "Ways a full copy can still leave" |
 | Every size goes as a link in mail; small signature images stay | owner; images: agent proposal | built as a call (`mail_links`) and for the ERP's mail dialog; the mail clients' screens are planned. Images inside a mail's text are not touched |
 | Mails the ERP sends follow the same rule | owner | built for the Desk's mail dialog (`cloud_features.erp_mail_links`); other mails of the ERP are open |
-| In a mail, an ordinary file gets one link for the mail's recipients; a file with a code gets one link for each recipient, and none for a hidden recipient | agent default, 5 December (the plan said one link per recipient; recipients of one mail read the same text) | built |
+| ~~In a mail, an ordinary file gets one link for the mail's recipients; a file with a code gets one link for each recipient, and none for a hidden recipient~~ | agent default, 5 December | replaced 29 December: one link for each outside recipient, hidden ones too (section 7). Until that is built, `mail_links` and the ERP's mail dialog still work the old way |
 | The PDF of a mailed ERP document goes as a link too, kept in Drive as what was sent; the admin may leave it attached (`erp_mail_print_as_link`) | agent default, 5 December | built |
 | A document mailed from the ERP needs the ERP's permission to mail the record, not a maker role; its links count apart (`erp_mail_links_per_person_day`) | agent default, 5 December | built |
 | A full copy: outside recipients only, a reason from the admin's list, a note; recorded | agent proposal, owner "go" (4 December) | built; the reasons wait for the lawyer, so the list starts empty |
@@ -231,6 +234,11 @@ Planned exceptions: without signal a file waits encrypted on the phone for at mo
 | IP address, time and browser recorded, and said on the page above the Download button | owner | built; the wording and the keeping time wait for the lawyer (P182) |
 | No password for ordinary files, a one-time code for sensitive ones | owner | built; the code goes by mail only (Telegram is planned) |
 | A sensitive file is one whose name or folder carries a word of the admin's list; its code cannot be switched off | agent default, 5 December | built |
+| An ordinary file: no code for the first browser that downloads it, a code for every other. Only a download counts, not opening the page | owner, 29 December 2026 ("lighter plan instead of a code for every file") | built, for a link made for one mail address; older links keep their rule |
+| That code may go to a colleague of the recipient at the same mail domain, never at a public mail provider (`public_mail_domains`) | owner, 29 December 2026, as part of the lighter plan; exactly the same domain: agent default | built |
+| A sensitive file's code goes to the recipient's own address only, also when a colleague asks | agent proposal, 29 December (OWNER-AGENT) | built |
+| Our own people, signed in, open an ordinary file behind an outside recipient's link without a code and without using it up | owner (staff sign in, no code); the rest: agent default, 29 December | built. A colleague who is not signed in in that browser counts as an outsider |
+| The browser is remembered by a secret in its own storage, not a cookie: a cookie would bring a signed-in colleague's session along | agent default, 29 December | built |
 | Code valid 10 minutes, 5 tries, then the link locks for good | agent proposal, owner "go"; the lock for good: agent default, 5 December | built |
 | One link per recipient | agent proposal, owner "go" | built |
 | A link allows 5 downloads by default | agent default, 5 December | built |
@@ -264,7 +272,7 @@ Planned exceptions: without signal a file waits encrypted on the phone for at mo
 | Module README | `erpnext_drive_integrations/file_links/README.md` |
 
 **Calls.** Signed in (`erpnext_drive_integrations.file_links.api`): `make` (POST, with a request ID), `mine`
-(GET), `revoke` (POST, with a request ID), `record` (GET). Open, POST only
+(GET), `revoke` (POST, with a request ID), `record` (GET), `signed_in` (GET) and `open_sent` (POST), both for the link page. Open, POST only
 (`erpnext_drive_integrations.file_links.public`): `look`, `send_code`, `download`. Signed in, for a project's
 space and files in chat (the same `api`): `places` (GET), `details` (GET), `fetch` (GET; with `start` and `version`
 one part of the file), `chat_link` (POST, with
@@ -280,7 +288,7 @@ takes and answers, and the content of the chat message, is in the module README.
 `email_needed`, `contact_not_found`, `days_out_of_range`, `downloads_out_of_range`, `not_found`, `not_open`. Open
 calls (answered as `{ok: false, code, message}`): `not_available`, `rate_limited`, `link_not_found`, `link_ended`,
 `link_revoked`, `link_locked`, `download_limit`, `code_needed`, `code_expired`, `wrong_code`, `code_not_needed`,
-`mail_failed`, `file_changed`, `file_gone`, `file_too_large`, `drive_unavailable`. A project's space and files in
+`address_not_allowed`, `mail_failed`, `file_changed`, `file_gone`, `file_too_large`, `drive_unavailable`. A project's space and files in
 chat, besides the signed-in ones: `room_invalid`, `room_unknown`, `not_a_member`, `no_chat_name`,
 `chat_unavailable`, `file_needed`, `file_empty`, `name_invalid`, `type_refused`, `not_an_image`, `not_found`,
 `part_invalid` and `file_changed` (`fetch` in parts), `log_unavailable` (`fetch`: the Access Log could not be
@@ -332,6 +340,7 @@ records, besides those of the signed-in calls: `recipients_needed`, `too_many_re
 | `file_request_waiting_max_mb` | 5000 | 500 to 100000 | admin; as above |
 | `erp_record_types` | empty | at most 200 existing record types | admin |
 | `company_mail_domains` | empty | at most 20 domains | admin |
+| `public_mail_domains` | gmail.com, outlook.com, yahoo.com and others | at most 300 lines | admin |
 | `legal_reasons` | empty | at most 30 lines | admin, with the lawyer |
 | `cloud_features.file_links` (site config) | off | on / off | admin, on the server |
 | `cloud_features.erp_mail_links` (site config) | off | on / off | admin, on the server |
@@ -352,8 +361,8 @@ Open: the pinned oCIS offers no call we know of that locks one version of a file
 
 Open: the legal reasons for a full copy wait for the lawyer; until the admin lists them no full copy is possible (P17).
 
-Open (P17): whether a link in a mail to several recipients should be one each also for ordinary files (it would
-show every recipient's link to all of them, or need one mail per recipient).
+Open (P17): the ERP's own mails to several recipients still carry one link for all of them, without the first browser's
+rule. The webmail and the phone app get one link for each recipient (section 7).
 
 Open: incoming mail attachments through Paperless, and Paperless reading ERP attachments (P17, P20).
 

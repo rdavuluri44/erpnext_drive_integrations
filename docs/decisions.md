@@ -4,6 +4,21 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### An ordinary file's link asks for no code in the first browser, and for one in every other (owner, 29 December 2026, P182, P17)
+
+- **Decided (owner):** a lighter plan instead of a code for every file. "too many restrictions will annoy users and they become reluctant to
+  work in the system". The first browser that downloads an ordinary file needs no code. Another browser needs one, sent to the recipient, or to
+  a colleague's own address at the same company. Sensitive files always ask, as decided on 4 December. Our own people sign in and need none.
+- **Why:** the usual recipient just presses Download, and a link that was passed on does not open for a stranger.
+- **How** (design): only a download counts, because mail scanners open links. The browser keeps a random secret in its storage, the record a keyed
+  hash of it. A cookie was the first idea; it would have brought a signed-in colleague's session along.
+- **Alternatives:** a code for every file (too much for ordinary drawings); no code at all (whoever has the address has the file).
+- **Limits:** before the first download, whoever has the address can be the first. Links from before, links without a mail address and ERP mails to
+  several recipients keep the old rule. A colleague who is not signed in counts as an outsider.
+- **State:** built, not tried on the test site. The new words on the page are not agreed yet.
+- **Where:** guide `docs/guides/files-and-links.md`, sections 3 and 4; `erpnext_drive_integrations/file_links/` (`rules.asks_code`,
+  `rules.code_address`, `service.py`); page `erpnext_drive_integrations/www/file_link.html`; SOP `docs/sop/file-links.md`; setting `public_mail_domains`.
+
 ### "Auto fit row height" shows the whole text of merged cells (owner, 29 December 2026, P198)
 
 - **What:** for text that is wrapped in cells merged across columns, ONLYOFFICE's own command now gives the row the height of the whole text, in

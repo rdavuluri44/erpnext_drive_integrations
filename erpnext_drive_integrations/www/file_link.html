@@ -1,10 +1,14 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer"><title>A file for you</title>
-<style>body{margin:0;background:#f8fafc;color:#26364b;font:16px system-ui;min-height:100dvh;display:grid;place-items:center}main{max-width:460px;width:100%;box-sizing:border-box;padding:32px}h1{font-weight:500;font-size:24px;overflow-wrap:anywhere}p{line-height:1.6;color:#64748b}.notice{font-size:14px;border-left:3px solid #cbd5e1;padding-left:12px}.err{color:#b42318}.err:not(:empty)::before{content:"";content:"" / "Warning";display:inline-block;flex:none;width:1.15em;height:1.15em;margin-inline-end:.4em;vertical-align:-.2em;background:linear-gradient(currentColor,currentColor);clip-path:polygon(evenodd,50% 4%,100% 96%,0 96%,50% 4%,43% 36%,43% 68%,57% 68%,57% 36%,43% 36%,50% 4%,43% 75%,43% 88%,57% 88%,57% 75%,43% 75%,50% 4%)}.ok{color:#067647}button{font:inherit;padding:12px 28px;margin-top:8px;border:0;border-radius:9px;background:#086b9f;color:#fff;cursor:pointer}button.plain{background:#e2e8f0;color:#26364b}button:disabled{opacity:.55;cursor:default}button:focus-visible,input:focus-visible{outline:3px solid #9bc5e5;outline-offset:3px}input{font:inherit;letter-spacing:.3em;padding:10px 12px;width:9em;border:1px solid #94a3b8;border-radius:9px}label{display:block;margin:14px 0 6px}[hidden]{display:none}</style></head>
+<style>body{margin:0;background:#f8fafc;color:#26364b;font:16px system-ui;min-height:100dvh;display:grid;place-items:center}main{max-width:460px;width:100%;box-sizing:border-box;padding:32px}h1{font-weight:500;font-size:24px;overflow-wrap:anywhere}p{line-height:1.6;color:#64748b}.notice{font-size:14px;border-left:3px solid #cbd5e1;padding-left:12px}.err{color:#b42318}.err:not(:empty)::before{content:"";content:"" / "Warning";display:inline-block;flex:none;width:1.15em;height:1.15em;margin-inline-end:.4em;vertical-align:-.2em;background:linear-gradient(currentColor,currentColor);clip-path:polygon(evenodd,50% 4%,100% 96%,0 96%,50% 4%,43% 36%,43% 68%,57% 68%,57% 36%,43% 36%,50% 4%,43% 75%,43% 88%,57% 88%,57% 75%,43% 75%,50% 4%)}.ok{color:#067647}button{font:inherit;padding:12px 28px;margin-top:8px;border:0;border-radius:9px;background:#086b9f;color:#fff;cursor:pointer}button.plain{background:#e2e8f0;color:#26364b}button:disabled{opacity:.55;cursor:default}button:focus-visible,input:focus-visible{outline:3px solid #9bc5e5;outline-offset:3px}input{font:inherit;padding:10px 12px;border:1px solid #94a3b8;border-radius:9px;box-sizing:border-box;max-width:100%}#typed{letter-spacing:.3em;width:9em}#address{width:22em}label{display:block;margin:14px 0 6px}[hidden]{display:none}</style></head>
 <body><main>
 <h1 id="title">A file for you</h1>
 <p id="about">One moment.</p>
 <div id="code" hidden>
 <p id="code-about"></p>
+<div id="colleague" hidden>
+<label for="address">A colleague? Your own mail address</label>
+<input id="address" type="email" autocomplete="email" maxlength="320">
+</div>
 <button type="button" class="plain" id="send">Send me the code</button>
 <label for="typed">The 6-digit code</label>
 <input id="typed" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}">
@@ -31,24 +35,49 @@
 		try { const r = await post(method, body); const j = await r.json(); return j.message || { ok: false, message: failed }; }
 		catch (e) { return { ok: false, message: failed }; }
 	}
+	// This browser's own secret for our links: the first browser that downloads an ordinary file needs no code later
+	// either. Without storage it lives as long as the page.
+	const browser = (() => {
+		const make = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
+		try {
+			const kept = localStorage.getItem("file-link-browser");
+			if (/^[A-Za-z0-9_-]{43}$/.test(kept || "")) return kept;
+			const made = make(); localStorage.setItem("file-link-browser", made); return made;
+		} catch (e) { return make(); }
+	})();
+	// One of our own people, signed in, gets an ordinary file without a code and does not take the recipient's turn.
+	const inside = "/api/method/erpnext_drive_integrations.file_links.api.";
+	let csrf = "";
+	const signedIn = (async () => {
+		try {
+			const r = await fetch(inside + "signed_in", { credentials: "same-origin", redirect: "manual", headers: { Accept: "application/json" } });
+			const a = r.ok ? (await r.json()).message : null;
+			if (a && a.colleague) csrf = a.csrf_token;
+		} catch (e) { /* a visitor */ }
+	})();
+	const openSent = () => fetch(inside + "open_sent", { method: "POST", credentials: "same-origin",
+		headers: { "Content-Type": "application/json", Accept: "application/json", "X-Frappe-CSRF-Token": csrf }, body: JSON.stringify({ token }) });
+	function askCode(a) {
+		$("code-about").textContent = "This file needs a one-time code. We send it to " + a.sent_to + ".";
+		$("colleague").hidden = !a.colleagues;
+		$("code").hidden = false;
+	}
 	let file = null;
 	async function start() {
 		if (!token) { $("about").textContent = "This address is not complete. Open the whole link you were sent."; return; }
-		const a = await ask("look", { token });
+		const a = await ask("look", { token, browser });
 		if (!a.ok) { $("about").textContent = a.message; $("about").className = "err"; return; }
 		file = a;
 		$("title").textContent = a.name;
 		$("about").textContent = size(a.size) + " · this link is valid until " + day(a.valid_until) + ".";
 		$("notice").textContent = a.notice; $("notice").hidden = false;
-		if (a.needs_code) {
-			$("code-about").textContent = "This file needs a one-time code. We send it to " + a.sent_to + ".";
-			$("code").hidden = false;
-		}
+		await signedIn;
+		if (a.needs_code && !csrf) askCode(a);
 		$("get").hidden = false;
 	}
 	$("send").addEventListener("click", async () => {
 		$("send").disabled = true; say("");
-		const a = await ask("send_code", { token });
+		const a = await ask("send_code", { token, browser, address: $("colleague").hidden ? "" : $("address").value.trim() });
 		say(a.ok ? "We sent a code to " + a.sent_to + ". It is valid for " + a.minutes + " minutes." : a.message, a.ok ? "ok" : "err");
 		$("send").disabled = false;
 		if (a.ok) $("typed").focus();
@@ -56,10 +85,16 @@
 	$("get").addEventListener("click", async () => {
 		$("get").disabled = true; say("Fetching the file.");
 		try {
-			const r = await post("download", { token, code: $("typed").value });
+			const r = csrf ? await openSent() : await post("download", { token, code: $("typed").value, browser });
 			if ((r.headers.get("Content-Type") || "").includes("json")) {
 				const a = (await r.json()).message || { message: failed };
-				say(a.message + (a.code === "wrong_code" && a.tries_left ? " Tries left: " + a.tries_left + "." : ""), "err");
+				if (a.code === "code_needed" && $("code").hidden) {
+					// Another browser was first since this page was opened, or the file always asks.
+					csrf = "";
+					const now = await ask("look", { token, browser });
+					if (now.ok && now.needs_code) { askCode(now); say(""); }
+					else say(now.ok ? failed : now.message, "err");
+				} else say(a.message + (a.code === "wrong_code" && a.tries_left ? " Tries left: " + a.tries_left + "." : ""), "err");
 			} else if (r.ok) {
 				const url = URL.createObjectURL(await r.blob());
 				const link = document.createElement("a");

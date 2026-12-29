@@ -42,6 +42,9 @@ the wrong person; when the lawyer changes the notice or the keeping time.
 1. Ask what the page says, then:
    - "has ended", "used as often as it allows", "locked": make a new link. A locked link is not unlocked.
    - "the file was changed": check which version you meant to send, then make a new link.
+   - it asks for a code though the file is an ordinary one: the file was already downloaded in another browser, by them or
+     by somebody they sent the link to. The code goes to their own mail address; a colleague of theirs can have it sent
+     to an address at the same company. If neither knows of the first download, read the record and withdraw the link.
    - "does not work": the address was not copied whole. Send it again from your links while it is open.
    - "the code is not right" or no code arrived: check the mail address on the link. A wrong address cannot be
      corrected on a link: withdraw it and make a new one.

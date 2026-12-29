@@ -10,6 +10,10 @@ SHA-256 and size when the link was made).
   while the link is open; a reader of the record cannot make it.
 * **The one-time code** is 6 digits, random, sent by mail. The record keeps only a keyed hash of it, bound to the
   link, and the time it ends.
+* **The first browser** (owner, 29 December 2026): an ordinary file made for one mail address is handed over without a
+  code to the first browser that downloads it. Any other browser needs a code, sent to the recipient or to a colleague
+  of theirs at the same mail domain (never at a public mail provider). The browser holds a random secret of its own; the
+  record keeps a keyed hash of it, bound to the link. A sensitive file always asks, and only at the recipient's address.
 * **States:** `Open`, `Ended` (its time passed), `Revoked` (by its maker or the admin) and `Locked` (too many wrong
   codes). Only an open link, within its time and its downloads, hands the file over.
 * **Settings** (defaults and ranges) are `SETTINGS` and `TEXT_SETTINGS` below; the record File Link Settings only
@@ -140,6 +144,10 @@ SENSITIVE_WORDS = ('aadhaar', 'aadhar', 'pan card', 'passport', 'voter', 'drivin
                    'salary', 'payslip', 'pay slip', 'form 16', 'bank', 'cheque', 'statement')
 NOTICE = ('We record the date, time, network (IP) address and browser of every opening and every download of this '
           'link.')
+PUBLIC_MAIL = ('gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com', 'msn.com', 'yahoo.com', 'yahoo.co.in',
+               'yahoo.in', 'ymail.com', 'rocketmail.com', 'rediffmail.com', 'icloud.com', 'me.com', 'mac.com', 'aol.com',
+               'proton.me', 'protonmail.com', 'pm.me', 'zohomail.com', 'zohomail.in', 'gmx.com', 'gmx.net', 'mail.com',
+               'yandex.com', 'fastmail.com', 'tutanota.com', 'tuta.com', 'hey.com')
 REFUSED_TYPES = ('apk', 'bat', 'cmd', 'com', 'dll', 'exe', 'hta', 'jar', 'js', 'lnk', 'msi', 'ps1', 'scr', 'sh', 'vbs')
 TEXT_SETTINGS = (
     {'key': 'maker_roles', 'label': 'Roles that may make links (one a line)', 'default': '\n'.join(MAKER_ROLES),
@@ -158,6 +166,9 @@ TEXT_SETTINGS = (
      'default': '', 'lines': (0, 200), 'line_max': 140},
     {'key': 'company_mail_domains', 'label': 'Our own mail domains (one a line)', 'default': '', 'lines': (0, 20),
      'line_max': 100},
+    # public_mail_domains: mail providers anybody can have an address at, so an address there makes nobody a colleague.
+    {'key': 'public_mail_domains', 'label': 'Public mail providers (one a line)', 'default': '\n'.join(PUBLIC_MAIL),
+     'lines': (0, 300), 'line_max': 100},
     {'key': 'legal_reasons', 'label': 'Legal reasons for sending a full copy by mail (one a line)', 'default': '',
      'lines': (0, 30), 'line_max': 140},
 )
@@ -177,6 +188,7 @@ MESSAGES = {
     'code_expired': 'This code has ended. Ask for a new code.',
     'wrong_code': 'The code is not right.',
     'code_not_needed': 'This link needs no code.',
+    'address_not_allowed': 'Use an address at the same company.',
     'mail_failed': 'We could not send the code now. Try again in a few minutes.',
     'file_changed': 'The file was changed after this link was made, so it is not handed over. Ask the sender for a '
                     'new link.',
@@ -327,6 +339,44 @@ def read_code(value):
     """The code as typed (spaces dropped), or None when it is not six digits."""
     value = re.sub(r'\s', '', value) if isinstance(value, str) else ''
     return value if CODE.fullmatch(value) else None
+
+
+def read_browser(value):
+    """The browser's own secret as the page sends it, or None when it is not one."""
+    return read_token(value)
+
+
+def browser_digest(secret, link, value):
+    """What the record keeps of the first browser: a keyed hash bound to its link."""
+    return hmac.new(_key(secret, 'file-link-browser'), f'{link}\0{value}'.encode(), hashlib.sha256).hexdigest()
+
+
+def asks_code(needs_code, first_browser, kept_digest, given_digest):
+    """Whether this download needs the code: always for a link that asks for one; for a link with the first browser's
+    rule once another browser than this one has downloaded."""
+    return bool(needs_code) or bool(first_browser and kept_digest and not same(kept_digest, given_digest))
+
+
+def domain_of(address):
+    return str(address or '').rpartition('@')[2].strip().lower()
+
+
+def colleagues(recipient, needs_code, public_domains):
+    """Whether a colleague of the recipient may get the code: not for a file that always asks, and not when the
+    recipient's address is at a public mail provider."""
+    domain = domain_of(recipient)
+    listed = {line.lower().lstrip('@') for line in lines(public_domains)}
+    return bool(domain) and not needs_code and not any(domain == one or domain.endswith('.' + one) for one in listed)
+
+
+def code_address(recipient, asked, needs_code, public_domains):
+    """Where the code goes: the recipient's address, or a colleague's at exactly the same domain."""
+    to = email(asked) or recipient
+    if to == str(recipient or '').lower():
+        return recipient
+    if not colleagues(recipient, needs_code, public_domains) or domain_of(to) != domain_of(recipient):
+        raise LinkError(MESSAGES['address_not_allowed'], 'address_not_allowed')
+    return to
 
 
 def same(a, b):

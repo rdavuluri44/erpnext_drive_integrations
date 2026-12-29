@@ -4,7 +4,7 @@
  "module": "File Links",
  "engine": "InnoDB",
  "creation": "2026-12-05 20:00:00.000000",
- "modified": "2026-12-27 12:00:00.000000",
+ "modified": "2026-12-29 12:00:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "issingle": 1,
@@ -56,6 +56,7 @@
   "erp_mail_print_as_link",
   "erp_record_types",
   "company_mail_domains",
+  "public_mail_domains",
   "legal_reasons",
   "erp_space_id",
   "file_requests_section",
@@ -320,6 +321,12 @@
    "label": "Our own mail domains (one a line)",
    "default": "",
    "description": "One domain a line (for example example.com). A recipient at any other domain is outside the company. While empty, no full copy by mail is allowed."
+  },
+  {
+   "fieldname": "public_mail_domains",
+   "fieldtype": "Small Text",
+   "label": "Public mail providers (one a line)",
+   "description": "An address at one of these makes nobody a colleague of the recipient, so the one-time code goes only to the recipient. Empty means the default list."
   },
   {
    "fieldname": "legal_reasons",
