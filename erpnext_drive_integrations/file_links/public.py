@@ -34,7 +34,7 @@ def download(token=None, code=None, browser=None):
     """The file itself (always as a download, never shown inside this site), or {ok: false, code, message} with
     those of `look`, code_needed, code_expired, wrong_code (with tries_left), file_changed, file_gone,
     file_too_large or drive_unavailable."""
-    answer = service.download(token, code, browser)
+    answer = service.again(lambda: service.download(token, code, browser))
     if not answer.get('ok'):
         return answer
     return _file_response(answer['file'], answer['name'], answer['size'])

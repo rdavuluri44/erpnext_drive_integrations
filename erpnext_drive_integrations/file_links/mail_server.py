@@ -22,7 +22,8 @@ from erpnext_drive_integrations.file_links import (kept_files, mail_calls, mail_
 def lines():
     """{ok: true, replace: {text: {find, put}, html: {find, put}}, swap: [{find, put}]} or {ok: false, code, retry}. Codes:
     not_available, reference_unknown, recipients_differ, reference_ended, full_copy_refused, busy. For a full copy: {ok: true}."""
-    return mail_calls.answer(_lines)
+    # The hand-overs of one mail are asked for at the same moment.
+    return mail_calls.answer(lambda question: service.again(lambda: _lines(question)))
 
 
 def _no(code):

@@ -8,8 +8,8 @@ one mail step by step, is section 7 of docs/guides/files-and-links.md; the rules
   reference the mail server's filter asks with. A repeat with the same `request_id` gives the same answer.
 * **`sending`** says for each hand-over whether it left. `not_sent` is said only after its links were withdrawn.
 * **Nobody sees an address**, the sender neither: only the filter gets it.
-* Every one of our own people may use this: a mail to anybody carries its files this way, so a role would stop people from
-  writing mails. The maker roles stay for links that somebody makes by hand.
+* Every one of our own people may use this while `mail_files_for_everybody` is on: a mail to anybody carries its files this way, so a
+  role stops people from writing mails. Off, it takes a maker role, as a link that somebody makes by hand always does.
 """
 import json
 import os
@@ -49,6 +49,19 @@ def _enter():
     return user, service.settings()
 
 
+def _may(user, values):
+    """Whether this person may put files into mails. One switch: everybody, or the maker roles only."""
+    return bool(values['mail_files_for_everybody']) or rules.may_make(frappe.get_roles(user), rules.lines(values['maker_roles']))
+
+
+def _enter_to_send():
+    """Not asked where a mail is on its way already: it goes on also when the switch changes."""
+    user, values = _enter()
+    if not _may(user, values):
+        service.require_maker(user, values)
+    return user, values
+
+
 def write(doc):
     doc.flags.file_links_service = True
     if doc.get('name'):
@@ -86,7 +99,7 @@ def for_start():
     if not service.feature_on() or not frappe.db.exists('DocType', SENDING):
         return None
     values = service.settings()
-    return limits(values) if values['mail_put_links'] else None
+    return limits(values) if values['mail_put_links'] and _may(frappe.session.user, values) else None
 
 
 # ---------- one file ----------
@@ -136,7 +149,7 @@ def _alone(file):
 
 
 def start(name=None, size=None, request_id=None):
-    user, values = _enter()
+    user, values = _enter_to_send()
     number, most = asks.number(size), limits(values)
     try:
         clean = inside_rules.upload_name(incoming.clean_name(name) if str(name or '').strip() else '', most['refused_types'])
@@ -231,7 +244,7 @@ def _into_drive(doc, path):
 def from_drive(project=None, path=None, attachment=None, request_id=None):
     """A file that lies in Drive already: no copy is made. The version of now is what goes out, also when it is changed before
     the mail is sent."""
-    user, values = _enter()
+    user, values = _enter_to_send()
 
     def make():
         signup.limited('mail-file', user, service.DAY, values['mail_files_per_person_day'])
@@ -364,6 +377,7 @@ def prepare(files=None, sent_from=None, to=None, cc=None, bcc=None, message_id=N
                'message_id': str(message_id), 'inside_links': _list(inside_links)}
     if request_log.is_repeat('mail_prepare', request_id):
         return _prepared(_once('mail_prepare', request_id, lambda: None, content)['sending'])
+    _enter_to_send()
     seen, hidden = mail_links.recipients(to, cc, bcc)
     everyone, names, inside = seen + hidden, content['files'], content['inside_links']
     if not everyone:

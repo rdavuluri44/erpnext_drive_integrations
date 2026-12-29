@@ -334,6 +334,7 @@ Settings (Desk, **File Link Settings**, admin; limits checked on save; every cha
 | `parts_per_person_hour` | 600 | 10 to 10000 | parts one signed-in person fetches in an hour (counted apart from `fetches_per_person_hour`) |
 | `mail_recipients_max` | 20 | 1 to 100 | recipients one mail may send file links to |
 | `mail_files_max` | 10 | 1 to 50 | files one mail may carry as links |
+| `mail_files_for_everybody` | 1 | 0 to 1 | a tick box: on, every one of our own people may send files in a mail; off, only the maker roles |
 | `mail_hold_seconds` | 30 | 10 to 120 | seconds the mail server holds each hand-over of a mail with files, so that one refusal still stops the others |
 | `mail_file_send_hours` | 72 | 1 to 168 | hours a mail with files may take from `prepare` until everybody has it |
 | `mail_unfinished_minutes` | 5 | 1 to 60 | minutes after the hold until a person hears that a mail reached only some |

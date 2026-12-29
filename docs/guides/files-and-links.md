@@ -362,6 +362,7 @@ records, besides those of the signed-in calls: `recipients_needed`, `too_many_re
 | `chat_refused_types` | programs and scripts (see the README) | at most 100 lines | admin |
 | `mail_recipients_max` | 20 | 1 to 100 | admin |
 | `mail_files_max` | 10 | 1 to 50 | admin |
+| `mail_files_for_everybody` | on, until the owner decides | on / off | admin |
 | `mail_hold_seconds` | 30 | 10 to 120 | admin |
 | `mail_file_send_hours` | 72 | 1 to 168 | admin |
 | `mail_unfinished_minutes` | 5 | 1 to 60 | admin |
@@ -442,7 +443,11 @@ as before and sees the file's name and size only, also in Sent. Small pictures i
 in the mail.
 
 **Who:** every one of our own people who may send mail (a desk account, or an active employee's). The maker roles of section 1 are for links
-somebody makes by hand; here they would stop people from writing mails.
+somebody makes by hand; here they would stop people from writing mails. The setting `mail_files_for_everybody` leaves it to the maker roles
+(`not_allowed`, and `mail_files` in the start answer is null); a mail that was begun goes on.
+
+**Two calls at the same moment:** a call that lost against another one is run again by the server. Where that is refused too, the answer is
+`in_progress` (409): nothing was changed, and the app sends the same call again.
 
 **Colleagues get a link too**, also when a mail goes to outsiders as well (owner, 29 December 2026: "link is preferred to colleague also. we can
 save one duplicate file"). Whether mails among colleagues should carry the file itself was considered the same day and dropped.

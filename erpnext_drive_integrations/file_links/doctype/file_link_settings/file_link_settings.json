@@ -50,6 +50,7 @@
   "mail_erp_section",
   "mail_recipients_max",
   "mail_files_max",
+  "mail_files_for_everybody",
   "mail_hold_seconds",
   "mail_file_send_hours",
   "mail_unfinished_minutes",
@@ -293,6 +294,13 @@
    "default": "10",
    "reqd": 1,
    "description": "1 to 50; default 10."
+  },
+  {
+   "fieldname": "mail_files_for_everybody",
+   "fieldtype": "Check",
+   "label": "Everybody may send files in a mail",
+   "default": "1",
+   "description": "Off: only the roles that may make links."
   },
   {
    "fieldname": "mail_hold_seconds",

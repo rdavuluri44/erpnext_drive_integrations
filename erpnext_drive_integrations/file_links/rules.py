@@ -115,6 +115,9 @@ SETTINGS = (
     # mail_unfinished_minutes: this long after the hold, a mail that only some have is told to its sender, once.
     # mail_file_unsent_days: a file that was attached and never sent goes after this.
     # mail_files_per_person_day / mails_with_files_per_person_day: against a program that runs wild.
+    # mail_files_for_everybody: 1 = every one of our own people may send files in a mail; 0 = the maker roles only.
+    {'key': 'mail_files_for_everybody', 'label': 'Everybody may send files in a mail (1) or the maker roles only (0)', 'default': 1,
+     'low': 0, 'high': 1, 'empty_is_default': True},
     {'key': 'mail_hold_seconds', 'label': 'Seconds a mail with files is held before it leaves', 'default': 30, 'low': 10,
      'high': 120},
     {'key': 'mail_file_send_hours', 'label': 'Hours a mail with files may take to be sent', 'default': 72, 'low': 1, 'high': 168},

@@ -312,6 +312,22 @@ class Sending(Mails):
         base.as_user(ME)
         self.assertEqual(self.states(found), ['sent', 'open'])
 
+    def test_one_switch_leaves_it_to_the_maker_roles(self):
+        file = self.upload()
+        found = self.prepare([file], [ANNA], request_id='kept-request-0001', message_id='first@example.com')
+        with mock.patch.object(service.rules, 'may_make', lambda roles, wanted: False), mock.patch.object(
+                fake.db, 'get_singles_dict', lambda *a, **k: {'mail_files_for_everybody': '0'}, create=True):
+            self.assertEqual(self.prepare([file], [ANNA], request_id='kept-request-0002')['hold_seconds'], 30)
+            self.assertTrue(mail_sending.for_start())
+            self.settings(mail_files_for_everybody=0)
+            self.assertIsNone(mail_sending.for_start())
+            for call in (lambda: mail_files.start('Offer.pdf', 9, self.request()), lambda: self.prepare([file], [ANNA])):
+                self.assertEqual(self.code(call), 'not_allowed')
+            self.assertEqual(self.states(found), ['open'], 'a mail that was begun goes on')
+            self.hand_over(found, [ANNA], message_id='first@example.com')
+            self.assertEqual(self.states(found), ['sent'])
+        self.assertTrue(self.prepare([file], [ANNA]))
+
     def test_limits_and_wrong_values(self):
         file = self.upload()
         self.settings(mail_recipients_max=2, mail_files_max=1, mails_with_files_per_person_day=1)

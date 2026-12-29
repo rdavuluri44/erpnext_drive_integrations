@@ -1,0 +1,233 @@
+"""P182: files in a mail when several calls arrive at the same moment, on the real Frappe and MariaDB, with the database's
+`innodb_snapshot_isolation` on (as MariaDB 11.8 has it) and off.
+
+One server of our own code, on the same site. Only three things are set aside in its process: Drive is a folder, the virus scanner
+says "clean", and the switch and the mail server's key are given here instead of in the site's config. Made-up people only.
+"""
+import base64
+import concurrent.futures
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+from pathlib import Path
+
+SITE, PORT = 'new.localhost', 8003
+SENDER, COLLEAGUE = 'mail.sender@example.com', 'mail.colleague@example.com'
+ANNA, BEN = 'anna@customer.example', 'ben@supplier.example'
+DRIVE, KEY = Path('/tmp/trial-drive'), '/tmp/trial-mail-key'
+CALL = '/api/method/erpnext_drive_integrations.file_links.'
+
+
+def serve():
+    from erpnext_drive_integrations.file_links import drive_files, drive_history, incoming, mail_calls, sent_files, service
+
+    def there(space_id, path):
+        return DRIVE / urllib.parse.quote(f'{space_id}/{path}', safe='')
+
+    def store(space_id, path, source, content_type=None):
+        try:
+            with open(there(space_id, path), 'xb') as out:
+                out.write(source.read())
+        except FileExistsError:
+            raise drive_files.FileThere('there') from None
+
+    def resolve(space_id, path):
+        place = there(space_id, path)
+        if not place.exists():
+            raise drive_files.FileGone('gone')
+        return {'space_id': space_id, 'path': path, 'name': path.rsplit('/', 1)[-1], 'file_id': f'{space_id}!{place.name}'[-140:],
+                'size': place.stat().st_size, 'etag': '1', 'checksum': '', 'modified': '', 'type': ''}
+
+    drive_files.store, drive_files.resolve = store, resolve
+    drive_files.stream = lambda space_id, path, limit_bytes=None: iter([there(space_id, path).read_bytes()])
+    drive_history.by_id = lambda file_id: {'size': 1}
+    sent_files._space = lambda: 'trial$mail-files'
+    incoming.scan = lambda path, *a, **k: (incoming.CLEAN, '')
+    service.feature_on = lambda: True
+    mail_calls.config = lambda: {'signature_key_file': KEY, 'networks': ['127.0.0.0/8', '::1/128']}
+    from frappe.utils import bench_helper
+    sys.argv = ['bench', 'frappe', '--site', SITE, 'serve', '--port', str(PORT), '--noreload']
+    bench_helper.main()
+
+
+START = '''
+import json, frappe
+from frappe.utils.password import update_password
+frappe.init(site=%(site)r); frappe.connect()
+for user in (%(sender)r, %(colleague)r):
+    if not frappe.db.exists("User", user):
+        frappe.get_doc({"doctype": "User", "email": user, "first_name": user.split("@")[0], "send_welcome_email": 0,
+                        "roles": [{"role": "Sales User"}]}).insert(ignore_permissions=True)
+    update_password(user, %(password)r)
+for key, value in {"mail_put_links": 1, "company_mail_domains": "example.com", "downloads_per_address_hour": 200, "looks_per_address_hour": 600}.items():
+    frappe.db.set_single_value("File Link Settings", key, value)
+frappe.db.commit(); frappe.clear_cache()
+print("LOOK" + json.dumps([row.name for row in frappe.get_all("Error Log", fields=["name"], limit=0)]))
+'''
+STATE = '''
+import json, frappe
+frappe.init(site=%(site)r); frappe.connect()
+print("LOOK" + json.dumps({
+  "files": frappe.get_all("Mail File", fields=["name", "state"], limit=0),
+  "sendings": frappe.get_all("Mail Sending", fields=["name", "message_id", "state", "outcome"], limit=0),
+  "hand_overs": frappe.get_all("Mail Hand Over", fields=["name", "sending", "state", "recipients"], limit=0),
+  "links": frappe.get_all("File Link", fields=["name", "mail_hand_over", "state", "downloads_used"], limit=0),
+  "errors": [[r.name, r.method, str(r.error)[-600:]] for r in frappe.get_all("Error Log", fields=["name", "method", "error"], limit=0)]}, default=str))
+'''
+
+
+def together(calls):
+    gate = threading.Barrier(len(calls))
+
+    def one(call):
+        gate.wait()
+        return call()
+    with concurrent.futures.ThreadPoolExecutor(len(calls)) as pool:
+        return list(pool.map(one, calls))
+
+
+class Mail:
+    """One person's mail program, and the mail server."""
+
+    def __init__(self, http):
+        self.http, self.web = http, f'http://127.0.0.1:{PORT}'
+
+    def ask(self, how, call, tries=8, **more):
+        """A call as an app makes it: told that another one with it still runs, it repeats."""
+        import requests
+        for _ in range(tries):
+            answer = requests.request(how, self.web + CALL + call, headers={'Host': SITE}, cookies=self.http.cookies.get_dict(), timeout=120, **more)
+            if answer.status_code != 409 or 'in_progress' not in answer.text:
+                break
+            time.sleep(0.3)
+        said = answer.json().get('message') if 'json' in answer.headers.get('Content-Type', '') else answer.content
+        code = answer.json().get('code') if 'json' in answer.headers.get('Content-Type', '') else None
+        return answer.status_code, said, code or answer.text[-400:]
+
+    def post(self, call, **values):
+        return self.ask('POST', 'mail_files.' + call, data={k: v if isinstance(v, str) else json.dumps(v) for k, v in values.items()})
+
+    def lines(self, found, people, message_id):
+        body = json.dumps({'v': 1, 'at': int(time.time()), 'sender': SENDER, 'from': SENDER, 'recipients': people, 'message_id': message_id,
+                           'reference': found['reference']}).encode()
+        mark = base64.b64encode(hmac.new(Path(KEY).read_text().encode(), body, hashlib.sha256).digest()).decode()
+        import requests
+        answer = requests.post(self.web + CALL + 'mail_server.lines', data=body, timeout=120,
+                               headers={'Host': SITE, 'X-Signature': mark, 'Content-Type': 'application/json'})
+        return answer.status_code, (answer.json().get('message') if answer.status_code < 500 else None) or {}, answer.text[-400:]
+
+
+def turn(check, mail, state, name):
+    from erpnext_drive_integrations.file_links import mail_sending_rules as mails, rules
+    content = b'%PDF ' + secrets.token_bytes(3000)
+    digest = hashlib.sha256(content).hexdigest()
+
+    def fine(what, answers):
+        bad = [(a[0], a[2]) for a in answers if a[0] != 200]
+        check(f'{name}: {what}, all answered', not bad, (len(bad), bad[:3]))
+        return [a[1] for a in answers if a[0] == 200]
+
+    before, kept = state(), len(list(DRIVE.iterdir()))
+    ident = secrets.token_hex(16)
+    files = fine('one file started six times', together([lambda: mail.post('start', name='Offer.pdf', size=len(content), request_id=ident)] * 6))
+    check(f'{name}: it is one file', len({f['file'] for f in files}) == 1, files)
+    file = files[0]['file']
+    fine('its piece sent four times', together([lambda: mail.ask('POST', 'mail_files.part', data={'file': file, 'start': 0}, files={'part': content})] * 4))
+    done = fine('finished four times', together([lambda: mail.post('finish', file=file, sha256=digest)] * 4))
+    check(f'{name}: ready, and stored once', all(d['ready'] for d in done) and len(list(DRIVE.iterdir())) == kept + 1, done)
+
+    def prepare():
+        ident, message = secrets.token_hex(16), f'{secrets.token_hex(8)}@example.com'
+        found = fine('one mail prepared six times', together([lambda: mail.post(
+            'prepare', files=[file], to=[ANNA, BEN, COLLEAGUE], message_id=message, request_id=ident, **{'from': SENDER})] * 6))
+        check(f'{name}: it is one mail', len({f['reference'] for f in found}) == 1, len(found))
+        return found[0], message
+    found, message = prepare()
+    now = state()
+    check(f'{name}: with three hand-overs and three links', [len(now[k]) - len(before[k]) for k in ('sendings', 'hand_overs', 'links')] == [1, 3, 3],
+          [len(now[k]) - len(before[k]) for k in ('sendings', 'hand_overs', 'links')])
+    people = [one['recipients'] for one in found['hand_overs']]
+    asked = [(each, lambda each=each: mail.lines(found, each, message)) for each in people for _ in range(3)]
+    answers = fine('the mail server asks for each hand-over three times', together([call for _, call in asked]))
+    check(f'{name}: every one of them is answered at once', all(a.get('ok') for a in answers), [a.get('code') for a in answers])
+    by = {}
+    for (each, _), said in zip(asked, answers):
+        by.setdefault(each[0], set()).add(json.dumps(said, sort_keys=True))
+    check(f'{name}: the same question, the same answer', all(len(v) == 1 for v in by.values()) and len(by) == 3, {k: len(v) for k, v in by.items()})
+
+    links = {who: re.search(r'#([A-Za-z0-9_-]{43})', next(iter(by[who]))).group(1) for who in (ANNA, BEN)}
+    for who, token in links.items():
+        browsers = [secrets.token_urlsafe(32) for _ in range(6)]
+        got = fine('six browsers press Download at the same moment', together([lambda b=b: mail.ask(
+            'POST', 'public.download', json={'token': token, 'code': '', 'browser': b}) for b in browsers]))
+        files = [said for said in got if isinstance(said, bytes)]
+        codes = {said.get('code') for said in got if isinstance(said, dict)}
+        check(f'{name}: exactly one has it without a code', files == [content] and codes == {'code_needed'}, (len(files), codes))
+
+    reference = {'reference': found['reference']}
+    fine('the app says "sent" while it asks and the mail server asks again', together(
+        [lambda: mail.post('outcome', result='sent', **reference)] * 3 + [lambda: mail.ask('GET', 'mail_files.sending', params=reference)] * 3
+        + [lambda each=each: mail.lines(found, each, message) for each in people]))
+    row = next(s for s in state()['sendings'] if s['message_id'] == message)
+    check(f'{name}: it is ended as sent', (row['state'], row['outcome']) == (mails.ENDED, 'sent'), row)
+
+    # Taken back while the mail server asks: whoever comes first, no link stays open.
+    found, message = prepare()
+    reference = {'reference': found['reference']}
+    fine('taken back while the mail server asks', together([lambda: mail.post('outcome', result='not_sent', **reference)] * 2 + [
+        lambda each=each: mail.lines(found, each, message) for each in people for _ in range(2)]))
+    now = state()
+    sending = next(s for s in now['sendings'] if s['message_id'] == message)['name']
+    mine = {h['name'] for h in now['hand_overs'] if h['sending'] == sending}
+    left = [link for link in now['links'] if link['mail_hand_over'] in mine and link['state'] == rules.OPEN]
+    check(f'{name}: no link of it is open', len(mine) == 3 and not left, left)
+    late = [mail.lines(found, each, message)[1] for each in people]
+    check(f'{name}: and the mail server gets none any more', all(a.get('code') == 'reference_ended' for a in late), [a.get('code') for a in late])
+
+
+def tried(check, in_the_site):
+    import MySQLdb
+    import requests
+    DRIVE.mkdir(exist_ok=True)
+    Path(KEY).write_text(secrets.token_hex(32))
+    fill = {'site': SITE, 'sender': SENDER, 'colleague': COLLEAGUE, 'password': secrets.token_hex(12) + 'Aa!'}
+    known = set(in_the_site(START % fill))
+    root = MySQLdb.connect(host='db', user='root', password=os.environ.get('DB_ROOT', 'throwaway'), autocommit=True).cursor()
+    with open('/bench/logs/web.txt', 'a') as log:
+        server = subprocess.Popen([sys.executable, __file__, 'serve'], stdout=log, stderr=log)
+        try:
+            for _ in range(60):
+                try:
+                    requests.get(f'http://127.0.0.1:{PORT}/api/method/ping', headers={'Host': SITE}, timeout=5)
+                    break
+                except requests.RequestException:
+                    time.sleep(1)
+            http = requests.Session()
+            http.headers['Host'] = SITE
+            answer = http.post(f'http://127.0.0.1:{PORT}/api/method/login', data={'usr': SENDER, 'pwd': fill['password']}, timeout=60)
+            check('the sender of the mails signs in', answer.status_code == 200, answer.text[-300:])
+            sid = http.cookies.get('sid') or answer.cookies.get('sid')
+            http.cookies.clear()
+            http.cookies.set('sid', sid)
+            for way in ('ON', 'OFF'):
+                root.execute(f'set global innodb_snapshot_isolation={way}')
+                for again in (1, 2, 3):
+                    turn(check, Mail(http), lambda: in_the_site(STATE % fill), f'files in a mail, snapshot isolation {way}, {again}')
+        finally:
+            root.execute('set global innodb_snapshot_isolation=ON')
+            server.terminate()
+            server.wait(30)
+    errors = [row for row in in_the_site(STATE % fill)['errors'] if row[0] not in known]
+    check('files in a mail: no error was written', not errors, errors[:4])
+
+
+if __name__ == '__main__' and sys.argv[1:] == ['serve']:
+    serve()

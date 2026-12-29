@@ -14,7 +14,7 @@ discussion that led to a decision is not repeated here.
 - **Why:** each outside recipient needs a link of their own for the first browser's rule, and one mail with one text can hold only one.
 - **Alternatives:** one shared link for all outsiders (the first browser of one would lock out the others); a separate mail to each (To and Cc would
   not name everybody, and "Reply all" breaks); the client puts the links in (the sender would see them, and every client would need the rule).
-- **Not as before:** every one of our own people may send files by mail, not only the maker roles. A role here would stop people from writing mails.
+- **Not as before:** every one of our own people may send files by mail, not only the maker roles. A role here would stop people from writing mails. One setting (`mail_files_for_everybody`) turns it back to the maker roles.
 - **Limits:** a mail signed or encrypted by the app cannot carry files. Whoever quotes a mail quotes its link.
 - **State:** the business system's calls are built and tested without a site; the webmail and the phone app do not use them yet.
 - **Where:** guide `docs/guides/files-and-links.md`, section 7; `erpnext_drive_integrations/file_links/` (`mail_files.py`, `mail_sending.py`,
