@@ -544,7 +544,7 @@ p.window.dispatchEvent(new p.R.CustomEvent('beforeunload', {cancelable: true}));
 out.madeByPage = p.marks;
 const ours = p.window.l.beforeunload[0].fn;            // box-main.js's listener, the first of all
 out.oursCaptures = p.window.l.beforeunload[0].capture;
-const sample = new p.R.BeforeUnloadEvent('beforeunload', {cancelable: true}); byBrowser.add(sample); sample.preventDefault();
+const sample = new p.R.BeforeUnloadEvent('beforeunload', {cancelable: true}); byBrowser.add(sample); sample.dp = true;   // not by preventDefault: on a real event that is adopted (afterOpen)
 out.forged = {};
 for (const [name, thing] of [['plain', {type: 'beforeunload', isTrusted: true, defaultPrevented: true}],
                              ['prototype', Object.create(p.R.Event.prototype)],
@@ -620,7 +620,7 @@ class LeaveInBrowser(unittest.TestCase):
 # as a box of no known kind once, "closed" when it answers again or goes. The clock and the rounds are driven by the steps.
 NET = r"""
 const fs = require('fs'), vm = require('vm');
-const [script, stepsJson] = process.argv.slice(1);
+const [script, stepsJson] = process.argv.slice(2);
 const steps = JSON.parse(stepsJson);
 const native = [], asked = [];
 let now = 0, round = null, frames = {1: []};
