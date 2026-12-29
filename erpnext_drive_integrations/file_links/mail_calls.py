@@ -56,7 +56,7 @@ def log(text, error=None):
 def body():
     """The signed JSON of this call, or None (then the answer is a 403). Frappe has read the call too and would keep it in the
     error log with whatever goes wrong later in this call: that copy goes first."""
-    frappe.local.form_dict = frappe._dict()
+    frappe.local.form_dict.clear()
     if not config().get('signature_key_file') or not _from_the_mail_server():
         return None
     raw = frappe.request.get_data(cache=False) or b''

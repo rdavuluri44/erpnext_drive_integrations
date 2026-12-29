@@ -286,7 +286,7 @@ class Arrivals(Case):
             rows.append({'metadata': json.dumps(dict(fake.local.form_dict)), 'error': message})
         call = {'v': 1, 'at': int(time.time()), 'files': [{'name': 'Plan.pdf'}], 'from': VENDOR, 'data': 'QUJD'}
         fake.cache.store = {k: v for k, v in fake.cache.store.items() if not str(k).startswith('mail-files-logged')}
-        with mock.patch.object(fake, 'log_error', log_error), mock.patch.object(fake.local, 'form_dict', fake._dict(call), create=True):
+        with mock.patch.object(fake, 'log_error', log_error), mock.patch.object(fake.local, 'form_dict', dict(call), create=True):
             self.http.call('mail_arrivals.finish', json.dumps(call).encode())
             self.assertEqual(dict(fake.local.form_dict), {})
             mail_calls.log('a text without an error')

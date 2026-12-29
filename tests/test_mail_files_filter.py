@@ -431,7 +431,7 @@ class Heavy(Case):
         for name, sent in hostile().items():
             began = time.monotonic()
             said, after, added = self.ask(sent)
-            self.assertEqual((said, added), ('pass', {}), name)
+            self.assertEqual((said, bool(added)), ('pass', name == 'many parameters'), name)     # that one is only slow, and read
             self.assertLess(time.monotonic() - began, 15, name)
             self.assertEqual(self.ask(sent, user=OURS, to=['c@outside.example'])[0][:3], '554', name + ', leaving')
         waited, threads = [], [threading.Thread(target=self.ask, args=(sent,)) for sent in list(hostile().values()) * 3]

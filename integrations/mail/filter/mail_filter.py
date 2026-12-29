@@ -108,7 +108,7 @@ class Mail:
 
     def __init__(self, room=None):
         self.headers, self.sender, self.recipients = [], '', []
-        self.room, self.file, self.size, self.missing = room, None, 0, None
+        self.room, self.file, self.size, self.missing, self.heads = room, None, 0, None, 0
 
     def add(self, data):
         if self.missing:
@@ -612,10 +612,16 @@ class Session(socketserver.BaseRequestHandler):
         macros, idle, room = {}, False, self.server.filter.room
         while True:
             size, = struct.unpack('>I', self.read(4))
-            if not 1 <= size <= FRAME_MAX:
+            if not 1 <= size <= MAIL_MAX:
                 raise ConnectionError
-            frame = self.read(size)
+            frame = self.read(min(size, FRAME_MAX))
             code, data = frame[:1], frame[1:]
+            if size > FRAME_MAX:        # one endless header line: such a mail is too large to look into, not one to try again
+                for left in range(size - FRAME_MAX, 0, -FRAME_MAX):
+                    self.read(min(left, FRAME_MAX))
+                self.mail.leave('large')
+                self.answer(b'c')
+                continue
             if code == b'O':
                 # Version 6; may add headers, change the body, change headers; takes every step of the protocol.
                 idle = self.server.filter.idle()
@@ -647,7 +653,11 @@ class Session(socketserver.BaseRequestHandler):
             mail.recipients.append(address(data))
         elif code == b'L':
             key, value = data.split(b'\0')[:2]
-            mail.headers.append((key, value))
+            mail.heads += len(data)
+            if mail.heads <= FRAME_MAX:
+                mail.headers.append((key, value))
+            else:
+                mail.leave('large')
         elif code == b'B':
             mail.add(data)
 
