@@ -95,7 +95,8 @@ belong to Windows.
     decision) shows its own page instead of the Desk until the version with the fix runs
     ([SOP](../sop/windows-client-late-browser-fix.md)). With unsaved work the question about it comes first, with the time of the pause, and the pause waits
     for it, 30 minutes at most. **The fix then installs itself**, without a question, and the window comes back as it was.
-11. **Quit, sign-out or restart.** The last copy of the Inbox and tasks is gone. With unsaved work, Quit and the Desk's sign-out ask first. **A sign-out from
+11. **Quit, sign-out or restart.** The last copy of the Inbox and tasks is gone. **A sign-out without a connection** (29 December 2026): the window says "No connection. Trying again by itself." and tries the sign-out again until the server has it; the
+   Desk is not loaded before. What our sites kept is wiped then, or at the next start. With unsaved work, Quit and the Desk's sign-out ask first. **A sign-out from
     the phone or the server does not ask.** ~~A sign-out closes the windows for Files, Mail and the editor without asking~~ (one window since 25 December 2026).
     A sign-out also deletes what our sites kept on this PC, sign-ins and drafts too; the next person finds nothing of the last one.
 12. **The phone's sign-out signs this PC out too,** at once ([sign-in](sign-in.md)).

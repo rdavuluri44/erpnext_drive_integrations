@@ -1538,12 +1538,20 @@ def support(wc):
     picture("10-support-full-screen")
     desk("document.exitFullscreen(); 0")
     time.sleep(1)
+    # The connection goes: the last copy comes over the Desk, below the strip, and the person can still end the view.
+    at = len(log())
+    node.say(t="state", state="lost", code="")
+    check("no connection during a view: the last copy lies below the strip", logged("page: offline", at, 15) and main.run("[it.slots.support.view.getVisible(), it.slots.support.view.getBounds().y, it.slots.page.view.getBounds().y]") == [True, 0, 44])
+    check("and the helper sees nothing of it", until(lambda: last()["all"] is True, 5), last())
+    time.sleep(1)
     check("End now goes to the node", wc.press_button("End now") and until(lambda: node.said("support_end") == [{"t": "support_end", "id": "s1"}]), node.said("support_end"))
     node.say(t="support_ended", id="s1", reason="ended_person")
     time.sleep(2)
     check("the strip goes, not the window", not wc.away() and not wc.named("End now"))
     check("and the Desk hears the end", until(lambda: [g for g in desk("got") if g[0] == "support" and g[1]["type"] == "ended"], 5), desk("got"))
     desk("document.getElementById('do').onclick = null; 0")
+    node.up()
+    check("the connection is back: the Desk is in front", until(lambda: main.run("it.deskInFront()") is True, 10))
 
 
 def question_waits():
@@ -2756,6 +2764,66 @@ def keys_after_crash(wc):
     desk("desktopClient.web.hide(); 0")
 
 
+def no_connection(wc):
+    """The page of the last copy goes when the connection is back, whatever happened to it; and a sign-out without a connection reaches the server later."""
+    desk_again()
+    keep = "desktopClient.keepOffline([{title: 'Leave request', detail: 'Two days'}], []); 0"
+    seen = lambda: main.run("[it.deskInFront(), it.slots.page.view.getVisible(), it.pageNow()[0]]")
+    lost = lambda: (node.say(t="state", state="lost", code=""), logged("page: offline", at, 15))[1]
+    crash = "(() => { it.slots.page.view.webContents.forcefullyCrashRenderer() })()"
+
+    at = len(log())
+    desk(keep)
+    check("no connection: the last copy is shown", lost() and until(lambda: win.named(wc.window, "Leave request"), 15))
+    at = len(log())
+    main.run(crash)
+    check("its page crashed: it comes again", logged("page: offline", at, 10) and until(lambda: win.named(wc.window, "Leave request"), 15))
+    main.run(crash)
+    node.up()
+    time.sleep(3)
+    check("its page crashed as the connection came back: the Desk is in front", seen() == [True, False, ""], seen())
+    desk("got.length = 0; keys.length = 0; 0")
+    win.press("ctrl+grave")
+    check("and has the keyboard", until(lambda: words() == ["app-next", "ctrl-up"], 4), words())
+
+    at = len(log())
+    check("no connection again", lost())
+    sites.jobs.pop("login", None)
+    desk("setTimeout(() => { location.href = '/login' }, 50); 0")
+    time.sleep(0.3)
+    node.up()
+    check("the Desk went to the sign-in as the connection came back: the sign-in is in front", until(lambda: "login" in sites.jobs and seen() == [True, False, ""], 15), seen())
+    check("what our sites kept is wiped", logged("sign-out: what our sites kept is wiped", at))
+    here = "login"
+
+    out = "https://desk.example.com/api/method/erpnext_drive_integrations.portal.sso.finish_logout"
+    for name, answer in (("no answer", False), ("the way in is down", 502)):
+        time.sleep(4)
+        load = sites.loads.get("desk")
+        sites.run(here, "setTimeout(() => { location.href = 'https://desk.example.com/app' }, 100); 0")
+        if not check(f"sign-out, {name}: the Desk is there", until(lambda: sites.loads.get("desk") != load and main.run(SETTLED + " && it.state.deskReady") is True, 40)):
+            return
+        time.sleep(1)
+        desk(keep)
+        check(f"sign-out, {name}: there is a copy", main.run("it.offline.empty") is False)
+        sites.out, sites.outs[:], asked, at = answer, [], len(sites.opened), len(log())
+        sites.jobs.pop("login", None)
+        desk(f"desktopClient.signedOut(); {keep}; setTimeout(() => {{ location.href = '{out}' }}, 300); 0")
+        time.sleep(0.2)
+        check(f"sign-out, {name}: the copy is gone at once, and one that comes late is not taken", main.run("it.offline.empty") is True)
+        check(f"sign-out, {name}: the page says that there is no connection", logged("page: offline", at, 15) and not win.named(wc.window, "Leave request"))
+        until(lambda: len(sites.outs) >= 3, 30)
+        check(f"sign-out, {name}: it is tried again, as the one who leaves", len(sites.outs) >= 3 and all("sid=" in c for c in sites.outs), len(sites.outs))
+        check(f"sign-out, {name}: never the Desk, and nothing is wiped before", len(sites.opened) == asked and "kept is wiped" not in log()[at:], log()[at:])
+        sites.out = True
+        check(f"sign-out, {name}: it arrives, then the sign-in", until(lambda: "login" in sites.jobs, 40) and "sid=" in sites.outs[-1] and len(sites.opened) == asked)
+        check(f"sign-out, {name}: then what our sites kept is wiped", logged("sign-out: what our sites kept is wiped", at))
+        here = "login"
+    time.sleep(4)
+    sites.run(here, "setTimeout(() => { location.href = 'https://desk.example.com/app' }, 100); 0")
+    check("the next sign-in works", until(lambda: main.run(SETTLED + " && it.state.deskReady") is True, 40))
+
+
 def colours(wc):
     """The window and its pages have the colour of the person's Desk, and only while that person is there."""
     desk_again()
@@ -3798,7 +3866,7 @@ def sign_in_again(wc):
 
 
 PARTS = {"window": (bridge, keys, app_keys, held_keys, find_and_zoom, sites_rule, elsewhere, sign_in_failed, print_closes, printing, away_and_back, update_ready, outside_link, quit_it),
-         "links": (esc_twice, one_window, ends_in_print), "files": (files, pdf, files_and_sign_out, node_ends, support, support_leaves, lock_windows, leaves_nothing, wipe_unfinished), "web": (outside, typed_address, name_over, popups, colours, real_desk), "shield": (shield,), "boxes": (boxes, keys_after_crash), "rights": (full_rights, full_rights_end, sign_in_again, passkey_in_a_space), "calls": (calls, sounds, sign_outs, processes), "paused": (), "fix": (), "wait": (), "node": ()}
+         "links": (esc_twice, one_window, ends_in_print), "files": (files, pdf, files_and_sign_out, node_ends, support, support_leaves, lock_windows, leaves_nothing, wipe_unfinished), "web": (outside, typed_address, name_over, popups, colours, real_desk), "shield": (shield,), "boxes": (boxes, keys_after_crash, no_connection), "rights": (full_rights, full_rights_end, sign_in_again, passkey_in_a_space), "calls": (calls, sounds, sign_outs, processes), "paused": (), "fix": (), "wait": (), "node": ()}
 parts = sys.argv[5:] or list(PARTS)
 work.mkdir(parents=True, exist_ok=True)
 watch = threading.Timer(1500 * len(parts) if len(parts) < 3 else 2400, too_long)

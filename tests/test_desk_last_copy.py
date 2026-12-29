@@ -4,7 +4,7 @@
 | The thin client names offline-1229 | the lines the server allows, the same as to the Windows client |
 | It does not, or a plain browser | nothing, and the server is not asked for the lines |
 | Its word comes after the first reading | the Inbox is read once more, once |
-| Sign-out | two empty lists, and nothing after them |
+| Sign-out | two empty lists, and nothing after them; in the Windows client too, nothing after it |
 
 Written with AI assistance.
 """
@@ -15,6 +15,7 @@ from tests import test_desk_windows_client as wc
 
 LINES = [[{'title': 'Leave of a colleague', 'detail': 'Approval · Open'}], [{'title': 'Grease the crane', 'detail': 'Site 1 · 1 day late · Open'}]]
 WORD = "can=>{window.thinclientInfo={tc_desk:'',tc_version:'v1.29',can};dispatchEvent(new Event('thinclient-info'));}"
+LEAVES = "document.addEventListener('ph:signs-out',()=>console.log('signs-out'));"
 EARLY = "if(window.top===window)window.thinclientInfo={tc_desk:'',tc_version:'v1.29',can:['offline-1229']};"
 
 
@@ -83,16 +84,36 @@ class InABrowser(shared.Browser):
         self.settle(page)
         self.assertEqual(self.kept(page)[-1], [[], []])
 
+    def test_an_answer_after_the_sign_out_is_not_handed_to_the_windows_client(self):
+        page = self.desk(first="if(window.top===window){const real=window.fetch;window.fetch=async(u,...a)=>{const r=await real(u,...a);if(window.HOLD&&String(u).includes('inbox.home'))await new Promise(d=>{window.GO=d;});return r;};}")
+        before = self.said(page, 'keep')
+        self.assertEqual(before[-1], LINES)
+        page.evaluate('HOLD=true')
+        self.settle(page, 121000)
+        page.wait_for_function('!!window.GO')
+        page.evaluate("document.dispatchEvent(new CustomEvent('ph:signs-out'))")
+        kept = self.said(page, 'keep')
+        page.evaluate('GO()')
+        self.settle(page)
+        self.assertEqual(self.said(page, 'keep'), kept)
+
     def test_the_menu_says_the_sign_out(self):
-        page = self.open(EARLY + "document.addEventListener('ph:signs-out',()=>window.OUT());")
+        for client in (False, True):
+            with self.subTest(client=client):
+                page = self.desk(first=LEAVES) if client else self.open(EARLY + LEAVES)
+                self.assertEqual(self.signs_out(page), ['signs-out'])
+
+    def signs_out(self, page):
+        heard = []
+        page.on('console', lambda m: heard.append(m.text) if m.text == 'signs-out' else None)
         page.click('#ph-user')
         page.click('#ph-signout')
         for _ in range(40):                      # the applications have 0.45 seconds to answer about unsaved work, then the page leaves
-            if self.out:
+            if heard:
                 break
             page.clock.run_for(100)
             page.wait_for_timeout(10)
-        self.assertEqual(self.out, [1])
+        return heard
 
 
 if __name__ == '__main__':

@@ -104,6 +104,7 @@ class Sites:
         self.user = "one"      # who is signed in, as the ERP's own cookie says
         self.slow = False      # the Desk has a frame that takes 15 seconds, so its page does not finish before
         self.real = None      # the Desk's own page, its applications' page and the server's answers, in place of the small one
+        self.out, self.outs = True, []      # whether the sign-out reaches the server; the Cookie header of each that did or tried
         self.signs_in = False      # the Desk's address leads to the sign-in
         sites = self
 
@@ -151,6 +152,14 @@ class Sites:
                         self.give(200, json.dumps(sites.jobs[who].get(timeout=15)).encode(), "application/json")
                     except queue.Empty:
                         self.give(204)
+                elif url.path.endswith("portal.sso.finish_logout"):
+                    sites.outs.append(self.headers.get("Cookie") or "")
+                    if sites.out is True:
+                        self.give(302, Location="/login")
+                    elif sites.out:
+                        self.give(sites.out, b"<!doctype html><title>x</title>")
+                    else:      # no answer at all
+                        self.close_connection = True
                 elif url.path == "/app" and sites.signs_in:
                     self.give(302, Location="/login")
                 elif sites.real and self.real(url):

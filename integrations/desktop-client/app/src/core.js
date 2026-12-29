@@ -734,6 +734,9 @@ function isDeskPage(config, address) {
   return !!a && a.origin === config.deskOrigin && !isLogin(a.path) && !address.includes('cmd=web_logout') && !NOBODYS.test(a.path);
 }
 
+// The address of the Desk's sign-out: the server ends the sign-in there, and at the sign-in service after it. Asked for twice it does the same again.
+function isSignOut(config, address) { const a = parseAddress(address); return !!a && a.origin === config.deskOrigin && /\.portal\.sso\.finish_logout$/.test(a.path); }
+
 // Whether a page of ours is one that a person works in: the Desk, or an app's own page in its place.
 function keepsThings(config, address) {
   const a = parseAddress(address);
@@ -763,6 +766,6 @@ class DeskWatch {
 // The Desk's boxes, moved down to where its page stands. `down` need not be whole (125 and 150 %): up and down to whole pixels, never smaller.
 const moveBoxes = (boxes, down) => boxes.map(([x, y, w, h]) => { const top = Math.floor(y + down); return [x, top, w, Math.ceil(y + down + h) - top]; });
 
-module.exports = { hasCommand, isReceived, samePerson, keepsThings, fromOf, KEPT_COOKIES, cookiesToGo, cookieKey, reaches, isDeskPage, moveBoxes, DeskWatch, CLIENT_COOKIE, clientCookie, PAGES, parseAddress, isAppAddress, ipv4, isPrivateNetwork, isHostName, isLoopback, parseConfig, decide, isOurs, originOf, kindOf, mayDownload, linkOf, leavesDesk, takenLink, atSignIn, signInFailed,
+module.exports = { hasCommand, isReceived, samePerson, keepsThings, fromOf, KEPT_COOKIES, cookiesToGo, cookieKey, reaches, isDeskPage, isSignOut, moveBoxes, DeskWatch, CLIENT_COOKIE, clientCookie, PAGES, parseAddress, isAppAddress, ipv4, isPrivateNetwork, isHostName, isLoopback, parseConfig, decide, isOurs, originOf, kindOf, mayDownload, linkOf, leavesDesk, takenLink, atSignIn, signInFailed,
   keyOf, deskWord, route, KeyHold, Switching, EscapeTwice, COVERS, FileRequests, ProxyRule, resolverRules, isChat, mayCapture, nodeHello, parseNodeLine, restartPause, noticeText, RIGHTS_START, RightsTime, parseDeskCall, nameText, NameCover, isCount, CALL_MOST, coverOf, isPage, parsePageCall,
   pageFileType, SupportQuestion, Notices, OfflineCopy, CopyBlock, fileName, fileType, reachesOut, nameFrom, weakensUs, badArguments, compareVersions, isTooOld, readyVersion, lastGood, PauseWait, pauseTry, STARTS_AWAY_SECONDS };

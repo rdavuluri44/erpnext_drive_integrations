@@ -2202,7 +2202,7 @@ tellUnsaved();setInterval(tellUnsaved,5000);wcCall('on','visible',v=>{if(v===fal
 /* Every way out: the Desk's sign-out, one an application began, and a session that ended elsewhere, also by a sign-in on
    another computer (P172: session.js marks such a leave and tells the program itself too). A Desk opened for another
    person than before in this window clears what was kept for the one before. */
-signoutEnds.push(()=>wcCall('signedOut'));
+signoutEnds.push(()=>{document.dispatchEvent(new CustomEvent('ph:signs-out'));wcCall('signedOut');});  /* the event: team_tasks/inbox.js hands over nothing more */
 addEventListener('pagehide',()=>{if(window.__cloudSigningOut||window.__cloudSessionEnded)wcCall('signedOut');});
 {let who='';try{who=String(JSON.parse($('ph-tc-data').textContent).user||'');}catch(_){}let before=null;try{before=sessionStorage.getItem('cloud-desk-client-user');sessionStorage.setItem('cloud-desk-client-user',who);}catch(_){}if(!who||before!==who)wcCall('keepOffline',[],[]);}
 /* Full rights in the sign-in service, inside this window (owner, 28 December 2026; CONTRACT.md 22): the client shows the space below the

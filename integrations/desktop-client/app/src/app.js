@@ -86,6 +86,7 @@ class App {
     this.past = new Set();      // the ERP's sign-ins of those who have left, only in memory
     this.pasts = 0;             // Desk pages in a row that came with one
     this.pastAt = -1;           // when one of them came back last
+    this.out = null;      // the sign-out that the server has not answered yet: {at, reached}
     this.leftAt = this.wipedTo = 0;      // when a person's page went away; and what was set before this went with the last wipe
     this.began = new Map();     // requests on their way, but not of a whole page: id -> when
     this.leftover = this.waits = false;      // cookies that the last wipe could not remove; the Desk waits for a wipe
@@ -661,7 +662,10 @@ class App {
         break;
       case 'notify': if (this.notices.tell(call.kind, call.count, this.away)) this.notice(call.kind); break;
       case 'unsaved': s.unsaved = call.names; if (s.asking) this.refresh(); break;
-      case 'keepOffline': this.offline.keep(call.inbox, call.tasks, up()); break;
+      case 'keepOffline':
+        // Not from a page whose person has left or is on the way out: an answer of the server may come after the sign-out.
+        if (this.page !== this.undressed && !this.wiping && !this.out && !(this.due && this.due.told)) this.offline.keep(call.inbox, call.tasks, up());
+        break;
       case 'signedOut':
         // The one that asks to sign in again is for whoever comes.
         if (this.tray && s.noticeKind !== 'signin') { this.tray.removeBalloon(); s.noticeKind = ''; }
@@ -796,9 +800,18 @@ class App {
     if (told || this.mixed) this.due.told = true;
     if (!core.isDeskPage(this.config, this.desk.webContents.getURL())) { if (this.due.since === null) this.leftAt = up(); this.due.since ??= this.navAt; }
   }
+  // The Desk's sign-out was asked for. While the server has not answered it, nothing is wiped (it needs the sign-in's cookies), and every try to load goes there
+  // and never to the Desk. The mark on the disk is written already: a new start wipes in any case.
+  goesOut(address) { if (core.isSignOut(this.config, address)) { this.out = { at: address, reached: false }; this.offline.clear(); clearTimeout(this.settling); } }
+  // A page came. The Desk's own page is no answer to the sign-out, unless the server led there.
+  wentOut(address, status) {
+    if (!this.out || !(status >= 100 && status < 500) || status === 407 || (!this.out.reached && core.isDeskPage(this.config, address))) return;
+    this.out = null;
+    this.settle();
+  }
   settle() {
     clearTimeout(this.settling);
-    if (this.due && this.due.since !== null) this.settling = setTimeout(() => this.wipe(), SETTLED);
+    if (!this.out && this.due && this.due.since !== null) this.settling = setTimeout(() => this.wipe(), SETTLED);
   }
   async person() {
     const of = async name => { const [c] = await this.session.cookies.get({ url: this.config.deskOrigin, name }).catch(() => []); return c ? c.value : ''; };
@@ -892,6 +905,7 @@ class App {
     clearTimeout(this.settling);
     if (!due) return;
     this.due = null;      // a sign-out from here on is one of its own
+    this.offline.clear();      // nobody's copy outlives what our sites kept
     this.holds = this.mixed = false;
     this.first = 0;
     if (this.who.sid && this.who.sid !== 'Guest') this.past.add(this.who.sid);
@@ -1051,7 +1065,7 @@ class App {
       wc.on('will-redirect', e => e.preventDefault());
       wc.setWindowOpenHandler(() => ({ action: 'deny' }));
       wc.on('before-input-event', (e, input) => this.onKey(wc, e, input, ['web', 'find', 'rights'].includes(name) ? 'web' : 'page'));
-      wc.on('render-process-gone', () => { this.log('page: its process ended by itself'); slot.page = ''; if (name === 'mark') { this.markDrawn = false; this.layout(); } setTimeout(() => { if (name === 'mark') this.markNow(); else this.refresh(); }, 1000); });
+      wc.on('render-process-gone', () => { this.log('page: its process ended by itself'); slot.page = slot.state = ''; view.setVisible(false); if (name === 'mark') { this.markDrawn = false; this.layout(); } setTimeout(() => { if (name === 'mark') this.markNow(); else { this.refresh(); this.focus(); } }, 1000); });
       wc.on('content-bounds-updated', e => e.preventDefault());
     }
     if (slot.page !== page) {
@@ -1073,7 +1087,7 @@ class App {
     const s = this.state;
     if (s.ending || this.stopped) return;      // whoever asks, also after waiting for something
     s.deskTrying = true;
-    if (this.wiping || (this.due && this.due.told)) {
+    if (this.wiping || (this.due && this.due.told && !this.out)) {
       if (this.waits) return;
       this.waits = true;
       const on = () => { this.waits = false; this.loadDesk(); };
@@ -1095,6 +1109,7 @@ class App {
       return ok;
     };
     const go = async () => {
+      if (this.out) { if (may()) wc.loadURL(this.out.at).catch(() => {}); return; }
       // Something of the last person is still there, and the engine may clear it later, with the next one's things: a new start deletes it before the
       // engine opens it. Without the mark on the disk it would not, and one that could not is not followed by another: then the Desk stays closed, and
       // each try begins with a wipe.
@@ -1147,11 +1162,12 @@ class App {
     wc.on('will-redirect', e => this.goes(wc, e, true));
     wc.setWindowOpenHandler(d => { const click = this.takeClick(wc), from = wc.focusedFrame; setImmediate(() => this.newWindow(wc, from, d.url, click)); return { action: 'deny' }; });
     wc.on('will-attach-webview', e => e.preventDefault());
-    wc.on('did-start-navigation', d => { if (d.isMainFrame && !d.isSameDocument) { this.navAt = up(); clearTimeout(this.settling); this.lower(); this.watch.goes(); this.coverAgain(); } });
+    wc.on('did-start-navigation', d => { if (d.isMainFrame && !d.isSameDocument) { this.navAt = up(); clearTimeout(this.settling); this.goesOut(d.url); this.lower(); this.watch.goes(); this.coverAgain(); } });
+    wc.on('did-redirect-navigation', d => { if (d.isMainFrame && this.out && !core.isSignOut(config, d.url)) this.out.reached = true; });
     const stays = () => { this.watch.stays(); this.coverAgain(); };
     wc.on('did-stop-loading', () => { this.settle(); if (!wc.isLoadingMainFrame()) stays(); });
     wc.on('input-event', (e, input) => { if (/^(?:rawKeyDown|keyDown|mouseDown|touchStart|pointerDown)$/.test(input.type)) this.touched = true; if (/^(?:mouseDown|mouseWheel|touchStart|pointerDown)$/.test(input.type)) this.escapes.clear(); });
-    wc.on('did-navigate', (e, address, status) => { this.touched = false; this.passkeys = 0; this.yesAt = -Infinity; view.ground = null; s.deskReady = false; this.started(); if (!core.isDeskPage(config, address)) this.dress(null); this.deskGround(); this.moved(address); this.committed(status, address); this.pageGone(); this.watch.stays(); this.status = status; });
+    wc.on('did-navigate', (e, address, status) => { this.touched = false; this.passkeys = 0; this.yesAt = -Infinity; view.ground = null; s.deskReady = false; this.started(); if (!core.isDeskPage(config, address)) this.dress(null); this.deskGround(); this.moved(address); this.wentOut(address, status); this.committed(status, address); this.pageGone(); this.watch.stays(); this.status = status; });
     wc.on('did-frame-navigate', (e, address, code, text, main, process, frame) => {
       if (!main) this.yesAt = -Infinity;
       const f = !main && address === 'about:blank' && this.emptying.size ? webFrameMain.fromId(process, frame) : null;
@@ -1204,7 +1220,7 @@ class App {
     const s = this.state;
     if (!core.parseAddress(address)) return;      // about:blank while we are stopped
     // The way in to the server is down: as good as no connection.
-    if ([407, 502, 503, 504].includes(status)) return this.loadFailed(-status, '');
+    if ([407, 502, 503, 504].includes(status) || (this.out && status >= 500)) return this.loadFailed(-status, '');
     if (!(status >= 100)) return;
     if (status === 200 && core.isDeskPage(this.config, address)) this.arrived();
     Object.assign(s, { deskTrying: false, deskLoaded: true, deskEver: true, deskFailed: false, retries: 0 });

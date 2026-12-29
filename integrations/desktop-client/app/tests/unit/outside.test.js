@@ -450,6 +450,30 @@ test('a late answer to the one who left sets no cookie, whatever page came since
   assert.equal(answer(2), 'as it is', 'the next person signs in');
 });
 
+test('the last copy is kept only from a page whose person is still in', () => {
+  const { App } = require('../../src/app.js'), core = require('../../src/core.js'), line = { title: 'A', detail: 'B' };
+  const it = Object.assign(Object.create(App.prototype), { page: 5, undressed: 4, due: null, wiping: null, out: null, offline: new core.OfflineCopy(), config: { deskOrigin: 'https://erp.example.com' }, settling: 0 });
+  const kept = more => { it.offline.clear(); const was = { ...it }; Object.assign(it, more); it.deskSaid({ what: 'keepOffline', inbox: [line], tasks: [] }); Object.assign(it, was); return !it.offline.empty; };
+  assert.deepEqual([kept({}), kept({ due: { told: false } })], [true, true]);
+  assert.deepEqual([kept({ undressed: 5 }), kept({ due: { told: true } }), kept({ wiping: Promise.resolve() }), kept({ out: { at: '' } })], [false, false, false, false]);
+});
+
+test('a sign-out waits for the server, and only its answer ends the wait', () => {
+  const { App } = require('../../src/app.js'), core = require('../../src/core.js'), erp = 'https://erp.example.com', out = erp + '/api/method/erpnext_drive_integrations.portal.sso.finish_logout';
+  const it = Object.assign(Object.create(App.prototype), { due: null, out: null, offline: new core.OfflineCopy(), config: { deskOrigin: erp }, settling: 0 });
+  it.offline.keep([{ title: 'A', detail: 'B' }], [], 0);
+  for (const other of [erp + '/app', erp + '/api/method/x?y=portal.sso.finish_logout', 'https://other.example.net/api/method/a.portal.sso.finish_logout']) { it.goesOut(other); assert.equal(it.out, null, other); }
+  it.goesOut(out);
+  assert.deepEqual([it.out.at, it.offline.empty], [out, true]);
+  for (const [address, status] of [[out, 502], [out, 500], [out, 407], [erp + '/app', 200], [erp + '/login', 0]]) { it.wentOut(address, status); assert.ok(it.out, address + status); }
+  it.wentOut(erp + '/login', 200);
+  assert.equal(it.out, null);
+  it.goesOut(out);
+  it.out.reached = true;
+  it.wentOut(erp + '/app', 200);
+  assert.equal(it.out, null, 'the server itself led to the Desk');
+});
+
 test('one answer about unsaved work is for one way out, and a sign-out is none', async () => {
   const { App } = require('../../src/app.js'), { up } = require('../../src/win.js');
   let asked = 0, says = true;

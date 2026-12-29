@@ -18413,3 +18413,14 @@ AI-assisted by Claude Code.
 - **Alternative:** the background program finds the box and brings it (one more line between the two programs); not needed, Windows does it when a window of ours goes away.
 - **Where:** guide `docs/guides/desktop-client.md` ("A box of Windows is open"); code `integrations/desktop-client/app/src/boxes.js`, `src/app.js` (`bring`, `askLeave`, `leaveFrame`, `keyboard`), `src/faults.js` (`Hangs`); tests
   `integrations/desktop-client/app/tests/unit/boxes.test.js`, `tests/e2e/check.py` (`boxes`, `keys_after_crash`). No setting and no manual step. AI-assisted by Claude Code.
+
+### Windows client: a sign-out without a connection reaches the server later (P198, 29 December 2026)
+
+- **The last copy is cleared at once, and the window tries the sign-out's address again** (after 2, 5, 15, then every 30 seconds) until the server has answered. Until then it never loads the Desk, and what our sites kept is not yet wiped, because
+  the sign-out needs the sign-in's cookies. It is wiped right after. This replaces the wipe 3 seconds after a sign-out that nothing could answer (24 December 2026).
+- **The program ends before that** (Quit, a restart, no power): the next start wipes first, by the mark on the disk. The server then ends that sign-in by its own time limit.
+- **Nothing is kept from a page whose person has left:** an Inbox answer that comes after the sign-out, or during a wipe, is not taken; the wipe clears the copy too.
+- **Our own page that ended by itself is out of sight at once,** so it cannot stay over the Desk when the connection is back.
+- **Alternative:** wipe at once and send the sign-out from the program with the cookie kept in memory: it would end the business system's sign-in, not the one at the sign-in service.
+- **Where:** guide `docs/guides/desktop-client.md` (point 11); code `integrations/desktop-client/app/src/app.js` (`goesOut`, `wentOut`, `settle`, `loadDesk`), `src/core.js` (`isSignOut`), `erpnext_drive_integrations/public/team_tasks/inbox.js`; tests
+  `integrations/desktop-client/app/tests/e2e/check.py` (`no_connection`, `support`), `tests/unit/outside.test.js`, `tests/test_desk_last_copy.py`. No setting and no manual step. AI-assisted by Claude Code.
