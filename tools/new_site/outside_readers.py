@@ -47,7 +47,9 @@ def tried(check, in_the_site):
     check('an outside reader opens no kind of record', said['open'] == [], said['open'][:60])
     check('nor one of the account itself', said['own'] == [], said['own'])
     check('hundreds of kinds were asked', said['kinds'] > 500, said['kinds'])
-    check('every kind that is a table was tried', all(why == 'virtual' for _, why in said['not_tried']), [each for each in said['not_tried'] if each[1] != 'virtual'])
+    # On a new site the rows of DefaultValue belong to no record, only to Frappe's own word for the site's defaults.
+    left = [each for each in said['not_tried'] if each[1] != 'virtual' and each != ['DefaultValue', 'no record above']]
+    check('every kind that is a table was tried', not left, left)
     check('the check leaves nothing behind', not said['left'], said['left'])
     without = in_the_site(WITHOUT)
     named = {kind for what, kind, _ in without['open'] if what in ('read when shared', 'list when shared')}

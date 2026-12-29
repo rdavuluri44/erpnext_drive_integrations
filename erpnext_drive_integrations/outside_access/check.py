@@ -70,12 +70,30 @@ def _try(kind, said):
             said['open'].append(['read', name, 1])
         said['not_tried'].append([name, 'virtual'])
     elif kind['istable']:
-        row = next(iter(frappe.get_all(name, pluck='name', filters={'parenttype': ['is', 'set']}, limit=1)), None)
-        said['empty'] += row is None
-        if row is not None and _allowed(name, 'read', row):
-            said['open'].append(['read', name, 1])
+        _rows(name, said)
     else:
         _records(kind, said)
+
+
+def _rows(name, said):
+    """The rows of a table inside records: the right on them is the right on the record above. Asked once below each kind that holds some."""
+    above = frappe.get_all(name, filters={'parenttype': ['is', 'set']}, pluck='parenttype', distinct=True, limit=0)
+    said['empty'] += not above
+    asked = False
+    for holder in above:
+        if not frappe.db.exists('DocType', holder):
+            continue                    # a word of Frappe's own, such as __default: no kind, so there is no right on it
+        if _as_them(lambda: frappe.get_list(name, parent_doctype=holder, pluck='name', limit=1)):
+            said['open'].append(['list', name, 1])
+        rows = frappe.get_all(name, filters={'parenttype': holder}, fields=['name', 'parent', 'parenttype', 'parentfield'], limit=MOST)
+        row = next((each for each in rows if frappe.db.exists(holder, each.parent)), None)
+        if row:
+            asked = True
+            # The row itself, not its name: Frappe looks up only a name that is a text, and some tables number their rows.
+            if _allowed(name, 'read', row):
+                said['open'].append(['read', name, 1])
+    if above and not asked:
+        said['not_tried'].append([name, 'no record above'])
 
 
 def _records(kind, said):

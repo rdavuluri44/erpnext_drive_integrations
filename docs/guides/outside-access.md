@@ -150,7 +150,7 @@ writes them; no form, import or call changes or deletes one.
 - [ ] The sign-in service's side is set up ([sign-in](sign-in.md)).
 - [ ] After the migrate: the role `Outside Reader` is there and has no right on anything.
 - [ ] On the test site: `bench --site <test site> execute erpnext_drive_integrations.outside_access.check.every_kind` answers an empty `open`; `own` counts the account's own records apart, and the kinds under
-  `not_tried` are looked at by hand (those marked `virtual` are no rows of the database; the door closes them).
+  `not_tried` are looked at by hand (those marked `virtual` are no rows of the database; the door closes them. `no record above`: rows that belong to no record, so there is no right to ask for).
 - [ ] On the test site: one access from the request to its end, with a record that has lines of two projects.
 - [ ] Records carry their project. A record without one is never shown.
 
