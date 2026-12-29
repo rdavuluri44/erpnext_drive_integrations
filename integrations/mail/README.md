@@ -213,6 +213,12 @@ A blank number is stored as 0 by Frappe and then means the default; the migrate 
 nothing. Wrong signatures are counted, and five within ten minutes open an alert in the admin inbox (at most once an
 hour).
 
+## Drafts and Sent in every shared mailbox
+
+The apps look for these two folders by their role. The mail server makes them itself when a mailbox without folders is
+first opened or gets a mail, but not again when one is missing later. `shared_folders.py check` lists the shared mailboxes
+without one and writes nothing; `shared_folders.py make` makes them. Run `check` on the test site first.
+
 ## Tests
 
 - `tests/test_rebuild_templates.py`

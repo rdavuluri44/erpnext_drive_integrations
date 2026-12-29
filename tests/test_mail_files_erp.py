@@ -284,6 +284,7 @@ class Queued(Case):
         self.addCleanup(clock.stop)
         fake.conf['cloud_file_requests'] = {'jmap_url': 'http://mail.example'}
         self.addCleanup(fake.conf.pop, 'cloud_file_requests', None)
+        fake.conf['cloud_features']['file_requests'] = True
         fake.cache.delete_value(intake.EMPTIED)
 
     def report(self, to=(CLIENT,), ident='q1', kind=mail_queued.QUEUED, sender=RAVI):
@@ -304,11 +305,19 @@ class Queued(Case):
             self.now = asked
 
     def test_either_place_is_enough(self):
-        self.assertEqual(self.report((CLIENT.upper(),))['ok'], True)
-        self.assertEqual(self.state(1), 'sent')
-        base.TABLES[mail_queued.DOCTYPE].clear()
         self.slip()
         self.assertEqual(self.state(1), 'sent')
+        base.TABLES[mail_queued.DOCTYPE].clear()
+        self.assertEqual(self.report((CLIENT.upper(),))['ok'], True)
+        self.assertEqual(self.state(200, read=199), 'sent', 'its slip was lost')
+        fake.conf['cloud_features']['file_requests'] = False
+        self.assertEqual(self.state(1), 'sent', 'nobody reads slips here, so nothing waits for them')
+
+    def test_of_two_mails_to_one_person_the_lost_one_is_not_called_sent(self):
+        self.report()
+        self.assertEqual([self.state(5, ident=i) for i in ('<m1@example.com>', '<m2@example.com>')], ['waiting'] * 2)
+        self.slip()
+        self.assertEqual([self.state(200, read=199, ident=i) for i in ('<m1@example.com>', '<m2@example.com>')], ['sent', 'not_sent'])
 
     def test_not_sent_only_when_both_had_their_time(self):
         self.assertEqual(self.state(10), 'waiting')
@@ -322,7 +331,7 @@ class Queued(Case):
     def test_another_mail_to_the_same_person_or_to_more_people_is_not_this_one(self):
         self.report((CLIENT, 'two@outside.example'))
         self.assertEqual(self.state(200, read=199), 'not_sent')
-        self.assertEqual(self.state(1, to=('two@outside.example', CLIENT)), 'sent')
+        self.assertEqual(self.state(200, read=199, to=('two@outside.example', CLIENT)), 'sent')
         self.report(ident='q1b')
         self.slip('other@example.com')
         self.assertEqual(self.state(200, read=199), 'not_sent')

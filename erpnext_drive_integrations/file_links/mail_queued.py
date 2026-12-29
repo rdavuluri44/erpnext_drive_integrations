@@ -6,8 +6,9 @@ When the connection breaks while a mail is handed over, the app cannot know. Two
   the server repeats a report that was not taken);
 * `slip`: the slip its script writes about each such mail, with the Message-ID (P397), read every minute.
 
-`answer` says `sent` when either knows of the mail, `not_sent` only when both are silent although they had their time,
-and `waiting` until then. Nothing is ever sent again on a guess. The rows (Mail Queued) hold addresses and times, no
+`answer` says `sent` when the slip names the mail, `not_sent` only when both are silent although they had their time, and
+`waiting` until then. A report names no Message-ID: of two mails to the same person it cannot say which one left. So where
+slips are read, a report alone does not count before they were; only a site without slips goes by the report at once. Nothing is ever sent again on a guess. The rows (Mail Queued) hold addresses and times, no
 subject and no text, and go after `KEEP_DAYS`.
 """
 import time
@@ -105,9 +106,15 @@ def slip(found):
                queued_at=utc_now())
 
 
+def slips_read():
+    """Whether this site reads slips at all: with the file requests switched off they are thrown away."""
+    from erpnext_drive_integrations.file_links import file_requests
+    return bool(intake.config().get('jmap_url')) and file_requests.feature_on()
+
+
 def slips_read_at():
-    """When the mailbox with the slips was last emptied (UTC), or None on a site without slips."""
-    at = frappe.cache.get_value(intake.EMPTIED) if intake.config().get('jmap_url') else None
+    """When the mailbox with the slips was last emptied (UTC), or None."""
+    at = frappe.cache.get_value(intake.EMPTIED)
     return datetime.fromtimestamp(int(at), timezone.utc).replace(tzinfo=None) if at else None
 
 
@@ -121,17 +128,16 @@ def answer(sender, recipients, message_id, asked_at):
     slips = [row for row in rows if row['how'] == SLIP]
     if any(row.get('message_id') == ident for row in slips):
         return 'sent'
-    # A report names no Message-ID. As many as the slips of OTHER mails to the same person are those mails'.
-    if len(rows) - len(slips) > len(slips):
-        return 'sent'
-    now = utc_now()
-    if now < asked_at + timedelta(seconds=SURE_SECONDS):
-        return 'waiting'
-    if intake.config().get('jmap_url'):
+    # As many reports as there are slips of OTHER mails to the same person are those mails'. One more is a mail without a slip.
+    reported, now = len(rows) - len(slips) > len(slips), utc_now()
+    if slips_read():
         read = slips_read_at()
-        if not read or read < asked_at + timedelta(seconds=SURE_SECONDS - SLIP_SECONDS):
+        if (now < asked_at + timedelta(seconds=SURE_SECONDS)
+                or not read or read < asked_at + timedelta(seconds=SURE_SECONDS - SLIP_SECONDS)):
             return 'waiting'
-    return 'not_sent'
+    elif not reported and now < asked_at + timedelta(seconds=SURE_SECONDS):
+        return 'waiting'
+    return 'sent' if reported else 'not_sent'
 
 
 def sweep():
