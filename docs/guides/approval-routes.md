@@ -17,9 +17,9 @@ time. Nothing is ticked by hand. There are no settings.
 2. **Who is named:** the person's approver on record, else their department's. A shift request always names one. The person may pick another one from that list.
 3. **The approver, and nobody else, gets the alert,** once. They open it on the phone and approve or reject with the fingerprint. "Approve" pressed on a
    computer sends it to the phone, and the computer shows it when it is decided.
-4. **Nobody named:** the HR Managers get it, and any one of them decides. Never for work from home: that needs an approver on record.
+4. **Nobody named:** the HR Managers who may open it get it, and any one of them decides. Never for work from home: that needs an approver on record.
 5. **Approved:** the document is submitted, and Frappe HR books it as before. An approved expense claim is not paid by that.
-6. **Rejected:** it is not submitted. The person may take it back to a draft (a claim), change it and send it again, or ask anew.
+6. **Rejected:** it is not submitted, and it stays that way. The person asks anew.
 7. **Taking it back:** the person withdraws a waiting request in the app or on the computer. HR may too; the approver may not. What was approved is cancelled as before.
 
 | What happens | Then |

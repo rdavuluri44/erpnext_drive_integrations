@@ -75,10 +75,12 @@ def may_decide(doc, user, workflow=None):
 
 
 def deciders(doc, workflow=None):
-    """Everybody who can decide this document now: the approver it names, or the HR Managers when it names none."""
+    """Everybody who can decide this document now: the approver it names, or the HR Managers when it names none (those who
+    may open it: a User Permission can hold an HR Manager to their own record)."""
     from erpnext_drive_integrations.notifications import approvals
     named = doc.get(rules.KINDS[doc.doctype].approver)
-    people = [named] if named else _holders(rules.HR)
+    people = [named] if named else [user for user in _holders(rules.HR)
+                                    if frappe.has_permission(doc.doctype, 'write', doc=doc, user=user)]
     own = approvals.owners_of(doc)
     return [user for user in people if user not in own and may_decide(doc, user, workflow)]
 
@@ -353,7 +355,8 @@ def _numbers(doctype):
               f'{sum(1 for user in named if kind.role not in frappe.get_roles(user))}, without a phone key: {_no_key(named)}',
               f'    approvers on a record whose account is off or gone: '
               f'{sum(1 for user in on_record if not frappe.db.get_value("User", user, "enabled"))}',
-              f'    HR Managers: {len(managers)}, without a phone key: {_no_key(managers)}']
+              f'    HR Managers: {len(managers)}, without a phone key: {_no_key(managers)}, who see only some employees: '
+              f'{sum(1 for user in managers if frappe.db.exists("User Permission", {"user": user, "allow": "Employee"}))}']
     waiting, nobody, silent = _open_documents(doctype)
     lines += [f'    open documents: {waiting}, without an approver: {nobody}, whose approver cannot decide: {silent}']
     return lines + [f'    to put right: {what}: {len(names)}' for what, names in _to_put_right(doctype).items()]

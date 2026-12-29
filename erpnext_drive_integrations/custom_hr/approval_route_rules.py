@@ -52,8 +52,9 @@ def _state(state, docstatus, editors, status=None, kind=None):
 
 
 def _step(state, action, target, role, condition, **marks):
-    return dict(state=state, action=action, next_state=target, allowed=role, allow_self_approval=0, condition=condition,
-                **marks)
+    # Frappe asks for `allow_self_approval` also at a step that decides nothing: only sending and taking back have it.
+    return dict(state=state, action=action, next_state=target, allowed=role, allow_self_approval=int(bool(marks)),
+                condition=condition, **marks)
 
 
 def route(doctype):

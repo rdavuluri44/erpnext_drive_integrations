@@ -139,6 +139,11 @@ class TheRoute(unittest.TestCase):
             route = rules.route(doctype)
             self.assertEqual(notice_rules.marks_refused(route['states'], route['transitions']), [], doctype)
 
+    def test_frappes_self_approval_only_where_nothing_is_decided(self):
+        for doctype in rules.KINDS:
+            for step in rules.route(doctype)['transitions']:
+                self.assertEqual(step['allow_self_approval'], int(step['action'] in (rules.SEND, rules.TAKE_BACK)), step)
+
     def test_no_step_lets_the_person_approve(self):
         for doctype, kind in rules.KINDS.items():
             route = rules.route(doctype)
@@ -263,6 +268,11 @@ class EverySave(Site):
 
 
 class WhoIsTold(Site):
+    def test_nobody_named_only_the_hr_managers_who_may_open_it(self):
+        with mock.patch.object(approval_routes, '_holders', lambda role: ['hr2@x', 'hr@x']), \
+                mock.patch.object(fake, 'has_permission', lambda *a, user=None, **k: user == 'hr@x', create=True):
+            self.assertEqual(approval_routes.deciders(request(LEAVE, leave_approver=None)), ['hr@x'])
+
     def test_only_who_can_decide_and_the_right_with_it(self):
         told, shared, share = [], [], types.ModuleType('frappe.share')
         share.add_docshare = lambda *a, **k: shared.append((a[2], k['write'], k['submit']))

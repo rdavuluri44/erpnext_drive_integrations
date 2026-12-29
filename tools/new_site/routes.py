@@ -86,6 +86,8 @@ def make(**values):
 for user, roles in PEOPLE.items():
     make(doctype="User", email=user, first_name=user.split("@")[0], send_welcome_email=0, roles=[{"role": r} for r in roles])
     update_password(user, PASSWORD)
+    # Frappe counts the accounts made in the last hour and refuses more: the made-up ones count as older.
+    frappe.db.set_value("User", user, "creation", frappe.utils.add_to_date(None, hours=-2), update_modified=False)
     make(doctype="Mobile Device", user=user, platform="Android", enabled=1, token="x" + user, token_hash="x" + user)
 top = [d for d in frappe.get_all("Department", filters={"is_group": 1}, fields=["name", "parent_department"]) if not d.parent_department][0].name
 plain = make(doctype="Department", department_name="Routes plain", company=company, parent_department=top).name
@@ -95,7 +97,7 @@ shift = make(doctype="Shift Type", name="Routes evening", start_time="14:00:00",
 employees = {}
 for n, user in enumerate(PEOPLE):
     doc = make(doctype="Employee", first_name=user.split("@")[0], company=company, gender="Female", date_of_birth="1990-01-02", date_of_joining="2021-01-01",
-               status="Active", user_id=user, create_user_permission=1, department=listed if user == LEAD else plain, employee_number=f"R{n}",
+               status="Active", user_id=user, create_user_permission=int(user not in (HR, HR2)), department=listed if user == LEAD else plain, employee_number=f"R{n}",
                cell_number=f"98765002{n:02d}")
     employees[user] = doc.name
 for user in (ASKER, HR):
@@ -179,7 +181,9 @@ class Trial:
         return self.ask_site(f'frappe.db.get_value({kind!r}, {name!r}, ["docstatus", {STATUS[kind]!r}, "workflow_state", {APPROVER[kind]!r}, "modified"])')
 
     def alerts(self, name):
-        return self.ask_site(f'sorted(frappe.get_all("Notification Record", filters={{"reference_name": {name!r}, "open_key": ["is", "set"]}}, pluck="user"))')
+        """Of this trial's people: the site has other HR Managers, from the steps before."""
+        told = self.ask_site(f'frappe.get_all("Notification Record", filters={{"reference_name": {name!r}, "open_key": ["is", "set"]}}, pluck="user")')
+        return sorted(user for user in told if user in PEOPLE)
 
     # ---------- deciding ----------
 

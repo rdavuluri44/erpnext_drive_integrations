@@ -104,6 +104,8 @@ Who: the operator, on the server, with the admin. What they do is in the guide [
    - people without an approver: set the approver in the Employee record or the Department (without one, an HR Manager decides; work from home cannot be asked);
    - approvers without the role: give the role the line names in the User record (Leave Approver, Expense Approver; for shift requests Employee);
    - approvers without a phone key, or whose account is off: they cannot decide; onboard them or name another approver;
+   - HR Managers who see only some employees: a User Permission on Employee holds them to those, so they get and decide nothing
+     of the others; take it off where HR should help (Employee, "Create User Permission");
    - "to put right": older documents whose state will be set when the route is switched on.
 3. **`switch_on --args '["Leave Application"]'`** (then "Expense Claim", "Shift Request", one at a time): prints the same numbers, switches on, puts the older
    documents right and alerts the approvers of what already waits.
