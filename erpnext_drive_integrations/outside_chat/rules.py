@@ -28,6 +28,7 @@ The second part (5 December 2026), also here as rules without Frappe:
 """
 import json
 import re
+from urllib.parse import unquote
 from datetime import timedelta
 
 SETTINGS_DOCTYPE = 'Outside Chat Settings'
@@ -55,8 +56,9 @@ KIND_ALERT, KIND_CONSENT_ASKED, KIND_CONSENT_ANSWER, KIND_MOVED = ('Alert', 'Con
                                                                   'Thread moved')
 # A member's deletion inside the window: a row of its own, so the message it removed stays in the log.
 KIND_DELETED = 'Deleted for the outsider'
+KIND_FILE = 'File'       # a file for the outsider: a message with a button, never the file (`files.py`)
 KINDS = (KIND_MESSAGE, KIND_SHARE, KIND_CHOICE, KIND_BOT, KIND_ALERT, KIND_CONSENT_ASKED, KIND_CONSENT_ANSWER,
-         KIND_MOVED, KIND_DELETED)
+         KIND_MOVED, KIND_DELETED, KIND_FILE)
 # What happened to it after it was saved: WAITING (to be passed on), DELIVERED, HELD (the outsider is choosing a
 # department), KEPT (saved only: nothing to pass on), FAILED.
 WAITING, DELIVERED, HELD, KEPT, FAILED = 'Waiting', 'Delivered', 'Waiting for a choice', 'Kept only', 'Not delivered'
@@ -66,7 +68,7 @@ MESSAGE_SERVICE_FIELDS = ('delivery', 'tries', 'failure', 'delivered_at', 'room_
 # What a saved message says: fixed from the moment it is saved, for the service too.
 MESSAGE_FIXED_FIELDS = ('direction', 'kind', 'outsider', 'text', 'at', 'written_by', 'triggered_by',
                         'telegram_chat_id', 'telegram_update_id', 'telegram_date', 'reply_to', 'version', 'replaces',
-                        'edited_at', 'reference_doctype', 'reference_name', 'markup', 'callback_id', 'mail_to')
+                        'edited_at', 'reference_doctype', 'reference_name', 'markup', 'callback_id', 'mail_to', 'file_link')
 # Written once (from empty), never changed afterwards.
 MESSAGE_ONCE_FIELDS = ('room', 'thread', 'matrix_event_id', 'telegram_message_id')
 
@@ -261,6 +263,10 @@ MENU = 'Which department do you want to write to?'
 CHOICE_REFUSED = 'That choice is not available. Please choose again.'
 UNAVAILABLE = 'We cannot take messages here at the moment. Please write to us by mail.'
 TEXT_ONLY = '[{what}: only text is passed on for now]'
+# Said to an outsider whose file is not taken (none is, for now), so nobody believes that we have it.
+FILES = ('photo', 'document', 'voice', 'video', 'audio', 'video_note', 'animation')
+FILE_NOT_TAKEN = 'We could not take your file. Please write to us how we can get it.'
+FILE_TOLD_SECONDS = 60    # several files sent together are told once
 TOO_MANY = 'Too many messages in a short time. Please wait a minute and send again.'
 SHARE_KEPT = '[own number shared: {number}]'
 SHARE_NOT_KEPT = '[a contact that is not the sender\'s own: not kept]'
@@ -269,6 +275,45 @@ EDITED = 'Edited: {text}'
 # Said in the outside room by the bot, to the members.
 NOT_IN_THREAD = ('Not sent to anyone: write inside an outsider\'s thread. Internal discussion belongs in the '
                  'internal room.')
+# A file attached in the chat goes to Drive and its message carries our own address for it (`file_links/inside_rules.message`): a
+# text to the chat server, so it is told apart here. The outsider gets neither the message nor the address, but a link of
+# their own (`files.py`).
+FILE_NOT_SENT = 'This file was not sent to the outsider. Files cannot be sent from here yet.'
+FILE_AGAIN = 'Not sent. Attach the file again from Chat on your computer or in our app.'
+FILE_REFUSED = {
+    'file_not_sent': FILE_NOT_SENT,
+    'file_attach_again': FILE_AGAIN,
+    'file_person_unsure': ("Not sent. We don't know for sure who this person is. Ask your administrator to add the number to the "
+                           'supplier or customer.'),
+    'file_role': "Not sent. Your role can't send files to outsiders. Ask your administrator.",
+    'file_limit': 'Not sent. You have sent too many files today.',
+}
+FILE_SENT = 'Sent. They can open it until {day}. To take it back, delete your message.'
+FILE_DOWNLOADED = 'Downloaded.'
+FILE_TAKEN_BACK = 'Taken back. Nobody can open it any more. A copy already downloaded stays with them.'
+FILE_BACK_STANDS = 'Taken back. The message still stands in Telegram, but the file no longer opens.'
+FILE_WITHDRAWN = 'file_withdrawn'      # why a file's message never left: the member took it back first
+# The outsider's side of a file.
+FILE_FOR_YOU = '{label}: {file}. You can open it until {day}.'
+FILE_UNNAMED = '{label}: We have a file for you. You can open it until {day}.'
+FILE_BUTTON = 'Open the file'
+FILE_GONE_SHOWN = '{label}: This file is no longer available.'
+# The log keeps these two as they stand here; the address and the code are put in only while the message is sent.
+LINK_MARK, CODE_MARK = '[link]', '[code]'
+FILE_LINK = 'Your link. It works for {minutes} minutes:\n' + LINK_MARK
+FILE_CODE = 'Your code is ' + CODE_MARK + '. It works for {minutes} minutes. Give it to nobody.'
+FILE_ASKED = '[asked to open the file]'
+FILE_PRESS_REFUSED = {
+    'file_gone': 'This file is no longer available.',
+    'file_ended': 'The time for this file has ended. Write to us if you still need it.',
+    'file_used_up': 'This file was downloaded as often as allowed. Write to us if you still need it.',
+    'rate_limited': 'Pressed too often. Try again later.',
+}
+# The link service's word for why a link opens nothing, as the button's.
+FILE_PRESS_CODES = {None: None, 'link_ended': 'file_ended', 'download_limit': 'file_used_up', 'link_revoked': 'file_gone',
+                    'link_locked': 'file_gone', 'link_not_found': 'file_gone'}
+FILE_KEY = 'com.unformat.file_link'
+OUR_FILE = re.compile(r'file_links\.(?:api|public)\.|/received[-_]file\b|/file[-_]link\b', re.IGNORECASE)
 ONLY_TEXT_EDIT = 'Your edit was not sent: only text can be sent to an outsider. The outsider keeps the first version.'
 # A member's edit or deletion that changes nothing for the outsider, by its refusal code.
 CHANGE_REFUSED = {
@@ -360,11 +405,24 @@ def label(value):
     return text
 
 
+def names_our_file(text):
+    """Whether a text holds an address of ours for a file (also written with %-signs): one that only our signed-in people open,
+    or a link somebody made by hand, which would open for whoever gets it instead of for this person only."""
+    text = str(text or '')
+    for _ in range(3):
+        if OUR_FILE.search(text):
+            return True
+        text = unquote(text)
+    return bool(OUR_FILE.search(text))
+
+
 def outgoing(room_label, text, limit):
     """A member's message as the outsider gets it: the department's name, then the text. No person's name is added."""
     body = clean_text(text).strip()
     if not body:
         raise OutsideChatError('An empty message is not sent.', 'text_empty')
+    if names_our_file(body):
+        raise OutsideChatError(FILE_AGAIN, 'file_attach_again')
     if len(body) > limit:
         raise OutsideChatError(TOO_LONG.format(limit=limit), 'text_too_long')
     return f'{room_label}: {body}'
@@ -619,7 +677,8 @@ def wanted_members(rows, people):
 def room_event(event, bot_user):
     """One room entry as the service uses it, or None for what is not a person's doing. `how`: 'thread' (a
     message in a thread), 'edit' (`root` is the message it changes, `text` the new text), 'delete' (a removal;
-    `root` is the message removed), 'loose' (outside any thread)."""
+    `root` is the message removed), 'loose' (outside any thread). `file`: the message stands for a file, and `file_link` is the
+    name it gives of the link in Drive, if any: what a person's program wrote, to be checked."""
     if not isinstance(event, dict) or event.get('type') not in ROOM_TYPES or event.get('sender') == bot_user:
         return None
     content = event.get('content') if isinstance(event.get('content'), dict) else {}
@@ -631,7 +690,7 @@ def room_event(event, bot_user):
         if not isinstance(target, str) or not target:
             return None
         return {'event_id': str(event['event_id']), 'sender': str(event['sender']), 'how': 'delete', 'root': target,
-                'text_message': False, 'text': ''}
+                'text_message': False, 'file': False, 'file_link': None, 'text': ''}
     if not content:
         return None   # a removed message has no content left
     relation = content.get('m.relates_to') if isinstance(content.get('m.relates_to'), dict) else {}
@@ -643,8 +702,11 @@ def room_event(event, bot_user):
             said = content['m.new_content']
     elif relation.get('rel_type') == 'm.thread' and relation.get('event_id'):
         how, root = 'thread', relation['event_id']
+    mark = said.get(FILE_KEY)
     return {'event_id': str(event['event_id']), 'sender': str(event['sender']), 'how': how, 'root': root,
             'text_message': said.get('msgtype') in ('m.text', 'm.emote', 'm.notice'),
+            'file': FILE_KEY in content or FILE_KEY in said or said.get('msgtype') in ('m.file', 'm.image', 'm.video', 'm.audio'),
+            'file_link': mark.get('link') if isinstance(mark, dict) else None,
             'text': clean_text(said.get('body'))}
 
 
@@ -778,6 +840,32 @@ def press_problem(found, own, same_message, place_ok, verified, state, late):
     if state != ASKED or late:
         return 'consent_expired'
     return None
+
+
+# ---------- a file for the outsider ----------
+
+FILE_DATA = 'file:'      # the data the button of a file carries: this word and the link's record name
+
+
+def day_text(when):
+    return f'{when.day} {when:%B %Y}'
+
+
+def file_text(room_label, name, size, until):
+    """The bot's message about a file; without a name for a sensitive one."""
+    if name is None:
+        return FILE_UNNAMED.format(label=room_label, day=day_text(until))
+    return FILE_FOR_YOU.format(label=room_label, file=f'{clean_text(name, 200)} ({size})', day=day_text(until))
+
+
+def file_keyboard(link):
+    return {'inline_keyboard': [[{'text': FILE_BUTTON, 'callback_data': FILE_DATA + link}]]}
+
+
+def file_press(data):
+    """The link's record name from a button's data, or None when it is not a file's button."""
+    found = re.fullmatch(r'file:([A-Za-z0-9-]{6,59})', str(data or ''))
+    return found.group(1) if found else None
 
 
 # ---------- a message the business system sends by itself (second part) ----------

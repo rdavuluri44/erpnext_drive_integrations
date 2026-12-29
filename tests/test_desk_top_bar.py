@@ -352,7 +352,9 @@ class InsideTheDesk(unittest.TestCase):
 
     def test_mail_tells_the_desk_when_it_is_ready(self):   # P53
         self.assertIn("window.parent.postMessage({ source: 'cloud-session', type: 'ready', signedIn: !!useAuthStore.getState().client,", MAIL)
-        self.assertIn("if (now !== signedIn || state.username !== account) { signedIn = now; account = state.username; if (now) ready(); }", MAIL)
+        self.assertIn("signedIn: !!useAuthStore.getState().client, account: whose() }, DESK);", MAIL)
+        self.assertIn("return accountForDesk(client, accounts.find(a => a.id === activeAccountId), accounts.length);", MAIL)
+        self.assertIn("if (now !== signedIn || who !== account) { signedIn = now; account = who; if (now) ready(); }", MAIL)
 
     def test_mails_notification_shortcut_and_account_buttons_go_with_the_first_pane(self):   # P116 (i)
         self.assertIn("lower?.querySelectorAll('a,button').forEach(el => { if (el !== settings) mark(el, 'uf-lane-hide'); });", MAIL_DESK)

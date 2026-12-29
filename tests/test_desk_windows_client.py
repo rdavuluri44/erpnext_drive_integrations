@@ -266,6 +266,9 @@ SHORTCUTS = [{'name': a['name'], 'keys': [{k: v for k, v in line.items() if k !=
              for a in json.loads((ROOT / 'erpnext_drive_integrations/portal/shortcuts.json').read_text(encoding='utf-8'))['apps']]
 
 
+CHAT_FILES = {}      # P181: what the server says of files sent in Chat (tests/test_desk_chat_files.py)
+
+
 def render(apps, commands=(), name=None):
     """The page as the server renders it: its few template marks, worked out here."""
     kept = []
@@ -282,7 +285,7 @@ def render(apps, commands=(), name=None):
         page = inner.sub(lambda m: (m.group(2).split('{% else %}') + [''])[0 if m.group(1) in true else 1], page)
     data = {'portal_apps': apps, '(web_app or {})': {'downloads_check_seconds': 4, 'handover_max_mb': 100},
             '(file_tabs or {})': {'files_open_max': 4}, '(thinclient_sessions or {})': {'user': 'asha@example.net', 'csrf': 'c'},
-            '(locale or {})': {}, '(own_accounts or {})': {'mail': ['asha@example.net'], 'chat': ['asha.r'], 'drive': ['asha'], 'dms': ['asha']}, '(screen_name or {})': name or {}, '(shortcuts or [])': SHORTCUTS, '(desk_commands or [])': list(commands)}
+            '(chat_files or {})': CHAT_FILES, '(locale or {})': {}, '(own_accounts or {})': {'mail': ['asha@example.net'], 'chat': ['asha.r'], 'drive': ['asha'], 'dms': ['asha']}, '(screen_name or {})': name or {}, '(shortcuts or [])': SHORTCUTS, '(desk_commands or [])': list(commands)}
     page = re.sub(r'\{\{ ([^{}]*(?:\{\}[^{}]*)?) \| tojson \}\}', lambda m: json.dumps(data[m.group(1)]), page)
     page = re.sub(r'\{\{ user_name \| e \}\}', 'Asha Rao', page)
     page = re.sub(r'\{\{.*?\}\}', '', page)

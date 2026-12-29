@@ -119,9 +119,9 @@ def _bucket(seconds):
     return str(int(time.time()) // seconds)
 
 
-def count(what, value, seconds, limit):
-    """Count one call of this kind in the current hour or day; True while within the limit."""
-    return bump(rules.count_key(secret(), what, value, _bucket(seconds)), seconds) <= limit
+def count(what, value, seconds, limit, by=1):
+    """Count one call of this kind (or `by` bytes) in the current hour or day; True while within the limit."""
+    return bump(rules.count_key(secret(), what, value, _bucket(seconds)), seconds, by) <= limit
 
 
 def give_back(what, value, seconds):

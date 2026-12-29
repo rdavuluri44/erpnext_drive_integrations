@@ -12,6 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = (ROOT / 'integrations/chat/web-module/index.js').read_text(encoding='utf-8')
+FILES = (ROOT / 'integrations/chat/web-module/files.js').read_text(encoding='utf-8')
 BASE = json.loads((ROOT / 'integrations/chat/web-module-base.json').read_text(encoding='utf-8'))
 STACK = json.loads((ROOT / 'deployment/stacks/chat.compose.json').read_text(encoding='utf-8'))
 
@@ -145,7 +146,8 @@ class Hidden(unittest.TestCase):
         desk = """<iframe style="display:none" src="https://chat.example.com/"></iframe><script>window.told = [];
             addEventListener('message', (event) => { if (event.data.type === 'tabs') told.push(event.data.rooms.map((room) => room.unread).join()); });</script>"""
         pages = {'https://erp.example.com/': ('text/html', desk), 'https://chat.example.com/': ('text/html', chat),
-                 'https://chat.example.com/module.js': ('text/javascript', MODULE)}
+                 'https://chat.example.com/module.js': ('text/javascript', MODULE),
+                 'https://chat.example.com/files.js': ('text/javascript', FILES)}
 
         def answer(route):
             kind, body = pages.get(route.request.url, ('text/plain', ''))

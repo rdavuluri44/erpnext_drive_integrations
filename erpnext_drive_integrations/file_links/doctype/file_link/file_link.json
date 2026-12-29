@@ -4,7 +4,7 @@
  "module": "File Links",
  "engine": "InnoDB",
  "creation": "2026-12-05 20:00:00.000000",
- "modified": "2026-12-05 23:00:00.000000",
+ "modified": "2026-12-30 00:00:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "autoname": "hash",
@@ -27,12 +27,15 @@
   "file_name",
   "for_whom",
   "contact",
+  "outside_contact",
   "recipient_email",
   "recipients",
   "reference_doctype",
   "reference_name",
   "sent_through",
   "inside_only",
+  "mail_sending",
+  "mail_hand_over",
   "chat_room",
   "chat_room_name",
   "column_who",
@@ -60,15 +63,23 @@
   "last_download_at",
   "column_code",
   "needs_code",
+  "first_browser",
+  "browser_digest",
+  "code_to",
   "code_tries_used",
   "code_expires_at",
   "hidden_section",
+  "chat_private",
   "request_id",
   "token_seed",
   "token_digest",
   "code_digest",
   "ends_utc",
-  "code_ends_utc"
+  "opens_utc",
+  "code_ends_utc",
+  "boxes",
+  "boxes_wait",
+  "link_digest"
  ],
  "fields": [
   {
@@ -101,6 +112,13 @@
    "label": "Contact",
    "read_only": 1,
    "options": "Contact"
+  },
+  {
+   "fieldname": "outside_contact",
+   "fieldtype": "Link",
+   "options": "Outside Chat Contact",
+   "label": "For this person on Telegram",
+   "read_only": 1
   },
   {
    "fieldname": "recipient_email",
@@ -139,9 +157,25 @@
   {
    "fieldname": "inside_only",
    "fieldtype": "Check",
-   "label": "Inside link (a file sent in chat: no secret, no page; opened by the people in the room)",
+   "label": "Inside link (no secret page: a file sent in chat for the people in the room, or in a mail for our own people)",
    "read_only": 1,
    "default": "0"
+  },
+  {
+   "fieldname": "mail_sending",
+   "fieldtype": "Link",
+   "options": "Mail Sending",
+   "label": "Mail it went out with",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "mail_hand_over",
+   "fieldtype": "Link",
+   "options": "Mail Hand Over",
+   "label": "Hand-over of that mail",
+   "read_only": 1,
+   "search_index": 1
   },
   {
    "fieldname": "chat_room",
@@ -308,6 +342,25 @@
    "read_only": 1
   },
   {
+   "fieldname": "first_browser",
+   "fieldtype": "Check",
+   "label": "No code for the first browser that downloads",
+   "read_only": 1
+  },
+  {
+   "fieldname": "browser_digest",
+   "fieldtype": "Data",
+   "label": "First browser (keyed hash)",
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "code_to",
+   "fieldtype": "Data",
+   "label": "Last code sent to",
+   "read_only": 1
+  },
+  {
    "fieldname": "code_tries_used",
    "fieldtype": "Int",
    "label": "Wrong codes in a row",
@@ -324,6 +377,16 @@
    "fieldname": "hidden_section",
    "fieldtype": "Section Break",
    "hidden": 1
+  },
+  {
+   "fieldname": "chat_private",
+   "fieldtype": "Small Text",
+   "label": "A private chat's file: its name, its place and who may open it",
+   "hidden": 1,
+   "read_only": 1,
+   "permlevel": 1,
+   "print_hide": 1,
+   "report_hide": 1
   },
   {
    "fieldname": "request_id",
@@ -362,11 +425,42 @@
    "read_only": 1
   },
   {
+   "fieldname": "opens_utc",
+   "fieldtype": "Datetime",
+   "label": "The newest address opens until (UTC)",
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
    "fieldname": "code_ends_utc",
    "fieldtype": "Datetime",
    "label": "Current code valid until (UTC)",
    "hidden": 1,
    "read_only": 1
+  },
+  {
+   "fieldname": "boxes",
+   "fieldtype": "Long Text",
+   "label": "Mailboxes it was sent to",
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "boxes_wait",
+   "fieldtype": "Check",
+   "label": "Its mailboxes are still being looked up",
+   "read_only": 1,
+   "hidden": 1,
+   "default": "0",
+   "search_index": 1
+  },
+  {
+   "fieldname": "link_digest",
+   "fieldtype": "Data",
+   "label": "The link's id (hash)",
+   "read_only": 1,
+   "hidden": 1,
+   "search_index": 1
   }
  ]
 }

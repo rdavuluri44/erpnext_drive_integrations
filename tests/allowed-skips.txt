@@ -4,7 +4,6 @@ test_custom_hr_face.CrowdFile.test_closest_stranger_and_another_model_ignored | 
 test_custom_hr_face.CrowdFile.test_the_repository_crowd_fits_the_pinned_model | numpy is not installed in CI (proposed with P312)
 test_custom_hr_face_addon.StrangersAndRegistration.test_the_strangers_are_measured_on_every_site | numpy is not installed in CI (proposed with P312)
 test_custom_hr_face_engine.LiveEngine | needs OpenCV and the face models (265 MB), which are not in the repository
-test_outside_access.Attachments.test_a_pdf_page | runs in the check "New site", where pypdfium2 comes with the apps (P409)
 test_outside_access.Reading.test_every_field_named_here_is_one_of_the_kind | runs in the check "New site", over the sources of the apps (P409)
 test_site_map_maker.Heights.test_closely_spaced_houses_get_their_own_height_or_none | rasterio is not installed in CI (P298)
 test_thinclient_desktop.WindowsFlows | Windows only: Windows PowerShell and its file locks

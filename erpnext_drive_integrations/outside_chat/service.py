@@ -10,7 +10,8 @@ What happens to one update from Telegram (`receive`, called by the bot's address
    department (Outside Chat Thread).
 5. Nothing is sent from the request itself. A background job (`flush`) passes waiting messages on: an outsider's
    message into the thread in the outside room, the bot's own words to Telegram. A run every minute (`heal`)
-   repeats what failed, a limited number of times; then the message is marked and the admin is told.
+   repeats what failed, a limited number of times; then the message is marked and the admin is told. One run at
+   a time passes messages on, on the whole site; who asks meanwhile is served by the run that is under way.
 
 The log is written by this file only, and even this file cannot change what a saved message says
 (`check_message`): an outsider's edit is a new row that names the row it replaces.
@@ -37,7 +38,9 @@ must be `true`. The chat server is reached through the chat rooms module's `chat
 `failed`; saving the admin's records `room_label_needed`, `room_department_needed`, `department_taken`,
 `front_desk_exists`, `member_user_invalid`, `project_staff`, `member_duplicate`, `route_invalid`,
 `route_duplicate`, `setting_out_of_range`; the kept records `service_only`, `log_unchangeable`, `kept_record`; a
-member's message that is not sent `text_empty`, `text_too_long`; a message not passed on keeps one of
+member's message that is not sent `text_empty`, `text_too_long`, `file_attach_again`, `file_not_sent`, `file_person_unsure`,
+`file_role`, `file_limit`; a press on a file's button `file_gone`, `file_ended`, `file_used_up`, `rate_limited`; a message not
+passed on keeps one of `file_withdrawn`,
 `telegram_blocked`, `telegram_unreachable`, `telegram_failed`, `not_configured`, `not_test_recipient`,
 `chat_not_configured`, `room_not_made`, `room_not_ours`, `chat_failed`, `no_front_desk`, `not_started`,
 `several_accounts`; a message from a record `room_unknown`, `record_needed`, `party_unknown`, `sensitive_text`,
@@ -54,6 +57,7 @@ from datetime import timedelta
 import frappe
 from frappe.utils import escape_html, get_datetime, now_datetime
 
+from erpnext_drive_integrations import cache_hash
 from erpnext_drive_integrations.outside_chat import rules, telegram
 from erpnext_drive_integrations.phone_app import crash
 
@@ -402,7 +406,7 @@ def _in(contact, update, delivery, room=None, thread=None, kind=rules.KIND_MESSA
 
 def send_text(contact, text, room=None, thread=None, kind=rules.KIND_BOT, written_by=None, markup=None,
               callback_id=None, matrix_event_id=None, reference_doctype=None, reference_name=None,
-              triggered_by=None, version=1, replaces=None, mail_to=None, room_copy=None):
+              triggered_by=None, version=1, replaces=None, mail_to=None, room_copy=None, file_link=None):
     """Save one message to an outsider in the log; the background job sends it. Every message to an outsider,
     whoever starts it, goes through here, so nothing is sent that is not in the log first.
 
@@ -417,7 +421,7 @@ def send_text(contact, text, room=None, thread=None, kind=rules.KIND_BOT, writte
         'markup': json.dumps(markup, separators=(',', ':')) if markup else None, 'callback_id': callback_id,
         'reference_doctype': reference_doctype, 'reference_name': reference_name, 'triggered_by': triggered_by,
         'version': version, 'replaces': replaces, 'edited_at': now if version > 1 else None, 'mail_to': mail_to,
-        'room_copy': room_copy, 'delivery': rules.WAITING, 'tries': 0})
+        'room_copy': room_copy, 'file_link': file_link, 'delivery': rules.WAITING, 'tries': 0})
 
 
 # ---------- an update from Telegram ----------
@@ -444,6 +448,9 @@ def receive(update):
     contact = _contact(update)
     if update['kind'] == 'choice' and rules.consent_press(update['data']):
         _consent_press(contact, update, rules.consent_press(update['data']))
+    elif update['kind'] == 'choice' and rules.file_press(update['data']):
+        from erpnext_drive_integrations.outside_chat import files
+        files.press(contact, update, rules.file_press(update['data']))
     elif update['kind'] == 'choice':
         _choice(contact, update, values)
     elif update['kind'] == 'edit':
@@ -461,6 +468,8 @@ def receive(update):
             _where(contact, ask=rules.command(update['text']) == 'department')
         else:
             _message(contact, update, values)
+            if update['content'] in rules.FILES and _once('file-told-' + contact.name, rules.FILE_TOLD_SECONDS):
+                send_text(contact, rules.FILE_NOT_TAKEN)
     _queue(contact.name)
     return {'ok': True}
 
@@ -648,6 +657,7 @@ class Silence:
     def __init__(self, contact=None):
         self.began, self.everybody = time.monotonic(), contact is None
         self.who, self.last = set(), {}
+        self.taken = None       # the last message Telegram took in this run
         self.row = {service: SILENT_AFTER if marked(SILENT + service) else 0 for service in (CHAT, TELEGRAM)}
         self.after = {service: marked(AFTER + service) if self.everybody else None for service in (CHAT, TELEGRAM)}
 
@@ -676,10 +686,58 @@ class Silence:
                 mark(SILENT + service, 1, left)
 
 
+ASKED = 'outside-chat:asked'    # who asked for a run: outsiders by name, or EVERYBODY
+EVERYBODY = '*'
+RUN_LOCK = "concat(database(), ':outside-chat-run')"    # the database server's locks are shared by all its databases
+RAN, STUCK = 'run-began', 'run-stuck'     # marks: a run began a short while ago; the admin was told that none does
+BUSY_MINUTES = 10       # a message kept back by a busy database for longer than this is reported after all
+
+
 def flush(contact=None):
     """Pass on what waits: an outsider's messages into their thread, messages to an outsider to Telegram. Oldest
     first; each one is settled and saved by itself, so a failure never repeats one that went through. A run that took too
-    long stops: that is no message's error."""
+    long stops: that is no message's error.
+
+    One run at a time on the site (6 December 2026): two runs over the same messages locked each other out in the database.
+    Whoever asks says so first and then tries the lock, without waiting. If another run has it, that run has not looked
+    for the last time who asked, so it passes the messages on: nothing waits for the next minute, no worker stands idle."""
+    if not feature_on():
+        return 0
+    frappe.cache.sadd(ASKED, contact or EVERYBODY)
+    done = 0
+    while _asked() and _lock_run():
+        try:
+            done += _run()
+        finally:
+            _unlock_run()
+    return done
+
+
+def _asked():
+    """Who asked for a run and was not served yet."""
+    return cache_hash.members(ASKED)
+
+
+def _lock_run():
+    """The database's named lock. It stays through saves, and goes with its connection, so a run that dies frees it."""
+    held = frappe.db.sql(f'select get_lock({RUN_LOCK}, 0)')
+    return bool(held and held[0][0] == 1)
+
+
+def _unlock_run():
+    frappe.db.sql(f'select release_lock({RUN_LOCK})')
+
+
+def _run():
+    """Serve one of those who asked; only the run that holds the lock takes a name off the list."""
+    asked = _asked()
+    if not asked:
+        return 0
+    mark(RAN, 1, BUSY_MINUTES * 60)
+    first = EVERYBODY if EVERYBODY in asked else asked[0]
+    frappe.cache.srem(ASKED, first)
+    frappe.db.commit()      # what was saved before they asked is seen from here on
+    contact = None if first == EVERYBODY else first
     silence = Silence(contact)
     try:
         return _flush(contact, silence)
@@ -687,15 +745,31 @@ def flush(contact=None):
         silence.remember()
 
 
-def _flush(contact, silence):
-    if not feature_on():
-        return 0
+def _waiting(contact, silence):
     filters = {'delivery': rules.WAITING}
     if contact:
         filters['outsider'] = contact
     rows = frappe.get_all(rules.MESSAGE, filters=filters, fields=['name', 'creation', 'direction', 'room', 'telegram_chat_id'])
-    done = 0
-    for row in sorted(rows, key=lambda r: (*silence.turn(*_goes_to(r)), r.get('creation'), r['name'])):
+    return sorted(rows, key=lambda r: (*silence.turn(*_goes_to(r)), r.get('creation'), r['name']))
+
+
+def _asked_meanwhile(queue, tried, silence):
+    """The queue with the messages of the outsiders who asked since the last look in front, as if each had an own run."""
+    for contact in _asked():
+        if contact != EVERYBODY:
+            frappe.cache.srem(ASKED, contact)
+            frappe.db.commit()      # else this run still sees the database as it was before they asked
+            first = [row for row in _waiting(contact, silence) if row['name'] not in tried]
+            names = {row['name'] for row in first}
+            queue = first + [row for row in queue if row['name'] not in names]
+    return queue
+
+
+def _flush(contact, silence):
+    queue, tried, done = _waiting(contact, silence), set(), 0
+    while queue := _asked_meanwhile(queue, tried, silence):
+        row = queue.pop(0)
+        tried.add(row['name'])
         try:
             done += 1 if _deliver(row['name'], silence) else 0
         except telegram.too_long():
@@ -703,15 +777,49 @@ def _flush(contact, silence):
             raise
         except Exception as error:  # noqa: BLE001 - one message never stops the others; no message text is logged
             frappe.db.rollback()
-            frappe.log_error(title='Outside chat: a message was not passed on', message=type(error).__name__)
+            _log_fault('Outside chat: a message was not passed on', error, row, silence.taken == row['name'])
         frappe.db.commit()
     _tell_rooms(silence)
     return done
 
 
+def _log_fault(title, error, row, taken=False):
+    """A busy database (a deadlock, a wait for a row that ran out) is no fault: the next run tries again. Only when it
+    keeps a message back for long is it logged like any other error. `taken`: Telegram had the message already, so the next
+    run sends it a second time: that is always logged."""
+    busy = tuple(kind for kind in (getattr(frappe, 'QueryDeadlockError', None), getattr(frappe, 'QueryTimeoutError', None)) if kind)
+    if taken:
+        title = 'Outside chat: Telegram took a message, but that was not saved; it goes out again'
+    elif isinstance(error, busy) and now_datetime() < get_datetime(row['creation']) + timedelta(minutes=BUSY_MINUTES):
+        return
+    frappe.log_error(title=title, message=type(error).__name__)
+
+
 def heal():
     """Every minute: try again what is still waiting (the chat server or Telegram was away)."""
-    return flush()
+    done = flush()
+    if feature_on():
+        _check_runs()
+    return done
+
+
+def _check_runs():
+    """The admin is told when no run could begin for `BUSY_MINUTES` while a message waits that long, and when it is over."""
+    if marked(RAN):
+        if marked(STUCK):
+            _runs_alert(resolved=True)
+            mark(STUCK, '', 1)
+    elif not marked(STUCK) and frappe.db.exists(rules.MESSAGE, {'delivery': rules.WAITING, 'creation': [
+            '<', now_datetime() - timedelta(minutes=BUSY_MINUTES)]}):
+        _runs_alert()
+        mark(STUCK, 1, 86400)
+
+
+def _runs_alert(resolved=False):
+    alert('no-run', 'critical', 'Outside chat: messages are not passed on',
+          'Messages are passed on again.' if resolved else
+          f'Messages have waited for more than {BUSY_MINUTES} minutes and no run could begin: another one holds the lock. '
+          'Restart the background workers.', '/desk/outside-chat-message', resolved=resolved)
 
 
 def _goes_to(row):
@@ -721,7 +829,7 @@ def _goes_to(row):
 
 def _deliver(name, silence):
     from erpnext_drive_integrations.chat_rooms.matrix import ChatError
-    from erpnext_drive_integrations.outside_chat import rooms
+    from erpnext_drive_integrations.outside_chat import files, rooms
     doc = frappe.get_doc(rules.MESSAGE, name, for_update=True)
     if doc.delivery != rules.WAITING:
         return False
@@ -747,7 +855,8 @@ def _deliver(name, silence):
                     telegram.edit_message(chat, int(first['telegram_message_id']), doc.text, markup)
                 doc.telegram_message_id = first['telegram_message_id']
             else:
-                doc.telegram_message_id = str(telegram.send_message(chat, doc.text, markup))
+                doc.telegram_message_id = str(telegram.send_message(chat, files.filled(doc), markup, protect=bool(doc.get('file_link'))))
+                silence.taken = doc.name
     except telegram.TelegramError as error:
         failure, permanent = error.code, error.code in telegram.PERMANENT
         if error.code == telegram.UNREACHABLE:
@@ -818,7 +927,10 @@ def _not_delivered(doc, silence):
             _save(doc)
             if doc.kind == rules.KIND_CONSENT_ASKED:
                 _consent_undelivered(doc.name)
-        closing = doc.kind == rules.KIND_CONSENT_ASKED and not first   # the buttons stayed; nothing was lost
+        if first and doc.kind == rules.KIND_FILE:
+            from erpnext_drive_integrations.outside_chat import files
+            files.undelivered(doc)
+        closing = doc.kind in (rules.KIND_CONSENT_ASKED, rules.KIND_FILE) and not first   # the buttons stayed; nothing was lost
         if doc.thread and doc.room_copy != rules.COPY_WAITING and not closing:   # (a room copy says it by itself)
             _notice(silence, doc)
         return
@@ -902,8 +1014,10 @@ def _tell_rooms(silence):
             raise
         except Exception as error:  # noqa: BLE001 - one room never stops the others; no message text is logged
             frappe.db.rollback()
-            frappe.log_error(title='Outside chat: a room was not told', message=type(error).__name__)
+            _log_fault('Outside chat: a room was not told', error, row)
         frappe.db.commit()
+        if _asked():
+            return      # somebody's message comes first; the round for them goes on with the rest here
 
 
 def _tell_room(name, silence):
@@ -917,6 +1031,9 @@ def _tell_room(name, silence):
         text, key = rules.room_copy_text(doc.kind, doc.version, doc.text, by,
                                          rules.about(doc.reference_doctype, doc.reference_name),
                                          doc.delivery == rules.DELIVERED, doc.failure, doc.fallback), 'oc-c-' + doc.name
+    elif doc.kind == rules.KIND_FILE:
+        from erpnext_drive_integrations.outside_chat import files
+        text, key = files.told(doc), 'oc-c-' + doc.name
     else:
         text, key = _word(doc)
     try:

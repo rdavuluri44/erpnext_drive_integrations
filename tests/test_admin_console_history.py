@@ -402,6 +402,9 @@ class Gaps(unittest.TestCase):
         'Vendor Onboarding Document', 'Vendor Onboarding Person', 'App Crash Report', 'Team Task', 'Team Task Scope Item',
         'Team Task Step',
         'File Request', 'File Request Event', 'Kept Mail File', 'Mail Written To',  # P397: work, with a trail of its own
+        'Mail File', 'Mail Sending', 'Mail Hand Over', 'Mail Queued',  # P182: a mail's files and what became of it, written by the server only
+        'Mail Count',  # P17: numbers of mails between colleagues, written by the server only
+        'File Kind',  # P182: what a file is, by its fingerprint; no name and no person
         'Desktop Release', 'Desktop Update List',  # P198: each approved list is itself the record
         'Archived File', 'Archive Request',  # P397: written by the archive only
         'Admin Record Line', 'Admin Record State',  # P398: the record of what administrators do, chained and sealed itself

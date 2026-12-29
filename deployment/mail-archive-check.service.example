@@ -1,0 +1,16 @@
+[Unit]
+Description=Check once a day that every mail whose files were taken out is in the archive (P17)
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+# Runs on the mail host. The profile is root-only (0600) and holds the Stalwart recovery
+# credential; it is never in Git. The checkout is the deployed public release.
+ExecStart=/usr/bin/python3 /opt/mail-retention/repository/integrations/mail/archive_check.py --profile /etc/mail-retention/profile.json
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+# The key file of mail_files.py may lie below /root.
+ProtectHome=read-only
+PrivateTmp=yes
+TimeoutStartSec=3600

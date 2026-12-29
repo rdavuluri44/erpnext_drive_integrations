@@ -779,6 +779,10 @@
     "kind": "setting",
     "default": "172.30.252.10"
   },
+  "CI_MAIL_FILTER_ADDRESS": {
+    "kind": "setting",
+    "default": "172.30.252.20"
+  },
   "CI_DRIVE_OCIS_POSTPROCESSING_STEPS": {
     "kind": "setting",
     "default": "virusscan"
@@ -788,6 +792,10 @@
     "default": "100MB"
   },
   "CI_CHAT_CONFIGURE_VIRUS_SCAN": {
+    "kind": "setting",
+    "default": "on"
+  },
+  "CI_CHAT_CONFIGURE_DIRECT_FILES": {
     "kind": "setting",
     "default": "on"
   },

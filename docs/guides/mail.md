@@ -158,7 +158,7 @@ through sender-only service accounts. Every message is kept in an archive.
   `auth/callback`). `login_required` leads back to the sign-in page and is told to the Desk.
 - **When the Desk leaves by itself** (P198, 29 December 2026): the Desk says `keep`, the composer saves its draft at once and Mail answers `kept`
   (`keepDrafts` in `lib/cloud-session.ts`); the same before Mail leaves because of a sign-out in another window. Mail also tells the Desk which account
-  it is signed in as (`ready`, `account`). See `desk-portal.md`, "When the Desk leaves although nobody clicked".
+  it is signed in as (`ready`, `account`: the login the mail server confirmed, not a sender address, and nothing for an added account). See `desk-portal.md`, "When the Desk leaves although nobody clicked".
 - **Webmail version** (P163): Bulwark 1.22.1 with our overlay; upstream's own guard replaced our sign-in loop guard.
 
 - **Links, not copies** (P17; owner, 4 December 2026; server side built 5 December 2026): every document goes as
@@ -199,6 +199,7 @@ through sender-only service accounts. Every message is kept in an archive.
 | `office-mail` token validity (sign-in service; test: `access_token_minutes`, `refresh_token_days`, `refresh_renew_days` in the test clients' profile) | 5 minutes, 30 days, 7 days | ranges 1-60 minutes, 1-90 days, 0-29 days (below the refresh days); production set by hand ([mail-in-the-phone-app.md](../sop/mail-in-the-phone-app.md)) |
 | `production_mail_ports` | none | only 25 and 465 are accepted |
 | Sender `allowed_networks` | required, not empty | per sender account |
+| `mail_files` | none | the filter for files in mails ([files in mails](files-in-mail.md)) |
 | `file_requests`: `mailbox`, `credential_file`, `slip_key_file`, `reader_networks` | none | where the ERP finds mails with file links ([file requests](file-requests.md)) |
 | `cloud_features.erp_mail_links` (ERP site config) | off | documents mailed from the ERP carry links |
 | `mail_recipients_max`, `mail_files_max`, `erp_mail_print_as_link`, `company_mail_domains`, `legal_reasons` (File Link Settings, admin) | 20, 10, on, empty, empty | ranges in [files-and-links.md](files-and-links.md) |

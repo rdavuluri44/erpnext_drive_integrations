@@ -21,10 +21,12 @@ own open calls (no sign-in) are in `public.py`.
 """
 import frappe
 
+from erpnext_drive_integrations.file_links import quiet
 from erpnext_drive_integrations.file_links import inside, service
 
 
 @frappe.whitelist(methods=['POST'])
+@quiet.call
 def make(project=None, path=None, for_whom=None, recipient_email=None, contact=None, days=None, downloads=None,
          needs_code=None, always_latest=None, through=None, request_id=None):
     """Answers {link, state: open, address, valid_until, valid_text, for_whom, recipient_email, file_name, size,
@@ -46,6 +48,7 @@ def make(project=None, path=None, for_whom=None, recipient_email=None, contact=N
 
 
 @frappe.whitelist(methods=['GET'])
+@quiet.call
 def mine(start=0):
     """Answers {links: [as `make`], more}: the signed-in person's links, newest first, 30 at a time; an open link
     carries its `address`. Refusals: not_available, not_signed_in."""
@@ -53,6 +56,7 @@ def mine(start=0):
 
 
 @frappe.whitelist(methods=['POST'])
+@quiet.call
 def revoke(link=None, request_id=None):
     """Answers {code: done, link, state: revoked}. Its maker or the admin. Once per request ID. Refusals:
     not_available, not_signed_in, not_found, not_open, request_id_needed, request_id_invalid,
@@ -65,6 +69,7 @@ def revoke(link=None, request_id=None):
 
 
 @frappe.whitelist(methods=['GET'])
+@quiet.call
 def record(link=None, start=0):
     """Answers {link: as `make` without the address, events: [{kind: Look | Code sent | Wrong code | Download |
     Refused, at, address, user_agent, code: Right | Wrong | Not asked, outcome: ok or a refusal code, sha256,
@@ -76,6 +81,7 @@ def record(link=None, start=0):
 # ---------- files for signed-in people (P181, P73, P74) ----------
 
 @frappe.whitelist(methods=['GET'])
+@quiet.call
 def places():
     """Answers {projects: [{project, label, has_files, folders: [the folders of my own sites]}]}: the projects
     whose Drive space I may open through the business system. A folder is listed with
@@ -84,6 +90,7 @@ def places():
 
 
 @frappe.whitelist(methods=['GET'])
+@quiet.call
 def details(project=None, path=None):
     """Answers {project, path, name, size, modified, type, version, image, sensitive, too_large, part_bytes,
     too_large_for_parts} for one file in one of my own site folders. `version` changes when the file does;
@@ -94,6 +101,7 @@ def details(project=None, path=None):
 
 
 @frappe.whitelist(methods=['GET'])
+@quiet.call
 def fetch(project=None, path=None, start=None, version=None):
     """The file itself, as a download (`application/octet-stream`, with `X-File-SHA256`). With `start` (a byte
     offset) and `version` (as `details` answered it), one part of it instead, for a large file over a weak signal:
@@ -119,27 +127,32 @@ def fetch(project=None, path=None, start=None, version=None):
 
 
 @frappe.whitelist(methods=['POST'])
-def chat_link(room=None, project=None, path=None, always_latest=None, request_id=None):
+@quiet.call
+def chat_link(room=None, project=None, path=None, always_latest=None, request_id=None, people=None):
     """A file of a project's Drive space, sent in a chat room I am in. Answers {link, state: open, inside: true,
     room, room_name, file_name, size, sha256, type, image, valid_until, valid_text, always_latest, address,
     message}. `message` is the content to post in the room; `address` opens the file for a signed-in person who is
     in the room. Once per request ID. Refusals: not_available, not_signed_in, rate_limited, room_invalid,
     chat_unavailable, no_chat_name, room_unknown, not_a_member, no_access, path_invalid, file_not_found,
     file_too_large, drive_unavailable, request_id_needed, request_id_invalid, request_id_mismatch."""
+    _forget('room', 'people', 'project', 'path')
     from erpnext_drive_integrations.custom_hr import request_log
     service.require_feature()
     service.crash.require_user()
-    content = {'room': room, 'project': project, 'path': path, 'always_latest': always_latest}
-    return request_log.once('file_link_chat_link', request_id, lambda: inside.chat_link(
-        request_id=request_id, **content), content={k: str(v) for k, v in content.items() if v is not None})
+    content = {'room': room, 'project': project, 'path': path, 'always_latest': always_latest, 'people': people}
+    return inside.sent(request_log.once('file_link_chat_link', request_id, lambda: inside.chat_link(
+        request_id=request_id, **content), content={k: str(v) for k, v in content.items() if v is not None}))
 
 
 @frappe.whitelist(methods=['POST'])
-def chat_upload(room=None, name=None, always_latest=None, request_id=None):
+@quiet.call
+def chat_upload(room=None, name=None, always_latest=None, request_id=None, people=None):
     """A file from the phone, sent in a chat room I am in: a multipart request with the file in the part `file`.
     It is kept in the room's folder in Drive and answered as `chat_link`. Once per request ID (the same ID with
     another file is refused). Refusals: those of `chat_link` without the file's own, and file_needed, file_empty,
-    file_too_large, name_invalid, type_refused."""
+    file_too_large, name_invalid, type_refused, infected, not_scanned. `people` (a JSON list of chat names, empty for a chat I am alone in) names
+    who may open the file in a chat the business system is not in, those with an active account; it counts for nothing in a room it is in."""
+    _forget('room', 'people', 'name')
     from erpnext_drive_integrations.custom_hr import request_log
     service.require_feature()
     service.crash.require_user()
@@ -147,17 +160,21 @@ def chat_upload(room=None, name=None, always_latest=None, request_id=None):
     try:
         content = {'room': str(room or ''), 'name': str(name or ''), 'sha256': taken[1], 'size': str(taken[2]),
                    'always_latest': str(always_latest or '')}
-        return request_log.once('file_link_chat_upload', request_id, lambda: inside.chat_upload(
-            room=room, name=name, always_latest=always_latest, request_id=request_id, taken=taken), content=content)
+        if people:
+            content['people'] = str(people)
+        return inside.sent(request_log.once('file_link_chat_upload', request_id, lambda: inside.chat_upload(
+            room=room, name=name, always_latest=always_latest, request_id=request_id, taken=taken, people=people),
+            content=content))
     finally:
         taken[0].close()
 
 
 @frappe.whitelist(methods=['GET'])
+@quiet.call
 def chat_file(link=None, preview=None):
     """A file sent in chat, for a person who is in its room now: the file as a download, or with `preview=1` a
     small picture (pictures only). Refusals: not_available, not_signed_in, rate_limited, not_found,
-    chat_unavailable, no_chat_name, room_unknown, not_a_member, not_an_image, drive_unavailable (preview); and,
+    chat_unavailable, no_chat_name, room_unknown, not_a_member, not_an_image, no_picture, drive_unavailable (preview); and,
     as an ordinary answer {ok: false, code, message} that stays on record: link_ended, link_revoked, file_changed,
     file_gone, file_too_large, drive_unavailable."""
     answer = inside.chat_file(link, preview)
@@ -166,6 +183,15 @@ def chat_file(link=None, preview=None):
                                       'display_content_as': 'inline'})
         return None
     return _send(answer) if answer.get('file') else answer
+
+
+def _forget(*names):
+    """What a chat file is, its chat and its people never reach a log: they are taken out of the request before anything else runs.
+    Frappe writes a request's values into its Error Log, which no rollback empties."""
+    form = getattr(frappe.local, 'form_dict', None)
+    if isinstance(form, dict):
+        for name in names:
+            form.pop(name, None)
 
 
 def _upload():
@@ -185,6 +211,7 @@ def _send(answer, digest_header='X-File-SHA256'):
 
 
 @frappe.whitelist(methods=['POST'])
+@quiet.call
 def mail_links(project=None, path=None, attachment=None, to=None, cc=None, bcc=None, days=None, downloads=None,
                needs_code=None, request_id=None):
     """For a mail being written: one Drive file as links for that mail's recipients. The file is named by `project`
@@ -207,6 +234,7 @@ def mail_links(project=None, path=None, attachment=None, to=None, cc=None, bcc=N
 
 
 @frappe.whitelist(methods=['POST'])
+@quiet.call
 def mail_full_copy(project=None, path=None, attachment=None, to=None, cc=None, bcc=None, reason=None, note=None,
                    request_id=None):
     """Before a full copy of a file is attached to a mail instead of a link: checks that it is allowed (every

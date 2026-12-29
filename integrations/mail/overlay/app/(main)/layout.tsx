@@ -1,6 +1,8 @@
 import { CloudSessionGuard } from "@/components/cloud-session-guard";
 import { CloudTestMarker } from "@/components/cloud-test-marker";
 import { CloudMailPolicy } from "@/components/cloud-mail-policy";
+import { CloudMailFiles } from "@/components/cloud-mail-files";
+import { CloudInsideMail } from "@/components/cloud-inside-mail";
 import type { Metadata, Viewport } from "next";
 import { getLocaleDirection } from "@/i18n/direction";
 import { Geist, Geist_Mono, Hanken_Grotesk } from "next/font/google";
@@ -386,6 +388,8 @@ export default async function RootLayout({
         <CloudSessionGuard />
         <CloudTestMarker />
         <CloudMailPolicy />
+        <CloudMailFiles />
+        <CloudInsideMail />
         <WindowControlsHost />
         {!themeColorConfigured && <ThemeColorSync />}
         <FaviconBadge />

@@ -32,6 +32,7 @@ import json
 import frappe
 from frappe.utils import cint
 
+from erpnext_drive_integrations.file_links import quiet
 from erpnext_drive_integrations.file_links import erp_files, mail_links, mail_rules, rules, service
 from erpnext_drive_integrations.phone_app import crash
 
@@ -45,6 +46,7 @@ def on():
 
 
 @frappe.whitelist()
+@quiet.call(keep=True)
 def make(legal_copy=None, legal_reason=None, legal_note=None, **kwargs):
     """Frappe's `make` for a mail from the Desk, with Drive-kept attachments turned into links first. Takes and
     answers what Frappe's call does; `legal_copy`, `legal_reason` and `legal_note` ask for a full copy."""

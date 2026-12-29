@@ -153,13 +153,15 @@ def call(method, payload, done=()):
     raise TelegramError(FAILED, status)
 
 
-def send_message(chat_id, text, markup=None):
-    """Send one text; answers Telegram's id of the message."""
+def send_message(chat_id, text, markup=None, protect=False):
+    """Send one text; answers Telegram's id of the message. `protect`: Telegram lets nobody forward or save it."""
     if not may_reach(chat_id):
         raise TelegramError(NOT_TEST_RECIPIENT if configured() else NOT_CONFIGURED)
     payload = {'chat_id': chat_id, 'text': text, 'disable_web_page_preview': True}
     if markup:
         payload['reply_markup'] = markup
+    if protect:
+        payload['protect_content'] = True
     result = call('sendMessage', payload)
     message_id = result.get('message_id') if isinstance(result, dict) else None
     if not isinstance(message_id, int):

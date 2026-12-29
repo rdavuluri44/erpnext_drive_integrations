@@ -292,5 +292,26 @@
     "path": "scanner_clamav_0",
     "target": "/scanner/start.sh",
     "source_kind": "file"
+  },
+  {
+    "stack": "mail",
+    "service": "mail-filter",
+    "path": "mail_mail_filter_0",
+    "target": "/app/mail-filter",
+    "source_kind": "directory"
+  },
+  {
+    "stack": "mail",
+    "service": "mail-filter",
+    "path": "mail_mail_filter_1",
+    "target": "/run/secrets/mail-filter.json",
+    "source_kind": "file"
+  },
+  {
+    "stack": "mail",
+    "service": "mail-filter",
+    "path": "mail_mail_filter_2",
+    "target": "/state",
+    "source_kind": "directory"
   }
 ]

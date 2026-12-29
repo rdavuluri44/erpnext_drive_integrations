@@ -23,6 +23,70 @@ discussion that led to a decision is not repeated here.
 - **Where:** guides `docs/guides/approval-routes.md`, `docs/guides/phone-approvals.md`; SOP `docs/sop/workflow-approvals.md`; code
   `custom_hr/approval_route_rules.py`, `custom_hr/approval_routes.py`, `custom_hr/phone_requests.py`, `notifications/events.py`; register HRMS-13.
 
+### A new mail only to colleagues belongs in Chat; an administrator chooses how firmly (owner, 29 December 2026; P17, P181)
+
+- **What:** Allow, Allow with a warning, Restrict (default), or Restrict except some designations. It counts for a new mail whose recipients are all
+  our own people or shared mailboxes. Answers, forwards, mails with somebody outside and the mails of our servers go. Two ways around are counted for the
+  administrators, as numbers only.
+- **How:** the mail server's filter refuses; the webmail asks before sending and offers "Take me to Chat", with what was written. Our app says that
+  a mail is an answer or a forward.
+- **Alternatives set aside:** the filter keeps a list of every mail's number, or reads the sender's mailbox, to find out itself what is an answer. Both
+  would keep or open more about who writes to whom than the rule is worth.
+- **When nobody can say, the mail goes** and is counted.
+- **State:** built, switched off, on no site. On production only when everybody has Chat.
+- **Where:** `docs/guides/mail-between-colleagues.md`; `file_links/inside_mail.py`; `integrations/mail/filter/`; the overlay of the webmail; Chat's module.
+  AI-assisted by Claude Code.
+
+### App passwords are not for people (owner, 21 December 2026, P360; built 29 December 2026)
+
+- **Decided (owner):** an alert when an app password is made, and a short lifetime for them.
+- **How** (design): a trigger in the sign-in service's own database. App passwords of accounts that are not on the list end after five minutes (1 to 60); each new
+  one raises a serious alert with who and when, one for an account and an hour, with the number. The list is compared with the log every minute. Our service accounts keep theirs, by name. Those that are there are listed once, none is removed. A daily check tries it.
+- **Why a trigger:** the rule then holds for everything that stores one, also after an update, and needs no change of authentik's code.
+- **Alternatives:** authentik's own limit for lifetimes (a setting on every group, to be kept there for good); a job that deletes them later; changing authentik's code (carried at
+  each update).
+- **Open:** refusing them altogether (mode `refuse`, built and off), and the words of the alerts.
+- **Where:** guide `docs/guides/app-passwords.md`; SOP `docs/sop/app-password-alert.md`; `integrations/authentik/app-passwords/`; `custom_hr/app_passwords.py`; register AUTHENTIK-28.
+
+### A file in an outsider's thread never goes to the outsider by itself (29 December 2026, P178, P181)
+
+- **What:** neither the file, its name nor our own address of it leaves the thread, also not in a copied text, a quote or an edit. The
+  thread is told that nothing was sent. Links made for outsiders still go out.
+- **Why:** files in Chat are links into Drive now, and the bot passed that text on as it stood. **Where:** `outside_chat/rules.py`,
+  `docs/guides/outside-communication.md`, `docs/sop/outside-communication.md`.
+
+### A file in Chat on a computer looks like the file: Chat's side of the file cards (owner, 29 December 2026; P181, P182)
+
+- **What:** a file in a chat shows its small picture or an icon for its kind, with the business system's name and size. **Why:** "if you can make
+  the link look like a thumbnail of the file" (owner).
+- **How:** Chat asks the Desk's page, and the Desk asks the business system (`cards` for up to 50 files, `picture` for one). Asked at every opening of
+  a chat, because a right can end; pictures only for cards on the screen, one after the other, in memory only.
+- **Changed by this:** a photo in a chat now has its name and size under it. Chat no longer asks Drive's own preview (`chat_file` with `preview=1`),
+  so a file that is to have no picture has none in Chat either. **Alternative:** the old preview when `cards` gives no answer; set aside, because it
+  would show a picture the rule holds back.
+- **The right** is asked of the chat server for each file's own room, at the card and at the picture; between people it is the list the sender named.
+  An unknown file and one of another room have the same answer, also while the chat server is away.
+- **State:** on no site yet.
+- **Where:** guide `docs/guides/files-and-links.md`; `integrations/chat/web-module/files.js`; `erpnext_drive_integrations/www/place_holder.html`; register
+  CHAT-18. AI-assisted by Claude Code.
+
+### Files sent in Chat on a computer go to Drive (owner, 4 December 2026; built 29 December 2026, P181, P73, P198)
+
+- **What:** every way to send a file in the chat screen puts it into Drive; the chat keeps a message with a link and draws the file from
+  there. **Why:** one place for files, one set of rights, no copies on the chat server.
+- **A chat the business system is not in:** the file is bound to the people the sender's app names, not to the room. **Alternatives:** the
+  bot in every private chat (it would read them); no files there; files on the chat server as before. Administrators' lists show neither
+  the file's name nor the people.
+- **Not as agreed: on 4 December 2026 we agreed that only the people in the room open its files.** In such a chat somebody who left still
+  opens the old files, and somebody who joined does not, because the business system cannot ask who is in the chat. For the owner to accept.
+- **A file in chat opens for 30 days**, as every link (agreed on 4 December 2026), in a setting of its own (`chat_link_days`). 0 means no end and
+  counts for the files sent before too. Whether it stays 30 is an open question to the owner: files on the chat server open without an end today.
+- **Scanned before it is kept** and refused when infected or not checked: the chat server did that until now, and Drive's own scan comes later.
+- **The chat server's refusal of direct uploads** is a setting, off until every app sends files this way.
+- **State:** on no site yet. Two refusal sentences (virus, not checked) are not agreed.
+- **Where:** guide `docs/guides/files-and-links.md`; `integrations/chat/web-module/files.js`; `erpnext_drive_integrations/file_links/inside.py`;
+  `integrations/chat/configure.py`; register CHAT-18. AI-assisted by Claude Code.
+
 ### Mail signs in inside its own frame, and the Desk says when a new sign-in is needed (29 December 2026, P198)
 
 - **What:** the first opening of Mail no longer takes the whole window to the sign-in service. **Why:** the Desk was loaded again, and a half-written
@@ -35,7 +99,9 @@ discussion that led to a decision is not repeated here.
   through the sign-in and back to the same application. Before: the browser's grey box, or another sign-in page.
 - **The sign-in service refuses the person** (a block, a pass that ended): the bar too, and Reload shows its sentence in the whole window. No answer is
   remembered for a minute. **Reload** asks about unsaved work first.
-- **An application signed in as somebody else than the Desk:** the bar; its Reload signs out of everything.
+- **An application signed in as somebody else than the Desk:** the bar; its Reload signs out of everything. Compared are logins, never an address that
+  may be an alias. The same account within ten minutes of such a sign-out, the person's own not heard in between, is not told for 30 days; no
+  other sign-out counts. **Why:** a person whose names differ would get the bar for ever, and on a shared PC the next leftover must be told.
 - **The Desk leaves although nobody clicked** (the session ended by itself or in another window): Mail saves the message being written, then the
   applications are taken out and the window goes, with no "Leave site?" box. **Why:** that box could stand unseen and stop the whole Desk. **Cost:** an
   unsaved form of the business system is lost; its session is over, so nothing can save it, and a copy would stay in a shared browser.
@@ -53,6 +119,76 @@ discussion that led to a decision is not repeated here.
 - **Why:** who sets the app up reads the guide, not the code.
 - **Alternative:** a list kept by hand; it had 84 codes missing.
 - **Where:** `tests/test_phone_app_guide.py`, `docs/guides/phone-app.md` section 5.
+
+### A link to a file looks like the file to our own people: a card with a small picture (owner, 29 December 2026, P182)
+
+- **Decided (owner):** "a link is better for colleagues too. if you can make the link look like a thumbnail of the file". It opens with one tap and there is no second copy.
+- **How:** the mail or the message holds the plain link only. Two calls say what the reader may see now, and give the picture after the same check as an opening.
+- **Why not a picture in the mail:** it would open for anybody and leave the company with a forward.
+- **What a file is** is read from its bytes, not from its name. A program is refused when it is attached.
+- **The picture maker** is a process of its own for each picture, without network or files, with limits on time and memory; two at once on the site, one for each
+  person. Alternatives: a preview service beside the ERP (one more program to run and patch); pictures made in the browser (each reader would fetch the whole file).
+- **Open with the owner:** a sensitive file shows the icon only; the setting `card_picture_sensitive` changes it.
+- **Where:** guide `docs/guides/files-and-links.md`, section 7, "File cards"; `erpnext_drive_integrations/file_links/` (`cards.py`, `kinds.py`, `pictures.py`,
+  `picture_child.py`); webmail `integrations/mail/overlay/components/cloud-file-cards.tsx`, register WEBMAIL-10; tests `tests/test_file_cards.py`.
+
+### A mail's files go out as links from every client, one for each outside recipient, and never twice (owner, 4 and 29 December 2026, P182, P17)
+
+- **Decided (owner):** every attached file goes out as a link, whatever its size, from every client (4 December). Colleagues get a link too, also when a mail
+  goes to outsiders as well: "we can save one duplicate file" (29 December). The sender sees name and size, no address.
+- **How** (design, agreed with the coordinator): JMAP hands one mail over once for each outside recipient and once for all our own people, held for some
+  seconds. The mail server's filter asks the business system for that hand-over's lines before the mail is signed. Whether a mail left is
+  known only from the mail server's own word, never from a guess; after the hold only forward, never back.
+- **Why:** each outside recipient needs a link of their own for the first browser's rule, and one mail with one text can hold only one.
+- **Alternatives:** one shared link for all outsiders (the first browser of one would lock out the others); a separate mail to each (To and Cc would
+  not name everybody, and "Reply all" breaks); the client puts the links in (the sender would see them, and every client would need the rule).
+- **Not as before:** every one of our own people may send files by mail, not only the maker roles. A role here would stop people from writing mails. One setting (`mail_files_for_everybody`) turns it back to the maker roles.
+- **Limits:** a mail signed or encrypted by the app cannot carry files. Whoever quotes a mail quotes its link.
+- **A colleague's file** opens for its sender, for who has a mailbox it was sent to, and for who was sent it on by mail (owner, 29 December 2026:
+  "build both"). It replaces: for everybody in the company with the link. The link of an outside recipient
+  asks a signed-in colleague the same. One function for sent and received files, `file_links/who_opens.py`.
+- **No Desk, no file:** where Mail cannot ask the business system, a file does not leave, neither as a link nor whole, so Mail opens in no window of its
+  own. The way back is the switch `mail_put_links`, not the older webmail, which would send such drafts without their files.
+- **The error log** keeps of a failing call only its name, the kind of error and the place in the code (`file_links/quiet.py`).
+- **The webmail** keeps upstream's mail client as it is and wraps a few of its methods, so upstream's updates reach us; a copy of that file (14,000 lines) would
+  have to be merged at every upgrade. A missing method stops it at the start: a file must not leave as an attachment unseen.
+- **State:** the business system's calls and the webmail are built and tested without a site; the phone app does not use them yet.
+- **Where:** guide `docs/guides/files-and-links.md`, section 7; webmail `integrations/mail/overlay/lib/cloud-mail-files.ts` and `cloud-mail-client.ts`, Desk
+  `public/mail_files/desk.js`, register WEBMAIL-1 and DRIVE-2; `erpnext_drive_integrations/file_links/` (`mail_files.py`, `mail_sending.py`,
+  `mail_sending_rules.py`, `mail_server.py`); filter `integrations/mail/filter/`; SOP `docs/sop/file-links.md`; tests `tests/test_mail_sending.py`,
+  `tests/test_webmail_mail_files.py`, `tests/test_desk_mail_files.py`, `.github/workflows/webmail.yml`.
+
+### The version that was sent stays available, without a second copy (owner, 4 and 29 December 2026, P182)
+
+- **Decided (owner, 4 December):** the sent version is locked and kept 7 years. The pinned oCIS has no such lock, so until now a changed file
+  was refused. **Now:** the link finds the sent version in Drive's own history, by its SHA-256. Only when the file is deleted is that version copied
+  out of the bin into the space "Mail files".
+- **Why:** the owner wants no second copies, and a customer should get what was sent even after the drawing was revised.
+- **Alternatives:** a copy of every file at sending (a second copy of everything); locking the original (nobody could go on working on it);
+  refusing, as before (a customer's link dies with every revision).
+- **Limits:** a deleted file is visible again for a few seconds, and Drive then names our account as the one who deleted; our record keeps the
+  person. A bin emptied before the job comes, a space that is deleted, and `ocis revisions purge` end a sent version. Open:
+  whether a link goes on after its file is deleted (setting `link_after_delete`, off: it stops, as before).
+- **State:** built; the job was tried against a throwaway oCIS of the pinned version, not on the test site.
+- **Where:** guide `docs/guides/files-and-links.md`, section 4, "The sent version"; `erpnext_drive_integrations/file_links/` (`sent_files.py`,
+  `drive_history.py`); setting `sent_folder_hour`; tests `tests/test_sent_files.py`.
+
+### An ordinary file's link asks for no code in the first browser, and for one in every other (owner, 29 December 2026, P182, P17)
+
+- **Decided (owner):** a lighter plan instead of a code for every file. "too many restrictions will annoy users and they become reluctant to
+  work in the system". The first browser that downloads an ordinary file needs no code. Another browser needs one, sent to the recipient, or to
+  a colleague's own address at the same company. Sensitive files always ask, as decided on 4 December. Our own people sign in and need none.
+- **Why:** the usual recipient just presses Download, and a link that was passed on does not open for a stranger.
+- **How** (design): only a download counts, because mail scanners open links. The browser keeps a random secret in its storage, the record a keyed
+  hash of it. A cookie was the first idea; it would have brought a signed-in colleague's session along.
+- **Alternatives:** a code for every file (too much for ordinary drawings); no code at all (whoever has the address has the file).
+- **Limits:** before the first download, whoever has the address can be the first. Links from before, links without a mail address and ERP mails to
+  several recipients keep the old rule. A colleague who is not signed in counts as an outsider.
+- **Wrong codes** close only the code's way; the first browser goes on. **Why:** a stranger who guesses must not take the file from the recipient.
+- **Way back:** setting `first_browser`, on by default; off, a link made from then on opens in every browser, as before.
+- **State:** built, not tried on the test site. The owner reviews the words on the page in the next version.
+- **Where:** guide `docs/guides/files-and-links.md`, sections 3 and 4; `erpnext_drive_integrations/file_links/` (`rules.asks_code`,
+  `rules.code_address`, `service.py`); page `erpnext_drive_integrations/www/file_link.html`; SOP `docs/sop/file-links.md`; setting `public_mail_domains`.
 
 ### "Auto fit row height" shows the whole text of merged cells (owner, 29 December 2026, P198)
 

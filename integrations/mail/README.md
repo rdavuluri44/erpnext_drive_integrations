@@ -177,7 +177,7 @@ In short:
 2. Mail profile (`stalwart_bootstrap.py`): `alerts` with `url` (exactly
    `https://<ERP host>/api/method/erpnext_drive_integrations.notifications.mail.stalwart_events`), `site` (sent as
    `X-Frappe-Site-Name`), `signature_key_file`, `reader_file`, and optionally `reader_networks`. The set-up makes the
-   ERP's account-listing login itself (a custom role with only `authenticate` and `sysAccountGet`, and one app
+   ERP's account-listing login itself (a custom role with only `authenticate`, `sysAccountGet`, `sysMailingListGet` and `sysDomainGet`, and one app
    password written to `reader_file`), keeps exactly one webhook (marked `X-Cloud-Webhook: mail-alerts`; copies,
    for example from a test refresh, are removed), sends the key's fingerprint as `X-Cloud-Key-Id`, and restarts the
    mail server when either changed: a webhook made through the API delivers nothing until the server restarts
@@ -213,9 +213,16 @@ A blank number is stored as 0 by Frappe and then means the default; the migrate 
 nothing. Wrong signatures are counted, and five within ten minutes open an alert in the admin inbox (at most once an
 hour).
 
+## Drafts and Sent in every shared mailbox
+
+The apps look for these two folders by their role. The mail server makes them itself when a mailbox without folders is
+first opened or gets a mail, but not again when one is missing later. `shared_folders.py check` lists the shared mailboxes
+without one and writes nothing; `shared_folders.py make` makes them. Run `check` on the test site first.
+
 ## Tests
 
 - `tests/test_rebuild_templates.py`
+- `tests/test_mail_files_filter.py`, `tests/test_mail_files_setup.py` (the filter for files in mails, P17: [guide](../../docs/guides/files-in-mail.md))
 - `tests/test_mail_retention.py` (retention tool against a fake server, webmail texts and policy)
 - `tests/test_mail_clients_only.py`
 - `tests/test_mail_alerts.py` (the alert webhook's set-up; the alerts themselves are the notification service's)

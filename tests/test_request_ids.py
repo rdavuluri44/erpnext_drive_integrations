@@ -750,6 +750,8 @@ class Review(unittest.TestCase):
         jobs |= {('request_log.py', '_tell_undone')}
         # P398: a call whose lock was lost to a commit inside it: after its rollback, only its own row goes, right before its refusal.
         jobs |= {('request_log.py', 'lost')}
+        # P360: the minute scheduler's look at app passwords: each part is kept by itself, so one that fails takes no alert with it; never whitelisted.
+        jobs |= {('app_passwords.py', '_keep')}
         # P411: after the rollback of an unblock nothing of it is left; what is written then (an alert, whom it is about) is its own. And the
         # five-minute job for the keys of blocked people.
         jobs |= {('admin_tools.py', '_close_again'), ('admin_tools.py', 'close_blocked_keys')}

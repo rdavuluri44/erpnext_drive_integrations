@@ -4,7 +4,7 @@
  "module": "File Links",
  "engine": "InnoDB",
  "creation": "2026-12-05 20:00:00.000000",
- "modified": "2026-12-05 23:00:00.000000",
+ "modified": "2026-12-29 12:00:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "autoname": "hash",
@@ -27,9 +27,11 @@
   "at",
   "outcome",
   "code",
+  "code_to",
   "column_visitor",
   "address",
   "opened_by",
+  "opened_private",
   "user_agent",
   "sha256",
   "size"
@@ -78,6 +80,12 @@
    "default": "Not asked"
   },
   {
+   "fieldname": "code_to",
+   "fieldtype": "Data",
+   "label": "Code sent to",
+   "read_only": 1
+  },
+  {
    "fieldname": "column_visitor",
    "fieldtype": "Column Break"
   },
@@ -94,6 +102,16 @@
    "label": "Signed-in person (an inside link)",
    "read_only": 1,
    "options": "User"
+  },
+  {
+   "fieldname": "opened_private",
+   "fieldtype": "Data",
+   "label": "Who opened a file of a private chat (for its sender)",
+   "hidden": 1,
+   "read_only": 1,
+   "permlevel": 1,
+   "print_hide": 1,
+   "report_hide": 1
   },
   {
    "fieldname": "user_agent",

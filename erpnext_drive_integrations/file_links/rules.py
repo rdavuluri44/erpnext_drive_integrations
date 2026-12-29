@@ -10,6 +10,10 @@ SHA-256 and size when the link was made).
   while the link is open; a reader of the record cannot make it.
 * **The one-time code** is 6 digits, random, sent by mail. The record keeps only a keyed hash of it, bound to the
   link, and the time it ends.
+* **The first browser** (owner, 29 December 2026): an ordinary file made for one mail address is handed over without a
+  code to the first browser that downloads it. Any other browser needs a code, sent to the recipient or to a colleague
+  of theirs at the same mail domain (never at a public mail provider). The browser holds a random secret of its own; the
+  record keeps a keyed hash of it, bound to the link. A sensitive file always asks, and only at the recipient's address.
 * **States:** `Open`, `Ended` (its time passed), `Revoked` (by its maker or the admin) and `Locked` (too many wrong
   codes). Only an open link, within its time and its downloads, hands the file over.
 * **Settings** (defaults and ranges) are `SETTINGS` and `TEXT_SETTINGS` below; the record File Link Settings only
@@ -38,6 +42,7 @@ EMAIL = re.compile(r'[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{
 USER_AGENT_MAX = 200
 ADDRESS_MAX = 45          # the longest text form of an IPv6 address
 FOR_WHOM_MIN, FOR_WHOM_MAX = 2, 140
+TELEGRAM_CODE = 'Enter the code we sent to you in Telegram.'
 PAGE = 30                 # links or record rows answered at a time
 
 # Every number is an admin setting with a default and a range checked when it is saved.
@@ -52,6 +57,10 @@ PAGE = 30                 # links or record rows answered at a time
 # max_file_mb: the largest file a link hands over; the file passes through the business system's server.
 # fetches_per_person_hour: files a signed-in person opens through the business system (a project's Drive space in
 #   the app, whole or in parts, a file sent in chat); 120 lets a person page through a folder of photos, and stops a scraper.
+# previews_per_person_hour: small pictures of files sent in chat; counted apart from the files a person opens, because a
+#   room full of photos asks for one each while the person only reads.
+# chat_link_days: how long a file sent in chat opens there: 30 days, as every link (4 December 2026). 0: no end, also for the
+#   files sent before, for as long as it is 0 (`service.life`).
 # chat_files_per_person_day: files one person sends into chat rooms in a day (chosen from Drive or uploaded).
 # chat_upload_mb: the largest file uploaded into chat through the business system. 25 MB is what Frappe accepts in
 #   one request unless the site's own `max_file_size` is raised, and holds a 60-second 720p clip (P106).
@@ -87,6 +96,10 @@ SETTINGS = (
      'high': 2000},
     {'key': 'fetches_per_person_hour', 'label': 'Files one signed-in person opens through the business system in '
                                                 'an hour', 'default': 120, 'low': 10, 'high': 2000},
+    {'key': 'previews_per_person_hour', 'label': 'Small pictures of chat files one person is shown in an hour',
+     'default': 600, 'low': 10, 'high': 10000},
+    {'key': 'chat_link_days', 'label': 'Days a file sent in chat opens there (0: no end)', 'default': 30, 'low': 0,
+     'high': 3650, 'empty_is_default': True},
     {'key': 'chat_files_per_person_day', 'label': 'Files one person sends into chat in a day', 'default': 200,
      'low': 1, 'high': 5000},
     {'key': 'chat_upload_mb', 'label': 'Largest file uploaded into chat through the business system, in MB',
@@ -105,6 +118,59 @@ SETTINGS = (
     {'key': 'mail_recipients_max', 'label': 'Recipients one mail may send file links to', 'default': 20, 'low': 1,
      'high': 100},
     {'key': 'mail_files_max', 'label': 'Files one mail may carry as links', 'default': 10, 'low': 1, 'high': 50},
+    # first_browser: 1 = a link to an outside person opens freely in the first browser, and any other browser needs the code;
+    #   0 = as before 29 December 2026. Counts for links made from then on.
+    {'key': 'first_browser', 'label': 'Only the first browser opens a link without a code (1), or every browser does (0)', 'default': 1,
+     'low': 0, 'high': 1, 'empty_is_default': True},
+    # Files in a mail (`mail_sending.py`; docs/guides/files-and-links.md, section 7).
+    # mail_hold_seconds: the mail server holds each hand-over this long, so a refused one still stops the others.
+    # mail_send_later_days: the furthest a mail with files may be sent later.
+    # mail_file_send_hours: how long the reference of one mail may be used; a phone may lose its signal in the middle.
+    # mail_unfinished_minutes: this long after the hold, a mail that only some have is told to its sender, once.
+    # mail_file_unsent_days: a file that was attached and never sent goes after this.
+    # mail_files_per_person_day / mails_with_files_per_person_day: against a program that runs wild.
+    # mail_files_for_everybody: 1 = every one of our own people may send files in a mail; 0 = the maker roles only.
+    {'key': 'mail_files_for_everybody', 'label': 'Everybody may send files in a mail (1) or the maker roles only (0)', 'default': 1,
+     'low': 0, 'high': 1, 'empty_is_default': True},
+    # Files through the company's Telegram bot (`telegram_links.py`, `outside_chat/files.py`; owner, 29 December 2026).
+    # telegram_files_for_everybody: 1 = who is on the outside room's list may send files to its outsiders; 0 = of those only the
+    #   maker roles.
+    # telegram_link_minutes: so long an address opens after the press on the button; the browser that downloads in that time keeps it.
+    # telegram_opens_per_hour: presses on the button of one file in an hour.
+    {'key': 'telegram_files_for_everybody', 'label': "An outside room's members may send files to its outsiders (1) or the maker roles only (0)",
+     'default': 1, 'low': 0, 'high': 1, 'empty_is_default': True},
+    {'key': 'telegram_link_minutes', 'label': 'Minutes a link opens after "Open the file" was pressed in Telegram', 'default': 10, 'low': 5,
+     'high': 60, 'owner_only': True},
+    {'key': 'telegram_opens_per_hour', 'label': 'How often "Open the file" may be pressed for one file in an hour', 'default': 10, 'low': 1,
+     'high': 60},
+    {'key': 'mail_hold_seconds', 'label': 'Seconds a mail with files is held before it leaves', 'default': 30, 'low': 10,
+     'high': 120},
+    {'key': 'mail_send_later_days', 'label': 'Days ahead a mail with files may be sent later', 'default': 30, 'low': 1, 'high': 90},
+    {'key': 'mail_file_send_hours', 'label': 'Hours a mail with files may take to be sent', 'default': 72, 'low': 1, 'high': 168},
+    {'key': 'mail_unfinished_minutes', 'label': 'Minutes before a person hears that a mail reached only some', 'default': 5,
+     'low': 1, 'high': 60},
+    {'key': 'mail_file_unsent_days', 'label': 'Days a file that was never sent is kept', 'default': 90, 'low': 7, 'high': 365},
+    {'key': 'mail_files_per_person_day', 'label': 'Files one person puts into mails in a day', 'default': 200, 'low': 1,
+     'high': 5000},
+    {'key': 'mails_with_files_per_person_day', 'label': 'Mails with files one person sends in a day', 'default': 200, 'low': 1,
+     'high': 5000},
+    # sent_folder_hour: a deleted folder with a sent file goes back for some seconds to be copied; at night no computer
+    #   that syncs is likely to notice (file_links/sent_files.py).
+    {'key': 'sent_folder_hour', 'label': 'Hour of the day when sent files are copied out of deleted folders', 'default': 2,
+     'low': 0, 'high': 23, 'empty_is_default': True},
+    # link_after_delete: 1 = a link goes on when its file is deleted in Drive (from our kept copy); 0 = it stops, as before.
+    #   The copy is kept either way.
+    {'key': 'link_after_delete', 'label': 'A link goes on after its file is deleted in Drive (1) or stops (0)', 'default': 0,
+     'low': 0, 'high': 1},
+    # File cards (`cards.py`): a sensitive file has an icon only, until the owner says otherwise.
+    {'key': 'card_picture_sensitive', 'label': 'Sensitive files show a small picture on their card (1) or an icon only (0)', 'default': 0,
+     'low': 0, 'high': 1, 'empty_is_default': True},
+    {'key': 'card_picture_source_mb', 'label': 'Largest file a small picture is made of, in MB', 'default': 25, 'low': 1, 'high': 100},
+    {'key': 'card_picture_days', 'label': 'Days a small picture is kept that nobody looked at', 'default': 30, 'low': 1, 'high': 365},
+    {'key': 'cards_per_person_hour', 'label': 'How often one person may ask for file cards in an hour', 'default': 600, 'low': 60,
+     'high': 6000},
+    {'key': 'card_ids_per_person_hour', 'label': 'Files one person may ask cards for in an hour', 'default': 6000, 'low': 500,
+     'high': 60000},
     {'key': 'erp_mail_links_per_person_day', 'label': 'Links one person sends with ERP mails in a day',
      'default': 500, 'low': 1, 'high': 10000},
     {'key': 'erp_attachment_max_mb', 'label': 'Largest file attached to an ERP record, in MB', 'default': 25,
@@ -127,6 +193,27 @@ SETTINGS = (
      'default': 5000, 'low': 500, 'high': 100000},
     {'key': 'erp_mail_print_as_link', 'label': 'The PDF of a mailed ERP document goes as a link (1) or stays '
                                                'attached (0)', 'default': 1, 'low': 0, 'high': 1},
+    # Files in mails, done by the mail server's own filter (P17; owner, 29 December 2026). Each switch on its own, all
+    # off until every app and sender works with links.
+    {'key': 'mail_take_files', 'label': 'Files of arriving mails are kept here and the mail has links (1) or stay in the mail (0)',
+     'default': 0, 'low': 0, 'high': 1, 'empty_is_default': True},
+    {'key': 'mail_put_links', 'label': 'The mail server puts the links of sent files into mails (1) or not (0)',
+     'default': 0, 'low': 0, 'high': 1, 'empty_is_default': True},
+    {'key': 'mail_refuse_files', 'label': 'The mail server refuses mails to outsiders with attached files (1) or not (0)',
+     'default': 0, 'low': 0, 'high': 1, 'empty_is_default': True},
+    {'key': 'mail_refuse_files_inside', 'label': 'The mail server refuses mails to colleagues with attached files (1) or not (0)',
+     'default': 0, 'low': 0, 'high': 1, 'empty_is_default': True},
+    {'key': 'mail_check_inside_links', 'label': 'The mail server refuses a link that opens only for our people in a mail to outsiders (1) or not (0)',
+     'default': 0, 'low': 0, 'high': 1, 'empty_is_default': True},
+    {'key': 'mail_refuse_programs', 'label': 'An arriving mail with a program attached is refused (1) or arrives with it (0)',
+     'default': 0, 'low': 0, 'high': 1, 'empty_is_default': True},
+    # Mail between colleagues (owner, 29 December 2026): off until everybody has Chat; then the choice in `inside_mail` counts.
+    {'key': 'inside_mail_on', 'label': 'Mail between colleagues follows the choice below (1) or goes as before (0)',
+     'default': 0, 'low': 0, 'high': 1, 'empty_is_default': True},
+    {'key': 'mail_files_gb_hour', 'label': 'Most that the mail server may hand over in one hour, in GB',
+     'default': 20, 'low': 1, 'high': 500},
+    {'key': 'mail_picture_max_kb', 'label': 'Largest picture inside the text of a mail that may stay, in KB',
+     'default': 300, 'low': 20, 'high': 2000},
 )
 SETTING = {s['key']: s for s in SETTINGS}
 DEFAULTS = {s['key']: s['default'] for s in SETTINGS}
@@ -140,7 +227,16 @@ SENSITIVE_WORDS = ('aadhaar', 'aadhar', 'pan card', 'passport', 'voter', 'drivin
                    'salary', 'payslip', 'pay slip', 'form 16', 'bank', 'cheque', 'statement')
 NOTICE = ('We record the date, time, network (IP) address and browser of every opening and every download of this '
           'link.')
+PUBLIC_MAIL = ('gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com', 'msn.com', 'yahoo.com', 'yahoo.co.in',
+               'yahoo.in', 'ymail.com', 'rocketmail.com', 'rediffmail.com', 'icloud.com', 'me.com', 'mac.com', 'aol.com',
+               'proton.me', 'protonmail.com', 'pm.me', 'zohomail.com', 'zohomail.in', 'gmx.com', 'gmx.net', 'mail.com',
+               'yandex.com', 'fastmail.com', 'tutanota.com', 'tuta.com', 'hey.com', 'outlook.in', 'live.in', 'hotmail.co.uk',
+               'live.co.uk', 'yahoo.co.uk', 'rediff.com', 'bsnl.in', 'bsnl.co.in', 'airtelmail.in', 'airtelmail.com', 'sify.com',
+               'vsnl.com', 'vsnl.net', 'indiatimes.com', 'in.com', 'mail.ru', 'web.de', 'gmx.de', 'zoho.com', 'zoho.in',
+               'duck.com', 'hushmail.com', 'inbox.com', 'qq.com', '163.com')
 REFUSED_TYPES = ('apk', 'bat', 'cmd', 'com', 'dll', 'exe', 'hta', 'jar', 'js', 'lnk', 'msi', 'ps1', 'scr', 'sh', 'vbs')
+INSIDE_ALLOW, INSIDE_WARN, INSIDE_RESTRICT, INSIDE_SOME = INSIDE_CHOICES = (
+    'Allow', 'Allow with a warning', 'Restrict', 'Restrict, except some people')
 TEXT_SETTINGS = (
     {'key': 'maker_roles', 'label': 'Roles that may make links (one a line)', 'default': '\n'.join(MAKER_ROLES),
      'lines': (1, 20), 'line_max': 140},
@@ -158,8 +254,17 @@ TEXT_SETTINGS = (
      'default': '', 'lines': (0, 200), 'line_max': 140},
     {'key': 'company_mail_domains', 'label': 'Our own mail domains (one a line)', 'default': '', 'lines': (0, 20),
      'line_max': 100},
+    # public_mail_domains: mail providers anybody can have an address at, so an address there makes nobody a colleague.
+    {'key': 'public_mail_domains', 'label': 'Public mail providers (one a line)', 'default': '\n'.join(PUBLIC_MAIL),
+     'lines': (0, 300), 'line_max': 100},
     {'key': 'legal_reasons', 'label': 'Legal reasons for sending a full copy by mail (one a line)', 'default': '',
      'lines': (0, 30), 'line_max': 140},
+    {'key': 'mail_may_attach', 'label': 'Mail logins of services that may attach files for colleagues (one a line)', 'default': '',
+     'lines': (0, 50), 'line_max': 140},
+    {'key': 'inside_mail', 'label': 'Mail between colleagues', 'default': INSIDE_RESTRICT, 'lines': (1, 1), 'line_max': 40,
+     'choices': INSIDE_CHOICES},
+    {'key': 'inside_mail_designations', 'label': 'Designations that may write (one a line)', 'default': '',
+     'lines': (0, 100), 'line_max': 140},
 )
 TEXT_SETTING = {s['key']: s for s in TEXT_SETTINGS}
 
@@ -171,17 +276,21 @@ MESSAGES = {
                       'new link.',
     'link_ended': 'This link has ended. Ask the sender for a new one.',
     'link_revoked': 'The sender has withdrawn this link.',
+    'open_again': 'This link has ended. Go back to Telegram and press "Open the file" again.',
     'link_locked': 'This link is locked after too many wrong codes. Ask the sender for a new one.',
     'download_limit': 'This link has been used as often as it allows. Ask the sender for a new one.',
     'code_needed': 'Enter the code we sent to your mail address.',
     'code_expired': 'This code has ended. Ask for a new code.',
     'wrong_code': 'The code is not right.',
     'code_not_needed': 'This link needs no code.',
+    'address_not_allowed': 'Use an address at the same company.',
     'mail_failed': 'We could not send the code now. Try again in a few minutes.',
     'file_changed': 'The file was changed after this link was made, so it is not handed over. Ask the sender for a '
                     'new link.',
     'file_gone': 'The file is no longer where this link points. Ask the sender for a new link.',
     'file_too_large': 'This file is too large for a link.',
+    'no_access': 'You do not have access to this file.',
+    'mailbox_unknown': "We can't check your mailbox right now. Try again in a few minutes.",
     'drive_unavailable': 'The file cannot be fetched now. Try again in a few minutes.',
 }
 
@@ -238,6 +347,8 @@ def checked_text(key, value):
     if not low <= len(entries) <= high or any(len(e) > spec['line_max'] or re.search(r'[<>\x00-\x1f\x7f]', e)
                                                for e in entries):
         raise wrong
+    if spec.get('choices') and entries[0] not in spec['choices']:
+        raise ValueError(f"{spec['label']}: one of {', '.join(spec['choices'])}.")
     return '\n'.join(entries)
 
 
@@ -327,6 +438,44 @@ def read_code(value):
     """The code as typed (spaces dropped), or None when it is not six digits."""
     value = re.sub(r'\s', '', value) if isinstance(value, str) else ''
     return value if CODE.fullmatch(value) else None
+
+
+def read_browser(value):
+    """The browser's own secret as the page sends it, or None when it is not one."""
+    return read_token(value)
+
+
+def browser_digest(secret, link, value):
+    """What the record keeps of the first browser: a keyed hash bound to its link."""
+    return hmac.new(_key(secret, 'file-link-browser'), f'{link}\0{value}'.encode(), hashlib.sha256).hexdigest()
+
+
+def asks_code(needs_code, first_browser, kept_digest, given_digest):
+    """Whether this download needs the code: always for a link that asks for one; for a link with the first browser's
+    rule once another browser than this one has downloaded."""
+    return bool(needs_code) or bool(first_browser and kept_digest and not same(kept_digest, given_digest))
+
+
+def domain_of(address):
+    return str(address or '').rpartition('@')[2].strip().lower()
+
+
+def colleagues(recipient, needs_code, public_domains):
+    """Whether a colleague of the recipient may get the code: not for a file that always asks, and not when the
+    recipient's address is at a public mail provider."""
+    domain = domain_of(recipient)
+    listed = {line.lower().lstrip('@') for line in lines(public_domains)}
+    return bool(domain) and not needs_code and not any(domain == one or domain.endswith('.' + one) for one in listed)
+
+
+def code_address(recipient, asked, needs_code, public_domains):
+    """Where the code goes: the recipient's address, or a colleague's at exactly the same domain."""
+    to = email(asked) or recipient
+    if to == str(recipient or '').lower():
+        return recipient
+    if not colleagues(recipient, needs_code, public_domains) or domain_of(to) != domain_of(recipient):
+        raise LinkError(MESSAGES['address_not_allowed'], 'address_not_allowed')
+    return to
 
 
 def same(a, b):

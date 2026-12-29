@@ -22,6 +22,8 @@ Fixed choices, set in `configure.py`:
 - **Every upload is checked for viruses** (P273, owner, 16 December 2026). The same rule module refuses an upload
   the shared scanner finds infected, or could not check (`CI_CHAT_CONFIGURE_VIRUS_SCAN`, `on`; guide
   [Virus scanning](../../docs/guides/virus-scanning.md)).
+- **Files sent in chat are kept in Drive** (P181, register CHAT-18; guide [Files and links](../../docs/guides/files-and-links.md)).
+  `CI_CHAT_CONFIGURE_DIRECT_FILES` (`on`, the default, or `off`): `off` refuses every message with a file of the chat server and every upload that is not a picture.
 - **The server name is permanent.** It is part of every address (`@name:<server name>`) and Matrix does not allow
   renaming a server. Choose it before the first start. On production it is the company's own domain (owner,
   1 December 2026; P146), while the chat service runs on its own subdomain: the stack's `links` service then serves
@@ -202,7 +204,7 @@ and font size, as Element's own settings), `unsaved?` and `signout`.
 For the Desk's tabs (P369) it answers `tabs?` with `tabs` (its projects, rooms, unread counts and what is open; again at each change, at most once
 a second) and shows what `tab` names: one project, one room or everything. The page is never loaded again, a half-typed message stays, and a call
 goes on. It answers only the Desk's address (`https://erp.example.com`, filled in at render). A new Element image is pinned
-only after the module was checked against it (`web-module-base.json`). `tabs-test/trial.py` tries the tabs in the real Element on one computer.
+only after the module was checked against it (`web-module-base.json`). `tabs-test/trial.py` tries the tabs and `files-test/trial.py` the files in the real Element (GitHub runs both).
 
 **No consent page for our own clients** (register CHAT-10): MAS 1.30 asks for consent at every sign-in and cannot
 skip it, so `mas-templates/` (MAS's own page templates from the pinned image) is mounted as MAS's templates, with

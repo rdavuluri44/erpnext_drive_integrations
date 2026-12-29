@@ -14,6 +14,7 @@ while the feature switch is off; or if a setting leaves its range.
 """
 import ast
 import json
+import re
 import sys
 import types
 import unittest
@@ -35,10 +36,12 @@ fake.local = types.SimpleNamespace(response={})
 fake.flags = types.SimpleNamespace(in_install=False, in_migrate=False, in_patch=False)
 fake.whitelist = lambda **_: (lambda f: f)
 fake._ = lambda s: s
-for _name in ('ValidationError', 'AuthenticationError', 'PermissionError', 'DoesNotExistError'):
+for _name in ('ValidationError', 'AuthenticationError', 'PermissionError', 'DoesNotExistError', 'QueryDeadlockError',
+              'QueryTimeoutError'):
     setattr(fake, _name, type(_name, (Exception,), {}))
 LOGGED, JOBS, COMMITS, ALERTS, READS, MAILS, MAIL_FAILS = [], [], [], [], [], [], []
 TABLES, SINGLES = {}, {}
+CONNECTION, LOCKS = [1], {}    # which database connection speaks now, and who holds the database's named locks
 NOW = [datetime(2026, 12, 5, 10, 0, 0)]
 COUNTER = [0]
 BODY, HEADERS = [b''], {}
@@ -67,6 +70,7 @@ utils.get_datetime = lambda value: value if isinstance(value, datetime) else dat
 utils.add_days = lambda value, days: value + timedelta(days=days)
 utils.add_to_date = lambda value, hours=0, **_: value + timedelta(hours=hours)
 utils.get_url = lambda path='': 'https://erp.example.com' + (path or '')
+utils.cint = lambda value: int(value or 0)
 utils.escape_html = lambda value: value
 password = types.ModuleType('frappe.utils.password')
 password.get_encryption_key = lambda: 'site-key-for-tests'
@@ -103,6 +107,15 @@ class Cache:
             self.until[key] = NOW[0] + timedelta(seconds=ex)
         return True
 
+    def sadd(self, key, *values):
+        self.store.setdefault(key, set()).update(v.encode() for v in values)
+
+    def srem(self, key, *values):
+        self.store.get(key, set()).difference_update(v.encode() for v in values)
+
+    def smembers(self, key):
+        return set(self.store.get(key, ()))
+
     def pipeline(self):
         cache, ops = self, []
 
@@ -129,6 +142,10 @@ def _match(row, filters):
     for key, want in (filters or {}).items():
         have = row.get(key)
         if isinstance(want, (list, tuple)):
+            if want[0] == '<':
+                if not (have and have < want[1]):
+                    return False
+                continue
             assert want[0] in ('in', 'is'), want
             if want[0] == 'is':
                 assert want[1] in ('set', 'not set'), want
@@ -180,6 +197,15 @@ class DB:
 
     def set_single_value(self, doctype, key, value):
         SINGLES.setdefault(doctype, {})[key] = value
+
+    def sql(self, query, values=()):
+        """Only named locks are asked for here. One connection holds one until it gives it back or ends."""
+        verb, name = re.fullmatch(r"select (get_lock|release_lock)\((concat\(database\(\), '[^']+'\))(?:, 0)?\)", query).groups()
+        if verb == 'get_lock':
+            return ((int(LOCKS.setdefault(name, CONNECTION[0]) == CONNECTION[0]),),)
+        if LOCKS.get(name) == CONNECTION[0]:
+            del LOCKS[name]
+        return ((1,),)
 
     def savepoint(self, name):
         pass
@@ -492,6 +518,8 @@ def by_hand(values):
 def setup():
     TABLES.clear(), SINGLES.clear(), LOGGED.clear(), JOBS.clear(), COMMITS.clear(), ALERTS.clear(), READS.clear()
     MAILS.clear(), MAIL_FAILS.clear()
+    LOCKS.clear()
+    CONNECTION[0] = 1
     HEADERS.clear()
     fake.cache.store.clear()
     fake.conf.clear()
@@ -593,6 +621,19 @@ def press(sender, data):
 def verified(sender, number):
     hook(message(sender, '/start'))
     return hook(share(sender, number))
+
+
+_pull = rooms.pull
+
+
+def pull():
+    """The minute's reading of the rooms, and then the jobs it queued."""
+    done = _pull()
+    run_jobs()
+    return done
+
+
+rooms.pull = pull
 
 
 def next_minute():
@@ -1152,7 +1193,7 @@ class Rooms(Site):
         for silent in ([every[0]], [every[1], every[2]], every[:-1], every):
             asked = []
 
-            def read(chat, room, values, done):
+            def read(chat, room, *_):
                 asked[-1].append(room['name'])
                 if room['name'] in silent:
                     raise ChatError('no answer')
@@ -1170,7 +1211,7 @@ class Rooms(Site):
     def test_the_run_after_one_that_took_too_long_begins_after_the_room_it_stopped_at(self):
         asked = []
 
-        def read(chat, room, values, done):
+        def read(chat, room, *_):
             asked.append(room['name'])
             raise TooLong('the job ran too long')
 
@@ -1184,7 +1225,7 @@ class Rooms(Site):
         for status, all_asked in ((None, False), (403, True)):
             asked = []
 
-            def no(chat, room, values, done):
+            def no(chat, room, *_):
                 asked.append(room['name'])
                 raise ChatError('no', status)
 
@@ -1335,6 +1376,8 @@ class Rooms(Site):
         self.assertEqual(said(), (BOT, rules.NOT_IN_THREAD))
         root = thread_of(5001, 'PUR')['root_event']
         self.write('PUR', 'asha.d', '', content=dict(rules.thread_content('a.png', root), msgtype='m.image'))
+        self.assertEqual(said(), (BOT, rules.FILE_NOT_SENT), 'files are switched off here')
+        self.write('PUR', 'asha.d', '', content=dict(rules.thread_content('here', root), msgtype='m.location'))
         self.assertEqual(said(), (BOT, rules.ONLY_TEXT_OUT))
         self.write('PUR', 'asha.d', '', content={'msgtype': 'm.text', 'body': '* On Tuesday', 'm.new_content': {
             'msgtype': 'm.text', 'body': 'On Tuesday'}, 'm.relates_to': {'rel_type': 'm.replace', 'event_id': '$m1'}})
@@ -1343,6 +1386,74 @@ class Rooms(Site):
         self.assertEqual(said(), (BOT, rules.TOO_LONG.format(limit=3500)))
         self.assertEqual(TG[0].calls, [], 'something that is not a message to the outsider was sent')
         self.assertEqual(log(direction='Out', kind=rules.KIND_MESSAGE), [])
+
+    def test_a_file_in_a_thread_sends_nothing_of_ours_to_the_outsider(self):
+        """The chat's files go to Drive and their message is a text with our address: exactly that message, as the business
+        system writes it (`file_links/inside_rules.message`)."""
+        from erpnext_drive_integrations.file_links import inside_rules
+        self.assertEqual(rules.FILE_KEY, inside_rules.MESSAGE_KEY)
+        link = 'FL-2026-00042'
+        address = inside_rules.inside_address('https://erp.example.com', link)
+        card = inside_rules.message(link, 'Drawing A-12.pdf', 2400000, 'application/pdf', '', 'This link is valid for 30 days.', address)
+        verified(5001, '+919876500001')
+        hook(message(5001, 'hello'))
+        first = self.write('PUR', 'asha.d', 'On Monday.', sender=5001)
+        TG[0].calls.clear()
+        said = lambda: CHAT[0].thread_texts(room_id('PUR'))[-1]  # noqa: E731
+        inside = {'m.relates_to': rules.thread_content('', thread_of(5001, 'PUR')['root_event'])['m.relates_to']}
+        encoded = address.replace('_', '%5F').replace('.api.', '%2Eapi%2E')
+        for what, content in (
+                ('the file', {**card, **inside}),
+                ('the file with short words, as our chat page forwards it', {**card, 'body': 'Drawing A-12.pdf (2.3 MB)', **inside}),
+                ('a file as the chat app itself sends one', {**card, 'msgtype': 'm.file', **inside}),
+                ('a copied address', {'msgtype': 'm.text', 'body': 'Look: ' + address, **inside}),
+                ('a quote of the file', {'msgtype': 'm.text', 'body': '> ' + card['body'].replace('\n', '\n> ') + '\n\nSee this', **inside}),
+                ('an encoded address', {'msgtype': 'm.text', 'body': encoded, **inside}),
+                ('an address encoded twice', {'msgtype': 'm.text', 'body': encoded.replace('%', '%25'), **inside}),
+                ('a received file', {'msgtype': 'm.text', 'body': 'https://erp.example.com/received-file?id=' + link, **inside}),
+                ('a link made by hand', {'msgtype': 'm.text', 'body': 'See https://erp.example.com/file-link#' + 'x' * 43, **inside}),
+                ('the same page by its other name', {'msgtype': 'm.text', 'body': 'https://erp.example.com/File_Link#x', **inside}),
+                ('a call of that page', {'msgtype': 'm.text', 'body': 'https://erp.example.com/api/method/erpnext_drive_integrations.file_links.public.look', **inside})):
+            with self.subTest(what):
+                self.write('PUR', 'asha.d', '', content=content)
+                self.assertEqual(TG[0].calls, [], 'something went to the outsider')
+                is_file = rules.FILE_KEY in content or content['msgtype'] == 'm.file'
+                self.assertEqual(said(), (BOT, rules.FILE_NOT_SENT if is_file else rules.FILE_AGAIN), 'the room is not told')
+        # An edit of a message that did reach the outsider.
+        for what, new in (('to a file', card), ('to a copied address', {'msgtype': 'm.text', 'body': address})):
+            with self.subTest(what):
+                self.write('PUR', 'asha.d', '', content={'msgtype': 'm.text', 'body': '* ' + new['body'], 'm.new_content': new,
+                                                         'm.relates_to': {'rel_type': 'm.replace', 'event_id': first}})
+                self.assertEqual(TG[0].calls, [], 'the edit went to the outsider')
+                self.assertEqual(said(), (BOT, rules.ONLY_TEXT_EDIT))
+        self.assertNotIn(link, json.dumps([m for m in log(direction='Out')], default=str), 'our address is in the log of what was sent')
+        # Links that are not ours still go out.
+        self.write('PUR', 'asha.d', 'https://maps.example.org/file-linked/profile-link', sender=5001)
+        self.assertEqual([m['text'] for m in TG[0].sent(5001)], ['Purchase: https://maps.example.org/file-linked/profile-link'])
+
+    def test_an_outsider_whose_file_is_not_taken_is_told_so(self):
+        verified(5001, '+919876500001')
+        hook(message(5001, 'hello'))
+        told = lambda sender: [m['text'] for m in TG[0].sent(sender)].count(rules.FILE_NOT_TAKEN)  # noqa: E731
+        hook(message(5001, 'a text'))
+        hook(message(5001, sticker={'file_id': 'x'}))
+        hook(message(5001, location={'latitude': 1, 'longitude': 2}))
+        self.assertEqual(told(5001), 0, 'nothing of these is a file')
+        hook(message(5001, photo=[{'file_id': 'x'}], caption='the bill'))
+        hook(message(5001, document={'file_id': 'y'}))
+        self.assertEqual(told(5001), 1, 'several files sent together are told once')
+        texts = [body for _, body in CHAT[0].thread_texts(room_id('PUR'))]
+        self.assertIn('[photo: only text is passed on for now] the bill', texts, 'the room still sees that one came')
+        self.assertNotIn(rules.FILE_NOT_TAKEN, texts)
+        for kind in rules.FILES:
+            with self.subTest(kind):
+                next_minute()
+                before = told(5001)
+                hook(message(5001, **{kind: {'file_id': 'z'}}))
+                self.assertEqual(told(5001), before + 1)
+        # Somebody whose number is not known yet is asked for it, as before.
+        hook(message(5077, document={'file_id': 'y'}))
+        self.assertEqual([m['text'] for m in TG[0].sent(5077)], [rules.ASK_NUMBER])
 
     def test_a_person_not_on_the_list_cannot_write_to_an_outsider(self):
         verified(5001, '+919876500001')
