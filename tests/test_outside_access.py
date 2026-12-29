@@ -341,7 +341,8 @@ class Base(unittest.TestCase):
         for name, data in OURS.items():
             DB.make(name, [f['fieldname'] for f in data['fields'] if not f['fieldtype'].startswith('Table')])
         for table, fields in (('User', ['enabled', 'user_type', 'full_name', 'email', 'send_welcome_email', 'first_name', 'middle_name', 'last_name', 'api_key', 'new_password']), ('Employee', ['user_id', 'status', 'department', 'company_email', 'personal_email', 'prefered_email']),
-                              ('Has Role', ['role']), ('Project', []), ('File', ['file_url']), ('Department', ['company'])):
+                              ('Has Role', ['role']), ('Project', []), ('File', ['file_url']), ('Department', ['company']),
+                              ('Email Queue', ['reference_doctype', 'reference_name', 'status', 'message'])):
             DB.make(table, fields)
         self.signin, self.session = SignIn(), {'created': int(START.timestamp()), 'browser': 'b1'}
         self.ended = []
@@ -626,6 +627,13 @@ class Asking(Base):
         self.assertRegex(MAILS[0]['message'], r'href="https://erp\.example\.com/outside-start#[0-9a-f]{64}"')
         self.assertNotIn('signin.example', MAILS[0]['message'], 'the link of the sign-in service goes to the browser only')
         self.assertFalse(any('outside-start' in str(line) for line in LOGGED))
+        self.assertEqual((MAILS[0]['redact_message_after_send'], MAILS[0]['reference_doctype']), (True, 'Outside Access'), 'and does not stay in the mail queue')
+
+    def test_a_mail_that_failed_keeps_no_link_in_the_queue(self):
+        for name, about, status in (('q1', 'Outside Access', 'Error'), ('q2', 'Outside Access', 'Not Sent'), ('q3', 'Task', 'Error')):
+            DB.put('Email Queue', name=name, reference_doctype=about, reference_name='x', status=status, message='link')
+        self.service.tick()
+        self.assertEqual([row['message'] for row in DB.all('Email Queue', None, ['message'])], ['', 'link', 'link'])
 
     def test_a_form_or_an_import_changes_no_request(self):
         name = self.let_in()
@@ -1335,6 +1343,47 @@ class Ending(Base):
         self.api.invite_again(self.name, MEENA)
         self.assertEqual(self.signin.calls[-1], ('invite', MEENA, True))
         self.assertIn(MEENA, self.ended)
+
+    def nothing_counts(self):
+        """The old browser is out for good, and so is a link that reached nobody."""
+        self.assertIn(MEENA, self.ended)
+        DB.rollback()
+        row = self.browser._row({'user': MEENA})
+        self.assertEqual((row['browser_key'], row['link']), (None, None))
+
+    def test_a_new_link_closes_the_old_browser_also_when_the_signin_service_is_away(self):
+        DB.set_value('Outside Access Browser', self.browser._row({'user': MEENA})['name'], 'browser_key', 'the lost laptop')
+        DB.commit()
+        self.signin.no = MEENA
+        self.as_(ADMIN)
+        self.refused('signin_service_unavailable', self.api.invite_again, self.name, MEENA)
+        self.nothing_counts()
+
+    def test_a_new_link_whose_mail_fails_brings_nothing_old_back(self):
+        DB.set_value('Outside Access Browser', self.browser._row({'user': MEENA})['name'], 'browser_key', 'the lost laptop')
+        DB.commit()
+        for commits in (True, False):
+            def fails(**mail):
+                DB.put('Email Queue', name=f'q{commits}', reference_doctype=mail['reference_doctype'], reference_name=mail['reference_name'], status='Not Sent', message=mail['message'])
+                if commits:
+                    DB.commit()
+                raise RuntimeError('no mail server')
+            self.as_(ADMIN)
+            with mock.patch.object(FRAPPE, 'sendmail', side_effect=fails):
+                self.refused('signin_service_unavailable', self.api.invite_again, self.name, MEENA)
+            self.nothing_counts()
+            self.assertEqual({(row['status'], row['message']) for row in DB.all('Email Queue', None, ['status', 'message'])}, {('Error', '')}, 'and it is not sent later')
+
+    def test_the_hourly_look_sends_no_link_and_tells_the_administrators(self):
+        DB.set_value('Outside Access Person', DB.get_value('Outside Access Person', {'parent': self.name}), 'invited', 1)
+        self.signin.people[MEENA].update(active=False, has_key=False)       # switched off there by hand
+        MAILS.clear()
+        self.as_('Administrator')
+        self.service.compare()
+        self.service.tick()
+        self.assertEqual((MAILS, self.signin.people[MEENA]['active'], self.alerts), ([], True, ['outside-signin-changed']))
+        self.service.compare()
+        self.assertEqual(len(self.alerts), 1, 'nothing differs any more')
 
 
 class Hooks(unittest.TestCase):

@@ -158,6 +158,17 @@ class EveryCall(Case):
             self.assertEqual(access.FRAPPE.local.response['outside_time'], now, 'the page learns the time here')
         self.assertIsNone(self.call(at=now - 59))
 
+    def test_a_refusal_is_written_down_once_an_hour(self):
+        count = lambda: access.DB.count('Outside Access Event', {'act': 'refused'})
+        self.call(at=0)
+        self.assertEqual(count(), 0, 'every page asks for the time like this')
+        self.call(Laptop())
+        self.call(Laptop())
+        self.assertEqual(count(), 1)
+        self.session['browser'] = 'b2'
+        self.call(Laptop())
+        self.assertEqual(count(), 2, 'another sign-in')
+
     def test_a_session_of_another_browser_is_over(self):
         for bound in (None, self.browser._hash(Laptop().key)):
             self.session['bound'] = bound

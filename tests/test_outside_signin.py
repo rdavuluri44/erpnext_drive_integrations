@@ -45,7 +45,7 @@ class AtTheErp(erp.Case):
         self.record = {MEENA: [{'case': CASE, 'starts': self.now - 100, 'ends': self.now + 1000, 'on': True}]}
         self.key = ec.generate_private_key(ec.SECP256R1())
         self.row = {'name': 'b', 'user': MEENA, 'browser_key': public(self.key), 'link': 'x', 'link_until': 1}
-        for patch in (mock.patch.object(browser_key, '_row', side_effect=lambda *_a, **_k: self.row), mock.patch.object(fake.db, 'set_value', create=True),
+        for patch in (mock.patch.object(browser_key, '_row', side_effect=lambda *_a, **_k: self.row), mock.patch.object(fake.db, 'set_value', create=True), mock.patch.object(browser_key.guards, 'refused'),
                       mock.patch.object(readers, 'everybody', side_effect=lambda: self.record), mock.patch.object(readers, 'clock', side_effect=lambda: self.now),
                       mock.patch.object(readers, 'setting', return_value=8), mock.patch.object(readers, '_roles', return_value=set())):
             patch.start()
@@ -97,6 +97,7 @@ class AtTheErp(erp.Case):
             with mock.patch.object(block, 'refused') as told, self.assertRaises(erp.Page) as caught:
                 self.come()
             self.assertEqual((caught.exception.status, fake.session.user, told.call_args.args[1]), (403, 'Guest', 'outside_other_browser'))
+            self.assertEqual(browser_key.guards.refused.call_args.args[-1], 'outside_other_browser', 'it is written down')
         self.key, self.row = mine, None         # no browser is known: after a stop, or before the link was opened
         with mock.patch.object(block, 'refused'), self.assertRaises(erp.Page):
             self.come()
@@ -111,6 +112,15 @@ class AtTheErp(erp.Case):
         with self.assertRaises(fake.AuthenticationError):
             self.sign(self.key)
         self.assertEqual(fake.session.user, 'Guest')
+
+    def test_only_the_link_this_browser_came_with_is_used_up(self):
+        cleared = lambda: any(call.args[2] == {'link': None, 'link_until': 0} for call in fake.db.set_value.call_args_list if len(call.args) > 2)
+        self.wait({'case': CASE, 'ends': self.now + 1000, 'place': 'laptop'})
+        with mock.patch.object(browser_key, '_row', side_effect=lambda *_a, lock=False: {**self.row, 'link': 'a newer one' if lock else 'x'}):
+            self.sign(self.key)
+        self.assertFalse(cleared())
+        self.come()
+        self.assertTrue(cleared())
 
     def test_one_who_was_stopped_while_the_page_waited(self):
         self.wait({'case': CASE, 'ends': self.now + 1000, 'place': 'laptop'})

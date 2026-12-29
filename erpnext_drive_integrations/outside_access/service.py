@@ -359,10 +359,10 @@ def _again(user):
     _let_in(user, _next(user))
 
 
-def _let_in(user, one):
+def _let_in(user, one, link=True):
     """The sign-in service gets this access. An access that joins the one before keeps the passkey (its `admit` sees to that). But after a
     stop the old passkey never works again: it goes first, once, and only then the next access exists there. Whoever has none gets a link by
-    itself (`invite`)."""
+    itself (`invite`), but not with `link` False: a difference found by the hourly look is told, and no link goes out for it."""
     rows = _rows(user)
     stopped = [row for row in rows if not row['key_ended'] and row['parent'] != one['case'] and _ran_and_was_stopped(row['parent'])]
     before = None if stopped else _held(user)
@@ -372,7 +372,7 @@ def _let_in(user, one):
     _signin().admit(user, one['starts'], one['ends'], one['case'])
     for row in stopped:
         frappe.db.set_value(rules.PERSON, row['name'], 'key_ended', 1, update_modified=False)
-    if before != (one['starts'], one['ends']) and not (_signin().state(user) or {}).get('has_key'):
+    if link and before != (one['starts'], one['ends']) and not (_signin().state(user) or {}).get('has_key'):
         for row in rows:
             if row['parent'] == one['case']:
                 frappe.db.set_value(rules.PERSON, row['name'], 'invited', 0, update_modified=False)
@@ -424,6 +424,8 @@ def tick():
     if not frappe.db.table_exists(rules.CASE):
         return
     now = readers.clock()
+    # A mail that Frappe gave up (one that still waits must keep its text, or it could not be sent).
+    frappe.db.sql("UPDATE `tabEmail Queue` SET `message`='' WHERE `reference_doctype`=%s AND `status`='Error' AND `message`<>''", (rules.CASE,))
     for name in frappe.get_all(rules.CASE, filters={'state': rules.APPROVED, 'ends': ['<=', now]}, pluck='name'):
         close(frappe.get_doc(rules.CASE, name, for_update=True), rules.ENDED)
         frappe.db.commit()
@@ -457,6 +459,7 @@ def invite(doc):
             frappe.db.rollback()
             # The mail queue may have committed the mark on its way: taken off by name, or nobody would send the link again.
             frappe.db.set_value(rules.PERSON, row.name, 'invited', 0, update_modified=False)
+            _empty_mails(doc.name)
             frappe.db.commit()
             frappe.log_error(title='P409: a link for an outside reader was not sent', message='The next minute tries again.')
 
@@ -467,15 +470,23 @@ def invite_again(name, person):
     doc = _case(name, rules.APPROVED)
     if not any(_same(row.user, person) for row in doc.people):
         _refuse('outside_closed')
+    from erpnext_drive_integrations.portal import sso
     address = str(person).lower()
+    # First what is ours, and kept whatever fails after it: the laptop may be in the wrong hands now.
+    browser_key.forget(address)
+    sso.end_sessions(address)
+    frappe.db.commit()
     try:
         _signin().invite(address, new_key=True)         # the old passkey and its sessions go; the link it makes is given to nobody
+        link = browser_key.new_link(address, _link_until(doc))
+        _mail(doc, address, link)
     except Exception:  # noqa: BLE001
-        frappe.log_error(title='P409: no new link for an outside reader', message='The sign-in service did not make one.')
+        frappe.db.rollback()
+        browser_key.forget(address)             # a mail queue commits on its way: a link nobody got does not count either
+        _empty_mails(doc.name)
+        frappe.db.commit()
+        frappe.log_error(title='P409: no new link for an outside reader', message='The old browser is out. The sign-in service or the mail server did not answer.')
         _refuse('signin_service_unavailable')
-    from erpnext_drive_integrations.portal import sso
-    sso.end_sessions(address)
-    _mail(doc, address, browser_key.new_link(address, _link_until(doc)))
 
 
 def _link_until(doc):
@@ -488,7 +499,14 @@ def _mail(doc, user, link):
     values = {'company': company, 'first': _shown(doc.first_day), 'last': _shown(doc.last_day), 'until': _shown(_day_of(until - 1))}
     said = html.escape(texts.text('mail', **values))
     button = f'<p><a href="{html.escape(link, quote=True)}">{html.escape(texts.TEXTS["mail_button"])}</a></p>'
-    frappe.sendmail(recipients=[user], subject=texts.text('mail_subject', company=company), message=f'<p>{said}</p>{button}<p>{html.escape(texts.text("mail_mac"))}</p>', delayed=False)
+    frappe.sendmail(recipients=[user], subject=texts.text('mail_subject', company=company), message=f'<p>{said}</p>{button}<p>{html.escape(texts.text("mail_mac"))}</p>', delayed=False,
+                    reference_doctype=rules.CASE, reference_name=doc.name, redact_message_after_send=True)
+
+
+def _empty_mails(name):
+    """Whoever reads the mail queue could be the first browser. Frappe empties a mail that was sent; one that was not is emptied here, and never sent later: its
+    link counts for nothing any more."""
+    frappe.db.sql("UPDATE `tabEmail Queue` SET `message`='', `status`='Error' WHERE `reference_doctype`=%s AND `reference_name`=%s AND `status`<>'Sent'", (rules.CASE, name))
 
 
 def _day_of(seconds):
@@ -504,6 +522,7 @@ def compare():
     known = readers.everybody()
     if not known:
         return
+    changed = []
     for user in known:
         try:
             holds = _signin().state(user)
@@ -513,10 +532,15 @@ def compare():
                     _signin().dismiss(user)
                 continue
             if not holds or not holds.get('active') or (holds.get('starts'), holds.get('ends')) != (one['starts'], one['ends']):
-                _let_in(user, one)
+                _let_in(user, one, link=False)
                 frappe.db.commit()
+                changed.append(user)
         except Exception:  # noqa: BLE001 - the next person is still compared
             frappe.log_error(title='P409: the sign-in service could not be compared with the outside accesses')
+    if changed:
+        from erpnext_drive_integrations.custom_hr import app_settings
+        app_settings.alert(key='outside-signin-changed', title='People from outside: the sign-in service had other days', severity='warning',
+                           detail=f'{len(changed)} put right from the record. Who can no longer sign in needs a new link from an administrator.')
     try:
         _signin().tidy()
     except Exception:  # noqa: BLE001

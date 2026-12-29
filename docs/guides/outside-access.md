@@ -98,7 +98,10 @@ Project-wise Stock among them. None was proven to keep to the projects in every 
 - **Every sign-in** waits without a session until the browser has signed its one challenge. If it does not, the sign-in is dropped, here and at the sign-in service.
 - **Every call that reads** is signed: the call, its body, the moment and a word that is used once. A copied call, or a copied cookie in another browser, opens nothing.
 - **A wrong clock keeps nobody out:** the page takes the time from the server.
-- **A new link** ends the old browser's key and its sessions at once. **After a stop** no browser counts. An access that joins the one before keeps the browser with the passkey.
+- **The link leaves the mail queue** when the mail is sent, and also when it could not be sent. While a mail still waits there, whoever may read Frappe's Email Queue can read it.
+- **A new link** ends the old browser's key and its sessions at once, also when the sign-in service or the mail server does not answer then. **After a stop** no browser counts. An access that joins the one before keeps the browser with the passkey.
+- **The hourly look** at the sign-in service puts a difference right and tells the administrators. It sends no link.
+- **A refused signature** stands in `Outside Access Event`, once an hour for each sign-in.
 - **Signing out** empties the browser's storage for everybody else, but not on this laptop: the key lies there, and without it every sign-out would need a new link.
 - **On a Mac, Chrome** is named on the page (owner's side, 29 December 2026): Safari deletes what a page has stored after seven days without a visit. The tie is not
   loosened for Safari; who used it and stayed away for a week needs a new link.
@@ -107,6 +110,7 @@ Project-wise Stock among them. None was proven to keep to the projects in every 
 
 - Whoever reads the mail and opens its link before the person does is the first browser. The person then sees that theirs is refused, and asks.
 - Somebody who controls that very laptop, or a program on it, can use the key there while they do. They cannot take it away.
+- Two people who open their links in the same browser share its key. Each still needs the own passkey.
 - A copy of the whole laptop's disk can carry the browser's data with it, unless the disk or the browser protects it.
 
 **What stays possible, and is accepted by the plan:** a page that is shown has reached the browser. It can be photographed or copied by hand. The mail

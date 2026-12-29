@@ -26,11 +26,7 @@ def _open():
     return mine, [row.project for row in doc.projects], doc.kinds.split()
 
 
-def _note(mine, act, about=None, record=None, rows=None, code=None):
-    doc = frappe.get_doc({'doctype': rules.EVENT, 'user': mine['user'], 'access': mine['case'], 'act': act, 'about': about and str(about)[:140],
-                          'record': record and str(record)[:140], 'rows': rows, 'code': code, 'at': readers.clock()})
-    doc.flags.outside_access = True
-    doc.insert(ignore_permissions=True)
+_note = guards.note
 
 
 def _answer(mine, work, about=None, record=None, **values):

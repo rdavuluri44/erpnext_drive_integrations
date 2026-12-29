@@ -174,6 +174,9 @@ def prove(challenge=None, signature=None, **_):
     row = _row({'user': kept['email']})
     if not row or not row['browser_key'] or not fits(row['browser_key'], signature, message('signin', challenge)):
         browser_block.refused(kept, 'outside_other_browser')
+        mine = readers.reader(kept['email'])
+        if mine:
+            guards.refused(mine, 'signin:' + _hash(kept['email'])[:16], 'sign-in', 'outside_other_browser')
         frappe.local.response['code'] = 'outside_other_browser'
         browser_block.answer(browser_block.page_of(texts.text('outside_other_browser')), 403)
     frappe.flags.cloud_reset_local_browser = kept['reset']
@@ -182,7 +185,7 @@ def prove(challenge=None, signature=None, **_):
     sso.complete_signin(kept['email'], kept['info'], kept['claims'], '/', kept['way'])
     with sso.registry() as db:
         db.execute('UPDATE sessions SET bound=? WHERE site=? AND hash=?', (_hash(row['browser_key']), frappe.local.site, sso.digest(frappe.session.sid)))
-    if row['link']:
+    if row['link'] and (_row({'user': kept['email']}, lock=True) or {}).get('link') == row['link']:       # not one that was made meanwhile
         frappe.db.set_value(rules.BROWSER, row['name'], {'link': None, 'link_until': 0}, update_modified=False)      # the mail's link has done its work
 
 

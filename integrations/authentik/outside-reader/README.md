@@ -32,7 +32,7 @@ of `gate_addresses` it is `office`, else `laptop`. That is the gate, not yet the
 - **Elsewhere** only the laptop's own passkey counts. A session opens the ERP only at the place where it was made.
 - **The holder.** The phone's passkey hangs on a second account, `<address> - office`: switched off, no mail address, in no group, in the folder `outside-readers/phones`. Nobody signs in as it;
   the login is always the person's one account. It is needed because a phone replaces a passkey by a new one of the same account, so with one Apple account the laptop's would be gone.
-  Never switch it on. `invite` makes it; `dismiss`, a new link, taking the place away, the end of the period, `tidy` and the way back delete it.
+  Never switch it on: every application refuses it then, and `tidy` deletes it within the hour. `invite` makes it; `dismiss`, a new link, taking the place away, the end of the period, `tidy` and the way back delete it.
 
 ## What the mark of a passkey proves
 
@@ -102,7 +102,7 @@ Run `check` again after every change of a flow, an application or authentik's ve
 | (`admit`) | the key stays when the new period joins the old one without a gap and nothing stopped it (`dismiss`, `tidy`); otherwise it is gone and a new link is needed |
 | `ended`, `has_key` | the period is over; there is a key, and the ERP did not say `again` (a new yes of an administrator) |
 | `ways`, `code` | not one of the three choices of places; an invitation for our computers without the hash of a code |
-| `staff`, `no_period` | `tidy`: one of the staff now, taken out; in the group by hand, taken out |
+| `staff`, `no_period`, `holder_on` | `tidy`: one of the staff now, taken out; in the group by hand, taken out; a holder that somebody switched on, deleted |
 
 ## What a person reads
 

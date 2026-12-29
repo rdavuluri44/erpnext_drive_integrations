@@ -442,6 +442,7 @@ def refuse_application(request, message):
     except Exception:
         event = None
     here, mark = made_here(event), None
+    here = here or "unformat_outside_holder" in (getattr(user, "attributes", None) or {})       # nobody signs in as a holder
     try:
         mark = outside(user)
         ours = bool(mark) or here or user.groups.filter(name=SETTINGS["group"]).exists() and not staff(user)
@@ -455,7 +456,7 @@ def refuse_application(request, message):
         state = state_of(mark, now) if mark else "ended"
         if state != "runs":
             code = "outside_not_yet" if state == "not_yet" else "outside_ended"
-        elif here and young(event, now) and place_of(event) in ways_of(mark) and through_a_gate(http) == (place_of(event) == "office"):
+        elif made_here(event) and young(event, now) and place_of(event) in ways_of(mark) and through_a_gate(http) == (place_of(event) == "office"):
             params = request.context.get("goauthentik.io/providers/oauth2/params")
             if getattr(params, "client_id", None) in SETTINGS["erp_clients"]:
                 return False
@@ -666,8 +667,14 @@ def tidy(call=None, caller=None):
                 if str(device.pk) != mark.get("phone") and (mark.get("phone") or not code_lives(mark)):
                     device.delete()
     for one in list(User.objects.filter(path="outside-readers/phones")):
-        if not person_of(one):
-            one.delete()                   # nobody's any more
+        owner = person_of(one)
+        if owner is None or one.is_active:
+            one.delete()                   # nobody's any more; or somebody switched it on, and nobody signs in as it
+            if owner is not None:
+                mark = owner.attributes[ATTRIBUTE]
+                owner.attributes = {**owner.attributes, ATTRIBUTE: {**mark, "holder": None, "phone": None}}
+                owner.save(update_fields=["attributes"])
+                note(None, owner, result="refused", where="tidy", code="holder_on", account=owner.pk)
     return None, None
 
 

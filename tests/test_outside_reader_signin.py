@@ -632,6 +632,18 @@ class OurComputers(Authentik):
         self.assertEqual(self.ours(self.CODE), (None, 'outside_code_over'))
         self.assertFalse(self.t.Device_)
 
+    def test_a_holder_that_somebody_switched_on_opens_nothing_and_goes(self):
+        meena = self.both()
+        self.assertIsNone(self.ours(self.CODE)[1])
+        holder = self.t.User.get(pk=self.mark()['holder'])
+        holder.is_active = True
+        event = types.SimpleNamespace(action='login', context={'http_request': {'path': '/api/v3/flows/executor/ordinary/'}}, created=None, user=holder)
+        for client in ('erp', 'mail'):
+            self.assertEqual(self.opens(event, client, app=False), (False, 'outside_ended'))
+        self.ask('tidy')
+        self.assertFalse(self.t.User.filter(pk=holder.pk))
+        self.assertEqual((self.mark(meena)['holder'], self.mark(meena)['phone']), (None, None), 'a new sign-in with a phone can be made')
+
     def test_a_place_that_is_not_given_is_closed(self):
         self.both(('office',))
         self.assertFalse(self.t.Link, 'no link for a laptop')
