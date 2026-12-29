@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_mail_sending as sendings  # noqa: E402
 
 from erpnext_drive_integrations import file_links as module  # noqa: E402
-from erpnext_drive_integrations.file_links import cards, inside, kinds, mail_sending_rules as mails, pictures, service, who_opens  # noqa: E402
+from erpnext_drive_integrations.file_links import cards, kinds, mail_sending_rules as mails, pictures, service, who_opens  # noqa: E402
 
 base, fake, links = sendings.base, sendings.fake, sendings.links
 ME, OTHER, PDF = sendings.ME, sendings.OTHER, b'%PDF-1.7 the offer'
