@@ -69,6 +69,7 @@ PERSONAL_USER = 'tcpersonal'
 SCRATCH = '__i3_scratch'    # sway's scratchpad, where a hidden Web window waits
 IPC_MAGIC = b'i3-ipc'
 RUN_COMMAND, GET_WORKSPACES, SUBSCRIBE, GET_OUTPUTS, GET_TREE = 0, 1, 2, 3, 4
+GET_BINDING_STATE = 12          # i3 IPC: sway's key mode now ({"name": ...})
 BINDING_EVENT = 0x80000005     # i3 IPC: a key binding ran (sway reports "nop" ones too)
 BOX_KEYS_TRIES, BOX_KEYS_RETRY_SECONDS = 4, 0.5     # 28 December 2026 (tcbox.py): ending the box's key mode
 # The Desk bar's height in the screen's pixels (CSS pixels times the page's devicePixelRatio), as the Desk reports it
@@ -390,6 +391,7 @@ class Sway(Compositor):
         self.box_serial = 0             # 28 December 2026 (tcbox.py): the latest box's key timer
         self.box_keys_off = False       # its keys are off now (sway in tcbox.MODE)
         self.box_then = 'default'       # 29 December 2026: the mode after it (tcbox.DEAF_MODE while the Desk is deaf)
+        self.box_mode_now = 'default'   # the mode sway last accepted from here (None: not known)
         self.on_web_back = None         # Ctrl+` in that mode (thinclient-web-ctl shows the Web window)
         # P257: the tab strip and the site each Web window belongs to. Until a strip window is there, every Web window
         # is placed as one (P231's behaviour).
@@ -859,11 +861,13 @@ class Sway(Compositor):
             self.box_serial = self.box_serial + 1
             serial = self.box_serial
             self.box_keys_off = True
-        try:
-            self._box_mode(tcbox.MODE)
-        except (IpcError, OSError):
-            self.box_keys_off = False
-            return False
+            try:
+                self._box_mode(tcbox.MODE)
+            except (IpcError, OSError):
+                self.box_keys_off = False
+                self.box_mode_now = None
+                return False
+            self.box_mode_now = tcbox.MODE
         self.later(keys_off_seconds, lambda: self._box_keys_on(serial))
         self.show_desk()
         return True
@@ -879,14 +883,20 @@ class Sway(Compositor):
                 ipc.close()
 
     def _box_keys_on(self, serial, tries=BOX_KEYS_TRIES):
-        if serial != self.box_serial:
-            return                      # a newer box: its own timer ends the mode
-        try:
-            self._box_mode(self.box_then)
+        # under the lock, so a deaf() at the same moment sees either the keys still off (it only notes) or the mode
+        # sway accepted here (review of 29 December 2026)
+        with self.lock:
+            if serial != self.box_serial:
+                return                      # a newer box: its own timer ends the mode
+            try:
+                self._box_mode(self.box_then)
+            except (IpcError, OSError):
+                self.box_mode_now = None
+                if tries > 1:               # sway did not answer: again shortly (no sway at all: the kiosk is starting)
+                    self.later(BOX_KEYS_RETRY_SECONDS, lambda: self._box_keys_on(serial, tries - 1))
+                return
+            self.box_mode_now = self.box_then
             self.box_keys_off = False
-        except (IpcError, OSError):
-            if tries > 1:               # sway did not answer: again shortly (no sway at all: the kiosk is starting)
-                self.later(BOX_KEYS_RETRY_SECONDS, lambda: self._box_keys_on(serial, tries - 1))
 
     def box_keys_reset(self):
         """The watch (re)connected: the keys that answer a box work (sway's default mode), unless the screen is locked
@@ -895,30 +905,47 @@ class Sway(Compositor):
             self.box_serial = self.box_serial + 1     # a timer still waiting changes nothing more
             self.box_keys_off = False
             self.box_then = 'default'
+            try:
+                self._box_mode('default')
+            except (IpcError, OSError):
+                self.box_mode_now = None
+                return
+            self.box_mode_now = 'default'
+
+    def _sway_mode(self):
+        """sway's key mode now, as it says, or the one it last accepted from here (None: not known)."""
         try:
-            self._box_mode('default')
-        except (IpcError, OSError):
-            pass
+            name = self._query(GET_BINDING_STATE).get('name')
+        except (IpcError, OSError, LookupError, TypeError, ValueError, AttributeError):
+            return self.box_mode_now
+        return name if isinstance(name, str) else self.box_mode_now
 
     def deaf(self, on):
         """29 December 2026 (tcbox.py): while a Desk that does not answer is in front, sway takes Ctrl+` (its mode
-        tcbox.DEAF_MODE, in which only that key is bound; the watch hears it and calls on_web_back), so the way back to
-        the Browser never runs through the Desk's page. Off: the default mode. While the keys are off for a box, the mode
-        is only noted (the timer sets it); only a change is sent; never while locked (command() leaves "mode" out)."""
+        tcbox.DEAF_MODE; the watch hears it and calls on_web_back), so the way back to the Browser never runs through
+        the Desk's page. Off: the default mode. Called at every round of thinclient-web-ctl's tick, so a failed change is
+        tried again. While the keys are off for a box, the mode is only noted (the timer sets it, under the same lock);
+        while locked nothing is sent (the lock owns sway's mode) and the mode is not known afterwards; otherwise sway's
+        own mode is compared, so a lock that came and went between two rounds, or an "off" sway refused, is put right.
+        Only a change is sent."""
         mode = tcbox.DEAF_MODE if on else 'default'
         with self.lock:
-            if self.box_then == mode:
-                return False
             self.box_then = mode
             if self.box_keys_off:
                 return True
-        try:
-            self._box_mode(mode)
-        except (IpcError, OSError):
-            with self.lock:
-                self.box_then = 'default' if on else self.box_then
-            return False
-        return True
+            if self.locked() is not None:
+                self.box_mode_now = None
+                return False
+            if self._sway_mode() == mode:
+                self.box_mode_now = mode
+                return False
+            try:
+                self._box_mode(mode)
+            except (IpcError, OSError):
+                self.box_mode_now = None
+                return False
+            self.box_mode_now = mode
+            return True
 
     def show_web(self, top=None):
         top = clamp_top(top)

@@ -665,6 +665,7 @@ class Ctl:
             self.window.over_end('wipe', refocus=False)     # no popup over a Web window that is gone
             self.over_layer.stop()
             self.mark_sync()            # no Web browser: the name's drawing program ends with it
+            self._deaf_sync()           # no Web window: no way back to it (tcbox.py)
 
     def rotate_token(self, path=None):
         """A new token for the Desk at every kiosk start (only the kiosk user can read it; the kiosk's extension gives it
@@ -968,6 +969,7 @@ class Ctl:
             self.window.show_web(top)
             self.mark_top = self.web_area_top()
             self.mark_sync()            # the name over the Web window, as it comes to the front
+            self._deaf_sync()           # the Web window in front: sway's default mode (tcbox.py)
             self.over_layer.start()     # ready ahead, so a Desk popup over the Web window does not wait for it
             return {'open': True}
 
@@ -1025,8 +1027,7 @@ class Ctl:
             now = self.clock()
             if self.box_open and not self.box_raised:
                 self._box_raise()       # 28 December 2026 (tcbox.py): after the unlock, the question or the quiet time
-            if self.box_open:
-                self._deaf_sync()       # 29 December 2026: Ctrl+` taken by sway again after the unlock or Guest
+            self._deaf_sync()           # 29 December 2026: sway's mode put right at every round (tcbox.py)
             if not self.web_on_screen():
                 self.window.over_end('no web window', refocus=False)
             if self.browser and not self.system.unit_active():
@@ -1163,8 +1164,8 @@ class Ctl:
         with self.lock:
             box = self.box_open
             if not (box and box['kind'] == 'other' and self.browser and not self.web_on_screen()
-                    and not self.mark_locked()):
-                self._deaf_sync()
+                    and not self.mark_locked() and self.window.desk_in_front()):
+                self._deaf_sync()       # e.g. Guest in front: the Work Browser never comes over it
                 return False
             try:
                 self.window.show_web()

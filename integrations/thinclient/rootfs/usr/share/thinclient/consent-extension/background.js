@@ -45,11 +45,13 @@ function boxPlace(sender) {
   if (sender.frameId && originOf(sender.url) !== top) return 'embedded';
   return deskOrigin && top === deskOrigin ? 'desk' : 'local';
 }
-// a box still open is told again: when the helper is back, and when a support question or view ended
+// a box still open is told again: when the helper is back, and when a support question or view ended; with none open,
+// "closed" is told (one sent while the helper was away was lost: review of 29 December 2026)
 function boxAgain() {
   const first = boxFrames.values().next();
   if (!first.done) boxTell(true, first.value);
   else if (netTold) boxTell(true, netTold.mark);
+  else boxTell(false);
 }
 chrome.runtime.onConnect.addListener((line) => {
   if (line.name !== 'thinclient-box' || !line.sender || line.sender.id !== chrome.runtime.id) return;

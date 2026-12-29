@@ -1736,7 +1736,12 @@ while the Web window is in front:
   Ctrl+\` bound, as `nop thinclient-web-back`, plus Alt+F4 and Ctrl+N as everywhere) while such a Desk is in front and
   the Web window is open, and back to the default mode otherwise; `tcwindow.Sway.deaf` sends only a change, and only
   notes it while a box's keys are off (the timer sets it). The window watch subscribes to sway's `binding` events too
-  and calls `web_back`, which shows the Web window.
+  and calls `web_back`, which shows the Web window (only while the Desk is in front: never over Guest). The deaf mode
+  never stays on over a healthy Desk (review of 29 December 2026): `deaf` notes a mode only after sway accepted it and
+  compares sway's own mode (`GET_BINDING_STATE`) before sending, under the same lock as the key timer; `tick` calls
+  `_deaf_sync` at every round (so a refused "off", or a lock that came and went between two rounds, is put right),
+  as do `wipe` and `show`; while locked nothing is sent and the mode counts as not known. The extension tells
+  "closed" again when its helper comes back and nothing is open (one sent while it was away was lost).
 - Tests: `tests/test_thinclient_box.py`.
 
 **Not covered.** A box from a sandboxed frame without `allow-modals` is not shown by Chromium; the Desk comes forward

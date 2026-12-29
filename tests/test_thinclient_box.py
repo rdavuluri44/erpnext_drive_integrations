@@ -175,6 +175,47 @@ class SwaySide(unittest.TestCase):
         self.assertEqual(self.fake.commands()[-1], 'mode default')
         self.assertTrue(self.sway.deaf(True))
 
+    def test_an_off_that_sway_refused_is_put_right_at_the_next_round(self):
+        self.assertTrue(self.sway.deaf(True))
+
+        def refuse(text):
+            raise tcwindow.IpcError('sway refused: x')
+        with mock.patch.object(self.sway, 'command', refuse):
+            self.assertFalse(self.sway.deaf(False))
+        self.assertIsNone(self.sway.box_mode_now, 'not known: never noted as done')
+        self.fake.answers[tcwindow.GET_BINDING_STATE] = {'name': tcbox.DEAF_MODE}    # sway is still deaf
+        self.assertTrue(self.sway.deaf(False))                        # the next round of tick
+        self.assertEqual(self.fake.commands()[-1], 'mode default')
+
+    def test_closed_while_the_timer_sends_the_deaf_mode(self):
+        import threading
+        self.sway.box_front(tcbox.LEAVE_KEYS_OFF_SECONDS)
+        self.sway.deaf(True)                                          # noted: the keys are off
+        real, other = self.sway.command, []
+
+        def command(text):
+            if text == 'mode ' + tcbox.DEAF_MODE and not other:
+                other.append(threading.Thread(target=lambda: self.sway.deaf(False)))
+                other[0].start()                                      # "closed" while the timer sends
+            return real(text)
+        self.fake.answers[tcwindow.GET_BINDING_STATE] = {'name': tcbox.DEAF_MODE}
+        with mock.patch.object(self.sway, 'command', command):
+            self.later[0][1]()
+            other[0].join(5)
+        self.assertEqual(self.fake.commands()[-2:], ['mode ' + tcbox.DEAF_MODE, 'mode default'])
+        self.assertEqual(self.sway.box_mode_now, 'default')
+
+    def test_a_short_lock_between_two_rounds_is_put_right(self):
+        self.sway.deaf(True)
+        self.fake.answers[tcwindow.GET_BINDING_STATE] = {'name': 'default'}     # the unlock's "mode default"
+        self.assertTrue(self.sway.deaf(True))
+        self.assertEqual(self.fake.commands()[-1], 'mode ' + tcbox.DEAF_MODE)
+        with mock.patch.object(self.sway, 'locked', lambda: 123):
+            n = len(self.fake.commands())
+            self.assertFalse(self.sway.deaf(True), 'locked: the lock owns the mode')
+            self.assertEqual(len(self.fake.commands()), n)
+        self.assertIsNone(self.sway.box_mode_now)
+
     def test_ctrl_backtick_in_the_deaf_mode_reaches_web_ctl(self):
         heard = []
         self.sway.on_web_back = lambda: heard.append(1)
@@ -389,6 +430,25 @@ class WebCtlBox(unittest.TestCase):
         self.box({'open': True, 'kind': 'other'})                       # raised: the Desk in front
         self.locked = True
         self.assertFalse(self.ctl.web_back(), 'never over the lock')
+
+    def test_ctrl_backtick_by_sway_never_brings_the_browser_over_guest(self):
+        self.ctl.show()
+        self.box({'open': True, 'kind': 'other'})
+        self.window.desk_front = False                                  # Guest came to the front meanwhile
+        self.assertFalse(self.ctl.web_back())
+        self.assertEqual(self.window.front, 'desk')
+
+    def test_tick_wipe_and_show_put_the_mode_right(self):
+        self.ctl.show()
+        n = len(self.window.deafs)
+        self.ctl.tick()
+        self.assertEqual(len(self.window.deafs), n + 1, 'every round, also with no box open')
+        self.ctl.show()
+        self.assertEqual(self.window.deafs[-1], False)
+        self.box({'open': True, 'kind': 'other'})
+        self.assertEqual(self.window.deafs[-1], True)
+        self.ctl.wipe()
+        self.assertEqual(self.window.deafs[-1], False, 'no Web window: no way back to it')
 
     def test_every_box_told_says_whether_the_browser_was_in_front(self):
         self.box({'open': True, 'kind': 'alert', 'place': 'local'})
@@ -737,11 +797,13 @@ const fs = require('fs'), vm = require('vm');
 const [script, stepsJson] = process.argv.slice(1);
 const steps = JSON.parse(stepsJson);
 const native = [], asked = [];
-let now = 0, round = null, frames = {1: []};
+let now = 0, round = null, frames = {1: []}, gone_ = null;
+const reconnects = [];
 const waiting = new Map(), answering = new Set(), gone = new Set();
 const ev = () => ({addListener: () => {}});
 const chrome = {
-  runtime: {connectNative: () => ({onMessage: ev(), onDisconnect: ev(), postMessage: (m) => native.push(m)}),
+  runtime: {connectNative: () => ({onMessage: ev(), onDisconnect: {addListener: (f) => { gone_ = f; }},
+                                   postMessage: (m) => native.push(m)}),
             onMessage: ev(), onConnect: ev(), getURL: (x) => x, id: 'x', lastError: undefined},
   tabs: {query: (q, cb) => { const all = Object.keys(frames).map((id) => ({id: Number(id), url: 'https://desk.example.com/'}));
                              return cb ? cb(all) : Promise.resolve(all); },
@@ -761,19 +823,22 @@ const chrome = {
 const fetch = () => Promise.resolve({json: () => ({desk: 'https://desk.example.com/'})});
 const performance = {now: () => now};
 vm.runInNewContext(fs.readFileSync(script, 'utf-8'),
-  {chrome, fetch, URL, performance, setTimeout: () => 0, setInterval: (f, ms) => { if (ms === 2000) round = f; return 0; },
+  {chrome, fetch, URL, performance, setTimeout: (f, ms) => { if (ms === 5000) reconnects.push(f); return 0; }, setInterval: (f, ms) => { if (ms === 2000) round = f; return 0; },
    Map, Set, Date, console, Number, Array, JSON, Object, Math, Promise});
 const flush = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
 const show = (list) => { frames = {1: list.map(([documentId, frameId, url]) => ({documentId, frameId, url}))}; };
 const live = (id) => { answering.add(id); const w = waiting.get(id); if (w) { waiting.delete(id); w.ok({alive: true}); } };
 const deaf = (id) => { answering.delete(id); };
+const drop = () => gone_();                  // the helper went away
+const again = () => reconnects.shift()();   // and came back
 const leave = (id) => { gone.add(id); const w = waiting.get(id); if (w) { waiting.delete(id); w.no(new Error('gone')); } };
 (async () => {
   await flush();
+  native.splice(0);                          // the helper's first line at the start ("closed": nothing open)
   const out = [];
   for (const s of steps) {
     if (s.startsWith('at ')) { now = Number(s.slice(3)); round(); await flush(); out.push(native.filter((m) => m.type === 'box').length); continue; }
-    vm.runInNewContext(s, {show, live, deaf, leave});
+    vm.runInNewContext(s, {show, live, deaf, leave, drop, again});
     await flush();
   }
   console.log(JSON.stringify({box: native.filter((m) => m.type === 'box'), asked, counts: out,
@@ -834,6 +899,11 @@ class Net(unittest.TestCase):
                            'at 4000', 'at 6000', 'at 8000')
         self.assertEqual(out['notes'], [{'type': 'box-note', 'note': 'no-script'}])
         self.assertEqual(out['box'], [])
+
+    def test_a_closed_lost_without_the_helper_is_told_when_it_is_back(self):
+        out = self.run_net(self.FRAMES, "['top','f1','f2','f3','f4','f5'].forEach(live)", 'at 0', "deaf('f5')",
+                           'at 2000', 'at 8000', 'drop()', "live('f5')", 'at 10000', 'again()')
+        self.assertEqual([b['open'] for b in out['box']], [True, False], '"closed" told again once the helper is back')
 
     def test_a_frame_that_went_is_no_box(self):
         out = self.run_net(self.FRAMES, "['top','f1','f2','f3','f4','f5'].forEach(live)", 'at 0', "deaf('top')",
