@@ -8,7 +8,7 @@ import html
 
 import frappe
 
-from erpnext_drive_integrations.outside_access import guards, readers, rules, texts
+from erpnext_drive_integrations.outside_access import browser_key, guards, readers, rules, texts
 
 Refused = rules.Refused
 
@@ -345,6 +345,7 @@ def follow(name):
                 user.flags.outside_access = True
                 user.save(ignore_permissions=True)
             _signin().dismiss(row.user)
+            browser_key.forget(row.user)
             frappe.db.set_value(rules.PERSON, row.name, 'key_ended', 1, update_modified=False)
         except Exception:  # noqa: BLE001 - one person's failure keeps nobody else's access open
             whole = False
@@ -369,6 +370,7 @@ def _let_in(user, one):
     before = None if stopped else _held(user)
     if stopped:
         _signin().dismiss(user)
+        browser_key.forget(user)
     _signin().admit(user, one['starts'], one['ends'], one['case'])
     for row in stopped:
         frappe.db.set_value(rules.PERSON, row['name'], 'key_ended', 1, update_modified=False)
@@ -411,6 +413,7 @@ def release(person):
     for row in rows:
         frappe.db.set_value(rules.PERSON, row['name'], {'released': 1, 'released_by': user}, update_modified=False)
     readers.forget()
+    browser_key.forget(address)
     if frappe.db.exists('User', address):
         frappe.db.delete('Has Role', {'parent': address, 'parenttype': 'User', 'role': rules.ROLE})
         frappe.clear_cache(user=address)
@@ -448,7 +451,8 @@ def invite(doc):
         try:
             if _held(row.user) != (int(doc.starts), int(doc.ends)):
                 continue        # the sign-in service does not have this access yet: asked again in a minute
-            link = None if _signin().state(row.user).get('has_key') else _signin().invite(row.user)
+            # Ours, not the sign-in service's: that one is made when the first browser has shown its key (browser_key.start).
+            link = None if _signin().state(row.user).get('has_key') else browser_key.new_link(row.user, _link_until(doc))
             frappe.db.set_value(rules.PERSON, row.name, 'invited', 1, update_modified=False)       # undone below when the mail fails
             if link:
                 _mail(doc, row.user, link)
@@ -471,18 +475,22 @@ def invite_again(name, person):
         _refuse('not_open_yet')
     address = str(person).lower()
     try:
-        link = _signin().invite(address, new_key=True)
+        _signin().invite(address, new_key=True)         # the old passkey and its sessions go; the link it makes is given to nobody
     except Exception:  # noqa: BLE001
         frappe.log_error(title='P409: no new link for an outside reader', message='The sign-in service did not make one.')
         _refuse('signin_service_unavailable')
     from erpnext_drive_integrations.portal import sso
     sso.end_sessions(address)
-    _mail(doc, address, link)
+    _mail(doc, address, browser_key.new_link(address, _link_until(doc)))
+
+
+def _link_until(doc):
+    return min(readers.clock() + 7 * 86400, int(doc.ends))
 
 
 def _mail(doc, user, link):
     company = frappe.db.get_value('Department', doc.department, 'company') or frappe.defaults.get_global_default('company')
-    until = min(readers.clock() + 7 * 86400, int(doc.ends))
+    until = _link_until(doc)
     values = {'company': company, 'first': _shown(doc.first_day), 'last': _shown(doc.last_day), 'until': _shown(_day_of(until - 1))}
     said = html.escape(texts.text('mail', **values))
     button = f'<p><a href="{html.escape(link, quote=True)}">{html.escape(texts.TEXTS["mail_button"])}</a></p>'

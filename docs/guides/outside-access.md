@@ -18,7 +18,8 @@ Accounts confirms, an administrator approves once for both. Each gets a link of 
    settings change. A no is said on the computer.
    If the sign-in service
    fails for one of the people, nobody is let in.
-4. **Each person** gets a link by mail that works once, makes a passkey on their own laptop, and signs in with the browser.
+4. **Each person** gets a link by mail and opens it on their own laptop. The first browser that opens it is the only one that counts from then on (P415);
+   it makes a passkey there and signs in with it. Another laptop or browser, or cleared data: an administrator's yes and a new link.
 5. **Reading.** Lists, one record, the ledger of the project, attachments as pictures; printing and exporting up to a limit.
 6. **Three days before the end** the head hears of it. Longer needs a new request; it may begin the day after, and the first one is not cut short.
    When the new days join the old ones, the passkey stays. After a gap, each person gets a new link by itself when the first access has ended.
@@ -89,6 +90,25 @@ receipts, delivery notes, stock entries, and payments to or from customers and s
 **Every report of ERPNext, Frappe HR and Insights stays closed**, General Ledger, Trial Balance, Accounts Receivable, Accounts Payable, Gross Profit and
 Project-wise Stock among them. None was proven to keep to the projects in every line, sum and opening balance.
 
+**The one browser** (P415; owner, 29 December 2026). An Apple passkey is copied to every Apple device of its owner, so the passkey alone does not say which laptop it is.
+
+- **A second key** is made in the first browser that opens the mail's link. It cannot be read out, not by our page either. The server keeps its public half, one for each person.
+- **The link in the mail is ours.** It lives 7 days at most, never longer than the access, and is kept here as a hash only. The sign-in service's own link is made when the
+  browser has shown its key; it lives a quarter of an hour. The same browser may open the mail's link again until a passkey was made with it.
+- **Every sign-in** waits without a session until the browser has signed its one challenge. If it does not, the sign-in is dropped, here and at the sign-in service.
+- **Every call that reads** is signed: the call, its body, the moment and a word that is used once. A copied call, or a copied cookie in another browser, opens nothing.
+- **A wrong clock keeps nobody out:** the page takes the time from the server.
+- **A new link** ends the old browser's key and its sessions at once. **After a stop** no browser counts. An access that joins the one before keeps the browser with the passkey.
+- **Signing out** empties the browser's storage for everybody else, but not on this laptop: the key lies there, and without it every sign-out would need a new link.
+- **On a Mac, Chrome** is named on the page (owner's side, 29 December 2026): Safari deletes what a page has stored after seven days without a visit. The tie is not
+  loosened for Safari; who used it and stayed away for a week needs a new link.
+
+**What the one browser does not close:**
+
+- Whoever reads the mail and opens its link before the person does is the first browser. The person then sees that theirs is refused, and asks.
+- Somebody who controls that very laptop, or a program on it, can use the key there while they do. They cannot take it away.
+- A copy of the whole laptop's disk can carry the browser's data with it, unless the disk or the browser protects it.
+
 **What stays possible, and is accepted by the plan:** a page that is shown has reached the browser. It can be photographed or copied by hand. The mail
 address lies faint over every page of an attachment.
 
@@ -99,6 +119,7 @@ address lies faint over every page of an attachment.
 | What is open: kinds, fields, vouchers | `outside_access/rules.py` |
 | Who is an outside reader, and until when: `reader(user)`; the check at the sign-in: `check_signin` | `outside_access/readers.py` |
 | The door and what stands behind it; the account | `outside_access/guards.py`, loaded always (`hooks.py`), asked through `outside_access/door.py`, which keeps a fault there from stopping the company |
+| The one browser: the mail's link, every sign-in, every call | `outside_access/browser_key.py`: `start` (open, 60 an hour from one address), `hold` and `prove` (at the sign-in, from `portal/sso.py`), `signed` (asked by the door). The page behind the link: `www/outside_start`; the browser's side: `public/outside-key.js`; the session remembers its browser in `bound` |
 | Lists, one record, the ledger, attachments | `outside_access/reading.py`; pictures of pages: `outside_access/pages.py` |
 | Asking, approving, stopping, the jobs, Monday's lines | `outside_access/service.py` |
 | The calls | `outside_access/api.py`. For the outside person: `mine`, `records`, `record`, `ledger`, `attachment`, `take_out`. For the company: `ask`, `question` (the code for the key phone), `withdraw`, `stop` (also a no), `invite_again`, `release`, `cases`, `accounts` |
@@ -107,7 +128,7 @@ address lies faint over every page of an attachment.
 | Names of accounts | `custom_hr/account_names.py`; the name on the screen: `portal/web_app.py` |
 | Every installed kind tried on a site: each right on a record, the lists, a record shared with everybody, saving | `outside_access/check.py`; on a new site at every change: `tools/new_site/outside_readers.py` |
 
-**Records:** `Outside Access` (one for each team), with its people and projects; `Outside Access Event` (what was opened, printed, exported or refused). Only the server
+**Records:** `Outside Access` (one for each team), with its people and projects; `Outside Access Browser` (one for each person: the public half of the browser's key and the hash of the mail's link); `Outside Access Event` (what was opened, printed, exported or refused). Only the server
 writes them; no form, import or call changes or deletes one.
 
 **Settings** (Phone App Settings; the owner):
@@ -127,6 +148,10 @@ writes them; no form, import or call changes or deletes one.
 | `outside_closed`, `outside_read_only` | the address, call, kind or record is not open; something was to be changed |
 | `outside_not_yet`, `outside_ended`, `outside_sign_in_again` | before the first day; after the end or a stop; the hours of the sign-in are over |
 | `outside_not_known` | the record cannot be read, or the sign-in and the record do not agree |
+| `outside_link_over` | the mail's link was used, is too old, or a newer one was sent |
+| `outside_other_browser` | not the browser that opened the mail's link first, or its data was cleared |
+| `outside_time` | the signed call is older or newer than a minute; the answer carries the server's time and the page sends it once more by itself |
+| `outside_start`, `outside_continue`, `outside_use_chrome`, `outside_failed` | not refusals: the places of the words on the page behind the mail's link |
 | `outside_device` | the sign-in came from a phone, a thin client or our Windows client (`portal/sso.py`) |
 | `outside_account_fixed` | the account was to be changed into something else |
 | `too_many_rows`, `no_more_today` | the limits of a report and of a day |

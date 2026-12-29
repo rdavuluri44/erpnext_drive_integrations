@@ -335,6 +335,7 @@ def our_computers(call):
     browser = Client()
     said, _ = walk(browser, 'outside-reader-passkey', key=mac, query=f'itoken={link.pk}')
     check(who(browser) == ravi, f'the laptop, as before {told(said)}')
+    check(said.get('to', '').startswith('https://erp.example.com/api/method/') and said['to'].endswith('.start_signin'), 'and goes on to the ERP by itself')
     ours = lambda: Client(REMOTE_ADDR=GATE)
     early = ours()
     said, _ = walk(early, 'ordinary', ravi, mac)

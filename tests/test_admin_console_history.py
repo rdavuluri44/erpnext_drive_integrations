@@ -406,6 +406,7 @@ class Gaps(unittest.TestCase):
         'Archived File', 'Archive Request',  # P397: written by the archive only
         'Admin Record Line', 'Admin Record State',  # P398: the record of what administrators do, chained and sealed itself
         'Outside Access Event', 'Outside Access Person', 'Outside Access Project',  # P409: written by the server only; the first is the trail itself
+        'Outside Access Browser',  # P415: written by the server only
         'Owner Record',  # P398: one sealed text; every change of it is a line in the Activity Log
         'Help Request', 'Help Attempt',  # P347: who asked, who took it and how it ended are the record itself
         'PC Fault Report',  # P198: written by the PCs and the daily deletion only; nobody edits or deletes it on a screen

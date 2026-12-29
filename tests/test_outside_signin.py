@@ -6,6 +6,9 @@ something else than the record, or while the record cannot be read; if the brows
 made into one; if the link gets into a log or an address; or if a lost laptop gets a new link without the administrator's yes. Written with AI
 assistance (Claude).
 """
+import base64
+import json
+import re
 import sys
 import time
 import types
@@ -13,15 +16,26 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec, utils
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_browser_block as erp  # noqa: E402
 import test_outside_reader_signin as there  # noqa: E402
 
+limiter = types.ModuleType('frappe.rate_limiter')
+limiter.rate_limit = lambda **_: lambda work: work
+sys.modules.setdefault('frappe.rate_limiter', limiter)
+
 from erpnext_drive_integrations.custom_hr import full_rights, signin_service  # noqa: E402
-from erpnext_drive_integrations.outside_access import readers  # noqa: E402
+from erpnext_drive_integrations.outside_access import browser_key, readers  # noqa: E402
 from erpnext_drive_integrations.portal import browser_block as block, combined, outside_signin, sso  # noqa: E402
 
 fake, MEENA, CASE = erp.fake, there.MEENA, there.CASE
+
+
+def public(key):
+    return base64.b64encode(key.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)).decode()
 
 
 class AtTheErp(erp.Case):
@@ -29,13 +43,33 @@ class AtTheErp(erp.Case):
         super().setUp()
         self.at, self.now = {}, int(time.time())
         self.record = {MEENA: [{'case': CASE, 'starts': self.now - 100, 'ends': self.now + 1000, 'on': True}]}
-        for patch in (mock.patch.object(readers, 'everybody', side_effect=lambda: self.record), mock.patch.object(readers, 'clock', side_effect=lambda: self.now),
+        self.key = ec.generate_private_key(ec.SECP256R1())
+        self.row = {'name': 'b', 'user': MEENA, 'browser_key': public(self.key), 'link': 'x', 'link_until': 1}
+        for patch in (mock.patch.object(browser_key, '_row', side_effect=lambda *_a, **_k: self.row), mock.patch.object(fake.db, 'set_value', create=True),
+                      mock.patch.object(readers, 'everybody', side_effect=lambda: self.record), mock.patch.object(readers, 'clock', side_effect=lambda: self.now),
                       mock.patch.object(readers, 'setting', return_value=8), mock.patch.object(readers, '_roles', return_value=set())):
             patch.start()
             self.addCleanup(patch.stop)
 
     def come(self, claim=True, **kw):
         said = {'case': CASE, 'ends': self.now + 1000, 'place': 'laptop'} if claim is True else claim
+        self.wait(said, **kw)
+        return self.sign(self.key)
+
+    def wait(self, said, **kw):
+        """The sign-in stands, without a session, until this browser has signed."""
+        with self.assertRaises(erp.Page) as caught:
+            self.first(said, **kw)
+        self.assertEqual((fake.session.user, caught.exception.status), ('Guest', 200))
+        self.challenge = json.loads(re.search(r'outsideKey\.signIn\((\{.*?\})\)', caught.exception.html).group(1))['challenge']
+
+    def sign(self, key):
+        r, s = utils.decode_dss_signature(key.sign(browser_key.message('signin', self.challenge), ec.ECDSA(hashes.SHA256())))
+        self.ask('/api/method/erpnext_drive_integrations.outside_access.browser_key.prove', 'POST', jar=dict(self.jar))
+        browser_key.prove(self.challenge, base64.b64encode(r.to_bytes(32, 'big') + s.to_bytes(32, 'big')).decode())
+        return self.way()
+
+    def first(self, said, **kw):
         return self.sign_in(user=kw.pop('user', MEENA), cloud_approved=kw.pop('approved', False), **({'unformat_outside': said} if said else {}), **kw)
 
     def refused(self, code=None, **kw):
@@ -54,6 +88,42 @@ class AtTheErp(erp.Case):
         self.assertTrue(block.refuses(block.BROWSER, MEENA))
         self.record[MEENA][0].update(ends=self.now + 1, on=False)
         self.assertTrue(block.refuses(block.BROWSER, MEENA))
+
+    def test_the_right_passkey_in_another_browser_gets_no_session(self):
+        mine, other = self.key, ec.generate_private_key(ec.SECP256R1())
+        for self.on in ('yes', 'no'):
+            self.key = other
+            with mock.patch.object(block, 'refused') as told, self.assertRaises(erp.Page) as caught:
+                self.come()
+            self.assertEqual((caught.exception.status, fake.session.user, told.call_args.args[1]), (403, 'Guest', 'outside_other_browser'))
+        self.key, self.row = mine, None         # no browser is known: after a stop, or before the link was opened
+        with mock.patch.object(block, 'refused'), self.assertRaises(erp.Page):
+            self.come()
+        self.assertEqual(fake.session.user, 'Guest')
+
+    def test_a_signature_works_once_and_the_session_remembers_the_browser(self):
+        self.come()
+        with sso.registry() as db:
+            bound = db.execute('SELECT bound FROM sessions WHERE hash=?', (sso.digest(fake.session.sid),)).fetchone()['bound']
+        self.assertEqual(bound, sso.digest(public(self.key)))
+        fake.session.user = 'Guest'
+        with self.assertRaises(fake.AuthenticationError):
+            self.sign(self.key)
+        self.assertEqual(fake.session.user, 'Guest')
+
+    def test_one_who_was_stopped_while_the_page_waited(self):
+        self.wait({'case': CASE, 'ends': self.now + 1000, 'place': 'laptop'})
+        self.record[MEENA][0]['on'] = False
+        with self.assertRaises(fake.AuthenticationError):
+            self.sign(self.key)
+        self.assertEqual(fake.session.user, 'Guest')
+
+    def test_a_sign_out_leaves_the_browsers_key_and_wipes_everybody_elses_storage(self):
+        for jar, says in (({sso.BY_NAME_COOKIE: '1'}, '"cache"'), ({}, '"cache", "storage"')):
+            fake.flags.cloud_logout_cleanup = True
+            answer = types.SimpleNamespace(headers={}, content_type='application/json', direct_passthrough=False, set_cookie=lambda *a, **k: None)
+            sso.after_request(answer, types.SimpleNamespace(path='/x', cookies=jar))
+            self.assertEqual(answer.headers['Clear-Site-Data'], says)
 
     def test_an_open_session_ends_with_the_period(self):
         self.come()

@@ -18,5 +18,7 @@ doc_events = {
 }
 scheduler_events = {'cron': {'* * * * *': [S + 'tick']}, 'hourly': [S + 'compare'], 'daily': [S + 'soon']}
 admin_record_told = [S + 'report_lines']
+# Behind the link of the mail (www/outside_start); its secret is in the address's fragment.
+website_route_rules = [{'from_route': '/outside-start', 'to_route': 'outside_start'}]
 after_install = [S + 'setup']
 after_migrate = [S + 'setup']
