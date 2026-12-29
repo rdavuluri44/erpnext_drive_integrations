@@ -184,25 +184,6 @@ def _send(answer, digest_header='X-File-SHA256'):
     return response
 
 
-@frappe.whitelist(methods=['GET'])
-def signed_in():
-    """Asked by the link page: whether the visitor is one of our own people, signed in. Answers {colleague, csrf_token};
-    the token only for a colleague, for `open_sent`. A guest does not get here."""
-    from erpnext_drive_integrations.file_links import kept_files
-    colleague = service.feature_on() and kept_files.colleague(frappe.session.user)
-    return {'colleague': bool(colleague), 'csrf_token': frappe.sessions.get_csrf_token() if colleague else ''}
-
-
-@frappe.whitelist(methods=['POST'])
-def open_sent(token=None):
-    """An ordinary file behind an outside recipient's link, for one of our own people: the file, or {ok: false, code,
-    message} with link_not_found, link_ended, link_revoked, link_locked, code_needed (a file that always asks),
-    file_changed, file_gone, file_too_large or drive_unavailable. Refusals: not_available, not_signed_in, no_access,
-    rate_limited."""
-    answer = service.open_sent(token)
-    return _send(answer) if answer.get('file') else answer
-
-
 @frappe.whitelist(methods=['POST'])
 def mail_links(project=None, path=None, attachment=None, to=None, cc=None, bcc=None, days=None, downloads=None,
                needs_code=None, request_id=None):

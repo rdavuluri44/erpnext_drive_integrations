@@ -560,6 +560,7 @@ erpnext_drive_integrations.file_links.erp_files.attachments
 erpnext_drive_integrations.file_links.file_requests.news
 erpnext_drive_integrations.file_links.file_requests.seen
 erpnext_drive_integrations.file_links.file_requests.state
+erpnext_drive_integrations.file_links.own_people.signed_in
 erpnext_drive_integrations.file_links.public.look
 erpnext_drive_integrations.file_links.request_public.open_link
 erpnext_drive_integrations.notifications.api.approval

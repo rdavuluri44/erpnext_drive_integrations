@@ -180,6 +180,8 @@ file_links.file_requests.news
 file_links.file_requests.received
 file_links.file_requests.seen
 file_links.file_requests.state
+file_links.own_people.open_sent
+file_links.own_people.signed_in
 file_links.public.download
 file_links.public.look
 file_links.public.send_code

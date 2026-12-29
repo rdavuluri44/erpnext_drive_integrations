@@ -69,6 +69,7 @@ class Drive:
     def __init__(self):
         self.spaces, self.bins, self.said, self.changes = {}, {}, {}, {}
         self.calls, self.stop_at, self.after, self.down, self.early = [], None, False, False, 0
+        self.viewer = set()
 
     def space(self, name):
         self.spaces[name], self.bins[name], self.said[name], self.changes[name] = {}, {}, [], 0
@@ -186,6 +187,9 @@ class Drive:
             return self.listed([self.entry(path, Node(), '')] + [
                 self.binned(space, top, entry, r) for r in entry['tree'] if r.startswith(rest + '/') and '/' not in r[len(rest) + 1:]])
         space, _, inside = path[len('/dav/spaces/'):].partition('/')
+        if method == 'PROPFIND' and not inside and '!' not in space:
+            said = '' if space in self.viewer else 'DNVCK'
+            return self.listed([self.entry(path, Node(), space, f'<oc:permissions>{said}</oc:permissions>')])
         if '!' in space:
             inside, node = self.by_id(space)
             space = space.partition('!')[0]
@@ -262,6 +266,8 @@ class Site(unittest.TestCase):
         self.drive = Drive()
         self.drive.space(SPACE)
         self.drive.space(OTHER)
+        # The small Frappe's own project space is not one of this Drive.
+        base.TABLES['Drive Project Space'] = {'dps1': {'name': 'dps1', 'project': 'PROJ-1', 'space_id': SPACE}}
 
     def sent(self, path=PLACE, content=SENT):
         file_id = self.drive.put(SPACE, path, content)
@@ -320,6 +326,9 @@ class History(Site):
         self.drive.delete(SPACE, PLACE)
         self.assertEqual(public.download(old)['code'], 'file_gone')
         self.minute()
+        self.assertEqual(self.row(next(iter(base.TABLES[sent_files.SENT])))['state'], 'Kept')
+        self.assertEqual(public.download(old)['code'], 'file_gone', 'deleting the file stops the link, until the owner decides')
+        links.set_settings(link_after_delete=1)
         self.assertEqual(public.download(old), SENT)
         self.assertEqual(public.download(newest)['code'], 'file_gone')
         self.drive.down = True
@@ -481,6 +490,14 @@ class Bin(Site):
         del self.drive.changes[SPACE]
         self.minute()
         self.assertTrue(self.told['sent-files-space'])
+
+    def test_the_spaces_where_our_account_may_not_do_this_are_named(self):
+        base.TABLES['Drive Project Space'] = {n: {'name': n, 'project': p, 'space_id': s} for n, p, s in (
+            ('a', 'PROJ-1', SPACE), ('b', 'PROJ-2', OTHER), ('c', 'PROJ-3', 'store$not-ours'))}
+        self.drive.viewer.add(OTHER)
+        self.assertEqual(sent_files.rights(), [('PROJ-2', OTHER, 'no editor'), ('PROJ-3', 'store$not-ours', 'no access'),
+                                               ('PROJ-1', SPACE, 'ok')])
+        self.assertEqual({method for method, _ in self.drive.calls}, {'GET', 'PROPFIND'}, 'looking changes nothing')
 
     def test_the_copy_goes_at_the_end_of_the_keeping_time(self):
         file_id, name = self.sent()

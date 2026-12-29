@@ -46,7 +46,7 @@
 		} catch (e) { return make(); }
 	})();
 	// One of our own people, signed in, gets an ordinary file without a code and does not take the recipient's turn.
-	const inside = "/api/method/erpnext_drive_integrations.file_links.api.";
+	const inside = "/api/method/erpnext_drive_integrations.file_links.own_people.";
 	let csrf = "";
 	const signedIn = (async () => {
 		try {

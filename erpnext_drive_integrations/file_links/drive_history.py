@@ -11,6 +11,7 @@ Tried with the pinned oCIS (9.0.0-rc.3) in a throwaway copy, 29 December 2026:
   through deleting, putting back and renaming.
 * `If-Match` on DELETE is ignored: Drive deletes all the same. The caller must look first.
 * A deletion is in the activity list of the space with the person's name; putting back is not.
+* The space's own `oc:permissions` say what our account may do there: `DNVCK` for an editor, nothing for a viewer.
 * A file just stored answers 425 (too early) for a moment before it can be read.
 * `ocis revisions purge` removes every older version. It must never be run on our Drive.
 
@@ -75,6 +76,19 @@ def by_id(file_id):
         if _is(error, 404):
             return None
         raise
+
+
+def may(space_id):
+    """Whether our account is an editor (or manager) of the space: it may delete, rename and move there. None without access."""
+    ask = (b'<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:oc="http://owncloud.org/ns"><d:prop><oc:permissions/>'
+           b'</d:prop></d:propfind>')
+    try:
+        body = _ask('PROPFIND', '/dav/spaces/' + _quoted(space_id), data=ask, headers=dict(XML, Depth='0')).content
+    except drive.DriveError as error:
+        if _is(error, 404) or _is(error, 403):
+            return None
+        raise
+    return {'D', 'N', 'V'} <= set(_entries(body)[0].findtext('.//oc:permissions', default='', namespaces=NS))
 
 
 def mark(space_id, path):

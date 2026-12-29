@@ -13,8 +13,8 @@ discussion that led to a decision is not repeated here.
 - **Alternatives:** a copy of every file at sending (a second copy of everything); locking the original (nobody could go on working on it);
   refusing, as before (a customer's link dies with every revision).
 - **Limits:** a deleted file is visible again for a few seconds, and Drive then names our account as the one who deleted; our record keeps the
-  person. A bin emptied before the job comes, a space that is deleted, and `ocis revisions purge` end a sent version. Deleting a file no
-  longer stops its link: withdraw the link.
+  person. A bin emptied before the job comes, a space that is deleted, and `ocis revisions purge` end a sent version. Open:
+  whether a link goes on after its file is deleted (setting `link_after_delete`, off: it stops, as before).
 - **State:** built; the job was tried against a throwaway oCIS of the pinned version, not on the test site.
 - **Where:** guide `docs/guides/files-and-links.md`, section 4, "The sent version"; `erpnext_drive_integrations/file_links/` (`sent_files.py`,
   `drive_history.py`); setting `sent_folder_hour`; tests `tests/test_sent_files.py`.

@@ -94,10 +94,11 @@ def _read(pieces, sha256, limit, into):
     return digest.hexdigest() == sha256
 
 
-def sent_version(file_id, sha256, size, limit, into):
+def sent_version(file_id, sha256, size, limit, into, deleted=True):
     """The version that was sent, wherever it is now: the copy in "Mail files", the file by its id, or one of its older
-    versions. Writes it into `into` and answers True, or False when it is nowhere. Raises `drive.DriveError`."""
-    if ready():
+    versions. Writes it into `into` and answers True, or False when it is nowhere. Without `deleted`, a file that lies in the
+    bin or is gone counts as nowhere, although its copy is kept. Raises `drive.DriveError`."""
+    if deleted and ready():
         kept = frappe.db.get_value(SENT, {'file_id': file_id, 'sha256': sha256, 'state': KEPT}, ['kept_space', 'kept_path'],
                                    as_dict=True)
         if kept:
@@ -109,6 +110,17 @@ def sent_version(file_id, sha256, size, limit, into):
         return True
     return any(_read(history.read(file_id, key), sha256, limit, into)
                for key, length in history.versions(file_id) if length == int(size))
+
+
+def rights():
+    """Whether our account may do this work in every project's space: [(project, space id, 'ok' | 'no editor' | 'no access')].
+    To run by hand before the feature is switched on (docs/guides/files-and-links.md):
+    `bench --site <site> execute erpnext_drive_integrations.file_links.sent_files.rights`. It changes nothing."""
+    there, out = history.marks(), []
+    for row in frappe.get_all('Drive Project Space', fields=['project', 'space_id']):
+        said = history.may(row['space_id']) if row['space_id'] in there else None
+        out.append((row['project'], row['space_id'], 'no access' if said is None else 'ok' if said else 'no editor'))
+    return sorted(out, key=lambda one: (one[2] == 'ok', str(one[0])))
 
 
 # ---------- the job ----------
@@ -172,6 +184,8 @@ def _look(spaces):
         else:
             all_good = False
     if night:
+        _safely(lambda: intake.tell_admins('sent-files-rights', any(said != 'ok' for _, _, said in rights()),
+                                           'Our account is not an editor in every project space of Drive'))
         _forget()
         _missing()
     if night and all_good:

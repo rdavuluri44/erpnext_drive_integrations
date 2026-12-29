@@ -30,8 +30,9 @@ at. This module is the server side of that:
 - **Proof of what was sent:** the file's SHA-256 and size when the link was made (with Drive's own version mark
   and checksums beside them). At every download the file is read again and fingerprinted before a single byte is
   handed over. A file changed, renamed, moved or deleted since: the version that was sent is found in Drive's history
-  or in the copy made when it was deleted (`sent_files.py`; guide, section 4, "The sent version"); it is refused
-  (`file_changed`, `file_gone`) only when that version is nowhere any more. A link made with
+  or in the copy made when it was deleted (`sent_files.py`; guide, section 4, "The sent version"); a deleted file
+  only with the setting `link_after_delete`. Else, and when that version is nowhere any more, it is refused (`file_changed`,
+  `file_gone`). A link made with
   `always_latest` hands over the current version instead, and the record keeps the fingerprint of what was
   really handed over. The default is the exact version.
 - **P181's server part:** `drive_files.resolve(space_id, path)` (space, path, Drive id, name, size, Drive's
@@ -150,7 +151,7 @@ and later. Any other browser needs a one-time code. Only opening the page change
   provider. The record says where it went (`code_to`).
 - A sensitive file, or one whose maker asked for the code, always asks, and only at the recipient's address.
 - Links made before this, and links without a mail address, stay as they were (`first_browser` 0).
-- One of our own people who is signed in gets an ordinary file through `api.open_sent` (the page asks `api.signed_in`
+- One of our own people who is signed in gets an ordinary file through `own_people.open_sent` (the page asks `own_people.signed_in`
   first). It is on the record with their name, and takes neither the recipient's turn nor one of their downloads.
 
 ### Refusal codes
@@ -321,6 +322,7 @@ Settings (Desk, **File Link Settings**, admin; limits checked on save; every cha
 | `parts_per_person_hour` | 600 | 10 to 10000 | parts one signed-in person fetches in an hour (counted apart from `fetches_per_person_hour`) |
 | `mail_recipients_max` | 20 | 1 to 100 | recipients one mail may send file links to |
 | `mail_files_max` | 10 | 1 to 50 | files one mail may carry as links |
+| `link_after_delete` | 0 | 0 to 1 | a tick box: on, a link goes on when its file is deleted in Drive; off, it stops. The sent version is kept either way |
 | `sent_folder_hour` | 2 | 0 to 23 | the hour of the day when sent files are copied out of deleted folders |
 | `erp_mail_links_per_person_day` | 500 | 1 to 10000 | links one person sends with ERP mails in a day (counted apart from `links_per_person_day`) |
 | `erp_attachment_max_mb` | 25 | 1 to 2000 | the largest file attached to an ERP record, in MB (it passes through the server's memory) |

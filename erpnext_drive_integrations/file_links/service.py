@@ -475,7 +475,8 @@ def _fetch(doc, values):
         # Changed, moved or deleted since: the version that was sent is handed over (sent_files.py; 29 December 2026).
         from erpnext_drive_integrations.file_links import sent_files
         try:
-            if sent_files.sent_version(doc.file_id, doc.sha256, doc.size, values['max_file_mb'] * MB, spool):
+            if sent_files.sent_version(doc.file_id, doc.sha256, doc.size, values['max_file_mb'] * MB, spool,
+                                       deleted=bool(values['link_after_delete'])):
                 sha256, size, problem = doc.sha256, int(doc.size or 0), None
         except drive.DriveError:
             frappe.log_error(title='File links: Drive could not hand a file over')

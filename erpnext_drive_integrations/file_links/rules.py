@@ -113,6 +113,10 @@ SETTINGS = (
     #   that syncs is likely to notice (file_links/sent_files.py).
     {'key': 'sent_folder_hour', 'label': 'Hour of the day when sent files are copied out of deleted folders', 'default': 2,
      'low': 0, 'high': 23, 'empty_is_default': True},
+    # link_after_delete: 1 = a link goes on when its file is deleted in Drive (from our kept copy); 0 = it stops, as before.
+    #   The copy is kept either way.
+    {'key': 'link_after_delete', 'label': 'A link goes on after its file is deleted in Drive (1) or stops (0)', 'default': 0,
+     'low': 0, 'high': 1},
     {'key': 'erp_mail_links_per_person_day', 'label': 'Links one person sends with ERP mails in a day',
      'default': 500, 'low': 1, 'high': 10000},
     {'key': 'erp_attachment_max_mb', 'label': 'Largest file attached to an ERP record, in MB', 'default': 25,

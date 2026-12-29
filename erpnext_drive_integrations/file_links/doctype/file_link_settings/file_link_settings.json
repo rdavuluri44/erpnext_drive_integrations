@@ -50,6 +50,7 @@
   "mail_erp_section",
   "mail_recipients_max",
   "mail_files_max",
+  "link_after_delete",
   "sent_folder_hour",
   "mail_space_id",
   "erp_mail_links_per_person_day",
@@ -280,6 +281,13 @@
    "description": "1 to 50; default 10."
   },
   {
+   "fieldname": "link_after_delete",
+   "fieldtype": "Check",
+   "label": "A link goes on after its file is deleted in Drive",
+   "default": "0",
+   "description": "Off: the link stops when the file is deleted. The version that was sent is kept either way."
+  },
+  {
    "fieldname": "sent_folder_hour",
    "fieldtype": "Int",
    "label": "Hour of the day when sent files are copied out of deleted folders",
@@ -342,7 +350,8 @@
    "fieldname": "public_mail_domains",
    "fieldtype": "Small Text",
    "label": "Public mail providers (one a line)",
-   "description": "An address at one of these makes nobody a colleague of the recipient, so the one-time code goes only to the recipient. Empty means the default list."
+   "description": "An address at one of these makes nobody a colleague of the recipient, so the one-time code goes only to the recipient. Empty means the default list.",
+   "default": "gmail.com\ngooglemail.com\noutlook.com\nhotmail.com\nlive.com\nmsn.com\nyahoo.com\nyahoo.co.in\nyahoo.in\nymail.com\nrocketmail.com\nrediffmail.com\nicloud.com\nme.com\nmac.com\naol.com\nproton.me\nprotonmail.com\npm.me\nzohomail.com\nzohomail.in\ngmx.com\ngmx.net\nmail.com\nyandex.com\nfastmail.com\ntutanota.com\ntuta.com\nhey.com"
   },
   {
    "fieldname": "legal_reasons",

@@ -57,7 +57,9 @@ part below says which it is.
     `cloud_features.erp_mail_links`, then list the record types in `erp_record_types`. For full copies, fill
     `company_mail_domains` and, with the lawyer, `legal_reasons`
     ([legal copy by email](../sop/legal-copy-by-email.md)); while either is empty no full copy is possible.
-11. Files that were sent: our account must be an editor in every project's Drive space (section 4, "The sent version"), and
+11. Files that were sent: our account must be an editor in every project's Drive space (section 4, "The sent version"). Which
+    ones lack it: `bench --site <site> execute erpnext_drive_integrations.file_links.sent_files.rights`, on the test site first,
+    before the feature is switched on. It is looked at every night too, with an alert to the administrators. And
     Drive must keep its older versions: never run `ocis revisions purge`.
 
 ## 3. The workflow
@@ -85,8 +87,8 @@ part below says which it is.
   over. The maker makes a new link.
 - A wrong code is counted; after `code_tries` wrong codes in a row the link locks for good. The maker makes a new
   link.
-- The file was changed, renamed, moved or deleted in Drive after the link was made: the version that was sent is handed
-  over (section 4, "The sent version"). A link that says "always the latest" gives the newest one. When the sent version is
+- The file was changed, renamed or moved in Drive after the link was made: the version that was sent is handed
+  over (section 4, "The sent version"). Deleted: the link stops, unless `link_after_delete` is on. A link that says "always the latest" gives the newest one. When the sent version is
   nowhere any more, the download is refused (`file_changed`, `file_gone`).
 - The file was moved or deleted in Drive, or Drive cannot be reached: the page says so; nothing is counted.
 - A request sent twice (a lost answer) makes one link: the same request ID answers the same link.
@@ -268,7 +270,9 @@ Drive still has it.
    back, changed or made in the meantime.
 5. **Who deleted it:** Drive then names our own account. The record **Sent File Rescue** keeps the person's name.
 
-**Deleting a file does not take back what was sent.** To stop a link, withdraw it (`revoke`).
+**A link whose file is deleted in Drive** stops, as it always did (`file_gone`), while `link_after_delete` is off. The copy is kept for the
+record all the same. With the setting on, the link goes on, like an attachment that is already with the customer; to stop it, the
+sender withdraws it (`revoke`). Open: the owner decides which it shall be.
 
 **What ends a sent version:** the bin is emptied before the job came (a manager of the space can; up to a minute for a file, until
 the night for a folder); the space is switched off or deleted; `ocis revisions purge` is run on the server. The administrators get an
@@ -301,7 +305,8 @@ something changed there, and only if it holds files that were sent (0.2 to 0.4 s
 | Module README | `erpnext_drive_integrations/file_links/README.md` |
 
 **Calls.** Signed in (`erpnext_drive_integrations.file_links.api`): `make` (POST, with a request ID), `mine`
-(GET), `revoke` (POST, with a request ID), `record` (GET), `signed_in` (GET) and `open_sent` (POST), both for the link page. Open, POST only
+(GET), `revoke` (POST, with a request ID), `record` (GET). For the link page (`file_links.own_people`): `signed_in` (GET) and
+`open_sent` (POST). Open, POST only
 (`erpnext_drive_integrations.file_links.public`): `look`, `send_code`, `download`. Signed in, for a project's
 space and files in chat (the same `api`): `places` (GET), `details` (GET), `fetch` (GET; with `start` and `version`
 one part of the file), `chat_link` (POST, with
@@ -357,6 +362,7 @@ records, besides those of the signed-in calls: `recipients_needed`, `too_many_re
 | `chat_refused_types` | programs and scripts (see the README) | at most 100 lines | admin |
 | `mail_recipients_max` | 20 | 1 to 100 | admin |
 | `mail_files_max` | 10 | 1 to 50 | admin |
+| `link_after_delete` | off, until the owner decides | on / off | admin |
 | `sent_folder_hour` | 2 | 0 to 23 | admin |
 | `erp_mail_links_per_person_day` | 500 | 1 to 10000 | admin |
 | `erp_attachment_max_mb` | 25 | 1 to 2000 | admin |
