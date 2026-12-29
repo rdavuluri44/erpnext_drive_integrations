@@ -43,9 +43,9 @@ frappe.get_all = lambda doctype, limit=None, **k: real_all(doctype, **{**k, **({
 from erpnext_drive_integrations.file_links import kept_files, old_files  # noqa: E402
 import erpnext_drive_integrations.file_links as package  # noqa: E402
 
-# `kept_files` needs the site's key only, for an address of one person.
+# `kept_files` needs the site's key, for an address of one person, and the two settings that make opening stricter.
 package.service = sys.modules['erpnext_drive_integrations.file_links.service'] = t.types.SimpleNamespace(
-    secret=lambda: 'the site key')
+    secret=lambda: 'the site key', settings=lambda: {'mail_strict_mailboxes': '', 'mail_files_open_for': 0})
 
 
 class Bytes(MutableMapping):
