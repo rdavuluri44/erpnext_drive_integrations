@@ -1,6 +1,6 @@
 # Files in mails: the mail server's filter (P17)
 
-**State:** built on 29 December 2026, on no server yet; every switch is off. What was tried on a throwaway mail server,
+**State:** built on 29 December 2026, not on the test site yet; every switch is off. What was tried on a throwaway mail server,
 and what was not, is under "Tried".
 
 How a colleague sends a file as a link is in [Files and links](files-and-links.md). This guide is about the part in the
@@ -126,11 +126,21 @@ When mails wait, follow [Mails with files are waiting](../sop/mail-files-waiting
 - Another mail to the same person in the same minutes can count as the mail that is asked about, when the site has no
   slips. The answer is then "sent" although this one was not.
 
+- A text file in an unusual character set can stay in the mail, although the ERP keeps a copy: the mail server counts its
+  size differently, and a part is replaced only when number and size fit.
+
 ## 8. Tried
 
-On a throwaway mail server of the pinned version, with made-up mails (29 December 2026): the archive's copy is the
-original byte for byte; files are replaced by the lines in mails of up to 60 parts; a silent filter makes the
-sender wait and loses nothing; the report of a queued mail comes within a second, and does not come when a filter refused.
+On a throwaway mail server of the pinned version, with made-up mails and this filter, this set-up tool and the ERP's
+code on a small stand-in database (29 December 2026):
 
-Not tried yet on a server: the filter's own program, an infected file with the real scanner, and real signed and
-encrypted mails.
+- Files of arriving mails become links, up to 60 parts and with a file of 12 MB (5 seconds); a mail with 61 parts stays
+  whole. The opened files are the sent ones. The archive's copy is the original byte for byte.
+- Real PGP and S/MIME mails, signed and encrypted, arrive unchanged; both signatures are still good.
+- Links are put into a mail that leaves, our server's own signature (DKIM) on it is good, and the archive has no link.
+- An attached file and an inside link are refused for an outsider and pass to a colleague; the ERP then says "not sent"
+  and "sent" rightly.
+- With the filter stopped the sender gets 451 after 23 seconds; `pass-whole` lets the mail through whole, `back` ends it.
+
+Not tried yet: an infected file with the real virus scanner (a stand-in answered in its place), the order of the two
+filters with the real one, the real ERP with its database, and the webmail and phone app as senders.
