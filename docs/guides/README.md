@@ -34,6 +34,7 @@ a page there and a guide disagree, the guide holds.
 | [The owner and the administrators](owner-and-administrators.md) | Who may name administrators, the emergency pause, passing ownership on, and getting it back (P398: built, not released) |
 | [Full rights in the sign-in service](full-rights.md) | Asking, the owner's yes on the key phone, 30 minutes, the clean-up and the report; the emergency on the server; moving over |
 | [Content privacy](content-privacy.md) | No administrator opens somebody's mail, files, chat or documents by a change in the sign-in service (built, not released) |
+| [App passwords](app-passwords.md) | Not for people: they end within minutes, and the administrators hear of each (P360: built, not released) |
 | [Device and presence](device-and-presence.md) | Approvals on the key phone only, the right to work tied to the day's check-in, incidents, and the admin's work on the phone and the computer |
 | [Leavers](leavers.md) | Closing every way in when someone leaves |
 | [The backup door](backup-door.md) | Getting in when single sign-on is down |

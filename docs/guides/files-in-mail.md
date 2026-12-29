@@ -59,7 +59,7 @@ server to show it no mail; only a short greeting is exchanged.
 | When the filter or the ERP does not answer, a mail that needs them waits at the sender's server. Nothing is lost and nothing passes half done | with the build |
 | Every day it is checked that each mail whose files were taken out is in the archive with its files | owner, 29 December 2026 |
 | "Sent on" counts the links in the quoted part too: a reply that adds somebody shares the quoted files, if the sender could open them then | builder; an ordinary forward has the link only there |
-| A reply does not share a file through its quote with the person who had mailed the link without being able to open it | after the review, 29 December 2026 |
+| When one of ours mails a link without being able to open the file, a reply does not share it through its quote with them, nor with whom their mail had gone to | after the review, 29 December 2026 |
 | Files to colleagues go as links too. A mail to colleagues with a file attached is refused by a switch of its own; services on a list may still attach | owner, 29 December 2026; it replaces "files between colleagues are left alone" of the first build |
 | Before the ERP has ever told its switches, arriving mails pass whole. After that the last known switches count, also after a restart | after the review, 29 December 2026 |
 | When attached files are refused, every part that is not a text counts, with a name or without. A calendar label or a signature label hides no file | after the review, 29 December 2026 |
@@ -78,8 +78,9 @@ files, and cannot let themselves in by mailing the link. A link pasted in Chat o
 - **A removed mailbox** locks its files: nobody opens them through it any more. Whoever has them another way still does. They are
   deleted when their time is over, not before.
 - **A mailing list** counts as it was when the mail came: everybody who was on it.
-- **An account the mail server names without the moment it was made** cannot be told from an older one with its address. Its person gets
-  "try again", and the administrators get the alert below.
+- **An account the mail server names without the moment it was made** cannot be told from an older one with its address. It opens
+  nothing: its person, and the members of such a shared mailbox, get "try again" for what nothing else opens for them. Nobody else is
+  affected, and the administrators get the alert below.
 - **When the mail server or the sign-in service does not say who has which mailbox,** the file stays closed and the page says
   "We can't check your mailbox right now. Try again in a few minutes.". Nobody is let in by their address alone. After five minutes the
   administrators get an alert. The list is asked for again after two minutes at most, a person's login after what
@@ -89,10 +90,13 @@ files, and cannot let themselves in by mailing the link. A link pasted in Chat o
   file a colleague sends by mail opens for the sender and for who has a mailbox it was sent to. Links sent before the rule follow it
   too: their mailboxes are those their recipients had at that time. They are looked up once, by a patch that runs with the deploy
   (`patches/old_file_mailboxes.py`), not at each opening; until then such a file says "try again".
+- **Changes of a link's mailboxes do not stand in File Link's history.** The job writes only these fields, so that an old link is settled
+  too when its contact or project is gone.
 - **Sent on** means: the link stands in a mail that somebody who may open the file sends, also in the quoted part. **So a reply that adds
-  somebody shares the quoted files with them too,** if the sender could open them at that moment. One person is not let in this way:
-  whoever had mailed the link without being able to open the file. For them the sender puts the link into their own text, above the quote,
-  or forwards the mail. A reply whose quote the filter cannot tell from the new text counts as quoted as a whole. It is noticed by the mail server's filter; on a site without it nothing is
+  somebody shares the quoted files with them too,** if the sender could open them at that moment. One case is left out:
+  a colleague had mailed the link without being able to open the file. The answer to that mail shares the file neither with them nor with
+  those their mail had gone to, only with whom the answer adds. For the others the sender puts the link into their own text, above the
+  quote, or forwards the mail. When a customer copied a colleague in, an ordinary answer to all shares the file with that colleague. A reply whose quote the filter cannot tell from the new text counts as quoted as a whole. It is noticed by the mail server's filter; on a site without it nothing is
   shared by sending on.
 - **Not asked here:** a file sent in Chat follows the chat's members. A file somebody saved in their own Drive is theirs.
 
@@ -108,18 +112,22 @@ mails it took files from, and looks for each in the archive, from an hour after 
 when it is there with the same files, compared by size and content. The archive can lack one in two cases: it drops a second mail with
 the Message-ID and subject of one it has, and the mail server delivers a mail also when the archive's copy could not be queued.
 
-- The ERP hears only "there" or "not there" for each mail. It gets no login that reads mail.
+- The ERP hears only "there", "not there" or "can't be read" for each mail. It gets no login that reads mail.
 - When one is not there, the administrators get "A mail is missing in the archive." with the date and the name of the record (File Request) of each, no
   address, no subject and no file name. The alert goes away by itself when the mail is there.
 - The mail server's search by Message-ID found nothing in our trial, so the program also looks through the mails of that time: from an hour
   before the mail came to a day after. When all it finds with that Message-ID is a signed or a damaged mail, it says neither "there" nor
-  "missing" (`unread`) and looks again the next day. One mail that fails does not stop the others. A mail that is put back later must keep its original time.
+  "missing" (`unread`) and looks again the next day. **After three such days** the mail is noted as one that can't be read, with the date
+  (File Request, "The mail can't be read in the archive, since"), and is looked for once a week. Its files stay here. The administrators see
+  "Some mails in the archive can't be read." with their number; it is a notice, and nobody gets a mail at once.
+  Nobody closes such a mail, because nobody can say whether the archive has it. A search or a download that fails doesn't count as a try: when
+  nothing could be looked at for more than a day, the alert below says that the check did not run. One mail that fails does not stop the others. A mail that is put back later must keep its original time.
 - **While a mail is not known to be in the archive, its files are not deleted here,** also when their time is over: they may be the
   only copy.
 - **Which one is missing:** of two mails with one Message-ID the alert means the one whose files were taken and are not in the archive. The
   list File Request in the ERP, filtered by "The mail is missing in the archive", shows its sender, time and Message-ID, and its files.
 - **An alert that will never go away by itself** is closed on the server with a reason ([its steps](../sop/mail-missing-in-the-archive.md)).
-  From then on the files go at their normal time.
+  From then on the files go at their normal time; when that is already over, at the next clean-up.
 - When the check does not run for more than a day, the alert is
   "The daily check of the mail archive did not run. Look at the timer mail-archive-check on the mail server."
 - **Nothing puts a missing mail back** (decided 29 December 2026). The mail as it came exists nowhere any more: the colleague's copy has
@@ -202,7 +210,11 @@ Other codes come from the ERP's answer for the links, with `-` for `_` ([Files a
    again. While the two new rights are missing, a file that came through a mailing list stays closed with "try again", never open.
    **This login is a must** for `mail_take_files`, `mail_put_links` and [file requests](file-requests.md): without it no such file opens
    for anybody but the sender. When it stops working, the administrators get "Received files do not open for everyone. The mail server
-   does not say who has which mailbox." after about five minutes.
+   does not say who has which mailbox." after about five minutes. Accounts without a creation date have a notice of their own, "Received
+   files do not open for some people. Their mail accounts have no creation date.", with their number and the command that names them.
+   Then check that the mail server names every account with the moment it was made:
+   `bench --site <site> execute erpnext_drive_integrations.file_links.mail_boxes.without_a_birth` must answer with an empty list. A new
+   mailbox in the place of one it names ends it.
 4. Run `mail_files.py back`. It begins the hand-over only when the ERP has just taken a report of the filter, and says so if not.
    `mail_files.py status` must then show no problem.
 5. Find out which mailboxes a program reads, for example a mail import. A program cannot sign in and open a link, so it would
@@ -210,8 +222,7 @@ Other codes come from the ERP's answer for the links, with `-` for `_` ([Files a
 6. Install the daily check on the mail host (`deployment/mail-archive-check.*.example`). The ERP must accept calls from the host itself:
    its address belongs in `networks` of `cloud_mail_files` and in the proxy's list `mail-alert-source`. Run it once by hand.
 7. Switch on `mail_put_links`, then `mail_take_files`; try each with mails from outside.
-8. Files sent before this version: the deploy runs the patch `old_file_mailboxes`, and a job looks the mailboxes up within minutes. An
-   address nobody has any more stays marked (`boxes_wait`) for a day. By hand:
+8. Files sent before this version: the deploy runs the patch `old_file_mailboxes`, and a job looks the mailboxes up within minutes. By hand:
    `bench --site <site> execute erpnext_drive_integrations.file_links.who_opens.settle_old`.
 9. `mail_check_inside_links`, `mail_refuse_files` and `mail_refuse_files_inside` last, when every sender uses links.
 

@@ -28,6 +28,17 @@ discussion that led to a decision is not repeated here.
   `erp_senders.py`); register FRAPPE-39 and FRAPPE-50; SOPs `docs/sop/erp-attachments-and-mail-links.md`, `docs/sop/legal-copy-by-email.md`; tests
   `tests/test_erp_queue.py`, `tests/test_mail_erp_links.py`, `tools/new_site/erp_mails.py`.
 
+### App passwords are not for people (owner, 21 December 2026, P360; built 29 December 2026)
+
+- **Decided (owner):** an alert when an app password is made, and a short lifetime for them.
+- **How** (design): a trigger in the sign-in service's own database. App passwords of accounts that are not on the list end after five minutes (1 to 60); each new
+  one raises a serious alert with who and when, one for an account and an hour, with the number. The list is compared with the log every minute. Our service accounts keep theirs, by name. Those that are there are listed once, none is removed. A daily check tries it.
+- **Why a trigger:** the rule then holds for everything that stores one, also after an update, and needs no change of authentik's code.
+- **Alternatives:** authentik's own limit for lifetimes (a setting on every group, to be kept there for good); a job that deletes them later; changing authentik's code (carried at
+  each update).
+- **Open:** refusing them altogether (mode `refuse`, built and off), and the words of the alerts.
+- **Where:** guide `docs/guides/app-passwords.md`; SOP `docs/sop/app-password-alert.md`; `integrations/authentik/app-passwords/`; `custom_hr/app_passwords.py`; register AUTHENTIK-28.
+
 ### A file in an outsider's thread never goes to the outsider by itself (29 December 2026, P178, P181)
 
 - **What:** neither the file, its name nor our own address of it leaves the thread, also not in a copied text, a quote or an edit. The

@@ -208,12 +208,14 @@ def _at(event):
     return datetime.datetime.fromisoformat(str(event['created']).replace('Z', '+00:00'))
 
 
-def events(log):
-    """(new events, the log's place afterwards, whether one that was read before is gone). `log` None: from here on."""
+def events(log, asked=None, most=None):
+    """(new events, the log's place afterwards, whether one that was read before is gone). `log` None: from here on. For app_passwords.py: `asked`, other
+    filters of the list; `most`, so many of the newest are remembered. When there were more, the place has `from`: up to there everything was read."""
     from erpnext_drive_integrations.phone_app import signup_authentik
     client = signin_service.client()
-    path = 'events/events/?' + urllib.parse.urlencode([('ordering', '-created'), ('page_size', 100)] + [('actions', a) for a in EVENTS])
-    since = lambda rows: (datetime.datetime.fromisoformat(log['at']) if log else _at(rows[0])) - OVERLAP
+    path = 'events/events/?' + urllib.parse.urlencode([('ordering', '-created'), ('page_size', 100)] + (asked or [('actions', a) for a in EVENTS]))
+    done = datetime.datetime.fromisoformat(log['from']) if log and log.get('from') else None
+    since = lambda rows: done or (datetime.datetime.fromisoformat(log['at']) if log else _at(rows[0])) - OVERLAP
     try:
         rows = _rows(client, path, lambda rows: _at(rows[-1]) >= since(rows))
         found = {str(r['pk']): r for r in rows if _at(r) >= since(rows)}
@@ -226,8 +228,14 @@ def events(log):
     except (KeyError, TypeError, ValueError, AttributeError, OverflowError):      # a date like 0001-01-01 too
         raise signin_service.Unavailable('The event log could not be read.') from None
     seen = log['seen'] if log else {}
-    new = [r for pk, r in found.items() if pk not in seen] if log else []
-    place = {'at': newest.isoformat(), 'seen': {pk: str(r['created']) for pk, r in found.items() if _at(r) >= first}}
+    new = [r for pk, r in found.items() if pk not in seen and (done is None or _at(r) > done)] if log else []
+    kept = sorted((r for r in found.values() if _at(r) >= first), key=_at, reverse=True)
+    if most and len(kept) > most:
+        kept = kept[:most]
+        done = _at(kept[-1])
+    place = {'at': newest.isoformat(), 'seen': {str(r['pk']): str(r['created']) for r in kept}}
+    if done and done > first:
+        place['from'] = done.isoformat()
     return sorted(new, key=_at), place, any(pk not in found for pk in seen)
 
 

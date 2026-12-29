@@ -194,18 +194,19 @@ def run():
     printed = {'print_format_attachment': 1, 'doctype': 'ToDo', 'name': 'ERP-TODO', 'print_letterhead': False}
 
     # ---------- the new code before `bench migrate` ----------
-    there, frappe.db.table_exists = frappe.db.table_exists, lambda kind, cached=True: kind not in ('ERP Mail', 'ERP Mail File')
+    tables, frappe.db.table_exists = frappe.db.table_exists, lambda kind, cached=True: kind not in ('ERP Mail', 'ERP Mail File')
     rows = new(lambda: frappe.sendmail(recipients=[ANNA], subject='No file', message='<p>No file</p>', **todo))
     check('before the migrate a mail without a file leaves', sorted(leave(rows)) == [ANNA], state(rows))
     rows = new(lambda: frappe.sendmail(recipients=[ANNA], subject='Early', message='<p>Early</p>', attachments=[dict(printed)], **todo))
     check('before the migrate a mail with a file is taken and waits as it is', len(rows) == 1 and leave(rows) == {} and state(rows) == ['Not Sent']
           and not frappe.db.get_value('Email Queue', rows[0].name, 'send_after'), state(rows))
     frappe.conf['cloud_features']['erp_mail_links'] = False
+    frappe.db.set_single_value('System Settings', 'store_attached_pdf_document', 0)      # it reads the PDF, and ours here is none
     off = new(lambda: frappe.sendmail(recipients=[BEN], subject='Off', message='<p>Off</p>', attachments=[dict(printed)], **todo))
     mails = leave(off)
     check('before the migrate and switched off, the queue is Frappe\'s own', sorted(mails) == [BEN] and len(files_of(mails[BEN])) == 1, state(off))
     frappe.conf['cloud_features']['erp_mail_links'] = True
-    frappe.db.table_exists = there
+    frappe.db.table_exists = tables
     mails = leave(rows)
     check('after it, it leaves with its link', sorted(mails) == [ANNA] and not files_of(mails[ANNA]) and token(mails[ANNA]), state(rows))
 
