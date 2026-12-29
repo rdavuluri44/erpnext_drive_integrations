@@ -409,7 +409,9 @@ class Trial:
             self.change(HR2, LEAVE, gone, leave_approver=OTHER)
             check('an approver who left: HR enters another, who is told', self.alerts(gone) == [OTHER], self.alerts(gone))
         finally:
-            self.put('d = frappe.get_doc("User", BOSS); d.enabled = 1; d.save()')
+            # An account that was off has lost its phone: it is registered again, or nothing would be sent to it any more.
+            self.put('d = frappe.get_doc("User", BOSS); d.enabled = 1; d.save()\n'
+                     'frappe.get_doc(dict(doctype="Mobile Device", user=BOSS, platform="Android", enabled=1, token="again", token_hash="again")).insert()')
             for mode, port in PORTS.items():
                 self.at[mode][BOSS] = Desk(port, BOSS, self.password)
 
