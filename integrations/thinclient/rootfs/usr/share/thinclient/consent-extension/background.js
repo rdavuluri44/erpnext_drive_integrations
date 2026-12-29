@@ -838,7 +838,8 @@ function faultMissed(doc) {
     faultTell({what: 'crashed', part: doc.part});
   }
 }
-chrome.webNavigation.onBeforeNavigate.addListener((d) => faultMoved(d.tabId, d.frameId));
+// A page on its way out is no crash (Chromium always has onBeforeNavigate; the tests' small fakes may not).
+if (chrome.webNavigation.onBeforeNavigate) chrome.webNavigation.onBeforeNavigate.addListener((d) => faultMoved(d.tabId, d.frameId));
 chrome.webNavigation.onCommitted.addListener((d) => faultMoved(d.tabId, d.frameId));
 chrome.tabs.onRemoved.addListener((tabId) => {
   for (const [id, doc] of faultDocs) if (doc.tabId === tabId) faultDocs.delete(id);
