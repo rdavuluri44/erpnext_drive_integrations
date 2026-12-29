@@ -1009,5 +1009,8 @@ cannot leave `file_needed`, `file_too_large`, `file_gone`, `not_a_file`, `paysli
 - The bytes beside a waiting mail are shown to nobody in the Desk; the files beside a refused one go after `erp_mail_refused_days`.
 - The queue keeps the text a person wrote and the files' names. An amount typed into a text by hand is not found.
 - A payslip that a program attaches as bare bytes, with no word of its record, is not known as one. Frappe HR's own way names it.
-- Switched off again, mails that already wait stay in the queue until it is on.
+- Switched off again, mails that already wait stay in the queue until it is on; the administrators are told after
+  `erp_mail_waiting_alert_minutes`. The days until a mail is given up count from its first failure, not while the switch is off.
+- The ERP sends to an address with an apostrophe or another unusual sign (`d'souza@`). A person who types one into the Desk's mail dialog or the
+  webmail is still refused (`email_invalid`).
 - A mail waiting in the queue holds a file that comes from no record (a scheduled report) in the database until Drive has it.

@@ -115,7 +115,8 @@ def _picture_max():
 
 
 def _address(recipient):
-    return str(extract_email_id(recipient) or recipient or '').strip().lower()
+    found = mails.addresses(recipient)
+    return found.pop() if len(found) == 1 else str(extract_email_id(recipient) or recipient or '').strip().lower()
 
 
 def _people(doc):
@@ -458,17 +459,21 @@ def _full_copy(doc, one, names):
 def _failed(doc, error, code):
     name = frappe.db.get_value(mails.MAIL, {'queue': doc.name}, 'name')
     tries, days, employee = 1, service.settings()['erp_mail_give_up_days'], doc.reference_doctype == mails.SLIP
-    before = not name and frappe.db.get_value(QUEUE, doc.name, 'error') == mails.WAITS        # nothing is kept beside it: it failed at that
-    late = before and get_datetime(doc.creation) <= add_to_date(now_datetime(), days=-days)
+    last = add_to_date(times.utc_now(), days=-days)     # the days count from the first failure, however long the mail had stood in the queue
+    before = None if name else mails.waits_since(frappe.db.get_value(QUEUE, doc.name, 'error'))      # nothing is kept beside it: it failed at that
+    late = bool(before) and before <= last
     if name:
         one = frappe.get_doc(mails.MAIL, name, for_update=True)
         tries = one.tries = int(one.tries or 0) + 1
-        one.failed_utc = one.failed_utc or times.utc_now()
-        late, employee = get_datetime(one.failed_utc) <= add_to_date(times.utc_now(), days=-days), one.employee
+        # Switched off is no failure: the days begin when it is on again.
+        one.failed_utc = None if code == 'not_available' else one.failed_utc or times.utc_now()
+        late, employee = bool(one.failed_utc) and get_datetime(one.failed_utc) <= last, one.employee
     if late and code not in mails.FINAL and code != 'not_available':
         code = 'waited' if isinstance(error, mail_boxes.Unknown) else 'waited_too_long'      # no file is to blame for the first
     if name:
         one.problem = code or type(error).__name__
+        if code in mails.FINAL:
+            one.failed_utc = None       # sent again by hand, its days begin anew
         service._save(one)
     if code in mails.FINAL:
         doc.update_status(status='Error', error=mails.FINAL[code])
@@ -476,7 +481,7 @@ def _failed(doc, error, code):
         _alert('refused', 'A mail with a file was not sent', 'Open the mail queue: the mail says why.')
     else:
         again = add_to_date(now_datetime(), minutes=60 if before else mails.wait_minutes(tries))
-        frappe.db.set_value(QUEUE, doc.name, {'send_after': again, **({} if name else {'error': mails.WAITS})})
+        frappe.db.set_value(QUEUE, doc.name, {'send_after': again, **({} if name else {'error': mails.waits(before or times.utc_now())})})
         if tries == 1 and not before:
             quiet.log('ERP mail: a mail waits for its files', error)
     frappe.db.commit()
@@ -516,20 +521,27 @@ def _tell(users, text, doctype, name):
 
 
 def look():
-    """Every five minutes: a mail that waits too long is told, to the administrators and, for payslips, to the HR Head. No names, no addresses."""
-    if not erp_mail.on() or not frappe.db.table_exists(mails.MAIL):
+    """Every five minutes, also while the switch is off: a mail that waits too long is told, to the administrators and, for payslips, to the HR Head. No names, no addresses."""
+    if not frappe.db.table_exists(mails.MAIL):
         return
     limit = add_to_date(times.utc_now(), minutes=-service.settings()['erp_mail_waiting_alert_minutes'])
     rows = frappe.get_all(mails.MAIL, filters={'problem': ['is', 'set']}, fields=['name', 'queue', 'problem', 'failed_utc', 'employee', 'told'])
-    states = {row.name: row.status for row in frappe.get_all(QUEUE, filters={'name': ['in', [row.queue for row in rows]]},
-                                                             fields=['name', 'status'])} if rows else {}
-    late = [row for row in rows if row.problem not in mails.FINAL and states.get(row.queue) in OPEN_STATES and get_datetime(row.failed_utc) <= limit]
+    states = {row.name: row for row in frappe.get_all(QUEUE, filters={'name': ['in', [row.queue for row in rows]]},
+                                                             fields=['name', 'status', 'creation'])} if rows else {}
+    late = []
+    for row in rows:
+        queued = states.get(row.queue)
+        if queued and queued.status in OPEN_STATES and row.problem not in mails.FINAL:
+            row.since = get_datetime(row.failed_utc) if row.failed_utc else times.real(queued.creation)     # none: it met the switch off
+            if row.since <= limit:
+                late.append(row)
     # Those whose files could not even be taken out: only the queue knows them.
-    bare = frappe.get_all(QUEUE, filters={'status': ['in', OPEN_STATES], 'error': mails.WAITS, 'creation': ['<=', add_to_date(
-        now_datetime(), minutes=-service.settings()['erp_mail_waiting_alert_minutes'])]}, pluck='creation')
+    noted = frappe.get_all(QUEUE, filters={'status': ['in', OPEN_STATES], 'error': ['like', f'{mails.WAITS}%']}, pluck='error')
+    bare = [since for since in map(mails.waits_since, noted) if since and since <= limit]
     if late or bare:
-        since = min([times.site(get_datetime(row.failed_utc)) for row in late] + [get_datetime(each) for each in bare])
-        _alert('waiting', 'Mails with files are waiting', f'{len(late) + len(bare)} since {since:%d.%m.%Y %H:%M}. The mail queue shows them.')
+        since = times.site(min([row.since for row in late] + bare))
+        _alert('waiting', 'Mails with files are waiting', f'{len(late) + len(bare)} since {since:%d.%m.%Y %H:%M}. '
+               + ('The mail queue shows them.' if erp_mail.on() else 'Links in the ERP\'s mails are switched off.'))
     else:
         _alert('waiting', 'Mails with files are waiting', 'They have left.', 'resolved')
     if not frappe.db.exists(QUEUE, {'status': 'Error', 'error': ['in', list(mails.FINAL.values())]}):

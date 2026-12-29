@@ -8,6 +8,7 @@ of the two texts, or outside the page; if a text with other letters breaks; or i
 import base64
 import sys
 import unittest
+from datetime import datetime
 from email import encoders, message_from_bytes, policy
 from email.charset import QP, Charset
 from email.mime.application import MIMEApplication
@@ -125,6 +126,13 @@ class Taking(unittest.TestCase):
         for text, found in ((None, set()), ('none', set()), (' A@X.example ', {'a@x.example'}), ('Ann <a@x.example>', {'a@x.example'}),
                             ('a@x.example, B <b@x.example>;c@x.example\nd+e@x.example', {'a@x.example', 'b@x.example', 'c@x.example', 'd+e@x.example'})):
             self.assertEqual(mails.addresses(text), found)
+        for sign in "'!#$%&*+-/=?^_`{|}~.éßñ":
+            own = f'd{sign}souza@x.example'
+            for text in (own, f'Ann <{own}>', f'"Souza, Ann" <{own}>', f"'{own}'", f'({own}), b@x.example', f'{own};b@x.example', f'mailto:{own}'):
+                with self.subTest(text=text):
+                    self.assertEqual(mails.addresses(text) - {'b@x.example'}, {own})
+        self.assertEqual(mails.addresses('e\u0301va@x.example'), {'éva@x.example'}, 'one letter, however it was typed')
+        self.assertEqual(mails.addresses('"x, ann@y.example"@z.example "ann"@y.example'), set(), 'what we cannot read is nobody, never somebody else')
         self.assertEqual([mails.plain(a) for a in ('Family+a@x.example', 'family@x.example', '+a@x.example')], ['family@x.example'] * 2 + ['+a@x.example'])
 
     def test_only_a_small_picture_the_text_shows_stays(self):
@@ -194,6 +202,12 @@ class FullCopy(unittest.TestCase):
 
 
 class Waiting(unittest.TestCase):
+    def test_the_queue_row_says_since_when_its_files_wait(self):
+        moment = datetime(2026, 12, 29, 16, 5, 9)
+        self.assertEqual(mails.waits_since(mails.waits(moment)), moment)
+        for other in (None, '', mails.WAITS, 'Traceback', mails.waits(moment) + ' x'):
+            self.assertIsNone(mails.waits_since(other))
+
     def test_a_mail_tries_again_after_a_minute_and_at_least_every_hour(self):
         self.assertEqual([mails.wait_minutes(n) for n in (0, 1, 2, 3, 7, 8, 400)], [1, 1, 2, 4, 60, 60, 60])
 

@@ -39,6 +39,7 @@ TOKEN_LENGTH = 43
 TOKEN = re.compile(r'[A-Za-z0-9_-]{43}')
 CODE = re.compile(r'\d{6}')
 EMAIL = re.compile(r'[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63})+')
+ERP_EMAIL = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63})+")     # what Frappe itself sends to: also d'souza@
 USER_AGENT_MAX = 200
 ADDRESS_MAX = 45          # the longest text form of an IPv6 address
 FOR_WHOM_MIN, FOR_WHOM_MAX = 2, 140
@@ -541,12 +542,12 @@ def for_whom(value):
     return text
 
 
-def email(value):
+def email(value, pattern=EMAIL):
     """The recipient's mail address in lower case, or None when none was given; refused when it is not one."""
     text = str(value or '').strip().lower()
     if not text:
         return None
-    if not EMAIL.fullmatch(text):
+    if not pattern.fullmatch(text):
         raise LinkError('Enter the recipient\'s mail address.', 'email_invalid')
     return text
 
