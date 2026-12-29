@@ -6,7 +6,7 @@ on:
   workflow_dispatch:      # by hand, when the path filters below skip a commit
   push:
     branches: ['p198/**', main]
-    paths: &paths ['integrations/authentik/app-passwords/**', 'erpnext_drive_integrations/custom_hr/app_passwords.py', 'tests/test_app_passwords.py', 'integrations/authentik/full-rights/**', 'integrations/authentik/outside-reader/**', 'integrations/authentik/login-claim/**', 'integrations/authentik/signin-page/**', 'integrations/authentik/invite-recovery/native_recovery.py', 'deployment/stacks/identity.compose.json', '.github/workflows/full-rights-real.yml']
+    paths: &paths ['integrations/authentik/browser-block/**', 'integrations/authentik/app-passwords/**', 'erpnext_drive_integrations/custom_hr/app_passwords.py', 'tests/test_app_passwords.py', 'integrations/authentik/full-rights/**', 'integrations/authentik/outside-reader/**', 'integrations/authentik/login-claim/**', 'integrations/authentik/signin-page/**', 'integrations/authentik/invite-recovery/native_recovery.py', 'deployment/stacks/identity.compose.json', '.github/workflows/full-rights-real.yml']
   pull_request:
     paths: *paths
 permissions:
@@ -34,11 +34,16 @@ jobs:
             -e AUTHENTIK_ERROR_REPORTING__ENABLED=false -e AUTHENTIK_DISABLE_UPDATE_CHECK=true -e FULL_RIGHTS_THROWAWAY=yes -e OUTSIDE_READER_THROWAWAY=yes \
             -v "$PWD/integrations/authentik/outside-reader:/outside-reader:ro" -v "$PWD/integrations/authentik/login-claim:/login-claim:ro" \
             -v "$PWD/integrations/authentik/signin-page:/signin-page:ro" -v "$PWD/integrations/authentik/configuration.json:/configuration.json:ro" \
+            -v "$PWD/integrations/authentik/browser-block:/browser-block:ro" \
             -v "$PWD/integrations/authentik/full-rights:/full-rights:ro" -v "$PWD/integrations/authentik/invite-recovery:/invite-recovery:ro" "$(image server)" server
       - name: Wait until it runs (the first start makes the database)
         run: |
           for _ in $(seq 120); do docker exec server ak healthcheck >/dev/null 2>&1 && exit 0; sleep 5; done
           docker logs --tail 60 server; exit 1
+      - name: Who signs in where, and how a session ends (P198; first, on a sign-in service nobody has changed)
+        run: |
+          docker exec -e AUTHENTIK_WEB__BASE_URL=https://signin.example.com -e AUTHENTIK_CACHE__TIMEOUT_POLICIES=0 server ak shell -c "BROWSER_BLOCK_DIR = '/browser-block'; exec(open('/browser-block/test_native.py').read())" > block.txt 2>&1 || true
+          grep -v '^{"' block.txt | cut -c1-600; grep -q '^NATIVE_OK' block.txt
       - name: Sign in, work on, end, clean up, move and back
         run: |
           docker exec server ak shell -c "PART = 1; exec(open('/full-rights/test_native.py').read())" > part1.txt 2>&1 || true
