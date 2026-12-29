@@ -326,8 +326,14 @@ class Run:
     # ---------- opening a chooser ----------
     def desk_home(self):
         self.js(DESK_PORT, '', f"location.href='https://desk.{DESK}.example/'")
-        time.sleep(4)
-        self.need(self.js(DESK_PORT, DESK, "!!document.getElementById('ph-top')"), 'the Desk page not loaded')
+        # the whole page, not only its top row: a page cut off part way (see prepare) shows the top row without its code
+        ready = None
+        for _ in range(8):
+            time.sleep(2)
+            ready = self.js(DESK_PORT, DESK, "document.readyState==='complete'&&!!document.getElementById('ph-top')")
+            if ready:
+                break
+        self.need(ready, 'the Desk page not loaded (not complete)')
 
     def desk_chooser(self):
         """The real Desk page: the Drive app (its frame holds an upload input), a trusted click on the input."""
@@ -905,6 +911,11 @@ def prepare(r):
     print(r.sh('cd /run/tc-test && { [ -s cert.pem ] && [ -s key.pem ] || openssl req -x509 -newkey rsa:2048 -nodes '
                '-days 2 -subj /CN=tc-test -keyout key.pem -out cert.pem >/dev/null 2>&1; }; chmod 600 key.pem; '
                'ls cert.pem key.pem', 120))
+    # In the virtual PC a big answer over 127.0.0.1 stopped part way with the default TCP receive buffer (128 KB): the
+    # stand-in Desk page (about 340 KB) stayed "loading" at about 28 KB of its script, so the Desk's own code never ran,
+    # and a 400 KB file stopped at 112 KB; with 1 MB both arrive at once (29 December 2026; the cause in the kernel is
+    # not known). The real Desk comes over the network, not this loopback. Raised in this start's memory only (/proc)
+    print(r.sh('echo 4096 1048576 6291456 > /proc/sys/net/ipv4/tcp_rmem; cat /proc/sys/net/ipv4/tcp_rmem'))
     print(r.sh('python3 /run/tc-test/tcb.py setup 2', 300))
     time.sleep(8)
     print(r.pc('serve'))
