@@ -129,6 +129,8 @@ The switch is `cloud_features.fault_logs` in the site configuration (on unless i
 - **An editor or another app in the page that crashes** while it is hidden, while the window is minimised, or within its first 5 seconds is not reported.
 - **A page that is not in front** is not asked whether it answers. A page that hangs is not reported when the person leaves it within 15 to 20 seconds; it is once it stays in front
   for that long.
+- **A Windows client's clock that is set** while the program runs moves the waiting reports along, so none is dropped as a week old and each keeps its distance in time. Set while the program does not run, that is not seen.
+- **What a Windows client reads back from its file** is made again of the known kinds, parts, codes and numbers; anything else is left out. A fault that repeats is written once a minute. An update that fails is told once for each version.
 - **Two boxes right after each other** count as one, so the five minutes run on from the first.
 - **A technical line that is not on the list** does not come. A new driver or browser version may word a sentence anew; then it is missing until it is added to `tech.py`, on both sides.
 - **While 20 new serious problems a day** have been opened by several PCs together, a new one waits. "Too many reports" tells it.

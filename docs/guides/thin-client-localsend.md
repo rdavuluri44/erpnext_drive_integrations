@@ -284,7 +284,7 @@ is in `erpnext_drive_integrations/thinclient_sessions/README.md`, "The LocalSend
   (TC_DATA, `/run/thinclient-data`; in memory, `/run/thinclient/localsend-reports`, when the PC has none), so a
   restart or a power cut loses nothing. At most 2000 (the oldest go first); a report not sent within 30 days is
   dropped. **P350:** the ERP refuses a report whose session ticket is more than 24 hours (`ticket_max_hours`) after the
-  ticket's signed time (the session's start) when the ERP receives it (`tc_old_ticket`, 403), and the thin client drops it on that 403. So a thin client that cannot
+  ticket's signed time (when the ERP wrote the session) when the ERP receives it (`tc_old_ticket`, 403), and the thin client drops it on that 403. So a thin client that cannot
   reach the ERP for more than 24 hours (a weekend outage, for example) loses its queued LocalSend reports and session
   events for good. They are sent in order to the ERP's `erpnext_drive_integrations.thinclient_sessions.localsend_api.report`
   (POST, JSON, the report with `ticket`, `user`, `device`), from the Desk's own address (`/etc/thinclient/desk-origin`);

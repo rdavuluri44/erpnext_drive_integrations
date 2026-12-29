@@ -33,6 +33,7 @@ addEventListener('message',e=>{const d=e.data;if(!d||d.source!=='cloud-desk')ret
 """
 
 
+@unittest.skipUnless(wc.sync_playwright and wc.CHROME, 'needs Playwright for Python and Chrome')
 class PageTabs(keys.Browser):
     def begin(self, one=False, chat=None, **over):
         self.chat = chat or {'view': 'projects', 'rooms': [], 'answered': False, 'one_project': one}

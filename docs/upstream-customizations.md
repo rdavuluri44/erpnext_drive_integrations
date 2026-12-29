@@ -4954,12 +4954,16 @@ behaves today.
   - **the developer interface inside the program** (`webContents.debugger`, no port): `Fetch` gives us a server's file before the engine makes it a download, `Page.setInterceptFileChooserDialog` keeps the window for
     choosing a file shut. A page without it is closed. `Target.setAutoAttach` also stops workers, which must be let go;
   - **events and their order:** `before-input-event` before a page hears a key, `system-context-menu` for Alt+Space, `will-frame-navigate`, `will-redirect`, `setWindowOpenHandler`, `did-frame-navigate`;
+  - **its internal events `-run-dialog` and `-cancel-dialogs`** (a page's alert and confirm; 29 December 2026): `app/src/boxes.js` answers them in the engine's place, with the same box, because the engine gives a second box at the
+    same time no owner and it could lie behind our window. And on Windows giving the front to an open box when another window of ours goes away. Both: the part "boxes" of the window's checks, which fails if either changes. The two events are hidden: Electron does not document them and can
+    change or drop them without a word in its notes;
   - **names that are Chromium's:** the switches `host-resolver-rules`, `isolate-origins` and the ones against slowing a hidden window; the features `HardwareMediaKeyHandling`, `DocumentPictureInPictureAPI`, `WebBluetooth`;
     the page features `FileSystemAccess`, `FileSystemAccessLocal`; the environment variables that `weakensUs` clears (`SSLKEYLOGFILE` and others).
   **Worked around, because Electron does not do it:** pages can call this PC and the private network (Chrome's Local Network Access is missing), so outside websites go through our own filter (`app/src/web.js`); a download that is
   refused still writes its first bytes, so files are taken before that; `dns-prefetch` asks for names past a proxy, so `host-resolver-rules` stops it.
 - **How:** `integrations/desktop-client/app/src/`, `app/tools/package.py` (switches, fingerprint, name); pinned in `app/electron.lock.json` (45.8.2, Chromium 156.0.8078.159).
-- **Upgrade:** **re-check** at every Electron version: `.github/workflows/desktop-client.yml` (unit tests, the window and the full package on GitHub's Windows), then by hand phone sign-in, a print and a download. For a new
+- **Upgrade:** **re-check** at every Electron version: `.github/workflows/desktop-client.yml` (unit tests, the window and the full package on GitHub's Windows), then by hand phone sign-in, a print and a download. **With every new Electron, a small one too,
+    look at `-run-dialog` and `-cancel-dialogs` again:** compare `lib/browser/api/web-contents.ts` at the new version with `app/src/boxes.js` (what they are given, the buttons, the tick against more boxes and its words). For a new
   main version read Electron's list of breaking changes and look for new switches (fuses) and environment variables. **Silent:** a renamed feature or switch is ignored without an error; the end-to-end checks are the guard. **Loud:** the
   updater's packer refuses a `wc.exe` with other switches or another fingerprint.
 - **Retire:** the filter's refusal of private addresses stays even if Electron brings Local Network Access. The two others go when Electron refuses a download without a trace and `dns-prefetch` follows the proxy.
