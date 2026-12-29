@@ -124,9 +124,10 @@ def _sent(asked, user):
 
 
 def _chat(asked, user):
-    """The files of chats are not joined yet. Whoever joins them asks for the right now, from the file's own room, and answers `no_access`
-    both for a file that is not there and for one of another room: the two must look the same."""
-    return dict.fromkeys(asked, 'chat_unavailable')
+    """{id: _Found or a code} for files sent in chat. `inside.for_cards` asks for the right, now and in the file's own room, and answers the
+    same for a file that is not there and for one of another room."""
+    from erpnext_drive_integrations.file_links import inside
+    return {link: found if isinstance(found, str) else _Found(*found) for link, found in inside.for_cards(asked, user).items()}
 
 
 _LOOK = {'mail': _links, 'sent': _sent, 'chat': _chat}

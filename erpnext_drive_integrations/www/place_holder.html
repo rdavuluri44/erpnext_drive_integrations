@@ -468,8 +468,9 @@ addEventListener('message',async e=>{const d=e.data,f=frames.get('mail');if(!f||
  if(originOf(f)===MAIL&&f.contentWindow===e.source)e.source.postMessage({source:'cloud-desk',type:'file-request',id:d.id,state},MAIL);});}
 /* CHAT-FILES-BEGIN */
 /* P181 (owner, 4 December 2026): a file sent in Chat goes to Drive. Chat cannot reach the ERP itself, so it asks this page: only these
-   two calls, only from Chat's own frame at Chat's address, and the answer goes there only. 'send' hands over the file and tells how far
-   it is; 'get' answers the file or its small picture. A refusal comes back as its code and the ERP's sentence. */
+   four calls, only from Chat's own frame at Chat's address, and the answer goes there only. 'send' hands over the file and tells how far
+   it is; 'get' answers the file; 'cards' says how up to 50 files look to this person, and 'picture' answers one file's
+   small picture. A refusal comes back as its code and the ERP's sentence. */
 {let f=null,at='';const FILES='/api/method/erpnext_drive_integrations.file_links.api.',has=JSON.parse($('ph-chatfile-data').textContent),running=new Map(),
  short=(v,most)=>typeof v==='string'&&v.length<=most,why=j=>{const m=j&&j.message;let said='';try{said=JSON.parse(JSON.parse(j._server_messages)[0]).message;}catch(_){}
   return{code:String((m&&m.code)||(j&&j.code)||''),said:String((m&&m.message)||said||'').replace(/<[^>]*>/g,'').slice(0,300)};};
@@ -487,9 +488,16 @@ if(has.on)addEventListener('message',async e=>{const d=e.data;f=frames.get('chat
    if(x.status===200&&m&&m.message&&typeof m.message==='object')answer({message:m.message});else answer(x.status===413?{code:'file_too_large'}:why(j));};
   x.send(body);return;}
  if(d.call==='get'&&short(d.link,60)&&/^[A-Za-z0-9-]+$/.test(d.link)){const stop=new AbortController(),quiet=setTimeout(()=>stop.abort(),120000);running.set(key,stop);
-  try{const r=await fetch(FILES+'chat_file?link='+d.link+(d.small===true?'&preview=1':''),{credentials:'same-origin',cache:'no-store',signal:stop.signal,headers:{Accept:'application/json, */*'}});clearTimeout(quiet);
+  try{const r=await fetch(FILES+'chat_file?link='+d.link,{credentials:'same-origin',cache:'no-store',signal:stop.signal,headers:{Accept:'application/json, */*'}});clearTimeout(quiet);
    if(r.ok&&!/json/.test(r.headers.get('Content-Type')||'')){const file=await r.blob();let name='';try{name=decodeURIComponent((r.headers.get('Content-Disposition')||'').split("filename*=UTF-8''")[1]||'');}catch(_){}if(running.has(key))answer({file,name});}else{const j=await r.json().catch(()=>null);if(running.has(key))answer(why(j));}}
   catch(_){if(running.has(key))answer({code:'no_connection'});}clearTimeout(quiet);running.delete(key);return;}
+ const links=d.call==='cards'?d.links:d.call==='picture'?[d.link]:0;
+ if(Array.isArray(links)&&links.length&&links.length<=50&&links.every(l=>short(l,60)&&/^[A-Za-z0-9-]+$/.test(l))){const stop=new AbortController(),quiet=setTimeout(()=>stop.abort(),120000),ids=links.map(l=>'chat:'+l);running.set(key,stop);
+  let say={code:'no_connection'};try{const r=await fetch('/api/method/erpnext_drive_integrations.file_links.cards.'+d.call,{method:'POST',credentials:'same-origin',cache:'no-store',signal:stop.signal,
+    headers:{Accept:'application/json, */*','X-Frappe-CSRF-Token':String(JSON.parse($('ph-tc-data').textContent).csrf||'')},body:new URLSearchParams(d.call==='cards'?{files:JSON.stringify(ids)}:{id:ids[0]})});
+   if(d.call==='picture'&&r.ok&&/^image\/jpeg/.test(r.headers.get('Content-Type')||''))say={file:await r.blob()};
+   else{const j=await r.json().catch(()=>null),m=j&&j.message;say=d.call==='cards'&&r.ok&&m&&Array.isArray(m.cards)?{cards:m.cards}:Object.assign(why(j),{again:m?.again,wait:m?.wait});}}
+  catch(_){}clearTimeout(quiet);if(running.get(key)===stop){running.delete(key);answer(say);}return;}
  answer({code:'not_asked_right'});});}
 /* CHAT-FILES-END */
 /* P182: files in a mail. public/mail_files/desk.js answers the webmail; this page only hands it Mail's frame and the person's sign-in. */

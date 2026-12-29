@@ -114,6 +114,20 @@ same progress bar and Cancel. The Desk's page sends the file; the chat shows a p
 and opens it from Drive. No address is shown on the computer. The message carries one for apps that do not draw files yet: the phone app shows
 its text, address included. Where the feature is off, or somebody of another server is in the chat, a file goes to the chat server as before.
 
+**File cards in Chat on a computer** (owner, 29 December 2026: "if you can make the link look like a thumbnail of the file"; Chat's side is built,
+it is joined together with the business system's calls `cards` and `picture`). A file in a chat shows its small picture or an icon for its kind, with
+its name and size.
+- When a chat is opened, Chat asks for the files shown, up to 50 in one call, and again at every opening. The name and size are the business
+  system's, no longer the sender's word.
+- A picture is asked for only when the business system says there is one, one after the other, and only while the card is on the screen. The same
+  file in two places is asked for once. A busy server is asked again up to 8 times, after the
+  other files waiting; then the icon stays.
+- A file the person may not open shows the reason under it and no picture. When it could not be found out, no refusal is shown; Chat asks again after
+  15 seconds and after one minute.
+- A file without a picture (a sensitive one, for example) shows the icon to its sender too.
+- Pictures are in the page's memory only, at most 200. They are dropped at sign-out, and a file's own when the person may no longer open it.
+- Without an answer the card shows the name and size from the message, with the plain icon; opening works as before. A voice message has no card.
+
 **Built: a chat the business system is not in,** such as a chat between two people. The app names the people of the chat (`people`), and
 only they and the sender open the file, by their accounts, wherever its message goes. The business system cannot check the names against the
 chat: who shares decides with whom, as with a mail. The file is kept in "Chat files" under `Between people/<year-month>/`. Somebody without an
@@ -802,7 +816,7 @@ A person's mail login, when it is not their address: private site config `cloud_
 
 ### File cards: how a link looks to our own people
 
-**State:** the calls and the webmail's cards are built and tested without a site; the ids of Chat (`chat:`) and the phone app's cards are not joined yet (owner, 29 December 2026: "a link is better for colleagues too. if you can make the link look like a thumbnail of
+**State:** the calls and the cards in Mail and Chat are built and tested without a site; the phone app's cards are not joined yet (owner, 29 December 2026: "a link is better for colleagues too. if you can make the link look like a thumbnail of
 the file"; "we can save one duplicate file"). This section is the contract for Mail, Chat and the phone app.
 
 A signed-in colleague sees the file itself: a card with a small picture, the name, the size and the kind. One tap opens it. There is one stored
@@ -846,7 +860,7 @@ It answers `{cards: [..]}`, one for each id, in the order asked. One bad id neve
 | `in_archive` | only in the archive | false |
 | `file_unsafe` | refused by the check: a virus, a program, or a program under another name | false |
 | `not_checked` | the check for viruses is still to come | true |
-| `mailbox_unknown`, `chat_unavailable`, `drive_unavailable` | the mail server, the chat server or Drive could not be asked. Until Chat's files are joined, every `chat:` id has `chat_unavailable` | true |
+| `mailbox_unknown`, `chat_unavailable`, `drive_unavailable` | the mail server, the chat server or Drive could not be asked. For `chat:` an id we do not know has the same answer then, so it tells nobody that a file exists | true |
 
 **The bytes of a file.** A browser opens `/received-file?id=`. The webmail and the phone app call, with the app's own sign-in:
 

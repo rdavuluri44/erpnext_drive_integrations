@@ -2188,7 +2188,7 @@ clean upload 200, the EICAR test file 400).
 
 - **What and why:** files are kept only in Drive (owner, 4 December 2026). Our module (`integrations/chat/web-module/files.js`) hands every
   file a person sends in the chat screen to the Desk's page, which sends it to the business system (`chat_upload`), and draws the
-  message's file from there (`chat_file`).
+  message's file from there (`chat_file`), as a card with a small picture (`cards`, `picture`).
 - **What we rely on in Element:** `window.mxContentMessages` (`sendContentToRoom`, `getCurrentUploads`, `cancelUpload`; it uploads with the
   client's `uploadContent` and sends with its `sendMessage`); the voice recorder's nameless `audio/*` upload followed by `sendMessage` with
   `org.matrix.msc1767.audio`; `api.customComponents.registerMessageRenderer` and `window.React`; an event's `getContent`; the menu entry labelled "View source".

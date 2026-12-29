@@ -38,7 +38,6 @@ A file sent in chat, and a project's Drive space in the app, are in `inside.py` 
 """
 import json
 import secrets
-import sys
 import tempfile
 from datetime import timedelta
 

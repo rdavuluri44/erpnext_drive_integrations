@@ -11,6 +11,21 @@ discussion that led to a decision is not repeated here.
 - **Why:** files in Chat are links into Drive now, and the bot passed that text on as it stood. **Where:** `outside_chat/rules.py`,
   `docs/guides/outside-communication.md`, `docs/sop/outside-communication.md`.
 
+### A file in Chat on a computer looks like the file: Chat's side of the file cards (owner, 29 December 2026; P181, P182)
+
+- **What:** a file in a chat shows its small picture or an icon for its kind, with the business system's name and size. **Why:** "if you can make
+  the link look like a thumbnail of the file" (owner).
+- **How:** Chat asks the Desk's page, and the Desk asks the business system (`cards` for up to 50 files, `picture` for one). Asked at every opening of
+  a chat, because a right can end; pictures only for cards on the screen, one after the other, in memory only.
+- **Changed by this:** a photo in a chat now has its name and size under it. Chat no longer asks Drive's own preview (`chat_file` with `preview=1`),
+  so a file that is to have no picture has none in Chat either. **Alternative:** the old preview when `cards` gives no answer; set aside, because it
+  would show a picture the rule holds back.
+- **The right** is asked of the chat server for each file's own room, at the card and at the picture; between people it is the list the sender named.
+  An unknown file and one of another room have the same answer, also while the chat server is away.
+- **State:** on no site yet.
+- **Where:** guide `docs/guides/files-and-links.md`; `integrations/chat/web-module/files.js`; `erpnext_drive_integrations/www/place_holder.html`; register
+  CHAT-18. AI-assisted by Claude Code.
+
 ### Files sent in Chat on a computer go to Drive (owner, 4 December 2026; built 29 December 2026, P181, P73, P198)
 
 - **What:** every way to send a file in the chat screen puts it into Drive; the chat keeps a message with a link and draws the file from
