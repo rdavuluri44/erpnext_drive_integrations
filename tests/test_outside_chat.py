@@ -1384,6 +1384,30 @@ class Rooms(Site):
         self.write('PUR', 'asha.d', 'https://erp.example.com/file-link#abc', sender=5001)
         self.assertEqual([m['text'] for m in TG[0].sent(5001)], ['Purchase: https://erp.example.com/file-link#abc'])
 
+    def test_an_outsider_whose_file_is_not_taken_is_told_so(self):
+        verified(5001, '+919876500001')
+        hook(message(5001, 'hello'))
+        told = lambda sender: [m['text'] for m in TG[0].sent(sender)].count(rules.FILE_NOT_TAKEN)  # noqa: E731
+        hook(message(5001, 'a text'))
+        hook(message(5001, sticker={'file_id': 'x'}))
+        hook(message(5001, location={'latitude': 1, 'longitude': 2}))
+        self.assertEqual(told(5001), 0, 'nothing of these is a file')
+        hook(message(5001, photo=[{'file_id': 'x'}], caption='the bill'))
+        hook(message(5001, document={'file_id': 'y'}))
+        self.assertEqual(told(5001), 1, 'several files sent together are told once')
+        texts = [body for _, body in CHAT[0].thread_texts(room_id('PUR'))]
+        self.assertIn('[photo: only text is passed on for now] the bill', texts, 'the room still sees that one came')
+        self.assertNotIn(rules.FILE_NOT_TAKEN, texts)
+        for kind in rules.FILES:
+            with self.subTest(kind):
+                next_minute()
+                before = told(5001)
+                hook(message(5001, **{kind: {'file_id': 'z'}}))
+                self.assertEqual(told(5001), before + 1)
+        # Somebody whose number is not known yet is asked for it, as before.
+        hook(message(5077, document={'file_id': 'y'}))
+        self.assertEqual([m['text'] for m in TG[0].sent(5077)], [rules.ASK_NUMBER])
+
     def test_a_person_not_on_the_list_cannot_write_to_an_outsider(self):
         verified(5001, '+919876500001')
         hook(message(5001, 'hello'))

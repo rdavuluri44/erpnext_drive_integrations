@@ -112,7 +112,7 @@ of 5 December 2026 to keep building the agreed plan; each can be changed):
 | A member's department changes | Taken off every outside room's list; the admin is told and adds them again if wanted | Only told |
 | A person not on the list found in a room | Removed and reported as critical | Only reported |
 | An outsider writing too fast | Above `inbound_per_sender_minute` the messages are dropped unread, not saved; told once | Save everything |
-| Files, photos, voice | Not passed on; the thread shows that one was sent | Pass files on |
+| Files, photos, voice | Not passed on; the thread shows that one was sent, and the outsider is told that we could not take it | Pass files on |
 | Who may read the log in the Desk | The admin | Also the room's members |
 
 **Settled while building the second part** (5 December 2026; defaults chosen by the agent under the owner's "go"

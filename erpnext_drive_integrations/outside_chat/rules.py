@@ -262,6 +262,10 @@ MENU = 'Which department do you want to write to?'
 CHOICE_REFUSED = 'That choice is not available. Please choose again.'
 UNAVAILABLE = 'We cannot take messages here at the moment. Please write to us by mail.'
 TEXT_ONLY = '[{what}: only text is passed on for now]'
+# Said to an outsider whose file is not taken (none is, for now), so nobody believes that we have it.
+FILES = ('photo', 'document', 'voice', 'video', 'audio', 'video_note', 'animation')
+FILE_NOT_TAKEN = 'We could not take your file. Please write to us how we can get it.'
+FILE_TOLD_SECONDS = 60    # several files sent together are told once
 TOO_MANY = 'Too many messages in a short time. Please wait a minute and send again.'
 SHARE_KEPT = '[own number shared: {number}]'
 SHARE_NOT_KEPT = '[a contact that is not the sender\'s own: not kept]'

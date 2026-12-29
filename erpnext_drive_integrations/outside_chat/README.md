@@ -314,7 +314,7 @@ is kept on the message's row. Holidays are not known: only hours and days of the
   A thread is moved by typing in the chat room.
 - **Files, photos and voice.** Only text is passed on, both ways; a file a member attaches is kept in Drive for the room's
   people, and neither it nor its address goes to the outsider (`rules.names_our_file`); an outsider's file is noted in the thread as
-  not passed on.
+  not passed on, and the outsider is told so (`rules.FILE_NOT_TAKEN`, once a minute at most).
 - **The website link and QR code** that open the bot.
 - **The sign-up check of P82** (a joiner sharing their number with the bot).
 - **The agreed wording** of the bot's messages and of consents (the current words are in `rules.py`), and which
