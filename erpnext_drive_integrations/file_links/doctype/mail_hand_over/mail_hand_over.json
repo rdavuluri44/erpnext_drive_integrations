@@ -1,0 +1,110 @@
+{
+ "doctype": "DocType",
+ "name": "Mail Hand Over",
+ "module": "File Links",
+ "engine": "InnoDB",
+ "creation": "2026-12-29 18:00:00.000000",
+ "modified": "2026-12-29 18:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "autoname": "hash",
+ "track_changes": 0,
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "sending",
+ "show_title_field_in_link": 0,
+ "description": "One hand-over of a mail with files to the mail server (P182): one outside recipient, or all our own people. With the links of its recipients it is the proof of who got which link.",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1
+  }
+ ],
+ "field_order": [
+  "sending",
+  "position",
+  "recipients",
+  "inside",
+  "state",
+  "from_address",
+  "asked_utc",
+  "last_asked_utc",
+  "settled_utc",
+  "swaps"
+ ],
+ "fields": [
+  {
+   "fieldname": "sending",
+   "fieldtype": "Link",
+   "label": "Mail",
+   "read_only": 1,
+   "options": "Mail Sending",
+   "search_index": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "position",
+   "fieldtype": "Int",
+   "label": "Position",
+   "read_only": 1
+  },
+  {
+   "fieldname": "recipients",
+   "fieldtype": "Small Text",
+   "label": "Recipients",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "inside",
+   "fieldtype": "Check",
+   "label": "Our own people",
+   "read_only": 1
+  },
+  {
+   "fieldname": "state",
+   "fieldtype": "Select",
+   "label": "State",
+   "read_only": 1,
+   "options": "Open\nWaiting\nSent\nNot sent",
+   "search_index": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "from_address",
+   "fieldtype": "Data",
+   "label": "Sent from",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "asked_utc",
+   "fieldtype": "Datetime",
+   "label": "First asked for by the mail server (UTC)",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "last_asked_utc",
+   "fieldtype": "Datetime",
+   "label": "Last asked for (UTC)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "settled_utc",
+   "fieldtype": "Datetime",
+   "label": "Known since (UTC)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "swaps",
+   "fieldtype": "Long Text",
+   "label": "Addresses in the text to be replaced (encrypted)",
+   "read_only": 1,
+   "hidden": 1
+  }
+ ]
+}

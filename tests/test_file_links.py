@@ -199,7 +199,7 @@ class Site(unittest.TestCase):
                       mock.patch.object(drive_files, '_propfind', propfind),
                       mock.patch.object(drive_files, '_open', open_file),
                       # What Drive's history gives is tested in test_sent_files.py; here it has nothing.
-                      mock.patch.object(sent_files, 'sent_version', lambda *a: False),
+                      mock.patch.object(sent_files, 'sent_version', lambda *a, **k: False),
                       mock.patch.object(public, '_file_response', response),
                       # Any Drive call that is not one of the two client functions would need the token: none is made.
                       mock.patch.object(drive, '_call', side_effect=AssertionError('Drive called around the client'))):

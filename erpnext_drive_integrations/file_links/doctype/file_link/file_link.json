@@ -4,7 +4,7 @@
  "module": "File Links",
  "engine": "InnoDB",
  "creation": "2026-12-05 20:00:00.000000",
- "modified": "2026-12-29 12:00:00.000000",
+ "modified": "2026-12-29 18:00:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "autoname": "hash",
@@ -33,6 +33,8 @@
   "reference_name",
   "sent_through",
   "inside_only",
+  "mail_sending",
+  "mail_hand_over",
   "chat_room",
   "chat_room_name",
   "column_who",
@@ -142,9 +144,25 @@
   {
    "fieldname": "inside_only",
    "fieldtype": "Check",
-   "label": "Inside link (a file sent in chat: no secret, no page; opened by the people in the room)",
+   "label": "Inside link (no secret page: a file sent in chat for the people in the room, or in a mail for our own people)",
    "read_only": 1,
    "default": "0"
+  },
+  {
+   "fieldname": "mail_sending",
+   "fieldtype": "Link",
+   "options": "Mail Sending",
+   "label": "Mail it went out with",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "mail_hand_over",
+   "fieldtype": "Link",
+   "options": "Mail Hand Over",
+   "label": "Hand-over of that mail",
+   "read_only": 1,
+   "search_index": 1
   },
   {
    "fieldname": "chat_room",
