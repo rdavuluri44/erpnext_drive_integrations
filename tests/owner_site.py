@@ -338,7 +338,7 @@ class OwnerSite(gates.Site):
             world=w, delete=w.delete,
             get_tables=lambda cached=True: [f'tab{each}' for each in (
                 'Singles', 'Sessions', 'User', 'Employee', 'Customer', 'File', 'Communication', *w.rows('DocType'))],
-            sql=w.sql, get_value=w.get_value, set_value=w.set_value, get_global=lambda key: None, exists=w.exists, commit=w.commit, rollback=w.rollback, savepoint=w.savepoint,
+            sql=w.sql, get_value=w.get_value, set_value=w.set_value, get_global=lambda key: None, exists=w.exists, has_column=w.has_column, commit=w.commit, rollback=w.rollback, savepoint=w.savepoint,
             escape=lambda value: "'" + str(value).replace("'", "''") + "'",
             after_commit=types.SimpleNamespace(add=lambda call: w.tx().after.append(call)), is_table_missing=lambda e: False)
         fake.local = Each(site='site1', response={}, request=None, request_ip='203.0.113.7', headers={})
