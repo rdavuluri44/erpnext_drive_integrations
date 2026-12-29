@@ -232,7 +232,8 @@ Drive-kept files are then attached in full; a mail client attaches the file itse
 - **Files that are still on the ERP's disk** stay attached to a mail: record types not on the list, attachments
   from before, a field's own file, a file attached before the record was first saved.
 - **By hand.** A person who may read a file can download it and attach it to any mail.
-- **Other links.** Drive's own public links, and Frappe's public files, are not switched off by this work.
+- **Other links.** Drive's own public links are off (register DRIVE-11); one made before still opens. Frappe's public files are
+  not switched off. Both: `docs/guides/files-and-links.md`, section 3.
 
 ### Refusal codes of these calls
 
