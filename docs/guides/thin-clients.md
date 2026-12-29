@@ -1676,7 +1676,13 @@ while the Web window is in front:
   (`document.write()` goes past it).
 - A Desk that really hangs must not take the Web window away for good (review of 29 December 2026): it comes forward
   once for each silent spell, never again from the rounds of `tick`, and the way back does not run through its page:
-  sway takes Ctrl+\` while it is in front.
+  sway takes Ctrl+\` while it is in front. Every other key of sway's default mode works there as in the default mode
+  (today Alt+F4 and Ctrl+N, both doing nothing; a test compares the two modes, with an explicit list of the keys that
+  need the Desk's page, empty today). The keys the Desk's page itself handles (the rotation, Alt+Home, the command box,
+  Lock in the person's menu) cannot work while it does not answer; the idle lock still does (thinclient-lock, outside
+  the page). Win+L does nothing in either mode (owner, 25 December 2026).
+  Not as agreed: on 25 December 2026 the key list says Ctrl+\` is never sway's ("sway never binds it"). The deaf mode
+  binds it while the Desk does not answer (review of 29 December 2026), for the owner to accept or change.
 
 **Code.**
 - `consent-extension/box-main.js` (the page's own world, every frame, before the page's scripts) wraps `alert`,

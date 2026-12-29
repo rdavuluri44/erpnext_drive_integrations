@@ -189,13 +189,42 @@ class SwaySide(unittest.TestCase):
         self.assertEqual(heard, [1])
         self.assertIn((tcwindow.SUBSCRIBE, '["window", "binding"]'), self.fake.sent)
 
-    def test_the_deaf_mode_is_in_the_sway_config_with_ctrl_backtick_only(self):
-        block = re.search(r'mode "%s" \{(.*?)\n\}' % tcbox.DEAF_MODE, SWAY_CONFIG.read_text(), re.S)
-        self.assertIsNotNone(block)
-        self.assertIn('bindsym --to-code Ctrl+grave ' + tcbox.DEAF_BINDING, block.group(1))
-        others = re.findall(r'bindsym (?:--to-code )?(\S+) nop\s*$', block.group(1), re.M)
-        self.assertEqual(sorted(others), ['Ctrl+n', 'Mod1+F4'], 'every other key goes to the Desk')
-        self.assertNotIn('exec', block.group(1))
+    # 29 December 2026 (review): the keys of sway's default mode that need the Desk's page, and so are left out of
+    # tcbox.DEAF_MODE (a Desk that does not answer). Empty today: every binding of the default mode is sway's own.
+    # A key added to the default mode later must be either in the deaf mode with the same command, or named here.
+    NEEDS_DESK_PAGE = frozenset()
+
+    def test_the_deaf_mode_keeps_every_key_of_the_default_mode(self):
+        lines = [raw.rstrip() for raw in SWAY_CONFIG.read_text().splitlines()]
+        default, modes, mode = {}, {}, None
+        for line in lines:
+            words = line.split()
+            if not words or words[0].startswith('#'):
+                continue
+            if words[0] == 'mode' and line.endswith('{'):
+                mode = re.match(r'mode "([^"]+)"', line.strip()).group(1)
+                modes[mode] = {}
+                continue
+            if mode and line.strip() == '}':
+                mode = None
+                continue
+            if words[0] in ('bindsym', 'bindcode', 'bindswitch', 'bindgesture'):
+                flags = [w for w in words[1:] if w.startswith('--')]
+                rest = [w for w in words[1:] if not w.startswith('--')]
+                key = (words[0], ' '.join(flags), rest[0])
+                (modes[mode] if mode else default)[key] = ' '.join(rest[1:])
+        deaf = modes[tcbox.DEAF_MODE]
+        back = ('bindsym', '--to-code', 'Ctrl+grave')
+        self.assertEqual(deaf.pop(back), tcbox.DEAF_BINDING)
+        self.assertNotIn(back, default, 'Ctrl+` is never sway\'s outside the deaf mode')
+        for key, command in default.items():
+            if key[2] in self.NEEDS_DESK_PAGE:
+                self.assertNotIn(key, deaf)
+            else:
+                self.assertEqual(deaf.get(key), command, f'{key[2]} must work while the Desk does not answer')
+        self.assertEqual(set(deaf), set(default) - {k for k in default if k[2] in self.NEEDS_DESK_PAGE},
+                         'nothing more in the deaf mode than Ctrl+`')
+        self.assertTrue(default, 'the default mode was read')
 
     def test_the_mode_is_in_the_sway_config_without_other_bindings(self):
         text = SWAY_CONFIG.read_text()
