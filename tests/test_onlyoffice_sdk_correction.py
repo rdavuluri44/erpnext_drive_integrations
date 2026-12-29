@@ -1,7 +1,9 @@
 """P61, register OFFICE-8: the one-statement correction of ONLYOFFICE's date-filter fault; register OFFICE-11: India
-dates dd-mmm-yy; register OFFICE-14: "Auto fit row height" for merged, wrapped cells."""
+dates dd-mmm-yy; register OFFICE-14: "Auto fit row height" for merged, wrapped cells; register OFFICE-15: a filter in a
+sheet view that does not know the table."""
 import gzip
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -56,7 +58,7 @@ class Correction(unittest.TestCase):
             self.assertEqual(patch_sdkjs.corrected(text), (text, {'date-filter': 'unknown', 'time-of-day': 'unknown',
                                                                   'india-typed-date': 'unknown',
                                                                   'india-date-list': 'unknown',
-                                                                  'merged-row-height': 'unknown'}))
+                                                                  'merged-row-height': 'unknown', 'view-without-entry': 'unknown'}))
 
 
 # Shaped like 10.0.0 build 169: the region table, en-IN's list of date formats and the end of the typed-date reader.
@@ -245,6 +247,120 @@ class MergedRowHeight(unittest.TestCase):
             self.assertEqual((states['merged-row-height'], states['date-filter']), ('unknown', 'patched'))
             self.assertNotIn('ufRows', new)
         self.assertEqual(patch_sdkjs.REGISTER['merged-row-height'], 'OFFICE-14')
+
+
+# The statements of 10.0.0 build 169 the correction touches, word for word, around a small sheet and view that answer as the
+# editor's do. The whole function runs in the real editor: integrations/onlyoffice/filter_trial.py, on GitHub.
+VIEWS = (
+    'const k={Edc:function(D,S,wa){var Pa=this.Ja,ta=S,oa={},ma=null;var za=Pa.ZJ,Ua=Pa.D6a(D.AGa),Ga=Ua?Ua.name:null,Na,U,jb;'
+    'if(jb=Ga&&Ga!==ma?Pa.rfb(ta.filter.Cp,Ga):Pa.rfb(ta.filter.Cp))if(U=jb.clone(),Na=null){}else Na={FH:1},jb.wB.push(Na);'
+    'return Na.FH}};'
+    'function d(){this.wB=[];this.wNa=null}window.Asc.CT_NsvFilter=window.Asc.ILf=d;'
+    'd.prototype.Me=function(q){if(q&&(q.XN()?(this.bd=q.zb,this.Vp="0"):(this.bd=q.zb,this.Vp=q.Cp,q=q.gf),q&&q.zn))this.wB=q.zn.slice()};'
+    'd.prototype.clone=function(q){var r=new d,t;if(this.wB)for(t=0;t<this.wB.length;++t)r.wB[t]=this.wB[t];'
+    'if(this.wNa)for(t=0;t<this.wNa.length;++t)r.wNa[t]=this.wNa[t].clone();return r};'
+    'function b(){}b.prototype.P_d=function(q){if(!this.vT)return null;q||(q="0");for(var r=0;r<this.vT.length;r++)if(this.vT[r].Vp===q)return this.vT[r];return null};'
+    'function Y(){}Y.prototype.D6a=function(I){var x=this.SQ;for(var H=0;H<x.length;H++)if(I===x[H].Xa)return x[H];return null};'
+    'Y.prototype.rfb=function(I,x,H){x=x?this.SQ.filter(v=>v.name===x)[0].Xa:this.ZJ;return this.D6a(x).P_d(I)};'
+    'function column(Na,U,jb){Na=Na.P_d("Data");Na.wB&&Na.wB.length&&U(Na.wB,!0,jb)}')
+VIEWS_RUN = """
+const table = {Cp: 'Data', zb: 'A2:F9', XN: () => false, gf: {zn: ['a filter of the Default view']}};
+const view = (id, name, ...known) => Object.assign(new b, {Xa: id, name, vT: known.map(n => Object.assign(new d, {Vp: n, wB: []}))});
+const tried = f => { try { return f() } catch (e) { return 'threw' } };
+const sheet = Object.assign(new Y, {ZJ: 1, SQ: [view(1, 'mine'), view(2, 'theirs', 'Data')]}); k.Ja = sheet;
+const out = {};
+out.mine = tried(() => k.Edc({}, {filter: table})); out.entry = sheet.SQ[0].vT.map(e => [e.Vp, e.bd, e.wB.length]);
+out.again = tried(() => k.Edc({}, {filter: table})); out.entries = sheet.SQ[0].vT.length; out.theirs = sheet.SQ[1].vT[0].wB.length;
+const server = Object.assign(new Y, {ZJ: null, SQ: [view(1, 'mine'), view(2, 'theirs', 'Data')]}); k.Ja = server;      // a change made again at saving
+out.replayed = tried(() => k.Edc({AGa: 1}, {filter: table})); out.replayedInto = server.SQ.map(v => v.vT.length + ':' + v.vT[0]?.wB.length);
+const seen = []; out.column = tried(() => { column(view(1, 'mine'), () => seen.push('none')); column(Object.assign(new b, {vT: [Object.assign(new d, {Vp: 'Data', wB: [1]})]}), () => seen.push('moved')); return seen });
+const rules = Object.assign(new d, {wNa: [{clone: () => 'rule'}]}); out.rules = tried(() => rules.clone().wNa); out.norules = new d().clone().wNa;
+console.log(JSON.stringify(out));
+"""
+
+
+class FilterInAViewWithoutEntry(unittest.TestCase):
+    TEXT = VIEWS + '/*' + '\n'.join(patch_sdkjs.VIEW_RELIES_ON) + '*/'
+
+    def answers(self, text):
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is not installed')
+        done = subprocess.run([node, '-'], input='const window={Asc:{}},Asc=window.Asc;' + text + VIEWS_RUN, capture_output=True, text=True,
+                              encoding='utf-8', timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)
+
+    def test_the_fault_and_its_neighbours(self):
+        seen = self.answers(self.TEXT)
+        self.assertEqual([seen[x] for x in ('mine', 'replayed', 'column', 'rules')], ['threw'] * 4)
+
+    def test_corrected(self):
+        new, state = patch_sdkjs.view_without_entry(self.TEXT)
+        self.assertEqual(state, 'patched')
+        seen = self.answers(new)
+        self.assertEqual((seen['mine'], seen['again']), (1, 1))
+        self.assertEqual(seen['entry'], [['Data', 'A2:F9', 1]])       # one entry, with this filter only, not Default's
+        self.assertEqual((seen['entries'], seen['theirs']), (1, 0))      # made once; nobody else's view changes
+        self.assertEqual((seen['replayed'], seen['replayedInto']), (1, ['1:1', '1:0']))    # the server puts it into the same view
+        self.assertEqual(seen['column'], ['moved'])
+        self.assertEqual((seen['rules'], seen['norules']), (['rule'], None))
+
+    def test_all_four_or_none_and_once(self):
+        new, states = patch_sdkjs.corrected(self.TEXT + FAULT)
+        self.assertEqual((states['view-without-entry'], states['date-filter'], states['merged-row-height']), ('patched', 'patched', 'unknown'))
+        self.assertEqual(patch_sdkjs.view_without_entry(new), (new, 'already'))
+        for piece in [old for old, _ in patch_sdkjs.VIEW_CHANGES] + list(patch_sdkjs.VIEW_RELIES_ON):
+            with self.subTest(piece):
+                other = self.TEXT.replace(piece, '')
+                self.assertEqual(patch_sdkjs.view_without_entry(other), (other, 'unknown'))
+        for old, _ in patch_sdkjs.VIEW_CHANGES:
+            self.assertEqual(patch_sdkjs.view_without_entry(self.TEXT + '/*' + old + '*/')[1], 'unknown')     # found twice
+        self.assertEqual(patch_sdkjs.REGISTER['view-without-entry'], 'OFFICE-15')
+
+    def test_a_build_that_does_not_fit_is_said_and_ends_with_an_error(self):
+        with tempfile.TemporaryDirectory() as folder:
+            script = Path(folder) / 'sdkjs/cell/sdk-all.js'
+            script.parent.mkdir(parents=True)
+            script.write_text('another build', encoding='utf-8')
+            done = subprocess.run([sys.executable, patch_sdkjs.__file__], env={**os.environ, 'ONLYOFFICE_ROOT': folder}, capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 1)                          # the trial on GitHub stops here
+        self.assertIn('view-without-entry correction NOT applied: this editor build is different (register OFFICE-15)', done.stderr)
+
+
+class RunningEditor(unittest.TestCase):
+    TEXT = FAULT + TIMES + INDIA + COMMAND + '/*' + '\n'.join(patch_sdkjs.FIT_RELIES_ON) + '*/' + FilterInAViewWithoutEntry.TEXT
+
+    def run_it(self, folder, *more):
+        x2t = Path(folder) / 'server/FileConverter/bin/x2t'
+        x2t.parent.mkdir(parents=True, exist_ok=True)
+        x2t.write_text('#!/bin/sh\necho made >> "$0.runs"\n', encoding='utf-8', newline='\n')
+        x2t.chmod(0o755)
+        return subprocess.run([sys.executable, patch_sdkjs.__file__, *more], env={**os.environ, 'ONLYOFFICE_ROOT': str(folder)},
+                              capture_output=True, text=True, timeout=60)
+
+    @unittest.skipIf(sys.platform == 'win32', 'the stand-in for x2t is a shell script')
+    def test_check_writes_nothing_and_names_what_is_missing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            script = Path(folder) / 'sdkjs/cell/sdk-all.js'
+            script.parent.mkdir(parents=True)
+            script.write_text(self.TEXT, encoding='utf-8')
+            packed = script.with_name('sdk-all.js.gz')
+            packed.write_bytes(gzip.compress(script.read_bytes()))
+            before = json.loads(self.run_it(folder, '--check').stdout)
+            self.assertEqual(before, [f'{name} (register {entry})' for name, entry in patch_sdkjs.REGISTER.items()])
+            self.assertEqual(script.read_text(encoding='utf-8'), self.TEXT)
+            script.with_suffix('.cache').write_text('of the old text')
+            done = self.run_it(folder)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertFalse(script.with_suffix('.cache').exists())
+            self.assertEqual(sorted(p.name for p in script.parent.iterdir()), ['sdk-all.js', 'sdk-all.js.gz'])      # no half file left
+            self.assertEqual(json.loads(self.run_it(folder, '--check').stdout), [])
+            self.run_it(folder)                                      # the cache was never made (stopped before): made at the next start
+            self.assertEqual((Path(folder) / 'server/FileConverter/bin/x2t.runs').read_text().count('made'), 2)
+            packed.chmod(0o644)
+            packed.write_bytes(gzip.compress(b'old'))
+            self.assertEqual(json.loads(self.run_it(folder, '--check').stdout), ['the browsers get an older script (register OFFICE-11)'])
 
 
 if __name__ == '__main__':

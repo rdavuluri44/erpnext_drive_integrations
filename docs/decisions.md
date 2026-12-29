@@ -4,6 +4,23 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### A filter in one's own sheet view no longer stops the editor, and an error never passes unseen (owner, 29 December 2026, P61)
+
+- **What:** a sheet view that does not know a table (for example after the table was renamed) gets what it lacks at the first filter, instead of
+  stopping the editor. **Why:** people had to close the file, and the next filter stopped it again.
+- **An error while our page makes the view or applies the filter** ends as ONLYOFFICE's own errors do: their window, reading only, a line in the log.
+  **Why:** our page dropped it, and what the person typed after it was never saved. The page listens for the whole visit, but only an
+  error out of the editor's own script ends the editing there; anything else gets a line in the log. ONLYOFFICE's own handlers stay as they are.
+- **An own view that cannot be opened** is left alone at the next opening, so nobody is locked out of a file.
+- **An editor without a correction is an alarm** to the administrators, from the watch that already runs every five minutes.
+- **Alternatives:** switching private views off (everyone's filters would mix again, against the decision of 26 November 2026); repairing the file when it is
+  opened (the view would break again at the next rename); only telling people the way out (each would meet it once).
+- **On a site:** only with no file open; every tab is loaded again, because an open tab keeps the old script and would stop at another person's filter.
+- **Way back:** the editor's two files of before and a container made anew, with no file open and tabs loaded again; files saved in between stay good.
+- **State:** built; tried in the real editor on GitHub with a made-up file, not on the test site.
+- **Where:** guide `docs/guides/office-editor.md`; SOP `docs/sop/file-will-not-open.md`; `integrations/onlyoffice/patch_sdkjs.py`, `editor-wopi.ejs`,
+  `filter_trial.py`; `tools/editor_safety.py`; register OFFICE-15.
+
 ### Leave, expense claims and shift requests get an approval route (owner, 29 December 2026, P118)
 
 - **What:** three routes, in one file, made switched off by one command and switched on type by type. **Why:** without a route the phone could not decide

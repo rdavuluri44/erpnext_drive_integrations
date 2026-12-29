@@ -231,7 +231,8 @@ files. It never deletes a parked document or a Drive file.
 - `watch` (systemd timer every five minutes): counts new editor log lines for failed saves
   to Drive (`PutFile` errors, also from the Drive editor bridge), edits the editor could
   not apply (`changesError`) and parked documents (`storeForgotten`); names the document
-  keys concerned; runs the rescue; checks disk use of the editor and Drive volumes
+  keys concerned; runs the rescue; asks the running editor whether our corrections are in
+  (`patch_sdkjs.py --check`, writes nothing; an alarm when one is missing); checks disk use of the editor and Drive volumes
   (alarm at 80 percent) and the editor cache (alarm at 2048 MB). Signals only, delivery
   is P72: exit code 0 fine, 1 a check could not run, 2 an alarm;
   `/var/lib/cloud-editor-safety/status.json`; one journal line per run
@@ -301,6 +302,17 @@ and record the result in `filter-view-check.json`; the tests fail until the reco
 
 `patch_sdkjs.py` also makes "Auto fit row height" count every line of a text that is wrapped in cells merged across columns.
 It is made for exactly one build; on any other the start log says `NOT applied ... (register OFFICE-14)` and the command stays ONLYOFFICE's own.
+
+## Filters in a view that does not know the table (register OFFICE-15)
+
+ONLYOFFICE stops when a person filters in a sheet view that has no entry for the table, for example after the table was renamed. `patch_sdkjs.py`
+makes the entry at that filter. Our page (`makePrivateViewKeeper` in `editor-wopi.ejs`) runs every changing call through `act`, so an error opens
+ONLYOFFICE's error window and ends the editing; it is never dropped.
+
+`filter_trial.py` tries both in the editor we pin, with a made-up workbook. GitHub runs it when the editor's files change; after an image change
+it stops when a correction no longer fits. It needs Docker, so run it there:
+
+    gh workflow run editor-filter-trial.yml --ref <branch>
 
 ## India: typed dates read dd-mmm-yy (register OFFICE-11)
 

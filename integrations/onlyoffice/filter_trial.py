@@ -1,0 +1,492 @@
+#!/usr/bin/env python3
+"""Column filters in sheet views, tried in the real editor we pin, with a made-up workbook (P61, register OFFICE-15).
+
+GitHub runs it (`.github/workflows/editor-filter-trial.yml`); nothing of ours is reached. A small file host stands in for
+Drive, a headless browser for the people.
+
+    filter_trial.py ours     the editor with every correction of patch_sdkjs.py: each case must filter and save
+    filter_trial.py fault    the same page, the correction OFFICE-15 taken out again (`uncorrect`): the editor stops, and
+                             the person must see it, cannot type on, and the server's log has the error
+    filter_trial.py uncorrect <sdk-all.js>    inside the container, before the start: puts ONLYOFFICE's own code back
+"""
+import io
+import json
+import re
+import subprocess
+import sys
+import threading
+import time
+import traceback
+import urllib.parse
+import uuid
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HOST, EDITOR, OUT = 'http://office-collaboration:9000', 'http://localhost:8080', Path('out')
+FILES, SAVES, OWN, LAST = {}, {}, 'Private - Tester', 1850
+
+
+def guid():
+    return '{%s}' % str(uuid.uuid4()).upper()
+
+
+def view_xml(entries, *names):
+    """Stored sheet views as the file holds them; `entries` is what the first one knows of the sheet's tables."""
+    one = '<namedSheetView name="%s" id="%s">%s</namedSheetView>'
+    return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><namedSheetViews xmlns="http://schemas.microsoft.com/office/spreadsheetml/2019/namedsheetviews" '
+            'xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main">%s</namedSheetViews>'
+            % ''.join(one % (name, guid(), entries) for name in names or [OWN]))
+
+
+def entry(table, inner=''):
+    return '<nsvFilter filterId="%s" ref="A2:F%d" tableId="%d">%s</nsvFilter>' % (guid(), LAST, table, inner)
+
+
+def sorted_entry():
+    return entry(1, '<sortRules><sortRule colId="0" id="%s"><sortCondition ref="A3:A%d"/></sortRule></sortRules>' % (guid(), LAST))
+
+
+def book(kind='table', views=None):
+    import openpyxl
+    from openpyxl.worksheet.filters import SortCondition, SortState
+    from openpyxl.worksheet.table import Table, TableStyleInfo
+    b = openpyxl.Workbook()
+    b.active.title = 'Main'
+    s = b.create_sheet('Sheet1')
+    words = ['khaki', 'blue', 'khan', 'green', 'red', 'white']
+    s.append(['', '', '', '', '=SUBTOTAL(9,E3:E%d)' % LAST, '=SUBTOTAL(3,F3:F%d)' % LAST])
+    s.append(['No', 'Date', 'Place', 'Name', 'Amount', 'Note'])
+    for i in range(3, LAST + 1):
+        s.append([i - 2, i, 'P%d' % (i % 9), words[i % 6], i * 10, 'n%d' % (i % 4)])
+    s.freeze_panes = 'A3'
+    if kind == 'table':
+        t = Table(displayName='Data', ref='A2:F%d' % LAST)
+        t.tableStyleInfo = TableStyleInfo(name='TableStyleMedium2', showRowStripes=True)
+        t.sortState = SortState(ref='A3:F%d' % LAST, sortCondition=[SortCondition(ref='A3:A%d' % LAST)])
+        s.add_table(t)
+    elif kind == 'range':
+        s.auto_filter.ref = 'A2:F%d' % LAST
+    b.active = 1
+    raw = io.BytesIO()
+    b.save(raw)
+    if not views:
+        return raw.getvalue()
+    out, old, rels = io.BytesIO(), zipfile.ZipFile(raw), 'xl/worksheets/_rels/sheet2.xml.rels'
+    rel = '<Relationship Id="rIdV" Type="http://schemas.microsoft.com/office/2019/04/relationships/namedSheetView" Target="/xl/namedSheetViews/namedSheetView1.xml"/>'
+    with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as new:
+        for name in old.namelist():
+            data = old.read(name)
+            if name == '[Content_Types].xml':
+                data = data.replace(b'</Types>', b'<Override PartName="/xl/namedSheetViews/namedSheetView1.xml" ContentType="application/vnd.ms-excel.namedsheetviews+xml"/></Types>')
+            if name == rels:
+                data = data.replace(b'</Relationships>', rel.encode() + b'</Relationships>')
+            new.writestr(name, data)
+        if rels not in old.namelist():
+            new.writestr(rels, '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + rel + '</Relationships>')
+        new.writestr('xl/namedSheetViews/namedSheetView1.xml', views)
+    return out.getvalue()
+
+
+def stored(data):
+    """What the saved file holds: the words filtered by in each view, and the two cells people typed into."""
+    import openpyxl
+    if not data:
+        return {'saved': False}
+    z = zipfile.ZipFile(io.BytesIO(data))
+    text = ''.join(z.read(n).decode('utf-8') for n in z.namelist() if 'namedSheetView' in n and n.endswith('.xml'))
+    views = {name: sorted(re.findall(r'<x:filter val="(\w+)"', inner))
+             for name, inner in re.findall(r'<namedSheetView [^>]*?name="([^"]*)"[^>]*>(.*?)</namedSheetView>', text, re.S)}
+    sheet = openpyxl.load_workbook(io.BytesIO(data))['Sheet1']
+    return {'saved': True, 'views': views, 'H5': sheet['H5'].value, 'H6': sheet['H6'].value, 'I5': sheet['I5'].value,
+            'default filter': sorted(v for t in sheet.tables.values() if t.autoFilter for c in t.autoFilter.filterColumn if c.filters for v in c.filters.filter)}
+
+
+class Host(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def answer(self, code=200, body=b'', kind='application/json', **heads):
+        self.send_response(code)
+        self.send_header('Content-Type', kind)
+        self.send_header('Content-Length', str(len(body)))
+        for k, v in heads.items():
+            self.send_header(k.replace('_', '-'), v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        path = urllib.parse.urlparse(self.path)
+        asked = dict(urllib.parse.parse_qsl(path.query))
+        if path.path == '/open':
+            src = urllib.parse.quote(f'{HOST}/wopi/files/{asked["file"]}', safe='')
+            page = f'''<!doctype html><style>html,body,iframe{{margin:0;height:100%;width:100%;border:0;overflow:hidden}}</style>
+<form id="f" method="post" target="e" action="{EDITOR}/hosting/wopi/cell/edit?wopisrc={src}&ui=en-US&rs=en-IN"><input type="hidden" name="access_token" value="{asked["who"]}">
+<input type="hidden" name="access_token_ttl" value="{int(time.time() * 1000) + 36000000}"></form><iframe name="e"></iframe><script>f.submit()</script>'''
+            return self.answer(body=page.encode(), kind='text/html')
+        ident = path.path.split('/')[3] if path.path.startswith('/wopi/files/') else ''
+        if ident not in FILES:
+            return self.answer(404)
+        if path.path.endswith('/contents'):
+            return self.answer(body=FILES[ident], kind='application/octet-stream')
+        who = asked['access_token']               # the made-up person's name
+        self.answer(body=json.dumps({
+            'BaseFileName': f'{ident}.xlsx', 'OwnerId': 'tester', 'Size': len(FILES[ident]), 'UserId': who.lower(), 'UserFriendlyName': who,
+            'Version': str(len(SAVES.get(ident, []))), 'UserCanWrite': True, 'SupportsUpdate': True, 'SupportsLocks': True, 'UserCanNotWriteRelative': True}).encode())
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get('Content-Length') or 0))
+        if self.headers.get('Transfer-Encoding') == 'chunked':
+            body = b''
+            while n := int(self.rfile.readline().strip() or b'0', 16):
+                body += self.rfile.read(n)
+                self.rfile.readline()
+        path = self.path.split('?')[0]
+        ident = path.split('/')[3]
+        if path.endswith('/contents'):
+            SAVES.setdefault(ident, []).append(body)
+            FILES[ident] = body
+        self.answer(body=b'{}', X_WOPI_ItemVersion=str(len(SAVES.get(ident, []))))
+
+
+class Visit:
+    def __init__(self, browser, data=None, ident=None, who='Tester'):
+        self.ident, self.errors = ident or uuid.uuid4().hex[:12], []
+        if data:
+            FILES[self.ident] = data
+        self.page = browser.new_page(viewport={'width': 1500, 'height': 900})
+        self.page.on('pageerror', lambda e: self.errors.append((e.message, (e.stack or '')[:1500])))
+        self.page.goto(f'http://localhost:9000/open?file={self.ident}&who={who}')
+        end = time.time() + 90
+        while True:
+            self.frame = next((f for f in self.page.frames if 'spreadsheeteditor' in f.url), None)
+            try:
+                if self.frame and self.frame.evaluate('()=>!!(window.Asc&&Asc.editor&&Asc.editor.asc_getWorksheetsCount&&Asc.editor.asc_getWorksheetsCount()>1)'):
+                    break
+            except Exception:
+                pass
+            if time.time() > end:
+                raise RuntimeError('did not load; frames: ' + str([f.url[:120] for f in self.page.frames]))
+            self.rest(1)
+        self.rest(9)
+        self.js('()=>{Asc.editor.asc_showWorksheet(1)}', wait=2)
+
+    def rest(self, seconds):          # a plain sleep would leave the browser's news unread
+        self.page.wait_for_timeout(seconds * 1000)
+
+    def js(self, code, *a, wait=0):
+        said = self.frame.evaluate(code, *a)
+        self.rest(wait)
+        return said
+
+    def go(self, cell):
+        self.js('(c)=>{Asc.editor.asc_findCell(c)}', cell, wait=1)
+
+    def views(self):
+        return self.js('()=>(Asc.editor.asc_getNamedSheetViews()||[]).map(v=>v.asc_getName()+(v.asc_getIsActive()?" *":""))')
+
+    def open_filter(self, cell='D2'):
+        self.go(cell)
+        self.js('()=>{Asc.editor.asc_enableKeyEvents(true)}')
+        self.page.keyboard.press('Alt+ArrowDown')
+        self.frame.wait_for_selector('.filter-dlg.autofilter', timeout=15000)
+        self.rest(1)
+
+    def confirm(self, search=True):
+        if search:
+            self.frame.click('#id-sd-cell-search input')
+            self.page.keyboard.type('kh', delay=80)
+            self.rest(2)
+        else:
+            self.frame.locator('#id-dlg-filter-values .item').nth(1).click()
+            self.rest(.5)
+        self.frame.locator('.filter-dlg.autofilter .btn.primary, .filter-dlg.autofilter button.primary').first.click()
+
+    def filter(self, search=True, wait=8, cell='D2'):
+        self.open_filter(cell)
+        self.confirm(search)
+        self.rest(wait)
+
+    def value(self, cell):
+        return self.js('(c)=>Asc.editor.getJsApi().GetActiveSheet().GetRange(c).GetValue()', cell)
+
+    def window(self):
+        """The text of ONLYOFFICE's error window, or an empty text."""
+        return self.js('()=>[...document.querySelectorAll(".asc-window .info-box")].map(e=>e.innerText).join(" ")')
+
+    def picture(self, name):
+        self.page.screenshot(path=OUT / f'{name}.png')
+
+    def write(self, cell, text):
+        self.go(cell)
+        self.page.keyboard.type(text)
+        self.page.keyboard.press('Enter')
+        self.rest(4)
+
+    def saved(self, wait=100, stopped=False):
+        # a stopped editor has left the document already: the server may have saved it before the page is closed
+        had, end = 0 if stopped else len(SAVES.get(self.ident, [])), time.time() + wait
+        self.page.close()
+        while time.time() < end and len(SAVES.get(self.ident, [])) == had:
+            time.sleep(2)
+        time.sleep(2)
+        done = SAVES.get(self.ident) or []
+        return stored(done[-1] if len(done) > had else None)
+
+
+def pick(name):
+    return lambda v: v.js('(n)=>{Asc.editor.asc_setActiveNamedSheetView(n)}', name, wait=3)
+
+
+def rows(v):
+    """The numbers in column A of the first rows a person sees."""
+    return v.js('()=>{const s=Asc.editor.getJsApi().GetActiveSheet(),o=[];for(let r=3;r<30&&o.length<4;r++)'
+                'if(!s.GetRange("A"+r).GetEntireRow().GetHidden())o.push(+s.GetRange("A"+r).GetValue());return o}')
+
+
+def simple(kind='table', views='', before=None, cell='D2'):
+    """Open, (prepare,) filter "kh" in the own view, type a cell, save; open the saved file again and filter once more."""
+    def run(browser, name):
+        v = Visit(browser, book(kind, view_xml(views)))
+        v.write('H5', 'before')
+        if before:
+            before(v)
+        v.filter(cell=cell)
+        seen = {'rows': rows(v), 'window': v.window(), 'errors': v.errors[:2]}
+        v.write('H6', 'after')
+        v.picture(name)
+        seen['file'] = v.saved()
+        again = Visit(browser, None, v.ident)
+        seen['rows, opened again'] = rows(again)
+        again.filter(cell=cell)
+        seen['window, opened again'], seen['errors, opened again'] = again.window(), again.errors[:2]
+        again.page.close()
+        return seen
+    return run
+
+
+def works(seen):
+    file = seen['file']
+    return (seen['rows'] == [4, 6, 10, 12] == seen['rows, opened again'] and file['saved'] and (file['H5'], file['H6']) == ('before', 'after')
+            and file['views'].get(OWN) == ['khaki', 'khan'] and not (seen['window'] or seen['errors'] or seen['window, opened again'] or seen['errors, opened again']))
+
+
+def renamed(v):
+    v.filter()
+    v.js('()=>{Asc.editor.asc_clearFilter()}', wait=4)
+    v.go('D5')
+    v.js('()=>{Asc.editor.asc_changeDisplayNameTable("Data","Data2")}', wait=5)
+
+
+def column(v):
+    v.go('C5')
+    v.js('()=>{Asc.editor.asc_insertCells(Asc.c_oAscInsertOptions.InsertColumns)}', wait=6)
+    v.js('()=>{Asc.editor.asc_Undo()}', wait=4)
+
+
+def undone(v):
+    v.filter()
+    v.js('()=>{Asc.editor.asc_Undo()}', wait=5)
+
+
+def two(browser, name):
+    """Both have the file open. One filters in a view without an entry; the other sees every row, and both go on typing."""
+    a = Visit(browser, book(views=view_xml('')))
+    b = Visit(browser, None, a.ident, who='Second')
+    a.filter()
+    b.write('H6', 'after')
+    a.write('H5', 'before')
+    a.rest(8)
+    b.rest(1)
+    seen = {'rows': rows(a), 'rows of the other': rows(b), 'windows': a.window() + b.window(), 'errors': a.errors + b.errors}
+    b.picture(name)
+    b.page.close()
+    seen['file'] = a.saved()
+    return seen
+
+
+def default_first(browser, name):
+    """At 20 stored views our page makes no more: Second, who has none, filters in Default, for everyone. Then Tester
+    filters in the own view, which has no entry."""
+    v = Visit(browser, book(views=view_xml('', OWN, *('Private - Person %d' % n for n in range(19)))))
+    b = Visit(browser, None, v.ident, who='Second')
+    b.filter()
+    v.rest(3)
+    seen = {'rows of the other': rows(b), 'rows before': rows(v)}
+    v.filter()
+    v.write('H5', 'before')
+    b.rest(8)
+    b.write('H6', 'after')
+    v.rest(4)
+    seen.update({'rows': rows(v), 'windows': v.window() + b.window(), 'errors': v.errors + b.errors})
+    v.picture(name)
+    b.page.close()
+    seen['file'] = v.saved()
+    return seen
+
+
+def by_hand(browser, name):
+    """The way out for a person on an editor without the correction: every step clicked."""
+    v = Visit(browser, book(views=view_xml('')))
+    menu = v.frame.locator('#slot-btn-sheet-view button').last
+    v.frame.locator('a[data-tab="view"]').first.click()
+    v.rest(2)
+    menu.click()
+    v.rest(1)
+    v.frame.get_by_text('Default', exact=True).last.click()
+    v.rest(3)
+    seen = {'in Default': v.views()}
+    menu.click()
+    v.rest(1)
+    v.frame.get_by_text('View manager', exact=True).last.click()
+    v.rest(2)
+    v.frame.locator('#view-manager-list .item', has_text=OWN).click()
+    v.frame.locator('#view-manager-btn-delete').click()
+    v.rest(1)
+    v.picture(name + '-manager')
+    v.frame.locator('.asc-window button', has_text='Yes').last.click()
+    v.rest(3)
+    v.page.keyboard.press('Escape')
+    v.rest(2)
+    seen['after the deletion'] = v.views()
+    v.filter()
+    v.write('H5', 'before')
+    seen.update({'rows': rows(v), 'windows': v.window(), 'errors': v.errors})
+    v.picture(name)
+    seen['file'] = v.saved()
+    return seen
+
+
+def late(spent):
+    """An error in a change our page does not hold (a column put in stops on the same missing entry), out of a timer: when
+    ONLYOFFICE's own listener still works, and after it took itself off."""
+    def cause(v):
+        if spent:
+            v.js(SPENT)
+        v.go('E5')
+        v.js('()=>{setTimeout(function(){Asc.editor.asc_insertCells(Asc.c_oAscInsertOptions.InsertColumns)},10)}', wait=8)
+    return cause
+
+
+SPENT = "()=>{window.onerror('Script error.', '', 0, 0, null); window.onunhandledrejection({reason: {message: 'Script error.', stack: 'chrome-extension://x'}})}"
+
+
+def goes_on(browser, name):
+    """Harmless, once ONLYOFFICE's own listener is off: a refused clipboard, an error of the toolbar; and an error in a timer of our page at any time. Typing and saving go on."""
+    v = Visit(browser, book(views=view_xml('')))
+    v.write('H5', 'before')
+    ours = next(f for f in v.page.frames if '/hosting/wopi/' in f.url)
+    ours.evaluate("()=>{const w=document.querySelector('iframe[name=frameEditor]').contentWindow; w.setTimeout(function(){throw new Error('layout')},10)}")
+    v.rest(2)
+    v.js(SPENT)
+    v.js("()=>{Promise.reject(new DOMException('no', 'NotAllowedError')); setTimeout(function(){throw new Error('toolbar')},10)}", wait=4)
+    v.write('H6', 'after')
+    seen = {'window': v.window(), 'typed on the screen': v.value('H6')}
+    v.picture(name)
+    seen['noted'] = [text for text in ('an error of our own page', 'a refused promise', 'an error beside the sheet') if text in server_log()]
+    seen['file'] = v.saved()
+    return seen
+
+
+def stops(from_default, cause=lambda v: v.filter()):
+    """The editor's own fault, met in the own view or by a filter that waited for it."""
+    def run(browser, name):
+        v = Visit(browser, book(views=view_xml('')))
+        v.write('H5', 'before')
+        if from_default:
+            pick(None)(v)
+        logged = in_log()
+        cause(v)
+        seen = {'window': v.window(), 'logged': in_log() - logged}
+        v.picture(name)
+        v.page.keyboard.press('Enter')
+        v.rest(1)
+        v.write('H6', 'after')
+        seen['typed on the screen'] = v.value('H6')
+        seen['file'] = v.saved(stopped=True)
+        return seen
+    return run
+
+
+def server_log():
+    return subprocess.run(['docker', 'exec', 'editor', 'sh', '-c', 'cat /var/log/onlyoffice/documentserver/docservice/out.log'],
+                          capture_output=True, text=True, encoding='utf-8', errors='replace').stdout
+
+
+def in_log():
+    return server_log().count('changesError')
+
+
+ERROR = 'An error occurred during the work with the document.'
+OURS = {
+    'the view has no entry': (simple(), works),
+    'the entry is from when the table was a range': (simple(views=entry(0)), works),
+    'a plain range': (simple('range'), works),
+    'a stored sort rule': (simple(views=sorted_entry()), works),
+    'a column put in and taken back': (simple(before=column), works),
+    'the table renamed': (simple(views=entry(1), before=renamed), works),
+    'filter, undo, filter': (simple(before=undone), works),
+    'the filter waits for the own view': (simple(before=pick(None)), works),
+    'two people at once': (two, lambda s: s['rows'] == [4, 6, 10, 12] and s['rows of the other'] == [1, 2, 3, 4] and not s['windows'] and not s['errors']
+                           and (s['file']['H5'], s['file']['H6']) == ('before', 'after') and s['file']['views'].get(OWN) == ['khaki', 'khan']),
+    'another person filtered in Default first': (default_first, lambda s: s['rows'] == [4, 6, 10, 12] == s['rows of the other'] and s['rows before'] == [1, 2, 3, 4]
+                                                 and not s['windows'] and not s['errors'] and (s['file']['H5'], s['file']['H6']) == ('before', 'after')
+                                                 and s['file']['views'].get(OWN) == ['khaki', 'khan'] == s['file']['default filter']),
+}
+STOPPED = lambda s: (ERROR in s['window'] and s['window'].count(ERROR) == 1 == s['logged'] and not s['typed on the screen']
+                     and 'before' in (s['file'].get('H5'), s['file'].get('I5')) and not s['file'].get('H6'))      # I5: the column was put in
+FAULT = {
+    'in the own view': (stops(False), STOPPED),
+    'the filter waited for the own view': (stops(True), STOPPED),
+    'harmless errors': (goes_on, lambda s: not s['window'] and s['typed on the screen'] == 'after' == s['file'].get('H6') and len(s['noted']) == 3),
+    'an error in a callback': (stops(False, late(False)), STOPPED),
+    'an error in a callback, nobody else listening': (stops(False, late(True)), STOPPED),
+    'the way out by hand': (by_hand, lambda s: OWN not in ''.join(s['after the deletion']) and s['rows'] == [4, 6, 10, 12] and not s['windows'] and not s['errors']
+                            and s['file'].get('H5') == 'before' and s['file']['views'].get(OWN) == ['khaki', 'khan']),
+}
+
+
+def uncorrect(path):
+    import patch_sdkjs
+    script = Path(path)
+    text = script.read_text(encoding='utf-8', errors='surrogateescape')
+    for old, new in patch_sdkjs.VIEW_CHANGES:
+        assert text.count(new) == 1, 'the correction is not in the script'
+        text = text.replace(new, old)
+    script.chmod(0o644)
+    script.write_text(text, encoding='utf-8', errors='surrogateescape')
+    patch_sdkjs.refresh_gzip(script, script.read_bytes())
+    for suffix in ('.bin', '.cache'):
+        script.with_suffix(suffix).unlink(missing_ok=True)
+    print('OFFICE-15 taken out again')
+
+
+def main(which):
+    from playwright.sync_api import sync_playwright
+    OUT.mkdir(exist_ok=True)
+    threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), Host).serve_forever, daemon=True).start()
+    failed, before = [], in_log()
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        for number, (name, (run, right)) in enumerate({'ours': OURS, 'fault': FAULT}[which].items(), 1):
+            for attempt in (1, 2):               # a page now and then fails to load on a slow runner; a wrong answer is not asked twice
+                try:
+                    seen = run(browser, f'{which}-{number:02}')
+                    good = bool(right(seen))
+                    break
+                except Exception:
+                    seen, good = {'the trial broke': traceback.format_exc()[-900:]}, False
+                    for page in [page for c in browser.contexts for page in c.pages]:
+                        page.screenshot(path=OUT / f'{which}-{number:02}-broke{attempt}.png')
+                        page.close()
+            print(('ok    ' if good else 'WRONG ') + name + '\n      ' + json.dumps(seen), flush=True)
+            if not good:
+                failed.append(name)
+    if which == 'ours' and in_log() != before:
+        failed.append("the server's log has a changesError")
+    print('RESULT', which, 'wrong: ' + '; '.join(failed) if failed else 'all right')
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(uncorrect(sys.argv[2]) if sys.argv[1] == 'uncorrect' else main(sys.argv[1]))

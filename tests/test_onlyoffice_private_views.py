@@ -45,7 +45,7 @@ function fakeEditor(existing) {
     asc_addNamedSheetView: function () { views.forEach(function (v) { v.active = false; }); views.push(mk('View' + (++n)));
       setTimeout(function () { listeners.forEach(function (f) { f(); }); }, 0); },
     asc_setActiveNamedSheetView: function (name) { views.forEach(function (v) { v.active = v.visible === name; }); },
-    asc_registerCallback: function (e, f) { listeners.push(f); },
+    asc_registerCallback: function (e, f) { if (e === 'asc_onActiveSheetChanged') listeners.push(f); },
     asc_applyAutoFilter: function () { var a = views.filter(function (v) { return v.active; })[0]; applied.push(a || 'Default'); }
   };
   var applied = [];
@@ -103,7 +103,7 @@ function lockingEditor(createLock, renameLock) {
     asc_addNamedSheetView: function () { if (!canCreate) return; views.forEach(function (v) { v.active = false; });
       views.push(mk('Temporary View ' + (++n))); setTimeout(function () { listeners.forEach(function (f) { f(); }); }, 0); },
     asc_setActiveNamedSheetView: function (name) { views.forEach(function (v) { v.active = v.visible === name; }); },
-    asc_registerCallback: function (e, f) { listeners.push(f); },
+    asc_registerCallback: function (e, f) { if (e === 'asc_onActiveSheetChanged') listeners.push(f); },
     asc_applyAutoFilter: function () { var a = views.filter(function (v) { return v.active; })[0]; applied.push(a ? a : 'Default'); }
   };
   var applied = [];
@@ -337,7 +337,7 @@ class SortQuestionTests(unittest.TestCase):
 
     def test_the_page_asks_and_no_text_promises_private_sorting(self):
         block = re.search(BLOCK_RE, EJS, re.S).group(1)
-        self.assertIn("var keeper = makePrivateViewKeeper(api, name, w, makeSortQuestion(doc));", EJS)
+        self.assertIn("var keeper = makePrivateViewKeeper(api, name, w, makeSortQuestion(doc), file);", EJS)
         self.assertIn("var SORT_CALLS = ['asc_sortColFilter', 'asc_sortCells', 'asc_setSortProps'];", block)
         self.assertNotIn("innerHTML", re.search(r"var makeSortQuestion = (.*?)var makePrivateViewKeeper", block, re.S).group(1))
         self.assertNotIn("filters and sorting you change", EJS)
@@ -349,6 +349,164 @@ class SortQuestionTests(unittest.TestCase):
         self.assertIn("each person works in their own sheet view, so their filters don't change what others see. "
                       "Sorting changes the row order for everyone. Before a person's first sort in a file, the editor "
                       "asks whether to go ahead.", guide)
+
+
+# An error inside one of the editor's own calls (owner, 29 December 2026, register OFFICE-15). A filter that waited for the
+# person's own view failed inside a timer; the error was caught and dropped, and what the person typed after it was
+# never saved. Now it ends as ONLYOFFICE's own errors do: the server's log, no more editing, their window.
+STOPS = """<script>
+%s
+var ERR = -99;
+function later() { var e = new TypeError('later broke'); e.stack = 'TypeError: later broke\\n at f (https://office.example.com/page?wopisrc=https%%3A%%2F%%2Fdrive%%2Ffiles%%2Fsecret&x=1:12:34)\\n at g (a.js:1:2)' + Array(3000).join(' x'); return e; }
+function remembered() { return { 'cloud-own-view-failed:https://drive.example.com/wopi/files/one:sheet': '1' }; }
+function page(o) {
+  var views = [], out = { log: [], calls: [], applied: 0 }, reads = 0;
+  var mk = function (name, active) { var v = { visible: name, active: active };
+    v.asc_getName = function () { return v.visible; }; v.asc_getIsActive = function () { return v.active; };
+    v.asc_setName = function (x) { if (o.fails === 'rename') throw new Error('rename'); setTimeout(function () { v.visible = x; }, 300); }; return v; };
+  if (o.own) views.push(mk('Private - Asha', o.own === 'active'));
+  var fail = function (what) { out.applied++; if (o.fails === what) throw new TypeError(what + ' broke'); };
+  var on = {}, said = null, store = o.store || {};
+  var api = {
+    asc_getNamedSheetViews: function () { if (o.fails === 'read' && ++reads > 3) throw new Error('read'); return views.slice(); },
+    asc_isProtectedSheet: function () { return false; },
+    asc_addNamedSheetView: function () { if (o.fails === 'create') throw new Error('create');
+      views.forEach(function (v) { v.active = false; }); views.push(mk('View1', true)); },
+    asc_setActiveNamedSheetView: function (name) { if (o.fails === 'switch') throw new Error('switch');
+      views.forEach(function (v) { v.active = v.visible === name; }); },
+    asc_registerCallback: function (name, f) { if (name === 'asc_onError') said = f; },
+    asc_applyAutoFilter: function () { fail('filter'); },
+    asc_sortColFilter: function () { fail('sort'); },
+    asc_coAuthoringDisconnect: function () { out.calls.push('read only'); },
+    sendEvent: function (name, id, level) { out.calls.push(name + ' ' + id + ' ' + level); if (said) said(id, level); }
+  };
+  var w = { console: { error: function () {} }, setTimeout: setTimeout.bind(window), clearTimeout: clearTimeout.bind(window),
+            setInterval: setInterval.bind(window), clearInterval: clearInterval.bind(window),
+            Asc: { c_oAscError: { ID: { EditingError: ERR }, Level: { NoCritical: 0 } } },
+            AscCommon: o.nolog ? undefined : { sendClientLog: function (level, text, a) { out.log.push(level + ' ' + text.split('\\n')[0] + (a === api)); out.text = text; } },
+            addEventListener: function (type, f) { on[type] = f; }, URL: URL,
+            location: { href: 'https://office.example.com/editor/', origin: 'https://office.example.com' },
+            sessionStorage: { getItem: function (k) { return store[k] || null; }, setItem: function (k, v) { store[k] = v; }, removeItem: function (k) { delete store[k]; } } };
+  out.store = store;
+  var f = document.createElement('iframe'); document.body.appendChild(f);
+  var k = makePrivateViewKeeper(api, 'Private - Asha', w, o.ask ? function (go) { setTimeout(go, 100); } : null, 'https://drive.example.com/wopi/files/one');
+  (o.heard || []).forEach(function (h) { setTimeout(function () { h(on, api, said, out); }, 3000); });
+  if (o.quiet) { k.run(); setTimeout(function () { out.last = views.filter(function (v) { return v.active; }).length; }, 9000); return out; }
+  if (!o.late) k.run();
+  if (o.leave) views.forEach(function (v) { v.active = false; });
+  var n = makeViewNotice(api, k, f.contentDocument); setInterval(n.check, 1500);
+  try { api[o.ask ? 'asc_sortColFilter' : 'asc_applyAutoFilter']({}); } catch (e) { out.thrown = String(e); }
+  var bar = function () { var b = f.contentDocument.getElementById('cloud-view-notice'); return b && b.style.display !== 'none' ? b.firstChild.textContent : ''; };
+  setTimeout(function () { out.first = out.applied; out.early = bar(); k.back(); try { api.asc_applyAutoFilter({}); } catch (e) { out.thrown = String(e); } }, 12000);
+  setTimeout(function () { out.bar = bar(); out.last = out.applied; }, 18000);
+  return out;
+}
+var all = {
+  direct: page({ own: 'active', fails: 'filter' }), held: page({ own: 'there', leave: true, fails: 'filter' }), fresh: page({ fails: 'filter' }),
+  sort: page({ own: 'active', ask: true, fails: 'sort' }), create: page({ fails: 'create' }), rename: page({ fails: 'rename' }),
+  'switch': page({ own: 'there', late: true, fails: 'switch' }), nolog: page({ own: 'active', fails: 'filter', nolog: true }),
+  /* an editor's call that failed later, in its own callback, after ONLYOFFICE's handler took itself off */
+  callback: page({ own: 'active', quiet: true, heard: [function (on) { on.error({ error: later(), filename: 'https://office.example.com/sdkjs/cell/sdk-all.js' }); }] }),
+  /* harmless: a line in the log, and the person goes on; an error in a change after it still ends the editing */
+  refused: page({ own: 'active', quiet: true, heard: [function (on, api) {
+    for (var i = 0; i < 9; i++) on.unhandledrejection({ reason: new DOMException('Write permission denied.', 'NotAllowedError') });
+    on.unhandledrejection({}); api.asc_applyAutoFilter({}); }] }),
+  layout: page({ own: 'active', quiet: true, heard: [function (on, api) {
+    on.error({ error: later(), filename: 'https://office.example.com/hosting/wopi/cell/edit?wopisrc=x' }); api.asc_applyAutoFilter({}); }] }),
+  after: page({ own: 'active', quiet: true, fails: 'filter', heard: [function (on, api) {
+    on.unhandledrejection({ reason: new DOMException('no', 'AbortError') }); on.error({ error: later(), filename: '' }); api.asc_applyAutoFilter({}); }] }),
+  theirs: page({ own: 'active', quiet: true, heard: [function (on, api, said) { said(ERR, 0); on.error({ error: later(), filename: '' }); }] }),
+  foreign: page({ own: 'active', quiet: true, heard: [function (on) {
+    on.error({ error: later(), filename: 'https://elsewhere.example.com/x.js' }); on.error({ error: later(), filename: 'chrome-extension://abc/x.js' });
+    on.error({ error: null, filename: '', message: 'ResizeObserver loop completed with undelivered notifications.' });
+    var e = later(); e.stack = 'at chrome-extension://abc/x.js:1:1'; on.unhandledrejection({ reason: e }); }] }),
+  /* the own view that cannot be opened: remembered; next time the person is left in Default, a filter still tries */
+  opening: page({ own: 'there', quiet: true, fails: 'switch' }),
+  reopened: page({ own: 'there', quiet: true, fails: 'switch', store: remembered() }),
+  refiltered: page({ own: 'there', fails: 'switch', store: remembered() }),
+  mended: page({ own: 'there', store: remembered() }),
+  read: page({ fails: 'read' }), fine: page({ own: 'active' })
+};
+setTimeout(function () { document.title = JSON.stringify(all); }, 19000);
+</script>"""
+
+
+@unittest.skipUnless(CHROME, "Chrome is not installed")
+class ErrorsEndTheEditing(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        block = re.search(BLOCK_RE, EJS, re.S).group(1)
+        with tempfile.TemporaryDirectory() as tmp:
+            page = Path(tmp) / "stops.html"
+            page.write_text("<!doctype html><title>x</title><body></body>" + STOPS % block, encoding="utf-8")
+            out = subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--virtual-time-budget=30000",
+                                  "--dump-dom", page.as_uri()], capture_output=True, text=True, timeout=120).stdout
+        cls.result = json.loads(re.search(r"<title>(\{.*?\})</title>", out, re.S).group(1).replace("&quot;", '"'))
+
+    def test_wherever_it_fails_the_person_sees_it_and_cannot_type_on(self):
+        for name, text in (("direct", "TypeError: filter broke"), ("held", "TypeError: filter broke"), ("fresh", "TypeError: filter broke"),
+                           ("sort", "TypeError: sort broke"), ("create", "Error: create"), ("rename", "Error: rename"), ("switch", "Error: switch")):
+            with self.subTest(name):
+                seen = self.result[name]
+                self.assertEqual(seen["log"], ["error changesError: Error: " + text + "true"])      # what tools/editor_safety.py looks for
+                self.assertEqual(seen["calls"], ["read only", "asc_onError -99 0"])                  # once each, no second window
+                self.assertEqual(seen["last"], seen["first"], "nothing runs in the editor after it")
+                self.assertNotIn("thrown", seen)
+                self.assertEqual((seen["early"], seen["bar"]), ("", ""), "no second notice beside ONLYOFFICE's window")
+
+    def test_the_editing_ends_even_when_the_log_cannot_be_reached(self):
+        self.assertEqual(self.result["nolog"]["calls"], ["read only", "asc_onError -99 0"])
+
+    def test_views_that_cannot_be_read_change_nothing_and_the_notice_says_so(self):
+        seen = self.result["read"]
+        self.assertEqual((seen["calls"], seen["applied"]), ([], 0))
+        self.assertEqual(seen["early"], "Your filter did not work just now. Try again.")
+
+    def test_an_error_in_a_later_callback_ends_it_too(self):
+        self.assertEqual(self.result["callback"]["log"], ["error changesError: Error: TypeError: later broketrue"])
+        self.assertEqual(self.result["callback"]["calls"], ["read only", "asc_onError -99 0"])
+
+    def test_a_refused_promise_or_an_error_in_the_layout_leaves_the_document_editable(self):
+        for name, line, lines in (("refused", "warn cloud-integrations: a refused promise, editing goes on: Error: NotAllowedError: Write permission denied.true", 5),
+                                  ("layout", "warn cloud-integrations: an error beside the sheet, editing goes on: Error: TypeError: later broketrue", 1)):
+            with self.subTest(name):
+                self.assertEqual((self.result[name]["calls"], self.result[name]["applied"]), ([], 1))      # the filter after it was applied
+                self.assertEqual(self.result[name]["log"], [line] * lines)
+        self.assertNotIn("wopisrc", self.result["layout"]["text"])
+        self.assertEqual(self.result["after"]["calls"], ["read only", "asc_onError -99 0"])
+        self.assertEqual([x.split(":")[0] for x in self.result["after"]["log"]], ["warn cloud-integrations", "warn cloud-integrations", "error changesError"])
+
+    def test_nothing_happens_twice_or_for_somebody_elses_script(self):
+        for name in ("theirs", "foreign"):
+            with self.subTest(name):
+                self.assertEqual((self.result[name]["log"], self.result[name]["calls"]), ([], []))
+
+    def test_the_log_does_not_name_the_file_and_has_an_end(self):
+        text = self.result["callback"]["text"]
+        self.assertNotIn("secret", text)
+        self.assertNotIn("wopisrc", text)
+        self.assertIn("https://office.example.com/page:12:34)", text)
+        self.assertIn("a.js:1:2", text)
+        self.assertLessEqual(len(text), 4000)
+
+    def test_an_own_view_that_cannot_be_opened_does_not_lock_the_person_out(self):
+        self.assertEqual(self.result["opening"]["calls"], ["read only", "asc_onError -99 0"])
+        self.assertEqual(list(self.result["opening"]["store"].values()), ["1"])
+        again = self.result["reopened"]
+        self.assertEqual((again["calls"], again["last"]), ([], 0))                    # in Default, editing goes on
+        self.assertEqual(again["log"], ["warn cloud-integrations: the own view failed at the last opening, not opened by itself nowtrue"])
+        self.assertEqual(self.result["refiltered"]["calls"], ["read only", "asc_onError -99 0"])      # only the automatic switch is left out
+        self.assertEqual((self.result["mended"]["calls"], self.result["mended"]["store"]), ([], {}))   # it works again: forgotten
+
+    def test_without_an_error_nothing_ends(self):
+        self.assertEqual((self.result["fine"]["calls"], self.result["fine"]["log"], self.result["fine"]["last"]), ([], [], 2))
+
+    def test_every_changing_call_of_the_block_goes_through_act(self):
+        block = re.search(BLOCK_RE, EJS, re.S).group(1)
+        keeper = re.sub(r"/\*.*?\*/", "", block[block.index("var makePrivateViewKeeper"):block.index("var makeViewNotice")], flags=re.S)
+        for call in ("asc_setActiveNamedSheetView(", "asc_addNamedSheetView(", ".asc_setName(", "original.apply("):
+            for line in [x for x in keeper.splitlines() if call in x]:
+                self.assertRegex(line, r"act\(function \(\) \{|try \{ api.asc_setActiveNamedSheetView\(name\); \} catch \(e\) \{ switchFailed\(key, true\); throw e; \}", line.strip())
 
 
 @unittest.skipUnless(CHROME, "Chrome is not installed")
@@ -385,7 +543,7 @@ class PrivateSheetViewTests(unittest.TestCase):
         self.assertEqual(result["below"], ["Private - Asha"], "below the cap the person still gets one")
 
     def test_the_block_is_what_the_editor_page_uses(self):
-        self.assertIn("var keeper = makePrivateViewKeeper(api, name, w, makeSortQuestion(doc));", EJS)
+        self.assertIn("var keeper = makePrivateViewKeeper(api, name, w, makeSortQuestion(doc), file);", EJS)
         self.assertIn("registerCallback('asc_onActiveSheetChanged', keeper.schedule)", EJS)
 
 

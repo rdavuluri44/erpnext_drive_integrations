@@ -1,0 +1,73 @@
+# Filters in sheet views, tried in the editor we pin (P61, register OFFICE-15): a made-up workbook, a file host and a browser on
+# the runner itself. Nothing private, no server of ours. Runs only when the editor's own files change; about 15 minutes.
+name: Editor filter trial
+on:
+  workflow_dispatch:
+  push:
+    branches: ['p198/**', main]
+    paths: &paths ['integrations/onlyoffice/editor-wopi.ejs', 'integrations/onlyoffice/patch_sdkjs.py', 'integrations/onlyoffice/filter_trial*', 'deployment/stacks/editor-onlyoffice.compose.json', 'deployment/config/onlyoffice-local-production-linux.json', '.github/workflows/editor-filter-trial.yml']
+  pull_request:
+    paths: *paths
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  trial:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        # ours: every correction in, each case must filter and save. fault: ONLYOFFICE's own fault left in, the person must see it.
+        which: [ours, fault]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: A browser, and a library that writes the made-up workbook
+        run: |
+          python3 -m venv "$RUNNER_TEMP/page"
+          "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r tests/browser-requirements.txt
+          "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r integrations/onlyoffice/filter_trial_requirements.txt
+          "$RUNNER_TEMP/page/bin/playwright" install --with-deps chromium > "$RUNNER_TEMP/install.txt" 2>&1 || { tail -20 "$RUNNER_TEMP/install.txt"; exit 1; }
+      - name: The editor we pin, with our page and corrections
+        env:
+          WHICH: ${{ matrix.which }}
+        run: |
+          IMAGE=$(python3 -c "import json;print(json.load(open('integrations/onlyoffice/filter-view-check.json'))['image'])")
+          grep -q "$IMAGE" deployment/stacks/editor-onlyoffice.compose.json   # the record and the stack name the same image
+          docker pull -q "$IMAGE"
+          DS=/var/www/onlyoffice/documentserver
+          # Every correction must fit this build. On a site the editor starts without one that does not fit; here it stops the run.
+          START="python3 /opt/cloud/patch_sdkjs.py || { echo 'A correction does not fit this editor build: see NOT applied above, and the register'; exit 9; }"
+          [ "$WHICH" = ours ] || START="$START; python3 /opt/cloud/filter_trial.py uncorrect $DS/sdkjs/cell/sdk-all.js || exit 9"
+          docker run -d --name editor --add-host office-collaboration:172.17.0.1 -p 127.0.0.1:8080:80 \
+            -e JWT_ENABLED=false -e WOPI_ENABLED=true -e GENERATE_FONTS=false --entrypoint /bin/sh \
+            -v "$PWD/deployment/config/onlyoffice-local-production-linux.json:/etc/onlyoffice/documentserver/local-production-linux.json:ro" \
+            -v "$PWD/integrations/onlyoffice/editor-wopi.ejs:$DS/web-apps/apps/api/wopi/editor-wopi.ejs:ro" \
+            -v "$PWD/integrations/onlyoffice/patch_sdkjs.py:/opt/cloud/patch_sdkjs.py:ro" \
+            -v "$PWD/integrations/onlyoffice/filter_trial.py:/opt/cloud/filter_trial.py:ro" \
+            -v "$PWD/integrations/onlyoffice/plugins/visiblecells:$DS/sdkjs-plugins/visiblecells:ro" \
+            "$IMAGE" -c "$START; exec /app/ds/run-document-server.sh"
+          up() { docker inspect -f '{{.State.Running}}' editor | grep -q true || { docker logs editor 2>&1 | grep -v '^$' | tail -20; exit 1; }; }
+          for i in $(seq 90); do up; [ "$(curl -fs localhost:8080/healthcheck)" = true ] && break; sleep 4; done
+          # the image starts its services twice; a file opened in between is closed again
+          for i in $(seq 50); do up; [ "$(docker exec editor grep -c 'server listening' /var/log/onlyoffice/documentserver/docservice/out.log)" -ge 2 ] && break; sleep 4; done
+          # what tools/editor_safety.py asks every five minutes, and raises as an alarm
+          LACKS=$(docker exec editor python3 /opt/cloud/patch_sdkjs.py --check); echo "lacking: $LACKS"
+          [ "$WHICH" = ours ] && WANT='[]' || WANT='["view-without-entry (register OFFICE-15)"]'
+          [ "$LACKS" = "$WANT" ] || { echo "the check should say $WANT"; exit 1; }
+          sleep 20; docker logs editor 2>&1 | grep -E "correction|OFFICE-15"
+      - run: '"$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/filter_trial.py "${{ matrix.which }}"'
+      - name: What the server noted
+        if: always()
+        run: |
+          docker exec editor sh -c 'cat /var/log/onlyoffice/documentserver/docservice/out.log /var/log/onlyoffice/documentserver/converter/out.log' | grep -E "ERROR|TypeError" | cut -c1-700 | tail -40 || true
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: editor-filter-${{ matrix.which }}
+          path: out
+          retention-days: 5

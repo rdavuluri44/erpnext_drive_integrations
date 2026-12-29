@@ -8,6 +8,7 @@ import hmac
 import io
 import json
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -33,12 +34,12 @@ INCIDENT = '\n'.join([
 
 class FakeDocker:
     def __init__(self, containers=('onlyoffice-abc', 'collaboration-abc', 'ocis-abc', 'db-abc'), forgotten=None,
-                 logs=None, used=40, cache_kb=200 * 1024, bridge_log=''):
+                 logs=None, used=40, cache_kb=200 * 1024, bridge_log='', corrections='[]'):
         self.containers = list(containers)
         self.parked = dict(forgotten if forgotten is not None else {'doc-shared-1': b'PK workbook with edits'})
         self.logs = dict(logs if logs is not None else {OUT_LOG: INCIDENT, ERR_LOG: ''})
         self.used, self.cache_kb, self.bridge_log = used, cache_kb, bridge_log
-        self.calls, self.commands = [], []
+        self.calls, self.commands, self.corrections = [], [], corrections
 
     def __call__(self, args, data=None):
         self.calls.append((list(args), data))
@@ -69,6 +70,10 @@ class FakeDocker:
             key = unquote(re.search(r'/forgotten/([^/]+)/', inner[-1]).group(1))
             assert inner[-1].startswith('http://localhost/'), inner[-1]
             return self.parked[key]
+        if inner[-1] == es.CORRECTIONS:
+            if self.corrections is None:
+                raise RuntimeError('docker exec failed: Traceback')
+            return (self.corrections + '\n').encode()
         if inner[:2] == ['sh', '-c']:
             return str(len(self.logs.get(inner[-1], '').encode())).encode()
         if inner[0] == 'tail':
@@ -206,6 +211,33 @@ class EditorSafetyTests(unittest.TestCase):
         self.assertIn('disk /var/lib/onlyoffice 85% full', text)
         self.assertIn('disk /var/lib/ocis 85% full', text)
         self.assertIn('editor cache 3072 MB', text)
+
+    def test_an_editor_without_a_correction_is_an_alarm(self):
+        for said, code, words in (('[]', 0, 'editor-safety ok'), ('null', 0, 'cannot be checked'), (None, 1, 'not checked: our corrections'),
+                                  ('["view-without-entry (register OFFICE-15)"]', 2,
+                                   'editor-safety ALERT: the editor runs without our correction: view-without-entry (register OFFICE-15)')):
+            with self.subTest(said):
+                self.use(FakeDocker(forgotten={}, logs={OUT_LOG: '', ERR_LOG: ''}, corrections=said))
+                printed = io.StringIO()
+                with contextlib.redirect_stdout(printed):
+                    self.assertEqual(es.watch(self.config), code)
+                self.assertIn(words, printed.getvalue())
+
+    @unittest.skipIf(sys.platform == 'win32', 'the question is a shell command')
+    def test_an_older_start_script_is_never_run(self):
+        script = Path(self.tmp.name) / 'patch.py'
+        editor = object.__new__(es.Editor)
+        editor.text = lambda *args: subprocess.run(args, capture_output=True, text=True, check=True).stdout
+        real, es.CORRECTIONS = es.CORRECTIONS, str(script)
+        try:
+            self.assertEqual(es.uncorrected(editor), ['all: the start script is not there'])
+            script.write_text(f"open({str(script) + '.ran'!r}, 'w')")
+            self.assertIsNone(es.uncorrected(editor))
+            self.assertFalse(Path(str(script) + '.ran').exists())
+            script.write_text("import sys\nprint('[\"x\"]' if '--check' in sys.argv else '')")
+            self.assertEqual(es.uncorrected(editor), ['x'])
+        finally:
+            es.CORRECTIONS = real
 
     def test_a_missing_bridge_is_reported_not_fatal(self):
         self.use(FakeDocker(containers=['onlyoffice-abc', 'ocis-abc'], forgotten={}, logs={OUT_LOG: '', ERR_LOG: ''}))

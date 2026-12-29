@@ -834,12 +834,12 @@ div {
                         });
                     };
                 };
-                var makePrivateViewKeeper = function (api, name, w, ask) {
+                var makePrivateViewKeeper = function (api, name, w, ask, file) {
                     var MAX_TRIES = 10, RETRY_MS = 4000;
                     var busy = false, created = {}, tries = {}, pending = null, wanted = {}, touched = {}, failed = {};
                     var sortAgreed = false;                          /* "Sort" pressed once since the file was opened */
                     var HOLD_MS = 20000;                            /* the longest a filter or sort waits for the view */
-                    var held = null, heldTimer = null;
+                    var held = null, heldTimer = null, stopped = false;
                     var views = function () { return api.asc_getNamedSheetViews() || []; };
                     var mineIn = function (list) { return list.filter(function (v) { return v.asc_getName() === name; })[0]; };
                     var sheetKey = function () {
@@ -851,22 +851,102 @@ div {
                         var active = views().filter(function (v) { return v.asc_getIsActive(); })[0];
                         return !!(active && isMine(active));
                     };
+                    /* An error inside one of the editor's own calls leaves it half-way: the person could type on, see
+                       the text, and it was never saved (29 December 2026: a filter held here, its error caught and
+                       dropped). So every call that changes something runs through act, and an error ends as
+                       ONLYOFFICE's own do: the server's log, their window, no more editing. Called here directly:
+                       their handler (window.onerror in sdkjs common/apiBase.js) never hears an error from a timer or
+                       a button of this page. The log gets no query of an address: it names the file in Drive. */
+                    var trace = function (error) {
+                        return ('Error: ' + error + '\n StackTrace: ' + String((error && error.stack) || ''))
+                            .replace(/\?[^\s)]*?((?::\d+){1,2})?(?=[\s)]|$)/g, '$1').slice(0, 3900);
+                    };
+                    var stop = function (error) {
+                        if (stopped) return;
+                        stopped = true;
+                        release();
+                        var step = function (f) { try { f(); } catch (e) { if (w.console) w.console.error(e); } };
+                        step(function () {
+                            w.AscCommon.sendClientLog('error', 'changesError: ' + trace(error), api);
+                        });
+                        step(function () { api.asc_coAuthoringDisconnect(); });
+                        step(function () { api.sendEvent('asc_onError', w.Asc.c_oAscError.ID.EditingError, w.Asc.c_oAscError.Level.NoCritical); });
+                    };
+                    var act = function (f) {
+                        if (stopped) return undefined;
+                        try { return f(); } catch (e) { stop(e); return undefined; }
+                    };
+                    /* Their handler takes itself off at the first error of the visit, also one it then ignores (a browser
+                       extension), and an editor's call can fail later, in its own callback. So this page listens for
+                       the whole visit, by their rule (sdkjs v10.0.0.169 shouldHandleError). Theirs runs first; when it
+                       acted, it said so (EditingError, sent nowhere else), and nothing happens twice.
+                       Only an error out of the editor's own script (sdkjs) ends the editing. Everything else (a button of
+                       the toolbar, our notices and layout) and every refused promise (clipboard, a fetch, a sound; we
+                       know of no change to the sheet that runs in one) gets a line in the log, at most 5 a visit, and the person
+                       goes on. */
+                    var notes = 0;
+                    var note = function (what, error) {
+                        if (stopped || notes >= 5) return;
+                        notes++;
+                        try { w.AscCommon.sendClientLog('warn', 'cloud-integrations: ' + what + ', editing goes on: ' + trace(error), api); } catch (e) {}
+                    };
+                    if (api.asc_registerCallback) api.asc_registerCallback('asc_onError', function (id) {
+                        if (id === w.Asc.c_oAscError.ID.EditingError) { stopped = true; release(); }
+                    });
+                    var extension = function (error) { return /(chrome|moz|safari|ms-browser)-extension:\/\//.test((error && error.stack) || ''); };
+                    var heard = function (error, url) {
+                        if (stopped || !error) return;
+                        try { if (url && new w.URL(url, w.location.href).origin !== w.location.origin) return; } catch (e) { return; }
+                        if (extension(error)) return;
+                        if (/\/sdkjs\//.test(url + ' ' + error.stack)) stop(error); else note('an error beside the sheet', error);
+                    };
+                    if (w.addEventListener) {
+                        w.addEventListener('error', function (e) { heard(e.error, e.filename); });
+                        w.addEventListener('unhandledrejection', function (e) { if (!extension(e.reason)) note('a refused promise', e.reason); });
+                    }
+                    /* The own view is opened by itself at every opening. When that fails the document is read-only, so the
+                       person could never delete the view: every opening would end the same way. So a failure is
+                       remembered (this browser tab, this file and sheet) and the next opening leaves them in Default.
+                       Only this switch is left out: a filter or "Back to my view" still tries it. */
+                    var switchFailed = function (key, failedNow) {
+                        try {
+                            var at = 'cloud-own-view-failed:' + file + ':' + key;
+                            if (!file) return false;
+                            if (failedNow === undefined) return !!w.sessionStorage.getItem(at);
+                            if (failedNow) w.sessionStorage.setItem(at, '1'); else w.sessionStorage.removeItem(at);
+                        } catch (e) {}
+                        return false;
+                    };
+                    var told = {};
+                    var toOwn = function (key, mine) {
+                        if (mine.asc_getIsActive()) { switchFailed(key, false); return; }
+                        if (!wanted[key] && switchFailed(key)) {
+                            if (!told[key]) {
+                                told[key] = true;
+                                try { w.AscCommon.sendClientLog('warn', 'cloud-integrations: the own view failed at the last opening, not opened by itself now', api); } catch (e) {}
+                            }
+                            return;
+                        }
+                        act(function () {
+                            try { api.asc_setActiveNamedSheetView(name); } catch (e) { switchFailed(key, true); throw e; }
+                        });
+                    };
                     var later = function (ms) {
                         if (pending) w.clearTimeout(pending);
                         pending = w.setTimeout(run, ms);
                     };
                     var run = function () {
                         try {
-                            if (busy) return;
+                            if (busy || stopped) return;
                             if (api.asc_isProtectedSheet && api.asc_isProtectedSheet()) return;
                             var list = views(), mine = mineIn(list), key = sheetKey();
-                            if (mine) { delete created[key]; if (!mine.asc_getIsActive()) api.asc_setActiveNamedSheetView(name); return; }
+                            if (mine) { delete created[key]; toOwn(key, mine); return; }
                             if (!wanted[key]) return;                   /* no filter or sort yet on this sheet: no view */
                             if ((tries[key] || 0) >= MAX_TRIES) return;
                             tries[key] = (tries[key] || 0) + 1;
                             var own = created[key];
                             if (own && list.indexOf(own) >= 0) {    /* created earlier, the rename was refused: rename again */
-                                own.asc_setName(name);
+                                act(function () { own.asc_setName(name); });
                                 later(RETRY_MS);
                                 return;
                             }
@@ -876,7 +956,7 @@ div {
                                editor has named new views "Temporary View N" and "ViewN" (28 November 2026:
                                seven "ViewN" in one file, none renamed, because only the first name was known). */
                             var before = list.map(function (v) { return v.asc_getName(); });
-                            api.asc_addNamedSheetView(null, true);
+                            act(function () { api.asc_addNamedSheetView(null, true); });
                             var ticks = 0;
                             var timer = w.setInterval(function () {
                                 ticks++;
@@ -886,7 +966,7 @@ div {
                                     if (mineIn(now)) finished = true;
                                     else if (!created[key]) {
                                         var fresh = now.filter(function (v) { return v.asc_getIsActive() && before.indexOf(v.asc_getName()) < 0; })[0];
-                                        if (fresh) { created[key] = fresh; fresh.asc_setName(name); }
+                                        if (fresh) { created[key] = fresh; act(function () { fresh.asc_setName(name); }); }
                                     }
                                 } catch (e) {}
                                 if (finished) {
@@ -911,9 +991,9 @@ div {
                         heldTimer = w.setInterval(function () {
                             try {
                                 if (sheetKey() !== key) { release(); return; }
-                                if (inOwn()) { var go = release(); if (go) go(); return; }
+                                if (inOwn()) { switchFailed(key, false); var go = release(); if (go) go(); return; }
                                 if (Date.now() - since > HOLD_MS || ((tries[key] || 0) >= MAX_TRIES && !busy)) { release(); failed[key] = true; }
-                            } catch (e) { release(); }
+                            } catch (e) { release(); failed[key] = true; }   /* the views could not be read: nothing was filtered, the notice says so */
                         }, 250);
                     };
                     var passes = function () {
@@ -927,12 +1007,13 @@ div {
                         if (typeof original !== 'function' || original.cloudHeld) return;
                         var wrapped = function () {
                             var self = this, args = arguments;
-                            if (method === 'asc_setSortProps' && args[1]) return original.apply(self, args);   /* a cancel */
+                            var call = function () { return act(function () { return original.apply(self, args); }); };
+                            if (method === 'asc_setSortProps' && args[1]) return call();   /* a cancel */
                             var key = sheetKey();
                             var go = function () {
                                 touched[key] = true;
-                                if (passes()) return original.apply(self, args);
-                                hold(key, function () { original.apply(self, args); });
+                                if (passes()) return call();
+                                hold(key, call);
                                 return undefined;
                             };
                             /* The first sort since opening asks before anything else (before a view is made or the
@@ -953,8 +1034,9 @@ div {
                         /* "Back to my view": a fresh round of attempts on this sheet */
                         back: function () { var key = sheetKey(); tries[key] = 0; wanted[key] = true; delete failed[key]; run(); },
                         isMine: isMine,
-                        touched: function () { return !!touched[sheetKey()]; },
-                        failed: function () { return !!failed[sheetKey()]; }
+                        note: note,
+                        touched: function () { return !stopped && !!touched[sheetKey()]; },
+                        failed: function () { return !stopped && !!failed[sheetKey()]; }
                     };
                 };
                 /* A notice while the person works in a view that is not their own (the shared Default view or
@@ -1002,8 +1084,13 @@ div {
                     return { check: check };
                 };
                 /* PRIVATE-VIEWS-END */
-                var keeper = makePrivateViewKeeper(api, name, w, makeSortQuestion(doc));
+                var file = '';                                      /* the file's address in Drive, the same at every opening */
+                try { file = JSON.parse(document.getElementById('userAuthJsonData').getAttribute('data-json')).wopiSrc || ''; } catch (e) {}
+                var keeper = makePrivateViewKeeper(api, name, w, makeSortQuestion(doc), file);
                 var ensure = keeper.run;
+                /* The browser reports an error in one of this page's own functions (timers, layout, notices) to this page, not to
+                   the editor's frame, so it never ends the editing; until now nobody saw it. */
+                window.addEventListener('error', function (e) { if (e.error) keeper.note('an error of our own page', e.error); });
                 /* Owner: row and column headers two shades darker than ONLYOFFICE's
                    light grey (#F3F3F3) and the selected row/column header darker
                    still. Private sheet views draw all header text in one colour,

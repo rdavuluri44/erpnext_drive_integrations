@@ -38,7 +38,10 @@ A file will not open, shows a blank grid, or the editor says a save failed; or t
    holds unreadable sheet views; if so, `sheetview_sanitize.py FILE.xlsx FIXED.xlsx` and upload `FIXED.xlsx` under
    the same name, so it becomes a new version. A bad save can also be undone by restoring an earlier version from
    Drive's version list.
-5. Edits rescued into the recovery folder are complete copies. Compare one with Drive's version and decide with the
+5. The error window comes at once, at every opening: open the file a second time in the same browser tab. It starts in Default; then View, Sheet View, View
+   manager, delete the person's own view "Private - ...". The alarm "the editor runs without our correction" names the correction that is missing: tell the
+   operator (register OFFICE-8 to OFFICE-15).
+6. Edits rescued into the recovery folder are complete copies. Compare one with Drive's version and decide with the
    file's owner what to keep. Nothing is ever deleted from the recovery folder by this procedure.
 
 ## Checks

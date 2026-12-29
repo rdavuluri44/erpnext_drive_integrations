@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Corrections to ONLYOFFICE's built spreadsheet script, made at container start (P61, register OFFICE-8, OFFICE-11 and
-OFFICE-14).
+"""Corrections to ONLYOFFICE's built spreadsheet script, made at container start (P61, register OFFICE-8, OFFICE-11, OFFICE-14
+and OFFICE-15).
 
 `Filters.Read_FromBinary2` (cell/model/WorkbookElems.js) stores the *return value* of
 `AutoFilterDateElem.Read_FromBinary2`, which returns nothing. A date filter read back from the editor's own change
@@ -25,6 +25,13 @@ has fitted the rows as before, a row with such a cell gets the height of the who
 hand (else the next change would make it one line again), in the same undo step. Only the command does this; rows
 nobody fits keep their height. Left as they are: hidden rows, turned text, cells merged over several rows.
 
+A filter in a sheet view that does not know the table (owner, 29 December 2026, register OFFICE-15). A view keeps an
+entry for each table and filter range of its sheet. When the entry is missing (after a table was renamed, or made
+outside this editor), `applyAutoFilter` (cell/model/autofilters.js) throws "reading 'mMg'" and the editor stops.
+Now the view gets an empty entry at that first filter. Two neighbours: inserting or deleting a column with such a view
+("reading 'wB'") passes over it, and a view with a stored sort rule can be copied ("setting '0'").
+The server makes the same changes again when it saves, so it must run the same script; it does.
+
 Runs inside the editor container before it starts. Each correction applies only when the built file holds its
 original code exactly once; otherwise that correction is left out, the script says so and the editor starts as it
 is. The compiled script cache is rebuilt afterwards, because the server would otherwise keep running the old code,
@@ -32,6 +39,7 @@ and the compressed copy that the web server sends to browsers (`sdk-all.js.gz`) 
 longer matches the script.
 """
 import gzip
+import json
 import os
 import re
 import subprocess
@@ -100,8 +108,29 @@ FIT_CHANGES = (
     (FIT_DONE, FIT_DONE.replace('N.fd(),', 'N.fd(),N.ufKeep(uf,J,V),')),
 )
 
+# A filter in a view without an entry for the table (OFFICE-15), by the names of 10.0.0 build 169.
+VIEW_START = 'Edc:function(D,S,wa){var Pa=this.Ja,'
+VIEW_LOOK = 'if(jb=Ga&&Ga!==ma?Pa.rfb(ta.filter.Cp,Ga):Pa.rfb(ta.filter.Cp))if(U=jb.clone()'
+VIEW_COLUMN = 'Na.wB&&Na.wB.length&&U(Na.wB,!0,jb)'
+VIEW_RULES = 'if(this.wNa)for(t=0;t<this.wNa.length'
+VIEW_RELIES_ON = (
+    'var za=Pa.ZJ,', 'Ua=Pa.D6a(D.AGa),Ga=Ua?Ua.name:null,',                     # the active view; the view of a change made again
+    'Y.prototype.D6a=function(I){var x=this.SQ;', 'Y.prototype.rfb=function(I,x,H){',
+    'b.prototype.P_d=function(q){if(!this.vT)return null;q||(q="0");',           # the view's entries, found by the table's name
+    'window.Asc.CT_NsvFilter=window.Asc.ILf=d;', 'd.prototype.Me=function(q){if(q&&(q.XN()?(this.bd=q.zb,this.Vp="0"):(this.bd=q.zb,this.Vp=q.Cp,',
+    'd.prototype.clone=function(q){var r=new d,t;if(this.wB)',
+)
+# ufView: the new entry holds no column, because such a view showed the table unfiltered until now.
+VIEW_CHANGES = (
+    (VIEW_START, 'ufView:function(w,i,t){var v=w.D6a(i);if(!v||!v.vT)return null;var f=new Asc.ILf;f.Me(t);f.wB=[];v.vT.push(f);return f},'
+     + VIEW_START),
+    (VIEW_LOOK, 'if(jb=(Ga&&Ga!==ma?Pa.rfb(ta.filter.Cp,Ga):Pa.rfb(ta.filter.Cp))||this.ufView(Pa,Ga&&Ga!==ma?D.AGa:za,ta.filter))if(U=jb.clone()'),
+    (VIEW_COLUMN, 'Na&&' + VIEW_COLUMN),
+    (VIEW_RULES, VIEW_RULES.replace('for(', 'for(r.wNa=[],')),
+)
+
 REGISTER = {'date-filter': 'OFFICE-8', 'time-of-day': 'OFFICE-8', 'india-typed-date': 'OFFICE-11',
-            'india-date-list': 'OFFICE-11', 'merged-row-height': 'OFFICE-14'}
+            'india-date-list': 'OFFICE-11', 'merged-row-height': 'OFFICE-14', 'view-without-entry': 'OFFICE-15'}
 
 
 def correct_one(text, fault, replacement, fixed):
@@ -149,6 +178,16 @@ def merged_row_height(text):
     return text, 'patched'
 
 
+def view_without_entry(text):
+    if all(text.count(new) == 1 for _, new in VIEW_CHANGES):
+        return text, 'already'
+    if any(text.count(old) != 1 for old, _ in VIEW_CHANGES) or any(piece not in text for piece in VIEW_RELIES_ON):
+        return text, 'unknown'
+    for old, new in VIEW_CHANGES:
+        text = text.replace(old, new)
+    return text, 'patched'
+
+
 def corrected(text):
     """(new text, {correction: 'patched' | 'already' | 'unknown'})."""
     text, empty = date_filter(text)
@@ -156,8 +195,9 @@ def corrected(text):
     text, typed = india_typed_date(text)
     text, listed = india_date_list(text)
     text, fitted = merged_row_height(text)
+    text, viewed = view_without_entry(text)
     return text, {'date-filter': empty, 'time-of-day': times, 'india-typed-date': typed, 'india-date-list': listed,
-                  'merged-row-height': fitted}
+                  'merged-row-height': fitted, 'view-without-entry': viewed}
 
 
 def refresh_gzip(target, data):
@@ -175,17 +215,42 @@ def refresh_gzip(target, data):
     return True
 
 
+def missing(target):
+    """What the running editor lacks, in words; writes nothing. tools/editor_safety.py asks every five minutes (`--check`)."""
+    data = target.read_bytes()
+    states = corrected(data.decode('utf-8', 'surrogateescape'))[1]
+    found = [f'{name} (register {REGISTER[name]})' for name, state in states.items() if state != 'already']
+    packed = target.with_name(target.name + '.gz')
+    try:
+        if packed.exists() and gzip.decompress(packed.read_bytes()) != data:
+            raise OSError
+    except (OSError, EOFError):
+        found.append('the browsers get an older script (register OFFICE-11)')
+    return found
+
+
 def main():
     target = ROOT / 'sdkjs/cell/sdk-all.js'
+    if '--check' in sys.argv[1:]:
+        print(json.dumps(missing(target)))
+        return 0
     text = target.read_text(encoding='utf-8', errors='surrogateescape')
     new, states = corrected(text)
+    caches = [target.with_suffix(suffix) for suffix in ('.bin', '.cache')]
     if new != text:
-        target.chmod(0o644)
-        target.write_text(new, encoding='utf-8', errors='surrogateescape')
-        target.chmod(0o444)
-        for suffix in ('.bin', '.cache'):          # compiled from the old text
-            target.with_suffix(suffix).unlink(missing_ok=True)
-        if subprocess.run([str(ROOT / 'server/FileConverter/bin/x2t'), '-create-js-cache']).returncode:
+        # Stopped half-way, nothing may be left that disagrees: the caches of the old text go first, the script comes whole.
+        for cache in caches:
+            cache.unlink(missing_ok=True)
+        whole = target.with_name(target.name + '.new')
+        whole.write_text(new, encoding='utf-8', errors='surrogateescape')
+        whole.chmod(0o444)
+        os.replace(whole, target)
+    if new != text or not any(cache.exists() for cache in caches):
+        try:
+            failed = subprocess.run([str(ROOT / 'server/FileConverter/bin/x2t'), '-create-js-cache']).returncode
+        except OSError as error:
+            failed = error
+        if failed:
             print('cloud-integrations: script cache not rebuilt; the server compiles at each save', file=sys.stderr)
     try:
         if refresh_gzip(target, target.read_bytes()):
