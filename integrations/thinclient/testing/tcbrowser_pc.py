@@ -407,6 +407,17 @@ def click(port, match, x, y):
     out({'clicked': [x, y]})
 
 
+def crash(port, match):
+    """The renderer of a page or frame crashes (DevTools Page.crash; no answer comes back from a dead renderer)."""
+    t = page(port, match)
+    if not t:
+        return out({'error': 'no-page', 'match': match})
+    ws = WS(t['webSocketDebuggerUrl'], timeout=5)
+    ws.send({'id': 1, 'method': 'Page.crash', 'params': {}})
+    time.sleep(1.5)
+    out({'crashed': t.get('url'), 'type': t.get('type')})
+
+
 def attrs(node):
     a = node.get('attributes') or []
     return dict(zip(a[0::2], a[1::2]))
@@ -566,6 +577,8 @@ def main(argv):
         return popup(int(argv[2]), argv[3])
     if cmd == 'click':
         return click(int(argv[2]), argv[3], argv[4], argv[5])
+    if cmd == 'crash':
+        return crash(int(argv[2]), argv[3])
     if cmd == 'events':
         return events(argv[2] if len(argv) > 2 else 0)
     if cmd == 'focus':

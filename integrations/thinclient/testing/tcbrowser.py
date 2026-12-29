@@ -55,6 +55,11 @@ Result lines (case "browser"; about 7 minutes in all, one virtual PC with 3 GB):
                            stops its default (~40 s)
   browser app-keys browser F5 and Ctrl+R in the Browser reload the page (in the Desk window they do nothing, by design:
                            no-reload.js) (~20 s)
+  browser crash WINDOW HOW the keys after a crashed renderer (29 December 2026, from the Windows client: no key worked
+                           there until a click): a site's renderer in the Browser, or another site's frame in the
+                           Desk window, crashes while it has the keyboard; then Ctrl+` and one more key (the Browser:
+                           Alt+Home; the Desk: Alt+Space) with no click ("no-click"), and again after a click on the
+                           window ("click"): the Desk must hear them. A report: nothing is fixed by it (~60 s)
   browser key WINDOW KEY   in the Desk window and in the Browser: Ctrl+F shows the find bar and Esc closes it,
                            Ctrl+plus, Ctrl+0, Ctrl+minus zoom, Ctrl+P (the Browser: nothing; the Desk: the print
                            preview or a print job, as the policy says) (~100 s for all ten)
@@ -1154,6 +1159,94 @@ class Browser:
                 why.append(f'{label} did not reload the page')
         self.result('app-keys browser', FAIL if why else PASS, '; '.join(why + got + [PENDING_YES]))
 
+    # ------------------------------------------------------------ 5e the keys after a crashed renderer (29 December 2026)
+    def crash_keys(self):
+        """From the Windows client: after a site's or the editor's process crashed, no key worked until a click. Here:
+        the renderer that has the keyboard crashes (DevTools Page.crash), then the Desk's keys with no click, then
+        with a click first. The Desk's hearing them is what counts (its words, or its own page's keydown)."""
+        p = self.p
+        # the Browser: a site of its own, so the other parts keep theirs
+        sid = self.sites[2]['id']
+        self.show(sid)
+        self.wait_site(sid)
+        host = self.site_page(sid)
+        pcj(p, 'click', WEB_PORT, host, 900, 500)
+        time.sleep(0.8)
+        r = pcj(p, 'crash', WEB_PORT, host)
+        time.sleep(1.5)
+        p.shot('crash-browser')
+        for how in ('no-click', 'click'):
+            if how == 'click':
+                p.click_at(0.5, 0.6)                    # the crashed page's place in the Browser
+                time.sleep(0.8)
+            self.crash_try('browser', how, r, ['down:alt', 'tap:home', 'up:alt'], 'Alt+Home', 'home')
+            self.show(sid)                              # the Browser in front again for the next try
+            time.sleep(1.5)
+        # the Desk window: another site's frame with the keyboard
+        port, page = self.front('desk')
+        site = f'https://{self.site_page(self.sites[3]["id"])}/p1'
+        js(p, port, page, DESK_FRAMES % {'site': json.dumps(site)})
+        wait_js(p, port, page,
+                "document.getElementById('site') && document.getElementById('site').contentWindow ? true : false",
+                lambda v: v is True, 20)
+        time.sleep(3)
+        try:
+            self.desk_place(port, page, 'site')
+            time.sleep(0.8)
+            r = pcj(p, 'crash', KIOSK_PORT, site)
+            time.sleep(1.5)
+            p.shot('crash-desk')
+            for how in ('no-click', 'click'):
+                if how == 'click':
+                    self.desk_place(port, page, 'site')  # a click on the crashed frame's place
+                    time.sleep(0.8)
+                self.crash_try('desk', how, r, ['down:alt', 'tap:spc', 'up:alt'], 'Alt+Space', 'commands')
+                ctl(p, 'desk')
+                time.sleep(1.0)
+        finally:
+            js(p, port, page, "document.querySelectorAll('.tcf').forEach((f) => f.remove()); true")
+
+    def crash_try(self, window, how, crashed, other_keys, other_label, other_word):
+        p, why = self.p, []
+        m = ev_mark(p)
+        p.key_events(['down:ctrl', 'tap:grave_accent', 'sleep:0.8', 'up:ctrl', 'sleep:1.2'])
+        evs, m2 = events_since(p, m)
+        words = self.desk_words(evs)
+        downs = [e.get('key') for e in self.desk_types(evs, 'keydown')]
+        heard_bq = 'app-next' in words or 'ctrl-up' in words or '`' in downs
+        # the same window and keyboard again (Ctrl+` may have switched): no click, or the click again
+        if window == 'browser':
+            self.show(self.sites[2]['id'])
+            time.sleep(1.0)
+            if how == 'click':
+                p.click_at(0.5, 0.6)
+        else:
+            ctl(p, 'desk')
+            time.sleep(1.0)
+            if how == 'click':
+                self.desk_place(*self.front('desk'), 'site')
+        time.sleep(0.6)
+        m3 = ev_mark(p)
+        p.key_events(other_keys + ['sleep:1.2'])
+        evs2, _ = events_since(p, m3)
+        words2 = self.desk_words(evs2)
+        downs2 = [e.get('key') for e in self.desk_types(evs2, 'keydown')]
+        heard_other = other_word in words2 or (window == 'desk' and ' ' in downs2)
+        p.key_events(['tap:esc', 'sleep:0.3'])
+        if 'crashed' not in crashed:
+            self.result(f'crash {window} {how}', LOOK, f'harness: the renderer was not crashed ({crashed})')
+            return
+        if not heard_bq:
+            why.append('Ctrl+` was not heard')
+        if not heard_other:
+            why.append(f'{other_label} was not heard')
+        self.result(f'crash {window} {how}', FAIL if why else PASS,
+                    '; '.join(why + [f"crashed: {crashed.get('type')} {crashed.get('crashed')}",
+                                     f"after Ctrl+` the Desk heard {words or 'no word'} (its page's keydowns: {downs})",
+                                     f"after {other_label}: {words2 or 'no word'} (keydowns: {downs2})",
+                                     'a report from the Windows client\'s finding: nothing is fixed by it',
+                                     f'shots/{self.case}-crash-{window}.png']))
+
     # ------------------------------------------------------------ 6 the name over the Browser
     def mark(self):
         r = pcj(self.p, 'mark')
@@ -1307,7 +1400,7 @@ def browser(run, case, shell_line, kiosk_line):
                          ('over', b.over),
                          ('ctrl-up', b.ctrl_up), ('desk-tabs', b.desk_tabs),
                          ('desk-real', b.desk_real), ('app-keys', b.app_keys), ('mark', b.mark), ('keys', b.keys),
-                         ('narrow', b.narrow)):
+                         ('narrow', b.narrow), ('crash', b.crash_keys)):
             b.part(name, fn)
     finally:
         p.off()

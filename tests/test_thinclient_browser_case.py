@@ -270,6 +270,26 @@ class AppKeysTest(unittest.TestCase):
         self.assertIn("('app-keys', b.app_keys)", src)
 
 
+class CrashKeysTest(unittest.TestCase):
+    """29 December 2026: the Desk's keys after the renderer with the keyboard crashed, with no click and after one."""
+
+    def test_the_helper_crashes_a_page_without_waiting_for_an_answer(self):
+        src = (TESTING / 'tcbrowser_pc.py').read_text(encoding='utf-8')
+        body = src[src.index('def crash(port, match):'):src.index('def attrs(node):')]
+        self.assertIn("'method': 'Page.crash'", body)
+        self.assertIn('ws.send(', body)
+        self.assertNotIn('ws.call(', body)          # a dead renderer never answers
+        self.assertIn("if cmd == 'crash':", src)
+
+    def test_both_windows_both_ways_and_last_of_the_parts(self):
+        src = (TESTING / 'tcbrowser.py').read_text(encoding='utf-8')
+        part = src[src.index('    def crash_keys(self):'):src.index('    def crash_try(')]
+        self.assertIn("for how in ('no-click', 'click'):", part)
+        self.assertIn("self.crash_try('browser'", part)
+        self.assertIn("self.crash_try('desk'", part)
+        self.assertIn("('narrow', b.narrow), ('crash', b.crash_keys)):", src)
+
+
 class ImageInPcTest(unittest.TestCase):
     """Before any case the run records the image as the running PC has it (reviewer, 29 December 2026)."""
 
