@@ -20,8 +20,9 @@ discussion that led to a decision is not repeated here.
   "active" never came, so its idle timer never ran). Conditions agreed between the thin-client and Windows-client
   windows the same day. These are likely causes, repaired; the hang recorder is on board for the rest.
 - **Where:** `tcbox.py`, `consent-extension/box-main.js` and `box.js`, `thinclient-web-ctl` (`box`, `kiosk-start`),
-  `thinclient-profile-ctl` (`_prepare`, `kiosk_start`), the sway config (mode `thinclient-box`); guide section 7, "A
-  message box of the Desk is never left behind the Web window".
+  `thinclient-profile-ctl` (`_prepare`, `kiosk_start`), the sway config (mode `thinclient-box`); guide
+  [thin clients](guides/thin-clients.md), section 7, "A message box of the Desk is never left behind the Web window";
+  `tests/test_thinclient_box.py`.
 
 ### Thin clients: the Desk's colour themes on our own parts (P198; owner, 28 December 2026)
 
