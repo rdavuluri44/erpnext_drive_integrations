@@ -903,7 +903,7 @@ class TheErpsCall(Authentik):
             self.kept[SINCE] = since
             self.chat.clear()
             self.assertEqual(self.call(self.staff, 'end', sessions='all', at=2000)[0], whole)
-            self.assertEqual((self.left_of(self.staff), self.chat), ([1, 1, 1, 1], []), 'the new sign-in and its chat stay')
+            self.assertEqual((self.left_of(self.staff), self.chat), ([1, 1, 0, 1], []), 'the new sign-in and its chat stay; a code for a device names no time')
 
     def test_the_unlocks_of_a_thin_client_go_with_its_desk_and_end_nothing_themselves(self):
         now = time.time()
