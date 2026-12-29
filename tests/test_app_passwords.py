@@ -275,6 +275,28 @@ class WithoutAnEntry(Site):
         app_passwords.tick()
         self.assertEqual(self.open(), {})
 
+    def test_one_that_waits_for_who_did_it_is_told_although_its_entry_is_deleted(self):
+        app_passwords.tick()
+        self.make('x', by=None)
+        app_passwords.tick()
+        self.assertEqual(self.open(), {})
+        self.events = [e for e in self.events if e['action'] != 'custom_app_password']
+        self.later(seconds=30)
+        for _ in range(2):
+            app_passwords.tick()
+            self.assertEqual(self.one()['title'], 'App password made for ravi@x', 'counted once')
+            self.assertIn('app-passwords-deleted', self.open())
+
+    def test_new_ones_do_not_put_the_alert_off(self):
+        app_passwords.tick()
+        for number in range(3):
+            self.make(f'n{number}', by=None)
+            app_passwords.tick()
+            self.assertEqual(len(self.open()), number // 2, 'told at 80 seconds')
+            self.later(seconds=40)
+        app_passwords.tick()
+        self.assertEqual(self.one()['title'], '3 app passwords made for ravi@x')
+
     def test_one_made_between_the_two_readings_is_told_once(self):
         app_passwords.tick()
         self.after_list = lambda: (setattr(self, 'after_list', None), self.make('x'))

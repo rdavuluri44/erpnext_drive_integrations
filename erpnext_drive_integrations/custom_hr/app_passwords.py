@@ -169,27 +169,34 @@ def _raise(state, found):
 def _tell(state, now):
     """Alerts for the entries since the last time."""
     new, place, gone = content_guard.events(state.get('log'), [('action', ACTION)], SEEN)
-    accounts = {}
+    waited, state['waiting'] = state.get('waiting') or {}, {}
+    entries = {}
     for event in new:
         said = event.get('context') if isinstance(event.get('context'), dict) else {}
-        token, account = str(said.get('token') or ''), _account(said.get('account'))
-        if event.get('action') == ACTION and token not in (state.get('mine') or []):
-            accounts.setdefault(account, []).append((event, said, token))
-            now['noted'].setdefault(account, set()).add(_short(account, token))
+        if event.get('action') == ACTION:
+            entries[str(event['pk'])] = {'account': _account(said.get('account')), 'token': str(said.get('token') or '')[:64], 'name': str(said.get('account_name') or '')[:80],
+                                         'ends': _iso(said.get('ends')), 'at': content_guard._at(event).isoformat()}
+    lost = {pk: row for pk, row in waited.items() if pk not in entries}      # read a minute ago, not told yet, and deleted since
+    accounts = {}
+    for pk, row in sorted({**entries, **lost}.items(), key=lambda e: ownership.when(e[1]['at'])):
+        if row['token'] not in (state.get('mine') or []):
+            accounts.setdefault(row['account'], []).append((pk, row))
+            now['noted'].setdefault(row['account'], set()).add(_short(row['account'], row['token']))
     found = {}
     for account, rows in accounts.items():
-        event, said, token = rows[-1]
-        at = content_guard._at(event)
-        who = _who(token, at) if len(found) < SINGLY else None
-        if who is None and len(new) <= SINGLY and ownership.now() - at < WHO:
-            for waits, _, _ in rows:
-                place['seen'].pop(str(waits['pk']), None)        # read again in a minute, when the note of who did it is there
+        last, at = rows[-1][1], ownership.when(rows[-1][1]['at'])
+        who = _who(last['token'], at) if len(found) < SINGLY else None
+        waits = ownership.now() - ownership.when(rows[0][1]['at']) < WHO     # from the oldest, so newer ones do not put it off
+        if who is None and waits and len(new) <= SINGLY and not any(pk in lost for pk, _ in rows):
+            for pk, row in rows:
+                place['seen'].pop(pk, None)                      # read again in a minute, when the note of who did it is there
+                state['waiting'][pk] = row
             continue
-        ends = [_iso(s.get('ends')) for _, s, _ in rows]
-        found[account] = {'number': len(rows), 'at': at, 'token': token, 'name': str(said.get('account_name') or ''), 'who': who,
+        ends = [row['ends'] for _, row in rows]
+        found[account] = {'number': len(rows), 'at': at, 'token': last['token'], 'name': last['name'], 'who': who,
                           'ends': max(ends, key=ownership.when) if all(ends) else None}
     _raise(state, found)
-    if gone:
+    if gone or lost:
         state['deleted'] = ownership.now().isoformat()
         _alert('app-passwords-deleted', 'deleted')
     if 'known' in state:                                         # also when the list cannot be read just now

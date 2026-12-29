@@ -43,6 +43,7 @@ update that writes new values for all tokens would otherwise give a short end to
 - **Many accounts at once:** ten alerts, then one with the number of the rest. At most 100 are open.
 - **Made in the sign-in service's own shell:** the alert says "the server". **No note of who did it:** "someone unknown".
 - **An app password without its entry in the log**, or an entry that was deleted: told too.
+  For an account with more than 20 app passwords only their number is compared.
 - **More app passwords than can be told apart** (about a thousand): "App passwords are not being checked" after an hour.
 - **The rule is gone:** a serious alert. It is tried again every hour.
 - **The sign-in service gives no answer for an hour:** a serious alert.
