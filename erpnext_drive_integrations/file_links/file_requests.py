@@ -19,6 +19,7 @@ Switch: `cloud_features.file_requests`, off unless true.
 import os
 import random
 import secrets
+import time
 import urllib.parse
 from datetime import datetime, timedelta, timezone
 
@@ -26,8 +27,8 @@ import frappe
 from frappe.utils import get_datetime, get_url, now_datetime
 
 from erpnext_drive_integrations.file_links import quiet
-from erpnext_drive_integrations.file_links import (incoming, intake, kept_files, mail_arrivals, mail_queued, mail_rules, request_mail,
-                                                   request_rules as asks, rules, service)
+from erpnext_drive_integrations.file_links import (incoming, intake, kept_files, mail_arrivals, mail_boxes, mail_queued, mail_rules,
+                                                   request_mail, request_rules as asks, rules, service, who_opens)
 from erpnext_drive_integrations.phone_app import crash, signup
 
 DOCTYPE = asks.DOCTYPE
@@ -130,7 +131,7 @@ def arrived(mail, slips, age=timedelta(0), run=None):
         if answer and not _attached(answer, mail, run or incoming.Run()):
             return False
     if mail.links:
-        _noticed(mail, people, is_checked, any(asks.spam(slip) for slip in slips), domains)
+        _noticed(mail, people, is_checked, any(asks.spam(slip) for slip in slips), domains, time.time() - age.total_seconds())
     return True
 
 
@@ -146,13 +147,14 @@ def _answered(mail, at):
     return None
 
 
-def _noticed(mail, people, is_checked, is_spam, domains):
+def _noticed(mail, people, is_checked, is_spam, domains, at):
     key = _digest('mail', mail.id, mail.sender)
     name = frappe.db.get_value(DOCTYPE, {'request_key': key}, 'name')
     if name:        # the same mail in a second delivery: its other recipients of ours
         doc = _lock(name)
         together = list(dict.fromkeys(_words(doc.recipients) + people))[:asks.RECIPIENTS_MAX]
         if together != _words(doc.recipients) and (is_checked or not int(doc.checked or 0)):
+            who_opens.reached(doc, [a for a in together if a not in _words(doc.recipients)], at)
             doc.recipients = '\n'.join(together)
             kept_files.write(doc)
         return
@@ -174,7 +176,8 @@ def _noticed(mail, people, is_checked, is_spam, domains):
         'sender': mail.sender, 'sender_name': mail.sender_name, 'recipients': '\n'.join(people),
         'named': next((a for a in mail.to + mail.cc if a in people), people[0]), 'links': '\n'.join(links),
         'checked': int(is_checked), 'known_sender': int(known), 'reason': problem or '', 'noticed_at': now,
-        'automatic': 0, 'code_tries_used': 0, 'virus_told': 0}))
+        'automatic': 0, 'code_tries_used': 0, 'virus_told': 0,
+        'boxes': mail_boxes.fresh(people, at), 'boxes_wait': 1}))
     kept_files.event(doc.name, 'Mail noticed')
     if problem:
         kept_files.event(doc.name, 'Not asked', problem)
@@ -352,13 +355,16 @@ def ask(message_id=None, confirmed=None, link=None):
 @quiet.call
 def received(id=None):
     """The file of a "ready" mail's link, always as a download, for a signed-in colleague; the opening is recorded.
-    Refusals: not_available, not_signed_in, not_company, file_not_found, not_recipient, in_archive, file_changed."""
+    By POST the id stands in no address. The page `/received-file` hands the file over itself.
+    Refusals: not_available, not_signed_in, not_company, file_not_found, not_recipient, mailbox_unknown,
+    in_archive, file_changed."""
     if not kept_files.openable():
         crash.refuse(asks.REFUSALS['not_available'], 'not_available', frappe.PermissionError)
     row, found = kept_files.open_file(id, crash.require_user())
     if not row:
         crash.refuse(asks.REFUSALS[found], found,
-                     frappe.PermissionError if found in ('not_company', 'not_recipient') else frappe.DoesNotExistError)
+                     frappe.PermissionError if found in ('not_company', 'not_recipient')
+                     else frappe.ValidationError if found == 'mailbox_unknown' else frappe.DoesNotExistError)
     from erpnext_drive_integrations.file_links import public
     # A download is a GET, and Frappe keeps what a GET wrote only when it is told to: the row of the trail must stay.
     frappe.db.commit()

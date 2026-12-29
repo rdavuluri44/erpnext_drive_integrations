@@ -1,0 +1,144 @@
+"""Reads one mail for the filter (P17), in a process of its own: a mail can be made to be slow or large to read, and this
+process is stopped at its limits of memory and time without any other mail noticing.
+
+    reader.py FILE-NUMBER MEMORY SECONDS
+
+The mail is in the open file with this number; the question comes as JSON on the input and the answer goes as JSON to the
+output. Large answers (the mail's decoded files, a new body) take the place of the mail in the open file. It opens nothing
+else and has no key. If it ends without an answer, the mail counts as not readable.
+"""
+import hashlib
+import html
+import json
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import mime_parts as mime  # noqa: E402
+
+INSIDE = re.compile(r'/received-file\?id=([A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])')
+LINKS_MAX = 50
+
+
+def limit(memory, seconds):
+    try:
+        import resource
+    except ImportError:     # Windows, where only tests could run
+        return
+    resource.setrlimit(resource.RLIMIT_DATA, (memory, memory))
+    resource.setrlimit(resource.RLIMIT_CPU, (seconds, seconds))
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+
+
+def digests(texts):
+    """The kept files whose links stand in these texts, by the fingerprint the ERP knows them by."""
+    return sorted({hashlib.sha256(ident.encode()).hexdigest() for text in texts for ident in INSIDE.findall(text)})[:LINKS_MAX]
+
+
+class Out:
+    """The open file, written from its beginning."""
+
+    def __init__(self, file):
+        self.file, self.at = file, 0
+
+    def put(self, data):
+        if not self.at:
+            os.lseek(self.file, 0, os.SEEK_SET)
+        begin, left = self.at, memoryview(data)
+        while left:
+            left = left[os.write(self.file, left):]
+        self.at += len(data)
+        return begin
+
+
+def arrived(raw, question, out):
+    """{links, left: why the mail stays whole or None, parts, files}."""
+    try:
+        found = mime.parts(raw)
+        links = digests(mime.text(raw, part) for part in mime.texts(found))
+    except mime.Odd:
+        return {'links': digests([raw.decode('latin-1')]), 'left': 'odd'}
+    if not question['files']:
+        return {'links': links, 'left': None, 'files': []}
+    if mime.whole(found) or mime.sealed_text(raw):
+        return {'links': links, 'left': 'whole'}
+    files = []
+    try:
+        # Everything is read once before the first file is written: a mail that is odd in its last part stays whole.
+        wanted = [(part, mime.server_size(raw, part)) for part in mime.files(raw, found) if mime.content(raw, part)]
+    except mime.Odd:
+        return {'links': links, 'left': 'odd'}
+    for part, size in wanted:
+        data = mime.content(raw, part)
+        files.append({'number': part.number, 'kind': part.kind, 'name': mime.name(part), 'counted': size, 'size': len(data),
+                      'sha256': hashlib.sha256(data).hexdigest(), 'at': out.put(data)})
+    return {'links': links, 'left': None, 'parts': len(found), 'files': files}
+
+
+def sent(raw, question, out):
+    """{links, attached}: what a mail that leaves has in it."""
+    try:
+        texts = [mime.text(raw, part) for part in mime.texts(mime.parts(raw))]
+    except mime.Odd:
+        texts = [raw.decode('latin-1')]
+    return {'links': digests(texts), 'attached': [
+        {'name': name, 'size': len(data), 'sha256': hashlib.sha256(data).hexdigest(), 'inside': inside}
+        for name, _, data, inside in (mime.attached(raw) if question['attached'] else [])]}
+
+
+def lines(raw, question, out):
+    """The recipient's lines in the place of the app's block: {refused} or {links, headers, body: its length or None}."""
+    blocks = {kind: tuple(text.replace('\r\n', '\n') for text in block) for kind, block in question['blocks'].items()}
+    try:
+        found = mime.parts(raw)
+        if mime.whole(found) or mime.sealed_text(raw):
+            return {'refused': 'cannot-change'}
+        texts = [(part, mime.text(raw, part).replace('\r\n', '\n')) for part in mime.texts(found)]
+    except mime.Odd:
+        return {'refused': 'cannot-change'}
+    if any(find for find, _ in blocks.values()) and not texts:
+        return {'refused': 'block-missing'}
+    changed, last = [], []
+    for part, old in texts:
+        new, (find, put) = old, blocks[part.kind]
+        if find:
+            before, there, after = new.rpartition(find)
+            if not there:
+                return {'refused': 'block-missing'}
+            new = before + put + after
+        for inside, own in question['swaps']:
+            if part.kind == 'text/html':
+                new, own = new.replace(html.escape(inside), html.escape(own)), html.escape(own)
+            new = new.replace(inside, own)
+        last.append(new)
+        if new != old:
+            changed.append((part, new))
+    if not changed:
+        return {'links': digests(last), 'headers': {}, 'body': None}
+    body, headers = mime.with_texts(raw, changed)
+    out.put(body)
+    return {'links': digests(last), 'headers': headers, 'body': len(body)}
+
+
+WORK = {'arrived': arrived, 'sent': sent, 'lines': lines}
+
+
+def main(argv):
+    file, memory, seconds = map(int, argv)
+    limit(memory, seconds)
+    question = json.loads(sys.stdin.buffer.read())
+    os.lseek(file, 0, os.SEEK_SET)
+    pieces = []
+    while piece := os.read(file, 1 << 24):
+        pieces.append(piece)
+    raw = b''.join(pieces)
+    del pieces, piece
+    if len(raw) > 1 << 20 and hasattr(os, 'nice'):
+        os.nice(10)         # the small mails beside it go first
+    sys.stdout.write(json.dumps(WORK[question['work']](raw, question, Out(file))))
+    sys.stdout.flush()
+
+
+if __name__ == '__main__':
+    main(sys.argv[1:])

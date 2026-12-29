@@ -16,7 +16,7 @@ from frappe.utils import get_datetime, get_url, now_datetime
 
 from erpnext_drive_integrations.file_links import quiet
 from erpnext_drive_integrations.file_links import (kept_files, mail_calls, mail_rules, mail_sending, mail_sending_rules as mails,
-                                                   rules, service, times)
+                                                   rules, service, times, who_opens)
 
 
 @frappe.whitelist(allow_guest=True, methods=['POST'])
@@ -59,6 +59,9 @@ def _lines(question):
     if doc.state != mails.OPEN or now > get_datetime(doc.until_utc) or one.state == mails.NOT_SENT:
         return _no('reference_ended')
     answer = _answer(doc, one)
+    if one.inside:
+        # It leaves now, so these colleagues may open its files. A repeat of the question changes nothing.
+        who_opens.sent_to(frappe.get_all(rules.DOCTYPE, filters={'mail_hand_over': one.name}, pluck='name'), rules.lines(one.recipients))
     if one.state == mails.OPEN:
         one.state = mails.WAITING
     one.asked_utc = one.asked_utc or now

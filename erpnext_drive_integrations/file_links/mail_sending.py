@@ -25,7 +25,7 @@ from erpnext_drive_integrations.drive_store import drive
 from erpnext_drive_integrations.file_links import (drive_files, drive_history as history, erp_files, file_requests, incoming,
                                                    inside_rules, kept_files, mail_links, mail_queued, mail_rules,
                                                    mail_sending_rules as mails, request_rules as asks, rules, sent_files, service,
-                                                   times)
+                                                   times, who_opens)
 from erpnext_drive_integrations.phone_app import crash, signup
 
 FILE, SENDING, HAND_OVER = mails.FILE, mails.SENDING, mails.HAND_OVER
@@ -381,19 +381,22 @@ def _source(row):
 def _for_outside(user, addresses):
     """The files behind addresses of ours that open for our own people only, as links are made from them: {id: file}. One that
     came in by mail lies on this server and is copied into "Mail files" once."""
-    out, bad, stored = {}, {'file_not_found': [], 'no_access': [], 'in_archive': []}, {}
+    out, bad, stored = {}, {'file_not_found': [], 'no_access': [], 'in_archive': [], 'mailbox_unknown': []}, {}
     for address in dict.fromkeys(addresses):
         ident = mails.inside_id(address)
         link = ident and service.company_link(ident)
         if link:
             row = frappe.get_doc(rules.DOCTYPE, link)
-            if rules.refusal(row.state, times.ends(row), times.utc_now(), 0, 1):
+            no = who_opens.may_open(who_opens.SENT, link, user)
+            if no:
+                bad[no].append(address)
+            elif rules.refusal(row.state, times.ends(row), times.utc_now(), 0, 1):
                 bad['file_not_found'].append(address)
             out[ident] = _source(row)
             continue
         row, problem = kept_files.find(ident, user) if ident else (None, 'file_not_found')
         if problem:
-            bad['no_access' if problem in ('not_company', 'not_recipient') else 'file_not_found'].append(address)
+            bad[{'not_company': 'no_access', 'not_recipient': 'no_access', 'mailbox_unknown': 'mailbox_unknown'}.get(problem, 'file_not_found')].append(address)
         elif int(row.get('in_archive') or 0):
             bad['in_archive'].append(address)
         else:

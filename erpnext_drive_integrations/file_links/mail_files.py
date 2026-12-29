@@ -110,5 +110,5 @@ def _file(answer):
     from erpnext_drive_integrations.file_links.api import _send
     if answer.get('file'):
         return _send(answer)
-    frappe.local.response['http_status_code'] = {'no_access': 403, 'drive_unavailable': 503}.get(answer['code'], 404)
+    frappe.local.response['http_status_code'] = {'no_access': 403, 'drive_unavailable': 503, 'mailbox_unknown': 503}.get(answer['code'], 404)
     return answer
