@@ -79,7 +79,7 @@ CROSSED = {
         "the computer's list of settings shows the accounts in a security setting by name, never by address, with the admin "
         "console's own reader; the console builds on custom-hr, so declaring it here would make a circle",
         'custom_hr/computer_changes.py'),
-    ('custom-hr', 'admin-alerts'): (ALERT, 'custom_hr/app_settings.py custom_hr/attendance_exception.py custom_hr/face_phone.py custom_hr/teams.py'),
+    ('custom-hr', 'admin-alerts'): (ALERT, 'custom_hr/app_passwords.py custom_hr/app_settings.py custom_hr/attendance_exception.py custom_hr/face_phone.py custom_hr/teams.py'),
     ('custom-hr', 'admin-record'): (
          "a read of one approved personal record, a try with the built-in account, a question for full rights, a new API key and a refused try are lines in the record of administrators; "
          "the record builds on custom-hr, so declaring it here would make a circle",
@@ -105,7 +105,7 @@ CROSSED = {
         "builds on custom-hr, so declaring it here would make a circle", 'custom_hr/administrators.py custom_hr/computer_changes.py'),
     ('custom-hr', 'phone-app-server'): (
         "the client of the sign-in service is kept there; the admin's settings pages take their limits from its rules",
-        'custom_hr/admin_phone.py custom_hr/content_guard.py custom_hr/full_rights.py custom_hr/owner_recovery.py custom_hr/signin_service.py'),
+        'custom_hr/admin_phone.py custom_hr/app_passwords.py custom_hr/content_guard.py custom_hr/full_rights.py custom_hr/owner_recovery.py custom_hr/signin_service.py'),
     ('custom-hr', 'portal-sso'): (
         "who is signed in, on which device and by which session is the portal's knowledge",
         'custom_hr/access.py custom_hr/admin_tools.py custom_hr/api.py custom_hr/api_keys.py custom_hr/computer_changes.py custom_hr/content_guard.py custom_hr/full_rights.py '

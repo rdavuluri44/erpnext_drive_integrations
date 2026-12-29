@@ -326,7 +326,8 @@ function signedOut(id){signIn.sure=0;signIn.wanted=id;if(signIn.other.has(id))si
    Its Reload is the Desk's whole sign-out, because only that ends the other person's session. An account that is not known, here
    or there, is not compared. The same account again within ten minutes of such a sign-out, with no word of the person's own in between:
    then it is this person's under a name the Desk does not know, and this browser does not tell it for 30 days. Only this bar's Reload
-   counts, and only a sign-out that got through: it clears the storage, and with it LEAVING. The marks are in a cookie, because a sign-out
+   counts, and only when the business system took the sign-out: its answer clears the storage, and with it LEAVING. (The sign-in service's
+   own part comes after that and is not proved by it.) The marks are in a cookie, because a sign-out
    leaves that: `t` tried or `k` known, the second, a number for person and application, a number for the account; never a name. */
 const MINE=(()=>{try{return JSON.parse($('ph-mine-data').textContent)||{};}catch(_){return{};}})();
 function sameAccount(id,said){const all=(Array.isArray(MINE[id])?MINE[id]:[]).filter(x=>typeof x==='string'&&x).map(x=>x.trim().toLowerCase()),a=typeof said==='string'?said.trim().toLowerCase():'';
@@ -341,6 +342,8 @@ function accountKnown(id,said){const at=accountMark(id,said),marks=accountMarks(
 let left=false;try{left=localStorage.getItem(LEAVING)===null;}catch(_){}if(!left)return false;mark.kind='k';mark.at=seconds();keepMarks(marks);console.info('Desk: the same account again after a sign-out, not told for 30 days: '+id);return true;}
 /* The person's own account: what was tried there has helped. */
 function accountOwn(id){const place=accountMark(id,'').place,marks=accountMarks(),rest=marks.filter(m=>m.kind==='k'||m.place!==place);if(rest.length<marks.length)keepMarks(rest);}
+/* Somebody else has the Desk now: what the person before them tried proves nothing any more. */
+if(signIn){const marks=accountMarks(),mine=signIn.FOR.map(id=>accountMark(id,'').place),rest=marks.filter(m=>m.kind==='k'||mine.includes(m.place));if(rest.length<marks.length)keepMarks(rest);}
 function accountSaid(id,said){if(!signIn||!id)return;const own=sameAccount(id,said);if(own&&said&&MINE[id]?.length)accountOwn(id);if(own||accountKnown(id,said)){signIn.other.delete(id);return;}signIn.other.set(id,said);if(activeTool===id)signedOut(id);}
 /* true: `go` waits for the answer and runs after it, or not at all. An application that is open already comes to the front as it is. */
 function heldBySignIn(id,go){if(!signIn||signIn.passes)return false;const turn=++signIn.turn;if(!mustAsk(id))return false;const open=frames.has(id)&&signIn.up.has(id);

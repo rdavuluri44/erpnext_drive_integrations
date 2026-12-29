@@ -91,6 +91,10 @@ def _event(request, kind, outcome='ok', by=None, **more):
 
 
 class Case(unittest.TestCase):
+    def tell_admins(self, key, is_open, title, severity='warning', detail=''):
+        self.told.append((key, bool(is_open)))
+        self.details[key] = detail
+
     def setUp(self):
         self.addCleanup(requests.setup(feature=False).stop)
         base.TABLES[mail_queued.DOCTYPE] = {}
@@ -107,8 +111,8 @@ class Case(unittest.TestCase):
         self.addCleanup(said.stop)
         self.boxes = requests.mail_server(self)
         self.boxes.add('hr@example.com', kind='Group')
-        self.told = []
-        tell = mock.patch.object(intake, 'tell_admins', lambda key, is_open, *a: self.told.append((key, bool(is_open))))
+        self.told, self.details = [], {}
+        tell = mock.patch.object(intake, 'tell_admins', self.tell_admins)
         tell.start()
         self.addCleanup(tell.stop)
         self.assertTrue(self.filter.beat())

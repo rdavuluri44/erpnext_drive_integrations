@@ -22,9 +22,9 @@ run. Look at the timer mail-archive-check on the mail server."
 ## Steps
 
 1. **The check did not run:** the operator looks at the timer and the last run of `mail-archive-check` on the mail host, repairs it and
-   runs the service once. Its output is three counts. A mail counted as `unread` was too large or too slow to read, or only a
-   signed or damaged mail with its Message-ID was found. It is asked about again the next day. When it stays so, this alert comes although
-   the check runs: go on with step 2 for that mail.
+   runs the service once. Its output is three counts. A mail counted as `unread` could not be fetched, was too large or too slow to read, or only a
+   signed or damaged mail with its Message-ID was found. It is asked about again the next day, and once a week after three such days. The
+   notice "Some mails in the archive can't be read." then names it. There is nothing to do: its files stay in the ERP, and it can't be closed.
 2. **A mail is missing:** the operator looks in the mail server's log at that date for the copy to the archive: was it refused, or did it
    wait and fail?
 3. Is the archive's account there, and has it room? Repair what stopped the copy, so that no further mail is missing.
@@ -49,7 +49,8 @@ The alert note: date, name of the record, the cause, and what was repaired. No s
 - **The mail will never be in the archive:** nothing puts it back, because the mail as it came exists nowhere any more. The ERP keeps its
   files. If the original matters, ask the sender to send the mail again. Then close it, with the record's name and the reason:
   `bench --site <site> execute erpnext_drive_integrations.file_links.mail_archive.close --kwargs "{'name': '<File Request>', 'reason': '<why>'}"`.
-  The alert ends, the reason stands in the trail, and the files are kept for their normal time and no longer. Close it only when nobody
+  The alert ends, the reason stands in the trail, and the files are kept for their normal time and no longer.
+  **When that time is already over, they are deleted at the next clean-up.** Close it only when nobody
   needs the files beyond that.
 
 ## Private companion

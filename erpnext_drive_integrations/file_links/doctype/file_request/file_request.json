@@ -66,6 +66,8 @@
   "archived",
   "archive_missing",
   "archive_checked_at",
+  "archive_tries",
+  "archive_unread_at",
   "archive_closed"
  ],
  "fields": [
@@ -392,6 +394,19 @@
    "fieldname": "archive_checked_at",
    "fieldtype": "Datetime",
    "label": "Archive last checked",
+   "read_only": 1
+  },
+  {
+   "fieldname": "archive_tries",
+   "fieldtype": "Int",
+   "label": "Checks that could not read the mail in the archive",
+   "read_only": 1,
+   "default": "0"
+  },
+  {
+   "fieldname": "archive_unread_at",
+   "fieldtype": "Datetime",
+   "label": "The mail can't be read in the archive, since",
    "read_only": 1
   },
   {

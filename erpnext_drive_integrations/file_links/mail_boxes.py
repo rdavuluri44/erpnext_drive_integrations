@@ -10,9 +10,11 @@ for who has the mailbox it arrived in, for every mailbox, and for whom it was se
 * **An address becomes mailboxes** right after the mail: the account with this address or second address, everybody on a
   mailing list, or the mailbox that takes a domain's unknown addresses. A mailbox made after the mail is never one of them.
 * **What is not known is not guessed** (`Unknown`): nobody is let in by an address alone; the page says to try again. So also for an
-  account the mail server names without the moment it was made; the administrators hear of it like of a list that cannot be read.
-* **A quote lets nobody in by the back door.** The mailboxes of whoever mailed the link without being able to open the file are kept in
-  `out`. A reply with the link only in its quoted part does not share the file with them; a link its writer put in does.
+  account the mail server names without the moment it was made, and only for its person and the members of such a shared mailbox: it opens
+  nothing, and nobody else waits for it. The administrators hear of it.
+* **A quote lets nobody in by the back door.** When one of ours mails the link without being able to open the file, their mailboxes and those
+  they mailed it to are kept in `out`. A reply with the link only in its quoted part shares the file with none of them, only with whom its
+  writer adds; a link its writer put in shares it with all.
 
 The list comes from the mail server through the account-listing login of the mail alerts (`cloud_mail_alerts`); it needs
 the rights to read accounts, mailing lists and domains. Written with AI assistance (Claude).
@@ -87,7 +89,6 @@ class Directory:
         for row in accounts:
             born = _born(row)
             if born is None or not row.get('id'):
-                self.complete = False
                 self.unborn |= {_low(row.get('name')), *self._addresses(row, named)} - {''}
                 self.unborn_ids.add(row.get('id'))
                 continue
@@ -170,7 +171,7 @@ class Directory:
 def fresh(addresses, at):
     """The text kept with a mail or a file: `ids`, its mailboxes; `wait`: [address, when, by whom, whether the link stood only in a
     quote], not looked up yet; `out`: the mailboxes a quote does not let in. `by` is the mail account that sent it on, None when
-    nobody needs to be asked."""
+    nobody needs to be asked, '' when it is settled that they could not open it."""
     return json.dumps({'ids': [], 'wait': [[a, int(at), None] for a in addresses][:WAITS_MAX]})
 
 
@@ -199,11 +200,12 @@ def settled(kept, first, directory, may, now):
                 if not theirs & {*ids, *first['ids']}:
                     if directory.unsure(by) or ((first['wait'] or wait) and now - at <= LATE):
                         raise Unknown
-                    out |= theirs
+                    out |= theirs | found
+                    wait += [[one, at, '', quoted] for one in missed]       # not let in by a quote either, once it is known who it is
                     continue
             except Unknown:
                 wait.append([address, at, by, quoted])
-                doubt |= theirs or directory.of_login(by)       # a quote after it waits for these
+                doubt |= found | (theirs or directory.of_login(by))     # a quote after it waits for these
                 continue
         wait += [[one, at, None, quoted] for one in missed]     # only this one: a list is taken as it was
         if not found and not missed and not (directory.complete and now - at > LATE):
@@ -254,6 +256,12 @@ def directory(ask=True):
     if kept is None or kept == FAILED:
         raise Unknown
     return Directory(*kept)
+
+
+def without_a_birth():
+    """On the server only (`bench execute`), before `mail_take_files` or `mail_put_links` goes on: the logins of the accounts the mail server
+    names without the moment they were made. None may be left."""
+    return sorted(directory().unborn)
 
 
 def _lent(found, own):
@@ -321,6 +329,9 @@ class Person:
         if self.lent & theirs:
             return True
         waits = [*first['wait'], *then['wait']]
-        if (waits and not found.complete) or any(not one[0] for one in waits) or found.unsure(self.login):
-            raise Unknown       # it may have come through a list or an account we could not read, or it is from before the rule
+        # It may have come through a list or an account we could not read, or it is from before the rule, or it is not settled yet whether who
+        # sent it to them could open it.
+        if (waits and not found.complete) or found.unsure(self.login) or any(
+                not address or (by and self.own & found.boxes(address, at)) for address, at, by, _ in waits):
+            raise Unknown
         return False

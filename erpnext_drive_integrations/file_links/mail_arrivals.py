@@ -15,6 +15,7 @@ import base64
 import binascii
 import json
 import os
+import random
 import re
 import time
 
@@ -39,6 +40,8 @@ GUIDE = 'docs/guides/files-in-mail.md'
 SILENT = 'Mails with files are waiting. The mail filter for files does not answer.'
 SILENT_OFF = 'The mail filter for files does not answer.'       # every switch is off: no mail waits
 NO_MAILBOXES = 'Received files do not open for everyone. The mail server does not say who has which mailbox.'
+NO_BIRTH = 'Received files do not open for some people. Their mail accounts have no creation date.'
+WHICH = 'bench --site <site> execute erpnext_drive_integrations.file_links.mail_boxes.without_a_birth'
 UNREACHABLE = 'New mails are waiting. The mail server cannot reach one of its filters.'
 
 
@@ -118,14 +121,18 @@ def _carried(digest, row):
 def settle():
     """Every minute: addresses that got a file become mailboxes, while the address still means the same one. For every file that
     travels by mail, also on a site without the mail server's filter."""
-    rows = [(kind, name) for kind in (asks.DOCTYPE, asks.KEPT, rules.DOCTYPE)
-            for name in frappe.get_all(kind, filters={'boxes_wait': 1}, pluck='name', limit=SETTLED_AT_ONCE)]
+    rows = []
+    for kind in (asks.DOCTYPE, asks.KEPT, rules.DOCTYPE):
+        names = frappe.get_all(kind, filters={'boxes_wait': 1}, pluck='name')
+        # Any of them: some wait for an account that is not known well enough, and must not hold up the others.
+        rows += [(kind, name) for name in random.sample(names, min(len(names), SETTLED_AT_ONCE))]
     known = True
     # Asked for also when nothing waits: with this login gone, no file opens for anybody, and somebody must hear of it.
     if rows or kept_files.openable() or service.settings()['mail_put_links']:
         try:
             found = mail_boxes.directory()
-            known = found.complete
+            known, unborn = found.complete, len(found.unborn_ids)
+            intake.tell_admins('mail-files-no-birth', bool(unborn), NO_BIRTH, 'warning', f'Mail accounts: {unborn}\nTheir names, on the server: {WHICH}\n{GUIDE}')
             for kind, name in rows:
                 _settle(kind, name, found)
         except mail_boxes.Unknown:
