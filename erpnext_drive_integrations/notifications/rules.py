@@ -246,7 +246,9 @@ ABOUT = {ATTENDANCE: 'attendance', 'Field Attendance Exception': 'attendance', '
          # P82: a phone sign-up waits for the project manager's identity check or the admin's approval.
          'Phone Sign-up Request': 'signup',
          # P290: a waiting first face registration, for the project manager who confirms it.
-         'Field Face Enrolment': 'face'}
+         'Field Face Enrolment': 'face',
+         # P182: a mail with files that reached only some of its recipients.
+         'Mail Sending': 'mail'}
 
 
 def about(doctype):

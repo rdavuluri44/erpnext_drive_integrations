@@ -1,6 +1,8 @@
 "use client";
 
 import { OwncloudAttachButton } from "@/components/email/owncloud-attach-button";
+import { fileLimits, insideFiles, uploadAttachment } from "@/lib/cloud-mail-client";
+import { insideId, isOurs, Refusal } from "@/lib/cloud-mail-files";
 
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from "react";
 import { useCloseBesideControls } from "@/hooks/use-close-beside-controls";
@@ -1314,6 +1316,8 @@ export function EmailComposer({
           fromDraftPart: true,
         }));
     }
+    // P182: files that came by mail and stand in the forwarded text as links go on as files, and the person sees them.
+    const inside = mode === 'forward' ? insideFiles(body, true) : [];
     if (mode === 'forward' && replyTo?.attachments?.length) {
       // cids the quoted body renders as <img>; those parts are re-attached
       // inline by the send path, so listing them here would duplicate them.
@@ -1321,7 +1325,7 @@ export function EmailComposer({
       // inline images as octet-stream with no inline disposition (#543).
       const embeddedCids = collectInlineImageCids(body);
       const { login: sourceLogin, owner: sourceOwner } = quotedPartsSource();
-      return replyTo.attachments
+      return [...inside, ...replyTo.attachments
         // Skip inline cid-referenced images - they're embedded in the forwarded HTML body
         // (matches the viewer's hideInlineImageAttachments logic). att.cid may still
         // carry angle brackets while embeddedCids (parsed from the body) never does.
@@ -1344,10 +1348,14 @@ export function EmailComposer({
             ? sourceOwner
             : undefined,
           ...(replyTo.phishingMarked ? { editBlocked: true } : {}),
-        }));
+        }))];
     }
-    return [];
+    return inside;
   });
+  // While files go out as attachments, the links in the text stay what they are.
+  useEffect(() => {
+    fileLimits().then((found) => { if (!found) setAttachments((prev) => (prev.some((att) => insideId(att.blobId)) ? prev.filter((att) => !insideId(att.blobId)) : prev)); }).catch(() => undefined);
+  }, []);
   // uploadedAt is set for images uploaded from this composer, whose blobId
   // expires (see refreshStaleInlineUploads).
   const inlineImagesRef = useRef<Array<{ cid: string; blobId: string; type: string; name: string; size: number; dataUrl: string; sourceAccountId?: string; sourceJmapAccountId?: string; uploadedAt?: number }>>([]);
@@ -1613,7 +1621,7 @@ export function EmailComposer({
     };
 
     for (const att of [...attachmentsRef.current]) {
-      if (!att.blobId || att.uploading) continue;
+      if (!att.blobId || att.uploading || isOurs(att.blobId)) continue;      // P182: a file of the business system, the same everywhere
       const owner = att.sourceJmapAccountId;
       if (!isForeign(att.sourceAccountId) && (!owner || owner === targetAccountId)) continue;
       const blobId = await copyBlob({ ...att, blobId: att.blobId });
@@ -3024,14 +3032,16 @@ export function EmailComposer({
 
     // Refuse what the server would refuse after the upload (maxSizeUpload per
     // blob, maxSizeAttachmentsPerEmail per message) instead of failing late.
+    // P182: a file that goes out as a link has the business system's limit, not the mail server's.
     const uploadClient = composerClientRef.current;
-    const maxUpload = uploadClient.getMaxSizeUpload?.() ?? 0;
+    const linkLimits = await fileLimits().catch(() => null);
+    const maxUpload = linkLimits ? linkLimits.file_mb * 1024 * 1024 : uploadClient.getMaxSizeUpload?.() ?? 0;
     const oversized = maxUpload > 0 ? files.find(f => f.size > maxUpload) : undefined;
     if (oversized) {
       toast.error(t('attachment_too_large', { name: oversized.name, max: formatFileSize(maxUpload) }));
       files = files.filter(f => f.size <= maxUpload);
     }
-    const maxTotal = uploadClient.getMaxSizeAttachmentsPerEmail?.() ?? 0;
+    const maxTotal = linkLimits ? 0 : uploadClient.getMaxSizeAttachmentsPerEmail?.() ?? 0;
     if (maxTotal > 0) {
       let total = attachmentsRef.current.reduce((sum, att) => sum + (att.size || 0), 0);
       const fitting: File[] = [];
@@ -3134,7 +3144,7 @@ export function EmailComposer({
             // The login may have gone since the files were added.
             const target = composerClientRef.current;
             if (!target) throw new Error('Not connected');
-            ({ blobId } = await target.uploadBlob(newFile, {
+            ({ blobId } = await uploadAttachment(target, newFile, {
               onProgress: reportProgress,
               signal: controller?.signal,
             }));
@@ -3164,7 +3174,7 @@ export function EmailComposer({
         debug.error(`Failed to upload ${file.name}:`, error);
         // The error toast reads itself out (components/ui/toast.tsx).
         // Too many uploads says so, with when to try again.
-        const reason = uploadRateLimitText(error);
+        const reason = uploadRateLimitText(error) ?? (error instanceof Refusal ? error.message : null);
         if (reason) toast.error(t('upload_failed', { filename: file.name }), reason);
         else toast.error(t('upload_failed', { filename: file.name }));
 
@@ -6749,7 +6759,7 @@ export function EmailComposer({
               className="hidden"
               accept="*/*"
             />
-            <OwncloudAttachButton onFiles={addFiles} />
+            <OwncloudAttachButton onFiles={addFiles} onNamed={(file) => setAttachments((prev) => [...prev, file])} />
             {recentOffered || (filesEnabled && composerClient?.supportsFiles?.()) || hasAttachMenuActions ? (
               <ComposerToolbarMenu icon={Paperclip} label={t('attach')} testId="composer-attach-menu">
                 {(close) => <>

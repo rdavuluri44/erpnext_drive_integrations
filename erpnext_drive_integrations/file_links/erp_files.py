@@ -34,6 +34,7 @@ import tempfile
 import frappe
 from frappe.utils import now_datetime
 
+from erpnext_drive_integrations.file_links import quiet
 from erpnext_drive_integrations.drive_store import drive
 from erpnext_drive_integrations.file_links import drive_files, mail_rules, rules, service
 from erpnext_drive_integrations.phone_app import crash, signup
@@ -98,8 +99,8 @@ def store(user, doctype, name, file_name, content, kind, values, file_row=True):
         space_id = space()
         drive.ensure_folders(space_id, path.rsplit('/', 1)[0])
         file_id = drive.put_file(space_id, path, content, content_type)
-    except drive.DriveError:
-        frappe.log_error(title='ERP attachments: Drive could not take a file')
+    except drive.DriveError as error:
+        quiet.log('ERP attachments: Drive could not take a file', error)
         refuse('drive_unavailable')
     doc = service._insert(frappe.get_doc({
         'doctype': POINTER, 'file_name': shown, 'kind': kind, 'reference_doctype': doctype, 'reference_name': name,
@@ -143,12 +144,12 @@ def _spool(row):
         sha256, size = drive_files.fingerprint(row.get('space_id'), row.get('path'), None, into=spool)
     except drive_files.FileGone:
         problem = 'file_not_found'
-    except (drive.DriveError, ValueError):
-        frappe.log_error(title='ERP attachments: Drive could not hand a file over')
+    except (drive.DriveError, ValueError) as error:
+        quiet.log('ERP attachments: Drive could not hand a file over', error)
         problem = 'drive_unavailable'
     if not problem and rules.changed(row.get('sha256'), row.get('size'), sha256, size):
-        frappe.log_error(title='ERP attachments: a file in Drive is not the one that was attached',
-                         message=f"Pointer {row.get('name')}")
+        quiet.log('ERP attachments: a file in Drive is not the one that was attached',
+                  reference_doctype=POINTER, reference_name=row.get('name'))
         problem = 'file_changed'
     if problem:
         spool.close()
@@ -177,6 +178,7 @@ def _shown(row):
 # ---------- the calls ----------
 
 @frappe.whitelist(methods=['POST'])
+@quiet.call(keep=True)
 def attach(doctype=None, docname=None, file_name=None):
     """A file for an ERP record, kept in Drive. Called by Frappe's own upload call with the uploaded file
     (`upload_file` with `method` set to this call, which `upload_file` below does by itself for a listed record
@@ -200,6 +202,7 @@ def attach(doctype=None, docname=None, file_name=None):
 
 
 @frappe.whitelist(methods=['GET'])
+@quiet.call
 def attachments(doctype=None, docname=None):
     """Answers {attachments: [{attachment, file_name, kind: Attachment | Sent document, size, sha256, file,
     file_url, attached_by, attached_at}]}: the files of one ERP record that are kept in Drive, newest first. The
@@ -214,6 +217,7 @@ def attachments(doctype=None, docname=None):
 
 
 @frappe.whitelist(methods=['GET'])
+@quiet.call
 def read(attachment=None):
     """The file itself, read from Drive and always answered as a download. The person may read the ERP record it
     is attached to. Refusals: not_available, not_signed_in, not_found, no_access, file_not_found, file_changed,
@@ -226,6 +230,7 @@ def read(attachment=None):
 
 
 @frappe.whitelist(allow_guest=True, methods=['POST'])
+@quiet.call(keep=True)
 def upload_file():
     """In front of Frappe's upload call (FRAPPE-38). A file uploaded as an attachment of an existing record of a
     listed type is handed to `attach` (Frappe's own `method` argument), so it goes to Drive instead of the ERP's

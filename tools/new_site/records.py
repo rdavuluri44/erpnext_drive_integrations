@@ -20,7 +20,8 @@ REVIEWED = {
     'Vehicle': 'employee', 'Vehicle Log': 'employee', 'Field Assignment Event': 'employee', 'Field Shift Allocation': 'employee',
     'Field Team Request': 'employee', 'Field Worker Assignment': 'employee', 'Phone Number Check': 'employee', 'Field Face Reregistration': 'employee',
     'Field Attendance Exception': 'employee',
-    # The company's own settings and amounts; a word that only looks like pay.
+    # The company's own settings and amounts; a word that only looks like pay, or like a relative (the family of a file: pdf, jpeg).
+    'File Kind': 'family',
     'Cheque Print Template': 'acc_pay_dist_from_top_edge acc_pay_dist_from_left_edge', 'Department': 'payroll_cost_center', 'Gender': 'gender',
     'GSTIN': 'last_pan_used_for_gstr', 'Overtime Type': 'overtime_salary_component applicable_salary_component applicable_salary_component.salary_component',
     'POS Invoice': 'payment_schedule.base_payment_amount', 'Purchase Invoice': 'payment_schedule.base_payment_amount',

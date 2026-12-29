@@ -28,9 +28,18 @@ fake.local = types.SimpleNamespace(response={}, form_dict={}, request_ip='198.51
 fake.flags = types.SimpleNamespace(in_install=False, in_migrate=False, in_patch=False)
 fake.whitelist = lambda **_: (lambda f: f)
 fake._ = lambda s: s
-for _name in ('ValidationError', 'AuthenticationError', 'PermissionError', 'DuplicateEntryError',
-              'UniqueValidationError', 'DoesNotExistError', 'TimestampMismatchError', 'RateLimitExceededError'):
-    setattr(fake, _name, type(_name, (Exception,), {}))
+# With the status Frappe's own classes have (exceptions.py, version 16): by it a refusal is told from a fault.
+for _name, _status in {'ValidationError': 417, 'AuthenticationError': 401, 'PermissionError': 403, 'DuplicateEntryError': 409, 'UniqueValidationError': 417,
+                       'DoesNotExistError': 404, 'TimestampMismatchError': 417, 'RateLimitExceededError': 429}.items():
+    setattr(fake, _name, type(_name, (Exception,), {'http_status_code': _status}))
+
+
+class Row(dict):
+    """A row as Frappe answers it with `as_dict` (`frappe._dict`): a dict whose keys are attributes too."""
+    __getattr__ = dict.get
+    __setattr__ = dict.__setitem__
+
+
 LOGGED = []
 
 
@@ -142,6 +151,8 @@ class DB:
         if not rows:
             return None
         row = rows[0]
+        if as_dict and isinstance(fields, (list, tuple)):
+            return Row({f: row.get(f) for f in fields})
         if isinstance(fields, (list, tuple)):
             out = types.SimpleNamespace(**{f: row.get(f) for f in fields})
             out.get = lambda k, d=None, _o=out: getattr(_o, k, d)
