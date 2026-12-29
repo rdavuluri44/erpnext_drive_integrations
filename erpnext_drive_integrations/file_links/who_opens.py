@@ -87,7 +87,7 @@ def _older(row, field):
 def _from_before(row, field):
     """A record from before this rule: its recipients of ours, as their addresses were at that time."""
     age = (now_datetime() - get_datetime(row.get(field))).total_seconds() if row.get(field) else 0
-    return mail_boxes.fresh(_ours(rules.lines(row.get('recipients'))), time.time() - age)
+    return mail_boxes.fresh(_ours([*rules.lines(row.get('recipients')), row.get('recipient_email') or '']), time.time() - age)
 
 
 def _ours(addresses):
@@ -110,7 +110,7 @@ def settle_old():
     minutes by the job. On the server it may be run again; it changes only records that have none."""
     done = 0
     for kind, field in ((asks.DOCTYPE, 'noticed_at'), (rules.DOCTYPE, 'made_at')):
-        more = ['chat_room', 'token_seed', 'link_digest'] if kind == rules.DOCTYPE else []
+        more = ['recipient_email', 'chat_room', 'token_seed', 'link_digest'] if kind == rules.DOCTYPE else []
         for row in frappe.get_all(kind, filters={'boxes': ['is', 'not set']}, fields=['name', 'recipients', field, *more]):
             if row.get('chat_room'):
                 continue
@@ -127,7 +127,8 @@ def settle_old():
 def sent_on(digest, addresses, by, quoted=False):
     """A link with this SHA-256 went on in a mail of the mail account `by`. Whoever sends a mail on with the link in it, also in its
     quoted part, shares the file, but only one they may open. `by` empty: a mail from outside, which shares nothing. `quoted`: a reply
-    with the link only in its quote; it shares nothing with who had mailed the link without being able to open the file."""
+    with the link only in its quote; it shares nothing with who had mailed the link without being able to open the file, nor with whom that
+    mail had gone to."""
     name = frappe.db.get_value(asks.KEPT, {'link_digest': digest}, 'name')
     if name:
         doc = frappe.get_doc(asks.KEPT, name, for_update=True)
