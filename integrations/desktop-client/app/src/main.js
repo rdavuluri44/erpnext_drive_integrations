@@ -20,7 +20,7 @@ const installed = path.basename(path.dirname(folder)).toLowerCase() === 'version
 const root = installed ? path.dirname(path.dirname(folder)) : path.join(process.env.LOCALAPPDATA || app.getPath('temp'), 'wc'), version = installed ? path.basename(folder) : app.getVersion();
 const data = path.join(root, 'data');
 fs.mkdirSync(data, { recursive: true });
-const text = win.readWhole(path.join(folder, 'config.json'), 1 << 20), read = text === null ? { problem: 'missing' } : core.parseConfig(text), config = read.config || null;
+const { text, sum } = win.settings(path.join(folder, 'config.json'), 1 << 20), read = text === null ? { problem: 'missing' } : core.parseConfig(text), config = read.config || null;
 const faults = new Faults({ data, version, origin: config && config.hasNode ? config.deskOrigin : '', now: Date.now, up: win.up, read: win.readWhole, write: win.writeWhole });
 const log = new win.Log(data, t => faults.line(t));
 
@@ -73,6 +73,7 @@ function start(autostart) {
   // After an update that the app started by itself (paused) the window is as it was before.
   const away = autostart || (!!kept && core.pauseTry.startsAway(kept, Math.floor(Date.now() / 1000)));
   log.write(`start: ${version}${config ? '' : ', settings ' + read.problem}`);
+  log.write(win.thisSystem(version, sum));
   app.on('window-all-closed', () => {});
   app.on('second-instance', (e, args) => { if (up && !args.includes('--autostart')) up.bring(); });
   app.on('before-quit', e => { if (up && !up.state.ending) { e.preventDefault(); up.end(); } });

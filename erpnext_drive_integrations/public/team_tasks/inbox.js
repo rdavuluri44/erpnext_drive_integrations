@@ -128,7 +128,7 @@
     fill('chat', c.mentions, 'mentions', c.lines, c.example);
   }
 
-  // The small line under a decision and under a task; also what the Windows client keeps (keepCopy).
+  // The small line under a decision and under a task; also what the two clients keep (keepCopy).
   const decideDetail = (item) => [KIND[item.kind] || item.kind, item.state, item.site,
     item.deadline ? 'by ' + when(item.deadline) : (item.since ? 'since ' + when(item.since) : '')].filter(Boolean).join(' · ');
   const taskDetail = (t) => [t.project, t.department, t.due_date ? 'due ' + when(t.due_date) : '',
@@ -137,14 +137,23 @@
   // P198: the Windows client (window.desktopClient) keeps the last-read Inbox and tasks in its memory, for reading without
   // a connection. The server names the lines that may be kept (team_tasks/offline_copy.py: no pay, no amounts); without
   // that answer nothing is kept. Each line is {title, detail}, the words shown here.
-  const keeps = () => { try { return typeof window.desktopClient.keepOffline === 'function'; } catch (_) { return false; } };
+  // A thin client does the same when its list "can" names offline-1229; it gets the lines as a message of this window. Its word may
+  // come after the first reading (the event "thinclient-info"): then the Inbox is read once more, with the question for the lines.
+  const program = () => { try { return typeof window.desktopClient.keepOffline === 'function'; } catch (_) { return false; } };
+  const thin = () => { try { return !window.desktopClient && Array.isArray(window.thinclientInfo.can) && window.thinclientInfo.can.includes('offline-1229'); } catch (_) { return false; } };
+  const keeps = () => program() || thin();
+  let left = false;  // the person signs out: an answer that comes now is not kept any more
+  function hand(inbox, tasks) {
+    if (program()) window.desktopClient.keepOffline(inbox, tasks);
+    else if (thin()) window.postMessage({source: 'desk', type: 'keep-offline', inbox, tasks}, location.origin);
+  }
   function keepCopy(data) {
-    if (!keeps()) return;
+    if (left || !keeps()) return;
     const ok = data.offline || {}, may = {inbox: new Set(ok.inbox || []), tasks: new Set(ok.tasks || [])};
     const text = (title, detail) => ({title: String(title || '').slice(0, 200), detail: String(detail || '').slice(0, 200)});
     const tasks = GROUPS.flatMap(([id]) => ((data.work || {}).groups || {})[id] || []);
     try {
-      window.desktopClient.keepOffline(
+      hand(
         data.decide.filter((i) => may.inbox.has(i.key)).map((i) => text(i.title || i.name, decideDetail(i))),
         tasks.filter((t) => may.tasks.has(t.name)).map((t) => text(t.title, taskDetail(t))));
     } catch (_) { /* the Desk goes on without it */ }
@@ -309,15 +318,26 @@
     }
   }
 
+  let again = false;
   async function load() {
     if (loading || !box) return;
     loading = true;
+    const lines = keeps();
     try {
-      const r = await fetch(CALL + (keeps() ? '?offline=1' : ''), {credentials: 'same-origin', headers: {Accept: 'application/json'}});
+      const r = await fetch(CALL + (lines ? '?offline=1' : ''), {credentials: 'same-origin', headers: {Accept: 'application/json'}});
       if (!r.ok) throw new Error(String(r.status));
       const data = (await r.json()).message;
-      if (data && data.ok) { draw(data); keepCopy(data); } else failed();
-    } catch (_) { failed(); } finally { loading = false; }
+      if (data && data.ok) { draw(data); if (lines) keepCopy(data); } else failed();
+    } catch (_) { failed(); } finally { loading = false; if (again) { again = false; load(); } }
+  }
+
+  // The thin client's word, once: a Desk that has just opened begins with no copy, whoever had it before.
+  let word = false;
+  function thinWord() {
+    if (word || left || !box || !thin()) return;
+    word = true;
+    hand([], []);
+    if (loading) again = true; else load();
   }
 
   const onHome = () => !document.body.classList.contains('ph-active');
@@ -328,6 +348,9 @@
     box.classList.add('ph-inbox-on');
     box.setAttribute('aria-label', 'Inbox');
     skeleton();
+    addEventListener('thinclient-info', thinWord);
+    document.addEventListener('ph:signs-out', () => { left = true; if (thin()) hand([], []); });
+    thinWord();
     load();
     // Fresh figures when the person comes back to the home page, and every two minutes while it is shown.
     new MutationObserver(() => { const home = onHome(); if (home && !wasHome) load(); wasHome = home; })

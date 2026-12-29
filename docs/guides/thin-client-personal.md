@@ -138,7 +138,7 @@ memory folder (profile, extensions, cache, downloads) is unmounted and removed, 
 | Extensions: every Web Store extension by default; the admin may allow only some or block some | owner, 13 December 2026 | "a full Chromium" |
 | One log for both profiles; never what the person does; kept 90 days by default (30 to 365) | owner, 13 December 2026 | time spent, not surveillance |
 | The ERP decides; the thin client only carries out | design, 13 December 2026 | roles, sites and hours are kept where the people are |
-| A session ticket lasts 24 hours (admin setting `ticket_max_hours`, 1 to 24: shorter, never longer), counted from the time signed inside it (the session's start), with 5 minutes' allowance for a clock ahead; older, too far ahead or without a signed time: refused (`tc_old_ticket`, `tc_bad_ticket`), no grace for an older format. A Work session still open after 24 hours is no longer heard from and is closed as `unknown` at the first run of the hourly job once it has been silent for 30 minutes; its LocalSend reports after that are refused. The next sign-in gets a fresh ticket | MD, 21 December 2026 ("ok go with private network and 24 hours"); owner agreed (P350) | an old ticket can no longer add sessions or LocalSend records for its person |
+| A session ticket lasts 24 hours (admin setting `ticket_max_hours`, 1 to 24: shorter, never longer), counted from the time signed inside it (when the server wrote the session), with 5 minutes' allowance for a clock ahead; older, too far ahead or without a signed time: refused (`tc_old_ticket`, `tc_bad_ticket`), no grace for an older format. A Work session still open after 24 hours is no longer heard from and is closed as `unknown` at the first run of the hourly job once it has been silent for 30 minutes; its LocalSend reports after that are refused. The next sign-in gets a fresh ticket | MD, 21 December 2026 ("ok go with private network and 24 hours"); owner agreed (P350) | an old ticket can no longer add sessions or LocalSend records for its person |
 
 ## 5. In the code
 
@@ -172,8 +172,8 @@ The role: **Personal profile on thin clients** (no Desk access). Refusal codes w
 
 Calls (`erpnext_drive_integrations.thinclient_sessions.api`): `offer` (anyone, the thin client before sign-in: only
 offered or not, and until when), `ticket` (the person signed in), `event` (the thin client, with the ticket: start,
-beat, end; for Guest the answer is the policy: `allowed`, `idle_minutes`, `ends_at`, `end_reason`, `warn_seconds`,
-the extension lists), `live`, `totals`, `sessions` (log readers). Refusal codes: `tc_not_signed_in`, `tc_bad_request`,
+beat, end; for Guest the answer is the policy: `allowed`, `idle_minutes`, `now` (the server's clock, the one `ends_at` was worked
+out with), `ends_at`, `end_reason`, `warn_seconds`, the extension lists), `live`, `totals`, `sessions` (log readers). Refusal codes: `tc_not_signed_in`, `tc_bad_request`,
 `tc_session_taken`, `tc_personal_off`, `tc_personal_not_for_you`, `tc_personal_outside_hours`, `tc_short_limit`,
 `tc_short_gap`, `tc_bad_ticket`, `tc_old_ticket` (P350: the ticket is older than `ticket_max_hours`), `tc_not_allowed`. Jobs: hourly `close_stale` (30 minutes unheard: `unknown`), daily
 `purge` (retention).

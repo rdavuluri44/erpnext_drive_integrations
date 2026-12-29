@@ -26,6 +26,17 @@ discussion that led to a decision is not repeated here.
 - **Way back:** if an update changes ONLYOFFICE's code, the correction stays out by itself, the start log says so, and the editor works as they made it.
 - **Where:** guide `docs/guides/office-editor.md`; `integrations/onlyoffice/patch_sdkjs.py`; register OFFICE-14.
 
+### Nothing is shared with a reader from outside (design, 29 December 2026, P409)
+
+- **What:** for people from outside the second layer behind the door also answers "none" when Frappe or an app asks for shared records, for every
+  kind of record, today's and later ones. **Why:** in Frappe a share outweighs the other rules, and a share with everybody means the company.
+- **The check for the test site** asks for every right on each kind of record, in both of Frappe's lists, and with a record shared with everybody. It
+  counts the account's own records apart and names what it could not try. It also runs on a new site at every change.
+- **Alternatives:** a rule for each kind of record or app (the next app is forgotten); no sharing with everybody at all (the company uses it).
+- **Limit:** code that reads the database without asking for rights is closed by the door alone.
+- **Where:** guide `docs/guides/outside-access.md`; `outside_access/door.py`, `outside_access/check.py`, `tools/new_site/outside_readers.py`; register
+  FRAPPE-OUTSIDE-READERS.
+
 ### Thin clients and Windows PCs report their faults by themselves (owner, 28 December 2026, P198)
 
 - **Decided (owner):** "build a feature for tc and wc to send logs automatically when something unusual happens. also build a mechanism they're
@@ -18361,3 +18372,91 @@ check themselves in keep their existing workflows.
   minutes counts as gone, so sleep ends them too. Guide `docs/guides/full-rights.md`.
 
 AI-assisted by Claude Code.
+
+### The Windows client says at every start which version and settings run (P198, owner 29 December 2026)
+
+- **At every start one line in the client's log:** `this system: <version>, settings <sha256>` (owner, first for the thin client and then:
+  "also to the wc"). The checksum is of the bytes of `config.json` beside the program, so `certutil` or `sha256sum` gives the same.
+  Without a file it says `missing`; when Windows does not give the file, `unreadable`. No name, address or setting is in it.
+- **Why:** a check, or a person who reads a log, first has to know that the right version runs with the right settings. The end-to-end checks
+  read the line before their first case and stop when it is not the package's.
+- **What is done on one client is done on the other** (owner: "whatever is done at one place, also changes in the other. make it this way always").
+- **Alternatives considered:** the checksum inside the line `start: <version>` (other readers count that line; left as it is); the settings
+  themselves in the log (they hold addresses).
+- **Where:** guide `docs/guides/desktop-client.md`, section 5 ("What the log holds"); code `integrations/desktop-client/app/src/win.js`
+  (`settings`, `thisSystem`) and `src/main.js`; tests `integrations/desktop-client/app/tests/unit/node.test.js`, `tests/e2e/check.py`
+  (`this_system`), `tests/e2e/package.ps1` (`System`). No setting and no manual step. AI-assisted by Claude Code.
+
+### All keys in the box "Shortcuts" on the thin client too (P198, owner 29 December 2026)
+
+- **Find, Print, larger, smaller and usual size stand in the box on both clients** (owner: "i didn't see all the keyboard shortcuts in the
+  user menu. can you fix that? and apply the fix in wc too"). On a thin client only when it names `keys-1229` in its list `can`: an older
+  stick does not do these keys, and the box shows no key that does nothing. On Windows as before, without the word.
+- **`needs` in the list holds a word for one client** (`{"thin": "keys-1229"}`, `{"windows": "put-away"}`); before, one word stood for all.
+  Alternative: a second line for the thin client (the same text twice, and two places to change).
+- **"Print" stands under "Desk"**, no longer under "Apps and Browser": websites in the Browser do not print on either client (owner, 26 December
+  2026). A check presses Ctrl+P over a website and waits for a print window that must not come.
+- **Not changed:** "Esc twice" on Windows only; the calculator's keys on the thin client only.
+- **Every line that the Windows client shows is pressed in its checks**; a line without one fails a test.
+- **The texts of 16 more lines, for Mail, Chat, Drive and the Browser, are agreed** (owner: "yes, these texts are fine") and stand under `waiting` in the list. No page
+  shows them until the key was pressed in the real application on that client and worked: the checks here use stand-in pages, so they show only that the client passes
+  the key on. Alternative: show them now (a person could meet a key that does nothing).
+- **Where:** guide `docs/guides/desk-portal.md` ("Shortcuts"); code `erpnext_drive_integrations/portal/shortcuts.json`, `shortcuts.py`,
+  `www/place_holder.html` (`shortcutsHere`); tests `tests/test_desk_shortcuts.py`,
+  `integrations/desktop-client/app/tests/e2e/check.py` (`app_keys`, `find_and_zoom`, `outside`). No manual step. AI-assisted by Claude Code.
+
+### The last copy without a connection on the thin client too (P198, owner 29 December 2026)
+
+- **The Desk gives a thin client the same last-read Inbox and tasks as the Windows client** (owner: "whatever is done at one place, also changes in
+  the other"): the lines the server allows (`team_tasks/offline_copy.py`, no pay and no amounts), as `{title, detail}`, through the same code.
+- **Only to a thin client that names `offline-1229`** in its list `can`. Without the word, and in a plain browser, nothing is asked and nothing is sent.
+- **The way:** a message of the Desk's own window, `{source: "desk", type: "keep-offline", inbox, tasks}`. Two empty lists clear the copy: when the Desk opens
+  and at the sign-out; an Inbox answer that arrives after the sign-out is not sent. When a session ends without the Desk's sign-out, the
+  page is already leaving and cannot say so: the thin client clears its copy itself at the end of every Work session.
+- **The word may come late:** then the Inbox is read once more, with the question for the lines.
+- **Alternative:** the thin client asks the server itself (a second reader of the Inbox, and a second place for the rule about amounts).
+- **Where:** guide `docs/guides/desk-portal.md` ("The last copy without a connection"); code `erpnext_drive_integrations/public/team_tasks/inbox.js` (`keeps`, `hand`,
+  `keepCopy`, `thinWord`), `www/place_holder.html` (`ph:signs-out`); test `tests/test_desk_last_copy.py`. No manual step. AI-assisted by Claude Code.
+
+### Guest's answers carry the server's clock (P236, 29 December 2026)
+
+- **The answer for a Guest session (its ticket, its start and every beat) names `now`,** the server's clock in whole seconds, the one `ends_at` was worked
+  out with. The thin client counts `ends_at - now` on its steady clock, so the end does not depend on the PC's own clock. An older image ignores it.
+- **A short session's end counts from its ticket's signed time,** the server's clock too; the record keeps the start as the thin client tells it.
+  The signed time is when the server wrote the session, in a second ticket for the same session too.
+- **Alternative:** seconds left instead of a moment (a second number that says the same as `ends_at`, for every image in use).
+- **Where:** guide `docs/guides/thin-client-personal.md`; code `erpnext_drive_integrations/thinclient_sessions/rules.py` (`policy`), `api.py` (`_event`); test
+  `tests/test_thinclient_sessions.py`. No setting and no manual step. AI-assisted by Claude Code.
+
+### Windows client: an open box comes to the front, and the keys after a page ended by itself (P198, 29 December 2026)
+
+- **Whatever brings the window to the front brings an open box instead** (a page's own message, a file or print window): a click on the window, a second start, the icon, a clicked notification. The window behind takes no click and
+  no key while a box is open.
+- **The program shows the messages of our pages itself, one at a time,** with the engine's own box and buttons. Two at once left one without an owner. The window for full rights, whose page may open no message today, keeps the engine's tick against more boxes. A page that wants to leave while a box is open stays.
+- **After a page, an editor's frame or a website ended by itself** the page in front gets the keyboard back: before, no key reached anybody until a click.
+- **Alternative:** the background program finds the box and brings it (one more line between the two programs); not needed, Windows does it when a window of ours goes away.
+- **Where:** guide `docs/guides/desktop-client.md` ("A box of Windows is open"); code `integrations/desktop-client/app/src/boxes.js`, `src/app.js` (`bring`, `askLeave`, `leaveFrame`, `keyboard`), `src/faults.js` (`Hangs`); tests
+  `integrations/desktop-client/app/tests/unit/boxes.test.js`, `tests/e2e/check.py` (`boxes`, `keys_after_crash`). No setting and no manual step. AI-assisted by Claude Code.
+
+### Windows client: a sign-out without a connection reaches the server later (P198, 29 December 2026)
+
+- **The last copy is cleared at once, and the window tries the sign-out's address again** (after 2, 5, 15, then every 30 seconds) until the server has answered. Until then it never loads the Desk, and what our sites kept is not yet wiped, because
+  the sign-out needs the sign-in's cookies. It is wiped right after. This replaces the wipe 3 seconds after a sign-out that nothing could answer (24 December 2026).
+- **Half done:** the business system has ended its sign-in and leads to the sign-in service's sign-out (behind the Desk's address, or `end-session/` on its own site), and that one does not come through. The tries go on at that address. The service
+  knows the person by its cookie, so the cookies are wiped after it, and always before a Desk comes; the last copy goes at the very beginning.
+- **The server answers only with errors of its own** (500 and the like, not 502 to 504): after five of them the window stops asking, wipes and loads the Desk, which leads to the sign-in. Otherwise nobody could sign in on that PC. The server then ends
+  the old sign-in by its own time limit.
+- **The program ends before that** (Quit, a restart, no power): the next start wipes first, by the mark on the disk, also when the page went to the sign-out without telling the window. The server then ends that sign-in by its own time limit.
+- **Nothing is kept from a page whose person has left:** an Inbox answer that comes after the sign-out, or during a wipe, is not taken; the wipe clears the copy too.
+- **Our own page that ended by itself is out of sight at once,** so it cannot stay over the Desk when the connection is back.
+- **Alternative:** wipe at once and send the sign-out from the program with the cookie kept in memory: it would end the business system's sign-in, not the one at the sign-in service.
+- **Where:** guide `docs/guides/desktop-client.md` (point 11); code `integrations/desktop-client/app/src/app.js` (`goesOut`, `ledOut`, `wentOut`, `settle`, `loadDesk`), `src/core.js` (`isSignOut`, `isServiceSignOut`), `erpnext_drive_integrations/public/team_tasks/inbox.js`; tests
+  `integrations/desktop-client/app/tests/e2e/check.py` (`no_connection`, `support`), `tests/unit/outside.test.js`, `tests/test_desk_last_copy.py`. No setting and no manual step. AI-assisted by Claude Code.
+
+### Windows client: a page that did not load is tried again, and fault reports from the disk (P198, 29 December 2026)
+
+- **The engine's own page of an error no longer counts as a loaded page:** the window goes on trying, for the Desk and for a sign-out.
+- **Fault reports:** a page behind an open box is no hang; an update that failed is told once for its version, over restarts too; reports from the disk are made again of the known fields; a clock that is set moves them along;
+  a fault that repeats is written once a minute. **Alternative** for the clock: never drop by age (a PC back after months would send what helps nobody).
+- **Where:** guide `docs/guides/fault-logs.md`; code `integrations/desktop-client/app/src/faults.js` (`again`, `#clock`, `update`, `#keepSoon`, `slow`), `src/app.js` (`did-finish-load`); tests `integrations/desktop-client/app/tests/unit/faults.test.js`,
+  `tests/e2e/check.py` (`ends_in_print`, `no_connection`). No setting and no manual step. AI-assisted by Claude Code.

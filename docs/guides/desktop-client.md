@@ -95,7 +95,8 @@ belong to Windows.
     decision) shows its own page instead of the Desk until the version with the fix runs
     ([SOP](../sop/windows-client-late-browser-fix.md)). With unsaved work the question about it comes first, with the time of the pause, and the pause waits
     for it, 30 minutes at most. **The fix then installs itself**, without a question, and the window comes back as it was.
-11. **Quit, sign-out or restart.** The last copy of the Inbox and tasks is gone. With unsaved work, Quit and the Desk's sign-out ask first. **A sign-out from
+11. **Quit, sign-out or restart.** The last copy of the Inbox and tasks is gone. **A sign-out without a connection** (29 December 2026): the window says "No connection. Trying again by itself." and tries the sign-out again until the server has it; the
+   Desk is not loaded before. When the business system has ended its sign-in and the sign-in service has not heard of it yet, the tries go on at the service's own sign-out. What our sites kept is wiped then, or at the next start. With unsaved work, Quit and the Desk's sign-out ask first. **A sign-out from
     the phone or the server does not ask.** ~~A sign-out closes the windows for Files, Mail and the editor without asking~~ (one window since 25 December 2026).
     A sign-out also deletes what our sites kept on this PC, sign-ins and drafts too; the next person finds nothing of the last one.
 12. **The phone's sign-out signs this PC out too,** at once ([sign-in](sign-in.md)).
@@ -235,6 +236,10 @@ unless a line says otherwise.
 **What is typed right after Alt+Space** goes to the command box in order; Enter, Tab, Escape and other keys do nothing until the box has the keyboard, 1.5 seconds at most. After a key that switches applications, letters do nothing
 for that moment either. What an input method (Chinese, Japanese) composes is not held.
 
+**A box of Windows is open** (a page's own message, a file or print window; 29 December 2026): it is in front of our window, over a website too, and has the keyboard. A click on the window behind it, a second start, the icon's Open and a
+clicked notification bring that box; the keys of the Desk do nothing until it is closed. Two messages at once come one after the other. The log says only "Desk", "local page" or "embedded page". **When a page, an editor or a website
+ends by itself,** the page in front gets the keyboard back, so both pairs of keys work without a click.
+
 The tab shown last stays when applications are switched. The print window closes with Esc and its own Cancel. Windows keeps Alt+Tab, the Win key, Ctrl+Alt+Del and
 Win+L. There is no keyboard hook, and a page that asks for Keyboard Lock is refused. The browser's other commands (Ctrl+T, W, S, F11, F12 and the like) go to the page
 only, so Ctrl+S saves in the Desk and Ctrl+W closes nothing. Copy, paste, print, find and zoom work as in a browser.
@@ -274,6 +279,10 @@ had a good check counts from its approval. Not told: one whose Desk no longer op
 
 **What the log holds** (`app.log`): times, what happened and the kind of place ("desk", "sign-in site", "own site 2", "own
 page", "outside"). Never an address, not even a site's name, and no password, key, person or text of a page.
+**Every start names what runs** (owner, 29 December 2026): `this system: <version>, settings <sha256>`, the checksum of the bytes of
+`config.json` in that version's folder; `missing` without a file, `unreadable` when Windows does not give it. Whoever looks into a PC or a
+test compares it first with the package: `certutil -hashfile config.json SHA256` gives the same digits. Our own checks stop when it differs
+(`tests/e2e/check.py`, `package.ps1`).
 
 **The last copy leaves out:** notices, alerts, the team's work and work given to others; money and pay documents and tasks
 made from them; every line whose words name an amount or pay: four or more digits, however separated, "5L", "2.5cr", "10k",
@@ -343,6 +352,7 @@ counted apart for Windows clients) are the thin clients' settings, shared
 | The support strip must be reported | within 5 seconds of the start, and of the window coming back |
 | Keys held after Alt+Space or a switch of applications | 1.5 seconds at most |
 | After a sign-out | no page may open a window for 5 seconds, longer while Chat is not gone yet; a chat still in the Desk after 2 seconds: the Desk loads again (up to 10 seconds later while the Desk is leaving for the server's sign-out) |
+| A sign-out that the server answers only with errors (500 and the like) | ends after 5 of them, about a minute and a half: what our sites kept is deleted, then the sign-in comes. Without an answer (no connection, 502 to 504) the tries go on |
 | What our sites kept is deleted | 3 seconds after the page that follows a sign-out has loaded, or before the Desk loads again, or at the next start if the program ended first |
 | A new version is accepted | when its window stayed 5 seconds, within 90; after two failed starts the previous version is back |
 | Support viewing: the Desk's page went away | another document, closed, crashed: covered at once, and the view ends; no answer from it: covered after 2 seconds, the end after 30 |

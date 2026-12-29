@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { webFrameMain, app, BaseWindow, WebContentsView, Menu, Tray, clipboard, desktopCapturer, dialog, ipcMain, nativeTheme, powerMonitor, screen, session, shell } = require('electron');
 const core = require('./core.js');
+const { Boxes } = require('./boxes.js');
 const colours = require('./colours.js');
 const { isFileAnswer } = require('./web.js');
 const { Files, again } = require('./files.js');
@@ -19,6 +20,8 @@ const CLEARS = 10000;      // the engine's time for all of a wipe
 const SLOW = 3000;      // a part that ends later than this is named in the log
 const COPIES = '/api/method/erpnext_drive_integrations.thinclient_sessions.desktop_client_api.settings', COPIES_AGAIN = 10;      // minutes
 const LEAVES = 2000, UNLOADS = 800;      // a page's time to give way before a wipe; the engine ends what is left of it 500 ms after the next one is there
+const EMPTY = -379;      // the engine's code for an answer of 400 or more without a page in it
+const REFUSALS = 5;      // answers with an error to a sign-out; after them the server is not asked any more
 const SETTLED = 3000;      // milliseconds a page of a sign-out or a sign-in has been there: nothing of the sign-out is on its way any more
 const BAR = 44, FIND = 340, NOTE_SECONDS = 20, MINUTE = 60000, CLICK = 5000;
 const OVER_SLOW = 2000;      // milliseconds the Desk's page has to answer while it lies above a website
@@ -37,6 +40,7 @@ class App {
     this.drop = path.join(this.data, 'drop');
     this.logger = new win.Log(this.data, t => this.faults.line(t));
     this.faults.sign = sha => (this.node ? this.node.signFault(sha) : Promise.resolve(null));
+    this.faults.boxed = () => this.boxes.open;
     this.faults.mode = () => (this.holds && !this.due ? 'work' : 'none');
     this.proxy = new core.ProxyRule(this.config.hostNames);
     this.hold = new core.KeyHold();
@@ -64,7 +68,8 @@ class App {
     this.deskTop = 0;
     this.watch = new core.DeskWatch();
     this.hangs = new Hangs({ pages: () => this.pagesInFront(), boxed: () => !this.window.isEnabled(), box: open => this.boxOpen(open), hung: part => { this.log('page: slow to answer'); this.faults.slow(part); },
-      ended: part => { this.log('page: ended by itself, one of its frames'); this.faults.gone(part, ''); }, back: () => this.log('page: answers again'), waits: part => this.faults.happened('box_waits', part) });
+      ended: part => { this.log('page: ended by itself, one of its frames'); this.faults.gone(part, ''); this.leaveFrame(); }, back: () => this.log('page: answers again'), waits: part => this.faults.happened('box_waits', part) });
+    this.boxes = new Boxes({ window: () => this.window, log: t => this.log(t) });
     this.block = new core.CopyBlock();
     this.blocked = true;      // no program may copy our window from the screen; see copies()
     this.copiesAt = Infinity;
@@ -84,6 +89,8 @@ class App {
     this.past = new Set();      // the ERP's sign-ins of those who have left, only in memory
     this.pasts = 0;             // Desk pages in a row that came with one
     this.pastAt = -1;           // when one of them came back last
+    this.out = null;      // the sign-out that the server has not answered yet: {at, reached}
+    this.failed = false;      // the engine's own page of an error is in the Desk's place
     this.leftAt = this.wipedTo = 0;      // when a person's page went away; and what was set before this went with the last wipe
     this.began = new Map();     // requests on their way, but not of a whole page: id -> when
     this.leftover = this.waits = false;      // cookies that the last wipe could not remove; the Desk waits for a wipe
@@ -119,8 +126,15 @@ class App {
     }
     return all;
   }
+  // Whose box it is, for the log: a page's own message says it itself, a file or print window comes from the page that has the keyboard.
+  boxFrom(frame) {
+    const { front } = this;
+    if (!frame && front !== this.desk) return 'local page';
+    try { const f = frame || front.webContents.focusedFrame; return f && f.parent ? 'embedded page' : 'Desk'; } catch { return 'embedded page'; }
+  }
   // Windows tells our window of a click that it does not get because a box is open (WM_SETCURSOR with HTERROR and the button). Heard only while one is.
   boxOpen(open) {
+    if (open && !this.boxes.shown && !(this.front && this.siteHas(this.front.webContents))) this.log('box: open, ' + this.boxFrom());
     if (!open) { this.window.unhookWindowMessage(0x20); return; }
     this.window.hookWindowMessage(0x20, (w, l) => { if (l.readInt16LE(0) === -2 && [0x201, 0x204, 0x207].includes(l.readUInt16LE(2))) this.hangs.clicked(up()); });
   }
@@ -149,7 +163,8 @@ class App {
     w.on('minimize', () => { this.awayChanged(true); this.markCover.rest(); if (this.outside) this.outside.look(); });
     w.on('restore', () => { this.fit(); this.awayChanged(false); });
     w.on('show', () => { if (!w.isMinimized() && !this.firstAt) this.awayChanged(false); });
-    w.on('focus', () => { if (this.nameMark) this.layout(); this.focus(); this.questionShown(); });
+    // With a box open the window takes no key: whatever gave it the front meant the box.
+    w.on('focus', () => { if (this.boxes.open) { setImmediate(() => { if (!s.ending && w.isFocused()) this.boxes.front(); }); return; } if (this.nameMark) this.layout(); this.focus(); this.questionShown(); });
     // Ctrl may be let go where we hear nothing of it.
     w.on('blur', () => { this.question.hidden(); this.escapes.clear(); this.switched('cancel'); });
     // After a key that no page got, the engine keeps every release to itself until the next press: Ctrl's comes from the window's own messages (WM_KEYUP, WM_SYSKEYUP).
@@ -327,7 +342,7 @@ class App {
     if (now.length === order.length && now.every((v, i) => v === order[i])) return;
     for (const v of order) this.window.contentView.addChildView(v);
   }
-  removeView(view) { if (this.full === view) this.full = null; if (!this.window.isDestroyed()) this.window.contentView.removeChildView(view); }
+  removeView(view) { if (this.full === view) this.full = null; if (!this.window.isDestroyed()) { this.window.contentView.removeChildView(view); this.keyboard(); } }
 
   get front() {
     const s = this.slots;
@@ -337,10 +352,22 @@ class App {
     return (this.outside && this.deskInFront() && this.outside.shown && ((!this.webCovered && this.outside.front) || (s.web && s.web.view))) || this.desk;
   }
   focus() { const v = this.front; if (lives(v) && this.window.isFocused()) v.webContents.focus(); }
+  // A page that had the keyboard has gone: the one in front gets it, unless another of our pages has it.
+  keyboard() { setImmediate(() => { if (!this.state.ending && !this.window.isDestroyed() && !this.window.contentView.children.some(v => lives(v) && v.webContents.isFocused())) this.focus(); }); }
+  // The process of an embedded page has ended. With the keyboard in it, no key came to anybody until somebody clicked: the page around it takes it back.
+  leaveFrame() {
+    const v = this.front;
+    if (!lives(v) || !this.window.isFocused() || this.boxes.open) return;
+    const wc = v.webContents;
+    try { const f = wc.focusedFrame; if (f && win.alive(f.osProcessId)) return; } catch { /* that one is it */ }
+    wc.mainFrame.executeJavaScript("(() => { const a = document.activeElement; if (a && a.tagName === 'IFRAME') a.blur(); window.focus(); })()").catch(() => {});
+    wc.focus();
+  }
   putAway() { if (!this.state.ending) this.window.minimize(); }
   bring() {
     if (this.state.ending) return;
     const w = this.window;
+    if (this.boxes.open) { this.boxes.front(); return; }
     if (w.isMinimized()) w.restore();
     w.show();
     this.fit();
@@ -458,6 +485,7 @@ class App {
     s.webRequest.onCompleted(d => { this.began.delete(d.id); });
     // A late answer to somebody who has left sets no cookie any more.
     s.webRequest.onHeadersReceived((d, answer) => {
+      if (d.resourceType === 'mainFrame') this.answered = d.statusCode;
       const names = this.began.get(d.id) < this.leftAt ? Object.keys(d.responseHeaders || {}).filter(k => k.toLowerCase() === 'set-cookie') : [];
       if (!names.length) return answer({});
       const responseHeaders = { ...d.responseHeaders };
@@ -491,12 +519,12 @@ class App {
 
     this.outside = new Outside({
       config, log: t => this.log(t), ownLink: a => this.ownLink(a), ground: () => this.shades.canvas, layout: () => this.webChanged(), tell: (event, bytes) => this.tellDesk('web', event, bytes), removeView: v => this.removeView(v),
-      onKey: (wc, e, input) => this.onKey(wc, e, input, 'web'), window: () => this.window, calm: () => !this.webCovered && !this.over && this.window.isVisible() && !this.window.isMinimized() && this.deskInFront() && !this.pageNow()[0] && !this.question.open && !this.stopped && !s.ending, emptyDrop: () => this.emptyDrop(), filter: this.checks.filter, fit: () => { this.fit(); this.layout(); },
+      onKey: (wc, e, input) => this.onKey(wc, e, input, 'web'), window: () => this.window, calm: () => !this.webCovered && !this.boxes.open && !this.over && this.window.isVisible() && !this.window.isMinimized() && this.deskInFront() && !this.pageNow()[0] && !this.question.open && !this.stopped && !s.ending, emptyDrop: () => this.emptyDrop(), filter: this.checks.filter, fit: () => { this.fit(); this.layout(); },
     }, { never: path.join(__dirname, 'web_never.json'), dropFolder: this.drop });
     await this.outside.start();
     this.rights = new Rights({
       config, now: up, log: t => this.log(t), ground: () => this.shades.canvas, dropFolder: this.drop, layout: () => { this.fit(); this.layout(); }, removeView: v => this.removeView(v), onKey: (wc, e, input) => this.onKey(wc, e, input, 'web'),
-      tell: event => this.tellDesk('rights', event), strip: () => this.rightsStrip(), changed: () => this.rightsChanged(),
+      tell: event => this.tellDesk('rights', event), boxes: wc => this.boxes.watch(wc, () => 'embedded page', true), strip: () => this.rightsStrip(), changed: () => this.rightsChanged(),
       proxy: async to => { if (config.hostNames.length) await to.setProxy({ mode: 'pac_script', pacScript: this.proxy.address() }); await to.clearAuthCache(); await to.closeAllConnections(); },
     });
   }
@@ -639,7 +667,10 @@ class App {
         break;
       case 'notify': if (this.notices.tell(call.kind, call.count, this.away)) this.notice(call.kind); break;
       case 'unsaved': s.unsaved = call.names; if (s.asking) this.refresh(); break;
-      case 'keepOffline': this.offline.keep(call.inbox, call.tasks, up()); break;
+      case 'keepOffline':
+        // Not from a page whose person has left or is on the way out: an answer of the server may come after the sign-out.
+        if (this.page !== this.undressed && !this.wiping && !this.out && !(this.due && this.due.told)) this.offline.keep(call.inbox, call.tasks, up());
+        break;
       case 'signedOut':
         // The one that asks to sign in again is for whoever comes.
         if (this.tray && s.noticeKind !== 'signin') { this.tray.removeBalloon(); s.noticeKind = ''; }
@@ -774,9 +805,38 @@ class App {
     if (told || this.mixed) this.due.told = true;
     if (!core.isDeskPage(this.config, this.desk.webContents.getURL())) { if (this.due.since === null) this.leftAt = up(); this.due.since ??= this.navAt; }
   }
+  // The Desk's sign-out was asked for. While the server has not answered it, nothing is wiped (it needs the sign-in's cookies), and every try to load goes there
+  // and never to the Desk. The mark on the disk is written here too: a page may go there without a word, and a new start wipes in any case.
+  goesOut(address) {
+    if (!core.isSignOut(this.config, address)) return;
+    this.leaves(true);
+    this.out = { at: address, reached: false, refusals: this.out ? this.out.refusals : 0 };
+    this.offline.clear();
+    clearTimeout(this.settling);
+  }
+  // The server ended its own sign-in and led on. When the sign-in service's sign-out does not come through, the next try is that one: the service still knows the person.
+  ledOut(address) {
+    if (!this.out || core.isSignOut(this.config, address)) return;
+    this.out.reached = true;
+    if (core.isServiceSignOut(this.config, address)) this.out.at = address;
+  }
+  // A page came. The Desk's own page is no answer to the sign-out, unless the server led there.
+  wentOut(address, status) {
+    if (!this.out || !(status >= 100 && status < 500) || status === 407 || (!this.out.reached && core.isDeskPage(this.config, address))) return;
+    this.out = null;
+    this.settle();
+  }
+  // The server answered the sign-out with an error of its own (500 and the like; not 502 to 504, where nobody answered). It may do so for ever, and nobody
+  // could sign in on this PC: after some of them the wait ends, and what our sites kept goes before the Desk comes.
+  refusedOut(status) {
+    if (!this.out || !(status >= 500) || [502, 503, 504].includes(status) || ++this.out.refusals < REFUSALS) return;
+    this.log('sign-out: the server answers with errors only, it is not asked any more');
+    this.out = null;
+    this.state.retries = 0;
+  }
   settle() {
     clearTimeout(this.settling);
-    if (this.due && this.due.since !== null) this.settling = setTimeout(() => this.wipe(), SETTLED);
+    if (!this.out && this.due && this.due.since !== null) this.settling = setTimeout(() => this.wipe(), SETTLED);
   }
   async person() {
     const of = async name => { const [c] = await this.session.cookies.get({ url: this.config.deskOrigin, name }).catch(() => []); return c ? c.value : ''; };
@@ -870,6 +930,7 @@ class App {
     clearTimeout(this.settling);
     if (!due) return;
     this.due = null;      // a sign-out from here on is one of its own
+    this.offline.clear();      // nobody's copy outlives what our sites kept
     this.holds = this.mixed = false;
     this.first = 0;
     if (this.who.sid && this.who.sid !== 'Guest') this.past.add(this.who.sid);
@@ -1023,12 +1084,13 @@ class App {
       slot = this.slots[name] = { view, page: '', state: '', ready: false };
       if (name !== 'mark') this.ground(name, view);
       const wc = view.webContents;
+      this.boxes.watch(wc, () => 'local page');
       const only = e => { if (e.url !== 'about:blank' && !(e.isMainFrame && core.originOf(e.url) === core.PAGES)) e.preventDefault(); };
       wc.on('will-frame-navigate', only);
       wc.on('will-redirect', e => e.preventDefault());
       wc.setWindowOpenHandler(() => ({ action: 'deny' }));
       wc.on('before-input-event', (e, input) => this.onKey(wc, e, input, ['web', 'find', 'rights'].includes(name) ? 'web' : 'page'));
-      wc.on('render-process-gone', () => { this.log('page: its process ended by itself'); slot.page = ''; if (name === 'mark') { this.markDrawn = false; this.layout(); } setTimeout(() => { if (name === 'mark') this.markNow(); else this.refresh(); }, 1000); });
+      wc.on('render-process-gone', () => { this.log('page: its process ended by itself'); slot.page = slot.state = ''; view.setVisible(false); if (name === 'mark') { this.markDrawn = false; this.layout(); } setTimeout(() => { if (name === 'mark') this.markNow(); else { this.refresh(); this.focus(); } }, 1000); });
       wc.on('content-bounds-updated', e => e.preventDefault());
     }
     if (slot.page !== page) {
@@ -1050,7 +1112,7 @@ class App {
     const s = this.state;
     if (s.ending || this.stopped) return;      // whoever asks, also after waiting for something
     s.deskTrying = true;
-    if (this.wiping || (this.due && this.due.told)) {
+    if (this.wiping || (this.due && this.due.told && !this.out)) {
       if (this.waits) return;
       this.waits = true;
       const on = () => { this.waits = false; this.loadDesk(); };
@@ -1072,6 +1134,7 @@ class App {
       return ok;
     };
     const go = async () => {
+      if (this.out) { if (may()) wc.loadURL(this.out.at).catch(() => {}); return; }
       // Something of the last person is still there, and the engine may clear it later, with the next one's things: a new start deletes it before the
       // engine opens it. Without the mark on the disk it would not, and one that could not is not followed by another: then the Desk stays closed, and
       // each try begins with a wipe.
@@ -1118,24 +1181,27 @@ class App {
       // Without it files come by the longer way (lateFile). Only for a moment: a page's own crash ends it too.
       lost: () => { if (this.state.ending) return; this.log('download: files cannot be watched'); setTimeout(() => { if (!wc.isDestroyed()) wc.files.start().catch(() => {}); }, 1000); },
     });
+    this.boxes.watch(wc, frame => this.boxFrom(frame));
     wc.on('before-input-event', (e, input) => this.onKey(wc, e, input, 'desk'));
     wc.on('will-frame-navigate', e => this.goes(wc, e, false));
     wc.on('will-redirect', e => this.goes(wc, e, true));
     wc.setWindowOpenHandler(d => { const click = this.takeClick(wc), from = wc.focusedFrame; setImmediate(() => this.newWindow(wc, from, d.url, click)); return { action: 'deny' }; });
     wc.on('will-attach-webview', e => e.preventDefault());
-    wc.on('did-start-navigation', d => { if (d.isMainFrame && !d.isSameDocument) { this.navAt = up(); clearTimeout(this.settling); this.lower(); this.watch.goes(); this.coverAgain(); } });
+    wc.on('did-start-navigation', d => { if (d.isMainFrame && !d.isSameDocument) { this.navAt = up(); clearTimeout(this.settling); this.failed = false; this.goesOut(d.url); this.lower(); this.watch.goes(); this.coverAgain(); } });
+    wc.on('did-redirect-navigation', d => { if (d.isMainFrame) this.ledOut(d.url); });
     const stays = () => { this.watch.stays(); this.coverAgain(); };
     wc.on('did-stop-loading', () => { this.settle(); if (!wc.isLoadingMainFrame()) stays(); });
     wc.on('input-event', (e, input) => { if (/^(?:rawKeyDown|keyDown|mouseDown|touchStart|pointerDown)$/.test(input.type)) this.touched = true; if (/^(?:mouseDown|mouseWheel|touchStart|pointerDown)$/.test(input.type)) this.escapes.clear(); });
-    wc.on('did-navigate', (e, address, status) => { this.touched = false; this.passkeys = 0; this.yesAt = -Infinity; view.ground = null; s.deskReady = false; this.started(); if (!core.isDeskPage(config, address)) this.dress(null); this.deskGround(); this.moved(address); this.committed(status, address); this.pageGone(); this.watch.stays(); this.status = status; });
+    wc.on('did-navigate', (e, address, status) => { this.touched = false; this.passkeys = 0; this.yesAt = -Infinity; view.ground = null; s.deskReady = false; this.started(); if (!core.isDeskPage(config, address)) this.dress(null); this.deskGround(); this.moved(address); this.wentOut(address, status); this.committed(status, address); this.pageGone(); this.watch.stays(); this.status = status; });
     wc.on('did-frame-navigate', (e, address, code, text, main, process, frame) => {
       if (!main) this.yesAt = -Infinity;
       const f = !main && address === 'about:blank' && this.emptying.size ? webFrameMain.fromId(process, frame) : null;
       if (f) this.emptying.delete(f.frameTreeNodeId);
     });
     wc.on('did-navigate-in-page', (e, address, main) => { if (main) this.moved(address); });
-    wc.on('did-finish-load', () => this.loaded(this.status, wc.getURL()));
-    wc.on('did-fail-load', (e, code, text, address, main) => { if (main) { if (code === -3) { stays(); this.stayed(); } else { this.pageGone(); this.watch.stays(); this.loadFailed(code, address); } } });
+    // The engine's page of an error finishes too, with the address that failed: that is no page of ours, and the tries go on.
+    wc.on('did-finish-load', () => { if (!this.failed) this.loaded(this.status, wc.getURL()); });
+    wc.on('did-fail-load', (e, code, text, address, main) => { if (main) { if (code === -3) { stays(); this.stayed(); } else { this.failed = true; this.pageGone(); this.watch.stays(); if (code === EMPTY) { this.wentOut(address, this.answered); this.refusedOut(this.answered); } this.loadFailed(code, address); } } });
     wc.on('page-title-updated', (e, title) => this.window.setTitle(title));
     wc.on('will-prevent-unload', e => { if (this.leaving || this.empties || this.mayLeave()) e.preventDefault(); });
     wc.on('render-process-gone', () => { view.ground = null; this.pageGone(); if (this.empties) return; this.log('page: its process ended by itself'); this.loadFailed(0, ''); });
@@ -1158,6 +1224,8 @@ class App {
   }
   // The question the engine would ask when a page wants to stay; its answer is needed at once, so it is Windows' own box.
   askLeave() {
+    // A second box would have no owner and could lie behind our window. Nothing is lost: the page stays.
+    if (this.boxes.open) { this.log('box: a page wanted to leave behind an open box, it stays'); this.boxes.front(); return false; }
     const names = this.state.unsaved.join(', ') || this.config.name;
     return this.faults.holds(() => dialog.showMessageBoxSync(this.window, { type: 'none', title: this.config.name, message: `You have unsaved work in ${names}. If you close now, it will be lost.`, buttons: ['Keep working', 'Close anyway'], defaultId: 0, cancelId: 0, noLink: true })) === 1;
   }
@@ -1178,7 +1246,7 @@ class App {
     const s = this.state;
     if (!core.parseAddress(address)) return;      // about:blank while we are stopped
     // The way in to the server is down: as good as no connection.
-    if ([407, 502, 503, 504].includes(status)) return this.loadFailed(-status, '');
+    if ([407, 502, 503, 504].includes(status) || (this.out && status >= 500)) { this.refusedOut(status); return this.loadFailed(-status, ''); }
     if (!(status >= 100)) return;
     if (status === 200 && core.isDeskPage(this.config, address)) this.arrived();
     Object.assign(s, { deskTrying: false, deskLoaded: true, deskEver: true, deskFailed: false, retries: 0 });
@@ -1657,7 +1725,7 @@ class App {
     if (tried && tried.good === good) return;
     if (!win.writeWhole(this.pauseFile, core.pauseTry.write({ good, until: this.away ? String(Math.floor(Date.now() / 1000) + core.STARTS_AWAY_SECONDS) : '' }))) { this.log('update: the try could not be kept, so there is none'); return; }
     this.log('update: installs while paused');
-    this.apply(() => { this.log('update: did not work'); this.faults.happened('update_failed', 'update'); this.forgetAway(); });
+    this.apply(() => { this.log('update: did not work'); this.faults.update(s.ready); this.forgetAway(); });
   }
   // It says no within a moment (nothing ready, a damaged file); otherwise it is waiting for us to end.
   apply(failed) {
@@ -1684,7 +1752,7 @@ class App {
     if (s.updateState === 'working' && !ready) return;
     s.updateState = 'working';
     this.refresh();
-    const failed = () => { this.log('update: did not work'); this.faults.happened('update_failed', 'update'); s.updateState = 'failed'; this.refresh(); };
+    const failed = () => { this.log('update: did not work'); this.faults.update(s.ready); s.updateState = 'failed'; this.refresh(); };
     if (ready) return this.apply(failed);
     win.runQuietly(this.updater, ['check'], () => { this.readUpdateFiles(); if (s.ready) this.update(true); else failed(); });
   }

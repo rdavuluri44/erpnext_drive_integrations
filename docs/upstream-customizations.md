@@ -1148,11 +1148,19 @@ Made against: v16.60.2 (`2df0425`).
 ### FRAPPE-OUTSIDE-READERS An account that opens six calls and nothing else; the name of an account (P409)
 
 - **What:** the last check of who is calling (`custom_hr/administrators.py`, `check_request`, in `auth_hooks`) refuses every address but ours for an outside reader; `has_permission` and `permission_query_conditions` for
-  `*` give such an account no record and no row; `doc_events` for `*` and `before_job` refuse saving and jobs. `User.validate` sets the one role and
+  `*` give such an account no record and no row; `get_shared` and `get_shared_doctypes` of `frappe/share.py` answer "none" for it (replaced in the running process,
+  because Frappe lets a share outweigh both hooks); `doc_events` for `*` and `before_job` refuse saving and jobs. `User.validate` sets the one role and
   `Website User` after Frappe chose the kind of account, and refuses a typed name (a new account gets HR's name or its address); `Employee.on_update` writes HR's corrected name into the account.
 - **How:** `outside_access/hooks.py`, `outside_access/door.py`, `outside_access/guards.py`, `custom_hr/account_names.py`, root `hooks.py`.
 - **Relies on:** `auth_hooks` running on every request after keys and tokens; hooks named `*` being asked for every kind of record; `on_trash`,
-  `before_rename` and `before_change` (also for `db_set`) running for `*`. Read in Frappe 16.63.1.
+  `before_rename` and `before_change` (also for `db_set`) running for `*`. The questions for rights and lists going through those two functions as `frappe.share.<name>`,
+  with the account in second and in first place. These places read the table of shares themselves (Frappe 16.63.1, Insights 3.51.0):
+  - `frappe/utils/user.py`, `build_permissions`: which kinds the Desk names as readable; it opens no record. Closed by the door.
+  - `frappe/desk/doctype/event/event.py`, `get_events`: its own SQL for the calendar. Closed by the door.
+  - `insights/permissions.py`, `_build_docshare_query`: Insights' own rules. Closed by the door, and by the hooks for `*`, which are asked beside them.
+  - `frappe/flow/api/api.py`, and in Insights `api/list_filters.py`, `api/workbooks.py` and the dashboard: with whom something is shared. They give no right. Closed by the door.
+
+  The test fails when an app gets another such place, or one more in the same file.
 - **Upgrade:** **re-check** (silent). Run `outside_access.check.every_kind` on the test site, and `tests/test_outside_access.py` with `OUTSIDE_APPS`
   set to the sources of the new versions.
 - **Tests:** `tests/test_outside_access.py`, `tests/test_account_names.py`.
@@ -4969,12 +4977,16 @@ behaves today.
   - **the developer interface inside the program** (`webContents.debugger`, no port): `Fetch` gives us a server's file before the engine makes it a download, `Page.setInterceptFileChooserDialog` keeps the window for
     choosing a file shut. A page without it is closed. `Target.setAutoAttach` also stops workers, which must be let go;
   - **events and their order:** `before-input-event` before a page hears a key, `system-context-menu` for Alt+Space, `will-frame-navigate`, `will-redirect`, `setWindowOpenHandler`, `did-frame-navigate`;
+  - **its internal events `-run-dialog` and `-cancel-dialogs`** (a page's alert and confirm; 29 December 2026): `app/src/boxes.js` answers them in the engine's place, with the same box, because the engine gives a second box at the
+    same time no owner and it could lie behind our window. And on Windows giving the front to an open box when another window of ours goes away. Both: the part "boxes" of the window's checks, which fails if either changes. The two events are hidden: Electron does not document them and can
+    change or drop them without a word in its notes;
   - **names that are Chromium's:** the switches `host-resolver-rules`, `isolate-origins` and the ones against slowing a hidden window; the features `HardwareMediaKeyHandling`, `DocumentPictureInPictureAPI`, `WebBluetooth`;
     the page features `FileSystemAccess`, `FileSystemAccessLocal`; the environment variables that `weakensUs` clears (`SSLKEYLOGFILE` and others).
   **Worked around, because Electron does not do it:** pages can call this PC and the private network (Chrome's Local Network Access is missing), so outside websites go through our own filter (`app/src/web.js`); a download that is
   refused still writes its first bytes, so files are taken before that; `dns-prefetch` asks for names past a proxy, so `host-resolver-rules` stops it.
 - **How:** `integrations/desktop-client/app/src/`, `app/tools/package.py` (switches, fingerprint, name); pinned in `app/electron.lock.json` (45.8.2, Chromium 156.0.8078.159).
-- **Upgrade:** **re-check** at every Electron version: `.github/workflows/desktop-client.yml` (unit tests, the window and the full package on GitHub's Windows), then by hand phone sign-in, a print and a download. For a new
+- **Upgrade:** **re-check** at every Electron version: `.github/workflows/desktop-client.yml` (unit tests, the window and the full package on GitHub's Windows), then by hand phone sign-in, a print and a download. **With every new Electron, a small one too,
+    look at `-run-dialog` and `-cancel-dialogs` again:** compare `lib/browser/api/web-contents.ts` at the new version with `app/src/boxes.js` (what they are given, the buttons, the tick against more boxes and its words). For a new
   main version read Electron's list of breaking changes and look for new switches (fuses) and environment variables. **Silent:** a renamed feature or switch is ignored without an error; the end-to-end checks are the guard. **Loud:** the
   updater's packer refuses a `wc.exe` with other switches or another fingerprint.
 - **Retire:** the filter's refusal of private addresses stays even if Electron brings Local Network Access. The two others go when Electron refuses a download without a trace and `dns-prefetch` follows the proxy.
