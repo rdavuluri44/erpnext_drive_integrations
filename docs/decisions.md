@@ -26,6 +26,8 @@ discussion that led to a decision is not repeated here.
   Desk; Get help's question and strip show on our page too. After the review of a6062137f: the sign-in gate's `sign_out`
   and any `end-session` count as steps of the sign-out; without `signin_hosts` any address outside the Desk goes back to
   itself.
+- **A first load without a network** (review of the live run, 29 December 2026): a first load of the Desk that fails with no
+  answer goes back to the kiosk's start page, with its own text and its own retry. Before, Chromium's own error page stayed.
 - **A sign-out stuck on an answer** (design of the two clients' windows, 29 December 2026, review of eb20f82a6): a step of the sign-out answered
   (e.g. 500) and no sign-in page within 15 s restarts the kiosk through `thinclient-profile-ctl` (`signout-stuck`): the
   Work session ends, the browser is wiped. One answered step plus 15 s, where the Windows client gives up after about five

@@ -603,6 +603,29 @@ class Background(unittest.TestCase):
         self.assertIsNone(self.notes("await commit(1, DESK)", "note('h', await hello())",
                                      "note('o', await page({type: 'offline-hello'}, {frameId: 1}))")['o'])
 
+    def test_a_failed_first_load_goes_back_to_the_start_page(self):
+        # the start page's test passed, then the network went: its own text and retry (review of the live run)
+        start = 'file:///usr/share/thinclient/pages/start.html#next='
+        n = self.run_steps("await fail(1, DESK, 'net::ERR_INTERNET_DISCONNECTED')")
+        self.assertEqual(n['updates'], [[1, start + 'https%3A%2F%2Fdesk.example.com%2F%3Fthinclient%3D1']])
+        login = self.run_steps("await fail(1, 'https://desk.example.com/login', 'net::ERR_NAME_NOT_RESOLVED')")
+        self.assertEqual(login['updates'], [[1, start + 'https%3A%2F%2Fdesk.example.com%2Flogin']])
+        # the next person after a sign-out (the tab left the Desk): the same
+        after = self.run_steps('await commit(1, DESK)', "await commit(1, 'https://desk.example.com/login')",
+                               "await fail(1, DESK, 'net::ERR_CONNECTION_REFUSED')")
+        self.assertEqual(after['updates'], [[1, start + 'https%3A%2F%2Fdesk.example.com%2F%3Fthinclient%3D1']])
+        # the start page decodes it back (start.html: decodeURIComponent of #next=)
+        page = (RFS / 'usr/share/thinclient/pages/start.html').read_text(encoding='utf-8')
+        self.assertIn("decodeURIComponent((location.hash.match(/^#next=(.*)$/) || [])[1] || '')", page)
+
+    def test_an_answered_error_page_or_another_window_is_left_alone(self):
+        for steps in (["await fail(1, DESK, 'net::ERR_HTTP_RESPONSE_CODE_FAILURE')"],       # an answer: the Desk's own
+                      ["await fail(1, DESK, 'net::ERR_ABORTED')"],
+                      ["await fail(5, DESK, 'net::ERR_INTERNET_DISCONNECTED')"],             # a window with an opener
+                      ["await fail(1, 'https://files.example.com/', 'net::ERR_INTERNET_DISCONNECTED')"],
+                      ["await commit(1, 'https://desk.example.com/api/method/x')"]):          # a 500 page commits
+            self.assertEqual(self.run_steps('S.NET = false', *steps)['updates'], [], steps)
+
     STUCK = "note('n', out.native.filter((m) => m === 'signout-stuck').length)"
 
     def stuck(self, *steps, **kw):
@@ -619,6 +642,28 @@ class Background(unittest.TestCase):
         self.assertEqual(self.stuck(answered, 'await advance(10000)', f'await commit(1, {gate})', 'await advance(10000)'), 0)
         self.assertEqual(self.stuck(answered, 'await advance(10000)', f'await commit(1, {gate})', 'await advance(5200)',
                                     'await advance(10000)'), 1)
+
+    def test_a_new_worker_keeps_the_fifteen_seconds(self):
+        # review of ac1b3d2ee: the answered step's time is kept in storage.session on the PC's clock (S.BOOT)
+        kept = self.run_steps('await commit(1, DESK)', f'await commit(1, {json.dumps(SIGN_OUT)})', 'await advance(10)',
+                              "note('s', session()['tc-offline-stuck'])")
+        self.assertEqual(kept['notes']['s'], {'1': 50000000})
+        tab = {'1': {'id': 1, 'url': SIGN_OUT}}
+        # a new worker 10 s after the answer: 5 s left
+        late = self.notes('S.BOOT += 10000', 'await advance(4800)', self.STUCK, desk=None,
+                          stored={'tc-offline-stuck': {'1': 50000000}}, tabs=tab)
+        self.assertEqual(late['n'], 0)
+        late = self.notes('S.BOOT += 10000', 'await advance(5300)', self.STUCK, stored={'tc-offline-stuck': {'1': 50000000}},
+                          tabs=tab)
+        self.assertEqual(late['n'], 1)
+        # the sign-in page came meanwhile (the tab is not the Desk's any more): nothing
+        gone = self.notes('await advance(30000)', self.STUCK, stored={'tc-offline-stuck': {'1': 50000000}},
+                          tabs={'1': {'id': 1, 'url': 'https://desk.example.com/login'}})
+        self.assertEqual(gone['n'], 0)
+        # the sign-in page clears what was kept
+        cleared = self.run_steps('await commit(1, DESK)', f'await commit(1, {json.dumps(SIGN_OUT)})', 'await advance(10)',
+                                 "await commit(1, 'https://desk.example.com/login')", "note('s', session()['tc-offline-stuck'] || null)")
+        self.assertIsNone(cleared['notes']['s'])
 
     def test_the_sign_in_page_a_failed_load_or_a_closed_tab_stops_it(self):
         answered = f'await commit(1, {json.dumps(SIGN_OUT)})'

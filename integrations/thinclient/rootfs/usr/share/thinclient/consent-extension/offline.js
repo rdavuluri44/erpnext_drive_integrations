@@ -46,6 +46,8 @@ const tcOffline = (() => {
   const CHECK_MS = 60000;       // how often the copy's age is looked at
   const UPTIME_MS = 3000;       // the helper's clock's longest wait
   const STUCK_MS = 15000;       // an answered step of the sign-out, then no sign-in page: the kiosk restarts
+  const STUCK = 'tc-offline-stuck';   // its tabs and when their step was answered (the PC's clock), for a new worker
+  const START_PAGE = 'file:///usr/share/thinclient/pages/start.html';   // the kiosk's start page (tcsettings.PAGES_DIR)
   const KEY = 'tc-offline-copy';
   const SHOWN = 'tc-offline-shown';   // the cover was up when the worker ended: a new worker starts with it up
   const PARKED = 'tc-offline-parked'; // {tab: address} of the parked tabs, for a worker that starts again
@@ -93,9 +95,10 @@ const tcOffline = (() => {
     if (!session) return;
     try { (copy ? session.set({[KEY]: copy}) : session.remove(KEY)).catch(() => {}); } catch (e) { /* in memory only */ }
   }
-  let savedParked = {};
-  const restored = !session ? Promise.resolve() : Promise.resolve().then(() => session.get([KEY, SHOWN, PARKED])).then((got) => {
+  let savedParked = {}, savedStuck = {};
+  const restored = !session ? Promise.resolve() : Promise.resolve().then(() => session.get([KEY, SHOWN, PARKED, STUCK])).then((got) => {
     if (got && got[SHOWN] === true) { shown = true; lostAt = clock() - AFTER_MS; }   // tested again at once (below)
+    if (got && got[STUCK] && typeof got[STUCK] === 'object') savedStuck = got[STUCK];
     if (got && got[PARKED] && typeof got[PARKED] === 'object') savedParked = got[PARKED];
     const c = got && got[KEY];
     if (copy || !c || typeof c !== 'object') return;
@@ -165,14 +168,33 @@ const tcOffline = (() => {
   // client, without a kiosk to restart, gives up after about five error answers). Each answered step starts it anew,
   // so a slow sign-out that works is not cut; the sign-in page, a failed load (tried again until it is answered) or a
   // closed tab stops it. Nothing goes with it: it can only sign out.
-  const stuck = new Map();
-  function unstick(tab) { if (stuck.has(tab)) { clearTimeout(stuck.get(tab)); stuck.delete(tab); } }
-  function stick(tab) {
+  const stuck = new Map();       // tab -> {timer, at (the PC's clock when the step was answered, or null)}
+  function saveStuck() {
+    if (!session) return;
+    const all = {};
+    for (const [tab, s] of stuck) if (Number.isSafeInteger(s.at)) all[String(tab)] = s.at;
+    try { (Object.keys(all).length ? session.set({[STUCK]: all}) : session.remove(STUCK)).catch(() => {}); } catch (e) { /* memory */ }
+  }
+  function unstick(tab) { if (stuck.has(tab)) { clearTimeout(stuck.get(tab).timer); stuck.delete(tab); saveStuck(); } }
+  function stick(tab, at, wait = STUCK_MS) {
     unstick(tab);
-    stuck.set(tab, setTimeout(() => {
+    const s = {at: null, timer: setTimeout(() => {
       stuck.delete(tab);
+      saveStuck();
       if (port) port.postMessage({type: 'signout-stuck'});
-    }, STUCK_MS));
+    }, wait)};
+    stuck.set(tab, s);
+    if (at !== undefined) { s.at = at; saveStuck(); return; }
+    uptime().then((ms) => { if (stuck.get(tab) === s && ms !== null) { s.at = ms; saveStuck(); } });
+  }
+  // A worker that started again picks up the 15 s where the last one left it (the PC's clock, which nobody can set).
+  async function restick(saved) {
+    const now = await uptime();
+    for (const [key, at] of Object.entries(saved || {})) {
+      const tab = Number(key);
+      if (!Number.isSafeInteger(at) || !deskTabs.has(tab) || stuck.has(tab)) continue;
+      stick(tab, at, now === null ? STUCK_MS : Math.max(0, Math.min(STUCK_MS, STUCK_MS - (now - at))));
+    }
   }
   function unpark(tab) { if (parked.delete(tab)) saveParked(); }
   const web = (url) => { const u = typeof url === 'string' ? urlOf(url) : null; return !!u && (u.protocol === 'https:' || u.protocol === 'http:'); };
@@ -324,7 +346,7 @@ const tcOffline = (() => {
     // error page never counts as loaded: its commit (chrome-error:) is passed over above, so the tab stays the Desk's.
     if (e.frameId !== 0 || e.error === 'net::ERR_ABORTED' || /^net::ERR_BLOCKED_BY_/.test(e.error || '')) return;
     Promise.all([deskReady, settled]).then(() => {
-      if (!deskTabs.has(e.tabId)) return;
+      if (!deskTabs.has(e.tabId)) { first(e); return; }
       const url = e.url || '';
       if (!web(url)) return;
       const leavingStep = signOut(url) || atLogin(url) || atSignin(url) || (!signinHosts.length && !onDesk(url));
@@ -340,6 +362,18 @@ const tcOffline = (() => {
       void test();
     });
   });
+  // A first load of the Desk that failed with no answer (the start page's test passed, then the network went; or the
+  // next person's Desk after a sign-out): back to the kiosk's start page, which shows its own text ("Waiting for the
+  // network") and opens that address once the Desk answers. An answered error page is the Desk's own; a window the Desk
+  // opened (it has an opener) is left alone.
+  function first(e) {
+    const url = e.url || '';
+    if (!onDesk(url) || !NET_ERRORS.has(e.error)) return;
+    chrome.tabs.get(e.tabId, (tab) => {
+      if (chrome.runtime.lastError || !tab || tab.openerTabId !== undefined) return;
+      chrome.tabs.update(e.tabId, {url: START_PAGE + '#next=' + encodeURIComponent(url)}, () => void chrome.runtime.lastError);
+    });
+  }
   chrome.tabs.onRemoved.addListener((tab) => { deskTabs.delete(tab); unpark(tab); unstick(tab); });
 
   // The Desk's page (desk-offline.js) and our own page.
@@ -393,6 +427,7 @@ const tcOffline = (() => {
         deskEver = true;
       }
       done();
+      void restick(savedStuck);
       restored.then(() => { if (deskEver || shown) void test(); });
     });
   }));
