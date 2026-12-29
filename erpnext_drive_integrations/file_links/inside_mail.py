@@ -5,7 +5,7 @@
   mail is an answer or a forward it takes from the app, because only our own apps send for people.
 * **`mail_files.check_inside`:** the app asks before it sends, so the person can go to Chat instead.
 * **`may_send`:** the filter asks for every such mail. The ERP's and the servers' own accounts always may.
-* **From a shared mailbox** the mail server names the mailbox, not the person. For the fourth choice, who asked just before with the same
+* **From a shared mailbox** the mail server names the person who is signed in. Should it name the mailbox: for the fourth choice, who asked just before with the same
   sender and the same recipients is remembered for ten minutes, as a hash: only one who has that mailbox. Any other sender counts as itself.
 * **Not known is a yes,** and counted: this is a rule about habit, and no fault of ours may stop the mail between colleagues.
 * The administrators see numbers for each day (Mail Count), never who wrote to whom.

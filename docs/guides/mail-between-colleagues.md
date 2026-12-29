@@ -32,7 +32,7 @@ Written with AI assistance (Claude).
 | What is under one of our domains (`site.example.com` under `example.com`) is ours, in the mail server's filter as in the business system | with the build |
 | Mails of the business system and of the servers, receipts, and invitations to appointments with their answers are no letters: they go | owner (the first), with the build (the others) |
 | **When nobody can say, the mail goes and is counted.** This is a rule about habit; no fault of ours may stop the mail between colleagues | with the build |
-| From a shared mailbox the mail server knows the mailbox, not the person. For the fourth choice the person counts who asked last, within ten minutes, with the same sender and recipients, and has that mailbox. Every other sender counts as itself, whatever anybody asked | with the build |
+| From a shared mailbox the person who is signed in counts: the mail server named them on a trial server (29 December 2026, sign-in with a password). Should it name the mailbox, then for the fourth choice the person counts who asked last, within ten minutes, with the same sender and recipients, and has that mailbox. Every other sender counts as itself, whatever anybody asked | with the build |
 | With the fourth choice only a designation on an **active** employee record counts. Who has no such record or no designation is refused, also the owner and the administrators | with the build |
 | Two ways around stay open and are only counted: an outside address in copy, and an old thread used for something new. Numbers only, no names and no subjects | owner, 29 December 2026 |
 | Off at first, with a switch of its own as the way back. **On production it goes on only when everybody has Chat** | owner, 29 December 2026 |
@@ -91,6 +91,10 @@ A mail that the app sends once more is counted once more.
 - The chat with one person is made when there is none, before anything is written in it; that person sees an invitation.
 
 ## 6. Tests
+
+Tried on 29 December 2026 on a closed trial server (Stalwart 1.3.2, the real filter, the ERP's code on a stand-in), with the webmail's requests sent by a script:
+the four choices, an answer, a forward, a shared mailbox, mailing lists, a program's address and oneself. The mail server takes a mailing list apart **before** it asks
+the filter. A refused sending is answered with `forbiddenToSend` and the sentence, and the draft stays.
 
 `tests/test_mail_files_filter.py` and `tests/test_mail_files_erp.py` (class `BetweenColleagues`), `tests/test_desk_mail_files.py`,
 `integrations/mail/trial/cloud-mail-client.test.ts` (in the prepared webmail) and `integrations/chat/files-test/trial.py` (in the real Element).
