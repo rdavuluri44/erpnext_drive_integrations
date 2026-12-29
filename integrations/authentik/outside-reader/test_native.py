@@ -113,7 +113,7 @@ def walk(client, flow, name=None, key=None, query='', code=None):
         elif kind == 'xak-flow-redirect' and '/if/flow/' in said.get('to', ''):
             flow = said['to'].split('/if/flow/')[1].split('/')[0]
             said = step(client, flow)
-        elif kind == 'ak-stage-prompt-form' and code:
+        elif kind == 'ak-stage-prompt' and code:
             said, code = step(client, flow, {'component': kind, 'outside_code': code}), None
         elif kind == 'ak-stage-authenticator-webauthn' and key and used < 2:
             used += 1
@@ -338,9 +338,9 @@ def our_computers(call):
     ours = lambda: Client(REMOTE_ADDR=GATE)
     early = ours()
     said, _ = walk(early, 'ordinary', ravi, mac)
-    check(said.get('component') == 'ak-stage-prompt-form' and who(early) is None, f'on our computer the code is asked for first {told(said)}')
+    check(said.get('component') == 'ak-stage-prompt' and who(early) is None, f'on our computer the code is asked for first {told(said)}')
     said, _ = walk(early, 'ordinary', ravi, phone, code='WRONGWRONG')
-    check(said.get('component') == 'ak-stage-prompt-form' and 'outside_code_wrong' in json.dumps(said) and mark()['code']['tries'] == 4, f'a wrong code: once more, and counted {told(said)}')
+    check(said.get('component') == 'ak-stage-prompt' and 'outside_code_wrong' in json.dumps(said) and mark()['code']['tries'] == 4, f'a wrong code: once more, and counted {told(said)}')
     said, _ = walk(ours(), 'ordinary', ravi, Passkey(HELLO), code=code)
     check(said.get('component') == 'ak-stage-authenticator-webauthn' and said.get('response_errors') and not mark()['phone'], 'a passkey that is no phone\'s is not made there')
     office = ours()
