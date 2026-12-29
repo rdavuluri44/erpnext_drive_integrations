@@ -43,6 +43,9 @@ when nothing that runs changed: owner, 26 November 2026, P91); never on the oper
 4. **Go and moment.** Get the owner's go for this release and agree a quiet moment.
 5. **Rollback point** for every stack in the plan: image tags, copies of the compose and profile files. Write
    where they are.
+   **A copy of each database the release changes**, always the ERP's when a migrate runs, and the sign-in service's when its
+   setup steps run: made right before the release, its size compared with the last one, and restored once on the test
+   server within the days before. Putting a copy back loses what people did since, so it is the last way back, not the first.
 6. **Logs.** On the host, before any stack is recreated: `tools/archive_container_logs.py` (a recreate deletes
    container logs).
 7. **Promote every stack in the plan**, not only the ERP: build where the plan says, render and redeploy, run the
