@@ -254,8 +254,12 @@ class InABrowser(unittest.TestCase):
         self.idle = 5
         page = self.open("window.thinclientWebToken='t0k';")
         page.clock.run_for(4 * 60000)
-        page.mouse.wheel(0, 10)
+        page.keyboard.press('ArrowDown')
         page.clock.run_for(4 * 60000)
+        for _ in range(100):            # the call is signed first, which takes real time
+            if [each[0] for each in self.asked].count('mine') > 1:
+                break
+            page.wait_for_timeout(50)
         self.assertEqual([each[0] for each in self.asked].count('mine'), 2, 'somebody who only scrolls stays signed in')
         with page.expect_navigation():
             page.clock.run_for(2 * 60000)

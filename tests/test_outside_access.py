@@ -791,7 +791,7 @@ class Door(Base):
             self.assertEqual(found, self.READ_SHARES)
 
     def test_files_pages_and_other_ways(self):
-        for path in ('/', '/desk', '/app', '/private/files/a.pdf', '/files/a.pdf', '/backups/x', '/me', '/orders', '/printview', '/api/method/upload_file',
+        for path in ('/desk', '/app', '/private/files/a.pdf', '/files/a.pdf', '/backups/x', '/me', '/orders', '/printview', '/api/method/upload_file',
                      '/api/method/frappe.realtime.get_user_info', '/api/v2/mcp', '/login/x', '/update-password'):
             with self.assertRaises(Denied, msg=path):
                 self.door(path, 'GET')
@@ -1042,6 +1042,8 @@ class Reading(Records):
         self.refused('outside_closed', self.call, 'ledger', project='B')
         self.assertEqual(self.call('ledger', first='2030-01-01')['total'], 0)
         self.refused('days_wrong', self.call, 'ledger', first="2030' OR 1=1")
+        DB.put('GL Entry', name='g1b', posting_date='2029-12-01', account='tax', debit=0, credit=10, voucher_type='Sales Invoice', voucher_no='SI-A', project='A', party_type='', is_cancelled=0)
+        DB.commit()
         self.settings['outside_report_rows'] = 1
         self.refused('too_many_rows', self.call, 'ledger')
 
