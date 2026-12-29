@@ -49,7 +49,7 @@ Result lines (case "browser"; about 7 minutes in all, one virtual PC with 3 GB):
                            in the Desk and let go in the Browser: the popup is gone 5 seconds later ("away"); with a
                            Desk dialog open Ctrl+Tab does nothing ("dialog") (~60 s)
   browser app-keys APP     the apps' own keys (29 December 2026, the texts wait for the owner's yes): Mail (C, R, A,
-                           Delete, /, Ctrl+Enter), Chat (Ctrl+K, Alt+Up, Alt+Down, Ctrl+Shift+U, Up, Ctrl+D) and Drive
+                           Delete, /, Ctrl+Enter), Chat (Ctrl+K, Alt+Up, Alt+Down, Ctrl+Shift+U, Up, Ctrl+D, M) and Drive
                            (Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V, Space), pressed with the keyboard in another site's frame
                            in the Desk window: each reaches the page with its modifiers, no kiosk script takes it or
                            stops its default (~40 s)
@@ -147,6 +147,7 @@ APP_KEYS = (
     ('chat', 'Ctrl+Shift+U', ['down:ctrl', 'down:shift', 'tap:u', 'up:shift', 'up:ctrl'], ('KeyU', True, False, True)),
     ('chat', 'Up', ['tap:up'], ('ArrowUp', False, False, False)),
     ('chat', 'Ctrl+D', ['down:ctrl', 'tap:d', 'up:ctrl'], ('KeyD', True, False, False)),
+    ('chat', 'M', ['tap:m'], ('KeyM', False, False, False)),     # the microphone in a call, by Chat's source
     ('drive', 'Ctrl+A', ['down:ctrl', 'tap:a', 'up:ctrl'], ('KeyA', True, False, False)),
     ('drive', 'Ctrl+C', ['down:ctrl', 'tap:c', 'up:ctrl'], ('KeyC', True, False, False)),
     ('drive', 'Ctrl+X', ['down:ctrl', 'tap:x', 'up:ctrl'], ('KeyX', True, False, False)),

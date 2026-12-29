@@ -244,7 +244,7 @@ class AppKeysTest(unittest.TestCase):
         tcbrowser = harness('tcbrowser')
         labels = {app: [k[1] for k in tcbrowser.APP_KEYS if k[0] == app] for app in ('mail', 'chat', 'drive')}
         self.assertEqual(labels, {'mail': ['C', 'R', 'A', 'Delete', '/', 'Ctrl+Enter'],
-                                  'chat': ['Ctrl+K', 'Alt+Up', 'Alt+Down', 'Ctrl+Shift+U', 'Up', 'Ctrl+D'],
+                                  'chat': ['Ctrl+K', 'Alt+Up', 'Alt+Down', 'Ctrl+Shift+U', 'Up', 'Ctrl+D', 'M'],
                                   'drive': ['Ctrl+A', 'Ctrl+C', 'Ctrl+X', 'Ctrl+V', 'Space']})
         self.assertEqual([k[0] for k in tcbrowser.RELOAD_KEYS], ['F5', 'Ctrl+R'])
         for _app, label, steps, (_code, ctrl, alt, shift) in tcbrowser.APP_KEYS:
