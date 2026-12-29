@@ -4,7 +4,7 @@
  "module": "File Links",
  "engine": "InnoDB",
  "creation": "2026-12-05 20:00:00.000000",
- "modified": "2026-12-29 21:00:00.000000",
+ "modified": "2026-12-29 22:30:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "issingle": 1,
@@ -36,6 +36,7 @@
   "links_per_person_day",
   "max_file_mb",
   "fetches_per_person_hour",
+  "previews_per_person_hour",
   "chat_files_per_person_day",
   "chat_upload_mb",
   "part_file_mb",
@@ -54,6 +55,11 @@
   "mail_files_for_everybody",
   "mail_hold_seconds",
   "mail_send_later_days",
+  "card_picture_sensitive",
+  "card_picture_source_mb",
+  "card_picture_days",
+  "cards_per_person_hour",
+  "card_ids_per_person_hour",
   "mail_file_send_hours",
   "mail_unfinished_minutes",
   "mail_file_unsent_days",
@@ -200,6 +206,14 @@
    "reqd": 1
   },
   {
+   "fieldname": "previews_per_person_hour",
+   "fieldtype": "Int",
+   "label": "Small pictures of chat files one person is shown in an hour",
+   "default": "600",
+   "reqd": 1,
+   "description": "10 to 10000; default 600."
+  },
+  {
    "fieldname": "chat_files_per_person_day",
    "fieldtype": "Int",
    "label": "Files one person sends into chat in a day",
@@ -324,6 +338,41 @@
    "label": "Days ahead a mail with files may be sent later",
    "default": "30",
    "description": "1 to 90."
+  },
+  {
+   "fieldname": "card_picture_sensitive",
+   "fieldtype": "Int",
+   "label": "Sensitive files show a small picture on their card (1) or an icon only (0)",
+   "default": "0",
+   "description": "0 or 1."
+  },
+  {
+   "fieldname": "card_picture_source_mb",
+   "fieldtype": "Int",
+   "label": "Largest file a small picture is made of, in MB",
+   "default": "25",
+   "description": "1 to 100; default 25."
+  },
+  {
+   "fieldname": "card_picture_days",
+   "fieldtype": "Int",
+   "label": "Days a small picture is kept that nobody looked at",
+   "default": "30",
+   "description": "1 to 365; default 30."
+  },
+  {
+   "fieldname": "cards_per_person_hour",
+   "fieldtype": "Int",
+   "label": "How often one person may ask for file cards in an hour",
+   "default": "600",
+   "description": "60 to 6000; default 600."
+  },
+  {
+   "fieldname": "card_ids_per_person_hour",
+   "fieldtype": "Int",
+   "label": "Files one person may ask cards for in an hour",
+   "default": "6000",
+   "description": "500 to 60000; default 6000."
   },
   {
    "fieldname": "mail_file_send_hours",

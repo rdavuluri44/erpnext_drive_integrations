@@ -66,6 +66,8 @@ at. This module is the server side of that:
   and the record types Drive Attachment and Full Copy Record. For files in a mail from the webmail and the phone app:
   `mail_files.py` (their calls), `mail_sending.py` (the work and the jobs), `mail_sending_rules.py` (the rules, without
   Frappe), `mail_server.py` (the mail server's question), and the record types Mail File, Mail Sending and Mail Hand Over.
+  File cards: `cards.py` (the two calls), `kinds.py` (what a file is, by its bytes; record type File Kind), `pictures.py`
+  (places, kept pictures) and `picture_child.py` (makes one picture in a process of its own, with limits and a seccomp filter).
 - `erpnext_drive_integrations/www/file_link.*`: the page.
 - `tests/test_file_links.py`, `tests/test_chat_files.py`, `tests/test_mail_erp_links.py`
 - Routes: `deployment/config/proxy/cloud-native-clients.yaml` (`cloud-native-file-link-*`).
@@ -336,6 +338,12 @@ Settings (Desk, **File Link Settings**, admin; limits checked on save; every cha
 | `chat_upload_mb` | 25 | 1 to 500 | the largest file uploaded into chat through the business system, in MB. Above 25 the site's own `max_file_size` and the proxy's request size must allow it too |
 | `part_file_mb` | 1000 | 1 to 10000 | the largest file the phone app fetches in parts, in MB (`fetch` with `start`) |
 | `part_mb` | 4 | 1 to 32 | the length of one part, in MB |
+| `previews_per_person_hour` | 600 | 10 to 10000 | small pictures one person is shown in an hour, of chat files and on cards together (counted apart from `fetches_per_person_hour`) |
+| `card_picture_sensitive` | 0 | 0 to 1 | 1: a sensitive file has a small picture on its card; 0: an icon only |
+| `card_picture_source_mb` | 25 | 1 to 100 | the largest file a small picture is made of |
+| `card_picture_days` | 30 | 1 to 365 | days a small picture is kept that nobody looked at |
+| `cards_per_person_hour` | 600 | 60 to 6000 | how often one person may ask `cards` in an hour |
+| `card_ids_per_person_hour` | 6000 | 500 to 60000 | files one person may ask cards for in an hour |
 | `parts_per_person_hour` | 600 | 10 to 10000 | parts one signed-in person fetches in an hour (counted apart from `fetches_per_person_hour`) |
 | `mail_recipients_max` | 20 | 1 to 100 | recipients one mail may send file links to |
 | `mail_files_max` | 10 | 1 to 50 | files one mail may carry as links |

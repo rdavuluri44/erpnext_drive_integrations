@@ -23,7 +23,7 @@ from frappe.utils import get_datetime, now_datetime
 from erpnext_drive_integrations.file_links import quiet
 from erpnext_drive_integrations.drive_store import drive
 from erpnext_drive_integrations.file_links import (drive_files, drive_history as history, erp_files, file_requests, incoming,
-                                                   inside_rules, kept_files, mail_links, mail_queued, mail_rules,
+                                                   inside_rules, kept_files, kinds, mail_links, mail_queued, mail_rules,
                                                    mail_sending_rules as mails, request_rules as asks, rules, sent_files, service,
                                                    times)
 from erpnext_drive_integrations.phone_app import crash, signup
@@ -229,6 +229,12 @@ def finish(file=None, sha256=None):
                 _refuse('virus')
             if said == incoming.NOT_SCANNED:
                 _refuse('not_ready')
+            if kinds.remember_file(found[0], path) == 'program':       # under whatever name
+                kept_files.remove(path)
+                doc.state = mails.GONE
+                write(doc)
+                frappe.db.commit()      # the refusal below would undo it
+                _refuse('type_refused')
             # What the scanner could not read whole (a very large archive) is no virus; our own person sends it.
             doc.scan, doc.sha256 = '' if said == incoming.CLEAN else 'not read whole', found[0]
             _into_drive(doc, path)
@@ -280,6 +286,8 @@ def from_drive(project=None, path=None, attachment=None, space_id=None, request_
             found['sha256'], found['size'] = service.proof(found, values)
         if not found['size']:
             _refuse('file_empty')
+        if kinds.known([found['sha256']]).get(found['sha256']) == 'program':
+            _refuse('type_refused')
         if found['size'] > values['max_file_mb'] * service.MB:
             _refuse('file_too_large')
         return _answer(_used(frappe.get_doc({

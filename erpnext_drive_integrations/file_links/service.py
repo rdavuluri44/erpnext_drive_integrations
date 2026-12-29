@@ -166,8 +166,12 @@ def proof(found, values, into=None):
     limit = values['max_file_mb'] * MB
     if found['size'] > limit:
         refuse(f"This file is larger than {values['max_file_mb']} MB, the most a link hands over.", 'file_too_large')
+    from erpnext_drive_integrations.file_links import kinds
+    head = kinds.Head(into)
     try:
-        return drive_files.fingerprint(found['space_id'], found['path'], limit, into=into)
+        sha256, size = drive_files.fingerprint(found['space_id'], found['path'], limit, into=head)
+        kinds.remember(sha256, head.bytes)
+        return sha256, size
     except drive_files.TooLarge:
         refuse(f"This file is larger than {values['max_file_mb']} MB, the most a link hands over.", 'file_too_large')
     except drive_files.FileGone:

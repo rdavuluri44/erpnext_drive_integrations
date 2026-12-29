@@ -358,6 +358,8 @@ records, besides those of the signed-in calls: `recipients_needed`, `too_many_re
 | `links_per_person_day` | 50 | 1 to 1000 | admin |
 | `max_file_mb` | 100 | 1 to 2000 | admin |
 | `fetches_per_person_hour` | 120 | 10 to 2000 | admin |
+| `previews_per_person_hour` | 600 | 10 to 10000 | admin |
+| `card_picture_sensitive`, `card_picture_source_mb`, `card_picture_days`, `cards_per_person_hour`, `card_ids_per_person_hour` | see "File cards" in section 7 | | admin |
 | `chat_files_per_person_day` | 200 | 1 to 5000 | admin |
 | `chat_upload_mb` | 25 | 1 to 500 | admin |
 | `part_file_mb` | 1000 | 1 to 10000 | admin |
@@ -769,7 +771,7 @@ It answers `{cards: [..]}`, one for each id, in the order asked. One bad id neve
 | `in_archive` | only in the archive | false |
 | `file_unsafe` | refused by the check: a virus, a program, or a program under another name | false |
 | `not_checked` | the check for viruses is still to come | true |
-| `mail_unavailable`, `chat_unavailable`, `drive_unavailable` | the mail server, the chat server or Drive could not be asked | true |
+| `mailbox_unknown`, `chat_unavailable`, `drive_unavailable` | the mail server, the chat server or Drive could not be asked | true |
 
 **The bytes of a file.** A browser opens `/received-file?id=`. The webmail and the phone app call, with the app's own sign-in:
 
