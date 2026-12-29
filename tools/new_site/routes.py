@@ -119,8 +119,33 @@ for day, status in OLD:
                company=company, status="Open", leave_approver=BOSS)
     frappe.db.set_value("Leave Application", doc.name, "status", status)
     older[status] = doc.name
+center = frappe.db.get_value("Company", company, "cost_center")
+today = frappe.utils.nowdate()
+old_claim = make(doctype="Expense Claim", employee=employees[ASKER], company=company, posting_date=today, approval_status="Draft", payable_account=payable, currency="INR",
+                 exchange_rate=1, cost_center=center, expense_approver=BOSS, expenses=[{"expense_date": today, "expense_type": "Routes travel", "amount": 70, "sanctioned_amount": 70, "cost_center": center}]).name
+tax = frappe.db.get_value("Account", {"company": company, "account_type": "Tax", "is_group": 0}, "name") or expense
+# Money the asker had before, paid out: a claim is set against it.
+advance_account = frappe.db.get_value("Account", {"company": company, "account_name": ["like", "Employee Advance%"], "is_group": 0}, "name")
+if not advance_account:
+    above = frappe.db.get_value("Account", {"company": company, "root_type": "Asset", "account_type": "Receivable", "is_group": 0}, "parent_account")
+    advance_account = make(doctype="Account", account_name="Employee Advances routes", company=company, parent_account=above, account_type="Receivable", account_currency="INR").name
+frappe.db.set_value("Account", advance_account, "account_type", "Receivable")
+cash = frappe.db.get_value("Company", company, "default_cash_account") or frappe.db.get_value("Account", {"company": company, "account_type": "Cash", "is_group": 0}, "name")
+from hrms.overrides.employee_payment_entry import get_payment_entry_for_employee
+def advanced(amount):
+    advance = frappe.get_doc(dict(doctype="Employee Advance", employee=employees[ASKER], company=company, posting_date=today, purpose="Routes", currency="INR", exchange_rate=1,
+                                  advance_amount=amount, advance_account=advance_account))
+    advance.flags.ignore_permissions = True
+    advance.insert(); advance.submit()
+    pay = get_payment_entry_for_employee("Employee Advance", advance.name)
+    pay.update(dict(reference_no="routes", reference_date=today))
+    pay.paid_from = pay.paid_from or cash
+    pay.flags.ignore_permissions = True
+    pay.insert(); pay.submit()
+    return advance.name
+advances = [advanced(200), advanced(500)]
 frappe.db.commit(); frappe.clear_cache()
-print("LOOK" + json.dumps({"company": company, "employees": employees, "shift": shift, "older": older, "payable": payable,
+print("LOOK" + json.dumps({"company": company, "employees": employees, "shift": shift, "older": older, "payable": payable, "old_claim": old_claim, "tax": tax, "advances": advances,
                           "center": frappe.db.get_value("Company", company, "cost_center")}))
 '''
 
@@ -162,7 +187,7 @@ class Trial:
 
     # ---------- asking ----------
 
-    def ask(self, kind, who=ASKER, mode='computer', days=1, **more):
+    def ask(self, kind, who=ASKER, mode='computer', days=1, by=None, **more):
         values, today = {'employee': self.made['employees'][who], 'company': self.made['company']}, str(datetime.date.today())
         if kind == LEAVE:
             values.update(leave_type='Leave Without Pay', posting_date=today, status='Open', **self.next_day(days))
@@ -172,7 +197,7 @@ class Trial:
             values.update(posting_date=today, approval_status='Draft', payable_account=self.made['payable'], currency='INR', exchange_rate=1, cost_center=self.made['center'],
                           expenses=[{'doctype': 'Expense Claim Detail', 'expense_date': today, 'expense_type': 'Routes travel', 'amount': 500, 'sanctioned_amount': 500,
                                      'cost_center': self.made['center']}])
-        desk = self.at[mode][who]
+        desk = self.at[mode][by or who]
         doc = desk.save(new(kind, **{**values, **more}))
         if kind == CLAIM:
             doc = desk.call('frappe.model.workflow.apply_workflow', doc=json.dumps(doc), action='Send for approval')
@@ -240,17 +265,65 @@ class Trial:
         said = self.command('make')
         check('make names what somebody changed, and leaves it', 'Shift Request: LEFT ALONE' in said and 'only on the site' in said, said)
         check('make names another route that is on, and stops for that type', 'Expense Claim: NOT MADE, another route is on: Somebody else' in said, said)
-        self.command('switch_on', SHIFT, fine=False)
-        self.command('switch_on', CLAIM, fine=False)
+        self.command('switch_on', SHIFT, 'yes', fine=False)
+        self.command('switch_on', CLAIM, 'yes', fine=False)
         self.put('for n in ("Somebody else", "Shift Request approval"): frappe.delete_doc("Workflow", n)')
         self.command('make')
         said = self.command('check')
         check('check: numbers, no names', not any(user in said for user in PEOPLE), said)
+        said = self.command('switch_on', LEAVE)
+        check('switch_on without "yes" prints the numbers and changes nothing', 'NOT switched on' in said and 'active employees' in said and not self.is_on(LEAVE), said)
+        self.stopped_half_way()
+        queued = self.sends()
         for kind in STATUS:
-            self.command('switch_on', kind)
+            self.command('switch_on', kind, 'yes')
+            check(f'{kind}: on', self.is_on(kind))
+        check('the switch that works queues its alerts', self.sends() > queued, (queued, self.sends()))
         older = {status: self.stored(LEAVE, name)[:3] for status, name in self.made['older'].items()}
         check('switching on puts older documents right', older == {'Rejected': [0, 'Rejected', 'Rejected'], 'Approved': [0, 'Open', WAITS], 'Open': [0, 'Open', WAITS]}, older)
         check('and tells the approver of what waits', self.alerts(self.made['older']['Open']) == [BOSS])
+        claim = self.made['old_claim']
+        told = self.ask_site(f'frappe.get_all("Notification Record", filters={{"reference_name": {claim!r}, "kind": "inform"}}, fields=["user", "subject"])')
+        check('an open claim from before is a draft: its person is told to send it, and no approver', self.stored(CLAIM, claim)[2] == 'Draft' and self.alerts(claim) == []
+              and [(each['user'], 'Send for approval' in each['subject']) for each in told] == [(ASKER, True)], told)
+
+    def is_on(self, kind):
+        return self.ask_site(f'frappe.db.get_value("Workflow", {kind + " approval"!r}, "is_active")') == 1
+
+    def sends(self):
+        """How many alerts are queued to go out."""
+        return self.run('''
+from frappe.utils.background_jobs import get_queue, get_queue_list
+print("LOOK" + json.dumps(sum(1 for each in get_queue_list() for job in get_queue(each).jobs if "service.deliver" in str(job.kwargs.get("method")))))
+''')
+
+    def stopped_half_way(self):
+        """One document breaks the switch after another's approver was told: all of it goes back, and nothing is sent."""
+        queued = self.sends()
+        said = self.run(f'''
+from frappe.model.workflow import get_workflow_name
+from erpnext_drive_integrations.custom_hr import approval_routes as routes
+real, seen = routes._tell, []
+def tell(doc, workflow):
+    if seen:
+        seen.append(doc.name)
+        raise ValueError("broken on purpose")
+    seen.append(doc.name)
+    told = real(doc, workflow)
+    seen.append(len(told)); seen.append(frappe.db.count("Notification Record", {{"reference_name": doc.name}}))
+    return told
+routes._tell = tell
+try:
+    routes.switch_on("Leave Application", "yes"); wrong = ""
+except Exception as error:
+    wrong = str(error)
+frappe.db.commit()
+print("LOOK" + json.dumps(dict(told=seen[1:3], names=len(seen) == 4 and seen[-1] in wrong, wrong=wrong, on=frappe.db.get_value("Workflow", "Leave Application approval", "is_active"),
+      cached=get_workflow_name("Leave Application"), records=frappe.db.count("Notification Record", {{"reference_name": seen[0]}}))))
+''')
+        self.check('a switch that breaks half way: one approver was told already', said['told'] == [1, 1], said)
+        self.check('it names the document that broke it', said['names'], said)
+        self.check('and all of it goes back: off, no waiting record, and no alert goes out', [said['on'], said['cached'], said['records'], self.sends() - queued] == [0, '', 0, 0], (said, queued))
 
     def each_type(self):
         for kind, boss, part, field in ((LEAVE, BOSS, 'Leave Ledger Entry', 'transaction_name'), (CLAIM, BOSS, 'GL Entry', 'voucher_no'),
@@ -341,6 +414,7 @@ class Trial:
               == ('300.00', '500.00', '300.00', '500.00', '300.00'), (paper['amount'], words, named))
         self.decide(BOSS, CLAIM, claim)
         check('a claim with less granted is booked with that', self.ask_site(f'float(frappe.db.get_value("Expense Claim", {claim!r}, "total_sanctioned_amount"))') == 300)
+        self.taxes_and_advances()
         claim = self.ask(CLAIM)
         doc = boss.load(CLAIM, claim)
         doc['expenses'][0]['amount'] = doc['expenses'][0]['sanctioned_amount'] = 900
@@ -351,6 +425,59 @@ class Trial:
         self.refused('a claim marked "Is Paid" is not approved, and says what to do', lambda: self.decide(BOSS, CLAIM, paid), 'Accounts takes that tick off')
         self.change(HR2, CLAIM, paid, is_paid=0)
         check('without the tick it is approved', self.decide(BOSS, CLAIM, paid)['code'] == 'done')
+
+    def read_claim(self, claim):
+        seen = self.listed(BOSS, claim)
+        paper = self.at['phone'][BOSS].ask('GET', f'/api/method/{NOTE}approval_document', params={'doctype': CLAIM, 'name': claim})['message']
+        facts, words = [(each['label'], each['value']) for each in seen['facts']], {each['label']: each['value'] for each in paper['fields']}
+        self.check('the whole document says the same amounts as the approval', paper['amount'] == seen['amount'] and all(words.get(label) == value for label, value in facts), (facts, words))
+        return seen['amount'], facts
+
+    def booked(self, claim, account):
+        return self.ask_site(f'[float(sum(r.debit for r in rows)) - float(sum(r.credit for r in rows)) for rows in [frappe.get_all("GL Entry", filters={{"voucher_no": {claim!r}, "account": {account!r}, "is_cancelled": 0}}, fields=["debit", "credit"])]][0]')
+
+    def taxes_and_advances(self):
+        check, boss, made = self.check, self.at['computer'][BOSS], self.made
+        line = {'doctype': 'Expense Taxes and Charges', 'account_head': made['tax'], 'description': 'Tax', 'cost_center': made['center']}
+        claim = self.ask(CLAIM, taxes=[{**line, 'rate': 0, 'tax_amount': 50}])
+        read = self.read_claim(claim)
+        check('a claim with a tax: Taxes and To be paid are read, and that amount is signed', read == ('550.00', [('Claimed', '500.00'), ('Granted', '500.00'), ('Taxes', '50.00'), ('To be paid', '550.00')]), read)
+        for field, value in (('tax_amount', 5000), ('rate', 10)):
+            doc = boss.load(CLAIM, claim)
+            doc['taxes'][0][field] = value
+            self.refused(f'the approver changes the {field} of a tax: refused', lambda: boss.save(doc), 'not change what was asked')  # noqa: B023
+        doc = boss.load(CLAIM, claim)
+        doc['taxes'].append({**line, 'rate': 0, 'tax_amount': 5000})
+        self.refused('the approver adds a tax: refused', lambda: boss.save(doc), 'not change what was asked')
+        check('it is approved, and what was signed is what is owed', self.decide(BOSS, CLAIM, claim)['code'] == 'done' and self.booked(claim, made['payable']) == -550, self.booked(claim, made['payable']))
+        # A tax with a rate follows what is granted.
+        claim = self.ask(CLAIM, taxes=[{**line, 'rate': 10}])
+        doc = boss.load(CLAIM, claim)
+        doc['expenses'][0]['sanctioned_amount'] = 300
+        boss.save(doc)
+        read = self.read_claim(claim)
+        check('a tax with a rate follows the granted amount', read == ('330.00', [('Claimed', '500.00'), ('Granted', '300.00'), ('Taxes', '30.00'), ('To be paid', '330.00')]), read)
+        self.decide(BOSS, CLAIM, claim)
+        check('and 330 is owed', self.booked(claim, made['payable']) == -330, self.booked(claim, made['payable']))
+        # Money the person had before.
+        row = lambda name: self.at['computer'][ASKER].call(  # noqa: E731
+            'hrms.hr.doctype.expense_claim.expense_claim.get_advances', advance_id=name, expense_claim=json.dumps(
+                {'doctype': CLAIM, 'employee': made['employees'][ASKER], 'company': made['company'], 'currency': 'INR', 'exchange_rate': 1}))[0]
+        clean = lambda each: {key: value for key, value in each.items() if key not in ('name', 'parent', 'parenttype', 'parentfield', 'idx', 'docstatus')}  # noqa: E731
+        claim = self.ask(CLAIM, advances=[clean(row(made['advances'][0]))])
+        read = self.read_claim(claim)
+        check('a claim with an advance: From advance and To be paid are read, and that amount is signed', read == ('300.00', [('Claimed', '500.00'), ('Granted', '500.00'), ('From advance', '200.00'), ('To be paid', '300.00')]), read)
+        doc = boss.load(CLAIM, claim)
+        doc['advances'][0]['allocated_amount'] = 100
+        self.refused('the approver changes what is taken from the advance: refused', lambda: boss.save(doc), 'not change what was asked')
+        doc = boss.load(CLAIM, claim)
+        doc['advances'] = []
+        self.refused('the approver takes the advance out: refused', lambda: boss.save(doc), 'not change what was asked')
+        check('approved: 300 is owed', self.decide(BOSS, CLAIM, claim)['code'] == 'done' and self.booked(claim, made['payable']) == -300, self.booked(claim, made['payable']))
+        claim = self.ask(CLAIM, advances=[clean(row(made['advances'][1]))])
+        read = self.read_claim(claim)
+        check('an advance covers all of it: 500 from the advance is signed, and nothing is to be paid', read == ('500.00', [('Claimed', '500.00'), ('Granted', '500.00'), ('From advance', '500.00'), ('To be paid', '0.00')]), read)
+        check('and it is approved', self.decide(BOSS, CLAIM, claim)['code'] == 'done' and self.booked(claim, made['payable']) == 0, self.booked(claim, made['payable']))
 
     def nobody_on_record(self):
         check = self.check
@@ -396,9 +523,16 @@ class Trial:
         check('another approver: the alert and the right move with the name', self.alerts(moved) == [OTHER] and LEAD not in rights, (self.alerts(moved), rights))
         version = self.listed(OTHER, moved)['version']
         self.refused('the first approver cannot decide it any more', lambda: self.decide(LEAD, SHIFT, moved, 'Approve', version))
-        self.change(HR, SHIFT, moved, approver=HR)
-        check('an HR Manager enters their own name for somebody else: it is in their list', bool(self.listed(HR, moved)), self.alerts(moved))
-        check('and decides', self.decide(HR, SHIFT, moved)['code'] == 'done')
+        self.refused('an HR Manager does not enter their own name for somebody else', lambda: self.change(HR, SHIFT, moved, approver=HR), 'Another HR Manager does that')
+        self.refused('nor when they ask for somebody', lambda: self.ask(LEAVE, mode='computer', by=HR, leave_approver=HR), 'Another HR Manager does that')
+        self.change(HR2, SHIFT, moved, approver=HR)
+        check('another HR Manager enters it: it is in their list', bool(self.listed(HR, moved)), self.alerts(moved))
+        check('and they decide', self.decide(HR, SHIFT, moved)['code'] == 'done')
+        lacks = self.ask(LEAVE)
+        self.refused('an approver without the role is not entered, and it says who helps', lambda: self.change(HR2, LEAVE, lacks, leave_approver=LEAD), 'Ask an administrator to give them the role')
+        self.put(f'frappe.db.set_value("Employee", {self.made["employees"][LONE]!r}, "leave_approver", LEAD)')
+        self.refused('nor when the record names one', lambda: self.ask(LEAVE, LONE), 'Ask an administrator to give them the role')
+        self.put(f'frappe.db.set_value("Employee", {self.made["employees"][LONE]!r}, "leave_approver", None)')
         home = self.ask(LEAVE, days=2, custom_work_from_home=1)
         self.refused('work from home: HR does not decide', lambda: self.press(HR, LEAVE, home))
         self.refused('work from home without an approver on record is not asked', lambda: self.ask(LEAVE, LONE, custom_work_from_home=1))
@@ -437,6 +571,22 @@ class Trial:
         hr.save(hr.load(LEAVE, leave), 'Cancel')
         check('an approved leave that HR cancels says so', self.stored(LEAVE, leave)[:3] == [2, 'Cancelled', 'Cancelled'], self.stored(LEAVE, leave))
 
+    def changed_route(self):
+        check, name = self.check, self.ask(LEAVE)
+        alert = lambda: self.ask_site('frappe.get_all("System Alert", filters={"alert_key": "custom_hr:approval-route-changed-leave-application"}, pluck="status")')  # noqa: E731
+        condition = self.ask_site('frappe.get_doc("Workflow", "Leave Application approval").transitions[0].condition')
+        self.put('d = frappe.get_doc("Workflow", "Leave Application approval"); d.transitions[0].condition = ""; d.save()')
+        try:
+            check('a route that is on was changed: the administrators are told', [str(each).lower() for each in alert()] == ['open'], alert())
+            for action in ('Approve', 'Reject'):
+                self.refused(f'and {action} is refused', lambda: self.decide(BOSS, LEAVE, name, action), 'somebody changed the approval steps')  # noqa: B023
+            self.refused('also for whom the change would let in', lambda: self.decide(OTHER, LEAVE, name, 'Approve', self.listed(BOSS, name)['version']))
+            check('another request can still be asked, and other types are decided', bool(self.ask(LEAVE)) and self.decide(LEAD, SHIFT, self.ask(SHIFT))['code'] == 'done')
+        finally:
+            self.put(f'd = frappe.get_doc("Workflow", "Leave Application approval"); d.transitions[0].condition = {condition!r}; d.save()')
+        check('put right: the alert closes', 'open' not in [str(each).lower() for each in alert()], alert())
+        check('and it is approved', self.decide(BOSS, LEAVE, name)['code'] == 'done')
+
     def without_the_rules(self):
         """On the server with the routes' rules taken out each of these must go the wrong way."""
         check, name = self.check, self.ask(LEAVE, mode='broken', leave_approver=BOSS)
@@ -445,21 +595,35 @@ class Trial:
         self.change(BOSS, LEAVE, name, mode='broken', to_date=far)
         check('without the rules: the approver changes a date', self.ask_site(f'frappe.db.get_value("Leave Application", {name!r}, "to_date")') == far)
         self.day += datetime.timedelta(days=15)
+        claim = self.ask(CLAIM, taxes=[{'doctype': 'Expense Taxes and Charges', 'account_head': self.made['tax'], 'description': 'Tax', 'cost_center': self.made['center'], 'rate': 0, 'tax_amount': 0}])
+        desk = self.at['broken'][BOSS]
+        doc = desk.load(CLAIM, claim)
+        doc['taxes'][0]['tax_amount'] = 5000
+        desk.save(doc)
+        read = self.read_claim(claim)
+        check('without the rules: the approver raises a tax; whoever approves still reads and signs it', read[0] == '5500.00' and ('To be paid', '5500.00') in read[1], read)
         friend = self.ask(LEAVE, HR2, leave_approver=OTHER, mode='broken')
         check('without the rules: an HR Manager asks with a friend\'s name', self.stored(LEAVE, friend)[3] == OTHER)
 
     def off(self):
-        check, name = self.check, self.ask(LEAVE)
+        check, name, waits, claim = self.check, self.ask(LEAVE), self.ask(SHIFT), self.ask(CLAIM)
+        self.press(ASKER, CLAIM, claim, 'Take back')
         self.command('switch_off', LEAVE)
         check('switched off: the documents stay, nothing waits on a phone', self.stored(LEAVE, name)[:2] == [0, 'Open'] and self.alerts(name) == [], self.stored(LEAVE, name))
         plain = self.ask(LEAVE, leave_approver=BOSS)
         check('switched off: a new leave is as before', self.stored(LEAVE, plain)[:2] == [0, 'Open'] and self.alerts(plain) == [])
-        self.refused('without a route the computer does not say "sent to your phone"', lambda: self.change(BOSS, LEAVE, plain, status='Approved'), 'Approve this on your phone')
+        self.refused('without a route the computer does not say "sent to your phone"', lambda: self.change(BOSS, LEAVE, plain, status='Approved'), 'This needs approval steps, and there are none yet')
         self.worker()
         check('and no panel waits', self.panel(BOSS, LEAVE, plain) == 'none', self.panel(BOSS, LEAVE, plain))
         self.refused('with the old rule it said so', lambda: self.change(BOSS, LEAVE, plain, mode='broken', status='Approved'), 'Sent to your phone')
         for kind in (CLAIM, SHIFT):
             self.command('switch_off', kind)
+        rights = self.ask_site(f'frappe.get_all("DocShare", filters={{"share_name": {waits!r}, "user": LEAD}}, fields=["read", "write", "submit"])')
+        check('switched off: a shift approver has Frappe HR\'s own share again', [(each['read'], each['submit']) for each in rights] == [(1, 1)], rights)
+        lead = self.at['phone'][LEAD]
+        lead.save({**lead.load(SHIFT, waits), 'status': 'Approved'}, 'Submit')
+        check('and submits the shift request that waited', self.stored(SHIFT, waits)[:2] == [1, 'Approved'], self.stored(SHIFT, waits))
+        check('switched off for all three', not any(self.is_on(kind) for kind in STATUS))
 
 
 def tried(check, in_site):
@@ -480,7 +644,7 @@ def tried(check, in_site):
                 except requests.RequestException:
                     time.sleep(1)
         trial.people()
-        for step in (trial.each_type, trial.what_was_asked, trial.nobody_on_record, trial.ones_own, trial.another_approver, trial.taken_back,
+        for step in (trial.each_type, trial.what_was_asked, trial.nobody_on_record, trial.ones_own, trial.another_approver, trial.taken_back, trial.changed_route,
                      trial.without_the_rules, trial.off):
             try:
                 step()

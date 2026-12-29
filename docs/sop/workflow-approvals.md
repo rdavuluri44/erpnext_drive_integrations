@@ -79,7 +79,7 @@ would let them approve their own.
 10. **Amounts and amending from the phone** (P238). The phone shows the amount of every money document type (payments,
     journal entries, purchases, sales, stock entries, expense claims, employee advances). For a money document type
     of your own (a custom petty cash form, for example), add a line in **Notification Service Settings**, "More money
-    document types": `Petty Cash Voucher: total, currency` (the currency field, a link to Currency, may be left out). The approver roles
+    document types": `Petty Cash Voucher: total, currency` (the currency field, a link to Currency, may be left out). A line for Expense Claim is refused: its amount is what people sign for. The approver roles
     must be able to read that field (on the web too): a person who cannot read the amount cannot judge it, and the
     phone does not let them decide. A **mistaken decision is put right** by cancelling the document through its
     workflow and then amending it (the phone's "Amend", or the Desk's): the amended copy is a new draft that goes
@@ -102,17 +102,27 @@ Who: the operator, on the server, with the admin. What they do is in the guide [
    difference, or "NOT MADE, another route is on" with its name. It changes no route that exists.
 2. **`check`**: numbers only. Put right before switching on:
    - people without an approver: set the approver in the Employee record or the Department (without one, an HR Manager decides; work from home cannot be asked);
-   - approvers without the role: give the role the line names in the User record (Leave Approver, Expense Approver; for shift requests Employee);
+   - approvers without the role: give the role the line names in the User record (Leave Approver, Expense Approver; for shift requests Employee). Without it a
+     request that names them is not saved;
    - approvers without a phone key, or whose account is off: they cannot decide; onboard them or name another approver;
    - HR Managers who see only some employees: a User Permission on Employee holds them to those, so they get and decide nothing
      of the others; take it off where HR should help (Employee, "Create User Permission");
    - "to put right": older documents whose state will be set when the route is switched on.
-3. **`switch_on --args '["Leave Application"]'`** (then "Expense Claim", "Shift Request", one at a time): prints the same numbers, switches on, puts the older
-   documents right and alerts the approvers of what already waits.
+3. **`switch_on --args '["Leave Application"]'`** prints the same numbers and stops. **`switch_on --args '["Leave Application", "yes"]'`** switches on, puts the
+   older documents right and alerts the approvers of what already waits (then "Expense Claim", "Shift Request", one at a time). Open claims from before are drafts
+   then: their people are told in the Inbox to press "Send for approval". If one document breaks it, the command names it, everything goes back and nobody is alerted.
 4. Try one of each: ask, approve on the phone, look at the computer.
-5. **The way back: `switch_off --args '["Leave Application"]'`.** The documents stay as they are; Frappe HR's own way holds again.
+5. **The way back: `switch_off --args '["Leave Application"]'`.** The documents stay as they are; Frappe HR's own way holds again, and the approver has
+   Frappe HR's own share of each open document, so a shift approver can submit it.
 
-**An approver left:** an HR Manager opens the waiting request and names another approver. **A claim marked "Is Paid":** the tick comes off first, by
+**The alert "The approval steps of ... were changed":** somebody changed the route in the Workflow page, and nothing of that type is decided until it is right. Run `make`: it
+prints the difference. Change it back in the Workflow page; or `switch_off`, delete the Workflow, `make`, `switch_on`. The alert closes by itself. Find out in the
+Workflow's version history who changed it, and why.
+
+**What HR still can do.** The route decides who approves a request. HR can still edit employee records and the departments' lists of approvers, and can reach the same
+result with other documents (a Shift Assignment, attendance, a journal entry with Accounts' rights). Administrator skips the checks: Frappe exempts it. Use it on the server only.
+
+**An approver left:** an HR Manager opens the waiting request and names another approver, never themselves: another HR Manager enters that name. **A claim marked "Is Paid":** the tick comes off first, by
 somebody who may write the claim (the person after taking it back, HR, or Accounts where the site gives them that right); the payment is made separately.
 
 ## What is recorded, and where

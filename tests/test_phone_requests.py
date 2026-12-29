@@ -161,6 +161,19 @@ class PhoneRequests(gates.Site):
         self.assertEqual(self.press('qr', sid='no-step'), 'phone_only', 'opened, but there is nothing to decide for this person')
         self.assertEqual((self.rows, self.sender.sent), ({}, []))
 
+    def test_without_a_route_the_computer_says_so_and_does_not_point_at_the_phone(self):
+        self.closed = {'PAY-1': ('This document has no approval.', 'no_workflow', None)}
+        said = []
+        with mock.patch.object(presence, 'refuse', side_effect=lambda text, code, *a: said.append((text, code)) or (_ for _ in ()).throw(ValueError)), \
+                mock.patch.object(approvals, '_decided_here', lambda doctype: doctype != 'Team Task'):
+            for doctype, route in (('Payment Entry', None), ('Payment Entry', 'a route'), ('Attendance Request', None), ('Team Task', None), (None, None)):
+                self.sign_in('qr', sid=f's-{doctype}-{route}')
+                with mock.patch.object(approvals, 'workflow_of', lambda doctype: route), self.assertRaises(ValueError):  # noqa: B023
+                    presence.guard('approve', doctype, 'PAY-1' if doctype == 'Payment Entry' else None)
+        honest = ('This needs approval steps, and there are none yet. Ask an administrator.', 'phone_only')
+        phone = ('Approve this on your phone. It cannot be done on this device.', 'phone_only')
+        self.assertEqual(said, [honest, phone, phone, phone, phone])
+
     def test_pages_of_our_own_are_still_sent_to_the_phone(self):
         self.documents[('Attendance Request', 'AR-1')] = self.documents[('Payment Entry', 'PAY-1')]
         self.closed = {'AR-1': ('This document has no approval.', 'no_workflow', None)}

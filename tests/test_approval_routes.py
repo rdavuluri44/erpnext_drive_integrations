@@ -235,15 +235,66 @@ class EverySave(Site):
             self.by('ask@x').refused('approver_fixed', approval_routes.hold, named(sent, 'other@x'))
             self.by('clerk@x').refused('approver_fixed', approval_routes.hold, named(sent, 'other@x'))
             approval_routes.hold(self.by('hr@x') and named(sent, 'other@x'))
-            approval_routes.hold(self.by('hr@x') and named(sent, 'hr@x'))
+            self.by('hr@x').refused('own_name', approval_routes.hold, named(sent, 'hr@x'))
             self.refused('own_document', approval_routes.hold, named(sent, 'ask@x'))
             own = request(doctype, employee='E-HR', owner='hr@x')
             self.refused('approver_fixed', approval_routes.hold, named(own, 'other@x'))
             approval_routes.hold(self.by('hr2@x') and named(own, 'other@x'))
             fresh = Doc(None, **{**own, kind.approver: 'other@x', 'workflow_state': None})
             self.by('hr@x').refused('approver_not_offered', approval_routes.hold, fresh)
+            # Another HR Manager enters it; also not under a second account of theirs, and not on a new request for somebody.
+            if doctype == SHIFT:
+                approval_routes.hold(self.by('hr2@x') and named(sent, 'hr@x'))
+            self.by('hr@x').refused('own_name', approval_routes.hold, Doc(None, **{**request(doctype), kind.approver: 'hr@x', 'workflow_state': None}))
+            with mock.patch.object(approval_routes, '_same_person', lambda one, other: {one, other} == {'other@x', 'hr@x'}):
+                self.refused('own_name', approval_routes.hold, named(sent, 'other@x'))
         draft = request(CLAIM, rules.DRAFT, employee='E-HR', owner='hr@x')
         self.refused('approver_not_offered', approval_routes.hold, later(draft, expense_approver='other@x'))
+
+    def test_an_approver_without_the_role_is_refused_at_the_save(self):
+        sent = request(LEAVE)
+        self.by('hr@x').refused('approver_without_role', approval_routes.hold, later(sent, leave_approver='clerk@x'))
+        self.offered = ['clerk@x']
+        self.by('ask@x').refused('approver_without_role', approval_routes.hold, Doc(None, **{**sent, 'leave_approver': 'clerk@x', 'workflow_state': None}))
+        # The role went while the claim was a draft: said when it is sent, and a draft can still be saved.
+        draft = request(CLAIM, rules.DRAFT, expense_approver='clerk@x')
+        approval_routes.hold(later(draft, remark='x'))
+        self.refused('approver_without_role', approval_routes.hold, later(draft, workflow_state=rules.WAITING))
+
+    def test_a_route_that_somebody_changed_decides_nothing(self):
+        theirs, queued = Row(rules.route(LEAVE), name=rules.KINDS[LEAVE].route, is_active=1), []
+        theirs['transitions'][0]['condition'] = ''
+        before = request(LEAVE)
+        with mock.patch.object(approvals, 'workflow_of', lambda doctype: theirs), \
+                mock.patch.object(fake, 'enqueue', lambda path, **k: queued.append((path, k['doctype'], k['enqueue_after_commit'])), create=True):
+            for state, values in ((rules.APPROVED, dict(status='Approved', docstatus=1)), (rules.REJECTED, dict(status='Rejected'))):
+                self.by('boss@x').refused('route_changed', approval_routes.hold, later(before, workflow_state=state, **values))
+            approval_routes.hold(self.by('ask@x') and later(before, description='x'))   # asking goes on
+            self.assertEqual(queued, [(approval_routes.__name__ + '.tell_changed', LEAVE, False)] * 2, 'apart from the refused request')
+            alerts = []
+            with mock.patch.dict(sys.modules), mock.patch('erpnext_drive_integrations.custom_hr.app_settings.alert', lambda key, *a, **k: alerts.append((key, k['state']))):
+                approval_routes.tell_changed(LEAVE)
+                approval_routes.route_saved(theirs)
+                approval_routes.route_saved(Row(rules.route(LEAVE), name=theirs['name'], is_active=1))
+                approval_routes.route_saved(Row(theirs, is_active=0))
+                approval_routes.route_saved(Row(name='Somebody else', is_active=1))
+        self.assertEqual(alerts, [('approval-route-changed-leave-application', state) for state in ('open', 'open', 'resolved', 'resolved')])
+
+    def test_the_approver_changes_nothing_of_what_is_booked(self):
+        line = Row(expense_type='Travel', amount=500, sanctioned_amount=500, cost_center='C', default_account='Travel')
+        tax, advance = Row(account_head='Tax', rate=0, tax_amount=50, cost_center='C'), Row(employee_advance='A-1', allocated_amount=100, advance_account='Adv', reference_type='Payment Entry', reference_name='P-1')
+        before = request(CLAIM, cost_center='C', expenses=[line], taxes=[tax], advances=[advance])
+        self.by('boss@x')
+        for table, row, changes in (('taxes', tax, ('tax_amount', 'cost_center', 'project', 'account_head', 'rate')),
+                                    ('advances', advance, ('allocated_amount', 'advance_account', 'reference_type', 'reference_name', 'employee_advance')),
+                                    ('expenses', line, ('cost_center', 'default_account', 'project'))):
+            for field in changes:
+                self.refused('only_the_decision', approval_routes.hold, later(before, **{table: [Row(row, **{field: 5000})]}))
+            self.refused('only_the_decision', approval_routes.hold, later(before, **{table: []}))
+        self.refused('only_the_decision', approval_routes.hold, later(before, cost_center='D'))
+        # With a rate the tax follows what is granted; Frappe HR works it out.
+        rated = later(before, taxes=[Row(tax, rate=10, tax_amount=50)])
+        approval_routes.hold(later(rated, expenses=[Row(line, sanctioned_amount=300)], taxes=[Row(tax, rate=10, tax_amount=30)]))
 
     def test_an_import_holds_to_the_same(self):
         fake.flags.in_import = True

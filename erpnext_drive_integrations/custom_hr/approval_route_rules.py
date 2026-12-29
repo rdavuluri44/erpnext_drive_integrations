@@ -36,10 +36,13 @@ KINDS = {kind.doctype: kind for kind in (
     Kind('Expense Claim', 'expense_approver', 'approval_status', 'Draft', 'Expense Approver',
          ('expense_approver', 'expense_approvers'),
          ('employee', 'company', 'department', 'project', 'task', 'posting_date', 'is_paid', 'mode_of_payment', 'currency',
-          'exchange_rate', 'payable_account', 'bank_or_cash_account', 'remark'),
-         # The approver may lower what is granted on a line (`sanctioned_amount`), nothing else.
-         (('expenses', ('expense_date', 'expense_type', 'description', 'amount', 'project')),
-          ('taxes', ('account_head', 'rate', 'description')), ('advances', ('employee_advance',))), draft=True),
+          'exchange_rate', 'payable_account', 'bank_or_cash_account', 'cost_center', 'remark'),
+         # The approver may lower what is granted on a line (`sanctioned_amount`), nothing else: everything that says what is
+         # booked, and where, stays.
+         (('expenses', ('expense_date', 'expense_type', 'description', 'amount', 'project', 'cost_center', 'default_account')),
+          ('taxes', ('account_head', 'rate', 'tax_amount', 'description', 'cost_center', 'project')),
+          ('advances', ('employee_advance', 'allocated_amount', 'advance_account', 'reference_type', 'reference_name', 'exchange_rate'))),
+         draft=True),
     # Frappe HR has no role for a shift approver: the step is open to every employee, and its condition to one.
     Kind('Shift Request', 'approver', 'status', 'Draft', 'Employee', ('shift_request_approver', 'shift_request_approver'),
          ('employee', 'shift_type', 'from_date', 'to_date', 'company')),
@@ -136,12 +139,22 @@ def as_text(value):
         return str(value).strip()
 
 
+# A tax with a rate follows the granted total: Frappe HR works its amount out at every save, whatever was sent.
+WORKED_OUT = {'tax_amount': 'rate'}
+
+
+def _cell(row, column):
+    if column in WORKED_OUT and as_text(row.get(WORKED_OUT[column])):
+        return ''
+    return as_text(row.get(column))
+
+
 def asked(doctype, doc):
     """What was asked, to compare before and after a save by the approver."""
     kind = KINDS[doctype]
     found = {field: as_text(doc.get(field)) for field in kind.header}
     for table, columns in kind.tables:
-        found[table] = [tuple(as_text(row.get(column)) for column in columns) for row in doc.get(table) or []]
+        found[table] = [tuple(_cell(row, column) for column in columns) for row in doc.get(table) or []]
     return found
 
 

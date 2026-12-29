@@ -11,15 +11,20 @@ discussion that led to a decision is not repeated here.
 - **Who decides:** the approver named in the document; nobody named: an HR Manager; work from home: only the approver on record. Never one's own. The
   route holds no rule about who the approver is, so the later page "Who decides what" (P407) only fills in the name.
 - **The approver decides, and changes nothing else of what was asked;** on a claim they may grant less. The right to the document lasts while it waits.
-- **Whoever approves a claim reads "Claimed" and "Granted",** in the total and on every line, and signs for the granted amount, because that is what is
-  booked. If it changes between reading and signing, the decision is refused and shown again. This replaces the claimed amount as a claim's one amount in the app.
+- **Whoever approves a claim reads "Claimed" and "Granted",** in the total and on every line, and "Taxes", "From advance" and "To be paid" where there are any,
+  and signs for the amount to be paid, because that is what is booked as owed. The approver changes no tax, advance, account or cost centre. If it changes between reading and signing, the decision is refused and shown again. This replaces the claimed amount as a claim's one amount in the app.
 - **A claim marked "Is Paid" is refused,** because approving never pays. **The approver of a sent request** is changed only by an HR Manager, never for
-  their own.
+  their own and never with their own name: another HR Manager enters that. Nobody named: the HR Managers decide, as before. An approver without the
+  role is refused when the request is saved.
+- **A route that somebody changed decides nothing** until it is right again, and the administrators are alerted. **Switching on** prints numbers and stops
+  without "yes"; it is all or nothing. **Switching off** gives the approver Frappe HR's own share back.
+- **A document type without a route** says so on a computer, instead of pointing at the phone, which could not open it either.
 - **One alert, to the person who can decide this one document.** Frappe HR's own notices to the approver stay out while the route is on.
 - **For every type with a route:** the computer says "Sent to your phone" only when the phone can open the document and there is a step for this person,
   and stops waiting when the document moved on, whoever decided it.
 - **Alternatives:** Frappe HR's status field without a route (not decided in the app); a page of our own in the app for each type (three times the
-  work, and the app would change); a rule about the approver inside the route (it would have to be rewritten for P407).
+  work, and the app would change); a rule about the approver inside the route (it would have to be rewritten for P407);
+  signing for the granted amount (less than what is booked when a claim has taxes).
 - **Where:** guides `docs/guides/approval-routes.md`, `docs/guides/phone-approvals.md`; SOP `docs/sop/workflow-approvals.md`; code
   `custom_hr/approval_route_rules.py`, `custom_hr/approval_routes.py`, `custom_hr/phone_requests.py`, `notifications/events.py`; register HRMS-13.
 

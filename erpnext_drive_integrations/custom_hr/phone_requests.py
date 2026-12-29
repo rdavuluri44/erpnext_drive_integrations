@@ -83,6 +83,15 @@ def offer(action, doctype, name, device, session=None):
 OWN_PAGES = ('Compensatory Leave Request', 'Attendance Request')
 
 
+def without_route(doctype):
+    """A business document the app cannot decide because its type has no approval route."""
+    from erpnext_drive_integrations.notifications import approvals
+    try:
+        return doctype not in OWN_PAGES and approvals._decided_here(doctype) and not approvals.workflow_of(doctype)
+    except Exception:  # noqa: BLE001 - it only chooses the sentence of a refusal
+        return False
+
+
 def _opens_there(doctype, name, user):
     """Whether the app can open this document for the person to decide it: "Sent to your phone" is said only then. A
     business document needs an approval route and a step this person may take now; our own records have their pages."""

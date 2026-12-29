@@ -15,7 +15,8 @@ Approvers and every app user; the admin allows tablets.
 ## 3. The workflow
 
 1. The person presses Approve on a computer: it shows "Sent to your phone". For a business document this is said only when it has an approval route
-   and a step this person may take now (owner, 29 December 2026); otherwise "Approve this on your phone. It cannot be done on this device."
+   and a step this person may take now (owner, 29 December 2026); otherwise "Approve this on your phone. It cannot be done on this device."; for a type without any route
+   "This needs approval steps, and there are none yet. Ask an administrator."
 2. A push opens exactly that item (or the selected list); fingerprint; the computer updates.
 3. Kill switch: More, "End all other sessions", confirm. Every other session ends, pending requests are cancelled,
    tablets are blocked until the admin allows them, the phone stays signed in, the admin is alerted.

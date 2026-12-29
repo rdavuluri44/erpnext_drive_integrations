@@ -334,8 +334,8 @@ AMOUNTS = {'Payment Entry': ('paid_amount', 'paid_from_account_currency'),
            'Delivery Note': ('grand_total', 'currency'),
            'Quotation': ('grand_total', 'currency'),
            'Stock Entry': ('total_amount', None),
-           # What is granted, not what was claimed: it is what an approval books (P118, 29 December 2026; `BOTH_AMOUNTS`).
-           'Expense Claim': ('total_sanctioned_amount', 'currency'),
+           # What is to be paid, not what was claimed: granted and taxes, less the advances (P118, 29 December 2026; `BOTH_AMOUNTS`).
+           'Expense Claim': ('grand_total', 'currency'),
            'Employee Advance': ('advance_amount', 'currency'),
            # `table.column`: the lines' column summed exactly, shown to the field's decimals, in the currency the
            # column's options give (Material Request has no currency field; its lines' amounts are the company's).
@@ -344,14 +344,21 @@ AMOUNTS = {'Payment Entry': ('paid_amount', 'paid_from_account_currency'),
 # Manufacture and Repack (`StockEntry.set_total_amount`); the value received, consumed value plus added costs, is in
 # `total_incoming_value`. Used whenever the type's field is the built-in `total_amount`, also when an admin's line names
 # it again; an admin's line naming another field stays as written. Disassemble keeps `total_amount` (ERPNext fills it).
+FROM_ADVANCE = 'From advance'
 PURPOSE_AMOUNTS = {('Stock Entry', 'Manufacture'): 'total_incoming_value',
                    ('Stock Entry', 'Repack'): 'total_incoming_value',
                    # Frappe HR sets what is granted to 0 when a claim is rejected.
-                   ('Expense Claim', 'Rejected'): 'total_claimed_amount'}
+                   ('Expense Claim', 'Rejected'): 'total_claimed_amount',
+                   # An advance covers all of it: nothing is left to be paid, and this is what the approval books.
+                   ('Expense Claim', FROM_ADVANCE): 'total_advance_amount'}
 # An approver may grant less than was claimed, so whoever decides reads both, under these words, in the total and on
 # every line: {document type: {field: its word}}. Of the header's, the approval itself carries them too (`facts`).
-BOTH_AMOUNTS = {'Expense Claim': {'total_claimed_amount': 'Claimed', 'total_sanctioned_amount': 'Granted'},
+# Taxes, an advance and what is left to be paid join them where a claim has any (`amounts_shown`).
+BOTH_AMOUNTS = {'Expense Claim': {'total_claimed_amount': 'Claimed', 'total_sanctioned_amount': 'Granted',
+                                  'total_taxes_and_charges': 'Taxes', 'total_advance_amount': 'From advance',
+                                  'grand_total': 'To be paid'},
                 'Expense Claim Detail': {'amount': 'Claimed', 'sanctioned_amount': 'Granted'}}
+EXTRA_AMOUNTS = {'Expense Claim': ('total_taxes_and_charges', 'total_advance_amount')}
 APPROVALS_LIMIT = 100   # items in one answer of `approvals`; `more` says when there are others
 AMOUNT_LINES = 100      # lines an admin may write in `approval_amounts`
 
@@ -389,6 +396,26 @@ def amounts(text=None):
     return found
 
 
+def fixed_lines(text=None):
+    """The types of `BOTH_AMOUNTS` that a line of the admin's names with another field: their amount is the one people sign
+    for, so no line changes it. Refused on save; one stored before counts for nothing (`with_fixed`)."""
+    fixed = {doctype.lower(): doctype for doctype in BOTH_AMOUNTS}
+    return sorted({fixed[name.lower()] for name, entry in amounts(text).items()
+                   if name.lower() in fixed and entry != AMOUNTS.get(fixed[name.lower()])})
+
+
+def with_fixed(table):
+    return {**table, **{doctype: AMOUNTS[doctype] for doctype in BOTH_AMOUNTS if doctype in AMOUNTS}}
+
+
+def amounts_shown(doctype, value_of):
+    """The header's amounts of `BOTH_AMOUNTS` this document shows: those that are always there; taxes and an advance when they
+    are not 0; and what is to be paid when either is there."""
+    extra = [field for field in EXTRA_AMOUNTS.get(doctype, ()) if not is_zero(value_of(field) or 0)]
+    always = [field for field in BOTH_AMOUNTS.get(doctype) or () if field not in (*EXTRA_AMOUNTS.get(doctype, ()), AMOUNTS[doctype][0])]
+    return always + extra + ([AMOUNTS[doctype][0]] if extra else [])
+
+
 def _fieldname(name):
     return name.isascii() and name.isidentifier() and name == name.lower()
 
@@ -419,8 +446,12 @@ def amount_field(doctype, table=None):
 
 
 def purpose_of(doc):
-    """What `PURPOSE_AMOUNTS` goes by: a claim's decision, a stock entry's purpose."""
-    return doc.get('approval_status' if doc.get('doctype') == 'Expense Claim' else 'purpose')
+    """What `PURPOSE_AMOUNTS` goes by: a claim's decision, or that an advance covers all of it; a stock entry's purpose."""
+    if doc.get('doctype') != 'Expense Claim':
+        return doc.get('purpose')
+    if doc.get('approval_status') != 'Rejected' and is_zero(doc.get('grand_total') or 0) and not is_zero(doc.get('total_advance_amount') or 0):
+        return FROM_ADVANCE
+    return doc.get('approval_status')
 
 
 def purpose_field(doctype, field, purpose):

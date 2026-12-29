@@ -185,7 +185,7 @@ def amount_table():
     """The amount field of every money document type (P238): the defaults with the admin's lines. A stored line that
     cannot be read is logged and the defaults apply: a setting never stops the approvals."""
     try:
-        return rules.amounts(_setting('approval_amounts'))
+        return rules.with_fixed(rules.amounts(_setting('approval_amounts')))
     except rules.RuleError as error:
         frappe.log_error(f'Approval amounts ignored: {error}', 'Notification Service Settings')
         return rules.amounts()
@@ -321,10 +321,10 @@ def _waiting(doctype, name):
 
 
 def _both_amounts(doc):
-    """What was claimed and what is granted, for a type where they may differ (`rules.BOTH_AMOUNTS`), shaped as the fields
-    of the whole document. One the person may not read is left out."""
+    """What was claimed and what is granted, for a type where they may differ, and what else is booked (`rules.amounts_shown`),
+    shaped as the fields of the whole document. One the person may not read is left out."""
     found = []
-    for name in rules.BOTH_AMOUNTS.get(doc.doctype) or ():
+    for name in rules.amounts_shown(doc.doctype, doc.get) if doc.doctype in rules.BOTH_AMOUNTS else ():
         field = doc.meta.get_field(name)
         if field and _may_read_field(doc, name):
             found.append({**_column(field, doc.doctype), 'value': rules.amount_text(doc.get(name) or 0, doc.precision(name)),
@@ -657,8 +657,9 @@ def document(doctype, name):
     if money and amount is None:
         # As `approval`: no amount, so no header total reading 0 either (the page never shows "0.00" for it).
         fields = [item for item in fields if not (item['type'] == 'Currency' and rules.is_zero(item['value']))]
-    built_in = rules.amount_field(doc.doctype)[0]
-    if rules.purpose_field(doc.doctype, built_in, rules.purpose_of(doc)) != built_in:
+    built_in, purpose = rules.amount_field(doc.doctype)[0], rules.purpose_of(doc)
+    fields = [item for item in fields if not (item['field'] in rules.EXTRA_AMOUNTS.get(doc.doctype, ()) and rules.is_zero(item['value']))]
+    if purpose != rules.FROM_ADVANCE and rules.purpose_field(doc.doctype, built_in, purpose) != built_in:
         # ERPNext's own total left empty for this purpose (Manufacture, Repack: `rules.PURPOSE_AMOUNTS`): its "0.00"
         # is never shown as if it were the amount (owner's agent, 16 December 2026).
         fields = [item for item in fields if not (item['field'] == built_in and rules.is_zero(item['value']))]
@@ -832,6 +833,8 @@ def check_settings(settings):
     amend list is such a type, can be submitted, and is not a payment (`rules.amend_doctypes`). The defaults are not checked (an app may not be installed)."""
     try:
         table = rules.amounts(settings.get('approval_amounts'))
+        for doctype in rules.fixed_lines(settings.get('approval_amounts')):
+            frappe.throw(_('The amount of {0} is fixed, because it is what people sign for. Take its line out.').format(doctype))
         amendable = rules.amend_doctypes(settings.get('approval_amend_doctypes'))
     except rules.RuleError as error:
         frappe.throw(str(error))

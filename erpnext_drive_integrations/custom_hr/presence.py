@@ -194,6 +194,8 @@ def require_phone(action, doctype=None, name=None, amount=None):
     if phone_requests.offer(action, doctype, name, request_device(), _session_mark()):
         phone_requests.name_document(doctype, name)  # the Desk's panel asks about this document
         refuse(_('Sent to your phone. Open it there and confirm with your fingerprint.'), phone_requests.SENT)
+    if doctype and phone_requests.without_route(doctype):   # the phone could not open it either
+        refuse(_('This needs approval steps, and there are none yet. Ask an administrator.'), rules.PHONE_ONLY)
     refuse(_(rules.PHONE_ONLY_TEXT[action]) + ' ' + _('It cannot be done on this device.'), rules.PHONE_ONLY)
 
 

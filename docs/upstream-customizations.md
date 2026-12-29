@@ -1775,10 +1775,11 @@ Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.
   approver; `share_doc_with_approver` sharing to read and submit, and
   taking the share of the approver before away with the rights of whoever saves (only a System Manager has them on a share, so an HR
   Manager could not enter another approver; while the route is on we take it away first); Department Approver's tables `leave_approvers`, `expense_approvers`, `shift_request_approver`;
-  `is_paid` on the claim; `total_claimed_amount`, `total_sanctioned_amount` and the lines' `amount`, `sanctioned_amount`, with 0 granted on a rejected claim.
+  `is_paid` on the claim; `total_claimed_amount`, `total_sanctioned_amount` and the lines' `amount`, `sanctioned_amount`, with 0 granted on a rejected claim;
+  `grand_total` as granted and `total_taxes_and_charges` less `total_advance_amount`, and as the amount booked as owed; a tax with a `rate` worked out at every save.
 - **Relies on, in Frappe:** `validate_workflow` checking a step on every save; a workflow state's `update_field` and `update_value`; a condition's safe
   names; `frappe.share.add_docshare`; saving a Workflow fills the state of older documents by their status (switching on then puts them right).
-- **Made against:** Frappe v16.63.1, HRMS v16.60.2.
+- **Made against:** Frappe v16.63.1, HRMS v16.60.2. Switching off calls HRMS's `share_doc_with_approver` again.
 - **Upgrade:** **re-check** (the "New site" workflow tries every step on a real site). **Quiet** if HRMS renames its two notices: the approver is told twice.
 - **Tests:** `tests/test_approval_routes.py`, `tools/new_site/routes.py`.
 

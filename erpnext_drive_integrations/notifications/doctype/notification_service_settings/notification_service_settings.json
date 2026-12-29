@@ -204,7 +204,7 @@
    "fieldname": "approval_amounts",
    "fieldtype": "Small Text",
    "label": "More money document types",
-   "description": "One line per document type: \"Document Type: amount_field, currency_field\" (the currency field, a link to Currency, may be left out: the company's currency then). Adds a type or changes its fields; the built-in types (payments, journal entries, purchases, sales, stock entries, expense claims, employee advances) need no line. \"Document Type: -\" marks a type that carries no money (by default Task, Leave Application, Shift Request, Attendance Request, Appraisal); never a built-in money type or a payment. Any other type with a Currency field is money, and the phone does not decide it until its amount can be read (one field named grand_total, base_grand_total, total, paid_amount or amount), so name its amount field here. Checked on save."
+   "description": "One line per document type: \"Document Type: amount_field, currency_field\" (the currency field, a link to Currency, may be left out: the company's currency then). Adds a type or changes its fields; the built-in types (payments, journal entries, purchases, sales, stock entries, expense claims, employee advances) need no line, and an Expense Claim's cannot be changed: it is what people sign for. \"Document Type: -\" marks a type that carries no money (by default Task, Leave Application, Shift Request, Attendance Request, Appraisal); never a built-in money type or a payment. Any other type with a Currency field is money, and the phone does not decide it until its amount can be read (one field named grand_total, base_grand_total, total, paid_amount or amount), so name its amount field here. Checked on save."
   },
   {
    "fieldname": "column_approvals",

@@ -9,7 +9,7 @@ A person asks for leave (also work from home), a shift, or their expenses back. 
 ## 2. Setting it up from scratch
 
 SOP [approvals under a workflow](../sop/workflow-approvals.md), "The three routes made for you": make, check, put the people right, switch on one type at a
-time. Nothing is ticked by hand. There are no settings.
+time. Nothing is ticked by hand. There are no settings: `switch_on` prints numbers and changes nothing until it is called with "yes".
 
 ## 3. The workflow
 
@@ -27,7 +27,13 @@ time. Nothing is ticked by hand. There are no settings.
 | The approver left, or the account is off | An HR Manager names another approver; the alert goes to that one |
 | The person changes the request before it is decided | The approver must open it again: the decision is on what they saw |
 | The leave has no balance left | Frappe HR refuses the approval and says why; it stays waiting |
-| Less is granted than claimed | The approver lowers the sanctioned amounts on the computer, then approves on the phone, which says **Claimed** and **Granted**, in the total and on every line. The fingerprint is for the granted amount |
+| Less is granted than claimed | The approver lowers the sanctioned amounts on the computer, then approves on the phone, which says **Claimed** and **Granted**, in the total and on every line |
+| The claim has taxes, or an advance is taken off | The phone also says **Taxes**, **From advance** and **To be paid**. The fingerprint is for the amount to be paid; where an advance covers all of it, for what is taken from the advance |
+| Less is granted than the advance on the claim | Frappe HR refuses it. HR or Accounts lowers what is taken from the advance first, or the approver rejects |
+| An HR Manager wants to decide somebody's request themselves | Another HR Manager enters their name |
+| The approver lacks the role of approver | The request is not saved, and it says that an administrator gives the role |
+| Somebody changes the approval steps in the Workflow page | Nothing of that type is decided until they are right again, and the administrators are alerted |
+| A claim was open before the route was switched on | It is a draft now. Its person gets a line in the Inbox: press "Send for approval" |
 | An amount changes after the approver read it | The decision is refused and the claim is shown again |
 | Nothing at all is to be granted | The approver rejects; a claim with 0 granted cannot be approved |
 
@@ -39,11 +45,21 @@ time. Nothing is ticked by hand. There are no settings.
 | Nobody approves their own request: not the employee it is for, and not who made it | owner, 1 December 2026 |
 | Work from home: only the approver on record, never HR | owner, 17 December 2026 (#391) |
 | The approver decides and changes nothing else of what was asked. On a claim they may grant less | owner, 29 December 2026 |
-| Whoever approves a claim reads both amounts, and signs for the granted one | 29 December 2026 |
+| Whoever approves a claim reads what was claimed and granted, the taxes and the advance if there are any, and signs for the amount to be paid: that is what is booked as owed | 29 December 2026; replaces, the same day, signing for the granted amount |
+| The approver changes no tax, no advance, no account, no cost centre | 29 December 2026 |
+| An HR Manager does not enter their own name as approver on somebody else's request; another HR Manager does. Where nobody is named, the HR Managers decide as before | 29 December 2026 |
+| A route that somebody changed decides nothing | 29 December 2026 |
 | Once sent, only an HR Manager changes the approver; for the HR Manager's own request, another HR Manager | owner, 29 December 2026 |
 | A claim marked "Is Paid" is not approved: approving never pays | owner, 29 December 2026 |
 | Rejected stays unsubmitted | P238 |
 | The same rules hold on a computer, on the phone, from a list, through the API and in an import | owner, 29 December 2026 |
+
+**What the route does not close.** It decides who approves a request, not who may work in the system:
+
+- HR can edit employee records and the departments' lists of approvers, and so who is named on the next request.
+- The user Administrator is exempt from Frappe's own checks. It is for the operator on the server, not for daily work.
+- HR can reach the same result with other documents, as before: a Shift Assignment, an attendance record, a leave allocation, or, with Accounts' rights, a
+  journal entry. Those are in their own version history.
 
 ## 5. In the code
 
@@ -59,6 +75,9 @@ time. Nothing is ticked by hand. There are no settings.
 |:--|:--|
 | `only_the_decision` | the approver changed something of what was asked |
 | `approver_fixed` | somebody else than an HR Manager changed the approver, or the person, of a sent request |
+| `own_name` | an HR Manager entered their own name on somebody else's request |
+| `approver_without_role` | the approver named lacks the role that decides this type |
+| `route_changed` | the stored route differs from the one in the file (`differences`) |
 | `approver_not_offered` | the person named somebody who is not one of their approvers |
 | `own_document` | the approver would be the person |
 | `claim_is_paid` | the claim is marked "Is Paid" |
@@ -66,8 +85,11 @@ time. Nothing is ticked by hand. There are no settings.
 | `not_through_workflow` | decided beside the route (Submit, the status field) |
 
 - Tests: `tests/test_approval_routes.py`; on a real site with made-up people `tools/new_site/routes.py` (workflow "New site").
-- **Both amounts:** `rules.BOTH_AMOUNTS` and `AMOUNTS` (`notifications/rules.py`): `amount` is the granted total; `approval` and `approvals` carry `facts` (Claimed,
-  Granted); `approval_document` names both so in the header and on the lines. The decision carries the `version` that was shown, and any change gives another one (`changed`).
+- **The amounts:** `rules.BOTH_AMOUNTS` and `AMOUNTS` (`notifications/rules.py`): `amount` is `grand_total`, the amount to be paid, which the fingerprint question
+  shows (`total_advance_amount` when an advance covers all of it); `approval` and `approvals` carry `facts` (Claimed, Granted; Taxes, From advance and To be paid where
+  there are any, `amounts_shown`); the setting "More money document types" cannot change it (`fixed_lines`). `approval_document` names them so in the header and on the lines. The decision carries the `version` that was shown, and any change gives another one (`changed`).
+- **A changed route:** `route_saved` (on every save of a Workflow) opens and closes the alert `approval-route-changed-<type>`; `_hold_route` refuses.
+- **Switching:** `_whole`: all or nothing, the caches are emptied after the commit and after a rollback, and alerts leave only with the commit.
 - **Limits:** the computer's form shows both amounts under Frappe HR's own names ("Amount", "Sanctioned Amount"); nothing is decided there. A new department approver needs the role of approver (`check` counts who lacks it).
   Several requests approved at once in a list go one by one, as before.
 
