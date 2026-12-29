@@ -92,6 +92,8 @@ function toDeskPage(msg) {
 function connect() {
   port = chrome.runtime.connectNative('in.unformat.thinclient_consent');
   port.onMessage.addListener((msg) => {
+    // P198 (29 December 2026): the last copy's clock, and Get help's start, which clears it (offline.js)
+    if (msg && typeof tcOffline === 'object' && tcOffline.fromHost(msg)) return;
     if (msg && msg.type === 'web-token') {   // P219: the answer to a Desk page's request, not for the screen
       const waiting = tokenWaiters.splice(0);
       waiting.forEach((reply) => reply(typeof msg.token === 'string' && msg.token ? {token: msg.token} : null));
@@ -746,3 +748,6 @@ function ctrlWordsMessage(msg, sender, reply) {
   }
   return false;
 }
+
+// P198 (29 December 2026): the last copy without a connection, the same as the Windows client's (offline.js).
+if (typeof importScripts === 'function') importScripts('offline.js');

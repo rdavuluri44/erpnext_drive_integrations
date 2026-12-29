@@ -4,6 +4,25 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Thin clients: the last copy without a connection, as in the Windows client (P198; owner, 29 December 2026)
+
+- **Decided** (owner, 29 December 2026: "whatever is done at one place, also changes in the other. make it this way
+  always"): the Windows client's last copy (the entry "The Windows client's first version" and "A sealed offline copy on
+  the PC (24 December 2026). Now memory only", on its branch) on the thin client too, with the same three agreed texts,
+  the same limits (the person's own decisions and tasks, no pay or amounts, at most 50 of each, at most 12 hours,
+  `offline_hours` 0 to 12) and the same clearing; also cleared, after the review of 29 December 2026, when the Desk's
+  page names another person or nobody, when Get help begins, and with the browser at every start (a lock another person
+  met ends only by a restart). Counted on CLOCK_BOOTTIME, sleep included, which nobody can set.
+- **Why:** the same behaviour in both clients; a copy that nobody can read once the person has gone.
+- **How:** the Desk's page hands the lines to the consent extension (`can` "offline-1229"), which keeps them in its
+  worker and in `chrome.storage.session` (memory only), never in a file; a cover over the Desk 5 seconds after its
+  address stopped answering; our own page for a Desk tab whose load failed.
+- **Open:** a PC that runs desks swaps to an encrypted file on `TC_DESKS` (key in memory only, a new one at every
+  start), so a desk's memory can reach that disk; a thin client alone has no swap.
+- **Where:** guide [thin clients](guides/thin-clients.md), "The last copy without a connection";
+  `integrations/thinclient/rootfs/usr/share/thinclient/consent-extension/offline.js`, `desk-offline.js`;
+  `tests/test_thinclient_offline_copy.py`.
+
 ### Thin clients: the Desk's colour themes on our own parts (P198; owner, 28 December 2026)
 
 - **Decided** (owner, 28 December 2026: "i asked other session to give coloured themes to wc.

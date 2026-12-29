@@ -826,6 +826,10 @@ def leave_out_defaults(out):
     # (and before P222, which refuse names they do not know) still take the file.
     if out.get('settings_safety_minutes') == tcsettings.DEFAULTS['settings_safety_minutes']:
         del out['settings_safety_minutes']
+    # P198 (29 December 2026): the last copy's hours only when not the default, so images built before it still take
+    # the file.
+    if out.get('offline_hours') == tcsettings.DEFAULTS['offline_hours']:
+        del out['offline_hours']
     # The Web app (P219, 10 December 2026): only the keys that are not at their defaults, and no group at all while
     # every key holds its default (no sites: the Web app is off), so images built before it still take the file.
     if 'web' in out:

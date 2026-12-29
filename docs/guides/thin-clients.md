@@ -6819,3 +6819,55 @@ the Desk as words and no page sees them. A Desk page that does not say so gets t
   quickly after Alt+Space show in the Desk's command box, in order, within the 4 seconds).
 
 **Setup checklist.** Nothing to set: no setting (the numbers above are constants of the key handling).
+
+## The last copy without a connection (P198; owner, 29 December 2026)
+
+The Windows client's "last copy" (its guide, [the Windows client](desktop-client.md), "The last copy", and its CONTRACT
+section 5) on the thin client too, with the same texts, limits and clearing. The owner, 29 December 2026: "whatever is
+done at one place, also changes in the other. make it this way always."
+
+**Workflow.**
+
+| Situation | Text shown | What the person can do next |
+|:--|:--|:--|
+| The Desk was open, then its address does not answer for 5 seconds, no copy | "No connection. Trying again by itself." | read, wait |
+| The same, with a copy of decisions | "No connection. This is the last copy. Deciding needs a connection." and the decisions | read, wait |
+| The same, with a copy of tasks | "No connection. This is the last copy. Changing a task needs a connection." and the tasks | read, wait |
+| The connection is back | the cover goes; the Desk is as it was (a Desk tab whose own load failed goes back to the Desk) | work |
+| A start without a network | the start page, as before: "Waiting for the network" (no copy: it never outlives the browser) | wait |
+
+The texts are the Windows client's, agreed by the owner with its screen table on 24 December 2026 ("go"). The cover
+lies over the whole Desk window; nothing under it can be clicked or typed into. The Web window is not covered: its
+outside websites do not work without a connection, as in the Windows client.
+
+**Logic.**
+
+| Rule | Who decided, when, why |
+|:--|:--|
+| Kept: the person's own Inbox decisions and own tasks as last read, without pay or amounts (the server chooses the lines); at most 50 of each, 200 characters a text. | Owner, 24 December 2026 (the Windows client); the thin client the same, 29 December 2026. |
+| In memory only: the consent extension's worker and `chrome.storage.session` (Chromium keeps it in memory, never on disk); never `chrome.storage.local`, `TC_DATA` or any file. | As the Windows client ("Now memory only", 24 December 2026). |
+| At most `offline_hours` (12), counted from its reading on the PC's clock since its start, sleep included (CLOCK_BOOTTIME), which nobody can set. Without that clock nothing is kept or shown. | As the Windows client; the clock, review of 29 December 2026. |
+| Cleared at the sign-out (the Desk's tab leaves its address or goes to `/login`, also when the server ended the session), when the Desk's page names another person or nobody (Guest), when a helper begins to see the screen (Get help), and with the browser: every kiosk or PC start, a session's idle end, Personal, a lock that another person met (its only way out is a restart). | As the Windows client; Get help, Guest and the lock, review of 29 December 2026. |
+| "No connection" 5 seconds after the Desk's address stopped answering, once the Desk was open. Tested every 15 s while a tab shows the Desk, every 2 s from a failed test, a failed load or the browser's "offline" event. | As the Windows client (5 seconds); the tests, 29 December 2026. |
+
+**Code.**
+- The Desk (`public/team_tasks/inbox.js`, the Windows client's branch) asks `home?offline=1` and posts
+  `{source: 'desk', type: 'keep-offline', inbox, tasks}` on its own window when `thinclientInfo.can` has
+  `offline-1229`; two empty lists clear the copy.
+- `consent-extension/desk-offline.js` (the Desk's own page, top frame) hands it to the background with the page's user
+  (`#ph-tc-data`), tells the user at each load, and draws the cover (a modal dialog in a closed shadow root, put back if a
+  page script removes it); `offline-view.js` holds the texts and draws the lines as text only; `offline.html` and
+  `offline-page.js` are our page for a Desk tab whose own load failed (allowed in the Desk window's `URLAllowlist`,
+  `tcsettings.OFFLINE_PAGE`).
+- `consent-extension/offline.js` (loaded by `background.js`): the checks of the lines, the copy, its clock and its
+  clearing, the tests of the Desk's address (a HEAD of `/api/method/ping`, no cookies) and when the cover shows.
+- `thinclient-consent-host`: `can` has `offline-1229`; `uptime` answers the milliseconds since the start (CLOCK_BOOTTIME);
+  the clearings go to the link log (`offline-copy-cleared-...`).
+- Setting: `offline_hours`, default 12, 0 to 12 (0 = none), the company's administrator in the signed settings; left out
+  of the file at its default. Numbers (constants of `offline.js`): 5 s before the cover, tests every 2 s and every 15 s,
+  4 s for one test, the copy's age looked at every minute.
+- Memory and the disk: a thin client alone has no swap (live-boot without `swap`, nothing calls `swapon`). A PC that
+  runs desks has zram first and then a swap file on `TC_DESKS` (`host.swap_gb`, 32), encrypted with a new random key at
+  every start (`tchost.swap_commands`), so a desk's memory can reach that disk, unreadable after power-off.
+
+**Setup checklist.** Nothing to set (the default is 12 hours). Tests: `tests/test_thinclient_offline_copy.py`.

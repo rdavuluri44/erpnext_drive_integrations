@@ -81,6 +81,10 @@ DEFAULTS = {
     # the private network) fetches at its start, at once on a nudge, and then every this many minutes. Older images do
     # not know it and keep settings_interval_minutes. Left out of the signed file at its default.
     'settings_safety_minutes': 60,
+    # P198 (29 December 2026, the same as the Windows client's offline_hours): how long the last copy of the person's own
+    # Inbox decisions and tasks may be read without a connection, counted since it was read, sleep included; 0 = none.
+    # In memory only (the consent extension's offline.js); gone with the browser at a restart and at the sign-out.
+    'offline_hours': 12,
     # The first screen at every start (owner, 7 December 2026): the logo comes together from small square tiles, then
     # the Desk opens. The logo is not in the image: it is published next to this file (logo.svg or logo.png) and this
     # file carries its SHA-256, so it is changed like any other setting. '' = the logo built into the image (ours).
@@ -365,6 +369,7 @@ LIMITS = {
     'web.save_seconds': (10, 300), 'web.handover_mb': (32, 1024), 'web.memory_max_mb': (400, 3000),
     'web.ports': (1, 10), 'web.port': (1, 65535), 'web.media_sites': (0, 100),
     'web.upload_sites': (0, 100), 'web.download_sites': (0, 100), 'settings_safety_minutes': (5, 240),
+    'offline_hours': (0, 12),
     'personal.memory_max_mb': (400, 4000), 'personal.session_mb': (256, 4096), 'personal.ports': (1, 10),
     'personal.extension_sources': (0, 10), 'personal.offer_wait_seconds': (0, 60),
     'power.screen_off_minutes': (0, 120), 'power.poweroff_minutes': (0, 1440),
@@ -458,6 +463,7 @@ HOSTNAME_PREFIX = re.compile(r'^[a-z][a-z0-9-]{0,30}$')
 UNSAFE = set(' "\'\\<>`$')
 # The consent extension's fixed identity (its public key is in the extension's manifest).
 CONSENT_EXTENSION_ID = 'oeamfjpiepmaannnpmndjggndklooipa'
+OFFLINE_PAGE = 'chrome-extension://' + CONSENT_EXTENSION_ID + '/offline.html'   # P198, 29 December 2026
 CONSENT_EXTENSION_DIR = '/usr/share/thinclient/consent-extension'
 # P219: the Web app. Its browser runs as the user tcweb in its own sandbox, which sees WEB_ETC in place of the kiosk's
 # policy folder; its pages and its extension are in the image.
@@ -682,6 +688,7 @@ def check(raw, ignored=None):
     _int(errors, 'support.report_minutes', s['support']['report_minutes'], 'report_minutes')
     _int(errors, 'settings_interval_minutes', s['settings_interval_minutes'])
     _int(errors, 'settings_safety_minutes', s['settings_safety_minutes'])     # P374
+    _int(errors, 'offline_hours', s['offline_hours'])     # P198, the last copy (29 December 2026)
     ss = s['start_screen']
     if ss['logo'] not in ('',) + LOGO_NAMES:
         errors.append('start_screen.logo: "", "logo.svg" or "logo.png"')
@@ -1075,6 +1082,8 @@ def chromium_policy(s, wifi=False, consent=True):
     # an address on a private network unless a policy allows that page. Our own sites are allowed; nothing else is.
     local_network = [('https://' if is_ip(h) else 'https://[*.]') + h for h in allow]
     allow.append('file://' + PAGES_DIR)          # the start page (logo, then the Desk; or why it waits)
+    if consent:
+        allow.append(OFFLINE_PAGE)               # P198: the last copy, for a Desk tab whose load failed (offline.js)
     if wifi:
         allow.append('http://127.0.0.1:8766')   # the start-up Wi-Fi page (thinclient-wifi)
     allow.append('http://127.0.0.1:8767')       # the administrator-approval page (thinclient-tailnet)
@@ -1483,9 +1492,12 @@ def files(s, build=None):
             + ';\n', 'kiosk'),
         # The kiosk extension sends a page the thin client may not open (the website a sign-out ends on, an outside
         # link) back to the Desk, which shows the sign-in page when nobody is signed in (owner, 7 December 2026).
-        # P198: and opens a link to one of our own sites (own_hosts) in the running Desk.
+        # P198: and opens a link to one of our own sites (own_hosts) in the running Desk; and keeps the last copy for
+        # at most offline_hours (29 December 2026).
         CONSENT_EXTENSION_DIR.lstrip('/') + '/desk.json': (json.dumps({'desk': desk_start_url(s['desk_url']),
-                                                                       'own_hosts': own_hosts(s)}) + '\n', 'kiosk'),
+                                                                       'own_hosts': own_hosts(s),
+                                                                       'offline_hours': s['offline_hours']}) + '\n',
+                                                           'kiosk'),
         # P218: the desktop's boot menu (thinclient-stick menu writes it into TC_DATA/grubenv); P313: a stick's start
         # screen too (stick_seconds, on its start line as tc_keywait=).
         'etc/thinclient/boot-menu.json': (json.dumps(s['boot_menu'], indent=2) + '\n', 'bootmenu'),

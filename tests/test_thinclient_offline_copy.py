@@ -1,0 +1,437 @@
+"""The last copy without a connection on the thin client (P198; owner, 29 December 2026: "whatever is done at one place,
+also changes in the other. make it this way always"): the Windows client's "last copy" (its CONTRACT section 5) with the
+same texts, limits and clearing. The consent host's clock and its "can" word, the setting, the policy and the files are
+run for real; the extension's scripts run in node (on GitHub; skipped where node is missing) with Chromium's API faked
+and a clock the test moves. Written with AI assistance (Claude)."""
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+MODULE = ROOT / 'integrations/thinclient'
+RFS = MODULE / 'rootfs'
+LIB = RFS / 'usr/local/lib/thinclient'
+EXTENSION = RFS / 'usr/share/thinclient/consent-extension'
+sys.path.insert(0, str(MODULE))
+sys.path.insert(0, str(LIB))
+os.environ.setdefault('TC_WEB_NEVER', str(ROOT / 'tests/fixtures/thinclient_web_never.json'))
+import tcsettings  # noqa: E402
+import thinclient as tc  # noqa: E402
+
+# The Windows client's agreed texts (its pages/offline.html; screen table agreed 24 December 2026), word for word.
+TEXTS = {'none': 'No connection. Trying again by itself.',
+         'inbox': 'No connection. This is the last copy. Deciding needs a connection.',
+         'tasks': 'No connection. This is the last copy. Changing a task needs a connection.'}
+HOUR = 3600000
+
+
+def load_host():
+    path = RFS / 'usr/local/sbin/thinclient-consent-host'
+    loader = importlib.machinery.SourceFileLoader('thinclient_consent_host_offline', str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+class Host(unittest.TestCase):
+    host = load_host()
+
+    def test_uptime_is_the_clock_since_the_start_with_sleep(self):
+        self.assertEqual(self.host.uptime_answer(lambda: 1234.5678), {'type': 'uptime', 'ms': 1234567})
+        for bad in (lambda: -1, lambda: True, lambda: 'x', lambda: float('nan'), lambda: 2 ** 41):
+            self.assertEqual(self.host.uptime_answer(bad), {'type': 'uptime', 'ms': None})
+
+        def fails():
+            raise OSError('no such clock')
+        self.assertEqual(self.host.uptime_answer(fails), {'type': 'uptime', 'ms': None})
+        if hasattr(__import__('time'), 'CLOCK_BOOTTIME'):
+            ms = self.host.uptime_answer()['ms']
+            self.assertIsInstance(ms, int)
+            self.assertGreaterEqual(ms, 0)
+        source = (RFS / 'usr/local/sbin/thinclient-consent-host').read_text(encoding='utf-8')
+        self.assertIn('time.CLOCK_BOOTTIME', source, 'never the wall clock, which can be set')
+        self.assertRegex(source, r"msg\.get\('type'\) == 'uptime':.*\n\s+write_native\(out, uptime_answer\(\), lock\)")
+
+    def test_the_desk_is_told_it_may_hand_over_the_copy(self):
+        can = self.host.tc_info('boot=live')['can']
+        self.assertIn('offline-1229', can)
+        self.assertLessEqual(len(can), 16, 'the extension passes at most 16 words')
+        self.assertTrue(all(re.fullmatch(r'[a-z0-9-]{1,32}', c) for c in can))
+
+    def test_each_clearing_has_a_log_line_without_a_host(self):
+        source = (EXTENSION / 'offline.js').read_text(encoding='utf-8')
+        whys = ('left', 'other-person', 'nobody', 'support', 'old', 'no-clock')
+        for why in whys:
+            self.assertIn(f"'{why}'", source)
+            line = self.host.link_line({'type': 'log', 'event': 'offline-copy-cleared-' + why, 'host': ''})
+            self.assertTrue(line and line.startswith('link: the last copy was cleared: '), why)
+
+
+class Settings(unittest.TestCase):
+    def test_offline_hours_default_and_range(self):
+        self.assertEqual(tcsettings.DEFAULTS['offline_hours'], 12)
+        for good in (0, 1, 12):
+            self.assertEqual(tcsettings.check({'offline_hours': good})['offline_hours'], good)
+        for bad in (-1, 13, True, 1.5, '12', None):
+            with self.assertRaises(Exception, msg=repr(bad)):
+                tcsettings.check({'offline_hours': bad})
+
+    def test_desk_json_carries_the_hours(self):
+        s = tcsettings.check({'desk_url': 'https://desk.example.com/', 'offline_hours': 3})
+        desk = json.loads(tcsettings.files(s)['usr/share/thinclient/consent-extension/desk.json'][0])
+        self.assertEqual(desk['offline_hours'], 3)
+        desk = json.loads(tcsettings.files(tcsettings.check({}))['usr/share/thinclient/consent-extension/desk.json'][0])
+        self.assertEqual(desk, {'desk': '', 'own_hosts': [], 'offline_hours': 12})
+
+    def test_our_page_is_allowed_in_the_desk_window_only_with_the_extension(self):
+        s = tcsettings.check({'desk_url': 'https://desk.example.com/'})
+        page = 'chrome-extension://' + tcsettings.CONSENT_EXTENSION_ID + '/offline.html'
+        self.assertEqual(tcsettings.OFFLINE_PAGE, page)
+        self.assertIn(page, tcsettings.chromium_policy(s)['URLAllowlist'])
+        self.assertNotIn(page, tcsettings.chromium_policy(s, consent=False)['URLAllowlist'])
+        self.assertNotIn('chrome-extension://' + tcsettings.CONSENT_EXTENSION_ID,
+                         tcsettings.chromium_policy(s)['URLAllowlist'], 'only that one page, not the whole extension')
+
+    def test_left_out_of_the_signed_file_at_its_default(self):
+        self.assertNotIn('offline_hours', tc.leave_out_defaults(tcsettings.check({})))
+        self.assertEqual(tc.leave_out_defaults(tcsettings.check({'offline_hours': 6}))['offline_hours'], 6)
+
+    def test_the_readme_lists_the_setting(self):
+        readme = (MODULE / 'README.md').read_text(encoding='utf-8')
+        self.assertRegex(readme, r'\| `offline_hours` \| `12` \| 0 to 12')
+
+
+class Files(unittest.TestCase):
+    def test_the_agreed_texts_word_for_word(self):
+        view = (EXTENSION / 'offline-view.js').read_text(encoding='utf-8')
+        for key, words in TEXTS.items():
+            self.assertIn(f"{key}: '{words}'", view)
+        # No screen text anywhere else in our new files: the page's title is the Windows client's page's
+        for name in ('offline.js', 'desk-offline.js', 'offline-page.js'):
+            source = (EXTENSION / name).read_text(encoding='utf-8')
+            for words in TEXTS.values():
+                self.assertNotIn(words, source, name)
+        self.assertIn('<title>No connection</title>', (EXTENSION / 'offline.html').read_text(encoding='utf-8'))
+
+    def test_memory_only(self):
+        for path in EXTENSION.glob('*.js'):
+            source = '\n'.join(line for line in path.read_text(encoding='utf-8').splitlines()
+                                if not line.strip().startswith('//'))
+            for word in ('storage.local', 'storage.sync', 'indexedDB', 'localStorage', 'caches.open'):
+                self.assertNotIn(word, source, f'{path.name}: {word}')
+        self.assertIn('chrome.storage.session', (EXTENSION / 'offline.js').read_text(encoding='utf-8'))
+
+    def test_the_manifest_and_the_background(self):
+        manifest = json.loads((EXTENSION / 'manifest.json').read_text(encoding='utf-8'))
+        self.assertIn('storage', manifest['permissions'])
+        self.assertNotIn('unlimitedStorage', manifest['permissions'])
+        entry = [c for c in manifest['content_scripts'] if 'desk-offline.js' in c['js']]
+        self.assertEqual(len(entry), 1)
+        self.assertEqual(entry[0]['js'], ['offline-view.js', 'desk-offline.js'])
+        self.assertFalse(entry[0]['all_frames'])
+        self.assertNotIn('web_accessible_resources', manifest, 'our page is opened by the extension, never by a site')
+        background = (EXTENSION / 'background.js').read_text(encoding='utf-8')
+        self.assertTrue(background.rstrip().endswith("if (typeof importScripts === 'function') importScripts('offline.js');"))
+        self.assertIn("if (msg && typeof tcOffline === 'object' && tcOffline.fromHost(msg)) return;", background)
+        page = (EXTENSION / 'offline.html').read_text(encoding='utf-8')
+        self.assertIn('<script src="offline-view.js"></script>\n<script src="offline-page.js"></script>', page)
+
+    def test_the_guide_and_the_decision_log(self):
+        guide = (ROOT / 'docs/guides/thin-clients.md').read_text(encoding='utf-8')
+        self.assertIn('## The last copy without a connection (P198; owner, 29 December 2026)', guide)
+        for words in TEXTS.values():
+            self.assertIn(f'"{words}"', guide)
+        self.assertIn('### Thin clients: the last copy without a connection, as in the Windows client',
+                      (ROOT / 'docs/decisions.md').read_text(encoding='utf-8'))
+
+
+# ---------- the extension's scripts, in node ----------
+
+HARNESS = r"""
+const fs = require('fs'), vm = require('vm');
+const [script, stepsJson, deskJson, storedJson] = process.argv.slice(1);
+const DESK = 'https://desk.example.com/?thinclient=1', ORIGIN = 'https://desk.example.com';
+const PAGE = 'chrome-extension://ext/offline.html';
+const S = {T: 1000, BOOT: 50000000, NET: true, CLOCK: true};
+const timers = []; let tid = 0;
+const listeners = {commit: [], error: [], removed: [], msg: []};
+const out = {native: [], covers: [], runtime: [], updates: [], probes: [], notes: {}, storage: []};
+const stored = JSON.parse(storedJson);
+const tabs = {1: {id: 1, url: DESK}, 5: {id: 5, url: ORIGIN + '/printview', openerTabId: 1}};
+const settle = async () => { for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r)); };
+const ctx = {
+  console, URL, Promise, JSON, Object, Array, Number, Set, Map, Math, Error, TypeError, AbortController,
+  performance: {now: () => S.T},
+  setTimeout: (fn, ms) => { timers.push({at: S.T + ms, fn, every: 0, id: ++tid}); return tid; },
+  setInterval: (fn, ms) => { timers.push({at: S.T + ms, fn, every: ms, id: ++tid}); return tid; },
+  clearTimeout: (id) => { const i = timers.findIndex((t) => t.id === id); if (i >= 0) timers.splice(i, 1); },
+  clearInterval: (id) => { const i = timers.findIndex((t) => t.id === id); if (i >= 0) timers.splice(i, 1); },
+  fetch: (url, opts) => {
+    if (url === 'chrome-extension://ext/desk.json') return Promise.resolve({json: () => Promise.resolve(JSON.parse(deskJson))});
+    out.probes.push([url, opts.method, opts.mode, opts.credentials, opts.cache]);
+    return S.NET ? Promise.resolve({type: 'opaque'}) : Promise.reject(new TypeError('Failed to fetch'));
+  },
+  desk: DESK, deskOrigin: ORIGIN, deskReady: Promise.resolve(),
+  port: {postMessage: (m) => { out.native.push(m.type === 'log' ? m.event : m.type);
+    if (m.type === 'uptime' && S.CLOCK) Promise.resolve().then(() => ctx.__off.fromHost({type: 'uptime', ms: S.BOOT})); }},
+  chrome: {
+    runtime: {id: 'ext', lastError: undefined, getURL: (x) => 'chrome-extension://ext/' + x,
+              onMessage: {addListener: (f) => listeners.msg.push(f)},
+              sendMessage: (m, cb) => { out.runtime.push(m); if (cb) cb(); }},
+    storage: {session: {
+      set: (o) => { out.storage.push('set'); Object.assign(stored, JSON.parse(JSON.stringify(o))); return Promise.resolve(); },
+      remove: (k) => { out.storage.push('remove'); delete stored[k]; return Promise.resolve(); },
+      get: (k) => Promise.resolve(k in stored ? {[k]: stored[k]} : {})},
+      get local() { throw new Error('storage.local used'); }},
+    tabs: {get: (id, cb) => cb(tabs[id]), update: (id, p, cb) => { out.updates.push([id, p.url]); if (cb) cb(); },
+           sendMessage: (id, m, o, cb) => { out.covers.push([id, m]); if (cb) cb(); },
+           query: (q, cb) => cb(Object.values(tabs)), onRemoved: {addListener: (f) => listeners.removed.push(f)}},
+    webNavigation: {onCommitted: {addListener: (f) => listeners.commit.push(f)},
+                    onErrorOccurred: {addListener: (f) => listeners.error.push(f)}},
+  },
+};
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(script, 'utf-8') + '\n;globalThis.__off = tcOffline;', ctx);
+const off = ctx.__off;
+async function advance(ms) {
+  const end = S.T + ms;
+  for (;;) {
+    timers.sort((a, b) => a.at - b.at);
+    const t = timers[0];
+    if (!t || t.at > end) break;
+    S.T = t.at;
+    if (t.every) t.at += t.every; else timers.shift();
+    t.fn();
+    await settle();
+  }
+  S.T = end;
+  await settle();
+}
+const SENDER = {id: 'ext', tab: {id: 1}, origin: ORIGIN, url: DESK, frameId: 0};
+async function page(m, s = {}) {
+  const replies = [];
+  for (const f of listeners.msg) f(m, Object.assign({}, SENDER, s), (r) => replies.push(r));
+  await settle();
+  return replies[0];
+}
+const commit = async (tabId, url) => { listeners.commit.forEach((f) => f({tabId, frameId: 0, url})); await settle(); };
+const fail = async (tabId, url, error) => { listeners.error.forEach((f) => f({tabId, frameId: 0, url, error})); await settle(); };
+const keep = (inbox, tasks, user = 'a@example.com', s = {}) => page({type: 'offline-keep', inbox, tasks, user}, s);
+const copy = () => stored['tc-offline-copy'] || null;
+const hello = () => page({type: 'offline-hello'});
+const cover = () => { const c = out.covers.filter((x) => x[1].type === 'offline-cover').pop(); return c ? c[1] : null; };
+const note = (k, v) => { out.notes[k] = JSON.parse(JSON.stringify(v === undefined ? null : v)); };
+const H = {S, off, advance, page, commit, fail, keep, copy, hello, cover, note, settle, DESK, ORIGIN, PAGE, HOUR: 3600000};
+(async () => {
+  await settle();
+  for (const s of JSON.parse(stepsJson)) {
+    await new (Object.getPrototypeOf(async () => {}).constructor)(...Object.keys(H), s)(...Object.values(H));
+    await settle();
+  }
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+LINE = "[{title: 'Leave request', detail: 'Two days'}]"
+TASK = "[{title: 'Check the drawings'}]"
+
+
+@unittest.skipUnless(shutil.which('node'), 'needs node')
+class Background(unittest.TestCase):
+    def run_steps(self, *steps, desk=None, stored=None):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'run.js'
+            path.write_text(HARNESS, encoding='utf-8')
+            done = subprocess.run(['node', str(path), str(EXTENSION / 'offline.js'), json.dumps(list(steps)),
+                                   json.dumps(desk if desk is not None else {'desk': '', 'offline_hours': 12}),
+                                   json.dumps(stored or {})], capture_output=True, text=True, encoding='utf-8', timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout.strip().splitlines()[-1])
+
+    def notes(self, *steps, **kw):
+        return self.run_steps(*steps, **kw)['notes']
+
+    def test_kept_with_the_person_and_the_clock_since_the_start(self):
+        n = self.notes('await commit(1, DESK)', f'await keep({LINE}, {TASK})', "note('copy', copy())")
+        self.assertEqual(n['copy'], {'inbox': [{'title': 'Leave request', 'detail': 'Two days'}],
+                                     'tasks': [{'title': 'Check the drawings', 'detail': ''}],
+                                     'user': 'a@example.com', 'at': 50000000})
+
+    def test_only_the_desks_top_frame_and_only_good_lines(self):
+        refused = [f"await keep({LINE}, [], 'a@example.com', {{frameId: 2}})",
+                   f"await keep({LINE}, [], 'a@example.com', {{origin: 'https://files.example.com', url: 'https://files.example.com/'}})",
+                   f"await keep({LINE}, [], 'a@example.com', {{origin: 'https://desk.example.com.evil.example', url: 'https://desk.example.com.evil.example/'}})",
+                   f"await keep({LINE}, [], 'a@example.com', {{id: 'another'}})",
+                   "await keep(Array.from({length: 51}, () => ({title: 'a'})), [])",
+                   "await keep([{title: 'x'.repeat(201)}], [])",
+                   "await keep([{title: 'a', detail: 'x'.repeat(201)}], [])",
+                   "await keep([{detail: 'no title'}], [])",
+                   "await keep([{title: 'a', detail: 5}], [])",
+                   "await keep('nonsense', [])",
+                   "await keep([null], [])"]
+        for step in refused:
+            self.assertIsNone(self.notes('await commit(1, DESK)', step, "note('copy', copy())")['copy'], step)
+        n = self.notes('await commit(1, DESK)', "await keep(Array.from({length: 50}, () => ({title: '\u20ac'.repeat(200)})), [])",
+                       "note('n', copy().inbox.length)")
+        self.assertEqual(n['n'], 50)
+
+    def test_two_empty_lists_and_nobody_keep_nothing(self):
+        for step in ('await keep([], [])', f"await keep({LINE}, [], '')", f"await keep({LINE}, [], 'Guest')",
+                     f"await keep({LINE}, [], 5)"):
+            n = self.notes('await commit(1, DESK)', f'await keep({LINE}, [])', step, "note('copy', copy())")
+            self.assertIsNone(n['copy'], step)
+
+    def test_twelve_hours_with_sleep_and_a_clock_nobody_sets(self):
+        kept = ['await commit(1, DESK)', f'await keep({LINE}, [])']
+        self.assertIsNotNone(self.notes(*kept, 'S.BOOT += 12 * HOUR - 1', 'await advance(65000)', "note('c', copy())")['c'])
+        self.assertIsNone(self.notes(*kept, 'S.BOOT += 12 * HOUR', 'await advance(65000)', "note('c', copy())")['c'])
+        self.assertIsNone(self.notes(*kept, 'S.BOOT -= 1', 'await advance(65000)', "note('c', copy())")['c'], 'went back')
+        self.assertIsNone(self.notes(*kept, 'S.CLOCK = false', 'await advance(65000)', "note('c', copy())")['c'],
+                          'no clock: cleared')
+        self.assertIsNone(self.notes('await commit(1, DESK)', 'S.CLOCK = false', f'await keep({LINE}, [])',
+                                     'await advance(4000)', "note('c', copy())")['c'], 'no clock: nothing kept')
+        out = self.run_steps(*kept, 'S.BOOT += 3 * HOUR', 'await advance(65000)', "note('c', copy())",
+                             desk={'desk': '', 'offline_hours': 3})
+        self.assertIsNone(out['notes']['c'])
+        self.assertIn('offline-copy-cleared-old', out['native'])
+        for hours in (0, 13, 'x'):
+            self.assertIsNone(self.notes(*kept, "note('c', copy())", desk={'desk': '', 'offline_hours': hours})['c'], hours)
+        self.assertIsNotNone(self.notes(*kept, "note('c', copy())", desk={'desk': ''})['c'], 'an older desk.json: 12')
+
+    def test_cleared_at_the_sign_out_and_when_the_server_ends_the_session(self):
+        kept = ['await commit(1, DESK)', f'await keep({LINE}, [])']
+        for url in ('https://signin.example.com/if/flow/x/', 'https://desk.example.com/login', 'https://desk.example.com/login/x',
+                    'https://www.example.org/'):
+            self.assertIsNone(self.notes(*kept, f'await commit(1, {json.dumps(url)})', "note('c', copy())")['c'], url)
+        for url in ('https://desk.example.com/?thinclient=1#open:/desk/todo', 'chrome-extension://ext/offline.html',
+                    'chrome-error://chromewebdata/'):
+            self.assertIsNotNone(self.notes(*kept, f'await commit(1, {json.dumps(url)})', "note('c', copy())")['c'], url)
+        n = self.notes(*kept, "await commit(5, 'https://desk.example.com/printview')", "await commit(5, 'https://www.example.org/')",
+                       "note('c', copy())")
+        self.assertIsNotNone(n['c'], 'a window the Desk opened is not the Desk')
+
+    def test_cleared_for_another_person_nobody_and_get_help(self):
+        kept = ['await commit(1, DESK)', f'await keep({LINE}, [])']
+        self.assertIsNotNone(self.notes(*kept, "await page({type: 'offline-user', user: 'a@example.com'})",
+                                        "note('c', copy())")['c'])
+        for user in ('b@example.com', '', 'Guest'):
+            self.assertIsNone(self.notes(*kept, f"await page({{type: 'offline-user', user: {json.dumps(user)}}})",
+                                         "note('c', copy())")['c'], user)
+        n = self.notes(*kept, "note('mine', off.fromHost({type: 'active', who: 'h'}))", "note('c', copy())",
+                       "note('uptime', off.fromHost({type: 'uptime', ms: 5}))")
+        self.assertEqual((n['mine'], n['c'], n['uptime']), (False, None, True), 'the strip still shows; the copy goes')
+
+    def test_the_cover_five_seconds_after_the_desk_stopped_answering(self):
+        out = self.run_steps('await commit(1, DESK)', f'await keep({LINE}, {TASK})', 'S.NET = false',
+                             "await page({type: 'offline-hint'})", 'await advance(4000)', "note('at4', cover() && cover().on)",
+                             'await advance(1200)', "note('at5', cover())", 'S.NET = true', 'await advance(2000)',
+                             "note('back', cover().on)", "note('hello', await hello())")
+        n = out['notes']
+        self.assertFalse(n['at4'])
+        self.assertEqual(n['at5'], {'type': 'offline-cover', 'origin': 'https://desk.example.com', 'on': True,
+                                    'items': {'inbox': [{'title': 'Leave request', 'detail': 'Two days'}],
+                                              'tasks': [{'title': 'Check the drawings', 'detail': ''}]}})
+        self.assertFalse(n['back'])
+        self.assertEqual(n['hello']['on'], False)
+        self.assertEqual(out['probes'][0], ['https://desk.example.com/api/method/ping', 'HEAD', 'no-cors', 'omit', 'no-store'])
+        self.assertEqual({c[0] for c in out['covers']}, {1}, "the Desk's own tab only")
+
+    def test_the_steady_test_finds_it_without_a_hint(self):
+        out = self.run_steps('await commit(1, DESK)', 'S.NET = false', 'await advance(15000)', "note('first', cover())",
+                             'await advance(5100)', "note('on', cover())")
+        self.assertIsNone(out['notes']['first'])
+        self.assertEqual(out['notes']['on'], {'type': 'offline-cover', 'origin': 'https://desk.example.com', 'on': True,
+                                              'items': {'inbox': [], 'tasks': []}})
+        quiet = self.run_steps('S.NET = false', 'await advance(60000)', "note('c', cover())")
+        self.assertEqual((quiet['probes'], quiet['notes']['c']), ([], None), 'no Desk was open: nothing tested or shown')
+
+    def test_a_failed_load_of_the_desk_shows_our_page_and_goes_back(self):
+        out = self.run_steps('await commit(1, DESK)', f'await keep({LINE}, [])', 'S.NET = false',
+                             "await fail(1, DESK, 'net::ERR_INTERNET_DISCONNECTED')",
+                             "note('page', await page({type: 'offline-page-hello'}, {url: PAGE, origin: 'chrome-extension://ext'}))",
+                             "note('desk asks', await page({type: 'offline-page-hello'}))",
+                             'S.NET = true', 'await advance(2000)')
+        self.assertEqual(out['updates'], [[1, 'chrome-extension://ext/offline.html'], [1, 'https://desk.example.com/?thinclient=1']])
+        self.assertEqual(out['notes']['page'], {'items': {'inbox': [{'title': 'Leave request', 'detail': 'Two days'}], 'tasks': []}})
+        self.assertIsNone(out['notes']['desk asks'])
+        for step in ("await fail(1, DESK, 'net::ERR_BLOCKED_BY_ADMINISTRATOR')", "await fail(1, DESK, 'net::ERR_CERT_DATE_INVALID')",
+                     "await fail(7, DESK, 'net::ERR_INTERNET_DISCONNECTED')",
+                     "await fail(1, 'https://www.example.org/', 'net::ERR_INTERNET_DISCONNECTED')"):
+            self.assertEqual(self.run_steps('await commit(1, DESK)', step)['updates'], [], step)
+
+    def test_the_copy_outlives_the_worker_in_session_memory_only(self):
+        copy = {'inbox': [{'title': 'a', 'detail': ''}], 'tasks': [], 'user': 'a@example.com', 'at': 49000000}
+        n = self.notes("note('h', await hello())", stored={'tc-offline-copy': copy})
+        self.assertEqual(n['h'], {'on': False, 'items': {'inbox': [{'title': 'a', 'detail': ''}], 'tasks': []}})
+        for bad in ({**copy, 'user': ''}, {**copy, 'at': 'x'}, {**copy, 'inbox': 'x'}, 'x'):
+            self.assertEqual(self.notes("note('h', await hello())", stored={'tc-offline-copy': bad})['h']['items'],
+                             {'inbox': [], 'tasks': []}, bad)
+        self.assertIsNone(self.notes("await commit(1, DESK)", "note('h', await hello())",
+                                     "note('o', await page({type: 'offline-hello'}, {frameId: 1}))")['o'])
+
+
+DOM = r"""
+const fs = require('fs'), vm = require('vm');
+const [script, itemsJson] = process.argv.slice(1);
+class El {
+  constructor(tag) { this.tag = tag; this.children = []; this.attrs = {}; this.textContent = ''; }
+  append(...c) { this.children.push(...c); }
+  replaceChildren(...c) { this.children = [...c]; }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+}
+const dump = (e) => ({tag: e.tag, text: e.textContent, attrs: e.attrs, children: e.children.map(dump)});
+const ctx = {document: {createElement: (t) => new El(t)}, Object, Array, JSON};
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(script, 'utf-8') + '\n;globalThis.__v = tcOfflineView;', ctx);
+const root = new El('main');
+ctx.__v.fill(root, JSON.parse(itemsJson));
+console.log(JSON.stringify(dump(root)));
+"""
+
+
+@unittest.skipUnless(shutil.which('node'), 'needs node')
+class View(unittest.TestCase):
+    def fill(self, items):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'run.js'
+            path.write_text(DOM, encoding='utf-8')
+            done = subprocess.run(['node', str(path), str(EXTENSION / 'offline-view.js'), json.dumps(items)],
+                                  capture_output=True, text=True, encoding='utf-8', timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)
+
+    def texts(self, node):
+        return [node['text']] if node['tag'] == 'p' else [t for c in node['children'] for t in self.texts(c)]
+
+    def test_no_copy_one_text(self):
+        for items in ({'inbox': [], 'tasks': []}, None, {'inbox': [{'title': ''}]}, 'x'):
+            root = self.fill(items)
+            self.assertEqual(self.texts(root), [TEXTS['none']])
+            self.assertEqual(root['children'][0]['attrs'], {'role': 'status'})
+
+    def test_each_list_under_its_own_text(self):
+        both = self.fill({'inbox': [{'title': 'Leave', 'detail': 'Two days'}], 'tasks': [{'title': 'Drawings', 'detail': ''}]})
+        self.assertEqual(self.texts(both), [TEXTS['inbox'], TEXTS['tasks']])
+        self.assertEqual(self.texts(self.fill({'inbox': [], 'tasks': [{'title': 'Drawings'}]})), [TEXTS['tasks']])
+        line = both['children'][0]['children'][1]['children'][0]
+        self.assertEqual([c['text'] for c in line['children']], ['Leave', 'Two days'])
+        self.assertEqual(len(both['children'][1]['children'][1]['children'][0]['children']), 1, 'no empty detail')
+
+    def test_lines_are_cleaned_and_cut(self):
+        root = self.fill({'inbox': [{'title': 'a\u202eb\nc' + 'x' * 300, 'detail': '\u0007d'}], 'tasks': []})
+        line = root['children'][0]['children'][1]['children'][0]
+        self.assertEqual(line['children'][0]['text'], ('a b c' + 'x' * 300)[:200])
+        self.assertEqual(line['children'][1]['text'], 'd')
+
+
+if __name__ == '__main__':
+    unittest.main()
