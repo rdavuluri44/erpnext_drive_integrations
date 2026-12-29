@@ -886,14 +886,14 @@ class Calls(CallsBase):
         for n, off in enumerate((-7200, 90), 1):      # a PC two hours behind, and one ahead
             began = self.now
             self.event(self.ticket('personal', f'{n:032x}')['ticket'], 'start', self.now + off)
-            self.assertNotEqual(self.row(f'{n:032x}')['started_at'], api._dt(began), 'the record has the start as the PC tells it')
+            self.assertEqual(self.row(f'{n:032x}')['started'], min(began, began + off), 'the record has the earlier start that the PC tells')
             self.now += 60
             again = self.ticket('personal', f'{n:032x}')
             self.assertEqual(rules.read_ticket(api._key(), again['ticket'], self.now, 24)['t'], began)
             for got in (again['policy'], self.event(again['ticket'], 'beat', self.now + off)['policy']):
                 self.assertEqual(got['ends_at'] - got['now'], 240, off)
             self.event(again['ticket'], 'end', self.now + off, 'short-session')
-            self.now += 3 * 3600
+            self.now += 31 * 60
 
     def test_restricted_hours_and_short_sessions_end_to_end(self):
         FRAPPE.single.update(restricted_hours=[hours('Site', 'Head office', '09:00', '17:00')], short_sessions=0)
