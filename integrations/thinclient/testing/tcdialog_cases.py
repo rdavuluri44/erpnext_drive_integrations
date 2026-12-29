@@ -897,12 +897,28 @@ def broken(r, names):
 
 def prepare(r):
     """The file to pick in each browser's own home (each has its own mount namespace), the stand-in Desk and two
-    sites, the recorder."""
+    sites, the recorder. Returns False when the stand-in Desk does not answer: every case would only stop at "the
+    Desk page not loaded" (the first live run, 29 December 2026)."""
+    # tcend_try's push carries tcb.py but not the throwaway certificate its HTTPS stand-in needs (tcbrowser.py pushes
+    # its own): without it the stand-in stops at once. Made inside the PC, in this start's memory only (/run), once;
+    # the browsers take it under the test's --ignore-certificate-errors
+    print(r.sh('cd /run/tc-test && { [ -s cert.pem ] && [ -s key.pem ] || openssl req -x509 -newkey rsa:2048 -nodes '
+               '-days 2 -subj /CN=tc-test -keyout key.pem -out cert.pem >/dev/null 2>&1; }; chmod 600 key.pem; '
+               'ls cert.pem key.pem', 120))
     print(r.sh('python3 /run/tc-test/tcb.py setup 2', 300))
     time.sleep(8)
     print(r.pc('serve'))
     print(r.pc('record'))
     r.files()
+    got = r.sh("for i in 1 2 3 4 5 6 7 8 9 10; do python3 -c \"import ssl,urllib.request as u; "
+               f"d=u.urlopen('https://desk.{DESK}.example/',context=ssl._create_unverified_context(),timeout=10)"
+               ".read(); print('desk answers, ph-top', b'ph-top' in d)\" 2>/dev/null && break; "
+               "echo 'no answer yet'; sleep 2; done")
+    print(got.strip())
+    if 'desk answers, ph-top True' not in got:
+        print('PREPARE: the stand-in Desk does not answer; the cases cannot run (systemctl status tc-test-sites)')
+        return False
+    return True
 
 
 def main(argv):
@@ -921,8 +937,7 @@ def main(argv):
         return 0
     r = Run(tclib.load_config(a.config), os.path.abspath(a.work), old=a.old)
     if a.cmd == 'prepare':
-        prepare(r)
-        return 0
+        return 0 if prepare(r) else 1
     if a.cmd == 'broken':
         return broken(r, a.cases)
     if a.cmd != 'run':
