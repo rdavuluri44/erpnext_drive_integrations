@@ -60,6 +60,7 @@ a page there and a guide disagree, the guide holds.
 | [Documents](documents-dms.md) | The document system and the document worker |
 | [Mail](mail.md) | The mail server, webmail and mail from the business system |
 | [Files in mails](files-in-mail.md) | The mail server takes files out of arriving mails, puts links in and can refuse attached files (P17) |
+| [Mail between colleagues](mail-between-colleagues.md) | A new mail only to our own people: allowed, with a warning, or refused in favour of Chat (P17: built, off, nothing released) |
 | [File requests](file-requests.md) | A file link in mail: the sender is asked to upload the file to us instead (P397) |
 | [Chat](chat.md) | Chat, its rooms and its alerts |
 | [Outside communication](outside-communication.md) | The Telegram bot for outsiders (P178: first part built, not deployed) |

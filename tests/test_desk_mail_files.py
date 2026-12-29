@@ -22,14 +22,14 @@ import vm from 'node:vm';
 const [desk, picker] = process.argv.slice(2), MAIL = 'https://mail.example.com', real = setTimeout;
 const quick = (work, ms) => real(work, Math.min(ms, 5));
 
-function page(answer) {
+function page(answer, chat) {
   const heard = [], got = [], frame = { contentWindow: { postMessage: (m, origin) => got.push([m, origin]) } }, asked = [];
   const window = {};
   const fetch = async (url, init = {}) => { asked.push([url, init]); if (init.signal?.aborted) throw Error('stopped'); return answer(url, init); };
   vm.runInNewContext(fs.readFileSync(desk, 'utf8'), { window, fetch, addEventListener: (_, l) => heard.push(l), File, FormData, URLSearchParams, AbortController, crypto, setTimeout: quick, setInterval, clearInterval, clearTimeout,
     Object, Uint8Array, Int32Array, DataView, Map, Promise, Error });
   let origin = MAIL;
-  window.deskMailFiles.attach({ mail: MAIL, frame: () => frame, origin: () => origin, csrf: () => 'token' });
+  window.deskMailFiles.attach({ mail: MAIL, frame: () => frame, origin: () => origin, csrf: () => 'token', chat });
   const say = (data, more = {}) => heard[0]({ source: frame.contentWindow, origin: MAIL, data: { source: 'cloud-session', type: 'mail-files', id: 'q1', ...data }, ...more });
   return { window, say, got, asked, away: () => { origin = 'https://other.example'; } };
 }
@@ -78,6 +78,18 @@ const json = (body, ok = true) => ({ ok, json: async () => body, headers: new He
   const [, init] = p.asked[0];
   assert.deepEqual(JSON.parse(init.body), { files: ['f'], from: 'a@b', message_id: 'm', request_id: 'x' });
   assert.deepEqual([init.method, init.headers['X-Frappe-CSRF-Token']], ['POST', 'token']);
+}
+{ // P17: the question about a mail to colleagues, and the letter that goes to Chat instead
+  const letters = [], p = page(() => json({ message: { verdict: 'refused', message: 'm', chat_name: 'priya.k' } }), (m) => letters.push(m) > 0);
+  await p.say({ call: 'check_inside', args: { from: 'a@b', to: ['c@b'], cc: [], bcc: [], subject: 'secret' } });
+  assert.deepEqual([JSON.parse(p.asked[0][1].body), p.got[0][0].answer.verdict], [{ from: 'a@b', to: ['c@b'], cc: [], bcc: [] }, 'refused']);
+  await p.say({ call: 'to_chat', args: { name: 'priya.k', text: 'Hello', files: true, more: 1 } });
+  await p.say({ call: 'to_chat', args: { name: '@evil:x', text: 7 } });
+  assert.deepEqual(letters.map((l) => ({ ...l })), [{ name: 'priya.k', text: 'Hello', files: true }, { name: '', text: '7', files: false }]);
+  assert.deepEqual([p.got[1][0].ok, p.asked.length], [true, 1], 'the words are not sent anywhere');
+  const none = page(() => json({}), () => false);
+  await none.say({ call: 'to_chat', args: { text: 'x' } });
+  assert.equal(none.got[0][0].code, 'not_available');
 }
 { // a refusal keeps the business system's own words; a fault has none
   const p = page(() => json({ message: { ok: false, code: 'file_not_found', message: 'A file is no longer there.', files: ['f1'] } }, false));

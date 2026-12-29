@@ -99,7 +99,7 @@ points U4 to U7:
 | `fetch` (GET) | `project`, `path`; for one part also `start` (a byte offset) and `version` (from `details`) | the file, as a download (`application/octet-stream`, attachment, `Content-Length`, `X-File-SHA256`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`). With `start`: bytes `start` to the end of the part (`part_bytes` long, shorter at the file's end), with the same headers but `X-Part-SHA256` (the part's) instead of `X-File-SHA256`, and `X-Part-Start`, `X-File-Size`, `X-File-Version`, `X-File-Checksum` (Drive's own checksums of the whole file, `SHA1:... MD5:... ADLER32:...`). The next part starts at `start` + `Content-Length`. See "A large file in parts" below. |
 | `chat_link` (POST) | `room` (the room's Matrix ID, `!...:server`), `project`, `path`, optional `always_latest`, `request_id` | `{link, state: open, inside: true, room, room_name, file_name, size, sha256, type, image, valid_until, valid_text, always_latest, address, message}`. Nothing is copied. Once per request ID. |
 | `chat_upload` (POST, multipart) | `room`, `name` (the file's name), the file in the part `file`, optional `always_latest`, `people` (a JSON list of chat names, for a chat the bot is not in), `request_id` | as `chat_link`. The file is kept in the room's folder in Drive first. Once per request ID; the same ID with another file is refused (`request_id_mismatch`). |
-| `chat_file` (GET) | `link`, optional `preview=1` | the file, as `fetch` answers it; with `preview=1` a 256-pixel picture made by Drive (pictures only, shown inline). |
+| `chat_file` (GET) | `link`, optional `preview=1` | the file, as `fetch` answers it; with `preview=1` a 256-pixel picture made by Drive (pictures only, shown inline; none of a sensitive file while `card_picture_sensitive` is 0). |
 
 - **A large file in parts** (P244, #225 need 11, 13 December 2026). A file larger than `max_file_mb` (or any file, over a
   weak signal) reaches the phone in parts: the app reads `details`, then calls `fetch` with `start` = 0, 1 part,
@@ -177,7 +177,7 @@ and later. Any other browser needs a one-time code. Only opening the page change
   `chat_unavailable` (the chat server cannot be asked, or chat is not set up on the site), `file_needed` (no part
   `file`), `file_empty`, `name_invalid`, `type_refused` (an ending of `chat_refused_types`), `infected` (the scanner found a virus),
   `not_scanned` (the scanner did not read it), `not_an_image` (a
-  preview of something that is no picture), `not_found` (no such file sent in chat), `part_invalid` (`fetch` with a
+  preview of something that is no picture), `no_picture` (a preview of a sensitive file while `card_picture_sensitive` is 0), `not_found` (no such file sent in chat), `part_invalid` (`fetch` with a
   `start` that is no whole number inside the file, or without a `version`), `file_changed` (`fetch` in parts: the
   file changed since `version`), `log_unavailable` (`fetch`: the Access Log could not be written; nothing is handed
   over, the app tries again), and as ordinary answers of

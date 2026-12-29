@@ -89,7 +89,7 @@ def once(method, request_id, action, content=None, **_):
     return dict(result, request_id=request_id)
 
 
-def propfind(space_id, path):
+def propfind(space_id, path, seconds=None):
     """Drive's answer to a PROPFIND of one file, as oCIS writes it."""
     CALLS.append(('PROPFIND', space_id, path))
     if DRIVE_DOWN[0]:

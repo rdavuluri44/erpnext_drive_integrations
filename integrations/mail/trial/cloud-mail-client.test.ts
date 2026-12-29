@@ -176,3 +176,39 @@ it('does not send a mail anew at another time when the business system says that
   await expect(client.rescheduleEmailSubmission('s1', 'm1', 'i', '2027-01-05T10:00:00Z', 'a')).rejects.toThrow('It is in your drafts');
   expect(handed).toEqual([]);
 });
+
+// P17: the mail server lets a forward to colleagues pass, and only our app can say that a mail is one.
+const HEADER = 'header:X-Cloud-Forwarded:asText';
+it('says that a mail is a forward, and never as one of its references', async () => {
+  const { forwardMark, isForward, splitForward } = await import('@/lib/cloud-mail-files');
+  const mark = forwardMark('<one@out.example>');
+  expect([isForward([mark]), isForward(['one@out.example']), splitForward(['a@b', mark]), splitForward([forwardMark()])[0]])
+    .toEqual([true, false, ['one@out.example', ['a@b']], 'yes']);
+  await client.sendEmail([ANNA], 'S', 'Hi', [], [BEN], 'i', OWN, 'draft1', 'Us', '<p>Hi</p>', undefined, undefined, [mark]);
+  await client.createDraft([ANNA], 'S', 'Hi', [], [], 'i', OWN, undefined, undefined, '<p>Hi</p>', undefined, undefined, [mark]);
+  expect(sets.map((mail) => mail[HEADER])).toEqual(['one@out.example', 'one@out.example']);
+  expect(JSON.stringify(sets)).not.toContain('cloud-forward:');
+  sets.length = 0;
+  await send();
+  expect(HEADER in sets[0]).toBe(false);
+});
+
+const LETTER = { text: 'S\n\nHi', files: false };
+const outgoing = (more: Loose = {}) => ({ surface: 'composer', mode: 'compose', fromEmail: OWN, to: [ANNA], cc: [], bcc: [], cloud: { answers: false, letter: async () => LETTER }, ...more }) as never;
+it('asks before a new mail to colleagues, and what the person chooses happens', async () => {
+  const { mayGo } = await import('@/lib/cloud-inside-mail');
+  const calls: [string, Loose][] = []; let verdict = 'refused';
+  const desk = { call: async (name: string, args: Loose) => { calls.push([name, args]); if (verdict === 'fault') throw Error('x'); return name === 'to_chat' ? {} : { verdict, message: 'm', chat_name: 'anna' }; } } as never;
+  const choose = (choice: string) => vi.fn(async () => choice as never);
+  for (const [said, choice, goes] of [['refused', 'close', false], ['refused', 'send', false], ['warn', 'send', true], ['warn', 'close', false], ['allowed', 'close', true], ['fault', 'close', true]] as const) {
+    verdict = said;
+    expect(await mayGo(desk, outgoing(), choose(choice)), `${said} ${choice}`).toBe(goes);
+  }
+  verdict = 'refused'; calls.length = 0;
+  expect(await mayGo(desk, outgoing(), choose('chat'))).toBe(false);
+  expect(calls[1]).toEqual(['to_chat', { name: 'anna', ...LETTER }]);
+  calls.length = 0;
+  for (const more of [{ mode: 'reply' }, { surface: 'calendar' }, { cloud: { answers: true, letter: async () => LETTER } }])
+    expect(await mayGo(desk, outgoing(more), choose('close'))).toBe(true);
+  expect(calls).toEqual([]);
+});

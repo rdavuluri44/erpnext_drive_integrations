@@ -430,7 +430,7 @@ def chat_upload(room=None, name=None, upload=None, always_latest=None, request_i
 
 # ---------- opening a file sent in chat ----------
 
-CARD_SECONDS = 8       # so long the rooms and files of one answer may be asked about; what is left over is asked again later
+CARD_SECONDS = 8       # for all the questions about the rooms and files of one answer; what is left over is asked again later
 
 
 def _inside_link(link):
@@ -476,6 +476,9 @@ def chat_file(link=None, preview=None):
     if rules.flag(preview):
         if not drive.is_image(row.get('file_name') or ''):
             refuse('not_an_image')
+        from erpnext_drive_integrations.file_links import cards
+        if not cards.picture_allowed(rules.sensitive(f"{row.get('path') or ''}/{row.get('file_name')}", rules.lines(values['sensitive_words'])), values):
+            refuse('no_picture')
         try:
             if not row.get('always_latest') and not _same_file(row, drive_files.resolve(row.get('space_id'), row.get('path'))):
                 return _refused(name, user, 'file_changed', bool(people))
@@ -551,6 +554,10 @@ def for_cards(asked, user):
     return out
 
 
+def _left(until):
+    return max(1, until - time.monotonic())
+
+
 def _in_rooms(user, rooms, strange, until):
     """{room: whether the person is in it, or None when that cannot be known now}. With `strange` the chat server is asked something
     also for the files that have no room for this person, under None: their answer then tells nobody that a file exists."""
@@ -562,7 +569,7 @@ def _in_rooms(user, rooms, strange, until):
         out[room] = None
         if not chat or time.monotonic() > until:
             continue
-        person = chat_rules.user_id(name, chat.server)
+        person, chat.timeout = chat_rules.user_id(name, chat.server), _left(until)
         try:
             out[room] = chat.membership(room, person) == 'join' if room else bool(chat.exists(person)) and False
         except ChatError as error:
@@ -581,7 +588,7 @@ def _for_card(row, values, until):
         if time.monotonic() > until:
             return 'drive_unavailable'
         try:
-            found = drive_files.resolve(row.get('space_id'), row.get('path'))
+            found = drive_files.resolve(row.get('space_id'), row.get('path'), _left(until))
         except drive_files.FileGone:
             return 'file_gone'
         except (drive.DriveError, ValueError) as error:

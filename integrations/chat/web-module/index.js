@@ -69,6 +69,8 @@ html.uf-chat-open:not(.uf-chat-home) #left-panel #uf-chat-pane{max-height:calc(1
 .mx_MatrixChat>[data-group]>#left-panel .mx_LeftPanel_panel,.mx_MatrixChat>[data-group]>#left-panel .mx_LeftPanel_outerWrapper,.mx_MatrixChat>[data-group]>#left-panel .mx_LeftPanel_wrapper,.mx_MatrixChat>[data-group]>#left-panel .mx_LeftPanel{width:100%!important;min-width:0!important;max-width:none!important}
 html.uf-chat-open:not(.uf-chat-home) #uf-chat-backdrop{display:block;position:fixed;inset:0;z-index:59;background:rgba(0,0,0,.18)}
 }
+#uf-chat-letter{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:200;display:flex;align-items:center;gap:10px;max-width:calc(100vw - 24px);box-sizing:border-box;padding:10px 14px;border:1px solid var(--cpd-color-border-interactive-secondary);border-radius:12px;background:var(--cpd-color-bg-canvas-default);color:var(--cpd-color-text-primary);font:var(--cpd-font-body-md-regular);box-shadow:0 4px 16px rgba(0,0,0,.2)}
+#uf-chat-letter button{flex:none;padding:6px 14px;border:0;border-radius:8px;background:var(--cpd-color-bg-action-primary-rest);color:var(--cpd-color-text-on-solid-primary);font:inherit;cursor:pointer}
 `;
 
 const client = () => {
@@ -510,7 +512,7 @@ async function newChat(cli, user) {
     const event = cli.getAccountData('m.direct');
     const all = { ...((event && event.getContent()) || {}) };
     all[user] = [made.room_id, ...(all[user] || [])];
-    await cli.setAccountData('m.direct', all);
+    await Promise.race([cli.setAccountData('m.direct', all), sleep(5000)]);
     return until(() => cli.getRoom(made.room_id), 10000);
 }
 /** Each room has a message field of its own, and the address is ahead of the page: the field that was open before is not this room's. */

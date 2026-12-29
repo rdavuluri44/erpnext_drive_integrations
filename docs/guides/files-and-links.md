@@ -106,7 +106,8 @@ part below says which it is.
    for 30 days, until <date>." The chat server gets no file.
 4. A person in the room opens the file (`chat_file`): the business system checks the sign-in, the room, the link
    and the file's fingerprint, and hands it over. Staff sign in as usual; there is no code. A picture shows a
-   small preview made by Drive.
+   small preview made by Drive (`preview=1`). A sensitive one has none while `card_picture_sensitive` is 0: the refusal is
+   `no_picture`, final, and the app shows its icon. Opening the file is not touched by it.
 5. The sender (or the admin) sees who opened it (`record`) and may withdraw the link (`revoke`).
 
 **Built: the same in Chat on a computer** (Desk, thin client, Windows client). A person attaches, drops, pastes or records as before, with the
@@ -405,7 +406,7 @@ calls (answered as `{ok: false, code, message}`): `not_available`, `rate_limited
 `address_not_allowed`, `mail_failed`, `file_changed`, `file_gone`, `file_too_large`, `drive_unavailable`. A project's space and files in
 chat, besides the signed-in ones: `room_invalid`, `room_unknown`, `not_a_member`, `no_chat_name`,
 `chat_unavailable`, `file_needed`, `file_empty`, `name_invalid`, `type_refused`, `infected`, `not_scanned`,
-`not_an_image`, `not_found`,
+`not_an_image`, `no_picture`, `not_found`,
 `part_invalid` and `file_changed` (`fetch` in parts), `log_unavailable` (`fetch`: the Access Log could not be
 written; the app tries again); and
 `chat_file` answers `link_ended`, `link_revoked`, `file_changed`, `file_gone`, `file_too_large` and
@@ -437,6 +438,7 @@ admin sets it in the private profile. Drive reads it at its start.
 | `fetches_per_person_hour` | 120 | 10 to 2000 | admin |
 | `previews_per_person_hour` | 600 | 10 to 10000 | admin |
 | `chat_link_days` | 30 | 0 (no end) to 3650 | admin |
+| `inside_mail_on`, `inside_mail`, `inside_mail_designations` | off, Restrict, empty | see [mail between colleagues](mail-between-colleagues.md) | admin |
 | `card_picture_sensitive`, `card_picture_source_mb`, `card_picture_days`, `cards_per_person_hour`, `card_ids_per_person_hour` | see "File cards" in section 7 | | admin |
 | `chat_files_per_person_day` | 200 | 1 to 5000 | admin |
 | `chat_upload_mb` | 25 | 1 to 500 | admin |
@@ -762,6 +764,20 @@ secret (`file_links/quiet.py`; every call of the module has it, tried on a new s
 
 An app never gets, shows or stores a link's address. A mail that is signed or encrypted by the app (S/MIME, OpenPGP)
 cannot be changed by the server, so it cannot carry files.
+
+**A new mail to colleagues** ([Mail between colleagues](mail-between-colleagues.md)). `POST ...file_links.mail_files.check_inside` with `from`, `to`,
+`cc`, `bcc` (addresses, as in `prepare`), before a **new** mail is sent; never for an answer or a forward:
+
+    {"verdict": "allowed" | "warn" | "refused", "message": "<the sentence to show, or empty>", "chat_name": "<the one colleague in Chat>" | null}
+
+- `allowed` also for a mail with an outside address and while the rule is off. `warn`: show the sentence with "Take me to Chat" and "Ignore"; Ignore sends.
+  `refused`: show the sentence with "Take me to Chat". `chat_name` is the name without `@` and server; null for several people and for a shared mailbox.
+- It may be asked at each change of the recipients, up to 60 times a minute for one person. `rate_limited`, any other refusal, or no answer in 3
+  seconds: send. The mail server decides.
+- **An answer has `In-Reply-To` or `References`. A forward has the header `X-Cloud-Forwarded`** with the Message-ID of the forwarded mail without `<` and
+  `>`, or `yes` when it has none. The mail server takes the header off. Without it a forward to colleagues counts as a new mail.
+- **The mail server's own refusal** is the answer to the sending (`EmailSubmission/set`): `notCreated` with type `forbiddenToSend`, and the description
+  holds the word `internal-mail`. Look for this word first; the sentence is `check_inside`'s `message`. The mail stays in Drafts.
 
 ### For the mail server's filter
 

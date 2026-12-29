@@ -4,6 +4,20 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### A new mail only to colleagues belongs in Chat; an administrator chooses how firmly (owner, 29 December 2026; P17, P181)
+
+- **What:** Allow, Allow with a warning, Restrict (default), or Restrict except some designations. It counts for a new mail whose recipients are all
+  our own people or shared mailboxes. Answers, forwards, mails with somebody outside and the mails of our servers go. Two ways around are counted for the
+  administrators, as numbers only.
+- **How:** the mail server's filter refuses; the webmail asks before sending and offers "Take me to Chat", with what was written. Our app says that
+  a mail is an answer or a forward.
+- **Alternatives set aside:** the filter keeps a list of every mail's number, or reads the sender's mailbox, to find out itself what is an answer. Both
+  would keep or open more about who writes to whom than the rule is worth.
+- **When nobody can say, the mail goes** and is counted.
+- **State:** built, switched off, on no site. On production only when everybody has Chat.
+- **Where:** `docs/guides/mail-between-colleagues.md`; `file_links/inside_mail.py`; `integrations/mail/filter/`; the overlay of the webmail; Chat's module.
+  AI-assisted by Claude Code.
+
 ### A file in an outsider's thread never goes to the outsider by itself (29 December 2026, P178, P181)
 
 - **What:** neither the file, its name nor our own address of it leaves the thread, also not in a copied text, a quote or an edit. The

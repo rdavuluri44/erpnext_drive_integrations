@@ -17,7 +17,7 @@ S, ME, BOT = 'chat.test', '@asha.k:chat.test', '@erp:chat.test'
 T0 = 1766900000000
 PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAIAAAACUFjqAAAAEklEQVR4nGNgYPiPB41KY0MAn4dj'
                        'nS0t3qMAAAAASUVORK5CYII=')
-sent, uploads, pushes, refuse, wake = [], [], [], [], threading.Condition()
+sent, uploads, pushes, refuse, made, direct, wake = [], [], [], [], [], [], threading.Condition()
 
 
 def ev(kind, content, key=None, n=[0], sender=BOT):
@@ -80,6 +80,15 @@ class Hs(Quiet):
             one = ev('m.room.message', content, sender=ME); one['unsigned'] = {'transaction_id': p.rsplit('/', 1)[1]}
             with wake: sent.append((room_id, content)); pushes.append((room_id, one)); wake.notify_all()
             return self.out(200, {'event_id': one['event_id']})
+        if p.endswith('/createRoom'):
+            made.append(json.loads(body))
+            with wake:
+                pushes.extend((rid('new'), e) for e in room('New', [member(ME, 'Asha'), ev('m.room.member', {'membership': 'invite'}, made[0]['invite'][0], sender=ME)], [])['state']['events'])
+                wake.notify_all()
+            return self.out(200, {'room_id': rid('new')})
+        if self.command == 'PUT' and p.endswith('/account_data/m.direct'):
+            with wake: direct.append(json.loads(body)); pushes.append((None, {'type': 'm.direct', 'content': direct[-1]})); wake.notify_all()
+            return self.out(200, {})
         if p.endswith('/versions'): return self.out(200, {'versions': ['v1.1', 'v1.5', 'v1.11', 'v1.12'], 'unstable_features': {}})
         if p.endswith('/account/whoami'): return self.out(200, {'user_id': ME, 'device_id': 'DEV'})
         if p.endswith('/login'): return self.out(200, {'flows': [{'type': 'm.login.password'}]})
@@ -91,8 +100,8 @@ class Hs(Quiet):
                 wake.wait_for(lambda: len(pushes) >= n, 8)
                 got = pushes[n - 1:]
             joined = {}
-            for room_id, one in got: joined.setdefault(room_id, {'timeline': {'events': [], 'limited': False}})['timeline']['events'].append(one)
-            return self.out(200, {'next_batch': 's%d' % (n + len(got)), 'device_one_time_keys_count': {'signed_curve25519': 50}, 'device_unused_fallback_key_types': ['signed_curve25519'], 'rooms': {'join': joined}})
+            for room_id, one in [x for x in got if x[0]]: joined.setdefault(room_id, {'timeline': {'events': [], 'limited': False}})['timeline']['events'].append(one)
+            return self.out(200, {'next_batch': 's%d' % (n + len(got)), 'device_one_time_keys_count': {'signed_curve25519': 50}, 'device_unused_fallback_key_types': ['signed_curve25519'], 'rooms': {'join': joined}, 'account_data': {'events': [one for room_id, one in got if not room_id]}})
         here = next((v for k, v in ROOMS.items() if rid(k) in p), None)
         if here and p.endswith('/members'): return self.out(200, {'chunk': [e for e in here['state']['events'] if e['type'] == 'm.room.member']})
         if here and '/state/m.room.member/' in p:
@@ -333,6 +342,27 @@ with sync_playwright() as pw:
     check('the stand-in address was never sent', 'in-drive' not in json.dumps(sent))
     check('the chat server got only the two files of before', len(uploads) == 2, uploads)
     check('no address anywhere on the page', 'erp.test' not in frame().evaluate('document.body.innerText'))
+
+    # P17: a mail to a colleague that goes to Chat instead: its text stands in the right message field, and nothing is sent.
+    with wake: pushes.append((None, {'type': 'm.direct', 'content': {RAVI: [rid('two')]}})); wake.notify_all()
+    go('site'); page.wait_for_timeout(500); before = len(sent)
+    write = lambda name, text, files=False: page.evaluate('m=>say(m)', {'type': 'write', 'name': name, 'text': text, 'files': files})
+    field = lambda: frame().locator('.mx_MessageComposer .mx_BasicMessageComposer_input').first.inner_text()
+    line = lambda: ' '.join(frame().locator('#uf-chat-letter').all_inner_texts())
+    write('ravi.p', 'Offer\n\nHello Ravi', True)
+    check('a letter to one person: the chat with them, its text not sent', wait(lambda: rid('two') in urllib.parse.unquote(frame().url) and 'Offer' in field() and 'Hello Ravi' in field()) and len(sent) == before, (frame().url, field()))
+    check('its files are in Mail', 'Drafts' in line(), line()); shot('letter'); frame().locator('#uf-chat-letter button').click()
+    go('site'); check('nothing in the other chat', 'Hello Ravi' not in field(), field())
+    write('', 'To several'); check('for several people the person picks the chat', wait(lambda: 'Choose a chat' in line()) and 'To several' not in field(), line())
+    go('alone'); check('and the text comes along', wait(lambda: 'To several' in field()) and line() == '', (field(), line()))
+    go('site'); write('', 'Again'); wait(lambda: 'Choose a chat' in line()); frame().locator('#uf-chat-letter button', has_text='This chat').click()
+    check('also into the chat that is open', wait(lambda: 'Again' in field()), field())
+    write('', 'Never'); wait(lambda: 'Choose a chat' in line()); frame().locator('#uf-chat-letter button', has_text='Cancel').click(); go('far')
+    check('Cancel leaves it in Mail', line() == '' and 'Never' not in field(), (line(), field()))
+    write('eva.n', 'Hello Eva')
+    check('nobody has written to them yet: the chat is made', wait(lambda: len(made) == 1 and 'Hello Eva' in field() and rid('new') in urllib.parse.unquote(frame().url), 25), (made, frame().url, line()))
+    check('with one person, noted as a chat of two', made and made[0]['invite'] == ['@eva.n:' + S] and direct and direct[-1].get('@eva.n:' + S) == [rid('new')] and direct[-1].get(RAVI) == [rid('two')], (made, direct))
+    check('nothing of it was sent', len(sent) == before, sent[before:])
     check('no error of a page', not errors, errors[:5])
     shot('end'); b.close()
 print(sum(ok), 'of', len(ok))
