@@ -75,7 +75,7 @@ LINE = re.compile(r"\$\{header\.(x-[0-9a-f]{32})\}")
 def files_script(address, file_mail, line):
     """The journal with files as links (P17, `mail_files.py`): the mail filter's lines, whose name nobody outside
     knows, are read and taken away first, so the archive's copy is the mail as it came; after it each named part is
-    replaced by its link. A part is replaced only when its number AND its size are the ones the filter saw."""
+    replaced by its link. A mail that somebody wrote to the archive itself stays whole for everybody: it gets there directly. A part is replaced only when its number AND its size are the ones the filter saw."""
     read = "\n".join(f'set "f{n}" "${{header.{line}-{n}}}"; deleteheader "{line}-{n}";' for n in range(PARTS))
     put = "\n    ".join(f'if eval "i == {n}" {{ set "f" "${{f{n}}}"; }}' for n in range(PARTS))
     more = f'include :global :optional "{FILE_MAIL_SCRIPT}";\n' if file_mail else ""
@@ -87,6 +87,7 @@ if not string :is "${{n}}" "" {{
 {read}
 }}
 if not envelope :is "to" "{address}" {{ redirect :copy "{address}"; }}
+if envelope :matches "to" ["{address}", "{address.replace("@", "+*@", 1)}"] {{ set "n" ""; }}
 {more}if not string :is "${{n}}" "" {{
   let "i" "0";
   foreverypart {{

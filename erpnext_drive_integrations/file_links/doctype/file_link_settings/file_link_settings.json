@@ -69,12 +69,12 @@
   "mail_take_files",
   "mail_put_links",
   "mail_refuse_files",
+  "mail_refuse_files_inside",
+  "mail_may_attach",
   "mail_check_inside_links",
   "mail_refuse_programs",
   "mail_files_gb_hour",
-  "mail_picture_max_kb",
-  "mail_files_open_for",
-  "mail_strict_mailboxes"
+  "mail_picture_max_kb"
  ],
  "fields": [
   {
@@ -429,6 +429,20 @@
    "description": "0 to 1; default 0."
   },
   {
+   "fieldname": "mail_refuse_files_inside",
+   "fieldtype": "Int",
+   "label": "The mail server refuses mails to colleagues with attached files (1) or not (0)",
+   "default": "0",
+   "reqd": 1,
+   "description": "0 to 1; default 0."
+  },
+  {
+   "fieldname": "mail_may_attach",
+   "fieldtype": "Small Text",
+   "label": "Mail logins of services that may attach files for colleagues (one a line)",
+   "description": "At most 50; empty: nobody."
+  },
+  {
    "fieldname": "mail_check_inside_links",
    "fieldtype": "Int",
    "label": "The mail server refuses a link that opens only for our people in a mail to outsiders (1) or not (0)",
@@ -459,20 +473,6 @@
    "default": "300",
    "reqd": 1,
    "description": "20 to 2000; default 300."
-  },
-  {
-   "fieldname": "mail_files_open_for",
-   "fieldtype": "Int",
-   "label": "Files of arriving mails open for anyone signed in who has the link (0) or only for the mail's recipients (1)",
-   "default": "0",
-   "reqd": 1,
-   "description": "0 to 1; default 0."
-  },
-  {
-   "fieldname": "mail_strict_mailboxes",
-   "fieldtype": "Small Text",
-   "label": "Strict mailboxes: a file that came to one opens only for those who have the mailbox now, or were sent it on (one address a line)",
-   "description": "Up to 100 lines. Empty: none."
   }
  ]
 }

@@ -7,7 +7,7 @@ its answer. It does four things, each with its own switch in the ERP (File Link 
 * **a mail that arrives:** its files go to the ERP's store, and the mail server's script puts a link in the place of
   each (the archive's copy is made first, so the original stays as it came);
 * **a mail one of us sends with files as links:** the recipient's own lines come into the mail;
-* **a mail one of us sends to outsiders with a file attached** is refused;
+* **a mail one of us sends with a file attached** is refused: one switch for mails to outsiders, one for mails to colleagues;
 * **a link that opens for our own people only, in a mail to an outsider**, is refused unless the app has asked.
 
 It has no power but to change or refuse the mail in its hands. It keeps no file, no address and no text; on its disk are
@@ -73,7 +73,8 @@ BEAT_SECONDS = 30
 CARRIED_MAX = 10000
 CARRIED_TRIES = 20              # so often a link that went on is told again when the ERP could not note it
 CODE = re.compile(r'[a-z0-9_]{1,40}')
-SWITCHES = ('take_files', 'put_links', 'refuse_files', 'check_inside_links', 'refuse_programs')
+SWITCHES = ('take_files', 'put_links', 'refuse_files', 'check_inside_links', 'refuse_programs', 'refuse_files_inside')
+ATTACHED, ATTACHED_INSIDE = 'attached-files', 'attached-inside Send the file as a link.'     # any mail program shows this sentence
 NOT_AT_ALL = 0x01 | 0x02 | 0x04 | 0x08 | 0x10 | 0x20 | 0x40 | 0x200     # milter: show nothing of a mail
 REFERENCE, CHECKED, FULL_COPY = 'X-Cloud-Files', 'X-Cloud-Inside-Links', 'X-Cloud-Full-Copy'
 DRAFT_FILES = 'X-Cloud-Draft-Files'       # the sender's own list of the files, for the drafts and the sent mail; asks for nothing
@@ -247,7 +248,8 @@ class Filter:
     @staticmethod
     def form(found):
         return {'switches': {name: found['switches'].get(name) is True for name in SWITCHES},
-                'domains': frozenset(str(d).lower() for d in found['domains']), 'picture_kb': int(found['picture_kb'])}
+                'domains': frozenset(str(d).lower() for d in found['domains']), 'picture_kb': int(found['picture_kb']),
+                'may_attach': frozenset(str(d).lower() for d in found.get('may_attach') or ())}
 
     def keep(self):
         """`at`: when the ERP last took our report; `key`: which key it was signed with. `mail_files.py` reads this."""
@@ -257,8 +259,8 @@ class Filter:
             totals = dict(self.totals)
         try:
             with open(self.state + '.new', 'w', encoding='utf-8') as out:
-                json.dump(dict(self.settings, domains=sorted(self.settings['domains']), at=int(time.time()), key=self.key,
-                               counts=totals), out)
+                json.dump(dict(self.settings, domains=sorted(self.settings['domains']), may_attach=sorted(self.settings['may_attach']),
+                               at=int(time.time()), key=self.key, counts=totals), out)
             os.replace(self.state + '.new', self.state)
         except OSError as error:
             say('the switches could not be kept', type(error).__name__)
@@ -348,9 +350,9 @@ class Filter:
         except Exception as error:  # noqa: BLE001 - a mistake of ours; the mail would meet it again at every try
             say('a mail could not be handled', type(error).__name__)
             word = 'error'
-        if user and self.needed(mail):
+        if user and self.needed(mail, user):
             if word != 'busy' and (word != 'slow' or self.tried(mail)):
-                return self.refuse('attached-files' if word == 'large' and not mail.header(REFERENCE) else 'cannot-change')
+                return self.refuse(self.no_files(mail, user) or 'cannot-change' if word == 'large' and not mail.header(REFERENCE) else 'cannot-change')
             self.count('later')
             say('later', word)
             return [(b'y', b'451 4.3.0 later\0')]
@@ -447,9 +449,23 @@ class Filter:
         domains = self.settings['domains'] if self.settings else ()
         return any(address.rpartition('@')[2] not in domains for address in mail.recipients)
 
-    def needed(self, mail):
+    def no_files(self, mail, user):
+        """The answer to a file attached to this sent mail; '' when it may go. The accounts on the list may attach files for
+        colleagues, never for outsiders."""
+        if self.on('refuse_files') and self.outside(mail):
+            return ATTACHED
+        inside = any(address.rpartition('@')[2] in self.settings['domains'] for address in mail.recipients) if self.settings else False
+        return ATTACHED_INSIDE if self.on('refuse_files_inside') and inside and not self.may_attach(user) else ''
+
+    def may_attach(self, user):
+        def short(login):
+            name, _, domain = login.partition('@')
+            return name if domain in self.settings['domains'] else login
+        return short(user) in {short(login) for login in self.settings['may_attach']}
+
+    def needed(self, mail, user):
         """Whether this sent mail may leave only after a look into it."""
-        return bool(mail.header(REFERENCE)) or (self.on('refuse_files', 'check_inside_links') and self.outside(mail))
+        return bool(mail.header(REFERENCE) or self.no_files(mail, user)) or (self.on('check_inside_links') and self.outside(mail))
 
     @staticmethod
     def own_headers(mail):
@@ -472,8 +488,9 @@ class Filter:
             return []
         outside, changes = self.outside(mail), []
         question = {'sender': user, 'from': mail.sender, 'recipients': mail.recipients, 'message_id': message_id(mail)}
-        found = self.read(mail, 'sent', {'work': 'sent', 'attached': outside and self.on('refuse_files')}, ends, gone)
-        self.check_attached(found['attached'], question, mail.header(FULL_COPY))
+        no_files = self.no_files(mail, user)
+        found = self.read(mail, 'sent', {'work': 'sent', 'attached': bool(no_files)}, ends, gone)
+        self.check_attached(found['attached'], question, mail.header(FULL_COPY), no_files)
         links = found['links']
         if reference:
             answer = self.erp.good('mail_server.lines', dict(question, reference=reference[0]), LINES_SECONDS)
@@ -493,12 +510,12 @@ class Filter:
         self.notice(links, mail, user)
         return changes
 
-    def check_attached(self, found, question, full_copy):
+    def check_attached(self, found, question, full_copy, no_files):
         found = [row for row in found if not (row['inside'] and row['size'] <= self.settings['picture_kb'] * 1024)]
         if not found:
             return
         if len(full_copy) != 1:
-            raise Refused('attached-files')
+            raise Refused(no_files)
         self.erp.good('mail_server.lines', dict(question, full_copy=full_copy[0], attachments=[
             {name: row[name] for name in ('name', 'size', 'sha256')} for row in found]), LINES_SECONDS)
 

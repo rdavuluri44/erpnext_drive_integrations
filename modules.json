@@ -671,6 +671,7 @@
         "erpnext_drive_integrations/www/received_file.*",
         "tests/test_file_links.py",
         "tests/test_file_requests.py",
+        "tests/test_mail_files_boxes.py",
         "tests/test_mail_files_erp.py",
         "tests/test_file_request_page.py",
         "tests/test_chat_files.py",
@@ -687,6 +688,7 @@
       "tests": [
         "tests/test_file_links.py",
         "tests/test_file_requests.py",
+        "tests/test_mail_files_boxes.py",
         "tests/test_mail_files_erp.py",
         "tests/test_file_request_page.py",
         "tests/test_chat_files.py",

@@ -39,9 +39,6 @@ class FileLinkSettings(Document):
         for record_type in rules.lines(self.get('erp_record_types')):
             if not frappe.db.exists('DocType', record_type):
                 frappe.throw(f'There is no record type "{record_type}".')
-        for address in rules.lines(self.get('mail_strict_mailboxes')):
-            if not rules.EMAIL.fullmatch(address):
-                frappe.throw(f'"{address}" is no mail address.')
         typed = [line.lower().lstrip('@') for line in rules.lines(self.get('company_mail_domains'))]
         if typed != mail_rules.domains(self.get('company_mail_domains')):
             frappe.throw('Our own mail domains: one domain a line, for example example.com.')

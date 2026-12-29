@@ -9,11 +9,12 @@ filter (`integrations/mail/filter/`), signed (`mail_calls.py`).
   text. Nobody was asked for anything, and none of the steps of a request finds it.
 * `beat`: every half minute the filter says that it is there and gets the switches (File Link Settings). It also tells
   which links went on in passing mails: such a file is kept until the end of the last mail that has its link.
-* **Who opens a file** is asked at every opening (`may_open`): any signed-in colleague with the link (owner, 26 December
-  2026). Two settings make it stricter: for every mail, or for the mails that came to a list of mailboxes (empty at first).
+* **Who opens a file** is asked at every opening (`may_open`): who has now a mailbox the file arrived in, or was sent it on by
+  mail by somebody who could open it (owner, 29 December 2026; every mailbox, no setting). `mail_boxes.py` knows the mailboxes.
 """
 import base64
 import binascii
+import json
 import os
 import re
 import time
@@ -21,14 +22,16 @@ import time
 import frappe
 from frappe.utils import now_datetime
 
-from erpnext_drive_integrations.file_links import (incoming, intake, kept_files, mail_calls, request_rules as asks, rules,
-                                                   service)
+from erpnext_drive_integrations.file_links import (incoming, intake, kept_files, mail_boxes, mail_calls, request_rules as asks,
+                                                   rules, service)
 
 SWITCHES = {'take_files': 'mail_take_files', 'put_links': 'mail_put_links', 'refuse_files': 'mail_refuse_files',
-            'check_inside_links': 'mail_check_inside_links', 'refuse_programs': 'mail_refuse_programs'}
+            'check_inside_links': 'mail_check_inside_links', 'refuse_programs': 'mail_refuse_programs',
+            'refuse_files_inside': 'mail_refuse_files_inside'}
 FILE_MAX = 110 * 1024 * 1024
 FILES_MAX = 60
-FORWARDED_MAX = 1000
+SETTLED_AT_ONCE = 200
+UNKNOWN_FROM, UNKNOWN_SECONDS = 'mail-files-boxes-unknown-from', 300
 SILENT_SECONDS = 180            # the filter speaks every 30 seconds
 HALF_HOURS = 24                 # a handed-over file whose mail never came is removed after so long
 SEEN = 'mail-files-filter-seen'
@@ -36,6 +39,7 @@ CALL_LEAST = 64 * 1024          # what the smallest call counts for in the hour'
 GUIDE = 'docs/guides/files-in-mail.md'
 SILENT = 'Mails with files are waiting. The mail filter for files does not answer.'
 SILENT_OFF = 'The mail filter for files does not answer.'       # every switch is off: no mail waits
+NO_MAILBOXES = 'Received files do not open for everyone. The mail server does not say who has which mailbox.'
 UNREACHABLE = 'New mails are waiting. The mail server cannot reach one of its filters.'
 
 
@@ -48,7 +52,7 @@ def switches():
     values = service.settings()
     found = {name: bool(values[key]) for name, key in SWITCHES.items()}
     if not _domains():      # without our own domains nobody can tell who is outside
-        found.update(refuse_files=False, check_inside_links=False)
+        found.update(refuse_files=False, check_inside_links=False, refuse_files_inside=False)
     return found
 
 
@@ -86,8 +90,9 @@ def _beat(question):
                 again.add(number)
                 mail_calls.log('a link that went on could not be noted', error)
     frappe.cache.set_value(SEEN, int(time.time()))
-    return {'ok': True, 'switches': switches(), 'domains': _domains(),
-            'picture_kb': service.settings()['mail_picture_max_kb'], 'again': sorted(again)}
+    values = service.settings()
+    return {'ok': True, 'switches': switches(), 'domains': _domains(), 'picture_kb': values['mail_picture_max_kb'],
+            'may_attach': rules.lines(values['mail_may_attach']), 'again': sorted(again)}
 
 
 def _addresses(values):
@@ -97,33 +102,77 @@ def _addresses(values):
 
 def _carried(digest, row):
     """A kept file's link went on in another mail: the file is kept as long as that mail. Whoever forwards a file decides
-    to share it, so the new recipients may open it too; but only if the sender may open it now. Else somebody who has left a
-    strict mailbox could mail an old link to themselves and be let in again. A mail from outside shares nothing."""
+    to share it, so the new recipients may open it too; but only if the sender may open it now. Else somebody who has left
+    a mailbox could mail an old link to themselves and be let in again. A mail from outside shares nothing."""
     found = frappe.db.get_value(asks.KEPT, {'link_digest': digest}, 'name')
     if not found:
         return
     doc = frappe.get_doc(asks.KEPT, found, for_update=True)
     doc.last_mailed_at = now_datetime()
-    have = (doc.get('forwarded_to') or '').split()
-    ours = set(_domains())
-    more = [a for a in _addresses(row.get('recipients') or []) if a not in have and asks.domain(a) in ours]
-    if more and _account_may(doc, str(row.get('by') or '').strip().lower()):
-        doc.forwarded_to = '\n'.join((have + more)[:FORWARDED_MAX])
+    by, ours = str(row.get('by') or '').strip().lower(), set(_domains())
+    if by:
+        kept, now = mail_boxes.read(doc.get('boxes')), int(time.time())
+        have = {(address, who) for address, _, who in kept['wait']}
+        kept['wait'] += [[a, now, by] for a in _addresses(row.get('recipients') or [])
+                         if asks.domain(a) in ours and (a, by) not in have]
+        kept['wait'] = kept['wait'][:mail_boxes.WAITS_MAX]
+        try:
+            kept = _settled(kept, _mail_of(doc), mail_boxes.directory(ask=False))
+        except mail_boxes.Unknown:
+            pass            # `settle` does it within a minute
+        doc.boxes, doc.boxes_wait = json.dumps(kept), int(bool(kept['wait']))
     kept_files.write(doc)
 
 
-def _account_may(row, account):
-    """Whether the mail account that sent the mail may open the file: as one of its mailboxes, or as its person."""
-    if not account:
-        return False
-    if account in _got(row):
-        return True
-    logins = frappe.conf.get('cloud_mail_logins') or {}
-    people = [user for user, login in logins.items() if str(login).lower() == account]
-    own = frappe.db.get_value('User', {'email': account}, 'name')
-    if own and not logins.get(own):
-        people.append(own)
-    return any(kept_files.colleague(user) and may_open(row, user) for user in people)
+def _mail_of(doc):
+    return mail_boxes.read(frappe.db.get_value(asks.DOCTYPE, doc.get('request'), 'boxes'))
+
+
+def _settled(kept, first, found):
+    now = int(time.time())
+    first = mail_boxes.settled(first, mail_boxes.NONE, found, lambda by: set(), now)
+    return mail_boxes.settled(kept, first, found, lambda by: mail_boxes.of_account(found, by), now)
+
+
+def settle():
+    """Every minute: addresses that got a file become mailboxes, while the address still means the same one."""
+    rows = [(kind, name) for kind in (asks.DOCTYPE, asks.KEPT)
+            for name in frappe.get_all(kind, filters={'boxes_wait': 1}, pluck='name', limit=SETTLED_AT_ONCE)]
+    known = True
+    if rows or switches()['take_files']:
+        try:
+            found = mail_boxes.directory()
+            known = found.complete
+            for kind, name in rows:
+                _settle(kind, name, found)
+        except mail_boxes.Unknown:
+            known = False
+    _tell_unknown(known)
+
+
+def _settle(kind, name, found):
+    try:
+        doc = frappe.get_doc(kind, name, for_update=True)
+        first = _mail_of(doc) if kind == asks.KEPT else mail_boxes.NONE
+        was = mail_boxes.read(doc.get('boxes'))
+        kept = _settled(was, first, found)
+        if kept != was or not kept['wait']:
+            doc.boxes, doc.boxes_wait = json.dumps(kept), int(bool(kept['wait']))
+            kept_files.write(doc)
+        frappe.db.commit()
+    except Exception as error:  # noqa: BLE001 - one that fails does not stop the others
+        frappe.db.rollback()
+        mail_calls.log('the mailboxes of a file could not be noted', error)
+
+
+def _tell_unknown(known):
+    now, since = int(time.time()), frappe.cache.get_value(UNKNOWN_FROM)
+    if known:
+        frappe.cache.delete_value(UNKNOWN_FROM)
+    elif not since:
+        frappe.cache.set_value(UNKNOWN_FROM, now)
+    intake.tell_admins('mail-files-boxes', bool(not known and since and now - int(since) > UNKNOWN_SECONDS), NO_MAILBOXES,
+                       'critical', GUIDE)
 
 
 def _half(question, number, make=False):
@@ -200,7 +249,8 @@ def _keep(question, files, paths):
             'doctype': asks.DOCTYPE, 'state': asks.ARRIVED, 'noticed_at': now_datetime(),
             'sender': sender[:140] if rules.EMAIL.fullmatch(sender) else '',
             'mail_id': str(question.get('message_id') or '')[:140],
-            'recipients': '\n'.join(_addresses(question.get('recipients') or [])[:asks.RECIPIENTS_MAX])}))
+            'recipients': '\n'.join(people := _addresses(question.get('recipients') or [])[:asks.RECIPIENTS_MAX]),
+            'boxes': mail_boxes.fresh(people, time.time()), 'boxes_wait': 1}))
         links = {}
         for number, path, name, found in clean:
             # The same file twice in one mail is kept once, and both places have its link.
@@ -212,31 +262,21 @@ def _keep(question, files, paths):
 
 # ---------- opening ----------
 
-def _got(row):
-    """The addresses that got this file: the mail's own recipients, and those it was sent on to."""
-    first = frappe.db.get_value(asks.DOCTYPE, row.get('request'), 'recipients')
-    return {*(first or '').split(), *(row.get('forwarded_to') or '').split()}
-
-
 def may_open(row, user):
-    """Whether this colleague may open this kept file now. The rule in force: anyone signed in who has the link. Stricter
-    by two settings: `mail_files_open_for` (1: every mail) and `mail_strict_mailboxes` (mails that came to one of these).
-    Then only who got it: at their own address, through a mailbox they have now, or because somebody who could open it sent
-    it on. When nobody can say which mailboxes a person has, only their own address counts."""
-    values = service.settings()
-    strict = set(rules.lines(values['mail_strict_mailboxes'].lower()))
-    if not values['mail_files_open_for'] and not strict:
+    """Whether this colleague may open this kept file now: True, False, or None when nobody can say it at the moment.
+
+    A file that came in a mail: who has a mailbox the mail arrived in, or a mailbox it was sent on to by somebody who could
+    open it. A link alone, for example one pasted in Chat, opens nothing. A file that came through a file request: any
+    signed-in colleague with the link (owner, 26 December 2026)."""
+    mail = frappe.db.get_value(asks.DOCTYPE, row.get('request'), ['state', 'boxes'], as_dict=True)
+    if not mail:
+        return False
+    if mail.get('state') != asks.ARRIVED:
         return True
-    mail = frappe.db.get_value(asks.DOCTYPE, row.get('request'), ['state', 'recipients'], as_dict=True)
-    if not mail or mail.get('state') != asks.ARRIVED:
-        return True
-    if not values['mail_files_open_for'] and not strict & set((mail.get('recipients') or '').split()):
-        return True
-    got = _got(row)
-    if {str(user).lower(), str(frappe.db.get_value('User', user, 'email') or user).lower()} & got:
-        return True
-    from erpnext_drive_integrations.custom_hr import mail_reach
-    return bool({str(a).lower() for a in mail_reach.reach(user) or ()} & got)
+    try:
+        return mail_boxes.has_one(user, mail.get('boxes'), row.get('boxes'))
+    except mail_boxes.Unknown:
+        return None
 
 
 # ---------- the jobs ----------
@@ -253,6 +293,7 @@ def watch():
     waiting = any(switches().values())
     intake.tell_admins('mail-files-filter', now - int(seen) > SILENT_SECONDS, SILENT if waiting else SILENT_OFF,
                        'critical' if waiting else 'warning', GUIDE)
+    settle()
     intake.tell_admins('mail-files-server', mail_queued.trouble(now), UNREACHABLE, 'critical', GUIDE)
 
 

@@ -177,7 +177,7 @@ In short:
 2. Mail profile (`stalwart_bootstrap.py`): `alerts` with `url` (exactly
    `https://<ERP host>/api/method/erpnext_drive_integrations.notifications.mail.stalwart_events`), `site` (sent as
    `X-Frappe-Site-Name`), `signature_key_file`, `reader_file`, and optionally `reader_networks`. The set-up makes the
-   ERP's account-listing login itself (a custom role with only `authenticate` and `sysAccountGet`, and one app
+   ERP's account-listing login itself (a custom role with only `authenticate`, `sysAccountGet`, `sysMailingListGet` and `sysDomainGet`, and one app
    password written to `reader_file`), keeps exactly one webhook (marked `X-Cloud-Webhook: mail-alerts`; copies,
    for example from a test refresh, are removed), sends the key's fingerprint as `X-Cloud-Key-Id`, and restarts the
    mail server when either changed: a webhook made through the API delivers nothing until the server restarts

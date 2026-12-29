@@ -37,7 +37,7 @@ import test_phone_signup as base  # noqa: E402  (the small Frappe; imported as a
 from erpnext_drive_integrations.file_archive.kinds import links  # noqa: E402
 from erpnext_drive_integrations.www import received_file  # noqa: E402
 from erpnext_drive_integrations.file_links import (file_requests, guards, incoming, intake, kept_files, old_files,  # noqa: E402
-                                                   request_mail, request_public, request_rules as asks, rules, service)
+                                                   public, request_mail, request_public, request_rules as asks, rules, service)
 
 fake = base.fake
 APP = ROOT / 'erpnext_drive_integrations'
@@ -1762,13 +1762,58 @@ class Kept(Case):
         self.assertEqual(kept_files.open_file(mine, OURS[0]), (None, 'not_company'))
         self.assertFalse(kind.may_open(name, OURS[0]))
 
-    def page(self, who, ident):
+    def page(self, who, ident='', cookie=''):
+        """The page as Frappe asks for it: the answer with the file, or what the page shows."""
         base.as_user(who)
-        fake.local.response_headers = {}
-        fake.local.form_dict = fake.form_dict = {'id': ident}
+        fake.local.response_headers, self.cookies = {}, {}
+        fake.local.form_dict = fake.form_dict = {'id': ident} if ident else {}
         fake.sessions = types.SimpleNamespace(get_csrf_token=lambda: 'csrf')
         context = types.SimpleNamespace()
-        return received_file.get_context(context)
+        shown = types.SimpleNamespace(TemplatePage=lambda path, status: types.SimpleNamespace(render=lambda: received_file.get_context(context)))
+        jar = types.SimpleNamespace(set_cookie=lambda name, value, **how: self.cookies.update({name: (value, how)}),
+                                    delete_cookie=lambda name: self.cookies.update({name: None}))
+        asked = types.SimpleNamespace(cookies={received_file.COOKIE: cookie} if cookie else {})
+        page = received_file.Page('received_file', 200)
+        self.assertTrue(page.can_render())
+        with mock.patch.dict(sys.modules, {'frappe.website.page_renderers.template_page': shown}), \
+                mock.patch.object(fake, 'request', asked, create=True), mock.patch.object(fake, 'flags', types.SimpleNamespace(), create=True), \
+                mock.patch.object(fake, 'Redirect', Redirected, create=True), \
+                mock.patch.object(fake.local, 'cookie_manager', jar, create=True), \
+                mock.patch.object(public, '_file_response', lambda stream, name, size: (stream.read(), stream.close(), name)[::2]):
+            try:
+                return page.render()
+            except Redirected as error:
+                return error.args[0], fake.flags.redirect_location
+
+    def test_the_page_hands_the_file_over_itself(self):
+        transactions(self)
+        self.assertEqual(self.page(OURS[1], self.link), (b'%PDF-1.7 plan', self.row['file_name']))
+        fake.db.rollback()
+        self.assertEqual([e['by'] for e in base.TABLES[asks.EVENT].values() if e['kind'] == 'Opened'], [OURS[1]])
+        self.assertNotIn('id', fake.form_dict)
+        self.assertFalse(received_file.Page('file_request').can_render())
+        self.assertEqual(scope_of_hooks()['page_renderer'], [f'{received_file.__name__}.Page'])
+
+    def test_the_way_through_the_sign_in_carries_no_id(self):
+        for ident, kept in ((self.link, True), ('../../x', False), ('', False)):
+            self.assertEqual(self.page('Guest', ident), (302, '/login?redirect-to=%2Freceived-file'))
+            self.assertEqual(received_file.COOKIE in self.cookies, kept, ident)
+        self.page('Guest', self.link)
+        value, how = self.cookies[received_file.COOKIE]
+        self.assertEqual((value, how), (self.link, {'secure': True, 'httponly': True, 'max_age': 600}))
+        self.page('Guest', cookie=self.link)
+        self.assertEqual(self.cookies, {}, 'it waits for the sign-in')
+        self.assertEqual(self.page(OURS[0], cookie=self.link)[0], b'%PDF-1.7 plan')
+        self.assertEqual(self.cookies, {received_file.COOKIE: None}, 'used once')
+        self.assertEqual(self.page(OURS[0], 'x' * 43, cookie=self.link).code, 'file_not_found', 'the address counts first')
+        self.assertEqual(self.page(OURS[0], cookie='"><script>').code, 'file_not_found')
+
+    def test_the_page_when_the_file_cannot_be_handed_over(self):
+        shown = self.page(CUSTOMER, self.link)
+        self.assertEqual((shown.code, shown.http_status_code, shown.file), ('not_company', 404, ''))
+        Path(kept_files.path(self.row['name'])).write_bytes(b'something else')
+        shown = self.page(OURS[0], self.link)
+        self.assertEqual((shown.code, shown.http_status_code, shown.file), ('file_changed', 503, ''))
 
     def test_who_comes_with_the_link_while_the_file_is_away_may_ask_for_it(self):
         old_files.leave_entry(self.row['name'], self.row['sha256'], self.row['size'])
@@ -2193,6 +2238,16 @@ class Off(Case):
 
 # ---------- the parts together ----------
 
+def scope_of_hooks():
+    scope = {}
+    exec((APP / 'file_links/hooks.py').read_text(encoding='utf-8'), scope)
+    return scope
+
+
+class Redirected(Exception):
+    pass
+
+
 class Wiring(unittest.TestCase):
     def test_only_the_page_and_its_five_calls_pass_the_sign_in_gateway(self):
         import yaml
@@ -2265,6 +2320,7 @@ class Wiring(unittest.TestCase):
         source = (APP / 'file_links/hooks.py').read_text(encoding='utf-8')
         scope = {}
         exec(source, scope)
+        self.assertIn('"page_renderer"]', (APP / 'hooks.py').read_text(encoding='utf-8'), 'the main hooks take it over')
         self.assertIn('erpnext_drive_integrations.file_links.file_requests.sweep', scope['scheduler_events']['hourly'])
         self.assertEqual(scope['scheduler_events']['cron'],
                          {'* * * * *': ['erpnext_drive_integrations.file_links.file_requests.every_minute']})

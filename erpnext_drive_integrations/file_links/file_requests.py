@@ -343,17 +343,20 @@ def ask(message_id=None, confirmed=None, link=None):
     return {'state': 'asked'}
 
 
-@frappe.whitelist(methods=['GET'])
+@frappe.whitelist(methods=['GET', 'POST'])
 def received(id=None):
     """The file of a "ready" mail's link, always as a download, for a signed-in colleague; the opening is recorded.
-    Refusals: not_available, not_signed_in, not_company, file_not_found, not_recipient, in_archive, file_changed."""
+    By POST the id stands in no address. The page `/received-file` hands the file over itself.
+    Refusals: not_available, not_signed_in, not_company, file_not_found, not_recipient, mailbox_unknown,
+    in_archive, file_changed."""
     if not kept_files.openable():
         crash.refuse(asks.REFUSALS['not_available'], 'not_available', frappe.PermissionError)
     frappe.form_dict.pop('id', None)    # Frappe writes a failed call's values into its log
     row, found = kept_files.open_file(id, crash.require_user())
     if not row:
         crash.refuse(asks.REFUSALS[found], found,
-                     frappe.PermissionError if found in ('not_company', 'not_recipient') else frappe.DoesNotExistError)
+                     frappe.PermissionError if found in ('not_company', 'not_recipient')
+                     else frappe.ValidationError if found == 'mailbox_unknown' else frappe.DoesNotExistError)
     from erpnext_drive_integrations.file_links import public
     # A download is a GET, and Frappe keeps what a GET wrote only when it is told to: the row of the trail must stay.
     frappe.db.commit()

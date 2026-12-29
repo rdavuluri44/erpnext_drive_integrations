@@ -43,6 +43,8 @@
   "mail_id",
   "reply_id",
   "recipients",
+  "boxes",
+  "boxes_wait",
   "mail_references",
   "links",
   "request_key",
@@ -214,6 +216,20 @@
    "fieldtype": "Small Text",
    "label": "Our recipients (blind copies too)",
    "read_only": 1
+  },
+  {
+   "fieldname": "boxes",
+   "fieldtype": "Long Text",
+   "read_only": 1,
+   "label": "Mailboxes the mail came to"
+  },
+  {
+   "fieldname": "boxes_wait",
+   "fieldtype": "Check",
+   "label": "Its mailboxes are still being looked up",
+   "read_only": 1,
+   "default": "0",
+   "search_index": 1
   },
   {
    "fieldname": "mail_references",

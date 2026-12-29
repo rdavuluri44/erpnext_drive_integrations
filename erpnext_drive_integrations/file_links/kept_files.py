@@ -3,7 +3,7 @@
 * A file is kept only after `incoming.check` found nothing (kind, content, virus). Its bytes lie under the record's
   name in the site's private folder `file_requests`, which the web server hands out to nobody.
 * **The link** holds an unguessable id (256 random bits) and works only for a signed-in colleague: an ERP user of the
-  desk or an active employee. A colleague who left cannot sign in. Nothing is copied into Drive.
+  desk or an active employee. A file that came in a mail opens only for who has its mailbox (`mail_arrivals.may_open`). A colleague who left cannot sign in. Nothing is copied into Drive.
 * **The id is in the mail to our recipients and nowhere else.** The record has its SHA-256 only, so an administrator who
   reads records sees which files there are and opens none. A plain hash is enough for 256 random bits, and unlike one
   with the site's key it still fits after that key was changed.
@@ -27,7 +27,7 @@ from frappe.utils import get_datetime, get_url, now_datetime
 from erpnext_drive_integrations.file_links import incoming, request_rules as asks, rules
 
 WAITING = ('.wait', *(f'.wait{n}' for n in range(1, asks.ANSWER_FILES_MAX)))     # a request's files not scanned yet
-FIELDS = ['name', 'request', 'forwarded_to', 'file_name', 'size', 'sha256', 'received_at', 'in_archive']
+FIELDS = ['name', 'request', 'boxes', 'file_name', 'size', 'sha256', 'received_at', 'in_archive']
 LINK, PERSONAL = r'[A-Za-z0-9_-]{43}', r'([A-Za-z0-9-]{4,70})_([0-9a-f]{64})'      # the two ids a page may bring
 
 
@@ -142,8 +142,10 @@ def _mark(name, user):
 
 def personal(name, user):
     """An id that opens this file for this person only, for somebody who held its link; else ''."""
+    from erpnext_drive_integrations.file_links import mail_arrivals
     row = frappe.db.get_value(asks.KEPT, name, FIELDS, as_dict=True)
-    return f"{name}_{_mark(name, user)}" if row and colleague(user) and held(row, user) else ''
+    good = row and colleague(user) and held(row, user) and mail_arrivals.may_open(row, user)
+    return f"{name}_{_mark(name, user)}" if good else ''
 
 
 def held(row, user):
@@ -173,7 +175,8 @@ def find(ident, user):
     if not row:
         return None, 'file_not_found'
     from erpnext_drive_integrations.file_links import mail_arrivals
-    return (row, None) if mail_arrivals.may_open(row, user) else (None, 'not_recipient')
+    may = mail_arrivals.may_open(row, user)
+    return (row, None) if may else (None, 'mailbox_unknown' if may is None else 'not_recipient')
 
 
 def open_file(ident, user):

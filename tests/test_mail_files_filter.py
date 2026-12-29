@@ -49,14 +49,14 @@ class Erp:
     def __init__(self):
         self.asked, self.files, self.fail, self.left = [], {}, {}, set()
         self.switches = dict.fromkeys(mail_filter.SWITCHES, True)
-        self.answer = {}
+        self.answer, self.may_attach = {}, []
 
     def good(self, call, question, timeout):
         self.asked.append((call, question))
         if call in self.fail:
             raise self.fail[call]
         if call == 'mail_arrivals.beat':
-            return {'ok': True, 'switches': self.switches, 'domains': ['example.com'], 'picture_kb': 1}
+            return {'ok': True, 'switches': self.switches, 'domains': ['example.com'], 'picture_kb': 1, 'may_attach': self.may_attach}
         if call == 'mail_arrivals.part':
             have = self.files.setdefault((question['upload'], question['number']), bytearray())
             assert len(have) == question['start']
@@ -318,12 +318,38 @@ class Sending(Case):
         for name, sent in (('plain', raw(mail([('a.pdf', PDF, 'application/pdf')]))), ('a mail', raw(inner)), ('signed', signed),
                            ('no end mark', written('multipart/mixed; boundary=q', '--q\r\nContent-Type: application/pdf; name=a.pdf\r\n\r\nA\r\n'))):
             self.assertEqual(self.ask(sent, user=OURS, to=['c@outside.example'])[0], '554 5.7.1 attached-files', name)
-            self.assertEqual(self.ask(sent, user=OURS, to=[OTHER])[0], 'pass', name + ' among us')
+            self.assertEqual(self.ask(sent, user=OURS, to=[OTHER])[0], self.INSIDE, name + ' among us')
         for name, sent in (('invitation', raw(mail([('i.ics', b'BEGIN:VCALENDAR', 'text/calendar')]))), ('text', raw(mail()))):
             self.assertEqual(self.ask(sent, user=OURS, to=['c@outside.example'])[0], 'pass', name)
         self.erp.switches['refuse_files'] = False
         self.filter.beat()
         self.assertEqual(self.ask(signed, user=OURS, to=['c@outside.example'])[0], 'pass')
+
+    INSIDE = '554 5.7.1 attached-inside Send the file as a link.'
+
+    def test_an_attached_file_to_a_colleague_has_a_switch_and_a_list_of_its_own(self):
+        file = raw(mail([('a.pdf', PDF, 'application/pdf')]))
+        out, both = ['c@outside.example'], [OTHER, 'c@outside.example']
+        name, domain = OURS.split('@')
+        for refuse, inside, listed, answers in (
+                (False, False, [], ('pass', 'pass', 'pass')),
+                (False, True, [], (self.INSIDE, 'pass', self.INSIDE)),
+                (False, True, [OURS.upper()], ('pass', 'pass', 'pass')),
+                (False, True, [name], ('pass', 'pass', 'pass')),
+                (False, True, [name + '@outside.example', 'x' + name, domain], (self.INSIDE, 'pass', self.INSIDE)),
+                (True, False, [], ('pass', '554 5.7.1 attached-files', '554 5.7.1 attached-files')),
+                (True, True, [OURS], ('pass', '554 5.7.1 attached-files', '554 5.7.1 attached-files'))):
+            self.erp.switches.update(refuse_files=refuse, refuse_files_inside=inside)
+            self.erp.may_attach = listed
+            self.filter.beat()
+            self.assertEqual(tuple(self.ask(file, user=OURS, to=to)[0] for to in ([OTHER], out, both)), answers, (refuse, inside, listed))
+        self.erp.may_attach = []
+        self.filter.beat()
+        self.assertEqual(self.ask(raw(mail()), user=OURS, to=[OTHER])[0], 'pass')
+        self.assertNotEqual(self.ask(file)[0], self.INSIDE, 'a mail that arrives is not refused by it')
+        legal = raw(mail([('a.pdf', PDF, 'application/pdf')], X_Cloud_Full_Copy='FC-1'))
+        self.assertEqual(self.ask(legal, user=OURS, to=both)[0], 'pass', 'the ERP decides about a full copy')
+        self.assertEqual(len(self.erp.calls('mail_server.lines')), 1)
 
     def test_a_small_picture_in_the_text_may_stay_a_large_one_not(self):
         for size, said in ((900, 'pass'), (1100, '554 5.7.1 attached-files')):
@@ -455,6 +481,9 @@ class Heavy(Case):
         self.assertEqual(self.filter.counts['left_slow'], 1)
         self.assertEqual([self.ask(file, user=OURS, to=['c@outside.example'])[0] for _ in range(3)],
                          ['451 4.3.0 later'] * 2 + ['554 5.7.1 cannot-change'], 'a busy hour refuses no mail at once')
+        self.assertEqual(self.ask(file, user=OURS, to=[OTHER])[0], '451 4.3.0 later')
+        self.erp.switches['refuse_files_inside'] = False
+        self.filter.beat()
         self.assertEqual(self.ask(file, user=OURS, to=[OTHER])[0], 'pass', 'no rule asks about it')
         self.assertEqual(self.ask(raw(mail(X_Cloud_Files='ref-1')), user=OURS, to=[OTHER])[0], '451 4.3.0 later')
         with mock.patch.object(mail_filter, 'READER', '/nothing'):
@@ -465,6 +494,8 @@ class Heavy(Case):
         self.assertEqual((said, after), ('pass', file), 'our own header leaves with no mail')
 
     def test_a_mistake_of_ours_is_met_once_not_for_ever(self):
+        self.erp.switches['refuse_files_inside'] = False
+        self.filter.beat()
         file = raw(mail([('plan.pdf', PDF, 'application/pdf')]))
         with mock.patch.object(mail_filter.Filter, 'read', side_effect=ValueError('plan.pdf')):
             self.assertEqual(self.ask(file)[0], 'pass')
@@ -474,6 +505,8 @@ class Heavy(Case):
         self.assertNotIn('plan.pdf', self.log.getvalue())
 
     def test_a_place_is_waited_for_only_so_long_and_each_sort_has_its_own(self):
+        self.erp.switches['refuse_files_inside'] = False
+        self.filter.beat()
         file = raw(mail([('plan.pdf', PDF, 'application/pdf')]))
         self.filter.room.free['files'] = 0
         with mock.patch.object(mail_filter, 'PLACE_SECONDS', 0.5):

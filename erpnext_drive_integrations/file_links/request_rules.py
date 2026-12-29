@@ -76,7 +76,8 @@ REFUSALS = {
     'infected': 'the scanner found a virus',
     'not_company': 'the account is not one of a colleague',
     'file_not_found': 'no kept file has this link',
-    'not_recipient': 'the setting lets only the recipients of the mail open it',
+    'not_recipient': 'the file came in a mail, and this colleague has none of its mailboxes and was not sent it on',
+    'mailbox_unknown': 'nobody can say at the moment which mailboxes this colleague has; to be tried again',
     'in_archive': 'the file is in the archive; it can be asked for',
     'file_changed': 'the kept bytes are not the scanned ones',
 }

@@ -109,6 +109,15 @@ class SetUp(unittest.TestCase):
         import mime_parts
         self.assertEqual(mime_parts.PARTS_MAX, retention.PARTS)
 
+    def test_a_mail_written_to_the_archive_itself_stays_whole(self):
+        """It gets no extra copy there, so the copy that arrives must still have the files."""
+        mail_files.apply(self.profile)
+        text = self.journal()
+        line = 'if envelope :matches "to" ["archive@example.com", "archive+*@example.com"] { set "n" ""; }'
+        self.assertLess(text.index('redirect :copy'), text.index(line))
+        self.assertLess(text.index(line), text.index('foreverypart {'))
+        self.assertNotIn(line, retention.journal_script("archive@example.com", True))
+
     def test_the_two_tools_keep_each_others_part_in_any_order(self):
         mail_files.apply(self.profile)
         file_mail.apply(self.profile, self.hosts)
