@@ -465,6 +465,7 @@ erpnext_drive_integrations.custom_hr.api.admin_settings
 erpnext_drive_integrations.custom_hr.api.admin_users
 erpnext_drive_integrations.custom_hr.api.approval_settings
 erpnext_drive_integrations.custom_hr.api.approvals
+erpnext_drive_integrations.custom_hr.api.attendance_closing
 erpnext_drive_integrations.custom_hr.api.attendance_day_cancelled
 erpnext_drive_integrations.custom_hr.api.attendance_days_approved
 erpnext_drive_integrations.custom_hr.api.attendance_exception_detail

@@ -536,9 +536,13 @@ def leave_apply(employee, payload, reason):
     from erpnext_drive_integrations.custom_hr import presence
     presence.decides(EMPLOYEE, employee, protective=True)
     presence.guard('approve')
-    user = require_hr()
+    return ask_leave(require_hr(), employee, parsed(payload), reason)
+
+
+def ask_leave(user, employee, payload, reason):
+    """HR asks for a leave for someone, after the guard of its caller (`leave_apply`; P416, attendance_closing.enter)."""
     employee, company = other_employee(employee, user)
-    values = checked(leave_fields, parsed(payload))
+    values = checked(leave_fields, payload)
     why = checked(reason_of, reason)
     not_paid(employee, values['from_date'], values['to_date'])
     from erpnext_drive_integrations.custom_hr import work_from_home

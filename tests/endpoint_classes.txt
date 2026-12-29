@@ -31,6 +31,9 @@ custom_hr.administrators.setup_complete
 custom_hr.api.admin_blocked_tablets
 custom_hr.api.admin_request_trace
 custom_hr.api.approval_settings
+custom_hr.api.attendance_closing
+custom_hr.api.attendance_closing_enter
+custom_hr.api.attendance_closing_late_seen
 custom_hr.api.computer_change_cancel
 custom_hr.api.computer_change_start
 custom_hr.api.computer_change_status

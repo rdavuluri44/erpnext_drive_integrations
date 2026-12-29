@@ -658,7 +658,8 @@ class EveryWrite(unittest.TestCase):
         root = ROOT / 'erpnext_drive_integrations'
         calls = {
             'custom_hr/api.py': ('verify', 'save_capture', 'submit', 'review', 'hr_confirm', 'review_many',
-                                 'attendance_exception_review', 'attendance_exception_record_day', 'attendance_day_cancel', 'self_check_in', 'self_correct', 'self_check_out',
+                                 'attendance_exception_review', 'attendance_exception_record_day', 'attendance_day_cancel',
+                                 'attendance_closing_enter', 'attendance_closing_late_seen', 'self_check_in', 'self_correct', 'self_check_out',
                                  'face_enrol', 'face_registration_decide', 'face_capture', 'face_queue_resolve',
                                  'face_queue_reject'),
             'custom_hr/face_api.py': ('face_phone_register', 'face_phone_revoke', 'face_phone_lift', 'face_unblock'),
@@ -752,6 +753,9 @@ class Review(unittest.TestCase):
         jobs |= {('request_log.py', 'lost')}
         # P360: the minute scheduler's look at app passwords: each part is kept by itself, so one that fails takes no alert with it; never whitelisted.
         jobs |= {('app_passwords.py', '_keep')}
+        # P416: the fifteen-minute job of the daily closing keeps each site and day by itself (`run`, and `look_at`, queued after the commit of
+        # the cancel it follows); never whitelisted, never a request.
+        jobs |= {('attendance_closing.py', '_saved')}
         # P411: after the rollback of an unblock nothing of it is left; what is written then (an alert, whom it is about) is its own. And the
         # five-minute job for the keys of blocked people.
         jobs |= {('admin_tools.py', '_close_again'), ('admin_tools.py', 'close_blocked_keys')}

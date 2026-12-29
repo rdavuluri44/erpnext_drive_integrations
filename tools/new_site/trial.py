@@ -253,6 +253,10 @@ def over_the_web(stamp):
     import routes
     routes.tried(check, in_the_site)
 
+    print('The people without attendance, day by day')
+    import closing
+    closing.tried(check, in_the_site)
+
     print('Files in a mail, with several calls at the same moment')
     import mail_links
     mail_links.tried(check, in_the_site)

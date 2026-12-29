@@ -18838,3 +18838,27 @@ AI-assisted by Claude Code.
   Alternatives: the head of the department reads them (an auditor would then write nothing), or deleting them with the access (lost when it is prolonged).
 - **Where:** guide `docs/guides/outside-access.md` (the page); code `outside_access/reading.py`, `outside_access/notes.py`, `outside_access/guards.py`, `www/outside_read`, `public/outside-read.js`; tests `tests/test_outside_access.py`,
   `tests/test_outside_page.py`; SOP `docs/sop/outside-access.md`. AI-assisted by Claude Code.
+
+### The daily attendance closing: every day without attendance is settled by HR (P416, 29 December 2026)
+
+- **After a site's last shift the people without attendance are listed,** HR enters each one the next day with a reason, and the HR Head is told in the evening
+  what is still open (owner, 29 December 2026: "build a daily attendance closure routine").
+- **The system marks nobody absent.** Alternative: absent by itself after a day; then a phone without signal costs somebody a day's pay and nobody looks.
+- **HR enters, project managers only look,** as decided on 1 December 2026: who approves never records.
+- **The list is our own record, the day is Frappe HR's Attendance.** The row keeps why a day was open; the Attendance keeps who in HR entered it and why.
+  Alternative: only a report over Attendance; it would not know what was open yesterday, who was told, or about a late mark.
+- **What the day is now is read at every look,** never only from the row, so an approval, a leave or a cancelled day needs no second bookkeeping.
+- **A mark that arrives after HR** is kept as evidence and changes nothing by itself. Alternatives: the mark wins (HR's reason would vanish unseen), or it is refused (the
+  phone would keep a mark it can never send).
+- **On Leave asks for a leave** instead of writing the status, as decided on 22 December 2026.
+- **Nobody makes, changes or cancels their own attendance,** on any way, before or after payroll; the check-in and the request stay. The day of an HR person is entered by an HR Head, the HR
+  Head's by any other HR person, and a supervisor who is also HR enters nobody of their own team (chosen on the strict side, the owner may loosen it). Alternative: only the own mark counts, as for rejected entries.
+- **A closed day is looked at again for 31 days,** so a leave cancelled later or a person entered late is not lost. Alternative: once and for all at the closing.
+- **Entering on the phone is behind the owner's own setting, no by default** (`attendance_closing_on_phone`): on 1 December 2026 the owner decided that HR records a day in the Attendance
+  screen of the computer. The phone shows the list. **Open, the owner decides** whether HR may enter it there too.
+- **Whole days and one row per person:** where a team changed site during the day, the site at the first shift's start counts. Alternative: a row per site; the same person would be missing twice.
+- **Who checks themselves in counts by the member list as it stood when the shift began,** read from the site's change history. Alternative: the list as it is when the day is
+  closed; taking somebody off in the evening would drop their day without a word.
+- **Where:** guide `docs/guides/field-attendance.md` ("The daily attendance closing"); SOP `docs/sop/daily-attendance-closing.md`; code `custom_hr/attendance_closing.py`,
+  `custom_hr/closing_rules.py`, `custom_hr/page/attendance_closing`, `custom_hr/service.py`, `custom_hr/guards.py`, `custom_hr/setup.py`; calls in `custom_hr/API.md`; settings in
+  `custom_hr/README.md`; register HRMS-14; tests `tests/test_attendance_closing.py`, `tools/new_site/closing.py`. AI-assisted by Claude Code.
