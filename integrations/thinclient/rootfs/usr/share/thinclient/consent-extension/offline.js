@@ -300,11 +300,16 @@ const tcOffline = (() => {
     });
   });
   chrome.webNavigation.onErrorOccurred.addListener((e) => {
-    if (e.frameId !== 0 || !NET_ERRORS.has(e.error)) return;
+    // A step of the leaving is tried again after any failure but a stopped load or a refusal of ours (the Windows
+    // client: "until it is answered"); a page of the Desk only after a failure for want of a connection. Chromium's own
+    // error page never counts as loaded: its commit (chrome-error:) is passed over above, so the tab stays the Desk's.
+    if (e.frameId !== 0 || e.error === 'net::ERR_ABORTED' || /^net::ERR_BLOCKED_BY_/.test(e.error || '')) return;
     Promise.all([deskReady, settled]).then(() => {
       if (!deskTabs.has(e.tabId)) return;
       const url = e.url || '';
       if (!web(url)) return;
+      const leavingStep = signOut(url) || atLogin(url) || atSignin(url) || (!signinHosts.length && !onDesk(url));
+      if (!leavingStep && !NET_ERRORS.has(e.error)) return;
       // The sign-out, the Desk's sign-in page or the sign-in service: the person was leaving; the copy goes first, and
       // the tab goes back to that same address (never to the Desk, which would sign the same person back in). Any
       // other address outside the Desk: the copy goes too, and the tab goes to the Desk.

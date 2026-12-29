@@ -417,6 +417,19 @@ class Background(unittest.TestCase):
                                    "note('c', copy())", 'await advance(2100)')
             self.assertIsNone(empty['notes']['c'], url)
             self.assertEqual(empty['updates'][-1], [1, url], url)
+        # any failure of a step of the sign-out is tried again (the Windows client: until it is answered); a stopped load
+        # or a refusal of ours is not; a page of the Desk only for want of a connection (review of 07f580eb5)
+        for error, parks in (('net::ERR_SSL_PROTOCOL_ERROR', True), ('net::ERR_HTTP2_PROTOCOL_ERROR', True),
+                             ('net::ERR_ABORTED', False), ('net::ERR_BLOCKED_BY_ADMINISTRATOR', False)):
+            got = self.run_steps('await commit(1, DESK)', f"await fail(1, {json.dumps(SIGN_OUT)}, {json.dumps(error)})")
+            self.assertEqual(bool(got['updates']), parks, error)
+        self.assertEqual(self.run_steps('await commit(1, DESK)', "await fail(1, DESK, 'net::ERR_SSL_PROTOCOL_ERROR')")['updates'], [])
+        # Chromium's error page is not a loaded page: after a failed retry the tab is still the Desk's and parks again
+        again = self.run_steps('await commit(1, DESK)', f"await fail(1, {json.dumps(SIGN_OUT)}, 'net::ERR_CONNECTION_RESET')",
+                               'await advance(2100)', "await commit(1, 'chrome-error://chromewebdata/')",
+                               f"await fail(1, {json.dumps(SIGN_OUT)}, 'net::ERR_CONNECTION_RESET')", 'await advance(2100)')
+        self.assertEqual(again['updates'], [[1, 'chrome-extension://ext/offline.html'], [1, SIGN_OUT],
+                                            [1, 'chrome-extension://ext/offline.html'], [1, SIGN_OUT]])
         # the gate's sign_out on the Desk's address is a step of the sign-out, not a page of the Desk
         gate = self.run_steps('await commit(1, DESK)', f'await keep({LINE}, [])',
                               "await fail(1, 'https://desk.example.com/outpost.goauthentik.io/sign_out', 'net::ERR_CONNECTION_RESET')",
