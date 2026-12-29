@@ -509,6 +509,9 @@ def quiet_logs():
     before `after_request`; that row and the lines of its log files both take the request from one function, `sanitized_dict`, which hides a
     field by its name only. Ours hides these too, also when the call never began."""
     from frappe.utils import logger
+
+    from erpnext_drive_integrations.file_links import quiet
+    quiet.before_request()
     plain = getattr(logger, 'sanitized_dict', None)
     if not plain or getattr(plain, 'hides_ours', False):     # gone after an upgrade: no request fails for it; the check "New site" does
         return
@@ -517,7 +520,9 @@ def quiet_logs():
     def sanitized_dict(form_dict):
         shown = plain(form_dict)     # a copy
         if isinstance(shown, dict):
-            _hide(shown, f"{getattr(getattr(frappe.local, 'request', None), 'path', '')} {shown.get('cmd')}")
+            asked = f"{getattr(getattr(frappe.local, 'request', None), 'path', '')} {shown.get('cmd')}"
+            _hide(shown, asked)
+            quiet.hide(shown, asked)       # calls about files (P182)
         return shown
     sanitized_dict.hides_ours = True
     logger.sanitized_dict = sanitized_dict

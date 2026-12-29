@@ -59,6 +59,18 @@ discussion that led to a decision is not repeated here.
 - **Alternative:** a list kept by hand; it had 84 codes missing.
 - **Where:** `tests/test_phone_app_guide.py`, `docs/guides/phone-app.md` section 5.
 
+### A link to a file looks like the file to our own people: a card with a small picture (owner, 29 December 2026, P182)
+
+- **Decided (owner):** "a link is better for colleagues too. if you can make the link look like a thumbnail of the file". It opens with one tap and there is no second copy.
+- **How:** the mail or the message holds the plain link only. Two calls say what the reader may see now, and give the picture after the same check as an opening.
+- **Why not a picture in the mail:** it would open for anybody and leave the company with a forward.
+- **What a file is** is read from its bytes, not from its name. A program is refused when it is attached.
+- **The picture maker** is a process of its own for each picture, without network or files, with limits on time and memory; two at once on the site, one for each
+  person. Alternatives: a preview service beside the ERP (one more program to run and patch); pictures made in the browser (each reader would fetch the whole file).
+- **Open with the owner:** a sensitive file shows the icon only; the setting `card_picture_sensitive` changes it.
+- **Where:** guide `docs/guides/files-and-links.md`, section 7, "File cards"; `erpnext_drive_integrations/file_links/` (`cards.py`, `kinds.py`, `pictures.py`,
+  `picture_child.py`); webmail `integrations/mail/overlay/components/cloud-file-cards.tsx`, register WEBMAIL-10; tests `tests/test_file_cards.py`.
+
 ### A mail's files go out as links from every client, one for each outside recipient, and never twice (owner, 4 and 29 December 2026, P182, P17)
 
 - **Decided (owner):** every attached file goes out as a link, whatever its size, from every client (4 December). Colleagues get a link too, also when a mail
@@ -71,6 +83,12 @@ discussion that led to a decision is not repeated here.
   not name everybody, and "Reply all" breaks); the client puts the links in (the sender would see them, and every client would need the rule).
 - **Not as before:** every one of our own people may send files by mail, not only the maker roles. A role here would stop people from writing mails. One setting (`mail_files_for_everybody`) turns it back to the maker roles.
 - **Limits:** a mail signed or encrypted by the app cannot carry files. Whoever quotes a mail quotes its link.
+- **A colleague's file** opens for its sender, for who has a mailbox it was sent to, and for who was sent it on by mail (owner, 29 December 2026:
+  "build both"). It replaces: for everybody in the company with the link. The link of an outside recipient
+  asks a signed-in colleague the same. One function for sent and received files, `file_links/who_opens.py`.
+- **No Desk, no file:** where Mail cannot ask the business system, a file does not leave, neither as a link nor whole, so Mail opens in no window of its
+  own. The way back is the switch `mail_put_links`, not the older webmail, which would send such drafts without their files.
+- **The error log** keeps of a failing call only its name, the kind of error and the place in the code (`file_links/quiet.py`).
 - **The webmail** keeps upstream's mail client as it is and wraps a few of its methods, so upstream's updates reach us; a copy of that file (14,000 lines) would
   have to be merged at every upgrade. A missing method stops it at the start: a file must not leave as an attachment unseen.
 - **State:** the business system's calls and the webmail are built and tested without a site; the phone app does not use them yet.
@@ -105,7 +123,9 @@ discussion that led to a decision is not repeated here.
 - **Alternatives:** a code for every file (too much for ordinary drawings); no code at all (whoever has the address has the file).
 - **Limits:** before the first download, whoever has the address can be the first. Links from before, links without a mail address and ERP mails to
   several recipients keep the old rule. A colleague who is not signed in counts as an outsider.
-- **State:** built, not tried on the test site. The new words on the page are not agreed yet.
+- **Wrong codes** close only the code's way; the first browser goes on. **Why:** a stranger who guesses must not take the file from the recipient.
+- **Way back:** setting `first_browser`, on by default; off, a link made from then on opens in every browser, as before.
+- **State:** built, not tried on the test site. The owner reviews the words on the page in the next version.
 - **Where:** guide `docs/guides/files-and-links.md`, sections 3 and 4; `erpnext_drive_integrations/file_links/` (`rules.asks_code`,
   `rules.code_address`, `service.py`); page `erpnext_drive_integrations/www/file_link.html`; SOP `docs/sop/file-links.md`; setting `public_mail_domains`.
 

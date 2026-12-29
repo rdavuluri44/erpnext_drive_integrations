@@ -23,6 +23,8 @@ Nothing here has been run on a server yet: do it on the test site first.
    `queue-short` and `queue-long` reach it at `clamav:3310` ([virus scanning](virus-scanning.md); without it every
    upload waits, and is never opened), and `company_mail_domains` in File Link Settings lists all our mail
    domains. **With an empty `company_mail_domains` nobody is noticed as ours and nothing happens.**
+   The ERP also needs the login that lists the mailboxes (`cloud_mail_alerts` with `jmap_url` and `account_reader_file`; step 3 of
+   [Files in mails](files-in-mail.md)). **Without it no received file opens for anybody:** the page says "try again".
 2. **On the mail host**, add this to the private profile of `retention.py`:
 
    ```json
@@ -109,7 +111,7 @@ unread every minute. Leave `cloud_file_requests` in the site config until the ro
    refused or lost, however short the wait was, each of our recipients reads once: "We could not accept Plan.pdf. Please ask the sender for another file." (a virus has its own mail).
 6. **All of our recipients of the first mail are told**, each in a mail of their own in the same thread: "The file you
    were sent is ready" with an address, or that it had a virus and was not kept.
-7. **Opening it.** Any signed-in colleague with the address may download the file. Each opening is recorded. The address
+7. **Opening it.** Who has a mailbox the first mail arrived in may download the file, signed in, and who was sent it on by mail. Each opening is recorded. The address
    is in the mail only; administrators see the names of the files in the records and open none with them.
 8. **Answering our mail with the file attached** works too: at most ten files of that mail go through the same checks,
    and all recipients of the first mail are told. If the scanner does not answer about one of them, all wait together like
@@ -138,6 +140,7 @@ Decided by the owner on 26 December 2026 unless noted.
 
 | Rule | Why |
 |:--|:--|
+| The file opens for who has a mailbox the first mail arrived in, or was sent it on by mail by somebody who could open it (owner, 29 December 2026; replaces ~~any signed-in colleague with the link~~, 26 December 2026). The rule and its exceptions: [Files in mails](files-in-mail.md) | who left a mailbox must not keep its files, and a link pasted somewhere opens nothing |
 | Nothing is ever fetched from a file-sharing service; no part of our system opens the link | the file could be anything, and a fetch tells the service who we are |
 | Only the sender is asked, once for each mail | no mail to people who did not send us anything |
 | Known = one of our recipients of this mail has written to this address before, and the address passed the mail server's checks | a stranger must not make our server send mail |
@@ -193,7 +196,7 @@ other hidden fields hold hashes or mail ids, which open nothing. The address its
 
 | Where | Who can read it | How long |
 |:--|:--|:--|
-| the "ready" mail in our recipients' mailboxes, and wherever they forward it | they; opening still needs a colleague's sign-in | as long as they keep it |
+| the "ready" mail in our recipients' mailboxes, and wherever they forward it | they; opening still needs a sign-in, and that they may open it | as long as they keep it |
 | the mail archive | who may read the archive ([mail archive](../sop/mail-archive-access.md)) | as long as mail |
 | Frappe's **Email Queue**, while the mail waits to be sent | System Managers | normally minutes. A mail that could not be sent at all keeps its text, because it is the only copy of the address, until Frappe clears the list (30 days by default) |
 | the mail account's "sent" folder, if the ERP's outgoing account is set to file its mails there | who reads that mailbox | leave **Append Emails to Sent Folder** off |
@@ -294,7 +297,8 @@ job asks the scanner once whether it is there and scans for at most 60 seconds a
 | `locked_archive` | an archive that cannot be looked into, or that the scanner would not read whole (in the trail; the sender gets `refused_kind`) |
 | `infected` | the scanner found a virus (in the trail; the sender gets `refused_kind`) |
 | `not_company` | the account is not one of a colleague |
-| `not_recipient` | the file came to a strict mailbox, and this colleague neither has it nor was sent the file ([Files in mails](files-in-mail.md)) |
+| `not_recipient` | the file came in a mail, and this colleague neither has a mailbox it arrived in nor was sent it on ([Files in mails](files-in-mail.md)) |
+| `mailbox_unknown` | nobody can say at the moment which mailboxes this colleague has; they try again later |
 | `file_not_found` | no kept file has this address |
 | `in_archive` | the file is in the archive; it can be asked for |
 | `file_changed` | the kept file is not the one that was scanned |

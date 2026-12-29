@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 import frappe
 from frappe.utils import get_datetime
 
+from erpnext_drive_integrations.file_links import quiet
 from erpnext_drive_integrations.file_links import intake, kept_files, mail_calls, request_rules as asks
 
 DOCTYPE = 'Mail Queued'
@@ -45,6 +46,7 @@ def _write(**values):
 
 
 @frappe.whitelist(allow_guest=True, methods=['POST'])
+@quiet.call
 def queued():
     """The mail server's report. An error is a 500 so that the server reports it again."""
     batch = mail_calls.body()

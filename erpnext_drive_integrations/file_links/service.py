@@ -12,7 +12,7 @@ The flow:
 3. For a link that asks for a code, `send_code` mails a 6-digit code to the recipient's address on the link. An ordinary
    file made for one mail address asks for none of the first browser that downloads it, and for one of every other
    (`rules.asks_code`; owner, 29 December 2026); that code may go to a colleague at the recipient's mail domain.
-   One of our own people who is signed in gets an ordinary file through `open_sent`, without a code: it neither takes the
+   One of our own people who is signed in and may open the file (`who_opens`) gets an ordinary one through `open_sent`, without a code: it neither takes the
    recipient's first browser nor one of their downloads.
 4. `download` checks the link, the code, and then the file itself: it is read from Drive with the store's account
    into a temporary spool (memory first, then a temporary file that is deleted when the answer is sent), its
@@ -45,6 +45,7 @@ from datetime import timedelta
 import frappe
 from frappe.utils import get_datetime, get_url, now_datetime
 
+from erpnext_drive_integrations.file_links import quiet
 from erpnext_drive_integrations.drive_store import drive
 from erpnext_drive_integrations.file_links import drive_files, rules, times
 from erpnext_drive_integrations.phone_app import crash, signup
@@ -156,15 +157,9 @@ def readable_file(user, project, path):
         return drive_files.resolve(space_id, path)
     except drive_files.FileGone:
         refuse('This file was not found in Drive.', 'file_not_found', frappe.DoesNotExistError)
-    except (drive.DriveError, ValueError):
-        frappe.log_error(title='File links: Drive could not be asked about a file', message=drive_said())
+    except (drive.DriveError, ValueError) as error:
+        quiet.log('File links: Drive could not be asked about a file', error)
         refuse(rules.MESSAGES['drive_unavailable'], 'drive_unavailable')
-
-
-def drive_said():
-    """What Drive answered, for the Error Log: the kind of failure, without the file's place, which has its name in it."""
-    error = sys.exc_info()[1]
-    return f"{type(error).__name__}: {str(error).split(' /')[0]}" if isinstance(error, drive.DriveError) else type(error).__name__
 
 
 def proof(found, values, into=None):
@@ -173,14 +168,18 @@ def proof(found, values, into=None):
     limit = values['max_file_mb'] * MB
     if found['size'] > limit:
         refuse(f"This file is larger than {values['max_file_mb']} MB, the most a link hands over.", 'file_too_large')
+    from erpnext_drive_integrations.file_links import kinds
+    head = kinds.Head(into)
     try:
-        return drive_files.fingerprint(found['space_id'], found['path'], limit, into=into)
+        sha256, size = drive_files.fingerprint(found['space_id'], found['path'], limit, into=head)
+        kinds.remember(sha256, head.bytes)
+        return sha256, size
     except drive_files.TooLarge:
         refuse(f"This file is larger than {values['max_file_mb']} MB, the most a link hands over.", 'file_too_large')
     except drive_files.FileGone:
         refuse('This file was not found in Drive.', 'file_not_found', frappe.DoesNotExistError)
-    except drive.DriveError:
-        frappe.log_error(title='File links: Drive could not hand a file over for its fingerprint', message=drive_said())
+    except drive.DriveError as error:
+        quiet.log('File links: Drive could not hand a file over for its fingerprint', error)
         refuse(rules.MESSAGES['drive_unavailable'], 'drive_unavailable')
 
 
@@ -196,13 +195,13 @@ def make(project=None, path=None, for_whom=None, recipient_email=None, contact=N
     own permission to mail that record decides), `recipients` are the mail's recipients this link is for and
     `reference` the ERP record it was sent with.
 
-    `mail` (`mail_sending.py`): (sending, hand-over, inside). The mail was counted, so its links are not. Inside: for all our
+    `mail` (`mail_sending.py`): (sending, hand-over, inside, the seconds until it leaves). The mail was counted, so its links are not. Inside: for all our
     own people, opened after sign-in at `/received-file` and never by the link page; it needs no code, counts no downloads
     and lives as long as mail is kept."""
     require_feature()
     user = crash.require_user()
     values = settings()
-    sending, hand_over, inside = mail or (None, None, False)
+    sending, hand_over, inside, wait = mail or (None, None, False, 0)
     if mail:
         pass
     elif any_role:
@@ -237,8 +236,9 @@ def make(project=None, path=None, for_whom=None, recipient_email=None, contact=N
         refuse(f"This file is larger than {values['max_file_mb']} MB, the most a link hands over.", 'file_too_large')
     sha256, size = (found['sha256'], found['size']) if found.get('sha256') else proof(found, values)
     now = now_datetime()
-    ends = now + timedelta(days=life)
+    ends = now + timedelta(days=life, seconds=wait)       # a mail that is sent later: its days begin when it leaves
     seed = secrets.token_urlsafe(32)
+    from erpnext_drive_integrations.file_links import kept_files, who_opens
     doc = _insert(frappe.get_doc({
         'doctype': DOCTYPE, 'state': rules.OPEN, 'made_by': user, 'made_at': now, 'for_whom': whom,
         'contact': contact or None, 'recipient_email': address, 'sent_through': through if through in THROUGH else 'Desk',
@@ -249,8 +249,10 @@ def make(project=None, path=None, for_whom=None, recipient_email=None, contact=N
         'drive_checksum': found['checksum'], 'days': life, 'expires_at': ends, 'ends_utc': times.real(ends),
         'downloads_allowed': allowed, 'downloads_used': 0, 'needs_code': 1 if code else 0,
         'always_latest': 1 if rules.flag(always_latest) else 0, 'code_tries_used': 0, 'request_id': request_id,
-        'inside_only': 1 if inside else 0, 'first_browser': 1 if address and not code else 0,
+        'inside_only': 1 if inside else 0, 'first_browser': 1 if values['first_browser'] and address and not code else 0,
         **({'mail_sending': sending, 'mail_hand_over': hand_over} if mail else {}),
+        # The mail server's filter names a link that is sent on by this plain hash (`who_opens.sent_on`).
+        'link_digest': kept_files.digest(rules.token(secret(), seed)), **who_opens.begin([*(recipients or ()), address], bool(mail)),
         'token_seed': seed, 'token_digest': rules.token_digest(secret(), rules.token(secret(), seed))}))
     if not doc.always_latest:
         from erpnext_drive_integrations.file_links import sent_files
@@ -440,6 +442,11 @@ def _asks_code(doc, browser):
                            given and rules.browser_digest(secret(), doc.name, given))
 
 
+def _code_way_closed(doc, values):
+    """Too many wrong codes. Where the first browser needs none, it goes on; only the code opens nothing any more."""
+    return bool(doc.get('first_browser')) and not rules.tries_left(doc.code_tries_used, values['code_tries'])
+
+
 def look(token=None, browser=None):
     """What the link page shows before the download: the file's name and size, until when the link is valid,
     whether this browser needs a code (the masked address it goes to, and whether a colleague may get it), and the
@@ -449,11 +456,11 @@ def look(token=None, browser=None):
     if no:
         return no
     doc = frappe.get_doc(DOCTYPE, name)
-    code = _refusal(doc)
+    asks = _asks_code(doc, browser)
+    code = _refusal(doc) or ('link_locked' if asks and _code_way_closed(doc, values) else None)
     _event(name, rules.LOOK, code or 'ok')
     if code:
         return _no(code)
-    asks = _asks_code(doc, browser)
     return {'ok': True, 'name': doc.file_name, 'size': int(doc.size or 0), 'valid_until': str(times.shown(doc)),
             'needs_code': asks, 'sent_to': rules.mask_email(doc.recipient_email) if asks else '',
             'colleagues': asks and rules.colleagues(doc.recipient_email, doc.needs_code, values['public_mail_domains']),
@@ -489,7 +496,8 @@ def send_code(token=None, browser=None, address=None):
     if no:
         return no
     doc = _lock(name)
-    code = _refusal(doc) or (None if doc.recipient_email and _asks_code(doc, browser) else 'code_not_needed')
+    code = (_refusal(doc) or (None if doc.recipient_email and _asks_code(doc, browser) else 'code_not_needed')
+            or ('link_locked' if _code_way_closed(doc, values) else None))
     to = None
     if not code:
         try:
@@ -505,15 +513,20 @@ def send_code(token=None, browser=None, address=None):
     value = rules.new_code(secrets.randbelow(1000000))
     minutes = values['code_minutes']
     ends = times.utc_now() + timedelta(minutes=minutes)
+    # Kept before it is mailed: sending commits, which frees the lock, and from then on another call must find the truth.
+    ours = rules.code_digest(secret(), name, value)
+    doc.code_digest, doc.code_expires_at, doc.code_ends_utc, doc.code_to = ours, times.site(ends), ends, to
+    _save(doc)
     try:
         _mail_code(to, value, minutes)
-    except Exception:  # noqa: BLE001 - whatever the mail server said, the visitor is told to try again
-        frappe.log_error(title='File links: the one-time code could not be mailed')
+    except Exception as error:  # noqa: BLE001 - whatever the mail server said, the visitor is told to try again
+        quiet.log('File links: the one-time code could not be mailed', error)
+        doc = _lock(name)
+        if doc.code_digest == ours:
+            doc.code_digest = doc.code_expires_at = doc.code_ends_utc = None
+            _save(doc)
         _event(name, rules.REFUSED, 'mail_failed', code_to=to)
         return _no('mail_failed')
-    doc.code_digest = rules.code_digest(secret(), name, value)
-    doc.code_expires_at, doc.code_ends_utc, doc.code_to = times.site(ends), ends, to
-    _save(doc)
     _event(name, rules.CODE_SENT, code_to=to)
     return {'ok': True, 'sent_to': rules.mask_email(to), 'minutes': minutes}
 
@@ -530,8 +543,8 @@ def _fetch(doc, values):
         problem = 'file_too_large'
     except drive_files.FileGone:
         problem = 'file_gone'
-    except (drive.DriveError, ValueError):
-        frappe.log_error(title='File links: Drive could not hand a file over', message=drive_said())
+    except (drive.DriveError, ValueError) as error:
+        quiet.log('File links: Drive could not hand a file over', error)
         problem = 'drive_unavailable'
     if not problem and not doc.always_latest and rules.changed(doc.sha256, doc.size, sha256, size):
         problem = 'file_changed'
@@ -542,8 +555,8 @@ def _fetch(doc, values):
             if sent_files.sent_version(doc.file_id, doc.sha256, doc.size, values['max_file_mb'] * MB, spool,
                                        deleted=bool(values['link_after_delete'])):
                 sha256, size, problem = doc.sha256, int(doc.size or 0), None
-        except drive.DriveError:
-            frappe.log_error(title='File links: Drive could not hand a file over', message=drive_said())
+        except drive.DriveError as error:
+            quiet.log('File links: Drive could not hand a file over', error)
             problem = 'drive_unavailable'
     if problem:
         spool.close()
@@ -560,23 +573,23 @@ def company_link(token):
     return row.get('name') if row and row.get('inside_only') and row.get('mail_sending') else None
 
 
-def open_company(token=None):
-    """The file behind the link for our own people in a mail, for any colleague who is signed in; recorded with the name.
-    Answers as `download`."""
-    return _open_signed_in(token, company_link)
+def open_company(token=None, user=None):
+    """The file behind the link for our own people in a mail, for who sent it and who has a mailbox it was sent to (`who_opens`);
+    recorded with the name. Answers as `download`, also with `no_access` and `mailbox_unknown`."""
+    return _open_signed_in(token, company_link, user)
 
 
 def open_sent(token=None):
-    """An ordinary file behind an outside recipient's link, for one of our own people who is signed in (the link stood in
-    a mail they got): no code, and neither the recipient's first browser nor one of their downloads is used up. A file
-    that always asks for the code asks here too (`code_needed`). Answers as `download`."""
+    """An ordinary file behind an outside recipient's link, for one of our own people who is signed in and may open it (`who_opens`:
+    who sent it, who has a mailbox it was sent to, or was sent it on): no code, and neither the recipient's first browser nor one of
+    their downloads is used up. A file that always asks for the code asks here too (`code_needed`). Answers as `open_company`."""
     return _open_signed_in(token, _find)
 
 
-def _open_signed_in(token, find):
-    from erpnext_drive_integrations.file_links import kept_files
+def _open_signed_in(token, find, user=None):
+    from erpnext_drive_integrations.file_links import kept_files, who_opens
     require_feature()
-    user = crash.require_user()
+    user = user or crash.require_user()
     if not kept_files.colleague(user):
         refuse('You do not have access to this file.', 'no_access', frappe.PermissionError)
     values = settings()
@@ -585,7 +598,7 @@ def _open_signed_in(token, find):
     if not name:
         return _no('link_not_found')
     doc = frappe.get_doc(DOCTYPE, name)
-    problem = rules.refusal(doc.state, times.ends(doc), times.utc_now(), 0, 1) or ('code_needed' if doc.needs_code else None)
+    problem = who_opens.may_open(who_opens.SENT, name, user) or rules.refusal(doc.state, times.ends(doc), times.utc_now(), 0, 1) or ('code_needed' if doc.needs_code else None)
     if not problem:
         spool, sha256, size, problem = _fetch(doc, values)
     if problem:
@@ -612,12 +625,16 @@ def download(token=None, code=None, browser=None):
         return _no(problem)
     said, code_to = rules.CODE_NONE, None
     if _asks_code(doc, browser):
+        if _code_way_closed(doc, values):
+            _event(name, rules.REFUSED, 'link_locked')
+            return _no('link_locked')
         problem = rules.code_outcome(code, doc.code_digest, times.code_ends(doc), times.utc_now(), secret(), name)
         if problem == 'wrong_code':
             doc.code_tries_used = int(doc.code_tries_used or 0) + 1
             left = rules.tries_left(doc.code_tries_used, values['code_tries'])
             if not left:
-                doc.state, doc.locked_at = rules.LOCKED, now
+                if not doc.get('first_browser'):
+                    doc.state, doc.locked_at = rules.LOCKED, now
                 doc.code_digest = doc.code_expires_at = doc.code_ends_utc = None
                 problem = 'link_locked'
             _save(doc)
@@ -636,8 +653,9 @@ def download(token=None, code=None, browser=None):
         doc.browser_digest = rules.browser_digest(secret(), name, rules.read_browser(browser) or secrets.token_urlsafe(32))
     doc.downloads_used = int(doc.downloads_used or 0) + 1
     doc.last_download_at = now
-    doc.code_tries_used = 0
-    doc.code_digest = doc.code_expires_at = doc.code_ends_utc = None   # a code works once
+    if said == rules.CODE_RIGHT:        # the first browser, which needs none, gives the others no new tries
+        doc.code_tries_used = 0
+        doc.code_digest = doc.code_expires_at = doc.code_ends_utc = None   # a code works once
     _save(doc)
     _event(name, rules.DOWNLOAD, 'ok', said, sha256, size, code_to=code_to)
     spool.seek(0)

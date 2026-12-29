@@ -117,8 +117,13 @@ SETTINGS = (
     {'key': 'mail_recipients_max', 'label': 'Recipients one mail may send file links to', 'default': 20, 'low': 1,
      'high': 100},
     {'key': 'mail_files_max', 'label': 'Files one mail may carry as links', 'default': 10, 'low': 1, 'high': 50},
+    # first_browser: 1 = a link to an outside person opens freely in the first browser, and any other browser needs the code;
+    #   0 = as before 29 December 2026. Counts for links made from then on.
+    {'key': 'first_browser', 'label': 'Only the first browser opens a link without a code (1), or every browser does (0)', 'default': 1,
+     'low': 0, 'high': 1, 'empty_is_default': True},
     # Files in a mail (`mail_sending.py`; docs/guides/files-and-links.md, section 7).
     # mail_hold_seconds: the mail server holds each hand-over this long, so a refused one still stops the others.
+    # mail_send_later_days: the furthest a mail with files may be sent later.
     # mail_file_send_hours: how long the reference of one mail may be used; a phone may lose its signal in the middle.
     # mail_unfinished_minutes: this long after the hold, a mail that only some have is told to its sender, once.
     # mail_file_unsent_days: a file that was attached and never sent goes after this.
@@ -128,6 +133,7 @@ SETTINGS = (
      'low': 0, 'high': 1, 'empty_is_default': True},
     {'key': 'mail_hold_seconds', 'label': 'Seconds a mail with files is held before it leaves', 'default': 30, 'low': 10,
      'high': 120},
+    {'key': 'mail_send_later_days', 'label': 'Days ahead a mail with files may be sent later', 'default': 30, 'low': 1, 'high': 90},
     {'key': 'mail_file_send_hours', 'label': 'Hours a mail with files may take to be sent', 'default': 72, 'low': 1, 'high': 168},
     {'key': 'mail_unfinished_minutes', 'label': 'Minutes before a person hears that a mail reached only some', 'default': 5,
      'low': 1, 'high': 60},
@@ -144,6 +150,15 @@ SETTINGS = (
     #   The copy is kept either way.
     {'key': 'link_after_delete', 'label': 'A link goes on after its file is deleted in Drive (1) or stops (0)', 'default': 0,
      'low': 0, 'high': 1},
+    # File cards (`cards.py`): a sensitive file has an icon only, until the owner says otherwise.
+    {'key': 'card_picture_sensitive', 'label': 'Sensitive files show a small picture on their card (1) or an icon only (0)', 'default': 0,
+     'low': 0, 'high': 1, 'empty_is_default': True},
+    {'key': 'card_picture_source_mb', 'label': 'Largest file a small picture is made of, in MB', 'default': 25, 'low': 1, 'high': 100},
+    {'key': 'card_picture_days', 'label': 'Days a small picture is kept that nobody looked at', 'default': 30, 'low': 1, 'high': 365},
+    {'key': 'cards_per_person_hour', 'label': 'How often one person may ask for file cards in an hour', 'default': 600, 'low': 60,
+     'high': 6000},
+    {'key': 'card_ids_per_person_hour', 'label': 'Files one person may ask cards for in an hour', 'default': 6000, 'low': 500,
+     'high': 60000},
     {'key': 'erp_mail_links_per_person_day', 'label': 'Links one person sends with ERP mails in a day',
      'default': 500, 'low': 1, 'high': 10000},
     {'key': 'erp_attachment_max_mb', 'label': 'Largest file attached to an ERP record, in MB', 'default': 25,
@@ -174,12 +189,16 @@ SETTINGS = (
      'default': 0, 'low': 0, 'high': 1, 'empty_is_default': True},
     {'key': 'mail_refuse_files', 'label': 'The mail server refuses mails to outsiders with attached files (1) or not (0)',
      'default': 0, 'low': 0, 'high': 1, 'empty_is_default': True},
+    {'key': 'mail_refuse_files_inside', 'label': 'The mail server refuses mails to colleagues with attached files (1) or not (0)',
+     'default': 0, 'low': 0, 'high': 1, 'empty_is_default': True},
     {'key': 'mail_check_inside_links', 'label': 'The mail server refuses a link that opens only for our people in a mail to outsiders (1) or not (0)',
      'default': 0, 'low': 0, 'high': 1, 'empty_is_default': True},
+    {'key': 'mail_refuse_programs', 'label': 'An arriving mail with a program attached is refused (1) or arrives with it (0)',
+     'default': 0, 'low': 0, 'high': 1, 'empty_is_default': True},
+    {'key': 'mail_files_gb_hour', 'label': 'Most that the mail server may hand over in one hour, in GB',
+     'default': 20, 'low': 1, 'high': 500},
     {'key': 'mail_picture_max_kb', 'label': 'Largest picture inside the text of a mail that may stay, in KB',
      'default': 300, 'low': 20, 'high': 2000},
-    {'key': 'mail_files_open_for', 'label': "Files of arriving mails open for anyone signed in who has the link (0) or only for the mail's recipients (1)",
-     'default': 0, 'low': 0, 'high': 1, 'empty_is_default': True},
 )
 SETTING = {s['key']: s for s in SETTINGS}
 DEFAULTS = {s['key']: s['default'] for s in SETTINGS}
@@ -196,7 +215,10 @@ NOTICE = ('We record the date, time, network (IP) address and browser of every o
 PUBLIC_MAIL = ('gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com', 'msn.com', 'yahoo.com', 'yahoo.co.in',
                'yahoo.in', 'ymail.com', 'rocketmail.com', 'rediffmail.com', 'icloud.com', 'me.com', 'mac.com', 'aol.com',
                'proton.me', 'protonmail.com', 'pm.me', 'zohomail.com', 'zohomail.in', 'gmx.com', 'gmx.net', 'mail.com',
-               'yandex.com', 'fastmail.com', 'tutanota.com', 'tuta.com', 'hey.com')
+               'yandex.com', 'fastmail.com', 'tutanota.com', 'tuta.com', 'hey.com', 'outlook.in', 'live.in', 'hotmail.co.uk',
+               'live.co.uk', 'yahoo.co.uk', 'rediff.com', 'bsnl.in', 'bsnl.co.in', 'airtelmail.in', 'airtelmail.com', 'sify.com',
+               'vsnl.com', 'vsnl.net', 'indiatimes.com', 'in.com', 'mail.ru', 'web.de', 'gmx.de', 'zoho.com', 'zoho.in',
+               'duck.com', 'hushmail.com', 'inbox.com', 'qq.com', '163.com')
 REFUSED_TYPES = ('apk', 'bat', 'cmd', 'com', 'dll', 'exe', 'hta', 'jar', 'js', 'lnk', 'msi', 'ps1', 'scr', 'sh', 'vbs')
 TEXT_SETTINGS = (
     {'key': 'maker_roles', 'label': 'Roles that may make links (one a line)', 'default': '\n'.join(MAKER_ROLES),
@@ -208,8 +230,6 @@ TEXT_SETTINGS = (
     # chat_refused_types: file endings that are not taken into chat (programs and scripts), one a line, no dot.
     {'key': 'chat_refused_types', 'label': 'File endings not accepted in chat (one a line, without the dot)',
      'default': '\n'.join(REFUSED_TYPES), 'lines': (0, 100), 'line_max': 12},
-    {'key': 'mail_strict_mailboxes', 'label': 'Strict mailboxes: a file that came to one opens only for those who have the mailbox now, or were sent it on (one address a line)',
-     'default': '', 'lines': (0, 100), 'line_max': 140},
     # P20: the record types whose attachments are kept in Drive (empty: none). P17: the mail domains that are the
     # company's own (anyone else is an outside recipient) and the legal reasons for a full copy (the lawyer
     # confirms them); while either is empty no full copy is allowed.
@@ -222,6 +242,8 @@ TEXT_SETTINGS = (
      'lines': (0, 300), 'line_max': 100},
     {'key': 'legal_reasons', 'label': 'Legal reasons for sending a full copy by mail (one a line)', 'default': '',
      'lines': (0, 30), 'line_max': 140},
+    {'key': 'mail_may_attach', 'label': 'Mail logins of services that may attach files for colleagues (one a line)', 'default': '',
+     'lines': (0, 50), 'line_max': 140},
 )
 TEXT_SETTING = {s['key']: s for s in TEXT_SETTINGS}
 
@@ -245,6 +267,8 @@ MESSAGES = {
                     'new link.',
     'file_gone': 'The file is no longer where this link points. Ask the sender for a new link.',
     'file_too_large': 'This file is too large for a link.',
+    'no_access': 'You do not have access to this file.',
+    'mailbox_unknown': "We can't check your mailbox right now. Try again in a few minutes.",
     'drive_unavailable': 'The file cannot be fetched now. Try again in a few minutes.',
 }
 

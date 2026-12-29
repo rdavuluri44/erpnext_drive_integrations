@@ -19,14 +19,16 @@ Switch: `cloud_features.file_requests`, off unless true.
 import os
 import random
 import secrets
+import time
 import urllib.parse
 from datetime import datetime, timedelta, timezone
 
 import frappe
 from frappe.utils import get_datetime, get_url, now_datetime
 
-from erpnext_drive_integrations.file_links import (incoming, intake, kept_files, mail_arrivals, mail_queued, mail_rules, request_mail,
-                                                   request_rules as asks, rules, service)
+from erpnext_drive_integrations.file_links import quiet
+from erpnext_drive_integrations.file_links import (incoming, intake, kept_files, mail_arrivals, mail_boxes, mail_queued, mail_rules,
+                                                   request_mail, request_rules as asks, rules, service, who_opens)
 from erpnext_drive_integrations.phone_app import crash, signup
 
 DOCTYPE = asks.DOCTYPE
@@ -129,7 +131,7 @@ def arrived(mail, slips, age=timedelta(0), run=None):
         if answer and not _attached(answer, mail, run or incoming.Run()):
             return False
     if mail.links:
-        _noticed(mail, people, is_checked, any(asks.spam(slip) for slip in slips), domains)
+        _noticed(mail, people, is_checked, any(asks.spam(slip) for slip in slips), domains, time.time() - age.total_seconds())
     return True
 
 
@@ -145,13 +147,14 @@ def _answered(mail, at):
     return None
 
 
-def _noticed(mail, people, is_checked, is_spam, domains):
+def _noticed(mail, people, is_checked, is_spam, domains, at):
     key = _digest('mail', mail.id, mail.sender)
     name = frappe.db.get_value(DOCTYPE, {'request_key': key}, 'name')
     if name:        # the same mail in a second delivery: its other recipients of ours
         doc = _lock(name)
         together = list(dict.fromkeys(_words(doc.recipients) + people))[:asks.RECIPIENTS_MAX]
         if together != _words(doc.recipients) and (is_checked or not int(doc.checked or 0)):
+            who_opens.reached(doc, [a for a in together if a not in _words(doc.recipients)], at)
             doc.recipients = '\n'.join(together)
             kept_files.write(doc)
         return
@@ -173,7 +176,8 @@ def _noticed(mail, people, is_checked, is_spam, domains):
         'sender': mail.sender, 'sender_name': mail.sender_name, 'recipients': '\n'.join(people),
         'named': next((a for a in mail.to + mail.cc if a in people), people[0]), 'links': '\n'.join(links),
         'checked': int(is_checked), 'known_sender': int(known), 'reason': problem or '', 'noticed_at': now,
-        'automatic': 0, 'code_tries_used': 0, 'virus_told': 0}))
+        'automatic': 0, 'code_tries_used': 0, 'virus_told': 0,
+        'boxes': mail_boxes.fresh(people, at), 'boxes_wait': 1}))
     kept_files.event(doc.name, 'Mail noticed')
     if problem:
         kept_files.event(doc.name, 'Not asked', problem)
@@ -274,6 +278,7 @@ def _of_mail(user, message_id, link=None):
 
 
 @frappe.whitelist(methods=['GET', 'POST'])
+@quiet.call
 def state(message_id=None):
     """`{state}`: `not_a_file_link`, `not_asked`, `asked`, `received`, `declined` (the sender will not send it), `virus` (what
     came was not kept, and nothing else came), `refused` (the same without a virus, after it had to wait), `locked` (too many wrong codes), `ended` (nothing came in time)."""
@@ -290,6 +295,7 @@ def state(message_id=None):
 
 
 @frappe.whitelist(methods=['GET'])
+@quiet.call
 def news():
     """What the Desk's fixed place tells this person, until `seen`: `{ok, news: [{id, event, sender, subject}]}`,
     `event`: `declined` (the sender of a mail to this person will not send the file). Name and subject are words from outside,
@@ -308,6 +314,7 @@ def news():
 
 
 @frappe.whitelist(methods=['POST'])
+@quiet.call
 def seen(id=None):
     """This person has read that message."""
     own = _own(_colleague())
@@ -323,6 +330,7 @@ def seen(id=None):
 
 
 @frappe.whitelist(methods=['POST'])
+@quiet.call
 def ask(message_id=None, confirmed=None, link=None):
     """After a click on a file link: `{state}`: `asked`, `asked_before`, `confirm` (an unknown sender: ask the person,
     then call again with `confirmed`), `not_a_file_link`. `link`: the clicked one, so an ordinary link in the same
@@ -341,23 +349,6 @@ def ask(message_id=None, confirmed=None, link=None):
     doc.automatic = 0
     _send_request(doc, str(frappe.db.get_value('User', user, 'email') or user).lower(), by=user)
     return {'state': 'asked'}
-
-
-@frappe.whitelist(methods=['GET'])
-def received(id=None):
-    """The file of a "ready" mail's link, always as a download, for a signed-in colleague; the opening is recorded.
-    Refusals: not_available, not_signed_in, not_company, file_not_found, not_recipient, in_archive, file_changed."""
-    if not kept_files.openable():
-        crash.refuse(asks.REFUSALS['not_available'], 'not_available', frappe.PermissionError)
-    frappe.form_dict.pop('id', None)    # Frappe writes a failed call's values into its log
-    row, found = kept_files.open_file(id, crash.require_user())
-    if not row:
-        crash.refuse(asks.REFUSALS[found], found,
-                     frappe.PermissionError if found in ('not_company', 'not_recipient') else frappe.DoesNotExistError)
-    from erpnext_drive_integrations.file_links import public
-    # A download is a GET, and Frappe keeps what a GET wrote only when it is told to: the row of the trail must stay.
-    frappe.db.commit()
-    return public._file_response(found, row.get('file_name'), row.get('size'))
 
 
 # ---------- the sender ----------
@@ -413,8 +404,8 @@ def open_link(token=None):
     kept_files.write(doc)
     try:
         request_mail.code(doc, value, minutes)
-    except Exception:  # noqa: BLE001 - whatever the mail server said, no code is out
-        frappe.log_error(title='File requests: the one-time code could not be mailed')
+    except Exception as error:  # noqa: BLE001 - whatever the mail server said, no code is out
+        quiet.log('File requests: the one-time code could not be mailed', error)
         doc = _lock(name)
         if doc.code_digest == ours:
             doc.code_digest = doc.code_sent_at = doc.code_expires_at = None
@@ -567,8 +558,8 @@ def finish(token=None, ticket=None, name=None, size=None):
 def _checked(path, name, run=None):
     try:
         return incoming.check(path, name, run)
-    except OSError:
-        frappe.log_error(title='File requests: a file could not be read')
+    except OSError as error:
+        quiet.log('File requests: a file could not be read', error)
         return incoming.Checked(incoming.NOT_SCANNED, '', None, 0)
 
 
@@ -708,7 +699,7 @@ def _look_at_waiting(name, run=None):
         for path, file_name, found in looked:
             if found.problem == 'gone':
                 kept_files.event(name, 'Refused', 'gone')
-                frappe.log_error(title='File requests: an uploaded file is missing')
+                quiet.log('File requests: an uploaded file is missing')
                 if promised:
                     _tell(doc, asks.refused_text(file_name))
             else:

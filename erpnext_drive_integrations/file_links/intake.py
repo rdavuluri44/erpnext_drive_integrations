@@ -28,6 +28,7 @@ from datetime import datetime, timedelta, timezone
 
 import frappe
 
+from erpnext_drive_integrations.file_links import quiet
 from erpnext_drive_integrations.file_links import incoming, request_rules as asks
 
 CORE, MAIL = 'urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:mail'
@@ -144,7 +145,7 @@ def poll(run=None):
 def log(title, error):
     """At most one entry an hour of each kind."""
     if frappe.cache.set(frappe.cache.make_key('file-requests-logged:' + title), 1, ex=3600, nx=True):
-        frappe.log_error(title=title, message=type(error).__name__ if error else '')
+        quiet.log(title, error)
 
 
 def _alert(good):
@@ -292,8 +293,7 @@ def _batch(box, rows, key, run):
 
 def _drop(row, done, error):
     """A mail nobody can handle goes, and each one is in the error log. It was delivered and is in the archive."""
-    frappe.log_error(title='File requests: a mail could not be read or handled; it is dropped',
-                     message=type(error).__name__ if error else 'not scanned')
+    quiet.log('File requests: a mail could not be read or handled; it is dropped' + ('' if error else ' (not scanned)'), error)
     done.append(row['id'])
 
 
@@ -304,8 +304,9 @@ def tell_admins(key, is_open, title, severity='warning', detail='docs/guides/fil
         from erpnext_drive_integrations.admin_alerts import api as alerts
         if not alerts.enabled():
             return
-        now = frappe.db.get_value(alerts.DOCTYPE, {'alert_key': f'file_links:{key}'}, 'status') == 'Open'
-        if now != bool(is_open):
+        now = frappe.db.get_value(alerts.DOCTYPE, {'alert_key': f'file_links:{key}'}, ['status', 'detail'], as_dict=True) or {}
+        # Again while it is open only when its text is another one: a list in it has changed.
+        if (now.get('status') == 'Open') != bool(is_open) or (is_open and str(now.get('detail') or '').strip() != detail.strip()):
             alerts.upsert('file_links', alerts.validate({
                 'key': key, 'severity': severity, 'state': 'open' if is_open else 'resolved', 'title': title,
                 'detail': detail}))

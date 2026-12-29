@@ -11,14 +11,16 @@ export const SENDING_HEADER = 'X-Cloud-Files';
 export const DRAFT_HEADER = 'X-Cloud-Draft-Files';
 export const CHECKED_HEADER = 'X-Cloud-Inside-Links';
 
-// Drafts for the owner's table of texts (29 December 2026): not agreed yet.
+// Reviewed by the owner in the next version (29 December 2026).
 export const TEXTS = {
-  later: '[draft] The mail was not sent. Try again in a few minutes.',
-  refused: '[draft] The mail was not sent. It is in your drafts.',
-  virus: '[draft] The mail was not sent. A file has a virus.',
-  noDesk: '[draft] This file cannot be attached now. Try again in a few minutes.',
+  later: 'The mail was not sent. Try again in a few minutes.',
+  refused: 'The mail was not sent. It is in your drafts.',
+  virus: 'The mail was not sent. A file has a virus.',
+  noDesk: 'This file cannot be attached now. Try again in a few minutes.',
   readOnly: 'Read only.',
-  missed: (who: string) => `[draft] ${who} did not get the mail.`,
+  left: 'The mail has been sent.',
+  notNow: 'This mail cannot be opened now. Try again in a few minutes.',
+  missed: (who: string) => `${who} did not get the mail.`,
 };
 
 export interface Part { blobId: string; name: string; type: string; size: number; disposition?: 'attachment' | 'inline'; cid?: string }
@@ -26,7 +28,7 @@ export interface Limits { on: boolean; file_mb: number; files: number; recipient
 export interface Kept { file: string; name: string; size: number; ready: boolean; needs_code: boolean }
 interface Prepared { reference: string; text: string; html: string; hand_overs: { recipients: string[] }[]; hold_seconds: number }
 type State = 'open' | 'waiting' | 'sent' | 'not_sent';
-interface Sending { state: 'open' | 'ended'; hand_overs: { recipients: string[]; state: State }[] }
+interface Sending { state: 'open' | 'ended'; hand_overs: { recipients: string[]; state: State }[]; hold_left: number }
 
 export const fileId = (blobId?: string) => (blobId?.startsWith(FILE) ? blobId.slice(FILE.length) : null);
 export const insideId = (blobId?: string) => (blobId?.startsWith(INSIDE) ? blobId.slice(INSIDE.length) : null);
@@ -44,7 +46,9 @@ export interface DeskWindow {
 export class Refusal extends Error {
   readonly code: string;
   readonly files: string[];
-  constructor(code: string, message: string, files: string[] = []) { super(message); this.name = 'Refusal'; this.code = code; this.files = files; }
+  /** Seconds until it is worth asking again, or 0. */
+  readonly wait: number;
+  constructor(code: string, message: string, files: string[] = [], wait = 0) { super(message); this.name = 'Refusal'; this.code = code; this.files = files; this.wait = wait; }
 }
 export interface Desk {
   call<T>(name: string, args?: Record<string, unknown>, more?: { file?: File; progress?: (sent: number, total: number) => void; signal?: AbortSignal; wait?: number }): Promise<T>;
@@ -69,7 +73,7 @@ export function deskFor(win: DeskWindow, desk: string): Desk {
           if (typeof data.sent === 'number') { again(); progress?.(data.sent, data.total); return; }
           end();
           if (data.ok === true) resolve(data.answer as T);
-          else reject(new Refusal(String(data.code || 'no_answer'), String(data.message || TEXTS.noDesk), Array.isArray(data.files) ? data.files.map(String) : []));
+          else reject(new Refusal(String(data.code || 'no_answer'), String(data.message || TEXTS.noDesk), Array.isArray(data.files) ? data.files.map(String) : [], Number(data.wait) || 0));
         };
         if (signal?.aborted) { reject(new Refusal('stopped', 'stopped')); return; }
         win.addEventListener('message', heard);
@@ -227,20 +231,34 @@ async function handOver(road: Road, order: Order, people: string[], roomMade = f
   return { ok: true, id: record.id, sendAt: record.sendAt, missed };
 }
 
-async function cancelled(road: Road, submissions: string, id?: string): Promise<boolean> {
+/** Whether it was taken back. Without an answer the mail server is asked what became of it, until it says so: never a guess. */
+export async function cancelled(road: Road, submissions: string, id?: string): Promise<boolean> {
   if (!id) return false;       // it left without a record; nobody can take it back
-  try { return id in (result(await road.request([['EmailSubmission/set', { accountId: submissions, update: { [id]: { undoStatus: 'canceled' } } }, '0']]), 'EmailSubmission/set')?.updated ?? {}); }
-  catch { return false; }
+  for (let pause = 1000; ; pause = Math.min(pause * 1.5, 10000)) {
+    try {
+      if (id in (result(await road.request([['EmailSubmission/set', { accountId: submissions, update: { [id]: { undoStatus: 'canceled' } } }, '0']]), 'EmailSubmission/set')?.updated ?? {})) return true;
+    } catch { /* it may have been done all the same */ }
+    try {
+      const found = result(await road.request([['EmailSubmission/get', { accountId: submissions, ids: [id], properties: ['undoStatus'] }, '0']]), 'EmailSubmission/get');
+      if (found) {
+        const status = found.list?.[0]?.undoStatus;
+        if (status === 'canceled') return true;
+        if (status !== 'pending') return false;       // it has left, or its record is gone
+      }
+    } catch { /* asked again */ }
+    await road.sleep(pause);
+  }
 }
 
-/** The business system is told what became of the mail. When it cannot be told, it finds out by itself. */
-async function tell(road: Road, reference: string, said: 'sent' | 'not_sent' | 'partly', missing: string[] = []) {
+/** The business system is told what became of the mail: whether it took that. When it cannot be told, it finds out by itself. */
+export async function tell(road: Road, reference: string, said: 'sent' | 'not_sent' | 'partly', missing: string[] = []): Promise<boolean> {
   for (const pause of [0, 1000, 5000]) {
     if (pause) await road.sleep(pause);
-    try { await road.desk.call('outcome', { reference, result: said, ...(missing.length ? { missing } : {}) }); return; } catch (error) {
-      if (error instanceof Refusal && error.code !== 'no_answer' && error.code !== 'in_progress') return;    // `already_sent`: those links lie with nobody
+    try { await road.desk.call('outcome', { reference, result: said, ...(missing.length ? { missing } : {}) }); return true; } catch (error) {
+      if (error instanceof Refusal && error.code !== 'no_answer' && error.code !== 'in_progress') return false;    // `already_sent`: those links lie with nobody
     }
   }
+  return false;
 }
 
 /** Hands the mail over to everybody in turn. While the first can still be taken back, one refusal takes all of them back. */
@@ -279,10 +297,12 @@ export async function sendWithFiles(road: Road, calls: Call[], parts: Part[]): P
   const from = own && !own.includes('*') ? own : address(create.from)[0];     // the only sender the mail server takes from this account
   const files = parts.map((p) => fileId(p.blobId)).filter((id): id is string => !!id);
   const inside = parts.map((p) => insideId(p.blobId)).filter((id): id is string => !!id).map((id) => `/received-file?id=${id}`);
+  const params = asked.envelope?.mailFrom?.parameters as Record<string, string | null> | undefined;
+  const later = Number(params?.HOLDFOR) || 0;     // the time to undo, or a mail that is sent later
   let prepared: Prepared;
   try {
     prepared = await road.desk.call<Prepared>('prepare', { files, from, to: address(create.to), cc: address(create.cc), bcc: address(create.bcc),
-      message_id: create.messageId[0], inside_links: inside, request_id: crypto.randomUUID() }, { wait: 120000 });
+      message_id: create.messageId[0], inside_links: inside, ...(later ? { hold_for: String(later) } : {}), request_id: crypto.randomUUID() }, { wait: 120000 });
   } catch (error) {
     if (!(error instanceof Refusal)) throw error;
     const names = parts.filter((p) => error.files.includes(fileId(p.blobId) ?? '') || error.files.some((one) => one.endsWith(insideId(p.blobId) ?? '\n'))).map((p) => p.name);
@@ -300,10 +320,8 @@ export async function sendWithFiles(road: Road, calls: Call[], parts: Part[]): P
   const emailId = result(stored, 'Email/set')?.created?.[ref]?.id as string | undefined;
   if (!emailId) { await tell(road, prepared.reference, 'not_sent'); return stored; }
 
-  const params = asked.envelope?.mailFrom?.parameters as Record<string, string | null> | undefined;
-  const later = Number(params?.HOLDFOR) || 0;     // the time to undo, or a mail that is sent later
   const order: Order = { accountId: store.accountId, submissions: hand.accountId, emailId, identityId: asked.identityId, from, reference: prepared.reference,
-    hold: Math.max(prepared.hold_seconds, later), mail: params, rcpt: asked.envelope?.rcptTo?.[0]?.parameters };
+    hold: prepared.hold_seconds, mail: params, rcpt: asked.envelope?.rcptTo?.[0]?.parameters };
   const lists = prepared.hand_overs.map((one) => one.recipients);
   const made = await toEverybody(road, order, lists, false);
   const answer: Answers = { methodResponses: [['Email/set', { created: { [ref]: { id: emailId } } }, '0']] };
@@ -341,7 +359,7 @@ export async function goOn(road: Road, left: Left): Promise<{ missing: string[] 
   try { said = await sending(road, left.reference); } catch { return null; }
   if (!said || said.state === 'ended') return null;
   if (said.hand_overs.every((one) => one.state === 'open' || one.state === 'not_sent')) { await tell(road, left.reference, 'not_sent'); return 'none'; }
-  const order: Order = { ...left, hold: 30 };
+  const order: Order = { ...left, hold: Math.max(1, said.hold_left) };      // nobody gets it before the time it was meant for
   const missing = said.hand_overs.filter((one) => one.state === 'not_sent').flatMap((one) => one.recipients);
   for (const one of said.hand_overs.filter((each) => each.state === 'waiting')) if (!(await settle(road, order, one.recipients)).ok) missing.push(...one.recipients);
   const made = await toEverybody(road, order, said.hand_overs.filter((one) => one.state === 'open').map((one) => one.recipients), true);

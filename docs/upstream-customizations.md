@@ -3900,10 +3900,13 @@ Made against: commit `c843a4a` (1.22.1, re-applied 2 December 2026, P163), `inte
 - **Relies on:** filters being asked in the order they were made; `tempFailOnError`; headers added by a filter being
   visible to the script; `foreverypart` with `replace :mime`, `editheader` and `mime_part_len()`, which counts the
   decoded length; the archive's `redirect :copy` taking the mail as it was before `replace`; the event names
-  `queue.authenticated-message-queued` and `milter.*`; unaccepted reports being repeated.
+  `queue.authenticated-message-queued` and `milter.*`; unaccepted reports being repeated; the mail server showing a filter no
+  mail when the filter's first answer says so (milter protocol flags, `crates/smtp/src/inbound/milter/client.rs`); an account's id
+  being given once only and staying through a new name, `createdAt` being set by the server, and `x:Account/get`, `x:MailingList/get`
+  and `x:Domain/get` answering `aliases`, `Email/query` finding a mail by its header Message-ID (`archive_check.py` looks among the mails of that time too), `memberGroupIds`, `recipients` and `catchAllAddress` (who may open a received file).
 - **Upgrade:** **re-check** on the test site: `mail_files.py status`, one mail from outside with two files, compared
   with its archive copy byte for byte, one mail with links that leaves, and one mail while the filter is stopped.
-- **Tests:** `tests/test_mail_files_filter.py`, `tests/test_mail_files_setup.py` (fake server).
+- **Tests:** `tests/test_mail_files_filter.py`, `tests/test_mail_files_setup.py`, `tests/test_mail_files_boxes.py` (fake server).
 
 ### MAIL-11 A second mailbox given and taken by our program (P198; made against Stalwart 1.3.2, from its source)
 
@@ -3947,8 +3950,9 @@ Made against: commit `c843a4a` (1.22.1, re-applied 2 December 2026, P163), `inte
 
 - **What:** `alerts_setup` in `integrations/mail/stalwart_bootstrap.py`, when the profile has `alerts`:
   - **the login** `mail-alert-reader`: `x:Account` with a custom role and `permissions` `Replace` with only
-    `authenticate` and `sysAccountGet`, and one `x:AppPassword` with the same two; its login and secret are written
-    to `reader_file` (0600). Kept on reruns; replaced when its app password is gone. Spared by the test clean-up of
+    `authenticate`, `sysAccountGet` and, since 29 December 2026 (P17), `sysMailingListGet` and `sysDomainGet`, all only for
+    reading, and one `x:AppPassword` with the same rights; its login and secret are written
+    to `reader_file` (0600). Kept on reruns while all three questions are answered; replaced when its app password is gone. Spared by the test clean-up of
     other accounts' credentials;
   - **one `x:WebHook`**, found by its header `X-Cloud-Webhook: mail-alerts` (the object has no name field); any
     other webhook with that mark or pointing at the ERP method is destroyed. Fields: events `message-ingest.ham` and
@@ -3969,7 +3973,7 @@ Made against: commit `c843a4a` (1.22.1, re-applied 2 December 2026, P163), `inte
     account's ID in `x:Account/get` (checked with a user login; `d333333` is the system account);
   - the reader login with only `authenticate` and `sysAccountGet` may call `/jmap` `x:Account/get` (by full or short
     name) and gets `id`, `@type`, `name`, `emailAddress`, `memberGroupIds`; `x:Domain/get`, `x:WebHook/get` and
-    `Mailbox/get` are refused.
+    `Mailbox/get` are refused. (Before the two rights above were added; `x:Domain/get` is allowed now.)
   - **A webhook made through the API delivered nothing until the server restarted** (20 seconds without; at once
     after a restart). The network from the mail container to the host was fine. **A destroyed webhook also keeps
     delivering until the next restart** (seen: a probe's deleted webhook still posted with its old key), so removing a
@@ -4174,6 +4178,16 @@ Made against: commit `c843a4a` (1.22.1, re-applied 2 December 2026, P163), `inte
 - **How:** three replacements in `lib/reply-recipients.ts` (`source-patches.json`).
 - **Upgrade:** **re-apply**; the build stops when a snippet changed. Retire once upstream removes doubles. Not reported upstream yet.
 - **Tests:** `tests/test_webmail_reply_all.py` (runs in Node.js).
+
+### WEBMAIL-10 The files of a mail as cards with a small picture (P182; made against 1.22.1)
+
+- **What and why:** a file of ours comes in a mail as a plain link. Inside the Desk the webmail shows each as a card: a small picture or an icon, the name and the size, or the
+  words why it can't be opened. Upstream knows only real attachments. Other mail programs show the link.
+- **How:** our files `components/cloud-file-cards.tsx`, `lib/cloud-file-cards.ts`, and in `source-patches.json` one import and one line beside `CloudFileRequest` (WEBMAIL-5) in
+  `components/email/email-viewer.tsx` and `components/email/thread-conversation-view.tsx`. The pictures come through the Desk, stay in memory and go with the mail.
+- **Relies on:** `attachmentIcon`, `formatFileSize`, `cn`; the fields `htmlBody`, `textBody`, `bodyValues` and `inReplyTo` of a mail.
+- **Upgrade:** **re-apply**; the build stops when a snippet changed. **Re-check** on the test site: a mail from a colleague with a PDF, a sheet and a file you may not open.
+- **Tests:** `integrations/mail/trial/cloud-file-cards.test.tsx` (in the prepared webmail, GitHub), `tests/test_desk_mail_files.py` (the Desk's part).
 
 ## Paperless-ngx (documents)
 

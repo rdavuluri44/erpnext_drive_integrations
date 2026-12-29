@@ -15,7 +15,7 @@ import sys
 import time
 import types
 import unittest
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -26,7 +26,8 @@ sys.path.insert(0, str(ROOT / 'integrations/mail/filter'))
 import test_file_requests as requests  # noqa: E402  (as a module, so its tests run once, there)
 
 import mail_filter  # noqa: E402
-from erpnext_drive_integrations.file_links import (file_requests, intake, kept_files, mail_arrivals, mail_calls,  # noqa: E402
+from erpnext_drive_integrations.custom_hr import mail_reach  # noqa: E402
+from erpnext_drive_integrations.file_links import (file_requests, intake, kept_files, mail_archive, mail_arrivals, mail_boxes, mail_calls,  # noqa: E402
                                                    mail_queued, request_rules as asks, rules)
 
 base, fake = requests.base, requests.fake
@@ -49,6 +50,9 @@ def tearDownModule():
     requests.tearDownModule()
 
 
+Boxes = requests.Boxes
+
+
 class Http:
     """A call as it reaches the ERP; `Erp.good` of the filter is the real one, from the signature to the answer."""
 
@@ -57,7 +61,7 @@ class Http:
 
     def call(self, method, body, signature=None):
         module, name = method.split('.')[-2:]
-        run = getattr({'mail_arrivals': mail_arrivals, 'mail_queued': mail_queued}[module], name)
+        run = getattr({'mail_arrivals': mail_arrivals, 'mail_queued': mail_queued, 'mail_archive': mail_archive}[module], name)
         signature = signature or base64.b64encode(hmac.new(self.key.encode(), body, hashlib.sha256).digest()).decode()
         fake.local.request_ip = self.address
         fake.local.response = {}
@@ -75,6 +79,8 @@ class Http:
             raise mail_filter.Later(str(self.status))
         if found['ok']:
             return found
+        if found['code'] == 'limit':
+            raise mail_filter.Left('limit')
         raise (mail_filter.Later if found['retry'] else mail_filter.Refused)(found['code'])
 
 
@@ -99,6 +105,8 @@ class Case(unittest.TestCase):
         said = mock.patch.object(mail_filter, 'say', lambda *a: None)
         said.start()
         self.addCleanup(said.stop)
+        self.boxes = requests.mail_server(self)
+        self.boxes.add('hr@example.com', kind='Group')
         self.told = []
         tell = mock.patch.object(intake, 'tell_admins', lambda key, is_open, *a: self.told.append((key, bool(is_open))))
         tell.start()
@@ -110,7 +118,9 @@ class Case(unittest.TestCase):
         mail = mail_filter.Mail()
         head, body = raw.split(b'\r\n\r\n', 1)
         mail.headers = [(k, v.lstrip(b' ')) for k, _, v in (h.partition(b':') for h in re.split(rb'\r\n(?![ \t])', head))]
-        mail.body, mail.sender, mail.recipients = bytearray(body), sender, list(to)
+        mail.sender, mail.recipients = sender, list(to)
+        mail.add(body)
+        self.addCleanup(mail.close)
         answer = self.filter.decide(mail, '')
         text = b''.join(data for _, data in answer).decode()
         return answer[-1], re.findall(r'/received-file\?id=([A-Za-z0-9_-]{43})"', text)
@@ -126,7 +136,7 @@ class Arrivals(Case):
         mail, = base.TABLES[asks.DOCTYPE].values()
         self.assertEqual((mail['state'], mail['sender'], mail['recipients'].split()), (asks.ARRIVED, VENDOR, [RAVI, BLIND]))
         self.assertFalse(mail.get('subject'))
-        row, stream = kept_files.open_file(links[0], PRIYA)
+        row, stream = kept_files.open_file(links[0], RAVI)
         with stream:
             self.assertEqual((row.get('file_name'), stream.read()), ('Plan.pdf', PDF))
         self.assertIn('Opened', requests.kinds())
@@ -134,52 +144,15 @@ class Arrivals(Case):
         self.assertFalse([n for n in requests.stored() if n.endswith('.mail')], 'nothing half is left')
 
     def test_who_opens_it_is_asked_at_every_opening(self):
+        """Who has which mailbox: `test_mail_files_boxes.py`."""
         _, (link,) = self.arrive()
-        for user, code in ((PRIYA, None), ('Guest', 'not_company'), (requests.CUSTOMER, 'not_company')):
+        for user, code in ((RAVI, None), (BLIND, None), (PRIYA, 'not_recipient'), ('Guest', 'not_company'), (requests.CUSTOMER, 'not_company')):
             self.assertEqual(kept_files.find(link, user)[1], code, user)
-        base.TABLES['User'][PRIYA]['enabled'] = 0
-        self.assertEqual(kept_files.find(link, PRIYA)[1], 'not_company', 'a blocked person, at once')
-        base.TABLES['User'][PRIYA]['enabled'] = 1
+        base.TABLES['User'][RAVI]['enabled'] = 0
+        self.assertEqual(kept_files.find(link, RAVI)[1], 'not_company', 'a blocked person, at once')
+        base.TABLES['User'][RAVI]['enabled'] = 1
         fake.conf.pop('cloud_mail_files')
         self.assertFalse(kept_files.openable())
-
-    def share(self, link, by, *to):
-        self.filter.remember({'links': [hashlib.sha256(link.encode()).hexdigest()], 'recipients': list(to), 'by': by})
-        self.assertTrue(self.filter.beat())
-
-    def who(self, link):
-        return [u for u in (RAVI, PRIYA, BLIND) if not kept_files.find(link, u)[1]]
-
-    def test_a_strict_mailbox_s_file_opens_for_who_has_the_mailbox_now(self):
-        hr, reach = 'hr@example.com', {RAVI: ['hr@example.com']}
-        with mock.patch('erpnext_drive_integrations.custom_hr.mail_reach.reach', lambda user: reach.get(user)):
-            _, (link,) = self.arrive(to=(hr,))
-            _, (other,) = self.arrive(to=('site@example.com',))
-            self.assertEqual(self.who(link), [RAVI, PRIYA, BLIND], 'no strict mailbox: anyone signed in with the link')
-            self.settings['mail_strict_mailboxes'] = 'HR@example.com'
-            self.assertEqual((self.who(link), self.who(other)), ([RAVI], [RAVI, PRIYA, BLIND]))
-            self.assertEqual(kept_files.find(link, PRIYA)[1], 'not_recipient')
-            self.share(link, PRIYA, BLIND, PRIYA)
-            self.assertEqual(self.who(link), [RAVI], 'who cannot open it cannot share it, nor let themselves in')
-            self.share(link, '', PRIYA)
-            self.assertEqual(self.who(link), [RAVI], 'a mail from outside shares nothing')
-            self.share(link, RAVI, PRIYA, CLIENT)
-            self.assertEqual(self.who(link), [RAVI, PRIYA], 'who forwards it decides to share it')
-            self.assertNotIn(CLIENT, self.kept()[0]['forwarded_to'])
-            self.share(link, hr, 'site@example.com')
-            self.assertEqual(self.who(link), [RAVI, PRIYA])
-            reach.clear()
-            self.assertEqual(self.who(link), [PRIYA], 'he left the mailbox: the link he kept has ended for him')
-            self.share(link, RAVI, RAVI)
-            self.assertEqual(self.who(link), [PRIYA], 'and mailing it to himself does not help')
-            self.share(other, RAVI, hr)
-            self.assertEqual(self.who(other), [RAVI, PRIYA, BLIND], 'a forward into a strict mailbox shuts nobody out')
-
-    def test_stricter_for_every_mail(self):
-        with mock.patch('erpnext_drive_integrations.custom_hr.mail_reach.reach', lambda user: None):
-            _, (link,) = self.arrive()
-            self.settings['mail_files_open_for'] = 1
-            self.assertEqual(self.who(link), [RAVI, BLIND])
 
     def test_a_virus_refuses_the_mail_and_a_program_stays_in_it(self):
         (code, said), links = self.arrive((('Plan.pdf', PDF), ('bad.pdf', b'%PDF VIRUS')))
@@ -232,6 +205,7 @@ class Arrivals(Case):
 
     def test_a_file_stays_as_long_as_the_last_mail_with_its_link(self):
         _, (link,) = self.arrive()
+        next(iter(base.TABLES[asks.DOCTYPE].values()))['archived'] = 1
         start = base.NOW[0]
         self.addCleanup(base.NOW.__setitem__, 0, start)
         base.NOW[0] = start + timedelta(days=300)
@@ -254,16 +228,20 @@ class Arrivals(Case):
         self.settings.update(mail_refuse_files=1, company_mail_domains='')
         self.filter.beat()
         self.assertFalse(self.filter.settings['switches']['refuse_files'], 'nobody could tell who is outside')
+        self.settings.update(mail_refuse_files_inside=1, mail_may_attach='Scanner\n' + PRIYA)
+        self.filter.beat()
+        self.assertFalse(self.filter.settings['switches']['refuse_files_inside'])
+        self.assertEqual(self.filter.settings['may_attach'], {'scanner', PRIYA})
 
     def test_the_administrators_hear_of_a_silent_filter_and_of_its_return(self):
         for seconds, silent in ((0, False), (170, False), (200, True)):
             with mock.patch.object(mail_arrivals.time, 'time', lambda now=time.time() + seconds: now):
                 mail_arrivals.watch()
-            self.assertEqual(self.told[-2], ('mail-files-filter', silent), seconds)
+            self.assertEqual([t for t in self.told if t[0] == 'mail-files-filter'][-1], ('mail-files-filter', silent), seconds)
         self.settings['mail_take_files'] = 0
         with mock.patch.object(mail_arrivals.time, 'time', lambda now=time.time() + 200: now):
             mail_arrivals.watch()
-        self.assertEqual(self.told[-2], ('mail-files-filter', False), 'nothing waits when every switch is off')
+        self.assertEqual([t for t in self.told if t[0] == 'mail-files-filter'][-1], ('mail-files-filter', True), 'also when every switch is off')
 
     def test_an_error_leaves_no_value_behind(self):
         logged = []
@@ -273,6 +251,51 @@ class Arrivals(Case):
         self.assertTrue(logged)
         self.assertNotIn(RAVI, ' '.join(logged))
         self.assertEqual(requests.stored(), [])
+
+    def test_the_error_log_gets_nothing_of_the_call(self):
+        """Frappe's log_error stores `frappe.form_dict` as the entry's metadata, and the traceback when the message is empty."""
+        rows = []
+
+        def log_error(title=None, message=None, **_):
+            rows.append({'metadata': json.dumps(dict(fake.local.form_dict)), 'error': message})
+        call = {'v': 1, 'at': int(time.time()), 'files': [{'name': 'Plan.pdf'}], 'from': VENDOR, 'data': 'QUJD'}
+        fake.cache.store = {k: v for k, v in fake.cache.store.items() if not str(k).startswith('mail-files-logged')}
+        with mock.patch.object(fake, 'log_error', log_error), mock.patch.object(fake.local, 'form_dict', dict(call), create=True):
+            self.http.call('mail_arrivals.finish', json.dumps(call).encode())
+            self.assertEqual(dict(fake.local.form_dict), {})
+            mail_calls.log('a text without an error')
+        self.assertEqual(len(rows), 2)
+        for row in rows:
+            self.assertEqual(row['metadata'], '{}')
+            self.assertTrue(row['error'])
+            self.assertNotIn('Plan', row['error'])
+
+    def test_an_hour_has_a_limit_and_mails_then_keep_their_files(self):
+        with mock.patch.object(mail_arrivals, 'CALL_LEAST', 1 << 29):
+            said = [len(self.arrive((('a.pdf', PDF),))[1]) for _ in range(3)]
+            self.settings['mail_files_gb_hour'] = 1
+            fake.cache.store = {k: v for k, v in fake.cache.store.items() if not str(k).startswith('mail-files-hour')}
+            said += [len(self.arrive((('a.pdf', PDF),))[1]) for _ in range(3)]
+        self.assertEqual(said, [1, 1, 1, 1, 1, 0])
+
+    def test_one_note_that_fails_stops_neither_the_others_nor_the_switches(self):
+        done, real = [], mail_arrivals._carried
+
+        def carried(digest, row):
+            done.append(digest)
+            if digest == 'bad':
+                raise RuntimeError
+            return real(digest, row)
+        for digest in ('bad', '0' * 64):
+            self.filter.remember({'links': [digest], 'recipients': [PRIYA]})
+        with mock.patch.object(mail_arrivals, '_carried', carried):
+            self.assertFalse(self.filter.beat())
+        self.assertEqual((done, self.filter.carried.qsize(), self.filter.settings['switches']['take_files']), (['bad', '0' * 64], 1, True))
+
+    def test_a_program_is_refused_only_with_its_own_switch(self):
+        self.settings['mail_refuse_programs'] = 1
+        (code, said), links = self.arrive((('Plan.pdf', PDF), ('tool.exe', b'MZ..')))
+        self.assertEqual((code, said, links, self.kept()), (b'y', b'554 5.7.1 program\0', [], []))
 
 
 class Queued(Case):
@@ -377,16 +400,14 @@ class Written(unittest.TestCase):
         settings = json.loads((APP / 'file_links/doctype/file_link_settings/file_link_settings.json').read_text(encoding='utf-8'))
         fields = {f['fieldname']: f for f in settings['fields']}
         guide = (ROOT / 'docs/guides/files-in-mail.md').read_text(encoding='utf-8')
-        for key in (*mail_arrivals.SWITCHES.values(), 'mail_picture_max_kb', 'mail_files_open_for'):
+        for key in (*mail_arrivals.SWITCHES.values(), 'mail_picture_max_kb', 'mail_files_gb_hour'):
             self.assertEqual(fields[key]['default'], str(rules.SETTING[key]['default']))
             self.assertIn(f'`{key}`', guide)
-        self.assertEqual((rules.TEXT_SETTING['mail_strict_mailboxes']['default'], 'mail_strict_mailboxes' in fields), ('', True))
-        self.assertIn('`mail_strict_mailboxes`', guide)
         for key in mail_arrivals.SWITCHES.values():
             self.assertEqual(rules.SETTING[key]['default'], 0, 'off until switched on')
         # Every fixed word the filter or the script can answer an app with stands in the guide.
         source = (ROOT / 'integrations/mail/filter/mail_filter.py').read_text(encoding='utf-8')
-        for code in {*re.findall(r"Refused\('([a-z-]+)'\)", source), 'later', 'infected', 'links-missing'}:
+        for code in {*re.findall(r"Refused\('([a-z-]+)'\)", source), 'later', 'infected', 'program', 'links-missing', 'attached-files', 'attached-inside'}:
             self.assertIn(f'`{code}`', guide)
 
     def test_one_switch_off_changes_nothing_for_file_requests(self):

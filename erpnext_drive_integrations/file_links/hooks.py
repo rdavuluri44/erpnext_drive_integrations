@@ -7,6 +7,8 @@ scheduler_events = {
                "erpnext_drive_integrations.file_links.file_requests.sweep",
                # P182: files in mails: references past their time end, files that nobody sent go.
                "erpnext_drive_integrations.file_links.mail_sending.sweep"],
+    # P182: small pictures on file cards that nobody looked at go.
+    "daily": ["erpnext_drive_integrations.file_links.pictures.sweep"],
     # File requests (P397): the mails with file links that the mail server put aside. Does nothing while its switch
     # (cloud_features.file_requests) is off.
     "cron": {"* * * * *": ["erpnext_drive_integrations.file_links.file_requests.every_minute",
@@ -20,6 +22,8 @@ website_route_rules = [{'from_route': '/file-link', 'to_route': 'file_link'},
                        # P397: where a sender uploads a file to us, and where a colleague opens it.
                        {'from_route': '/file-request', 'to_route': 'file_request'},
                        {'from_route': '/received-file', 'to_route': 'received_file'}]
+# The page of a received file answers with the file itself, so its id stands in no second address.
+page_renderer = ["erpnext_drive_integrations.www.received_file.Page"]
 # Mail and ERP attachments (P17, P20). Both calls hand over to Frappe's own unless their rule applies: a mail from
 # the Desk only while `cloud_features.erp_mail_links` is true too (FRAPPE-39); an upload only for a record type on
 # the admin's list, which starts empty (FRAPPE-38).

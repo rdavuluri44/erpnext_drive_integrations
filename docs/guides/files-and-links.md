@@ -75,7 +75,8 @@ part below says which it is.
    the notice that openings and downloads are recorded.
 4. An ordinary file made for one mail address: the first browser that downloads it needs no code, now or later. Any
    other browser needs one, sent to the recipient or to a colleague's own address at the same company. One of our own
-   people who is signed in needs none and does not take the recipient's turn.
+   people who is signed in needs none and does not take the recipient's turn. The turn is taken when our server begins to
+   hand the file over: after a broken download in a private window the same person needs the code.
    For a sensitive file (or when the maker asked), the recipient presses "Send me the code", gets a 6-digit code
    by mail at the address on the link, and types it.
 5. The recipient presses Download. The business system checks the link and the code, reads the file from Drive
@@ -85,8 +86,8 @@ part below says which it is.
 **Exceptions (built):**
 - The link's time has passed, it was withdrawn, or its downloads are used up: the page says so and hands nothing
   over. The maker makes a new link.
-- A wrong code is counted; after `code_tries` wrong codes in a row the link locks for good. The maker makes a new
-  link.
+- A wrong code is counted; after `code_tries` wrong codes in a row no code opens the link any more, and the maker makes a
+  new one. The first browser, which needs none, goes on; a file that always asks for a code is locked for everybody.
 - The file was changed, renamed or moved in Drive after the link was made: the version that was sent is handed
   over (section 4, "The sent version"). Deleted: the link stops, unless `link_after_delete` is on. A link that says "always the latest" gives the newest one. When the sent version is
   nowhere any more, the download is refused (`file_changed`, `file_gone`).
@@ -298,7 +299,7 @@ Planned exceptions: without signal a file waits encrypted on the phone for at mo
 | An ordinary file: no code for the first browser that downloads it, a code for every other. Only a download counts, not opening the page | owner, 29 December 2026 ("lighter plan instead of a code for every file") | built, for a link made for one mail address; older links keep their rule |
 | That code may go to a colleague of the recipient at the same mail domain, never at a public mail provider (`public_mail_domains`) | owner, 29 December 2026, as part of the lighter plan; exactly the same domain: agent default | built |
 | A sensitive file's code goes to the recipient's own address only, also when a colleague asks | agent proposal, 29 December (OWNER-AGENT) | built |
-| Our own people, signed in, open an ordinary file behind an outside recipient's link without a code and without using it up | owner (staff sign in, no code); the rest: agent default, 29 December | built. A colleague who is not signed in in that browser counts as an outsider |
+| One of our own people who is signed in and may open the file opens it behind an outside recipient's link without a code and without using it up. May open it: who sent it, who has a mailbox the same mail went to, who was sent it on by mail by somebody who could open it | owner, 29 December 2026; it replaces "every signed-in colleague" of the same day | built. Everybody else who is signed in gets `no_access`, never the recipient's turn; without a clear answer whether somebody is signed in, the page asks again and opens nothing. A colleague who is not signed in in that browser counts as an outsider |
 | The browser is remembered by a secret in its own storage, not a cookie: a cookie would bring a signed-in colleague's session along | agent default, 29 December | built |
 | Code valid 10 minutes, 5 tries, then the link locks for good | agent proposal, owner "go"; the lock for good: agent default, 5 December | built |
 | One link per recipient | agent proposal, owner "go" | built |
@@ -422,6 +423,7 @@ admin sets it in the private profile. Drive reads it at its start.
 | `fetches_per_person_hour` | 120 | 10 to 2000 | admin |
 | `previews_per_person_hour` | 600 | 10 to 10000 | admin |
 | `chat_link_days` | 30 | 0 (no end) to 3650 | admin |
+| `card_picture_sensitive`, `card_picture_source_mb`, `card_picture_days`, `cards_per_person_hour`, `card_ids_per_person_hour` | see "File cards" in section 7 | | admin |
 | `chat_files_per_person_day` | 200 | 1 to 5000 | admin |
 | `chat_upload_mb` | 25 | 1 to 500 | admin |
 | `part_file_mb` | 1000 | 1 to 10000 | admin |
@@ -433,16 +435,19 @@ admin sets it in the private profile. Drive reads it at its start.
 | `chat_refused_types` | programs and scripts (see the README) | at most 100 lines | admin |
 | `mail_recipients_max` | 20 | 1 to 100 | admin |
 | `mail_files_max` | 10 | 1 to 50 | admin |
+| `first_browser` | on | on / off | admin; off is the way back, for links made from then on |
 | `mail_files_for_everybody` | on, until the owner decides | on / off | admin |
 | `mail_hold_seconds` | 30 | 10 to 120 | admin |
+| `mail_send_later_days` | 30 | 1 to 90 | admin |
 | `mail_file_send_hours` | 72 | 1 to 168 | admin |
+| `mail_files_gb_hour` | 20 | 1 to 500 | admin; see [files in mails](files-in-mail.md) |
+| `mail_may_attach` | empty | at most 50 mail logins | admin; as above |
 | `mail_unfinished_minutes` | 5 | 1 to 60 | admin |
 | `mail_file_unsent_days` | 90 | 7 to 365 | admin |
 | `mail_files_per_person_day` | 200 | 1 to 5000 | admin |
 | `mails_with_files_per_person_day` | 200 | 1 to 5000 | admin |
-| `mail_take_files`, `mail_put_links`, `mail_refuse_files`, `mail_check_inside_links`, `mail_files_open_for` | off | on / off | admin; see [files in mails](files-in-mail.md) |
+| `mail_take_files`, `mail_put_links`, `mail_refuse_files`, `mail_refuse_files_inside`, `mail_refuse_programs`, `mail_check_inside_links` | off | on / off | admin; see [files in mails](files-in-mail.md) |
 | `mail_picture_max_kb` | 300 | 20 to 2000 | admin; as above |
-| `mail_strict_mailboxes` | empty | addresses, one a line | admin; as above |
 | `link_after_delete` | off, until the owner decides | on / off | admin |
 | `sent_folder_hour` | 2 | 0 to 23 | admin |
 | `erp_mail_links_per_person_day` | 500 | 1 to 10000 | admin |
@@ -533,7 +538,7 @@ version"). A file that came in by mail and is sent on outside is copied from the
    (`from_drive`). The draft holds no attachment, only the file's id. Without signal the app keeps the chosen file
    itself and calls `start` when it can; a mail is not sent before all its files are `ready`.
 2. At the real sending, not when Send is pressed without signal, the app makes the Message-ID and calls `prepare`
-   with the files and all recipients. The business system makes
+   with the files and all recipients; for a mail that is sent later also `hold_for`, the seconds until then. The business system makes
    every link now and answers a reference, two ready blocks (text and HTML) and the list of hand-overs.
 3. The app stores the mail once, in Drafts, with the header `X-Cloud-Files: <reference>`, the text block at the end of
    the text part and the HTML block at the end of the HTML part, each unchanged.
@@ -549,14 +554,17 @@ version"). A file that came in by mail and is sent on outside is copied from the
    `outcome` with `not_sent`, which withdraws the links. Sending again starts at step 2 with a new Message-ID.
 
 **When the app dies in between.** The same for the webmail and the phone app. A mail that is being sent is a draft with
-`X-Cloud-Files`; at the next start the app finds it and asks two places: `sending` (whom the filter has already asked
+`X-Cloud-Files`; at the next start the app finds it, in every mailbox the person may send from. **It leaves one alone that is younger than 15
+minutes:** the webmail or another phone of the same person may be sending it at this moment, and both would hand over the same one. Then it
+asks two places: `sending` (whom the filter has already asked
 for) and the mail server (`EmailSubmission/query` with the mail's `emailIds`).
 
 - **Nobody has been handed the mail:** go on with step 4, or let the person edit it: `outcome` `not_sent`, then a new
   start.
 - **Some have, and all of those are still held** (`can_withdraw` is true): go on, or cancel all and start again.
 - **Some have, and the hold of the first is over: only forward.** The mail may have arrived, so nothing is taken back.
-  The app hands over the missing ones: same mail, same Message-ID, same reference; the filter's answer is the same.
+  The app hands over the missing ones: same mail, same Message-ID, same reference; the filter's answer is the same. `HOLDFOR` is then
+  `hold_left` of `sending` (at least 1), so nobody has a mail before the time it was meant for.
 - **The connection broke while the mail server worked:** the mail may have left without a submission record, and cannot be
   cancelled then. `sending` finds out by itself (below); until it has, the app waits.
 - **One of the missing is refused for good:** the others have the mail, so it goes to Sent and `outcome` is `partly`
@@ -566,6 +574,11 @@ A client's word never withdraws the link of somebody who may have the mail: the 
 recipient when `lines` was answered, and refuses `not_sent` with `already_sent` once that is longer ago than the hold and a
 minute. An app that did see every submission `canceled` takes `already_sent` as done: those links lie with nobody and
 end on their date.
+
+**Taking a mail back** (undo, or a mail that is sent later). The app cancels every submission of the mail, the oldest first. No answer: it
+reads `undoStatus` (`EmailSubmission/get`): `canceled` is taken back, `final` has left, `pending` is cancelled again, and without an answer it
+goes on asking; it never says "not sent" on a guess. Then `outcome` `not_sent`, which is taken also after an earlier `sent` or `partly` while
+the mail is held. A new time is a new sending; the app starts it only after `outcome` answered `done`.
 
 **Did it leave?** `sending` answers one `state` for each hand-over. The app ends in one of them by itself: it never asks the
 person and never sends again on a guess.
@@ -584,8 +597,8 @@ person and never sends again on a guess.
   were read since. The link is withdrawn first: were both proofs lost, a second mail would leave only a dead link in the first.
 - Two mails of one sender to the same recipient at nearly the same time are matched in order.
 
-**An unfinished sending** (some have the mail, others not, and the app is closed): `mail_unfinished_minutes` after the hold (default 5,
-1 to 60) the person gets one alert on their devices, without names or subject, and a line in the Desk's inbox. Not when everybody
+**An unfinished sending** (some have the mail, others not, and the app is closed): `mail_unfinished_minutes` after `mail_hold_seconds` (default 5,
+1 to 60; also when the mail itself leaves only next week) the person gets one alert on their devices, without names or subject, and a line in the Desk's inbox. Not when everybody
 has it or everything was cancelled.
 
 **The record** names every recipient of the mail, with the time the filter asked for their link and what became of it. The mail
@@ -597,6 +610,14 @@ people it does not use up the turn (section 4). The archive has one read-only re
 logged (`docs/sop/mail-archive-access.md`); the mail server's administrators can technically reach it too. A quoted answer carries the same
 link to everybody with that mailbox. The link is not taken out of the archive's copy: it would no longer be the mail that was sent, and the
 quoted answers would still have it.
+
+**Which of our own people may open a file a colleague sent** (owner, 29 December 2026: "build both"; it replaces "everybody in the company who is
+signed in and has the link"): the sender, who has now a mailbox it was sent to, and those it was sent on to by mail by somebody who could open it.
+The link alone, for example pasted in a chat, opens nothing (`no_access`). The right begins when the mail server asks for the links, so a mail
+that never left gives nobody one. One function answers for every file that travels by mail, `who_opens.may_open`; the rules are in
+[files in mails](files-in-mail.md). While the mail server cannot say who has which mailbox, only the sender opens it, and the others get
+`mailbox_unknown`: "We can't check your mailbox right now. Try again in a few minutes." An outside recipient's link asks
+the same of a colleague who is signed in (section 4). Files in Chat keep their own rule.
 
 **A link of ours inside the text** (`/received-file?id=...`, a file that came in by mail and opens only for our own people).
 When somebody outside is among the recipients:
@@ -610,7 +631,8 @@ When somebody outside is among the recipients:
   refuses (554) an inside link to an outsider without it. It is a reminder for apps, not a security line: an outsider with
   an inside link meets our sign-in page. The check has its own switch, off until both apps send the header.
 
-**How long a reference lives:** `mail_file_send_hours` from `prepare` (default 72, 1 to 168). The time without signal or as
+**How long a reference lives:** `mail_file_send_hours` from `prepare` (default 72, 1 to 168); for a mail that is sent later, from the time it
+leaves. Its links' days begin then too. The time without signal or as
 an old draft comes before `prepare` and does not count. On `reference_ended`: nobody has the mail, so `prepare` anew with
 a new Message-ID; or somebody has, so `partly` as above. Links that were never asked for are withdrawn when the
 reference ends.
@@ -650,15 +672,22 @@ takes the header out of every mail that leaves.
 
 **The webmail**
 - It cannot reach the business system, so it asks the Desk that frames it (`public/mail_files/desk.js`): only these calls, only from Mail's
-  own frame, only to Mail's address. Opened outside the Desk, or while `mail_put_links` is off, it attaches files as before.
+  own frame, only to Mail's address. **Without the Desk nobody can ask, so no file leaves**, neither as a link
+  nor whole; mails without files do. That is why nothing of Mail opens in a window of its own here (`lib/popout/support.ts`). Files are attached
+  as before only while `mail_put_links` is off. (Corrected on 29 December 2026: "outside the Desk it attaches files as before" went against
+  4 December 2026.)
 - A file chosen on the computer is stored piece by piece while the person writes. One chosen in Drive ("Files") is only named when it lies in a
   project's space; from a person's own space the file itself is sent. An older Files page or an older webmail works as before.
-- Files that came with a forwarded mail as real attachments are stored as links at Send. A picture in the text above `mail_picture_max_kb` is made smaller.
+- Files that are real attachments of an older mail (forwarded, "edit as new", an old draft) are stored at Send, checked for viruses, and leave as links. A picture in the text above `mail_picture_max_kb` is made smaller.
 - Undo and "Send later": all hand-overs of the mail are cancelled, oldest first. A new time for a mail that waits is a new sending with links of its own.
-- A mail that was on its way when the webmail closed is finished 20 seconds after the next start, or later in the same window (every 10 minutes), when it is
+- A draft that is on its way opens only when the business system says that nobody has it: "Read only." when somebody may, "This mail cannot be opened
+  now. Try again in a few minutes." when it does not answer.
+- A mail that was on its way when the webmail closed, also one from a group's mailbox, is finished 20 seconds after the next start, or later in the same window (every 10 minutes), when it is
   older than 15 minutes: another computer of the same person may be sending it at this moment.
 - **Order of an update:** the business system first, then the webmail. A webmail whose Desk does not know these calls yet attaches nothing; mails without
   files go out.
+- **The way back** is to switch `mail_put_links` off, never the older webmail: drafts name their files in a header that it does not know, and it would
+  send them without their files, silently. A draft with such files is refused while the switch is off; the person attaches the file again.
 
 ### For the apps (signed in)
 
@@ -673,13 +702,27 @@ unless it says GET. `request_id` as elsewhere: a repeat with the same id gives t
 | `state` (GET) | `file` | `{file, name, size, received, ready}` |
 | `finish` | `file`, `sha256` of the whole | `{file, name, size, ready: true, needs_code}`; `needs_code` is true for a sensitive file |
 | `from_drive` | `project` (or `space_id`, Drive's id of the project's space) and `path`, or `attachment` (a file of an ERP record); `request_id` | as `finish`; `no_access` for a person's own space: send the file itself then |
-| `remove` | `file` | `{code: done}` |
-| `prepare` | `files` (list of ids), `from` (the address it is sent from), `to`, `cc`, `bcc`, `message_id` (without `<` `>`), optional `inside_links` (list of addresses), `request_id` | `{reference, header, text, html, hand_overs: [{recipients: [..]}], hold_seconds}`. **With the same `request_id`, also after a crash: exactly the same answer again**, same reference and list, no new links |
-| `sending` (GET) | `reference` | `{state: open or ended, hand_overs: [{recipients, state}], can_withdraw, until}` |
+| `remove` | `file` | `{code: done}`, also when it is repeated |
+| `prepare` | `files` (list of ids), `from` (the address it is sent from), `to`, `cc`, `bcc`, `message_id` (without `<` `>`), optional `inside_links` (list of addresses), optional `hold_for` (seconds until a mail that is sent later leaves, at most `mail_send_later_days`), `request_id` | `{reference, header, text, html, hand_overs: [{recipients: [..]}], hold_seconds}`; `hold_seconds` is `HOLDFOR` as it is, also for a mail that is sent later. **With the same `request_id`, also after a crash: exactly the same answer again**, same reference and list, no new links |
+| `sending` | `reference` | `{state: open or ended, hand_overs: [{recipients, state}], can_withdraw, hold_left (seconds until it leaves), until}` |
 | `outcome` | `reference`, `result`: `sent`, `not_sent` or `partly`; with `partly` also `missing` (list of addresses) | `{code: done}` |
 | `open` (GET) | `file` | the file as a download, for its sender (the card in Sent), or `{ok: false, code, message}` |
+| `received` | `id`: the 43 characters of an address `/received-file?id=...` | the bytes of a file that a colleague sent or that came in by mail, as a download, or `{ok: false, code, message}`; for the webmail and the phone app (the address itself is a page for a browser). The opening is recorded |
 
-The alert about an unfinished sending reaches the phone like other work: `reason: mail_unfinished`, `about: mail`.
+- **A secret stands in no address.** `reference` and `id` are secrets, so `sending` and `received` are POST. `state` and `open` carry the name of
+  a record that only its owner may use.
+- **`no_access` and `mailbox_unknown`** from `received`: not one of the people above; or not known now, ask again later. `prepare` answers both for
+  `inside_links` too, with the addresses in `files`: nobody passes a file on that they may not open.
+- **A file or a refusal:** `open` and `received` answer a file as 200, `application/octet-stream`, `Content-Disposition: attachment`, with
+  `X-File-SHA256`; the app compares it and so knows that the file came whole. A refusal is JSON with 403 (`no_access`), 503 (`drive_unavailable`, `mailbox_unknown`) or 404 (all others).
+- **`in_progress`** (409) from any call with a file: another call for the same file is still running, for instance while a large one is checked for
+  viruses. The same call again after a few seconds.
+- **Parts may be smaller than `part_bytes`.** The hourly count for one file follows the bytes (five times the file and 80 MB). The calls have a
+  limit of their own, which fits parts of 256 KB: `rate_limited`.
+
+**The alert about an unfinished sending** is final as `mail_unfinished`. It is work for the person who sent the mail: `reason: mail_unfinished`,
+`about: mail`, and like all work it carries no text, name, address or subject. A tap opens Mail, Drafts. It is resolved when the sending ends
+(`outcome`, or the reference is over). Beside it lies one line in the Desk's inbox: "A mail did not reach everybody. Open Mail to finish it."
 
 `hand_overs` holds one entry for each outside recipient and at most one for all our own people. The app hands over
 exactly these; the filter refuses any other combination.
@@ -687,7 +730,8 @@ exactly these; the filter refuses any other combination.
 **How long a stored file waits for its mail:** `mail_file_unsent_days` (default 90, 7 to 365) from the last `start`, `part`, `finish`,
 `from_drive` or `prepare` that named it; then it is removed. Longer than an old draft is likely to wait. It costs only the space of files that were
 attached and never sent: ten a day of 5 MB are 4.5 GB after 90 days. `prepare` names every file that is gone in one answer
-(`file_not_found` with `files: [..]`), so the app asks the person for exactly those.
+(`file_not_found` with `files: [..]`), so the app asks the person for exactly those. The same for `inside_links`: `file_not_found`, `no_access` and `in_archive` each name
+every address they are about in `files`.
 
 **The limits before a file is chosen** come with the app's start answer (`mail_files`; `null` while files in mails are switched off): `file_mb` (largest file), `files` (most files),
 `recipients` (most recipients), `refused_types` (file endings), `picture_kb` (the largest picture that may stay in the text; a client makes a
@@ -695,9 +739,12 @@ larger one smaller), so the app can say no without signal.
 
 Refusals carry a `code` as everywhere: `not_available`, `not_signed_in`, `not_allowed`, `rate_limited`, `name_invalid`,
 `type_refused`, `file_empty`, `file_too_large`, `part_invalid` (with `received`), `file_changed` (the SHA-256 differs),
-`virus`, `not_ready`, `file_not_found`, `no_access`, `path_invalid`, `drive_unavailable`, `recipients_needed`,
-`too_many_recipients`, `too_many_files`, `email_invalid`, `message_id_invalid`, `not_found`, `already_sent`,
+`virus`, `not_ready`, `file_not_found`, `no_access`, `mailbox_unknown`, `path_invalid`, `drive_unavailable`, `recipients_needed`,
+`too_many_recipients`, `too_many_files`, `email_invalid`, `message_id_invalid`, `send_later_invalid` (too far ahead), `in_progress`, `not_found`, `already_sent`,
 `reference_ended`, `in_archive` (with `files`: a file that came by mail and now lies only in the archive), `request_id_needed`.
+
+**The error log** keeps of a failing call its name, the kind of error and the place in the code: never a value, an address, a file's name or a
+secret (`file_links/quiet.py`; every call of the module has it, tried on a new site with the stored rows).
 
 An app never gets, shows or stores a link's address. A mail that is signed or encrypted by the app (S/MIME, OpenPGP)
 cannot be changed by the server, so it cannot carry files.
@@ -753,19 +800,130 @@ these files, and is not older than `mail_file_send_hours`; else `full_copy_refus
 
 A person's mail login, when it is not their address: private site config `cloud_mail_logins` (`{user: login}`).
 
-### Proposal, not built: how the link looks to a colleague (owner's wish, 29 December 2026; waits for the owner's word)
+### File cards: how a link looks to our own people
 
-A colleague sees the file itself in the mail: a card with a small picture, the name and the size.
+**State:** the calls and the webmail's cards are built and tested without a site; the ids of Chat (`chat:`) and the phone app's cards are not joined yet (owner, 29 December 2026: "a link is better for colleagues too. if you can make the link look like a thumbnail of
+the file"; "we can save one duplicate file"). This section is the contract for Mail, Chat and the phone app.
 
-- **The mail holds no picture.** One in the mail would open for anybody and leave the company with a forward. The webmail draws the card when
-  a signed-in person reads the mail; the phone app the same.
-- **How a client knows the link:** by its address `/received-file?id=...` in the text. It asks the business system about all of a mail's
-  links in one call; the answer gives name, size and kind only for files this person may open now, by the same check as an opening. For any
-  other link the plain line stays.
-- **The picture comes from one signed-in call** `picture(id)`, about 256 pixels wide, with the same check. A photo: Drive's own preview, which the pinned
-  Drive makes for png, jpg, gif, tiff, bmp and text only. The first page of a PDF: the business system draws it with the PDF reader it
-  already has (as for outside readers, P409). Everything else, or a picture that cannot be made: the sign of the file's kind.
-- **It is made from the version that was sent,** by its SHA-256, at the first look, and kept on the server beside no name. Looking at a picture counts as
-  no opening. For a file that always asks outsiders for a code (salary, ID proofs) there is only the kind's sign: a first page can show everything.
-- **An outside mail program** shows what it shows today: the plain line with the link. So does ours when the call fails.
-- **To be tried first:** how long the first page of a large drawing takes, and that a damaged PDF harms nothing but its own picture.
+A signed-in colleague sees the file itself: a card with a small picture, the name, the size and the kind. One tap opens it. There is one stored
+file, never a copy for each reader. **The mail holds no picture and no name for the card**: a picture in the mail would open for anybody and leave
+the company with a forward. Any other mail program shows the plain line with the link, and so does ours when the call gives no answer.
+
+`/api/method/erpnext_drive_integrations.file_links.cards.<call>`, signed in, POST, no `request_id` (nothing is written).
+
+**`cards`** takes `files`, a list of up to 50 ids:
+
+| Id | Which file | Where a client finds it |
+|:--|:--|:--|
+| `mail:<id>` | a file in a mail, sent by one of us or taken out of an arriving mail | the address `/received-file?id=<id>` in the mail's text, on our own business system only |
+| `chat:<link>` | a file sent in a chat | the `link` in the chat message |
+| `sent:<file>` | a file the person put into a mail | the ids in the person's own drafts and sent mails |
+
+It answers `{cards: [..]}`, one for each id, in the order asked. One bad id never spoils the others.
+
+    {"id": "mail:..", "may_open": true, "file": "<number>", "name": "Plan.pdf", "size": 482113, "type": "application/pdf",
+     "kind": "pdf", "show": "app", "picture": true, "again": false}
+    {"id": "chat:..", "may_open": false, "code": "link_revoked", "message": "..", "again": false}
+
+| Field | Meaning |
+|:--|:--|
+| `file` | the file's stable number, a keyed hash: the same content has the same number in Mail and Chat, so a client asks for one picture only. A chat file sent as "always the latest" has a number of its own, which changes with each version and is never equal to a sent copy's. It is no secret and opens nothing |
+| `size` | in bytes |
+| `type`, `kind` | what the file **is**, read from its bytes when it was checked for viruses, not from its name. When the two do not agree, the bytes count. Only for a file from before these cards do they come from the name, and `show` is then `computer`. `kind` is for the icon: `picture`, `pdf`, `document`, `sheet`, `slides`, `drawing`, `archive`, `sound`, `video`, `other` |
+| `show` | how a phone can show the file: `app` (the app itself: JPEG, PNG, WebP, GIF, PDF, plain text), `preview` (a PDF made by the server; **nothing answers this today**), `computer` (only there: Excel, Word, slides, drawings and the rest). The server decides, so an app needs no list of its own. An unknown word counts as `computer` |
+| `picture` | whether `picture` may be asked for. `false`: show the icon |
+| `may_open` | whether this person may open the file now, by the check of an opening. With `false` there is **no name, size, kind or picture**, only `code` and the agreed `message` |
+| `again` | always there. `true`: not known now, ask again later and show no lasting refusal |
+
+**Every `code` a card can have.** An unknown one counts as `no_access`; a new one is told to the phone side before it is used.
+
+| `code` | Means | `again` |
+|:--|:--|:--|
+| `no_access` | not for this person: another mailbox, somebody else's draft. For `chat:` also when there is no such file: both look the same, so nobody learns from the answer which files a room has | false |
+| `link_not_found` | there is no such file (never for `chat:`), or the id is none | false |
+| `link_ended`, `link_revoked` | its time is over, or it was withdrawn | false |
+| `file_gone` | deleted, nothing left to open | false |
+| `in_archive` | only in the archive | false |
+| `file_unsafe` | refused by the check: a virus, a program, or a program under another name | false |
+| `not_checked` | the check for viruses is still to come | true |
+| `mailbox_unknown`, `chat_unavailable`, `drive_unavailable` | the mail server, the chat server or Drive could not be asked. Until Chat's files are joined, every `chat:` id has `chat_unavailable` | true |
+
+**The bytes of a file.** A browser opens `/received-file?id=`. The webmail and the phone app call, with the app's own sign-in:
+
+| Card | Call |
+|:--|:--|
+| `mail:<id>` | `mail_files.received`, POST, `id` ("For the apps", above) |
+| `chat:<link>` | `file_links.api.chat_file` |
+| `sent:<file>` | `mail_files.open` |
+
+All three answer the file with `X-File-SHA256`, so a client knows that it came whole.
+
+**`picture`** takes `id` and answers a JPEG of at most 256 by 256 pixels, after the same check: status 200, `Content-Type: image/jpeg`,
+`Cache-Control: no-store`. A refusal is `application/json` and **never 200**: `{ok: false, code, message, again}` with 404 (`no_picture`, and whatever ended),
+403 (`no_access`), 429 (`rate_limited`) or 503 (every `again: true`).
+
+| `code` | Means | `again` |
+|:--|:--|:--|
+| `no_picture` | this file has none, or none could be made: show the icon | false |
+| `busy` | the server is making others; ask again after `wait` seconds | true |
+| `rate_limited` | more than `previews_per_person_hour`; ask again after `wait` seconds | true |
+| the codes of `cards` | the right has ended since | as there |
+
+**Rules**
+
+| Rule | Who |
+|:--|:--|
+| Colleagues get a link that looks like the file, also when the mail goes to outsiders as well | owner, 29 December 2026 |
+| The picture follows the right of the file: asked every time, for the card and for the picture | owner's order, 29 December 2026 |
+| **A sensitive file has the icon, no picture** (a payslip's first page shows everything to whoever stands behind the reader). What is sensitive is decided by `sensitive_words`, the one list the links use | proposal, waits for the owner; one setting, `card_picture_sensitive` |
+| Pictures of images and of the first page of a PDF. Excel, Word, slides, drawings and the rest have an icon | with the build |
+| Looking at a card or a picture is no opening and leaves no line in the record | with the build |
+| **`may_open` says what our record knows.** A chat file that was changed or deleted in Drive since shows its card, and the opening may still refuse it: asking Drive for 50 files would take too long. A chat's picture asks Drive for its one file and is refused then | with the build, agreed with the chat side |
+
+**A picture is made without risk to the server**
+
+- From the version that was sent, compared by its SHA-256; for "always the latest", from the version of now.
+- In a process of its own for each picture, which gets the bytes and nothing else: no network, no files, no secrets, limits on time and
+  memory. A damaged or hostile file costs its own picture only.
+- **Two at once on the whole site and one for each person; nobody waits in line.** Whoever comes third gets `busy` at once, so a mail with 50 large
+  PDFs keeps no one else's work waiting. Reading the file out of Drive counts as part of it. A client asks for one picture after the other, only for cards on the screen.
+- A file above `card_picture_source_mb` has no picture (known before it is read).
+- A made picture is kept on the server under a keyed hash, without a name, outside the site's files and its backup, until nobody has looked for
+  `card_picture_days`. It goes within a day after the last record of that content that can be opened. One that has none is remembered as long, so it is tried once; where the maker was stopped for its time or memory, for one day only. **For a chat between people nothing is kept**: the picture is made fresh
+  each time, because a kept one would outlive a withdrawn link.
+
+**In the webmail** (`integrations/mail/overlay/components/cloud-file-cards.tsx`, inside the Desk only)
+
+- The cards stand above the text of the mail, for each link of ours in it. In an answer the files of the quoted mail get none: they stand in that mail.
+- A tap opens the address that stands in the mail, so the same check and the same record hold. No second copy is made.
+- A file the reader may not open has the icon, the name as the mail's own text gives it, and the words of the refusal. A mail marked as phishing has no cards.
+- While something cannot be known (`again`), it asks again each minute, five times. In a window of its own, or without an answer, the plain links do the same.
+- The sender's own sent mail lists its files as attachments, without a small picture of a PDF.
+
+**What a client must do**
+
+- Keep a picture in memory only, never in the browser's storage or the phone's gallery, and drop it at sign-out and when the account changes. The
+  answers carry `Cache-Control: no-store`.
+- One picture for one content: a picture that a client still holds may stand on another card with the same `file`, also in a chat between
+  people, but only when that card itself says `may_open: true`.
+- Without a signal: the plain line with the link, no card from before.
+- Ask `cards` again when the mail or the chat is opened again; never show a card from an earlier answer as still open.
+- Take ids only from addresses on our own business system.
+- Show name and message as plain text, never as HTML.
+
+**Settings** (File Link Settings; administrators)
+
+| Setting | Default | Range | What it does |
+|:--|:--|:--|:--|
+| `card_picture_sensitive` | 0 | 0, 1 | 1: sensitive files have a picture too |
+| `card_picture_source_mb` | 25 | 1 to 100 | the largest file a picture is made of |
+| `card_picture_days` | 30 | 1 to 365 | how long a picture is kept that nobody looked at |
+| `cards_per_person_hour` | 600 | 60 to 6000 | how often one person may ask `cards` in an hour; a call with 50 ids counts once |
+| `card_ids_per_person_hour` | 6000 | 500 to 60000 | how many ids one person may ask for in an hour |
+| `previews_per_person_hour` | 600 | 10 to 10000 | (as today) small pictures one person is shown in an hour, chat and cards together |
+
+**Refusals** of the whole call: `not_available`, `not_signed_in`, `no_access` (not one of our own people), `rate_limited` with `wait`, `files_invalid`
+(no list, or more than 50). Neither the ids nor the names reach the Error Log.
+
+**Not covered:** a file that lies in a mail as a real attachment (an older mail, or one from another mail program) stays an attachment; delivered
+mails are not changed afterwards.

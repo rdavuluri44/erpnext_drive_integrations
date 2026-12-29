@@ -170,8 +170,8 @@ def virus_scan_filter(client,profile):
 ALERT_EVENTS={'message-ingest.ham':True,'jmap.method-call':True}
 ALERT_METHOD='/api/method/erpnext_drive_integrations.notifications.mail.stalwart_events'
 ALERT_MARK='mail-alerts'              # X-Cloud-Webhook: marks our one webhook (the webhook object has no name field)
-READER='mail-alert-reader'            # the ERP's account-listing login: authenticate and sysAccountGet only
-READER_PERMISSIONS={'authenticate':True,'sysAccountGet':True}
+READER='mail-alert-reader'            # the ERP's account-listing login: it reads accounts, mailing lists and domains, nothing else
+READER_PERMISSIONS={'authenticate':True,'sysAccountGet':True,'sysMailingListGet':True,'sysDomainGet':True}
 
 
 def key_id(key):
@@ -214,8 +214,8 @@ def alert_webhook(client,alerts):
 
 def alert_reader(client,profile,alerts,domain_id,by_name):
     """The ERP's account-listing login, made and kept by the set-up (no manual step): a User with a custom role and
-    only `authenticate` and `sysAccountGet` (checked on the test server, 1 December 2026: it lists accounts and is
-    refused everything else), and one app password. Its login and secret go to `reader_file` on the deployment host
+    only `authenticate` and the right to read accounts, mailing lists and domains (the last two since 29 December 2026:
+    a received file opens for who has its mailbox, `file_links/mail_boxes.py`), and one app password. Its login and secret go to `reader_file` on the deployment host
     (0600, outside this repository), from where the ERP's `account_reader_file` is filled (the one source of the
     secret; the copy step is in the SOP). A rerun keeps the credential only when signing in with it still works;
     otherwise every app password of the login is replaced. `reader_networks` (the ERP's source addresses) is required
@@ -256,9 +256,10 @@ def alert_reader(client,profile,alerts,domain_id,by_name):
 
 
 def reader_works(url,login,secret):
-    """Sign in as the reader and list accounts: the only proof that the stored credential still works."""
+    """Sign in as the reader and list what it may read: the only proof that the stored credential still works."""
     try:
-        Client(url,login+':'+secret).call('x:Account/get',{'properties':['id']})
+        client=Client(url,login+':'+secret)
+        for call in ('x:Account/get','x:MailingList/get','x:Domain/get'):client.call(call,{'properties':['id']})
         return True
     except (NativeError,OSError,ValueError):
         return False

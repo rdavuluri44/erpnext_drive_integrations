@@ -36,9 +36,10 @@ NOTICED, ASKED, RECEIVED, ENDED, LOCKED = 'Noticed', 'Asked', 'Received', 'Ended
 DECLINED, REFUSED = 'Declined', 'Refused'      # refused: what came had to wait for the scanner and was then not kept
 ARRIVED = 'Arrived'     # no request: the record of a mail whose files the mail server took out (P17, mail_arrivals.py)
 STATES = (NOTICED, ASKED, RECEIVED, ENDED, LOCKED, DECLINED, REFUSED, ARRIVED)
+GAP_CLOSED = 'Archive gap closed'
 KINDS = ('Mail noticed', 'Not asked', 'Request sent', 'Link opened', 'Code sent', 'Code right', 'Wrong code', 'Uploaded',
          'Attached to an answer', 'Kept', 'Virus', 'Refused', 'Told', 'Opened', 'Ended',
-         'Reminder sent', 'Declined')
+         'Reminder sent', 'Declined', GAP_CLOSED)
 
 PART_BYTES = 4 * 1024 * 1024    # an upload comes in parts: Frappe takes at most 25 MB in one request
 RESEND_SECONDS = 60             # opening the page again within a minute sends no second code
@@ -76,7 +77,8 @@ REFUSALS = {
     'infected': 'the scanner found a virus',
     'not_company': 'the account is not one of a colleague',
     'file_not_found': 'no kept file has this link',
-    'not_recipient': 'the setting lets only the recipients of the mail open it',
+    'not_recipient': 'the file came in a mail, and this colleague has none of its mailboxes and was not sent it on',
+    'mailbox_unknown': 'nobody can say at the moment which mailboxes this colleague has; to be tried again',
     'in_archive': 'the file is in the archive; it can be asked for',
     'file_changed': 'the kept bytes are not the scanned ones',
 }

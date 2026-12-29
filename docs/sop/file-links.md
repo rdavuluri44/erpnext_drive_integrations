@@ -35,8 +35,11 @@ the wrong person; when the lawyer changes the notice or the keeping time.
 
 **Files in a mail (webmail and phone app; from the day it is switched on)**
 1. Attach the file as always. Each recipient gets a link of their own by itself; you see the file's name and size, not the link.
-2. A mail did not reach everybody: open it in Drafts and finish it there. Do not write a second one.
-3. A mail with a file went to the wrong person: withdraw that link as below. The others keep theirs.
+2. "A mail did not reach everybody. Open Mail to finish it.": open Mail and leave it open. Mail finishes it by itself, at the latest after half
+   an hour, also from a group's mailbox. Do not write a second one, and do not delete the draft. Until then it says "Read only.". Only the
+   person who sent it can finish it; a colleague in the same mailbox cannot.
+3. Mail then says who did not get it. Write to that person anew.
+4. A mail with a file went to the wrong person: withdraw that link as below. The others keep theirs.
 
 **A link went to the wrong person**
 1. Withdraw it at once (revoke). It hands nothing over from that moment.
@@ -47,6 +50,8 @@ the wrong person; when the lawyer changes the notice or the keeping time.
 1. Ask what the page says, then:
    - "has ended", "used as often as it allows", "locked": make a new link. A locked link is not unlocked.
    - "the file was changed": check which version you meant to send, then make a new link.
+   - "locked" on one computer while it opens on another: somebody typed wrong codes too often. The first computer still opens it; for the
+     others make a new link.
    - it asks for a code though the file is an ordinary one: the file was already downloaded in another browser, by them or
      by somebody they sent the link to. The code goes to their own mail address; a colleague of theirs can have it sent
      to an address at the same company. If neither knows of the first download, read the record and withdraw the link.
@@ -90,8 +95,8 @@ admin's incident notes, with the link's name.
    yourself; nothing goes there by itself.
 4. Do not open the outside link on a private phone or computer to get the file faster, and do not ask the sender to
    mail it to a private address.
-5. Send the address of a received file only to colleagues who need it: every signed-in colleague who has it can open it,
-   and every opening is recorded.
+5. A received file opens for who has a mailbox its first mail arrived in. A colleague who needs it too: send them our mail with the
+   link on, by mail. A link pasted in Chat opens nothing for them. Every opening is recorded.
 
 **The sender says it does not work**
 - "This link has ended": the days are over, or the code was wrong too often. Ask the sender to send a new mail.

@@ -23,6 +23,7 @@ STATES = {OPEN: 'open', WAITING: 'waiting', SENT: 'sent', NOT_SENT: 'not_sent'} 
 OUTCOMES = ('sent', 'not_sent', 'partly')
 HEADER = 'X-Cloud-Files'
 
+PART_LEAST = 256 * 1024     # parts this small still fit the hourly number of calls for one file
 CANCEL_SECONDS = 60         # after the hold, before a cancel is too late for certain
 
 MESSAGE_ID = re.compile(r'[^\s<>\x00-\x1f\x7f]{1,120}@[^\s<>@\x00-\x1f\x7f]{1,120}')
@@ -39,11 +40,14 @@ MESSAGES = {
     'virus': 'This file has a virus.',
     'not_ready': 'The file cannot be checked now. Try again in a few minutes.',
     'file_not_found': 'A file is no longer there. Attach it again.',
+    'no_access': rules.MESSAGES['no_access'],
+    'mailbox_unknown': rules.MESSAGES['mailbox_unknown'],
     'in_archive': 'A file is in the archive.',
     'recipients_needed': mail_rules.MESSAGES['recipients_needed'],
     'too_many_recipients': mail_rules.MESSAGES['too_many_recipients'],
     'too_many_files': mail_rules.MESSAGES['too_many_files'],
     'message_id_invalid': 'The mail has no valid Message-ID.',
+    'send_later_invalid': 'Choose an earlier time.',
     'not_found': 'This was not found.',
     'already_sent': 'The mail has been sent.',
     'reference_ended': 'This sending has ended.',
@@ -84,6 +88,21 @@ def plan(everyone, own_domains):
 
 
 # ---------- can it still be taken back? ----------
+
+def hold(asked, values):
+    """How long the mail server holds this mail: the short hold, or until the time it is sent later."""
+    if asked in (None, ''):
+        return values['mail_hold_seconds']
+    text = str(asked).strip()
+    if not text.isascii() or not text.isdigit() or len(text) > 9 or int(text) > values['mail_send_later_days'] * 86400:
+        raise rules.LinkError(MESSAGES['send_later_invalid'], 'send_later_invalid')
+    return max(int(text), values['mail_hold_seconds'])
+
+
+def left(first_asked, hold_seconds, now):
+    """Seconds until the mail leaves: what is handed over after a stop waits as long as the others still do."""
+    return max(0, int((first_asked + timedelta(seconds=hold_seconds) - now).total_seconds())) if first_asked else int(hold_seconds)
+
 
 def held(first_asked, hold_seconds, now):
     """Whether what was handed over can still be taken back; a mail nobody was handed can."""

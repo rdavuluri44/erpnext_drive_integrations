@@ -16,7 +16,7 @@ import test_file_links as links
 from test_file_links import (ACCOUNTS, FILES, MAILS, PAYSLIP, PLAN, RECIPIENT, SPACE, base, code_from_mail, events,
                              everything_kept, fake, make, set_settings, token_of, visitor)
 
-from erpnext_drive_integrations.file_links import api, kept_files, own_people, public, rules
+from erpnext_drive_integrations.file_links import api, kept_files, own_people, public, rules, who_opens
 
 FIRST, SECOND = 'A' * 43, 'B' * 43
 COLLEAGUE, STRANGER = 'colleague@example.com', 'someone@elsewhere.example'
@@ -99,6 +99,29 @@ class FirstBrowser(Site):
         public.send_code(token, SECOND)
         wrong = '000000' if code_from_mail() != '000000' else '111111'
         self.assertEqual([public.download(token, wrong, SECOND)['code'] for _ in range(5)][-1], 'link_locked')
+        right, sent = code_from_mail(), len(MAILS)
+        self.assertEqual(public.download(token, right, SECOND)['code'], 'link_locked', 'the right code comes too late')
+        self.assertEqual((public.look(token, SECOND)['code'], public.send_code(token, SECOND)['code']), ('link_locked', 'link_locked'))
+        self.assertEqual(len(MAILS), sent, 'no new code opens it again')
+        for _ in range(2):
+            self.assertEqual(public.download(token, None, FIRST)[0], 'file', 'the first browser goes on')
+        self.assertEqual(public.download(token, right, SECOND)['code'], 'link_locked', 'and gives the others no new tries')
+
+    def test_a_file_that_always_asks_locks_for_everybody(self):
+        answer, token = self.link(needs_code=1)
+        public.send_code(token, FIRST)
+        wrong = '000000' if code_from_mail() != '000000' else '111111'
+        self.assertEqual([public.download(token, wrong, FIRST)['code'] for _ in range(5)][-1], 'link_locked')
+        self.assertEqual(self.row(answer)['state'], rules.LOCKED)
+
+    def test_the_way_back_is_a_switch(self):
+        set_settings(first_browser=0)
+        with mock.patch.object(base.fake.db, 'get_singles_dict', lambda *a, **k: {'first_browser': '0'}, create=True):
+            answer, token = self.link()
+        for browser in (FIRST, SECOND, None):
+            self.assertEqual(public.download(token, None, browser)[0], 'file')
+        set_settings(first_browser=1)
+        self.assertEqual(public.download(token, None, 'x' * 43)[0], 'file', 'a link stays as it was made')
 
 
 class CodeAddress(Site):
@@ -156,6 +179,10 @@ class OurOwnPeople(Site):
         base.TABLES.setdefault('Employee', {})
         base.TABLES['User']['buyer@example.net'] = {'name': 'buyer@example.net', 'enabled': 1, 'user_type': 'Website User'}
         self.answer, self.token = self.link()
+        self.no = {}
+        rule = mock.patch.object(who_opens, 'may_open', lambda kind, name, user: self.no.get(user))     # tried in test_mail_sending
+        rule.start()
+        self.addCleanup(rule.stop)
 
     def open(self, user, token=None):
         base.as_user(user)
@@ -169,6 +196,15 @@ class OurOwnPeople(Site):
         self.assertEqual(events(self.answer['link'])[0], ('Download', 'ok', 'Not asked'))
         visitor()
         self.assertEqual(public.download(self.token, None, FIRST)[0], 'file')
+
+    def test_whoever_may_not_open_it_gets_that_answer_and_never_the_recipient_s_turn(self):
+        for token in (self.token, self.link(path=PAYSLIP)[1]):
+            for code in ('no_access', 'mailbox_unknown'):
+                self.no[ACCOUNTS] = code
+                self.assertEqual(self.open(ACCOUNTS, token)['code'], code)
+        self.assertEqual((self.row(self.answer)['downloads_used'], self.row(self.answer).get('browser_digest')), (0, None))
+        page = PAGE.read_text(encoding='utf-8')
+        self.assertIn('if (!await signedIn()) { say(failed', page, 'without a clear answer nobody counts as a visitor')
 
     def test_a_sensitive_file_still_asks(self):
         token = self.link(path=PAYSLIP)[1]

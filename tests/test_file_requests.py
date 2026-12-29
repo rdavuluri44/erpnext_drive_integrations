@@ -34,10 +34,11 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_phone_signup as base  # noqa: E402  (the small Frappe; imported as a module, so its tests run once, there)
 
+from erpnext_drive_integrations.custom_hr import mail_reach  # noqa: E402
 from erpnext_drive_integrations.file_archive.kinds import links  # noqa: E402
 from erpnext_drive_integrations.www import received_file  # noqa: E402
-from erpnext_drive_integrations.file_links import (file_requests, guards, incoming, intake, kept_files, old_files,  # noqa: E402
-                                                   request_mail, request_public, request_rules as asks, rules, service)
+from erpnext_drive_integrations.file_links import (file_requests, guards, incoming, intake, kept_files, mail_arrivals, mail_boxes, old_files,  # noqa: E402
+                                                   public, request_mail, request_public, request_rules as asks, rules, service)
 
 fake = base.fake
 APP = ROOT / 'erpnext_drive_integrations'
@@ -304,6 +305,47 @@ def transactions(case):
         case.addCleanup(patch.stop)
 
 
+class Boxes:
+    """The mail server's list: accounts, mailing lists and domains, as its administration answers them."""
+
+    def __init__(self):
+        self.accounts, self.lists, self.away, self.count = {}, [], False, 0
+        self.domains = [{'id': 'd1', 'name': 'example.com', 'aliases': {'example.org': True}, 'catchAllAddress': None}]
+
+    def add(self, address, days=-100, aliases=(), kind='User'):
+        self.count += 1
+        born = datetime.fromtimestamp(time.time() + days * 86400, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+        self.accounts[address] = {
+            'id': f'a{self.count}', '@type': kind, 'name': address.partition('@')[0], 'emailAddress': address, 'domainId': 'd1',
+            'createdAt': born, 'aliases': [{'enable': True, 'name': n, 'domainId': 'd1'} for n in aliases], 'memberGroupIds': {}}
+        self.changed()
+
+    def joins(self, address, *groups):
+        self.accounts[address]['memberGroupIds'] = {self.accounts[g]['id']: True for g in groups}
+        self.changed()
+
+    @staticmethod
+    def changed():
+        fake.cache.delete_value(mail_boxes.CACHE)
+
+    def ask(self):
+        if self.away:
+            raise OSError('away')
+        return json.loads(json.dumps([list(self.accounts.values()), self.lists, self.domains]))
+
+
+def mail_server(case):
+    """Everybody of ours has a mailbox; their login is their address."""
+    found = Boxes()
+    for person in OURS:
+        found.add(person)
+    for asked in (mock.patch.object(mail_boxes, '_ask', lambda: found.ask()), mock.patch.object(mail_reach, 'signin_login', lambda user: None)):
+        asked.start()
+        case.addCleanup(asked.stop)
+    case.addCleanup(found.changed)
+    return found
+
+
 def stored():
     folder = os.path.join(site, 'private', 'file_requests')
     return sorted(os.listdir(folder)) if os.path.isdir(folder) else []
@@ -317,6 +359,26 @@ class Case(unittest.TestCase):
         clock = mock.patch.object(file_requests, 'utc_now', lambda: base.NOW[0] - timedelta(hours=5, minutes=30), create=True)
         clock.start()
         self.addCleanup(clock.stop)
+        self.boxes = mail_server(self)
+
+    def alerts(self, enabled=True):
+        api = types.ModuleType('erpnext_drive_integrations.admin_alerts.api')
+        api.DOCTYPE, rows, told = 'System Alert', base.TABLES.setdefault('System Alert', {}), []
+        rows.clear()
+        self.addCleanup(rows.clear)
+        api.enabled = lambda: enabled
+        api.validate = lambda body: body
+
+        def upsert(source, alert):
+            told.append((alert['key'], alert['state']))
+            key = f"{source}:{alert['key']}"
+            rows[key] = {'name': key, 'alert_key': key, 'status': 'Open' if alert['state'] == 'open' else 'Resolved',
+                         'detail': alert['detail']}
+        api.upsert = upsert
+        patch = mock.patch.dict(sys.modules, {api.__name__: api})
+        patch.start()
+        self.addCleanup(patch.stop)
+        return rows, told
 
 
 # ---------- the rules ----------
@@ -1058,24 +1120,6 @@ class Sender(Case):
         file_requests.scan_waiting()
         self.assertEqual((scanner.pings, scanner.scans), (1, 0))
 
-    def alerts(self, enabled=True):
-        api = types.ModuleType('erpnext_drive_integrations.admin_alerts.api')
-        api.DOCTYPE, rows, told = 'System Alert', base.TABLES.setdefault('System Alert', {}), []
-        rows.clear()
-        self.addCleanup(rows.clear)
-        api.enabled = lambda: enabled
-        api.validate = lambda body: body
-
-        def upsert(source, alert):
-            told.append((alert['key'], alert['state']))
-            key = f"{source}:{alert['key']}"
-            rows[key] = {'name': key, 'alert_key': key, 'status': 'Open' if alert['state'] == 'open' else 'Resolved'}
-        api.upsert = upsert
-        patch = mock.patch.dict(sys.modules, {api.__name__: api})
-        patch.start()
-        self.addCleanup(patch.stop)
-        return rows, told
-
     def test_administrators_get_one_alert_after_an_hour_that_ends_by_itself(self):
         _, told = self.alerts()
         scanner.silent = True
@@ -1090,6 +1134,15 @@ class Sender(Case):
         file_requests.scan_waiting()
         file_requests.scan_waiting()
         self.assertEqual(told, [('file-requests-scanner', 'open'), ('file-requests-scanner', 'resolved')])
+
+    def test_an_open_alert_is_written_again_only_when_its_list_changed(self):
+        rows, told = self.alerts()
+        for text in ('one', 'one', 'one, two', 'one, two'):
+            intake.tell_admins('x', True, 'A mail is missing', 'critical', text)
+        self.assertEqual((len(told), [r['detail'] for r in rows.values()]), (2, ['one, two']))
+        for text in ('one', 'other'):
+            intake.tell_admins('x', False, 'A mail is missing', 'critical', text)
+        self.assertEqual(told[2:], [('x', 'resolved')])
 
     def test_the_alert_says_unreachable_only_when_it_is(self):
         _, told = self.alerts()
@@ -1716,14 +1769,63 @@ class Kept(Case):
         self.row = next(iter(base.TABLES[asks.KEPT].values()))
         self.link = link_in(MAILS[-1])
 
-    def test_any_colleague_opens_it_and_each_opening_is_recorded(self):
+    def test_who_has_a_mailbox_of_the_mail_opens_it_and_nobody_else(self):
+        """Owner, 29 December 2026; replaces "any signed-in colleague with the link"."""
         user('new@example.com')
-        for name in ('new@example.com', OURS[0]):
+        self.boxes.add('new@example.com')
+        self.assertEqual(kept_files.open_file(self.link, 'new@example.com'), (None, 'not_recipient'))
+        self.boxes.accounts.pop(OURS[0])
+        self.boxes.add(OURS[0], days=1)
+        self.assertEqual(kept_files.open_file(self.link, OURS[0]), (None, 'not_recipient'), 'the same address, given to somebody new')
+        self.boxes.away = True
+        self.boxes.changed()
+        self.assertEqual(kept_files.open_file(self.link, OURS[1]), (None, 'mailbox_unknown'))
+
+    def test_administrators_hear_that_no_file_opens_also_when_nothing_waits(self):
+        """Without the login that lists the mailboxes everybody would be shut out, and nobody would know."""
+        _, told = self.alerts()
+        fake.cache.delete_value(mail_arrivals.UNKNOWN_FROM)
+        self.addCleanup(fake.cache.delete_value, mail_arrivals.UNKNOWN_FROM)
+        mail_arrivals.settle()
+        self.assertEqual(told, [])
+        self.boxes.away = True
+        for seconds in (0, 400):
+            self.boxes.changed()
+            with mock.patch.object(mail_arrivals.time, 'time', lambda now=time.time() + seconds: now):
+                mail_arrivals.settle()
+        self.assertEqual(told, [('mail-files-boxes', 'open')])
+        self.boxes.away = False
+        self.boxes.changed()
+        mail_arrivals.settle()
+        self.assertEqual(told[-1], ('mail-files-boxes', 'resolved'))
+
+    def test_a_request_from_before_the_rule_follows_it_too(self):
+        from erpnext_drive_integrations.file_links import who_opens
+        row = next(iter(base.TABLES[asks.DOCTYPE].values()))
+        row.update(boxes=None, boxes_wait=0)
+        user('new@example.com')
+        self.boxes.add('new@example.com')
+        self.assertEqual(kept_files.open_file(self.link, OURS[0]), (None, 'mailbox_unknown'), 'not looked up at an opening')
+        with mock.patch.object(fake, 'get_all', lambda kind, **k: [dict(row)] if kind == asks.DOCTYPE else []), \
+                mock.patch.object(fake.db, 'set_value', lambda kind, name, values, **k: row.update(values), create=True):
+            self.assertEqual(who_opens.settle_old(), 1)
+        mail_arrivals.settle()
+        self.assertEqual(kept_files.open_file(self.link, 'new@example.com'), (None, 'not_recipient'))
+        kept_files.open_file(self.link, OURS[0])[1].close()
+
+    def test_a_second_delivery_brings_its_recipients_in(self):
+        user('new@example.com')
+        self.boxes.add('new@example.com')
+        arrive(people=(*OURS, 'new@example.com'))
+        kept_files.open_file(self.link, 'new@example.com')[1].close()
+
+    def test_each_opening_is_recorded(self):
+        for name in (OURS[1], OURS[0]):
             row, stream = kept_files.open_file(self.link, name)
             with stream:
                 self.assertEqual(stream.read(), b'%PDF-1.7 plan')
         opened = [e for e in base.TABLES[asks.EVENT].values() if e['kind'] == 'Opened']
-        self.assertEqual([e['by'] for e in opened], ['new@example.com', OURS[0]])
+        self.assertEqual([e['by'] for e in opened], [OURS[1], OURS[0]])
 
     def test_no_record_shows_what_opens_a_file(self):
         """A System Manager reads every field of a record through /api/resource, hidden ones too."""
@@ -1763,13 +1865,79 @@ class Kept(Case):
         self.assertEqual(kept_files.open_file(mine, OURS[0]), (None, 'not_company'))
         self.assertFalse(kind.may_open(name, OURS[0]))
 
-    def page(self, who, ident):
+    def page(self, who, ident='', cookie=''):
+        """The page as Frappe asks for it: the answer with the file, or what the page shows."""
         base.as_user(who)
-        fake.local.response_headers = {}
-        fake.local.form_dict = fake.form_dict = {'id': ident}
+        fake.local.response_headers, self.cookies = {}, {}
+        fake.local.form_dict = fake.form_dict = {'id': ident} if ident else {}
         fake.sessions = types.SimpleNamespace(get_csrf_token=lambda: 'csrf')
         context = types.SimpleNamespace()
-        return received_file.get_context(context)
+        shown = types.SimpleNamespace(TemplatePage=lambda path, status: types.SimpleNamespace(render=lambda: received_file.get_context(context)))
+        jar = types.SimpleNamespace(set_cookie=lambda name, value, **how: self.cookies.update({name: (value, how)}),
+                                    delete_cookie=lambda name: self.cookies.update({name: None}))
+        asked = types.SimpleNamespace(cookies={received_file.COOKIE: cookie} if cookie else {})
+        page = received_file.Page('received_file', 200)
+        self.assertTrue(page.can_render())
+        with mock.patch.dict(sys.modules, {'frappe.website.page_renderers.template_page': shown}), \
+                mock.patch.object(fake, 'request', asked, create=True), mock.patch.object(fake, 'flags', types.SimpleNamespace(), create=True), \
+                mock.patch.object(fake, 'Redirect', Redirected, create=True), \
+                mock.patch.object(fake.local, 'cookie_manager', jar, create=True), \
+                mock.patch.object(public, '_file_response', lambda stream, name, size: (stream.read(), stream.close(), name)[::2]):
+            try:
+                return page.render()
+            except Redirected as error:
+                return error.args[0], fake.flags.redirect_location
+
+    def test_the_page_hands_over_a_colleagues_file_too_and_every_failure_is_a_sentence(self):
+        from erpnext_drive_integrations.file_links import own_people
+        logged = []
+        ident = 'c' * 43
+        for answer, code, status in ((({'file_name': 'Offer.pdf', 'size': 3}, io.BytesIO(b'abc')), None, None),
+                                     ((None, 'no_access'), 'no_access', 403), ((None, 'mailbox_unknown'), 'mailbox_unknown', 503),
+                                     ((None, 'file_changed'), 'link_ended', 404), ((None, 'drive_unavailable'), 'drive_unavailable', 503),
+                                     (type('Busy', (Exception,), {'http_status_code': 429})(ident), 'rate_limited', 429),
+                                     (RuntimeError(ident), 'failed', 503)):
+            opens = mock.Mock(side_effect=answer if isinstance(answer, Exception) else [answer])
+            with mock.patch.object(service, 'feature_on', lambda: True), mock.patch.object(service, 'company_link', lambda token: token == ident), \
+                    mock.patch.object(own_people, 'open_file', opens), \
+                    mock.patch.object(fake, 'log_error', lambda **row: logged.append(row), create=True):
+                shown = self.page(OURS[0], ident)
+            if code:
+                self.assertEqual((shown.code, shown.http_status_code), (code, status))
+            else:
+                self.assertEqual(shown, (b'abc', 'Offer.pdf'))
+        self.assertEqual([row['title'] for row in logged], ['File links: a file could not be handed over'])
+        self.assertNotIn(ident, str(logged))
+
+    def test_the_page_hands_the_file_over_itself(self):
+        transactions(self)
+        self.assertEqual(self.page(OURS[1], self.link), (b'%PDF-1.7 plan', self.row['file_name']))
+        fake.db.rollback()
+        self.assertEqual([e['by'] for e in base.TABLES[asks.EVENT].values() if e['kind'] == 'Opened'], [OURS[1]])
+        self.assertNotIn('id', fake.form_dict)
+        self.assertFalse(received_file.Page('file_request').can_render())
+        self.assertEqual(scope_of_hooks()['page_renderer'], [f'{received_file.__name__}.Page'])
+
+    def test_the_way_through_the_sign_in_carries_no_id(self):
+        for ident, kept in ((self.link, True), ('../../x', False), ('', False)):
+            self.assertEqual(self.page('Guest', ident), (302, '/login?redirect-to=%2Freceived-file'))
+            self.assertEqual(received_file.COOKIE in self.cookies, kept, ident)
+        self.page('Guest', self.link)
+        value, how = self.cookies[received_file.COOKIE]
+        self.assertEqual((value, how), (self.link, {'secure': True, 'httponly': True, 'max_age': 600}))
+        self.page('Guest', cookie=self.link)
+        self.assertEqual(self.cookies, {}, 'it waits for the sign-in')
+        self.assertEqual(self.page(OURS[0], cookie=self.link)[0], b'%PDF-1.7 plan')
+        self.assertEqual(self.cookies, {received_file.COOKIE: None}, 'used once')
+        self.assertEqual(self.page(OURS[0], 'x' * 43, cookie=self.link).code, 'file_not_found', 'the address counts first')
+        self.assertEqual(self.page(OURS[0], cookie='"><script>').code, 'file_not_found')
+
+    def test_the_page_when_the_file_cannot_be_handed_over(self):
+        shown = self.page(CUSTOMER, self.link)
+        self.assertEqual((shown.code, shown.http_status_code, shown.file), ('not_company', 404, ''))
+        Path(kept_files.path(self.row['name'])).write_bytes(b'something else')
+        shown = self.page(OURS[0], self.link)
+        self.assertEqual((shown.code, shown.http_status_code, shown.file), ('file_changed', 503, ''))
 
     def test_who_comes_with_the_link_while_the_file_is_away_may_ask_for_it(self):
         old_files.leave_entry(self.row['name'], self.row['sha256'], self.row['size'])
@@ -2184,7 +2352,7 @@ class Off(Case):
         self.assertEqual(file_requests.finish('x' * 43, 'x' * 43, 'a', '1')['code'], 'not_available')
         self.assertEqual(file_requests.decline('x' * 43, 'x' * 43)['code'], 'not_available')
         self.assertEqual(file_requests.news(), {'ok': False, 'code': 'not_available'})
-        for call in (file_requests.state, file_requests.ask, file_requests.received, file_requests.seen):
+        for call in (file_requests.state, file_requests.ask, file_requests.seen):
             with self.assertRaises(fake.PermissionError):
                 call('a@b.example')
         with mock.patch.object(intake, 'Mailbox', side_effect=AssertionError):
@@ -2193,6 +2361,16 @@ class Off(Case):
 
 
 # ---------- the parts together ----------
+
+def scope_of_hooks():
+    scope = {}
+    exec((APP / 'file_links/hooks.py').read_text(encoding='utf-8'), scope)
+    return scope
+
+
+class Redirected(Exception):
+    pass
+
 
 class Wiring(unittest.TestCase):
     def test_only_the_page_and_its_five_calls_pass_the_sign_in_gateway(self):
@@ -2266,6 +2444,7 @@ class Wiring(unittest.TestCase):
         source = (APP / 'file_links/hooks.py').read_text(encoding='utf-8')
         scope = {}
         exec(source, scope)
+        self.assertIn('"page_renderer"]', (APP / 'hooks.py').read_text(encoding='utf-8'), 'the main hooks take it over')
         self.assertIn('erpnext_drive_integrations.file_links.file_requests.sweep', scope['scheduler_events']['hourly'])
         self.assertEqual(scope['scheduler_events']['cron'],
                          {'* * * * *': [f'erpnext_drive_integrations.file_links.{name}.every_minute'

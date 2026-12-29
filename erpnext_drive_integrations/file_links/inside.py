@@ -26,6 +26,7 @@ import hashlib
 import json
 import mimetypes
 import secrets
+import sys
 import tempfile
 import time
 from datetime import timedelta
@@ -33,6 +34,7 @@ from datetime import timedelta
 import frappe
 from frappe.utils import get_url, now_datetime
 
+from erpnext_drive_integrations.file_links import quiet
 from erpnext_drive_integrations.chat_rooms import rules as chat_rules
 from erpnext_drive_integrations.chat_rooms.matrix import ChatError
 from erpnext_drive_integrations.drive_store import drive
@@ -146,8 +148,8 @@ def fetch_part(project=None, path=None, start=None, version=None):
             refuse('file_changed', message='The file was changed in Drive while it came. Open it again.')
         except drive_files.FileGone:
             refuse('file_not_found', frappe.DoesNotExistError, 'This file was not found in Drive.')
-        except (drive.DriveError, ValueError):
-            frappe.log_error(title='File links: Drive could not hand over a part of a file', message=service.drive_said())
+        except (drive.DriveError, ValueError) as error:
+            quiet.log('File links: Drive could not hand over a part of a file', error)
             refuse('drive_unavailable')
         _opened(user, project, found)
     except Exception:
@@ -178,8 +180,8 @@ def _opened(user, project, found):
         make_access_log(doctype='Project', document=project, method='file_links.fetch',
                         file_type=found['path'].rsplit('.', 1)[-1][:10] if '.' in found['path'] else '',
                         page=found['path'])
-    except Exception:  # noqa: BLE001 - nothing is handed over without its row; a code tells the app to try again
-        frappe.log_error(title='File links: the Access Log could not be written')
+    except Exception as error:  # noqa: BLE001 - nothing is handed over without its row; a code tells the app to try again
+        quiet.log('File links: the Access Log could not be written', error)
         refuse('log_unavailable')
     frappe.cache.set_value(key, 1, expires_in_sec=HOUR + 60)
 
@@ -197,7 +199,7 @@ def _chat_name(user):
 
 
 def _chat_down():
-    frappe.log_error(title='File links: the chat server could not be asked about a room')
+    quiet.log('File links: the chat server could not be asked about a room', sys.exc_info()[1])
     refuse('chat_unavailable')
 
 
@@ -343,10 +345,11 @@ def _scanned(spool):
     found, detail = incoming.in_turn(lambda: incoming.scan_stream(spool))
     spool.seek(0)
     if found == incoming.INFECTED:
+        quiet.forget()
         frappe.log_error(title='File links: a file sent in chat had a virus', message=detail)
         refuse('infected')
     if found != incoming.CLEAN:
-        frappe.log_error(title='File links: a file sent in chat could not be scanned')
+        quiet.log('File links: a file sent in chat could not be scanned')
         refuse('not_scanned')
 
 
@@ -413,8 +416,8 @@ def chat_upload(room=None, name=None, upload=None, always_latest=None, request_i
             path = inside_rules.chat_path(home['folder'], now_datetime(), request_id or secrets.token_hex(4), kept_as)
             sha1 = _sha1(spool)
             file_id = drive_files.store(space_id, path, spool, kind)
-        except (drive.DriveError, ValueError):
-            frappe.log_error(title='File links: Drive could not keep a file sent in chat', message=service.drive_said())
+        except (drive.DriveError, ValueError) as error:
+            quiet.log('File links: Drive could not keep a file sent in chat', error)
             refuse('drive_unavailable')
         found = {'space_id': space_id, 'path': path, 'file_id': file_id, 'type': kind, 'name': kept_as,
                  'checksum': sha1}
@@ -473,7 +476,7 @@ def chat_file(link=None, preview=None):
         except (drive.DriveError, ValueError) as error:
             if isinstance(error, drive_files.FileGone) or ' 404 ' in str(error):
                 return _refused(name, user, 'file_gone', bool(people))
-            frappe.log_error(title='File links: Drive could not make a preview', message=service.drive_said())
+            quiet.log('File links: Drive could not make a preview', error)
             refuse('drive_unavailable')
         return {'preview': content, 'name': row.get('file_name')}
     spool = tempfile.SpooledTemporaryFile(max_size=service.SPOOL_MEMORY)
@@ -485,8 +488,8 @@ def chat_file(link=None, preview=None):
         problem = 'file_too_large'
     except drive_files.FileGone:
         problem = 'file_gone'
-    except (drive.DriveError, ValueError):
-        frappe.log_error(title='File links: Drive could not hand over a file sent in chat', message=service.drive_said())
+    except (drive.DriveError, ValueError) as error:
+        quiet.log('File links: Drive could not hand over a file sent in chat', error)
         problem = 'drive_unavailable'
     if not problem and not row.get('always_latest') and rules.changed(row.get('sha256'), row.get('size'), sha256, size):
         problem = 'file_changed'

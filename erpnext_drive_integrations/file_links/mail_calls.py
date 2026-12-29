@@ -15,6 +15,7 @@ import time
 
 import frappe
 
+from erpnext_drive_integrations.file_links import quiet
 from erpnext_drive_integrations.notifications import mail_rules
 
 CLOCK_SECONDS = 300
@@ -47,13 +48,15 @@ def _from_the_mail_server():
 
 
 def log(text, error=None):
-    """A fixed text and at most the error's type, at most once an hour of each."""
+    """A fixed text and the kind of error (`quiet.py`), at most once an hour of each."""
     if frappe.cache.set(frappe.cache.make_key('mail-files-logged:' + text), 1, ex=3600, nx=True):
-        frappe.log_error(title='Files in mail: ' + text, message=type(error).__name__ if error else '')
+        quiet.log('Files in mail: ' + text, error)
 
 
 def body():
-    """The signed JSON of this call, or None (then the answer is a 403)."""
+    """The signed JSON of this call, or None (then the answer is a 403). Frappe has read the call too and would keep it in the
+    error log with whatever goes wrong later in this call: that copy goes first."""
+    frappe.local.form_dict.clear()
     if not config().get('signature_key_file') or not _from_the_mail_server():
         return None
     raw = frappe.request.get_data(cache=False) or b''

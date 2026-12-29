@@ -306,5 +306,12 @@
     "path": "mail_mail_filter_1",
     "target": "/run/secrets/mail-filter.json",
     "source_kind": "file"
+  },
+  {
+    "stack": "mail",
+    "service": "mail-filter",
+    "path": "mail_mail_filter_2",
+    "target": "/state",
+    "source_kind": "directory"
   }
 ]

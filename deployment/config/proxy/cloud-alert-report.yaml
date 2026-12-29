@@ -34,6 +34,7 @@ http:
     # the mail server's address. Each method checks a signature itself.
     mail-files:
       rule: Host(`erp.example.com`) && (PathPrefix(`/api/method/erpnext_drive_integrations.file_links.mail_arrivals.`)
+        || PathPrefix(`/api/method/erpnext_drive_integrations.file_links.mail_archive.`)
         || Path(`/api/method/erpnext_drive_integrations.file_links.mail_server.lines`)
         || Path(`/api/method/erpnext_drive_integrations.file_links.mail_queued.queued`)) && Method(`POST`)
       entryPoints:

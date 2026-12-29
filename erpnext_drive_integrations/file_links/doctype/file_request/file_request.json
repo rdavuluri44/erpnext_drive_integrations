@@ -43,6 +43,8 @@
   "mail_id",
   "reply_id",
   "recipients",
+  "boxes",
+  "boxes_wait",
   "mail_references",
   "links",
   "request_key",
@@ -60,7 +62,11 @@
   "waiting_source",
   "waiting_told",
   "virus_told",
-  "unseen"
+  "unseen",
+  "archived",
+  "archive_missing",
+  "archive_checked_at",
+  "archive_closed"
  ],
  "fields": [
   {
@@ -216,6 +222,20 @@
    "read_only": 1
   },
   {
+   "fieldname": "boxes",
+   "fieldtype": "Long Text",
+   "read_only": 1,
+   "label": "Mailboxes the mail came to"
+  },
+  {
+   "fieldname": "boxes_wait",
+   "fieldtype": "Check",
+   "label": "Its mailboxes are still being looked up",
+   "read_only": 1,
+   "default": "0",
+   "search_index": 1
+  },
+  {
    "fieldname": "mail_references",
    "fieldtype": "Small Text",
    "label": "Thread",
@@ -353,6 +373,33 @@
    "read_only": 1,
    "hidden": 1,
    "no_copy": 1
+  },
+  {
+   "fieldname": "archived",
+   "fieldtype": "Check",
+   "label": "The mail is in the archive with its files",
+   "read_only": 1,
+   "default": "0"
+  },
+  {
+   "fieldname": "archive_missing",
+   "fieldtype": "Check",
+   "label": "The mail is missing in the archive",
+   "read_only": 1,
+   "default": "0"
+  },
+  {
+   "fieldname": "archive_checked_at",
+   "fieldtype": "Datetime",
+   "label": "Archive last checked",
+   "read_only": 1
+  },
+  {
+   "fieldname": "archive_closed",
+   "fieldtype": "Check",
+   "label": "Closed without a copy in the archive",
+   "read_only": 1,
+   "default": "0"
   }
  ]
 }

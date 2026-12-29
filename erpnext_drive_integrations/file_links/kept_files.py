@@ -1,9 +1,9 @@
-"""The files senders gave us (P397): kept as long as mail, opened by any colleague with the link, every opening recorded.
+"""The files senders gave us (P397): kept as long as mail, opened by who has the mail's mailbox, every opening recorded.
 
 * A file is kept only after `incoming.check` found nothing (kind, content, virus). Its bytes lie under the record's
   name in the site's private folder `file_requests`, which the web server hands out to nobody.
 * **The link** holds an unguessable id (256 random bits) and works only for a signed-in colleague: an ERP user of the
-  desk or an active employee. A colleague who left cannot sign in. Nothing is copied into Drive.
+  desk or an active employee. It opens only for who has the mailbox its mail arrived in, or was sent it on by mail (`who_opens.py`). A colleague who left cannot sign in. Nothing is copied into Drive.
 * **The id is in the mail to our recipients and nowhere else.** The record has its SHA-256 only, so an administrator who
   reads records sees which files there are and opens none. A plain hash is enough for 256 random bits, and unlike one
   with the site's key it still fits after that key was changed.
@@ -24,10 +24,11 @@ from datetime import timedelta
 import frappe
 from frappe.utils import get_datetime, get_url, now_datetime
 
+from erpnext_drive_integrations.file_links import quiet
 from erpnext_drive_integrations.file_links import incoming, request_rules as asks, rules
 
 WAITING = ('.wait', *(f'.wait{n}' for n in range(1, asks.ANSWER_FILES_MAX)))     # a request's files not scanned yet
-FIELDS = ['name', 'request', 'forwarded_to', 'file_name', 'size', 'sha256', 'received_at', 'in_archive']
+FIELDS = ['name', 'request', 'boxes', 'file_name', 'size', 'sha256', 'received_at', 'in_archive']
 LINK, PERSONAL = r'[A-Za-z0-9_-]{43}', r'([A-Za-z0-9-]{4,70})_([0-9a-f]{64})'      # the two ids a page may bring
 
 
@@ -142,8 +143,10 @@ def _mark(name, user):
 
 def personal(name, user):
     """An id that opens this file for this person only, for somebody who held its link; else ''."""
+    from erpnext_drive_integrations.file_links import who_opens
     row = frappe.db.get_value(asks.KEPT, name, FIELDS, as_dict=True)
-    return f"{name}_{_mark(name, user)}" if row and colleague(user) and held(row, user) else ''
+    good = row and colleague(user) and held(row, user) and not who_opens.may_open(who_opens.KEPT, name, user)
+    return f"{name}_{_mark(name, user)}" if good else ''
 
 
 def held(row, user):
@@ -172,8 +175,9 @@ def find(ident, user):
             row = frappe.db.get_value(asks.KEPT, own.group(1), FIELDS, as_dict=True)
     if not row:
         return None, 'file_not_found'
-    from erpnext_drive_integrations.file_links import mail_arrivals
-    return (row, None) if mail_arrivals.may_open(row, user) else (None, 'not_recipient')
+    from erpnext_drive_integrations.file_links import who_opens
+    code = who_opens.may_open(who_opens.KEPT, row.get('name'), user)
+    return (None, 'not_recipient' if code == who_opens.NO else code) if code else (row, None)
 
 
 def open_file(ident, user):
@@ -186,7 +190,7 @@ def open_file(ident, user):
         return None, 'in_archive'
     path = place(row.get('name'), '.file')
     if not os.path.exists(path) or incoming.fingerprint(path) != (row.get('sha256'), int(row.get('size'))):
-        frappe.log_error(title='File requests: a kept file is missing or was changed')
+        quiet.log('File requests: a kept file is missing or was changed')
         return None, 'file_changed'
     event(row.get('request'), 'Opened', row.get('file_name'), by=user, sha256=row.get('sha256'),
           size=int(row.get('size')))
@@ -227,11 +231,14 @@ def openable():
 def forget_old(days, now=None):
     """Files past the keeping time go with their record; a request goes with its trail once it is as old and has no
     file left. A mail nobody was asked for goes after `NOTICED_DAYS`. Answers (files, requests)."""
+    from erpnext_drive_integrations.file_links import mail_archive
     now = now or now_datetime()
     oldest, files, requests = now - timedelta(days=days), 0, 0
-    for row in frappe.get_all(asks.KEPT, filters={'received_at': ['<', oldest]}, fields=['name', 'last_mailed_at']):
+    for row in frappe.get_all(asks.KEPT, filters={'received_at': ['<', oldest]}, fields=['name', 'request', 'last_mailed_at']):
         if row.get('last_mailed_at') and get_datetime(row['last_mailed_at']) >= oldest:
             continue        # a younger mail still has its link (P17)
+        if mail_archive.waits(row['request']):
+            continue        # the archive is not known to have its mail: this may be the only copy
         name = row['name']
         _forget_copies(name)
         _delete(asks.KEPT, name)

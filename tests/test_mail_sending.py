@@ -30,7 +30,7 @@ import test_sent_files as drives  # noqa: E402
 
 import mail_filter  # noqa: E402
 from erpnext_drive_integrations.custom_hr import request_log  # noqa: E402
-from erpnext_drive_integrations.file_links import (incoming, kept_files, mail_files, mail_queued, mail_rules,  # noqa: E402
+from erpnext_drive_integrations.file_links import (incoming, kept_files, mail_boxes, mail_files, mail_queued, mail_rules,  # noqa: E402
                                                    mail_sending, mail_sending_rules as mails, mail_server, own_people, public, rules,
                                                    sent_files, service, times)
 from erpnext_drive_integrations.notifications import service as notices  # noqa: E402
@@ -58,6 +58,23 @@ class Dict(dict):
     __getattr__ = dict.get
 
 
+class Person:
+    """Who has which mailbox: everybody their own. The mail server's list itself is tried in `test_mail_files_boxes`."""
+    silent = False
+
+    def __init__(self, user):
+        self.user = user
+
+    def has(self, mail, file):
+        if Person.silent:
+            raise mail_boxes.Unknown
+        return any(self.user == waits[0] for waits in mail_boxes.read(file)['wait'])
+
+
+def _no_list(ask=True):
+    raise mail_boxes.Unknown
+
+
 class Mails(drives.Site):
     def setUp(self):
         super().setUp()
@@ -70,9 +87,12 @@ class Mails(drives.Site):
         password = sys.modules['frappe.utils.password']
         locks = types.ModuleType('frappe.utils.synchronization')
         locks.filelock = lambda name, timeout=0: nullcontext()
+        file_lock = types.ModuleType('frappe.utils.file_lock')
+        file_lock.LockTimeoutError = type('LockTimeoutError', (Exception,), {})
+        self.locks, self.timed_out = locks, file_lock.LockTimeoutError
         for patch in (mock.patch.object(base.Doc, 'save', _checked(base.Doc.save)),
                       mock.patch.object(base.Doc, 'insert', _checked(base.Doc.insert)),
-                      mock.patch.dict(sys.modules, {locks.__name__: locks}),
+                      mock.patch.dict(sys.modules, {locks.__name__: locks, file_lock.__name__: file_lock}),
                       mock.patch.object(fake, '_dict', Dict, create=True),
                       mock.patch.object(fake, 'form_dict', {}, create=True),
                       mock.patch.object(fake, 'get_site_path', lambda *parts: os.path.join(self.folder, *parts)),
@@ -81,6 +101,7 @@ class Mails(drives.Site):
                       mock.patch.object(request_log, 'is_repeat', lambda method, rid, header=True: any(
                           k == (method, rid) for k, _ in links.KEPT)),
                       mock.patch.object(incoming, 'scan', lambda path: self.scanned),
+                      mock.patch.object(mail_boxes, 'Person', Person), mock.patch.object(mail_boxes, 'directory', _no_list),
                       mock.patch.object(mail_queued, 'utc_now', times.utc_now),
                       mock.patch.object(notices, 'notify', lambda users, kind, doctype, name, **more:
                                         self.alerts.append((tuple(users), kind, name, more))),
@@ -269,6 +290,37 @@ class Files(Mails):
         self.assertEqual(fake.local.response['files'], [taken, unsent], 'every one that is gone, at once')
 
 
+    def test_taken_out_twice_an_empty_one_and_two_calls_at_once(self):
+        file = self.upload()
+        for _ in range(2):
+            self.assertEqual(mail_files.remove(file), {'code': 'done'})     # the first answer was lost
+        mail_sending.sweep()
+        self.assertEqual(mail_files.remove(file), {'code': 'done'}, 'also after the hourly job')
+        self.assertEqual(self.code(mail_files.remove, 'never-there'), 'file_not_found')
+        base.as_user(OTHER)
+        self.assertEqual(self.code(mail_files.remove, file), 'file_not_found', "another person's stays unknown")
+        base.as_user(ME)
+        self.drive.put(drives.SPACE, links.PLAN, b'')
+        self.assertEqual(self.code(mail_files.from_drive, 'PROJ-1', links.PLAN, request_id=self.request()), 'file_empty')
+        file = self.upload()
+
+        def busy(name, timeout=0):
+            raise self.timed_out('the first one is still at it')
+        with mock.patch.object(self.locks, 'filelock', busy):
+            self.assertEqual(self.code(mail_files.finish, file, 'x'), 'in_progress')
+
+    def test_the_hourly_count_follows_the_bytes(self):
+        content = os.urandom(300 * 1024)
+        file = mail_files.start('a.pdf', len(content), self.request())['file']
+        for at in range(0, len(content), 2048):          # 150 small parts are one file, not 150
+            self.piece(file, at, content[at:at + 2048])
+        self.assertTrue(mail_files.finish(file, hashlib.sha256(content).hexdigest())['ready'])
+        file = mail_files.start('b.pdf', len(content), self.request())['file']
+        for _ in range(210):
+            self.piece(file, 0, b'x')
+        self.assertEqual(self.code(self.piece, file, 0, b'x'), 'rate_limited', 'the calls have a limit too')
+
+
 class Sending(Mails):
     def test_one_link_for_each_outside_recipient_and_one_for_our_own(self):
         found = self.prepare([self.upload()], [ANNA, OTHER], cc=[BEN], bcc=[links.ACCOUNTS])
@@ -283,9 +335,82 @@ class Sending(Mails):
         self.assertEqual(self.opened(token)['code'], 'link_not_found', 'the page for outsiders does not know it')
         for user, code in (('Guest', 'not_signed_in'), (ME, None), (OTHER, None)):
             base.as_user(user)
-            self.assertEqual(self.code(own_people.received, token) if code else own_people.received(token), code or PDF)
-        self.assertEqual(own_people.received(self.token(anna))['code'], 'link_not_found')
+            self.assertEqual(self.code(mail_files.received, token) if code else mail_files.received(token), code or PDF)
+        self.assertEqual(mail_files.received(self.token(anna))['code'], 'link_not_found')
+        fake.local.response = {}
+        self.assertEqual(mail_files.received(token), PDF, 'the bytes for the webmail and the phone app')
+        self.assertEqual(own_people.open_file(token, ME)[0], {'file_name': 'Offer.pdf', 'size': len(PDF)})
+        self.assertEqual(own_people.open_file('x' * 43, ME), (None, 'link_not_found'))
+        self.assertEqual((mail_files.received(self.token(anna))['code'], fake.local.response['http_status_code']), ('link_not_found', 404))
         self.assertIsNone(service.with_address({'link': next(iter(base.TABLES[rules.DOCTYPE]))}).get('address'))
+
+    def test_only_the_sender_and_who_it_was_sent_to_open_a_colleagues_file(self):
+        found = self.prepare([self.upload()], [OTHER])
+        ident = re.search(r'id=([\w-]{43})', self.hand_over(found, [OTHER])['replace']['text']['put']).group(1)
+        row = base.TABLES[rules.DOCTYPE][service.company_link(ident)]
+        self.assertEqual(row['link_digest'], hashlib.sha256(ident.encode()).hexdigest())
+        self.assertIn(OTHER, row['boxes'])
+        address = f'https://erp.example.com/received-file?id={ident}'
+        base.as_user(links.ACCOUNTS)
+        fake.local.response = {}
+        said = mail_files.received(ident)
+        self.assertEqual((said['code'], fake.local.response['http_status_code']), ('no_access', 403), 'the link alone opens nothing')
+        self.assertEqual(self.code(self.prepare, [], [ANNA], inside_links=[address], sent_from=links.ACCOUNTS), 'no_access')
+        self.assertEqual(fake.local.response['files'], [address])
+        for user in (ME, OTHER):
+            base.as_user(user)
+            self.assertEqual(mail_files.received(ident), PDF)
+        with mock.patch.object(Person, 'silent', True):
+            self.assertEqual(mail_files.received(ident)['code'], 'mailbox_unknown', 'nobody is let in on a guess')
+            self.assertEqual(self.code(self.prepare, [], [ANNA], inside_links=[address], sent_from=OTHER), 'mailbox_unknown')
+            base.as_user(ME)
+            self.assertEqual(mail_files.received(ident), PDF, 'the sender needs no mailbox')
+
+    def page(self, ident):
+        """`/received-file` as Frappe asks for it: (bytes, name), or (code, status) of what the page shows."""
+        from erpnext_drive_integrations.www import received_file
+        context = types.SimpleNamespace()
+        shown = types.ModuleType('frappe.website.page_renderers.template_page')
+        shown.TemplatePage = lambda path, status: types.SimpleNamespace(render=lambda: received_file.get_context(context))
+        fake.form_dict.update(id=ident)
+        with mock.patch.dict(sys.modules, {shown.__name__: shown}), \
+                mock.patch.object(fake.local, 'response_headers', {}, create=True), \
+                mock.patch.object(fake, 'request', types.SimpleNamespace(cookies={}), create=True), \
+                mock.patch.object(public, '_file_response', lambda stream, name, size: (stream.read(), name)):
+            said = received_file.Page('received_file', 200).render()
+        return (context.code, context.http_status_code) if said is context else said
+
+    def test_the_link_in_the_mail_opens_for_the_sender_and_the_recipient_only(self):
+        found = self.prepare([self.upload()], [OTHER])
+        ident = re.search(r'id=([\w-]{43})', self.hand_over(found, [OTHER])['replace']['text']['put']).group(1)
+        self.assertFalse(kept_files.openable(), 'it needs neither the file requests nor the filter that takes files out')
+        for user in (ME, OTHER):
+            base.as_user(user)
+            self.assertEqual(self.page(ident), (PDF, 'Offer.pdf'))
+        base.as_user(links.ACCOUNTS)
+        self.assertEqual(self.page(ident), ('no_access', 403))
+        base.as_user(OTHER)
+        with mock.patch.object(Person, 'silent', True):
+            self.assertEqual(self.page(ident), ('mailbox_unknown', 503))
+        html = (ROOT / 'erpnext_drive_integrations/www/received_file.html').read_text(encoding='utf-8')
+        for code in ('no_access', 'mailbox_unknown'):
+            self.assertIn(f'"{code}": "{rules.MESSAGES[code]}"', html)
+
+    def test_a_colleague_opens_an_outsiders_link_only_with_a_right_to_the_file(self):
+        found = self.prepare([self.upload()], [ANNA, OTHER])
+        anna = self.token(self.hand_over(found, [ANNA]))
+        for user, code in ((ME, None), (OTHER, 'no_access'), (links.ACCOUNTS, 'no_access')):
+            base.as_user(user)
+            said = own_people.open_sent(anna)
+            self.assertEqual(said if code is None else said['code'], code or PDF, 'the mail to the colleague has not left')
+        self.hand_over(found, [OTHER])
+        for user, code in ((OTHER, None), (links.ACCOUNTS, 'no_access')):
+            base.as_user(user)
+            said = own_people.open_sent(anna)
+            self.assertEqual(said if code is None else said['code'], code or PDF, 'who got the file in this mail, behind either link')
+        rows = base.TABLES[rules.DOCTYPE].values()
+        self.assertTrue(all(row['link_digest'] and row['boxes'] for row in rows))
+        self.assertEqual(self.opened(anna), PDF, 'and the recipient is still the first browser')
 
     def test_the_same_question_gives_the_same_answer(self):
         file, rid = self.upload(), self.request()
@@ -375,6 +500,56 @@ class Sending(Mails):
         self.assertEqual((len(tokens), set(self.states(one))), (20, {'sent'}))
         self.assertEqual(self.states(two), ['open'])
         self.assertNotIn(self.token(self.hand_over(two, everyone[:1])), tokens)
+
+
+class Later(Mails):
+    def test_a_mail_that_is_sent_later_can_be_taken_back_until_then(self):
+        hold = 5 * 86400
+        found = self.prepare([self.upload()], [ANNA, OTHER], hold_for=str(hold))
+        self.assertEqual(found['hold_seconds'], hold)
+        for people in ([ANNA], [OTHER]):
+            self.hand_over(found, people)
+        ends = [row['ends_utc'] - times.utc_now() for row in base.TABLES[rules.DOCTYPE].values() if not row.get('inside_only')]
+        self.assertGreater(ends[0], timedelta(days=service.settings()['link_days'] + 4), "the link's days begin when the mail leaves")
+        self.later(days=3)
+        mail_sending.every_minute()
+        said = mail_files.sending(found['reference'])
+        self.assertEqual((said['state'], said['can_withdraw']), ('open', True), 'nobody calls it sent before it is')
+        self.assertAlmostEqual(said['hold_left'], 2 * 86400, delta=60)
+        self.assertEqual(mail_files.outcome(found['reference'], 'not_sent'), {'code': 'done'})
+        self.assertEqual({row['state'] for row in base.TABLES[rules.DOCTYPE].values()}, {rules.REVOKED})
+        self.assertEqual(self.alerts, [])
+
+    def test_and_not_after_it_left(self):
+        found = self.prepare([self.upload()], [ANNA], hold_for=86400)
+        self.hand_over(found, [ANNA])
+        self.later(days=1, seconds=61)
+        self.assertEqual(self.code(mail_files.outcome, found['reference'], 'not_sent'), 'already_sent')
+        self.assertEqual(mail_files.sending(found['reference'])['hold_left'], 0)
+
+    def test_it_is_taken_back_also_when_the_app_said_partly_before(self):
+        found = self.prepare([self.upload()], [ANNA, BEN], hold_for=86400)
+        self.hand_over(found, [ANNA])
+        mail_files.outcome(found['reference'], 'partly', [BEN])
+        self.later(hours=2)
+        mail_files.outcome(found['reference'], 'not_sent')
+        self.assertEqual({row['state'] for row in base.TABLES[rules.DOCTYPE].values()}, {rules.REVOKED})
+        self.later(days=2)
+        self.assertEqual(mail_files.outcome(found['reference'], 'sent'), {'code': 'done'})
+        self.assertEqual({row['state'] for row in base.TABLES[rules.DOCTYPE].values()}, {rules.REVOKED}, 'and stays so')
+
+    def test_somebody_who_was_missed_is_told_soon(self):
+        found = self.prepare([self.upload()], [ANNA, BEN], hold_for=5 * 86400)
+        self.hand_over(found, [ANNA])
+        self.later(minutes=8)
+        mail_sending.every_minute()
+        self.assertEqual([more['reason'] for *_, more in self.alerts], ['mail_unfinished'] * 2)
+
+    def test_the_time_has_limits(self):
+        file = self.upload()
+        for hold in ('-5', '1.5', 'soon', 31 * 86400, '9' * 30):
+            self.assertEqual(self.code(self.prepare, [file], ANNA, hold_for=hold), 'send_later_invalid', hold)
+        self.assertEqual(self.prepare([file], ANNA, hold_for='1')['hold_seconds'], 30, 'never less than the short hold')
 
 
 class Breaks(Mails):
@@ -481,8 +656,8 @@ class InTheMail(Mails):
     def setUp(self):
         super().setUp()
         self.filter = mail_filter.Filter({'line': 'x-' + 'ab' * 16}, self)
-        self.filter.settings = {'switches': dict.fromkeys(('take_files', 'put_links', 'refuse_files', 'check_inside_links'), True),
-                                'domains': ['example.com'], 'picture_bytes': 1000}
+        self.filter.settings = mail_filter.Filter.form({'switches': dict.fromkeys(('take_files', 'put_links', 'refuse_files', 'check_inside_links'), True),
+                                                        'domains': ['example.com'], 'picture_kb': 1})
         said = mock.patch.object(mail_filter, 'say', lambda *a: None)
         said.start()
         self.addCleanup(said.stop)
@@ -510,7 +685,9 @@ class InTheMail(Mails):
         head, body = re.sub(rb'\r?\n', b'\r\n', built.as_bytes()).split(b'\r\n\r\n', 1)
         mail = mail_filter.Mail()
         mail.headers = [(k, v.lstrip(b' ')) for k, _, v in (h.partition(b':') for h in re.split(rb'\r\n(?![ \t])', head))]
-        mail.body, mail.sender, mail.recipients = bytearray(body), ME, list(people)
+        mail.sender, mail.recipients = ME, list(people)
+        mail.add(body)
+        self.addCleanup(mail.close)
         answer = self.filter.decide(mail, ME)
         body = b''.join(data for kind, data in answer if kind == b'b')
         if not body:

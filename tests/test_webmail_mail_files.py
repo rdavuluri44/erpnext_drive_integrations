@@ -23,16 +23,16 @@ const ANNA = 'anna@out.example', BEN = 'ben@out.example', OWN = 'us@example.com'
 const PLAN = { blobId: 'cloud-file:f1', name: 'Plan – 1.pdf', type: 'application/pdf', size: 2048 };
 
 /** Both servers of one sending. `takes(people, n)` says what the mail server does with the n-th hand-over. */
-function world({ lists = [[ANNA], [BEN]], takes = () => 'yes', hold = 30, prepare, states = {}, cancel = () => true } = {}) {
+function world({ lists = [[ANNA], [BEN]], takes = () => 'yes', hold = 30, prepare, states = {}, cancel = () => true, left = hold } = {}) {
   let clock = 0, n = 0;
-  const log = [], told = [], given = [], stored = [], waited = [], state = new Map(lists.map((l) => [l.join(), 'open']));
+  const log = [], told = [], asks = [...(states.asks ?? [])], given = [], stored = [], waited = [], state = new Map(lists.map((l) => [l.join(), 'open']));
   const road = {
     now: () => clock, sleep: async (ms) => { clock += ms; waited.push(ms); }, room: async () => { log.push('room'); },
     desk: { call: async (name, args) => {
-      if (name === 'prepare') { given.push(args); if (prepare) throw prepare; return { reference: 'ref', header: 'X-Cloud-Files', text: 'Plan – 1.pdf (2 KB)', html: '<div data-mail-files="ref"><p data-mail-file="f1">Plan – 1.pdf (2 KB)</p></div>', hand_overs: lists.map((recipients) => ({ recipients })), hold_seconds: hold }; }
+      if (name === 'prepare') { given.push(args); if (prepare) throw prepare; return { reference: 'ref', header: 'X-Cloud-Files', text: 'Plan – 1.pdf (2 KB)', html: '<div data-mail-files="ref"><p data-mail-file="f1">Plan – 1.pdf (2 KB)</p></div>', hand_overs: lists.map((recipients) => ({ recipients })), hold_seconds: Math.max(hold, Number(args.hold_for ?? 0)) }; }
       if (name === 'outcome') { told.push([args.result, args.missing ?? []]); return { code: 'done' }; }
       if (name === 'sending') { const next = states.answers?.shift(); if (next === null) throw new lib.Refusal('no_answer', 'x'); if (next) for (const [k, v] of Object.entries(next)) state.set(k, v);
-        return { state: states.ended ? 'ended' : 'open', hand_overs: lists.map((recipients) => ({ recipients, state: state.get(recipients.join()) })) }; }
+        return { hold_left: left, state: states.ended ? 'ended' : 'open', hand_overs: lists.map((recipients) => ({ recipients, state: state.get(recipients.join()) })) }; }
       assert.fail(name);
     } },
     request: async (calls) => {
@@ -40,7 +40,8 @@ function world({ lists = [[ANNA], [BEN]], takes = () => 'yes', hold = 30, prepar
       if (name === 'Identity/get') return { methodResponses: [[name, { list: [{ id: 'i1', email: OWN }] }, '0']] };
       if (name === 'Email/set' && args.create) { stored.push(Object.values(args.create)[0]); return { methodResponses: [[name, { created: { [Object.keys(args.create)[0]]: { id: 'm1' } } }, '0']] }; }
       if (name === 'Email/set') { log.push(args.update ? 'filed' : 'destroyed'); return { methodResponses: [[name, { updated: { m1: null } }, '2']] }; }
-      if (args.update) { const id = Object.keys(args.update)[0], ok = cancel(id); log.push((ok ? 'cancel ' : 'too late ') + id); return { methodResponses: [[name, ok ? { updated: { [id]: null } } : { notUpdated: { [id]: { type: 'cannotUnsend' } } }, '0']] }; }
+      if (name === 'EmailSubmission/get') { log.push('ask ' + args.ids[0]); const undoStatus = asks.shift() ?? 'final'; if (undoStatus === 'lost') throw new Error('network'); return { methodResponses: [[name, { list: [{ id: args.ids[0], undoStatus }] }, '0']] }; }
+      if (args.update) { const id = Object.keys(args.update)[0], ok = cancel(id); if (ok === 'lost') { log.push('no answer ' + id); throw new Error('network'); } log.push((ok ? 'cancel ' : 'too late ') + id); return { methodResponses: [[name, ok ? { updated: { [id]: null } } : { notUpdated: { [id]: { type: 'cannotUnsend' } } }, '0']] }; }
       const people = args.create['1'].envelope.rcptTo.map((r) => r.email), what = takes(people, n++);
       log.push('to ' + people.join());
       assert.equal(Object.keys(args.create).length, 1, 'one in each request');
@@ -92,13 +93,23 @@ const failed = (r) => find(r, 'EmailSubmission/set').notCreated['1'].description
 }
 { // the first has left already: only forward, and the person is told who did not get it
   const w = world({ takes: (_, n) => (n ? '554 refused' : 'yes'), cancel: () => false }), r = await lib.sendWithFiles(w.road, calls(), [PLAN]);
-  assert.deepEqual([w.log, w.told], [['to ' + ANNA, 'to ' + BEN, 'too late s1', 'filed'], [['partly', [BEN]]]]);
+  assert.deepEqual([w.log, w.told], [['to ' + ANNA, 'to ' + BEN, 'too late s1', 'ask s1', 'filed'], [['partly', [BEN]]]]);
   assert.equal(find(r, 'EmailSubmission/get').list[0].deliveryStatus[BEN].delivered, 'no');
+}
+{ // no answer to the taking back: the mail server is asked until it says so, and never guessed
+  const again = (states, cancel) => world({ takes: (_, n) => (n ? '554 refused' : 'yes'), cancel, states });
+  let w = again({ asks: ['lost', 'canceled'] }, () => 'lost'), r = await lib.sendWithFiles(w.road, calls(), [PLAN]);
+  assert.equal(failed(r), lib.TEXTS.refused);
+  assert.deepEqual([w.log.slice(2), w.told], [['no answer s1', 'ask s1', 'no answer s1', 'ask s1'], [['not_sent', []]]]);
+  w = again({ asks: ['final'] }, () => 'lost'); await lib.sendWithFiles(w.road, calls(), [PLAN]);
+  assert.deepEqual(w.told, [['partly', [BEN]]], 'it had left: not called "not sent"');
+  let n = 0; w = again({ asks: ['pending'] }, () => (n++ ? true : 'lost')); await lib.sendWithFiles(w.road, calls(), [PLAN]);
+  assert.deepEqual([w.log.slice(2), w.told], [['no answer s1', 'ask s1', 'cancel s1'], [['not_sent', []]]]);
 }
 { // one of three has it for good: who was just taken out gets it again
   const C = 'cy@out.example', w = world({ lists: [[ANNA], [BEN], [C]], takes: (_, n) => (n === 2 ? '554 refused' : 'yes'), cancel: (id) => id === 's2' });
   await lib.sendWithFiles(w.road, calls(), [PLAN]);
-  assert.deepEqual(w.log, ['to ' + ANNA, 'to ' + BEN, 'to ' + C, 'too late s1', 'cancel s2', 'to ' + BEN, 'filed']);
+  assert.deepEqual(w.log, ['to ' + ANNA, 'to ' + BEN, 'to ' + C, 'too late s1', 'cancel s2', 'ask s1', 'to ' + BEN, 'filed']);
   assert.deepEqual(w.told, [['partly', [C]]]);
 }
 { // the answer is lost and the mail left: it is never handed over again
@@ -126,7 +137,7 @@ const failed = (r) => find(r, 'EmailSubmission/set').notCreated['1'].description
   const w = world(), holds = [], request = w.road.request;
   w.road.request = async (c) => { if (c[0][1].create?.['1']) holds.push(c[0][1].create['1'].envelope.mailFrom.parameters); return request(c); };
   await lib.sendWithFiles(w.road, calls({}, { envelope: { mailFrom: { email: OWN, parameters: { HOLDFOR: '3600' } }, rcptTo: [] } }), [PLAN]);
-  assert.deepEqual([holds, w.told], [[{ HOLDFOR: '3600' }, { HOLDFOR: '3600' }], []]);
+  assert.deepEqual([holds, w.told, w.given[0].hold_for], [[{ HOLDFOR: '3600' }, { HOLDFOR: '3600' }], [], '3600']);
 }
 { // a mail in plain text
   const w = world(); await lib.sendWithFiles(w.road, calls({ bodyValues: { 1: { value: 'Hi' } }, textBody: [{ partId: '1', type: 'text/plain' }], htmlBody: undefined }), [PLAN]);
@@ -140,6 +151,11 @@ const left = { emailId: 'm1', accountId: 'a', submissions: 'a', reference: 'ref'
 { // one has it: only the other gets it now
   const w = world({ states: { answers: [{ [ANNA]: 'sent' }] } }); assert.deepEqual(await lib.goOn(w.road, left), { missing: [] });
   assert.deepEqual([w.log, w.told], [['to ' + BEN, 'filed'], [['sent', []]]]);
+}
+{ // sent later: who still gets it after a stop gets it at the time it was meant for
+  const w = world({ states: { answers: [{ [ANNA]: 'sent' }] }, left: 5000 }), holds = [], request = w.road.request;
+  w.road.request = async (c) => { if (c[0][1].create?.['1']) holds.push(c[0][1].create['1'].envelope.mailFrom.parameters.HOLDFOR); return request(c); };
+  await lib.goOn(w.road, left); assert.deepEqual(holds, ['5000']);
 }
 { // one has it and the other was refused before the stop: never the same mail again
   const w = world({ states: { answers: [{ [ANNA]: 'sent', [BEN]: 'not_sent' }] } }); assert.deepEqual(await lib.goOn(w.road, left), { missing: [BEN] });

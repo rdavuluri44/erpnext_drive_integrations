@@ -547,7 +547,8 @@ class Webhook(unittest.TestCase):
         self.assertTrue(self.boot.alert_reader(client, profile, self.alerts(), 'dom', {}))
         account = next(a for m, a in calls if m == 'x:Account/set')['create']['reader']
         self.assertEqual(account['permissions'], {'@type': 'Replace', 'disabledPermissions': {},
-                                                  'enabledPermissions': {'authenticate': True, 'sysAccountGet': True}})
+                                                  'enabledPermissions': dict.fromkeys(
+                                                      ('authenticate', 'sysAccountGet', 'sysMailingListGet', 'sysDomainGet'), True)})
         self.assertEqual(account['roles'], {'@type': 'Custom', 'roleIds': {}})
         written = json.loads((Path(self.dir.name) / 'out' / 'reader.json').read_text())
         self.assertEqual((written['login'], written['secret'], written['credential_id']),

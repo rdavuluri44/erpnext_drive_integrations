@@ -66,6 +66,8 @@ at. This module is the server side of that:
   and the record types Drive Attachment and Full Copy Record. For files in a mail from the webmail and the phone app:
   `mail_files.py` (their calls), `mail_sending.py` (the work and the jobs), `mail_sending_rules.py` (the rules, without
   Frappe), `mail_server.py` (the mail server's question), and the record types Mail File, Mail Sending and Mail Hand Over.
+  File cards: `cards.py` (the two calls), `kinds.py` (what a file is, by its bytes; record type File Kind), `pictures.py`
+  (places, kept pictures) and `picture_child.py` (makes one picture in a process of its own, with limits and a seccomp filter).
 - `erpnext_drive_integrations/www/file_link.*`: the page.
 - `tests/test_file_links.py`, `tests/test_chat_files.py`, `tests/test_mail_erp_links.py`
 - Routes: `deployment/config/proxy/cloud-native-clients.yaml` (`cloud-native-file-link-*`).
@@ -152,8 +154,13 @@ and later. Any other browser needs a one-time code. Only opening the page change
 - The code goes to the recipient, or to `address`: a colleague's at exactly the same mail domain, not at a public mail
   provider. The record says where it went (`code_to`).
 - A sensitive file, or one whose maker asked for the code, always asks, and only at the recipient's address.
-- Links made before this, and links without a mail address, stay as they were (`first_browser` 0).
-- One of our own people who is signed in gets an ordinary file through `own_people.open_sent` (the page asks `own_people.signed_in`
+- Links made before this, and links without a mail address, stay as they were (`first_browser` 0 on the link). The setting
+  `first_browser` is the way back: off, a link made from then on opens in every browser as before.
+- **The place is taken when our server begins to hand the file over**, not when the download has finished: the server cannot know that. So
+  after a broken download in a private window, or when the browser forgot its storage, the same person needs the code.
+- After `code_tries` wrong codes only the code's way is closed, for good, also for the right code and for new ones. The first browser
+  goes on; a stranger who guesses cannot take the file from the recipient. A file that always asks has no first browser: there the link locks.
+- One of our own people who is signed in and may open the file (`who_opens.py`; else `no_access`, never the recipient's turn) gets an ordinary one through `own_people.open_sent` (the page asks `own_people.signed_in`
   first). It is on the record with their name, and takes neither the recipient's turn nor one of their downloads.
 
 ### Refusal codes
@@ -269,7 +276,7 @@ only. The contract, with every call, state and refusal code, is
 `not_available`, `not_signed_in`, `not_allowed`, `no_access`, `not_found`, `rate_limited`, `email_invalid`,
 `recipients_needed`, `too_many_recipients`, `too_many_files`, `sensitive_bcc`, `legal_copy_not_set_up`,
 `legal_reason_needed`, `legal_note_needed`, `legal_copy_inside`, `record_type_not_listed`, `record_not_found`,
-`file_needed`, `file_too_large`, `file_not_found`, `file_changed`, `drive_unavailable`, and those of `make`.
+`file_needed`, `file_too_large`, `file_not_found`, `file_changed`, `drive_unavailable`, `mailbox_unknown`, and those of `make`.
 
 ## A sender's file link becomes an upload to us (P397; built 26 December 2026, on no server yet)
 
@@ -335,10 +342,18 @@ Settings (Desk, **File Link Settings**, admin; limits checked on save; every cha
 | `chat_upload_mb` | 25 | 1 to 500 | the largest file uploaded into chat through the business system, in MB. Above 25 the site's own `max_file_size` and the proxy's request size must allow it too |
 | `part_file_mb` | 1000 | 1 to 10000 | the largest file the phone app fetches in parts, in MB (`fetch` with `start`) |
 | `part_mb` | 4 | 1 to 32 | the length of one part, in MB |
+| `previews_per_person_hour` | 600 | 10 to 10000 | small pictures one person is shown in an hour, of chat files and on cards together (counted apart from `fetches_per_person_hour`) |
+| `card_picture_sensitive` | 0 | 0 to 1 | 1: a sensitive file has a small picture on its card; 0: an icon only |
+| `card_picture_source_mb` | 25 | 1 to 100 | the largest file a small picture is made of |
+| `card_picture_days` | 30 | 1 to 365 | days a small picture is kept that nobody looked at |
+| `cards_per_person_hour` | 600 | 60 to 6000 | how often one person may ask `cards` in an hour |
+| `card_ids_per_person_hour` | 6000 | 500 to 60000 | files one person may ask cards for in an hour |
 | `parts_per_person_hour` | 600 | 10 to 10000 | parts one signed-in person fetches in an hour (counted apart from `fetches_per_person_hour`) |
 | `mail_recipients_max` | 20 | 1 to 100 | recipients one mail may send file links to |
 | `mail_files_max` | 10 | 1 to 50 | files one mail may carry as links |
 | `mail_files_for_everybody` | 1 | 0 to 1 | a tick box: on, every one of our own people may send files in a mail; off, only the maker roles |
+| `first_browser` | 1 | 0 to 1 | 1: only the first browser opens a link without a code; 0: every browser, as before 29 December 2026. For links made from then on |
+| `mail_send_later_days` | 30 | 1 to 90 | days ahead a mail with files may be sent later |
 | `mail_hold_seconds` | 30 | 10 to 120 | seconds the mail server holds each hand-over of a mail with files, so that one refusal still stops the others |
 | `mail_file_send_hours` | 72 | 1 to 168 | hours a mail with files may take from `prepare` until everybody has it |
 | `mail_unfinished_minutes` | 5 | 1 to 60 | minutes after the hold until a person hears that a mail reached only some |
@@ -348,9 +363,12 @@ Settings (Desk, **File Link Settings**, admin; limits checked on save; every cha
 | `mail_take_files` | 0 | 0 to 1 | a tick box: files of arriving mails are kept here and the mail has links; see [files in mails](../../docs/guides/files-in-mail.md) |
 | `mail_put_links` | 0 | 0 to 1 | a tick box: the mail server puts the links of sent files into the mails; as above |
 | `mail_refuse_files` | 0 | 0 to 1 | a tick box: a mail to outsiders with attached files is refused; as above |
+| `mail_refuse_files_inside` | 0 | 0 to 1 | a tick box: a mail to colleagues with attached files is refused; as above |
+| `mail_may_attach` | empty | at most 50 mail logins | services that may still attach files for colleagues; see [files in mails](../../docs/guides/files-in-mail.md) |
+| `mail_refuse_programs` | 0 | 0 to 1 | a tick box: an arriving mail with a program attached is refused |
+| `mail_files_gb_hour` | 20 | 1 to 500 | the most the mail server may hand over in one hour, in GB |
 | `mail_check_inside_links` | 0 | 0 to 1 | a tick box: a link that opens only for our own people is refused in a mail to outsiders; as above |
 | `mail_picture_max_kb` | 300 | 20 to 2000 | the largest picture inside a text that may stay in the mail; as above |
-| `mail_files_open_for` | 0 | 0 to 1 | 0: a kept file opens for every signed-in colleague with the link; 1: only for the mail's recipients; as above |
 | `link_after_delete` | 0 | 0 to 1 | a tick box: on, a link goes on when its file is deleted in Drive; off, it stops. The sent version is kept either way |
 | `sent_folder_hour` | 2 | 0 to 23 | the hour of the day when sent files are copied out of deleted folders |
 | `erp_mail_links_per_person_day` | 500 | 1 to 10000 | links one person sends with ERP mails in a day (counted apart from `links_per_person_day`) |
@@ -373,7 +391,6 @@ Settings (Desk, **File Link Settings**, admin; limits checked on save; every cha
 | `erp_record_types` | empty | at most 200 existing record types, one a line | the ERP record types whose attachments are kept in Drive |
 | `company_mail_domains` | empty | at most 20 domains, one a line | our own mail domains; a recipient at any other is outside the company |
 | `public_mail_domains` | gmail.com, outlook.com, yahoo.com and others (`rules.PUBLIC_MAIL`) | at most 300 lines of 100 characters | mail providers anybody can have an address at: the code goes to the recipient only, never to a colleague |
-| `mail_strict_mailboxes` | empty | at most 100 addresses | mailboxes whose arriving files open only for who got them; see [files in mails](../../docs/guides/files-in-mail.md) |
 | `legal_reasons` | empty | at most 30 lines of 140 characters | the legal reasons for a full copy by mail (the lawyer confirms them) |
 
 Fixed in code: the secret's length (256 bits), the code's length (6 digits), the user agent's cut (200
