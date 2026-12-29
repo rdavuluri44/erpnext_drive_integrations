@@ -681,6 +681,21 @@ so both windows show the same.
 
 **Code:** `www/place_holder.html` (`NAME-ON-SCREEN`), `portal/web_app.py` (`NAME_SETTINGS`, `name_for_desk`, `check_owner`). **Tests:** `tests/test_desk_notices_name.py`, `tests/test_desk_web_app.py`.
 
+## The last copy without a connection (29 December 2026)
+
+The home page gives the client the last-read Inbox and tasks, to be read when the connection is gone. The client shows them; the Desk only hands them over.
+
+| Where the Desk runs | What happens |
+|---|---|
+| Windows client | `desktopClient.keepOffline(inbox, tasks)` after each reading of the Inbox (24 December 2026) |
+| Thin client that names `offline-1229` in `can` | The same lines as a message of the Desk's window: `{source: "desk", type: "keep-offline", inbox, tasks}` (owner, 29 December 2026: "whatever is done at one place, also changes in the other") |
+| An older thin client, a plain browser | Nothing is asked and nothing is sent |
+
+- **Which lines:** the server names them (`team_tasks/offline_copy.py`: no pay, no amounts); each is `{title, detail}`, the words of the home page, at most 200 characters.
+- **Two empty lists clear the copy:** when the Desk opens on a thin client, and at the sign-out. An answer that comes after the sign-out is not sent. A session that ends elsewhere: the thin client clears it itself with the Work session.
+- **The word comes after the first reading:** the Inbox is read once more, once.
+- **Code:** `public/team_tasks/inbox.js`: `keeps`, `hand`, `keepCopy`, `thinWord`. **Test:** `tests/test_desk_last_copy.py`. No setting, nothing to set up.
+
 ## The two popups, About and Shortcuts (28 December 2026)
 
 **State:** built 28 December 2026, on no server yet. Tried in a headless browser with stand-ins for both programs, not in the real ones.

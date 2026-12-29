@@ -18381,3 +18381,16 @@ AI-assisted by Claude Code.
 - **Where:** guide `docs/guides/desk-portal.md` ("Shortcuts"); code `erpnext_drive_integrations/portal/shortcuts.json`, `shortcuts.py`,
   `www/place_holder.html` (`shortcutsHere`); tests `tests/test_desk_shortcuts.py`,
   `integrations/desktop-client/app/tests/e2e/check.py` (`app_keys`, `find_and_zoom`, `outside`). No manual step. AI-assisted by Claude Code.
+
+### The last copy without a connection on the thin client too (P198, owner 29 December 2026)
+
+- **The Desk gives a thin client the same last-read Inbox and tasks as the Windows client** (owner: "whatever is done at one place, also changes in
+  the other"): the lines the server allows (`team_tasks/offline_copy.py`, no pay and no amounts), as `{title, detail}`, through the same code.
+- **Only to a thin client that names `offline-1229`** in its list `can`. Without the word, and in a plain browser, nothing is asked and nothing is sent.
+- **The way:** a message of the Desk's own window, `{source: "desk", type: "keep-offline", inbox, tasks}`. Two empty lists clear the copy: when the Desk opens
+  and at the sign-out; an Inbox answer that arrives after the sign-out is not sent. When a session ends without the Desk's sign-out, the
+  page is already leaving and cannot say so: the thin client clears its copy itself at the end of every Work session.
+- **The word may come late:** then the Inbox is read once more, with the question for the lines.
+- **Alternative:** the thin client asks the server itself (a second reader of the Inbox, and a second place for the rule about amounts).
+- **Where:** guide `docs/guides/desk-portal.md` ("The last copy without a connection"); code `erpnext_drive_integrations/public/team_tasks/inbox.js` (`keeps`, `hand`,
+  `keepCopy`, `thinWord`), `www/place_holder.html` (`ph:signs-out`); test `tests/test_desk_last_copy.py`. No manual step. AI-assisted by Claude Code.
