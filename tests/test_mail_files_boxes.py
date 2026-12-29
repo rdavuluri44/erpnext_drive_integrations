@@ -380,16 +380,10 @@ class SentByAColleague(erp.Case):
         self.rows = base.TABLES[rules.DOCTYPE] = {}
         self.digest = hashlib.sha256(b'the link').hexdigest()
         self.put('L1', link_digest=self.digest)
-        save = mock.patch.object(who_opens, 'write', self.write)
-        save.start()
-        self.addCleanup(save.stop)
 
     def put(self, name, **more):
         self.rows[name] = dict({'doctype': rules.DOCTYPE, 'name': name, 'made_by': RAVI, 'made_at': base.NOW[0], 'inside_only': 1,
                                 'recipients': '', 'boxes_wait': 0}, **more)
-
-    def write(self, doc):
-        base.TABLES[doc.doctype][doc.name].update(doc._d)
 
     def who(self, name='L1'):
         return [u for u in (RAVI, PRIYA, BLIND) if who_opens.may_open(who_opens.SENT, name, u) is None]
@@ -442,6 +436,7 @@ class SentByAColleague(erp.Case):
         self.put('seed', recipients=PRIYA, token_seed='a seed')
         self.put('one', recipients=None, recipient_email=PRIYA)
         self.put('chat', chat_room='!room', recipients=PRIYA)
+        self.put('two', sent_through='Chat', recipients=PRIYA)
         self.assertEqual(self.who('old'), [RAVI])
         self.assertEqual(who_opens.may_open(who_opens.SENT, 'old', PRIYA), who_opens.AGAIN, 'not looked up at an opening')
         with mock.patch.object(service, 'secret', lambda: 's' * 32):
@@ -455,6 +450,14 @@ class SentByAColleague(erp.Case):
         self.boxes.accounts.pop(PRIYA)
         self.boxes.add(PRIYA, days=1)
         self.assertEqual(self.who('old'), [RAVI, BLIND], 'the address belongs to somebody else now')
+
+    def test_a_record_that_can_no_longer_be_saved_is_settled_all_the_same(self):
+        """Its contact, its project or its mail may be gone since; Frappe then refuses to save it."""
+        self.put('old', recipients=PRIYA, contact='gone')
+        with mock.patch.object(service, '_save', side_effect=ValueError('Could not find Contact')), \
+                mock.patch.object(kept_files, 'write', side_effect=ValueError):
+            settle_old(self)
+        self.assertEqual((self.who('old'), self.rows['old']['boxes_wait'], self.rows['old']['contact']), ([RAVI, PRIYA], 0, 'gone'))
 
     def test_nobody_can_say_is_not_no(self):
         who_opens.sent_to(['L1'], [PRIYA])
@@ -479,7 +482,9 @@ class SentByAColleague(erp.Case):
 
     def test_a_chat_file_is_no_business_of_this_rule(self):
         self.put('chat', chat_room='!room')
-        for name in ('chat', 'gone'):
+        self.put('two', sent_through='Chat', chat_private='{}', recipients=PRIYA, boxes=mail_boxes.fresh([PRIYA], time.time()))
+        for name in ('chat', 'two', 'gone'):
+            self.assertEqual(who_opens.may_open(who_opens.SENT, name, PRIYA), who_opens.NO, name)
             self.assertEqual(who_opens.may_open(who_opens.SENT, name, RAVI), who_opens.NO, name)
 
     def test_many_at_once_ask_for_the_person_once(self):

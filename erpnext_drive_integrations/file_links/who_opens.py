@@ -47,8 +47,8 @@ def may_open_many(pairs, user):
 def _texts(kind, name):
     """((the mail's mailboxes, the file's own), the sender), as `mail_boxes.Person.has` takes them; (None, None): no such file."""
     if kind == SENT:
-        row = frappe.db.get_value(rules.DOCTYPE, _holder(name), ['made_by', 'made_at', 'recipients', 'chat_room', 'boxes'], as_dict=True)
-        if not row or row.get('chat_room'):
+        row = frappe.db.get_value(rules.DOCTYPE, _holder(name), ['made_by', 'made_at', 'recipients', 'chat_room', 'sent_through', 'boxes'], as_dict=True)
+        if not row or _of_a_chat(row):
             return None, None
         return ('', row.get('boxes') or _older(row, 'made_at')), row.get('made_by')
     if kind != KEPT:
@@ -56,6 +56,11 @@ def _texts(kind, name):
     row = frappe.db.get_value(asks.KEPT, name, ['request', 'boxes'], as_dict=True)
     mail = row and _mail(row.get('request'))
     return ((mail, row.get('boxes')), None) if mail else (None, None)
+
+
+def _of_a_chat(row):
+    """A file sent in Chat follows its room's members (`inside.py`). One between two people names no room, only how it was sent."""
+    return bool(row.get('chat_room')) or row.get('sent_through') == 'Chat'
 
 
 def _holder(name):
@@ -84,15 +89,15 @@ def _older(row, field):
     return mail_boxes.OLD
 
 
-def _from_before(row, field):
+def _from_before(row, field, domains=None):
     """A record from before this rule: its recipients of ours, as their addresses were at that time."""
     age = (now_datetime() - get_datetime(row.get(field))).total_seconds() if row.get(field) else 0
-    return mail_boxes.fresh(_ours([*rules.lines(row.get('recipients')), row.get('recipient_email') or '']), time.time() - age)
+    return mail_boxes.fresh(_ours([*rules.lines(row.get('recipients')), row.get('recipient_email') or ''], domains), time.time() - age)
 
 
-def _ours(addresses):
+def _ours(addresses, domains=None):
     from erpnext_drive_integrations.file_links import file_requests
-    domains, found = file_requests.our_domains(), [str(a).strip().lower() for a in addresses]
+    domains, found = file_requests.our_domains() if domains is None else domains, [str(a).strip().lower() for a in addresses]
     return [a for a in dict.fromkeys(found) if rules.EMAIL.fullmatch(a) and asks.domain(a) in domains]
 
 
@@ -108,13 +113,14 @@ def sent_to(names, addresses):
 def settle_old():
     """Once, right after the deploy (`patches/old_file_mailboxes.py`): every record from before the rule gets its mailboxes, looked up within
     minutes by the job. On the server it may be run again; it changes only records that have none."""
-    done = 0
+    from erpnext_drive_integrations.file_links import file_requests
+    done, domains = 0, file_requests.our_domains()
     for kind, field in ((asks.DOCTYPE, 'noticed_at'), (rules.DOCTYPE, 'made_at')):
-        more = ['recipient_email', 'chat_room', 'token_seed', 'link_digest'] if kind == rules.DOCTYPE else []
+        more = ['recipient_email', 'chat_room', 'sent_through', 'token_seed', 'link_digest'] if kind == rules.DOCTYPE else []
         for row in frappe.get_all(kind, filters={'boxes': ['is', 'not set']}, fields=['name', 'recipients', field, *more]):
-            if row.get('chat_room'):
+            if _of_a_chat(row):
                 continue
-            text = _from_before(row, field)
+            text = _from_before(row, field, domains)
             values = {'boxes': text, 'boxes_wait': int(bool(mail_boxes.read(text)['wait']))}
             if row.get('token_seed') and not row.get('link_digest'):
                 from erpnext_drive_integrations.file_links import service
@@ -177,8 +183,7 @@ def keep(doc, kept):
 
 
 def write(doc):
-    if doc.doctype == rules.DOCTYPE:
-        from erpnext_drive_integrations.file_links import service
-        service._save(doc)
-    else:
-        kept_files.write(doc)
+    """These fields and no others. Not `save`: an old record may name a contact, a project or a mail that is gone since, and Frappe would
+    refuse to save it, so its file would stay on "try again" for good."""
+    fields = ('boxes', 'boxes_wait', *(('last_mailed_at',) if doc.doctype == asks.KEPT else ()))
+    frappe.db.set_value(doc.doctype, doc.name, {field: doc.get(field) for field in fields})
