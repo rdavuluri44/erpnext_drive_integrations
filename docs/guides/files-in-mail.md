@@ -52,7 +52,9 @@ links are in it. Which recipient got which link is in the ERP's record of the li
 
 **Did a mail leave?** When the connection breaks during sending, the app asks the ERP. The ERP looks in two places: the
 mail server's report of queued mails and the slip its script writes. It says "not sent" only when both are silent
-although both had their time.
+although both had their time. A report cannot say which of two mails to the same person left; the slip can. So where slips
+are read (`file_requests` is on, [file requests](file-requests.md)), the ERP waits for them before it says "sent" or "not
+sent", up to three minutes. Switch the slips on before `mail_put_links`.
 
 ## 3. Settings
 
