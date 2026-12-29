@@ -522,6 +522,7 @@ class Ctl:
         with self.lock:
             if sid in self.log_.open:
                 return {'session_id': sid, 'profile': self.log_.open[sid]['profile']}
+            self.ends += 1                          # a Guest start still waiting behind this one never opens now
             for other in list(self.log_.open):      # a session nobody signed out of (the Desk ended elsewhere)
                 self.log_.end(other, 'unknown')
             self.log_.begin(sid, ticket, 'work', user)

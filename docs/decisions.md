@@ -43,8 +43,8 @@ discussion that led to a decision is not repeated here.
     policy carries it, from the ERP branch), on the steady clock; the PC's own date and time do not move it.
   - **A sign-out during a Guest start stops it** (review of 29 December 2026): while the start waits for the server,
     a sign-out or End ends the session in the log, and the start then opens nothing. Before the session is logged
-    (the start still waits for another send or for the offer), a counter that every sign-out, End and kiosk start
-    raises refuses it. Such a sign-out is a sign-out in every other way too: the Desk counts as signed out and the
+    (the start still waits for another send or for the offer), a counter that every sign-out, End, kiosk start and Work
+    sign-in raises refuses it (a Guest start the page gave up on never closes a Work session begun after it). Such a sign-out is a sign-out in every other way too: the Desk counts as signed out and the
     start screen comes back.
   - **The personal browser's output goes nowhere** (`StandardOutput=null`, `StandardError=null`): nothing of it on the
     stick's journal.
