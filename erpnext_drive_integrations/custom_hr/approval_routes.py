@@ -148,6 +148,7 @@ def hold(doc, method=None):
     if not before and doc.get(kind.status) not in ('Approved', 'Rejected'):
         doc.set(kind.status, kind.undecided)   # an amended request carries the old one's "Cancelled"
     if doc.get(kind.status) == rules.status_of(doc.doctype, state) and int(doc.docstatus) == rules.docstatus_of(state):
+        _no_right_left(doc, before, kind)
         return
     # The approval field or the submit without the route's own step.
     if before and not may_decide(before, user, workflow):
@@ -193,14 +194,17 @@ def after_save(doc, method=None):
     """on_update: after Frappe HR's own sharing."""
     workflow = None if _setup() else on(doc.doctype)
     if workflow:
-        kind, before = rules.KINDS[doc.doctype], doc.get_doc_before_save()
-        old = before and before.get(kind.approver)
-        if old and old != doc.get(kind.approver):
-            # Not `frappe.share.remove`: it asks whoever saves for a right on the share itself.
-            shared = frappe.db.get_value('DocShare', {'user': old, 'share_name': doc.name, 'share_doctype': doc.doctype})
-            if shared:
-                frappe.delete_doc('DocShare', shared, ignore_permissions=True, flags={'ignore_share_permission': True})
         _tell(doc, workflow)
+
+
+def _no_right_left(doc, before, kind):
+    """Another approver, or none: the one before loses the right to this document. Before Frappe HR's own step after the save,
+    which asks whoever saves for a right on the share itself, so an HR Manager could not enter another approver."""
+    old = before and before.get(kind.approver)
+    if old and old != doc.get(kind.approver):
+        shared = frappe.db.get_value('DocShare', {'user': old, 'share_name': doc.name, 'share_doctype': doc.doctype})
+        if shared:
+            frappe.delete_doc('DocShare', shared, ignore_permissions=True, flags={'ignore_share_permission': True})
 
 
 def _tell(doc, workflow):

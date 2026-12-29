@@ -72,6 +72,7 @@ class Site(unittest.TestCase):
                    mock.patch.object(fake, '_dict', Row, create=True), mock.patch.object(fake, 'session', types.SimpleNamespace(user='ask@x')),
                    mock.patch.object(fake, 'local', types.SimpleNamespace(response={})), mock.patch.object(fake, 'flags', Row()),
                    mock.patch.object(fake, 'clear_messages', lambda: None, create=True),
+                   mock.patch.object(fake, 'delete_doc', lambda *a, **k: None, create=True),
                    mock.patch.object(app.workflow_module, 'get_workflow_safe_globals', globals_of, create=True),
                    mock.patch.object(approvals, 'workflow_of', self.workflow), mock.patch.object(presence, 'guard', self.guard),
                    mock.patch.object(approval_routes, 'offered', lambda employee, doctype: list(self.offered)),
@@ -286,6 +287,8 @@ class WhoIsTold(Site):
                 mock.patch.object(fake, 'delete_doc', delete, create=True), \
                 mock.patch.object(fake, 'share', share, create=True), mock.patch.dict(sys.modules, {'frappe.share': share}):
             before = request(SHIFT)
+            self.by('hr@x')
+            approval_routes.hold(later(before, approver='other@x'))
             approval_routes.after_save(later(before, approver='other@x'))
         self.assertEqual(told, [('only', ['other@x']), ['other@x']])
         self.assertEqual(shared, [('DocShare', 'share of boss@x', True), ('other@x', 1, 1)])

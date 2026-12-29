@@ -1772,7 +1772,9 @@ Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.
   `extend_doctype_class`).
 - **Relies on, in HRMS:** `leave_approver`, `expense_approver`, `approver`; `status` (Leave Application, Shift Request) and `approval_status` with their values;
   `on_submit` refusing an undecided one; `PWANotificationsMixin.notify_approver` and `LeaveApplication.notify_leave_approver` as the only messages to the
-  approver; `share_doc_with_approver` sharing to read and submit; Department Approver's tables `leave_approvers`, `expense_approvers`, `shift_request_approver`;
+  approver; `share_doc_with_approver` sharing to read and submit, and
+  taking the share of the approver before away with the rights of whoever saves (only a System Manager has them on a share, so an HR
+  Manager could not enter another approver; while the route is on we take it away first); Department Approver's tables `leave_approvers`, `expense_approvers`, `shift_request_approver`;
   `is_paid` on the claim; `total_claimed_amount`, `total_sanctioned_amount` and the lines' `amount`, `sanctioned_amount`, with 0 granted on a rejected claim.
 - **Relies on, in Frappe:** `validate_workflow` checking a step on every save; a workflow state's `update_field` and `update_value`; a condition's safe
   names; `frappe.share.add_docshare`; saving a Workflow fills the state of older documents by their status (switching on then puts them right).
