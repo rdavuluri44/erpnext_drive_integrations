@@ -258,7 +258,10 @@ class Hangs {
   // pages() -> [{key, part, ask() -> Promise, ended() -> whether its process has ended while it still stands in the page}]; ended(part); boxed() -> whether a box is open; hung(part), back(), box(open), waits(part)
   constructor(app) { this.app = app; }
   tick(now) {
-    if (now - this.#ticked < Hangs.EVERY) return;
+    if (now - this.#ticked < Hangs.EVERY) {      // an end is seen at once: the keyboard may have been there
+      for (const [key, mine] of this.#pages) if (mine.ended()) { this.#pages.delete(key); this.app.ended(mine.part); }
+      return;
+    }
     const stood = now - this.#ticked > 3 * Hangs.EVERY, boxed = this.app.boxed();      // the PC slept, or this program itself stood still
     this.#ticked = now;
     if (boxed !== (this.#box !== null)) { this.#box = boxed ? now : null; this.#boxTold = false; this.app.box(boxed); }

@@ -4954,6 +4954,8 @@ behaves today.
   - **the developer interface inside the program** (`webContents.debugger`, no port): `Fetch` gives us a server's file before the engine makes it a download, `Page.setInterceptFileChooserDialog` keeps the window for
     choosing a file shut. A page without it is closed. `Target.setAutoAttach` also stops workers, which must be let go;
   - **events and their order:** `before-input-event` before a page hears a key, `system-context-menu` for Alt+Space, `will-frame-navigate`, `will-redirect`, `setWindowOpenHandler`, `did-frame-navigate`;
+  - **its internal events `-run-dialog` and `-cancel-dialogs`** (a page's alert and confirm; 29 December 2026): `app/src/boxes.js` answers them in the engine's place, with the same box, because the engine gives a second box at the
+    same time no owner and it could lie behind our window. And on Windows giving the front to an open box when another window of ours goes away. Both: the part "boxes" of the window's checks, which fails if either changes;
   - **names that are Chromium's:** the switches `host-resolver-rules`, `isolate-origins` and the ones against slowing a hidden window; the features `HardwareMediaKeyHandling`, `DocumentPictureInPictureAPI`, `WebBluetooth`;
     the page features `FileSystemAccess`, `FileSystemAccessLocal`; the environment variables that `weakensUs` clears (`SSLKEYLOGFILE` and others).
   **Worked around, because Electron does not do it:** pages can call this PC and the private network (Chrome's Local Network Access is missing), so outside websites go through our own filter (`app/src/web.js`); a download that is

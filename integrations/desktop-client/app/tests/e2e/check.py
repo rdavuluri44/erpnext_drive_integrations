@@ -2613,6 +2613,7 @@ def boxes(wc):
         until(lambda: front() == pad, 5)
         win.user32.SetWindowPos(pad, -2, 0, 0, 0, 0, 0x13)
         return front() == pad
+    elsewhere_()
 
     def ways(name):
         """Everything that brings the window to the front brings the box."""
@@ -2677,15 +2678,6 @@ def boxes(wc):
         wc.press_button("Keep working")
         desk("desktopClient.unsaved([]); 0")
     shut()
-    # What Windows itself does, for whoever changes this: measured, no check.
-    desk("setTimeout(() => alert('Waits'), 100); 0")
-    until(open_, 10)
-    for what, js in {"focus": "it.window.focus()", "show": "it.window.show()", "minimise, restore": "(it.window.minimize(), it.window.restore())", "a passing window": "(() => { const x = new electron.BaseWindow({ parent: it.window, width: 1, height: 1, show: true }); x.destroy() })()"}.items():
-        elsewhere_()
-        main.run(f"(() => {{ {js} }})()")
-        time.sleep(1)
-        print(f"measured: a box is open, {what}:", seen())
-    shut()
     other.terminate()
     for h in [pad]:
         win.user32.PostMessageW(h, 0x10, 0, 0)
@@ -2728,6 +2720,7 @@ def keys_after_crash(wc):
     editor = "web-apps/apps/doc"
     desk(f"const f = document.createElement('iframe'); f.src = 'https://chat.example.com/{editor}'; f.style = 'position:fixed;left:450px;top:200px;width:300px;height:200px'; document.body.append(f); 0")
     if check("an editor in a process of its own", until(lambda: sites.run(editor, "1 + 1", 5) == 2, 30)):
+        time.sleep(6)       # the pages in front are looked through every 5 seconds
         win.click(550, top + 300)
         main.run("(() => { process.kill(it.desk.webContents.mainFrame.framesInSubtree.find(f => f.url.includes('/web-apps/')).osProcessId) })()")
         time.sleep(3)
@@ -2735,7 +2728,6 @@ def keys_after_crash(wc):
         win.press("ctrl+grave")
         win.press("ctrl+tab")
         got = until(lambda: words() == ["app-next", "ctrl-up", "tab-next", "ctrl-up"], 4)
-        print("measured: the editor's frame ended with the keyboard in it, no click since:", words())
         check("the editor crashed with the keyboard in it: the keys work without a click", got, words())
         pressed("the editor crashed, a click on what is left of it", 550, 300)
         pressed("the editor crashed, a click on the Desk")

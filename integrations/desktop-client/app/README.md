@@ -74,6 +74,7 @@ A start that is refused (4), or that hands over to the running copy, does not wr
 | `src/core.js`, `src/web.js` | every rule, without Electron: what may load, whose key it is, who may use the camera, what the pages may say, the list of websites and their filter |
 | `src/main.js` | what is settled before the first window: arguments, folders, settings, the engine's switches, one copy only |
 | `src/app.js` | the window, the Desk, our pages, the icon beside the clock, calls, help, updates, the end |
+| `src/boxes.js` | boxes of Windows over our window: one at a time, and in front whenever the window would be |
 | `src/files.js`, `src/outside.js`, `src/rights.js` | files without the disk; the outside websites; full rights in the sign-in service |
 | `src/node.js`, `src/win.js` | the node's process; what is asked of Windows' own programs, and the log |
 | `src/preload-*.js` | what runs in the pages before their own scripts, in a world of its own |

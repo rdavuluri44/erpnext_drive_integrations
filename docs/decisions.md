@@ -18394,3 +18394,22 @@ AI-assisted by Claude Code.
 - **Alternative:** the thin client asks the server itself (a second reader of the Inbox, and a second place for the rule about amounts).
 - **Where:** guide `docs/guides/desk-portal.md` ("The last copy without a connection"); code `erpnext_drive_integrations/public/team_tasks/inbox.js` (`keeps`, `hand`,
   `keepCopy`, `thinWord`), `www/place_holder.html` (`ph:signs-out`); test `tests/test_desk_last_copy.py`. No manual step. AI-assisted by Claude Code.
+
+### Guest's answers carry the server's clock (P236, 29 December 2026)
+
+- **The answer for a Guest session (its ticket, its start and every beat) names `now`,** the server's clock in whole seconds, the one `ends_at` was worked
+  out with. The thin client counts `ends_at - now` on its steady clock, so the end does not depend on the PC's own clock. An older image ignores it.
+- **A short session's end counts from its ticket's signed time,** the server's clock too; the record keeps the start as the thin client tells it.
+- **Alternative:** seconds left instead of a moment (a second number that says the same as `ends_at`, for every image in use).
+- **Where:** guide `docs/guides/thin-client-personal.md`; code `erpnext_drive_integrations/thinclient_sessions/rules.py` (`policy`), `api.py` (`_event`); test
+  `tests/test_thinclient_sessions.py`. No setting and no manual step. AI-assisted by Claude Code.
+
+### Windows client: an open box comes to the front, and the keys after a page ended by itself (P198, 29 December 2026)
+
+- **Whatever brings the window to the front brings an open box instead** (a page's own message, a file or print window): a click on the window, a second start, the icon, a clicked notification. The window behind takes no click and
+  no key while a box is open.
+- **The program shows the messages of our pages itself, one at a time,** with the engine's own box and buttons. Two at once left one without an owner. A page that wants to leave while a box is open stays.
+- **After a page, an editor's frame or a website ended by itself** the page in front gets the keyboard back: before, no key reached anybody until a click.
+- **Alternative:** the background program finds the box and brings it (one more line between the two programs); not needed, Windows does it when a window of ours goes away.
+- **Where:** guide `docs/guides/desktop-client.md` ("A box of Windows is open"); code `integrations/desktop-client/app/src/boxes.js`, `src/app.js` (`bring`, `askLeave`, `leaveFrame`, `keyboard`), `src/faults.js` (`Hangs`); tests
+  `integrations/desktop-client/app/tests/unit/boxes.test.js`, `tests/e2e/check.py` (`boxes`, `keys_after_crash`). No setting and no manual step. AI-assisted by Claude Code.

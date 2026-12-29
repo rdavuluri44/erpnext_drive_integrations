@@ -235,6 +235,10 @@ unless a line says otherwise.
 **What is typed right after Alt+Space** goes to the command box in order; Enter, Tab, Escape and other keys do nothing until the box has the keyboard, 1.5 seconds at most. After a key that switches applications, letters do nothing
 for that moment either. What an input method (Chinese, Japanese) composes is not held.
 
+**A box of Windows is open** (a page's own message, a file or print window; 29 December 2026): it is in front of our window, over a website too, and has the keyboard. A click on the window behind it, a second start, the icon's Open and a
+clicked notification bring that box; the keys of the Desk do nothing until it is closed. Two messages at once come one after the other. The log says only "Desk", "local page" or "embedded page". **When a page, an editor or a website
+ends by itself,** the page in front gets the keyboard back, so both pairs of keys work without a click.
+
 The tab shown last stays when applications are switched. The print window closes with Esc and its own Cancel. Windows keeps Alt+Tab, the Win key, Ctrl+Alt+Del and
 Win+L. There is no keyboard hook, and a page that asks for Keyboard Lock is refused. The browser's other commands (Ctrl+T, W, S, F11, F12 and the like) go to the page
 only, so Ctrl+S saves in the Desk and Ctrl+W closes nothing. Copy, paste, print, find and zoom work as in a browser.

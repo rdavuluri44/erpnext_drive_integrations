@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { webFrameMain, app, BaseWindow, WebContentsView, Menu, Tray, clipboard, desktopCapturer, dialog, ipcMain, nativeTheme, powerMonitor, screen, session, shell } = require('electron');
 const core = require('./core.js');
+const { Boxes } = require('./boxes.js');
 const colours = require('./colours.js');
 const { isFileAnswer } = require('./web.js');
 const { Files, again } = require('./files.js');
@@ -64,7 +65,8 @@ class App {
     this.deskTop = 0;
     this.watch = new core.DeskWatch();
     this.hangs = new Hangs({ pages: () => this.pagesInFront(), boxed: () => !this.window.isEnabled(), box: open => this.boxOpen(open), hung: part => { this.log('page: slow to answer'); this.faults.slow(part); },
-      ended: part => { this.log('page: ended by itself, one of its frames'); this.faults.gone(part, ''); }, back: () => this.log('page: answers again'), waits: part => this.faults.happened('box_waits', part) });
+      ended: part => { this.log('page: ended by itself, one of its frames'); this.faults.gone(part, ''); this.leaveFrame(); }, back: () => this.log('page: answers again'), waits: part => this.faults.happened('box_waits', part) });
+    this.boxes = new Boxes({ window: () => this.window, log: t => this.log(t) });
     this.block = new core.CopyBlock();
     this.blocked = true;      // no program may copy our window from the screen; see copies()
     this.copiesAt = Infinity;
@@ -119,8 +121,15 @@ class App {
     }
     return all;
   }
+  // Whose box it is, for the log: a page's own message says it itself, a file or print window comes from the page that has the keyboard.
+  boxFrom(frame) {
+    const { front } = this;
+    if (!frame && front !== this.desk) return 'local page';
+    try { const f = frame || front.webContents.focusedFrame; return f && f.parent ? 'embedded page' : 'Desk'; } catch { return 'embedded page'; }
+  }
   // Windows tells our window of a click that it does not get because a box is open (WM_SETCURSOR with HTERROR and the button). Heard only while one is.
   boxOpen(open) {
+    if (open && !this.boxes.shown && !(this.front && this.siteHas(this.front.webContents))) this.log('box: open, ' + this.boxFrom());
     if (!open) { this.window.unhookWindowMessage(0x20); return; }
     this.window.hookWindowMessage(0x20, (w, l) => { if (l.readInt16LE(0) === -2 && [0x201, 0x204, 0x207].includes(l.readUInt16LE(2))) this.hangs.clicked(up()); });
   }
@@ -149,7 +158,8 @@ class App {
     w.on('minimize', () => { this.awayChanged(true); this.markCover.rest(); if (this.outside) this.outside.look(); });
     w.on('restore', () => { this.fit(); this.awayChanged(false); });
     w.on('show', () => { if (!w.isMinimized() && !this.firstAt) this.awayChanged(false); });
-    w.on('focus', () => { if (this.nameMark) this.layout(); this.focus(); this.questionShown(); });
+    // With a box open the window takes no key: whatever gave it the front meant the box.
+    w.on('focus', () => { if (this.boxes.open) { setImmediate(() => { if (!s.ending && w.isFocused()) this.boxes.front(); }); return; } if (this.nameMark) this.layout(); this.focus(); this.questionShown(); });
     // Ctrl may be let go where we hear nothing of it.
     w.on('blur', () => { this.question.hidden(); this.escapes.clear(); this.switched('cancel'); });
     // After a key that no page got, the engine keeps every release to itself until the next press: Ctrl's comes from the window's own messages (WM_KEYUP, WM_SYSKEYUP).
@@ -327,7 +337,7 @@ class App {
     if (now.length === order.length && now.every((v, i) => v === order[i])) return;
     for (const v of order) this.window.contentView.addChildView(v);
   }
-  removeView(view) { if (this.full === view) this.full = null; if (!this.window.isDestroyed()) this.window.contentView.removeChildView(view); }
+  removeView(view) { if (this.full === view) this.full = null; if (!this.window.isDestroyed()) { this.window.contentView.removeChildView(view); this.keyboard(); } }
 
   get front() {
     const s = this.slots;
@@ -337,10 +347,22 @@ class App {
     return (this.outside && this.deskInFront() && this.outside.shown && ((!this.webCovered && this.outside.front) || (s.web && s.web.view))) || this.desk;
   }
   focus() { const v = this.front; if (lives(v) && this.window.isFocused()) v.webContents.focus(); }
+  // A page that had the keyboard has gone: the one in front gets it, unless another of our pages has it.
+  keyboard() { setImmediate(() => { if (!this.state.ending && !this.window.isDestroyed() && !this.window.contentView.children.some(v => lives(v) && v.webContents.isFocused())) this.focus(); }); }
+  // The process of an embedded page has ended. With the keyboard in it, no key came to anybody until somebody clicked: the page around it takes it back.
+  leaveFrame() {
+    const v = this.front;
+    if (!lives(v) || !this.window.isFocused() || this.boxes.open) return;
+    const wc = v.webContents;
+    try { const f = wc.focusedFrame; if (f && win.alive(f.osProcessId)) return; } catch { /* that one is it */ }
+    wc.mainFrame.executeJavaScript("(() => { const a = document.activeElement; if (a && a.tagName === 'IFRAME') a.blur(); window.focus(); })()").catch(() => {});
+    wc.focus();
+  }
   putAway() { if (!this.state.ending) this.window.minimize(); }
   bring() {
     if (this.state.ending) return;
     const w = this.window;
+    if (this.boxes.open) { this.boxes.front(); return; }
     if (w.isMinimized()) w.restore();
     w.show();
     this.fit();
@@ -491,12 +513,12 @@ class App {
 
     this.outside = new Outside({
       config, log: t => this.log(t), ownLink: a => this.ownLink(a), ground: () => this.shades.canvas, layout: () => this.webChanged(), tell: (event, bytes) => this.tellDesk('web', event, bytes), removeView: v => this.removeView(v),
-      onKey: (wc, e, input) => this.onKey(wc, e, input, 'web'), window: () => this.window, calm: () => !this.webCovered && !this.over && this.window.isVisible() && !this.window.isMinimized() && this.deskInFront() && !this.pageNow()[0] && !this.question.open && !this.stopped && !s.ending, emptyDrop: () => this.emptyDrop(), filter: this.checks.filter, fit: () => { this.fit(); this.layout(); },
+      onKey: (wc, e, input) => this.onKey(wc, e, input, 'web'), window: () => this.window, calm: () => !this.webCovered && !this.boxes.open && !this.over && this.window.isVisible() && !this.window.isMinimized() && this.deskInFront() && !this.pageNow()[0] && !this.question.open && !this.stopped && !s.ending, emptyDrop: () => this.emptyDrop(), filter: this.checks.filter, fit: () => { this.fit(); this.layout(); },
     }, { never: path.join(__dirname, 'web_never.json'), dropFolder: this.drop });
     await this.outside.start();
     this.rights = new Rights({
       config, now: up, log: t => this.log(t), ground: () => this.shades.canvas, dropFolder: this.drop, layout: () => { this.fit(); this.layout(); }, removeView: v => this.removeView(v), onKey: (wc, e, input) => this.onKey(wc, e, input, 'web'),
-      tell: event => this.tellDesk('rights', event), strip: () => this.rightsStrip(), changed: () => this.rightsChanged(),
+      tell: event => this.tellDesk('rights', event), boxes: wc => this.boxes.watch(wc, () => 'embedded page'), strip: () => this.rightsStrip(), changed: () => this.rightsChanged(),
       proxy: async to => { if (config.hostNames.length) await to.setProxy({ mode: 'pac_script', pacScript: this.proxy.address() }); await to.clearAuthCache(); await to.closeAllConnections(); },
     });
   }
@@ -1023,6 +1045,7 @@ class App {
       slot = this.slots[name] = { view, page: '', state: '', ready: false };
       if (name !== 'mark') this.ground(name, view);
       const wc = view.webContents;
+      this.boxes.watch(wc, () => 'local page');
       const only = e => { if (e.url !== 'about:blank' && !(e.isMainFrame && core.originOf(e.url) === core.PAGES)) e.preventDefault(); };
       wc.on('will-frame-navigate', only);
       wc.on('will-redirect', e => e.preventDefault());
@@ -1118,6 +1141,7 @@ class App {
       // Without it files come by the longer way (lateFile). Only for a moment: a page's own crash ends it too.
       lost: () => { if (this.state.ending) return; this.log('download: files cannot be watched'); setTimeout(() => { if (!wc.isDestroyed()) wc.files.start().catch(() => {}); }, 1000); },
     });
+    this.boxes.watch(wc, frame => this.boxFrom(frame));
     wc.on('before-input-event', (e, input) => this.onKey(wc, e, input, 'desk'));
     wc.on('will-frame-navigate', e => this.goes(wc, e, false));
     wc.on('will-redirect', e => this.goes(wc, e, true));
@@ -1158,6 +1182,8 @@ class App {
   }
   // The question the engine would ask when a page wants to stay; its answer is needed at once, so it is Windows' own box.
   askLeave() {
+    // A second box would have no owner and could lie behind our window. Nothing is lost: the page stays.
+    if (this.boxes.open) { this.log('box: a page wanted to leave behind an open box, it stays'); this.boxes.front(); return false; }
     const names = this.state.unsaved.join(', ') || this.config.name;
     return this.faults.holds(() => dialog.showMessageBoxSync(this.window, { type: 'none', title: this.config.name, message: `You have unsaved work in ${names}. If you close now, it will be lost.`, buttons: ['Keep working', 'Close anyway'], defaultId: 0, cancelId: 0, noLink: true })) === 1;
   }
