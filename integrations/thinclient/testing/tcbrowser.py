@@ -225,6 +225,28 @@ def stand_in_names(n):
     return mod, [mod.DESK_HOST] + [mod.site_host(i) for i in range(n)]
 
 
+# The image as the running PC itself has it (the start menu reads the same file, tcshort.running), before any case
+# (reviewer, 29 December 2026): a record then says which image's own extension a run tried.
+IMAGE_IN_PC = ("echo TCV=$(cat /run/live/medium/version 2>/dev/null); "
+               "echo TCI=$(grep -o '\"version\": *\"[^\"]*\"' /run/live/medium/build-info.json 2>/dev/null)")
+
+
+def image_in_pc(text):
+    """The build ID from the medium's version file and the version build-info.json names ('' when absent)."""
+    v = re.search(r'^TCV=(\S*)\s*$', text, re.M)
+    i = re.search(r'^TCI=.*"version": *"([^"]*)"', text, re.M)
+    return {'version': v.group(1) if v else '', 'info': i.group(1) if i else ''}
+
+
+def harness_head():
+    try:
+        out = subprocess.run(['git', '-C', HERE, 'rev-parse', '--short=9', 'HEAD'], capture_output=True, text=True,
+                             timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return 'not a git checkout'
+    return out.stdout.strip() if out.returncode == 0 and out.stdout.strip() else 'not a git checkout'
+
+
 def push(p, text):
     p.sh(f'mkdir -p {IN_PC}; chmod 700 {IN_PC}; : > {IN_PC}/b.b64', 30)
     for i in range(0, len(text), CHUNK):
@@ -1117,6 +1139,13 @@ def browser(run, case, shell_line, kiosk_line):
             return
         make_cert(tmp, names)
         push(p, bundle(tmp))
+        seen = image_in_pc(p.sh(IMAGE_IN_PC, 30))
+        run.result(f'{case} image', PASS if seen['version'] else FAIL,
+                   f"the PC runs {seen['version'] or 'an image it cannot name'} (read in the PC: /run/live/medium/"
+                   f"version; build-info.json: {seen['info'] or 'not on the medium'}); harness {harness_head()}; the "
+                   "cases try this image's own extension unless a 'gate' line says the branch's was laid on")
+        if not seen['version']:
+            return
         b = Browser(run, case, p, helper)
         try:
             first = b.setup()

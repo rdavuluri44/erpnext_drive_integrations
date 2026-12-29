@@ -237,6 +237,23 @@ class AnswerReadingTest(unittest.TestCase):
         self.assertEqual(answer, '{"value": 1}')
 
 
+class ImageInPcTest(unittest.TestCase):
+    """Before any case the run records the image as the running PC has it (reviewer, 29 December 2026)."""
+
+    def test_the_build_id_and_build_info_are_read_from_the_pcs_output(self):
+        tcbrowser = harness('tcbrowser')
+        out = 'echo noise\nTCV=20261224-39b87bb\nTCI="version": "20261224-39b87bb"\n# '
+        self.assertEqual(tcbrowser.image_in_pc(out), {'version': '20261224-39b87bb', 'info': '20261224-39b87bb'})
+        self.assertEqual(tcbrowser.image_in_pc('TCV=\nTCI=\n'), {'version': '', 'info': ''})
+        self.assertIn('/run/live/medium/version', tcbrowser.IMAGE_IN_PC)
+
+    def test_no_case_runs_before_the_image_line(self):
+        src = (TESTING / 'tcbrowser.py').read_text(encoding='utf-8')
+        body = src[src.index('def browser(run, case'):]
+        self.assertLess(body.index("f'{case} image'"), body.index('b.setup()'))
+        self.assertIn("if not seen['version']:\n            return", body)
+
+
 class FindBarTest(unittest.TestCase):
     """Ctrl+F's find bar read from the page's side (the screen reading never read its "1/1"), before Ctrl+F and after
     Esc only: a DevTools reading while the bar is open makes Chromium drop the found word's selection (round
