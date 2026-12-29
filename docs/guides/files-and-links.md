@@ -745,25 +745,51 @@ the company with a forward. Any other mail program shows the plain line with the
 It answers `{cards: [..]}`, one for each id, in the order asked. One bad id never spoils the others.
 
     {"id": "mail:..", "may_open": true, "file": "<number>", "name": "Plan.pdf", "size": 482113, "type": "application/pdf",
-     "kind": "pdf", "picture": true}
+     "kind": "pdf", "show": "app", "picture": true, "again": false}
     {"id": "chat:..", "may_open": false, "code": "link_revoked", "message": "..", "again": false}
 
 | Field | Meaning |
 |:--|:--|
 | `file` | the file's stable number, a keyed hash: the same content has the same number in Mail and Chat, so a client asks for one picture only. A chat file sent as "always the latest" has a number of its own, which changes with each version and is never equal to a sent copy's. It is no secret and opens nothing |
-| `kind` | for the icon: `picture`, `pdf`, `document`, `sheet`, `slides`, `drawing`, `archive`, `sound`, `video`, `other` |
+| `size` | in bytes |
+| `type`, `kind` | what the file **is**, read from its bytes when it was checked for viruses, not from its name. When the two do not agree, the bytes count. Only for a file from before these cards do they come from the name, and `show` is then `computer`. `kind` is for the icon: `picture`, `pdf`, `document`, `sheet`, `slides`, `drawing`, `archive`, `sound`, `video`, `other` |
+| `show` | how a phone can show the file: `app` (the app itself: JPEG, PNG, WebP, GIF, PDF, plain text), `preview` (a PDF made by the server; **nothing answers this today**), `computer` (only there: Excel, Word, slides, drawings and the rest). The server decides, so an app needs no list of its own. An unknown word counts as `computer` |
 | `picture` | whether `picture` may be asked for. `false`: show the icon |
 | `may_open` | whether this person may open the file now, by the check of an opening. With `false` there is **no name, size, kind or picture**, only `code` and the agreed `message` |
-| `again` | `true`: it could not be found out (`chat_unavailable`, `drive_unavailable`). Ask again later and show no lasting refusal |
+| `again` | always there. `true`: not known now, ask again later and show no lasting refusal |
 
-A client opens the file as today: `/received-file?id=` (mail), `chat_file` (chat), `mail_files.open` (sent).
+**Every `code` a card can have.** An unknown one counts as `no_access`; a new one is told to the phone side before it is used.
 
-**`picture`** takes `id` and answers a JPEG of at most 256 by 256 pixels, after the same check. Otherwise `{ok: false, code, message, again}`:
+| `code` | Means | `again` |
+|:--|:--|:--|
+| `no_access` | not for this person: another mailbox, not in the chat room, somebody else's draft | false |
+| `link_not_found` | there is no such file, or the id is none | false |
+| `link_ended`, `link_revoked` | its time is over, or it was withdrawn | false |
+| `file_gone` | deleted, nothing left to open | false |
+| `in_archive` | only in the archive | false |
+| `file_unsafe` | refused by the check: a virus, a program, or a program under another name | false |
+| `not_checked` | the check for viruses is still to come | true |
+| `mail_unavailable`, `chat_unavailable`, `drive_unavailable` | the mail server, the chat server or Drive could not be asked | true |
+
+**The bytes of a file.** A browser opens `/received-file?id=`. The webmail and the phone app call, with the app's own sign-in:
+
+| Card | Call |
+|:--|:--|
+| `mail:<id>` | `mail_files.received`, POST, `id` ("For the apps", above) |
+| `chat:<link>` | `file_links.api.chat_file` |
+| `sent:<file>` | `mail_files.open` |
+
+All three answer the file with `X-File-SHA256`, so a client knows that it came whole.
+
+**`picture`** takes `id` and answers a JPEG of at most 256 by 256 pixels, after the same check: status 200, `Content-Type: image/jpeg`,
+`Cache-Control: no-store`. A refusal is `application/json` and **never 200**: `{ok: false, code, message, again}` with 404 (`no_picture`, and whatever ended),
+403 (`no_access`), 429 (`rate_limited`) or 503 (every `again: true`).
 
 | `code` | Means | `again` |
 |:--|:--|:--|
 | `no_picture` | this file has none, or none could be made: show the icon | false |
 | `busy` | the server is making others; ask again after `wait` seconds | true |
+| `rate_limited` | more than `previews_per_person_hour`; ask again after `wait` seconds | true |
 | the codes of `cards` | the right has ended since | as there |
 
 **Rules**
@@ -792,7 +818,10 @@ A client opens the file as today: `/received-file?id=` (mail), `chat_file` (chat
 **What a client must do**
 
 - Keep a picture in memory only, never in the browser's storage or the phone's gallery, and drop it at sign-out and when the account changes. The
-  answers carry `Cache-Control: no-store`. The phone app may keep one in its own encrypted store if it deletes it at sign-out.
+  answers carry `Cache-Control: no-store`.
+- One picture for one content: a picture that a client still holds may stand on another card with the same `file`, also in a chat between
+  people, but only when that card itself says `may_open: true`.
+- Without a signal: the plain line with the link, no card from before.
 - Ask `cards` again when the mail or the chat is opened again; never show a card from an earlier answer as still open.
 - Take ids only from addresses on our own business system.
 - Show name and message as plain text, never as HTML.
@@ -804,10 +833,11 @@ A client opens the file as today: `/received-file?id=` (mail), `chat_file` (chat
 | `card_picture_sensitive` | 0 | 0, 1 | 1: sensitive files have a picture too |
 | `card_picture_source_mb` | 25 | 1 to 100 | the largest file a picture is made of |
 | `card_picture_days` | 30 | 1 to 365 | how long a picture is kept that nobody looked at |
-| `cards_per_person_hour` | 600 | 60 to 6000 | how often one person may ask `cards` in an hour |
+| `cards_per_person_hour` | 600 | 60 to 6000 | how often one person may ask `cards` in an hour; a call with 50 ids counts once |
+| `card_ids_per_person_hour` | 6000 | 500 to 60000 | how many ids one person may ask for in an hour |
 | `previews_per_person_hour` | 600 | 10 to 10000 | (as today) small pictures one person is shown in an hour, chat and cards together |
 
-**Refusals** of the whole call: `not_available`, `not_signed_in`, `no_access` (not one of our own people), `rate_limited`, `files_invalid`
+**Refusals** of the whole call: `not_available`, `not_signed_in`, `no_access` (not one of our own people), `rate_limited` with `wait`, `files_invalid`
 (no list, or more than 50). Neither the ids nor the names reach the Error Log.
 
 **Not covered:** a file that lies in a mail as a real attachment (an older mail, or one from another mail program) stays an attachment; delivered
