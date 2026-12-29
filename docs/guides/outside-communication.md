@@ -1,10 +1,10 @@
 # Outside communication (Telegram bot)
 
 **First and second part built, not deployed** (P178; owner, 3 December 2026; built 5 December 2026). Built: the
-bot's connection, first contact, where a message lands, the outside rooms, the record; consent by buttons, moving
+bot's connection, first contact, where a message lands, the outside rooms, the record; files to an outsider as a link (29 December 2026); consent by buttons, moving
 a thread, messages from the ERP with mail as the fallback, the front desk's waiting alert, edits and deletions by
 employees, the monthly review reminder. Not built yet: the wiring into specific ERP documents (no purchase order
-or onboarding step sends anything by itself), any screen, files, the website link, and the public route Telegram
+or onboarding step sends anything by itself), any screen, files an outsider sends us, the website link, and the public route Telegram
 needs to reach the bot's address. Each part below says which is which. Nothing runs on a site until the feature
 is switched on there.
 
@@ -53,9 +53,12 @@ Short communication with everyone outside the company, through one company Teleg
 | Who they are | The number is compared with suppliers and customers (the party's own number, its contacts' numbers). A contact that is not a clean match is compared again at every message | yes |
 | Routing | A reply to one of our messages goes to the department that sent it; a known contact with one allowed department goes to it; with several, a menu of only the allowed ones; unknown, duplicate or doubtful goes to the front desk | yes |
 | Conversation | One permanent thread per outsider in a department's outside room; the bot posts the outsider's messages there; members are alerted by the chat app; any member replies in the thread | yes |
-| A member's reply | Read from the room within about a minute, saved in the log, sent to the outsider as "department's name: text" | yes |
-| What is typed elsewhere | Outside a thread, a file, an edit, or by someone not on the list: not sent; the bot says so in the room | yes |
-| A file attached in a thread | It is kept in Drive and the room's people open it. The outsider gets nothing: not the file, not its name, not our address for it, also when a text or an edit quotes that address. The bot says so in the thread | yes |
+| A member's reply | Read from the room within a minute or two, saved in the log, sent to the outsider as "department's name: text" | yes |
+| What is typed elsewhere | Outside a thread, an edit after its time, or by someone not on the list: not sent; the bot says so in the room | yes |
+| A file attached in a thread | It is kept in Drive. The outsider gets a message with the file's name, its last day and the button "Open the file"; never the file itself. A press brings a link that works for `telegram_link_minutes`; the browser that downloads in that time can open it again until the last day. A sensitive name is not shown, and the file needs a code that comes in the same chat | yes |
+| A file for someone we do not know for sure | Not sent: the number must be proven and fit exactly one supplier or customer. The bot says so in the thread | yes |
+| A file taken back | The member deletes their message, at any time. The link closes within a minute or two and the outsider's message says the file is no longer available. For a wrong file, withdraw it in My links (Files, in our app): that closes it immediately. A copy already downloaded stays with them | yes |
+| Our own address of a file typed as text, a link made by hand too | Not sent; the bot asks to attach the file again. A link made by hand would open for anybody who gets it | yes |
 | The record | Every message in and out is saved on arrival in the ERP log; an outsider's edit is a second row | yes |
 | Not delivered | Telegram refuses or cannot be reached: tried again each minute, then marked; the thread is told | yes |
 | ERP alert or notice | An ERP module, or a room's member from a record, sends a short text about one record. It goes through the bot under the department's name; the department's thread is told what was sent, for whom, and whether it arrived; a reply comes back to that department | yes (the call; **no ERP document uses it yet**) |
@@ -92,6 +95,9 @@ Short communication with everyone outside the company, through one company Teleg
 | A wrong landing is moved by a member; the outsider is told; only the messages the mover selects go along | agent proposal, owner "go"; built 5 December 2026 |
 | The admin is alerted when a message waits at the front desk more than 30 working minutes | agent proposal, owner "go"; built 5 December 2026 |
 | Someone who has not started the bot is mailed its link; with Telegram or the bot blocked the ERP falls back to mail | agent proposal, owner "go"; built 5 December 2026 |
+| A file for an outsider without mail goes through the bot as a link of ours, with a record, never as the file | owner, 29 December 2026; built the same day. Replaces "files are not passed on" (5 December 2026) for files we send |
+| That link is tied to the checked person, ends by itself and can be withdrawn; a forwarded one does not stay open | agreed with the owner, 29 December 2026 |
+| Who may send files: everybody on the outside room's list | agent default, 29 December 2026; the setting `telegram_files_for_everybody` |
 | The admin reviews the member lists monthly | agent proposal, owner "go"; reminder built 5 December 2026 |
 
 **Settled while building the first part** (5 December 2026; defaults chosen by the agent under the owner's "go"
@@ -112,7 +118,7 @@ of 5 December 2026 to keep building the agreed plan; each can be changed):
 | A member's department changes | Taken off every outside room's list; the admin is told and adds them again if wanted | Only told |
 | A person not on the list found in a room | Removed and reported as critical | Only reported |
 | An outsider writing too fast | Above `inbound_per_sender_minute` the messages are dropped unread, not saved; told once | Save everything |
-| Files, photos, voice | Not passed on; the thread shows that one was sent, and the outsider is told that we could not take it | Pass files on |
+| Files, photos, voice an outsider sends | Not passed on; the thread shows that one was sent, and the outsider is told that we could not take it. Files we send: replaced on 29 December 2026, see the rules above | Pass files on |
 | Who may read the log in the Desk | The admin | Also the room's members |
 
 **Settled while building the second part** (5 December 2026; defaults chosen by the agent under the owner's "go"
@@ -142,6 +148,7 @@ of 5 December 2026 to keep building the agreed plan; each can be changed):
 | The waiting alert | One per waiting thread, severity warning, only for the front desk | Also for departments; repeated |
 | The edit window | Counted from when the ERP accepted the message; the same window for edit and delete | Separate windows |
 | Someone else's edit or deletion | Nothing changes for the outsider; the bot says so | Allowed for any member |
+| How many runs pass messages on at once | One, on the whole site (owner, 6 December 2026: "go with front desk and the deadlock fix"; built 29 December 2026). Who asks meanwhile is served next by the run under way; a busy database is no error | Several, which locked each other out |
 | The monthly reminder | One admin inbox item (info) on or after `review_day_of_month`; the admin closes it | A mail; a task |
 | Who may send from a record in the Desk | A listed member of that department's room who may read the record; `member_sends_per_hour` an hour | Anyone with a role |
 | Who may read consents in the Desk | The admin | Also the room's members and the record's readers |
@@ -149,6 +156,10 @@ of 5 December 2026 to keep building the agreed plan; each can be changed):
 **What we cannot control:** outsiders can edit their messages (we are told and keep both) and delete them on both
 sides (as far as known the bot is not told; to be proven on the test site, P178). Important documents therefore
 also go by mail or stay behind a secure link. Telegram's servers can read bot chats.
+
+**Known limit: a message can arrive twice.** When Telegram takes a message but its answer is lost on the way (or the ERP
+cannot save right after it), the ERP cannot know that it arrived and sends it again. Telegram offers no way to ask. We
+chose twice over not at all; it is rare, and the log shows one message.
 
 ## 5. In the code
 
@@ -167,6 +178,8 @@ Module `erpnext_drive_integrations/outside_chat` (its README lists every file, r
 | The outsider sees only the department's name | `rules.outgoing`, `rooms.pull` |
 | The log cannot be changed or deleted | `service.check_message`, `service.kept`, the record Outside Chat Message |
 | Nothing is sent that is not in the log first | `service.send_text`, `service.flush` |
+| One run at a time passes messages on; a run that dies holds nothing back | `service.flush`, `service._lock_run` |
+| A busy database is logged only when it keeps a message back for more than ten minutes (`BUSY_MINUTES`) | `service._log_fault` |
 | No secret in a log, an error or an answer | `telegram.call`, `telegram.TelegramError` |
 | A message from the ERP: bot, else mail; the room is told | `service.notify_outsider`, `service._mail_fallback`, `service._tell_room`, `rooms.tell` |
 | A sensitive word is never sent, only a link | `rules.sensitive_word`, `service._safe_text` |
@@ -177,6 +190,13 @@ Module `erpnext_drive_integrations/outside_chat` (its README lists every file, r
 | After a move the next message goes to the new room | `rules.landing` (`assigned`), `service._reply_room` |
 | The front desk's waiting alert, in working minutes | `rules.working_minutes`, `service.check_waiting` (every minute) |
 | A member's edit or deletion: the writer only, inside the window | `rules.change_problem`, `rooms.pull`, `service.edit_for_outsider`, `service.delete_for_outsider` |
+| The page opens only while the person is verified and one clean match | `files.still_known`, `telegram_links.problem` |
+| The admin is told when no run can begin | `service._check_runs` (every minute) |
+| A file: the member's own from this room, a person known for sure, who may send | `files.send`, `telegram_links.chat_file` |
+| A press: the right person and message, not too often; the newest address counts | `files.press`, `telegram_links.press` |
+| The address ends, or stays with the first browser | `telegram_links.problem`, used by the link page's `service.look`, `send_code` and `download` |
+| No address and no code in the log | `files.filled` |
+| Taking a file back | `rooms.pull`, `files.withdrawn` |
 | The monthly review reminder | `service.review_reminder` (daily) |
 
 **Calls:** `service.notify_outsider(reference_doctype, reference_name, party_type, party, text, room or department,
@@ -219,11 +239,15 @@ the outsider sees), Outside Chat Member, Outside Chat Route. Default: none.
 Bot tokens and the secret are not settings: they are in the private site config (`cloud_outside_chat`), with the
 bot's public name (`bot_username`).
 
+The settings of files (`telegram_files_for_everybody`, `telegram_link_minutes`, `telegram_opens_per_hour`) are with the other
+links' settings: [Files and links](files-and-links.md).
+
 **Refusal codes:** the bot's address `not_available`, `not_permitted`, `too_large`, `rate_limited`, `failed`;
 rooms `room_label_needed`, `room_department_needed`, `department_taken`, `front_desk_exists`; members
 `member_user_invalid`, `project_staff`, `member_duplicate`; routes `route_invalid`, `route_duplicate`; settings
 `setting_out_of_range`; the kept records `service_only`, `log_unchangeable`, `kept_record`; a member's message not
-sent `text_empty`, `text_too_long`, `file_not_sent`; a message not passed on `telegram_blocked`, `telegram_unreachable`,
+sent `text_empty`, `text_too_long`, `file_attach_again`, `file_not_sent`, `file_person_unsure`, `file_role`, `file_limit`; a press
+on a file's button `file_gone`, `file_ended`, `file_used_up`, `rate_limited`; a message not passed on `file_withdrawn`, `telegram_blocked`, `telegram_unreachable`,
 `telegram_failed`, `not_configured`, `not_test_recipient`, `chat_not_configured`, `room_not_made`, `room_not_ours`,
 `chat_failed`, `no_front_desk`, `not_started`, `several_accounts`; a message about a record `room_unknown`,
 `record_needed`, `party_unknown`, `sensitive_text`, `link_invalid`, and from the Desk `not_a_member`,
@@ -233,7 +257,7 @@ consent record `consent_closed`; a move `move_not_member`, `move_thread_closed`,
 `move_same_room`, `move_not_allowed`, `move_count_invalid`; a member's edit or deletion `edit_nothing`,
 `edit_not_writer`, `edit_already_deleted`, `edit_window_passed`.
 
-**Checked automatically:** `tests/test_outside_chat.py` and `tests/test_outside_chat_second.py` fail when a
+**Checked automatically:** `tests/test_outside_chat.py`, `tests/test_outside_chat_second.py` and `tests/test_outside_chat_files.py` fail when a
 setting or a refusal code in the code is missing from this guide or the module README.
 
 ## 6. Setup checklist
@@ -252,6 +276,8 @@ setting or a refusal code in the code is missing from this guide or the module R
 - [ ] A front desk member moves a stranger's thread with `!move <department>`; the next message lands there.
 - [ ] A made-up outsider presses a consent button; Outside Chat Consent shows the answer, the time and the wording.
 - [ ] A member edits and deletes a message within the window; the outsider's chat follows; the log keeps both.
+- [ ] A member attaches a file; the made-up outsider presses the button and downloads it; the member deletes the message and
+  the file opens no more. Try it in Telegram's own browser on an Android phone and an iPhone.
 
 ## 7. SOPs and related guides
 

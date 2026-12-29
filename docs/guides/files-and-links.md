@@ -326,6 +326,7 @@ Planned exceptions: without signal a file waits encrypted on the phone for at mo
 | The secret is in the address's fragment and kept only as a keyed hash | agent default, 5 December | built |
 | Who may make links is a list of roles (default: admin, HR Head, Accounts Manager), and only for a file the person may read | agent default, 5 December | built |
 | Locked sent version kept 7 years | agent proposal, owner "go", 4 December 2026 | built 29 December 2026 without a second copy, see "The sent version" |
+| A person without mail gets a file through the company's Telegram bot, as such a link: only for the checked person, it ends and can be withdrawn. The address is made at each press of the button and works some minutes; the first browser keeps it | owner, 29 December 2026; the minutes and presses are agent defaults | built, see [Outside communication](outside-communication.md) |
 
 ### The sent version (owner, 4 and 29 December 2026)
 
@@ -403,7 +404,7 @@ takes and answers, and the content of the chat message, is in the module README.
 `email_needed`, `contact_not_found`, `days_out_of_range`, `downloads_out_of_range`, `not_found`, `not_open`. Open
 calls (answered as `{ok: false, code, message}`): `not_available`, `rate_limited`, `link_not_found`, `link_ended`,
 `link_revoked`, `link_locked`, `download_limit`, `code_needed`, `code_expired`, `wrong_code`, `code_not_needed`,
-`address_not_allowed`, `mail_failed`, `file_changed`, `file_gone`, `file_too_large`, `drive_unavailable`. A project's space and files in
+`address_not_allowed`, `mail_failed`, `open_again`, `file_changed`, `file_gone`, `file_too_large`, `drive_unavailable`. A project's space and files in
 chat, besides the signed-in ones: `room_invalid`, `room_unknown`, `not_a_member`, `no_chat_name`,
 `chat_unavailable`, `file_needed`, `file_empty`, `name_invalid`, `type_refused`, `infected`, `not_scanned`,
 `not_an_image`, `no_picture`, `not_found`,
@@ -453,6 +454,9 @@ admin sets it in the private profile. Drive reads it at its start.
 | `mail_files_max` | 10 | 1 to 50 | admin |
 | `first_browser` | on | on / off | admin; off is the way back, for links made from then on |
 | `mail_files_for_everybody` | on, until the owner decides | on / off | admin |
+| `telegram_files_for_everybody` | on | on / off | admin; off leaves it to the maker roles |
+| `telegram_link_minutes` | 10 | 5 to 60 | owner |
+| `telegram_opens_per_hour` | 10 | 1 to 60 | admin |
 | `mail_hold_seconds` | 30 | 10 to 120 | admin |
 | `mail_send_later_days` | 30 | 1 to 90 | admin |
 | `mail_file_send_hours` | 72 | 1 to 168 | admin |
