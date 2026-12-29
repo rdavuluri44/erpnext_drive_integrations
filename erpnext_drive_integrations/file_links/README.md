@@ -152,7 +152,12 @@ and later. Any other browser needs a one-time code. Only opening the page change
 - The code goes to the recipient, or to `address`: a colleague's at exactly the same mail domain, not at a public mail
   provider. The record says where it went (`code_to`).
 - A sensitive file, or one whose maker asked for the code, always asks, and only at the recipient's address.
-- Links made before this, and links without a mail address, stay as they were (`first_browser` 0).
+- Links made before this, and links without a mail address, stay as they were (`first_browser` 0 on the link). The setting
+  `first_browser` is the way back: off, a link made from then on opens in every browser as before.
+- **The place is taken when our server begins to hand the file over**, not when the download has finished: the server cannot know that. So
+  after a broken download in a private window, or when the browser forgot its storage, the same person needs the code.
+- After `code_tries` wrong codes only the code's way is closed, for good, also for the right code and for new ones. The first browser
+  goes on; a stranger who guesses cannot take the file from the recipient. A file that always asks has no first browser: there the link locks.
 - One of our own people who is signed in gets an ordinary file through `own_people.open_sent` (the page asks `own_people.signed_in`
   first). It is on the record with their name, and takes neither the recipient's turn nor one of their downloads.
 
@@ -335,6 +340,8 @@ Settings (Desk, **File Link Settings**, admin; limits checked on save; every cha
 | `mail_recipients_max` | 20 | 1 to 100 | recipients one mail may send file links to |
 | `mail_files_max` | 10 | 1 to 50 | files one mail may carry as links |
 | `mail_files_for_everybody` | 1 | 0 to 1 | a tick box: on, every one of our own people may send files in a mail; off, only the maker roles |
+| `first_browser` | 1 | 0 to 1 | 1: only the first browser opens a link without a code; 0: every browser, as before 29 December 2026. For links made from then on |
+| `mail_send_later_days` | 30 | 1 to 90 | days ahead a mail with files may be sent later |
 | `mail_hold_seconds` | 30 | 10 to 120 | seconds the mail server holds each hand-over of a mail with files, so that one refusal still stops the others |
 | `mail_file_send_hours` | 72 | 1 to 168 | hours a mail with files may take from `prepare` until everybody has it |
 | `mail_unfinished_minutes` | 5 | 1 to 60 | minutes after the hold until a person hears that a mail reached only some |

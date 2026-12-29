@@ -14,11 +14,13 @@ one mail step by step, is section 7 of docs/guides/files-and-links.md; the rules
 import json
 import os
 import secrets
+from contextlib import contextmanager
 from datetime import timedelta
 
 import frappe
 from frappe.utils import get_datetime, now_datetime
 
+from erpnext_drive_integrations.file_links import quiet
 from erpnext_drive_integrations.drive_store import drive
 from erpnext_drive_integrations.file_links import (drive_files, drive_history as history, erp_files, file_requests, incoming,
                                                    inside_rules, kept_files, mail_links, mail_queued, mail_rules,
@@ -27,10 +29,10 @@ from erpnext_drive_integrations.file_links import (drive_files, drive_history as
 from erpnext_drive_integrations.phone_app import crash, signup
 
 FILE, SENDING, HAND_OVER = mails.FILE, mails.SENDING, mails.HAND_OVER
+LOCK_SECONDS = 25           # less than an app waits for an answer
 PART_DAYS = 7               # what arrived of a file that was never finished; the app starts it again then
 UNFINISHED = 'mail_unfinished'
-# Not agreed yet: a draft for the owner's table of texts.
-UNFINISHED_TEXT = '[draft] A mail did not reach everybody. Open Mail to finish it.'
+UNFINISHED_TEXT = 'A mail did not reach everybody. Open Mail to finish it.'
 
 
 def _refuse(code, exc=None, **more):
@@ -144,11 +146,19 @@ def _answer(doc, values):
             'needs_code': rules.sensitive(doc.path or doc.file_name, rules.lines(values['sensitive_words']))}
 
 
+@contextmanager
 def _alone(file):
-    """One call at a time for one file."""
+    """One call at a time for one file. The other one takes long (a large file is being scanned): ask again."""
+    from frappe.utils.file_lock import LockTimeoutError
     from frappe.utils.synchronization import filelock
+
+    from erpnext_drive_integrations.custom_hr import request_log
     name = str(file) if mail_rules.POINTER_NAME.fullmatch(str(file or '')) else 'none'
-    return filelock(f'mail-file-{name}', timeout=60)
+    try:
+        with filelock(f'mail-file-{name}', timeout=LOCK_SECONDS):
+            yield
+    except LockTimeoutError:
+        request_log.in_progress()
 
 
 def start(name=None, size=None, request_id=None):
@@ -180,8 +190,9 @@ def part(file=None, start=None, content=b''):
         if (not coming or first is None or first > have or not 0 < len(content) <= asks.PART_BYTES
                 or first + len(content) > size):
             _refuse('part_invalid', received=have)
-        # Enough for a few new starts of the whole file, not for filling the network for an hour.
-        if not signup.count('mail-file-part', doc.name, service.HOUR, 5 * (size // asks.PART_BYTES + 1) + 20):
+        # Enough for a few new starts of the whole file, in small parts too; not for filling the network for an hour.
+        if (not signup.count('mail-file-bytes', doc.name, service.HOUR, 5 * size + 20 * asks.PART_BYTES, by=len(content))
+                or not signup.count('mail-file-part', doc.name, service.HOUR, 5 * (size // mails.PART_LEAST + 1) + 200)):
             service.refuse(rules.MESSAGES['rate_limited'], 'rate_limited')
         file_requests._written(_place(doc.name, make=True), content, first)
         _used(doc)
@@ -238,8 +249,7 @@ def _into_drive(doc, path):
             raise drive.DriveError('What Drive kept is not the file.')
         found = drive_files.resolve(space_id, place)
     except (drive.DriveError, ValueError) as error:
-        # Only the kind: Frappe would write the file's name and place into the log.
-        frappe.log_error(title='Files in a mail: Drive could not take a file', message=type(error).__name__)
+        quiet.log('Files in a mail: Drive could not take a file', error)
         service.refuse(rules.MESSAGES['drive_unavailable'], 'drive_unavailable')
     doc.space_id, doc.path, doc.file_id, doc.state = space_id, found['path'], found['file_id'], mails.READY
     return _used(doc)
@@ -268,6 +278,8 @@ def from_drive(project=None, path=None, attachment=None, space_id=None, request_
         found = dict(found)
         if not found.get('sha256'):
             found['sha256'], found['size'] = service.proof(found, values)
+        if not found['size']:
+            _refuse('file_empty')
         if found['size'] > values['max_file_mb'] * service.MB:
             _refuse('file_too_large')
         return _answer(_used(frappe.get_doc({
@@ -280,13 +292,20 @@ def from_drive(project=None, path=None, attachment=None, space_id=None, request_
 def remove(file=None):
     """The person took the file out of the mail. One that is on its way out, or was sent, stays."""
     user, _ = _enter()
+    known = isinstance(file, str) and mail_rules.POINTER_NAME.fullmatch(file) and frappe.db.get_value(FILE, file, ['user', 'state'], as_dict=True)
+    if known and known.get('user') == user and known.get('state') in (mails.REMOVED, mails.GONE):
+        return {'code': 'done'}         # the first answer was lost
     doc = _own(user, file, locked=True)
-    on_its_way = any(doc.name in _names(row.get('files')) for row in frappe.get_all(
-        SENDING, filters={'user': user, 'settled': 0}, fields=['files']))
-    if not doc.sent and not on_its_way:
+    if not doc.sent and not _on_its_way(doc):
         doc.state = mails.REMOVED       # the hourly job deletes what is kept of it
         write(doc)
     return {'code': 'done'}
+
+
+def _on_its_way(doc):
+    """In a mail of which it is not certain yet that it left; until it is, the file has no mark of its own."""
+    return any(doc.name in _names(row.get('files')) for row in frappe.get_all(
+        SENDING, filters={'user': doc.user, 'settled': 0}, fields=['files']))
 
 
 def open_file(file=None):
@@ -302,6 +321,19 @@ def open_file(file=None):
         return service._no(problem)
     spool.seek(0)
     return {'ok': True, 'file': spool, 'name': doc.file_name, 'size': size, 'sha256': sha256}
+
+
+def received(ident=None):
+    """The file behind an address that opens for our own people only. Answers as `service.download`."""
+    user, values = _enter()
+    if service.company_link(ident) or not kept_files.openable():
+        return service.open_company(ident, user)
+    signup.limited('file-fetch', user, service.HOUR, values['fetches_per_person_hour'])
+    row, found = kept_files.open_file(ident, user)
+    if row:
+        return {'ok': True, 'file': found, 'name': row.get('file_name'), 'size': row.get('size'), 'sha256': row.get('sha256')}
+    code = 'no_access' if found in ('not_company', 'not_recipient') else found
+    return {'ok': False, 'code': code, 'message': mails.MESSAGES.get(code) or rules.MESSAGES[code]}
 
 
 # ---------- prepare ----------
@@ -349,28 +381,39 @@ def _source(row):
 def _for_outside(user, addresses):
     """The files behind addresses of ours that open for our own people only, as links are made from them: {id: file}. One that
     came in by mail lies on this server and is copied into "Mail files" once."""
-    out = {}
+    out, bad, stored = {}, {'file_not_found': [], 'no_access': [], 'in_archive': []}, {}
     for address in dict.fromkeys(addresses):
         ident = mails.inside_id(address)
         link = ident and service.company_link(ident)
         if link:
             row = frappe.get_doc(rules.DOCTYPE, link)
             if rules.refusal(row.state, times.ends(row), times.utc_now(), 0, 1):
-                _refuse('file_not_found', frappe.DoesNotExistError, files=[address])
+                bad['file_not_found'].append(address)
             out[ident] = _source(row)
             continue
         row, problem = kept_files.find(ident, user) if ident else (None, 'file_not_found')
-        if problem in ('not_company', 'not_recipient'):
-            service.refuse('You do not have access to this file.', 'no_access', frappe.PermissionError)
         if problem:
-            _refuse('file_not_found', frappe.DoesNotExistError, files=[address])
-        if int(row.get('in_archive') or 0):
-            _refuse('in_archive', files=[address])
+            bad['no_access' if problem in ('not_company', 'not_recipient') else 'file_not_found'].append(address)
+        elif int(row.get('in_archive') or 0):
+            bad['in_archive'].append(address)
+        else:
+            out[ident], stored[ident] = None, (address, row)        # its place keeps the order
+    _all_there(bad)
+    for ident, (address, row) in stored.items():
         doc = _copy_of(user, row)
-        if not doc:
-            _refuse('file_not_found', frappe.DoesNotExistError, files=[address])
-        out[ident] = _source(doc)
+        if doc:
+            out[ident] = _source(doc)
+        else:
+            bad['file_not_found'].append(address)
+    _all_there(bad)
     return out
+
+
+def _all_there(bad):
+    """One answer names every file it is about, so the person is not told of them one by one."""
+    for code, files in bad.items():
+        if files:
+            _refuse(code, {'file_not_found': frappe.DoesNotExistError, 'no_access': frappe.PermissionError}.get(code), files=files)
 
 
 def _copy_of(user, row):
@@ -385,12 +428,13 @@ def _copy_of(user, row):
         'file_name': row.get('file_name'), 'size': row.get('size'), 'sha256': row.get('sha256')})), path)
 
 
-def prepare(files=None, sent_from=None, to=None, cc=None, bcc=None, message_id=None, inside_links=None, request_id=None):
+def prepare(files=None, sent_from=None, to=None, cc=None, bcc=None, message_id=None, inside_links=None, hold_for=None, request_id=None):
     """Everything one mail needs, or a refusal before anything goes out."""
     from erpnext_drive_integrations.custom_hr import request_log
     user, values = _enter()
     content = {'files': _list(files), 'from': str(sent_from), 'to': str(to), 'cc': str(cc), 'bcc': str(bcc),
-               'message_id': str(message_id), 'inside_links': _list(inside_links)}
+               'message_id': str(message_id), 'inside_links': _list(inside_links),
+               **({} if hold_for in (None, '') else {'hold_for': str(hold_for)})}
     if request_log.is_repeat('mail_prepare', request_id):
         return _prepared(_once('mail_prepare', request_id, lambda: None, content)['sending'])
     _enter_to_send()
@@ -406,6 +450,7 @@ def prepare(files=None, sent_from=None, to=None, cc=None, bcc=None, message_id=N
         _refuse('file_not_found', files=[])
     try:
         address, ident = rules.email(sent_from), mails.message_id(message_id)
+        hold = mails.hold(hold_for, values)
     except rules.LinkError as error:
         service.refuse_error(error)
     if not address:
@@ -418,16 +463,16 @@ def prepare(files=None, sent_from=None, to=None, cc=None, bcc=None, message_id=N
 
     def make():
         signup.limited('mail-with-files', user, service.DAY, values['mails_with_files_per_person_day'])
-        return {'sending': _make(user, values, address, ident, docs, plan, swaps, request_id)}
+        return {'sending': _make(user, values, address, ident, docs, plan, swaps, hold, request_id)}
     return _prepared(_once('mail_prepare', request_id, make, content)['sending'])
 
 
-def _make(user, values, address, ident, docs, plan, swaps, request_id):
+def _make(user, values, address, ident, docs, plan, swaps, hold, request_id):
     seed, now = secrets.token_urlsafe(32), times.utc_now()
     sending = write(frappe.get_doc({
         'doctype': SENDING, 'user': user, 'from_address': address, 'message_id': ident, 'state': mails.OPEN, 'settled': 0,
-        'prepared_utc': now, 'until_utc': now + timedelta(hours=values['mail_file_send_hours']), 'told': 0,
-        'hold_seconds': values['mail_hold_seconds'],
+        'prepared_utc': now, 'until_utc': now + timedelta(hours=values['mail_file_send_hours'], seconds=hold), 'told': 0,
+        'hold_seconds': hold,
         'files': json.dumps([{'file': d.name, 'name': d.file_name, 'size': int(d.size or 0)} for d in docs]),
         'token_seed': seed, 'token_digest': digest_of(rules.token(service.secret(), seed))})).name
     for position, (people, ours) in enumerate(plan):
@@ -436,7 +481,7 @@ def _make(user, values, address, ident, docs, plan, swaps, request_id):
             'inside': 1 if ours else 0, 'state': mails.OPEN, 'from_address': address}))
         made = [service.make(project=project, for_whom=mail_rules.whom(people), recipient_email=None if ours else people[0],
                              through=mail_rules.THROUGH_MAIL, request_id=request_id, file=file, recipients=people,
-                             mail=(sending, one.name, ours))['link']
+                             mail=(sending, one.name, ours, hold))['link']
                 for file, project in [(_source(doc), doc.project) for doc in docs]
                 + [(file, None) for file in (() if ours else swaps.values())]]
         if swaps and not ours:
@@ -511,7 +556,7 @@ def settle(sending):
             one.state, one.settled_utc = mails.SENT, now
             write(one)
     left = [one.name for one in rows if one.state == mails.SENT]
-    sure = bool(sending.outcome) or mails.too_late(_first(sending), int(sending.hold_seconds), now)
+    sure = sending.outcome == 'not_sent' or mails.too_late(_first(sending), int(sending.hold_seconds), now)
     if left and sure:           # nobody can take it back: its files are kept as long as mail
         ids = {row['file_id'] for row in frappe.get_all(rules.DOCTYPE, filters={'mail_hand_over': ['in', left]}, fields=['file_id'])}
         for name in frappe.get_all(FILE, filters={'file_id': ['in', sorted(ids)], 'sent': 0}, pluck='name'):
@@ -535,8 +580,8 @@ def sending(reference=None):
     until = get_datetime(doc.until_utc)
     answer = {'state': 'ended' if doc.state == mails.ENDED or now > until else 'open',
               'hand_overs': [{'recipients': rules.lines(one.recipients), 'state': mails.STATES[one.state]} for one in settle(doc)],
-              'can_withdraw': mails.held(_first(doc), int(doc.hold_seconds), now), 'until': f'{until:%Y-%m-%dT%H:%M:%SZ}'}
-    frappe.db.commit()      # asked with GET, and Frappe keeps what a GET wrote only when it is told to
+              'can_withdraw': mails.held(_first(doc), int(doc.hold_seconds), now), 'hold_left': mails.left(_first(doc), int(doc.hold_seconds), now),
+              'until': f'{until:%Y-%m-%dT%H:%M:%SZ}'}
     return answer
 
 
@@ -546,7 +591,7 @@ def outcome(reference=None, result=None, missing=None):
     doc = _mine(user, reference)
     if result not in mails.OUTCOMES:
         _refuse('not_found', frappe.DoesNotExistError)
-    if doc.outcome:             # said before; a repeat, or an app that starts again
+    if doc.outcome and (result != 'not_sent' or doc.outcome == 'not_sent'):     # said before; only taking it back may still follow
         return {'code': 'done'}
     rows, now = settle(doc), times.utc_now()
     if result == 'not_sent' and any(one.state in (mails.WAITING, mails.SENT) and mails.too_late(
@@ -580,8 +625,11 @@ def _look(name):
     if not first and doc.state == mails.OPEN:
         return
     states = {one.state for one in settle(doc)}
+    values = service.settings()
+    # Somebody was missed: told soon, also when the mail itself leaves only next week.
+    hold = int(doc.hold_seconds) if states == {mails.SENT} else min(int(doc.hold_seconds), values['mail_hold_seconds'])
     if doc.state == mails.ENDED or doc.told or mails.WAITING in states or now < first + timedelta(
-            seconds=int(doc.hold_seconds), minutes=service.settings()['mail_unfinished_minutes']):
+            seconds=hold, minutes=values['mail_unfinished_minutes']):
         return
     if states == {mails.SENT}:              # all have it; the app has only not said so
         doc.outcome, doc.state = 'sent', mails.ENDED
@@ -635,7 +683,7 @@ def _forget(name):
     """A file that was never sent. Of one from a project only this record goes; the file itself is the project's."""
     with _alone(name):
         doc = frappe.get_doc(FILE, name, for_update=True)
-        if doc.sent:
+        if doc.sent or _on_its_way(doc):
             return
         kept_files.remove(_place(name))
         if doc.source in (mails.UPLOADED, mails.RECEIVED) and doc.path:

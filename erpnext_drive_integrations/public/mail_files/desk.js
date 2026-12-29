@@ -12,8 +12,8 @@
   const CALLS = {
     limits: {get: true, take: {}},
     from_drive: {take: {space_id: word, path: text(4000), request_id: word}},
-    prepare: {take: {files: texts(500, 300), from: text(320), to: people, cc: people, bcc: people, message_id: text(1000), inside_links: texts(500, 300), request_id: word}},
-    sending: {get: true, take: {reference: word}},
+    prepare: {take: {files: texts(500, 300), from: text(320), to: people, cc: people, bcc: people, message_id: text(1000), inside_links: texts(500, 300), hold_for: word, request_id: word}},
+    sending: {take: {reference: word}},
     outcome: {take: {reference: word, result: word, missing: people}},
   };
 
@@ -130,12 +130,14 @@
     return sure(() => erp(csrf, 'finish', {file: begun.file, sha256: digest.hex()}, {signal}), signal);
   }
 
-  async function opened(args) {
-    const inside = text(100)(args.inside), id = inside && /^[A-Za-z0-9_-]{43}$/.test(inside) ? inside : '';
+  async function opened(csrf, args) {
+    const given = text(100)(args.inside), id = given && /^[A-Za-z0-9_-]{43}$/.test(given) ? given : '';
     if (!id && !word(args.file)) throw new Refused('file_not_found');
     let answer;
     try {
-      answer = await fetch(id ? '/received-file?id=' + id : BASE + 'open?file=' + encodeURIComponent(args.file), {cache: 'no-store', credentials: 'same-origin'});
+      /* The id opens the file, so it stands in no address. */
+      answer = await fetch(BASE + (id ? 'received' : 'open?file=' + encodeURIComponent(args.file)), Object.assign({cache: 'no-store', credentials: 'same-origin'},
+        id ? {method: 'POST', body: JSON.stringify({id}), headers: {'Content-Type': 'application/json', 'X-Frappe-CSRF-Token': csrf()}} : {}));
     } catch (_) { throw new Refused(NO_ANSWER); }
     /* Anything but a download is a page or a refusal. */
     if (!answer.ok || !/^attachment/i.test(answer.headers.get('Content-Disposition') || '')) throw new Refused('file_not_found');
@@ -167,7 +169,7 @@
             await turn();
             try { if (stop.signal.aborted) throw new Refused('stopped'); found = await upload(csrf, d.file, stop.signal, (sent, total) => answer({sent, total})); } finally { next(); }
           } finally { clearInterval(beat); }
-        } else if (d.call === 'open') found = await opened(args);
+        } else if (d.call === 'open') found = await opened(csrf, args);
         else {
           const call = Object.hasOwn(CALLS, d.call) ? CALLS[d.call] : null;
           if (!call) throw new Refused('not_available');

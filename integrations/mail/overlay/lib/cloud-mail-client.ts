@@ -6,7 +6,7 @@ import type { Email } from '@/lib/jmap/types';
 import { toast } from '@/stores/toast-store';
 import { DESK } from '@/lib/cloud-session';
 import {
-  asBlobId, CHECKED_HEADER, deskFor, DRAFT_HEADER, draftHeader, fileId, goOn, header, insideId, insideParts, isOurs, Refusal, SENDING_HEADER, sendWithFiles, TEXTS, withFiles,
+  asBlobId, cancelled, CHECKED_HEADER, deskFor, DRAFT_HEADER, draftHeader, fileId, goOn, header, insideId, insideParts, isOurs, Refusal, SENDING_HEADER, sendWithFiles, tell, TEXTS, withFiles,
   type Desk, type Kept, type Limits, type Part, type Road,
 } from '@/lib/cloud-mail-files';
 
@@ -16,15 +16,16 @@ type Method = (this: Loose, ...args: never[]) => unknown;
 type Calls = Parameters<Road['request']>[0];
 
 const METHODS = ['request', 'submissionRequest', 'createDraft', 'sendEmail', 'getEmail', 'getFullEmails', 'getThreadEmails', 'fetchBlob', 'fetchBlobArrayBuffer', 'uploadBlob', 'cancelEmailSubmission',
-  'rescheduleEmailSubmission', 'restoreEmailToDraft', 'getScheduledEmails', 'getMailboxes', 'deleteEmail', 'getAccountId', 'getSubmissionAccountId', 'resolveSubmissionAccountId', 'makeRoomForSubmission', 'destroyEmailSubmissions'];
+  'rescheduleEmailSubmission', 'restoreEmailToDraft', 'getScheduledEmails', 'getMailboxes', 'deleteEmail', 'getAccountId', 'getSubmissionAccountId', 'getSubmissionAccountIds', 'resolveSubmissionAccountId', 'makeRoomForSubmission', 'destroyEmailSubmissions'];
 
 const desk = (): Desk | null => (typeof window !== 'undefined' && window.self !== window.top ? deskFor(window, DESK) : null);
 let known: { at: number; limits: Promise<Limits | null> } | null = null;
 
-/** The limits of a mail's files; null where files are sent as before (switched off, or not inside the Desk). */
+/** The limits of a mail's files; null where the administrators have switched links off. Without the Desk (a window of its own, or the
+ *  webmail's own address) nobody can say so: refused, never "off". */
 export function fileLimits(): Promise<Limits | null> {
   if (!known || Date.now() - known.at > 300000) {
-    const asked = desk()?.call<Limits>('limits') ?? Promise.resolve(null);
+    const asked = desk()?.call<Limits>('limits') ?? Promise.reject<Limits>(new Refusal('no_answer', TEXTS.noDesk));
     const now = known = { at: Date.now(), limits: asked.then((found) => (found?.on ? found : null)) };
     now.limits.catch(() => { if (known === now) known = null; });
   }
@@ -120,7 +121,8 @@ export function install(proto: Loose = JMAPClient.prototype): void {
     if (reference) {
       // Another person's mail on its way (a shared mailbox), or one that somebody may already have: not to be changed.
       const said = await desk()?.call<{ state: string; hand_overs: { state: string }[] }>('sending', { reference }).catch((error) => (error instanceof Refusal && error.code === 'not_found' ? 'other' : null));
-      if (said === 'other' || (said && said.state === 'open' && said.hand_overs.some((one) => one.state === 'waiting' || one.state === 'sent'))) throw new Error(TEXTS.readOnly);
+      if (!said) throw new Error(TEXTS.notNow);      // changed now, it could reach somebody twice
+      if (said === 'other' || (said.state === 'open' && said.hand_overs.some((one) => one.state === 'waiting' || one.state === 'sent'))) throw new Error(TEXTS.readOnly);
     }
     return withFiles(mail as never) as Email;
   });
@@ -147,8 +149,8 @@ export function install(proto: Loose = JMAPClient.prototype): void {
     const limits = parts.length || inText.length ? await needed()
       : await Promise.race([fileLimits().catch(() => null), new Promise<null>((done) => setTimeout(done, 2000, null))]);
     if (!limits) {
-      if (parts.some((p) => fileId(p.blobId))) throw new Error(TEXTS.noDesk);
-      return own.sendEmail.apply(this, withParts(all, 10, parts.filter((p) => !isOurs(p.blobId))));
+      if (parts.some((p) => isOurs(p.blobId))) throw new Error(TEXTS.noDesk);
+      return own.sendEmail.apply(this, args);
     }
     parts = await Promise.all(parts.map(async (part) => {
       if (isOurs(part.blobId)) return part;
@@ -205,22 +207,30 @@ export function install(proto: Loose = JMAPClient.prototype): void {
     const found = (await own.request.call(client, [['Email/get', { accountId: account, ids: [emailId], properties: [`header:${SENDING_HEADER}:asText`] }, '0']])).methodResponses?.[0]?.[1]?.list?.[0];
     return String(found?.[`header:${SENDING_HEADER}:asText`] ?? '').trim();
   };
-  wrap('cancelEmailSubmission', async function (...args: never[]) {
-    const [id, given] = args as unknown as [string, string | undefined], account = given ?? await own.resolveSubmissionAccountId.call(this, id);
-    const { emailId, ids } = await siblings(this, id, account);
+  /** Takes a mail back. Whether the business system knows it: only then may the mail go out anew. */
+  const takeBack = async (client: Loose, id: string, account: string): Promise<boolean> => {
+    const { emailId, ids } = await siblings(client, id, account), reference = emailId ? await referenceOf(client, emailId, account) : '';
+    if (!reference) { for (const one of ids) await own.cancelEmailSubmission.call(client, one, account); return true; }
+    const road = roadOf(client, own);
     // The oldest first: when it has left already, none of the others is touched.
-    for (const one of ids) await own.cancelEmailSubmission.call(this, one, account);
-    const reference = emailId && desk() ? await referenceOf(this, emailId, account) : '';
-    if (reference) await desk()!.call('outcome', { reference, result: 'not_sent' }).catch(() => undefined);
+    for (const one of ids) if (!await cancelled(road, account, one)) throw new Error(TEXTS.left);
+    await own.destroyEmailSubmissions.call(client, ids, account).catch(() => undefined);
+    return !!desk() && tell(road, reference, 'not_sent');
+  };
+  wrap('cancelEmailSubmission', async function (...args: never[]) {
+    const [id, given] = args as unknown as [string, string | undefined];
+    await takeBack(this, id, given ?? await own.resolveSubmissionAccountId.call(this, id));
   });
   wrap('rescheduleEmailSubmission', async function (...args: never[]) {
     const [id, emailId, identityId, until, given] = args as unknown as [string, string, string, string, string | undefined];
     const account = given ?? await own.resolveSubmissionAccountId.call(this, id);
-    if (!desk() || !await referenceOf(this, emailId, account)) return own.rescheduleEmailSubmission.apply(this, args);
+    if (!await referenceOf(this, emailId, account)) return own.rescheduleEmailSubmission.apply(this, args);
+    if (!desk()) throw new Error(TEXTS.later);
     // Its links belong to this sending, so it is sent anew: taken back, a draft again, and out with links of its own.
-    await this.cancelEmailSubmission(id, account);
+    const known = await takeBack(this, id, account);
     const boxes = await own.getMailboxes.call(this, account) as { id: string; role?: string }[], drafts = boxes.find((box) => box.role === 'drafts');
     if (drafts) await own.restoreEmailToDraft.call(this, emailId, drafts.id, undefined, account);
+    if (!known) throw new Error(TEXTS.refused);
     const mail = await this.getEmail(emailId, account) as Email | null;
     if (!mail) throw new Error(TEXTS.refused);
     const people = (list?: { name?: string; email: string }[] | null) => (list ?? []).map((one) => (one.name ? `${JSON.stringify(one.name)} <${one.email}>` : one.email));
@@ -243,31 +253,38 @@ export function install(proto: Loose = JMAPClient.prototype): void {
 async function goOnWithLeft(client: Loose, own: Loose): Promise<void> {
   if (!await fileLimits().catch(() => null)) return;
   await alone(async () => {
-    const account = own.getAccountId.call(client) as string, boxes = await own.getMailboxes.call(client) as { id: string; role?: string; isShared?: boolean }[];
-    const drafts = boxes.find((box) => box.role === 'drafts' && !box.isShared), sent = boxes.find((box) => box.role === 'sent' && !box.isShared);
-    if (!drafts || !sent) return;
-    const names = [`header:${SENDING_HEADER}:asText`, 'id', 'from', 'subject', 'receivedAt'];
-    const answer = await own.request.call(client, [
-      ['Email/query', { accountId: account, filter: { inMailbox: drafts.id }, sort: [{ property: 'receivedAt', isAscending: false }], limit: 200 }, '0'],
-      ['Email/get', { accountId: account, '#ids': { resultOf: '0', name: 'Email/query', path: '/ids' }, properties: names }, '1'],
-    ]);
-    const list = (answer.methodResponses?.find(([name]: [string]) => name === 'Email/get')?.[1]?.list ?? []) as Loose[];
-    for (const mail of list) {
-      const reference = String(mail[names[0]] ?? '').trim();
-      if (!reference || Date.now() - Date.parse(mail.receivedAt) < 15 * 60000) continue;
-      const from = mail.from?.[0]?.email as string;
-      const identities = (await own.request.call(client, [['Identity/get', { accountId: account }, '0']])).methodResponses?.[0]?.[1]?.list as { id: string; email: string }[] | undefined;
-      const identity = identities?.find((one) => one.email.toLowerCase() === from?.toLowerCase());
-      if (!identity) continue;
-      const end = await goOn(roadOf(client, own), { emailId: mail.id, accountId: account, submissions: own.getSubmissionAccountId.call(client, account), reference, from, identityId: identity.id,
-        subject: mail.subject ?? '', sent: { mailboxIds: { [sent.id]: true }, 'keywords/$draft': null } });
-      const written = kept()[reference];      // the person's own draft it was made from
-      if (end === 'none' && written) await own.deleteEmail.call(client, mail.id, account).catch(() => undefined);
-      if (end && end !== 'none') {
-        if (written) await own.deleteEmail.call(client, written, account).catch(() => undefined);
-        if (end.missing.length) toast.warning(TEXTS.missed(end.missing.join(', ')), { message: mail.subject ?? '', duration: 15000 });
-      }
-      if (end) keep((all) => { delete all[reference]; });
-    }
+    // The person's own mailbox and every other one they may send from: a mail begun in a group mailbox is left there.
+    const mine = own.getAccountId.call(client) as string;
+    for (const account of new Set([mine, ...own.getSubmissionAccountIds.call(client) as string[]]))
+      await goOnIn(client, own, account, account === mine).catch(() => undefined);
   }, false);
+}
+
+async function goOnIn(client: Loose, own: Loose, account: string, first: boolean): Promise<void> {
+  const boxes = await own.getMailboxes.call(client, ...(first ? [] : [account])) as { id: string; role?: string }[];
+  const drafts = boxes.find((box) => box.role === 'drafts'), sent = boxes.find((box) => box.role === 'sent');
+  if (!drafts || !sent) return;
+  const names = [`header:${SENDING_HEADER}:asText`, 'id', 'from', 'subject', 'receivedAt'];
+  const answer = await own.request.call(client, [
+    ['Email/query', { accountId: account, filter: { inMailbox: drafts.id }, sort: [{ property: 'receivedAt', isAscending: false }], limit: 200 }, '0'],
+    ['Email/get', { accountId: account, '#ids': { resultOf: '0', name: 'Email/query', path: '/ids' }, properties: names }, '1'],
+  ]);
+  const list = (answer.methodResponses?.find(([name]: [string]) => name === 'Email/get')?.[1]?.list ?? []) as Loose[];
+  for (const mail of list) {
+    const reference = String(mail[names[0]] ?? '').trim();
+    if (!reference || Date.now() - Date.parse(mail.receivedAt) < 15 * 60000) continue;
+    const from = mail.from?.[0]?.email as string;
+    const identities = (await own.request.call(client, [['Identity/get', { accountId: account }, '0']])).methodResponses?.[0]?.[1]?.list as { id: string; email: string }[] | undefined;
+    const identity = identities?.find((one) => one.email.toLowerCase() === from?.toLowerCase());
+    if (!identity) continue;
+    const end = await goOn(roadOf(client, own), { emailId: mail.id, accountId: account, submissions: own.getSubmissionAccountId.call(client, account), reference, from, identityId: identity.id,
+      subject: mail.subject ?? '', sent: { mailboxIds: { [sent.id]: true }, 'keywords/$draft': null } });
+    const written = kept()[reference];      // the person's own draft it was made from
+    if (end === 'none' && written) await own.deleteEmail.call(client, mail.id, account).catch(() => undefined);
+    if (end && end !== 'none') {
+      if (written) await own.deleteEmail.call(client, written, account).catch(() => undefined);
+      if (end.missing.length) toast.warning(TEXTS.missed(end.missing.join(', ')), { message: mail.subject ?? '', duration: 15000 });
+    }
+    if (end) keep((all) => { delete all[reference]; });
+  }
 }

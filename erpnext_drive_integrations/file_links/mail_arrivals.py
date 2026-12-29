@@ -21,7 +21,7 @@ import time
 import frappe
 from frappe.utils import now_datetime
 
-from erpnext_drive_integrations.file_links import (incoming, intake, kept_files, mail_calls, request_rules as asks, rules,
+from erpnext_drive_integrations.file_links import (incoming, intake, kept_files, mail_calls, quiet, request_rules as asks, rules,
                                                    service)
 
 SWITCHES = {'take_files': 'mail_take_files', 'put_links': 'mail_put_links', 'refuse_files': 'mail_refuse_files',
@@ -58,16 +58,19 @@ def _domains():
 # ---------- the filter's calls ----------
 
 @frappe.whitelist(allow_guest=True, methods=['POST'])
+@quiet.call
 def beat():
     return mail_calls.answer(_beat)
 
 
 @frappe.whitelist(allow_guest=True, methods=['POST'])
+@quiet.call
 def part():
     return mail_calls.answer(_part)
 
 
 @frappe.whitelist(allow_guest=True, methods=['POST'])
+@quiet.call
 def finish():
     return mail_calls.answer(_finish)
 

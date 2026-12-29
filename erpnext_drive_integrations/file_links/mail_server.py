@@ -14,11 +14,13 @@ from datetime import timedelta
 import frappe
 from frappe.utils import get_datetime, get_url, now_datetime
 
+from erpnext_drive_integrations.file_links import quiet
 from erpnext_drive_integrations.file_links import (kept_files, mail_calls, mail_rules, mail_sending, mail_sending_rules as mails,
                                                    rules, service, times)
 
 
 @frappe.whitelist(allow_guest=True, methods=['POST'])
+@quiet.call
 def lines():
     """{ok: true, replace: {text: {find, put}, html: {find, put}}, swap: [{find, put}]} or {ok: false, code, retry}. Codes:
     not_available, reference_unknown, recipients_differ, reference_ended, full_copy_refused, busy. For a full copy: {ok: true}."""

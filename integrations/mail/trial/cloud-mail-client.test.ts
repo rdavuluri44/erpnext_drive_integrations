@@ -7,17 +7,17 @@ type Loose = Record<string, any>; // eslint-disable-line @typescript-eslint/no-e
 const ANNA = 'anna@out.example', BEN = 'ben@out.example', OWN = 'us@example.com', DESK = 'https://erp.example.com';
 const LIMITS = { on: true, file_mb: 100, files: 20, recipients: 20, refused_types: [], picture_kb: 300 };
 const PLAN = { blobId: 'cloud-file:f1', name: 'Plan.pdf', type: 'application/pdf', size: 9 };
-let asked: [string, Loose][], sets: Loose[], handed: Loose[], ends: string[], limits: Loose, client: Loose;
+let asked: [string, Loose][], sets: Loose[], handed: Loose[], ends: string[], limits: Loose, client: Loose, said: Loose, refused: Record<string, string>, left: Loose[], from: string[];
 
 beforeEach(async () => {
   vi.resetModules();
-  asked = []; sets = []; handed = []; ends = []; limits = LIMITS;
+  asked = []; sets = []; handed = []; ends = []; limits = LIMITS; said = { state: 'ended', hand_overs: [] }; refused = {}; left = []; from = [];
   // The Desk: another window, which answers what the page sends it.
   const desk = { postMessage: (m: Loose) => {
     asked.push([m.call, m.args]);
-    const answer = ({ limits, sending: { state: 'ended', hand_overs: [] }, outcome: { code: 'done' }, open: new Blob(['the file']), upload: { file: 'f9', name: 'x', size: 3, ready: true, needs_code: false },
+    const answer = ({ limits, sending: said, outcome: { code: 'done' }, open: new Blob(['the file']), upload: { file: 'f9', name: 'x', size: 3, ready: true, needs_code: false },
       prepare: { reference: 'ref', text: 'Plan.pdf (1 KB)', html: '<div data-mail-files="ref"><p>Plan.pdf (1 KB)</p></div>', hand_overs: [{ recipients: [ANNA] }, { recipients: [BEN] }], hold_seconds: 30 } } as Loose)[m.call];
-    queueMicrotask(() => window.dispatchEvent(Object.assign(new MessageEvent('message', { origin: DESK, data: { source: 'cloud-desk', type: 'mail-files', id: m.id, ok: true, answer } }), {})));
+    queueMicrotask(() => window.dispatchEvent(Object.assign(new MessageEvent('message', { origin: DESK, data: { source: 'cloud-desk', type: 'mail-files', id: m.id, ...(refused[m.call] ? { ok: false, code: refused[m.call], message: '' } : { ok: true, answer }) } }), {})));
   } };
   vi.stubGlobal('parent', desk); vi.stubGlobal('top', desk);
   const heard = window.addEventListener.bind(window);
@@ -42,13 +42,13 @@ beforeEach(async () => {
         return [name, { updated: Object.fromEntries(Object.keys(args.update ?? {}).map((k) => [k, null])), destroyed: args.destroy }, id];
       }
       if (name === 'EmailSubmission/set') {
-        if (args.create) { handed.push(...Object.values(args.create) as Loose[]); return [name, { created: { 1: { id: `s${handed.length}`, sendAt: '2026-12-29T10:00:00Z' } } }, id]; }
+        if (args.create) { from.push(args.accountId); handed.push(...Object.values(args.create) as Loose[]); return [name, { created: { 1: { id: `s${handed.length}`, sendAt: '2026-12-29T10:00:00Z' } } }, id]; }
         ends.push(...Object.keys(args.update ?? {}).map((k) => `cancel ${k}`), ...(args.destroy ?? []).map((k: string) => `drop ${k}`));
         return [name, { updated: Object.fromEntries(Object.keys(args.update ?? {}).map((k) => [k, null])), destroyed: args.destroy }, id];
       }
       if (name === 'EmailSubmission/get') return [name, { list: [{ id: 's1', emailId: 'm1', undoStatus: 'pending', deliveryStatus: {} }] }, id];
       if (name === 'EmailSubmission/query') return [name, { ids: ['s1', 's2'] }, id];
-      if (name === 'Email/get') return [name, { list: [{ id: 'm1', 'header:X-Cloud-Files:asText': 'ref' }] }, id];
+      if (name === 'Email/get') return [name, { list: args.accountId === 'g' && left.length ? left : [{ id: 'm1', keywords: { $draft: true }, headers: [{ name: 'X-Cloud-Files', value: 'ref' }], 'header:X-Cloud-Files:asText': 'ref' }] }, id];
       return [name, { list: [], ids: [] }, id];
     });
     return new Response(JSON.stringify({ methodResponses, sessionState: 's' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
@@ -124,4 +124,55 @@ it('takes a mail back from everybody', async () => {
   await client.cancelEmailSubmission('s1', 'a');
   expect(ends.filter((one) => one.startsWith('cancel'))).toEqual(['cancel s1', 'cancel s2']);
   expect(asked.filter(([call]) => call === 'outcome').map(([, args]) => args.result)).toEqual(['not_sent']);
+});
+
+it('sends no file at all without the Desk, and none while the Desk is silent: neither whole nor as a link', async () => {
+  const old = { blobId: 'real', name: 'old.pdf', type: 'application/pdf', size: 3 };      // forwarded, or in a draft of before
+  vi.stubGlobal('top', window.self);         // a window of its own
+  await expect(send([old])).rejects.toThrow('This file cannot be attached now');
+  await expect(send([PLAN])).rejects.toThrow();
+  const { uploadAttachment } = await import('@/lib/cloud-mail-client');
+  await expect(uploadAttachment({ uploadBlob: async () => ({ blobId: 'whole' }) }, new File(['x'], 'a.pdf'))).rejects.toThrow();
+  vi.stubGlobal('top', { postMessage: () => undefined }); vi.stubGlobal('parent', { postMessage: () => undefined });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  const silent = expect(send([old])).rejects.toThrow('This file cannot be attached now');
+  await vi.advanceTimersByTimeAsync(31000); await silent;
+  vi.useRealTimers();
+  expect([sets, handed]).toEqual([[], []]);
+});
+
+it('offers no window of its own', async () => {
+  const { composerPopoutsAvailable, popoutsAvailable } = await import('@/lib/popout/support');
+  expect([composerPopoutsAvailable(), popoutsAvailable()]).toEqual([false, false]);
+});
+
+it('drops no file silently while files in mails are switched off', async () => {
+  limits = { on: false };
+  await expect(send([{ ...PLAN, blobId: 'cloud-inside:' + 'q'.repeat(43) }])).rejects.toThrow();
+  expect(handed).toEqual([]);
+});
+
+it('opens a mail on its way only when the business system says that nobody has it', async () => {
+  refused = { sending: 'no_answer' };
+  await expect(client.getEmail('m1')).rejects.toThrow('This mail cannot be opened now');
+  refused = {}; said = { state: 'open', hand_overs: [{ recipients: [ANNA], state: 'sent' }] };
+  await expect(client.getEmail('m1')).rejects.toThrow('Read only.');
+  said = { state: 'open', hand_overs: [{ recipients: [ANNA], state: 'not_sent' }] };
+  expect((await client.getEmail('m1')).id).toBe('m1');
+});
+
+it('finishes a mail that was begun in a group mailbox', async () => {
+  const may = { accountCapabilities: { 'urn:ietf:params:jmap:submission': {} } };
+  client.session = { primaryAccounts: { 'urn:ietf:params:jmap:submission': 'a' }, accounts: { a: may, g: may } };
+  left = [{ id: 'm7', from: [{ email: OWN }], subject: 'S', receivedAt: '2026-12-01T10:00:00Z', 'header:X-Cloud-Files:asText': 'ref' }];
+  said = { state: 'open', hold_left: 20, hand_overs: [{ recipients: [ANNA], state: 'sent' }, { recipients: [BEN], state: 'open' }] };
+  await client.cloudGoOn();
+  expect([from, handed.map((one) => one.envelope.rcptTo[0].email), handed.map((one) => one.envelope.mailFrom.parameters.HOLDFOR)]).toEqual([['g'], [BEN], ['20']]);
+  expect(ends).toContain('update m7');
+});
+
+it('does not send a mail anew at another time when the business system says that it has left', async () => {
+  refused = { outcome: 'already_sent' };
+  await expect(client.rescheduleEmailSubmission('s1', 'm1', 'i', '2027-01-05T10:00:00Z', 'a')).rejects.toThrow('It is in your drafts');
+  expect(handed).toEqual([]);
 });

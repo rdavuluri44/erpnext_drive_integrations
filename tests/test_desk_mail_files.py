@@ -71,6 +71,7 @@ const json = (body, ok = true) => ({ ok, json: async () => body, headers: new He
   assert.deepEqual({ ...p.got[0][0], files: [...p.got[0][0].files] }, { source: 'cloud-desk', type: 'mail-files', id: 'q1', ok: false, code: 'file_not_found', message: 'A file is no longer there.', files: ['f1'] });
   const broken = page(() => ({ ok: false, json: async () => { throw Error('html'); } }));
   await broken.say({ call: 'sending', args: { reference: 'r' } });
+  assert.deepEqual([broken.asked[0][1].method, /\?/.test(broken.asked[0][0])], ['POST', false], 'nor does the reference');
   assert.deepEqual([broken.got[0][0].code, broken.got[0][0].message, broken.asked.length], ['no_answer', '', 1]);
 }
 { // a file comes over whole: one piece is lost on the way, and of one only the answer
@@ -102,10 +103,14 @@ const json = (body, ok = true) => ({ ok, json: async () => body, headers: new He
   assert.equal(p.got.at(-1)[0].code, 'stopped');
 }
 { // a file is only what comes as a download
-  const p = page((url) => ({ ok: true, headers: new Headers(url.startsWith('/received-file') ? {} : { 'Content-Disposition': 'attachment; filename="a"' }), blob: async () => new Blob(['x']) }));
+  const id = 'q'.repeat(43), file = { ok: true, headers: new Headers({ 'Content-Disposition': 'attachment; filename="a"' }), blob: async () => new Blob(['x']) };
+  const p = page((url) => (url.endsWith('.received') ? { ...json({ message: { ok: false, code: 'link_ended' } }, false), headers: new Headers() } : file));
   await p.say({ call: 'open', args: { file: 'f1' } }); assert.equal(await p.got[0][0].answer.text(), 'x');
-  await p.say({ call: 'open', args: { inside: 'q'.repeat(43) } }); assert.equal(p.got[1][0].code, 'file_not_found');
+  await p.say({ call: 'open', args: { inside: id } }); assert.equal(p.got[1][0].code, 'file_not_found');
   await p.say({ call: 'open', args: { inside: '../../evil' } }); assert.equal(p.asked.length, 2);
+  const q = page(() => file);
+  await q.say({ call: 'open', args: { inside: id } }); assert.equal(await q.got[0][0].answer.text(), 'x');
+  for (const [url, init] of q.asked) { assert.ok(!url.includes(id), 'the id opens the file: it stands in no address'); assert.deepEqual([init.method, JSON.parse(init.body)], ['POST', { id }]); }
 }
 
 /** The Files chooser with a Mail window that answers as told. */
