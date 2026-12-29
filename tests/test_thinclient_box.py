@@ -270,6 +270,26 @@ class WebCtlBox(unittest.TestCase):
         self.ctl.tick()
         self.assertEqual(self.window.front, 'desk')
 
+    def test_a_box_that_stays_open_comes_forward_in_the_quiet_time(self):
+        self.ctl.show()
+        for _ in range(tcbox.RAISES_MAX):
+            self.box({'open': True, 'kind': 'leave'})
+            self.box({'open': False})
+        self.assertEqual(self.box({'open': True, 'kind': 'leave'}), {'raised': False})   # noted only, at first
+        self.clock.now += tcbox.STAYS_SECONDS - 1
+        self.ctl.tick()
+        self.assertEqual(self.window.front, 'web')
+        self.clock.now += 1
+        self.ctl.tick()                                                 # still open: it comes forward
+        self.assertEqual(self.window.front, 'desk')
+
+    def test_leave_keeps_the_keys_off_longer(self):
+        self.ctl.show()
+        self.box({'open': True, 'kind': 'leave'})
+        self.assertEqual(self.window.boxed, [tcbox.LEAVE_KEYS_OFF_SECONDS])
+        self.assertGreater(tcbox.LEAVE_KEYS_OFF_SECONDS, tcbox.KEYS_OFF_SECONDS)
+        self.assertEqual(tcbox.keys_off_seconds('alert'), tcbox.KEYS_OFF_SECONDS)
+
     def test_ctrl_backtick_and_alt_space_always_hide_the_web_window_while_a_box_is_open(self):
         self.ctl.show()
         self.ctl.desk_over = True                                       # the Desk does its popups over the Web window
@@ -431,9 +451,19 @@ const IS_TRUSTED = Object.getOwnPropertyDescriptor({get isTrusted() {
   if (!real.has(this)) throw new TypeError('Illegal invocation');
   return byBrowser.has(this);
 }}, 'isTrusted').get;
-class EventTarget {
-  addEventListener(type, fn) { if (!this.l) this.l = {}; (this.l[type] = this.l[type] || []).push(fn); }
-  dispatchEvent(e) { for (const fn of ((this.l || {})[e.type] || []).slice()) fn.call(this, e); return !e.defaultPrevented; }
+class EventTarget {                                    // at the target: capture listeners first, each in its order
+  addEventListener(type, fn, capture) {
+    if (!this.l) this.l = {};
+    (this.l[type] = this.l[type] || []).push({fn, capture: capture === true || !!(capture && capture.capture)});
+  }
+  dispatchEvent(e) {
+    const all = ((this.l || {})[e.type] || []).slice();
+    for (const one of all.filter((x) => x.capture).concat(all.filter((x) => !x.capture))) {
+      if (e.stopped) break;
+      one.fn.call(this, e);
+    }
+    return !e.defaultPrevented;
+  }
 }
 class Event {
   constructor(type, init) {
@@ -441,6 +471,7 @@ class Event {
     Object.defineProperty(this, 'isTrusted', {get: IS_TRUSTED, enumerable: true, configurable: false});
   }
   preventDefault() { if (this.cancelable) this.dp = true; }
+  stopImmediatePropagation() { this.stopped = true; }
   get defaultPrevented() { return this.dp; }
 }
 class CustomEvent extends Event {
@@ -464,13 +495,14 @@ function page(source, touched) {
     el.remove = () => { if (el.parent) { el.parent.children.splice(el.parent.children.indexOf(el), 1); el.parent = null; } };
     return el;
   }};
+  const warned = [];
   vm.runInContext(source, vm.createContext({window, document, navigator: {userActivation: new UserActivation(touched)},
-    Event, CustomEvent, EventTarget, BeforeUnloadEvent, setTimeout}));
+    Event, CustomEvent, EventTarget, BeforeUnloadEvent, setTimeout, console: {warn: (...a) => warned.push(a.join(' '))}}));
   const marks = [];
   const link = root.children[0];
   link.addEventListener('thinclient-box', (e) => marks.push(JSON.parse(e.detail)));
   link.remove();                                       // box.js took it
-  return {window, marks};
+  return {window, marks, warned};
 }
 function leaving(p) {                                  // the browser's own "beforeunload", the page's form unsaved
   const e = new BeforeUnloadEvent('beforeunload', {cancelable: true});
@@ -479,9 +511,14 @@ function leaving(p) {                                  // the browser's own "bef
   return e;
 }
 const source = fs.readFileSync(process.argv[2], 'utf8');
-const prototypeOnly = source.replace(/const trustedGet = \(\(\) => \{[\s\S]*?\n  \}\)\(\);/,
-  "const trustedGet = (Object.getOwnPropertyDescriptor(Event.prototype, 'isTrusted') || {}).get || null;");
-const out = {replaced: prototypeOnly !== source};
+const GETTER = /const trustedGet = \(\(\) => \{[\s\S]*?\n  \}\)\(\);/;
+const FALLBACK = /if \(!trustedGet\) \{[\s\S]*?return true;\n    \}/;
+// the code of 28 December 2026: the getter looked for on Event.prototype only, and nothing counted without it
+const prototypeOnly = source.replace(GETTER,
+  "const trustedGet = (Object.getOwnPropertyDescriptor(Event.prototype, 'isTrusted') || {}).get || null;")
+  .replace(FALLBACK, 'if (!trustedGet) return false;');
+const noGetter = source.replace(GETTER, 'const trustedGet = null;');
+const out = {replaced: GETTER.test(source) && FALLBACK.test(source)};
 const unsaved = (p) => p.window.addEventListener('beforeunload', (e) => e.preventDefault());
 
 const first = page(source, true); unsaved(first); leaving(first); out.leave = first.marks.slice();
@@ -493,7 +530,8 @@ p = page(source, true); unsaved(p);
 p.window.dispatchEvent(new Event('beforeunload', {cancelable: true}));
 p.window.dispatchEvent(new CustomEvent('beforeunload', {cancelable: true}));
 out.madeByPage = p.marks;
-const ours = p.window.l.beforeunload[0];               // box-main.js's listener, the first of all
+const ours = p.window.l.beforeunload[0].fn;            // box-main.js's listener, the first of all
+out.oursCaptures = p.window.l.beforeunload[0].capture;
 const sample = new BeforeUnloadEvent('beforeunload', {cancelable: true}); byBrowser.add(sample); sample.preventDefault();
 out.forged = {};
 for (const [name, thing] of [['plain', {type: 'beforeunload', isTrusted: true, defaultPrevented: true}],
@@ -502,7 +540,14 @@ for (const [name, thing] of [['plain', {type: 'beforeunload', isTrusted: true, d
                              ['custom', new CustomEvent('beforeunload', {cancelable: true})]]) {
   try { ours(thing); out.forged[name] = p.marks.length; } catch (err) { out.forged[name] = 'threw ' + err.message; }
 }
-setTimeout(() => { out.leaveLater = first.marks.slice(0, 1).concat(first.marks.slice(3)); out.forgedLater = p.marks.length;
+const forgedPage = p;
+p = page(source, true);                                // the page's own capture listener stops the others
+p.window.addEventListener('beforeunload', (e) => { e.stopImmediatePropagation(); e.preventDefault(); }, true);
+leaving(p); out.stopped = p.marks.slice();
+const lost = page(noGetter, true); unsaved(lost); leaving(lost);
+lost.window.dispatchEvent(new Event('beforeunload', {cancelable: true}));
+out.noGetter = lost.marks.slice(); out.noGetterWarned = lost.warned.length;
+setTimeout(() => { out.leaveLater = first.marks.slice(0, 1).concat(first.marks.slice(3)); out.forgedLater = forgedPage.marks.length;
   console.log(JSON.stringify(out)); }, 20);
 '''
 
@@ -537,6 +582,14 @@ class LeaveInBrowser(unittest.TestCase):
     def test_a_prototype_lookup_misses_it(self):
         self.assertTrue(self.out['replaced'])
         self.assertEqual(self.out['prototypeOnly'], [])     # the mistake of 28 December 2026, caught by this browser
+
+    def test_without_the_getter_every_beforeunload_counts_and_it_is_said_once(self):
+        self.assertEqual(self.out['noGetter'], [{'open': True, 'kind': 'leave'}, {'open': True, 'kind': 'leave'}])
+        self.assertEqual(self.out['noGetterWarned'], 1)
+
+    def test_a_capture_listener_of_the_page_does_not_silence_it(self):
+        self.assertTrue(self.out['oursCaptures'])
+        self.assertEqual(self.out['stopped'], [{'open': True, 'kind': 'leave'}])
 
     def test_an_event_made_by_the_page_marks_nothing(self):
         self.assertEqual(self.out['madeByPage'], [])

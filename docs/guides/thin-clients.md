@@ -1687,10 +1687,15 @@ while the Web window is in front:
 - `thinclient-web-ctl` (`box`, and again at every round of `tick`) decides; Ctrl+\` (`switch_to_desk`) and Alt+Space
   or Alt+Home (`desk_word`) hide the Web window whenever a box is open. `tcwindow.Sway.box_front` puts sway in the mode
   `thinclient-box` (sway config: its keys bound to `nop`), sets the timer, moves the Web windows away, and returns to
-  the default mode after `KEYS_OFF_SECONDS`; never while locked. `status` names the open box's kind (for the hang
+  the default mode after `keys_off_seconds(kind)`; never while locked. `status` names the open box's kind (for the hang
   recorder).
-- `tcbox.py`: the kinds, the places (`PLACES`) and the numbers: `KEYS_OFF_SECONDS` 1, `RAISES_MAX` 3 within
-  `RAISES_WINDOW_SECONDS` 60, then `QUIET_SECONDS` 300. Fixed in code (no setting).
+- `tcbox.py`: the kinds, the places (`PLACES`) and the numbers: `KEYS_OFF_SECONDS` 1, `LEAVE_KEYS_OFF_SECONDS` 2.5
+  for "Leave site?" (its Enter leaves the page and what was not saved), `RAISES_MAX` 3 within `RAISES_WINDOW_SECONDS`
+  60, then `QUIET_SECONDS` 300, in which a box still open after `STAYS_SECONDS` 5 comes forward all the same (a page
+  that asks "Leave site?" again after each "Stay" would otherwise keep its box hidden for five minutes). Fixed in code
+  (no setting). Review of 29 December 2026, also: `box-main.js` listens as a capture listener, so a page's own capture
+  listener that calls `stopImmediatePropagation()` does not silence it, and if `isTrusted`'s getter cannot be taken,
+  every `beforeunload` counts (a mark too many costs a raise, a mark missed hides the box).
 - Tests: `tests/test_thinclient_box.py`.
 
 **Not covered.** A box from a sandboxed frame without `allow-modals` is not shown by Chromium; the Desk comes forward

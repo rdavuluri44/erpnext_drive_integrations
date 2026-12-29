@@ -1115,9 +1115,9 @@ class Ctl:
             return False
         if box['support'] or self.mark_locked() or not self.window.desk_in_front():
             why = 'it waits in the Desk (lock, Guest or support)'
-        elif not self.box_raises.may_raise():
+        elif not self.box_raises.may_raise() and self.clock() - box['since'] < tcbox.STAYS_SECONDS:
             why = 'noted only (boxes one after another)'
-        elif not self.window.box_front(tcbox.KEYS_OFF_SECONDS):
+        elif not self.window.box_front(tcbox.keys_off_seconds(box['kind'])):
             why = 'the Desk could not be brought forward'
         else:
             self.box_raises.raised()
