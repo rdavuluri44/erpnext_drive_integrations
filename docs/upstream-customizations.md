@@ -1774,6 +1774,28 @@ Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.
 - **Upgrade:** **re-check** these names. A renamed field is one line an hour in the Error Log, and holidays count as ordinary days.
 - **Tests:** `tests/test_thinclient_sessions.py` (`CompanyHolidays`, with stand-ins).
 
+### HRMS-13 Approval routes on Leave Application, Expense Claim and Shift Request (P118)
+
+- **What and why:** three Frappe Workflows, made switched off by a command, so these requests can be decided in the app (owner, 29 December 2026).
+- **How:** `custom_hr/approval_route_rules.py` (the routes), `custom_hr/approval_routes.py`, `custom_hr/approval_route_hooks.py` (`doc_events` and
+  `extend_doctype_class`).
+- **Relies on, in HRMS:** `leave_approver`, `expense_approver`, `approver`; `status` (Leave Application, Shift Request) and `approval_status` with their values;
+  `on_submit` refusing an undecided one; `PWANotificationsMixin.notify_approver` and `LeaveApplication.notify_leave_approver` as the only messages to the
+  approver; `share_doc_with_approver` sharing to read and submit, and
+  taking the share of the approver before away with the rights of whoever saves (only a System Manager has them on a share, so an HR
+  Manager could not enter another approver; while the route is on we take it away first); Department Approver's tables `leave_approvers`, `expense_approvers`, `shift_request_approver`;
+  `is_paid` on the claim; `total_claimed_amount`, `total_sanctioned_amount` and the lines' `amount`, `sanctioned_amount`, with 0 granted on a rejected claim;
+  `grand_total` as granted and `total_taxes_and_charges` less `total_advance_amount`, and as the amount booked as owed; a tax with a `rate` worked out at every save.
+- **Relies on, in Frappe:** `validate_workflow` checking a step on every save; a workflow state's `update_field` and `update_value`; a condition's safe
+  names; `frappe.share.add_docshare`; saving a Workflow fills the state of older documents by their status (switching on then puts them right).
+- **Workaround (a claim with an advance cannot be rejected):** `ExpenseClaim.calculate_total_amount` sets every granted amount to 0 when the claim is Rejected, and
+  `validate_total_advance_amount` then refuses it ("Total advance amount cannot be greater than total sanctioned amount"). `OneNotice.validate_total_advance_amount`
+  skips that check for a draft with the status Rejected while the route is on. **Upstream:** to be reported to frappe/hrms, not posted yet. **Retire** once HRMS lets it be rejected.
+- **Relies on, for that:** the names `validate_total_advance_amount(precision)`, `round_floats_in`, `set_base_fields_amount`.
+- **Made against:** Frappe v16.63.1, HRMS v16.60.2. Switching off calls HRMS's `share_doc_with_approver` again.
+- **Upgrade:** **re-check** (the "New site" workflow tries every step on a real site). **Quiet** if HRMS renames its two notices: the approver is told twice.
+- **Tests:** `tests/test_approval_routes.py`, `tools/new_site/routes.py`.
+
 ## India Compliance
 
 Made against: v16.11.1 (`6898239`). **Upgrade to v16.11.3 (`fe3a98e`, P188, with the December batch): both entries to re-check on the test site; this line changes to v16.11.3 once they pass.**

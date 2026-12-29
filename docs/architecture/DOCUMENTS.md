@@ -66,6 +66,7 @@ repository; these lines compare only with `main`.
 | [Checking a mobile number](../guides/number-verification.md) | planned, not built | `phone_app/number_check.py` and `phone_app/vendor_check.py` are there |
 | [Sign-in](../guides/sign-in.md) | the key in the phone and the computer sign-in by QR are decided, not built | `AppKey.kt` and `Hybrid.kt` are there; the QR sign-in is off unless a test build switches it on |
 | [The phone app](../guides/phone-app.md) | the computer sign-in by QR is not built | the same |
+| [Leave, expense claims and shift requests](../guides/approval-routes.md) | built, switched on for each site | `custom_hr/approval_routes.py`, `custom_hr/approval_route_rules.py` |
 | [Approvals on the phone](../guides/phone-approvals.md) | planned, not built | `custom_hr/phone_requests.py` and `custom_hr/kill_switch.py` are there |
 | [Roles and access](../guides/roles-and-access.md) | the roles of P155 and P159 are not on `main` yet | they are in `custom_hr/access.py` and `custom_hr/teams.py` |
 | [Inviting and onboarding](../guides/invite-and-onboard.md) | onboarding in the phone app is decided, not built | `phone_app/signup.py` is there |

@@ -59,7 +59,7 @@ def _mark(user, doctype, name):
     return rules.mark(get_encryption_key(), user, doctype, name)
 
 
-def notify(users, kind, doctype, name, reason=None, state=None, site=None, deadline=None, text=None):
+def notify(users, kind, doctype, name, reason=None, state=None, site=None, deadline=None, text=None, own_too=False):
     """Tell these people about one thing, once each.
 
     kind: `decide` (it waits for the person's decision), `work` (work given to the person, or overdue) or `inform`
@@ -67,9 +67,10 @@ def notify(users, kind, doctype, name, reason=None, state=None, site=None, deadl
     work `given`, `overdue`). state: the state the thing is in now; a decision is closed
     when the thing leaves it, and two notices about the same thing are told apart by it. text: for `inform` only,
     the sentence the person reads in the Inbox, kept on the record as `subject`; a decision or work never carries
-    a text. The person whose action caused the message gets none. Returns the names of the records made."""
+    a text. The person whose action caused the message gets none, unless `own_too` (an HR Manager who enters their own
+    name as approver: without a record the phone would not list it). Returns the names of the records made."""
     now, made, waits, homes = frappe.utils.now_datetime(), [], rules.waits(kind), []
-    for user in sorted({u for u in users if u and u not in ('Guest', 'Administrator', frappe.session.user)}):
+    for user in sorted({u for u in users if u and u not in ('Guest', 'Administrator') and (own_too or u != frappe.session.user)}):
         key = rules.record_key(kind, doctype, name, user)
         again = {'open_key': key} if waits else {'record_key': key, 'state': state or ''}
         if frappe.db.exists(RECORD, again):

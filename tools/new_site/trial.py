@@ -249,6 +249,10 @@ def over_the_web(stamp):
     import makers
     makers.tried(first, check, in_the_site)
 
+    print('Approval routes for leave, expense claims and shift requests')
+    import routes
+    routes.tried(check, in_the_site)
+
     print('Files in a mail, with several calls at the same moment')
     import mail_links
     mail_links.tried(check, in_the_site)

@@ -127,6 +127,17 @@ for _joined, _rules in ((permission_query_conditions, _personal.joined_query_con
     for _doctype, _rule in _rules.items():
         _joined[_doctype] = _values(_joined.get(_doctype, [])) + [_rule]
 
+# P118: the approval routes of leave, expense claims and shift requests, whatever features are switched off; each does nothing
+# while its route is off.
+from erpnext_drive_integrations.custom_hr import approval_route_hooks as _routes  # noqa: E402
+for _doctype, _events in _routes.doc_events.items():
+    for _event, _handler in _events.items():
+        doc_events.setdefault(_doctype, {}).setdefault(_event, []).append(_handler)
+scheduler_events.setdefault("hourly", []).append(_routes.hourly)
+after_migrate.append(_routes.after_migrate)
+for _doctype, _mixin in _routes.extend_doctype_class.items():
+    extend_doctype_class[_doctype] = _values(extend_doctype_class.get(_doctype, [])) + [_mixin]
+
 boot_session = "erpnext_drive_integrations.bootstrap.boot_session"
 # Optional one-time compatibility aliases are supplied privately by the operator.
 # They preserve old callers without keeping extra apps or old identifiers in source.

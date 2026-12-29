@@ -79,7 +79,7 @@ would let them approve their own.
 10. **Amounts and amending from the phone** (P238). The phone shows the amount of every money document type (payments,
     journal entries, purchases, sales, stock entries, expense claims, employee advances). For a money document type
     of your own (a custom petty cash form, for example), add a line in **Notification Service Settings**, "More money
-    document types": `Petty Cash Voucher: total, currency` (the currency field, a link to Currency, may be left out). The approver roles
+    document types": `Petty Cash Voucher: total, currency` (the currency field, a link to Currency, may be left out). A line for Expense Claim is refused: its amount is what people sign for. The approver roles
     must be able to read that field (on the web too): a person who cannot read the amount cannot judge it, and the
     phone does not let them decide. A **mistaken decision is put right** by cancelling the document through its
     workflow and then amending it (the phone's "Amend", or the Desk's): the amended copy is a new draft that goes
@@ -92,6 +92,47 @@ would let them approve their own.
     colleague is refused (`amend_approver`). Keep a **Rejected** state a draft state (document status 0), never a
     submitted one: a move into a submitted state counts as an approval, so the phone refuses it without the amount. Payments
     (Payment Entry, Payment Order, Payroll Entry, Salary Slip, Journal Entry, Payment Request) cannot be listed: payments are amended on the Desk only for now (owner, 16 December 2026).
+
+## The three routes made for you: leave, expense claims, shift requests (P118)
+
+Who: the operator, on the server, with the admin. What they do is in the guide [approval routes](../guides/approval-routes.md). Each command is
+`bench --site <site> execute erpnext_drive_integrations.custom_hr.approval_routes.<command>`.
+
+1. **`make`**: makes the three routes, switched off. Run it again at any time: "there already", "LEFT ALONE, somebody changed it" with the
+   difference, "brought up to date" (a newer release, and nobody changed the old route; an update does this by itself), or "NOT MADE, another route is on" with its name. It changes no
+   route that somebody changed.
+2. **`check`**: numbers only. Put right before switching on:
+   - people without an approver: set the approver in the Employee record or the Department (without one, an HR Manager decides; work from home cannot be asked);
+   - approvers without the role: give the role the line names in the User record (Leave Approver, Expense Approver; for shift requests Employee). Without it a
+     request that names them is not saved;
+   - approvers without a phone key, or whose account is off: they cannot decide; onboard them or name another approver;
+   - HR Managers who see only some employees: a User Permission on Employee holds them to those, so they get and decide nothing
+     of the others; take it off where HR should help (Employee, "Create User Permission");
+   - "to put right": older documents whose state will be set when the route is switched on.
+3. **`switch_on --args '["Leave Application"]'`** prints the same numbers and stops. **`switch_on --args '["Leave Application", "yes"]'`** switches on, puts the
+   older documents right and alerts the approvers of what already waits (then "Expense Claim", "Shift Request", one at a time). Open claims from before are drafts
+   then: their people are told in the Inbox to press "Send for approval". If one document breaks it, the command names it, everything goes back and nobody is alerted.
+4. Try one of each: ask, approve on the phone, look at the computer.
+5. **The way back: `switch_off --args '["Leave Application"]'`.** The documents stay as they are; Frappe HR's own way holds again, and the approver has
+   Frappe HR's own share of each open document, so a shift approver can submit it.
+
+**The alert "The approval steps of ... were changed":** somebody changed the route in the Workflow page, and nothing of that type is decided until it is right. Run `make`: it
+prints the difference. Change it back in the Workflow page; or `switch_off`, delete the Workflow, `make`, `switch_on`. The alert closes by itself. Find out in the
+Workflow's version history who changed it, and why.
+
+**The alert "The approval steps of ... are off":** they were switched on with the command, and then the workflow was switched off, replaced or deleted in the Workflow page.
+Find out who did it, and why. To have them again: switch the other workflow off, `make`, `switch_on`. To leave them off: `switch_off`. The alert closes by itself.
+
+**"The amounts of this claim are out of date":** open the claim on a computer and save it once, then approve it.
+
+**What HR still can do.** The route decides who approves a request. HR can still edit employee records and the departments' lists of approvers, and can reach the same
+result with other documents (a Shift Assignment, attendance, a journal entry with Accounts' rights). Administrator skips the checks: Frappe exempts it. Use it on the server only.
+
+**The alert "An approver cannot see every amount of ...":** a field of the document is on a permission level their role may not read. Let the role read that level (Role
+Permissions Manager), or name another approver. Then close the alert.
+
+**An approver left:** an HR Manager opens the waiting request and names another approver, never themselves: another HR Manager enters that name. The field is not emptied; it always gets another name. **A claim marked "Is Paid":** the tick comes off first, by
+somebody who may write the claim (the person after taking it back, HR, or Accounts where the site gives them that right); the payment is made separately.
 
 ## What is recorded, and where
 

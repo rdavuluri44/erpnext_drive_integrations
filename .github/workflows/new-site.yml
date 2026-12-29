@@ -8,7 +8,7 @@ on:
     paths: &paths ['tools/new_site/**', 'erpnext_drive_integrations/thinclient_sessions/guest_box.py', '.github/workflows/new-site.yml', 'deployment/upstream-lock.json', 'deployment/build-lock.json',
                    'erpnext_drive_integrations/hooks.py', 'erpnext_drive_integrations/**/hooks.py', 'erpnext_drive_integrations/**/setup.py',
                    'erpnext_drive_integrations/bootstrap.py', 'erpnext_drive_integrations/migrate_steps.py', 'erpnext_drive_integrations/settings_fill.py', 'erpnext_drive_integrations/patches.txt', 'erpnext_drive_integrations/admin_record/**',
-                   'erpnext_drive_integrations/custom_hr/**', 'erpnext_drive_integrations/file_links/**', 'erpnext_drive_integrations/outside_access/**', 'tests/test_outside_access.py', 'tests/test_file_cards.py', 'erpnext_drive_integrations/portal/s*.py', 'erpnext_drive_integrations/phone_app/test_reports.py',
+                   'erpnext_drive_integrations/custom_hr/**', 'erpnext_drive_integrations/notifications/**', 'erpnext_drive_integrations/file_links/**', 'erpnext_drive_integrations/outside_access/**', 'tests/test_outside_access.py', 'tests/test_file_cards.py', 'erpnext_drive_integrations/portal/s*.py', 'erpnext_drive_integrations/phone_app/test_reports.py',
                    'erpnext_drive_integrations/**/doctype/*settings/**', 'erpnext_drive_integrations/www/signed_out.py']
   pull_request:
     paths: *paths
@@ -20,7 +20,7 @@ concurrency:
 jobs:
   site:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

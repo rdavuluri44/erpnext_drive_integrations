@@ -150,7 +150,7 @@ APPS = {'Buying': 'erpnext', 'Accounts': 'erpnext', 'HR': 'hrms', 'Selling': 'er
 
 # The fake's field types by name (a field not named here is Data); computed Currency fields are read-only.
 CURRENCY_FIELDS = {'grand_total', 'base_grand_total', 'paid_amount', 'total_debit', 'total_amount',
-                   'total_claimed_amount', 'advance_amount', 'incentive_amount', 'total_costing_amount',
+                   'total_claimed_amount', 'total_sanctioned_amount', 'total_taxes_and_charges', 'total_advance_amount', 'advance_amount', 'incentive_amount', 'total_costing_amount',
                    'total_billing_amount', 'encashment_amount', 'amount'}
 READ_ONLY_FIELDS = {'total_costing_amount', 'total_billing_amount', 'encashment_amount', 'base_grand_total'}
 OPTIONS = {'grand_total': 'currency', 'base_grand_total': 'Company:company:default_currency', 'amount': 'paid_currency',
@@ -224,7 +224,8 @@ class Site:
                          company='C1', party_type='Employee', party='EMP-E'),
                      ('Expense Claim', 'EXP-1'): Doc(
                          doctype='Expense Claim', name='EXP-1', owner='hr@x', modified=T0, modified_by='hr@x',
-                         docstatus=0, workflow_state='Pending', total_claimed_amount='980.4', company='C1',
+                         docstatus=0, workflow_state='Pending', total_claimed_amount='980.4',
+                         total_sanctioned_amount='980.4', total_taxes_and_charges=0, total_advance_amount=0, grand_total='980.4', company='C1',
                          employee='EMP-E')}
         self.employees = {'EMP-PM': 'pm@x', 'EMP-E': 'emp@x'}
         self.readable = {(u, n) for u in ('pm@x', 'cfo@x', 'emp@x')
@@ -757,6 +758,111 @@ class Deciding(unittest.TestCase):
             decide()
         self.assertEqual((str(caught.exception), code()), ('Budget exceeded for this cost centre.', 'refused'))
         self.assertEqual(site.applied, [])
+
+    def test_a_claim_says_what_was_claimed_and_what_is_granted_and_what_is_booked_is_signed(self):
+        site = Site()
+        claim = site.docs[('Expense Claim', 'EXP-1')]
+        claim.update(total_sanctioned_amount='600', grand_total='600')
+        seen = api.approval('Expense Claim', 'EXP-1')
+        self.assertEqual(seen['amount'], '600.00', 'the amount somebody signs is the one an approval books')
+        self.assertEqual([(each['label'], each['value'], each['currency']) for each in seen['facts']],
+                         [('Claimed', '980.40', seen['currency']), ('Granted', '600.00', seen['currency'])])
+        # Lowered after the facts were read: refused, and read again.
+        claim.update(total_sanctioned_amount='450', grand_total='450', modified=T0 + datetime.timedelta(minutes=5))
+        with self.assertRaises(fake.TimestampMismatchError):
+            decide('EXP-1', doctype='Expense Claim', version=seen['version'])
+        self.assertEqual((code(), site.applied), ('changed', []))
+        again = api.approval('Expense Claim', 'EXP-1')
+        self.assertEqual((again['amount'], again['facts'][1]['value']), ('450.00', '450.00'))
+        claim.update(approval_status='Rejected', total_sanctioned_amount='0', grand_total='0')
+        self.assertEqual(api.approval('Expense Claim', 'EXP-1')['amount'], '980.40', 'Frappe HR grants 0 on a rejected claim')
+        self.assertNotIn('facts', api.approval('Purchase Order', 'PO-1'))
+
+    def test_taxes_an_advance_and_what_is_to_be_paid_are_read_before_a_claim_is_signed(self):
+        site = Site()
+        claim = site.docs[('Expense Claim', 'EXP-1')]
+        said = lambda: (lambda seen: (seen['amount'], [(each['label'], each['value']) for each in seen['facts']]))(api.approval('Expense Claim', 'EXP-1'))  # noqa: E731
+        paper = lambda: {each['label']: each['value'] for each in api.approval_document('Expense Claim', 'EXP-1')['fields'] if each['type'] == 'Currency'}  # noqa: E731
+        reads = unittest.mock.patch.object(Doc, 'apply_fieldlevel_read_permissions', lambda self: None, create=True)
+        reads.start()
+        self.addCleanup(reads.stop)
+        both = [('Claimed', '980.40'), ('Granted', '980.40')]
+        self.assertEqual(said(), ('980.40', both), 'nothing more is said where there is nothing more')
+        self.assertEqual(paper(), {**dict(both), 'To be paid': '980.40'})
+        claim.update(total_taxes_and_charges='5000', grand_total='5980.4')
+        more = [('Taxes', '5000.00'), ('To be paid', '5980.40')]
+        self.assertEqual(said(), ('5980.40', both + more), 'the amount somebody signs is the one to be paid')
+        self.assertEqual(paper(), dict(both + more))
+        claim.update(total_taxes_and_charges='0', total_advance_amount='200', grand_total='780.4')
+        more = [('From advance', '200.00'), ('To be paid', '780.40')]
+        self.assertEqual((said(), paper()), (('780.40', both + more), dict(both + more)))
+        # The advance covers all of it: what is booked is signed, and nothing is left to be paid.
+        claim.update(total_advance_amount='980.4', grand_total='0')
+        more = [('From advance', '980.40'), ('To be paid', '0.00')]
+        self.assertEqual((said(), paper()), (('980.40', both + more), dict(both + more)))
+        with unittest.mock.patch.object(Doc, 'hidden', {'grand_total'}):
+            self.assertNotIn('Approve', api.approval('Expense Claim', 'EXP-1')['actions'], 'what is to be paid is not shown')
+            claim.update(total_advance_amount='200', grand_total='780.4')
+            self.assertIsNone(api.approval('Expense Claim', 'EXP-1')['amount'], 'never another amount in its place')
+
+    def test_a_rejected_claim_shows_only_what_was_claimed(self):
+        claim = Site().docs[('Expense Claim', 'EXP-1')]
+        claim.update(approval_status='Rejected', total_sanctioned_amount='0', total_taxes_and_charges='50', total_advance_amount='200', grand_total='-150')
+        seen = api.approval('Expense Claim', 'EXP-1')
+        self.assertEqual((seen['amount'], [(each['label'], each['value']) for each in seen['facts']]), ('980.40', [('Claimed', '980.40')]))
+        with unittest.mock.patch.object(Doc, 'apply_fieldlevel_read_permissions', lambda self: None, create=True):
+            paper = api.approval_document('Expense Claim', 'EXP-1')
+        self.assertEqual([each['label'] for each in paper['fields'] if each['type'] == 'Currency'], ['Claimed'])
+
+    def test_who_is_not_shown_an_amount_cannot_sign_for_it(self):
+        told = []
+        cache = types.SimpleNamespace(get_value=lambda key: key in [each[0] for each in told], set_value=lambda key, value, expires_in_sec: told[-1].insert(0, key))
+        with unittest.mock.patch.object(fake, 'cache', cache, create=True), \
+                unittest.mock.patch.object(fake, 'enqueue', lambda path, **k: told.append([k['doctype'], k['enqueue_after_commit']]), create=True), \
+                unittest.mock.patch.object(Doc, 'hidden', set()):
+            for hidden, extra, name, doctype in (({'total_sanctioned_amount'}, {}, 'EXP-1', 'Expense Claim'), ({'grand_total'}, {}, 'EXP-1', 'Expense Claim'),
+                                                 ({'total_taxes_and_charges'}, {'total_taxes_and_charges': '50', 'grand_total': '1030.4'}, 'EXP-1', 'Expense Claim'),
+                                                 ({'grand_total'}, {}, 'PO-1', 'Purchase Order'), ({'currency'}, {}, 'PO-1', 'Purchase Order')):
+                site = Site()   # nothing is hidden after this
+                site.docs[(doctype, name)].update(extra)
+                self.assertIn('Approve', api.approval(doctype, name)['actions'], hidden)
+                before, after = Doc(site.docs[(doctype, name)]), Doc(site.docs[(doctype, name)], workflow_state='Approved', docstatus=1)
+                if doctype == 'Purchase Order':
+                    after.update(workflow_state='Checked', docstatus=0)
+                after['_before'] = before
+                approvals.refuse_unsigned(after)   # shown: the computer goes on as before
+                Doc.hidden = hidden
+                self.assertNotIn('Approve', api.approval(doctype, name)['actions'], hidden)
+                if doctype == 'Purchase Order':
+                    self.assertIn('Reject', api.approval(doctype, name)['actions'], 'a reject signs for no amount')
+                with self.assertRaisesRegex(fake.PermissionError, 'cannot see every amount'):
+                    decide(name, doctype=doctype)
+                self.assertEqual((code(), site.applied), ('amount_missing', []))
+                with self.assertRaisesRegex(fake.PermissionError, 'cannot see every amount'):
+                    approvals.refuse_unsigned(after)
+            Doc.hidden = {'total_taxes_and_charges'}
+            Site.current.docs[('Expense Claim', 'EXP-1')].update(total_taxes_and_charges='0', grand_total='980.4')
+            Doc.hidden = {'total_taxes_and_charges'}
+            self.assertIn('Approve', api.approval('Expense Claim', 'EXP-1')['actions'], 'a tax of 0 is not sent, so nothing is missing')
+        self.assertEqual(told, [['approval_unread:Expense Claim', 'Expense Claim', False], ['approval_unread:Purchase Order', 'Purchase Order', False]],
+                         'the administrators, once a day for each type, apart from the refused request')
+
+    def test_no_line_of_the_admin_changes_the_amount_a_claim_is_signed_for(self):
+        site = Site()
+        site.docs[('Expense Claim', 'EXP-1')].update(grand_total='1200', total_taxes_and_charges='219.6')
+        site.settings['approval_amounts'] = 'Expense Claim: total_sanctioned_amount, currency\nGate Pass: -'   # stored before the check
+        self.assertEqual(api.approval('Expense Claim', 'EXP-1')['amount'], '1200.00')
+        self.assertIn('Gate Pass', approvals.amount_table(), 'the other lines count')
+        self.assertEqual(rules.fixed_lines('expense claim: total_claimed_amount\nLeave Encashment: encashment_amount'), ['Expense Claim'])
+        self.assertEqual(rules.fixed_lines('Expense Claim: grand_total, currency'), [], 'the same as ours changes nothing')
+        with self.assertRaises(fake.ValidationError):
+            approvals.check_settings(Row(approval_amounts='Expense Claim: total_claimed_amount, currency'))
+
+    def test_the_words_of_both_amounts_on_a_claims_lines(self):
+        words = [approvals._column(Row(fieldname=name, label='Theirs', fieldtype='Currency'), 'Expense Claim Detail')['label']
+                 for name in ('amount', 'sanctioned_amount', 'base_amount')]
+        self.assertEqual(words, ['Claimed', 'Granted', 'Theirs'])
+        self.assertEqual(approvals._column(Row(fieldname='amount', label='Amount'), 'Purchase Order Item')['label'], 'Amount')
 
     def test_a_save_that_lost_the_race_inside_erpnext_is_changed(self):
         Site()

@@ -89,6 +89,7 @@ a page there and a guide disagree, the guide holds.
 | Guide | Covers |
 |:--|:--|
 | [Files and links](files-and-links.md) | Drive as the one home, and links that expire (P181, P182) |
+| [Leave, expense claims and shift requests](approval-routes.md) | Who approves, what the approver may change, the alert, switching the three routes on and off (P118) |
 | [Approvals on the phone](phone-approvals.md) | Push from the computer and the kill switch (P183) |
 | [Site entry and exit times](fence-times.md) | The key phone notes only entering and leaving the person's own site during the shift, as evidence for a missed check-in the approver decides; [its texts](fence-times-texts.md) (P288) |
 | [HR acting for someone](hr-writes.md) | HR's leave, leave days, days and contact changes for other people; the second approver; [its texts](hr-writes-texts.md) (#383, P282) |

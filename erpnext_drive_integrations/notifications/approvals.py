@@ -145,16 +145,76 @@ def raised_for_someone(doc, user):
             and _employee_user(doc.get('employee')) != user)
 
 
-def _actions(doc, user):
-    """The workflow's actions this person may take now, in the workflow's order; none on their own document."""
+def _actions(doc, user, read=None):
+    """The workflow's actions this person may take now, in the workflow's order; none on their own document. An action towards
+    the approval is left out when they are not shown every amount they would sign for (`_unsigned`); a reject stays. `read`: `_amount`'s answer,
+    when the caller has it."""
     if _own(doc, user):
         return []
-    actions = []
+    moves = {}
     for transition in _my_transitions(doc):
-        action = transition.get('action')
-        if action and action not in actions:
-            actions.append(action)
-    return actions
+        if transition.get('action'):
+            moves.setdefault(transition.get('action'), []).append(transition)
+    forward = [action for action in moves if _forward(doc, moves[action])]
+    problem = _unsigned(doc, read) if forward else None
+    if problem and problem[1]:
+        _tell_unread(doc.doctype)
+    return [action for action in moves if not (problem and action in forward)]
+
+
+def _forward(doc, moves):
+    workflow = workflow_of(doc.doctype)
+    return bool(workflow) and rules.moves_forward(moves, workflow.get('transitions'), workflow.get('states'))
+
+
+def _unsigned(doc, read=None):
+    """Why this person cannot sign for the amounts of this document, as (sentence, whether their rights are the reason), or None
+    when they are shown every one: the document's own amount with its currency, and each of `rules.amounts_shown`."""
+    amount, currency, money = read or _amount(doc)
+    shown = rules.amounts_shown(doc.doctype, doc.get) if doc.doctype in rules.BOTH_AMOUNTS else ()
+    hidden = any(doc.meta.get_field(name) and not _may_read_field(doc, name) for name in shown)
+    if not hidden and (not money or (amount is not None and currency is not None)):
+        return None
+    if not hidden and amount is None and _read_amount(doc)[0] is not None:   # a 0 on lines that carry value
+        return (_('The amount reads 0 while its lines carry value or cannot be read by you, so it cannot be approved here.'),
+                any(value is rules.UNREAD for value in _line_values(doc)))
+    return _('You cannot see every amount here, so you cannot approve this. The administrators were told.'), True
+
+
+def _tell_unread(doctype):
+    """The administrators hear of it once a day for each type. A job of its own: reading and a refusal keep nothing they write."""
+    try:
+        key = f'approval_unread:{doctype}'
+        if not frappe.cache.get_value(key):
+            frappe.enqueue(__name__ + '.alert_unread', queue='short', enqueue_after_commit=False, doctype=doctype)
+            frappe.cache.set_value(key, 1, expires_in_sec=86400)
+    except Exception:  # noqa: BLE001 - the alert never changes what the person gets
+        pass
+
+
+def alert_unread(doctype):
+    from erpnext_drive_integrations.custom_hr import app_settings
+    app_settings.alert('approval-amounts-unread-' + ''.join(c if c.isascii() and c.isalnum() else '-' for c in doctype.lower())[:50],
+                       f'An approver cannot see every amount of {doctype}'[:140],
+                       'They can only reject. Let their role read every amount of this document type, or name another approver.')
+
+
+def refuse_unsigned(doc):
+    """At a computer: a move towards the approval by a person who is not shown every amount is not sent to their phone, which would
+    refuse it too. It only chooses the sentence: without it the computer refuses as before."""
+    problem = None
+    try:
+        before, workflow = doc.get_doc_before_save(), workflow_of(doc.doctype)
+        if before and workflow and _decided_here(doc.doctype):
+            old, new = _state(before, workflow), _state(doc, workflow)
+            if _forward(doc, [t for t in workflow.get('transitions') or [] if (t.get('state'), t.get('next_state')) == (old, new)]):
+                problem = _unsigned(before)
+    except Exception:  # noqa: BLE001
+        return
+    if problem:
+        if problem[1]:
+            _tell_unread(doc.doctype)
+        _refuse(problem[0], 'amount_missing', frappe.PermissionError)
 
 
 def _my_transitions(doc):
@@ -185,7 +245,7 @@ def amount_table():
     """The amount field of every money document type (P238): the defaults with the admin's lines. A stored line that
     cannot be read is logged and the defaults apply: a setting never stops the approvals."""
     try:
-        return rules.amounts(_setting('approval_amounts'))
+        return rules.with_fixed(rules.amounts(_setting('approval_amounts')))
     except rules.RuleError as error:
         frappe.log_error(f'Approval amounts ignored: {error}', 'Notification Service Settings')
         return rules.amounts()
@@ -248,7 +308,7 @@ def _read_amount(doc):
         if doc.doctype in rules.AMOUNTS:
             table[doc.doctype] = rules.AMOUNTS[doc.doctype]
     field, currency_field = rules.amount_field(doc.doctype, table)
-    field = rules.purpose_field(doc.doctype, field, doc.get('purpose'))
+    field = rules.purpose_field(doc.doctype, field, rules.purpose_of(doc))
     if doc.doctype not in table:
         header, children = _field_types(doc.meta)
         field, money = rules.judged_amount(header, children, doc.doctype in rules.PAY_DOCTYPES)
@@ -320,13 +380,27 @@ def _waiting(doctype, name):
                           fields=['user', 'waiting_since'])
 
 
+def _both_amounts(doc):
+    """What was claimed and what is granted, for a type where they may differ, and what else is booked (`rules.amounts_shown`),
+    shaped as the fields of the whole document. One the person may not read is left out."""
+    found = []
+    for name in rules.amounts_shown(doc.doctype, doc.get) if doc.doctype in rules.BOTH_AMOUNTS else ():
+        field = doc.meta.get_field(name)
+        if field and _may_read_field(doc, name):
+            found.append({**_column(field, doc.doctype), 'value': rules.amount_text(doc.get(name) or 0, doc.precision(name)),
+                          'currency': _field_currency(doc, field)})
+    return found
+
+
 def view(doc, user):
     """What the app's screen shows for one approval, as the person may see it now."""
-    actions = _actions(doc, user)
+    amount, currency, money = read = _amount(doc)
+    actions = _actions(doc, user, read)
     waiting = _waiting(doc.doctype, doc.name)
     mine = [row.get('waiting_since') for row in waiting if row.get('user') == user]
-    amount, currency, money = _amount(doc)
+    facts = _both_amounts(doc)
     return {
+        **({'facts': facts} if facts else {}),
         'doctype': doc.doctype, 'name': doc.name, 'about': rules.about(doc.doctype), 'title': _title(doc),
         'state': _state(doc), 'version': rules.stamp(doc.modified), 'sent_by': _person(doc.owner),
         'since': rules.stamp(min(mine)) if mine else None, 'amount': amount, 'currency': currency, 'money': money,
@@ -461,21 +535,16 @@ def decide(doctype, name, action, version, state=None):
                 frappe.PermissionError)
     if _own(doc, user):
         _refuse(_('You cannot approve your own document.'), 'own_document', frappe.PermissionError)
-    if action not in _actions(doc, user):
-        _refuse(_('You cannot take this action on this document now.'), 'not_allowed', frappe.PermissionError)
     moves = [t for t in _my_transitions(doc) if t.get('action') == action]
     target, target_status = _target(workflow, moves)
-    if rules.moves_forward(moves, workflow.get('transitions'), workflow.get('states')):
-        amount, currency, money = _amount(doc)
-        if money and (amount is None or currency is None):
-            # Also for an older app or another client of our approval calls: money is never approved here without its
-            # amount and currency. Frappe's own apply_workflow and bulk approval on the Desk stay outside this guard.
-            if amount is None and _read_amount(doc)[0] is not None:   # a 0 on lines that carry value
-                _refuse(_('The amount reads 0 while its lines carry value or cannot be read by you, so it '
-                          'cannot be approved here.'),
-                        'amount_missing', frappe.PermissionError)
-            _refuse(_("This document's amount cannot be read by you, so this step cannot be taken here."),
-                    'amount_missing', frappe.PermissionError)
+    # Also for an older app or another client of our approval calls: what a person is not shown they cannot sign for.
+    problem = _unsigned(doc) if _forward(doc, moves) else None
+    if problem:
+        if problem[1]:
+            _tell_unread(doctype)
+        _refuse(problem[0], 'amount_missing', frappe.PermissionError)
+    if not moves:
+        _refuse(_('You cannot take this action on this document now.'), 'not_allowed', frappe.PermissionError)
     from frappe.model.workflow import apply_workflow
     try:
         done = apply_workflow(doc.as_dict(), action)
@@ -538,8 +607,9 @@ def _value(doc, field):
     return str(value)
 
 
-def _column(field):
-    return {'field': field.get('fieldname'), 'label': field.get('label') or field.get('fieldname'),
+def _column(field, doctype):
+    name = field.get('fieldname')
+    return {'field': name, 'label': rules.BOTH_AMOUNTS.get(doctype, {}).get(name) or field.get('label') or name,
             'type': field.get('fieldtype')}
 
 
@@ -606,7 +676,7 @@ def document(doctype, name):
         value, cut = _cell(doc, field)
         if value is None:
             continue
-        item = {**_column(field), 'value': value}
+        item = {**_column(field, doc.doctype), 'value': value}
         if field.get('fieldtype') == 'Currency':
             item['currency'] = _field_currency(doc, field)
         if cut:
@@ -618,7 +688,7 @@ def document(doctype, name):
         columns = [f for f in frappe.get_meta(field.get('options')).fields
                    if _shown(f) and f.get('fieldtype') not in TABLES]
         rows = doc.get(field.get('fieldname')) or []
-        table = {**_column(field), 'columns': [_column(c) for c in columns], 'rows': [], 'currencies': [],
+        table = {**_column(field, doc.doctype), 'columns': [_column(c, field.get('options')) for c in columns], 'rows': [], 'currencies': [],
                  'truncated': [], 'more': len(rows) > rules.DOCUMENT_ROWS}
         for index, row in enumerate(rows[:rules.DOCUMENT_ROWS]):
             values, currencies, cuts = {}, {}, []
@@ -642,8 +712,12 @@ def document(doctype, name):
     if money and amount is None:
         # As `approval`: no amount, so no header total reading 0 either (the page never shows "0.00" for it).
         fields = [item for item in fields if not (item['type'] == 'Currency' and rules.is_zero(item['value']))]
-    built_in = rules.amount_field(doc.doctype)[0]
-    if rules.purpose_field(doc.doctype, built_in, doc.get('purpose')) != built_in:
+    built_in, purpose = rules.amount_field(doc.doctype)[0], rules.purpose_of(doc)
+    if purpose == 'Rejected' and doc.doctype in rules.BOTH_AMOUNTS:   # nothing is booked
+        gone = set(rules.BOTH_AMOUNTS[doc.doctype]) - set(rules.amounts_shown(doc.doctype, doc.get))
+        fields = [item for item in fields if item['field'].removeprefix('base_') not in gone]
+    fields = [item for item in fields if not (item['field'] in rules.EXTRA_AMOUNTS.get(doc.doctype, ()) and rules.is_zero(item['value']))]
+    if purpose != rules.FROM_ADVANCE and rules.purpose_field(doc.doctype, built_in, purpose) != built_in:
         # ERPNext's own total left empty for this purpose (Manufacture, Repack: `rules.PURPOSE_AMOUNTS`): its "0.00"
         # is never shown as if it were the amount (owner's agent, 16 December 2026).
         fields = [item for item in fields if not (item['field'] == built_in and rules.is_zero(item['value']))]
@@ -817,6 +891,8 @@ def check_settings(settings):
     amend list is such a type, can be submitted, and is not a payment (`rules.amend_doctypes`). The defaults are not checked (an app may not be installed)."""
     try:
         table = rules.amounts(settings.get('approval_amounts'))
+        for doctype in rules.fixed_lines(settings.get('approval_amounts')):
+            frappe.throw(_('The amount of {0} is fixed, because it is what people sign for. Take its line out.').format(doctype))
         amendable = rules.amend_doctypes(settings.get('approval_amend_doctypes'))
     except rules.RuleError as error:
         frappe.throw(str(error))
