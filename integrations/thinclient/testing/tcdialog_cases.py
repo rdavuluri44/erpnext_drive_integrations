@@ -6,6 +6,9 @@ the run ends with a table, also written to WORK/cases.json.
 
     tcdialog_cases.py --config tc.conf --work DIR prepare      files to pick, the stand-in Desk and sites, the recorder
     tcdialog_cases.py ... run [--old] CASE...                  the cases, in that order ("all": every case below)
+    tcdialog_cases.py ... broken CASE...                       each case's proof that it can fail (BROKEN): broken,
+                                                               run (FAULT SEEN with its reason), put back (checksum
+                                                               compared), run again (PASS)
     tcdialog_cases.py ... list
 
 How a verdict is made (review of 29 December 2026: a PASS must never come without having looked):
@@ -14,8 +17,14 @@ How a verdict is made (review of 29 December 2026: a PASS must never come withou
   with why. A case that breaks is NOT RUN too, never FAIL.
 - check(ok, what): one verdict check, counted. FAIL when any check failed; PASS only when every one held and there
   was at least one; no check at all is NOT RUN.
+- A check that failed before a precondition broke keeps the case FAIL, with both reasons.
 - --old: the run on the image's own code (before tcend_pc.py install). A case run there is "FAULT SEEN" only when it
-  failed with the reason expected for it (OLD_FAULT); any other FAIL is "FAIL (not the expected fault)".
+  failed with the reason expected for it (OLD_FAULT, written before the run); any other FAIL is "FAIL (not the
+  expected fault)". A case whose fault the old code does not show gets a broken variant (BROKEN): one piece of the
+  copy pushed into the PC changed (it must occur exactly once; never in the branch), or one precondition taken away;
+  FAULT SEEN with its expected reason, then put back, its checksum compared, and PASS.
+- The display scale is set as the product sets it: --force-device-scale-factor in the browsers' flags (tcb.py setup
+  N SCALE, the kiosk started again), sway's own scale left at 1, and read back as the Desk page's devicePixelRatio.
 
 The verdicts read sway's tree in the PC (tcend_pc.py state). A dialog is a GTK window of one of our browsers (app_id
 "chromium"). "Good" for an open dialog: on the workspace shown, not in the scratchpad, floating, visible, with the
@@ -50,7 +59,30 @@ UPLOAD_FRAME = "[...document.querySelectorAll('iframe')].find(f=>(f.src||'').inc
 # the fault each case shows on the image's own code (the reasons good() and the cases give)
 OLD_FAULT = {'3': ('no keyboard', 'tiled', 'under another floating window', 'not visible', 'on workspace', 'gone'),
              'top-row': ('over the top row', 'no keyboard', 'under another floating window', 'not visible',
-                         'in the scratchpad', 'on workspace')}
+                         'in the scratchpad', 'on workspace'),
+             'both': ('tiled',), '7': ('tiled',), '2-save': ('tiled',), 'small': ('outside the screen',),
+             '10': ('outside the screen',)}
+TCWINDOW = '/run/tc-test/rootfs/usr/local/lib/thinclient/tcwindow.py'
+# case: (what is broken, the copy's file, the old text (once), the new text, the reasons expected), or a precondition
+# variant: (what, None, the variant's name, None, the reasons expected)
+BROKEN = {
+    'scales-1.5': ('show_web does not put open dialogs back in their box', TCWINDOW,
+                   "        for cid in dialogs:\n            self.keep_inside(cid)\n",
+                   "        for cid in []:\n            self.keep_inside(cid)\n", ('over the top row',)),
+    '8': ('front_dialog gives nothing the keyboard back', TCWINDOW,
+          '        command, or None."""\n', '        command, or None."""\n        return None\n', ('no keyboard',)),
+    '9': ('known_dialogs finds none after a restart', TCWINDOW,
+          '        dialog open then stays a dialog."""\n        found = []\n',
+          '        dialog open then stays a dialog."""\n        found = []\n        return found\n',
+          ('tiled', 'no keyboard', 'under another floating window', 'not visible', 'gone')),
+    '12': ('note_dialog takes every new window for a dialog', TCWINDOW,
+           '        one."""\n        cid = con.get(\'id\')\n',
+           '        one."""\n        cid = con.get(\'id\')\n        if isinstance(cid, int) and cid not in self.seen:\n'
+           "            with self.lock:\n                self.dialogs[cid] = con.get('pid')\n            return True\n",
+           ('taken for a dialog',)),
+    '1': ('no file to pick in the browsers\' homes', None, 'nofile', None, ('Desk:',)),
+    '5': ('the asks come with a user gesture', None, 'gesture', None, ('a chooser opened',)),
+}
 
 
 class NotRun(Exception):
@@ -63,6 +95,8 @@ class Run:
         self.box, self.p, _ = tcend_try.pc_of(cfg, work)
         self.results = []
         self.bad, self.ev, self.checks = [], [], 0
+        self.variant, self.expected = None, None     # a broken variant's name and its expected reasons
+        self.scale = 1.0
 
     # ---------- the verdict ----------
     @staticmethod
@@ -91,12 +125,12 @@ class Run:
             not_run = f'the case broke: {type(exc).__name__}: {str(exc)[:200]}'
         if not_run is None and not self.checks:
             not_run = 'no check was made'
-        if not_run:
+        if not_run and not self.bad:
             word, why = 'NOT RUN', not_run + (f' (after {self.checks} checks)' if self.checks else '')
         elif self.bad:
-            word, why = 'FAIL', '; '.join(self.bad)
-            if self.old:
-                expected = OLD_FAULT.get(name.split(' ')[0])
+            word, why = 'FAIL', '; '.join(self.bad) + (f'; then NOT RUN: {not_run}' if not_run else '')
+            if self.old or self.expected:
+                expected = self.expected or OLD_FAULT.get(name.split(' ')[0])
                 if expected and any(e in b for b in self.bad for e in expected):
                     word = 'FAULT SEEN'
                 else:
@@ -107,7 +141,7 @@ class Run:
         for line in self.ev:
             print(f'    {line}', flush=True)
         self.results.append({'case': name, 'verdict': word, 'why': why, 'checks': self.checks, 'evidence': self.ev,
-                             'old': self.old})
+                             'old': self.old, 'broken': self.variant})
         with open(os.path.join(self.work, 'cases-old.json' if self.old else 'cases.json'), 'w') as f:
             json.dump(self.results, f, indent=1)
 
@@ -178,11 +212,18 @@ class Run:
         return any(w['who'] == 'tcweb' and w['app_id'] != GTK and not w['scratch'] and w['visible'] and
                    w['ws'] == st['ws'] for w in st['windows'])
 
+    def css(self):
+        """sway's pixels per CSS pixel of the Desk page: its devicePixelRatio over sway's own scale."""
+        dpr = self.js(DESK_PORT, DESK, 'window.devicePixelRatio')
+        self.need(isinstance(dpr, (int, float)) and dpr > 0, "the Desk page's devicePixelRatio not read")
+        return float(dpr) / self.screen()[2]
+
     def desk_top(self):
-        """The Desk's top row's bottom edge in sway's pixels (its header, read in the page)."""
+        """The Desk's top row's bottom edge in sway's pixels (its header, read in the page, times css())."""
         v = self.js(DESK_PORT, DESK, "(()=>{const h=document.getElementById('ph-top');"
                                      "return h?h.getBoundingClientRect().bottom:0})()")
-        return self.need(float(v or 0) > 0 and float(v), "the Desk's top row not read")
+        self.need(float(v or 0) > 0, "the Desk's top row not read")
+        return float(v) * self.css()
 
     def good(self, st, d, top=0.0):
         """What is wrong with an open dialog (empty: good)."""
@@ -220,6 +261,15 @@ class Run:
         self.note(f'{label}: the keyboard is with {has}')
         self.check(has == who, f'{label}: the keyboard is with {has}, not {who}')
 
+    def close_left(self, who):
+        """A chooser still open after a pick that did not take (a message over it, or the chooser itself): Esc until
+        none of that program is left."""
+        for _ in range(3):
+            if not self.dialogs(self.state(), who):
+                return
+            self.keys(['tap:esc'])
+            time.sleep(1)
+
     def wait_dialog(self, who, seconds=10, gone=False):
         end = time.time() + seconds
         while time.time() < end:
@@ -232,20 +282,37 @@ class Run:
         return st, self.dialogs(st, who)
 
     def set_screen(self, mode=None, scale=None):
-        cmd = []
+        """mode: sway's output (its own scale kept at 1); scale: the browsers' display scale as the product sets it
+        (the kiosk started again). Both read back (need)."""
         if mode:
-            cmd.append(f'output Virtual-1 mode --custom {mode}')
-        if scale:
-            cmd.append(f'output Virtual-1 scale {scale}')
-        self.sh(f"SWAYSOCK=/run/thinclient-sway/ipc.sock swaymsg '{'; '.join(cmd)}'")
-        time.sleep(4)
-        w, h, k = self.screen()
-        if scale:
-            self.need(abs(k - float(scale)) < 0.01, f'the scale read back is {k}, not {scale}')
-        if mode:
+            self.sh(f"SWAYSOCK=/run/thinclient-sway/ipc.sock swaymsg 'output Virtual-1 mode --custom {mode}; "
+                    "output Virtual-1 scale 1'")
+            time.sleep(4)
+            w, h, k = self.screen()
             mw, mh = (int(n) for n in mode.split('x'))
-            self.need((round(w * k), round(h * k)) == (mw, mh), f'the mode read back is {w}x{h} at {k}, not {mode}')
-        self.note(f'screen {w}x{h} at scale {k}')
+            self.need((w, h, k) == (mw, mh, 1.0), f'the mode read back is {w}x{h} at {k}, not {mode} at 1')
+        if scale is not None and abs(float(scale) - self.scale) > 0.001:
+            self.sh(f'python3 /run/tc-test/tcb.py setup 2 {float(scale)}', 300)
+            time.sleep(10)
+            self.files()
+            self.scale = float(scale)
+        if scale is not None:
+            self.desk_home()
+            dpr = self.css() * self.screen()[2]
+            self.need(abs(dpr - float(scale)) < 0.01, f'the display scale read back is {dpr}, not {scale}')
+        w, h, k = self.screen()
+        self.note(f'screen {w}x{h}, sway scale {k}, display scale {self.scale}')
+
+    def files(self):
+        """The file to pick, in each running browser's own home (each has its own mount namespace)."""
+        for who, home in HOMES.items():
+            self.sh(f'p=$(pgrep -u {who} -o chromium || pgrep -u {who} -o chrome); [ -n "$p" ] && nsenter -t $p -m '
+                    f'sh -c "echo pick-me > {home}/{FILE}; chown {who} {home}/{FILE}" || true')
+
+    def no_files(self):
+        for who, home in HOMES.items():
+            self.sh(f'p=$(pgrep -u {who} -o chromium || pgrep -u {who} -o chrome); [ -n "$p" ] && nsenter -t $p -m '
+                    f'rm -f {home}/{FILE} || true')
 
     # ---------- opening a chooser ----------
     def desk_home(self):
@@ -292,7 +359,7 @@ class Run:
 
     def show_web(self, site='site-a'):
         _w, _h, k = self.screen()
-        top = round(self.desk_top() * k)
+        top = round(self.desk_top() * k)        # the screen's pixels, as the Desk says it
         self.sh("python3 -c \"import sys; sys.path.insert(0,'/usr/local/lib/thinclient'); import tcweb; "
                 f"print(tcweb.Client().call('show',{{'site':'{site}','top':{top}}}))\"")
         time.sleep(3)
@@ -313,7 +380,7 @@ class Run:
 
     def guest_up(self):
         if self.js(GUEST_PORT, GUEST_PAGE, '1') != 1:
-            self.pc('begin', '--loopback', timeout=240)
+            self.pc('begin', '--loopback', '--scale', str(self.scale), timeout=240)
             time.sleep(3)
             self.js(GUEST_PORT, '', f"location.href='http://{GUEST_PAGE}/'")
             time.sleep(3)
@@ -326,7 +393,9 @@ class Run:
                                          ".map(b=>{const r=b.getBoundingClientRect();return [b.getAttribute("
                                          "'aria-label')||b.id||b.dataset.appId||'?',r.left+r.width/2,"
                                          "r.top+r.height/2]})})()")
-        return self.need(found, "no button found in the Desk's top row")
+        self.need(found, "no button found in the Desk's top row")
+        c = self.css()
+        return [(name, x * c, y * c) for name, x, y in found]       # sway's pixels, for real clicks
 
     def listen(self):
         self.need(self.js(DESK_PORT, DESK, "(()=>{window.__tcdown=0;if(!window.__tcl){window.__tcl=1;addEventListener("
@@ -493,6 +562,8 @@ class Run:
 
     def case_open_file(self):
         """1: a real file opened (typed path, the mouse on Open) in the Desk, the Web app and Guest."""
+        if self.variant == 'nofile':
+            self.no_files()
         self.desk_home()
         d = self.desk_chooser()
         self.pick(d, 'kiosk')
@@ -500,6 +571,7 @@ class Run:
         title = self.upload_title()
         self.note(f'Desk: {title!r}')
         self.check(title == f'Upload picked 1 {FILE}', f'Desk: {title!r}')
+        self.close_left('kiosk')
         self.show_web()
         w = self.page_chooser(WEB_PORT, self.web_match(), 'tcweb')
         self.pick(w, 'tcweb')
@@ -507,6 +579,7 @@ class Run:
         title = self.js(WEB_PORT, self.web_match(), 'document.title')
         self.note(f'Web: {title!r}')
         self.check(title == f'Upload picked 1 {FILE}', f'Web: {title!r}')
+        self.close_left('tcweb')
         self.toggle('desk')
         self.guest_up()
         g = self.page_chooser(GUEST_PORT, GUEST_PAGE, 'tcpersonal')
@@ -515,6 +588,7 @@ class Run:
         title = self.js(GUEST_PORT, GUEST_PAGE, 'document.title')
         self.note(f'Guest: {title!r}')
         self.check(title == f'Upload picked 1 {FILE}', f'Guest: {title!r}')
+        self.close_left('tcpersonal')
         self.pc('end')
 
     def case_save(self):
@@ -533,7 +607,8 @@ class Run:
         self.desk_home()
         self.keys(['down:ctrl', 'down:shift', 'tap:p', 'up:shift', 'up:ctrl'])
         st, ds = self.wait_dialog('kiosk', 8)
-        d = self.need(ds and ds[0], "no system print dialog came (the kiosk's policy may not allow printing)")
+        d = self.need(ds and ds[0], "print UNTRIED: no system print dialog came (the kiosk's policy may not allow "
+                                    "printing)")
         self.check_dialog(st, d, self.desk_top(), 'Desk print')
         self.keys(['tap:esc'])
 
@@ -545,18 +620,22 @@ class Run:
         self.keys(['tap:esc'])
         _st, left = self.wait_dialog('kiosk', 5, gone=True)
         self.need(not left, 'the chooser did not close on Esc')
-        asked = self.js(DESK_PORT, DESK, f"(()=>{{const f={UPLOAD_FRAME};if(!f)return 0;const i=f.contentDocument."
-                                         "getElementById('f');window.__tcasks=0;for(let n=1;n<6;n++)setTimeout(()=>{"
-                                         "window.__tcasks++;i.click()},n*400);return 1}})()")
+        # without a user gesture (the variant "gesture": with one, so a chooser may open and the case must say so)
+        how = 'evalp' if self.variant == 'gesture' else 'evalng'
+        asked = self.pc(how, str(DESK_PORT), DESK, f"(()=>{{const f={UPLOAD_FRAME};if(!f)return 0;const i=f."
+                                                   "contentDocument.getElementById('f');window.__tcasks=0;for(let n=1;"
+                                                   "n<6;n++)setTimeout(()=>{window.__tcasks++;i.click()},n*400);"
+                                                   "return 1}})()").get('value')
         self.need(asked == 1, 'the app frame was not asked')
         time.sleep(3)
         self.need(self.js(DESK_PORT, DESK, 'window.__tcasks||0') == 5, 'the five asks did not all run')
         st = self.state()
         again = self.dialogs(st, 'kiosk')
-        self.note(f'dialogs after five asks without a press: {len(again)}')
+        self.note(f'dialogs after five asks ({how}): {len(again)}')
+        self.check(not again, 'a chooser opened without a press')
         if again:
-            self.check_dialog(st, again[0], self.desk_top(), 'reopened without a press')
             self.keys(['tap:esc'])
+            self.wait_dialog('kiosk', 5, gone=True)
         self.desk_alive('after the asks')
 
     def case_two_sites(self):
@@ -714,6 +793,49 @@ NOT_HERE = {'4': 'Save as over an existing file: not written yet', '6': '"Leave 
             '11': 'a support view needs the support service: not written yet', '13': 'several desks: not written yet'}
 
 
+def broken(r, names):
+    """Each case's proof that it can fail: broken (one piece of the pushed copy, or a precondition), run, FAULT SEEN
+    with its expected reason; put back, the checksum compared with the copy's before; run again, PASS."""
+    import base64
+    ok = True
+    for k in names:
+        what, path, old, new, expected = BROKEN[k]
+        print(f'BROKEN {k}: {what}', flush=True)
+        before = None
+        if path:
+            got = r.pc('patch', path, base64.b64encode(old.encode()).decode(), base64.b64encode(new.encode()).decode())
+            print('    ' + json.dumps(got), flush=True)
+            if 'patched' not in got:
+                ok = False
+                continue
+            before = got['before']
+            r.sh('systemctl restart thinclient-web-ctl.service; sleep 4')
+            r.variant = 'code'
+        else:
+            r.variant = old
+        r.expected = expected
+        r.run_case(f'{k} broken', lambda k=k: CASES[k](r))
+        ok = ok and r.results[-1]['verdict'] == 'FAULT SEEN'
+        r.variant, r.expected = None, None
+        if path:
+            back = r.pc('patch', path, base64.b64encode(new.encode()).decode(), base64.b64encode(old.encode()).decode())
+            same = back.get('after') == before
+            print(f'    put back: {json.dumps(back)}; checksum {"the same as before" if same else "DIFFERENT"}',
+                  flush=True)
+            if not same:
+                ok = False
+                continue
+            r.sh('systemctl restart thinclient-web-ctl.service; sleep 4')
+        else:
+            r.files()
+        r.run_case(f'{k} put back', lambda k=k: CASES[k](r))
+        ok = ok and r.results[-1]['verdict'] == 'PASS'
+    print('\nBROKEN RESULTS')
+    for x in r.results:
+        print(f"  {x['verdict']:12} {x['case']} ({x['checks']} checks): {x['why'][:160]}")
+    return 0 if ok else 1
+
+
 def prepare(r):
     """The file to pick in each browser's own home (each has its own mount namespace), the stand-in Desk and two
     sites, the recorder."""
@@ -721,10 +843,7 @@ def prepare(r):
     time.sleep(8)
     print(r.pc('serve'))
     print(r.pc('record'))
-    for who, home in HOMES.items():
-        print(r.sh(f'p=$(pgrep -u {who} -o chromium || pgrep -u {who} -o chrome); [ -n "$p" ] && nsenter -t $p -m '
-                   f'sh -c "echo pick-me > {home}/{FILE}; chown {who} {home}/{FILE}" && echo {who}: ok || '
-                   f'echo {who}: not running yet'))
+    r.files()
 
 
 def main(argv):
@@ -745,6 +864,8 @@ def main(argv):
     if a.cmd == 'prepare':
         prepare(r)
         return 0
+    if a.cmd == 'broken':
+        return broken(r, a.cases)
     if a.cmd != 'run':
         print(__doc__)
         return 2

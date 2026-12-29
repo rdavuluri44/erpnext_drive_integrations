@@ -41,6 +41,8 @@ user on sway's main socket, and the tools to look: DevTools on 127.0.0.1:9333, t
     tcend_pc.py recdump [N]      the last N recorded lines
     tcend_pc.py evalp PORT MATCH EXPR / clickp PORT MATCH X Y   as eval and a click, in any browser's DevTools port
                                  (the stand-in Desk 9223, the Web app 9222, the personal browser 9333)
+    tcend_pc.py evalng PORT MATCH EXPR   as evalp, without a user gesture
+    tcend_pc.py patch PATH OLD NEW       one piece (base64 texts, the old once) of a pushed copy changed in place
 Prints one JSON object per command. Written with AI assistance (Claude Code).
 """
 import json
@@ -237,14 +239,14 @@ def window():
     return out({'window': r.get('targetId')})
 
 
-def evaluate(match, expr, port=PORT):
+def evaluate(match, expr, port=PORT, gesture=True):
     import tcb
     t = tcb.page(port, match)
     if not t:
         return out({'error': 'no-page', 'match': match})
     ws = tcb.WS(t['webSocketDebuggerUrl'])
     r = ws.call('Runtime.evaluate', {'expression': expr, 'returnByValue': True, 'awaitPromise': True,
-                                     'userGesture': True})
+                                     'userGesture': gesture})
     if r.get('exceptionDetails'):
         return out({'error': 'exception', 'text': str(r['exceptionDetails'])[:300]})
     return out({'value': (r.get('result') or {}).get('value'), 'url': t.get('url')})
@@ -299,6 +301,28 @@ def state():
                 'spaces': {w.get('name'): w.get('rect') for w in spaces},
                 'outputs': [{'name': o.get('name'), 'rect': o.get('rect'), 'scale': o.get('scale')} for o in outputs],
                 'locked': os.path.exists('/run/thinclient/locked')})
+
+
+def patch(path, old_b64, new_b64):
+    """TEST ONLY (tcdialog_cases.py --broken): one piece of a pushed copy under /run/tc-test/rootfs changed in place
+    (the bind over the image's file keeps its inode, so the change is what the PC runs after a restart). The old text
+    must occur exactly once. Prints the checksums before and after."""
+    import base64
+    import hashlib
+    path = os.path.realpath(path)
+    if not path.startswith(ROOTFS + '/'):
+        return out({'error': 'only the pushed copies under ' + ROOTFS})
+    old, new = (base64.b64decode(x).decode('utf-8') for x in (old_b64, new_b64))
+    with open(path, 'r+', encoding='utf-8') as f:
+        text = f.read()
+        before = hashlib.sha256(text.encode('utf-8')).hexdigest()
+        if text.count(old) != 1:
+            return out({'error': f'the old text occurs {text.count(old)} times', 'sha256': before})
+        text = text.replace(old, new)
+        f.seek(0)
+        f.write(text)
+        f.truncate()
+    return out({'patched': path, 'before': before, 'after': hashlib.sha256(text.encode('utf-8')).hexdigest()})
 
 
 def button(args):
@@ -667,6 +691,10 @@ def main(argv):
         return ctlset(argv[2])
     if cmd == 'evalp':
         return evaluate(argv[3], argv[4], int(argv[2]))
+    if cmd == 'evalng':
+        return evaluate(argv[3], argv[4], int(argv[2]), gesture=False)
+    if cmd == 'patch':
+        return patch(argv[2], argv[3], argv[4])
     if cmd == 'clickp':
         return shiftclick(argv[3], argv[4], argv[5], int(argv[2]), 0)
     if cmd == 'button':

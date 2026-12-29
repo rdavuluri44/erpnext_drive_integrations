@@ -12,6 +12,7 @@ release never carries this file):
     (its unit's address lists emptied for this start, and one nftables rule marked "tc-test").
 
     tcbrowser_pc.py setup N        the stand-in with N sites; restarts the Web app's service and the kiosk
+                                   (setup N SCALE: and the display scale as the product sets it)
     tcbrowser_pc.py serve          the HTTPS server (started by setup as a transient unit)
     tcbrowser_pc.py rules          the "tc-test" nftables rule (again after the Web app made its table)
     tcbrowser_pc.py targets PORT   the browser's pages (JSON)
@@ -232,12 +233,14 @@ def add_hosts(path, names):
         f.write(extra)
 
 
-def setup(n):
+def setup(n, scale=None):
     sys.path.insert(0, LIB)
     import tcsettings
     os.makedirs(HERE, exist_ok=True)
     open(EVENTS, 'a').close()
     raw = {'desk_url': f'https://{DESK_HOST}/', 'web': {'sites': sites(n)}}
+    if scale:           # the display scale as the product sets it: --force-device-scale-factor in the browsers' flags
+        raw['display_scale'] = float(scale)
     s = tcsettings.check(raw)          # the image's own checks: a refused test setting is a harness error, said here
     build = {}
     try:
@@ -553,7 +556,7 @@ def events(since=0):
 def main(argv):
     cmd = argv[1] if len(argv) > 1 else ''
     if cmd == 'setup':
-        return setup(int(argv[2]) if len(argv) > 2 else 2)
+        return setup(int(argv[2]) if len(argv) > 2 else 2, argv[3] if len(argv) > 3 else None)
     if cmd == 'serve':
         return serve()
     if cmd == 'rules':
