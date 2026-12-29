@@ -376,3 +376,105 @@ AI-assisted by Claude Code.
 - A person's own Drive files are not in Release 1: the app shows project files through the ERP only.
 - The app opens a file "inside the app only" when `details.sensitive` is true. It is a word match on the file's name
   and folder against `sensitive_words`, so it is the minimum, not a guarantee.
+
+## 7. Files in a mail: the calls for the webmail, the phone app and the mail server (owner, 29 December 2026)
+
+**State: agreed, being built.** Nothing here is on a site yet. Names and answers below are the contract; a change is
+made here first.
+
+**The rule.** Every attached file goes out as a link, whatever its size (owner, 4 December 2026), from every client.
+Each outside recipient has a link of their own; our own people share one that opens after sign-in. The sender attaches
+as before and sees the file's name and size only, also in Sent. Small pictures inside the text and in a signature stay
+in the mail.
+
+**The way of one mail**
+
+1. While the person writes, the app stores each file (`start`, `part`, `finish`) or names one that is in Drive
+   (`from_drive`). The draft holds no attachment, only the file's id.
+2. On Send the app makes the Message-ID and calls `prepare` with the files and all recipients. The business system makes
+   every link now and answers a reference, two ready blocks (text and HTML) and the list of hand-overs.
+3. The app stores the mail once, in Drafts, with the header `X-Cloud-Files: <reference>`, the text block at the end of
+   the text part and the HTML block at the end of the HTML part, each unchanged.
+4. The app hands this one mail to the mail server once for each entry of `hand_overs` (JMAP `EmailSubmission/set`, one
+   `create` each, the envelope's `rcptTo` as listed, `mailFrom` with `HOLDFOR` = `hold_seconds`). To and Cc in the mail
+   name everybody, as always, and the Message-ID is the same, so threads and "Reply all" work.
+5. At each hand-over the mail server's filter asks the business system for that recipient's lines (`lines`), puts them
+   in the place of the block and removes the header. This is before the mail is signed (DKIM).
+6. All accepted: the app moves the mail to Sent and calls `outcome` with `sent`. One refused: the app cancels the
+   others (`undoStatus: canceled`), leaves the mail in Drafts, tells the person and calls `outcome` with `not_sent`, which
+   withdraws the links. Sending again starts at step 2 with a new Message-ID.
+
+**While the business system does not answer** the filter refuses the hand-over for now (451). The mail server takes a
+mail into its queue only after the filter, so nothing waits there: the app learns it at once and the mail stays in
+Drafts. Mails without files are not affected.
+
+### For the apps (signed in)
+
+`/api/method/erpnext_drive_integrations.file_links.mail_files.<call>`; the app's own sign-in, as for every call. POST
+unless it says GET. `request_id` as elsewhere: a repeat with the same id gives the same answer.
+
+| Call | Takes | Answers |
+|:--|:--|:--|
+| `start` | `name`, `size` (bytes), `request_id` | `{file, part_bytes, received: 0}` |
+| `part` | `file`, `start` (first byte), the piece as multipart part `part`, at most `part_bytes` | `{file, received}`: bytes held; after a lost signal ask `state` and go on from there |
+| `state` (GET) | `file` | `{file, name, size, received, ready}` |
+| `finish` | `file`, `sha256` of the whole | `{file, name, size, ready: true, needs_code}`; `needs_code` is true for a sensitive file |
+| `from_drive` | `project` and `path`, or `attachment` (a file of an ERP record); `request_id` | as `finish` |
+| `remove` | `file` | `{code: done}`; a file nobody sent is removed by itself after `mail_file_unsent_days` |
+| `prepare` | `files` (list of ids), `to`, `cc`, `bcc`, `message_id` (without `<` `>`), `request_id` | `{reference, header, text, html, hand_overs: [{recipients: [..]}], hold_seconds}` |
+| `outcome` | `reference`, `result`: `sent` or `not_sent` | `{code: done}` |
+| `open` (GET) | `file` | the file as a download, for its sender (the card in Sent) |
+
+`hand_overs` holds one entry for each outside recipient and at most one for all our own people. The app hands over
+exactly these; the filter refuses any other combination.
+
+Refusals carry a `code` as everywhere: `not_available`, `not_signed_in`, `not_allowed`, `rate_limited`, `name_invalid`,
+`type_refused`, `file_empty`, `file_too_large`, `part_invalid` (with `received`), `file_changed` (the SHA-256 differs),
+`virus`, `not_ready`, `file_not_found`, `no_access`, `path_invalid`, `drive_unavailable`, `recipients_needed`,
+`too_many_recipients`, `too_many_files`, `email_invalid`, `message_id_invalid`, `not_found`.
+
+An app never gets, shows or stores a link's address. A mail that is signed or encrypted by the app (S/MIME, OpenPGP)
+cannot be changed by the server, so it cannot carry files.
+
+### For the mail server's filter
+
+`POST /api/method/erpnext_drive_integrations.file_links.mail_server.lines` on the business system's private address. The
+public proxy has no route to it. JSON, signed like the mail alerts: header `X-Signature`, base64 of the HMAC-SHA256 of the
+body with a key of its own (site config `cloud_mail_files.signature_key_file`, at least 32 characters; a
+`previous_signature_key_file` while it is changed), and only from `cloud_mail_files.networks`.
+
+    {"v": 1, "at": <Unix seconds>, "sender": "<the account the mail server signed in>",
+     "from": "<the envelope's sender>", "recipients": ["<the envelope's recipients>"],
+     "reference": "<X-Cloud-Files>", "message_id": "<without < and >>"}
+
+- `sender` comes from the mail server's own sign-in (its hook's `context.sasl.login`), never from the mail. A mail without a
+  signed-in sender is never asked about: the filter only removes the header.
+- `recipients` is the envelope of this hand-over: one outside address, or addresses of our own people only.
+- `at` may differ by at most 300 seconds.
+
+Answers, always HTTP 200 for a signed question:
+
+    {"ok": true, "replace": {"text": {"find": "..", "put": ".."}, "html": {"find": "..", "put": ".."}}}
+    {"ok": false, "code": "..", "retry": true|false}
+
+The filter decodes each text part, finds `find` exactly once (the last one, if a person typed the same) and puts `put`
+in its place, then removes `X-Cloud-Files`. A part without its block, or no block at all: refuse the mail for good. `ok:
+false` with `retry` true, no answer in 10 seconds, or an HTTP error: 451. `retry` false: 554. Nothing of the answer is
+logged: it holds the links.
+
+| `code` | Means | `retry` |
+|:--|:--|:--|
+| `not_available` | switched off | false |
+| `reference_unknown` | no such reference, or another person's, or made for another mail (Message-ID) | false |
+| `recipients_differ` | not a hand-over `prepare` answered | false |
+| `reference_ended` | withdrawn, or older than `mail_file_send_hours` | false |
+| `busy` | the business system cannot answer now | true |
+
+**The binding.** A reference is 256 random bits, kept as a keyed hash, and belongs to one signed-in sender, one
+Message-ID and one list of recipients. It cannot place another person's file: `prepare` takes only files the same person
+stored or may read. **The same question gives the same answer**: the links were made by `prepare`, `lines` only reads.
+
+**Refusing attached files** is the filter's own work and needs no call, with one exception: a full copy for a legal reason
+(`X-Cloud-Full-Copy: <record>`). Then the question also carries `"full_copy": "<record>"` and `"attachments": [{"name",
+"size", "sha256"}]`, and the answer is `{"ok": true}` only if the record is this sender's, names these recipients and
+these files, and is not older than `mail_file_send_hours`; else `full_copy_refused`, `retry` false.
