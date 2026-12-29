@@ -7,7 +7,8 @@ section): the system side that sees a fault and sends it to the ERP by itself. N
 What it watches (each a code or a number, never a line of our own log, a text, an address, a title or a name):
 - the journal of this start, from the moment this service starts (`journalctl -f -n 0`; after journalctl itself
   restarts, from the last line read, by its cursor): the kernel's lines, systemd's lines about our units, and what the
-  Desk's browser, sway and the Web app's browser write (their units' output); at most LINES_PER_SECOND a second. Codes for what happened before (tcfaults.kernel_line,
+  Desk's browser, sway and the Web app's browser write (their units' output; at most LINES_PER_SECOND of these a
+  second, the kernel's and systemd's lines always). Codes for what happened before (tcfaults.kernel_line,
   browser_line, systemd_line), the technical lines tctech.clean lets through, and these faults: a crashed graphics
   process or a hung graphics chip (graphics_crashed), a crashed network or other helper process of the browser, or one
   of our programs that ended by itself (helper_crashed; part node for the private network's), memory that ran out for
@@ -20,8 +21,9 @@ What it watches (each a code or a number, never a line of our own log, a text, a
   new page (page_crashed); when a message box opens and closes in the Desk's window; when a sign-in came back to the
   sign-in gateway's empty 400 (sign_in_failed); and every round, a beat;
 - the Web window's pages (the Browser's websites): its own extension asks its page in front the same way, leaves out
-  a page with a message box open, and its helper (thinclient-web-bt-host, in the Web sandbox) writes the word into
-  faults.json in the Web browser's runtime folder, taken from there every 5 seconds: page_hung and page_crashed,
+  a page with a "Leave site?" box or a print window open (box.js: the browser's own events, nothing in the website's
+  world; a page behind an alert, confirm or prompt counts as hung), and its helper (thinclient-web-bt-host, in the Web
+  sandbox) writes the word into faults.json in the Web browser's runtime folder, taken from there every 5 seconds: page_hung and page_crashed,
   part browser, never an address or a title;
 - every 5 seconds: sway's IPC (no answer for 30 seconds: screen_frozen, part screen); the beat (none for 30 seconds
   while the helper that beat still runs and sway answers: screen_frozen, part desk); the default route (lost 5 times
@@ -33,7 +35,9 @@ What it watches (each a code or a number, never a line of our own log, a text, a
 
 Personal (Guest): only that it hung; nothing is noted while it runs, and what was noted is forgotten at its end
 (tcfaults.Faults.personal). thinclient-profile-ctl tells this service (root, on the same socket) before Personal's
-browser opens and when it has ended; the 5-second status is the second road. Nothing timed before the end, or before
+browser opens (waiting up to 1 second for this service's one-byte answer) and when it has ended; the 5-second
+status is the second road, and a status asked before profile-ctl's last word is dropped. While Personal runs, the Work
+Browser's words are thrown away. Nothing timed before the end, or before
 the first answer of thinclient-profile-ctl after this service starts, is taken any more; while there is no answer, the
 last known state holds (at the service's start: quiet, nothing but that it hung). A restart of this service within the
 same start (the mark's boot ID) reports nothing of the start before again. The reports wait in TC_DATA/faults (in memory without it) and go as tcfaults says, signed
@@ -226,6 +230,7 @@ class Service:
         self.mode = None            # not known until thinclient-profile-ctl first answers
         self.faults.personal(None)
         self.later = []             # the start before's reports, made once the mode is known
+        self.word_at = None         # when thinclient-profile-ctl last spoke (monotonic)
         self.lock = threading.Lock()
         self.mark_path = os.path.join(self.folder, MARK)
         self.mark = {}
@@ -261,11 +266,19 @@ class Service:
                          'told': told}
         self.keep_mark()
 
-    def set_mode(self, mode, now=None):
-        """A real answer about Work and Personal (the status, or thinclient-profile-ctl's own word)."""
+    def set_mode(self, mode, now=None, asked=None):
+        """A real answer about Work and Personal: thinclient-profile-ctl's own word (asked None), or the status, asked
+        at `asked` and answered at `now`. A status whose question began before profile-ctl's last word is older than
+        that word and is dropped (a late answer never ends Personal's quiet); an end learned from the status cuts at
+        the time of the answer."""
         now = time.monotonic() if now is None else now
         with self.lock:
+            if asked is None:
+                self.word_at = now
+            elif self.word_at is not None and asked <= self.word_at:
+                return False
             self._set_mode(mode, now)
+            return True
 
     def _set_mode(self, mode, now):
         known = self.mode is not None
@@ -355,8 +368,15 @@ class Service:
             return [w for w in JOURNAL if w not in ('-n', '0')] + [f'--after-cursor={self.cursor}']
         return list(JOURNAL)
 
+    @staticmethod
+    def browsers(e):
+        """A line the browsers or sway wrote (their units' output): only these are counted by too_many; the kernel's
+        and systemd's lines (a unit that ended, "stopping") always pass."""
+        return e.get('_TRANSPORT') != 'kernel' and str(e.get('_PID')) != '1' and \
+            e.get('_SYSTEMD_UNIT') in (tcfaults.KIOSK, tcfaults.WEB)
+
     def too_many(self, now=None):
-        """More than LINES_PER_SECOND lines in this second: the rest of the second is not read."""
+        """More than LINES_PER_SECOND of the browsers' lines in this second: the rest of them is not read."""
         second = int(time.monotonic() if now is None else now)
         if second != self.second:
             self.second, self.lines = second, 0
@@ -377,7 +397,7 @@ class Service:
                             continue
                         if isinstance(e, dict) and isinstance(e.get('__CURSOR'), str) and len(e['__CURSOR']) < 512:
                             self.cursor = e['__CURSOR']
-                        if isinstance(e, dict) and not self.too_many():
+                        if isinstance(e, dict) and not (self.browsers(e) and self.too_many()):
                             try:
                                 self.entry(e)
                             except Exception as exc:   # noqa: BLE001 a fault of the reporting is never reported
@@ -389,6 +409,7 @@ class Service:
     # ---- the kiosk's helper
 
     def kiosk(self, msg, pid, uid=-1):
+        """A word on the socket. True only for thinclient-profile-ctl's word about Personal (root), once taken."""
         now = time.monotonic()
         what = msg['what']
         f = self.faults
@@ -412,9 +433,14 @@ class Service:
             f.happened('sign_in_failed', 'sign_in')
         elif what == 'personal' and uid == 0:    # thinclient-profile-ctl (root): before Personal opens, and its end
             self.set_mode('personal' if msg['on'] else 'none', now)
+            return True
+        return False
 
     def web(self, msg):
-        """A word of the Web window's extension: its page in front hangs, answers again, or is gone."""
+        """A word of the Web window's extension: its page in front hangs, answers again, or is gone. While Personal
+        runs, the Work Browser's words are thrown away."""
+        if self.faults.quiet == 'personal':
+            return
         what = msg['what']
         if what == 'hung':
             self.faults.happened('page_hung', 'browser')
@@ -456,7 +482,8 @@ class Service:
                         data += chunk
                     msg = tcfaults.from_kiosk(json.loads(data.split(b'\n', 1)[0].decode('utf-8')))
                     if msg:
-                        self.kiosk(msg, pid, uid)
+                        if self.kiosk(msg, pid, uid) is True:
+                            conn.sendall(b'1')      # profile-ctl's word taken: it opens Personal's browser now
                 except (OSError, ValueError, UnicodeDecodeError, struct.error):
                     continue
 
@@ -506,9 +533,10 @@ class Service:
     def tick(self):
         now = time.monotonic()
         self.stalls.tick(now, boottime())
+        asked = time.monotonic()
         mode = mode_now()
         if mode is not None:            # no answer: the last known state holds
-            self.set_mode(mode, now)
+            self.set_mode(mode, time.monotonic(), asked=asked)
         for word in tcfaults.web_take(os.path.join(WEB_RUN, tcfaults.WEB_FILE)):
             self.web(word)
         answered = sway_answers()

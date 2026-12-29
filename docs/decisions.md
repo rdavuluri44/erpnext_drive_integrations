@@ -17,9 +17,12 @@ discussion that led to a decision is not repeated here.
 - **Why so:** a page that hangs cannot report itself; the system side sees it, and the journal already carries the
   crash lines. The same numbers as the Windows client, so the administrators read both alike.
 - **The Browser's websites** are asked too, part `browser` and no address, as the Windows client does (the Windows
-  client's window, 29 December 2026), and left alone while a message box or a print window is open in their tab.
+  client's window, 29 December 2026), and left alone while "Leave site?" or a print window is open in their tab. Nothing
+  of ours runs in a website's own world (review of 29 December 2026): the Browser hears only the browser's own events,
+  and a website that stands still behind an `alert`, `confirm` or `prompt` is reported as hung.
 - **Left out:** Personal's pages are not asked (Personal carries no extension of ours); a frozen screen is still sent
-  from it. Personal is cut off by time, told by `thinclient-profile-ctl` before its browser opens and at its end.
+  from it. Personal is cut off by time, told by `thinclient-profile-ctl` before its browser opens (it waits up to 1
+  second for the answer) and at its end; a status asked before that word is dropped.
 - **Alternative:** sending the whole log of the start: it holds addresses and names, which may not leave the PC.
 - **State:** built on the thin client's branch; not tried on a PC yet; in no image or update yet.
 - **Where:** guide `docs/guides/thin-clients.md`, "Fault reports to the ERP, the thin client's part", and

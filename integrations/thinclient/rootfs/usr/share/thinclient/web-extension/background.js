@@ -1367,8 +1367,9 @@ if (typeof importScripts === 'function') importScripts('tabswitch.js');
 // part"). As the Windows client does for its Browser, every 5 seconds this asks the website in front whether it answers:
 // the top frame of the active tab of the window last in front. alive.js answers in every frame, with whether the page
 // is out of sight (the Web window hidden behind the Desk). Not answered for 15 seconds while in sight and with no
-// message box or print window open in its tab (box-main.js and box.js, the Desk extension's own files: a box stops its
-// page, and that is no hang): "hung"; answered again: "back"; a page that answered and then is gone, or refuses, twice
+// "Leave site?" box or print window open in its tab (box.js, the browser's own events only: nothing goes into a
+// website's world; an alert, confirm or prompt is not seen, and a page behind one counts as hung): "hung"; answered
+// again: "back"; a page that answered and then is gone, or refuses, twice
 // in a row, without a new page in its tab: "crashed". The word alone goes to the helper (thinclient-web-bt-host, into
 // faults.json for thinclient-faults), part "browser" there: never an address or a title. A file window does not stop
 // the page, so nothing is needed for it. Every listener is added only where the browser has it.

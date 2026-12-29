@@ -6924,10 +6924,15 @@ to the ERP by itself; the administrators find it in their alerts as the fault-lo
   helper `thinclient-web-bt-host` into `faults.json` in the Web browser's runtime folder, which `thinclient-faults`
   takes every 5 seconds (never following a link; any other shape is not read); its part is always `browser`.
 - A message box (`alert`, `confirm`, `prompt`, "Leave site?") or a print window (its preview, from `print()` or Ctrl+P)
-  stops its page, so its tab is left alone while it is open: the Desk's and the Browser's extensions carry the same
-  `box-main.js` and `box.js`. The print window is marked for this watch only; for the Desk it is no message box
-  (`tcbox.py` is unchanged). A file window does not stop its page, so nothing is needed for it (the Browser cannot
-  print: its policy has `PrintingEnabled` off).
+  stops its page, so its tab is left alone while it is open. In the Desk's window the consent extension's `box-main.js`
+  and `box.js` mark them (the print window for this watch only; for the Desk it is no message box, `tcbox.py` is
+  unchanged). The Browser's websites get nothing of ours in their own world (review of 29 December 2026: a script there
+  that replaces `alert` or `preventDefault` can be seen by a bank's page or a bot check): the Browser's own `box.js`
+  hears only the browser's events in the extension's world, a trusted `beforeunload` ("Leave site?" may follow: the mark
+  closes from a timer that runs only after the question is answered) and the print events. An `alert`, `confirm` or
+  `prompt` on a website is not seen: a page that stands still behind one for 15 seconds is reported as hung, and that is
+  accepted. A file window does not stop its page, so nothing is needed for it. The Browser cannot print today (its
+  policy has `PrintingEnabled` off), so its print marks matter only if that changes.
 - The Windows client's numbers, so both clients behave the same: a page is asked every 5 seconds and hangs after 15; 30
   seconds without an answer is a frozen screen; 5 drops in 30 minutes; a box waits after 5 minutes; the same kind and part
   once in 10 minutes; 20 reports for 7 days; each class within its hours and days; the serious ones first and dropped last;
@@ -6946,14 +6951,17 @@ to the ERP by itself; the administrators find it in their alerts as the fault-lo
   anything from before its end; the codes `personal_started` and `personal_ended` are never sent. The cut is by time,
   not by the 5-second round: `thinclient-profile-ctl` tells `thinclient-faults` (root, on its socket) before Personal's
   browser opens and when Personal has ended, and nothing timed before that end is taken any more, whatever the road (a
-  code, a technical line, a fault, a journal line read late). The status every 5 seconds is the second road; when it
-  gives no answer, the last known state holds. At the service's start nothing is known: it is quiet (only that it hung)
+  code, a technical line, a fault, a journal line read late). `thinclient-profile-ctl` waits up to 1 second for the
+  service's one-byte answer before Personal's browser opens. The status every 5 seconds is the second road: a status
+  whose question began before `thinclient-profile-ctl`'s last word is dropped, so a late answer never ends the quiet,
+  and an end learned from the status alone cuts at the time of its answer; when it gives no answer, the last known
+  state holds. While Personal runs, the Work Browser's words are thrown away. At the service's start nothing is known: it is quiet (only that it hung)
   until `thinclient-profile-ctl` first answers, and nothing from before that answer is taken.
 - A restart of `thinclient-faults` within the same start (the mark keeps the boot ID) reports nothing of the start
   before again; the journal is read from the service's start (`-n 0`) and, after journalctl itself restarts, from the
   last line read (its cursor).
-- A storm is not a storm of work: a repeat (`again`) is written to the stick at most once a minute, at most 50 journal
-  lines are read a second, and "is the PC shutting down" is asked once in 5 seconds. One kind and part keeps 5 of the 20
+- A storm is not a storm of work: a repeat (`again`) is written to the stick at most once a minute, at most 50 of the browsers'
+  and sway's journal lines are read a second (the kernel's and systemd's lines always), and "is the PC shutting down" is asked once in 5 seconds. One kind and part keeps 5 of the 20
   places at most, so a fault that lasts for days leaves room for the others.
 - A broken queue or mark file (not JSON, or JSON of another shape) is an empty start; each waiting report is made again
   from its known fields when it is read back, so nothing else in the file is ever sent. Reports are dropped by age (7
@@ -6984,9 +6992,10 @@ to the ERP by itself; the administrators find it in their alerts as the fault-lo
   `faultRound`; the print windows, `faultPrintLine`; the sign-in's 400 after the third restart); `box.js` (a print
   window's line `thinclient-print`); `thinclient-consent-host` (`fault_tell` from its own reading thread, and every box
   told from `box_tell`).
-- `web-extension/alive.js`, `box-main.js`, `box.js` (the Desk extension's files, the same bytes) and `background.js`
-  (`wfRound`); `thinclient-web-bt-host` (`fault`: `tcfaults.web_add`); `thinclient-faults` (`tcfaults.web_take`, `web`).
-- `thinclient-profile-ctl` (`faults_tell`: before Personal's browser opens, and in `wipe`).
+- `web-extension/alive.js` (the Desk extension's file, the same bytes), `box.js` (the Browser's own: a trusted
+  `beforeunload` and the print events, no `box-main.js`) and `background.js` (`wfRound`); `thinclient-web-bt-host` (`fault`: `tcfaults.web_add`); `thinclient-faults` (`tcfaults.web_take`, `web`).
+- `thinclient-profile-ctl` (`faults_tell`: before Personal's browser opens, waiting up to 1 second for the answer, and
+  in `wipe`).
 - The sway configuration's exec line writes `thinclient-kiosk-browser: ended N` when the Desk's browser ends.
 - Tests: `tests/test_thinclient_faults.py`.
 

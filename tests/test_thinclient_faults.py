@@ -16,6 +16,7 @@ import sys
 import socket
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -528,7 +529,7 @@ class Service(unittest.TestCase):
         svc.stalls, svc.drops, svc.box = tcfaults.Stalls(), tcfaults.Drops(), tcfaults.Box()
         svc.mark = {'up': True}
         svc.cursor, svc.second, svc.lines, svc.mode, svc.later = None, 0, 0, 'work', []
-        svc.lock = threading.Lock()
+        svc.lock, svc.word_at = threading.Lock(), None
         svc.faults = mock.Mock()
         svc.faults.happened.side_effect = lambda *a, **k: self.made.append(a)
         self.svc = svc
@@ -762,7 +763,7 @@ class ReviewService(unittest.TestCase):
     def service(self):
         svc = self.script.Service.__new__(self.script.Service)
         svc.version, svc.mark_path, svc.mark, svc.later = '20261229-abc1234', str(self.dir / 'start.json'), {}, []
-        svc.mode, svc.lock = None, threading.Lock()
+        svc.mode, svc.lock, svc.word_at = None, threading.Lock(), None
         svc.made = []
         svc.faults = mock.Mock()
         svc.faults.quiet = 'unknown'
@@ -849,6 +850,86 @@ class ReviewService(unittest.TestCase):
                 self.script.system_stopping()
         self.assertEqual(run.call_count, 1)
 
+    def test_a_late_status_never_ends_personals_quiet(self):
+        # review of b1ed33b01, MUST 1: the status was asked before "Personal starts" and its answer comes after it
+        svc = self.service()
+        self.assertTrue(svc.set_mode('work', 2, asked=1))
+        svc.set_mode('personal', 10)                       # profile-ctl's word
+        svc.faults.quiet = 'personal'
+        svc.faults.personal.reset_mock()
+        self.assertFalse(svc.set_mode('work', 11, asked=9))
+        self.assertEqual(svc.mode, 'personal')
+        svc.faults.personal.assert_not_called()
+        self.assertFalse(svc.set_mode('none', 12, asked=10))   # asked at the very moment of the word: older too
+        # an end learned from the status alone cuts at the time of the answer, not of the question
+        self.assertTrue(svc.set_mode('none', 30, asked=25))
+        svc.faults.personal.assert_called_once_with(False, at=30)
+        self.assertEqual(svc.mode, 'none')
+        tick = self.script.Service.tick.__code__.co_names
+        text = (RFS / 'usr/local/sbin/thinclient-faults').read_text(encoding='utf-8')
+        body = text[text.index('    def tick(self):'):]
+        self.assertLess(body.index('asked = time.monotonic()'), body.index('mode = mode_now()'))
+        self.assertIn('self.set_mode(mode, time.monotonic(), asked=asked)', body)
+        self.assertIn('set_mode', tick)
+
+    def test_the_work_browsers_words_are_thrown_away_while_personal_runs(self):
+        svc = self.service()
+        svc.faults.quiet = 'personal'
+        for word in ({'what': 'hung'}, {'what': 'crashed'}, {'what': 'back'}):
+            svc.web(word)
+        self.assertEqual(svc.made, [])
+        svc.faults.note.assert_not_called()
+        svc.faults.quiet = None
+        svc.web({'what': 'hung'})
+        self.assertEqual(svc.made, [('page_hung', 'browser')])
+
+    def test_only_the_browsers_lines_are_counted(self):
+        svc = self.service()
+        svc.second, svc.lines, svc.cursor = 0, 0, None
+        read = []
+        svc.entry = lambda e: read.append(e.get('_SYSTEMD_UNIT') or e.get('_TRANSPORT') or e.get('_PID'))
+        lines = [{'MESSAGE': 'x', '_SYSTEMD_UNIT': tcfaults.KIOSK, '_PID': '700'}] * 120
+        lines += [{'MESSAGE': 'k', '_TRANSPORT': 'kernel'}, {'MESSAGE': 's', '_PID': '1'},
+                  {'MESSAGE': 'w', '_SYSTEMD_UNIT': tcfaults.WEB, '_PID': '701'}]
+        raw = [json.dumps(e).encode() + b'\n' for e in lines]
+        reader = mock.MagicMock()
+        reader.__enter__.return_value.stdout = raw
+        with mock.patch.object(self.script.subprocess, 'Popen', return_value=reader), \
+                mock.patch.object(self.script.time, 'monotonic', return_value=500.25), \
+                mock.patch.object(self.script.time, 'sleep', side_effect=StopIteration):
+            with self.assertRaises(StopIteration):
+                svc.journal()
+        self.assertEqual(read.count(tcfaults.KIOSK), self.script.LINES_PER_SECOND)
+        self.assertIn('kernel', read)                     # the kernel's and systemd's lines always pass
+        self.assertIn('1', read)
+        self.assertNotIn(tcfaults.WEB, read)              # a browser's line over the number waits for the next second
+        self.assertFalse(self.script.Service.browsers({'_PID': '1', '_SYSTEMD_UNIT': tcfaults.KIOSK}))
+
+    @unittest.skipUnless(hasattr(socket, 'AF_UNIX') and os.name == 'posix', 'a Unix socket')
+    def test_profile_ctls_word_is_answered_with_one_byte(self):
+        svc = self.service()
+        path = str(self.dir / 'faults.sock')
+        taken = []
+        svc.kiosk = lambda msg, pid, uid: taken.append(msg) or msg['what'] == 'personal'
+        me = mock.Mock(pw_uid=os.getuid(), gr_gid=os.getgid())
+        with mock.patch.object(self.script, 'SOCK', path), \
+                mock.patch.object(self.script.pwd, 'getpwnam', return_value=me), \
+                mock.patch.object(self.script.grp, 'getgrnam', return_value=me), \
+                mock.patch.object(self.script.os, 'chown'):      # to root: only root may; not the point here
+            threading.Thread(target=svc.serve, daemon=True).start()
+            for _ in range(100):
+                if os.path.exists(path):
+                    break
+                threading.Event().wait(0.02)
+            ctl = load('thinclient_profile_ctl_answer', RFS / 'usr/local/sbin/thinclient-profile-ctl')
+            self.assertTrue(ctl.faults_tell(True, path))
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:   # any other word: no answer
+                conn.settimeout(2)
+                conn.connect(path)
+                conn.sendall(b'{"what": "beat"}\n')
+                self.assertEqual(conn.recv(1), b'')
+        self.assertEqual([m['what'] for m in taken], ['personal', 'beat'])
+
 
 class WebWindow(unittest.TestCase):
     """The Browser's websites (the coordinator, 29 December 2026: as the Windows client, part "browser")."""
@@ -897,19 +978,46 @@ class WebWindow(unittest.TestCase):
 
     def test_the_web_extension_asks_its_page_and_leaves_a_box_alone(self):
         web = RFS / 'usr/share/thinclient/web-extension'
-        for name in ('alive.js', 'box-main.js', 'box.js'):     # the Desk extension's own files, unchanged
-            self.assertEqual((web / name).read_bytes(), (EXTENSION / name).read_bytes(), name)
+        self.assertEqual((web / 'alive.js').read_bytes(), (EXTENSION / 'alive.js').read_bytes())   # the Desk's own
         manifest = json.loads((web / 'manifest.json').read_text(encoding='utf-8'))
         entries = {tuple(e['js']): e for e in manifest['content_scripts']}
-        self.assertEqual(entries[('box-main.js',)].get('world'), 'MAIN')
-        self.assertNotIn('world', entries[('box.js',)])
-        self.assertNotIn('world', entries[('alive.js',)])
+        for name in ('box.js', 'alive.js'):
+            self.assertNotIn('world', entries[(name,)], name)
+            self.assertTrue(entries[(name,)].get('all_frames'), name)
+            self.assertEqual(entries[(name,)].get('run_at'), 'document_start', name)
+            self.assertEqual(entries[(name,)].get('matches'), ['<all_urls>'], name)
+        self.assertNotIn(('box-main.js',), entries)
+        self.assertFalse((web / 'box-main.js').exists())
         background = (web / 'background.js').read_text(encoding='utf-8')
         for word in ("{type: 'fault', what}", 'WF_HUNG = 15000', 'WF_EVERY = 5000', 'boxed.has(doc.tabId)',
                      "line.name !== 'thinclient-print'", 'if (chrome.runtime.onConnect)', 'if (chrome.tabs.onRemoved)'):
             self.assertIn(word, background)
         told = background[background.index('function wfTell'):].split('\n', 3)
         self.assertNotIn('url', ' '.join(told[:3]))
+
+
+class BrowserBox(unittest.TestCase):
+    """Review of b1ed33b01, MUST 2: nothing of ours in a website's world; the browser's own events only."""
+
+    def test_the_browsers_box_js_changes_nothing_of_the_page(self):
+        web = RFS / 'usr/share/thinclient/web-extension'
+        text = (web / 'box.js').read_text(encoding='utf-8')
+        code = '\n'.join(l for l in text.splitlines() if not l.lstrip().startswith('//'))
+        for word in ('defineProperty', 'createElement', 'dispatchEvent', 'preventDefault', 'returnValue',
+                     'window.alert', 'documentElement', 'world'):
+            self.assertNotIn(word, code, word)
+        self.assertIn("window.addEventListener('beforeunload'", code)
+        self.assertIn('if (!e.isTrusted) return;', code)
+        self.assertIn("setTimeout(() => { tell('thinclient-box', false); }, 0);", code)
+        self.assertIn("window.addEventListener('beforeprint'", code)
+        self.assertIn("window.addEventListener('afterprint'", code)
+        self.assertIn('chrome.runtime.connect({name})', code)
+        background = (web / 'background.js').read_text(encoding='utf-8')
+        self.assertIn("line.name !== 'thinclient-box' && line.name !== 'thinclient-print'", background)
+        # the Desk keeps its own two scripts
+        self.assertTrue((EXTENSION / 'box-main.js').exists())
+        manifest = json.loads((EXTENSION / 'manifest.json').read_text(encoding='utf-8'))
+        self.assertIn('box-main.js', [n for e in manifest['content_scripts'] for n in e['js']])
 
 
 class PrintWindow(unittest.TestCase):
@@ -943,10 +1051,27 @@ class Helpers(unittest.TestCase):
         server.bind(path)
         server.listen(1)
         self.addCleanup(server.close)
+        got = []
+
+        def answer(byte):
+            conn, _ = server.accept()
+            with conn:
+                got.append(json.loads(conn.recv(256)))
+                if byte:
+                    conn.sendall(byte)
+                else:
+                    threading.Event().wait(1.5)
+        helper = threading.Thread(target=answer, args=(b'1',), daemon=True)
+        helper.start()
         self.assertTrue(ctl.faults_tell(True, path))
-        conn, _ = server.accept()
-        with conn:
-            self.assertEqual(json.loads(conn.recv(256)), {'what': 'personal', 'on': True})
+        helper.join(2)
+        self.assertEqual(got, [{'what': 'personal', 'on': True}])
+        helper = threading.Thread(target=answer, args=(b'',), daemon=True)
+        helper.start()
+        began = time.monotonic()
+        self.assertFalse(ctl.faults_tell(False, path))        # no answer: at most about a second, then on
+        self.assertLess(time.monotonic() - began, 1.4)
+        self.assertEqual(got[-1], {'what': 'personal', 'on': False})
         self.assertFalse(ctl.faults_tell(False, str(d / 'none.sock')))
         text = (RFS / 'usr/local/sbin/thinclient-profile-ctl').read_text(encoding='utf-8')
         self.assertLess(text.index('faults_tell(True)'), text.index('if not sys_.start(UNIT):'))

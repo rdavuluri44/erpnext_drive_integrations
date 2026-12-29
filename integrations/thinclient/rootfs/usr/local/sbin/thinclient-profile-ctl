@@ -122,13 +122,17 @@ def log(text):
 
 def faults_tell(on, path=None):
     """P198 fault reports (thinclient-faults): Personal begins (said before its browser opens) or has ended, so that
-    nothing of it is noted and nothing from before its end goes with a later report. One line, never waited for."""
+    nothing of it is noted and nothing from before its end goes with a later report. One line; its one-byte answer
+    (taken) is waited for up to 1 second in all, so Personal's browser opens only after the service knows, and never
+    waits longer. True when it was taken."""
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
             conn.settimeout(1)
+            end = time.monotonic() + 1
             conn.connect(path or FAULTS_SOCK)
             conn.sendall(json.dumps({'what': 'personal', 'on': bool(on)}).encode() + b'\n')
-        return True
+            conn.settimeout(max(0.05, end - time.monotonic()))
+            return conn.recv(1) == b'1'
     except OSError:
         return False
 
