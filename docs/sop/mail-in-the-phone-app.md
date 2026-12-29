@@ -56,7 +56,7 @@ admin inbox says so.
 2. Mail profile (`integrations/mail/stalwart_bootstrap.py`): `alerts` with `url` (exactly
    `https://<ERP host>/api/method/erpnext_drive_integrations.notifications.mail.stalwart_events`, reached over the
    private entry point, see the mail README), `site`, `signature_key_file` and `reader_file` (where the set-up writes
-   the account-listing login; 0600). Run the set-up. It makes the login (list accounts only), the one webhook, and
+   the account-listing login; 0600). Run the set-up. It makes the login (it only reads the lists of accounts, mailing lists and domains), the one webhook, and
    restarts the mail server when either changed.
 3. Copy `reader_file` to the ERP host as the ERP's `account_reader_file` (0600, Frappe user).
 4. ERP site config `cloud_mail_alerts`: `signature_key_file`, `jmap_url`, `account_reader_file`; and

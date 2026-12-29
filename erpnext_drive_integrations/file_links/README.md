@@ -274,7 +274,7 @@ only. The contract, with every call, state and refusal code, is
 `not_available`, `not_signed_in`, `not_allowed`, `no_access`, `not_found`, `rate_limited`, `email_invalid`,
 `recipients_needed`, `too_many_recipients`, `too_many_files`, `sensitive_bcc`, `legal_copy_not_set_up`,
 `legal_reason_needed`, `legal_note_needed`, `legal_copy_inside`, `record_type_not_listed`, `record_not_found`,
-`file_needed`, `file_too_large`, `file_not_found`, `file_changed`, `drive_unavailable`, and those of `make`.
+`file_needed`, `file_too_large`, `file_not_found`, `file_changed`, `drive_unavailable`, `mailbox_unknown`, and those of `make`.
 
 ## A sender's file link becomes an upload to us (P397; built 26 December 2026, on no server yet)
 
@@ -359,9 +359,12 @@ Settings (Desk, **File Link Settings**, admin; limits checked on save; every cha
 | `mail_take_files` | 0 | 0 to 1 | a tick box: files of arriving mails are kept here and the mail has links; see [files in mails](../../docs/guides/files-in-mail.md) |
 | `mail_put_links` | 0 | 0 to 1 | a tick box: the mail server puts the links of sent files into the mails; as above |
 | `mail_refuse_files` | 0 | 0 to 1 | a tick box: a mail to outsiders with attached files is refused; as above |
+| `mail_refuse_files_inside` | 0 | 0 to 1 | a tick box: a mail to colleagues with attached files is refused; as above |
+| `mail_may_attach` | empty | at most 50 mail logins | services that may still attach files for colleagues; see [files in mails](../../docs/guides/files-in-mail.md) |
+| `mail_refuse_programs` | 0 | 0 to 1 | a tick box: an arriving mail with a program attached is refused |
+| `mail_files_gb_hour` | 20 | 1 to 500 | the most the mail server may hand over in one hour, in GB |
 | `mail_check_inside_links` | 0 | 0 to 1 | a tick box: a link that opens only for our own people is refused in a mail to outsiders; as above |
 | `mail_picture_max_kb` | 300 | 20 to 2000 | the largest picture inside a text that may stay in the mail; as above |
-| `mail_files_open_for` | 0 | 0 to 1 | 0: a kept file opens for every signed-in colleague with the link; 1: only for the mail's recipients; as above |
 | `link_after_delete` | 0 | 0 to 1 | a tick box: on, a link goes on when its file is deleted in Drive; off, it stops. The sent version is kept either way |
 | `sent_folder_hour` | 2 | 0 to 23 | the hour of the day when sent files are copied out of deleted folders |
 | `erp_mail_links_per_person_day` | 500 | 1 to 10000 | links one person sends with ERP mails in a day (counted apart from `links_per_person_day`) |
@@ -384,7 +387,6 @@ Settings (Desk, **File Link Settings**, admin; limits checked on save; every cha
 | `erp_record_types` | empty | at most 200 existing record types, one a line | the ERP record types whose attachments are kept in Drive |
 | `company_mail_domains` | empty | at most 20 domains, one a line | our own mail domains; a recipient at any other is outside the company |
 | `public_mail_domains` | gmail.com, outlook.com, yahoo.com and others (`rules.PUBLIC_MAIL`) | at most 300 lines of 100 characters | mail providers anybody can have an address at: the code goes to the recipient only, never to a colleague |
-| `mail_strict_mailboxes` | empty | at most 100 addresses | mailboxes whose arriving files open only for who got them; see [files in mails](../../docs/guides/files-in-mail.md) |
 | `legal_reasons` | empty | at most 30 lines of 140 characters | the legal reasons for a full copy by mail (the lawyer confirms them) |
 
 Fixed in code: the secret's length (256 bits), the code's length (6 digits), the user agent's cut (200

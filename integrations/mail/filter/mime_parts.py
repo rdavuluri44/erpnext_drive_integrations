@@ -3,6 +3,8 @@
 The filter must change one text and leave every other byte as it came, so this module finds where each part begins and
 ends instead of writing the mail anew. Its reading is compared with the one of Python's `email` package. Where the two do not
 agree, or anything about the mail is odd, it answers `Odd`, and the filter leaves the mail as it is.
+
+A mail can be made to be slow to read. So this runs only in `reader.py`, a program of its own that is stopped at a limit.
 """
 import base64
 import binascii
@@ -18,6 +20,12 @@ from collections import namedtuple
 PARTS_MAX = 60         # the mail server's script looks at so many parts (retention.PARTS)
 DEPTH_MAX = 10
 NAME_MAX = 200
+HEAD_MAX = 64 * 1024    # a longer head of a mail or a part is odd before anything reads it
+LEAN = 64 * 1024        # a larger file is left out where the two readings are compared
+SIGNATURE_MAX = 64 * 1024
+# Texts are read in these only: some others of Python's take minutes for a few megabytes, or fail on a strange name.
+CHARSETS = re.compile(r'utf-?8|(us-)?ascii|iso-8859-\d{1,2}|latin-?1|(windows-|cp)125\d|koi8-[ru]|gb2312|gbk|gb18030|big5|'
+                      r'shift_jis|euc-(jp|kr)|iso-2022-jp|ks_c_5601-1987|tis-620')
 # Changing any part of these breaks a signature, a seal, or what the reading program needs whole.
 WHOLE = frozenset(('multipart/signed', 'multipart/encrypted', 'multipart/report', 'application/pkcs7-mime',
                    'application/x-pkcs7-mime', 'application/pkcs7-signature', 'application/x-pkcs7-signature',
@@ -35,10 +43,10 @@ class Odd(ValueError):
 
 def _headers(raw, at, end):
     """({name: unfolded value}, where the body begins)."""
-    found, name = {}, None
-    while at < end:
-        stop = raw.find(b'\n', at, end)
-        stop = end if stop < 0 else stop + 1
+    found, name, stop_at = {}, None, min(end, at + HEAD_MAX)
+    while at < stop_at:
+        stop = raw.find(b'\n', at, stop_at)
+        stop = stop_at if stop < 0 else stop + 1
         line = raw[at:stop].rstrip(b'\r\n')
         at = stop
         if not line:
@@ -47,7 +55,7 @@ def _headers(raw, at, end):
             if name is None:
                 raise Odd('a folded line without a header')
             if name in found and found[name][1]:
-                found[name][0] += b' ' + line.strip()
+                found[name][0].append(line.strip())
             continue
         key, colon, value = line.partition(b':')
         if not colon or not key.strip() or b' ' in key.strip():
@@ -58,12 +66,14 @@ def _headers(raw, at, end):
                 raise Odd('a header twice')
             found[name][1] = False      # its folded lines belong to the second one
         else:
-            found[name] = [value.strip(), True]
+            found[name] = [[value.strip()], True]
+    if stop_at < end:
+        raise Odd('a head too long')
     return {}, end
 
 
 def _values(found):
-    return {name: value[0].decode('latin-1') for name, value in found.items()}
+    return {name: b' '.join(value[0]).decode('latin-1') for name, value in found.items()}
 
 
 def _kind(headers):
@@ -117,14 +127,26 @@ def parts(raw):
     out = []
     try:
         _walk(raw, 0, len(raw), None, 0, out)
-        other = [p for p in email.message_from_bytes(raw, policy=email.policy.compat32).walk()]
+        if whole(out):
+            return out          # such a mail is never changed; its inside need not be read alike
+        other = [p for p in email.message_from_bytes(_lean(raw, out), policy=email.policy.compat32).walk()]
     except (UnicodeError, LookupError, ValueError, RecursionError) as error:
         raise Odd(type(error).__name__) from None
-    if whole(out):
-        return out          # such a mail is never changed; its inside need not be read alike
     if len(other) != len(out) or any(a.get_content_type().lower() != b.kind or a.defects for a, b in zip(other, out)):
         raise Odd('read differently')
     return out
+
+
+def _lean(raw, found):
+    """The mail for the second reading, without the inside of its large files: that needs less memory and time. Only an inside
+    in which no line can be a boundary is left out."""
+    out, at = [], 0
+    for part in found:
+        if (not part.kind.startswith('multipart/') and part.end - part.body > LEAN and raw[part.body:part.body + 2] != b'--'
+                and raw.find(b'\n--', part.body, part.end) < 0 and raw.find(b'\r--', part.body, part.end) < 0):
+            out += [raw[at:part.body], b'x']
+            at = part.end
+    return b''.join(out) + raw[at:] if out else raw
 
 
 def whole(found):
@@ -193,9 +215,11 @@ def content(raw, part):
 
 
 def text(raw, part):
-    charset = str(part.params.get('charset') or 'utf-8')
+    charset = str(part.params.get('charset') or 'utf-8').strip().lower()
+    if not CHARSETS.fullmatch(charset):
+        raise Odd('charset')
     try:
-        return content(raw, part).decode(charset, 'strict' if charset.lower() in ('utf-8', 'us-ascii') else 'replace')
+        return content(raw, part).decode(charset, 'strict' if charset in ('utf-8', 'us-ascii') else 'replace')
     except (LookupError, UnicodeError):
         return content(raw, part).decode('latin-1')
 
@@ -205,30 +229,46 @@ def server_size(raw, part):
     return len(text(raw, part).encode() if part.kind.startswith('text/') else content(raw, part))
 
 
-_NO_FILE = frozenset(('text/calendar', 'application/pkcs7-signature', 'application/x-pkcs7-signature',
-                      'application/pgp-signature', 'application/pkcs7-mime', 'application/x-pkcs7-mime'))
+_SIGNATURES = frozenset(('application/pkcs7-signature', 'application/x-pkcs7-signature', 'application/pgp-signature'))
+_SEALED = frozenset(('application/pkcs7-mime', 'application/x-pkcs7-mime'))
+_REPORTS = frozenset(('message/delivery-status', 'message/global-delivery-status', 'message/disposition-notification',
+                      'message/global-disposition-notification', 'message/feedback-report', 'text/rfc822-headers', 'message/global-headers'))
 
 
 def attached(raw):
     """Every attached file as (name, type, bytes, stands in the text) of any mail, also a signed or an odd one: this is
-    for refusing, where a part that is hard to read must count and not pass. Not counted: signatures, invitations, and
-    the parts of an encrypted mail, whose inside nobody here can see."""
+    for refusing, where a part that is hard to read must count and not pass. So every part that is not a text counts, with a
+    name or without. Not counted: the signature of a signed mail, the report itself in a report (not a mail it brings along), an
+    invitation, and an encrypted mail, whose inside nobody here can see; each only where it belongs and as long as it is what its label says."""
     message = email.message_from_bytes(raw, policy=email.policy.compat32)
     htmls = [(part.get_payload(decode=True) or b'').lower() for part in message.walk()
              if part.get_content_type() == 'text/html' and not part.get_filename()]
-    out, todo = [], [message]
+    out, todo = [], [(message, '')]
     while todo:
-        part = todo.pop(0)
+        part, above = todo.pop()
         kind = part.get_content_type().lower()
-        if kind == 'message/rfc822':
+        if kind in _REPORTS and above == 'multipart/report' and len(part.as_bytes()) <= SIGNATURE_MAX:
+            continue
+        if kind.startswith('message/'):
             out.append((_plain(part.get_filename()) or 'mail.eml', kind, part.as_bytes(), False))
-        elif part.is_multipart():
-            if kind not in ('multipart/encrypted', 'multipart/report'):
-                todo = part.get_payload() + todo
-        elif kind not in _NO_FILE and (part.get_filename() or part.get_content_disposition() == 'attachment'):
-            ident = str(part.get('Content-ID') or '').strip().strip('<>').lower().encode('utf-8', 'replace')
-            inside = bool(ident and kind.startswith('image/') and any(b'cid:' + ident in text for text in htmls))
-            out.append((_plain(part.get_filename()), kind, part.get_payload(decode=True) or b'', inside))
+            continue
+        if part.is_multipart():
+            if kind != 'multipart/encrypted':
+                todo += [(inner, kind) for inner in reversed(part.get_payload())]
+            continue
+        file = part.get_filename() or part.get_content_disposition() == 'attachment'
+        if not file and (kind in ('text/plain', 'text/html') or kind.startswith('multipart/')):
+            continue
+        data = part.get_payload(decode=True) or b''
+        if kind in _SIGNATURES and above == 'multipart/signed' and len(data) <= SIGNATURE_MAX:
+            continue
+        if kind in _SEALED and part is message and data[:1] == b'0':
+            continue
+        if kind == 'text/calendar' and data.lstrip(b'\xef\xbb\xbf \t\r\n')[:15].upper() == b'BEGIN:VCALENDAR':
+            continue
+        ident = str(part.get('Content-ID') or '').strip().strip('<>').lower().encode('utf-8', 'replace')
+        inside = bool(ident and kind.startswith('image/') and any(b'cid:' + ident in text for text in htmls))
+        out.append((_plain(part.get_filename()), kind, data, inside))
     return out
 
 

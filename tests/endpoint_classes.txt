@@ -182,6 +182,8 @@ file_links.file_requests.news
 file_links.file_requests.received
 file_links.file_requests.seen
 file_links.file_requests.state
+file_links.mail_archive.ask
+file_links.mail_archive.tell
 file_links.mail_arrivals.beat
 file_links.mail_arrivals.finish
 file_links.mail_arrivals.part

@@ -31,6 +31,6 @@
 })();
 </script>
 {% else %}
-<p role="status" data-code="{{ code | e }}">This link has ended.</p>
+<p role="status" data-code="{{ code | e }}">{{ {"mailbox_unknown": "We can't check your mailbox right now. Try again in a few minutes.", "file_changed": "Something went wrong. Try again in a few minutes."}.get(code, "This link has ended.") }}</p>
 {% endif %}
 </main></body></html>

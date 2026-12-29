@@ -376,13 +376,14 @@ records, besides those of the signed-in calls: `recipients_needed`, `too_many_re
 | `mail_hold_seconds` | 30 | 10 to 120 | admin |
 | `mail_send_later_days` | 30 | 1 to 90 | admin |
 | `mail_file_send_hours` | 72 | 1 to 168 | admin |
+| `mail_files_gb_hour` | 20 | 1 to 500 | admin; see [files in mails](files-in-mail.md) |
+| `mail_may_attach` | empty | at most 50 mail logins | admin; as above |
 | `mail_unfinished_minutes` | 5 | 1 to 60 | admin |
 | `mail_file_unsent_days` | 90 | 7 to 365 | admin |
 | `mail_files_per_person_day` | 200 | 1 to 5000 | admin |
 | `mails_with_files_per_person_day` | 200 | 1 to 5000 | admin |
-| `mail_take_files`, `mail_put_links`, `mail_refuse_files`, `mail_check_inside_links`, `mail_files_open_for` | off | on / off | admin; see [files in mails](files-in-mail.md) |
+| `mail_take_files`, `mail_put_links`, `mail_refuse_files`, `mail_refuse_files_inside`, `mail_refuse_programs`, `mail_check_inside_links` | off | on / off | admin; see [files in mails](files-in-mail.md) |
 | `mail_picture_max_kb` | 300 | 20 to 2000 | admin; as above |
-| `mail_strict_mailboxes` | empty | addresses, one a line | admin; as above |
 | `link_after_delete` | off, until the owner decides | on / off | admin |
 | `sent_folder_hour` | 2 | 0 to 23 | admin |
 | `erp_mail_links_per_person_day` | 500 | 1 to 10000 | admin |
@@ -546,6 +547,14 @@ logged (`docs/sop/mail-archive-access.md`); the mail server's administrators can
 link to everybody with that mailbox. The link is not taken out of the archive's copy: it would no longer be the mail that was sent, and the
 quoted answers would still have it.
 
+**Which of our own people may open a file a colleague sent** (owner, 29 December 2026: "build both"; it replaces "everybody in the company who is
+signed in and has the link"): the sender, who has now a mailbox it was sent to, and those it was sent on to by mail by somebody who could open it.
+The link alone, for example pasted in a chat, opens nothing (`no_access`). The right begins when the mail server asks for the links, so a mail
+that never left gives nobody one. One function answers for every file that travels by mail, `who_opens.may_open`; the rules are in
+[files in mails](files-in-mail.md). While the mail server cannot say who has which mailbox, only the sender opens it, and the others get
+`mailbox_unknown`: "We can't check your mailbox right now. Try again in a few minutes." The links of outside recipients and the files in
+Chat keep their own rules.
+
 **A link of ours inside the text** (`/received-file?id=...`, a file that came in by mail and opens only for our own people).
 When somebody outside is among the recipients:
 - in a forward and in the person's own text the app shows each such file as an ordinary file card before Send, so the
@@ -638,8 +647,10 @@ unless it says GET. `request_id` as elsewhere: a repeat with the same id gives t
 
 - **A secret stands in no address.** `reference` and `id` are secrets, so `sending` and `received` are POST. `state` and `open` carry the name of
   a record that only its owner may use.
+- **`no_access` and `mailbox_unknown`** from `received`: not one of the people above; or not known now, ask again later. `prepare` answers both for
+  `inside_links` too, with the addresses in `files`: nobody passes a file on that they may not open.
 - **A file or a refusal:** `open` and `received` answer a file as 200, `application/octet-stream`, `Content-Disposition: attachment`, with
-  `X-File-SHA256`; the app compares it and so knows that the file came whole. A refusal is JSON with 403 (`no_access`), 503 (`drive_unavailable`) or 404 (all others).
+  `X-File-SHA256`; the app compares it and so knows that the file came whole. A refusal is JSON with 403 (`no_access`), 503 (`drive_unavailable`, `mailbox_unknown`) or 404 (all others).
 - **`in_progress`** (409) from any call with a file: another call for the same file is still running, for instance while a large one is checked for
   viruses. The same call again after a few seconds.
 - **Parts may be smaller than `part_bytes`.** The hourly count for one file follows the bytes (five times the file and 80 MB). The calls have a
@@ -664,7 +675,7 @@ larger one smaller), so the app can say no without signal.
 
 Refusals carry a `code` as everywhere: `not_available`, `not_signed_in`, `not_allowed`, `rate_limited`, `name_invalid`,
 `type_refused`, `file_empty`, `file_too_large`, `part_invalid` (with `received`), `file_changed` (the SHA-256 differs),
-`virus`, `not_ready`, `file_not_found`, `no_access`, `path_invalid`, `drive_unavailable`, `recipients_needed`,
+`virus`, `not_ready`, `file_not_found`, `no_access`, `mailbox_unknown`, `path_invalid`, `drive_unavailable`, `recipients_needed`,
 `too_many_recipients`, `too_many_files`, `email_invalid`, `message_id_invalid`, `send_later_invalid` (too far ahead), `in_progress`, `not_found`, `already_sent`,
 `reference_ended`, `in_archive` (with `files`: a file that came by mail and now lies only in the archive), `request_id_needed`.
 

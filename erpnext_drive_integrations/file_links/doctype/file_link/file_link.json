@@ -73,7 +73,10 @@
   "token_digest",
   "code_digest",
   "ends_utc",
-  "code_ends_utc"
+  "code_ends_utc",
+  "boxes",
+  "boxes_wait",
+  "link_digest"
  ],
  "fields": [
   {
@@ -407,6 +410,30 @@
    "label": "Current code valid until (UTC)",
    "hidden": 1,
    "read_only": 1
+  },
+  {
+   "fieldname": "boxes",
+   "fieldtype": "Long Text",
+   "label": "Mailboxes it was sent to",
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "boxes_wait",
+   "fieldtype": "Check",
+   "label": "Its mailboxes are still being looked up",
+   "read_only": 1,
+   "hidden": 1,
+   "default": "0",
+   "search_index": 1
+  },
+  {
+   "fieldname": "link_digest",
+   "fieldtype": "Data",
+   "label": "The link's id (hash)",
+   "read_only": 1,
+   "hidden": 1,
+   "search_index": 1
   }
  ]
 }

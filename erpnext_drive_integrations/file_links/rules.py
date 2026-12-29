@@ -183,12 +183,16 @@ SETTINGS = (
      'default': 0, 'low': 0, 'high': 1, 'empty_is_default': True},
     {'key': 'mail_refuse_files', 'label': 'The mail server refuses mails to outsiders with attached files (1) or not (0)',
      'default': 0, 'low': 0, 'high': 1, 'empty_is_default': True},
+    {'key': 'mail_refuse_files_inside', 'label': 'The mail server refuses mails to colleagues with attached files (1) or not (0)',
+     'default': 0, 'low': 0, 'high': 1, 'empty_is_default': True},
     {'key': 'mail_check_inside_links', 'label': 'The mail server refuses a link that opens only for our people in a mail to outsiders (1) or not (0)',
      'default': 0, 'low': 0, 'high': 1, 'empty_is_default': True},
+    {'key': 'mail_refuse_programs', 'label': 'An arriving mail with a program attached is refused (1) or arrives with it (0)',
+     'default': 0, 'low': 0, 'high': 1, 'empty_is_default': True},
+    {'key': 'mail_files_gb_hour', 'label': 'Most that the mail server may hand over in one hour, in GB',
+     'default': 20, 'low': 1, 'high': 500},
     {'key': 'mail_picture_max_kb', 'label': 'Largest picture inside the text of a mail that may stay, in KB',
      'default': 300, 'low': 20, 'high': 2000},
-    {'key': 'mail_files_open_for', 'label': "Files of arriving mails open for anyone signed in who has the link (0) or only for the mail's recipients (1)",
-     'default': 0, 'low': 0, 'high': 1, 'empty_is_default': True},
 )
 SETTING = {s['key']: s for s in SETTINGS}
 DEFAULTS = {s['key']: s['default'] for s in SETTINGS}
@@ -220,8 +224,6 @@ TEXT_SETTINGS = (
     # chat_refused_types: file endings that are not taken into chat (programs and scripts), one a line, no dot.
     {'key': 'chat_refused_types', 'label': 'File endings not accepted in chat (one a line, without the dot)',
      'default': '\n'.join(REFUSED_TYPES), 'lines': (0, 100), 'line_max': 12},
-    {'key': 'mail_strict_mailboxes', 'label': 'Strict mailboxes: a file that came to one opens only for those who have the mailbox now, or were sent it on (one address a line)',
-     'default': '', 'lines': (0, 100), 'line_max': 140},
     # P20: the record types whose attachments are kept in Drive (empty: none). P17: the mail domains that are the
     # company's own (anyone else is an outside recipient) and the legal reasons for a full copy (the lawyer
     # confirms them); while either is empty no full copy is allowed.
@@ -234,6 +236,8 @@ TEXT_SETTINGS = (
      'lines': (0, 300), 'line_max': 100},
     {'key': 'legal_reasons', 'label': 'Legal reasons for sending a full copy by mail (one a line)', 'default': '',
      'lines': (0, 30), 'line_max': 140},
+    {'key': 'mail_may_attach', 'label': 'Mail logins of services that may attach files for colleagues (one a line)', 'default': '',
+     'lines': (0, 50), 'line_max': 140},
 )
 TEXT_SETTING = {s['key']: s for s in TEXT_SETTINGS}
 
@@ -257,6 +261,8 @@ MESSAGES = {
                     'new link.',
     'file_gone': 'The file is no longer where this link points. Ask the sender for a new link.',
     'file_too_large': 'This file is too large for a link.',
+    'no_access': 'You do not have access to this file.',
+    'mailbox_unknown': "We can't check your mailbox right now. Try again in a few minutes.",
     'drive_unavailable': 'The file cannot be fetched now. Try again in a few minutes.',
 }
 

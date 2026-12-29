@@ -40,12 +40,12 @@ def get_doc(first, name=None, for_update=False):
 frappe.get_doc = get_doc
 real_all = t.get_all
 frappe.get_all = lambda doctype, limit=None, **k: real_all(doctype, **{**k, **({'limit_page_length': limit} if limit else {})})
-from erpnext_drive_integrations.file_links import kept_files, old_files  # noqa: E402
+from erpnext_drive_integrations.file_links import kept_files, old_files, who_opens  # noqa: E402
 import erpnext_drive_integrations.file_links as package  # noqa: E402
 
-# `kept_files` needs the site's key, for an address of one person, and the two settings that make opening stricter.
+# `kept_files` needs the site's key, for an address of one person.
 package.service = sys.modules['erpnext_drive_integrations.file_links.service'] = t.types.SimpleNamespace(
-    secret=lambda: 'the site key', settings=lambda: {'mail_strict_mailboxes': '', 'mail_files_open_for': 0})
+    secret=lambda: 'the site key')
 
 
 class Bytes(MutableMapping):
@@ -89,6 +89,8 @@ class RealFileRequests(t.Case):
         self.files = old_files      # the real module
         self.bytes = Bytes()
         self.patch(kept_files, 'colleague', lambda user: True)
+        # Who has the file's mailbox is tried in test_mail_files_boxes; here everybody has it.
+        self.patch(who_opens, 'may_open', lambda *args: None)
         self.add('file-1', self.TEXT)
         self.start()
 

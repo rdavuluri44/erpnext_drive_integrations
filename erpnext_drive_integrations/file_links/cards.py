@@ -19,7 +19,6 @@ MESSAGES = {
     'files_invalid': 'This was not found.',
     'file_unsafe': 'This file is not safe.',
     'not_checked': 'This file is still being checked.',
-    'mailbox_unknown': 'We can\'t check your mailbox right now. Try again in a few minutes.',
     'no_picture': 'This file has no picture.',
     'busy': 'Try again in a few seconds.',
 }

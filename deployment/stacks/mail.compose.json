@@ -40,6 +40,9 @@
       ],
       "restart": "unless-stopped",
       "read_only": true,
+      "tmpfs": [
+        "/tmp:size=16m,mode=0700,uid=10001,gid=10001"
+      ],
       "cap_drop": [
         "ALL"
       ],
@@ -48,7 +51,8 @@
       ],
       "volumes": [
         "${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/mail_mail_filter_0:/app/mail-filter:ro",
-        "${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/mail_mail_filter_1:/run/secrets/mail-filter.json:ro"
+        "${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/mail_mail_filter_1:/run/secrets/mail-filter.json:ro",
+        "${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/mail_mail_filter_2:/state"
       ],
       "networks": {
         "workspace": {

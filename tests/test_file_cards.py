@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_mail_sending as sendings  # noqa: E402
 
 from erpnext_drive_integrations import file_links as module  # noqa: E402
-from erpnext_drive_integrations.file_links import cards, inside, kinds, mail_sending_rules as mails, pictures, service  # noqa: E402
+from erpnext_drive_integrations.file_links import cards, inside, kinds, mail_sending_rules as mails, pictures, service, who_opens  # noqa: E402
 
 base, fake, links = sendings.base, sendings.fake, sendings.links
 ME, OTHER, PDF = sendings.ME, sendings.OTHER, b'%PDF-1.7 the offer'
@@ -63,10 +63,7 @@ class Cards(sendings.Mails):
         super().setUp()
         base.TABLES.setdefault(kinds.KIND, {}).clear()
         self.no, self.made = {}, []
-        who = types.ModuleType('erpnext_drive_integrations.file_links.who_opens')
-        who.SENT, who.KEPT = 'sent', 'kept'
-        who.may_open_many = lambda pairs, user: {name: self.no.get((name, user)) for _, name in pairs}
-        real = fake.db.exists
+        rule, real = who_opens.may_open, fake.db.exists     # the real rule, unless a test says otherwise
 
         def exists(doctype, name=None, *more, **options):
             return True if (doctype, name) == ('DocType', kinds.KIND) else real(doctype, name, *more, **options)
@@ -75,7 +72,8 @@ class Cards(sendings.Mails):
             stream.seek(0)
             self.made.append(stream.read())
             return JPEG
-        for patch in (mock.patch.dict(sys.modules, {who.__name__: who}), mock.patch.object(module, 'who_opens', who, create=True),
+        for patch in (mock.patch.object(who_opens, 'may_open', lambda kind, name, user, person=None:
+                                        self.no.get((name, user)) or rule(kind, name, user, person)),
                       mock.patch.object(fake.db, 'exists', exists), mock.patch.object(pictures, 'make', make)):
             patch.start()
             self.addCleanup(patch.stop)

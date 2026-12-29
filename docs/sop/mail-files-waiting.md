@@ -16,7 +16,8 @@ server. They are not lost, but nobody here sees them. Left alone for days, they 
 
 ## When
 
-The alert inbox shows "Mails with files are waiting" or "New mails are waiting".
+The alert inbox shows "Mails with files are waiting" or "New mails are waiting". "The mail filter for files does not answer"
+alone means that every switch is off and no mail waits; repair it before a switch goes on.
 
 ## How long there is
 
@@ -45,7 +46,10 @@ The alert note: when it began and ended, the cause, and whether mails passed who
 
 - Mails still wait after `pass-whole`: the virus scanner is asked before the filter; follow
   [infected file](infected-file-report.md) for a scanner that is down.
-- The mail server does not start again: `mail_files.py rollback` takes the filter out. Links in delivered mails keep working.
+- `back` says that the ERP has not taken a report: the ERP has no key or another one, or it does not answer. Mails pass whole
+  until that is repaired.
+- The filter must go altogether: switch `mail_put_links` off in the ERP, wait a minute, then run `mail_files.py rollback`. Links in
+  delivered mails keep working.
 
 ## Private companion
 

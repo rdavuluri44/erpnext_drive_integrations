@@ -236,6 +236,7 @@ def make(project=None, path=None, for_whom=None, recipient_email=None, contact=N
     now = now_datetime()
     ends = now + timedelta(days=life, seconds=wait)       # a mail that is sent later: its days begin when it leaves
     seed = secrets.token_urlsafe(32)
+    from erpnext_drive_integrations.file_links import kept_files
     doc = _insert(frappe.get_doc({
         'doctype': DOCTYPE, 'state': rules.OPEN, 'made_by': user, 'made_at': now, 'for_whom': whom,
         'contact': contact or None, 'recipient_email': address, 'sent_through': through if through in THROUGH else 'Desk',
@@ -248,6 +249,8 @@ def make(project=None, path=None, for_whom=None, recipient_email=None, contact=N
         'always_latest': 1 if rules.flag(always_latest) else 0, 'code_tries_used': 0, 'request_id': request_id,
         'inside_only': 1 if inside else 0, 'first_browser': 1 if values['first_browser'] and address and not code else 0,
         **({'mail_sending': sending, 'mail_hand_over': hand_over} if mail else {}),
+        # The mail server's filter names a link that is sent on by this plain hash (`who_opens.sent_on`).
+        **({'link_digest': kept_files.digest(rules.token(secret(), seed))} if inside and mail else {}),
         'token_seed': seed, 'token_digest': rules.token_digest(secret(), rules.token(secret(), seed))}))
     if not doc.always_latest:
         from erpnext_drive_integrations.file_links import sent_files
@@ -544,9 +547,10 @@ def company_link(token):
 
 
 def open_company(token=None, user=None):
-    """The file behind the link for our own people in a mail, for any colleague who is signed in; recorded with the name.
-    Answers as `download`."""
-    return _open_signed_in(token, company_link, user)
+    """The file behind the link for our own people in a mail, for who sent it and who has a mailbox it was sent to (`who_opens`);
+    recorded with the name. Answers as `download`, also with `no_access` and `mailbox_unknown`."""
+    from erpnext_drive_integrations.file_links import who_opens
+    return _open_signed_in(token, company_link, user, lambda name, who: who_opens.may_open(who_opens.SENT, name, who))
 
 
 def open_sent(token=None):
@@ -556,7 +560,7 @@ def open_sent(token=None):
     return _open_signed_in(token, _find)
 
 
-def _open_signed_in(token, find, user=None):
+def _open_signed_in(token, find, user=None, may_open=lambda name, user: None):
     from erpnext_drive_integrations.file_links import kept_files
     require_feature()
     user = user or crash.require_user()
@@ -568,7 +572,7 @@ def _open_signed_in(token, find, user=None):
     if not name:
         return _no('link_not_found')
     doc = frappe.get_doc(DOCTYPE, name)
-    problem = rules.refusal(doc.state, times.ends(doc), times.utc_now(), 0, 1) or ('code_needed' if doc.needs_code else None)
+    problem = may_open(name, user) or rules.refusal(doc.state, times.ends(doc), times.utc_now(), 0, 1) or ('code_needed' if doc.needs_code else None)
     if not problem:
         spool, sha256, size, problem = _fetch(doc, values)
     if problem:
