@@ -656,6 +656,7 @@ request when a code of the server part, or one the app asks for, is in no guide.
 | `already_assigned` | This worker has a team already. Ask for a change instead. |
 | `already_decided` | This check-in has already been decided. |
 | `already_linked` | This exception already has its attendance record. |
+| `already_started` | At the server only, never on the phone: this was begun before; the list of mailboxes is not taken in a second time. |
 | `already_verified` | This number is already verified. |
 | `angles_missing` | Capture the worker’s face from every angle asked for. |
 | `approver_unknown` | The kind of approver sent is not one of the two there are. |
@@ -682,6 +683,7 @@ request when a code of the server part, or one the app asks for, is in no guide.
 | `identity_not_checked` | Check the worker’s identity document before enrolling their face. |
 | `lift_reason` | Say why the removal is lifted (10 to 300 characters). |
 | `location_invalid` | The device location is invalid. |
+| `mailbox_access` | At the server only, never on the phone: the record of who has which mailbox could not be read; it is read again later. |
 | `no_department` | Set the worker’s department in their employee record first. |
 | `no_number_on_record` | There is no mobile number on your record. Ask HR to add it, then verify it here. |
 | `no_open_check_in` | There is no open check-in to close. |
@@ -694,6 +696,7 @@ request when a code of the server part, or one the app asks for, is in no guide.
 | `not_ready` | This record is not ready for final approval. |
 | `not_registered` | There is no second registration of this worker to confirm. |
 | `not_returned` | Only a returned check-in can be corrected. |
+| `not_seen` | At the server only, never on the phone: the list of mailboxes was not read from the sign-in service yet, so it cannot be taken in. |
 | `not_through_workflow` | A record with an approval way was to be submitted or cancelled beside that way. |
 | `not_your_site` | You cannot check in at this site. |
 | `not_your_team` | The worker is not in this approver's team. |
