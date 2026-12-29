@@ -472,7 +472,7 @@ def _failed(doc, error, code):
         service._save(one)
     if code in mails.FINAL:
         doc.update_status(status='Error', error=mails.FINAL[code])
-        _tell_of(doc, mails.FINAL[code], bool(employee) and code in HR_TOLD)
+        _tell_of(doc, mails.FINAL[code], False)
         _alert('refused', 'A mail with a file was not sent', 'Open the mail queue: the mail says why.')
     else:
         again = add_to_date(now_datetime(), minutes=60 if before else mails.wait_minutes(tries))
