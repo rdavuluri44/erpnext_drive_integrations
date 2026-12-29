@@ -186,7 +186,6 @@ CROSSED = {
         "that record, so this one notice is kept for them",
         'team_tasks/inbox.py team_tasks/offline_copy.py'),
     ('team-tasks', 'phone-app-server'): ("the app's home counts the unread notices, so its kept answer is dropped", 'team_tasks/inbox.py'),
-    ('test-refresh', 'file-links'): (DECIDED, 'operations/patches/decided_settings_values.py'),
     ('test-refresh', 'notifications'): (DECIDED, 'operations/patches/decided_settings_values.py'),
     ('test-refresh', 'outside-chat'): (DECIDED, 'operations/patches/decided_settings_values.py'),
     ('test-refresh', 'phone-app-server'): (DECIDED, 'operations/patches/decided_settings_values.py'),

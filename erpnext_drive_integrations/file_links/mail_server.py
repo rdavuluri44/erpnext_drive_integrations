@@ -15,7 +15,7 @@ import frappe
 from frappe.utils import get_datetime, get_url, now_datetime
 
 from erpnext_drive_integrations.file_links import quiet
-from erpnext_drive_integrations.file_links import (kept_files, mail_calls, mail_rules, mail_sending, mail_sending_rules as mails,
+from erpnext_drive_integrations.file_links import (erp_mail_rules, kept_files, mail_calls, mail_rules, mail_sending, mail_sending_rules as mails,
                                                    rules, service, times, who_opens)
 
 
@@ -119,16 +119,19 @@ def _full_copy(question):
     """The one mail that may carry its files: only as its record says (`mail_links.full_copy`)."""
     name, files = str(question.get('full_copy') or ''), question.get('attachments')
     row = mail_rules.POINTER_NAME.fullmatch(name) and frappe.db.get_value(
-        mail_rules.FULL_COPY, name, ['sent_by', 'sent_at', 'recipients', 'files'], as_dict=True)
+        mail_rules.FULL_COPY, name, ['sent_by', 'sent_at', 'sent_through', 'recipients', 'files'], as_dict=True)
     people = {one.strip().lower() for one in _people(question)}
-    if (not row or login_of(row.get('sent_by')) != str(question.get('sender') or '').strip().lower()
+    if (not row or str(question.get('sender') or '').strip().lower() not in _logins(name, row)
             or get_datetime(row.get('sent_at')) < now_datetime() - timedelta(hours=service.settings()['mail_file_send_hours'])
             or not people or not people <= {one.lower() for one in rules.lines(row.get('recipients'))}
-            or not isinstance(files, list) or not files or not _as_recorded(files, row.get('files'))):
+            or not isinstance(files, list) or not all(isinstance(one, dict) for one in files)
+            or not erp_mail_rules.as_recorded([(one.get('size'), one.get('sha256')) for one in files], row.get('files'))):
         return _no('full_copy_refused')
     return {'ok': True}
 
 
-def _as_recorded(files, recorded):
-    known = {tuple(line.split('\t')[1:3]) for line in str(recorded or '').split('\n') if line.count('\t') == 2}
-    return all(isinstance(one, dict) and (str(one.get('size')), str(one.get('sha256')).lower()) in known for one in files)
+def _logins(name, record):
+    """Who may send this full copy: the person it names; one of the ERP's own mails only the mail login the ERP sends that mail with."""
+    if record.get('sent_through') != mail_rules.THROUGH_ERP:
+        return [login_of(record.get('sent_by'))]
+    return [login for login in frappe.get_all(erp_mail_rules.MAIL, filters={'full_copy': name}, pluck='sent_as') if login]

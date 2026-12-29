@@ -4,6 +4,30 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Files in the ERP's own mails go out as links too, from one place, the mail queue (owner, 29 December 2026, P182, P17, P20)
+
+- **Decided (owner):** every file in a mail the ERP sends becomes a link. A colleague opens it signed in, only the one it was sent to; an outsider by the
+  rules for mail links; one mail for each recipient. A payslip opens for its employee only. If a PDF cannot be made or Drive is down, the mail waits.
+- **Decided with the coordinator:** an employee without an account gets a code at their own address (the rule for sensitive files, 4 December); Frappe's
+  "Attach view link" and "Store sent PDF" stay off; no backup links by mail; "Download your data" asks for the sign-in; a scheduled report's
+  table is a setting, in the mail as Frappe does it, until the owner answers.
+- **Why one place:** seven parts of the ERP write mails with files, and any app may add one. All end in Frappe's mail queue.
+- **Alternatives:** changing each sender (the next one is forgotten); the mail server's filter (it cannot make a PDF or know whose payslip it is).
+- **Not as before:** 5 December, one shared link for an ordinary file: now one for each recipient. 23 December, the owner kept
+  `erp_mail_print_as_link` off, so the PDF stayed attached: the setting is gone. A file on the ERP's disk stayed attached: now a link. A payslip's mail used
+  HR's template and PDF password: now a fixed line without either.
+- **To and Cc** name everybody, as in the webmail; only the links differ. Naming one person only would break "Reply all".
+- **The queue never holds a link's address:** it is added in memory when the mail leaves.
+- **A full copy for a legal reason:** the ERP and the mail server compare with one function; the record has every file, the PDF included, and the mail
+  server takes it only from the mail account the ERP sends with.
+- **After the review:** a payslip for somebody without an account is not sent while others read its address; a file that cannot be made is given up after
+  some days instead of waiting for ever; the ERP's own Sent folder gets no mail with links, because whoever reads that mailbox would have them.
+- **Limits:** guide, section 8. **Way back:** the switch `cloud_features.erp_mail_links`.
+- **State:** built; tried on a brand-new site with the pinned Frappe on GitHub, not on the test site.
+- **Where:** guide `docs/guides/files-and-links.md`, section 8; `erpnext_drive_integrations/file_links/` (`erp_queue.py`, `erp_mail_rules.py`, `erp_mail.py`,
+  `erp_senders.py`); register FRAPPE-39 and FRAPPE-50; SOPs `docs/sop/erp-attachments-and-mail-links.md`, `docs/sop/legal-copy-by-email.md`; tests
+  `tests/test_erp_queue.py`, `tests/test_mail_erp_links.py`, `tools/new_site/erp_mails.py`.
+
 ### A new mail only to colleagues belongs in Chat; an administrator chooses how firmly (owner, 29 December 2026; P17, P181)
 
 - **What:** Allow, Allow with a warning, Restrict (default), or Restrict except some designations. It counts for a new mail whose recipients are all
@@ -2321,6 +2345,7 @@ affected. The points are design, not the owner's words.
   before, the start stays 0: with 9 the page would refuse every save.
 - **Three switches stay off (owner, the same answer):** `rekey_auto`, `erp_mail_print_as_link` and `notice_mail`, although
   their default is on. `notice_mail` is decided later, with #512.
+  (`erp_mail_print_as_link` replaced 29 December 2026: the setting is gone, every file is a link).
 - **The rare case:** a number of Notification Service Settings stored as empty text is read as 0, which is out of range,
   and then the page's defaults apply instead of everything saved there. Once it is filled, the saved values apply again.
 - **Why:** Frappe writes a page's defaults only when the page is first made. A setting that comes with an update is stored
@@ -6125,6 +6150,7 @@ wrote from the first boot entry. The rest stands.*
     (`erp_mail_print_as_link`, on by default; off leaves it attached as before). Why on: the owner's rule names
     every document; why a setting: many recipients expect the PDF in the mail, and the admin can go back without
     a release. A file still on the ERP's disk stays attached.
+    (`erp_mail_print_as_link` replaced 29 December 2026: the setting is gone, every file is a link).
   - **Who may:** for a mail client, a person with a maker role who may read the file; for the ERP's mail dialog,
     whoever the ERP lets mail that record and read each file's record, without a maker role, with a count of its
     own (`erp_mail_links_per_person_day`, 500). Why: mailing a record is the ERP's own permission, and a person

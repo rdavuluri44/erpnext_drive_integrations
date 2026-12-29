@@ -6,8 +6,8 @@ page default. Once the after-migrate fill gives every empty box its default, the
 - Outside Chat Settings `working_start_hour`: 9 (the default; 0 before);
 - Outside Chat Settings `move_messages_max` (earlier messages moved with a thread): 10 (the default; 0 before);
 - Phone Sign-up Settings `rekey_auto` (automatic re-key): off, 0, as it ran (the default is on);
-- File Link Settings `erp_mail_print_as_link` (a mailed ERP document's PDF goes as a link): off, 0, as it ran (the
-  default is on).
+- File Link Settings `erp_mail_print_as_link` (a mailed ERP document's PDF goes as a link): off, 0, as it ran. That setting is gone since
+  29 December 2026 (owner: every file in the ERP's own mails goes as a link), so it is no longer written.
 
 Each is set only while the page still holds what it held before the decision: empty, or 0 for the three that change
 (0 is what ran, and what a data fix may have stored). A value an admin set since is kept and reported. A patch runs
@@ -15,7 +15,6 @@ in the migrate before the after-migrate fill, so the two kept at 0 are stored be
 default 1. A fresh site never runs it (its pages start with their defaults). What is set is logged on each page
 (history and timeline) and printed in the migrate output.
 """
-from erpnext_drive_integrations.file_links.rules import SETTINGS_DOCTYPE as FILE_LINKS
 from erpnext_drive_integrations.notifications.service import SETTINGS as NOTIFICATIONS
 from erpnext_drive_integrations.operations import settings_defaults
 from erpnext_drive_integrations.outside_chat.rules import SETTINGS_DOCTYPE as OUTSIDE_CHAT
@@ -27,7 +26,6 @@ DECIDED = [
     [OUTSIDE_CHAT, 'working_start_hour', 9, ['', 0]],
     [OUTSIDE_CHAT, 'move_messages_max', 10, ['', 0]],
     [SIGN_UP, 'rekey_auto', 0, ['']],
-    [FILE_LINKS, 'erp_mail_print_as_link', 0, ['']],
 ]
 
 

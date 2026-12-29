@@ -253,6 +253,10 @@ def over_the_web(stamp):
     import mail_links
     mail_links.tried(check, in_the_site)
 
+    print('The ERP\'s own mails, through Frappe\'s queue to a mail server')
+    import erp_mails
+    erp_mails.tried(check, frappe_command)
+
     print('What Guest keeps: a deletion Frappe refuses, a leaving that is taken back, a rename')
     import guest_boxes
     guest_boxes.tried(check, in_the_site)

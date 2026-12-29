@@ -4,7 +4,7 @@
  "module": "File Links",
  "engine": "InnoDB",
  "creation": "2026-12-05 20:00:00.000000",
- "modified": "2026-12-30 00:00:00.000000",
+ "modified": "2026-12-30 01:00:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "autoname": "hash",
@@ -36,6 +36,9 @@
   "inside_only",
   "mail_sending",
   "mail_hand_over",
+  "erp_mail",
+  "person",
+  "person_only",
   "chat_room",
   "chat_room_name",
   "column_who",
@@ -176,6 +179,27 @@
    "label": "Hand-over of that mail",
    "read_only": 1,
    "search_index": 1
+  },
+  {
+   "fieldname": "erp_mail",
+   "fieldtype": "Data",
+   "label": "Mail of the ERP",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "person",
+   "fieldtype": "Link",
+   "options": "User",
+   "label": "The person it was sent to",
+   "read_only": 1
+  },
+  {
+   "fieldname": "person_only",
+   "fieldtype": "Check",
+   "label": "Opens for this person only",
+   "read_only": 1,
+   "default": "0"
   },
   {
    "fieldname": "chat_room",

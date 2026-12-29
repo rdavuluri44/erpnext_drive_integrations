@@ -1,0 +1,113 @@
+{
+ "doctype": "DocType",
+ "name": "ERP Mail",
+ "module": "File Links",
+ "engine": "InnoDB",
+ "creation": "2026-12-29 23:30:00.000000",
+ "modified": "2026-12-29 23:30:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "autoname": "hash",
+ "track_changes": 0,
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "description": "One mail of the ERP with files, for one recipient (P182): its files go as links. It waits until every link is there.",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1
+  }
+ ],
+ "field_order": [
+  "queue",
+  "recipient",
+  "state",
+  "mail_set",
+  "employee",
+  "full_copy",
+  "sent_as",
+  "tries",
+  "failed_utc",
+  "problem",
+  "told"
+ ],
+ "fields": [
+  {
+   "fieldname": "queue",
+   "fieldtype": "Data",
+   "label": "Mail in the queue",
+   "read_only": 1,
+   "unique": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "recipient",
+   "fieldtype": "Data",
+   "label": "To",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "state",
+   "fieldtype": "Select",
+   "label": "State",
+   "read_only": 1,
+   "options": "Waiting\nLinked",
+   "in_list_view": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "mail_set",
+   "fieldtype": "Data",
+   "label": "Same mail",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "employee",
+   "fieldtype": "Data",
+   "label": "Payslip of",
+   "read_only": 1
+  },
+  {
+   "fieldname": "full_copy",
+   "fieldtype": "Data",
+   "label": "Full copy record",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sent_as",
+   "fieldtype": "Data",
+   "label": "Mail login",
+   "read_only": 1
+  },
+  {
+   "fieldname": "tries",
+   "fieldtype": "Int",
+   "label": "Tries",
+   "read_only": 1
+  },
+  {
+   "fieldname": "failed_utc",
+   "fieldtype": "Datetime",
+   "label": "Fails since (UTC)",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "problem",
+   "fieldtype": "Data",
+   "label": "Why",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "told",
+   "fieldtype": "Check",
+   "label": "Told",
+   "read_only": 1
+  }
+ ]
+}
