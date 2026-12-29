@@ -184,12 +184,12 @@ it('does not send a mail anew at another time when the business system says that
 const HEADER = 'header:X-Cloud-Forwarded:asText';
 it('says that a mail is a forward, and never as one of its references', async () => {
   const { forwardMark, isForward, splitForward } = await import('@/lib/cloud-mail-files');
-  const mark = forwardMark('<one@out.example>');
-  expect([isForward([mark]), isForward(['one@out.example']), splitForward(['a@b', mark]), splitForward([forwardMark()])[0]])
-    .toEqual([true, false, ['one@out.example', ['a@b']], 'yes']);
+  const mark = forwardMark();
+  expect([isForward([mark]), isForward(['one@out.example']), splitForward(['a@b', mark])])
+    .toEqual([true, false, ['yes', ['a@b']]]);
   await client.sendEmail([ANNA], 'S', 'Hi', [], [BEN], 'i', OWN, 'draft1', 'Us', '<p>Hi</p>', undefined, undefined, [mark]);
   await client.createDraft([ANNA], 'S', 'Hi', [], [], 'i', OWN, undefined, undefined, '<p>Hi</p>', undefined, undefined, [mark]);
-  expect(sets.map((mail) => mail[HEADER])).toEqual(['one@out.example', 'one@out.example']);
+  expect(sets.map((mail) => mail[HEADER])).toEqual(['yes', 'yes']);
   expect(JSON.stringify(sets)).not.toContain('cloud-forward:');
   sets.length = 0;
   await send();

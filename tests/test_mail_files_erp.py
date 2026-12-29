@@ -434,9 +434,9 @@ class BetweenColleagues(Case):
     def choose(self, choice, designations=''):
         self.settings.update(inside_mail=choice, inside_mail_designations=designations)
 
-    def check(self, user, *to, sender=None):
+    def check(self, user, *to):
         base.as_user(user)
-        return inside_mail.check(sender or user, to)
+        return inside_mail.check(to)
 
     def may(self, sender, *to, address=None, **more):
         return self.http.good('inside_mail.may_send', {'sender': sender, 'from': address or sender, 'recipients': list(to), **more}, 5)['verdict']
@@ -482,31 +482,20 @@ class BetweenColleagues(Case):
                 self.check(RAVI, PRIYA)
             self.assertEqual(self.check(PRIYA, RAVI)['verdict'], 'refused', 'each person has an own number')
 
-    def test_from_a_shared_mailbox_the_person_who_asked_counts(self):
+    def test_the_account_the_mail_server_names_counts_and_nothing_anybody_asked(self):
         self.boxes.add('accounts@example.com', kind='Group')
-        self.choose(rules.INSIDE_SOME, 'Director')
-        self.boxes.joins(RAVI, 'accounts@example.com')
-        self.assertEqual(self.may('accounts@example.com', PRIYA), 'unknown', 'nobody asked: it goes and is counted')
-        self.check(BLIND, PRIYA, sender='accounts@example.com')
-        self.assertEqual(self.may('accounts@example.com', PRIYA), 'unknown', 'who does not have the mailbox cannot speak for it')
         self.boxes.joins(PRIYA, 'accounts@example.com')
-        self.check(RAVI, PRIYA, sender='accounts@example.com')
-        self.assertEqual(self.may('accounts@example.com', PRIYA), 'allowed')
-        self.check(PRIYA, RAVI, sender='accounts@example.com')
-        self.assertEqual(self.may('accounts@example.com', RAVI), 'refused')
-        self.assertEqual(self.may('accounts@example.com', BLIND), 'unknown', 'another mail')
-        self.choose(rules.INSIDE_RESTRICT)
-        self.assertEqual(self.may('accounts@example.com', BLIND), 'refused', 'the same for everybody, whoever writes')
-
-    def test_nobody_speaks_for_another_sender(self):
         for choice in (rules.INSIDE_RESTRICT, rules.INSIDE_WARN, rules.INSIDE_SOME):
             self.choose(choice, 'Director')
-            self.check(PRIYA, RAVI, sender='erp@example.com')
+            before = set(fake.cache.store)
+            self.check(PRIYA, RAVI)
+            self.assertFalse([key for key in set(fake.cache.store) - before if 'inside-mail' in str(key) and 'asked' in str(key)])
             self.assertEqual(self.may('erp@example.com', RAVI), 'other', 'the mails of the business system go')
-            self.check(PRIYA, BLIND, sender=RAVI)
-            self.assertEqual(self.may(RAVI, BLIND), self.may(RAVI, BLIND, address='elsewhere@example.com'))
-        self.assertEqual((self.may(RAVI, BLIND), self.may(PRIYA, BLIND, address=RAVI)), ('allowed', 'refused'), 'the account counts, not the written address')
-        self.assertFalse([key for key in fake.cache.store if str(key).startswith(inside_mail.ASKED)])
+        self.assertEqual((self.may(RAVI, BLIND, address='accounts@example.com'), self.may(PRIYA, BLIND, address='accounts@example.com'), self.may(PRIYA, BLIND, address=RAVI)),
+                         ('allowed', 'refused', 'refused'), 'the account, not the written address')
+        self.assertEqual(self.may('accounts@example.com', PRIYA), 'unknown', 'a mailbox is no person: it goes and is counted')
+        self.choose(rules.INSIDE_RESTRICT)
+        self.assertEqual(self.may('accounts@example.com', PRIYA), 'refused', 'the same for everybody, whoever writes')
 
     def test_only_a_mail_that_ends_with_our_people_counts(self):
         self.boxes.add('accounts@example.com', kind='Group')
@@ -519,8 +508,9 @@ class BetweenColleagues(Case):
         for to, counts in ((('site@example.com',), True), (('nested@example.com',), True), (('round@example.com',), True), (('accounts@example.com',), True),
                            (('pk@example.com',), True), (('priya+x@example.com',), True), ((PRIYA, RAVI), True),
                            (('guests@example.com',), False), (('deep@example.com',), False), (('empty@example.com',), False), (('robot@example.com',), False),
-                           ((PRIYA, 'robot@example.com'), False), (('nobody@example.com',), False), ((RAVI,), False), (('ravi+x@example.com',), False)):
-            want = ('refused', 'refused') if counts else ('allowed', 'other')
+                           ((PRIYA, 'robot@example.com'), None), (('accounts@example.com', 'nobody@example.com'), None), ((RAVI, 'robot@example.com'), False),
+                           (('nobody@example.com',), False), ((RAVI,), False), (('ravi+x@example.com',), False)):
+            want = ('refused', 'refused') if counts else ('allowed', 'mixed' if counts is None else 'other')
             self.assertEqual((self.check(RAVI, *to)['verdict'], self.may(RAVI, *to)), want, to)
         self.assertEqual([self.check(RAVI, to)['chat_name'] for to in ('pk@example.com', 'site@example.com')], ['priya.k', None])
         self.boxes.changed()

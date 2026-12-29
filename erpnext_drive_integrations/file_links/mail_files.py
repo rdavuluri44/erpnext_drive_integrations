@@ -77,10 +77,10 @@ def prepare(files=None, to=None, cc=None, bcc=None, message_id=None, inside_link
 @frappe.whitelist(methods=['POST'])
 @quiet.call
 def check_inside(to=None, cc=None, bcc=None, **more):
-    """Before a new mail is sent (not an answer, not a forward); `from` is the address it is sent from. {verdict: allowed, warn or
+    """Before a new mail is sent (not an answer, not a forward); `from` may be sent along and changes nothing. {verdict: allowed, warn or
     refused, message, chat_name: the one colleague's name in Chat, or null}. Refusals: the common ones."""
     seen, hidden = mail_links.recipients(to, cc, bcc)
-    return inside_mail.check(more.get('from'), seen + hidden)
+    return inside_mail.check(seen + hidden)
 
 
 @frappe.whitelist(methods=['POST'])

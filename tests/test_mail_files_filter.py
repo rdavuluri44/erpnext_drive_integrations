@@ -746,7 +746,7 @@ class BetweenColleagues(Case):
                                                                      'message_id': 'one@supplier.example', 'reference': None}))
 
     def test_the_other_answers_let_it_go_and_are_counted(self):
-        for verdict, counts in (('warn', {'inside_sent': 1}), ('allowed', {'inside_allowed': 1}), ('unknown', {'inside_unchecked': 1}), ('other', {})):
+        for verdict, counts in (('warn', {'inside_sent': 1}), ('allowed', {'inside_allowed': 1}), ('mixed', {'inside_mixed': 1}), ('unknown', {'inside_unchecked': 1}), ('other', {})):
             self.erp.answer = {'ok': True, 'verdict': verdict}
             self.assertEqual((self.send(), self.counted()), ('pass', counts), verdict)
         for fault in (mail_filter.Later('x'), mail_filter.Refused('x'), mail_filter.Left('limit')):

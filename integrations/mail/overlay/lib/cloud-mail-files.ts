@@ -16,12 +16,12 @@ export const FORWARD_HEADER = 'X-Cloud-Forwarded';
 const FORWARD = 'cloud-forward:';
 
 /** The composer has no field of its own for "this is a forward", so it stands among the ids of earlier mails until it is saved or sent. */
-export const forwardMark = (messageId?: string) => FORWARD + (messageId?.replace(/[<>\s]/g, '').slice(0, 300) || 'yes');
+export const forwardMark = () => FORWARD + 'yes';
 export const isForward = (references?: string[]) => !!references?.some((one) => one.startsWith(FORWARD));
 /** [what the header says, the real references] */
 export function splitForward(references?: string[]): [string, string[] | undefined] {
   const mark = references?.find((one) => one.startsWith(FORWARD));
-  return mark ? [mark.slice(FORWARD.length), references!.filter((one) => !one.startsWith(FORWARD))] : ['', references];
+  return mark ? ['yes', references!.filter((one) => !one.startsWith(FORWARD))] : ['', references];
 }
 
 // Reviewed by the owner in the next version (29 December 2026).
@@ -134,7 +134,7 @@ export function header(mail: MailShown, name: string): string {
  *  A mail that arrived is left alone, whatever its headers say: it has a `Received` line, which a stored one never has. */
 export function withFiles<M extends MailShown>(mail: M): M {
   const forwarded = mail.keywords?.$draft && !header(mail, 'Received') ? header(mail, FORWARD_HEADER) : '';
-  return withParts(forwarded ? { ...mail, references: [...((mail as { references?: string[] }).references ?? []), FORWARD + forwarded] } : mail);
+  return withParts(forwarded ? { ...mail, references: [...((mail as { references?: string[] }).references ?? []), forwardMark()] } : mail);
 }
 function withParts<M extends MailShown>(mail: M): M {
   const parts = header(mail, 'Received') ? [] : readDraftHeader(header(mail, DRAFT_HEADER));

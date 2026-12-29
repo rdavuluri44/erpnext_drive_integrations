@@ -111,7 +111,7 @@ export function install(proto: Loose = JMAPClient.prototype): void {
   for (const name of ['sendImipReply', 'sendImipInvitation', 'sendImipCancellation'])
     wrap(name, function (...args: never[]) {
       const client = Object.create(this) as Loose;
-      for (const way of ['request', 'submissionRequest']) client[way] = (calls: Calls, ...more: unknown[]) => own[way].call(this, marked(calls, 'appointment'), ...more);
+      for (const way of ['request', 'submissionRequest']) client[way] = (calls: Calls, ...more: unknown[]) => own[way].call(this, marked(calls, 'yes'), ...more);
       return own[name].apply(client, args);
     });
 

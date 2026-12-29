@@ -767,17 +767,16 @@ secret (`file_links/quiet.py`; every call of the module has it, tried on a new s
 An app never gets, shows or stores a link's address. A mail that is signed or encrypted by the app (S/MIME, OpenPGP)
 cannot be changed by the server, so it cannot carry files.
 
-**A new mail to colleagues** ([Mail between colleagues](mail-between-colleagues.md)). `POST ...file_links.mail_files.check_inside` with `from`, `to`,
-`cc`, `bcc` (addresses, as in `prepare`), before a **new** mail is sent; never for an answer or a forward:
+**A new mail to colleagues** ([Mail between colleagues](mail-between-colleagues.md)). `POST ...file_links.mail_files.check_inside` with `to`, `cc`,
+`bcc` (addresses, as in `prepare`; a `from` changes nothing), before a **new** mail is sent; never for an answer or a forward:
 
     {"verdict": "allowed" | "warn" | "refused", "message": "<the sentence to show, or empty>", "chat_name": "<the one colleague in Chat>" | null}
 
-- `allowed` also for a mail with an outside address and while the rule is off. `warn`: show the sentence with "Take me to Chat" and "Ignore"; Ignore sends.
+- `allowed` also for a mail with an outside address, one to a program's address, one only to oneself, and while the rule is off. `warn`: show the sentence with "Take me to Chat" and "Ignore"; Ignore sends.
   `refused`: show the sentence with "Take me to Chat". `chat_name` is the name without `@` and server; null for several people and for a shared mailbox.
 - It may be asked at each change of the recipients, up to 60 times a minute for one person. `rate_limited`, any other refusal, or no answer in 3
   seconds: send. The mail server decides.
-- **An answer has `In-Reply-To` or `References`. A forward has the header `X-Cloud-Forwarded`** with the Message-ID of the forwarded mail without `<` and
-  `>`, or `yes` when it has none. The mail server takes the header off. Without it a forward to colleagues counts as a new mail.
+- **An answer has `In-Reply-To` or `References`. A forward has the header `X-Cloud-Forwarded: yes`**, always this word and nothing of the forwarded mail. The mail server takes the header off. Without it a forward to colleagues counts as a new mail.
 - **The mail server's own refusal** is the answer to the sending (`EmailSubmission/set`): `notCreated` with type `forbiddenToSend`, and the description
   holds the word `internal-mail`. Look for this word first; the sentence is `check_inside`'s `message`. The mail stays in Drafts.
 

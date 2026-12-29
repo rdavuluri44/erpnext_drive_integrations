@@ -25,14 +25,14 @@ Written with AI assistance (Claude).
 | Four choices: Allow; Allow with a warning; Restrict (default); Restrict, except some people, with a list of designations | owner, 29 December 2026 |
 | It counts only for a **new mail whose recipients are all ours**: people and shared mailboxes, in To, Cc and Bcc. One outside address, and it is no such mail | owner, 29 December 2026 |
 | An answer to a mail and a forward of a mail always go | owner, 29 December 2026 |
-| That a mail is an answer or a forward is said by the app: only our own apps send for people (P18). An answer has the usual `In-Reply-To` or `References`, a forward our header `X-Cloud-Forwarded`, which leaves with no mail. No record is kept of who wrote to whom, and nobody's mailbox is read for this | with the build |
+| That a mail is an answer or a forward is said by the app: only our own apps send for people (P18). An answer has the usual `In-Reply-To` or `References`, a forward our header `X-Cloud-Forwarded: yes`, which leaves with no mail. No record is kept of who wrote to whom, and nobody's mailbox is read for this | with the build |
 | The addresses a mail really goes to count, not the ones written in it | with the build |
 | A mailing list of ours counts as the people on it, also a list on a list: with one outside member it is no mail only to colleagues | with the build |
-| A mail to an address of ours that belongs to no person and no shared mailbox (a program), and a mail only to oneself, go | with the build |
+| A mail to an address of ours that belongs to no person and no shared mailbox (a program), and a mail only to oneself, go. When a colleague gets it too, it is counted | with the build |
 | What is under one of our domains (`site.example.com` under `example.com`) is ours, in the mail server's filter as in the business system | with the build |
 | Mails of the business system and of the servers, receipts, and invitations to appointments with their answers are no letters: they go | owner (the first), with the build (the others) |
 | **When nobody can say, the mail goes and is counted.** This is a rule about habit; no fault of ours may stop the mail between colleagues | with the build |
-| From a shared mailbox the person who is signed in counts: the mail server named them on a trial server (29 December 2026, sign-in with a password). Should it name the mailbox, then for the fourth choice the person counts who asked last, within ten minutes, with the same sender and recipients, and has that mailbox. Every other sender counts as itself, whatever anybody asked | with the build |
+| From a shared mailbox the person who is signed in counts: the mail server names them (tried on 29 December 2026, sign-in with a password). Should it name the mailbox, then nobody can say who writes, and with the fourth choice the mail goes and is counted | with the build |
 | With the fourth choice only a designation on an **active** employee record counts. Who has no such record or no designation is refused, also the owner and the administrators | with the build |
 | Two ways around stay open and are only counted: an outside address in copy, and an old thread used for something new. Numbers only, no names and no subjects | owner, 29 December 2026 |
 | Off at first, with a switch of its own as the way back. **On production it goes on only when everybody has Chat** | owner, 29 December 2026 |
@@ -56,16 +56,16 @@ The call for the apps stands in [Files and links](files-and-links.md), section 7
 | `inside_mail_designations` | empty | at most 100 designations that exist; at least one for the last choice | System Manager |
 
 Every change is in the settings' own history. Without our own mail domains (`company_mail_domains`) the rule is off, because nobody could tell who is a
-colleague. Fixed in code: 60 questions a minute for one person (then the app sends and the mail server decides), ten minutes for who asked, 5 seconds for
-the filter's question, 400 days for the numbers.
+colleague. Fixed in code: 60 questions a minute for one person (then the app sends and the mail server decides), 5 seconds for the filter's question, 400 days for the numbers.
 
 | Mail Count | Means |
 |:--|:--|
 | Refused | new mails to colleagues that did not go |
 | Sent after the warning | they went, with the second choice |
 | Sent by people who may write | they went, with the fourth choice |
-| Outside address in copy only | everybody in To is ours, somebody outside is in copy |
+| Outside address in copy only | every address in To is ours, and somebody outside gets it too: in copy, or as a member of a mailing list of ours, because the mail server takes the list apart first |
 | Answers and forwards among colleagues | they always go |
+| Also to an address that is no person | colleagues get it, and an address of ours that is a program's or that nobody has |
 | Not checked | the business system did not answer, or could not tell who writes from a shared mailbox |
 
 A mail that the app sends once more is counted once more.
@@ -86,7 +86,7 @@ A mail that the app sends once more is counted once more.
 - The filter believes our apps. Somebody who sends with a program of their own could write `In-Reply-To` into a new mail; no such program has access (P18).
 - An address that a sender identity puts in copy by itself is not seen by the webmail's question; the mail server sees it.
 - On the webmail's own address, outside the Desk, there is no question before sending: the mail server's refusal shows.
-- While every switch of the filter is off, the mail server shows it no mail, and the header `X-Cloud-Forwarded` stays in a forward.
+- While every switch of the filter is off, the mail server shows it no mail, and the header `X-Cloud-Forwarded: yes` stays in a forward. It says nothing about the forwarded mail.
 - A mail marked as phishing that somebody sends on to a mailbox of ours counts as a new mail.
 - The chat with one person is made when there is none, before anything is written in it; that person sees an invitation.
 

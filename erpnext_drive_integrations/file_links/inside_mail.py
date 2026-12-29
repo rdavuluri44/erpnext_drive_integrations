@@ -1,17 +1,16 @@
 """Mail between colleagues (P17; owner, 29 December 2026): Allow, Allow with a warning, Restrict, or Restrict except some people.
 
 * **What counts:** a new mail that goes only to our own people and shared mailboxes. A mail with somebody outside (also on a mailing
-  list of ours), to a program's address or only to oneself does not, nor an answer and a forward. The mail server's filter (`integrations/mail/filter/`) decides that, from the addresses a mail really goes to; that a
-  mail is an answer or a forward it takes from the app, because only our own apps send for people.
+  list of ours), to a program's address or only to oneself does not, nor an answer and a forward. The mail server's filter
+  (`integrations/mail/filter/`) decides that, from the addresses a mail really goes to; that a mail is an answer or a forward it
+  takes from the app, because only our own apps send for people.
 * **`mail_files.check_inside`:** the app asks before it sends, so the person can go to Chat instead.
 * **`may_send`:** the filter asks for every such mail. The ERP's and the servers' own accounts always may.
-* **From a shared mailbox** the mail server names the person who is signed in. Should it name the mailbox: for the fourth choice, who asked just before with the same
-  sender and the same recipients is remembered for ten minutes, as a hash: only one who has that mailbox. Any other sender counts as itself.
+* **Who sends** is the account the mail server names: the person who is signed in, also when they write from a shared mailbox.
 * **Not known is a yes,** and counted: this is a rule about habit, and no fault of ours may stop the mail between colleagues.
 * The administrators see numbers for each day (Mail Count), never who wrote to whom.
 Guide: docs/guides/mail-between-colleagues.md. Written with AI assistance (Claude).
 """
-import hashlib
 from datetime import timedelta
 
 import frappe
@@ -21,15 +20,14 @@ from erpnext_drive_integrations.file_links import (kept_files, mail_boxes, mail_
                                                    rules, service)
 
 COUNT = 'Mail Count'
-ALLOWED, WARN, REFUSED, OTHER, UNKNOWN = 'allowed', 'warn', 'refused', 'other', 'unknown'
+ALLOWED, WARN, REFUSED, MIXED, OTHER, UNKNOWN = 'allowed', 'warn', 'refused', 'mixed', 'other', 'unknown'
 MESSAGES = {WARN: 'This mail is only for colleagues. Use Chat.', REFUSED: 'Write to colleagues in Chat.'}
-ASKED, ASKED_SECONDS = 'inside-mail-asked:', 600
 KEEP_DAYS = 400
 ASKS_A_MINUTE = 60      # an app asks at each change of the recipients and once more before it sends
 # The filter's words for what it counted, and what the administrators read.
 KINDS = {'inside_refused': 'Refused', 'inside_sent': 'Sent after the warning', 'inside_allowed': 'Sent by people who may write',
          'inside_copy': 'Outside address in copy only', 'inside_answer': 'Answers and forwards among colleagues',
-         'inside_unchecked': 'Not checked'}
+         'inside_mixed': 'Also to an address that is no person', 'inside_unchecked': 'Not checked'}
 
 
 def on(values):
@@ -52,12 +50,7 @@ def verdict(user, values):
     return ALLOWED if may_write(user, values) else REFUSED
 
 
-def _asked(sender, recipients):
-    text = '\n'.join([str(sender or '').strip().lower(), mails.key(recipients)])
-    return ASKED + hashlib.sha256(text.encode()).hexdigest()
-
-
-def check(sender, recipients):
+def check(recipients):
     """For the app, before a new mail is sent: {verdict: allowed, warn or refused, message, chat_name}."""
     service.require_feature()
     from erpnext_drive_integrations.phone_app import crash, signup
@@ -70,13 +63,11 @@ def check(sender, recipients):
     if not on(values) or any(mail_rules.outside(one, ours) for one in recipients):
         return allowed
     try:
-        users, shared = _reached(recipients)
-        if not _letter(user, users, shared):
-            return allowed
-        if values['inside_mail'] == rules.INSIDE_SOME and _has_shared(user, sender):
-            frappe.cache.set_value(_asked(sender, recipients), user, expires_in_sec=ASKED_SECONDS)
+        users, shared, strange = _reached(recipients)
     except mail_boxes.Unknown:
         return allowed              # the mail server decides
+    if strange or not (shared or users - {user}):
+        return allowed
     found = verdict(user, values)
     return {'verdict': found, 'message': MESSAGES.get(found, ''), 'chat_name': None if found == ALLOWED or shared else _chat_name(users)}
 
@@ -87,18 +78,10 @@ def _chat_name(users):
     return app_start.chat_name(next(iter(users))).get('chat_name') if len(users) == 1 else None
 
 
-def _has_shared(user, sender):
-    """Whether this is a shared mailbox and this person has it."""
-    if _users(sender) or not mail_boxes.directory().is_shared(sender):
-        return False
-    found = mail_boxes.directory()
-    return bool(found.accounts(sender) & found.of_login(mail_boxes.login_of(user)))
-
-
 def _reached(recipients):
-    """(our people, whether a shared mailbox is among them) for these addresses; (None, False) when one leads anywhere else: outside, also
-    through a mailing list, or to a program's account."""
-    users, shared = set(), False
+    """(our people, whether a shared mailbox is among them, whether an address leads anywhere else: outside, also through a mailing list,
+    or to a program's account) for these addresses."""
+    users, shared, strange = set(), False, False
     for one in dict.fromkeys(str(r or '').strip().lower() for r in recipients):
         theirs = _users(one)
         if theirs:
@@ -113,13 +96,8 @@ def _reached(recipients):
             elif theirs:
                 users |= theirs
             else:
-                return None, False
-    return users, shared
-
-
-def _letter(user, users, shared):
-    """Whether it is a letter to colleagues: only to them, and not only to oneself."""
-    return users is not None and (shared or bool(users - {user}))
+                strange = True
+    return users, shared, strange
 
 
 def _users(login):
@@ -135,8 +113,8 @@ def _users(login):
 @frappe.whitelist(allow_guest=True, methods=['POST'])
 @quiet.call
 def may_send():
-    """{ok: true, verdict: allowed, warn, refused, other (not a person's new mail to colleagues) or unknown} for a new mail whose
-    recipients are all ours. A signed call of the filter."""
+    """{ok: true, verdict: allowed, warn, refused, mixed (also to an address that is no person), other (not a person's new
+    mail to colleagues) or unknown} for a new mail whose recipients are all ours. A signed call of the filter."""
     return mail_calls.answer(lambda question: {'ok': True, 'verdict': _may_send(question)})
 
 
@@ -149,14 +127,15 @@ def _may_send(question):
     writers = _users(sender)
     try:
         if not writers and not mail_boxes.directory().is_shared(sender):
-            return OTHER                # the ERP's or a server's own account, whatever anybody asked before
+            return OTHER                # the ERP's or a server's own account
         user = writers[0] if len(writers) == 1 else None
-        if not _letter(user, *_reached(recipients)):
-            return OTHER
+        users, shared, strange = _reached(recipients)
     except mail_boxes.Unknown:
         return UNKNOWN
-    if values['inside_mail'] == rules.INSIDE_SOME and not writers:
-        user = frappe.cache.get_value(_asked(sender, recipients))
+    if not (shared or users - {user}):
+        return OTHER                    # only to oneself, or to nobody of ours
+    if strange:
+        return MIXED
     if user:
         return verdict(user, values)
     return UNKNOWN if values['inside_mail'] == rules.INSIDE_SOME else verdict(None, values)

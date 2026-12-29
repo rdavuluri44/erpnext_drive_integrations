@@ -1670,7 +1670,7 @@ export function EmailComposer({
   const replyThreadingHeaders = useMemo<ReplyThreadingHeaders | null>(() => {
     // Our mail server lets an answer and a forward to colleagues pass, and only we can say that this is one (cloud-mail-files.ts).
     if (mode === 'reply' || mode === 'replyAll') return computeReplyThreadingHeaders(replyTo) ?? { inReplyTo: [], references: [forwardMark()] };
-    if (mode === 'forward') return { inReplyTo: [], references: [forwardMark(replyTo?.messageId)] };
+    if (mode === 'forward') return { inReplyTo: [], references: [forwardMark()] };
     if (initialData?.inReplyTo?.length) {
       return { inReplyTo: initialData.inReplyTo, references: initialData.references ?? [] };
     }
@@ -4646,7 +4646,7 @@ export function EmailComposer({
         answers: !!replyThreadingHeaders,
         // "Take me to Chat": the mail stays in the drafts, and its words go along. Not saved, nobody leaves Mail.
         letter: async () => {
-          if (!await saveDraft() || saveFailedRef.current) { toast.error(t('save_failed')); return null; }
+          if (!await saveDraft()) { toast.error(t('save_failed')); return null; }
           const written = plainTextMode ? plainTextBodyWithoutSignature(body, signatureIdentity) : htmlToPlainText(stripEmbeddedSignatureHtml(body));
           return { text: [subject.trim(), written.trim()].filter(Boolean).join('\n\n'), files: attachments.length > 0 };
         },
