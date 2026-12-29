@@ -21,6 +21,7 @@
       "components/cloud-test-marker.tsx",
       "components/email/owncloud-attach-button.tsx",
       "lib/cloud-file-request.ts",
+      "lib/cloud-frame-sign-in.ts",
       "lib/cloud-mailbox-tabs.ts",
       "lib/cloud-session.ts",
       "lib/desk-colours.ts",
