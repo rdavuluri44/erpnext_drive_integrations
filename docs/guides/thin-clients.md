@@ -6865,6 +6865,9 @@ outside websites do not work without a connection, as in the Windows client.
   `offline-page.js` are our page for a Desk tab whose own load failed (allowed in the Desk window's `URLAllowlist`,
   `tcsettings.OFFLINE_PAGE`; it loads `content.js` too, for Get help). `desk.json` carries `offline_hours` and
   `signin_hosts`.
+- `tcsettings.signin_allowed_errors`: a `tailnet.signin_hosts` entry that does not open in the Desk window stops the
+  render and the signed file; on the thin client `thinclient-settings` only logs it ("applied anyway") and applies the
+  file.
 - `consent-extension/offline.js` (loaded by `background.js`): the checks of the lines, the copy, its clock and its
   clearing, the tests of the Desk's address (a HEAD of `/api/method/ping`, no cookies) and when the cover shows.
 - `thinclient-consent-host`: `can` has `offline-1229`; `uptime` answers the milliseconds since the start (CLOCK_BOOTTIME);

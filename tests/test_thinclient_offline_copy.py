@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -102,21 +103,48 @@ class Settings(unittest.TestCase):
                          tcsettings.chromium_policy(s)['URLAllowlist'], 'only that one page, not the whole extension')
 
     def test_a_sign_in_host_must_open_in_the_desk_window(self):
-        # review of c75a75446: a step of the sign-out there must not be refused (ERR_BLOCKED_BY_ADMINISTRATOR)
+        # review of c75a75446: a step of the sign-out there must not be refused (ERR_BLOCKED_BY_ADMINISTRATOR); review
+        # of eb20f82a6: the render and the signed file refuse it, a PC never does
         tn = {'signin_address': '100.64.0.5', 'signin_hosts': ['id.example.org']}
-        with self.assertRaises(tcsettings.SettingsError) as err:
-            tcsettings.check({'desk_url': 'https://desk.example.com/', 'allowed_hosts': ['example.com'], 'tailnet': tn})
-        self.assertIn("tailnet.signin_hosts: 'id.example.org' does not open in the Desk window", str(err.exception))
+        bad = tcsettings.check({'desk_url': 'https://desk.example.com/', 'allowed_hosts': ['example.com'], 'tailnet': tn})
+        self.assertEqual(tcsettings.signin_allowed_errors(bad),
+                         ["tailnet.signin_hosts: 'id.example.org' does not open in the Desk window (not under the Desk's "
+                          "host or allowed_hosts)"])
         for allowed in (['example.com', 'id.example.org'], ['example.com', '*.example.org']):
-            tcsettings.check({'desk_url': 'https://desk.example.com/', 'allowed_hosts': allowed, 'tailnet': tn})
+            ok = tcsettings.check({'desk_url': 'https://desk.example.com/', 'allowed_hosts': allowed, 'tailnet': tn})
+            self.assertEqual(tcsettings.signin_allowed_errors(ok), [], allowed)
         # without allowed_hosts the Desk's domain counts, as check fills it in
-        tcsettings.check({'desk_url': 'https://desk.example.org/', 'tailnet': tn})
-        with self.assertRaises(tcsettings.SettingsError):
-            tcsettings.check({'desk_url': 'https://desk.example.com/', 'tailnet': tn})
-        # the policy of a good file lets the sign-in host through
-        s = tcsettings.check({'desk_url': 'https://desk.example.com/', 'allowed_hosts': ['example.com', 'id.example.org'],
-                              'tailnet': tn})
-        self.assertIn('id.example.org', tcsettings.chromium_policy(s)['URLAllowlist'])
+        self.assertEqual(tcsettings.signin_allowed_errors(tcsettings.check({'desk_url': 'https://desk.example.org/',
+                                                                          'tailnet': tn})), [])
+        self.assertTrue(tcsettings.signin_allowed_errors(tcsettings.check({'desk_url': 'https://desk.example.com/',
+                                                                         'tailnet': tn})))
+        good = tcsettings.check({'desk_url': 'https://desk.example.com/', 'allowed_hosts': ['example.com', 'id.example.org'],
+                                 'tailnet': tn})
+        self.assertIn('id.example.org', tcsettings.chromium_policy(good)['URLAllowlist'])
+        # the signed file is never made with it
+        profile = {'desk_url': 'https://desk.example.com/', 'allowed_hosts': ['example.com'],
+                   'tailnet': {'login_server': 'https://vpn.example.net', **tn}}
+        with self.assertRaises(tc.ProfileError) as err:
+            tc.settings_file(tc.merged(profile), 1)
+        self.assertIn('does not open in the Desk window', str(err.exception))
+
+    def test_a_pc_logs_it_and_applies_the_file(self):
+        # review of eb20f82a6: thinclient-settings' load (also of the kept last good copy) never refuses for it
+        loader = importlib.machinery.SourceFileLoader('thinclient_settings_offline',
+                                                      str(RFS / 'usr/local/sbin/thinclient-settings'))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        service = importlib.util.module_from_spec(spec)
+        loader.exec_module(service)
+        s = tcsettings.check({'desk_url': 'https://desk.example.com/', 'allowed_hosts': ['example.com'],
+                              'tailnet': {'signin_address': '100.64.0.5', 'signin_hosts': ['id.example.org']}})
+        said = []
+        with mock.patch.object(service.tcsettings, 'load_signed', return_value=s), \
+                mock.patch.object(service.tcenrol, 'fill_settings'), mock.patch.object(service.tcenrol, 'runtime_info'), \
+                mock.patch.object(service, 'log', side_effect=said.append):
+            self.assertIs(service.load(b'{}', b'sig'), s)
+        self.assertEqual(len(said), 1)
+        self.assertIn("'id.example.org' does not open in the Desk window", said[0])
+        self.assertIn('applied anyway', said[0])
 
     def test_left_out_of_the_signed_file_at_its_default(self):
         self.assertNotIn('offline_hours', tc.leave_out_defaults(tcsettings.check({})))

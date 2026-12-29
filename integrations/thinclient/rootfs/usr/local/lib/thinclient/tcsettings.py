@@ -564,7 +564,9 @@ def signin_errors(tn):
 def signin_allowed_errors(s):
     """P198 (review of c75a75446): each sign-in host must open in the Desk window (under the Desk's host or one of
     allowed_hosts, as its URLAllowlist; without allowed_hosts the Desk's domain, as check fills it in). Outside it, a
-    step of the sign-out at the sign-in service would be refused there and could leave the person signed in."""
+    step of the sign-out at the sign-in service would be refused there and could leave the person signed in.
+    Not part of check(): it stops the render and the signed file (thinclient.py), never a PC in the field, which logs
+    it and applies the file anyway (thinclient-settings load), so a kept last good copy is never refused for it."""
     hosts = (s.get('tailnet') or {}).get('signin_hosts') or []
     if not s['desk_url'] or not isinstance(hosts, list):
         return []
@@ -743,7 +745,6 @@ def check(raw, ignored=None):
     errors.extend(localsend_errors(s))     # P308
     errors.extend(usb_errors(s))     # P309
     errors.extend(media_errors(s))     # the camera and the microphone
-    errors.extend(signin_allowed_errors(s))     # P198, the last copy (review of c75a75446)
     if errors:
         raise SettingsError('the thin-client settings have problems:\n  ' + '\n  '.join(errors))
     if s['desk_url'] and not s['allowed_hosts']:

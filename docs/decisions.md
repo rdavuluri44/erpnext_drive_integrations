@@ -26,6 +26,11 @@ discussion that led to a decision is not repeated here.
   Desk; Get help's question and strip show on our page too. After the review of a6062137f: the sign-in gate's `sign_out`
   and any `end-session` count as steps of the sign-out; without `signin_hosts` any address outside the Desk goes back to
   itself.
+- **Sign-in hosts outside the Desk window** (reviews of c75a75446 and eb20f82a6): each `tailnet.signin_hosts` entry must
+  open in the Desk window (under the Desk's host or `allowed_hosts`), else a sign-out step there is refused and the person
+  can stay signed in. The render and the signed settings file refuse it (`thinclient.py` check and `settings_file`); a
+  thin client never does: it writes a log line and applies the file (`thinclient-settings` load), so a PC in the field
+  always starts with its settings.
 - **Swap, accepted** (review of 29 December 2026): on a PC that runs desks the copy can reach that PC's swap, which is
   encrypted with a key that is gone at power-off. "Memory only" means we write no file; every open Desk page on such a PC
   goes to that swap in the same way. A thin client alone has no swap.
