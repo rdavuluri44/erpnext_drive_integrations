@@ -127,16 +127,16 @@ jobs:
           pip install -q 'PyJWT[crypto]>=2.8,<3' 'requests>=2.32,<3' 'PyYAML==6.0.3' 'pillow==13.0.0' 'Jinja2==3.1.6'
           docker cp server:/tmp/for-the-business-system ../given
           python3 integrations/authentik/app-passwords/test_business_system.py short ../given
-      - name: Refused altogether, and after a restart
-        run: |
-          . ../steps.sh; native refuse
-          python3 integrations/authentik/app-passwords/test_business_system.py refuse ../given
-          docker restart server; running; native restart
       - name: A restored copy, and a renamed column
         run: |
           docker exec db createdb -U ak copy
           docker exec db sh -c 'pg_dump -U ak ak | psql -q -v ON_ERROR_STOP=1 -U ak copy' > restore.txt
           docker exec -i db psql -v ON_ERROR_STOP=1 -U ak copy < integrations/authentik/app-passwords/test_copy.sql
+      - name: Refused altogether, and after a restart
+        run: |
+          . ../steps.sh; native refuse
+          python3 integrations/authentik/app-passwords/test_business_system.py refuse ../given
+          docker restart server; running; native restart
       - name: Taken off
         run: |
           . ../steps.sh; native off
