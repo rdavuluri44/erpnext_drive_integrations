@@ -30,12 +30,12 @@ def every_kind():
         raise frappe.PermissionError('server_only')
     if frappe.db.exists('User', WHO):
         raise ValueError(f'{WHO} is there already; look at it first')
-    from erpnext_drive_integrations.chat_rooms import sync
-    wide, commit, follow = readers.everybody, frappe.db.commit, sync.follow
+    wide, commit, chat = readers.everybody, frappe.db.commit, frappe.conf.get('chat_rooms')
     said = {'kinds': 0, 'open': [], 'own': [], 'empty': 0, 'not_tried': []}
     try:
         frappe.db.commit = lambda *_, **__: None      # nothing of this is stored, whatever a hook does
-        sync.follow = lambda *_: None   # who waits for the chat server stands in the sign-in registry, which no rollback here reaches
+        # As on a site without chat: who waits for the chat server stands in the sign-in registry, which no rollback here reaches.
+        frappe.conf['chat_rooms'] = None
         now = readers.clock()
         readers.everybody = lambda: {WHO: [{'case': 'check', 'starts': now - 60, 'ends': now + 3600, 'on': True}]}
         door.no_shares()                # as at the start of every request
@@ -56,7 +56,7 @@ def every_kind():
                 frappe.clear_messages()
         return said
     finally:
-        readers.everybody, frappe.db.commit, sync.follow = wide, commit, follow
+        readers.everybody, frappe.db.commit, frappe.conf['chat_rooms'] = wide, commit, chat
         frappe.set_user('Administrator')
         frappe.db.rollback()
         frappe.clear_cache(user=WHO)
