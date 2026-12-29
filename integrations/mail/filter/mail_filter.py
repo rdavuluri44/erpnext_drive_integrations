@@ -50,6 +50,7 @@ INSIDE = re.compile(r'/received-file\?id=([A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])')
 CODE = re.compile(r'[a-z0-9_]{1,40}')
 SWITCHES = ('take_files', 'put_links', 'refuse_files', 'check_inside_links')
 REFERENCE, CHECKED, FULL_COPY = 'X-Cloud-Files', 'X-Cloud-Inside-Links', 'X-Cloud-Full-Copy'
+DRAFT_FILES = 'X-Cloud-Draft-Files'       # the sender's own list of the files, for the drafts and the sent mail; asks for nothing
 ENDINGS = {'application/pdf': '.pdf', 'image/jpeg': '.jpg', 'image/png': '.png', 'text/plain': '.txt', 'text/csv': '.csv'}
 
 
@@ -251,7 +252,8 @@ class Filter:
     def sent(self, mail, user):
         reference, checked, full_copy = (mail.header(name) for name in (REFERENCE, CHECKED, FULL_COPY))
         changes = [(b'm', struct.pack('>I', n) + name.encode() + b'\0\0')
-                   for name, values in ((REFERENCE, reference), (CHECKED, checked), (FULL_COPY, full_copy))
+                   for name, values in ((REFERENCE, reference), (CHECKED, checked), (FULL_COPY, full_copy),
+                                        (DRAFT_FILES, mail.header(DRAFT_FILES)))
                    for n in range(len(values), 0, -1)]
         outside = self.outside(mail)
         if mail.too_large:

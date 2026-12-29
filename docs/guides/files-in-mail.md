@@ -17,7 +17,8 @@ mail server, which every mail passes, whichever app wrote it.
 5. A colleague opens the link after signing in. Each opening is recorded.
 
 **A mail with links to files leaves.** The app asks the ERP for the links and marks the place in the mail. The filter
-asks the ERP for the finished lines and puts them in, so every recipient list has its own link.
+asks the ERP for the finished lines and puts them in, so every recipient list has its own link. It also takes out our own
+headers, among them `X-Cloud-Draft-Files`, the sender's list of the files for the drafts and the sent mail.
 
 **A mail with an attached file leaves.** With the switch on, the mail server refuses it when somebody outside gets it.
 
