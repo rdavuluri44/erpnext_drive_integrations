@@ -1344,6 +1344,46 @@ class Rooms(Site):
         self.assertEqual(TG[0].calls, [], 'something that is not a message to the outsider was sent')
         self.assertEqual(log(direction='Out', kind=rules.KIND_MESSAGE), [])
 
+    def test_a_file_in_a_thread_sends_nothing_of_ours_to_the_outsider(self):
+        """The chat's files go to Drive and their message is a text with our address: exactly that message, as the business
+        system writes it (`file_links/inside_rules.message`)."""
+        from erpnext_drive_integrations.file_links import inside_rules
+        self.assertEqual(rules.FILE_KEY, inside_rules.MESSAGE_KEY)
+        link = 'FL-2026-00042'
+        address = inside_rules.inside_address('https://erp.example.com', link)
+        card = inside_rules.message(link, 'Drawing A-12.pdf', 2400000, 'application/pdf', '', 'This link is valid for 30 days.', address)
+        verified(5001, '+919876500001')
+        hook(message(5001, 'hello'))
+        first = self.write('PUR', 'asha.d', 'On Monday.', sender=5001)
+        TG[0].calls.clear()
+        said = lambda: CHAT[0].thread_texts(room_id('PUR'))[-1]  # noqa: E731
+        inside = {'m.relates_to': rules.thread_content('', thread_of(5001, 'PUR')['root_event'])['m.relates_to']}
+        encoded = address.replace('_', '%5F').replace('.api.', '%2Eapi%2E')
+        for what, content in (
+                ('the file', {**card, **inside}),
+                ('the file with short words, as our chat page forwards it', {**card, 'body': 'Drawing A-12.pdf (2.3 MB)', **inside}),
+                ('a file as the chat app itself sends one', {**card, 'msgtype': 'm.file', **inside}),
+                ('a copied address', {'msgtype': 'm.text', 'body': 'Look: ' + address, **inside}),
+                ('a quote of the file', {'msgtype': 'm.text', 'body': '> ' + card['body'].replace('\n', '\n> ') + '\n\nSee this', **inside}),
+                ('an encoded address', {'msgtype': 'm.text', 'body': encoded, **inside}),
+                ('an address encoded twice', {'msgtype': 'm.text', 'body': encoded.replace('%', '%25'), **inside}),
+                ('a received file', {'msgtype': 'm.text', 'body': 'https://erp.example.com/received-file?id=' + link, **inside})):
+            with self.subTest(what):
+                self.write('PUR', 'asha.d', '', content=content)
+                self.assertEqual(TG[0].calls, [], 'something went to the outsider')
+                self.assertEqual(said(), (BOT, rules.FILE_NOT_SENT), 'the room is not told')
+        # An edit of a message that did reach the outsider.
+        for what, new in (('to a file', card), ('to a copied address', {'msgtype': 'm.text', 'body': address})):
+            with self.subTest(what):
+                self.write('PUR', 'asha.d', '', content={'msgtype': 'm.text', 'body': '* ' + new['body'], 'm.new_content': new,
+                                                         'm.relates_to': {'rel_type': 'm.replace', 'event_id': first}})
+                self.assertEqual(TG[0].calls, [], 'the edit went to the outsider')
+                self.assertEqual(said(), (BOT, rules.ONLY_TEXT_EDIT))
+        self.assertNotIn(link, json.dumps([m for m in log(direction='Out')], default=str), 'our address is in the log of what was sent')
+        # Links that are meant for others still go out.
+        self.write('PUR', 'asha.d', 'https://erp.example.com/file-link#abc', sender=5001)
+        self.assertEqual([m['text'] for m in TG[0].sent(5001)], ['Purchase: https://erp.example.com/file-link#abc'])
+
     def test_a_person_not_on_the_list_cannot_write_to_an_outsider(self):
         verified(5001, '+919876500001')
         hook(message(5001, 'hello'))

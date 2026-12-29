@@ -224,9 +224,9 @@ Route. With no route for a kind of contact, that kind lands at the front desk.
 | Saving a route | `route_invalid`, `route_duplicate` |
 | Saving the settings | `setting_out_of_range` |
 | The kept records | `service_only` (changed by hand), `log_unchangeable` (a saved message changed, by anyone), `kept_record` (deleted) |
-| A member's message that is not sent (said in the room) | `text_empty`, `text_too_long` |
+| A member's message that is not sent (said in the room) | `text_empty`, `text_too_long`, `file_not_sent` (a file kept in Drive, or a text with our own address of one) |
 | Why a message was not passed on (kept on its row) | `telegram_blocked`, `telegram_unreachable`, `telegram_failed`, `not_configured`, `not_test_recipient`, `chat_not_configured`, `room_not_made`, `room_not_ours`, `chat_failed`, `no_front_desk`; for a message of the business system also `not_started` (nobody verified a number of that supplier or customer), `several_accounts` (several did, and the caller named no number) |
-| A message about a record (`notify_outsider`, `send_from_record`) | `not_available`, `room_unknown` (no such department room, or it is off, or the front desk), `record_needed`, `party_unknown` (not an enabled supplier or customer), `sensitive_text` (a word of the sensitive list and no link), `link_invalid`, `text_empty`, `text_too_long`; from the Desk also `not_a_member`, `record_not_permitted`, `rate_limited` |
+| A message about a record (`notify_outsider`, `send_from_record`) | `not_available`, `room_unknown` (no such department room, or it is off, or the front desk), `record_needed`, `party_unknown` (not an enabled supplier or customer), `sensitive_text` (a word of the sensitive list and no link), `link_invalid`, `text_empty`, `text_too_long`, `file_not_sent`; from the Desk also `not_a_member`, `record_not_permitted`, `rate_limited` |
 | Asking a consent (`ask_consent`) | the codes above, and `consent_options_invalid`, `outsider_not_verified` (no single verified account to ask) |
 | A press on a consent button (kept in the log as a refused press; the outsider gets a fixed sentence) | `consent_not_yours` (unknown, someone else's, another message, an answer never offered), `consent_not_verified`, `consent_answered` (one answer only), `consent_expired` |
 | The consent record | `consent_closed` (anything changed after it was asked, or after it was answered or ended), `service_only`, `kept_record` |
@@ -312,7 +312,8 @@ is kept on the message's row. Holidays are not known: only hours and days of the
   documents use them, and with which words, is the next step.
 - **Any screen.** No button on a record, no page for consents, moves or the log beyond the records' own lists.
   A thread is moved by typing in the chat room.
-- **Files, photos and voice.** Only text is passed on, both ways; an outsider's file is noted in the thread as
+- **Files, photos and voice.** Only text is passed on, both ways; a file a member attaches is kept in Drive for the room's
+  people, and neither it nor its address goes to the outsider (`rules.names_our_file`); an outsider's file is noted in the thread as
   not passed on.
 - **The website link and QR code** that open the bot.
 - **The sign-up check of P82** (a joiner sharing their number with the bot).
