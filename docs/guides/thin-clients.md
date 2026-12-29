@@ -6747,6 +6747,12 @@ page had the keyboard (the Desk, a frame of another site, a window the Desk open
 switches at once. Meanwhile, while the Desk's page says it takes them, the arrow keys, Enter and Esc with Ctrl held go to
 the Desk as words and no page sees them. A Desk page that does not say so gets the keys as before.
 
+The browser's own keys in the Desk's Shortcuts box (29 December 2026): the thin client's `tc-info` `can` has
+`keys-1229`, so the Desk lists Ctrl+F (find), Ctrl+plus, Ctrl+minus and Ctrl+0 (the page's size) for both windows and
+Ctrl+P (print) for the Desk window. The Browser prints nothing (printing stays off for the sites, P219). Esc twice
+(minimise) is the Windows client's only: the thin client has no desktop behind its one window. An image without
+`keys-1229` shows none of these lines.
+
 The Desk's tabs (P369 steps 3 to 5, 28 December 2026, agreed with the Desk side for this build): in the Desk window,
 while the Desk's page says it takes them (`tab-keys-1228` in its hello), Ctrl+Tab and Ctrl+Shift+Tab never reach a page,
 whatever frame has the keyboard (the Desk itself, Chat, a mail's text, the editor, another site's frame inside an app):

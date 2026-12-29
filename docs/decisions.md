@@ -4,6 +4,23 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Thin clients: "keys-1229" in tc-info, the browser's own keys the Desk's Shortcuts box may list (29 December 2026)
+
+- **Decided** (owner, 29 December 2026: "in brief trial in tc, i didn't see all the keyboard shortcuts in the user menu.
+  can you fix that? and apply the fix in wc too"; the word agreed with the Windows-client side the same day): the
+  thin client's `tc-info` `can` carries `keys-1229` after `over-1228`. It says that in this image Ctrl+F (the find
+  bar), Ctrl+plus, Ctrl+minus and Ctrl+0 (the page's size) work in the Desk window and in the Browser, and Ctrl+P prints
+  from the Desk window. The Desk lists those lines of its Shortcuts box only for a client that says so. The Browser
+  prints nothing (P219 and P374, 26 December 2026: printing stays off for the sites), so on the thin client the Print
+  line is the Desk window's. Esc twice (minimise) is not in it: the thin client is one kiosk on one workspace with no
+  bar and no desktop behind it (`sway/config`), so there is nothing to minimise to; the Browser's own "put away" is
+  sway's scratchpad, reached by the Desk button and Alt+Home.
+- **Why:** these keys are Chromium's own and the round proves them in both windows (the `browser key` lines), but the
+  Desk showed only the lines marked for the thin client, so the person did not see them. A word in `can` keeps an
+  older image, which says nothing, from listing keys its round has not proved.
+- **Where:** guide [thin clients](guides/thin-clients.md), "The keys of 28 December 2026"; `thinclient-consent-host`
+  (`CAN`, `KEYS_1229`); `tests/test_thinclient_power.py`, `tests/test_thinclient_desk_screens.py`.
+
 ### Thin clients: Ctrl+Tab in the Desk goes to the Desk as tab-next / tab-previous (P369, 28 December 2026)
 
 - **Decided** (coordinator, 28 December 2026, agreed with the Desk side for the build of the Desk's tabs in Chat, Mail and

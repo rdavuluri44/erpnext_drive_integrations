@@ -87,7 +87,7 @@ PAGE = '''<!doctype html><meta charset="utf-8"><title>%(title)s</title>
 <h1>%(title)s</h1><p>Stand-in page for the thin-client round. %(word)s</p><p><a id="next" href="/p2">Next page</a></p>
 <script>
 const ev = (kind, e) => navigator.sendBeacon('/ev', JSON.stringify({kind, key: e.key || '', code: e.code || '',
-  ctrl: !!e.ctrlKey, alt: !!e.altKey, t: Date.now()}));
+  ctrl: !!e.ctrlKey, alt: !!e.altKey, shift: !!e.shiftKey, dp: !!e.defaultPrevented, t: Date.now()}));
 window.addEventListener('keydown', (e) => ev('key', e), true);
 window.addEventListener('mousedown', (e) => ev('click', e), true);
 </script>'''

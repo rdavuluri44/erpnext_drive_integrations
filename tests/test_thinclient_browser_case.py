@@ -237,6 +237,39 @@ class AnswerReadingTest(unittest.TestCase):
         self.assertEqual(answer, '{"value": 1}')
 
 
+class AppKeysTest(unittest.TestCase):
+    """The apps' own keys (29 December 2026): each must reach the page with its modifiers, untouched."""
+
+    def test_the_eighteen_keys_of_mail_chat_drive_and_the_browser(self):
+        tcbrowser = harness('tcbrowser')
+        labels = {app: [k[1] for k in tcbrowser.APP_KEYS if k[0] == app] for app in ('mail', 'chat', 'drive')}
+        self.assertEqual(labels, {'mail': ['C', 'R', 'A', 'Delete', '/', 'Ctrl+Enter'],
+                                  'chat': ['Ctrl+K', 'Alt+Up', 'Alt+Down', 'Ctrl+Shift+U', 'Up', 'Ctrl+D'],
+                                  'drive': ['Ctrl+A', 'Ctrl+C', 'Ctrl+X', 'Ctrl+V', 'Space']})
+        self.assertEqual([k[0] for k in tcbrowser.RELOAD_KEYS], ['F5', 'Ctrl+R'])
+        for _app, label, steps, (_code, ctrl, alt, shift) in tcbrowser.APP_KEYS:
+            self.assertEqual(('down:ctrl' in steps, 'down:alt' in steps, 'down:shift' in steps), (ctrl, alt, shift), label)
+
+    def test_reached_stopped_and_missing(self):
+        tcbrowser = harness('tcbrowser')
+        want = ('KeyK', True, False, False)
+        key = {'kind': 'key', 'code': 'KeyK', 'ctrl': True, 'alt': False, 'shift': False, 'dp': False}
+        self.assertEqual(tcbrowser.app_key_verdict([key], want), 'reached')
+        self.assertEqual(tcbrowser.app_key_verdict([dict(key, dp=True)], want), 'stopped')
+        self.assertEqual(tcbrowser.app_key_verdict([dict(key, ctrl=False)], want), 'missing')
+        self.assertEqual(tcbrowser.app_key_verdict([dict(key, kind='desk')], want), 'missing')
+
+    def test_the_site_page_records_shift_and_a_stopped_default(self):
+        self.assertIn('shift: !!e.shiftKey, dp: !!e.defaultPrevented', tcbrowser_pc.PAGE)
+
+    def test_typing_in_a_field_and_the_reload_keys_run_with_the_app_keys(self):
+        src = (TESTING / 'tcbrowser.py').read_text(encoding='utf-8')
+        part = src[src.index('    def app_keys(self):'):src.index('    def reload_keys(self):')]
+        self.assertIn('self.typing_keys()', part)
+        self.assertIn('self.reload_keys()', part)
+        self.assertIn("('app-keys', b.app_keys)", src)
+
+
 class ImageInPcTest(unittest.TestCase):
     """Before any case the run records the image as the running PC has it (reviewer, 29 December 2026)."""
 
