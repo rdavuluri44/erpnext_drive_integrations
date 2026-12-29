@@ -13,7 +13,9 @@ import os
 import shutil
 import struct
 import sys
+import socket
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -79,12 +81,12 @@ class Base(unittest.TestCase):
         self.net = Net()
         self.mode = 'work'
 
-    def faults(self, sign=True, ticket=None, store=None, **kw):
+    def faults(self, sign=True, ticket=None, store=None, synced=lambda: True, **kw):
         signer = (lambda data: {'key': 'a' * 64, 'signature': 'b' * 128}) if sign else (lambda data: None)
         return tcfaults.Faults(str(store or self.dir / 'reports.json'), '20261229-abc1234', lambda: ORIGIN, lambda: NAME,
                                mode=lambda: self.mode, memory=lambda: {'total_mb': 4000, 'free_mb': 1200, 'app_mb': 700},
                                sign=signer, ticket=ticket or (lambda: None), post_fn=self.net, clock=self.wall,
-                               mono=self.mono, uptime=lambda: 321.4, **kw)
+                               mono=self.mono, uptime=lambda: 321.4, synced=synced, **kw)
 
     def drain(self, f, most=40):
         for _ in range(most):
@@ -296,7 +298,7 @@ class Limits(Base):
         f = self.faults()
         for i in range(8):
             self.mono.now += 700
-            f.happened('page_crashed', 'browser')       # a website: 2 an hour, 6 a day
+            f.happened(('page_crashed', 'page_hung')[i % 2], 'browser')   # a website: 2 an hour, 6 a day
         self.drain(f)
         self.assertEqual(len(self.net.bodies), 2)
         self.net.answers = [(429, 'too_many')]
@@ -311,13 +313,14 @@ class Limits(Base):
     def test_twenty_wait_at_most_the_serious_ones_last_to_go(self):
         f = self.faults()
         f.happened('screen_frozen', 'screen')
-        for i in range(25):
+        for i in range(25):       # five parts, two kinds: no kind and part over its five places
             self.mono.now += 700
-            f.happened('page_crashed', 'browser' if i % 2 else 'desk')
+            f.happened(('page_crashed', 'page_hung')[(i // 5) % 2], ('browser', 'desk', 'editor', 'start', 'sign_in')[i % 5])
         self.assertEqual(f.waiting, 20)
         parts = [r['part'] for r in f.queue]
         self.assertIn('screen', parts)
-        self.assertEqual((parts.count('desk'), parts.count('browser')), (13, 6))   # the websites went first
+        self.assertEqual(parts.count('browser'), 0)     # the websites went first (5), then the oldest other one
+        self.assertEqual(parts.count('desk'), 4)
 
     def test_a_week_old_report_is_dropped(self):
         f = self.faults()
@@ -362,10 +365,10 @@ class Answers(Base):
         f = self.faults()
         for i in range(6):
             self.mono.now += 700
-            f.happened('helper_crashed', 'program')
+            f.happened('helper_crashed', ('program', 'node')[i % 2])
         self.drain(f)
         self.mono.now += 700
-        f.happened('helper_crashed', 'program')
+        f.happened('helper_crashed', 'node')
         self.assertGreater(f.send_one(), 0)               # 6 an hour: the seventh waits
         self.assertEqual(len(self.net.bodies), 6)
 
@@ -524,6 +527,8 @@ class Service(unittest.TestCase):
         svc.started, svc.stops = 1000.0, {}
         svc.stalls, svc.drops, svc.box = tcfaults.Stalls(), tcfaults.Drops(), tcfaults.Box()
         svc.mark = {'up': True}
+        svc.cursor, svc.second, svc.lines, svc.mode, svc.later = None, 0, 0, 'work', []
+        svc.lock = threading.Lock()
         svc.faults = mock.Mock()
         svc.faults.happened.side_effect = lambda *a, **k: self.made.append(a)
         self.svc = svc
@@ -634,6 +639,318 @@ class Wiring(unittest.TestCase):
         sway = (RFS / 'usr/share/thinclient/sway/config').read_text(encoding='utf-8')
         self.assertIn('echo "thinclient-kiosk-browser: ended $?"', sway)
         self.assertTrue(tcfaults.BROWSER_ENDED.match('thinclient-kiosk-browser: ended 0'))
+
+
+class Review(Base):
+    """The review of 0e58c080f (the Windows client's window), each point."""
+
+    def test_personal_is_cut_off_by_time_not_by_the_round(self):
+        f = self.faults()
+        f.note('usb_plugged')
+        f.personal(True, at=self.mono.now)
+        self.mono.now += 100
+        ended = self.mono.now
+        f.personal(False, at=ended)
+        # a line of Personal's time read late, after its end: refused in every road
+        f.note('usb_plugged', at=ended - 50)
+        f.tech('kernel', 'usb 1-2: USB disconnect, device number 4', at=ended - 50)
+        self.assertIsNone(f.happened('page_crashed', 'desk', at_mono=ended - 50))
+        self.assertIsNone(f.happened('page_crashed', 'desk', at_mono=ended - 200))     # before it began, too
+        self.mono.now += 5
+        f.happened('page_crashed', 'desk')
+        self.drain(f)
+        r, = self.net.reports()
+        self.assertNotIn('log', r)
+        self.assertNotIn('tech', r)
+
+    def test_not_known_yet_is_quiet_and_its_end_cuts(self):
+        f = self.faults()
+        f.personal(None)                         # the service's start: no answer of thinclient-profile-ctl yet
+        f.note('usb_plugged')
+        f.happened('page_crashed', 'desk')       # not a hang: not while it is not known
+        f.happened('screen_frozen', 'screen')    # a hang: only that it hung
+        first = self.mono.now
+        f.personal(False, at=first)              # the first answer: Work or nobody
+        f.note('woke', at=first - 1)             # read late, from before the answer: refused
+        self.mono.now += 1
+        f.note('signed_in')
+        f.happened('page_crashed', 'desk')
+        self.drain(f)
+        frozen, crashed = self.net.reports()
+        self.assertEqual((frozen['kind'], frozen['part'], frozen['mode']), ('screen_frozen', 'browser', 'personal'))
+        self.assertEqual(crashed['log'], [{'s': 0, 'e': 'signed_in'}])
+
+    def test_a_repeat_is_written_at_most_once_a_minute(self):
+        writes = []
+        f = self.faults(write=lambda path, text: writes.append(text))
+        f.happened('page_hung', 'desk')
+        for _ in range(1000):
+            f.happened('page_hung', 'desk')
+        self.assertEqual(len(writes), 1)
+        self.assertEqual(f.queue[0]['again'], 1000)
+        f.save_late()
+        self.assertEqual(len(writes), 1)
+        self.mono.now += 61
+        f.save_late()
+        self.assertEqual(len(writes), 2)
+        self.assertEqual(json.loads(writes[-1])['queue'][0]['again'], 1000)
+
+    def test_a_broken_file_is_an_empty_start(self):
+        good = self.faults(store=self.dir / 'good.json')
+        good.happened('page_hung', 'desk')
+        report = dict(good.queue[0])
+        for i, text in enumerate(('[]', '{"queue": "x"}', '{"queue": [1, 2]}', '{"sent": 5}', '{"queue": {"a": 1}}',
+                                  '{"queue": [null], "sent": [[1]]}', 'not json', '{"sent": [["serious", "x"]]}')):
+            path = self.dir / f'broken{i}.json'
+            path.write_text(text, encoding='utf-8')
+            f = self.faults(store=path)
+            self.assertEqual((f.queue, f.sent), ([], []), text)
+        planted = dict(report, extra=PRIVATE[0], name=PRIVATE[6], log=[{'s': 1, 'e': 'woke', 'x': PRIVATE[2]}],
+                       tech=[{'s': 1, 'f': 'kernel', 't': PRIVATE[3]}], mem={'total_mb': 1, 'who': PRIVATE[6]})
+        path = self.dir / 'planted.json'
+        path.write_text(json.dumps({'queue': [planted, dict(report, kind='nonsense')]}), encoding='utf-8')
+        f = self.faults(store=path)
+        self.assertEqual(len(f.queue), 1)
+        self.assertEqual(f.queue[0]['log'], [{'s': 1, 'e': 'woke'}])
+        self.assertNotIn('tech', f.queue[0])
+        self.drain(f)
+        sent = json.dumps(self.net.bodies)
+        for secret in PRIVATE:
+            self.assertNotIn(secret, sent)
+
+    def test_no_age_before_the_clock_is_set(self):
+        unset = self.faults(synced=lambda: False)
+        unset.happened('page_crashed', 'desk')
+        self.wall.now += 30 * 86400                 # the clock jumped at its first sync
+        unset.send_one()
+        self.assertEqual(len(self.net.bodies), 1)    # sent, not dropped
+        self.assertTrue(tcfaults.clock_synced(str(self.dir / 'none'), up=tcfaults.CLOCK_SETTLED))
+        self.assertFalse(tcfaults.clock_synced(str(self.dir / 'none'), up=10))
+        (self.dir / 'synced').write_text('')
+        self.assertTrue(tcfaults.clock_synced(str(self.dir / 'synced'), up=10))
+
+    def test_one_fault_over_days_keeps_five_places(self):
+        f = self.faults(sign=False)
+        for i in range(12):
+            self.mono.now += 700
+            f.happened('page_hung', 'desk')
+        f.happened('helper_crashed', 'program')
+        self.assertEqual([r['kind'] for r in f.queue].count('page_hung'), tcfaults.SAME_KEPT)
+        self.assertIn('helper_crashed', [r['kind'] for r in f.queue])
+
+    def test_a_slow_round_is_no_sleep(self):
+        s = tcfaults.Stalls()
+        s.tick(0, 1000)
+        s.sway(0, False)
+        s.tick(20, 1020)                 # a round of 20 seconds (slow answers), no sleep
+        s.sway(20, False)
+        s.tick(40, 1040)
+        self.assertEqual(s.sway(40, False), ('screen_frozen', 'screen'))
+        s = tcfaults.Stalls()
+        s.tick(0, 1000)
+        s.sway(0, False)
+        s.tick(5, 1600)                  # it slept ten minutes
+        self.assertIsNone(s.sway(30, False))
+
+
+class ReviewService(unittest.TestCase):
+    def setUp(self):
+        self.script = load('thinclient_faults_review', RFS / 'usr/local/sbin/thinclient-faults')
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def service(self):
+        svc = self.script.Service.__new__(self.script.Service)
+        svc.version, svc.mark_path, svc.mark, svc.later = '20261229-abc1234', str(self.dir / 'start.json'), {}, []
+        svc.mode, svc.lock = None, threading.Lock()
+        svc.made = []
+        svc.faults = mock.Mock()
+        svc.faults.quiet = 'unknown'
+        svc.faults.happened.side_effect = lambda *a, **k: svc.made.append(a)
+        return svc
+
+    def test_a_restart_in_the_same_start_reports_nothing_again(self):
+        before = {'version': '20261228-aaa1111', 'boot': 'B1', 'began': 100.0, 'seen': 400.0, 'up': False,
+                  'offered': '20261229-bbb2222', 'told': []}
+        (self.dir / 'start.json').write_text(json.dumps(before))
+        with mock.patch.object(self.script, 'boot_id', return_value='B1'):
+            svc = self.service()
+            svc.begin()
+            svc.set_mode('work', 10)
+        self.assertEqual(svc.made, [])
+        self.assertEqual(svc.mark['boot'], 'B1')
+        with mock.patch.object(self.script, 'boot_id', return_value='B2'):
+            svc = self.service()
+            svc.begin()
+            self.assertEqual(svc.made, [])               # kept until the mode is known
+            svc.set_mode('work', 10)
+        self.assertEqual(sorted(k for k, _ in svc.made), ['start_failed', 'update_failed'])
+
+    def test_a_mark_of_another_shape_is_no_crash(self):
+        for text in ('[]', '{"told": 5}', '{"told": "abc", "boot": 1}', '{"began": "x", "seen": null}'):
+            (self.dir / 'start.json').write_text(text)
+            with mock.patch.object(self.script, 'boot_id', return_value='B1'):
+                svc = self.service()
+                svc.begin()
+            self.assertIsInstance(svc.mark['told'], list, text)
+
+    def test_no_answer_keeps_the_last_state(self):
+        svc = self.service()
+        svc.set_mode('personal', 5)
+        svc.faults.personal.assert_called_with(True, at=5)
+        svc.faults.quiet = 'personal'
+        svc.faults.personal.reset_mock()
+        with mock.patch.object(self.script, 'mode_now', return_value=None):
+            mode = self.script.mode_now()
+            if mode is not None:
+                svc.set_mode(mode, 6)
+        svc.faults.personal.assert_not_called()
+        self.assertEqual(svc.mode, 'personal')
+        self.assertEqual(self.script.mode_now(str(self.dir / 'no-socket')), 'none')   # no profile-ctl on this PC
+        with mock.patch.object(self.script, 'profile', return_value={}):
+            (self.dir / 'sock').write_text('')
+            self.assertIsNone(self.script.mode_now(str(self.dir / 'sock')))
+
+    def test_profile_ctl_says_personal_and_only_root_counts(self):
+        svc = self.service()
+        svc.set_mode('work', 1)
+        svc.box, svc.stalls = tcfaults.Box(), tcfaults.Stalls()
+        svc.kiosk({'what': 'personal', 'on': True}, 9, uid=1000)      # the kiosk user: not believed
+        self.assertEqual(svc.mode, 'work')
+        svc.kiosk({'what': 'personal', 'on': True}, 9, uid=0)
+        self.assertEqual(svc.mode, 'personal')
+        svc.faults.quiet = 'personal'
+        svc.kiosk({'what': 'personal', 'on': False}, 9, uid=0)
+        self.assertEqual(svc.mode, 'none')
+        self.assertEqual(tcfaults.from_kiosk({'what': 'personal'}), None)
+        self.assertEqual(tcfaults.from_kiosk({'what': 'personal', 'on': True, 'x': 1}), {'what': 'personal', 'on': True})
+
+    def test_the_journal_from_now_and_on_from_its_cursor(self):
+        svc = self.service()
+        svc.cursor = None
+        self.assertIn('-n', svc.journal_command())
+        svc.cursor = 's=abc;i=1'
+        command = svc.journal_command()
+        self.assertNotIn('-n', command)
+        self.assertIn('--after-cursor=s=abc;i=1', command)
+
+    def test_a_storm_of_lines_is_cut(self):
+        svc = self.service()
+        svc.second, svc.lines = 0, 0
+        read = [svc.too_many(now=100.5) for _ in range(80)]
+        self.assertEqual(read.count(False), self.script.LINES_PER_SECOND)
+        self.assertFalse(svc.too_many(now=101.0))
+
+    def test_shutting_down_is_asked_once_in_five_seconds(self):
+        self.script._stopping[0] = None
+        with mock.patch.object(self.script.subprocess, 'run') as run:
+            run.return_value = mock.Mock(stdout='running\n')
+            for _ in range(20):
+                self.script.system_stopping()
+        self.assertEqual(run.call_count, 1)
+
+
+class WebWindow(unittest.TestCase):
+    """The Browser's websites (the coordinator, 29 December 2026: as the Windows client, part "browser")."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def test_the_words_go_through_the_runtime_folder(self):
+        host = load('thinclient_web_bt_host_faults', RFS / 'usr/local/sbin/thinclient-web-bt-host')
+        self.assertEqual(host.fault({'type': 'fault', 'what': 'hung', 'url': PRIVATE[3]}, str(self.dir)),
+                         {'type': 'fault', 'ok': True})
+        self.assertEqual(host.fault({'type': 'fault', 'what': 'tell', 'text': PRIVATE[0]}, str(self.dir)),
+                         {'type': 'fault', 'ok': False})
+        host.fault({'type': 'fault', 'what': 'crashed'}, str(self.dir))
+        path = self.dir / tcfaults.WEB_FILE
+        self.assertNotIn(PRIVATE[3], path.read_text())
+        self.assertEqual(tcfaults.web_take(str(path)), [{'what': 'hung'}, {'what': 'crashed'}])
+        self.assertFalse(path.exists())
+        self.assertEqual(tcfaults.web_take(str(path)), [])
+        for i in range(30):
+            tcfaults.web_add(str(self.dir), {'what': 'back'})
+        self.assertEqual(len(tcfaults.web_take(str(path))), tcfaults.WEB_KEPT)
+
+    def test_a_link_or_another_shape_is_not_read(self):
+        path = self.dir / tcfaults.WEB_FILE
+        for text in ('{"what": "hung"}', '[1, "hung", {"what": "x"}]', 'x' * 5000):
+            path.write_text(text)
+            self.assertEqual(tcfaults.web_take(str(path)), [], text[:20])
+        if hasattr(os, 'symlink') and os.name == 'posix':
+            (self.dir / 'other').write_text('[{"what": "hung"}]')
+            os.symlink(self.dir / 'other', path)
+            self.assertEqual(tcfaults.web_take(str(path)), [])
+            self.assertTrue((self.dir / 'other').exists())
+
+    def test_the_service_makes_them_reports_of_the_browser(self):
+        script = load('thinclient_faults_web', RFS / 'usr/local/sbin/thinclient-faults')
+        svc = script.Service.__new__(script.Service)
+        made = []
+        svc.faults = mock.Mock()
+        svc.faults.happened.side_effect = lambda *a, **k: made.append(a)
+        for word in ({'what': 'hung'}, {'what': 'back'}, {'what': 'crashed'}):
+            svc.web(word)
+        self.assertEqual(made, [('page_hung', 'browser'), ('page_crashed', 'browser')])
+        self.assertTrue(script.WEB_RUN.endswith('/session/run'))
+
+    def test_the_web_extension_asks_its_page_and_leaves_a_box_alone(self):
+        web = RFS / 'usr/share/thinclient/web-extension'
+        for name in ('alive.js', 'box-main.js', 'box.js'):     # the Desk extension's own files, unchanged
+            self.assertEqual((web / name).read_bytes(), (EXTENSION / name).read_bytes(), name)
+        manifest = json.loads((web / 'manifest.json').read_text(encoding='utf-8'))
+        entries = {tuple(e['js']): e for e in manifest['content_scripts']}
+        self.assertEqual(entries[('box-main.js',)].get('world'), 'MAIN')
+        self.assertNotIn('world', entries[('box.js',)])
+        self.assertNotIn('world', entries[('alive.js',)])
+        background = (web / 'background.js').read_text(encoding='utf-8')
+        for word in ("{type: 'fault', what}", 'WF_HUNG = 15000', 'WF_EVERY = 5000', 'boxed.has(doc.tabId)',
+                     "line.name !== 'thinclient-print'", 'if (chrome.runtime.onConnect)', 'if (chrome.tabs.onRemoved)'):
+            self.assertIn(word, background)
+        told = background[background.index('function wfTell'):].split('\n', 3)
+        self.assertNotIn('url', ' '.join(told[:3]))
+
+
+class PrintWindow(unittest.TestCase):
+    def test_a_print_window_is_marked_for_the_watch_only(self):
+        bridge = (EXTENSION / 'box.js').read_text(encoding='utf-8')
+        self.assertIn("addEventListener('beforeprint'", bridge)
+        self.assertIn("addEventListener('afterprint'", bridge)
+        self.assertIn("chrome.runtime.connect({name: 'thinclient-print'})", bridge)
+        background = (EXTENSION / 'background.js').read_text(encoding='utf-8')
+        self.assertIn("line.name === 'thinclient-print'", background)
+        self.assertIn('for (const line of faultPrints)', background)
+        # never a box for the Desk (tcbox.py): the box lines are untouched
+        self.assertNotIn("'print'", background[background.index('const BOX_KINDS'):].split('\n', 1)[0])
+        self.assertEqual(tcfaults.from_kiosk({'what': 'box', 'open': True, 'kind': 'print'}), {'what': 'box', 'open': True})
+
+
+class Helpers(unittest.TestCase):
+    def test_the_consent_host_passes_the_watch_from_its_own_thread(self):
+        text = (RFS / 'usr/local/sbin/thinclient-consent-host').read_text(encoding='utf-8')
+        loop = text[text.index('def from_extension():'):]
+        self.assertLess(loop.index("msg.get('type') == 'fault'"), loop.index('work.put(msg)'))
+        self.assertEqual(text.count("msg.get('type') == 'fault'"), 1)
+
+    @unittest.skipUnless(hasattr(socket, 'AF_UNIX') and os.name == 'posix', 'a Unix socket')
+    def test_profile_ctl_tells_before_the_browser_opens_and_at_the_end(self):
+        ctl = load('thinclient_profile_ctl_faults', RFS / 'usr/local/sbin/thinclient-profile-ctl')
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, True)
+        path = str(d / 'faults.sock')
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(path)
+        server.listen(1)
+        self.addCleanup(server.close)
+        self.assertTrue(ctl.faults_tell(True, path))
+        conn, _ = server.accept()
+        with conn:
+            self.assertEqual(json.loads(conn.recv(256)), {'what': 'personal', 'on': True})
+        self.assertFalse(ctl.faults_tell(False, str(d / 'none.sock')))
+        text = (RFS / 'usr/local/sbin/thinclient-profile-ctl').read_text(encoding='utf-8')
+        self.assertLess(text.index('faults_tell(True)'), text.index('if not sys_.start(UNIT):'))
+        self.assertLess(text.index('faults_tell(False)'), text.index('self.window.end_personal()'))
 
 
 if __name__ == '__main__':

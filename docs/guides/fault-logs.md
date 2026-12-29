@@ -141,6 +141,6 @@ The switch is `cloud_features.fault_logs` in the site configuration (on unless i
 - **A PC that was never approved** cannot tell that it does not start. It asks for its approval, and that is seen.
 - **A Windows client whose own program hangs for good** tells it at its next start, as "closed by itself". One that a person ends in the task manager looks the same.
 - **A Windows client that never starts** cannot send: its key is in the node, which the program starts.
-- **A thin client's websites and Personal's pages** are not asked whether they answer: the Web window has no marks of a box, and Personal's
-  browser carries none of ours. A frozen screen is sent from both.
+- **A thin client's Personal pages** are not asked whether they answer: Personal's browser carries no extension of ours. A frozen screen
+  is sent from it. The thin client's Browser (the Web window) asks its website in front, part `browser`, as the Windows client does.
 - **What a page did inside itself** (a second document opened) is known only where the client sees it. The Windows client does not see it yet.

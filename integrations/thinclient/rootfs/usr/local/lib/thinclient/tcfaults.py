@@ -54,6 +54,10 @@ SERIOUS = ('screen_frozen', 'program_crashed', 'start_failed', 'sign_in_failed',
 ALLOWED = {'serious': (6, 30), 'other': (6, 30), 'website': (2, 6)}     # reports an hour and a day, as the ERP counts
 ORDER = ('serious', 'other', 'website')         # sent first, dropped last
 KEPT = 20
+SAME_KEPT = 5           # reports of one kind and part waiting at most (a fault over days does not fill all 20)
+SAVE_EVERY = 60         # a repeat (`again`) is written to the stick at most once a minute
+SYNCED = os.environ.get('THINCLIENT_CLOCK_SYNCED', '/run/systemd/timesync/synchronized')   # timesyncd's mark
+CLOCK_SETTLED = 15 * 60
 MINUTE, HOUR, DAY = 60, 3600, 86400
 WEEK = 7 * DAY
 AGAIN = 10 * MINUTE                             # the same kind and part once in so long
@@ -80,7 +84,7 @@ EVENTS = frozenset((
     'slept', 'woke', 'update_failed',
 ))
 # What the kiosk's helper may say (thinclient-consent-host, from the consent extension's watch of its own pages).
-FROM_KIOSK = ('beat', 'hung', 'back', 'crashed', 'box', 'sign_in')
+FROM_KIOSK = ('beat', 'hung', 'back', 'crashed', 'box', 'sign_in', 'personal')   # 'personal': root only
 KIOSK_PARTS = ('desk', 'editor', 'sign_in', 'start')
 
 
@@ -123,12 +127,78 @@ def from_kiosk(msg):
         if not isinstance(msg.get('open'), bool):
             return None
         out['open'] = msg['open']
+    if what == 'personal':      # thinclient-profile-ctl: Personal begins (before its browser opens) or has ended
+        if not isinstance(msg.get('on'), bool):
+            return None
+        out['on'] = msg['on']
     if what == 'sign_in' and type(msg.get('n')) is int and 0 <= msg['n'] <= 999:
         out['n'] = msg['n']
     if what == 'beat' and type(msg.get('pid')) is int and 0 < msg['pid'] <= NUMBER_MOST:
         out['pid'] = msg['pid']
     return out
 
+
+
+# ---------- the Web window's pages (the Browser: websites, part "browser") ----------
+# The Web browser runs in its own sandbox, as its own user, and sees nothing of /run/thinclient: its extension's helper
+# (thinclient-web-bt-host) writes the extension's words into WEB_FILE in the Web browser's runtime folder, as it does
+# for blocked.json, and thinclient-faults takes them from there. A word only: never an address or a title.
+WEB_FILE = 'faults.json'
+WEB_WORDS = ('hung', 'back', 'crashed')
+WEB_KEPT = 20               # words waiting in the file at most (the newest kept)
+WEB_FILE_MOST = 4096
+
+
+def from_web(msg):
+    """The Web extension's word, in its fixed form, or None: {what}. Its part is always "browser"."""
+    if not isinstance(msg, dict) or msg.get('what') not in WEB_WORDS:
+        return None
+    return {'what': msg['what']}
+
+
+def _read_web(path):
+    flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(fd)
+        data = os.read(fd, WEB_FILE_MOST + 1) if (info.st_mode & 0o170000) == 0o100000 else b''
+    finally:
+        os.close(fd)
+    try:
+        got = json.loads(data.decode('utf-8')) if 0 < len(data) <= WEB_FILE_MOST else []
+    except (UnicodeDecodeError, ValueError):
+        got = []
+    return [w for w in (from_web(m) for m in (got if isinstance(got, list) else [])) if w]
+
+
+def web_add(folder, msg):
+    """thinclient-web-bt-host: one word added to WEB_FILE in `folder` (written whole, then moved in place)."""
+    word = from_web(msg)
+    if not word:
+        return False
+    path = os.path.join(folder, WEB_FILE)
+    words = (_read_web(path) or []) + [word]
+    tmp = path + '.new'
+    with open(tmp, 'w', encoding='utf-8') as handle:
+        json.dump(words[-WEB_KEPT:], handle)
+    os.replace(tmp, path)
+    return True
+
+
+def web_take(path):
+    """thinclient-faults: the words waiting in the file, and the file taken away; [] when there is none, it is a link or
+    not one of ours."""
+    words = _read_web(path)
+    if words is None:
+        return []
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+    return words[-WEB_KEPT:]
 
 # ---------- what the logs say, as codes ----------
 
@@ -292,8 +362,10 @@ BOX_WAITS = 5 * MINUTE
 
 class Stalls:
     """screen_frozen from two signs, each told once until it answers again: sway's IPC does not answer (part screen),
-    or the Desk's browser stops its beat while its helper still runs (part desk). A gap in the rounds longer than three
-    rounds (the PC slept, or this program stood still) starts both anew."""
+    or the Desk's browser stops its beat while its helper still runs (part desk). A sleep of the PC starts both anew:
+    told by the clock that counts the sleep (CLOCK_BOOTTIME) running ahead of the one that does not, so a slow round
+    (sway's or the status's question taking its time) is never taken for a sleep. Without that clock, a gap longer
+    than three rounds counts as one."""
 
     def __init__(self):
         self.sway_from = None
@@ -302,12 +374,19 @@ class Stalls:
         self.beat_pid = None
         self.beat_told = False
         self.ticked = None
+        self.booted = None
 
-    def tick(self, now):
-        if self.ticked is not None and now - self.ticked > 3 * EVERY:
-            self.sway_from = now if self.sway_from is not None else None
-            self.beat_at = now if self.beat_at is not None else None
-        self.ticked = now
+    def tick(self, now, boot=None):
+        """now: the monotonic clock; boot: CLOCK_BOOTTIME at the same moment (None: not known)."""
+        if self.ticked is not None:
+            if boot is not None and self.booted is not None:
+                slept = (boot - self.booted) - (now - self.ticked) > EVERY
+            else:
+                slept = now - self.ticked > 3 * EVERY
+            if slept:
+                self.sway_from = now if self.sway_from is not None else None
+                self.beat_at = now if self.beat_at is not None else None
+        self.ticked, self.booted = now, boot
 
     def sway(self, now, answered):
         """answered: True, False (connected, no answer in time), None (no sway: not frozen, it is not there)."""
@@ -451,7 +530,7 @@ class Faults:
     this start."""
 
     def __init__(self, store, version, origin, name, mode=None, memory=None, sign=None, ticket=None, post_fn=None,
-                 clock=time.time, mono=time.monotonic, uptime=None, write=None, read=None):
+                 clock=time.time, mono=time.monotonic, uptime=None, write=None, read=None, synced=None):
         self.store, self.version = store, version if isinstance(version, str) and VERSION.match(version) else 'unknown'
         self.origin, self.name = origin, name
         self.mode = mode or (lambda: 'none')
@@ -466,21 +545,22 @@ class Faults:
         self.lock = threading.RLock()
         self.events = deque()      # (mono, code, n)
         self.lines = deque()       # (mono, source, line)
-        self.quiet = False         # Personal runs: nothing is noted
+        self.quiet = False         # Personal runs, or not yet known whether it runs: nothing is noted
+        self.cut = None            # monotonic: nothing from before this goes (the end of Personal, the first answer)
+        self.synced = synced or clock_synced
+        self.saved_at, self.unsaved = None, False
         self.queue, self.sent, self.held = [], [], {}
         self.last = {}             # 'kind part' -> {mono, id, again}
         self.tries = 0
         self.wake = threading.Event()
-        try:
+        try:     # any fault in the file: an empty start (a report is never sent from a file it cannot read)
             kept = json.loads(self.read(store) or '{}')
-        except ValueError:
-            kept = {}
-        if isinstance(kept, dict):
-            if isinstance(kept.get('queue'), list):
-                self.queue = [r for r in kept['queue'] if _waiting_ok(r)][-KEPT:]
-            if isinstance(kept.get('sent'), list):
-                self.sent = [s for s in kept['sent'] if isinstance(s, list) and len(s) == 2 and s[0] in ALLOWED
-                             and isinstance(s[1], (int, float))]
+            queue = [rebuilt(r) for r in kept.get('queue') or []]
+            self.queue = [r for r in queue if r][-KEPT:]
+            self.sent = [[s[0], float(s[1])] for s in kept.get('sent') or [] if isinstance(s, list) and len(s) == 2
+                         and s[0] in ALLOWED and type(s[1]) in (int, float)]
+        except Exception:   # noqa: BLE001 valid JSON of another shape, a broken file
+            self.queue, self.sent = [], []
 
     # ---- what happened before
 
@@ -491,9 +571,9 @@ class Faults:
     def note(self, code, n=None, at=None):
         """An event code (not one of ours: 'other'), with a number where one belongs to it."""
         with self.lock:
-            if self.quiet:
-                return
             now = self.mono() if at is None else at
+            if self.quiet or self._before_cut(now):
+                return
             self.events.append((now, code if code in EVENTS else 'other', whole(n, NUMBER_MOST) if n is not None
                                 else None))
             self._trim(self.events, max(now, self.mono()), EVENTS_MOST)
@@ -504,20 +584,31 @@ class Faults:
         if not line:
             return
         with self.lock:
-            if self.quiet:
-                return
             now = self.mono() if at is None else at
+            if self.quiet or self._before_cut(now):
+                return
             self.lines.append((now, source, line))
             self._trim(self.lines, max(now, self.mono()), 4 * LINES_MOST)
 
-    def personal(self, on):
-        """Personal began or ended: from its start nothing is noted, and at its end all that was noted is forgotten
-        (the ERP drops what came before a Personal session's end; this thin client never sends it)."""
+    def personal(self, on, at=None):
+        """Personal began (True), ended or does not run (False), or it is not known yet whether it runs (None: at the
+        service's start, until thinclient-profile-ctl first answers). From its start nothing is noted; at its end, and
+        at the first answer, all that was noted is forgotten, and nothing timed before that moment is taken any more
+        (a line of the journal read late, a report of a fault before it): the ERP drops what came before a Personal
+        session's end; this thin client never sends it."""
         with self.lock:
-            if on or self.quiet:
+            now = self.mono() if at is None else at
+            if on is not False or self.quiet:
                 self.events.clear()
                 self.lines.clear()
-            self.quiet = bool(on)
+            if on is not False:
+                self.quiet = 'personal' if on else 'unknown'
+            elif self.quiet:
+                self.quiet = False
+                self.cut = now if self.cut is None else max(self.cut, now)
+
+    def _before_cut(self, at):
+        return self.cut is not None and at < self.cut
 
     # ---- a fault
 
@@ -527,6 +618,9 @@ class Faults:
         if kind not in KINDS or part not in PARTS:
             return None
         with self.lock:
+            now_mono = self.mono() if at_mono is None else at_mono
+            if self._before_cut(now_mono):
+                return None
             mode = mode or ('personal' if self.quiet else self.mode())
             if mode not in MODES:
                 mode = 'none'
@@ -534,14 +628,13 @@ class Faults:
                 if kind not in HANGS:
                     return None
                 part, with_log, up_s = 'browser', False, 0
-            now_mono = self.mono() if at_mono is None else at_mono
             key = f'{kind} {part}'
             last = self.last.get(key)
             if last and 0 <= now_mono - last['mono'] < AGAIN:
                 waits = next((r for r in self.queue if r['id'] == last['id']), None)
                 if waits:
                     waits['again'] = min(9999, waits['again'] + 1)
-                    self._keep()
+                    self._keep(soon=False)
                 else:
                     last['again'] += 1
                 return last['id']
@@ -559,6 +652,9 @@ class Faults:
                     report['mem'] = memory
             self.last[key] = {'mono': now_mono, 'id': report['id'], 'again': 0}
             self.queue.append(report)
+            same = [r for r in self.queue if r['kind'] == kind and r['part'] == part]
+            if len(same) > SAME_KEPT:      # one fault over days: its oldest goes, the other kinds keep their places
+                self.queue.remove(same[0])
             if len(self.queue) > KEPT:     # too many wait: the oldest of the least serious class goes
                 least = next(c for c in reversed(ORDER) if any(kind_class(r['kind'], r['part']) == c for r in self.queue))
                 self.queue.remove(next(r for r in self.queue if kind_class(r['kind'], r['part']) == least))
@@ -566,11 +662,23 @@ class Faults:
         self.soon()
         return report['id']
 
-    def _keep(self):
+    def _keep(self, soon=True):
+        """The queue to the stick. A repeat (soon=False) is written at most once in SAVE_EVERY (save_late)."""
+        now = self.mono()
+        if not soon and self.saved_at is not None and now - self.saved_at < SAVE_EVERY:
+            self.unsaved = True
+            return
+        self.saved_at, self.unsaved = now, False
         try:
             self.write(self.store, json.dumps({'queue': self.queue, 'sent': self.sent}, separators=(',', ':')))
         except OSError:
             pass      # a full or missing disk: it is sent all the same, or lost
+
+    def save_late(self):
+        """What a repeat changed, once SAVE_EVERY has passed since the last write."""
+        with self.lock:
+            if self.unsaved and (self.saved_at is None or self.mono() - self.saved_at >= SAVE_EVERY):
+                self._keep()
 
     @property
     def waiting(self):
@@ -622,7 +730,8 @@ class Faults:
         """Sends the next report that may go. The seconds until the next try (0: at once)."""
         with self.lock:
             now = self.clock()
-            fresh = [r for r in self.queue if abs(now - r['at']) <= WEEK]
+            # by age only with a clock that is set: a clock that jumps at its first sync never takes the reports
+            fresh = [r for r in self.queue if abs(now - r['at']) <= WEEK] if self.synced() else self.queue
             if len(fresh) != len(self.queue):
                 self.queue = fresh
                 self._keep()
@@ -682,8 +791,9 @@ class Faults:
                 wait = self.send_one()
             except Exception:   # noqa: BLE001 a fault of the reporting itself is never reported
                 wait = self._later()
-            self.wake.wait(wait)
+            self.wake.wait(min(wait, SAVE_EVERY) if self.unsaved else wait)
             self.wake.clear()
+            self.save_late()
 
 
 def _event(now_mono, row):
@@ -701,10 +811,49 @@ def _memory(found):
     return out or None
 
 
-def _waiting_ok(report):
-    return (isinstance(report, dict) and isinstance(report.get('id'), str) and ID.match(report['id'])
-            and isinstance(report.get('at'), (int, float)) and report.get('kind') in KINDS
-            and report.get('part') in PARTS and type(report.get('again')) is int)
+def clock_synced(path=None, up=None):
+    """Whether this start's clock can be trusted: set from the internet time (systemd-timesyncd's mark), or this start
+    has run for CLOCK_SETTLED (thinclient-clock has then set it from our server, or given up after about five
+    minutes: it is as right as it will be)."""
+    return os.path.exists(path or SYNCED) or (uptime() if up is None else up) >= CLOCK_SETTLED
+
+
+def rebuilt(report):
+    """A report read back from the stick, made again from its known fields only, each checked; None when it is not
+    one of ours. Nothing else in the file is ever sent."""
+    if not isinstance(report, dict):
+        return None
+    r = report
+    if not (isinstance(r.get('id'), str) and ID.match(r['id']) and type(r.get('at')) in (int, float)
+            and r.get('kind') in KINDS and r.get('part') in PARTS and r.get('mode') in MODES
+            and type(r.get('again')) is int and type(r.get('up_s')) is int
+            and isinstance(r.get('version'), str) and VERSION.match(r['version'])):
+        return None
+    out = {'v': 1, 'id': r['id'], 'client': CLIENT, 'version': r['version'], 'at': float(r['at']), 'kind': r['kind'],
+           'part': r['part'], 'mode': r['mode'], 'again': whole(r['again'], 9999), 'up_s': whole(r['up_s'], UP_MOST)}
+    if r['mode'] == 'personal':
+        out['part'], out['up_s'] = 'browser', 0
+        return out if r['kind'] in HANGS else None
+    log = []
+    for e in r.get('log') or []:
+        if isinstance(e, dict) and e.get('e') in EVENTS and type(e.get('s')) is int:
+            row = {'s': whole(e['s'], BEFORE), 'e': e['e']}
+            if type(e.get('n')) is int and e['e'] != 'other':
+                row['n'] = whole(e['n'], NUMBER_MOST)
+            log.append(row)
+    tech = []
+    for x in r.get('tech') or []:
+        if (isinstance(x, dict) and type(x.get('s')) is int and isinstance(x.get('f'), str)
+                and isinstance(x.get('t'), str) and tctech.clean(x['f'], x['t']) == x['t']):
+            tech.append({'s': whole(x['s'], BEFORE), 'f': x['f'], 't': x['t']})
+    if log:
+        out['log'] = log[-EVENTS_MOST:]
+    if tech:
+        out['tech'] = tech[-LINES_MOST:]
+    memory = _memory(r.get('mem')) if isinstance(r.get('mem'), dict) else None
+    if memory:
+        out['mem'] = memory
+    return out
 
 
 def _read(path):

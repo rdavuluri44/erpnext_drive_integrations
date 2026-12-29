@@ -111,12 +111,26 @@ IDLE_DEFAULT, IDLE_RANGE = 10, (2, 60)       # the ERP's idle_minutes, kept with
 SEAT_SECONDS_MAX = 600
 # P394: a PC that only hosts desks (thinclient-host's mode file, tchost.MODE_FILE): nobody signs in on it
 HOST_MODE_FILE = os.environ.get('THINCLIENT_HOST_MODE_FILE', '/run/thinclient/host/mode.json')
+FAULTS_SOCK = os.environ.get('THINCLIENT_FAULTS_SOCK', os.path.join(tcweb.RUN, 'faults.sock'))
 NEW_CODE_UNIT = 'thinclient-tailnet-new-code.service'
 RESTART_AFTER_SIGNOUT = 8      # seconds: the Desk's sign-out request goes first, then the start screen comes back
 
 
 def log(text):
     print(text, flush=True)
+
+
+def faults_tell(on, path=None):
+    """P198 fault reports (thinclient-faults): Personal begins (said before its browser opens) or has ended, so that
+    nothing of it is noted and nothing from before its end goes with a later report. One line, never waited for."""
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(1)
+            conn.connect(path or FAULTS_SOCK)
+            conn.sendall(json.dumps({'what': 'personal', 'on': bool(on)}).encode() + b'\n')
+        return True
+    except OSError:
+        return False
 
 
 def personal_settings(path=SETTINGS):
@@ -569,6 +583,7 @@ class Ctl:
         self.personal = {'sid': sid, 'ends_at': ends_at, 'end_reason': reason, 'warn': warn or tcpersonal.WARN_SECONDS,
                          'idle': clamp_idle(policy.get('idle_minutes')), 'warned': False, 'sandbox': sandbox,
                          'running': False}
+        faults_tell(True)       # P198: before the personal browser opens
         if not sys_.start(UNIT):
             self.wipe(None, restart=False)
             raise CtlError('failed', 'the personal browser did not start', 500)
@@ -642,6 +657,7 @@ class Ctl:
             self.system.umount(self.session)
             shutil.rmtree(self.session, ignore_errors=True)
             if p:
+                faults_tell(False)      # P198: nothing of it is left; what comes now is Work's or nobody's
                 self.window.end_personal()
                 if reason:
                     self.log_.end(p['sid'], reason)

@@ -6905,7 +6905,7 @@ to the ERP by itself; the administrators find it in their alerts as the fault-lo
 | Kind | When, on the thin client | Part |
 |:--|:--|:--|
 | `screen_frozen` | sway takes the question on its IPC and gives no answer for 30 seconds; or the Desk's browser stops its beat (every 5 seconds, from the consent extension) for 30 seconds while its helper still runs and sway answers | `screen`; `desk` |
-| `page_hung` | the page in front of the Desk's browser (the top frame of the active tab of the window in front, and the editor's frame in it) has not answered for 15 seconds, while in sight and with no message box open in its tab | `desk`, `editor`, `sign_in` (the sign-in pages), `start` (our pages on 127.0.0.1) |
+| `page_hung` | the page in front of the Desk's browser (the top frame of the active tab of the window in front, and the editor's frame in it) has not answered for 15 seconds, while in sight and with no message box or print window open in its tab; the same for the website in front of the Browser (the Web window: its active tab's top frame) | `desk`, `editor`, `sign_in` (the sign-in pages), `start` (our pages on 127.0.0.1); `browser` for a website, never its address |
 | `page_crashed` | a document there that answered before is gone, or refuses, twice in a row, without a new page in its frame | as above |
 | `program_crashed` | the Desk's browser ended with a status other than 0 and nobody asked systemd to stop the kiosk; sway killed by a signal of its own; the Web app's browser killed by a signal of its own, or ended with a status other than 0 or 143, unasked | `program`; `screen`; `browser` |
 | `graphics_crashed` | Chromium's GPU process exited or hung (its own line), the kernel's GPU hang or reset lines, sway's renderer lost | `graphics` |
@@ -6920,6 +6920,14 @@ to the ERP by itself; the administrators find it in their alerts as the fault-lo
 **Logic.**
 - From the system side only (`thinclient-faults`, root), never through a page: a page that hangs or is gone changes
   nothing. The consent extension's part is a word and a part over its helper; the report is made, kept and sent by root.
+  The Browser's extension (the Web window, in its own sandbox) says a word only (`hung`, `back`, `crashed`) through its
+  helper `thinclient-web-bt-host` into `faults.json` in the Web browser's runtime folder, which `thinclient-faults`
+  takes every 5 seconds (never following a link; any other shape is not read); its part is always `browser`.
+- A message box (`alert`, `confirm`, `prompt`, "Leave site?") or a print window (its preview, from `print()` or Ctrl+P)
+  stops its page, so its tab is left alone while it is open: the Desk's and the Browser's extensions carry the same
+  `box-main.js` and `box.js`. The print window is marked for this watch only; for the Desk it is no message box
+  (`tcbox.py` is unchanged). A file window does not stop its page, so nothing is needed for it (the Browser cannot
+  print: its policy has `PrintingEnabled` off).
 - The Windows client's numbers, so both clients behave the same: a page is asked every 5 seconds and hangs after 15; 30
   seconds without an answer is a frozen screen; 5 drops in 30 minutes; a box waits after 5 minutes; the same kind and part
   once in 10 minutes; 20 reports for 7 days; each class within its hours and days; the serious ones first and dropped last;
@@ -6935,10 +6943,27 @@ to the ERP by itself; the administrators find it in their alerts as the fault-lo
   a ticket of this thin client's own name. Neither: the report waits.
 - Personal (Guest): only that it hung (`screen_frozen`, `page_hung`), part `browser`, `up_s` 0, nothing else. Nothing is
   noted while Personal runs, and what was noted is forgotten when it starts and when it ends, so no later report holds
-  anything from before its end; the codes `personal_started` and `personal_ended` are never sent.
+  anything from before its end; the codes `personal_started` and `personal_ended` are never sent. The cut is by time,
+  not by the 5-second round: `thinclient-profile-ctl` tells `thinclient-faults` (root, on its socket) before Personal's
+  browser opens and when Personal has ended, and nothing timed before that end is taken any more, whatever the road (a
+  code, a technical line, a fault, a journal line read late). The status every 5 seconds is the second road; when it
+  gives no answer, the last known state holds. At the service's start nothing is known: it is quiet (only that it hung)
+  until `thinclient-profile-ctl` first answers, and nothing from before that answer is taken.
+- A restart of `thinclient-faults` within the same start (the mark keeps the boot ID) reports nothing of the start
+  before again; the journal is read from the service's start (`-n 0`) and, after journalctl itself restarts, from the
+  last line read (its cursor).
+- A storm is not a storm of work: a repeat (`again`) is written to the stick at most once a minute, at most 50 journal
+  lines are read a second, and "is the PC shutting down" is asked once in 5 seconds. One kind and part keeps 5 of the 20
+  places at most, so a fault that lasts for days leaves room for the others.
+- A broken queue or mark file (not JSON, or JSON of another shape) is an empty start; each waiting report is made again
+  from its known fields when it is read back, so nothing else in the file is ever sent. Reports are dropped by age (7
+  days) only once the clock can be trusted: set from the internet time, or this start has run for 15 minutes.
+- The Desk's beat goes through the consent helper from a thread of its own, never behind a call that takes its time.
+  A sleep of the PC is told by the clock that counts the sleep (`CLOCK_BOOTTIME`), so a slow round (sway's or the
+  status's question taking its time) is never taken for one.
 - What systemd was asked to stop (a restart of the kiosk, the Web app's sign-out, the shutdown) is no fault: an end within
-  30 seconds after systemd's "Stopping", or while the PC is stopping, is left out. A line from before the service started
-  is a code only, so a restart of the service reports nothing twice. A fault of the reporting itself is never reported.
+  30 seconds after systemd's "Stopping", or while the PC is stopping, is left out. A fault of the reporting itself is
+  never reported.
 - Clicks for `box_waits`: only the buttons of pointer devices and touch screens without letter keys, and only while a box
   has been open for 5 minutes; never a key, never a position.
 - `up_s` is the seconds since the PC started; `version` the running build ID (a desk VM: its host's short number, with a
@@ -6951,20 +6976,21 @@ to the ERP by itself; the administrators find it in their alerts as the fault-lo
   `systemd_line`, `unit_fault`), the watches (`Stalls`, `Drops`, `Box`), the start before (`after_start`), the network
   (`post`), the pointer's buttons (`pointer_devices`, `presses`).
 - `lib/thinclient/tctech.py`: the ERP's `tech.py`, unchanged.
-- `sbin/thinclient-faults` and `thinclient-faults.service`: the journal of this start (`journalctl -b -f -o json`, the
+- `sbin/thinclient-faults` and `thinclient-faults.service`: the journal of this start (`journalctl -b -f -n 0 -o json`, the
   kernel, PID 1 and the kiosk's and Web app's units), `/run/thinclient/faults.sock` (the kiosk user only), sway's IPC, the
   default route, thinclient-profile-ctl's status (Work or Personal) and "work-ticket", the update's ready file, the mark of
   each start and the queue in `TC_DATA/faults/` (`reports.json`, `start.json`; in memory without TC_DATA).
 - `consent-extension/alive.js` (every frame, the extension's world: answers `tc-alive`) and `background.js` (the round,
-  `faultRound`; the sign-in's 400 after the third restart); `thinclient-consent-host` (`fault_tell`, and every box told
-  from `box_tell`).
+  `faultRound`; the print windows, `faultPrintLine`; the sign-in's 400 after the third restart); `box.js` (a print
+  window's line `thinclient-print`); `thinclient-consent-host` (`fault_tell` from its own reading thread, and every box
+  told from `box_tell`).
+- `web-extension/alive.js`, `box-main.js`, `box.js` (the Desk extension's files, the same bytes) and `background.js`
+  (`wfRound`); `thinclient-web-bt-host` (`fault`: `tcfaults.web_add`); `thinclient-faults` (`tcfaults.web_take`, `web`).
+- `thinclient-profile-ctl` (`faults_tell`: before Personal's browser opens, and in `wipe`).
 - The sway configuration's exec line writes `thinclient-kiosk-browser: ended N` when the Desk's browser ends.
 - Tests: `tests/test_thinclient_faults.py`.
 
 **Not covered.**
-- The Web window's pages (websites): not asked. That window has no box marks, so a site's own `alert` would look like a
-  hang; a website tab that crashed is not reported either. The Web app's browser itself (its crash, its memory, its
-  graphics) is.
 - Personal's own pages: its browser is the person's, sealed, without an extension of ours, so its pages are not asked. A
   frozen screen in Personal is sent.
 - Parts `drive`, `mail`, `chat`, `documents` and `rights`: the Desk's frames have no mark of their own, so they are `desk`
@@ -6975,10 +7001,11 @@ to the ERP by itself; the administrators find it in their alerts as the fault-lo
   TC_DATA no mark lasts to the next start.
 - An update that did not download, or was refused, is tried again every 15 minutes and is not reported; only a version
   that did not come up is (as in the Windows client).
+- Only the website in front of the Browser is asked (its active tab's top frame), not its other tabs or frames.
 - Not tried on a PC or a virtual PC yet: a page that really hangs, a crashed page ("Aw, Snap"), sway that stands still,
   the exec line's status through sway, the journal's fields and the kernel's out-of-memory line on Debian 13, the
-  pointer's buttons, and the ERP's answers on the test site. The extension's files were only checked by GitHub's
-  `node --check`.
+  pointer's buttons, a print preview's events, and the ERP's answers on the test site. The extensions' files were only
+  checked by GitHub's `node --check` and by reading.
 
 **Setup checklist.** Nothing to set on the thin client. The ERP's side as the [fault reports guide](fault-logs.md)
 says, section 5 (the record, the site's `host_name`, the public proxy's rule for the one call).

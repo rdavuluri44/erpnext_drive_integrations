@@ -51,6 +51,10 @@ function boxAgain() {
   if (!first.done) boxTell(true, first.value);
 }
 chrome.runtime.onConnect.addListener((line) => {
+  if (line.name === 'thinclient-print' && line.sender && line.sender.id === chrome.runtime.id) {
+    faultPrintLine(line);   // P198: a print window, for the fault watch only
+    return;
+  }
   if (line.name !== 'thinclient-box' || !line.sender || line.sender.id !== chrome.runtime.id) return;
   let gone = false;   // the frame went before its mark was read (deskReady)
   line.onMessage.addListener((msg) => {
@@ -805,8 +809,8 @@ function ctrlWordsMessage(msg, sender, reply) {
 // unusual happens"; docs/guides/fault-logs.md, the thin client's section). As the Windows client's main process does
 // (faults.js, Hangs), every 5 seconds this asks the page in front of the Desk's browser whether it answers: the top frame
 // of the active tab of the window in front, and the editor's frame inside it (its own process). alive.js answers in
-// every frame. Not answered for 15 seconds while in sight and with no message box open in its tab (a box stops its page,
-// and that is no hang): "hung"; answered again: "back"; a document that answered and then is gone, or refuses, twice in
+// every frame. Not answered for 15 seconds while in sight and with no message box or print window open in its tab (a
+// box stops its page, and that is no hang): "hung"; answered again: "back"; a document that answered and then is gone, or refuses, twice in
 // a row, without a new page in its frame: "crashed". Every round also beats, so thinclient-faults sees when this browser
 // itself stands still. Only a word and a part go to the helper (tcfaults.from_kiosk), never an address or a title.
 const FAULT_EVERY = 5000, FAULT_HUNG = 15000, FAULT_MINUTE = 60000, FAULT_FRAMES = 4;
@@ -821,9 +825,18 @@ function faultPart(url, frameId) {
   if (u.hostname === '127.0.0.1' || u.hostname === 'localhost') return 'start';
   return 'desk';
 }
-function faultBoxTabs() {
+const faultPrints = new Set();   // the lines of frames with a print window open (box.js)
+function faultPrintLine(line) {
+  line.onMessage.addListener((msg) => {
+    if (msg && msg.open === true) faultPrints.add(line);
+    else if (msg && msg.open === false) faultPrints.delete(line);
+  });
+  line.onDisconnect.addListener(() => { faultPrints.delete(line); });
+}
+function faultBoxTabs() {     // the tabs with a message box or a print window open: their pages stand still for it
   const tabs = new Set();
   for (const line of boxFrames.keys()) if (line.sender && line.sender.tab) tabs.add(line.sender.tab.id);
+  for (const line of faultPrints) if (line.sender && line.sender.tab) tabs.add(line.sender.tab.id);
   return tabs;
 }
 function faultMoved(tabId, frameId) {

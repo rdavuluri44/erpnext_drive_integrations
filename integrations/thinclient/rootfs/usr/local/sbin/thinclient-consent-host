@@ -84,6 +84,7 @@ back; a faults service that is not there changes nothing."""
 import json
 import math
 import os
+import queue
 import socket
 import struct
 import sys
@@ -529,8 +530,23 @@ def main():
 
     threading.Thread(target=from_gate, daemon=True).start()
     threading.Thread(target=keys_from_web, args=(lambda msg: write_native(out, msg, lock),), daemon=True).start()
+    work = queue.Queue()
+
+    def from_extension():
+        # P198: the fault watch's words (its beat every 5 seconds among them) go on at once, from this thread, never
+        # behind a call that takes its time (the gate, an update, the Bluetooth: up to a minute); the rest in order
+        while True:
+            msg = read_native(sys.stdin.buffer)
+            if isinstance(msg, dict) and msg.get('type') == 'fault':
+                fault_tell(msg)
+                continue
+            work.put(msg)
+            if msg is None:
+                return
+
+    threading.Thread(target=from_extension, daemon=True).start()
     while True:
-        msg = read_native(sys.stdin.buffer)
+        msg = work.get()
         if msg is None:
             return 0
         if isinstance(msg, dict) and msg.get('type') in UPDATE_VERBS:     # P258
@@ -557,8 +573,6 @@ def main():
             desk_over(msg)
         elif isinstance(msg, dict) and msg.get('type') == 'box':      # 28 December 2026 (tcbox.py): a box in the Desk
             box_tell(msg)
-        elif isinstance(msg, dict) and msg.get('type') == 'fault':    # P198: the extension's watch of the Desk's pages
-            fault_tell(msg)
         elif isinstance(msg, dict) and msg.get('type') == 'lock':      # P198: Lock in the person's menu
             write_native(out, lock_answer(), lock)
         elif isinstance(msg, dict) and msg.get('type') == 'switch-off':   # P198: Switch off in the person's menu

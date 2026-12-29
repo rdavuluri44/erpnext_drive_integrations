@@ -31,4 +31,21 @@
       line.postMessage({open: msg.open, kind: msg.kind});
     } catch (err) { line = null; }
   });
+
+  // P198 fault reports: a print window (its preview, from the page's print() or Ctrl+P) stops the page as a box does,
+  // so the fault watch leaves the page alone while it is open. Its own line ("thinclient-print"), told only to the
+  // watch: it is no message box for the Desk (tcbox.py). The browser's own events, before and after printing.
+  let printLine = null;
+  window.addEventListener('beforeprint', () => {
+    try {
+      if (!printLine) {
+        printLine = chrome.runtime.connect({name: 'thinclient-print'});
+        printLine.onDisconnect.addListener(() => { printLine = null; });
+      }
+      printLine.postMessage({open: true});
+    } catch (err) { printLine = null; }
+  });
+  window.addEventListener('afterprint', () => {
+    try { if (printLine) printLine.postMessage({open: false}); } catch (err) { printLine = null; }
+  });
 })();

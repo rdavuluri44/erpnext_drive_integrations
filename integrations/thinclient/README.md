@@ -1311,7 +1311,9 @@ journal and the support report.
 - **Signed** with the start's session key (`pc-fault-v1`, the site, the report's SHA-256), else with the Work
   session's ticket; kept on TC_DATA (`faults/reports.json`: 20 reports, 7 days) until the ERP has it.
 - **Where it looks:** the journal of this start (the kernel, systemd, the kiosk's and the Web app's units), sway's IPC,
-  the Desk's browser through the consent extension (`alive.js`, `background.js`, every 5 seconds), the default route,
+  the Desk's browser through the consent extension (`alive.js`, `background.js`, every 5 seconds), the Browser's
+  website in front through its own extension (the same files; its word through `thinclient-web-bt-host` into the Web
+  browser's runtime folder, part `browser`), Personal's start and end from `thinclient-profile-ctl`, the default route,
   the start before (`faults/start.json`), the buttons of the pointer while a box has waited 5 minutes.
 - **No setting:** the numbers are the shared contract's; the ERP's `cloud_features.fault_logs` turns reports off.
 - Details, what is not covered and what is not tried yet: [the guide](../../docs/guides/thin-clients.md), "Fault
