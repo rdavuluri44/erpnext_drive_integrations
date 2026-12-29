@@ -14,6 +14,7 @@ import os
 import re
 import socket
 import struct
+import threading
 import time
 import unicodedata
 import zipfile
@@ -326,6 +327,21 @@ def scan_stream(stream, host=None, port=None, timeout=SCAN_SECONDS):
         if not reply:
             return NOT_SCANNED, type(error).__name__
     return read_answer(reply)
+
+
+SCANNING = threading.BoundedSemaphore(2)
+SCAN_WAIT = 20
+
+
+def in_turn(look):
+    """`look` scans a file our own people send, in chat or in a mail: two at once in one server process, together, so a scanner
+    that hangs does not hold every request. One that waited 20 seconds in vain is `not_scanned`, and the app may ask again."""
+    if not SCANNING.acquire(timeout=SCAN_WAIT):
+        return NOT_SCANNED, 'busy'
+    try:
+        return look()
+    finally:
+        SCANNING.release()
 
 
 def read_answer(reply):

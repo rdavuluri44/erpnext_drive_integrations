@@ -6,7 +6,7 @@ from urllib.parse import quote
 
 import frappe
 
-from erpnext_drive_integrations.file_links import file_requests, kept_files
+from erpnext_drive_integrations.file_links import file_requests, kept_files, own_people, service
 
 no_cache = 1
 
@@ -21,10 +21,14 @@ def get_context(context):
         back = f'/received-file?id={link_id}' if link_id else '/received-file'
         frappe.local.flags.redirect_location = '/login?redirect-to=' + quote(back, safe='')
         raise frappe.Redirect
+    if link_id and service.feature_on() and service.company_link(link_id):
+        # A file one of our own people sent to colleagues (P182): the call checks who asks, and records it.
+        frappe.local.flags.redirect_location = f'/api/method/{own_people.__name__}.received?id={link_id}'
+        raise frappe.Redirect
     context.no_cache = 1
     context.web_include_js = []
     context.web_include_css = []
-    row, code = kept_files.find(link_id, frappe.session.user) if file_requests.feature_on() else (None, 'not_available')
+    row, code = kept_files.find(link_id, frappe.session.user) if kept_files.openable() else (None, 'not_available')
     if row and not int(row.get('in_archive') or 0):
         frappe.local.flags.redirect_location = f'/api/method/{file_requests.__name__}.received?id={link_id}'
         raise frappe.Redirect

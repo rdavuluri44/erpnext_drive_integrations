@@ -1,0 +1,37 @@
+# The webmail as we build it: upstream at the pinned commit with our files over it (P182, register WEBMAIL-1). Its own type check over
+# everything, and our wrapper tried around upstream's real mail client. Made-up names, nothing private.
+name: Webmail
+on:
+  workflow_dispatch:
+  push:
+    branches: ['p198/**', main]
+    paths: &paths ['integrations/mail/overlay/**', 'integrations/mail/trial/**', 'integrations/mail/*.json', 'tools/prepare_mail.py', '.github/workflows/webmail.yml']
+  pull_request:
+    paths: *paths
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  webmail:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Upstream at the pinned commit, with our files
+        run: |
+          python3 -c "import sys; sys.path.insert(0, 'tools'); import prepare_mail; prepare_mail.prepare('.', '$RUNNER_TEMP/webmail')"
+          cp integrations/mail/trial/*.test.ts "$RUNNER_TEMP/webmail/lib/"
+      - name: What it is built with, in the image it is built in
+        run: |
+          image=$(sed -n 's/^FROM \(node:[^ ]*\) AS builder$/\1/p' "$RUNNER_TEMP/webmail/Dockerfile")
+          docker run -d --name webmail -v "$RUNNER_TEMP/webmail:/app" -w /app -e SENTRYCLI_SKIP_DOWNLOAD=1 -e NEXT_TELEMETRY_DISABLED=1 "$image" sleep infinity
+          docker exec webmail npm ci --no-audit --no-fund
+      - name: Types
+        run: docker exec -e NODE_OPTIONS=--max-old-space-size=6144 webmail npm run typecheck
+      - name: Our wrapper around the real mail client
+        if: always()
+        run: docker exec webmail npx vitest run lib/cloud-mail-client.test.ts

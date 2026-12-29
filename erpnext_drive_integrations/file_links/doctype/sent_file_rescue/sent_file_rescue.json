@@ -1,0 +1,129 @@
+{
+ "doctype": "DocType",
+ "name": "Sent File Rescue",
+ "module": "File Links",
+ "engine": "InnoDB",
+ "creation": "2026-12-29 12:00:00.000000",
+ "modified": "2026-12-29 12:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "autoname": "hash",
+ "track_changes": 1,
+ "sort_field": "started_utc",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "home",
+ "show_title_field_in_link": 0,
+ "description": "One deleted file or folder that was taken out of Drive's bin for some seconds to copy a sent version, and deleted again (P182, file_links/sent_files.py). Drive shows our own account as the one who deleted; this record keeps who did it first.",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1
+  }
+ ],
+ "field_order": [
+  "home",
+  "state",
+  "deleted_by",
+  "deleted_utc",
+  "is_folder",
+  "files",
+  "started_utc",
+  "going_utc",
+  "space_id",
+  "item",
+  "content_mark",
+  "back_at",
+  "last_deletion"
+ ],
+ "fields": [
+  {
+   "fieldname": "home",
+   "fieldtype": "Small Text",
+   "label": "Place before it was deleted",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "state",
+   "fieldtype": "Select",
+   "label": "State",
+   "read_only": 1,
+   "options": "Taking\nBack\nGoing\nDone\nLeft",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1,
+   "description": "Left: a person put it back or changed it meanwhile, so it was not deleted again."
+  },
+  {
+   "fieldname": "deleted_by",
+   "fieldtype": "Data",
+   "label": "Deleted by",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "deleted_utc",
+   "fieldtype": "Datetime",
+   "label": "Deleted at (UTC)",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "is_folder",
+   "fieldtype": "Check",
+   "label": "Folder",
+   "read_only": 1
+  },
+  {
+   "fieldname": "files",
+   "fieldtype": "Small Text",
+   "label": "Sent files looked for",
+   "read_only": 1
+  },
+  {
+   "fieldname": "started_utc",
+   "fieldtype": "Datetime",
+   "label": "Started (UTC)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "going_utc",
+   "fieldtype": "Datetime",
+   "label": "Copied (UTC)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "space_id",
+   "fieldtype": "Data",
+   "label": "Drive space",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "item",
+   "fieldtype": "Data",
+   "label": "Key in the bin",
+   "read_only": 1
+  },
+  {
+   "fieldname": "content_mark",
+   "fieldtype": "Data",
+   "label": "Content mark",
+   "read_only": 1
+  },
+  {
+   "fieldname": "back_at",
+   "fieldtype": "Small Text",
+   "label": "Put back at",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_deletion",
+   "fieldtype": "Data",
+   "label": "Latest deletion on Drive's list at the start",
+   "read_only": 1
+  }
+ ]
+}

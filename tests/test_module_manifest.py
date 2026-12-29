@@ -84,6 +84,8 @@ CROSSED = {
          "a read of one approved personal record, a try with the built-in account, a question for full rights, a new API key and a refused try are lines in the record of administrators; "
          "the record builds on custom-hr, so declaring it here would make a circle",
          'custom_hr/administrators.py custom_hr/api_keys.py custom_hr/full_rights.py custom_hr/mailbox_access.py custom_hr/personal_told.py custom_hr/personal_window.py'),
+    ('custom-hr', 'file-links'): (
+        "the phone app hears the limits of files in a mail with its start answer; file-links builds on custom-hr, so declaring it here would make a circle", 'custom_hr/app_start.py'),
     ('custom-hr', 'desktop-updates'): (
         "an update is approved like a setting changed on a computer, and its signature may carry the mark of the phone's key; the updates build on custom-hr, so declaring it here would make a circle",
         'custom_hr/computer_changes.py custom_hr/presence.py'),

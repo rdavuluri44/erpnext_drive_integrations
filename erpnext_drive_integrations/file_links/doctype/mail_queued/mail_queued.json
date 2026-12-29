@@ -1,0 +1,77 @@
+{
+ "doctype": "DocType",
+ "name": "Mail Queued",
+ "module": "File Links",
+ "engine": "InnoDB",
+ "creation": "2026-12-29 12:00:00.000000",
+ "modified": "2026-12-29 18:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "autoname": "hash",
+ "sort_field": "queued_at",
+ "sort_order": "DESC",
+ "states": [],
+ "show_title_field_in_link": 0,
+ "description": "That the mail server took a mail one of us sent into its queue (P17), so an app whose connection broke learns whether its mail left. Removed after two days. No subject, no text.",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1
+  }
+ ],
+ "field_order": [
+  "how",
+  "sender",
+  "recipients",
+  "queued_at",
+  "queue_id",
+  "message_id"
+ ],
+ "fields": [
+  {
+   "fieldname": "how",
+   "fieldtype": "Data",
+   "label": "Who said so",
+   "read_only": 1,
+   "in_list_view": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "sender",
+   "fieldtype": "Data",
+   "label": "Sender",
+   "read_only": 1,
+   "in_list_view": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "recipients",
+   "fieldtype": "Small Text",
+   "label": "Recipients",
+   "read_only": 1
+  },
+  {
+   "fieldname": "queued_at",
+   "fieldtype": "Datetime",
+   "label": "When (UTC)",
+   "read_only": 1,
+   "in_list_view": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "queue_id",
+   "fieldtype": "Data",
+   "label": "The mail server's number",
+   "read_only": 1,
+   "in_list_view": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "message_id",
+   "fieldtype": "Data",
+   "label": "Message-ID",
+   "read_only": 1
+  }
+ ]
+}

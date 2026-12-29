@@ -779,6 +779,10 @@
     "kind": "setting",
     "default": "172.30.252.10"
   },
+  "CI_MAIL_FILTER_ADDRESS": {
+    "kind": "setting",
+    "default": "172.30.252.20"
+  },
   "CI_DRIVE_OCIS_POSTPROCESSING_STEPS": {
     "kind": "setting",
     "default": "virusscan"

@@ -27,7 +27,6 @@ import json
 import mimetypes
 import secrets
 import tempfile
-import threading
 import time
 from datetime import timedelta
 
@@ -337,20 +336,11 @@ def take_upload(upload, limit_mb):
     return spool, digest.hexdigest(), size
 
 
-SCANNING = threading.BoundedSemaphore(2)
-SCAN_WAIT = 20
-
-
 def _scanned(spool):
     """P273 (16 December 2026): a file sent in chat is scanned before it is kept, and refused when it is infected or when
     the scanner did not read it. The chat server did this while it kept the files; Drive's own scan comes only afterwards.
-    A scanner that hangs is given up after 45 seconds. Two at once in one server process: with a dead scanner the others are free."""
-    if not SCANNING.acquire(timeout=SCAN_WAIT):
-        refuse('not_scanned')
-    try:
-        found, detail = incoming.scan_stream(spool)
-    finally:
-        SCANNING.release()
+    A scanner that hangs is given up after 45 seconds; two at once (`incoming.in_turn`)."""
+    found, detail = incoming.in_turn(lambda: incoming.scan_stream(spool))
     spool.seek(0)
     if found == incoming.INFECTED:
         frappe.log_error(title='File links: a file sent in chat had a virus', message=detail)
@@ -439,9 +429,9 @@ def chat_upload(room=None, name=None, upload=None, always_latest=None, request_i
 
 def _inside_link(link):
     name = inside_rules.link_name(link)
-    fields = times.fields(DOCTYPE, ['name', 'state', 'inside_only', 'expires_at', 'ends_utc', 'chat_room', 'chat_private', 'space_id',
+    fields = times.fields(DOCTYPE, ['name', 'state', 'inside_only', 'sent_through', 'expires_at', 'ends_utc', 'chat_room', 'chat_private', 'space_id',
                                     'path', 'file_name', 'sha256', 'size', 'always_latest', 'days', 'drive_checksum'])
-    row = name and frappe.db.get_value(DOCTYPE, {'name': name, 'inside_only': 1}, fields, as_dict=True)
+    row = name and frappe.db.get_value(DOCTYPE, {'name': name, 'inside_only': 1, 'sent_through': CHAT}, fields, as_dict=True)
     if not row:
         refuse('not_found', frappe.DoesNotExistError)
     kept = row.get('chat_private')

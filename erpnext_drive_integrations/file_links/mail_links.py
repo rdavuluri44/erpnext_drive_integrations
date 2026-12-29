@@ -11,7 +11,9 @@ the link page's own (`service.make`, P182).
 **One link for whom** (agent default, 5 December 2026): an ordinary file gets one link for the mail's recipients
 (they read the same mail, so a link each would show every link to everyone); a sensitive file, or one whose sender
 asks for the code, gets one link for each recipient, because the one-time code goes to that recipient's own
-address. A hidden (Bcc) recipient gets no link to a sensitive file.
+address. A hidden (Bcc) recipient gets no link to a sensitive file. A link for exactly one recipient knows their address,
+so the first browser's rule applies to it (`rules.asks_code`); a link shared by several cannot, and stays as it was. The
+mails of the webmail and the phone app carry a link for each recipient (docs/guides/files-and-links.md, section 7).
 
 Each link keeps what it was sent through (`Mail` or `ERP mail`), its recipients and, for the ERP, the record it was
 sent with.
@@ -63,7 +65,7 @@ def links(file, to, bcc, through, values, project=None, reference=None, days=Non
     if not file.get('sha256'):   # read the file through once, whatever the number of links
         sha256, size = service.proof(file, values)
         file = dict(file, sha256=sha256, size=size)
-    return [service.make(project=project, for_whom=mail_rules.whom(group), recipient_email=group[0] if code else None,
+    return [service.make(project=project, for_whom=mail_rules.whom(group), recipient_email=group[0] if len(group) == 1 else None,
                          days=days, downloads=downloads, needs_code=code, through=through, request_id=request_id,
                          file=file, any_role=any_role, recipients=group, reference=reference) for group in groups]
 

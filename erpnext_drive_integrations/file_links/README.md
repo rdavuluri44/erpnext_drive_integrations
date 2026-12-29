@@ -29,7 +29,10 @@ at. This module is the server side of that:
   of what was handed over. A row is written once and never changed or deleted.
 - **Proof of what was sent:** the file's SHA-256 and size when the link was made (with Drive's own version mark
   and checksums beside them). At every download the file is read again and fingerprinted before a single byte is
-  handed over; a file changed since the link was made is refused (`file_changed`). A link made with
+  handed over. A file changed, renamed, moved or deleted since: the version that was sent is found in Drive's history
+  or in the copy made when it was deleted (`sent_files.py`; guide, section 4, "The sent version"); a deleted file
+  only with the setting `link_after_delete`. Else, and when that version is nowhere any more, it is refused (`file_changed`,
+  `file_gone`). A link made with
   `always_latest` hands over the current version instead, and the record keeps the fingerprint of what was
   really handed over. The default is the exact version.
 - **P181's server part:** `drive_files.resolve(space_id, path)` (space, path, Drive id, name, size, Drive's
@@ -60,7 +63,9 @@ at. This module is the server side of that:
   `inside.py` (files for signed-in people: chat and a project's space), `guards.py`, `hooks.py`, the record
   types. For mail and ERP records: `mail_rules.py` (the rules, without Frappe), `mail_links.py` (links for a
   mail, the full copy), `erp_mail.py` (a document mailed from the ERP), `erp_files.py` (attachments in Drive),
-  and the record types Drive Attachment and Full Copy Record.
+  and the record types Drive Attachment and Full Copy Record. For files in a mail from the webmail and the phone app:
+  `mail_files.py` (their calls), `mail_sending.py` (the work and the jobs), `mail_sending_rules.py` (the rules, without
+  Frappe), `mail_server.py` (the mail server's question), and the record types Mail File, Mail Sending and Mail Hand Over.
 - `erpnext_drive_integrations/www/file_link.*`: the page.
 - `tests/test_file_links.py`, `tests/test_chat_files.py`, `tests/test_mail_erp_links.py`
 - Routes: `deployment/config/proxy/cloud-native-clients.yaml` (`cloud-native-file-link-*`).
@@ -136,6 +141,21 @@ points U4 to U7:
 A refusal of an open call is an ordinary answer `{ok: false, code, message}`, so the record's row and the count
 of wrong codes are saved with it.
 
+### The first browser (owner, 29 December 2026)
+
+A link to an ordinary file that was made for one mail address asks the first browser that downloads it for nothing, now
+and later. Any other browser needs a one-time code. Only opening the page changes nothing, because mail scanners do that.
+
+- The page makes a random secret for this browser, keeps it in the browser's storage and sends it as `browser` in the
+  body of `look`, `send_code` and `download`. The record keeps a keyed hash bound to the link (`browser_digest`). A first
+  download without a secret counts too: afterwards everybody needs a code.
+- The code goes to the recipient, or to `address`: a colleague's at exactly the same mail domain, not at a public mail
+  provider. The record says where it went (`code_to`).
+- A sensitive file, or one whose maker asked for the code, always asks, and only at the recipient's address.
+- Links made before this, and links without a mail address, stay as they were (`first_browser` 0).
+- One of our own people who is signed in gets an ordinary file through `own_people.open_sent` (the page asks `own_people.signed_in`
+  first). It is on the record with their name, and takes neither the recipient's turn nor one of their downloads.
+
 ### Refusal codes
 
 - Signed-in calls: `not_available` (the switch is off), `not_signed_in`, `not_allowed` (no maker role),
@@ -157,7 +177,8 @@ of wrong codes are saved with it.
   `chat_file`: `link_ended`, `link_revoked`, `file_changed`, `file_gone`, `file_too_large`, `drive_unavailable`.
 - Open calls: `not_available`, `rate_limited`, `link_not_found` (the same for every wrong secret), `link_ended`,
   `link_revoked`, `link_locked`, `download_limit`, `code_needed`, `code_expired`, `wrong_code` (with
-  `tries_left`), `code_not_needed`, `mail_failed`, `file_changed`, `file_gone`, `file_too_large`,
+  `tries_left`), `code_not_needed`, `address_not_allowed` (the code goes to the recipient, or to a colleague at the same mail
+  domain), `mail_failed`, `file_changed`, `file_gone`, `file_too_large`,
   `drive_unavailable`.
 
 ## Files in mail and on ERP records (P17, P20; built 5 December 2026, server side)
@@ -175,7 +196,8 @@ comma-separated text); optional `days`, `downloads`, `needs_code`; `request_id`.
 `html` are the lines to put into the mail (the file, its address, and the validity line "This link is valid for 30
 days, until 4 January 2027."). The person holds a maker role and may read the file.
 
-- An ordinary file gets **one link for the mail's recipients** (they all read the same mail).
+- An ordinary file gets **one link for the mail's recipients** (they all read the same mail). With exactly one recipient
+  the first browser's rule applies; a link shared by several stays without a code.
 - A sensitive file, or one whose sender asks for the code, gets **one link for each recipient**, because the
   one-time code goes to that recipient's own address. A hidden (Bcc) recipient gets none (`sensitive_bcc`).
 - Each link keeps what it was sent through (`Mail`), its recipients, and the ERP record when there is one.
@@ -224,9 +246,9 @@ Drive-kept files are then attached in full; a mail client attaches the file itse
 
 ### Ways a full copy can still leave (not closed by this work)
 
-- **Mail written in the webmail or the phone app's mail client.** The webmail's Files picker still attaches the
-  file itself (up to 25 MB), and nothing on the mail server refuses an attachment. The call `mail_links` is there
-  for both clients to use; using it is their screens' work.
+- **Mail written in the webmail or the phone app's mail client.** Until their screens use the calls of
+  [section 7 of the guide](../../docs/guides/files-and-links.md), they attach the file itself. The mail server's filter refuses
+  attached files once it is switched on ([files in mails](../../docs/guides/files-in-mail.md)).
 - **Other mails the ERP sends.** Only the Desk's mail dialog is covered. Notifications that attach a print,
   scheduled reports by mail, payslip mails and any other code that sends mail with a file do not pass through it.
   Frappe's setting "attach a view link" adds its own public link to a print.
@@ -235,6 +257,12 @@ Drive-kept files are then attached in full; a mail client attaches the file itse
 - **By hand.** A person who may read a file can download it and attach it to any mail.
 - **Other links.** Drive's own public links are off (register DRIVE-11); one made before still opens. Frappe's public files are
   not switched off. Both: `docs/guides/files-and-links.md`, section 3.
+
+### Files in a mail (webmail and phone app; built 29 December 2026, on no server yet)
+
+One link for each outside recipient, one for all our own people, put into the mail by the mail server's filter; the sender sees names and sizes
+only. The contract, with every call, state and refusal code, is
+[section 7 of the guide](../../docs/guides/files-and-links.md). Tests: `tests/test_mail_sending.py`, with the real filter.
 
 ### Refusal codes of these calls
 
@@ -249,6 +277,10 @@ A mail with a link to a file-sharing service: its sender is asked to upload the 
 reminders; the sender may also say that the file will not come. Nothing is fetched from such a service. Switch: `cloud_features.file_requests`, off unless `true`. Files: `request_rules.py`,
 `file_requests.py`, `intake.py`, `incoming.py`, `kept_files.py`, `old_files.py`, `request_mail.py`, `request_public.py`.
 Set-up, rules, calls, refusal codes and limits: [file requests](../../docs/guides/file-requests.md).
+
+**Files in mails (P17)**, `mail_arrivals.py`, `mail_queued.py`, `mail_calls.py`: the ERP's side of the mail server's
+filter. Off without the site config `cloud_mail_files`. Settings, codes and limits:
+[files in mails](../../docs/guides/files-in-mail.md).
 
 ## Requirements
 
@@ -306,6 +338,21 @@ Settings (Desk, **File Link Settings**, admin; limits checked on save; every cha
 | `parts_per_person_hour` | 600 | 10 to 10000 | parts one signed-in person fetches in an hour (counted apart from `fetches_per_person_hour`) |
 | `mail_recipients_max` | 20 | 1 to 100 | recipients one mail may send file links to |
 | `mail_files_max` | 10 | 1 to 50 | files one mail may carry as links |
+| `mail_files_for_everybody` | 1 | 0 to 1 | a tick box: on, every one of our own people may send files in a mail; off, only the maker roles |
+| `mail_hold_seconds` | 30 | 10 to 120 | seconds the mail server holds each hand-over of a mail with files, so that one refusal still stops the others |
+| `mail_file_send_hours` | 72 | 1 to 168 | hours a mail with files may take from `prepare` until everybody has it |
+| `mail_unfinished_minutes` | 5 | 1 to 60 | minutes after the hold until a person hears that a mail reached only some |
+| `mail_file_unsent_days` | 90 | 7 to 365 | days a file that was attached and never sent is kept |
+| `mail_files_per_person_day` | 200 | 1 to 5000 | files one person puts into mails in a day |
+| `mails_with_files_per_person_day` | 200 | 1 to 5000 | mails with files one person sends in a day |
+| `mail_take_files` | 0 | 0 to 1 | a tick box: files of arriving mails are kept here and the mail has links; see [files in mails](../../docs/guides/files-in-mail.md) |
+| `mail_put_links` | 0 | 0 to 1 | a tick box: the mail server puts the links of sent files into the mails; as above |
+| `mail_refuse_files` | 0 | 0 to 1 | a tick box: a mail to outsiders with attached files is refused; as above |
+| `mail_check_inside_links` | 0 | 0 to 1 | a tick box: a link that opens only for our own people is refused in a mail to outsiders; as above |
+| `mail_picture_max_kb` | 300 | 20 to 2000 | the largest picture inside a text that may stay in the mail; as above |
+| `mail_files_open_for` | 0 | 0 to 1 | 0: a kept file opens for every signed-in colleague with the link; 1: only for the mail's recipients; as above |
+| `link_after_delete` | 0 | 0 to 1 | a tick box: on, a link goes on when its file is deleted in Drive; off, it stops. The sent version is kept either way |
+| `sent_folder_hour` | 2 | 0 to 23 | the hour of the day when sent files are copied out of deleted folders |
 | `erp_mail_links_per_person_day` | 500 | 1 to 10000 | links one person sends with ERP mails in a day (counted apart from `links_per_person_day`) |
 | `erp_attachment_max_mb` | 25 | 1 to 2000 | the largest file attached to an ERP record, in MB (it passes through the server's memory) |
 | `erp_attachments_per_person_day` | 200 | 1 to 5000 | files one person attaches to ERP records in a day |
@@ -325,6 +372,8 @@ Settings (Desk, **File Link Settings**, admin; limits checked on save; every cha
 | `chat_refused_types` | apk, bat, cmd, com, dll, exe, hta, jar, js, lnk, msi, ps1, scr, sh, vbs | at most 100 lines of 12 characters | file endings chat does not take (programs and scripts), without the dot |
 | `erp_record_types` | empty | at most 200 existing record types, one a line | the ERP record types whose attachments are kept in Drive |
 | `company_mail_domains` | empty | at most 20 domains, one a line | our own mail domains; a recipient at any other is outside the company |
+| `public_mail_domains` | gmail.com, outlook.com, yahoo.com and others (`rules.PUBLIC_MAIL`) | at most 300 lines of 100 characters | mail providers anybody can have an address at: the code goes to the recipient only, never to a colleague |
+| `mail_strict_mailboxes` | empty | at most 100 addresses | mailboxes whose arriving files open only for who got them; see [files in mails](../../docs/guides/files-in-mail.md) |
 | `legal_reasons` | empty | at most 30 lines of 140 characters | the legal reasons for a full copy by mail (the lawyer confirms them) |
 
 Fixed in code: the secret's length (256 bits), the code's length (6 digits), the user agent's cut (200
@@ -353,7 +402,9 @@ time, in the form they always had.
 
 - Kept: the link, its proof, the download record. Nothing deletes them (no clean-up job yet: how long network
   addresses are kept is for the lawyer, P182).
-- Never kept by this module: the file's content, the link's secret, the one-time code. The code necessarily
+- Kept for the mail archive's keeping time: a copy of a sent file that was deleted in Drive (the space "Mail files"), and the
+  records **Sent File** and **Sent File Rescue**.
+- Never kept by this module otherwise: the file's content, the link's secret, the one-time code. The code necessarily
   travels in the mail to the recipient; Frappe's own mail queue keeps a sent mail until its usual clean-up. A code
   is useless without the link, ends after `code_minutes` and works once.
 - Never answered, shown or logged: Drive's address, the store account's token, a space's id; to a visitor of

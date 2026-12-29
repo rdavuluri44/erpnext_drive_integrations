@@ -52,6 +52,56 @@ discussion that led to a decision is not repeated here.
 - **Alternative:** a list kept by hand; it had 84 codes missing.
 - **Where:** `tests/test_phone_app_guide.py`, `docs/guides/phone-app.md` section 5.
 
+### A mail's files go out as links from every client, one for each outside recipient, and never twice (owner, 4 and 29 December 2026, P182, P17)
+
+- **Decided (owner):** every attached file goes out as a link, whatever its size, from every client (4 December). Colleagues get a link too, also when a mail
+  goes to outsiders as well: "we can save one duplicate file" (29 December). The sender sees name and size, no address.
+- **How** (design, agreed with the coordinator): JMAP hands one mail over once for each outside recipient and once for all our own people, held for some
+  seconds. The mail server's filter asks the business system for that hand-over's lines before the mail is signed. Whether a mail left is
+  known only from the mail server's own word, never from a guess; after the hold only forward, never back.
+- **Why:** each outside recipient needs a link of their own for the first browser's rule, and one mail with one text can hold only one.
+- **Alternatives:** one shared link for all outsiders (the first browser of one would lock out the others); a separate mail to each (To and Cc would
+  not name everybody, and "Reply all" breaks); the client puts the links in (the sender would see them, and every client would need the rule).
+- **Not as before:** every one of our own people may send files by mail, not only the maker roles. A role here would stop people from writing mails. One setting (`mail_files_for_everybody`) turns it back to the maker roles.
+- **Limits:** a mail signed or encrypted by the app cannot carry files. Whoever quotes a mail quotes its link.
+- **The webmail** keeps upstream's mail client as it is and wraps a few of its methods, so upstream's updates reach us; a copy of that file (14,000 lines) would
+  have to be merged at every upgrade. A missing method stops it at the start: a file must not leave as an attachment unseen.
+- **State:** the business system's calls and the webmail are built and tested without a site; the phone app does not use them yet.
+- **Where:** guide `docs/guides/files-and-links.md`, section 7; webmail `integrations/mail/overlay/lib/cloud-mail-files.ts` and `cloud-mail-client.ts`, Desk
+  `public/mail_files/desk.js`, register WEBMAIL-1 and DRIVE-2; `erpnext_drive_integrations/file_links/` (`mail_files.py`, `mail_sending.py`,
+  `mail_sending_rules.py`, `mail_server.py`); filter `integrations/mail/filter/`; SOP `docs/sop/file-links.md`; tests `tests/test_mail_sending.py`,
+  `tests/test_webmail_mail_files.py`, `tests/test_desk_mail_files.py`, `.github/workflows/webmail.yml`.
+
+### The version that was sent stays available, without a second copy (owner, 4 and 29 December 2026, P182)
+
+- **Decided (owner, 4 December):** the sent version is locked and kept 7 years. The pinned oCIS has no such lock, so until now a changed file
+  was refused. **Now:** the link finds the sent version in Drive's own history, by its SHA-256. Only when the file is deleted is that version copied
+  out of the bin into the space "Mail files".
+- **Why:** the owner wants no second copies, and a customer should get what was sent even after the drawing was revised.
+- **Alternatives:** a copy of every file at sending (a second copy of everything); locking the original (nobody could go on working on it);
+  refusing, as before (a customer's link dies with every revision).
+- **Limits:** a deleted file is visible again for a few seconds, and Drive then names our account as the one who deleted; our record keeps the
+  person. A bin emptied before the job comes, a space that is deleted, and `ocis revisions purge` end a sent version. Open:
+  whether a link goes on after its file is deleted (setting `link_after_delete`, off: it stops, as before).
+- **State:** built; the job was tried against a throwaway oCIS of the pinned version, not on the test site.
+- **Where:** guide `docs/guides/files-and-links.md`, section 4, "The sent version"; `erpnext_drive_integrations/file_links/` (`sent_files.py`,
+  `drive_history.py`); setting `sent_folder_hour`; tests `tests/test_sent_files.py`.
+
+### An ordinary file's link asks for no code in the first browser, and for one in every other (owner, 29 December 2026, P182, P17)
+
+- **Decided (owner):** a lighter plan instead of a code for every file. "too many restrictions will annoy users and they become reluctant to
+  work in the system". The first browser that downloads an ordinary file needs no code. Another browser needs one, sent to the recipient, or to
+  a colleague's own address at the same company. Sensitive files always ask, as decided on 4 December. Our own people sign in and need none.
+- **Why:** the usual recipient just presses Download, and a link that was passed on does not open for a stranger.
+- **How** (design): only a download counts, because mail scanners open links. The browser keeps a random secret in its storage, the record a keyed
+  hash of it. A cookie was the first idea; it would have brought a signed-in colleague's session along.
+- **Alternatives:** a code for every file (too much for ordinary drawings); no code at all (whoever has the address has the file).
+- **Limits:** before the first download, whoever has the address can be the first. Links from before, links without a mail address and ERP mails to
+  several recipients keep the old rule. A colleague who is not signed in counts as an outsider.
+- **State:** built, not tried on the test site. The new words on the page are not agreed yet.
+- **Where:** guide `docs/guides/files-and-links.md`, sections 3 and 4; `erpnext_drive_integrations/file_links/` (`rules.asks_code`,
+  `rules.code_address`, `service.py`); page `erpnext_drive_integrations/www/file_link.html`; SOP `docs/sop/file-links.md`; setting `public_mail_domains`.
+
 ### "Auto fit row height" shows the whole text of merged cells (owner, 29 December 2026, P198)
 
 - **What:** for text that is wrapped in cells merged across columns, ONLYOFFICE's own command now gives the row the height of the whole text, in

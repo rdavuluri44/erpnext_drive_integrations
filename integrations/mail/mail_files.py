@@ -1,0 +1,244 @@
+#!/usr/bin/env python3
+"""Puts the mail server's own filter for files in mails (P17, `filter/`) to work, on Stalwart Community 1.3.
+
+`apply` makes four things, and `status` says which is missing:
+
+- the filter's configuration file, with the key its calls are signed with and the secret name of its lines;
+- the archive's script (`retention.py`) in the form that puts links in the place of files after the archive's copy;
+- the mail server's hand-over to the filter, after the virus scanner's, so an infected mail never gets there;
+- the mail server's report to the ERP of each mail it has queued, signed with the same key.
+
+What the filter does is decided by the switches in the ERP (File Link Settings), all off at first. `pass-whole` is for
+the operator when the filter cannot be repaired soon: the mail server stops asking it, and mails arrive whole, with
+their files in them. A mail one of us sends with files as links is refused meanwhile, because its links would be
+missing. `back` ends that. Every change restarts the mail server.
+
+Run on the mail host with the private profile of `retention.py` plus::
+
+    "mail_files": {"erp_url": "https://erp.example.com", "site": "erp.example.com",
+                   "key_file": "/root/…/mail-files.key", "line_file": "/root/…/mail-files.line",
+                   "filter_config_file": "<runtime>/mounts/mail_mail_filter_1",
+                   "filter_container": "…mail-filter…", "filter_address": "172.30.252.20"}
+
+The ERP needs a copy of the key file: site config `cloud_mail_files`. Output never holds a key or the line's name.
+"""
+import argparse
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import retention  # noqa: E402
+from file_mail import put_script, rows_named, write_private  # noqa: E402
+from stalwart_bootstrap import key_id  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[2]
+PORT = 7360                     # filter/mail_filter.PORT
+SCANNER_PORT = 7357             # stalwart_bootstrap.FILTER_PORT
+QUEUED = "/api/method/erpnext_drive_integrations.file_links.mail_queued.queued"
+MARK = "mail-files"
+# mail_queued.QUEUED and mail_queued.TROUBLE; tests/test_mail_files_setup.py keeps them alike.
+EVENTS = ("queue.authenticated-message-queued", "milter.action-connection-failure", "milter.io-error", "milter.timeout")
+FILTER_USER = 10001             # mail.compose.json, mail-filter
+
+
+def check_profile(profile):
+    retention.check_profile(profile)
+    ours = profile.get("mail_files") or {}
+    if not re.fullmatch(r"https?://[a-z0-9.-]+(:[0-9]{1,5})?", ours.get("erp_url", "")):
+        raise ValueError("mail_files.erp_url must be the ERP's address without a path")
+    for name in ("key_file", "line_file", "filter_config_file"):
+        path = Path(ours.get(name) or "")
+        if not path.is_absolute() or ROOT in path.resolve().parents:
+            raise ValueError(f"mail_files.{name} must be an absolute path outside the repository")
+    ipaddress.IPv4Address(str(ours.get("filter_address")))
+    if not ours.get("filter_container"):
+        raise ValueError("mail_files.filter_container must name the filter's container")
+    return ours
+
+
+def _kept(path, make, form):
+    """A secret made once; delete the file and run `apply` to change it."""
+    path = Path(path)
+    if not path.exists():
+        write_private(path, make() + "\n")
+    value = path.read_text(encoding="utf-8").strip()
+    if not re.fullmatch(form, value):
+        raise ValueError(f"{path.name} does not hold a value of this tool")
+    return value
+
+
+def key(ours):
+    return _kept(ours["key_file"], lambda: secrets.token_urlsafe(48), r"[A-Za-z0-9_-]{32,}")
+
+
+def line(ours):
+    return _kept(ours["line_file"], lambda: "x-" + secrets.token_hex(16), r"x-[0-9a-f]{32}")
+
+
+def filter_config(ours):
+    return {"erp": ours["erp_url"], "site": ours.get("site") or None, "key": key(ours), "line": line(ours)}
+
+
+def write_filter_config(ours):
+    """Answers whether it changed. Only the filter's own user may read it."""
+    path, text = Path(ours["filter_config_file"]), json.dumps(filter_config(ours)) + "\n"
+    if path.exists() and path.read_text(encoding="utf-8") == text:
+        return False
+    write_private(path, text)
+    if os.name == "posix" and os.geteuid() == 0:
+        os.chown(path, FILTER_USER, FILTER_USER)
+    return True
+
+
+def hand_over(ours, enable=True):
+    return {"enable": {"match": {}, "else": "true" if enable else "false"}, "host": str(ours["filter_address"]), "port": PORT,
+            "stages": {"data": True}, "tempFailOnError": True, "protocolVersion": "v6", "useTls": False,
+            "allowInvalidCerts": False, "connectTimeout": 10000, "commandTimeout": 30000, "dataTimeout": 120000}
+
+
+def milters(client):
+    """(ours, whether ours comes after the scanner's). The server asks its filters in the order they were made."""
+    rows = client.call("x:MtaMilter/get", {})["list"]
+    ports = [row.get("port") for row in rows]
+    after = PORT in ports and (SCANNER_PORT not in ports or ports.index(PORT) > ports.index(SCANNER_PORT))
+    return [row for row in rows if row.get("port") == PORT], after
+
+
+def _same(row, wanted):
+    return all(row.get(name) == value for name, value in wanted.items())
+
+
+def put_milter(client, wanted):
+    rows, after = milters(client)
+    if len(rows) == 1 and after:
+        if _same(rows[0], wanted):
+            return False
+        client.call("x:MtaMilter/set", {"update": {rows[0]["id"]: wanted}})
+        return True
+    if rows:
+        client.call("x:MtaMilter/set", {"destroy": [row["id"] for row in rows]})
+    client.call("x:MtaMilter/set", {"create": {"files": wanted}})
+    return True
+
+
+def web_call(ours):
+    headers = {"X-Cloud-Webhook": MARK, "X-Cloud-Key-Id": key_id(key(ours))}
+    if ours.get("site"):
+        headers["X-Frappe-Site-Name"] = ours["site"]
+    return {"enable": True, "url": ours["erp_url"] + QUEUED, "level": "trace", "events": dict.fromkeys(EVENTS, True),
+            "eventsPolicy": "include", "lossy": False, "throttle": 1000, "timeout": 10000, "httpHeaders": headers}
+
+
+def web_calls(client):
+    return [row for row in client.call("x:WebHook/get", {})["list"]
+            if (row.get("httpHeaders") or {}).get("X-Cloud-Webhook") == MARK or str(row.get("url", "")).endswith(QUEUED)]
+
+
+def put_web_call(client, ours):
+    wanted, rows = web_call(ours), web_calls(client)
+    if len(rows) == 1 and _same(rows[0], wanted):
+        return False        # a changed key shows in its fingerprint
+    if rows:
+        client.call("x:WebHook/set", {"destroy": [row["id"] for row in rows]})
+    client.call("x:WebHook/set", {"create": {"files": dict(wanted, signatureKey={"@type": "Value", "secret": key(ours)})}})
+    return True
+
+
+def has_file_mail(client):
+    rows = rows_named(client, retention.SCRIPT)
+    return len(rows) == 1 and retention.FILE_MAIL_SCRIPT in rows[0]["contents"]
+
+
+def restart_filter(ours):
+    subprocess.run(["docker", "restart", ours["filter_container"]], check=True, stdout=subprocess.DEVNULL)
+
+
+def apply(profile, enable=True, restart_server=True):
+    ours = check_profile(profile)
+    client = retention.client_for(profile)
+    problems = retention.check(profile, client)
+    if problems:
+        raise ValueError("Mail retention must be in place first: " + "; ".join(problems))
+    if write_filter_config(ours) and restart_server:
+        restart_filter(ours)
+    contents = retention.journal_script(profile["archive_address"], has_file_mail(client), line(ours))
+    # The script before the filter: the filter's lines are never left standing in a mail.
+    changed = put_script(client, retention.SCRIPT, contents)
+    changed = put_milter(client, hand_over(ours, enable)) or changed
+    changed = put_web_call(client, ours) or changed
+    if changed and restart_server:
+        retention.restart(profile, client)
+    problems = check(profile, client, enable)
+    if problems:
+        raise RuntimeError("The mail filter did not verify: " + "; ".join(problems))
+    return changed
+
+
+def check(profile, client=None, enable=True):
+    ours = check_profile(profile)
+    client = client or retention.client_for(profile)
+    if not all(Path(ours[name]).exists() for name in ("key_file", "line_file", "filter_config_file")):
+        return ["the filter was never set up (run apply)"]
+    problems = [f"mail retention: {p}" for p in retention.check(profile, client)]
+    if json.loads(Path(ours["filter_config_file"]).read_text(encoding="utf-8")) != filter_config(ours):
+        problems.append("the filter's configuration is different (run apply)")
+    if retention.installed_line(client) != line(ours):
+        problems.append("the archive's script does not put links in the place of files (run apply)")
+    rows, after = milters(client)
+    if len(rows) != 1 or not after:
+        problems.append("the mail server does not hand its mails to the filter after the virus scanner (run apply)")
+    elif not _same(rows[0], hand_over(ours, enable)):
+        problems.append("the mail server passes mails whole, without the filter (run back)"
+                        if _same(rows[0], hand_over(ours, not enable)) else "the hand-over to the filter is different (run apply)")
+    calls = web_calls(client)
+    if len(calls) != 1 or not _same(calls[0], web_call(ours)):
+        problems.append("the mail server does not report queued mails to the ERP (run apply)")
+    return problems
+
+
+def rollback(profile, restart_server=True):
+    """Mails pass as before all this; only the archive's script (and P397's) runs. The key stays, and the links in
+    delivered mails go on working: they are the ERP's."""
+    check_profile(profile)
+    client = retention.client_for(profile)
+    rows, _ = milters(client)
+    if rows:
+        client.call("x:MtaMilter/set", {"destroy": [row["id"] for row in rows]})
+    calls = web_calls(client)
+    if calls:
+        client.call("x:WebHook/set", {"destroy": [row["id"] for row in calls]})
+    put_script(client, retention.SCRIPT, retention.journal_script(profile["archive_address"], has_file_mail(client)))
+    if restart_server:
+        retention.restart(profile, client)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("command", choices=["apply", "status", "pass-whole", "back", "rollback"])
+    parser.add_argument("--profile", type=Path, required=True)
+    args = parser.parse_args(argv)
+    os.umask(0o077)
+    profile = json.loads(args.profile.read_text(encoding="utf-8"))
+    if args.command in ("apply", "back"):
+        print("Applied and verified" if apply(profile) else "Already in place")
+    elif args.command == "pass-whole":
+        apply(profile, enable=False)
+        print("Mails now pass whole, with their files. Run back when the filter works again")
+    elif args.command == "status":
+        problems = check(profile)
+        print(json.dumps({"problems": problems}))
+        return 1 if problems else 0
+    else:
+        rollback(profile)
+        print("The mail server no longer asks the filter; the archive goes on")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
