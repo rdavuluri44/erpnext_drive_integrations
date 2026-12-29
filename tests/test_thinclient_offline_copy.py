@@ -305,6 +305,7 @@ LINE = "[{title: 'Leave request', detail: 'Two days'}]"
 TABS = {'1': {'id': 1, 'url': 'about:blank'},
         '5': {'id': 5, 'url': 'https://desk.example.com/printview', 'openerTabId': 1}}
 SIGN_OUT = 'https://desk.example.com/api/method/erpnext_drive_integrations.portal.sso.finish_logout'
+DESK_URL = 'https://desk.example.com/?thinclient=1'
 SIGNIN = {'desk': '', 'offline_hours': 12, 'signin_hosts': ['signin.example.com']}
 LOST = ["await commit(1, DESK)", f"await keep({LINE}, [])", 'S.NET = false', "await page({type: 'offline-hint'})",
         'await advance(5200)']
@@ -604,19 +605,42 @@ class Background(unittest.TestCase):
                                      "note('o', await page({type: 'offline-hello'}, {frameId: 1}))")['o'])
 
     def test_a_failed_first_load_goes_back_to_the_start_page(self):
-        # the start page's test passed, then the network went: its own text and retry (review of the live run)
+        # the start page's test passed, then the network went: its own text and retry, 2 s later, handed only the
+        # Desk's start address or its sign-in page (review of 2a14da9e8)
         start = 'file:///usr/share/thinclient/pages/start.html#next='
-        n = self.run_steps("await fail(1, DESK, 'net::ERR_INTERNET_DISCONNECTED')")
-        self.assertEqual(n['updates'], [[1, start + 'https%3A%2F%2Fdesk.example.com%2F%3Fthinclient%3D1']])
-        login = self.run_steps("await fail(1, 'https://desk.example.com/login', 'net::ERR_NAME_NOT_RESOLVED')")
+        desk = start + 'https%3A%2F%2Fdesk.example.com%2F%3Fthinclient%3D1'
+        d = {'desk': 'https://desk.example.com/?thinclient=1', 'offline_hours': 12}
+        n = self.run_steps("await fail(1, 'https://desk.example.com/?thinclient=1', 'net::ERR_INTERNET_DISCONNECTED')",
+                           "note('now', out.updates.length)", 'await advance(2100)', desk=d)
+        self.assertEqual((n['notes']['now'], n['updates']), (0, [[1, desk]]), 'not at once: 2 s later')
+        login = self.run_steps("await fail(1, 'https://desk.example.com/login?redirect-to=x', 'net::ERR_NAME_NOT_RESOLVED')",
+                               'await advance(2100)', desk=d)
         self.assertEqual(login['updates'], [[1, start + 'https%3A%2F%2Fdesk.example.com%2Flogin']])
+        callback = self.run_steps("await fail(1, 'https://desk.example.com/api/method/x.callback?code=abc', 'net::ERR_TIMED_OUT')",
+                                  'await advance(2100)', desk=d)
+        self.assertEqual(callback['updates'], [[1, desk]], 'never the address that failed')
         # the next person after a sign-out (the tab left the Desk): the same
         after = self.run_steps('await commit(1, DESK)', "await commit(1, 'https://desk.example.com/login')",
-                               "await fail(1, DESK, 'net::ERR_CONNECTION_REFUSED')")
-        self.assertEqual(after['updates'], [[1, start + 'https%3A%2F%2Fdesk.example.com%2F%3Fthinclient%3D1']])
-        # the start page decodes it back (start.html: decodeURIComponent of #next=)
+                               "await fail(1, DESK, 'net::ERR_CONNECTION_REFUSED')", 'await advance(2100)', desk=d)
+        self.assertEqual(after['updates'], [[1, desk]])
+        # the sign-in service from the Desk's own tab (from its sign-in page)
+        signin = dict(d, signin_hosts=['signin.example.com'])
+        to = self.run_steps("await commit(1, 'https://desk.example.com/login')",
+                            "await fail(1, 'https://signin.example.com/if/flow/x', 'net::ERR_CONNECTION_RESET')",
+                            'await advance(2100)', desk=signin)
+        self.assertEqual(to['updates'], [[1, desk]])
+        # without signin_hosts: any address outside the Desk, but only in the Desk's own tab
+        own = self.run_steps("await commit(1, 'https://desk.example.com/login')",
+                             "await fail(1, 'https://id.example.org/flow', 'net::ERR_NAME_NOT_RESOLVED')",
+                             'await advance(2100)', desk=d)
+        self.assertEqual(own['updates'], [[1, desk]])
+        for steps, dj in ((["await fail(1, 'https://id.example.org/flow', 'net::ERR_NAME_NOT_RESOLVED')"], d),
+                          (["await commit(1, 'https://desk.example.com/login')",
+                            "await fail(1, 'https://files.example.com/', 'net::ERR_NAME_NOT_RESOLVED')"], signin)):
+            self.assertEqual(self.run_steps(*steps, 'await advance(2100)', desk=dj)['updates'], [], steps)
+        # the start page opens only the Desk's address or this computer's own pages, else the Desk
         page = (RFS / 'usr/share/thinclient/pages/start.html').read_text(encoding='utf-8')
-        self.assertIn("decodeURIComponent((location.hash.match(/^#next=(.*)$/) || [])[1] || '')", page)
+        self.assertIn("new URL(asked).origin === new URL(cfg.desk).origin ? asked : cfg.desk", page)
 
     def test_an_answered_error_page_or_another_window_is_left_alone(self):
         for steps in (["await fail(1, DESK, 'net::ERR_HTTP_RESPONSE_CODE_FAILURE')"],       # an answer: the Desk's own
@@ -624,7 +648,7 @@ class Background(unittest.TestCase):
                       ["await fail(5, DESK, 'net::ERR_INTERNET_DISCONNECTED')"],             # a window with an opener
                       ["await fail(1, 'https://files.example.com/', 'net::ERR_INTERNET_DISCONNECTED')"],
                       ["await commit(1, 'https://desk.example.com/api/method/x')"]):          # a 500 page commits
-            self.assertEqual(self.run_steps('S.NET = false', *steps)['updates'], [], steps)
+            self.assertEqual(self.run_steps('S.NET = false', *steps, 'await advance(2100)')['updates'], [], steps)
 
     STUCK = "note('n', out.native.filter((m) => m === 'signout-stuck').length)"
 
@@ -656,10 +680,20 @@ class Background(unittest.TestCase):
         late = self.notes('S.BOOT += 10000', 'await advance(5300)', self.STUCK, stored={'tc-offline-stuck': {'1': 50000000}},
                           tabs=tab)
         self.assertEqual(late['n'], 1)
-        # the sign-in page came meanwhile (the tab is not the Desk's any more): nothing
-        gone = self.notes('await advance(30000)', self.STUCK, stored={'tc-offline-stuck': {'1': 50000000}},
+        # the sign-in page came meanwhile: nothing, and the mark is dropped (review of 2a14da9e8, MUST); then the next
+        # person signs in in the same tab, and a third worker starts: still nothing
+        gone = self.notes('await advance(30000)', self.STUCK, "note('s', session()['tc-offline-stuck'] || null)",
+                          stored={'tc-offline-stuck': {'1': 50000000}},
                           tabs={'1': {'id': 1, 'url': 'https://desk.example.com/login'}})
-        self.assertEqual(gone['n'], 0)
+        self.assertEqual((gone['n'], gone['s']), (0, None))
+        for tabs in ({'1': {'id': 1, 'url': 'https://desk.example.com/login'}}, {'1': {'id': 1, 'url': DESK_URL}}):
+            third = self.run_steps("await commit(1, 'https://desk.example.com/app/todo')", 'await advance(30000)',
+                                   "note('s', session()['tc-offline-stuck'] || null)", self.STUCK, stored={}, tabs=tabs)
+            self.assertEqual((third['notes']['n'], third['notes']['s']), (0, None))
+        # a worker on the Desk's own page with an old mark (not a step of the sign-out): nothing, dropped
+        old = self.notes('await advance(30000)', self.STUCK, "note('s', session()['tc-offline-stuck'] || null)",
+                         stored={'tc-offline-stuck': {'1': 50000000}}, tabs={'1': {'id': 1, 'url': DESK_URL}})
+        self.assertEqual((old['n'], old['s']), (0, None))
         # the sign-in page clears what was kept
         cleared = self.run_steps('await commit(1, DESK)', f'await commit(1, {json.dumps(SIGN_OUT)})', 'await advance(10)',
                                  "await commit(1, 'https://desk.example.com/login')", "note('s', session()['tc-offline-stuck'] || null)")

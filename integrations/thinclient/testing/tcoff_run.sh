@@ -190,6 +190,41 @@ x link on | tail -1
 sleep 10
 st
 
+step "a 500, the worker stopped, /login reached within the 15 s; the next person; the worker stopped again: no restart"
+x pc keep 'a.person@example.test' | tail -1
+x pc sites 500 | tail -1
+K1=$(x sh 'date +%s' | tail -1)
+x pc nav 'https://desk.tcdesk.example/api/method/erpnext_drive_integrations.portal.sso.finish_logout' | tail -1
+sleep 2
+x pc swstop | tail -1
+x pc nav 'https://desk.tcdesk.example/login' | tail -1
+sleep 3
+x pc swstop | tail -1
+st
+x pc sites leave | tail -1
+x pc navtab /login 'https://desk.tcdesk.example/' | tail -1
+sleep 6
+st
+x pc swstop | tail -1
+sleep 25
+step "(500, /login, next person) no kiosk restart since the 500"
+x pc kiosk "$K1" | tail -1
+st
+
+step "a cut between the Desk's /login and the sign-in service: the start page, then the Desk once it is back"
+x pc navtab tcdesk.example 'https://desk.tcdesk.example/login' | tail -1
+sleep 5
+x link off | tail -1
+x pc cut | tail -1
+x pc nav 'https://signin.tcdesk.example/if/flow/default-authentication-flow/' | tail -1
+x pc seen 12 | tail -1
+shot signin-cut
+x pc screen | tail -1
+x pc back | tail -1
+x link on | tail -1
+x pc seen 20 | tail -1
+st
+
 step "the Desk's sign-out answers 500 every time (network up): the copy goes, the kiosk restarts, /login within 40 s"
 x pc keep 'a.person@example.test' | tail -1
 x pc cookie 1 | tail -1
@@ -219,10 +254,10 @@ x pc navtab /login 'https://desk.tcdesk.example/' | tail -1
 sleep 8
 st
 
-step "LNA, private address: the Desk on 10.99.0.1, the kiosk again"
+step "LNA, private address: the Desk on a private address (tcoff_pc.PRIVATE), the kiosk again"
 x pc private | tail -1
 x pc unitlog tcoff-sites10.service | tail -1
-x pc deskcheck 10.99.0.1 | tail -1
+x pc deskcheck private | tail -1
 for i in $(seq 1 20); do sleep 5; s=$(st); echo "$s" | grep -q 'tcdesk.example/?thinclient' && break; done
 echo "$s"
 x pc swfetch | tail -1

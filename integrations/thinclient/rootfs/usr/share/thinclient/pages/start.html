@@ -61,7 +61,14 @@ const cfg = Object.assign({desk: '', style: 'flip', grid: 60, seconds: 4, repeat
   window.TC || {});
 const logoFile = window.TC_LOGO || 'default-logo.svg';
 const savedWifi = (window.TC_WIFI || {}).saved || '';   // a saved Wi-Fi network being joined (thinclient-wifi)
-const next = decodeURIComponent((location.hash.match(/^#next=(.*)$/) || [])[1] || '');
+// The address to open: the Desk's (its origin) or a page on this computer (127.0.0.1); anything else opens the Desk
+// (review of 2a14da9e8: the consent extension hands this page the Desk's address after a failed first load).
+const next = (() => {
+  let asked = '';
+  try { asked = decodeURIComponent((location.hash.match(/^#next=(.*)$/) || [])[1] || ''); } catch (e) { return cfg.desk; }
+  if (!asked || !cfg.desk || /^http:\/\/127\.0\.0\.1:\d+\//.test(asked)) return asked;
+  try { return new URL(asked).origin === new URL(cfg.desk).origin ? asked : cfg.desk; } catch (e) { return cfg.desk; }
+})();
 const box = document.getElementById('logo'), msg = document.getElementById('msg');
 const show = (text, dots) => { msg.replaceChildren(); const s = document.createElement('span');
   if (dots) s.className = 'dots'; s.textContent = text; msg.append(s); msg.classList.add('in'); };

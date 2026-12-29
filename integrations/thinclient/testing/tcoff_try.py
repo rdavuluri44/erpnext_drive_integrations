@@ -29,7 +29,7 @@ MEMORY_MB = 3072
 IN_PC = '/run/tc-test'
 FILES = (('tcbrowser_pc.py', 'tcb.py'), 'tcoff_pc.py')
 CHANGED = ['usr/local/lib/thinclient/tcsettings.py', 'usr/local/sbin/thinclient-consent-host',
-           'usr/local/sbin/thinclient-profile-ctl'] + [
+           'usr/local/sbin/thinclient-profile-ctl', 'usr/share/thinclient/pages/start.html'] + [
     'usr/share/thinclient/consent-extension/' + n for n in
     ('background.js', 'desk-offline.js', 'manifest.json', 'offline-page.js', 'offline-view.js', 'offline.html',
      'offline.js')]

@@ -154,6 +154,7 @@ const tcOffline = (() => {
   let deskEver = false;       // a tab showed the Desk since this browser started
   let fast = 0, late = 0, testing = null;
   const deskTabs = new Set();   // tabs whose top frame shows the Desk
+  const deskSeen = new Set();   // tabs that showed any address of the Desk (its sign-in page too): the Desk's own tab
   const parked = new Map();     // Desk tabs on our page after a failed load: {url (where it goes back to), at}
   let backLater = 0;
   function saveParked() {
@@ -188,13 +189,16 @@ const tcOffline = (() => {
     uptime().then((ms) => { if (stuck.get(tab) === s && ms !== null) { s.at = ms; saveStuck(); } });
   }
   // A worker that started again picks up the 15 s where the last one left it (the PC's clock, which nobody can set).
-  async function restick(saved) {
+  // Only for a tab that still shows a step of the sign-out; every other mark is dropped, so an old one can never
+  // restart the kiosk in the next person's work (review of 2a14da9e8).
+  async function restick(saved, urls) {
     const now = await uptime();
     for (const [key, at] of Object.entries(saved || {})) {
       const tab = Number(key);
-      if (!Number.isSafeInteger(at) || !deskTabs.has(tab) || stuck.has(tab)) continue;
+      if (!Number.isSafeInteger(at) || !deskTabs.has(tab) || stuck.has(tab) || !signOut(urls.get(tab))) continue;
       stick(tab, at, now === null ? STUCK_MS : Math.max(0, Math.min(STUCK_MS, STUCK_MS - (now - at))));
     }
+    saveStuck();
   }
   function unpark(tab) { if (parked.delete(tab)) saveParked(); }
   const web = (url) => { const u = typeof url === 'string' ? urlOf(url) : null; return !!u && (u.protocol === 'https:' || u.protocol === 'http:'); };
@@ -328,6 +332,11 @@ const tcOffline = (() => {
       // leaving, the copy goes; the tab stays the Desk's, so a later step that fails is tried again.
       if (deskTabs.has(e.tabId) && signOut(url)) { clear('left'); stick(e.tabId); return; }
       if (atLogin(url) || atSignin(url) || (!signinHosts.length && !onDesk(url))) unstick(e.tabId);   // the sign-in page
+      if (onDesk(url)) {
+        chrome.tabs.get(e.tabId, (tab) => {
+          if (!chrome.runtime.lastError && tab && tab.openerTabId === undefined) deskSeen.add(e.tabId);
+        });
+      }
       if (atDesk(url)) {
         // The Desk's own tab only: one no page opened (a print view or a window of the Desk's own has an opener).
         chrome.tabs.get(e.tabId, (tab) => {
@@ -345,7 +354,7 @@ const tcOffline = (() => {
     // client: "until it is answered"); a page of the Desk only after a failure for want of a connection. Chromium's own
     // error page never counts as loaded: its commit (chrome-error:) is passed over above, so the tab stays the Desk's.
     if (e.frameId !== 0 || e.error === 'net::ERR_ABORTED' || /^net::ERR_BLOCKED_BY_/.test(e.error || '')) return;
-    Promise.all([deskReady, settled]).then(() => {
+    Promise.all([deskReady, settled, found]).then(() => {
       if (!deskTabs.has(e.tabId)) { first(e); return; }
       const url = e.url || '';
       if (!web(url)) return;
@@ -363,18 +372,24 @@ const tcOffline = (() => {
     });
   });
   // A first load of the Desk that failed with no answer (the start page's test passed, then the network went; or the
-  // next person's Desk after a sign-out): back to the kiosk's start page, which shows its own text ("Waiting for the
-  // network") and opens that address once the Desk answers. An answered error page is the Desk's own; a window the Desk
-  // opened (it has an opener) is left alone.
+  // next person's Desk after a sign-out), or, in the Desk's own tab, a load of the sign-in service (without
+  // signin_hosts: any address outside the Desk) that failed so: back to the kiosk's start page, 2 s later, which shows
+  // its own text ("Waiting for the network") and opens the Desk once it answers. It is handed only the Desk's start
+  // address or its sign-in page, never the address that failed (a sign-in callback would be opened again). An answered
+  // error page is the Desk's own; a window the Desk opened (it has an opener) and any other tab are left alone.
   function first(e) {
     const url = e.url || '';
-    if (!onDesk(url) || !NET_ERRORS.has(e.error)) return;
+    if (!NET_ERRORS.has(e.error) || !web(url)) return;
+    const mine = onDesk(url) || (deskSeen.has(e.tabId) && (atSignin(url) || !signinHosts.length));
+    if (!mine || !desk) return;
+    const next = atLogin(url) ? deskOrigin + '/login' : desk;
     chrome.tabs.get(e.tabId, (tab) => {
       if (chrome.runtime.lastError || !tab || tab.openerTabId !== undefined) return;
-      chrome.tabs.update(e.tabId, {url: START_PAGE + '#next=' + encodeURIComponent(url)}, () => void chrome.runtime.lastError);
+      setTimeout(() => chrome.tabs.update(e.tabId, {url: START_PAGE + '#next=' + encodeURIComponent(next)},
+                                          () => void chrome.runtime.lastError), TEST_MS);
     });
   }
-  chrome.tabs.onRemoved.addListener((tab) => { deskTabs.delete(tab); unpark(tab); unstick(tab); });
+  chrome.tabs.onRemoved.addListener((tab) => { deskTabs.delete(tab); deskSeen.delete(tab); unpark(tab); unstick(tab); });
 
   // The Desk's page (desk-offline.js) and our own page.
   chrome.runtime.onMessage.addListener((msg, sender, reply) => {
@@ -412,8 +427,11 @@ const tcOffline = (() => {
     if (!deskOrigin) { done(); return; }
     chrome.tabs.query({}, (tabs) => {
       void chrome.runtime.lastError;
+      const urls = new Map();
       for (const t of tabs || []) {
         const url = t.url || '';
+        urls.set(t.id, url);
+        if (onDesk(url) && t.openerTabId === undefined) deskSeen.add(t.id);
         if (url.startsWith(PAGE)) {
           if (!parked.has(t.id)) {
             const saved = savedParked[String(t.id)];
@@ -427,7 +445,7 @@ const tcOffline = (() => {
         deskEver = true;
       }
       done();
-      void restick(savedStuck);
+      void restick(savedStuck, urls);
       restored.then(() => { if (deskEver || shown) void test(); });
     });
   }));

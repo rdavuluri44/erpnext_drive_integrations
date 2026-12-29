@@ -4,6 +4,7 @@ branch's changed files over the image's (bound, in this start's memory only), dr
 DevTools (port 9223, opened by tcb.py setup) and plays a stand-in Get help gate. Prints one JSON object per command.
 Written with AI assistance (Claude)."""
 import hashlib
+import ipaddress
 import json
 import os
 import shutil
@@ -22,7 +23,7 @@ EXT_ID = 'oeamfjpiepmaannnpmndjggndklooipa'
 EXT = '/usr/share/thinclient/consent-extension'
 R = '/run/tc-test/rootfs'
 CHANGED = ['/usr/local/lib/thinclient/tcsettings.py', '/usr/local/sbin/thinclient-consent-host',
-           '/usr/local/sbin/thinclient-profile-ctl',
+           '/usr/local/sbin/thinclient-profile-ctl', '/usr/share/thinclient/pages/start.html',
            EXT + '/background.js', EXT + '/desk-offline.js', EXT + '/manifest.json', EXT + '/offline-page.js',
            EXT + '/offline-view.js', EXT + '/offline.html', EXT + '/offline.js']
 GATE_SOCK = '/run/thinclient/consent.sock'
@@ -60,7 +61,7 @@ def lay():
     run(['chmod', '-R', 'a+rX', copy])
     done = [('ext', run(['mount', '--bind', copy, EXT]).returncode)]
     for f in ('/usr/local/sbin/thinclient-consent-host', '/usr/local/lib/thinclient/tcsettings.py',
-              '/usr/local/sbin/thinclient-profile-ctl'):
+              '/usr/local/sbin/thinclient-profile-ctl', '/usr/share/thinclient/pages/start.html'):
         program = '/sbin/' in f
         os.chmod(R + f, 0o755 if program else 0o644)
         if run(['findmnt', '-n', f]).returncode == 0:
@@ -231,7 +232,8 @@ def gatesend(line):
 
 
 # ---------------------------------------------------------------------------------------------------- private address
-PRIVATE = '10.99.0.1'
+# The first address of a private range, on the loopback (no machine of anyone's).
+PRIVATE = str(next(ipaddress.IPv4Network('10.99.0.0/24').hosts()))
 
 
 def serve10():
@@ -326,6 +328,7 @@ def cert():
 
 
 def deskcheck(host='127.0.0.1'):
+    host = PRIVATE if host == 'private' else host
     """Does the stand-in Desk answer with its page? (its unit, tc-test-sites, stops at once without a certificate)"""
     ctx = ssl.create_default_context()
     ctx.check_hostname = False

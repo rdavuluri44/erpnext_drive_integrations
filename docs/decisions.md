@@ -28,6 +28,9 @@ discussion that led to a decision is not repeated here.
   itself.
 - **A first load without a network** (review of the live run, 29 December 2026): a first load of the Desk that fails with no
   answer goes back to the kiosk's start page, with its own text and its own retry. Before, Chromium's own error page stayed.
+  After the review of 2a14da9e8: also the sign-in service from the Desk's own tab; 2 s later; only the Desk's start address
+  or `/login` is handed over; the start page opens only the Desk's origin or this computer's pages; a kept 15 s mark is
+  picked up only while the tab shows a step of the sign-out, and dropped otherwise.
 - **A sign-out stuck on an answer** (design of the two clients' windows, 29 December 2026, review of eb20f82a6): a step of the sign-out answered
   (e.g. 500) and no sign-in page within 15 s restarts the kiosk through `thinclient-profile-ctl` (`signout-stuck`): the
   Work session ends, the browser is wiped. One answered step plus 15 s, where the Windows client gives up after about five
