@@ -990,6 +990,130 @@ class Notify(Second):
 
 # ---------- the front desk's waiting alert ----------
 
+class OneRun(Second):
+    """Two updates that arrive together each ask for a run; on the test site (6 December 2026) the two locked each other
+    out in the database, and a message was reported as not passed on. `CONNECTION` says whose run is speaking."""
+
+    def setUp(self):
+        super().setUp()
+        self.who = (5001, 5010, 5011, 5012)
+        for each in self.who:
+            hook(message(each, '/start'))
+        TG[0].calls.clear()
+        LOGGED.clear()
+
+    def waits(self, who, text='A word.'):
+        contact = fake.get_doc(rules.CONTACT, contact_of(who)['name'])
+        name = service.send_text(contact, f'{text} {who}').name
+        base.JOBS.clear()
+        return name
+
+    def state(self, *names):
+        return [TABLES[rules.MESSAGE][n]['delivery'] for n in names]
+
+    def other_run(self, contact=None):
+        base.CONNECTION[0] = 2
+        try:
+            return service.flush(contact)
+        finally:
+            base.CONNECTION[0] = 1
+
+    def during(self, step):
+        """`step` happens while the first message is on its way to Telegram."""
+        real, steps = TG[0].http, [step]
+
+        def http(url, payload, timeout):
+            answer = real(url, payload, timeout)
+            if steps:
+                steps.pop()()
+            return answer
+        TG[0].http = http
+
+    def test_a_run_that_meets_another_sends_nothing_itself_and_its_message_is_next(self):
+        names, new, answers = [self.waits(who) for who in self.who[:3]], [], []
+
+        def step():
+            new.append(self.waits(5012))
+            answers.append((self.other_run(contact_of(5012)['name']), len(TG[0].calls)))
+        self.during(step)
+        self.assertEqual(service.heal(), 4)
+        self.assertEqual(answers, [(0, 1)], 'the second run neither waits nor sends')
+        self.assertEqual([p['chat_id'] for p in TG[0].sent()], [5001, 5012, 5010, 5011])
+        self.assertEqual(self.state(*names, *new), [rules.DELIVERED] * 4)
+        self.assertEqual((base.LOCKS, service._asked(), LOGGED), ({}, [], []))
+
+    def test_a_message_far_back_in_the_queue_comes_next_when_its_own_run_asks(self):
+        for who in self.who:
+            self.waits(who)
+        self.during(lambda: self.other_run(contact_of(5012)['name']))
+        service.heal()
+        self.assertEqual([p['chat_id'] for p in TG[0].sent()], [5001, 5012, 5010, 5011], 'each once, in this order')
+
+    def test_who_asks_at_the_very_end_of_a_run_is_not_forgotten(self):
+        self.waits(5001)
+        real, new = service._tell_rooms, []
+
+        def tell(silence):
+            real(silence)
+            if not new:
+                new.append(self.waits(5010))
+                self.assertEqual(self.other_run(contact_of(5010)['name']), 0)
+        with base.mock.patch.object(service, '_tell_rooms', tell):
+            self.assertEqual(service.flush(contact_of(5001)['name']), 2)
+        self.assertEqual(self.state(*new), [rules.DELIVERED])
+
+    def test_a_minutes_run_that_meets_an_outsiders_run_is_done_by_it(self):
+        self.waits(5001), self.waits(5010)
+        self.during(lambda: self.assertEqual(self.other_run(), 0))
+        self.assertEqual(service.flush(contact_of(5001)['name']), 2)
+        self.assertEqual([p['chat_id'] for p in TG[0].sent()], [5001, 5010])
+
+    def test_a_run_that_fails_or_took_too_long_gives_the_lock_back(self):
+        name = self.waits(5001)
+        TG[0].fail = 'late'
+        with self.assertRaises(base.TooLong):
+            service.flush()
+        self.assertEqual(base.LOCKS, {})
+        with base.mock.patch.object(service, '_flush', side_effect=KeyError('x')), self.assertRaises(KeyError):
+            service.flush()
+        self.assertEqual(base.LOCKS, {})
+        TG[0].fail = None
+        self.assertEqual(self.other_run(), 1)
+        self.assertEqual(self.state(name), [rules.DELIVERED])
+
+    def test_a_run_that_died_holds_nothing_back_once_its_connection_is_gone(self):
+        name = self.waits(5001)
+        self.assertTrue(service._lock_run())
+        self.assertEqual((self.other_run(), self.state(name)), (0, [rules.WAITING]))
+        base.LOCKS.clear()                                # as the database does when a connection ends
+        self.assertEqual((self.other_run(), self.state(name)), (1, [rules.DELIVERED]))
+
+    def test_a_busy_database_is_no_error_unless_it_lasts(self):
+        for kind in (fake.QueryDeadlockError, fake.QueryTimeoutError):
+            name, other = self.waits(5001), self.waits(5010)
+            real = service._deliver
+
+            def deliver(which, silence):
+                if which == name:
+                    raise kind('busy')
+                return real(which, silence)
+            with base.mock.patch.object(service, '_deliver', deliver):
+                self.assertEqual(service.flush(), 1)
+                self.assertEqual((self.state(name, other), LOGGED), ([rules.WAITING, rules.DELIVERED], []))
+                self.assertEqual(int(TABLES[rules.MESSAGE][name].get('tries') or 0), 0)
+                NOW[0] += timedelta(minutes=service.BUSY_MINUTES + 1)
+                service.heal()
+                self.assertEqual([entry[1]['message'] for entry in LOGGED], [kind.__name__])
+            LOGGED.clear()
+            self.assertEqual((service.heal(), self.state(name)), (1, [rules.DELIVERED]))
+
+    def test_any_other_fault_is_logged_at_once(self):
+        self.waits(5001)
+        with base.mock.patch.object(service, '_deliver', side_effect=KeyError('private words')):
+            service.flush()
+        self.assertEqual(LOGGED, [((), {'title': 'Outside chat: a message was not passed on', 'message': 'KeyError'})])
+
+
 class Waiting(Second):
     def waiting(self):
         return [(a[1], a[2], a[3]) for a in ALERTS if a[1].startswith('desk-waiting-')]
