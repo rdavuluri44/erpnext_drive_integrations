@@ -96,6 +96,8 @@ class Box:
 
 
 class PC:
+    sound = False       # an emulated sound card (Intel HD Audio, speaker and microphone, no host sound): the sound runs
+
     def __init__(self, box, name, fw='uefi', boot='stick', disk='-', extra='-', memory_mb=2048, cpus=2):
         assert fw in ('uefi', 'bios') and boot in ('stick', 'disk')
         self.box, self.name, self.fw, self.boot, self.disk, self.extra = box, name, fw, boot, disk, extra
@@ -123,7 +125,8 @@ class PC:
         stamp = time.strftime('%m%dT%H%M%S', time.gmtime())
         p = self.box.inner('start', json.dumps({'run': self.name, 'fw': self.fw, 'boot': self.boot, 'disk': self.disk,
                                                 'extra': self.extra, 'mem': self.memory_mb, 'cpus': self.cpus,
-                                                'stamp': stamp, 'addon': self.addon, 'heads': self.heads}), timeout=300)
+                                                'stamp': stamp, 'addon': self.addon, 'heads': self.heads,
+                                                'sound': self.sound}), timeout=300)
         self.addon_report = '; '.join(line for line in p.stdout.splitlines() if line.startswith('test add-on'))
         if self.addon_report:
             self.note(self.addon_report)
@@ -552,6 +555,8 @@ def inner_start(spec):
     args = ['qemu-system-x86_64', '-enable-kvm', '-cpu', 'host,hypervisor=off', '-smp', str(spec.get('cpus', 2)),
             '-m', str(spec.get('mem', 2048)), '-device', 'qemu-xhci,id=xhci', '-device', 'usb-tablet,bus=xhci.0']
     # hypervisor=off: systemd-boot 257 sets no timing variables when it sees a hypervisor (thinclient-menu-generator)
+    if spec.get('sound'):   # sound/tcsound_try.py: a card for the shared sound's cases; nothing is heard on the host
+        args += ['-audiodev', 'none,id=snd0', '-device', 'intel-hda', '-device', 'hda-duplex,audiodev=snd0']
     if fw == 'uefi':
         vars_fd = f'/w/run/{run}-vars.fd'
         if not os.path.exists(vars_fd):

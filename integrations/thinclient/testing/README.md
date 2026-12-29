@@ -27,6 +27,7 @@ read.
 | `qemu-image.Dockerfile` | The virtual-PC tools image (QEMU, OVMF, swtpm, tesseract, disk tools, virt-fw-vars, Debian's signed GRUB) |
 | `thinclient-testing.env.example` | The settings, with neutral placeholders |
 | `tc-delete-check` | Run before deleting any folder on the build machine: what still depends on it (read-only) |
+| `sound/` | The shared sound's cases in one virtual PC kept on (see "The shared sound's cases") |
 | `windows-case.sh`, `winvm/` | The Windows 11 PC with BitLocker: the harness's command and the tools that make and drive the PC (see "The Windows test PC") |
 
 Unit tests: `tests/test_thinclient_testing.py` (`python3 -m unittest tests.test_thinclient_testing`; the lock and case
@@ -151,6 +152,21 @@ Browser on `home` as the Desk does. Keys go in through QMP (pressed and let go o
 The stand-in Desk page cannot play the Desk's own half (its popups, its "Browser" button, its switching): those lines
 check the thin client's side and say "needs the Desk page". The constants marked ADJUST at the top of `tcbrowser.py`
 are written against the agreed behaviour and change when the branches that build it name things differently.
+
+### The shared sound's cases (29 December 2026)
+
+`sound/sound-run.sh` runs the shared sound's cases (`docs/guides/thin-clients.md`, "The shared sound") in one virtual PC
+kept on, with an emulated sound card (`tcpc.PC.sound`): it waits for a queue file if given, takes the build lock and
+then the virtual-PC lock, holds them for at most 40 minutes, and takes the PC down at the end. It lays this checkout's
+sound files on in the PC's memory and stops unless their SHA-256 read inside the PC equals the checkout's (the gate).
+The stand-in Desk gets its throwaway certificate inside the PC, must answer before any case, and the start page's Work
+pick opens it. Cases: `sound` (1 to 3 and the bare-device variant), `unticked` (4: a video with sound on an unticked
+site, with and without another site ticked), `desks` (5: ALSA's default as desk 1's and desk 2's QEMU users; the desks
+themselves need a third level of virtualisation and are checked on a real PC) and `clear` (6: a microphone key left
+behind, and the kiosk's start that removes it). It drives the PC with `tcend_try.py`, `tcend_pc.py` and
+`tcbrowser_pc.py` of the dialogs branch (`--tools`, a testing folder that has them) until that branch joins; inside the
+PC `sound/sndpc.sh` and `sound/tcsnd_pc.py` do the steps. Nothing sent through the test shell has an exclamation mark
+(an interactive bash with history expansion).
 
 ### The round keeps its promise (P306)
 
