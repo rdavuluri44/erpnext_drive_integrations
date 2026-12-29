@@ -31,6 +31,6 @@
 })();
 </script>
 {% else %}
-<p role="status" data-code="{{ code | e }}">{{ {"mailbox_unknown": "We can't check your mailbox right now. Try again in a few minutes.", "file_changed": "Something went wrong. Try again in a few minutes.", "drive_unavailable": "Something went wrong. Try again in a few minutes.", "failed": "Something went wrong. Try again in a few minutes.", "rate_limited": "Too many requests. Try again later."}.get(code, "This link has ended.") }}</p>
+<p role="status" data-code="{{ code | e }}">{{ {"mailbox_unknown": "We can't check your mailbox right now. Try again in a few minutes.", "file_changed": "Something went wrong. Try again in a few minutes.", "drive_unavailable": "Something went wrong. Try again in a few minutes.", "failed": "Something went wrong. Try again in a few minutes.", "rate_limited": "Too many requests. Try again later.", "no_access": "You do not have access to this file."}.get(code, "This link has ended.") }}</p>
 {% endif %}
 </main></body></html>

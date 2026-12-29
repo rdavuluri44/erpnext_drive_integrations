@@ -23,8 +23,8 @@ def signed_in():
 def open_sent(token=None):
     """An ordinary file behind an outside recipient's link, for one of our own people: the file, or {ok: false, code,
     message} with link_not_found, link_ended, link_revoked, link_locked, code_needed (a file that always asks),
-    file_changed, file_gone, file_too_large or drive_unavailable. Refusals: not_available, not_signed_in, no_access,
-    rate_limited."""
+    file_changed, file_gone, file_too_large, drive_unavailable, no_access (not sent to them: they never take the recipient's
+    turn instead) or mailbox_unknown. Refusals: not_available, not_signed_in, no_access, rate_limited."""
     answer = service.open_sent(token)
     return _send(answer) if answer.get('file') else answer
 

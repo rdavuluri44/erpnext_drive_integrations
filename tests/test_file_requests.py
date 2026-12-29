@@ -1886,7 +1886,7 @@ class Kept(Case):
         logged = []
         ident = 'c' * 43
         for answer, code, status in ((({'file_name': 'Offer.pdf', 'size': 3}, io.BytesIO(b'abc')), None, None),
-                                     ((None, 'no_access'), 'no_access', 404), ((None, 'mailbox_unknown'), 'mailbox_unknown', 503),
+                                     ((None, 'no_access'), 'no_access', 403), ((None, 'mailbox_unknown'), 'mailbox_unknown', 503),
                                      ((None, 'file_changed'), 'link_ended', 404), ((None, 'drive_unavailable'), 'drive_unavailable', 503),
                                      (type('Busy', (Exception,), {'http_status_code': 429})(ident), 'rate_limited', 429),
                                      (RuntimeError(ident), 'failed', 503)):

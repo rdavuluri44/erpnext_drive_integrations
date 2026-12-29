@@ -16,7 +16,7 @@ import test_file_links as links
 from test_file_links import (ACCOUNTS, FILES, MAILS, PAYSLIP, PLAN, RECIPIENT, SPACE, base, code_from_mail, events,
                              everything_kept, fake, make, set_settings, token_of, visitor)
 
-from erpnext_drive_integrations.file_links import api, kept_files, own_people, public, rules
+from erpnext_drive_integrations.file_links import api, kept_files, own_people, public, rules, who_opens
 
 FIRST, SECOND = 'A' * 43, 'B' * 43
 COLLEAGUE, STRANGER = 'colleague@example.com', 'someone@elsewhere.example'
@@ -179,6 +179,10 @@ class OurOwnPeople(Site):
         base.TABLES.setdefault('Employee', {})
         base.TABLES['User']['buyer@example.net'] = {'name': 'buyer@example.net', 'enabled': 1, 'user_type': 'Website User'}
         self.answer, self.token = self.link()
+        self.no = {}
+        rule = mock.patch.object(who_opens, 'may_open', lambda kind, name, user: self.no.get(user))     # tried in test_mail_sending
+        rule.start()
+        self.addCleanup(rule.stop)
 
     def open(self, user, token=None):
         base.as_user(user)
@@ -192,6 +196,15 @@ class OurOwnPeople(Site):
         self.assertEqual(events(self.answer['link'])[0], ('Download', 'ok', 'Not asked'))
         visitor()
         self.assertEqual(public.download(self.token, None, FIRST)[0], 'file')
+
+    def test_whoever_may_not_open_it_gets_that_answer_and_never_the_recipient_s_turn(self):
+        for token in (self.token, self.link(path=PAYSLIP)[1]):
+            for code in ('no_access', 'mailbox_unknown'):
+                self.no[ACCOUNTS] = code
+                self.assertEqual(self.open(ACCOUNTS, token)['code'], code)
+        self.assertEqual((self.row(self.answer)['downloads_used'], self.row(self.answer).get('browser_digest')), (0, None))
+        page = PAGE.read_text(encoding='utf-8')
+        self.assertIn('if (!await signedIn()) { say(failed', page, 'without a clear answer nobody counts as a visitor')
 
     def test_a_sensitive_file_still_asks(self):
         token = self.link(path=PAYSLIP)[1]

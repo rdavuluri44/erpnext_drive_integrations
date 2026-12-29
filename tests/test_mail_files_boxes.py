@@ -304,10 +304,23 @@ class SentByAColleague(erp.Case):
         self.assertEqual(who_opens.may_open(who_opens.SENT, 'L1', PRIYA), who_opens.AGAIN)
         self.assertIsNone(who_opens.may_open(who_opens.SENT, 'L1', RAVI), 'the sender needs nobody asked')
 
-    def test_a_chat_file_and_an_outsiders_link_are_no_business_of_this_rule(self):
+    def test_an_outsiders_link_follows_the_same_mails_link_for_our_own_people(self):
+        same = {'mail_sending': 'S1', 'file_id': 'f', 'sha256': 'x'}
+        outside = hashlib.sha256(b'the outsider').hexdigest()
+        self.put('Out', inside_only=0, link_digest=outside, **same)
+        self.put('Other file', link_digest='-', **dict(same, sha256='y'))
+        self.assertEqual(self.who('Out'), [RAVI], 'the mail went to outsiders only')
+        self.put('L1', link_digest=self.digest, **same)
+        who_opens.sent_to(['L1'], [PRIYA])
+        self.assertEqual(self.who('Out'), [RAVI, PRIYA])
+        self.digest = outside
+        self.on(PRIYA, BLIND)       # the outsider's answer, with the link in it, sent on by somebody who may open it
+        self.assertEqual((self.who('Out'), self.who('L1')), ([RAVI, PRIYA, BLIND],) * 2)
+        self.assertEqual(self.who('Other file'), [RAVI])
+
+    def test_a_chat_file_is_no_business_of_this_rule(self):
         self.put('chat', chat_room='!room')
-        self.put('outside', inside_only=0)
-        for name in ('chat', 'outside', 'gone'):
+        for name in ('chat', 'gone'):
             self.assertEqual(who_opens.may_open(who_opens.SENT, name, RAVI), who_opens.NO, name)
 
     def test_many_at_once_ask_for_the_person_once(self):

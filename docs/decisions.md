@@ -17,7 +17,8 @@ discussion that led to a decision is not repeated here.
 - **Not as before:** every one of our own people may send files by mail, not only the maker roles. A role here would stop people from writing mails. One setting (`mail_files_for_everybody`) turns it back to the maker roles.
 - **Limits:** a mail signed or encrypted by the app cannot carry files. Whoever quotes a mail quotes its link.
 - **A colleague's file** opens for its sender, for who has a mailbox it was sent to, and for who was sent it on by mail (owner, 29 December 2026:
-  "build both"). It replaces: for everybody in the company with the link. One function for sent and received files, `file_links/who_opens.py`.
+  "build both"). It replaces: for everybody in the company with the link. The link of an outside recipient
+  asks a signed-in colleague the same. One function for sent and received files, `file_links/who_opens.py`.
 - **No Desk, no file:** where Mail cannot ask the business system, a file does not leave, neither as a link nor whole, so Mail opens in no window of its
   own. The way back is the switch `mail_put_links`, not the older webmail, which would send such drafts without their files.
 - **The error log** keeps of a failing call only its name, the kind of error and the place in the code (`file_links/quiet.py`).

@@ -158,7 +158,7 @@ and later. Any other browser needs a one-time code. Only opening the page change
   after a broken download in a private window, or when the browser forgot its storage, the same person needs the code.
 - After `code_tries` wrong codes only the code's way is closed, for good, also for the right code and for new ones. The first browser
   goes on; a stranger who guesses cannot take the file from the recipient. A file that always asks has no first browser: there the link locks.
-- One of our own people who is signed in gets an ordinary file through `own_people.open_sent` (the page asks `own_people.signed_in`
+- One of our own people who is signed in and may open the file (`who_opens.py`; else `no_access`, never the recipient's turn) gets an ordinary one through `own_people.open_sent` (the page asks `own_people.signed_in`
   first). It is on the record with their name, and takes neither the recipient's turn nor one of their downloads.
 
 ### Refusal codes

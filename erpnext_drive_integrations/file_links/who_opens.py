@@ -3,8 +3,9 @@ colleague with the link" of 26 December):
 
 * `KEPT`, a file kept here (Kept Mail File): it came in a mail, or a sender uploaded it through our link. It opens for who has a
   mailbox its mail arrived in, or a mailbox it was sent on to by mail by somebody who could open it.
-* `SENT`, a file a colleague sent by mail (File Link for our own people). It opens for the sender, for who has a mailbox it was sent to,
-  and for who has one it was sent on to in the same way.
+* `SENT`, a file a colleague sent (File Link). It opens for the sender, for who has a mailbox it was sent to, and for who has one it was
+  sent on to in the same way. The link of an outside recipient follows the same mail's link for our own people, when there is one: who got
+  the file with that mail may open it behind either.
 
 A mailbox is its id and the moment it was made (`mail_boxes.py`): an address given to somebody new opens nothing old. A link alone, for
 example one pasted in Chat, opens nothing. Files sent in Chat are not asked about here: they follow the chat's members.
@@ -45,8 +46,8 @@ def may_open_many(pairs, user):
 def _texts(kind, name):
     """((the mail's mailboxes, the file's own), the sender), as `mail_boxes.Person.has` takes them; (None, None): no such file."""
     if kind == SENT:
-        row = frappe.db.get_value(rules.DOCTYPE, name, ['made_by', 'made_at', 'recipients', 'inside_only', 'chat_room', 'boxes'], as_dict=True)
-        if not row or not int(row.get('inside_only') or 0) or row.get('chat_room'):
+        row = frappe.db.get_value(rules.DOCTYPE, _holder(name), ['made_by', 'made_at', 'recipients', 'chat_room', 'boxes'], as_dict=True)
+        if not row or row.get('chat_room'):
             return None, None
         return ('', row.get('boxes') or _older(row, 'made_at')), row.get('made_by')
     if kind != KEPT:
@@ -54,6 +55,21 @@ def _texts(kind, name):
     row = frappe.db.get_value(asks.KEPT, name, ['request', 'boxes'], as_dict=True)
     mail = row and _mail(row.get('request'))
     return ((mail, row.get('boxes')), None) if mail else (None, None)
+
+
+def _holder(name):
+    """The link whose record says who of us may open the file: of an outside recipient's link the one for our own people in the same mail."""
+    row = frappe.db.get_value(rules.DOCTYPE, name, ['inside_only', 'mail_sending', 'file_id', 'sha256'], as_dict=True)
+    if not row or int(row.get('inside_only') or 0) or not row.get('mail_sending'):
+        return name
+    return frappe.db.get_value(rules.DOCTYPE, {'mail_sending': row.get('mail_sending'), 'inside_only': 1, 'file_id': row.get('file_id'),
+                                               'sha256': row.get('sha256')}, 'name') or name
+
+
+def begin(recipients, in_mail):
+    """The fields of a new link. In a mail nobody but the sender has it until the mail leaves (`sent_to`); any other is with its recipients now."""
+    ours = [] if in_mail else _ours(recipients or ())
+    return {'boxes': mail_boxes.fresh(ours, time.time()), 'boxes_wait': int(bool(ours))}
 
 
 def _mail(request):
@@ -93,7 +109,7 @@ def sent_on(digest, addresses, by):
         return
     name = by and frappe.db.get_value(rules.DOCTYPE, {'link_digest': digest}, 'name')
     if name:
-        doc = frappe.get_doc(rules.DOCTYPE, name, for_update=True)
+        doc = frappe.get_doc(rules.DOCTYPE, _holder(name), for_update=True)
         _add(doc, addresses, None if mail_boxes.login_of(doc.get('made_by')) == by else by)
 
 

@@ -47,14 +47,18 @@
 	})();
 	// One of our own people, signed in, gets an ordinary file without a code and does not take the recipient's turn.
 	const inside = "/api/method/erpnext_drive_integrations.file_links.own_people.";
-	let csrf = "";
-	const signedIn = (async () => {
+	let csrf = "", known = false;
+	// Without a clear answer nobody counts as a visitor: a colleague would take the recipient's turn.
+	async function signedIn() {
+		if (known) return true;
 		try {
 			const r = await fetch(inside + "signed_in", { credentials: "same-origin", redirect: "manual", headers: { Accept: "application/json" } });
 			const a = r.ok ? (await r.json()).message : null;
 			if (a && a.colleague) csrf = a.csrf_token;
-		} catch (e) { /* a visitor */ }
-	})();
+			known = !!a || r.status === 401 || r.status === 403;
+		} catch (e) { /* asked again at the click */ }
+		return known;
+	}
 	const openSent = () => fetch(inside + "open_sent", { method: "POST", credentials: "same-origin",
 		headers: { "Content-Type": "application/json", Accept: "application/json", "X-Frappe-CSRF-Token": csrf }, body: JSON.stringify({ token }) });
 	function askCode(a) {
@@ -71,7 +75,7 @@
 		$("title").textContent = a.name;
 		$("about").textContent = size(a.size) + " · this link is valid until " + day(a.valid_until) + ".";
 		$("notice").textContent = a.notice; $("notice").hidden = false;
-		await signedIn;
+		await signedIn();
 		if (a.needs_code && !csrf) askCode(a);
 		$("get").hidden = false;
 	}
@@ -85,6 +89,7 @@
 	$("get").addEventListener("click", async () => {
 		$("get").disabled = true; say("Fetching the file.");
 		try {
+			if (!await signedIn()) { say(failed, "err"); $("get").disabled = false; return; }
 			const r = csrf ? await openSent() : await post("download", { token, code: $("typed").value, browser });
 			if ((r.headers.get("Content-Type") || "").includes("json")) {
 				const a = (await r.json()).message || { message: failed };

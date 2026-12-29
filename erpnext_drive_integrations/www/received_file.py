@@ -13,7 +13,7 @@ from erpnext_drive_integrations.file_links import kept_files
 
 no_cache = 1
 COOKIE, COOKIE_SECONDS = 'cloud_received_file', 600
-AGAIN = {'mailbox_unknown': 503, 'file_changed': 503, 'drive_unavailable': 503, 'failed': 503, 'rate_limited': 429}      # the others are over
+STATUS = {'mailbox_unknown': 503, 'file_changed': 503, 'drive_unavailable': 503, 'failed': 503, 'rate_limited': 429, 'no_access': 403}      # the others are over
 
 
 def link_id():
@@ -45,6 +45,7 @@ def open_file(ident, user):
             found = 'link_ended' if found == 'file_changed' else found      # it stays so: "try again" would be wrong
         else:
             row, found = kept_files.open_file(ident, user) if kept_files.openable() else (None, 'not_available')
+            found = 'no_access' if found == 'not_recipient' else found
         frappe.db.commit()      # a page is a GET, and Frappe keeps what a GET wrote only when it is told to
         return row, found
     except Exception as error:  # noqa: BLE001 - see above
@@ -93,5 +94,5 @@ def get_context(context):
     context.code = '' if row else code
     context.csrf_token = frappe.sessions.get_csrf_token() if row else ''
     if not row:
-        context.http_status_code = AGAIN.get(code, 404)
+        context.http_status_code = STATUS.get(code, 404)
     return context
