@@ -2,6 +2,7 @@
 // copies this file into the prepared webmail and runs it there with upstream's test runner.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { JMAPClient } from '@/lib/jmap/client';
+import type { IJMAPClient } from '@/lib/jmap/client-interface';
 
 type Loose = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const ANNA = 'anna@out.example', BEN = 'ben@out.example', OWN = 'us@example.com', DESK = 'https://erp.example.com';
@@ -222,4 +223,14 @@ it('asks before a new mail to colleagues, and what the person chooses happens', 
   for (const more of [{ mode: 'reply' }, { surface: 'calendar' }, { cloud: { answers: true, letter: async () => LETTER } }])
     expect(await mayGo(desk, outgoing(more), choose('close'))).toBe(true);
   expect(calls).toEqual([]);
+});
+
+it('tells the Desk the login the mail server confirmed, from the real client', async () => {
+  const { accountForDesk } = await import('@/lib/cloud-session');
+  const { DemoJMAPClient } = await import('@/lib/demo/demo-client');
+  expect(accountForDesk(client, { providerSession: true }, 1)).toBe('');          // not connected yet
+  client.session = { username: 'login@example.com' };
+  expect(accountForDesk(client, { providerSession: true }, 1)).toBe('login@example.com');
+  const demo: IJMAPClient = new DemoJMAPClient();
+  expect(accountForDesk(demo, { providerSession: true }, 1)).toBe('');
 });
