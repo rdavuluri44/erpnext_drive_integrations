@@ -35,7 +35,7 @@ class AtTheErp(erp.Case):
             self.addCleanup(patch.stop)
 
     def come(self, claim=True, **kw):
-        said = {'case': CASE, 'ends': self.now + 1000} if claim is True else claim
+        said = {'case': CASE, 'ends': self.now + 1000, 'place': 'laptop'} if claim is True else claim
         return self.sign_in(user=kw.pop('user', MEENA), cloud_approved=kw.pop('approved', False), **({'unformat_outside': said} if said else {}), **kw)
 
     def refused(self, code=None, **kw):
@@ -80,8 +80,8 @@ class AtTheErp(erp.Case):
                 self.refused('outside_device', **kw)
 
     def test_token_and_record_must_say_the_same(self):
-        good = {'case': CASE, 'ends': self.now + 1000}
-        for claim in ({**good, 'case': 'CASE-2'}, {**good, 'more': 1}, {**good, 'ends': 'x'}, {'case': CASE}, 'x', {**good, 'ends': int(time.time()) - 1}):
+        good = {'case': CASE, 'ends': self.now + 1000, 'place': 'laptop'}
+        for claim in ({**good, 'case': 'CASE-2'}, {**good, 'more': 1}, {**good, 'place': 'office'}, {**good, 'place': 'home'}, {**good, 'ends': 'x'}, {'case': CASE}, 'x', {**good, 'ends': int(time.time()) - 1}):
             self.refused(claim=claim)
         self.refused(claim=None)
         self.refused(claim=None, approved=True)             # an account of the staff's with a record: not known which it is
@@ -103,7 +103,7 @@ class AtTheErp(erp.Case):
         self.assertEqual(fake.session.user, 'pm@x')
 
     def test_no_account_is_made_at_the_sign_in(self):
-        claims = {'sub': 's', 'cloud_approved': False, 'unformat_outside': {'case': CASE, 'ends': self.now + 9}}
+        claims = {'sub': 's', 'cloud_approved': False, 'unformat_outside': {'case': CASE, 'ends': self.now + 9, 'place': 'laptop'}}
         info = {'sub': 's', 'email': MEENA, 'email_verified': True}
         with mock.patch.object(fake.db, 'exists', return_value=False), self.assertRaises(fake.AuthenticationError):
             combined.ensure_user(MEENA, info, claims)

@@ -19,7 +19,8 @@ NAME = 'outside-reader'             # the tool's own name for what it makes ther
 APPLICATION, FLOW = NAME + '-commands', NAME + '-passkey'
 HEADER = 'X-Unformat-Outside'
 MARK = 'unformat_outside'           # on the account there, and the name of the claim in the signed token
-KEYS = {'case', 'ends'}
+KEYS = {'case', 'ends', 'place'}
+PLACES = {'laptop': 'key', 'office': 'phone'}      # where the person may read: the own laptop, our computers; and the passkey of each in the mark
 
 
 # ---------- the calls ----------
@@ -43,12 +44,12 @@ def _mark(account):
     return mark if isinstance(mark, dict) and (account or {}).get('type') == 'external' else None
 
 
-def _command(action, user='', starts=0, ends=0, case='', again=False):
+def _command(action, user='', starts=0, ends=0, case='', again=False, ways=('laptop',)):
     """Done, or `Refused` (the reason stands in the sign-in service's event log, `custom_outside_reader`) or `Unavailable`."""
     from erpnext_drive_integrations.custom_hr import full_rights
     service = _service()
     said = base64.b64encode(json.dumps({'action': action, 'user': service.username(user), 'starts': int(starts), 'ends': int(ends), 'case': str(case),
-                                        'again': bool(again), 'at': time.time_ns() // 1_000_000}, separators=(',', ':')).encode()).decode()
+                                        'again': bool(again), 'ways': list(ways), 'code': '', 'at': time.time_ns() // 1_000_000}, separators=(',', ':')).encode()).decode()
     signed = base64.b64decode(said).decode('ascii')
     answer = service._client_call('GET', f'core/applications/{APPLICATION}/check_access/', extra={HEADER: said + '.' + full_rights.outside_proof(signed)}) or {}
     if answer.get('passing') is not True:
@@ -60,7 +61,7 @@ def state(user):
     account = _account(user)
     mark = _mark(account)
     return None if mark is None else {'starts': mark.get('starts'), 'ends': mark.get('ends'), 'active': bool(account.get('is_active') and mark.get('on') is True),
-                                      'has_key': bool(mark.get('key'))}
+                                      'has_key': all(mark.get(PLACES.get(way, '')) for way in mark.get('ways') or ['laptop'])}
 
 
 def admit(user, starts, ends, case):
@@ -122,7 +123,7 @@ def _address():
 def claimed(claims):
     """Whether the verified token says that this is an outside reader. The sign-in service says so only while the period runs."""
     said = (claims or {}).get(MARK)
-    return isinstance(said, dict) and set(said) == KEYS and isinstance(said['case'], str) and bool(said['case']) and type(said['ends']) is int
+    return isinstance(said, dict) and set(said) == KEYS and isinstance(said['case'], str) and bool(said['case']) and type(said['ends']) is int and said['place'] in PLACES
 
 
 def check(email, claims, way):
@@ -144,7 +145,8 @@ def check(email, claims, way):
         return
     if not claimed(claims) or claims[MARK]['ends'] <= time.time() or sso.is_approved(claims):
         raise frappe.AuthenticationError('outside_not_known')
-    if way != browser_block.BROWSER or sso.claim_device(claims) or claims.get(browser_block.DESKTOP_GATE_CLAIM) is True:
+    # `office` is refused as well until the ERP's own check of our computers is built (P415)
+    if claims[MARK]['place'] != 'laptop' or way != browser_block.BROWSER or sso.claim_device(claims) or claims.get(browser_block.DESKTOP_GATE_CLAIM) is True:
         raise frappe.AuthenticationError('outside_device')
 
 
