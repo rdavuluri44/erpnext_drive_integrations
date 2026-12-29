@@ -647,7 +647,8 @@
       "depends_on": [
         "erp-addon-shell",
         "custom-hr",
-        "portal-sso"
+        "portal-sso",
+        "private-network-devices"
       ],
       "tests": [
         "tests/test_outside_access.py",
