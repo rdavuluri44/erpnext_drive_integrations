@@ -968,9 +968,9 @@ class Notify(Second):
         self.refused('sensitive_text', lambda: send(text='Your password is hunter2'))
         self.refused('text_empty', lambda: send(text=' '))
         ours = 'https://erp.example.com/api/method/erpnext_drive_integrations.file_links.api.chat_file?link=FL-1'
-        self.refused('file_not_sent', lambda: send(text='See ' + ours))
-        self.refused('file_not_sent', lambda: send(link=ours))
-        self.refused('file_not_sent', lambda: send(text='Your password', link=ours))
+        self.refused('file_attach_again', lambda: send(text='See ' + ours))
+        self.refused('file_attach_again', lambda: send(link=ours))
+        self.refused('file_attach_again', lambda: send(text='Your password', link=ours))
         self.assertEqual((TG[0].calls, MAILS), ([], []))
         answer = send()
         run_jobs()

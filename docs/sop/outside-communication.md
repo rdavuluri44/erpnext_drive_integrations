@@ -16,8 +16,15 @@ describe what happens once a record uses them. Workflow, rules and settings:
    the outsider, under the department's name, within about a minute. Discuss internally in the internal room.
 2. Write only inside a thread. A message typed in the room outside a thread is not sent to anyone; the bot says
    so in the room.
-3. Only text is sent for now. A file, a photo or a voice message is not sent; the bot says so. Send documents by
-   mail. Do not copy the address of a file from our chat into a message: it does not go out either.
+3. **A file:** attach it in the outsider's thread, from Chat on your computer or in our app. The outsider gets a button that
+   opens it, not the file itself. The bot says "Sent" in the thread and "Downloaded" when they have it.
+   - Check first that you are in the right thread and that the outsider may have the file.
+   - If the bot says we don't know for sure who the person is, ask the admin to put their number on the supplier or
+     customer, then attach the file again. Do not send it another way before that.
+   - **Sent the wrong file:** delete your message, at any time. The file opens no more. If the bot had already said
+     "Downloaded", they have a copy: tell your department head.
+   - Do not copy the address of a file from our chat into a message: it does not go out. Files an outsider sends in Telegram
+     do not reach us yet; ask for them by mail.
 4. Do not use personal numbers, personal accounts or private mail for outside communication. Project staff pass an
    outsider's request to head office and send them the bot link.
 5. Do not sign with your name unless the department wants the outsider to see it. The bot adds no name; a name

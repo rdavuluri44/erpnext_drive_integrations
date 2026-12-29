@@ -37,7 +37,9 @@ must be `true`. The chat server is reached through the chat rooms module's `chat
 `failed`; saving the admin's records `room_label_needed`, `room_department_needed`, `department_taken`,
 `front_desk_exists`, `member_user_invalid`, `project_staff`, `member_duplicate`, `route_invalid`,
 `route_duplicate`, `setting_out_of_range`; the kept records `service_only`, `log_unchangeable`, `kept_record`; a
-member's message that is not sent `text_empty`, `text_too_long`, `file_not_sent`; a message not passed on keeps one of
+member's message that is not sent `text_empty`, `text_too_long`, `file_attach_again`, `file_not_sent`, `file_person_unsure`,
+`file_role`, `file_limit`; a press on a file's button `file_gone`, `file_ended`, `file_used_up`, `rate_limited`; a message not
+passed on keeps one of `file_withdrawn`,
 `telegram_blocked`, `telegram_unreachable`, `telegram_failed`, `not_configured`, `not_test_recipient`,
 `chat_not_configured`, `room_not_made`, `room_not_ours`, `chat_failed`, `no_front_desk`, `not_started`,
 `several_accounts`; a message from a record `room_unknown`, `record_needed`, `party_unknown`, `sensitive_text`,
@@ -402,7 +404,7 @@ def _in(contact, update, delivery, room=None, thread=None, kind=rules.KIND_MESSA
 
 def send_text(contact, text, room=None, thread=None, kind=rules.KIND_BOT, written_by=None, markup=None,
               callback_id=None, matrix_event_id=None, reference_doctype=None, reference_name=None,
-              triggered_by=None, version=1, replaces=None, mail_to=None, room_copy=None):
+              triggered_by=None, version=1, replaces=None, mail_to=None, room_copy=None, file_link=None):
     """Save one message to an outsider in the log; the background job sends it. Every message to an outsider,
     whoever starts it, goes through here, so nothing is sent that is not in the log first.
 
@@ -417,7 +419,7 @@ def send_text(contact, text, room=None, thread=None, kind=rules.KIND_BOT, writte
         'markup': json.dumps(markup, separators=(',', ':')) if markup else None, 'callback_id': callback_id,
         'reference_doctype': reference_doctype, 'reference_name': reference_name, 'triggered_by': triggered_by,
         'version': version, 'replaces': replaces, 'edited_at': now if version > 1 else None, 'mail_to': mail_to,
-        'room_copy': room_copy, 'delivery': rules.WAITING, 'tries': 0})
+        'room_copy': room_copy, 'file_link': file_link, 'delivery': rules.WAITING, 'tries': 0})
 
 
 # ---------- an update from Telegram ----------
@@ -444,6 +446,9 @@ def receive(update):
     contact = _contact(update)
     if update['kind'] == 'choice' and rules.consent_press(update['data']):
         _consent_press(contact, update, rules.consent_press(update['data']))
+    elif update['kind'] == 'choice' and rules.file_press(update['data']):
+        from erpnext_drive_integrations.outside_chat import files
+        files.press(contact, update, rules.file_press(update['data']))
     elif update['kind'] == 'choice':
         _choice(contact, update, values)
     elif update['kind'] == 'edit':
@@ -723,7 +728,7 @@ def _goes_to(row):
 
 def _deliver(name, silence):
     from erpnext_drive_integrations.chat_rooms.matrix import ChatError
-    from erpnext_drive_integrations.outside_chat import rooms
+    from erpnext_drive_integrations.outside_chat import files, rooms
     doc = frappe.get_doc(rules.MESSAGE, name, for_update=True)
     if doc.delivery != rules.WAITING:
         return False
@@ -749,7 +754,7 @@ def _deliver(name, silence):
                     telegram.edit_message(chat, int(first['telegram_message_id']), doc.text, markup)
                 doc.telegram_message_id = first['telegram_message_id']
             else:
-                doc.telegram_message_id = str(telegram.send_message(chat, doc.text, markup))
+                doc.telegram_message_id = str(telegram.send_message(chat, files.filled(doc), markup, protect=bool(doc.get('file_link'))))
     except telegram.TelegramError as error:
         failure, permanent = error.code, error.code in telegram.PERMANENT
         if error.code == telegram.UNREACHABLE:
@@ -820,7 +825,10 @@ def _not_delivered(doc, silence):
             _save(doc)
             if doc.kind == rules.KIND_CONSENT_ASKED:
                 _consent_undelivered(doc.name)
-        closing = doc.kind == rules.KIND_CONSENT_ASKED and not first   # the buttons stayed; nothing was lost
+        if first and doc.kind == rules.KIND_FILE:
+            from erpnext_drive_integrations.outside_chat import files
+            files.undelivered(doc)
+        closing = doc.kind in (rules.KIND_CONSENT_ASKED, rules.KIND_FILE) and not first   # the buttons stayed; nothing was lost
         if doc.thread and doc.room_copy != rules.COPY_WAITING and not closing:   # (a room copy says it by itself)
             _notice(silence, doc)
         return
@@ -919,6 +927,9 @@ def _tell_room(name, silence):
         text, key = rules.room_copy_text(doc.kind, doc.version, doc.text, by,
                                          rules.about(doc.reference_doctype, doc.reference_name),
                                          doc.delivery == rules.DELIVERED, doc.failure, doc.fallback), 'oc-c-' + doc.name
+    elif doc.kind == rules.KIND_FILE:
+        from erpnext_drive_integrations.outside_chat import files
+        text, key = files.told(doc), 'oc-c-' + doc.name
     else:
         text, key = _word(doc)
     try:

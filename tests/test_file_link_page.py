@@ -7,13 +7,15 @@ browser's place, from whatever address and however often, or if the right person
 import json
 import sys
 import unittest
+from datetime import timedelta
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_file_links as links  # noqa: E402
 from test_file_request_page import CHROME, SITE, sync_playwright  # noqa: E402
 
-from erpnext_drive_integrations.file_links import public, rules  # noqa: E402
+from erpnext_drive_integrations.file_links import public, rules, telegram_links  # noqa: E402
 
 PAGE = Path(__file__).resolve().parents[1] / 'erpnext_drive_integrations/www/file_link.html'
 SCANNERS, PERSON = ('198.51.100.21', '198.51.100.22'), '203.0.113.9'
@@ -100,6 +102,20 @@ class InABrowser(links.Site):
         with page.expect_download() as found:
             page.get_by_role('button', name='Download').click()
         self.assertEqual(Path(found.value.path()).read_bytes(), links.FILES[(links.SPACE, links.PLAN)])
+
+    def test_a_link_from_telegram_says_where_the_code_comes_and_what_to_do_when_it_is_over(self):
+        self.row().update(outside_contact='outsider-1', opens_utc=links.times.utc_now() + timedelta(minutes=10), needs_code=1,
+                          recipient_email=None)
+        with mock.patch.object(telegram_links, 'send_code', lambda doc, minutes: {'ok': True, 'sent_to': '', 'telegram': True, 'minutes': minutes}):
+            page = self.visit(PERSON)
+            page.get_by_text('This file needs a code. We send it to you in Telegram.').wait_for(timeout=5000)
+            page.get_by_role('button', name='Send me the code').click()
+            page.get_by_text('We sent a code to you in Telegram. It is valid for 10 minutes.').wait_for(timeout=5000)
+        self.assertFalse(page.locator('#colleague').is_visible(), 'no other address is offered')
+        self.row()['opens_utc'] = links.times.utc_now() - timedelta(seconds=1)
+        page.reload()
+        page.get_by_text(rules.MESSAGES['open_again']).wait_for(timeout=5000)
+        self.assertFalse(page.get_by_role('button', name='Download').is_visible())
 
 
 if __name__ == '__main__':

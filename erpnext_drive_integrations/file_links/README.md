@@ -68,6 +68,7 @@ at. This module is the server side of that:
   Frappe), `mail_server.py` (the mail server's question), and the record types Mail File, Mail Sending and Mail Hand Over.
   File cards: `cards.py` (the two calls), `kinds.py` (what a file is, by its bytes; record type File Kind), `pictures.py`
   (places, kept pictures) and `picture_child.py` (makes one picture in a process of its own, with limits and a seccomp filter).
+  Files to an outsider through the company's Telegram bot: `telegram_links.py` (the bot's side is `outside_chat/files.py`).
 - `erpnext_drive_integrations/www/file_link.*`: the page.
 - `tests/test_file_links.py`, `tests/test_chat_files.py`, `tests/test_mail_erp_links.py`
 - Routes: `deployment/config/proxy/cloud-native-clients.yaml` (`cloud-native-file-link-*`).
@@ -163,6 +164,20 @@ and later. Any other browser needs a one-time code. Only opening the page change
 - One of our own people who is signed in and may open the file (`who_opens.py`; else `no_access`, never the recipient's turn) gets an ordinary one through `own_people.open_sent` (the page asks `own_people.signed_in`
   first). It is on the record with their name, and takes neither the recipient's turn nor one of their downloads.
 
+### A link for a person in Telegram (owner, 29 December 2026)
+
+A link with `outside_contact` is for one outsider of the company's bot, who has no mail address. It is made from a file sent
+in an outside room (`telegram_links.make`) and is an ordinary link of this page, with the same end, downloads, record and
+withdrawal. What differs:
+
+- **Its address is made at each press** of the button in the outsider's chat, and only there. It opens for `telegram_link_minutes`;
+  the address before it stops. It is on no list and in no log, not even its maker's.
+- **The first browser that downloads in that time keeps it** until the link's last day. Everything else gets `open_again`: "Go back to
+  Telegram and press the button again." So a forwarded address opens nothing once those minutes are over or the file was
+  downloaded. **Limit:** whoever gets the address within the minutes and before the person downloads can open an ordinary file.
+- **The code for a sensitive file** goes to the person's own Telegram chat, never to another address.
+- Withdrawn by its maker, here or by deleting the message in the room; the bot's message then says so.
+
 ### Refusal codes
 
 - Signed-in calls: `not_available` (the switch is off), `not_signed_in`, `not_allowed` (no maker role),
@@ -185,7 +200,7 @@ and later. Any other browser needs a one-time code. Only opening the page change
 - Open calls: `not_available`, `rate_limited`, `link_not_found` (the same for every wrong secret), `link_ended`,
   `link_revoked`, `link_locked`, `download_limit`, `code_needed`, `code_expired`, `wrong_code` (with
   `tries_left`), `code_not_needed`, `address_not_allowed` (the code goes to the recipient, or to a colleague at the same mail
-  domain), `mail_failed`, `file_changed`, `file_gone`, `file_too_large`,
+  domain), `mail_failed`, `open_again` (a link from Telegram: press the button there again), `file_changed`, `file_gone`, `file_too_large`,
   `drive_unavailable`.
 
 ## Files in mail and on ERP records (P17, P20; built 5 December 2026, server side)
@@ -352,6 +367,9 @@ Settings (Desk, **File Link Settings**, admin; limits checked on save; every cha
 | `mail_recipients_max` | 20 | 1 to 100 | recipients one mail may send file links to |
 | `mail_files_max` | 10 | 1 to 50 | files one mail may carry as links |
 | `mail_files_for_everybody` | 1 | 0 to 1 | a tick box: on, every one of our own people may send files in a mail; off, only the maker roles |
+| `telegram_files_for_everybody` | 1 | 0 to 1 | a tick box: on, everybody on an outside room's list may send files to its outsiders; off, only the maker roles |
+| `telegram_link_minutes` | 10 | 5 to 60 | minutes an address from the bot's button opens (owner only) |
+| `telegram_opens_per_hour` | 10 | 1 to 60 | presses on one file's button in an hour |
 | `first_browser` | 1 | 0 to 1 | 1: only the first browser opens a link without a code; 0: every browser, as before 29 December 2026. For links made from then on |
 | `mail_send_later_days` | 30 | 1 to 90 | days ahead a mail with files may be sent later |
 | `mail_hold_seconds` | 30 | 10 to 120 | seconds the mail server holds each hand-over of a mail with files, so that one refusal still stops the others |

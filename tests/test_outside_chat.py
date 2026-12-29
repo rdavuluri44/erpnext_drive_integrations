@@ -67,6 +67,7 @@ utils.get_datetime = lambda value: value if isinstance(value, datetime) else dat
 utils.add_days = lambda value, days: value + timedelta(days=days)
 utils.add_to_date = lambda value, hours=0, **_: value + timedelta(hours=hours)
 utils.get_url = lambda path='': 'https://erp.example.com' + (path or '')
+utils.cint = lambda value: int(value or 0)
 utils.escape_html = lambda value: value
 password = types.ModuleType('frappe.utils.password')
 password.get_encryption_key = lambda: 'site-key-for-tests'
@@ -1335,6 +1336,8 @@ class Rooms(Site):
         self.assertEqual(said(), (BOT, rules.NOT_IN_THREAD))
         root = thread_of(5001, 'PUR')['root_event']
         self.write('PUR', 'asha.d', '', content=dict(rules.thread_content('a.png', root), msgtype='m.image'))
+        self.assertEqual(said(), (BOT, rules.FILE_NOT_SENT), 'files are switched off here')
+        self.write('PUR', 'asha.d', '', content=dict(rules.thread_content('here', root), msgtype='m.location'))
         self.assertEqual(said(), (BOT, rules.ONLY_TEXT_OUT))
         self.write('PUR', 'asha.d', '', content={'msgtype': 'm.text', 'body': '* On Tuesday', 'm.new_content': {
             'msgtype': 'm.text', 'body': 'On Tuesday'}, 'm.relates_to': {'rel_type': 'm.replace', 'event_id': '$m1'}})
@@ -1371,7 +1374,8 @@ class Rooms(Site):
             with self.subTest(what):
                 self.write('PUR', 'asha.d', '', content=content)
                 self.assertEqual(TG[0].calls, [], 'something went to the outsider')
-                self.assertEqual(said(), (BOT, rules.FILE_NOT_SENT), 'the room is not told')
+                is_file = rules.FILE_KEY in content or content['msgtype'] == 'm.file'
+                self.assertEqual(said(), (BOT, rules.FILE_NOT_SENT if is_file else rules.FILE_AGAIN), 'the room is not told')
         # An edit of a message that did reach the outsider.
         for what, new in (('to a file', card), ('to a copied address', {'msgtype': 'm.text', 'body': address})):
             with self.subTest(what):

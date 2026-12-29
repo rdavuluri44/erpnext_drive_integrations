@@ -26,7 +26,7 @@ from frappe.utils import get_datetime, now_datetime
 from erpnext_drive_integrations.chat_rooms import rules as chat_rules
 from erpnext_drive_integrations.chat_rooms import sync as chat_sync
 from erpnext_drive_integrations.chat_rooms.matrix import ChatError
-from erpnext_drive_integrations.outside_chat import rules, service
+from erpnext_drive_integrations.outside_chat import files, rules, service
 
 # Members may write; only the bot invites, removes, renames or changes the rules. No calls in an outside room.
 LEVELS = dict(chat_rules.MEMBER_LEVELS, events={})
@@ -287,7 +287,7 @@ def _member_event(chat, room, members, event, values, done):
         # The message being edited or removed: one a member sent to an outsider from this room, as first sent.
         target = found['root'] and frappe.db.get_value(
             rules.MESSAGE, {'matrix_event_id': found['root'], 'room': room['name'], 'direction': rules.OUT,
-                            'kind': rules.KIND_MESSAGE, 'version': 1}, TARGET_FIELDS, as_dict=True)
+                            'kind': ['in', [rules.KIND_MESSAGE, rules.KIND_FILE]], 'version': 1}, TARGET_FIELDS, as_dict=True)
         thread = target and frappe.db.get_value(rules.THREAD, target.get('thread'), THREAD_FIELDS, as_dict=True)
     elif found['how'] == 'thread':
         thread = frappe.db.get_value(rules.THREAD, {'room': room['name'], 'root_event': found['root']},
@@ -313,25 +313,60 @@ def _member_event(chat, room, members, event, values, done):
     if thread.get('state') == rules.MOVED:
         return say(rules.THREAD_CLOSED)
     if found['file']:
-        return say(rules.FILE_NOT_SENT)
+        code = _file(room, thread, found, user)
+        return say(rules.FILE_REFUSED[code]) if code else _answered(thread, done)
     if not found['text_message']:
         return say(rules.ONLY_TEXT_OUT)
     try:
         text = rules.outgoing(room['label'], found['text'], values['text_max_chars'])
     except rules.OutsideChatError as error:
-        return say(str(error) if error.code in ('text_too_long', 'file_not_sent') else rules.ONLY_TEXT_OUT)
+        return say(str(error) if error.code in ('text_too_long', 'file_attach_again') else rules.ONLY_TEXT_OUT)
     contact = frappe.get_doc(rules.CONTACT, thread.get('name') and thread.get('outsider'))
     service.send_text(contact, text, room=room['name'], thread=thread.get('name'), kind=rules.KIND_MESSAGE,
                       written_by=user, matrix_event_id=found['event_id'])
+    _answered(thread, done)
+
+
+def _answered(thread, done):
     doc = frappe.get_doc(rules.THREAD, thread.get('name'), for_update=True)
     doc.last_out_at, doc.waiting_since = now_datetime(), None
     service._save(doc)
     done['taken'] += 1
 
 
+def _file(room, thread, found, user):
+    """A file for the outsider: None when its message waits to be sent, else why not. A fault with one file stops nothing else."""
+    frappe.db.savepoint('outside_file')
+    try:
+        files.send(room, thread, found, user)
+    except rules.OutsideChatError as error:
+        return error.code
+    except service.telegram.too_long():
+        raise
+    except Exception as error:  # noqa: BLE001 - its text may hold a file's name
+        if isinstance(error, tuple(kind for kind in (getattr(frappe, 'QueryDeadlockError', None), getattr(frappe, 'QueryTimeoutError', None)) if kind)):
+            raise       # a busy database: the next minute reads the room again
+        frappe.db.rollback(save_point='outside_file')
+        frappe.log_error(title='Outside chat: a file was not sent', message=type(error).__name__)
+        return 'file_attach_again'
+    return None
+
+
+def _file_change(found, target, user, say, done):
+    """A member deleted the message of a file they sent: at any time, not only inside the window, it is taken back."""
+    if found['how'] != 'delete':
+        return say(rules.ONLY_TEXT_EDIT)
+    if target.get('written_by') != user:
+        return say(rules.CHANGE_REFUSED['edit_not_writer'])
+    files.withdrawn(frappe.db.get_value(rules.MESSAGE, target['name'], 'file_link'), user, found['event_id'])
+    done['changed'] += 1
+
+
 def _change(room, found, target, user, values, say, done):
     """A member edited or removed a message. Inside the window, and by its writer, it is changed or removed for
     the outsider; otherwise nothing changes for the outsider and the bot says why in the thread."""
+    if target and target.get('kind') == rules.KIND_FILE:
+        return _file_change(found, target, user, say, done)
     window = values['member_edit_minutes']
     last = service.last_version(target['name']) if target else None
     minutes = (now_datetime() - get_datetime(target['at'])).total_seconds() / 60 if target else 0

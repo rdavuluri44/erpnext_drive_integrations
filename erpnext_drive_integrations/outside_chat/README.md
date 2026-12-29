@@ -54,12 +54,14 @@ Workflow, rules and set-up for people: [the guide](../../docs/guides/outside-com
 - **Edits and deletions by employees** (second part). Within `member_edit_minutes` a member's edit of their own
   message reaches the outsider as an edit, and a deletion removes it for the outsider; both are kept in the log
   with who and when. After the window the bot says in the room that a correction must be sent instead.
+- **A file for the outsider** (29 December 2026). A file a member attaches in an outsider's thread goes out as a link of the
+  link page (`file-links`), never as the file. See "Files to an outsider" below.
 - **The monthly review** (second part). One item in the admin inbox a month to review the member lists.
 
 ## Contents
 
 - `erpnext_drive_integrations/outside_chat/**`
-- `tests/test_outside_chat.py`, `tests/test_outside_chat_second.py`
+- `tests/test_outside_chat.py`, `tests/test_outside_chat_second.py`, `tests/test_outside_chat_files.py`
 
 | File | What it holds |
 |---|---|
@@ -68,6 +70,7 @@ Workflow, rules and set-up for people: [the guide](../../docs/guides/outside-com
 | `api.py` | The bot's address: `erpnext_drive_integrations.outside_chat.api.telegram` (POST, guest, secret header); `api.send_from_record` (POST, signed in: a room's member sends one message about a record) |
 | `service.py` | The Frappe side: saves every update, first contact, matching (`match_number`), landing, the background job that passes messages on, the checks of every record; second part: `notify_outsider`, `ask_consent`, `move_thread`, the mail fallback, the scheduled checks |
 | `rooms.py` | The outside rooms on the chat server, on the chat rooms module's bot: `sync` (rooms follow the list), `pull` (what members wrote, edited, removed, and the `!move` command), `post_inbound` (an outsider's message into their thread), `tell` (the room is told what the business system sent) |
+| `files.py` | Files to an outsider: `send` (from a member's message), `press` (the button), `filled` (the address or code, only while sending), `code_message`, `withdrawn`, `downloaded`. The links themselves: `file_links/telegram_links.py` |
 | `hooks.py` | The scheduled runs. Loaded only where the feature is switched on |
 | `doctype/` | The eight records below |
 
@@ -81,7 +84,7 @@ Records (module "Outside Chat"; the admin is the role System Manager):
 | Outside Chat Route | admin | which kind of contact (Supplier, Customer) may reach which department |
 | Outside Chat Contact | the service only | an outsider: Telegram account, verified number, what the business system knows, and the department a member moved them to |
 | Outside Chat Thread | the service only | the one permanent thread of an outsider with a department; when it was moved away: to where, by whom, when |
-| Outside Chat Message | the service only, once | the log. What a saved row says cannot be changed by anyone, the service included; only "passed on" marks move (also: mail instead, room told), and the room, thread and the two message ids are written once. An edit is a new row that names the one it replaces; a member's deletion is a row of its own |
+| Outside Chat Message | the service only, once | the log. What a saved row says cannot be changed by anyone, the service included; only "passed on" marks move (also: mail instead, room told), and the room, thread and the two message ids are written once. An edit is a new row that names the one it replaces; a member's deletion is a row of its own. A file's rows name its link (`file_link`) |
 | Outside Chat Consent | the service only | one question asked with buttons: the exact wording sent, the answers offered, the answer, its time, the verified account. What was asked is fixed; the answer is written once; after that nothing changes. A record of consent, not a signature |
 
 How a message travels:
@@ -115,6 +118,27 @@ How a message travels:
    the department's thread. `rooms.pull` also reads members' edits (`m.replace`) and removals
    (`m.room.redaction`) and the `!move` command. Every minute `service.expire_consents` ends consents whose time
    is over and `service.check_waiting` looks at the front desk; daily `service.review_reminder`.
+
+**Files to an outsider** (P178, P182; owner, 29 December 2026). Needs both switches, `outside_chat` and `file_links`; without
+one of them the room is told `file_not_sent`.
+
+1. The member attaches the file from our Chat; it is kept in Drive and its message carries a mark with the chat's link. The
+   mark is only what a program wrote, so it is checked: the link must be one this member sent into this very room, open and
+   not a private chat's (else `file_attach_again`).
+2. The outsider must have proved their number, and it must fit exactly one supplier or customer, compared again now (else
+   `file_person_unsure`). Who may send is the outside room's list; the file link setting `telegram_files_for_everybody` off
+   leaves it to the maker roles (`file_role`). `links_per_person_day` counts these links too (`file_limit`).
+3. One link is made for that person (File Link, `outside_contact`). The bot's message has the file's name, its size, the last
+   day and the button "Open the file"; no address. A sensitive name is not shown. Telegram is told to let nobody forward or
+   save it (`protect_content`).
+4. A press counts only from that person, on that very message, and at most `telegram_opens_per_hour` times an hour. It makes a new address
+   that works for `telegram_link_minutes`; the one before stops. The first browser that downloads in that time keeps it until the
+   link's last day. Another browser, or a later one, is told to press the button again (`open_again`).
+5. A sensitive file also needs a one-time code, which comes into the same Telegram chat.
+6. The room is told that the file was sent, once that it was downloaded, and that it was taken back. The member takes it back by
+   deleting their message, at any time, or on their list of links. A file whose message Telegram did not take is closed.
+
+The log says that an address or a code was sent (`[link]`, `[code]`), never which one: both are derived again while sending.
 
 **Calls for other modules** (none is wired into a document type yet; see "Not built"). All only write records
 and queue the job, so they are safe inside a request or a document event; none commits.
@@ -224,9 +248,10 @@ Route. With no route for a kind of contact, that kind lands at the front desk.
 | Saving a route | `route_invalid`, `route_duplicate` |
 | Saving the settings | `setting_out_of_range` |
 | The kept records | `service_only` (changed by hand), `log_unchangeable` (a saved message changed, by anyone), `kept_record` (deleted) |
-| A member's message that is not sent (said in the room) | `text_empty`, `text_too_long`, `file_not_sent` (a file kept in Drive, or a text with our own address of one) |
-| Why a message was not passed on (kept on its row) | `telegram_blocked`, `telegram_unreachable`, `telegram_failed`, `not_configured`, `not_test_recipient`, `chat_not_configured`, `room_not_made`, `room_not_ours`, `chat_failed`, `no_front_desk`; for a message of the business system also `not_started` (nobody verified a number of that supplier or customer), `several_accounts` (several did, and the caller named no number) |
-| A message about a record (`notify_outsider`, `send_from_record`) | `not_available`, `room_unknown` (no such department room, or it is off, or the front desk), `record_needed`, `party_unknown` (not an enabled supplier or customer), `sensitive_text` (a word of the sensitive list and no link), `link_invalid`, `text_empty`, `text_too_long`, `file_not_sent`; from the Desk also `not_a_member`, `record_not_permitted`, `rate_limited` |
+| A member's message that is not sent (said in the room) | `text_empty`, `text_too_long`, `file_attach_again` (a text with our own address of a file, or a file that is not this member's own from this room), `file_not_sent` (files are switched off), `file_person_unsure`, `file_role`, `file_limit` |
+| A press on a file's button (the outsider gets a fixed sentence; kept in the log) | `file_gone` (taken back, not theirs, another message, or no longer one clean match), `file_ended`, `file_used_up`, `rate_limited` |
+| Why a message was not passed on (kept on its row) | `file_withdrawn` (the member took the file back before it left), `telegram_blocked`, `telegram_unreachable`, `telegram_failed`, `not_configured`, `not_test_recipient`, `chat_not_configured`, `room_not_made`, `room_not_ours`, `chat_failed`, `no_front_desk`; for a message of the business system also `not_started` (nobody verified a number of that supplier or customer), `several_accounts` (several did, and the caller named no number) |
+| A message about a record (`notify_outsider`, `send_from_record`) | `not_available`, `room_unknown` (no such department room, or it is off, or the front desk), `record_needed`, `party_unknown` (not an enabled supplier or customer), `sensitive_text` (a word of the sensitive list and no link), `link_invalid`, `text_empty`, `text_too_long`, `file_attach_again`; from the Desk also `not_a_member`, `record_not_permitted`, `rate_limited` |
 | Asking a consent (`ask_consent`) | the codes above, and `consent_options_invalid`, `outsider_not_verified` (no single verified account to ask) |
 | A press on a consent button (kept in the log as a refused press; the outsider gets a fixed sentence) | `consent_not_yours` (unknown, someone else's, another message, an answer never offered), `consent_not_verified`, `consent_answered` (one answer only), `consent_expired` |
 | The consent record | `consent_closed` (anything changed after it was asked, or after it was answered or ended), `service_only`, `kept_record` |
@@ -242,7 +267,7 @@ about a message the bot sent. No alert carries a message's text, a mail address,
 
 ## Tests
 
-`tests/test_outside_chat.py` and `tests/test_outside_chat_second.py` (offline; one file per run:
+`tests/test_outside_chat.py`, `tests/test_outside_chat_second.py` and `tests/test_outside_chat_files.py` (offline; one file per run:
 `PYTHONUTF8=1 PYTHONPATH=. python tests/test_outside_chat.py`). The real modules, the real chat bot and the
 records' own checks run on a small Frappe; Telegram is stood in for at the one function `telegram.http`, the chat
 server by an in-memory one behind the bot's transport, the mail queue by a list. The second file builds on the
@@ -276,6 +301,16 @@ answer and by a move, only for the front desk, with the admin's hours and days; 
 and outside the window, by another member, by a non-member, of something never sent, refused by Telegram; the
 monthly reminder once a month; the room copy tried again and given up; no secret, message text, mail address or
 number in a log line, an alert or an error; every new setting and code in the documents.
+
+Tested, files: the message, its button and what the room is told; a file of somebody else, of another room, of a private
+chat, ended or withdrawn, and forged marks; a person who is not one clean match; the role setting and the day's limit;
+either switch off; a fault with one file; a blocked bot; a press by another person, on another message or on a link of our
+chat; the minutes, the newest press, the first and a second browser; the presses in an hour; ended and used up; the code for a
+sensitive file; taking back before and after it left, with Telegram away, from the list of links, by another member; a moved
+thread; neither address nor code in any record or log.
+
+**Not tested, files:** how Telegram shows the button and `protect_content`; whether Telegram's own built-in browser downloads a
+file or asks for another browser (then the button must be pressed again there); a real Drive.
 
 **Not tested** (to try on the test site): the real Telegram Bot API (the secret header, the contact share's user
 id, edits, what Telegram sends when an outsider deletes a message, a blocked bot's answer); the real chat server
@@ -312,8 +347,7 @@ is kept on the message's row. Holidays are not known: only hours and days of the
   documents use them, and with which words, is the next step.
 - **Any screen.** No button on a record, no page for consents, moves or the log beyond the records' own lists.
   A thread is moved by typing in the chat room.
-- **Files, photos and voice.** Only text is passed on, both ways; a file a member attaches is kept in Drive for the room's
-  people, and neither it nor its address goes to the outsider (`rules.names_our_file`); an outsider's file is noted in the thread as
+- **Files, photos and voice an outsider sends.** They are not taken; an outsider's file is noted in the thread as
   not passed on, and the outsider is told so (`rules.FILE_NOT_TAKEN`, once a minute at most).
 - **The website link and QR code** that open the bot.
 - **The sign-up check of P82** (a joiner sharing their number with the bot).

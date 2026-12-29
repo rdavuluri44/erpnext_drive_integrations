@@ -42,6 +42,7 @@ EMAIL = re.compile(r'[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{
 USER_AGENT_MAX = 200
 ADDRESS_MAX = 45          # the longest text form of an IPv6 address
 FOR_WHOM_MIN, FOR_WHOM_MAX = 2, 140
+TELEGRAM_CODE = 'Enter the code we sent to you in Telegram.'
 PAGE = 30                 # links or record rows answered at a time
 
 # Every number is an admin setting with a default and a range checked when it is saved.
@@ -131,6 +132,17 @@ SETTINGS = (
     # mail_files_for_everybody: 1 = every one of our own people may send files in a mail; 0 = the maker roles only.
     {'key': 'mail_files_for_everybody', 'label': 'Everybody may send files in a mail (1) or the maker roles only (0)', 'default': 1,
      'low': 0, 'high': 1, 'empty_is_default': True},
+    # Files through the company's Telegram bot (`telegram_links.py`, `outside_chat/files.py`; owner, 29 December 2026).
+    # telegram_files_for_everybody: 1 = who is on the outside room's list may send files to its outsiders; 0 = of those only the
+    #   maker roles.
+    # telegram_link_minutes: so long an address opens after the press on the button; the browser that downloads in that time keeps it.
+    # telegram_opens_per_hour: presses on the button of one file in an hour.
+    {'key': 'telegram_files_for_everybody', 'label': "An outside room's members may send files to its outsiders (1) or the maker roles only (0)",
+     'default': 1, 'low': 0, 'high': 1, 'empty_is_default': True},
+    {'key': 'telegram_link_minutes', 'label': 'Minutes a link opens after "Open the file" was pressed in Telegram', 'default': 10, 'low': 5,
+     'high': 60, 'owner_only': True},
+    {'key': 'telegram_opens_per_hour', 'label': 'How often "Open the file" may be pressed for one file in an hour', 'default': 10, 'low': 1,
+     'high': 60},
     {'key': 'mail_hold_seconds', 'label': 'Seconds a mail with files is held before it leaves', 'default': 30, 'low': 10,
      'high': 120},
     {'key': 'mail_send_later_days', 'label': 'Days ahead a mail with files may be sent later', 'default': 30, 'low': 1, 'high': 90},
@@ -255,6 +267,7 @@ MESSAGES = {
                       'new link.',
     'link_ended': 'This link has ended. Ask the sender for a new one.',
     'link_revoked': 'The sender has withdrawn this link.',
+    'open_again': 'This link has ended. Go back to Telegram and press "Open the file" again.',
     'link_locked': 'This link is locked after too many wrong codes. Ask the sender for a new one.',
     'download_limit': 'This link has been used as often as it allows. Ask the sender for a new one.',
     'code_needed': 'Enter the code we sent to your mail address.',
