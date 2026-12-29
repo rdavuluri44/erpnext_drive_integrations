@@ -130,8 +130,8 @@ def chat_link(room=None, project=None, path=None, always_latest=None, request_id
     service.require_feature()
     service.crash.require_user()
     content = {'room': room, 'project': project, 'path': path, 'always_latest': always_latest, 'people': people}
-    return request_log.once('file_link_chat_link', request_id, lambda: inside.chat_link(
-        request_id=request_id, **content), content={k: str(v) for k, v in content.items() if v is not None})
+    return inside.sent(request_log.once('file_link_chat_link', request_id, lambda: inside.chat_link(
+        request_id=request_id, **content), content={k: str(v) for k, v in content.items() if v is not None}))
 
 
 @frappe.whitelist(methods=['POST'])
@@ -139,8 +139,8 @@ def chat_upload(room=None, name=None, always_latest=None, request_id=None, peopl
     """A file from the phone, sent in a chat room I am in: a multipart request with the file in the part `file`.
     It is kept in the room's folder in Drive and answered as `chat_link`. Once per request ID (the same ID with
     another file is refused). Refusals: those of `chat_link` without the file's own, and file_needed, file_empty,
-    file_too_large, name_invalid, type_refused, infected, not_scanned, person_unknown. `people` (a JSON list of chat names) names who may
-    open the file in a chat the business system is not in; it counts for nothing in a room it is in."""
+    file_too_large, name_invalid, type_refused, infected, not_scanned. `people` (a JSON list of chat names, empty for a chat I am alone in) names
+    who may open the file in a chat the business system is not in, those with an active account; it counts for nothing in a room it is in."""
     from erpnext_drive_integrations.custom_hr import request_log
     service.require_feature()
     service.crash.require_user()
@@ -150,9 +150,9 @@ def chat_upload(room=None, name=None, always_latest=None, request_id=None, peopl
                    'always_latest': str(always_latest or '')}
         if people:
             content['people'] = str(people)
-        return request_log.once('file_link_chat_upload', request_id, lambda: inside.chat_upload(
+        return inside.sent(request_log.once('file_link_chat_upload', request_id, lambda: inside.chat_upload(
             room=room, name=name, always_latest=always_latest, request_id=request_id, taken=taken, people=people),
-            content=content)
+            content=content))
     finally:
         taken[0].close()
 

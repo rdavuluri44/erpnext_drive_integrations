@@ -31,7 +31,7 @@ COMPANY_SPACE = 'Chat files'
 OTHER_ROOMS = 'Other rooms'
 # Files of chats the business system is not in (two people, or a few): only the people named may open them.
 BETWEEN_PEOPLE = 'Between people'
-PEOPLE_MAX = 50
+PEOPLE_MAX = 500
 ROOM_ID = re.compile(r'![A-Za-z0-9._=/+-]{1,200}:[A-Za-z0-9.-]{1,200}(?::\d{1,5})?')
 LINK_NAME = re.compile(r'[A-Za-z0-9-]{6,60}')
 NAME_MAX = 120
@@ -51,7 +51,6 @@ MESSAGES = {
     'file_empty': 'This file is empty.',
     'name_invalid': 'This file needs a name.',
     'type_refused': 'Files of this type are not sent in chat.',
-    'person_unknown': "{name} can't get files here.",
     'infected': 'This file has a virus. It was not sent.',
     'not_scanned': 'The file could not be checked. Try again later.',
     'not_an_image': 'Only a picture has a preview.',
@@ -100,16 +99,16 @@ def link_name(value):
 
 def people_names(value):
     """The chat names a sender gave for a chat the business system is not in: a list (or its JSON), without repeats.
-    None for anything else, for nobody and for more than `PEOPLE_MAX`: the caller then refuses the file."""
+    Empty for a chat its sender is alone in. None for anything else and for more than `PEOPLE_MAX`: the file is then refused."""
     if isinstance(value, str):
         try:
             value = json.loads(value)
         except ValueError:
             return None
-    if not isinstance(value, list) or not value or not all(isinstance(name, str) for name in value):
+    if not isinstance(value, list) or not all(isinstance(name, str) for name in value):
         return None
-    names = sorted({name.strip() for name in value})
-    return names if '' not in names and len(names) <= PEOPLE_MAX else None
+    names = sorted({name.strip() for name in value} - {''})
+    return names if len(names) <= PEOPLE_MAX else None
 
 
 def local_alias(alias, server):
@@ -195,11 +194,13 @@ def upload_name(value, refused_types):
     return name
 
 
-def inside_refusal(state, expires_at, now):
+def inside_refusal(state, expires_at, now, days=None):
     """Why an inside link opens nothing, as a refusal code, or None while it is open and in time. An inside link
-    counts no downloads and asks for no code: the people in the room are signed in."""
+    counts no downloads and asks for no code: the people in the room are signed in. `days` 0: it was made without an end."""
     if state == 'Revoked':
         return 'link_revoked'
+    if state == 'Open' and expires_at is None and days == 0:
+        return None
     if state != 'Open' or expires_at is None or now > expires_at:
         return 'link_ended'
     return None
@@ -224,6 +225,6 @@ def inside_address(base_url, link):
 def message(link, name, size, kind, valid_until, valid_text, address):
     """What the chat message carries for a file kept in Drive: a text every client shows (the name and size, the
     address, the validity line) and our own part, from which the phone app draws the file. Never the file."""
-    return {'msgtype': 'm.text', 'body': f'{name} ({size_text(size)})\n{address}\n{valid_text}',
+    return {'msgtype': 'm.text', 'body': f'{name} ({size_text(size)})\n{address}\n{valid_text}'.rstrip(),
             MESSAGE_KEY: {'link': link, 'name': name, 'size': int(size or 0), 'type': kind or '',
                           'valid_until': valid_until}}

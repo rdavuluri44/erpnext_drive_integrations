@@ -9,10 +9,15 @@ discussion that led to a decision is not repeated here.
 - **What:** every way to send a file in the chat screen puts it into Drive; the chat keeps a message with a link and draws the file from
   there. **Why:** one place for files, one set of rights, no copies on the chat server.
 - **A chat the business system is not in:** the file is bound to the people the sender's app names, not to the room. **Alternatives:** the
-  bot in every private chat (it would read them); no files there; files on the chat server as before.
+  bot in every private chat (it would read them); no files there; files on the chat server as before. Administrators' lists show neither
+  the file's name nor the people.
+- **Not as agreed: on 4 December 2026 we agreed that only the people in the room open its files.** In such a chat somebody who left still
+  opens the old files, and somebody who joined does not, because the business system cannot ask who is in the chat. For the owner to accept.
+- **Not as agreed: on 4 December 2026 we agreed that a link ends after 30 days.** A file in chat has no end (`chat_link_days` 0) until the owner
+  chose the number, because files in chat open without an end today.
 - **Scanned before it is kept** and refused when infected or not checked: the chat server did that until now, and Drive's own scan comes later.
 - **The chat server's refusal of direct uploads** is a setting, off until every app sends files this way.
-- **State:** on no site yet. Three refusal sentences and how long a file opens in chat (30 days for now) are not agreed.
+- **State:** on no site yet. Two refusal sentences and how long a file opens in chat are not agreed.
 - **Where:** guide `docs/guides/files-and-links.md`; `integrations/chat/web-module/files.js`; `erpnext_drive_integrations/file_links/inside.py`;
   `integrations/chat/configure.py`; register CHAT-18. AI-assisted by Claude Code.
 

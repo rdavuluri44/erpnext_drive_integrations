@@ -137,7 +137,7 @@ def setup(feature=True):
     for user, name in CHAT_NAMES.items():
         base.TABLES['User'][user][sync.CHAT_NAME_FIELD] = name
     # The maker roles of the link page are not what lets a person send a file in chat.
-    links.set_settings(maker_roles='System Manager')
+    links.set_settings(maker_roles='System Manager', chat_link_days=30)
     ROOMS[ROOM_SITE] = {'alias': f'#site-site-1:{SERVER}', 'name': 'North Yard',
                         'members': {member(SUP): 'join', member(PM): 'join', member(OTHER_SUP): 'invite'}}
     ROOMS[ROOM_OFFICE] = {'alias': f'#room-head-office-accounts:{SERVER}', 'name': 'Accounts',
@@ -273,6 +273,8 @@ class Rules(unittest.TestCase):
         self.assertIsNone(inside_rules.inside_refusal(rules.OPEN, later, now))
         self.assertEqual(inside_rules.inside_refusal(rules.OPEN, earlier, now), 'link_ended')
         self.assertEqual(inside_rules.inside_refusal(rules.OPEN, None, now), 'link_ended')
+        self.assertIsNone(inside_rules.inside_refusal(rules.OPEN, None, now, 0), 'made without an end')
+        self.assertEqual(inside_rules.inside_refusal(rules.REVOKED, None, now, 0), 'link_revoked')
         self.assertEqual(inside_rules.inside_refusal(rules.ENDED, later, now), 'link_ended')
         self.assertEqual(inside_rules.inside_refusal(rules.REVOKED, later, now), 'link_revoked')
         self.assertEqual(inside_rules.inside_refusal(rules.LOCKED, later, now), 'link_ended')
@@ -665,6 +667,12 @@ class Scanned(Site):
             self.assertEqual(base.code_of(lambda: send_upload())[0], code, found)
         self.assertEqual((PUTS, link_rows()), ([], []))
 
+    def test_with_a_scanner_that_hangs_only_two_wait_for_it(self):
+        with mock.patch.object(inside, 'SCAN_WAIT', 0.01), inside.SCANNING, inside.SCANNING:
+            self.assertEqual(base.code_of(lambda: send_upload())[0], 'not_scanned')
+        self.assertEqual((self.scanned, PUTS), ([], []))
+        send_upload(tag='later')
+
 
 class BetweenPeople(Site):
     """A chat the business system is not in: the sender names the people, and only they open the file."""
@@ -677,39 +685,78 @@ class BetweenPeople(Site):
     def send(self, people=('pm.x',), user=SUP, **more):
         return send_upload(user, ROOM_ELSE, people=json.dumps(list(people)), **more)
 
+    def private(self, answer):
+        return json.loads(base.TABLES[rules.DOCTYPE][answer['link']]['chat_private'])
+
     def test_only_the_sender_and_the_people_named_open_it(self):
         answer = self.send()
-        row = base.TABLES[rules.DOCTYPE][answer['link']]
-        self.assertEqual(json.loads(row['chat_people']), sorted([SUP, PM]))
-        self.assertEqual((row['space_id'], row['project']), (COMPANY_SPACE, None))
-        self.assertRegex(row['path'], r'^Between people/2026-12/')
+        self.assertEqual((answer['file_name'], answer['room'], 'private' in answer), ('photo.jpg', ROOM_ELSE, False))
+        self.assertIn('photo.jpg', answer['message']['body'])
+        kept = self.private(answer)
+        self.assertEqual((kept['people'], kept['name'], kept['room']), (sorted([SUP, PM]), 'photo.jpg', ROOM_ELSE))
+        self.assertRegex(kept['path'], r'^Between people/2026-12/')
+        self.assertEqual(PUTS[0][:2], (COMPANY_SPACE, kept['path']))
         for user in (SUP, PM):
-            self.assertEqual(open_link(user, answer['link']).content, PHOTO)
+            response = open_link(user, answer['link'])
+            self.assertEqual((response.name, response.content), ('photo.jpg', PHOTO))
+        open_link(PM, answer['link'], preview=1)
         for user in (ACCOUNTS, OTHER_SUP, RAVI):
             for more in ({}, {'preview': 1}):
                 self.assertEqual(base.code_of(lambda: open_link(user, answer['link'], **more))[0], 'not_found', user)
 
+    def test_the_lists_say_neither_what_the_file_is_nor_who_may_open_it(self):
+        answer = self.send(tag='same')
+        open_link(PM, answer['link'])
+        row = {k: v for k, v in base.TABLES[rules.DOCTYPE][answer['link']].items() if k != 'chat_private'}
+        event = {k: v for k, v in next(iter(base.TABLES[rules.EVENT].values())).items() if k != 'opened_private'}
+        told = json.dumps([row, event, links.KEPT], default=str)
+        for secret in ('photo', PM, 'pm.x', ROOM_ELSE, 'Between people'):
+            self.assertNotIn(secret, told, secret)
+        self.assertEqual((event['address'], event['user_agent']), ('', ''))
+        base.as_user(links.ADMIN)
+        shown = api.record(link=answer['link'])
+        self.assertEqual((shown['link']['file_name'], [e['by'] for e in shown['events']]), ('File in a private chat', [None]))
+        base.as_user(SUP)
+        shown = api.record(link=answer['link'])
+        self.assertEqual((shown['link']['file_name'], [e['by'] for e in shown['events']]), ('photo.jpg', [PM]), 'its sender sees both')
+        self.assertEqual(api.mine()['links'][0]['file_name'], 'photo.jpg')
+        again = self.send(tag='same')
+        self.assertEqual((again['link'], again['file_name'], again['repeated']), (answer['link'], 'photo.jpg', True))
+        self.assertEqual(len(PUTS), 1)
+
     def test_a_few_people_and_a_file_that_is_already_in_drive(self):
         answer = send_link(SUP, ROOM_ELSE, people=['pm.x', 'accounts.a', 'pm.x', 'sup.a'])
-        self.assertEqual(json.loads(base.TABLES[rules.DOCTYPE][answer['link']]['chat_people']), sorted([SUP, PM, ACCOUNTS]))
+        self.assertEqual(self.private(answer)['people'], sorted([SUP, PM, ACCOUNTS]))
         self.assertEqual(open_link(ACCOUNTS, answer['link']).content, FILES[(SPACE, PLAN)])
 
-    def test_somebody_without_an_active_account_refuses_the_file_and_is_named(self):
+    def test_somebody_without_an_active_account_is_left_out_and_the_others_get_it(self):
         base.TABLES['User'][ACCOUNTS]['enabled'] = 0
-        for name in ('accounts.a', 'nobody.z', '../x'):
-            self.assertEqual(base.code_of(lambda: self.send(('pm.x', name)))[0], 'person_unknown', name)
-        self.assertEqual(link_rows(), [])
-        self.assertEqual(PUTS, [])
+        answer = self.send(('pm.x', 'accounts.a', 'nobody.z', '../x', ''))
+        self.assertEqual(self.private(answer)['people'], sorted([SUP, PM]))
+        self.assertEqual(base.code_of(lambda: open_link(ACCOUNTS, answer['link']))[0], 'not_found')
 
-    def test_nobody_named_is_refused_as_before(self):
-        for people in (None, '', '[]', '{}', 'pm.x', '[1]', '[""]', json.dumps(['sup.a']), json.dumps([f'a{n}.b' for n in range(51)])):
+    def test_alone_in_the_chat_or_nobody_left_only_the_sender_opens_it(self):
+        for people in ((), ('nobody.z',), ('sup.a',)):
+            answer = self.send(people)
+            self.assertEqual(self.private(answer)['people'], [SUP], people)
+            self.assertEqual(open_link(SUP, answer['link']).content, PHOTO)
+            self.assertEqual(base.code_of(lambda: open_link(PM, answer['link']))[0], 'not_found')
+
+    def test_an_app_that_names_nobody_at_all_is_refused_as_before(self):
+        for people in (None, '', '{}', 'pm.x', '[1]', json.dumps([f'a{n}.b' for n in range(501)])):
             self.assertEqual(base.code_of(lambda: send_upload(room=ROOM_ELSE, people=people))[0], 'room_unknown', people)
 
     def test_names_count_for_nothing_in_a_room_the_business_system_is_in(self):
         self.assertEqual(base.code_of(lambda: send_upload(ACCOUNTS, ROOM_SITE, people='["sup.a"]'))[0], 'not_a_member')
         answer = send_upload(people='["accounts.a"]')
-        self.assertIsNone(base.TABLES[rules.DOCTYPE][answer['link']]['chat_people'])
+        self.assertIsNone(base.TABLES[rules.DOCTYPE][answer['link']]['chat_private'])
         self.assertEqual(base.code_of(lambda: open_link(ACCOUNTS, answer['link']))[0], 'not_a_member')
+
+    def test_a_room_the_business_system_left_opens_nothing_until_it_is_back(self):
+        answer, room = send_upload(), ROOMS.pop(ROOM_SITE)
+        self.assertEqual(base.code_of(lambda: open_link(PM, answer['link']))[0], 'room_unknown')
+        ROOMS[ROOM_SITE] = room
+        self.assertEqual(open_link(PM, answer['link']).content, PHOTO)
 
 
 class Opening(Site):
@@ -827,6 +874,27 @@ class Opening(Site):
             open_link(PM, answer['link'], preview=1)
         self.assertEqual(base.code_of(lambda: open_link(PM, answer['link'], preview=1))[0], 'rate_limited')
         self.assertEqual(open_link(PM, answer['link']).content, PHOTO, 'a room full of pictures does not use up the openings')
+
+    def test_a_small_picture_is_shown_only_of_the_file_that_was_sent(self):
+        answer = send_upload()
+        path = base.TABLES[rules.DOCTYPE][answer['link']]['path']
+        FILES[(SPACE, path)] = PHOTO[:-1] + b'y'                  # as long as before
+        self.assertEqual(open_link(PM, answer['link'], preview=1)['code'], 'file_changed')
+        del FILES[(SPACE, path)]
+        self.assertEqual(open_link(PM, answer['link'], preview=1)['code'], 'file_gone')
+
+    def test_without_a_chosen_number_a_file_in_chat_has_no_end(self):
+        self.assertEqual(rules.SETTING['chat_link_days']['default'], 0)
+        links.set_settings(chat_link_days=0)
+        answer = send_upload()
+        self.assertEqual((answer['valid_until'], answer['valid_text'], len(answer['message']['body'].split('\n'))), ('', '', 2))
+        base.NOW[0] += timedelta(days=4000)
+        service.sweep()
+        self.assertEqual(open_link(PM, answer['link']).content, PHOTO)
+        base.as_user(SUP)
+        self.assertEqual(api.mine()['links'][0]['state'], 'open')
+        api.revoke(link=answer['link'], request_id=request_id('revoke'))
+        self.assertEqual(open_link(PM, answer['link'])['code'], 'link_revoked')
 
     def test_a_file_in_chat_opens_for_its_own_number_of_days(self):
         links.set_settings(chat_link_days=400, link_days=5)
@@ -1009,6 +1077,11 @@ class Wiring(unittest.TestCase):
         link, event, settings = fields('file_link'), fields('file_link_event'), fields('file_link_settings')
         for name in ('inside_only', 'chat_room', 'chat_room_name'):
             self.assertEqual(link[name].get('read_only'), 1, name)
+        for field in (link['chat_private'], event['opened_private']):
+            self.assertEqual((field.get('permlevel'), field.get('hidden'), field.get('read_only')), (1, 1, 1), 'no role reads it')
+        for name in ('file_link', 'file_link_event'):
+            record = json.loads((APP / 'file_links/doctype' / name / f'{name}.json').read_text(encoding='utf-8'))
+            self.assertFalse([p for p in record['permissions'] if p.get('permlevel')], name)
         self.assertIn('Chat', link['sent_through']['options'].split('\n'))
         self.assertEqual((event['opened_by']['options'], event['opened_by'].get('read_only')), ('User', 1))
         for spec in rules.SETTINGS:

@@ -14,14 +14,15 @@ const HELD = 'mxc://in-drive/';         // stands for "the file is in Drive" bet
 const PICTURES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 const LINK = /^[A-Za-z0-9-]{6,60}$/;
 const KEPT = 200;                       // previews kept while this page runs
-// Refusals whose sentence the person is shown. Not among them until their words are agreed: infected, not_scanned, person_unknown;
-// Element's own "failed to upload" window is shown for those.
+// Refusals whose sentence the person is shown. Not among them until their words are agreed: infected, not_scanned; Element's own
+// "failed to upload" window is shown for those.
 const AGREED = ['file_too_large', 'type_refused', 'file_empty', 'name_invalid'];
 const LATER = 'The file cannot be fetched now. Try again in a few minutes.';
+const SILENT = 130000;                  // the Desk gives up after 120 seconds without a word of the business system
 const TRIES = [2000, 5000, 15000];      // Drive looks at a new file for a moment before it hands it out
 export const FILE_STYLE = `
-.uf-file{display:inline-flex;align-items:center;gap:10px;max-width:min(420px,100%);padding:8px 12px;border:1px solid var(--cpd-color-border-interactive-secondary);border-radius:8px;background:var(--cpd-color-bg-canvas-default);color:var(--cpd-color-text-primary);font:var(--cpd-font-body-md-regular);text-align:left;cursor:pointer}
-.uf-file:hover{background:var(--cpd-color-bg-subtle-secondary)}.uf-file[disabled]{cursor:progress;opacity:.7}
+.uf-file{display:flex;align-items:center;gap:12px;width:min(478px,100%);padding:12px 16px;border:1px solid var(--cpd-color-border-interactive-secondary);border-radius:12px;background:var(--cpd-color-bg-subtle-secondary);color:var(--cpd-color-text-primary);font:var(--cpd-font-body-md-regular);text-align:left;cursor:pointer}
+.uf-file:hover{background:var(--cpd-color-bg-subtle-primary)}.uf-file[disabled]{cursor:progress;opacity:.7}
 .uf-file svg{flex:none;width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round}
 .uf-file b{display:block;font-weight:600;overflow-wrap:anywhere}.uf-file small{color:var(--cpd-color-text-secondary)}
 .uf-file-picture{display:block;padding:0;border:0;background:none;cursor:zoom-in}.uf-file-picture img{display:block;max-width:min(256px,100%);max-height:256px;border-radius:8px}
@@ -58,13 +59,16 @@ export function chatFiles({ client, send, say = show }) {
     const known = new Map();        // room -> the bot is in it
     const patched = new WeakSet();
 
-    function desk(call, data, { progress, signal } = {}) {
+    function desk(call, data, { progress, signal } = {}, limit = 0) {
         return new Promise((resolve, reject) => {
             const id = 'f' + (++number);
-            const stop = () => { asked.delete(id); send({ type: 'chat-file-stop', id }); reject(new Error('stopped')); };
+            let late = 0;
+            const heard = () => { clearTimeout(late); if (limit) late = setTimeout(() => { send({ type: 'chat-file-stop', id }); hear({ type: 'chat-file', id, code: '' }); }, limit); };
+            const stop = () => { clearTimeout(late); asked.delete(id); send({ type: 'chat-file-stop', id }); reject(new Error('stopped')); };
             if (signal && signal.aborted) { reject(new Error('stopped')); return; }
             if (signal) signal.addEventListener('abort', stop, { once: true });
-            asked.set(id, { progress, end: (answer) => { if (signal) signal.removeEventListener('abort', stop); resolve(answer); } });
+            asked.set(id, { progress, heard, end: (answer) => { clearTimeout(late); if (signal) signal.removeEventListener('abort', stop); resolve(answer); } });
+            heard();
             send({ type: 'chat-file', id, call, ...data });
         });
     }
@@ -78,7 +82,7 @@ export function chatFiles({ client, send, say = show }) {
         if (data.type !== 'chat-file') return false;
         const waiting = asked.get(data.id);
         if (!waiting) return true;
-        if (Number.isFinite(data.loaded)) { if (waiting.progress) waiting.progress({ loaded: data.loaded, total: data.total }); return true; }
+        if (Number.isFinite(data.loaded)) { waiting.heard(); if (waiting.progress) waiting.progress({ loaded: data.loaded, total: data.total }); return true; }
         asked.delete(data.id);
         waiting.end(data);
         return true;
@@ -105,11 +109,16 @@ export function chatFiles({ client, send, say = show }) {
         return JSON.stringify(ids.filter((id) => id !== cli.getUserId()).map((id) => id.slice(1).split(':')[0]));
     }
     /** The file to Drive: the message to post, or an error. A refusal with a sentence for the person carries it (`said`). */
-    async function keep(roomId, who, file, name, watch) {
+    async function keep(cli, roomId, who, file, name, watch, again = true) {
         const tooLarge = () => Object.assign(new Error('refused'), { said: `This file is larger than ${most} MB, the most that is sent in chat.` });
         if (most && file.size > most * 1048576) throw tooLarge();
-        const answer = await desk('send', { room: roomId, people: who, name, file, request: 'web-' + crypto.randomUUID() }, watch);
+        const answer = await desk('send', { room: roomId, people: who, name, file, request: 'web-' + crypto.randomUUID() }, watch, SILENT);
         if (answer.message && fileOf(answer.message)) return answer.message;
+        if (answer.code === 'room_unknown' && who === '' && again) {       // the business system has left the room
+            known.delete(roomId);
+            const now = await people(cli, roomId);
+            if (now) return keep(cli, roomId, now, file, name, watch, false);
+        }
         if (answer.code === 'file_too_large' && most) throw tooLarge();
         throw Object.assign(new Error('refused'), AGREED.includes(answer.code) && answer.said ? { said: answer.said } : {});
     }
@@ -121,7 +130,7 @@ export function chatFiles({ client, send, say = show }) {
             uploadContent: async (what, options = {}) => {
                 if (what !== file) return { content_uri: HELD + 'small' };
                 try {
-                    message = await keep(roomId, who, file, name, { progress: options.progressHandler, signal: options.abortController && options.abortController.signal });
+                    message = await keep(cli, roomId, who, file, name, { progress: options.progressHandler, signal: options.abortController && options.abortController.signal });
                 } catch (error) {
                     if (error.said) failed(error.said);
                     throw error;
@@ -130,7 +139,7 @@ export function chatFiles({ client, send, say = show }) {
                 if (type) remember(fileOf(message).link, URL.createObjectURL(file));     // the sender sees it at once
                 return { content_uri: HELD + 'file' };
             },
-            sendMessage: (room, thread, content) => cli.sendMessage(room, thread, joined(message, content)),
+            sendMessage: (room, thread, content) => (room === roomId ? cli.sendMessage(room, thread, joined(message, content)) : Promise.reject(new Error('another chat'))),
         };
         return new Proxy(cli, {
             get(target, key) {
@@ -173,16 +182,18 @@ export function chatFiles({ client, send, say = show }) {
             const voice = file instanceof Blob && !(file instanceof File) && /^audio\//.test(file.type);
             const roomId = voice && openRoom(cli), who = roomId ? await people(cli, roomId) : null;
             if (who === null) return upload.call(cli, file, options);
-            const message = await keep(roomId, who, file, /ogg/.test(file.type) ? 'Voice message.ogg' : 'Voice message', {});
+            const message = await keep(cli, roomId, who, file, /ogg/.test(file.type) ? 'Voice message.ogg' : 'Voice message', {});
             const place = HELD + fileOf(message).link;
-            held.set(place, message);
+            held.set(place, { message, roomId });
             return { content_uri: place };
         };
         cli.sendMessage = function sendMessage(roomId, thread, content) {
             const at = content === undefined ? thread : content;      // Element also calls it without a thread
-            const message = at && held.get(at.url);
-            if (!message) return post.apply(cli, arguments);
+            const kept = at && held.get(at.url);
+            if (!kept) return post.apply(cli, arguments);
             held.delete(at.url);
+            if (kept.roomId !== roomId) return Promise.reject(new Error('another chat'));     // who may open it was asked for that one
+            const { message } = kept;
             const sound = at['org.matrix.msc1767.audio'] || {};
             const next = { ...joined(message, at), [VOICE]: { duration: Number(sound.duration) || 0 } };
             return content === undefined ? post.call(cli, roomId, next) : post.call(cli, roomId, thread, next);
@@ -214,7 +225,7 @@ export function chatFiles({ client, send, say = show }) {
     async function fetchFile(link, small) {
         for (let n = 0; ; n++) {
             const answer = await desk('get', { link, small });
-            if (answer.file instanceof Blob) return answer.file;
+            if (answer.file instanceof Blob) return answer;
             if (answer.code !== 'drive_unavailable' || n >= TRIES.length) throw Object.assign(new Error('refused'), { said: answer.said || LATER });
             await new Promise((resolve) => setTimeout(resolve, TRIES[n]));
         }
@@ -230,7 +241,7 @@ export function chatFiles({ client, send, say = show }) {
         R.useEffect(() => {
             if (!picture || src) return undefined;
             let here = true;
-            fetchFile(file.link, true).then((blob) => {
+            fetchFile(file.link, true).then(({ file: blob }) => {
                 const address = previews.get(file.link) || URL.createObjectURL(blob);
                 if (!previews.has(file.link)) remember(file.link, address);
                 if (here) setSrc(address);
@@ -244,10 +255,10 @@ export function chatFiles({ client, send, say = show }) {
             setBusy(true);
             setProblem('');
             try {
-                const blob = await fetchFile(file.link, false);
+                const { file: blob, name } = await fetchFile(file.link, false);
                 if (file.voice) setSound(URL.createObjectURL(new Blob([blob], { type: /^audio\//.test(file.type) ? file.type : 'audio/ogg' })));
                 else if (picture) view(new Blob([blob], { type: file.type }), file.name);
-                else save(blob, file.name);
+                else save(blob, name || 'file');       // the business system's name for it: the message's is its sender's word
             } catch (error) {
                 setProblem(error.said || LATER);
             }

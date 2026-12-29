@@ -434,17 +434,18 @@ if(has.on)addEventListener('message',async e=>{const d=e.data;f=frames.get('chat
  if(!short(d.id,40)||!d.id)return;const from=e.source,key=d.id,answer=x=>from.postMessage(Object.assign({source:'cloud-desk',type:'chat-file',id:key},x),e.origin);
  if(d.type==='chat-file-stop'){running.get(key)?.abort();running.delete(key);return;}
  if(d.type!=='chat-file'||running.has(key))return;if(running.size>40){answer({code:'drive_unavailable'});return;}
- if(d.call==='send'&&d.file instanceof Blob&&short(d.room,300)&&short(d.name,1000)&&short(d.request,80)&&short(d.people,5000)){
+ if(d.call==='send'&&d.file instanceof Blob&&short(d.room,300)&&short(d.name,1000)&&short(d.request,80)&&short(d.people,60000)){
   const x=new XMLHttpRequest(),body=new FormData();running.set(key,x);body.append('file',d.file,'file');for(const[k,v]of[['room',d.room],['name',d.name],['request_id',d.request],['people',d.people]])if(v)body.append(k,v);
   x.open('POST',FILES+'chat_upload');x.setRequestHeader('X-Frappe-CSRF-Token',String(JSON.parse($('ph-tc-data').textContent).csrf||''));x.setRequestHeader('Accept','application/json');
-  x.upload.onprogress=p=>{if(p.lengthComputable&&running.has(key))answer({loaded:p.loaded,total:p.total});};
-  x.onloadend=()=>{if(!running.delete(key))return;let j=null;try{j=JSON.parse(x.responseText);}catch(_){}const m=j&&j.message;
+  let quiet;const word=()=>{clearTimeout(quiet);quiet=setTimeout(()=>x.abort(),120000);};word();
+  x.upload.onprogress=p=>{word();if(p.lengthComputable&&running.has(key))answer({loaded:p.loaded,total:p.total});};
+  x.onloadend=()=>{clearTimeout(quiet);if(!running.delete(key))return;let j=null;try{j=JSON.parse(x.responseText);}catch(_){}const m=j&&j.message;
    if(x.status===200&&m&&m.message&&typeof m.message==='object')answer({message:m.message});else answer(x.status===413?{code:'file_too_large'}:why(j));};
   x.send(body);return;}
- if(d.call==='get'&&short(d.link,60)&&/^[A-Za-z0-9-]+$/.test(d.link)){const stop=new AbortController();running.set(key,stop);
-  try{const r=await fetch(FILES+'chat_file?link='+d.link+(d.small===true?'&preview=1':''),{credentials:'same-origin',cache:'no-store',signal:stop.signal,headers:{Accept:'application/json, */*'}});
-   if(r.ok&&!/json/.test(r.headers.get('Content-Type')||'')){const file=await r.blob();if(running.has(key))answer({file});}else{const j=await r.json().catch(()=>null);if(running.has(key))answer(why(j));}}
-  catch(_){if(running.has(key))answer({code:'no_connection'});}running.delete(key);return;}
+ if(d.call==='get'&&short(d.link,60)&&/^[A-Za-z0-9-]+$/.test(d.link)){const stop=new AbortController(),quiet=setTimeout(()=>stop.abort(),120000);running.set(key,stop);
+  try{const r=await fetch(FILES+'chat_file?link='+d.link+(d.small===true?'&preview=1':''),{credentials:'same-origin',cache:'no-store',signal:stop.signal,headers:{Accept:'application/json, */*'}});clearTimeout(quiet);
+   if(r.ok&&!/json/.test(r.headers.get('Content-Type')||'')){const file=await r.blob();let name='';try{name=decodeURIComponent((r.headers.get('Content-Disposition')||'').split("filename*=UTF-8''")[1]||'');}catch(_){}if(running.has(key))answer({file,name});}else{const j=await r.json().catch(()=>null);if(running.has(key))answer(why(j));}}
+  catch(_){if(running.has(key))answer({code:'no_connection'});}clearTimeout(quiet);running.delete(key);return;}
  answer({code:'not_asked_right'});});}
 /* CHAT-FILES-END */
 /* P53: the one sign-out for every application. The Desk first asks each open application whether it holds

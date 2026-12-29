@@ -108,10 +108,24 @@ its text, address included. Where the feature is off, or somebody of another ser
 
 **Built: a chat the business system is not in,** such as a chat between two people. The app names the people of the chat (`people`), and
 only they and the sender open the file, by their accounts, wherever its message goes. The business system cannot check the names against the
-chat: who shares decides with whom, as with a mail. The file is kept in "Chat files" under `Between people/<year-month>/`. A person who joins
-later does not open older files; one who leaves still does. A name without an active account refuses the file (`person_unknown`).
+chat: who shares decides with whom, as with a mail. The file is kept in "Chat files" under `Between people/<year-month>/`. Somebody without an
+active account is left out; alone in a chat, or when nobody is left, only the sender opens it.
+**Not as agreed on 4 December 2026** ("only the people in the room open its files"): here somebody who joins later does not open older files,
+and somebody who leaves still does, because the business system cannot ask who is in the chat.
+What the file is and who may open it is content of a private chat: the lists of links and their records show an administrator only that somebody
+sent a file in a private chat, and when. The sender sees the name and who opened it.
+
+**The business system leaves a room it was in:** the files sent there open for nobody (`room_unknown`) until it is back. A file sent meanwhile
+goes to the people in the room by name, as above, and stays bound to them.
+
+**The end of a file in chat:** `chat_link_days`, 0 = no end, as today's files on the chat server. **Not as agreed on 4 December 2026** (30 days,
+as every link): no end is set before the owner chose the number. A number counts for files sent from then on.
+
+**When something is down:** a file is sent or it is not. Without a word for two minutes the sending ends and Element says that it failed; a
+voice message stays to be sent again. A repeat may leave the first copy in Drive, unused.
 
 **Built: the scan.** An uploaded file is checked for viruses before it is kept: infected (`infected`) or not checked (`not_scanned`) is refused.
+Two files at once are scanned in one server process, others wait 20 seconds; so a scanner that hangs (45 seconds each) does not hold every request.
 
 **Exceptions (built):**
 - A person who is not in the room (never joined, only invited, left, removed) neither sends into it nor opens its
@@ -297,7 +311,7 @@ calls (answered as `{ok: false, code, message}`): `not_available`, `rate_limited
 `mail_failed`, `file_changed`, `file_gone`, `file_too_large`, `drive_unavailable`. A project's space and files in
 chat, besides the signed-in ones: `room_invalid`, `room_unknown`, `not_a_member`, `no_chat_name`,
 `chat_unavailable`, `file_needed`, `file_empty`, `name_invalid`, `type_refused`, `infected`, `not_scanned`,
-`person_unknown`, `not_an_image`, `not_found`,
+`not_an_image`, `not_found`,
 `part_invalid` and `file_changed` (`fetch` in parts), `log_unavailable` (`fetch`: the Access Log could not be
 written; the app tries again); and
 `chat_file` answers `link_ended`, `link_revoked`, `file_changed`, `file_gone`, `file_too_large` and
@@ -325,7 +339,7 @@ records, besides those of the signed-in calls: `recipients_needed`, `too_many_re
 | `max_file_mb` | 100 | 1 to 2000 | admin |
 | `fetches_per_person_hour` | 120 | 10 to 2000 | admin |
 | `previews_per_person_hour` | 600 | 10 to 10000 | admin |
-| `chat_link_days` | 30 | 1 to 3650 | admin |
+| `chat_link_days` | 0 (no end) | 0 to 3650 | admin; the owner chooses it first |
 | `chat_files_per_person_day` | 200 | 1 to 5000 | admin |
 | `chat_upload_mb` | 25 | 1 to 500 | admin |
 | `part_file_mb` | 1000 | 1 to 10000 | admin |
@@ -363,7 +377,7 @@ Open: an upload through the business system is one request and cannot be resumed
 
 Open: Drive accepting the app's own sign-in token, and a person's own files with their quota, are set in the Drive stack and are not built (P74, P86).
 
-Open: how long a file in chat opens there: `chat_link_days`, 30 for now; the file stays in Drive (P181).
+Open: how long a file in chat opens there (`chat_link_days`); the file stays in Drive (P181).
 
 Open: the pinned oCIS offers no call we know of that locks one version of a file for a keeping period, so the sent version is not locked yet; until it is, a changed file is refused and the proof is the fingerprint (P182).
 

@@ -191,10 +191,9 @@
   {
    "fieldname": "chat_link_days",
    "fieldtype": "Int",
-   "label": "Days a file sent in chat opens there",
-   "default": "30",
-   "reqd": 1,
-   "description": "1 to 3650; default 30. The file itself stays in Drive."
+   "label": "Days a file sent in chat opens there (0: no end)",
+   "default": "0",
+   "description": "0 to 3650; default 0, no end. The file itself stays in Drive."
   },
   {
    "fieldname": "chat_files_per_person_day",

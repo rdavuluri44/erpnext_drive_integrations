@@ -149,7 +149,7 @@ of wrong codes are saved with it.
   room now: never joined, only invited, left or removed), `no_chat_name` (the account has no chat name),
   `chat_unavailable` (the chat server cannot be asked, or chat is not set up on the site), `file_needed` (no part
   `file`), `file_empty`, `name_invalid`, `type_refused` (an ending of `chat_refused_types`), `infected` (the scanner found a virus),
-  `not_scanned` (the scanner did not read it), `person_unknown` (somebody named in `people` has no active account), `not_an_image` (a
+  `not_scanned` (the scanner did not read it), `not_an_image` (a
   preview of something that is no picture), `not_found` (no such file sent in chat), `part_invalid` (`fetch` with a
   `start` that is no whole number inside the file, or without a `version`), `file_changed` (`fetch` in parts: the
   file changed since `version`), `log_unavailable` (`fetch`: the Access Log could not be written; nothing is handed
@@ -297,7 +297,7 @@ Settings (Desk, **File Link Settings**, admin; limits checked on save; every cha
 | `max_file_mb` | 100 | 1 to 2000 | the largest file a link hands over, in MB (also `fetch` and `chat_file`) |
 | `fetches_per_person_hour` | 120 | 10 to 2000 | files one signed-in person opens through the business system in an hour (`fetch` whole or the opening of a file in parts, `chat_file`) |
 | `previews_per_person_hour` | 600 | 10 to 10000 | small pictures of chat files one person is shown in an hour (`chat_file` with `preview`; counted apart from `fetches_per_person_hour`) |
-| `chat_link_days` | 30 | 1 to 3650 | days a file sent in chat opens there; the file stays in Drive |
+| `chat_link_days` | 0 | 0 to 3650 | days a file sent in chat opens there, 0: no end; the file stays in Drive |
 | `chat_files_per_person_day` | 200 | 1 to 5000 | files one person sends into chat in a day (`chat_link`, `chat_upload`) |
 | `chat_upload_mb` | 25 | 1 to 500 | the largest file uploaded into chat through the business system, in MB. Above 25 the site's own `max_file_size` and the proxy's request size must allow it too |
 | `part_file_mb` | 1000 | 1 to 10000 | the largest file the phone app fetches in parts, in MB (`fetch` with `start`) |

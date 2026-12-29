@@ -13,6 +13,7 @@ import frappe
 from frappe.utils import get_datetime
 
 REAL = ('ends_utc', 'code_ends_utc')
+LATER = (*REAL, 'chat_private', 'opened_private')      # columns that came after the first version
 
 
 def utc_now():
@@ -64,4 +65,4 @@ def migrated(doctype):
 
 def fields(doctype, names):
     """What may be read of a row now."""
-    return names if migrated(doctype) else [name for name in names if name not in REAL]
+    return [name for name in names if name not in LATER or frappe.db.has_column(doctype, name)]

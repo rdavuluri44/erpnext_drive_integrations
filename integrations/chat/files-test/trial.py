@@ -41,8 +41,10 @@ RAVI = '@ravi.p:' + S
 ROOMS = {'site': room('Site', [member(ME, 'Asha'), member(BOT, 'ERP'), member(RAVI, 'Ravi')],
                       [ev('m.room.message', {'msgtype': 'm.text', 'body': 'Hello'}), ev('m.room.message', message('FL-DOC1', 'plan.pdf', 2048, 'application/pdf'), sender=RAVI),
                        ev('m.room.message', message('FL-PIC1', 'gate.png', 900, 'image/png'), sender=RAVI),
+                       ev('m.room.message', message('FL-NAME', 'invoice.exe', 7, 'text/plain'), sender=RAVI),
                        ev('m.room.message', message('FL-GONE', 'old.pdf', 5, 'application/pdf'), sender=RAVI)]),
          'two': room('Ravi', [member(ME, 'Asha'), member(RAVI, 'Ravi')], [ev('m.room.message', {'msgtype': 'm.text', 'body': 'Hi'}, sender=RAVI)]),
+         'alone': room('Alone', [member(ME, 'Asha')], [ev('m.room.message', {'msgtype': 'm.text', 'body': 'Note'}, sender=ME)]),
          'far': room('Far', [member(ME, 'Asha'), member('@eva:else.test', 'Eva')], [ev('m.room.message', {'msgtype': 'm.text', 'body': 'Hi'})])}
 FIRST = {'next_batch': 's1', 'rooms': {'join': {rid(k): v for k, v in ROOMS.items()}}, 'account_data': {'events': [{'type': 'm.push_rules', 'content': {'global': {}}}]},
          'device_one_time_keys_count': {'signed_curve25519': 50}, 'device_unused_fallback_key_types': ['signed_curve25519'], 'device_lists': {'changed': [], 'left': []}, 'to_device': {'events': []}, 'presence': {'events': []}}
@@ -135,13 +137,16 @@ addEventListener('message',e=>{const d=e.data;if(!d||d.source!=='cloud-session')
  const back=x=>say(Object.assign({type:'chat-file',id:d.id},x));
  if(d.call==='send'){asked.push({call:'send',room:d.room,people:d.people,name:d.name,size:d.file.size,kind:d.file.type,request:d.request});
   back({loaded:1,total:4});
-  if(/slow/.test(d.name))return;
+  if(/slow|silent/.test(d.name))return;
+  if(/erp down/.test(d.name)||window.down)return back({code:'',said:''});
+  if(/drive down/.test(d.name))return back({code:'drive_unavailable',said:'Drive cannot be reached now. Try again in a few minutes.'});
+  if(window.left&&!d.people){window.left=0;return back({code:'room_unknown',said:'x'});}
   if(/virus/.test(d.name))return back({code:'infected',said:'Not agreed yet.'});
   if(/refused/.test(d.name))return back({code:'type_refused',said:'Files of this type are not sent in chat.'});
   return setTimeout(()=>back({message:link('FL-NEW'+(++n),d)}),50);}
  asked.push({call:'get',link:d.link,small:d.small});
  if(d.link==='FL-GONE')return back({code:'file_gone',said:'The file is no longer in Drive.'});
- back({file:new Blob([PIC],{type:d.small?'image/png':'application/octet-stream'})});});
+ back({file:new Blob([PIC],{type:d.small?'image/png':'application/octet-stream'}),name:{'FL-DOC1':'plan.pdf','FL-NAME':'invoice.txt'}[d.link]||'x'});});
 </script><iframe id=f allow="microphone" style="border:0;width:1200px;height:700px" src="http://localhost:%d/#/room/%s"></iframe>""" % (base64.b64encode(PNG).decode(), WEB, WEB, rid('site'))
 
 
@@ -188,12 +193,14 @@ with sync_playwright() as pw:
 
     # What the others sent.
     cards = lambda: frame().locator('.uf-file-message')
-    check('the messages with a file are drawn as cards', wait(lambda: cards().count() == 3), cards().count())
+    check('the messages with a file are drawn as cards', wait(lambda: cards().count() == 4), cards().count())
     check('name and size, no address', 'plan.pdf' in words() and '2 KB' in words() and 'erp.test' not in words(), words()[-300:])
     check('a picture shows its small picture by itself', wait(lambda: frame().locator('.uf-file-picture img').count() == 1), asked('get'))
     check('and only pictures were asked for', asked('get') == [{'call': 'get', 'link': 'FL-PIC1', 'small': True}], asked('get'))
     with page.expect_download(timeout=8000) as saved: frame().locator('[data-file="FL-DOC1"] button').click()
     check('a document is saved under its name', saved.value.suggested_filename == 'plan.pdf', saved.value.suggested_filename)
+    with page.expect_download(timeout=8000) as saved: frame().locator('[data-file="FL-NAME"] button').click()
+    check('under the ERP\'s name for it, not the message\'s', saved.value.suggested_filename == 'invoice.txt', saved.value.suggested_filename)
     frame().locator('[data-file="FL-PIC1"] button').click()
     check('a picture opens large', wait(lambda: frame().locator('.uf-file-view img').is_visible())); shot('picture')
     frame().locator('.uf-file-view').click(); check('and closes with a click', wait(lambda: frame().locator('.uf-file-view').count() == 0))
@@ -227,6 +234,11 @@ with sync_playwright() as pw:
     check('a refused type: the ERP\'s sentence', wait(lambda: 'Files of this type' in frame().locator('.uf-file-say').inner_text())); frame().locator('.uf-file-say button').click()
     choose('virus.txt', 'text/plain', b'x'); confirm()
     check('a refusal without an agreed sentence: Element\'s own window', wait(lambda: 'virus.txt' in dialog()) and 'Not agreed' not in dialog(), dialog()); shot('failed'); closed()
+    for down in ('erp down.txt', 'drive down.txt'):
+        choose(down, 'text/plain', b'x'); confirm()
+        check(down + ': Element\'s own window', wait(lambda: down in dialog()) and not frame().locator('.mx_UploadBar').is_visible(), dialog()); closed()
+    choose('silent.txt', 'text/plain', b'x'); confirm(); began = time.time()
+    check('no answer at all: it ends by itself', wait(lambda: 'silent.txt' in dialog(), 150) and time.time() - began > 100 and len(page.evaluate('stops')) == 2, (time.time() - began, dialog())); closed()
     check('none of them was sent', len(sent) == 4, sent[4:])
 
     # A reply keeps its relation.
@@ -239,11 +251,20 @@ with sync_playwright() as pw:
     check('the message\'s menu', wait(lambda: frame().locator('.mx_MessageContextMenu').is_visible()))
     check('has no "View source" on a file', wait(lambda: not frame().locator('.mx_MessageContextMenu [aria-label="View source"]').is_visible()), ''); closed()
 
+    # The business system has left this room: the file goes to the people in it.
+    gone = ev('m.room.member', {'membership': 'leave'}, BOT)
+    ROOMS['site']['state']['events'] = [gone if e.get('state_key') == BOT else e for e in ROOMS['site']['state']['events']]
+    with wake: pushes.append((rid('site'), gone)); wake.notify_all()
+    page.wait_for_timeout(1000); page.evaluate('window.left=1'); choose('left.txt', 'text/plain', b'x'); confirm()
+    check('a room the ERP has left: its people are named', wait(lambda: len(sent) == 6) and [a['people'] for a in asked('send')[-2:]] == ['', '["ravi.p"]'], asked('send')[-2:])
+
     # Chats without the business system.
     go('two'); choose('for ravi.txt', 'text/plain', b'x'); confirm()
-    check('a chat of two names the other one', wait(lambda: len(sent) == 6) and asked('send')[-1]['people'] == '["ravi.p"]' and sent[5][0] == rid('two'), (asked('send')[-1:], sent[5:]))
+    check('a chat of two names the other one', wait(lambda: len(sent) == 7) and asked('send')[-1]['people'] == '["ravi.p"]' and sent[6][0] == rid('two'), (asked('send')[-1:], sent[6:]))
+    go('alone'); choose('mine.txt', 'text/plain', b'x'); confirm()
+    check('alone in a chat: nobody is named', wait(lambda: len(sent) == 8) and asked('send')[-1]['people'] == '[]', asked('send')[-1:])
     go('far'); before = len(uploads); choose('far.txt', 'text/plain', b'x'); confirm()
-    check('with somebody of another server: as before', wait(lambda: len(uploads) == before + 1 and len(sent) == 7) and sent[6][1]['msgtype'] == 'm.file', sent[6:])
+    check('with somebody of another server: as before', wait(lambda: len(uploads) == before + 1 and len(sent) == 9) and sent[8][1]['msgtype'] == 'm.file', sent[8:])
 
     # A voice message.
     go('site'); page.keyboard.press('Escape')
@@ -251,12 +272,18 @@ with sync_playwright() as pw:
     if not record.first.is_visible():
         frame().locator('.mx_MessageComposer_buttonMenu, [aria-label="More options"]').last.click(timeout=8000); page.wait_for_timeout(300)
     record.first.click(timeout=8000); page.wait_for_timeout(2500); shot('voice')
-    frame().locator('.mx_MessageComposer_sendMessage, [aria-label="Send voice message"]').first.click(timeout=8000)
-    good = wait(lambda: len(sent) == 8, 20)
-    check('a voice message goes to Drive', good and sent[7][1].get('com.unformat.voice', {}).get('duration', 0) > 500 and 'url' not in sent[7][1] and asked('send')[-1]['name'].startswith('Voice message'), (sent[7:], asked('send')[-1:], logs[-8:]))
+    post = frame().locator('.mx_MessageComposer_sendMessage, [aria-label="Send voice message"]').first
+    page.evaluate('window.down=1'); tries = len(asked('send')); post.click(timeout=8000); wait(lambda: len(asked('send')) > tries); page.wait_for_timeout(800); shot('voice-failed')
+    check('a voice message that failed is still there', len(sent) == 9 and frame().locator('.mx_VoiceMessagePrimaryContainer, .mx_VoiceRecordComposerTile_delete').first.is_visible())
+    page.evaluate('window.down=0'); post.click(timeout=8000)
+    good = wait(lambda: len(sent) == 10, 20)
+    check('a voice message goes to Drive', good and sent[9][1].get('com.unformat.voice', {}).get('duration', 0) > 500 and 'url' not in sent[9][1] and asked('send')[-1]['name'].startswith('Voice message'), (sent[9:], asked('send')[-1:], logs[-8:]))
     if good:
-        frame().locator('[data-file="%s"] button' % sent[7][1]['com.unformat.file_link']['link']).click()
+        frame().locator('[data-file="%s"] button' % sent[9][1]['com.unformat.file_link']['link']).click()
         check('and is heard here', wait(lambda: frame().locator('.uf-file-message audio').count() == 1))
+    other = frame().evaluate("""async room=>{const c=window.mxMatrixClientPeg.get(),up=await c.uploadContent(new Blob(['x'],{type:'audio/ogg'}));
+      try{await c.sendMessage(room,{msgtype:'m.audio',body:'x',url:up.content_uri});return 'sent';}catch(e){return e.message;}}""", rid('two'))
+    check('a voice message for another chat is not posted', other == 'another chat' and len(sent) == 10, (other, sent[10:]))
     check('the chat server got only the two files of before', len(uploads) == 2, uploads)
     check('no address anywhere on the page', 'erp.test' not in frame().evaluate('document.body.innerText'))
     check('no error of a page', not errors, errors[:5])

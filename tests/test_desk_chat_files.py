@@ -26,12 +26,14 @@ class InABrowser(shared.Browser):
         def upload(route):
             self.uploads.append((dict(route.request.headers), route.request.post_data_buffer or b''))
             if self.says is None:
+                page.waiting.discard(route.request)
                 return self.held.append(route)
             return route.fulfill(status=self.says[0], content_type='application/json', body=json.dumps(self.says[1]))
 
         def get(route):
             self.gets.append(route.request.url.split('?')[1])
-            return route.abort() if self.file is None else route.fulfill(status=self.file[0], content_type=self.file[1], body=self.file[2])
+            return route.abort() if self.file is None else route.fulfill(status=self.file[0], content_type=self.file[1], body=self.file[2],
+                                                                                   headers={'Content-Disposition': "attachment; filename*=UTF-8''plan%20%26%20x.pdf"})
         page.route('**' + API + 'chat_upload', upload)
         page.route('**' + API + 'chat_file?*', get)
         for host in ('chat', 'mail'):
@@ -89,9 +91,18 @@ class InABrowser(shared.Browser):
         self.says = (200, {'message': {'message': {'body': 'second'}}})
         self.assertEqual([d['message']['body'] for d in self.ask(page)], ['second'], 'the number is free again')
 
+    def test_an_upload_without_any_answer_ends_after_two_minutes(self):
+        page = self.open()
+        self.says = None
+        self.assertEqual(self.ask(page), [])
+        page.waiting.clear()
+        page.clock.run_for(121000)
+        page.wait_for_timeout(300)
+        self.assertEqual([d['code'] for d in self.frame(page, 'chat').evaluate('GOT')], [''])
+
     def test_a_file_is_brought_back_whole_or_small(self):
         page = self.open()
-        self.assertEqual([d['file'] for d in self.ask(page, call='get', link='FL-1', small=False)], [['application/octet-stream', 'four']])
+        self.assertEqual([(d['file'], d['name']) for d in self.ask(page, call='get', link='FL-1', small=False)], [(['application/octet-stream', 'four'], 'plan & x.pdf')])
         self.file = (200, 'image/png', b'p')
         self.assertEqual([d['file'] for d in self.ask(page, call='get', link='FL-1', small=True)], [['image/png', 'p']])
         self.assertEqual(self.gets, ['link=FL-1', 'link=FL-1&preview=1'])

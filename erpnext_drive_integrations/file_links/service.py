@@ -32,6 +32,7 @@ encryption key.
 
 A file sent in chat, and a project's Drive space in the app, are in `inside.py` (signed-in people only).
 """
+import json
 import secrets
 import tempfile
 from datetime import timedelta
@@ -52,7 +53,7 @@ LINK_FIELDS = ['name', 'state', 'made_by', 'for_whom', 'contact', 'recipient_ema
                'reference_name', 'sent_through', 'project',
                'path', 'file_name', 'size', 'sha256', 'made_at', 'expires_at', 'ends_utc', 'days', 'downloads_allowed',
                'downloads_used', 'needs_code', 'always_latest', 'last_download_at', 'revoked_by', 'revoked_at',
-               'inside_only', 'chat_room', 'chat_room_name']
+               'inside_only', 'chat_room', 'chat_room_name', 'chat_private']
 
 
 def feature_on():
@@ -239,6 +240,12 @@ def _shown(row, now):
             'room': row.get('chat_room') or None, 'room_name': row.get('chat_room_name') or None}
 
 
+def _full(row, user):
+    """A file of a chat between people has its name only for the person who sent it; the lists keep it out."""
+    kept = row.get('chat_private') if row.get('made_by') == user else None
+    return {**{k: row.get(k) for k in LINK_FIELDS}, 'file_name': json.loads(kept)['name']} if kept else row
+
+
 def with_address(answer):
     """A link's answer with its address, for the person who made it and only while it is open (so a kept answer
     or a list read by someone else never holds the secret). An inside link (a file sent in chat, `inside.py`) has
@@ -264,7 +271,7 @@ def mine(start=0):
     rows = frappe.get_all(DOCTYPE, filters={'made_by': user}, fields=times.fields(DOCTYPE, LINK_FIELDS))
     rows = sorted(rows, key=lambda row: (get_datetime(row['made_at']), row['name']), reverse=True)
     start = max(int(start or 0), 0) if str(start or '0').isdigit() else 0
-    return {'links': [with_address(_shown(row, now)) for row in rows[start:start + rules.PAGE]],
+    return {'links': [with_address(_shown(_full(row, user), now)) for row in rows[start:start + rules.PAGE]],
             'more': len(rows) > start + rules.PAGE}
 
 
@@ -296,16 +303,17 @@ def record(link=None, start=0):
     require_feature()
     user = crash.require_user()
     row = _own_link(link, user)
+    mine = row.get('made_by') == user
     events = frappe.get_all(EVENT, filters={'link': link},
-                            fields=['name', 'kind', 'at', 'address', 'user_agent', 'code', 'outcome', 'sha256', 'size',
-                                    'opened_by'])
+                            fields=times.fields(EVENT, ['name', 'kind', 'at', 'address', 'user_agent', 'code', 'outcome', 'sha256',
+                                                        'size', 'opened_by', 'opened_private']))
     events = sorted(events, key=lambda e: (get_datetime(e['at']), e['name']))
     start = max(int(start or 0), 0) if str(start or '0').isdigit() else 0
-    return {'link': _shown({k: row.get(k) for k in LINK_FIELDS}, times.utc_now()),
+    return {'link': _shown({k: _full(row, user).get(k) for k in LINK_FIELDS}, times.utc_now()),
             'events': [{'kind': e['kind'], 'at': str(e['at']), 'address': e.get('address') or '',
                         'user_agent': e.get('user_agent') or '', 'code': e.get('code') or rules.CODE_NONE,
                         'outcome': e.get('outcome') or 'ok', 'sha256': e.get('sha256') or '',
-                        'size': int(e.get('size') or 0), 'by': e.get('opened_by') or None}
+                        'size': int(e.get('size') or 0), 'by': e.get('opened_by') or (mine and e.get('opened_private')) or None}
                        for e in events[start:start + 200]],
             'more': len(events) > start + 200}
 
@@ -323,13 +331,14 @@ def _visitor():
             rules.user_agent(header('User-Agent') if header else ''))
 
 
-def _event(link, kind, outcome='ok', code=rules.CODE_NONE, sha256=None, size=None, opened_by=None):
+def _event(link, kind, outcome='ok', code=rules.CODE_NONE, sha256=None, size=None, opened_by=None, private=False):
     """One row of the download record. Nothing changes it afterwards. `opened_by` is the signed-in person, for an
-    inside link (a visitor of the link page has no name)."""
-    address, agent = _visitor()
+    inside link (a visitor of the link page has no name). `private`: a chat between people; who opened it is then shown to the
+    sender only, and the row says nothing else that tells it."""
+    address, agent = ('', '') if private else _visitor()
     _insert(frappe.get_doc({'doctype': EVENT, 'link': link, 'kind': kind, 'at': now_datetime(), 'address': address,
                             'user_agent': agent, 'code': code, 'outcome': outcome, 'sha256': sha256, 'size': size,
-                            'opened_by': opened_by}))
+                            'opened_by': None if private else opened_by, 'opened_private': opened_by if private else None}))
 
 
 def _find(token):
@@ -496,8 +505,10 @@ def sweep():
     if not feature_on():
         return 0
     now, done, migrated = times.utc_now(), 0, times.migrated(DOCTYPE)
-    for row in frappe.get_all(DOCTYPE, filters={'state': rules.OPEN}, fields=times.fields(DOCTYPE, ['name', 'expires_at', 'ends_utc'])):
+    for row in frappe.get_all(DOCTYPE, filters={'state': rules.OPEN}, fields=times.fields(DOCTYPE, ['name', 'expires_at', 'ends_utc', 'days'])):
         ends = times.ends(row)
+        if not ends and row.get('days') == 0:
+            continue        # a file in chat, made without an end
         if ends and ends >= now:
             if migrated and (not row.get('ends_utc') or get_datetime(row['expires_at']) != times.site(ends)):
                 frappe.db.set_value(DOCTYPE, row['name'], {'ends_utc': ends, 'expires_at': times.site(ends)}, update_modified=False)
