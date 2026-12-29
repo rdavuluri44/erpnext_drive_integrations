@@ -45,6 +45,8 @@ The Attendance keeps who entered it and the reason; the row keeps when it was li
 - **"Another HR person enters this":** it is your own day, or you marked that worker. Ask another HR person.
 - **"Nobody else in HR can enter this":** the owner or an administrator gives another person an HR role at this site, or names an HR Head.
 - **"Payroll is done":** the day is paid. The owner decides.
+- **Every entry of an HR person is refused** ("You are not allowed to do this."): their account may only open their own employee record. An administrator takes that
+  User Permission off ([HR writes](../guides/hr-writes.md), setup checklist 3).
 - **"This day waits for a decision first.":** see step 5.
 - **"This changed meanwhile. Read it again.":** press Refresh and look at the row again.
 - **Your entry was wrong:** press **Change** and enter it again with the new reason, until payroll is done.

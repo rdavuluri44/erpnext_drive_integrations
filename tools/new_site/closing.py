@@ -80,6 +80,10 @@ department = frappe.get_all("Department", filters={"company": company, "is_group
 common = dict(company=company, gender="Female", department=department, date_of_birth="1990-01-02", date_of_joining="2021-01-01", status="Active")
 shift = lambda name, start, end: make(doctype="Shift Type", name=name, start_time=start, end_time=end, enable_auto_attendance=0).name
 early, late, night = shift("Closing day", "08:00:00", "16:00:00"), shift("Closing evening", "16:00:00", "23:00:00"), shift("Closing night", "22:00:00", "06:00:00")
+staff = {}   # a member of a site has an employee record
+for name, user in (("takenoff", OFF), ("puton", ON)):
+    staff[name] = make(doctype="Employee", first_name="Closing " + name, user_id=user, **common).name
+    frappe.db.set_value("Employee", staff[name], "creation", "2021-01-01 00:00:00", update_modified=False)
 def site(name, second, members):
     project = make(doctype="Project", project_name=name, company=company, status="Open").name
     doc = make(doctype="Field Site", site_name=name, company=company, project=project, day_shift=early, night_shift=second, enabled=1, maximum_accuracy_m=200, approval_required=1,
@@ -107,9 +111,7 @@ w["new"] = worker("new", a, date_of_joining=NEXT)
 w["staff"] = make(doctype="Employee", first_name="Closing nobody", user_id=NOBODY, **common).name
 w["hra"] = make(doctype="Employee", first_name="Closing HR", user_id=HRA, create_user_permission=0, **common).name
 # After that day's shift began: one is taken off the member list, one is put on it.
-for name, user in (("takenoff", OFF), ("puton", ON)):
-    w[name] = make(doctype="Employee", first_name="Closing " + name, user_id=user, **common).name
-    frappe.db.set_value("Employee", w[name], "creation", "2021-01-01 00:00:00", update_modified=False)
+w.update(staff)
 members = frappe.get_doc("Field Site", a)
 members.set("members", [row for row in members.members if row.user != OFF])
 members.append("members", dict(user=ON, team_role="Staff", enabled=1))
@@ -253,6 +255,9 @@ class Trial:
         self.refused('a kind of leave with Present', lambda: self.enter(HRA, 'missing', leave_type='Leave Without Pay'), 'only with On Leave')
         self.refused('On Leave without its kind', lambda: self.enter(HRA, 'missing', status='On Leave'), 'kind of leave')
         self.refused('an old revision', lambda: self.enter(HRA, 'missing', revision='7'), 'changed meanwhile')
+        self.run('make(doctype="User Permission", user=HRA, allow="Employee", **{"for_value": W["hra"]}, apply_to_all_doctypes=1); out(1)')
+        self.refused('an HR person whose account opens only their own record', lambda: self.enter(HRA, 'missing'), 'not allowed', 'may not')
+        self.run('frappe.delete_doc("User Permission", frappe.db.get_value("User Permission", {"user": HRA, "allow": "Employee"}), ignore_permissions=True); out(1)')
         doc = {'doctype': 'Attendance', 'employee': self.made['workers']['missing'], 'attendance_date': self.day, 'status': 'Present', 'company': None}
         self.refused('HR beside the list, by the form\'s way', lambda: self.at['computer'][HRA].call('frappe.client.insert', doc=json.dumps(doc)))
         self.check('so nothing was made', self.attendance('missing') == [])
