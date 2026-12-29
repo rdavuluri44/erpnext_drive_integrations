@@ -442,7 +442,9 @@ const chrome = {
   runtime: {connectNative: () => ({onMessage: {addListener: (f) => { native = f; }}, onDisconnect: {addListener: () => {}},
                                    postMessage: (m) => posted.push(m)}),
             onMessage: {addListener: (f) => { runtime = f; }}, getURL: (x) => x, id: 'x', lastError: undefined},
-  tabs: {query: (q, cb) => cb([{id: 1}, {id: 2}]), sendMessage: (id, m) => told.push([id, m.type, m.show]), update: () => {},
+  tabs: {query: (q, cb) => cb([{id: 1}, {id: 2}]), sendMessage: (id, m) => {
+           // the keys' own start-up messages (every tab's ctrl-words-armed, the Desk's desk-hello-again) are not the notice
+           if (!['ctrl-words-armed', 'desk-hello-again'].includes(m.type)) told.push([id, m.type, m.show]); }, update: () => {},
          onCreated: {addListener: () => {}}, onUpdated: {addListener: () => {}}, onRemoved: {addListener: () => {}}},
   webNavigation: {onErrorOccurred: {addListener: () => {}}, onCommitted: {addListener: () => {}}}, webRequest: {onCompleted: {addListener: () => {}}},
   windows: {onCreated: {addListener: () => {}}},
