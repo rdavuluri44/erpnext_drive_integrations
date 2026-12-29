@@ -62,7 +62,10 @@
   "waiting_source",
   "waiting_told",
   "virus_told",
-  "unseen"
+  "unseen",
+  "archived",
+  "archive_missing",
+  "archive_checked_at"
  ],
  "fields": [
   {
@@ -369,6 +372,26 @@
    "read_only": 1,
    "hidden": 1,
    "no_copy": 1
+  },
+  {
+   "fieldname": "archived",
+   "fieldtype": "Check",
+   "label": "The mail is in the archive with its files",
+   "read_only": 1,
+   "default": "0"
+  },
+  {
+   "fieldname": "archive_missing",
+   "fieldtype": "Check",
+   "label": "The mail is missing in the archive",
+   "read_only": 1,
+   "default": "0"
+  },
+  {
+   "fieldname": "archive_checked_at",
+   "fieldtype": "Datetime",
+   "label": "Archive last checked",
+   "read_only": 1
   }
  ]
 }

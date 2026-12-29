@@ -9,6 +9,7 @@ import hashlib
 import sys
 import time
 import unittest
+from datetime import timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -92,12 +93,17 @@ class WhoOpens(erp.Case):
         del self.boxes.accounts[PRIYA]
         self.boxes.changed()
         self.assertEqual((self.who(link), self.who(sent_on)), ([], [RAVI]), 'locked, and open for who has it another way')
-        kept_files.forget_old(365)
+        for row in base.TABLES[asks.DOCTYPE].values():
+            row['archived'] = 1
+        born = base.NOW[0]
+        kept_files.forget_old(365, born + timedelta(days=364))
         self.assertEqual(len(self.kept()), 2, 'nothing is deleted before its time')
         self.boxes.add(PRIYA, days=1)
         self.assertEqual((self.who(link), self.who(sent_on)), ([], [RAVI]), 'a new person with the old address')
         self.share(link, PRIYA, PRIYA)
         self.assertEqual(self.who(link), [])
+        kept_files.forget_old(365, base.NOW[0] + timedelta(days=366))
+        self.assertEqual(self.kept(), [], 'and all of it goes when the time is over')
 
     def test_also_when_the_address_was_given_again_before_it_was_looked_up(self):
         self.away(True)

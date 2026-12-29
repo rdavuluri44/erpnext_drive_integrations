@@ -27,7 +27,7 @@ import test_file_requests as requests  # noqa: E402  (as a module, so its tests 
 
 import mail_filter  # noqa: E402
 from erpnext_drive_integrations.custom_hr import mail_reach  # noqa: E402
-from erpnext_drive_integrations.file_links import (file_requests, intake, kept_files, mail_arrivals, mail_boxes, mail_calls,  # noqa: E402
+from erpnext_drive_integrations.file_links import (file_requests, intake, kept_files, mail_archive, mail_arrivals, mail_boxes, mail_calls,  # noqa: E402
                                                    mail_queued, request_rules as asks, rules)
 
 base, fake = requests.base, requests.fake
@@ -87,7 +87,7 @@ class Http:
 
     def call(self, method, body, signature=None):
         module, name = method.split('.')[-2:]
-        run = getattr({'mail_arrivals': mail_arrivals, 'mail_queued': mail_queued}[module], name)
+        run = getattr({'mail_arrivals': mail_arrivals, 'mail_queued': mail_queued, 'mail_archive': mail_archive}[module], name)
         signature = signature or base64.b64encode(hmac.new(self.key.encode(), body, hashlib.sha256).digest()).decode()
         fake.local.request_ip = self.address
         fake.local.response = {}
@@ -237,6 +237,7 @@ class Arrivals(Case):
 
     def test_a_file_stays_as_long_as_the_last_mail_with_its_link(self):
         _, (link,) = self.arrive()
+        next(iter(base.TABLES[asks.DOCTYPE].values()))['archived'] = 1
         start = base.NOW[0]
         self.addCleanup(base.NOW.__setitem__, 0, start)
         base.NOW[0] = start + timedelta(days=300)

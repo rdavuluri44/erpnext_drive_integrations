@@ -3854,7 +3854,7 @@ Made against: commit `c843a4a` (1.22.1, re-applied 2 December 2026, P163), `inte
   `queue.authenticated-message-queued` and `milter.*`; unaccepted reports being repeated; the mail server showing a filter no
   mail when the filter's first answer says so (milter protocol flags, `crates/smtp/src/inbound/milter/client.rs`); an account's id
   being given once only and staying through a new name, `createdAt` being set by the server, and `x:Account/get`, `x:MailingList/get`
-  and `x:Domain/get` answering `aliases`, `memberGroupIds`, `recipients` and `catchAllAddress` (who may open a received file).
+  and `x:Domain/get` answering `aliases`, `Email/query` finding a mail by its header Message-ID (`archive_check.py` looks among the mails of that time too), `memberGroupIds`, `recipients` and `catchAllAddress` (who may open a received file).
 - **Upgrade:** **re-check** on the test site: `mail_files.py status`, one mail from outside with two files, compared
   with its archive copy byte for byte, one mail with links that leaves, and one mail while the filter is stopped.
 - **Tests:** `tests/test_mail_files_filter.py`, `tests/test_mail_files_setup.py`, `tests/test_mail_files_boxes.py` (fake server).

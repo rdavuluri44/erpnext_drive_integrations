@@ -1068,7 +1068,8 @@ class Sender(Case):
         def upsert(source, alert):
             told.append((alert['key'], alert['state']))
             key = f"{source}:{alert['key']}"
-            rows[key] = {'name': key, 'alert_key': key, 'status': 'Open' if alert['state'] == 'open' else 'Resolved'}
+            rows[key] = {'name': key, 'alert_key': key, 'status': 'Open' if alert['state'] == 'open' else 'Resolved',
+                         'detail': alert['detail']}
         api.upsert = upsert
         patch = mock.patch.dict(sys.modules, {api.__name__: api})
         patch.start()
@@ -1089,6 +1090,15 @@ class Sender(Case):
         file_requests.scan_waiting()
         file_requests.scan_waiting()
         self.assertEqual(told, [('file-requests-scanner', 'open'), ('file-requests-scanner', 'resolved')])
+
+    def test_an_open_alert_is_written_again_only_when_its_list_changed(self):
+        rows, told = self.alerts()
+        for text in ('one', 'one', 'one, two', 'one, two'):
+            intake.tell_admins('x', True, 'A mail is missing', 'critical', text)
+        self.assertEqual((len(told), [r['detail'] for r in rows.values()]), (2, ['one, two']))
+        for text in ('one', 'other'):
+            intake.tell_admins('x', False, 'A mail is missing', 'critical', text)
+        self.assertEqual(told[2:], [('x', 'resolved')])
 
     def test_the_alert_says_unreachable_only_when_it_is(self):
         _, told = self.alerts()

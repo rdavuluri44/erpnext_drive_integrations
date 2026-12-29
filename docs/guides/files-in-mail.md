@@ -57,6 +57,7 @@ server to show it no mail; only a short greeting is exchanged.
 | An address that is given to a new person opens no old file; the files of a removed mailbox are locked, not deleted | owner, 29 December 2026 |
 | A file is kept as long as the last mail that has its link, also after it was sent on. The time is `keep_days` of the site config `cloud_file_requests`, the same as for mails | with the build, 29 December 2026 |
 | When the filter or the ERP does not answer, a mail that needs them waits at the sender's server. Nothing is lost and nothing passes half done | with the build |
+| Every day it is checked that each mail whose files were taken out is in the archive with its files | owner, 29 December 2026 |
 | Files to colleagues go as links too. A mail to colleagues with a file attached is refused by a switch of its own; services on a list may still attach | owner, 29 December 2026; it replaces "files between colleagues are left alone" of the first build |
 | Before the ERP has ever told its switches, arriving mails pass whole. After that the last known switches count, also after a restart | after the review, 29 December 2026 |
 | When attached files are refused, every part that is not a text counts, with a name or without. A calendar label or a signature label hides no file | after the review, 29 December 2026 |
@@ -88,6 +89,20 @@ the id back from a cookie that no script can read and that ends after ten minute
 **Of a sent mail the archive holds the first hand-over only.** When an app hands a mail over once for each recipient, the
 archive keeps one copy: the first one, as it left, with the first recipient's link in it. The other recipients' copies are
 not in the archive. The ERP's record of the links names every recipient and every link. Our own headers are in no copy.
+
+**The archive is checked every day.** A program on the mail host (`archive_check.py`, timer `mail-archive-check`) asks the ERP which
+mails it took files from, and looks for each in the archive, from an hour after it came until it was found once. A mail counts only
+when it is there with the same files, compared by size and content. The archive can lack one in two cases: it drops a second mail with
+the Message-ID and subject of one it has, and the mail server delivers a mail also when the archive's copy could not be queued.
+
+- The ERP hears only "there" or "not there" for each mail. It gets no login that reads mail.
+- When one is not there, the administrators get "A mail is missing in the archive." with the date and our mailboxes of each, no
+  subject and no file name. The alert goes away by itself when the mail is there.
+- **While a mail is not known to be in the archive, its files are not deleted here,** also when their time is over: they may be the
+  only copy.
+- When the check does not run for more than a day, the alert is
+  "The daily check of the mail archive did not run. Look at the timer mail-archive-check on the mail server."
+- Nothing puts a missing mail back by itself. The administrator of the mail server looks for the mail in the mailbox and in its log.
 
 **Did a mail leave?** When the connection breaks during sending, the app asks the ERP. The ERP looks in two places: the
 mail server's report of queued mails and the slip its script writes. It says "not sent" only when both are silent
@@ -145,13 +160,14 @@ Other codes come from the ERP's answer for the links, with `-` for `_` ([Files a
   in a process of its own; `mime_parts.py` knows a mail's parts. It can only change the mail it is asked about. Its log has no
   address, file name, link or subject. Its folder `/state` holds the last known switches.
 - `integrations/mail/mail_files.py`: sets it up (`apply`, `status`, `pass-whole`, `back`, `rollback`).
+- `integrations/mail/archive_check.py`: the daily check of the archive; the ERP's side is `mail_archive.py`.
 - `integrations/mail/retention.py`: the archive's script; it puts the lines in the place of the files, after the copy.
 - `erpnext_drive_integrations/file_links/`: `mail_arrivals.py` (keeping and opening), `mail_boxes.py`
   (who has which mailbox), `mail_queued.py` (did it leave),
   `mail_calls.py` (the signed calls).
 - Records: a mail whose files were taken is a File Request in the state `Arrived`; its files are Kept Mail File.
 - Tests: `tests/test_mail_files_filter.py`, `tests/test_mail_files_setup.py`, `tests/test_mail_files_erp.py`,
-  `tests/test_mail_files_boxes.py`.
+  `tests/test_mail_files_boxes.py`, `tests/test_mail_archive_check.py`.
 
 ## 6. Setting it up
 
@@ -167,8 +183,10 @@ Other codes come from the ERP's answer for the links, with `-` for `_` ([Files a
    `mail_files.py status` must then show no problem.
 5. Find out which mailboxes a program reads, for example a mail import. A program cannot sign in and open a link, so it would
    get mails without their files. Leave `mail_take_files` off while there is one.
-6. Switch on `mail_put_links`, then `mail_take_files`; try each with mails from outside.
-7. `mail_check_inside_links`, `mail_refuse_files` and `mail_refuse_files_inside` last, when every sender uses links.
+6. Install the daily check on the mail host (`deployment/mail-archive-check.*.example`). The ERP must accept calls from the host itself:
+   its address belongs in `networks` of `cloud_mail_files` and in the proxy's list `mail-alert-source`. Run it once by hand.
+7. Switch on `mail_put_links`, then `mail_take_files`; try each with mails from outside.
+8. `mail_check_inside_links`, `mail_refuse_files` and `mail_refuse_files_inside` last, when every sender uses links.
 
 When the last switch goes off again, run `mail_files.py pass-whole`. `rollback` takes everything out; it refuses while
 `mail_put_links` is on, because a mail with files as links would then leave without them.

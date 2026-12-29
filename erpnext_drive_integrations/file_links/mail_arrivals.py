@@ -250,7 +250,7 @@ def _keep(question, files, paths):
             'sender': sender[:140] if rules.EMAIL.fullmatch(sender) else '',
             'mail_id': str(question.get('message_id') or '')[:140],
             'recipients': '\n'.join(people := _addresses(question.get('recipients') or [])[:asks.RECIPIENTS_MAX]),
-            'boxes': mail_boxes.fresh(people, time.time()), 'boxes_wait': 1}))
+            'boxes': mail_boxes.fresh(people, time.time()), 'boxes_wait': 1, 'archived': 0, 'archive_missing': 0}))
         links = {}
         for number, path, name, found in clean:
             # The same file twice in one mail is kept once, and both places have its link.
@@ -298,7 +298,10 @@ def watch():
 
 
 def sweep():
-    """Hourly: what was handed over for a mail that never came goes."""
+    """Hourly: what was handed over for a mail that never came goes, and whether the archive has the mails is told."""
+    from erpnext_drive_integrations.file_links import mail_archive
+    if on():
+        mail_archive.watch()
     folder = os.path.dirname(kept_files.place('none', '.mail'))
     if not on() or not os.path.isdir(folder):
         return

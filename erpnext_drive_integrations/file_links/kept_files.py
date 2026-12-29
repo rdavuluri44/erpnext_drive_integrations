@@ -230,11 +230,14 @@ def openable():
 def forget_old(days, now=None):
     """Files past the keeping time go with their record; a request goes with its trail once it is as old and has no
     file left. A mail nobody was asked for goes after `NOTICED_DAYS`. Answers (files, requests)."""
+    from erpnext_drive_integrations.file_links import mail_archive
     now = now or now_datetime()
     oldest, files, requests = now - timedelta(days=days), 0, 0
-    for row in frappe.get_all(asks.KEPT, filters={'received_at': ['<', oldest]}, fields=['name', 'last_mailed_at']):
+    for row in frappe.get_all(asks.KEPT, filters={'received_at': ['<', oldest]}, fields=['name', 'request', 'last_mailed_at']):
         if row.get('last_mailed_at') and get_datetime(row['last_mailed_at']) >= oldest:
             continue        # a younger mail still has its link (P17)
+        if mail_archive.waits(row['request']):
+            continue        # the archive is not known to have its mail: this may be the only copy
         name = row['name']
         _forget_copies(name)
         _delete(asks.KEPT, name)
