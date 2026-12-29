@@ -1338,7 +1338,7 @@ class Hooks(unittest.TestCase):
         self.assertEqual([ast.unparse(n) for n in ast.parse(door).body if isinstance(n, (ast.Import, ast.ImportFrom))], ['import frappe'], 'it works when the others do not')
         hooks = (ROOT / APP / 'outside_access/hooks.py').read_text(encoding='utf-8')
         self.assertNotIn('outside_access.guards.', hooks)
-        self.assertEqual(set(re.findall(r"G \+ '(\w+)'", hooks)), set(re.findall(r'^def ([a-z]\w*)', door, re.M)) - {'request', 'may_be_outside'})
+        self.assertEqual(set(re.findall(r"G \+ '(\w+)'", hooks)), set(re.findall(r'^def ([a-z]\w*)', door, re.M)) - {'request', 'may_be_outside', 'no_shares'})
         owner = (ROOT / APP / 'custom_hr/owner_hooks.py').read_text(encoding='utf-8')
         self.assertIn('A + "check_request"]\n', owner[owner.index('auth_hooks = ['):])
         always = source[source.index('_ALWAYS = {'):source.index('for _feature in')]

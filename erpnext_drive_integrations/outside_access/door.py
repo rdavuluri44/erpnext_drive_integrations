@@ -4,8 +4,6 @@ Everything Frappe asks about an outside reader comes through here. A refusal goe
 is written in the error log and told in the alert inbox, once an hour; then only accounts are refused that are known as outside readers or
 that cannot be told apart. Nothing is loaded here but Frappe, so that this file still works when the others do not.
 """
-import functools
-
 import frappe
 
 ROLE, CASE, PERSON = 'Outside Reader', 'Outside Access', 'Outside Access Person'      # as in rules.py (tests/test_outside_access.py compares them)
@@ -35,11 +33,10 @@ def no_shares():
 
 
 def _without_outside_readers(theirs, place):
-    @functools.wraps(theirs)
     def shared(*args, **kwargs):
         user = kwargs.get('user') or (args[place] if len(args) > place else None) or frappe.session.user
         return [] if _ask('outside', lambda: may_be_outside(user), user) else theirs(*args, **kwargs)
-    shared.no_outside_reader = True
+    shared.__name__, shared.__doc__, shared.__wrapped__, shared.no_outside_reader = theirs.__name__, theirs.__doc__, theirs, True
     return shared
 
 
