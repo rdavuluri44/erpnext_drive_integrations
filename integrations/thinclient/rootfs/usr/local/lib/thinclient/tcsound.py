@@ -330,6 +330,62 @@ def mic_device(dmic, plugged):
     return dmic if dmic is not None and dmic != 0 and not plugged else 0
 
 
+IPC_PROC = '/proc/sysvipc'
+SPEAKER_IPC_KEYS = (5678293, 5678294)     # thinclient_speaker (dmix): its state and its second segment
+MIC_IPC_SPAN = 70000                      # thinclient_mic: MIC_IPC_KEY plus each user's number and the device
+IPC_RMID = 0
+
+
+def sound_ipc_key(key):
+    """A key of the shared sound's memory (60-thinclient-shared.conf and the microphone file)."""
+    return key in SPEAKER_IPC_KEYS or MIC_IPC_KEY <= key < MIC_IPC_KEY + MIC_IPC_SPAN
+
+
+def _ipc_table(path):
+    try:
+        with open(path, encoding='ascii', errors='replace') as handle:
+            rows = handle.read().splitlines()[1:]
+    except OSError:
+        return []
+    return [row.split() for row in rows if row.split()]
+
+
+def ipc_orphans(proc=None):
+    """The shared sound's memory nobody is attached to (left by a program that ended badly, or taken by a program that
+    has no business there), and its semaphores without attached memory: [(kind, id, key)]. Memory a program is
+    attached to is never in it."""
+    proc = proc or IPC_PROC
+    shm = [(int(r[0]), int(r[1]), int(r[6])) for r in _ipc_table(os.path.join(proc, 'shm')) if len(r) > 6]
+    sem = [(int(r[0]), int(r[1])) for r in _ipc_table(os.path.join(proc, 'sem')) if len(r) > 1]
+    attached = {key for key, _, nattch in shm if nattch > 0}
+    return ([('shm', ident, key) for key, ident, nattch in shm if sound_ipc_key(key) and nattch == 0]
+            + [('sem', ident, key) for key, ident in sem if sound_ipc_key(key) and key not in attached])
+
+
+def _ipc_rmid(kind, ident):
+    libc = ctypes.CDLL(ctypes.util.find_library('c') or 'libc.so.6', use_errno=True)
+    done = libc.shmctl(ident, IPC_RMID, None) if kind == 'shm' else libc.semctl(ident, 0, IPC_RMID)
+    if done != 0:
+        raise OSError(ctypes.get_errno(), os.strerror(ctypes.get_errno()))
+
+
+def clear_ipc_orphans(proc=None, remove=None, log=None):
+    """At every kiosk start (thinclient-sound clear): the shared sound's memory nobody is attached to goes, so leftover
+    sound state, or a microphone key taken by another program, cannot hold the Desk's microphone until a restart.
+    Returns the number removed; an error is logged and the rest goes on."""
+    remove = remove or _ipc_rmid
+    log = log or (lambda text: None)
+    gone = 0
+    for kind, ident, key in ipc_orphans(proc):
+        try:
+            remove(kind, ident)
+            gone += 1
+            log(f'removed the unused shared sound {kind} {key}')
+        except OSError as exc:
+            log(f'the unused shared sound {kind} {key} stays: {exc.strerror or exc}')
+    return gone
+
+
 def asound_conf(device):
     """/run/thinclient-sound/asound.conf: device 0 is 60-thinclient-shared.conf's own choice (only a note); another
     device replaces thinclient_mic, the same dsnoop on that device (its own key: never the state of another device; and,

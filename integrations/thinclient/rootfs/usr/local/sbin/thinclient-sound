@@ -7,6 +7,7 @@ volume ctrl with zero as mute"). The rules are in tcsound.py.
                             /run/thinclient/sound.sock (the kiosk user and root only): one JSON line in
                             ({"get": true} or {"set": N}), one JSON line out
   thinclient-sound apply    sets the stored level once (for a check by hand)
+  thinclient-sound clear    removes the shared sound's memory nobody is attached to (every kiosk start)
 
 Nothing here ever stops the PC: without a sound card the answer is {"available": false} and the Desk shows no speaker.
 Written with AI assistance (Claude).
@@ -89,6 +90,9 @@ def main(argv):
     command = argv[1] if len(argv) > 1 else ''
     if command == 'serve':
         serve()
+        return 0
+    if command == 'clear':
+        tcsound.clear_ipc_orphans(log=log)
         return 0
     if command == 'apply':
         took = tcsound.Sound().apply(fresh=True)

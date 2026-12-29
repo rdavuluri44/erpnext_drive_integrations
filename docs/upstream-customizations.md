@@ -4703,7 +4703,8 @@ Found on 26 November 2026 and reported to the owner; none of them is changed by 
   missing file (the link before `thinclient-sound` wrote it), and on the SOF topology's device and control names
   (`Dmic0`, or `PGA10.0 10 Master` with older firmware).
 - **How:** `integrations/thinclient/rootfs/etc/alsa/conf.d/60-thinclient-shared.conf`; the link `/etc/asound.conf` ->
-  `/run/thinclient-sound/asound.conf` (`customize.sh`); `tcsound.py` (`Share`). Guide: `docs/guides/thin-clients.md`,
+  `/run/thinclient-sound/asound.conf` (`customize.sh`); `tcsound.py` (`Share`; `clear_ipc_orphans` at every kiosk
+  start, relying on the kernel's attach count in `/proc/sysvipc/shm`). Guide: `docs/guides/thin-clients.md`,
   section 23.
 - **Upstream version:** alsa-lib 1.2.14 (Debian 13, `libasound2t64`), SOF firmware and topologies of
   `firmware-sof-signed` 2025.01-1, kernel 6.12 (Debian 13).

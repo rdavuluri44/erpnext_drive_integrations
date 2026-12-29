@@ -449,6 +449,40 @@ class SharedSound(unittest.TestCase):
             tcsound.ctypes.CDLL = real_cdll
             tcsound._CTL_LIB[:] = real_cache
 
+    def test_unused_shared_sound_memory_goes_at_the_kiosk_start(self):
+        # review of 29 December 2026: an orphan key is removed, an attached one is kept; other programs' keys stay
+        proc = os.path.join(self.tmp, 'sysvipc')
+        os.makedirs(proc)
+        head = '       key      shmid perms                  size  cpid  lpid nattch   uid   gid  cuid  cgid      atime\n'
+        Path(proc, 'shm').write_text(head +
+                                     '   5678293      10   660   4096 1 1 2 987 29 987 29 0\n'      # in use: kept
+                                     '   5679302      11   600   4096 1 1 0 1000 1000 1000 1000 0\n'  # orphan: goes
+                                     '   5679289      12   600   4096 1 1 1 987 987 987 987 0\n'   # in use: kept
+                                     '    555555      13   600   4096 1 1 0 1000 1000 1000 1000 0\n',  # not ours
+                                     encoding='ascii')
+        Path(proc, 'sem').write_text('       key      semid perms      nsems   uid   gid  cuid  cgid      otime\n'
+                                     '   5678293      20   660 1 987 29 987 29 0\n'        # its memory in use: kept
+                                     '   5679302      21   600 1 1000 1000 1000 1000 0\n'  # its memory unused: goes
+                                     '   5678300      22   600 1 1000 1000 1000 1000 0\n',  # no memory at all: goes
+                                     encoding='ascii')
+        self.assertEqual(tcsound.ipc_orphans(proc), [('shm', 11, 5679302), ('sem', 21, 5679302), ('sem', 22, 5678300)])
+        removed, logs = [], []
+
+        def remove(kind, ident):
+            if ident == 22:
+                raise OSError(1, 'Operation not permitted')
+            removed.append((kind, ident))
+        self.assertEqual(tcsound.clear_ipc_orphans(proc, remove=remove, log=logs.append), 2)
+        self.assertEqual(removed, [('shm', 11), ('sem', 21)])
+        self.assertIn('the unused shared sound sem 5678300 stays: Operation not permitted', logs)
+        self.assertEqual(tcsound.ipc_orphans(os.path.join(self.tmp, 'none')), [])
+        kiosk = (RFS / 'etc/systemd/system/thinclient-kiosk.service').read_text(encoding='utf-8')
+        self.assertIn('\nExecStartPre=-+/usr/local/sbin/thinclient-sound clear\n', kiosk)
+        self.assertLess(kiosk.index('thinclient-sound clear'), kiosk.index('ExecStart=/usr/bin/sway'))
+        web = (RFS / 'etc/systemd/system/thinclient-web.service').read_text(encoding='utf-8')
+        self.assertNotIn('RemoveIPC=', web)       # the Web window shares the sound: never its own removal
+        self.assertIn("'clear'", (RFS / 'usr/local/sbin/thinclient-sound').read_text(encoding='utf-8'))
+
     def test_the_watch_runs_share_every_round(self):
         calls = []
 

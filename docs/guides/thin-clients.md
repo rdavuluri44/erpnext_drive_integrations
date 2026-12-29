@@ -4835,8 +4835,10 @@ Alt+tab rotation along with other apps". The Desk page's half (the bar, the cale
   `audio`, mode 0660; the kiosk user (the Desk, its lock window, a call in its chat) and the Web browser's user are in
   that group, so they play at once. Recording: each user has a microphone memory of their own (`ipc_key_add_uid`,
   mode 0600, no group; review of 28 December 2026): the Desk, its lock window and a call (one user) record at once,
-  but while one user records, another user's recording is refused on a card with one recording stream: the Desk and a
-  ticked site do not record at the same time, the second is refused. Playing together stays. Which devices each may
+  but while one user records, another user's recording is refused on a card with one recording stream.
+  **Limit, the owner not yet asked** (review of 29 December 2026): on a PC with one microphone, a Desk call and a
+  ticked website cannot record at the same time; the second is refused; playing together works. The Windows client is
+  not exclusive there (the review's note, not checked here), so the two clients differ. Which devices each may
   open is still its unit's (`DeviceAllow`): the Web window only while a site has the "Camera and microphone" tick
   (P374, unchanged); Personal none, and its own shared memory (`PrivateIPC=yes`; below).
 - **The microphone "default" records from.** On an SOF laptop the built-in microphones are a recording device of their
@@ -4856,12 +4858,21 @@ Alt+tab rotation along with other apps". The Desk page's half (the bar, the cale
   Guest playing was taken back the same day, before any image carried it.
 - **Known limit of the shared sound** (review of 28 December 2026). dmix keeps the mix of everything being played in
   shared memory of the group `audio`, and the Web browser's user is always in that group (its unit), with a ticked site
-  or without one. A web page cannot reach it; a program that got out of Chromium's sandbox in the Web window could
-  hear, disturb, and possibly attack the Desk's sound process. The microphone is not part of this limit: each user has
-  a microphone memory of their own (the repair of the second review, 28 December 2026), and the recording device
-  itself needs the tick. Giving the Web window the group only with a tick would close the playing part, but a new tick
-  would then give an open Web window no sound until it is opened again (against "within a minute", P374): the owner's
-  choice, not made. Personal shares no memory with anyone (`PrivateIPC=yes`).
+  or without one; `DevicePolicy=closed` does not hide it, as it lies in that memory, not behind the device. A web page
+  cannot reach it; a program that broke out of the Browser's sandbox could hear what the Desk plays, with or without a
+  ticked site; never the microphone (each user has a microphone memory of their own, the repair of the second review,
+  28 December 2026, and the recording device needs the tick). The group stays: taking it away would make a new tick
+  work only after the Browser's next start (against "within a minute", P374). Personal shares no memory with anyone
+  (`PrivateIPC=yes`).
+- **Limit of the tick:** while any site has the "Camera and microphone" tick, the whole Web browser can reach the sound
+  cards (its unit's device list is one for the browser, P374); Chromium still refuses the microphone to every site
+  that is not ticked (seen in the virtual PC, below).
+- **Unused shared sound memory goes at every kiosk start** (review of 29 December 2026): `thinclient-sound clear`
+  (`ExecStartPre` of `thinclient-kiosk.service`, as root, never blocking) removes the shared sound's memory and
+  semaphores nobody is attached to (keys 5678293 and 5678294 for playing; 5678300 plus each user's number for the
+  microphones; `tcsound.clear_ipc_orphans`). It clears what a program that ended badly left, and a microphone key
+  taken by another program, which would otherwise hold the Desk's microphone until a restart. Memory a program is
+  attached to stays; the Web unit has no `RemoveIPC=` (it shares the sound).
   - On a PC without desks: the PC's own card.
   - In a desk VM: the desk's own card. Desk 1 has the PC's own sound as an emulated Intel HD Audio card (QEMU's
     `-audiodev alsa` with `hda-duplex`: speaker and microphone); QEMU scales the desk's sound by the desk's own level
@@ -4962,11 +4973,11 @@ Alt+tab rotation along with other apps". The Desk page's half (the bar, the cale
   - locked and unlocked during that call: the call's microphone stays live and both sounds go on, no "PcmOpen"
     error; a second microphone in the Desk after unlocking is live too;
   - the ticked site records alone; the Desk's microphone meanwhile is refused ("Could not start audio source", the
-    price above); an unticked site's microphone is refused ("Permission denied"); once the site stops, the Desk
+    limit above, the owner not yet asked); an unticked site's microphone is refused ("Permission denied"); once the site stops, the Desk
     records again;
   - the same PC with "default" as the bare device (as the SOF laptops had it before): the second sound fails with
     "PcmOpen: default, Device or resource busy", the owner's fault. A second microphone in the same browser works
-    there too (the browser shares one recording), so that case cannot show the fault in a virtual PC.
+    there too (the browser shares one recording): for case 2, not shown that it could fail on a virtual PC.
   Not tried there: desks;
   `tests/test_thinclient.py` (the module check with the new default).
 

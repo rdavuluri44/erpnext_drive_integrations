@@ -44,6 +44,9 @@ ExecStartPre=-+/usr/local/sbin/thinclient-web-ctl kiosk-start
 # P236: every kiosk start ends the Work or Personal session that was open (reason "restart" in the session log) and
 # wipes a personal session.
 ExecStartPre=-+/usr/local/sbin/thinclient-profile-ctl kiosk-start
+# 29 December 2026: the shared sound's memory nobody is attached to goes (leftover state, or a microphone key taken by
+# another program, would hold the Desk's microphone until a restart); memory in use stays. As root; never blocks.
+ExecStartPre=-+/usr/local/sbin/thinclient-sound clear
 ExecStart=/usr/bin/sway --config /usr/share/thinclient/sway/config
 Restart=always
 RestartSec=2

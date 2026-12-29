@@ -18,14 +18,20 @@ discussion that led to a decision is not repeated here.
   Web window's devices stay as P374 set them. Personal (Guest) has no sound, as before: the owner's choice is open,
   and until then it stays silent (review of 28 December 2026, choice B; the first build of that day gave it playing
   and was taken back before any image carried it). Personal's unit has shared memory of its own (`PrivateIPC=yes`).
-- **The price of a microphone per user:** on a card with one recording stream, the Desk and a ticked site do not record
-  at the same time: the second is refused. Programs of one user (the Desk, its lock window, a call) still record at
-  once, and every user still plays at once.
-- **Known limit:** the mix of everything played sits in shared memory of the group `audio`, and the Web browser's user
-  is always in that group; a program that got out of the Web window's browser sandbox could hear, disturb, and possibly
-  attack the Desk's sound process. The microphone is not part of it (each user has a microphone memory of their own).
-  Closing it (the group only with a ticked site) costs the "within a minute" of a new tick: the owner's choice, not
-  made.
+- **Limit, the owner not yet asked** (review of 29 December 2026; nothing was agreed on it): on a PC with one microphone,
+  a Desk call and a ticked website cannot record at the same time; the second is refused; playing together works.
+  Programs of one user (the Desk, its lock window, a call) still record at once. The Windows client is not exclusive
+  there (the review's note, not checked here), so the two clients differ.
+- **Known limit:** the mix of everything played sits in shared memory of the group `audio` (not behind the device, so
+  `DevicePolicy=closed` does not hide it), and the Web browser's user is always in that group: a program that broke
+  out of the Browser's sandbox could hear what the Desk plays, with or without a ticked site; never the microphone.
+  The group stays (review of 29 December 2026): taking it away would make a new tick work only after the Browser's
+  next start.
+- **Limit of the tick:** while any site has the "Camera and microphone" tick, the whole Web browser can reach the sound
+  cards; Chromium still refuses unticked sites' microphones.
+- **Unused shared sound memory goes at every kiosk start** (review of 29 December 2026): `thinclient-sound clear`
+  removes the shared sound's memory nobody is attached to, so leftover state or a microphone key taken by another
+  program cannot hold the Desk's microphone until a restart; memory in use stays; no `RemoveIPC=` on the Web unit.
 - **Why not a sound server now:**
 
   | | Shared ALSA (built) | PipeWire with WirePlumber |
