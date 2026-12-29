@@ -4864,9 +4864,19 @@ Alt+tab rotation along with other apps". The Desk page's half (the bar, the cale
   28 December 2026, and the recording device needs the tick). The group stays: taking it away would make a new tick
   work only after the Browser's next start (against "within a minute", P374). Personal shares no memory with anyone
   (`PrivateIPC=yes`).
-- **Limit of the tick:** while any site has the "Camera and microphone" tick, the whole Web browser can reach the sound
-  cards (its unit's device list is one for the browser, P374); Chromium still refuses the microphone to every site
-  that is not ticked (seen in the virtual PC, below).
+- **Limit of the tick** (review of 29 December 2026):
+  - While any site has the "Camera and microphone" tick, the whole Web browser can reach the sound cards and the
+    cameras (`WEB_DEVICES_MEDIA`: `char-alsa` and `char-video4linux`, one device list for the browser's unit,
+    `web_media_dropin`, P374). Chromium still refuses the microphone and the camera to every site that is not ticked
+    (seen in the virtual PC, below).
+  - An unticked site is silent only while no site at all is ticked: with another site ticked, its sound is heard (case
+    4 in the virtual PC, below).
+  - The tick covers every subdomain of the ticked site's addresses: each host becomes `https://[*.]host` in
+    `AudioCaptureAllowedUrls` (`web_media_urls`).
+  - The cameras follow the same rule: `VideoCaptureAllowedUrls` is the same list, with `VideoCaptureAllowed` false, as
+    the microphone.
+  - A ticked site can show another site inside its page and hand its microphone and camera on to it (Chromium asks
+    for the top page's permission when the page lets a frame use them; Chromium's behaviour, not tried here).
 - **Unused shared sound memory goes at every kiosk start** (review of 29 December 2026): `thinclient-sound clear`
   (`ExecStartPre` of `thinclient-kiosk.service`, as root, never blocking) removes the shared sound's memory and
   semaphores nobody is attached to (keys 5678293 and 5678294 for playing; 5678300 plus each user's number for the
