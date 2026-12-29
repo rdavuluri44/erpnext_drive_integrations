@@ -6853,7 +6853,12 @@ own window and need nothing of ours (a notification question was seen working in
   there, with the keyboard. On the Desk's workspace (the Desk's and the Web app's dialogs) the box starts below the
   Desk's top row, as the Web window does: a Desk dialog left open while the Web app is in front shows nothing over
   the top row, and is in front again with the keyboard when the person goes back to the Desk (case 7 of the review
-  of 29 December 2026). Guest's box is its workspace. The dialog is placed once more half a second later. One that
+  of 29 December 2026). The top row's height comes from the Desk's report when it shows the Web app (its row's
+  height in screen pixels: zoom and display scale included); before the first report in a start it is the row's 44
+  pixels times the browsers' display scale (`--force-device-scale-factor` in the browsers' flags, read by the same
+  helper End uses; 1.0, said once in the log, when the flags cannot be read). Until 29 December 2026 it was 44 at
+  every scale, and a Desk chooser opened before the first report covered part of the row at 1.25 and 1.5 (live
+  dialog case "small"). Guest's box is its workspace. The dialog is placed once more half a second later. One that
   grew past its box or was dragged out of it is put back only at the next time it, or a window of its program, gets
   the keyboard, and when the Web app is shown (GTK's chooser asks for 822 pixels again on an 800-pixel screen when it
   gets the keyboard back); not while it is being dragged.
@@ -6871,7 +6876,10 @@ virtual PC (`testing/tcend_try.py`, `testing/tcend_pc.py`: `record` writes sway'
 with a file input, a page that opens the chooser again and again, "Leave site?", permission questions).
 
 **Known limits.** sway lets a person drag a floating window part way off the screen by its title; it is made to fit
-again the next time it, or a window of its program, gets the keyboard, or when the Web app is shown. All sites of the Web app are one program: a
+again the next time it, or a window of its program, gets the keyboard, or when the Web app is shown. The Desk's zoom
+(Ctrl plus) is inside its browser: before the Desk's first report in a start the window service does not know it, so a
+Desk chooser opened in a zoomed Desk then can stand over the lower part of the zoomed row until the Web app is shown
+(live case `zoomed`). The Desk reports again on a resize only while the Web app is shown. All sites of the Web app are one program: a
 dialog of one site takes the keyboard back from another site's window until it is closed.
 
 **Setup checklist.** Nothing to set.

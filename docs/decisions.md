@@ -21,7 +21,10 @@ discussion that led to a decision is not repeated here.
   dialog of a program takes the keyboard back; a dialog that grew past its box or was dragged out of it is put back
   the next time it or a window of its program gets the keyboard, and when the Web app is shown. On the Desk's
   workspace a dialog's box starts below the Desk's top row (29 December 2026, from the review: a Desk chooser left
-  open behind the Web app showed a strip over that row). A Web
+  open behind the Web app showed a strip over that row). Until the Desk's first report of that row in a start, the
+  row is taken as its 44 pixels times the browsers' display scale (29 December 2026, a fault fix from the live case
+  "small": 44 at every scale let a chooser cover part of the row at 1.25 and 1.5); the Desk's zoom is known only from
+  its report. A Web
   dialog hides and comes back with the Web windows; the Desk's popup never takes one.
 - **Replaces:** Guest's dialogs as tabs ("layout tabbed" for every personal window, P236, 13 December 2026), and the
   Desk's and the Web app's placing of a dialog as one of their own windows.

@@ -600,6 +600,44 @@ class Run:
             except NotRun:
                 pass
 
+    def case_zoomed(self):
+        """The Desk zoomed (Ctrl plus, twice: 125 %) before its first report of its top row in this start, at display
+        scale 1.25: the window service cannot know the zoom (it is inside the Desk's browser), so this shows what happens.
+        The chooser is checked against the zoomed row before the report, then after the report (the switch to the Web
+        app, as the Desk sends it) and back on the Desk."""
+        try:
+            self.set_screen(scale='1.25')
+            self.fresh_web()
+            self.desk_home()
+            base = self.css()
+            for _ in range(2):
+                self.keys(['down:ctrl', 'tap:equal', 'up:ctrl'])
+                time.sleep(0.8)
+            zoomed = self.css()
+            self.note(f'Desk zoom {round(zoomed / base * 100)} % (sway pixels per CSS pixel {base} -> {zoomed})')
+            self.need(zoomed > base * 1.1, 'the Desk did not zoom')
+            d = self.desk_chooser()
+            time.sleep(1)
+            top = self.desk_top()
+            self.note(f'before the report: top row {top}, start height {round(44 * 1.25)}')
+            self.check_dialog(self.state(), d, top, 'zoomed Desk, before its report')
+            self.shot('zoomed-before')
+            st = self.toggle('web')
+            mine = [w for w in self.dialogs(st, 'kiosk') if w['id'] == d['id']]
+            self.note(f'after the report: chooser {mine[0]["rect"] if mine else None}')
+            self.check(mine and mine[0]['rect'][1] >= int(top), 'zoomed Desk, Web shown: the chooser over the top row')
+            st = self.toggle('desk')
+            self.check_dialog(st, d, top, 'zoomed Desk, after its report')
+            self.shot('zoomed-after')
+            self.keys(['tap:esc'])
+            self.wait_dialog('kiosk', 5, gone=True)
+        finally:
+            try:
+                self.keys(['down:ctrl', 'tap:0', 'up:ctrl'])
+                self.set_screen(scale='1')
+            except NotRun:
+                pass
+
     def case_both(self):
         """One Desk dialog and one Web dialog together, switching three times: the side in front has its dialog good
         and the keyboard."""
@@ -838,17 +876,19 @@ class Run:
 
 CASES = {'top-row': lambda r: r.case_top_row(), 'scales-1.25': lambda r: r.case_scale('1.25'),
          'scales-1.5': lambda r: r.case_scale('1.5'), 'small': lambda r: r.case_small(),
+         'zoomed': lambda r: r.case_zoomed(),
          'both': lambda r: r.case_both(), '1': lambda r: r.case_open_file(), '2-save': lambda r: r.case_save(),
          '2-print': lambda r: r.case_print(), '3': lambda r: r.case_clicks_behind(), '5': lambda r: r.case_reopen(),
          '7': lambda r: r.case_two_sites(), '8': lambda r: r.case_lock(), '9': lambda r: r.case_restart(),
          '10': lambda r: r.case_sizes(), '12': lambda r: r.case_ordinary()}
 DOCS = {'top-row': Run.case_top_row, 'scales-1.25': Run.case_scales, 'scales-1.5': Run.case_scales,
-        'small': Run.case_small, 'both': Run.case_both, '1': Run.case_open_file, '2-save': Run.case_save,
-        '2-print': Run.case_print, '3': Run.case_clicks_behind, '5': Run.case_reopen, '7': Run.case_two_sites,
-        '8': Run.case_lock, '9': Run.case_restart, '10': Run.case_sizes, '12': Run.case_ordinary}
-NAMES = {'8': '8 (stand-in unlock; real unlock untried)'}
-ORDER = ['top-row', 'scales-1.25', 'scales-1.5', 'small', 'both', '1', '2-save', '2-print', '3', '5', '7', '8', '9',
-         '10', '12']
+        'small': Run.case_small, 'zoomed': Run.case_zoomed, 'both': Run.case_both, '1': Run.case_open_file,
+        '2-save': Run.case_save, '2-print': Run.case_print, '3': Run.case_clicks_behind, '5': Run.case_reopen,
+        '7': Run.case_two_sites, '8': Run.case_lock, '9': Run.case_restart, '10': Run.case_sizes, '12': Run.case_ordinary}
+NAMES = {'8': '8 (stand-in unlock; real unlock untried)',
+         'zoomed': 'zoomed (the Desk at 125 % zoom before its first report: shows what happens)'}
+ORDER = ['top-row', 'scales-1.25', 'scales-1.5', 'small', 'zoomed', 'both', '1', '2-save', '2-print', '3', '5', '7',
+         '8', '9', '10', '12']
 NOT_HERE = {'4': 'Save as over an existing file: not written yet', '6': '"Leave site?" and permissions: not written yet',
             '11': 'a support view needs the support service: not written yet', '13': 'several desks: not written yet'}
 

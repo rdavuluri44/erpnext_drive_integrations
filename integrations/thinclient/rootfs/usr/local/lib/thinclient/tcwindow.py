@@ -68,6 +68,7 @@ SWAYSOCK = os.environ.get('THINCLIENT_SWAYSOCK', '/run/thinclient-sway/ipc.sock'
 DESK = 'desk'               # the Desk's workspace (sway config)
 PERSONAL = 'personal'       # P236: the personal profile's own workspace, with the "Personal" bar (sway config)
 PERSONAL_USER = 'tcpersonal'
+BROWSER_FLAGS = os.environ.get('THINCLIENT_BROWSER_FLAGS', '/etc/thinclient/browser-flags')
 DIALOG_TYPES = ('dialog', 'utility', 'toolbar', 'splash')     # X11 window types sway floats too
 OWN_APP_IDS = ('chrome-', 'thinclient-')    # the names Chromium gives its own windows: an app window, its --class
 DIALOG_MARK = 'tc-dialog-'  # sway's mark on a dialog window (with its id: a mark names one window only), so a
@@ -76,8 +77,10 @@ SCRATCH = '__i3_scratch'    # sway's scratchpad, where a hidden Web window waits
 IPC_MAGIC = b'i3-ipc'
 RUN_COMMAND, GET_WORKSPACES, SUBSCRIBE, GET_OUTPUTS, GET_TREE = 0, 1, 2, 3, 4
 # The Desk bar's height in the screen's pixels (CSS pixels times the page's devicePixelRatio), as the Desk reports it
-# with "Web". Until it does: the Desk bar's 44 CSS pixels at the default display_scale 1.0. A report outside the range
-# is refused by the helper and clamped here.
+# with "Web". Until it does: the Desk bar's 44 CSS pixels times the browsers' display scale (start_top; at 1.25 and 1.5
+# a Desk dialog opened before the first report covered part of the top row, live dialog case "small", 29 December
+# 2026). The Desk's own zoom (Ctrl +) is inside its browser and unknown here until it reports. A report outside the
+# range is refused by the helper and clamped here.
 TOP_DEFAULT, TOP_MIN, TOP_MAX = 44, 24, 400
 REPLACE_SECONDS = 0.5     # how long after a refused full screen the Web window is placed once more
 # 28 December 2026 (tcabove.py): the Desk's popup window over the Web window is the first new kiosk window within this
@@ -340,6 +343,39 @@ def wayland_display(runtime):
     return None
 
 
+_scale_noted = []      # browser_scale's note, once per program
+
+
+def browser_scale(path=None, log=None):
+    """The browsers' display scale (--force-device-scale-factor in the kiosk's flags, which the personal browser uses
+    too); 1.0 when there is none. A flags file that cannot be read, or a value it cannot use, is 1.0 too, said once
+    through log when one is given."""
+    def unusable(why):
+        if log is not None and not _scale_noted:
+            _scale_noted.append(why)
+            log(f'the display scale could not be read ({why}): 1.0 assumed')
+        return 1.0
+    try:
+        with open(path or BROWSER_FLAGS, encoding='utf-8') as handle:
+            words = handle.read().split()
+    except OSError as exc:
+        return unusable(f'{path or BROWSER_FLAGS}: {exc.strerror or exc}')
+    for w in words:
+        w = w.strip("'")
+        if w.startswith('--force-device-scale-factor='):
+            try:
+                scale = float(w.split('=', 1)[1])
+            except ValueError:
+                return unusable(w)
+            return scale if 0.5 <= scale <= 3.0 else unusable(w)
+    return 1.0
+
+
+def start_top(scale):
+    """The Desk bar's height in the screen's pixels before the Desk's first report: TOP_DEFAULT at that display scale."""
+    return clamp_top(round(TOP_DEFAULT * scale)) or TOP_DEFAULT
+
+
 def user_uid(name):
     """A user's id, or None when the image has no such user."""
     try:
@@ -374,7 +410,8 @@ class Sway(Compositor):
         # P236: the personal profile's windows, by its user (both services' watches must know it, or a personal window
         # would be closed as a stranger's)
         self.personal_uid = user_uid(PERSONAL_USER)
-        self.top = TOP_DEFAULT          # the Desk bar's height, in screen pixels (the Desk's last report)
+        # the Desk bar's height, in screen pixels: the Desk's last report; before it, TOP_DEFAULT at the display scale
+        self.top = start_top(browser_scale(log=log))
         self.shown = False              # whether the Web window belongs on the screen (a new one is placed so)
         # runs a call a moment later, off the event loop (tests run it at once)
         self.later = lambda seconds, call: threading.Timer(seconds, call).start()
@@ -863,8 +900,9 @@ class Sway(Compositor):
                 dialogs = list(self.dialogs)
         except IpcError as exc:
             raise NotAvailable(str(exc)) from None
-        # A dialog placed before the Desk said its top row's height (44 pixels assumed until then) stands too high at a
-        # scale of 1.25 or 1.5: every open dialog is put inside its box again (review of 108f58bf8, 29 December 2026).
+        # A dialog placed before the Desk said its top row's height (start_top until then: the display scale is known,
+        # the Desk's zoom is not) may stand too high: every open dialog is put inside its box again (review of
+        # 108f58bf8, 29 December 2026).
         for cid in dialogs:
             self.keep_inside(cid)
 
