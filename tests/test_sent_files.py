@@ -180,6 +180,10 @@ class Drive:
                     self.no(412, method, path)
                 self.restore(space, key, to)
                 return Answer()
+            if method == 'DELETE':
+                if not self.bins[space].pop(key, None):
+                    self.no(404, method, path)
+                return Answer()
             if not key:
                 return self.listed([self.entry(path, Node(), '')] + [self.binned(space, k, e, '') for k, e in self.bins[space].items()])
             top, _, under = key.partition('/')

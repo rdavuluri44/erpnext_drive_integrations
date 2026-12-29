@@ -194,7 +194,7 @@ def links_text(items):
     for item in items:
         who, code = _line(item)
         out.append(f"{item['file_name']} ({size_text(item['size'])}){who}: {item['address']}\n"
-                   f"{item['valid_text']}{code}")
+                   f"{item['valid_text']}{code}".rstrip('\n'))
     return '\n\n'.join(out)
 
 
@@ -203,8 +203,8 @@ def links_html(items):
     rows = []
     for item in items:
         who, code = _line(item)
-        rows.append('<p><a href="{address}">{name}</a> ({size}){who}<br><small>{valid}{code}</small></p>'.format(
+        under = html.escape(item['valid_text'] + code)      # a link for our own people has nothing to say here
+        rows.append('<p><a href="{address}">{name}</a> ({size}){who}{under}</p>'.format(
             address=html.escape(item['address'], quote=True), name=html.escape(item['file_name']),
-            size=size_text(item['size']), who=html.escape(who), valid=html.escape(item['valid_text']),
-            code=html.escape(code)))
+            size=size_text(item['size']), who=html.escape(who), under=f'<br><small>{under}</small>' if under else ''))
     return '<div data-file-links="1"><p>Files sent as links:</p>' + ''.join(rows) + '</div>'

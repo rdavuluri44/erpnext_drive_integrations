@@ -109,6 +109,22 @@ SETTINGS = (
     {'key': 'mail_recipients_max', 'label': 'Recipients one mail may send file links to', 'default': 20, 'low': 1,
      'high': 100},
     {'key': 'mail_files_max', 'label': 'Files one mail may carry as links', 'default': 10, 'low': 1, 'high': 50},
+    # Files in a mail (`mail_sending.py`; docs/guides/files-and-links.md, section 7).
+    # mail_hold_seconds: the mail server holds each hand-over this long, so a refused one still stops the others.
+    # mail_file_send_hours: how long the reference of one mail may be used; a phone may lose its signal in the middle.
+    # mail_unfinished_minutes: this long after the hold, a mail that only some have is told to its sender, once.
+    # mail_file_unsent_days: a file that was attached and never sent goes after this.
+    # mail_files_per_person_day / mails_with_files_per_person_day: against a program that runs wild.
+    {'key': 'mail_hold_seconds', 'label': 'Seconds a mail with files is held before it leaves', 'default': 30, 'low': 10,
+     'high': 120},
+    {'key': 'mail_file_send_hours', 'label': 'Hours a mail with files may take to be sent', 'default': 72, 'low': 1, 'high': 168},
+    {'key': 'mail_unfinished_minutes', 'label': 'Minutes before a person hears that a mail reached only some', 'default': 5,
+     'low': 1, 'high': 60},
+    {'key': 'mail_file_unsent_days', 'label': 'Days a file that was never sent is kept', 'default': 90, 'low': 7, 'high': 365},
+    {'key': 'mail_files_per_person_day', 'label': 'Files one person puts into mails in a day', 'default': 200, 'low': 1,
+     'high': 5000},
+    {'key': 'mails_with_files_per_person_day', 'label': 'Mails with files one person sends in a day', 'default': 200, 'low': 1,
+     'high': 5000},
     # sent_folder_hour: a deleted folder with a sent file goes back for some seconds to be copied; at night no computer
     #   that syncs is likely to notice (file_links/sent_files.py).
     {'key': 'sent_folder_hour', 'label': 'Hour of the day when sent files are copied out of deleted folders', 'default': 2,

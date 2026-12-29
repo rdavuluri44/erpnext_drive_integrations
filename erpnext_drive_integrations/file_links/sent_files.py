@@ -193,12 +193,17 @@ def _look(spaces):
 
 
 def _forget():
-    """Copies past the keeping time go."""
-    for name in frappe.get_all(SENT, filters={'state': KEPT, 'keep_until_utc': ['<', times.utc_now()]}, pluck='name'):
+    """Past the keeping time our copies go, and the files that came from a person's computer into "Mail files"
+    (`mail_sending.py`). A file in a project's space is the project's and stays."""
+    old = {'keep_until_utc': ['<', times.utc_now()]}
+    ours = frappe.db.get_single_value(rules.SETTINGS_DOCTYPE, SPACE_FIELD)
+    names = frappe.get_all(SENT, filters=dict(old, state=KEPT), pluck='name')
+    if ours:
+        names += frappe.get_all(SENT, filters=dict(old, state=IN_DRIVE, space_id=ours), pluck='name')
+    for name in names:
         def over(name=name):
             row = frappe.get_doc(SENT, name, for_update=True)
-            if history.mark(row.kept_space, row.kept_path):
-                history.delete(row.kept_space, row.kept_path)
+            history.destroy(*((row.kept_space, row.kept_path) if row.state == KEPT else (row.space_id, row.path)))
             row.state = OVER
             _write(row)
         _safely(over)

@@ -165,7 +165,7 @@ def proof(found, values, into=None):
 
 def make(project=None, path=None, for_whom=None, recipient_email=None, contact=None, days=None, downloads=None,
          needs_code=None, always_latest=None, through=None, request_id=None, file=None, any_role=False,
-         recipients=None, reference=None):
+         recipients=None, reference=None, mail=None):
     """A new link for one recipient to one file. The answer names the link and what it promises; the address is
     added by `with_address`.
 
@@ -173,19 +173,29 @@ def make(project=None, path=None, for_whom=None, recipient_email=None, contact=N
     caller has already checked the person may read (as `drive_files.resolve` answers it, with its `sha256` when
     the caller holds the proof), `any_role` leaves the maker roles out (a document mailed from the ERP: the ERP's
     own permission to mail that record decides), `recipients` are the mail's recipients this link is for and
-    `reference` the ERP record it was sent with."""
+    `reference` the ERP record it was sent with.
+
+    `mail` (`mail_sending.py`): (sending, hand-over, inside). The mail was counted, so its links are not. Inside: for all our
+    own people, opened after sign-in at `/received-file` and never by the link page; it needs no code, counts no downloads
+    and lives as long as mail is kept."""
     require_feature()
     user = crash.require_user()
     values = settings()
-    if any_role:
+    sending, hand_over, inside = mail or (None, None, False)
+    if mail:
+        pass
+    elif any_role:
         signup.limited('file-link-erp-mail', user, DAY, values['erp_mail_links_per_person_day'])
     else:
         require_maker(user, values)
         signup.limited('file-link-make', user, DAY, values['links_per_person_day'])
     try:
         whom = rules.for_whom(for_whom)
-        mail = rules.email(recipient_email)
+        address = rules.email(recipient_email)
         life = rules.link_days(days, values)
+        if inside:
+            from erpnext_drive_integrations.file_links import intake
+            life = intake.keep_days()
         allowed = rules.downloads(downloads, values)
     except rules.LinkError as error:
         refuse_error(error)
@@ -194,12 +204,12 @@ def make(project=None, path=None, for_whom=None, recipient_email=None, contact=N
         if not row:
             refuse('This contact was not found.', 'contact_not_found', frappe.DoesNotExistError)
         contact = row.get('name')
-        if not mail and row.get('email_id'):
-            mail = str(row.get('email_id')).strip().lower()
+        if not address and row.get('email_id'):
+            address = str(row.get('email_id')).strip().lower()
     found = file or readable_file(user, project, path)
     try:
-        code = rules.needs_code(rules.flag(needs_code), rules.sensitive(found['path'],
-                                                                        rules.lines(values['sensitive_words'])), mail)
+        code = not inside and rules.needs_code(rules.flag(needs_code), rules.sensitive(
+            found['path'], rules.lines(values['sensitive_words'])), address)
     except rules.LinkError as error:
         refuse_error(error)
     if found['size'] > values['max_file_mb'] * MB:
@@ -210,7 +220,7 @@ def make(project=None, path=None, for_whom=None, recipient_email=None, contact=N
     seed = secrets.token_urlsafe(32)
     doc = _insert(frappe.get_doc({
         'doctype': DOCTYPE, 'state': rules.OPEN, 'made_by': user, 'made_at': now, 'for_whom': whom,
-        'contact': contact or None, 'recipient_email': mail, 'sent_through': through if through in THROUGH else 'Desk',
+        'contact': contact or None, 'recipient_email': address, 'sent_through': through if through in THROUGH else 'Desk',
         'recipients': '\n'.join(recipients or ()) or None,
         'reference_doctype': reference[0] if reference else None,
         'reference_name': reference[1] if reference else None, 'project': project or None, 'space_id': found['space_id'], 'path': found['path'], 'file_id': found['file_id'],
@@ -218,7 +228,8 @@ def make(project=None, path=None, for_whom=None, recipient_email=None, contact=N
         'drive_checksum': found['checksum'], 'days': life, 'expires_at': ends, 'ends_utc': times.real(ends),
         'downloads_allowed': allowed, 'downloads_used': 0, 'needs_code': 1 if code else 0,
         'always_latest': 1 if rules.flag(always_latest) else 0, 'code_tries_used': 0, 'request_id': request_id,
-        'inside_only': 0, 'first_browser': 1 if mail and not code else 0,
+        'inside_only': 1 if inside else 0, 'first_browser': 1 if address and not code else 0,
+        **({'mail_sending': sending, 'mail_hand_over': hand_over} if mail else {}),
         'token_seed': seed, 'token_digest': rules.token_digest(secret(), rules.token(secret(), seed))}))
     if not doc.always_latest:
         from erpnext_drive_integrations.file_links import sent_files
@@ -246,15 +257,22 @@ def _shown(row, now):
             'room': row.get('chat_room') or None, 'room_name': row.get('chat_room_name') or None}
 
 
+def _mail_fields():
+    """New code may run for some minutes before `bench migrate`."""
+    return ['mail_sending'] if frappe.db.has_column(DOCTYPE, 'mail_sending') else []
+
+
 def with_address(answer):
     """A link's answer with its address, for the person who made it and only while it is open (so a kept answer
     or a list read by someone else never holds the secret). An inside link (a file sent in chat, `inside.py`) has
-    no secret and no page: its address is the signed-in call that opens it for the people in the room."""
+    no secret and no page: its address is the signed-in call that opens it for the people in the room. The address of a link
+    that went out with a mail is shown to nobody: only the mail server's filter gets it (`mail_server.py`)."""
     out = dict(answer or {})
     row = out.get('link') and frappe.db.get_value(DOCTYPE, {'name': out['link'], 'made_by': frappe.session.user},
                                                   times.fields(DOCTYPE, ['state', 'expires_at', 'ends_utc', 'token_seed',
-                                                                         'inside_only']), as_dict=True)
-    if row and rules.shown_state(row.get('state'), times.ends(row), times.utc_now()) == rules.SHOWN[rules.OPEN]:
+                                                                         'inside_only',
+                                                                         *_mail_fields()]), as_dict=True)
+    if row and not row.get('mail_sending') and rules.shown_state(row.get('state'), times.ends(row), times.utc_now()) == rules.SHOWN[rules.OPEN]:
         if row.get('inside_only'):
             from erpnext_drive_integrations.file_links import inside_rules
             out['address'] = inside_rules.inside_address(get_url(), out['link'])
@@ -471,7 +489,7 @@ def _fetch(doc, values):
         problem = 'drive_unavailable'
     if not problem and not doc.always_latest and rules.changed(doc.sha256, doc.size, sha256, size):
         problem = 'file_changed'
-    if problem in ('file_changed', 'file_gone') and not doc.always_latest and not doc.get('inside_only'):
+    if problem in ('file_changed', 'file_gone') and not doc.always_latest and not doc.get('chat_room'):
         # Changed, moved or deleted since: the version that was sent is handed over (sent_files.py; 29 December 2026).
         from erpnext_drive_integrations.file_links import sent_files
         try:
@@ -487,10 +505,29 @@ def _fetch(doc, values):
     return spool, sha256, size, None
 
 
+def company_link(token):
+    """The name of the link for our own people in a mail that this secret opens (`mail_sending.py`), or None. The link page
+    never opens one (`_find`), and this never opens another."""
+    token = rules.read_token(token)
+    row = token and _mail_fields() and frappe.db.get_value(
+        DOCTYPE, {'token_digest': rules.token_digest(secret(), token)}, ['name', 'inside_only', 'mail_sending'], as_dict=True)
+    return row.get('name') if row and row.get('inside_only') and row.get('mail_sending') else None
+
+
+def open_company(token=None):
+    """The file behind the link for our own people in a mail, for any colleague who is signed in; recorded with the name.
+    Answers as `download`."""
+    return _open_signed_in(token, company_link)
+
+
 def open_sent(token=None):
     """An ordinary file behind an outside recipient's link, for one of our own people who is signed in (the link stood in
     a mail they got): no code, and neither the recipient's first browser nor one of their downloads is used up. A file
     that always asks for the code asks here too (`code_needed`). Answers as `download`."""
+    return _open_signed_in(token, _find)
+
+
+def _open_signed_in(token, find):
     from erpnext_drive_integrations.file_links import kept_files
     require_feature()
     user = crash.require_user()
@@ -498,7 +535,7 @@ def open_sent(token=None):
         refuse('You do not have access to this file.', 'no_access', frappe.PermissionError)
     values = settings()
     signup.limited('file-fetch', user, HOUR, values['fetches_per_person_hour'])
-    name = _find(token)
+    name = find(token)
     if not name:
         return _no('link_not_found')
     doc = frappe.get_doc(DOCTYPE, name)

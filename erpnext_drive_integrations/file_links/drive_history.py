@@ -200,6 +200,19 @@ def delete(space_id, path):
     _ask('DELETE', _file(space_id, path))
 
 
+def destroy(space_id, path):
+    """Delete a file of ours for good: out of the space and out of its bin. Only for files this code stored itself."""
+    there = mark(space_id, path)
+    if not there:
+        return
+    delete(space_id, path)
+    try:
+        _ask('DELETE', _bin(space_id, node(there[0])))
+    except drive.DriveError as error:
+        if not _is(error, 404):
+            raise
+
+
 # ---------- what changed, and by whom ----------
 
 def marks():

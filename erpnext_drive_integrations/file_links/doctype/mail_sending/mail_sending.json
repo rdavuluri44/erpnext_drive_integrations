@@ -20,6 +20,11 @@
    "role": "System Manager",
    "read": 1,
    "report": 1
+  },
+  {
+   "role": "Desk User",
+   "read": 1,
+   "if_owner": 1
   }
  ],
  "field_order": [
@@ -138,7 +143,8 @@
    "fieldtype": "Data",
    "label": "Reference seed",
    "read_only": 1,
-   "hidden": 1
+   "hidden": 1,
+   "permlevel": 1
   },
   {
    "fieldname": "token_digest",
@@ -146,7 +152,8 @@
    "label": "Reference (keyed hash)",
    "read_only": 1,
    "hidden": 1,
-   "unique": 1
+   "unique": 1,
+   "permlevel": 1
   }
  ]
 }

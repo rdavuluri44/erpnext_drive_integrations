@@ -126,9 +126,10 @@ class Marks(unittest.TestCase):
         self.assertIsNone(rules.about('Some Other Document'))
         self.assertLessEqual(set(rules.ABOUT.values()),
                              {'attendance', 'payment', 'purchase', 'leave', 'petty_cash', 'store', 'machinery', 'task',
-                              'signup', 'face'})
+                              'signup', 'face', 'mail'})
         self.assertEqual(rules.about('Phone Sign-up Request'), 'signup')  # P82
         self.assertEqual(rules.about('Field Face Enrolment'), 'face')  # P290: the app's About.FACE
+        self.assertEqual(rules.about('Mail Sending'), 'mail')  # P182
 
     def test_a_mark_is_stable_keyed_and_different_for_every_person_and_thing(self):
         one = rules.mark('secret', 'pm@x', 'Purchase Order', 'PO-1')

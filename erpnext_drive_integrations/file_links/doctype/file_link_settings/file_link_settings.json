@@ -50,6 +50,12 @@
   "mail_erp_section",
   "mail_recipients_max",
   "mail_files_max",
+  "mail_hold_seconds",
+  "mail_file_send_hours",
+  "mail_unfinished_minutes",
+  "mail_file_unsent_days",
+  "mail_files_per_person_day",
+  "mails_with_files_per_person_day",
   "link_after_delete",
   "sent_folder_hour",
   "mail_space_id",
@@ -287,6 +293,48 @@
    "default": "10",
    "reqd": 1,
    "description": "1 to 50; default 10."
+  },
+  {
+   "fieldname": "mail_hold_seconds",
+   "fieldtype": "Int",
+   "label": "Seconds a mail with files is held before it leaves",
+   "default": "30",
+   "description": "10 to 120."
+  },
+  {
+   "fieldname": "mail_file_send_hours",
+   "fieldtype": "Int",
+   "label": "Hours a mail with files may take to be sent",
+   "default": "72",
+   "description": "1 to 168."
+  },
+  {
+   "fieldname": "mail_unfinished_minutes",
+   "fieldtype": "Int",
+   "label": "Minutes before a person hears that a mail reached only some",
+   "default": "5",
+   "description": "1 to 60."
+  },
+  {
+   "fieldname": "mail_file_unsent_days",
+   "fieldtype": "Int",
+   "label": "Days a file that was never sent is kept",
+   "default": "90",
+   "description": "7 to 365."
+  },
+  {
+   "fieldname": "mail_files_per_person_day",
+   "fieldtype": "Int",
+   "label": "Files one person puts into mails in a day",
+   "default": "200",
+   "description": "1 to 5000."
+  },
+  {
+   "fieldname": "mails_with_files_per_person_day",
+   "fieldtype": "Int",
+   "label": "Mails with files one person sends in a day",
+   "default": "200",
+   "description": "1 to 5000."
   },
   {
    "fieldname": "link_after_delete",

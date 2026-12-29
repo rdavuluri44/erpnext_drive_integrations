@@ -1,5 +1,5 @@
-"""Files in a mail (P182; owner, 4 and 29 December 2026): the rules, without Frappe. `mail_files.py` (the calls of the webmail
-and the phone app) and `mail_server.py` (the mail server's question) apply them; the contract is section 7 of
+"""Files in a mail (P182; owner, 4 and 29 December 2026): the rules, without Frappe. `mail_sending.py` (for the calls of the
+webmail and the phone app, `mail_files.py`) and `mail_server.py` (the mail server's question) apply them; the contract is section 7 of
 docs/guides/files-and-links.md.
 
 * One mail goes to the mail server once for each **hand-over**: one for each outside recipient, with a link of their own,
