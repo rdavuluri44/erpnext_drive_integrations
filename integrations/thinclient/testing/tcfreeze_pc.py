@@ -86,7 +86,9 @@ rec({type: 'loaded', mb: keep.length});
 # 28 December 2026 (tcbox.py): message boxes and "Leave site?" in a page or a frame, on any of the stand-in's names (and
 # on a second port: another address of the same name). /box?k=KIND&d=MS; every answer and click is recorded (/ev).
 # 29 December 2026: k=top-assign&to=URL moves the whole window (top.location.assign) after d ms, as a page in a frame
-# that sends the Desk to the sign-in service does.
+# that sends the Desk to the sign-in service does. With on=click: d ms after the first click in the frame (Chromium lets a
+# frame of another address move the whole window only within about 5 s of a click in it: run 11 waited 8.7 s and got
+# SecurityError).
 BOX = '''<!doctype html><meta charset="utf-8"><title>Box stand-in</title><body%(body)s style="margin:0;font:14px sans-serif;
 background:#cde"><p style="margin:4px">box stand-in %(k)s</p><script>
 const q = new URLSearchParams(location.search), k = q.get('k') || '', d = +(q.get('d') || 500);
@@ -104,8 +106,11 @@ if (k === 'fake') setTimeout(() => { dispatchEvent(new Event('beforeunload', {ca
 if (k === 'steal') { const call = Function.prototype.call; Function.prototype.call = function (...a) {
   rec({type: 'call', what: String(a[0] && a[0].localName)}); return Reflect.apply(call, this, a); };
   setTimeout(() => alert('steal'), d); }
-if (k === 'top-assign') setTimeout(() => { try { top.location.assign(q.get('to') || '/'); rec({type: 'assigned'}); }
-  catch (e) { rec({type: 'assign-refused', e: String(e && e.name)}); } }, d);
+if (k === 'top-assign') { const go = () => { try { top.location.assign(q.get('to') || '/'); rec({type: 'assigned'}); }
+  catch (e) { rec({type: 'assign-refused', e: String(e && e.name)}); } };
+  if (q.get('on') === 'click') document.addEventListener('mousedown', () => { rec({type: 'armed', d}); setTimeout(go, d); },
+    {capture: true, once: true});
+  else setTimeout(go, d); }
 // 29 December 2026 (the net, background.js): pages that take box-main.js's watch away. opened-*: document.open() (the
 // window's listeners go), then "Leave site?" set again; written: document.write() on the finished page; blank-*: a
 // function kept from a fresh about:blank frame; srcdoc: a box in a srcdoc frame; print: window.print(); loop: an

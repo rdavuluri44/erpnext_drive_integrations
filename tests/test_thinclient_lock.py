@@ -19,6 +19,7 @@ import unittest
 import urllib.error
 import urllib.parse
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = ROOT / 'integrations' / 'thinclient'
@@ -411,6 +412,20 @@ class LockerTest(unittest.TestCase):
         self.system.cur = {'user': 'asha@example.org', 'profile': 'work'}
         self.assertEqual(self.locker.now(), {'locked': True})
         self.assertEqual(self.locker.now(), {'locked': True}, 'already locked')
+
+    def test_the_log_says_who_asked_for_the_lock(self):
+        # 29 December 2026: "now" is Lock in the person's menu (the kiosk user) or a call by root; Win+L locks nothing
+        said = []
+        with mock.patch.object(tclock, 'log', said.append):
+            self.assertEqual(self.locker.now(), {'locked': True})
+        self.assertTrue(said and said[-1].startswith("lock: locked (Lock in the person's menu)"), said)
+        self.assertNotIn('win+l', ' '.join(said))
+        self.system.cur = {'user': 'asha@example.org', 'profile': 'work'}
+        other = lockd.Locker(self.system, clock=lambda: self.now[0], settings=lambda: dict(tclock.DEFAULTS),
+                             state=self.state + '-2')
+        with mock.patch.object(tclock, 'log', said.append):
+            other.now('root')
+        self.assertTrue(said[-1].startswith('lock: locked (asked by root on the thin client)'), said)
 
     def test_win_l_hides_the_desk_at_once_then_the_lock_window_comes_in_front(self):
         self.locked_with_window()

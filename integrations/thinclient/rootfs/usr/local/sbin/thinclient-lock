@@ -233,11 +233,15 @@ class Locker:
 
     # ---------- requests ----------
 
-    def now(self):
+    # what asked for "now", as the log says it (29 December 2026: Win+L locks nothing since 25 December 2026)
+    NOW_BY = {'menu': "Lock in the person's menu", 'root': 'asked by root on the thin client'}
+
+    def now(self, by='menu'):
         """Lock in the person's menu on the Desk (P198, through thinclient-consent-host): lock at once, if
         someone is signed in. {"locked": false, "known": false} when thinclient-profile-ctl did not say whether anyone
-        is (the Desk then shows that it did not work, not that nobody is signed in)."""
-        locked = self.lock_screen('win+l')
+        is (the Desk then shows that it did not work, not that nobody is signed in). by: who asked ("menu": the kiosk
+        user, that is the consent helper; "root": an administrator's or a test's call)."""
+        locked = self.lock_screen(self.NOW_BY.get(by, self.NOW_BY['menu']))
         return {'locked': True} if locked else ({'locked': False} if locked is False else
                                                  {'locked': False, 'known': False})
 
@@ -494,7 +498,7 @@ def make_handler(locker, kiosk_uid):
                 if not isinstance(args, dict):
                     raise CtlError('bad-request', 'args must be an object', 400)
                 if verb == 'now':
-                    answer = locker.now()
+                    answer = locker.now('root' if uid == 0 else 'menu')
                 elif verb == 'name':
                     answer = locker.set_name(args.get('user'), args.get('name'))
                 elif verb == 'status':
