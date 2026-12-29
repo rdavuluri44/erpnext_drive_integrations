@@ -293,13 +293,13 @@ def sent(answer):
     """The answer of `chat_link` or `chat_upload`, also of a repeat. For a file between people only its name was kept."""
     if not answer.get('private'):
         return answer
-    row = frappe.db.get_value(DOCTYPE, {'name': answer['link'], 'made_by': frappe.session.user}, times.fields(
-        DOCTYPE, ['name', 'expires_at', 'ends_utc', 'days', 'always_latest', 'chat_private']), as_dict=True)
+    fields = times.fields(DOCTYPE, ['name', 'expires_at', 'ends_utc', 'days', 'always_latest', 'chat_private'])
+    row = frappe.db.get_value(DOCTYPE, {'name': answer['link'], 'made_by': frappe.session.user}, fields, as_dict=True)
     if not row or not row.get('chat_private'):        # `made_by`: only the sender is told
         refuse('not_found', frappe.DoesNotExistError)
     kept = json.loads(row.get('chat_private'))
     return {**{key: value for key, value in answer.items() if key != 'private'},
-            **_answer({**row, 'size': kept['size'], 'sha256': kept['sha256']}, kept['name'], kept['type'], kept['room'])}
+            **_answer({**{field: row.get(field) for field in fields}, 'size': kept['size'], 'sha256': kept['sha256']}, kept['name'], kept['type'], kept['room'])}
 
 
 def chat_link(room=None, project=None, path=None, always_latest=None, request_id=None, people=None):

@@ -288,9 +288,16 @@ with sync_playwright() as pw:
     refuse.append(1)
     tries = frame().evaluate("""async room=>{const c=window.mxMatrixClientPeg.get(),up=await c.uploadContent(new Blob(['x'],{type:'audio/ogg'})),out=[];
       const press=()=>c.sendMessage(room,{msgtype:'m.audio',body:'x',url:up.content_uri}).then(()=>'sent',e=>e.message);
-      out.push(await press());out.push(...await Promise.all([press(),press()]));out.push(await press());return out;}""", rid('site'))
+      const unsent=()=>c.getRoom(room).getPendingEvents().filter(e=>e.status==='not_sent');
+      out.push(await press());for(const e of unsent())c.cancelPendingEvent(e);       // the person deletes the unsent line; Element blocks later ones until then
+      out.push(...await Promise.all([press(),press()]));out.push(await press());return out;}""", rid('site'))
     check('refused once, a second press posts it, once', 'refused once' in tries[0] and tries[1:3] == ['sent', 'sent'] and len(sent) == 11 and 'com.unformat.file_link' in sent[10][1], (tries, sent[10:]))
     check('a press after that posts nothing', tries[3] == 'already sent' and not refuse, tries)
+    refuse.append(1)
+    again = frame().evaluate("""async room=>{const c=window.mxMatrixClientPeg.get(),up=await c.uploadContent(new Blob(['x'],{type:'audio/ogg'}));
+      const first=await c.sendMessage(room,{msgtype:'m.audio',body:'x',url:up.content_uri}).then(()=>'sent',e=>e.message),r=c.getRoom(room);
+      for(const e of r.getPendingEvents().filter(e=>e.status==='not_sent'))await c.resendEvent(e,r);return first;}""", rid('site'))
+    check('Element\'s own Retry posts the file too', 'refused once' in again and len(sent) == 12 and 'com.unformat.file_link' in sent[11][1], (again, sent[11:]))
     check('the stand-in address was never sent', 'in-drive' not in json.dumps(sent))
     check('the chat server got only the two files of before', len(uploads) == 2, uploads)
     check('no address anywhere on the page', 'erp.test' not in frame().evaluate('document.body.innerText'))
