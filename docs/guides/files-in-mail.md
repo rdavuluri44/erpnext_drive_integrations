@@ -243,7 +243,15 @@ code on a small stand-in database (29 December 2026):
   leaving; the slowest arriving mail with a file 20.5 seconds, because it passes whole when no place is free for 20 seconds.
   Without the filter the slowest was about 2.3 seconds. No mail was stuck; the filter used at most 347 MB.
 - With every switch off the mail server showed the filter no mail, and an ordinary mail took 0.01 seconds.
+- Who opens a received file, with the mail server's real list and the read-only login the set-up makes: a mailing list's member, a
+  mailbox's own person, a member of a shared mailbox; not who left it, but who joined later; the same after the mailbox got a new
+  name. A new mailbox with the old name, and a new person with a removed one's address, open nothing old. Who was sent the
+  link on opens the file, also after the first person's mailbox was removed.
+- A file for a colleague is refused with its sentence, and passes for a sender on the list.
+- The archive check found six of seven mails and named the seventh, which the archive had dropped: another mail had its Message-ID and
+  subject. A mail to the archive and to a colleague at once is in the archive once and whole. The mail server's search by the header
+  Message-ID found nothing in any form; the mails were found by their time.
 
 Not tried yet: an infected file with the real virus scanner (a stand-in answered in its place), the order of the two
 filters with the real one, the real ERP with its database and its Error Log, the limit per hour under
-load, and the webmail and phone app as senders.
+load, the page `/received-file` in a real Frappe and a browser, and the webmail and phone app as senders.
