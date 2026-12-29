@@ -243,6 +243,43 @@ def quiet(check, mail, rows):
           [row[2][:200] for row in new[:2]])
 
 
+def signed_in(user, password):
+    import requests
+    http = requests.Session()
+    answer = requests.post(f'http://127.0.0.1:{PORT}/api/method/login', headers={'Host': SITE}, data={'usr': user, 'pwd': password}, timeout=60)
+    http.cookies.set('sid', answer.cookies.get('sid'))
+    return answer, http
+
+
+def sent_inside(mail, name, content):
+    """One file in a mail to the colleague, up to the moment it leaves: (the file, the id in the mail's link)."""
+    file = mail.post('start', name=name, size=len(content), request_id=secrets.token_hex(16))[1]['file']
+    mail.ask('POST', 'mail_files.part', data={'file': file, 'start': 0}, files={'part': content})
+    mail.post('finish', file=file, sha256=hashlib.sha256(content).hexdigest())
+    message = f'{secrets.token_hex(8)}@example.com'
+    found = mail.post('prepare', files=[file], to=[COLLEAGUE], message_id=message, request_id=secrets.token_hex(16), **{'from': SENDER})[1]
+    said = mail.lines(found, [COLLEAGUE], message)[1]
+    return file, re.search(r'/received-file\?id=([\w-]{43})', json.dumps(said)).group(1)
+
+
+def page(check, mail, colleague):
+    """The link in a colleague's mail, as a browser opens it. The trial has no mail server, so nobody can say who has which mailbox."""
+    import requests
+    content = b'%PDF-1.7 ' + secrets.token_bytes(3000)
+    _, ident = sent_inside(mail, 'Offer.pdf', content)
+
+    def opened(http):
+        return requests.get(f'{mail.web}/received-file', params={'id': ident}, headers={'Host': SITE}, timeout=60, allow_redirects=False,
+                            cookies=http.cookies.get_dict() if http else {})
+    own, other, guest = opened(mail.http), opened(colleague), opened(None)
+    check('a file in a mail: the link opens it for the sender', (own.status_code, own.content) == (200, content), (own.status_code, own.text[:300]))
+    check('a file in a mail: a colleague is told to try again while the mail server does not answer',
+          other.status_code == 503 and 'We can&#39;t check your mailbox' in other.text.replace("can't", 'can&#39;t') and content not in other.content,
+          (other.status_code, other.text[-400:]))
+    check('a file in a mail: a visitor signs in first', guest.status_code == 302 and '/login' in guest.headers.get('Location', '') and ident not in
+          guest.headers.get('Location', ''), (guest.status_code, guest.headers.get('Location')))
+
+
 def tried(check, in_the_site):
     import MySQLdb
     import requests
@@ -260,13 +297,8 @@ def tried(check, in_the_site):
                     break
                 except requests.RequestException:
                     time.sleep(1)
-            http = requests.Session()
-            http.headers['Host'] = SITE
-            answer = http.post(f'http://127.0.0.1:{PORT}/api/method/login', data={'usr': SENDER, 'pwd': fill['password']}, timeout=60)
+            answer, http = signed_in(SENDER, fill['password'])
             check('the sender of the mails signs in', answer.status_code == 200, answer.text[-300:])
-            sid = http.cookies.get('sid') or answer.cookies.get('sid')
-            http.cookies.clear()
-            http.cookies.set('sid', sid)
             for way in ('ON', 'OFF'):
                 root.execute(f'set global innodb_snapshot_isolation={way}')
                 for again in (1, 2, 3):
@@ -274,6 +306,7 @@ def tried(check, in_the_site):
             errors = [row for row in in_the_site(STATE % fill)['errors'] if row[0] not in known]
             check('files in a mail: no error was written', not errors, errors[:4])
             quiet(check, Mail(http), lambda: in_the_site(ROWS % fill))
+            page(check, Mail(http), signed_in(COLLEAGUE, fill['password'])[1])
         finally:
             root.execute('set global innodb_snapshot_isolation=ON')
             server.terminate()
