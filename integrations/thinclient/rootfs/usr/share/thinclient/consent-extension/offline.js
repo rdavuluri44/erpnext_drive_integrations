@@ -45,6 +45,7 @@ const tcOffline = (() => {
   const PROBE_MS = 4000;        // one test's longest wait
   const CHECK_MS = 60000;       // how often the copy's age is looked at
   const UPTIME_MS = 3000;       // the helper's clock's longest wait
+  const STUCK_MS = 15000;       // an answered step of the sign-out, then no sign-in page: the kiosk restarts
   const KEY = 'tc-offline-copy';
   const SHOWN = 'tc-offline-shown';   // the cover was up when the worker ended: a new worker starts with it up
   const PARKED = 'tc-offline-parked'; // {tab: address} of the parked tabs, for a worker that starts again
@@ -158,7 +159,21 @@ const tcOffline = (() => {
     for (const [tab, p] of parked) all[String(tab)] = p.url;
     try { (parked.size ? session.set({[PARKED]: all}) : session.remove(PARKED)).catch(() => {}); } catch (e) { /* memory */ }
   }
-  function park(tab, url) { parked.set(tab, {url, at: clock()}); saveParked(); }
+  function park(tab, url) { unstick(tab); parked.set(tab, {url, at: clock()}); saveParked(); }
+  // A step of the sign-out answered with a page (an error of the server's, e.g. 500) and no sign-in page within
+  // STUCK_MS: thinclient-profile-ctl signs out the PC's way, the kiosk restarts (owner, 29 December 2026; the Windows
+  // client, without a kiosk to restart, gives up after about five error answers). Each answered step starts it anew,
+  // so a slow sign-out that works is not cut; the sign-in page, a failed load (tried again until it is answered) or a
+  // closed tab stops it. Nothing goes with it: it can only sign out.
+  const stuck = new Map();
+  function unstick(tab) { if (stuck.has(tab)) { clearTimeout(stuck.get(tab)); stuck.delete(tab); } }
+  function stick(tab) {
+    unstick(tab);
+    stuck.set(tab, setTimeout(() => {
+      stuck.delete(tab);
+      if (port) port.postMessage({type: 'signout-stuck'});
+    }, STUCK_MS));
+  }
   function unpark(tab) { if (parked.delete(tab)) saveParked(); }
   const web = (url) => { const u = typeof url === 'string' ? urlOf(url) : null; return !!u && (u.protocol === 'https:' || u.protocol === 'http:'); };
   const urlOf = (url) => { try { return new URL(url); } catch (e) { return null; } };
@@ -289,7 +304,8 @@ const tcOffline = (() => {
       unpark(e.tabId);
       // A step of the sign-out that answered with a page (an error of the server's too, e.g. 500): the person is
       // leaving, the copy goes; the tab stays the Desk's, so a later step that fails is tried again.
-      if (deskTabs.has(e.tabId) && signOut(url)) { clear('left'); return; }
+      if (deskTabs.has(e.tabId) && signOut(url)) { clear('left'); stick(e.tabId); return; }
+      if (atLogin(url) || atSignin(url) || (!signinHosts.length && !onDesk(url))) unstick(e.tabId);   // the sign-in page
       if (atDesk(url)) {
         // The Desk's own tab only: one no page opened (a print view or a window of the Desk's own has an opener).
         chrome.tabs.get(e.tabId, (tab) => {
@@ -324,7 +340,7 @@ const tcOffline = (() => {
       void test();
     });
   });
-  chrome.tabs.onRemoved.addListener((tab) => { deskTabs.delete(tab); unpark(tab); });
+  chrome.tabs.onRemoved.addListener((tab) => { deskTabs.delete(tab); unpark(tab); unstick(tab); });
 
   // The Desk's page (desk-offline.js) and our own page.
   chrome.runtime.onMessage.addListener((msg, sender, reply) => {

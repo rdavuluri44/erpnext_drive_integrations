@@ -46,6 +46,9 @@ page only (its origin, as for the token); a page of any other origin never reach
 - P198 (29 December 2026): "can" has "offline-1229": the Desk may hand over the last copy for reading without a
   connection; it stays in the extension's memory (offline.js). {"type": "uptime"} -> {"type": "uptime", "ms"}: the PC's
   milliseconds since it started, sleep included (CLOCK_BOOTTIME), the clock of the copy's 12 hours.
+  {"type": "signout-stuck"} (no answer): the extension's own, never a page's: a step of the Desk's sign-out was answered
+  and no sign-in page came within 15 s; thinclient-profile-ctl's "signout-stuck" ends the Work session and restarts the
+  kiosk. Nothing else is passed on.
 The texts are the Desk's; the PC shows none.
 
 The person's colour (P198; owner, 28 December 2026: "i need the same look in both places"): "tc-look" {colour, dark, user},
@@ -352,6 +355,15 @@ def switch_off_answer(call=None, clock=time.monotonic):
     return {'type': 'switch-off', 'ok': True}
 
 
+def signout_stuck(call=None):
+    """P198 (owner, 29 December 2026): the verb alone, nothing from the message: it can only sign out."""
+    call = call or (lambda verb, args: tcweb.Client(PROFILE_SOCK).call(verb, args)[0])
+    try:
+        call('signout-stuck', {})
+    except (tcweb.CtlError, OSError, ValueError):
+        pass        # thinclient-profile-ctl logs what it did; the idle lock still ends the session
+
+
 def support_shape(msg):
     """Get help (CONTRACT section 17): the Desk page's message for the gate, checked again here and rebuilt with only its
     own fields, or None. The extension takes these from the Desk's own address and top frame only."""
@@ -532,6 +544,8 @@ def main():
             web_look(msg)
         elif isinstance(msg, dict) and msg.get('type') == 'uptime':    # P198: the last copy's clock (29 December 2026)
             write_native(out, uptime_answer(), lock)
+        elif isinstance(msg, dict) and msg.get('type') == 'signout-stuck':   # P198: a sign-out stuck on an answer
+            signout_stuck()
         elif isinstance(msg, dict) and msg.get('type') == 'tc-info':   # the Desk page's user menu (20 December 2026)
             write_native(out, tc_info(), lock)
         elif isinstance(msg, dict) and msg.get('type') == 'volume':    # the Desk bar's speaker (22 December 2026)

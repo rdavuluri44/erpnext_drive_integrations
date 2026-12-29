@@ -58,6 +58,11 @@ for tcpower.SWITCH_OFF_SIGNOUT_SECONDS and nothing is being written, the PC powe
 the desk tells its host "go" first, and the host powers the PC off once this desk has stopped). The ask lapses when the
 sign-out does not go ahead within tcpower.SWITCH_OFF_WAIT_SECONDS, or when someone else signs in meanwhile.
 
+P198 (owner, 29 December 2026): "signout-stuck", from the kiosk's extension through thinclient-consent-host, with
+nothing in it: a step of the Desk's sign-out was answered but no sign-in page came within 15 s. The open Work session
+ends and the kiosk restarts (the same end as the idle lock's), unless Personal is open, a Work session began since, or
+it restarted for this less than a minute ago.
+
 Written with AI assistance (Claude).
 """
 import glob
@@ -113,6 +118,10 @@ SEAT_SECONDS_MAX = 600
 HOST_MODE_FILE = os.environ.get('THINCLIENT_HOST_MODE_FILE', '/run/thinclient/host/mode.json')
 NEW_CODE_UNIT = 'thinclient-tailnet-new-code.service'
 RESTART_AFTER_SIGNOUT = 8      # seconds: the Desk's sign-out request goes first, then the start screen comes back
+# P198 (owner, 29 December 2026): "signout-stuck", the consent extension's, 15 s after an answered step of the sign-out
+STUCK_SECONDS = 15             # a Work session that began this long (plus STUCK_SLACK) before it is a new person's
+STUCK_SLACK = 5
+STUCK_EVERY_SECONDS = 60       # at most one kiosk restart for it a minute
 
 
 def log(text):
@@ -291,6 +300,8 @@ class Ctl:
         self.next_send, self.send_failures = 0, 0
         self.seat_idle, self.last_input = False, clock()
         self.desk_seen = False      # P251: a signed-in Desk asked for the status since its last sign-out or kiosk start
+        self.work_began = None      # P198: when the last Work session began (signout-stuck)
+        self.stuck_at = None        # P198: the last kiosk restart for signout-stuck
         self.personal = None        # {'sid', 'ends_at', 'end_reason', 'warn', 'idle', 'warned', 'sandbox'}
         self.next_id = tcsession.new_id()
         self.update = update or tcupdate.Notice(clock)     # P258: the update notice
@@ -493,6 +504,7 @@ class Ctl:
             for other in list(self.log_.open):      # a session nobody signed out of (the Desk ended elsewhere)
                 self.log_.end(other, 'unknown')
             self.log_.begin(sid, ticket, 'work', user)
+            self.work_began = self.clock()
             forget_signin_note()                    # P172: signed in here again: the line goes
             self.next_id = tcsession.new_id()
             self.chosen = 'work'
@@ -621,6 +633,35 @@ class Ctl:
             # choose; without Personal, the kiosk is exactly as before (the Desk's sign-in page).
             self.system.restart_kiosk(RESTART_AFTER_SIGNOUT)
         return {'ended': ended}
+
+    def signout_stuck(self):
+        """P198 (owner, 29 December 2026): a step of the Desk's sign-out was answered (an error page, e.g. 500) and no
+        sign-in page came within STUCK_SECONDS. Nothing comes with it, so it can only sign out: the open Work session
+        ends ("sign-out") and the kiosk restarts, which wipes the Desk's browser; the Desk's sign-in page follows.
+        Nothing is done while Personal is open (ending Personal wipes and restarts the kiosk anyway, so the former
+        person's Desk cannot come up after it), when a Work session began since that step (a new person), or within
+        STUCK_EVERY_SECONDS of the last restart for it."""
+        now = self.clock()
+        with self.lock:
+            if self.personal:
+                log('a sign-out step was answered without the sign-in page; Personal is open, nothing done')
+                return {'restarted': False}
+            if self.work_began is not None and now - self.work_began < STUCK_SECONDS + STUCK_SLACK:
+                log('a sign-out step was answered without the sign-in page; a Work session began since, nothing done')
+                return {'restarted': False}
+            if self.stuck_at is not None and now - self.stuck_at < STUCK_EVERY_SECONDS:
+                return {'restarted': False}
+            self.stuck_at = now
+            sid, _entry = self.log_.current('work')
+            if sid:
+                self.log_.end(sid, 'sign-out')
+            self.chosen = 'work'
+            self.desk_seen = False
+        if sid:
+            self.spawn(self.send)
+        log('a sign-out step was answered without the sign-in page within 15 s; the kiosk restarts')
+        self.system.restart_kiosk()
+        return {'restarted': True}
 
     def wipe(self, reason, restart=True):
         """Everything of the personal session goes: its browser, its name filter, every process of its user, its
@@ -843,6 +884,8 @@ class Ctl:
             return self.update_restart(args.get('signout'))
         if verb == 'switch-off':            # P198: the person's menu on the Desk (through the consent helper)
             return self.switch_off()
+        if verb == 'signout-stuck':         # P198: the consent helper; its args are never read
+            return self.signout_stuck()
         if verb == 'switch-off-cancel':     # P198: the consent helper got the yes too late for the Desk
             with self.lock:
                 was = self.switch.pending()

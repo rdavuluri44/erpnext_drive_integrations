@@ -287,7 +287,8 @@ const cover = (tab = 1) => { const c = out.covers.filter((x) => x[0] === tab && 
 const setLast = (v) => { ctx.last = v; };
 const session = () => stored;
 const note = (k, v) => { out.notes[k] = JSON.parse(JSON.stringify(v === undefined ? null : v)); };
-const H = {S, out, session, off, advance, page, commit, fail, keep, copy, hello, cover, note, settle, setLast, DESK, ORIGIN, PAGE,
+const close = (tab) => { delete tabs[String(tab)]; for (const f of listeners.removed) f(tab); };
+const H = {S, out, session, off, advance, page, commit, fail, keep, copy, hello, cover, note, settle, setLast, close, DESK, ORIGIN, PAGE,
            HOUR: 3600000};
 (async () => {
   await settle();
@@ -601,6 +602,141 @@ class Background(unittest.TestCase):
                              {'inbox': [], 'tasks': []}, bad)
         self.assertIsNone(self.notes("await commit(1, DESK)", "note('h', await hello())",
                                      "note('o', await page({type: 'offline-hello'}, {frameId: 1}))")['o'])
+
+    STUCK = "note('n', out.native.filter((m) => m === 'signout-stuck').length)"
+
+    def stuck(self, *steps, **kw):
+        return self.notes('await commit(1, DESK)', *steps, self.STUCK, **kw)['n']
+
+    def test_an_answered_sign_out_without_the_sign_in_page_restarts_the_kiosk_once(self):
+        # review of eb20f82a6 (owner, 29 December 2026): a 500 answer, no sign-in page within 15 s
+        answered = f'await commit(1, {json.dumps(SIGN_OUT)})'
+        self.assertEqual(self.stuck(answered, 'await advance(14900)'), 0)
+        self.assertEqual(self.stuck(answered, 'await advance(15100)'), 1)
+        self.assertEqual(self.stuck(answered, 'await advance(15100)', 'await advance(60000)'), 1, 'once')
+        # each answered step starts it anew: a slow sign-out that works is not cut
+        gate = json.dumps('https://desk.example.com/outpost.goauthentik.io/sign_out')
+        self.assertEqual(self.stuck(answered, 'await advance(10000)', f'await commit(1, {gate})', 'await advance(10000)'), 0)
+        self.assertEqual(self.stuck(answered, 'await advance(10000)', f'await commit(1, {gate})', 'await advance(5200)',
+                                    'await advance(10000)'), 1)
+
+    def test_the_sign_in_page_a_failed_load_or_a_closed_tab_stops_it(self):
+        answered = f'await commit(1, {json.dumps(SIGN_OUT)})'
+        self.assertEqual(self.stuck(answered, 'await advance(5000)', "await commit(1, 'https://desk.example.com/login')",
+                                    'await advance(30000)'), 0, 'the Desk\'s sign-in page')
+        self.assertEqual(self.stuck(answered, 'await advance(5000)', "await commit(1, 'https://signin.example.com/if/flow/x')",
+                                    'await advance(30000)', desk=SIGNIN), 0, 'the sign-in service')
+        self.assertEqual(self.stuck(answered, 'await advance(5000)', "await commit(1, 'https://files.example.com/x')",
+                                    'await advance(30000)', desk=SIGNIN), 1, 'another address is no sign-in page')
+        # a failed load is tried again until it is answered; no restart meanwhile
+        self.assertEqual(self.stuck(answered, 'S.NET = false', 'await advance(5000)',
+                                    f"await fail(1, {json.dumps(SIGN_OUT)}, 'net::ERR_INTERNET_DISCONNECTED')",
+                                    'await advance(30000)'), 0)
+        self.assertEqual(self.stuck(answered, 'close(1)', 'await advance(30000)'), 0, 'closed')
+        # a page of the Desk's own is no step of the sign-out
+        self.assertEqual(self.stuck("await commit(1, 'https://desk.example.com/app/todo')", 'await advance(30000)'), 0)
+
+
+class StuckSystem:
+    """thinclient-profile-ctl's system: only the kiosk restart is looked at."""
+    def __init__(self):
+        self.calls = []
+
+    def __getattr__(self, name):
+        return lambda *a, **k: self.calls.append((name,) + a) or True
+
+    def restart_kiosk(self, delay=0):
+        self.calls.append(('restart-kiosk', delay))
+
+
+class StuckSignOut(unittest.TestCase):
+    """Review of eb20f82a6 (owner, 29 December 2026): thinclient-profile-ctl's "signout-stuck" and its relay."""
+
+    def setUp(self):
+        import tcsession, tcupdate, tcwindow  # noqa: E401
+        os.environ.setdefault('THINCLIENT_LIB', str(LIB))
+        loader = importlib.machinery.SourceFileLoader('thinclient_profile_ctl_offline',
+                                                      str(RFS / 'usr/local/sbin/thinclient-profile-ctl'))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        self.mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(self.mod)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        t = Path(self.tmp.name)
+        self.now = [1_800_000_000]
+        clock = lambda: self.now[0]  # noqa: E731
+        self.system = StuckSystem()
+
+        class Window(tcwindow.Compositor):
+            name, supports_web = 'fake', True
+
+        self.ctl = self.mod.Ctl(self.system, Window(), tcsession.Log(str(t / 'sessions'), clock), clock=clock,
+                                post=lambda event: ('ok', {}), offer=lambda: {'personal': False, 'until': None},
+                                base=str(t / 'personal'), settings_path=str(t / 'none.json'),
+                                company_path=str(t / 'none'), offer_sign=str(t / 'pages' / 'personal-offered.js'),
+                                device='thinclient-abcdef', zone='UTC',
+                                update=tcupdate.Notice(clock, str(t / 'u.json'), str(t / 'n.json'), test_seconds=''))
+        self.ctl.spawn = lambda call: None
+        self.said = []
+        patcher = mock.patch.object(self.mod, 'log', side_effect=self.said.append)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def call(self, verb, args=None, uid=1000):
+        return self.ctl.dispatch(uid, {'verb': verb, 'args': args or {}})
+
+    def sign_in(self, sid='a' * 32):
+        self.call('begin', {'session_id': sid, 'ticket': 'v1.abc.' + 'x' * 40, 'profile': 'work', 'user': 'a@b.c'})
+
+    def restarts(self):
+        return self.system.calls.count(('restart-kiosk', 0))
+
+    def test_it_ends_the_work_session_and_restarts_the_kiosk(self):
+        self.sign_in()
+        self.now[0] += 120
+        # whatever comes with it is never read: it can only sign out
+        self.assertEqual(self.call('signout-stuck', {'url': 'https://elsewhere.example', 'reason': 'idle'}),
+                         {'restarted': True})
+        self.assertEqual(self.restarts(), 1)
+        self.assertIsNone(self.ctl.log_.current('work')[0])
+        self.assertIn('the kiosk restarts', self.said[-1])
+        self.assertEqual(self.call('signout-stuck'), {'restarted': False}, 'at most once a minute')
+        self.now[0] += 61
+        self.assertEqual(self.call('signout-stuck'), {'restarted': True})
+        self.assertEqual(self.restarts(), 2)
+
+    def test_a_late_one_after_a_new_work_session_does_nothing(self):
+        self.sign_in()
+        self.now[0] += 120
+        self.sign_in('b' * 32)          # a new person signed in after that step
+        self.now[0] += 5
+        self.assertEqual(self.call('signout-stuck'), {'restarted': False})
+        self.assertEqual(self.restarts(), 0)
+        self.assertEqual(self.ctl.log_.current('work')[0], 'b' * 32)
+        self.assertIn('a Work session began since', self.said[-1])
+
+    def test_personal_open_only_logs_and_ending_personal_restarts_the_kiosk_anyway(self):
+        self.ctl.personal = {'sid': 'c' * 32, 'sandbox': None}
+        self.assertEqual(self.call('signout-stuck'), {'restarted': False})
+        self.assertEqual(self.restarts(), 0)
+        self.assertIn('Personal is open, nothing done', self.said[-1])
+        # ending Personal wipes it and restarts the kiosk anyway, so the former person's Desk cannot come up after it
+        self.assertEqual(self.call('personal-end'), {'ended': True})
+        self.assertEqual(self.restarts(), 1)
+        self.assertIn(('stop', self.mod.UNIT), self.system.calls)
+
+    def test_the_relay_sends_the_verb_alone(self):
+        host = load_host()
+        asked = []
+        host.signout_stuck(lambda verb, args: asked.append((verb, args)))
+        self.assertEqual(asked, [('signout-stuck', {})])
+
+        def refuse(verb, args):
+            raise host.tcweb.CtlError('failed', 'no', 502)
+        host.signout_stuck(refuse)      # nothing to answer, nothing raised
+        source = (RFS / 'usr/local/sbin/thinclient-consent-host').read_text(encoding='utf-8')
+        self.assertIn("msg.get('type') == 'signout-stuck':", source)
+        self.assertNotIn('signout-stuck', self.mod.ROOT_ONLY)
 
 
 DOM = r"""
