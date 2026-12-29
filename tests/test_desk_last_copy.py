@@ -84,16 +84,15 @@ class InABrowser(shared.Browser):
         self.assertEqual(self.kept(page)[-1], [[], []])
 
     def test_the_menu_says_the_sign_out(self):
-        page = self.open(EARLY + "document.addEventListener('ph:signs-out',()=>{window.LEFT=(window.LEFT||0)+1;});")
+        page = self.open(EARLY + "document.addEventListener('ph:signs-out',()=>window.OUT());")
         page.click('#ph-user')
         page.click('#ph-signout')
-        for _ in range(20):                      # the applications have 0.45 seconds to answer about unsaved work
-            if page.evaluate('window.LEFT||0'):
+        for _ in range(40):                      # the applications have 0.45 seconds to answer about unsaved work, then the page leaves
+            if self.out:
                 break
             page.clock.run_for(100)
             page.wait_for_timeout(10)
-        self.assertEqual(page.evaluate('LEFT'), 1)
-        self.assertEqual(self.kept(page)[-1], [[], []])
+        self.assertEqual(self.out, [1])
 
 
 if __name__ == '__main__':

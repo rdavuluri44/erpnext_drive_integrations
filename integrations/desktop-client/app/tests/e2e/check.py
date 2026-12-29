@@ -2626,7 +2626,8 @@ def boxes(wc):
             does()
             check(f"{name}: {what} brings it", in_front(), seen())
         desk("got.length = 0; keys.length = 0; 0") if name.startswith("a file") else None
-        for combo in ("ctrl+grave", "ctrl+tab", "alt+space"):
+        # Not Alt+Space: the box has the keyboard, and Windows opens the box's own menu with it.
+        for combo in ("ctrl+grave", "ctrl+tab"):
             win.press(combo)
             time.sleep(0.3)
         check(f"{name}: the keys of the Desk change nothing", in_front(), seen())
