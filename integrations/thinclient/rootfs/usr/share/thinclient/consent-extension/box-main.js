@@ -45,6 +45,7 @@
     return shared && typeof shared.get === 'function' ? shared.get : null;
   })();
   const preventDefault = Event.prototype.preventDefault;
+  const typeOf = (getDescriptor(Event.prototype, 'type') || {}).get || null;
   const prevented = getDescriptor(Event.prototype, 'defaultPrevented').get;
   const BU = typeof BeforeUnloadEvent === 'function' ? BeforeUnloadEvent.prototype : null;
   const returnValue = BU ? getDescriptor(BU, 'returnValue') : null;
@@ -104,11 +105,23 @@
     tell(true, 'leave');
     later(() => { tell(false, 'leave'); }, 0);
   }
-  // the page's own preventDefault and returnValue, on the event being sent: seen at once
+  // the page's own preventDefault and returnValue, on the event being sent: seen at once. The event itself is looked
+  // at (the browser's own "beforeunload"), not only the one our listener saw: document.open() takes our listener away
+  // with the page's, these stay (review of 29 December 2026).
+  function adopt(e) {
+    if (e === current) return;
+    let leaving = false;
+    try { leaving = !!typeOf && apply(typeOf, e, []) === 'beforeunload' && trusted(e); } catch (err) { leaving = false; }
+    if (!leaving) return;
+    current = e;
+    marked = false;
+    later(() => { if (current === e) current = null; }, 0);
+  }
   try {
     defineProperty(Event.prototype, 'preventDefault', {configurable: true, writable: true, value:
       {preventDefault() {
         const out = apply(preventDefault, this, []);
+        adopt(this);
         if (this === current) asks();
         return out;
       }}.preventDefault});
@@ -117,7 +130,7 @@
     try {
       defineProperty(BU, 'returnValue', {configurable: true, enumerable: returnValue.enumerable,
         get: {returnValue() { return apply(returnValue.get, this, []); }}.returnValue,
-        set: {returnValue(v) { apply(returnValue.set, this, [v]); if (this === current) asks(); }}.returnValue});
+        set: {returnValue(v) { apply(returnValue.set, this, [v]); adopt(this); if (this === current) asks(); }}.returnValue});
     } catch (e) { /* none */ }
   }
   // the first listener of all (added before any script of the page, and as a capture listener, so a page's own capture

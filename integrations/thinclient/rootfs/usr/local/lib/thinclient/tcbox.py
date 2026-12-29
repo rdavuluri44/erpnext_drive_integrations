@@ -16,6 +16,12 @@ What happens now:
   Browser in the virtual PC because only the Desk's own address counted); the place is only "Desk", "local page" (a
   page of ours on this computer, or any other address the kiosk window shows) or "embedded page" (another site's
   frame), never an address.
+- The net under the marks (review of 29 December 2026): a page can lose box-main.js's watch (document.open(),
+  document.write() on a finished page, a function kept from a fresh about:blank frame). The extension's background asks
+  every frame of the Desk's window every 2 s whether it answers (alive.js); a frame that answered before and stays
+  silent for 6 s is told as a box of no known kind ("other"), and
+  "closed" when it answers again. A Desk that is only busy that long comes forward too. Its keys stay off as for
+  "Leave site?".
 - When a box opens while the Browser is in front, the Desk comes to the front at once (the Web windows go to sway's
   scratchpad, as with Ctrl+`).
 - No key meant for the Browser answers the box: for KEYS_OFF_SECONDS after the Desk comes forward, sway is in the mode
@@ -56,7 +62,7 @@ def place_of(value):
 
 def keys_off_seconds(kind):
     """How long Enter, Space, Esc and Tab do nothing after the Desk comes forward for a box of this kind."""
-    return LEAVE_KEYS_OFF_SECONDS if kind == 'leave' else KEYS_OFF_SECONDS
+    return LEAVE_KEYS_OFF_SECONDS if kind in ('leave', 'other') else KEYS_OFF_SECONDS
 
 
 def kind_of(value):

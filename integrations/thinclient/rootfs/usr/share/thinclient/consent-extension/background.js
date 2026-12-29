@@ -49,6 +49,7 @@ function boxPlace(sender) {
 function boxAgain() {
   const first = boxFrames.values().next();
   if (!first.done) boxTell(true, first.value);
+  else if (netTold) boxTell(true, netTold.mark);
 }
 chrome.runtime.onConnect.addListener((line) => {
   if (line.name !== 'thinclient-box' || !line.sender || line.sender.id !== chrome.runtime.id) return;
@@ -60,16 +61,80 @@ chrome.runtime.onConnect.addListener((line) => {
         const mark = {kind: msg.kind, place: boxPlace(line.sender)};
         boxFrames.set(line, mark);
         boxTell(true, mark);
-      } else if (boxFrames.delete(line) && !boxFrames.size) {
+      } else if (boxFrames.delete(line) && !boxFrames.size && !netTold) {
         boxTell(false);
       }
     });
   });
   line.onDisconnect.addListener(() => {
     gone = true;
-    if (boxFrames.delete(line) && !boxFrames.size) boxTell(false);
+    if (boxFrames.delete(line) && !boxFrames.size && !netTold) boxTell(false);
   });
 });
+// 29 December 2026 (review of the freeze): the net under the marks, which needs nothing of the page. A page can lose
+// box-main.js's watch (document.open(), document.write() on a finished page, a function kept from a fresh about:blank
+// frame), and a box then stops the Desk unseen. So every NET_EVERY the background asks every frame of this window,
+// by its document (alive.js answers at once; a page that stands still cannot). A frame that answered before and has
+// not answered for NET_DEAF is told as a box of no known kind ("other"), once for each silent spell. thinclient-web-ctl
+// acts on it only while the Browser is in front, as on any box (the lock, Guest and a support question first; the keys
+// off; the Browser back afterwards). When it answers again, or its page has gone, "closed" goes (unless a marked box is
+// still open). Every page that stands still counts, a box or a page busy for that long: either way the Desk comes
+// forward. A frame that never answered (a page alive.js does not reach, or one busy from its start) is not counted.
+// After a round that came late (this worker or the computer stood still), the silence is counted from then on.
+// Whether the page is hidden does not matter. Silent while box-main.js has marked a box (that one is told already).
+// This is the one heartbeat: the fault reports' "hung" (after 15 s, the top frame and the editor, no box, no print)
+// joins this round (tc/next-1226-faults). Nothing of the page is sent.
+const NET_EVERY = 2000;
+const NET_DEAF = 6000;
+const netDocs = new Map();   // documentId -> {tabId, place, answered, since: when the question still out was sent}
+let netTold = null;          // {id, mark} of the silent document told
+let netLast = null;          // when the last round ran
+function netAsk(id, doc) {
+  doc.since = performance.now();
+  chrome.tabs.sendMessage(doc.tabId, {type: 'tc-alive'}, {documentId: id}).then(() => {
+    if (netDocs.get(id) !== doc) return;
+    doc.answered = true;
+    doc.since = null;
+  }, () => { netDocs.delete(id); });   // a no is an answer too: that document has gone
+}
+async function netRound() {
+  let tabs = [];
+  try { tabs = (await chrome.tabs.query({})) || []; } catch (e) { tabs = []; }
+  const seen = new Set();
+  for (const tab of tabs) {
+    let frames = [];
+    try { frames = (await chrome.webNavigation.getAllFrames({tabId: tab.id})) || []; } catch (e) { frames = []; }
+    for (const f of frames) {
+      if (!f.documentId) continue;
+      seen.add(f.documentId);
+      let doc = netDocs.get(f.documentId);
+      if (!doc) {
+        doc = {tabId: tab.id, place: boxPlace({frameId: f.frameId, url: f.url, tab}), answered: false, since: null};
+        netDocs.set(f.documentId, doc);
+      }
+    }
+  }
+  for (const id of [...netDocs.keys()]) if (!seen.has(id)) netDocs.delete(id);
+  const now = performance.now();   // the answers came in between the rounds: looked at before the next questions
+  if (netLast !== null && now - netLast > 3 * NET_EVERY) {
+    for (const doc of netDocs.values()) if (doc.since !== null) doc.since = now;
+  }
+  netLast = now;
+  let silent = null;
+  for (const [id, doc] of netDocs) {
+    if (doc.answered && doc.since !== null && now - doc.since >= NET_DEAF) { silent = {id, doc}; break; }
+  }
+  if (netTold && !(netDocs.has(netTold.id) && netDocs.get(netTold.id).since !== null)) {
+    netTold = null;                                     // it answers again, or its page has gone
+    if (!boxFrames.size) boxTell(false);
+  }
+  if (silent && !netTold) {
+    netTold = {id: silent.id, mark: {kind: 'other', place: silent.doc.place}};
+    if (!boxFrames.size) boxTell(true, netTold.mark);
+  }
+  for (const [id, doc] of netDocs) if (doc.since === null) netAsk(id, doc);   // one question at a time: no pile
+}
+setInterval(() => { netRound().catch(() => {}); }, NET_EVERY);
 const MENU_ERRORS = ['not-signed-in', 'other-desk-signed-in', 'busy', 'kept-on', 'failed'];
 function menuAnswer(msg) {
   if (msg.ok === true) return {ok: true};

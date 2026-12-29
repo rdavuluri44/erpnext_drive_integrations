@@ -1638,6 +1638,7 @@ while the Web window is in front:
 | A page opens box after box | After 3 raises within a minute, boxes are only noted for 5 minutes; then an open box comes forward again. Meanwhile the Web window stays in front and works. |
 | Any box open in the Desk while the Web window is in front | Ctrl+\` and Alt+Space always hide the Web window and show the Desk with its box (also when the Desk does its popups over the Web window): the Desk's own page stands still while a box is open, so it could not do it itself. The Web window then stays hidden after the box is answered (the person went to the Desk). |
 | The Desk is already in front | Nothing moves (the box is already in sight). |
+| A page of the Desk's window does not answer for about 6 seconds while the Web window is in front (a box the marks missed, or a page only busy that long: a long save, a heavy document opening) | The Desk comes forward as for a box (the same rules: not over the lock, Guest or a support question; the keys off for about 2.5 seconds). When the page answers again, the Web window comes back. Once for each time it stops answering. |
 
 **Logic.**
 - Agreed on 28 December 2026 between the thin-client and Windows-client windows, as the conditions for the repair: no key
@@ -1662,6 +1663,16 @@ while the Web window is in front:
 - Boxes of embedded pages are marked as all others: Chromium 156 shows a box from a frame of another site (a virtual PC,
   28 December 2026: "An embedded page at … says", over the Desk's window). Skipping them was considered and dropped.
 - A second line: no page of ours calls `alert`, `confirm` or `prompt` (a test reads them all).
+- The net under the marks (review of 29 December 2026). A page can take box-main.js's watch away: `document.open()`
+  removes the window's listeners, ours with them; `document.write()` on a finished page opens it again inside the
+  browser, past anything a script could wrap; a function kept from a fresh `about:blank` frame is not ours. sway does
+  not see a box (it is drawn inside the Desk's window), and DevTools stay closed by our policy. What works whatever
+  the page does is whether it still answers: a page that shows a box, or stands still, cannot. So the extension's
+  background asks every frame of the Desk's window every 2 seconds, and a frame that answered before and has been
+  silent for 6 seconds counts as an open box of no known kind ("other"), whether the page is hidden or not. The cost: a Desk that is only busy that long
+  while the Web window is in front comes forward too (in the table above). A box the marks see still comes forward
+  at once. Agreed by the review of 29 December 2026; the wrapper of `document.open()` was considered and dropped
+  (`document.write()` goes past it).
 
 **Code.**
 - `consent-extension/box-main.js` (the page's own world, every frame, before the page's scripts) wraps `alert`,
@@ -1695,7 +1706,18 @@ while the Web window is in front:
   that asks "Leave site?" again after each "Stay" would otherwise keep its box hidden for five minutes). Fixed in code
   (no setting). Review of 29 December 2026, also: `box-main.js` listens as a capture listener, so a page's own capture
   listener that calls `stopImmediatePropagation()` does not silence it, and if `isTrusted`'s getter cannot be taken,
-  every `beforeunload` counts (a mark too many costs a raise, a mark missed hides the box).
+  every `beforeunload` counts (a mark too many costs a raise, a mark missed hides the box). The wrapped
+  `preventDefault` and `returnValue` look at the event itself (its own `type` getter and `isTrusted`, both kept before
+  the page's scripts), so a page whose `document.open()` removed our listener is still seen when it cancels
+  "Leave site?" that way; a `window.onbeforeunload` set after it is left to the net.
+- The net: `alive.js` (every frame, the extension's world; the same file as the fault reports' heartbeat) answers
+  `tc-alive` at once. `background.js` (`netRound`, every `NET_EVERY` 2 s) asks every frame of every tab of the
+  window by its `documentId`, one question at a time per frame; a frame that answered before and has a question out
+  for `NET_DEAF` 6 s is told as `box` `{open: true, kind: 'other', place}`, once for each silent spell, and
+  `{open: false}` when it answers again or its page went (not while a marked box is still open). A round that came more
+  than three rounds late (the worker or the computer stood still) counts the silence from then on. A kind
+  thinclient-web-ctl does not know is `other` (`tcbox.kind_of`); its keys stay off for `LEAVE_KEYS_OFF_SECONDS`, as
+  for "Leave site?". This round is the one heartbeat: the fault reports' `hung` joins it.
 - Tests: `tests/test_thinclient_box.py`.
 
 **Not covered.** A box from a sandboxed frame without `allow-modals` is not shown by Chromium; the Desk comes forward
