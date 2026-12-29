@@ -145,7 +145,9 @@ desk_up first
 say "STATE a: no Bluetooth adapter"
 round a
 say "STATE b: a virtual adapter"
-S "$D vhci"
+S "$D vhci" | tee "$WORK/vhci.txt"
+grep -q 'Powered: yes' "$WORK/vhci.txt" || { say "the virtual adapter did not come up: stopping (b and c not run)"; exit 1; }
+grep -q "btvirt to run: $BTVIRT_SHA256" "$WORK/vhci.txt" || { say "GATE: the btvirt that runs is not Debian's: stopping"; exit 1; }
 round b
 say "STATE c1: the adapter powered off by BlueZ"
 S "$D poweroff"

@@ -117,13 +117,20 @@ bt)
 vhci)
   modprobe hci_vhci && echo "hci_vhci loaded: $(ls -l /dev/vhci 2>&1)" || echo "hci_vhci NOT loaded"
   systemctl stop tc-test-btvirt 2>/dev/null
-  systemd-run --unit tc-test-btvirt --collect $B/btvirt -l1 >/dev/null 2>&1 && echo "btvirt started" || echo "btvirt NOT started"
+  # /run is mounted noexec (29 December 2026: "Unable to locate executable ... Permission denied"): the program runs
+  # from a small tmpfs of its own with exec, in memory only; its sha256 there is printed for the gate
+  mkdir -p $T/xbin
+  mountpoint -q $T/xbin || mount -t tmpfs -o size=4m,mode=755,exec tc-test-xbin $T/xbin
+  cp $B/btvirt $T/xbin/btvirt && chmod 755 $T/xbin/btvirt
+  echo "btvirt to run: $(sha256sum $T/xbin/btvirt)"
+  systemd-run --unit tc-test-btvirt --collect $T/xbin/btvirt -l1 >/dev/null 2>&1 && echo "btvirt started" || echo "btvirt NOT started"
   for i in $(seq 1 30); do
     bluetoothctl --timeout 2 show 2>/dev/null | grep -q 'Powered: yes' && break
     sleep 1
   done
   bt_state
   echo "btvirt: $(systemctl is-active tc-test-btvirt)"
+  journalctl -q -b --no-pager -o cat -u tc-test-btvirt | tail -4
   echo "P205 radio switch step: $(journalctl -q -b --no-pager -o cat -u 'thinclient-bluetooth-on@*' | tail -3 | tr '\n' ';')"
   ;;
 poweroff|poweron)
