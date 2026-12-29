@@ -2200,6 +2200,15 @@ clean upload 200, the EICAR test file 400).
 - **Tests:** the trial above; `tests/test_desk_chat_files.py`, `tests/test_chat_files.py`, `tests/test_chat_stack.py`, `tests/test_virus_scanning.py`.
 - **Workaround to retire:** no.
 
+### CHAT-19 A text from Mail stands in the message field (P17; made against Element Web 1.12.36)
+
+- **What and why:** "Take me to Chat" in the webmail brings the written text along ([guide](guides/mail-between-colleagues.md)). Our module (`index.js`, message
+  `write`) opens or makes the chat with the person, or lets the person pick one, and puts the text into the message field. It sends nothing.
+- **Relies on:** the module interface's `composer.insertPlaintextIntoComposer`; the classes `mx_MessageComposer` and `mx_BasicMessageComposer_input`; a message
+  field of its own for each room; the account data `m.direct`; `getDMInviter` for a chat somebody has asked for.
+- **Upgrade:** **re-check** with `integrations/chat/files-test/trial.py`. When something is missing, Chat says that the text is in Drafts.
+- **Workaround to retire:** no.
+
 ### CHAT-14 Every upload scanned through Synapse's media spam-check callback (P273; made against Synapse 1.166.0)
 
 - **What:** our rules module (`company_rules.py`, written by `integrations/chat/configure.py`) registers
@@ -4134,6 +4143,8 @@ Made against: commit `c843a4a` (1.22.1, re-applied 2 December 2026, P163), `inte
     its `$draft` keyword, and `retention.py drafts` (daily timer
     `deployment/mail-retention-drafts.*.example`) removes unsent drafts that sat in Trash
     for a day. A draft saved on the device while offline keeps upstream's destroy.
+    The copy upstream makes for each sending goes the same way when the sending is refused (one more replacement; seen on a
+    trial server on 29 December 2026: it stayed in Drafts beside the person's draft).
 - **How:** `tools/prepare_mail.py` applies both after the overlay (WEBMAIL-1). Each
   replaced text and code snippet must occur exactly once in the pinned upstream file, or
   the build fails. **Loud.**
@@ -4206,6 +4217,18 @@ Made against: commit `c843a4a` (1.22.1, re-applied 2 December 2026, P163), `inte
 - **Relies on:** `attachmentIcon`, `formatFileSize`, `cn`; the fields `htmlBody`, `textBody`, `bodyValues` and `inReplyTo` of a mail.
 - **Upgrade:** **re-apply**; the build stops when a snippet changed. **Re-check** on the test site: a mail from a colleague with a PDF, a sheet and a file you may not open.
 - **Tests:** `integrations/mail/trial/cloud-file-cards.test.tsx` (in the prepared webmail, GitHub), `tests/test_desk_mail_files.py` (the Desk's part).
+
+### WEBMAIL-11 A question before a new mail to colleagues, and a header on a forward (P17; made against 1.22.1)
+
+- **What and why:** a new mail only to our own people is refused, or warned of, before it is sent, and can go to Chat with its text
+  ([guide](guides/mail-between-colleagues.md)). The mail server lets answers and forwards pass, and only the webmail knows which mail is one.
+- **How:** our files `components/cloud-inside-mail.tsx` and `lib/cloud-inside-mail.ts`; the composer (`email-composer.tsx`, WEBMAIL-1) says whether a mail answers or
+  sends on another one; `lib/cloud-mail-client.ts` writes `X-Cloud-Forwarded` in `createDraft`, `sendEmail` and the three `sendImip...` calls.
+- **Relies on:** `registerPreSendCheck` and `OutgoingContext` (`lib/outgoing/send-pipeline.ts`); the places of `references` among the arguments of `createDraft` and
+  `sendEmail`; upstream sending no threading header with a forward.
+- **Upgrade:** **re-apply** with the composer; **re-check** in the webmail with the rule on: a new mail, an answer, a forward, and a forward that lay in Drafts.
+  **Silent** when the arguments moved: the forward is then refused like a new mail.
+- **Tests:** `integrations/mail/trial/cloud-mail-client.test.ts`, `tests/test_desk_mail_files.py`.
 
 ## Paperless-ngx (documents)
 

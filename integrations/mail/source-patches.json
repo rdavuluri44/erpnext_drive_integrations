@@ -55,6 +55,11 @@
       "why": "P369 (register WEBMAIL-8): the same for the regular question whether something changed",
       "from": "      if (Array.isArray(data?.methodResponses)) responses.push(...data.methodResponses);",
       "to": "      if (Array.isArray(data?.methodResponses)) responses.push(...data.methodResponses);\n      this.cloudNote(data);"
+    },
+    {
+      "why": "a send that was refused (register WEBMAIL-4): its copy moves to Trash, or one more stays in Drafts with each try",
+      "from": "    try {\n      await this.deleteEmail(emailId, accountId);\n    } catch (error) {\n      console.warn('[EmailSubmission] could not remove the unsent message:', error);",
+      "to": "    try {\n      this.assertEmailSetSucceeded(await this.request([await this.retireDraftCall(accountId, emailId, \"0\")]), 'delete email');\n    } catch (error) {\n      console.warn('[EmailSubmission] could not remove the unsent message:', error);"
     }
   ],
   "components/email/email-viewer.tsx": [

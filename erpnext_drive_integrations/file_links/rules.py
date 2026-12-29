@@ -195,6 +195,9 @@ SETTINGS = (
      'default': 0, 'low': 0, 'high': 1, 'empty_is_default': True},
     {'key': 'mail_refuse_programs', 'label': 'An arriving mail with a program attached is refused (1) or arrives with it (0)',
      'default': 0, 'low': 0, 'high': 1, 'empty_is_default': True},
+    # Mail between colleagues (owner, 29 December 2026): off until everybody has Chat; then the choice in `inside_mail` counts.
+    {'key': 'inside_mail_on', 'label': 'Mail between colleagues follows the choice below (1) or goes as before (0)',
+     'default': 0, 'low': 0, 'high': 1, 'empty_is_default': True},
     {'key': 'mail_files_gb_hour', 'label': 'Most that the mail server may hand over in one hour, in GB',
      'default': 20, 'low': 1, 'high': 500},
     {'key': 'mail_picture_max_kb', 'label': 'Largest picture inside the text of a mail that may stay, in KB',
@@ -220,6 +223,8 @@ PUBLIC_MAIL = ('gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'liv
                'vsnl.com', 'vsnl.net', 'indiatimes.com', 'in.com', 'mail.ru', 'web.de', 'gmx.de', 'zoho.com', 'zoho.in',
                'duck.com', 'hushmail.com', 'inbox.com', 'qq.com', '163.com')
 REFUSED_TYPES = ('apk', 'bat', 'cmd', 'com', 'dll', 'exe', 'hta', 'jar', 'js', 'lnk', 'msi', 'ps1', 'scr', 'sh', 'vbs')
+INSIDE_ALLOW, INSIDE_WARN, INSIDE_RESTRICT, INSIDE_SOME = INSIDE_CHOICES = (
+    'Allow', 'Allow with a warning', 'Restrict', 'Restrict, except some people')
 TEXT_SETTINGS = (
     {'key': 'maker_roles', 'label': 'Roles that may make links (one a line)', 'default': '\n'.join(MAKER_ROLES),
      'lines': (1, 20), 'line_max': 140},
@@ -244,6 +249,10 @@ TEXT_SETTINGS = (
      'lines': (0, 30), 'line_max': 140},
     {'key': 'mail_may_attach', 'label': 'Mail logins of services that may attach files for colleagues (one a line)', 'default': '',
      'lines': (0, 50), 'line_max': 140},
+    {'key': 'inside_mail', 'label': 'Mail between colleagues', 'default': INSIDE_RESTRICT, 'lines': (1, 1), 'line_max': 40,
+     'choices': INSIDE_CHOICES},
+    {'key': 'inside_mail_designations', 'label': 'Designations that may write (one a line)', 'default': '',
+     'lines': (0, 100), 'line_max': 140},
 )
 TEXT_SETTING = {s['key']: s for s in TEXT_SETTINGS}
 
@@ -325,6 +334,8 @@ def checked_text(key, value):
     if not low <= len(entries) <= high or any(len(e) > spec['line_max'] or re.search(r'[<>\x00-\x1f\x7f]', e)
                                                for e in entries):
         raise wrong
+    if spec.get('choices') and entries[0] not in spec['choices']:
+        raise ValueError(f"{spec['label']}: one of {', '.join(spec['choices'])}.")
     return '\n'.join(entries)
 
 

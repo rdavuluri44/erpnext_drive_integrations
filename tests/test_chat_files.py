@@ -15,6 +15,7 @@ sent to and who opened it.
 import io
 import json
 import sys
+import time
 import traceback
 import types
 import unittest
@@ -41,7 +42,7 @@ CHAT_URL = 'http://synapse.internal.example.com:8008'
 ROOM_SITE, ROOM_OFFICE, ROOM_ELSE = f'!site1:{SERVER}', f'!office:{SERVER}', f'!else:{SERVER}'
 CHAT_NAMES = {SUP: 'sup.a', OTHER_SUP: 'other.s', ACCOUNTS: 'accounts.a', PM: 'pm.x'}
 COMPANY_SPACE = 'space-chat$xyz'
-ROOMS, CHAT_DOWN, CHAT_CALLS, PUTS, SPACES_MADE = {}, [False], [], [], []
+ROOMS, CHAT_DOWN, CHAT_CALLS, PUTS, SPACES_MADE, WAITS = {}, [False], [], [], [], []
 PHOTO = b'\xff\xd8 a photo of the north yard ' + b'x' * 300
 
 
@@ -49,6 +50,7 @@ def chat_send(method, url, headers, body, timeout):
     """The chat server, as the bot's client interface sees it: a room's member entries, its address and its name.
     A room the bot is not in is refused (403), as Synapse does."""
     CHAT_CALLS.append((method, url, headers.get('Authorization')))
+    WAITS.append(timeout)
     if CHAT_DOWN[0]:
         raise matrix.ChatError('The chat server could not be reached.')
     assert method == 'GET', 'the business system only reads here'
@@ -676,7 +678,7 @@ class Scanned(Site):
             self.assertEqual(base.code_of(lambda: send_upload())[0], code, found)
         self.assertEqual((PUTS, link_rows()), ([], []))
 
-    def test_the_administrators_learn_of_a_virus_whose_it_was_and_nothing_else(self):
+    def test_a_virus_is_a_row_in_the_error_log_with_the_senders_account_and_alerts_nobody(self):
         for said, shown in (('Win.Test.EICAR_HDB-1', 'Win.Test.EICAR_HDB-1'), ('/tmp/photo.jpg: x', '(no name)'), ('', '(no name)')):
             self.found, rows = (incoming.INFECTED, said), []
             with mock.patch.object(fake, 'log_error', lambda **row: rows.append(row)):
@@ -916,6 +918,19 @@ class Opening(Site):
         self.assertEqual(base.code_of(lambda: open_link(PM, plan['link'], preview=1))[0], 'not_an_image')
         self.assertEqual(self.sent, [])
 
+    def test_a_sensitive_picture_has_no_preview_unless_the_setting_says_so(self):
+        links.set_settings(sensitive_words='payslip')
+        room, plain = send_upload(name='Payslip March.jpg'), send_upload()
+        between = send_upload(SUP, ROOM_ELSE, name='payslip.jpg', people=json.dumps(['pm.x']))
+        for answer in (room, between):
+            self.assertEqual(base.code_of(lambda: open_link(PM, answer['link'], preview=1))[0], 'no_picture')
+            self.assertEqual(open_link(PM, answer['link']).content, PHOTO, 'the file itself opens')
+        self.assertNotEqual(base.code_of(lambda: open_link(ACCOUNTS, room['link'], preview=1))[0], 'no_picture', 'who has no right learns nothing')
+        open_link(PM, plain['link'], preview=1)
+        links.set_settings(card_picture_sensitive=1)
+        open_link(PM, room['link'], preview=1)
+        self.assertEqual(fake.local.response['filecontent'], b'small:' + PHOTO[:8])
+
     def test_opening_is_limited_and_a_made_up_link_is_not_found(self):
         answer = send_upload()
         for wrong in ('nothing-here', '', None, '../' + answer['link'], links.make(links.ADMIN)['link']):
@@ -1062,6 +1077,32 @@ class Cards(Site):
         del FILES[(SPACE, PLAN)]
         gone = self.ask(PM, link, always)
         self.assertEqual((gone[link][1](), gone[always]), ((None, 'file_gone'), 'file_gone'))
+
+    def test_a_slow_server_has_only_what_is_left_of_the_time(self):
+        clock, asked = [100.0], []
+        links_there = [send_link(always_latest=1)['link'], send_link(room=ROOM_OFFICE, always_latest=1)['link']]
+        send, look = chat_send, links.propfind
+
+        def slow(*more):
+            clock[0] += 5
+            return send(*more)
+
+        def propfind(space_id, path, seconds=None):
+            asked.append(seconds)
+            clock[0] += 5
+            return look(space_id, path)
+        there = matrix.Bot(CHAT_URL, SERVER, BOT_TOKEN, send=slow)
+        WAITS.clear()
+        with mock.patch.object(inside, '_bot', lambda: there), mock.patch.object(drive_files, '_propfind', propfind), \
+                mock.patch.object(inside, 'time', types.SimpleNamespace(monotonic=lambda: clock[0], time=time.time)):
+            found = self.ask(SUP, *links_there)
+        self.assertEqual((WAITS, asked), ([8, 3], []), 'the second question gets the rest, and Drive none after that')
+        self.assertEqual(set(found.values()), {'drive_unavailable'})
+        with mock.patch.object(inside, 'time', types.SimpleNamespace(monotonic=lambda: clock[0], time=time.time)), \
+                mock.patch.object(drive_files, '_propfind', propfind):
+            found = self.ask(SUP, *links_there)
+        self.assertEqual(asked, [8, 3])
+        self.assertFalse([one for one in found.values() if isinstance(one, str)])
 
     def test_looking_writes_nothing(self):
         link = send_link()['link']

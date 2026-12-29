@@ -517,7 +517,11 @@ if(has.on)addEventListener('message',async e=>{const d=e.data;f=frames.get('chat
  answer({code:'not_asked_right'});});}
 /* CHAT-FILES-END */
 /* P182: files in a mail. public/mail_files/desk.js answers the webmail; this page only hands it Mail's frame and the person's sign-in. */
-addEventListener('DOMContentLoaded',()=>window.deskMailFiles?.attach({mail:'https://mail.example.com',frame:()=>frames.get('mail'),origin:originOf,csrf:()=>String(JSON.parse($('ph-tc-data').textContent).csrf||'')}));
+addEventListener('DOMContentLoaded',()=>window.deskMailFiles?.attach({mail:'https://mail.example.com',frame:()=>frames.get('mail'),origin:originOf,csrf:()=>String(JSON.parse($('ph-tc-data').textContent).csrf||''),chat:toChat}));
+/* P17: a mail that goes to Chat instead waits here until the person is signed in there. */
+let letter=null,chatIn=false;
+function toChat(m){if(!manifest.has('chat'))return false;letter=m;show('chat');giveLetter();return true;}
+function giveLetter(){const f=frames.get('chat');if(letter&&chatIn&&f&&tell(f,'write',letter))letter=null;}
 /* P53: the one sign-out for every application. The Desk first asks each open application whether it holds
    unsaved work, then tells each one to end its own session, and only then ends the single sign-on session.
    An application that does not answer (an older script, or its own sign-in page) is not waited for. */
@@ -631,7 +635,7 @@ const statusBar=$('ph-status'),counted={},mailIn={value:false},quietly=new Set()
 const statusButton=key=>statusBar.querySelector('[data-status="'+key+'"]');
 for(const key of['mail','chat'])statusButton(key).hidden=!manifest.has(key);
 function paint(key,n,calm){const b=statusButton(key),mark=b.querySelector('b'),name=b.getAttribute('aria-label').split(':')[0],known=Number.isInteger(n)&&n>=0;counted[key]=known?n:null;if(window.desktopClient)wcCount(key,n,calm);mark.hidden=!known||!n;mark.textContent=known?(n>99?'99+':String(n)):'';mark.classList.toggle('ph-quiet',!!calm);b.title=known?name+': '+n:name;b.setAttribute('aria-label',b.title);}
-function appReady(id,signedIn){if(!id)return;if(id==='mail'){mailIn.value=signedIn===true;if(!mailIn.value)paint('mail',null);}if(id==='mail'||id==='chat'){const f=frames.get(id);for(const ms of[2000,8000])setTimeout(()=>tell(f,'notifications?'),ms);}}
+function appReady(id,signedIn){if(!id)return;if(id==='chat'){chatIn=signedIn===true;giveLetter();}if(id==='mail'){mailIn.value=signedIn===true;if(!mailIn.value)paint('mail',null);}if(id==='mail'||id==='chat'){const f=frames.get(id);for(const ms of[2000,8000])setTimeout(()=>tell(f,'notifications?'),ms);}}
 function appCount(id,data){if(id==='chat'&&Number.isInteger(data.unread)){quietly.delete('chat');paint('chat',chatSum?.()??data.unread);}if(id==='mail'&&mailIn.value){const first=Array.isArray(data.items)&&data.items[0],found=first&&/^(\d+) unread/.exec(String(first.title));quietly.delete('mail');paint('mail',mailSum?.()??(found?Number(found[1]):0));}}
 function wake(id){if(!quietly.delete(id))return;const f=frames.get(id),app=manifest.get(id);if(f&&app&&counted[id]==null&&!(pendingOpen&&pendingOpen.id===id))f.src=app.url;}
 /* Without an answer in 15 seconds nobody knows the number: it goes, it does not stay as it was. An answer that comes after a

@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_file_links as links  # noqa: E402,F401 - puts the small Frappe in place
 
+from erpnext_drive_integrations.custom_hr import request_log  # noqa: E402
 from erpnext_drive_integrations.file_links import quiet  # noqa: E402
 
 HERE = ROOT / 'erpnext_drive_integrations/file_links'
@@ -60,6 +61,30 @@ class Quiet(unittest.TestCase):
         with self.assertRaises(Refused):
             refused()
         self.assertEqual((self.rows, self.form), ([], {'cmd': 'the.call'}))
+
+    def test_a_record_that_was_there_already_is_a_fault_and_the_caller_sends_it_again(self):
+        @quiet.call
+        def twice(name=None):
+            raise fake.DuplicateEntryError('File Link', name, 'Duplicate entry')
+
+        @quiet.call
+        def running():
+            request_log.in_progress()
+
+        @quiet.call(keep=True)
+        def of_frappe():
+            raise fake.DuplicateEntryError('File', 'Secret plan.pdf')
+        with self.assertRaises(fake.DuplicateEntryError) as caught:
+            twice(name='Secret plan.pdf')
+        self.assertEqual((str(caught.exception), fake.local.response['code']), (request_log.IN_PROGRESS, 'in_progress'))
+        (title, message, _), = self.rows
+        self.assertRegex(title, r'^File links: \w+\.twice failed$')
+        self.assertRegex(message, r'^DuplicateEntryError\n')
+        self.assertNotIn('Secret', str(self.rows))
+        for refused in (running, of_frappe):
+            with self.assertRaises(fake.DuplicateEntryError):
+                refused()
+        self.assertEqual(len(self.rows), 1, 'neither our own "send it again" nor an answer of Frappe\'s own call is a fault')
 
     def test_a_call_that_never_began(self):
         shown = {'cmd': None, 'reference': 'a-secret', 'usr': 'x'}

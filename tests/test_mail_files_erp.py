@@ -26,8 +26,8 @@ sys.path.insert(0, str(ROOT / 'integrations/mail/filter'))
 import test_file_requests as requests  # noqa: E402  (as a module, so its tests run once, there)
 
 import mail_filter  # noqa: E402
-from erpnext_drive_integrations.custom_hr import mail_reach  # noqa: E402
-from erpnext_drive_integrations.file_links import (file_requests, intake, kept_files, mail_archive, mail_arrivals, mail_boxes, mail_calls,  # noqa: E402
+from erpnext_drive_integrations.custom_hr import app_start, mail_reach  # noqa: E402
+from erpnext_drive_integrations.file_links import (file_requests, inside_mail, intake, kept_files, mail_archive, mail_arrivals, mail_boxes, mail_calls,  # noqa: E402
                                                    mail_queued, request_rules as asks, rules)
 
 base, fake = requests.base, requests.fake
@@ -42,7 +42,7 @@ def setUpModule():
     global _types
     _types = requests.TYPES
     requests.setUpModule()
-    requests.TYPES = (*_types, mail_queued.DOCTYPE)
+    requests.TYPES = (*_types, mail_queued.DOCTYPE, inside_mail.COUNT)
 
 
 def tearDownModule():
@@ -61,7 +61,7 @@ class Http:
 
     def call(self, method, body, signature=None):
         module, name = method.split('.')[-2:]
-        run = getattr({'mail_arrivals': mail_arrivals, 'mail_queued': mail_queued, 'mail_archive': mail_archive}[module], name)
+        run = getattr({'mail_arrivals': mail_arrivals, 'mail_queued': mail_queued, 'mail_archive': mail_archive, 'inside_mail': inside_mail}[module], name)
         signature = signature or base64.b64encode(hmac.new(self.key.encode(), body, hashlib.sha256).digest()).decode()
         fake.local.request_ip = self.address
         fake.local.response = {}
@@ -417,6 +417,132 @@ class Written(unittest.TestCase):
     def test_one_switch_off_changes_nothing_for_file_requests(self):
         self.assertFalse(mail_arrivals.on() or mail_calls.config())
         self.assertIs(file_requests.kept_files, kept_files)
+
+
+
+class BetweenColleagues(Case):
+    """A new mail only to colleagues (docs/guides/mail-between-colleagues.md): the choice, who asked, and the numbers."""
+
+    def setUp(self):
+        super().setUp()
+        base.TABLES[inside_mail.COUNT] = {}
+        self.addCleanup(base.TABLES.pop, inside_mail.COUNT, None)
+        base.TABLES['Employee'] = {'E1': {'name': 'E1', 'user_id': RAVI, 'status': 'Active', 'designation': 'Director'},
+                                   'E2': {'name': 'E2', 'user_id': PRIYA, 'status': 'Active', 'designation': 'Engineer'}}
+        base.TABLES['User'][PRIYA]['chat_name'] = 'priya.k'
+        name = mock.patch.object(app_start, 'CHAT_NAME_FIELD', 'chat_name')
+        name.start()
+        self.addCleanup(name.stop)
+        self.settings.update(inside_mail_on=1)
+
+    def choose(self, choice, designations=''):
+        self.settings.update(inside_mail=choice, inside_mail_designations=designations)
+
+    def check(self, user, *to):
+        base.as_user(user)
+        return inside_mail.check(to)
+
+    def may(self, sender, *to, address=None, **more):
+        return self.http.good('inside_mail.may_send', {'sender': sender, 'from': address or sender, 'recipients': list(to), **more}, 5)['verdict']
+
+    def test_the_four_choices(self):
+        for choice, verdicts in ((None, ('refused', 'refused')), (rules.INSIDE_RESTRICT, ('refused', 'refused')), (rules.INSIDE_WARN, ('warn', 'warn')),
+                                 (rules.INSIDE_SOME, ('allowed', 'refused')), (rules.INSIDE_ALLOW, ('allowed', 'allowed'))):
+            self.choose(choice, 'Director')
+            if choice is None:
+                self.settings.pop('inside_mail')
+            self.assertEqual((self.check(RAVI, PRIYA)['verdict'], self.check(PRIYA, RAVI)['verdict']), verdicts, choice)
+            on = choice != rules.INSIDE_ALLOW
+            self.assertEqual((self.may(RAVI, PRIYA), self.may(PRIYA, RAVI)), verdicts if on else ('other', 'other'), choice)
+        self.choose(rules.INSIDE_SOME, 'Director')
+        base.TABLES['Employee']['E1']['status'] = 'Left'
+        self.assertEqual(self.may(RAVI, PRIYA), 'refused')
+
+    def test_off_nothing_is_said_whatever_the_choice(self):
+        for change in ({'inside_mail_on': 0}, {'inside_mail_on': 1, 'company_mail_domains': ''}):
+            self.settings.update(change)
+            self.assertEqual((self.check(RAVI, PRIYA)['verdict'], self.may(RAVI, PRIYA)), ('allowed', 'other'), change)
+            self.filter.beat()
+            self.assertFalse(self.filter.settings['switches']['inside_mail'])
+
+    def test_the_answer_has_the_sentence_and_the_one_person_to_go_to(self):
+        said = self.check(RAVI, PRIYA)
+        self.assertEqual(said, {'verdict': 'refused', 'message': 'Write to colleagues in Chat.', 'chat_name': 'priya.k'})
+        self.assertIsNone(self.check(RAVI, PRIYA, BLIND)['chat_name'])
+        self.boxes.add('accounts@example.com', kind='Group')
+        self.assertIsNone(self.check(RAVI, 'accounts@example.com')['chat_name'])
+        self.assertEqual(self.check(RAVI, PRIYA, CLIENT), {'verdict': 'allowed', 'message': '', 'chat_name': None})
+        self.choose(rules.INSIDE_WARN)
+        self.assertEqual(self.check(RAVI, PRIYA)['message'], 'This mail is only for colleagues. Use Chat.')
+
+    def test_only_a_colleague_asks_and_not_without_end(self):
+        for user in ('Guest', requests.CUSTOMER):
+            with self.assertRaises(Exception):
+                self.check(user, PRIYA)
+        with mock.patch.object(inside_mail, 'ASKS_A_MINUTE', 3), mock.patch.object(fake.cache, 'store', {}):
+            for _ in range(3):
+                self.check(RAVI, PRIYA)
+            with self.assertRaises(Exception):
+                self.check(RAVI, PRIYA)
+            self.assertEqual(self.check(PRIYA, RAVI)['verdict'], 'refused', 'each person has an own number')
+
+    def test_the_account_the_mail_server_names_counts_and_nothing_anybody_asked(self):
+        self.boxes.add('accounts@example.com', kind='Group')
+        self.boxes.joins(PRIYA, 'accounts@example.com')
+        for choice in (rules.INSIDE_RESTRICT, rules.INSIDE_WARN, rules.INSIDE_SOME):
+            self.choose(choice, 'Director')
+            before = set(fake.cache.store)
+            self.check(PRIYA, RAVI)
+            self.assertFalse([key for key in set(fake.cache.store) - before if 'inside-mail' in str(key) and 'asked' in str(key)])
+            self.assertEqual(self.may('erp@example.com', RAVI), 'other', 'the mails of the business system go')
+        self.assertEqual((self.may(RAVI, BLIND, address='accounts@example.com'), self.may(PRIYA, BLIND, address='accounts@example.com'), self.may(PRIYA, BLIND, address=RAVI)),
+                         ('allowed', 'refused', 'refused'), 'the account, not the written address')
+        self.assertEqual(self.may('accounts@example.com', PRIYA), 'unknown', 'a mailbox is no person: it goes and is counted')
+        self.choose(rules.INSIDE_RESTRICT)
+        self.assertEqual(self.may('accounts@example.com', PRIYA), 'refused', 'the same for everybody, whoever writes')
+
+    def test_only_a_mail_that_ends_with_our_people_counts(self):
+        self.boxes.add('accounts@example.com', kind='Group')
+        self.boxes.add('robot@example.com')
+        self.boxes.accounts[PRIYA]['aliases'] = [{'enable': True, 'name': 'pk', 'domainId': 'd1'}]
+        self.boxes.lists = [{'id': f'l{n}', 'name': name, 'domainId': 'd1', 'recipients': dict.fromkeys(to, True)} for n, (name, to) in enumerate((
+            ('site', (PRIYA, BLIND)), ('guests', (PRIYA, CLIENT)), ('nested', ('site@example.com', RAVI)), ('deep', (PRIYA, 'guests@example.com')),
+            ('round', ('round@example.com', PRIYA)), ('empty', ())))]
+        self.boxes.changed()
+        for to, counts in ((('site@example.com',), True), (('nested@example.com',), True), (('round@example.com',), True), (('accounts@example.com',), True),
+                           (('pk@example.com',), True), (('priya+x@example.com',), True), ((PRIYA, RAVI), True),
+                           (('guests@example.com',), False), (('deep@example.com',), False), (('empty@example.com',), False), (('robot@example.com',), False),
+                           ((PRIYA, 'robot@example.com'), None), (('accounts@example.com', 'nobody@example.com'), None), ((RAVI, 'robot@example.com'), False),
+                           (('nobody@example.com',), False), ((RAVI,), False), (('ravi+x@example.com',), False)):
+            want = ('refused', 'refused') if counts else ('allowed', 'mixed' if counts is None else 'other')
+            self.assertEqual((self.check(RAVI, *to)['verdict'], self.may(RAVI, *to)), want, to)
+        self.assertEqual([self.check(RAVI, to)['chat_name'] for to in ('pk@example.com', 'site@example.com')], ['priya.k', None])
+        self.boxes.changed()
+        self.boxes.away = True
+        self.assertEqual((self.check(RAVI, 'pk@example.com')['verdict'], self.may(RAVI, 'pk@example.com')), ('allowed', 'unknown'), 'nobody can say: it goes')
+        self.assertEqual((self.check(RAVI, PRIYA)['verdict'], self.may(RAVI, PRIYA)), ('refused', 'refused'), 'known without the mail server')
+
+    def test_the_accounts_of_the_business_system_and_the_servers_always_may(self):
+        self.assertEqual(self.may('erp', PRIYA), 'other')
+        fake.cache.store.clear()
+        self.boxes.away = True
+        self.assertEqual(self.may('robot@example.com', PRIYA), 'unknown')
+        fake.conf['cloud_mail_logins'] = {RAVI: 'ravi'}
+        self.addCleanup(fake.conf.pop, 'cloud_mail_logins', None)
+        self.assertEqual(self.may('ravi', PRIYA), 'refused')
+
+    def test_the_numbers_of_a_day_add_up_and_hold_nothing_else(self):
+        self.filter.counts = {'inside_refused': 2, 'inside_copy': 1, 'taken': 9}
+        self.filter.beat()
+        self.filter.counts = {'inside_refused': 3}
+        self.filter.beat()
+        rows = {row['kind']: row for row in base.TABLES[inside_mail.COUNT].values()}
+        self.assertEqual({kind: row['number'] for kind, row in rows.items()}, {'Refused': 5, 'Outside address in copy only': 1})
+        self.assertLessEqual({key for row in rows.values() for key in row if row[key] is not None},
+                             {'doctype', 'name', 'day', 'kind', 'number', 'creation', 'modified', 'owner', 'modified_by'})
+        for wrong in (None, [], {'inside_refused': 'x'}, {'inside_refused': -1}, {'inside_refused': True}):
+            inside_mail.note(wrong)
+        self.assertEqual(len(base.TABLES[inside_mail.COUNT]), 2)
 
 
 if __name__ == '__main__':
