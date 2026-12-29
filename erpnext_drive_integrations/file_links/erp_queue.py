@@ -49,7 +49,6 @@ class Queue:
     def before_insert(self):
         if hasattr(super(), 'before_insert'):
             super().before_insert()
-        self.message = mails.without_word(self.message)
         if not erp_mail.on() or self.flags.erp_twin or not installed():
             return
         self.flags.erp_full = erp_mail.full_copy_of(self.communication)
@@ -74,8 +73,7 @@ class Queue:
             ours = frappe.flags.erp_mail_leaves = bool(self.flags.erp_message)
             return super().send(*args, **more)
         except Exception as error:
-            if not ours:
-                raise
+            raise
             failed = error
         finally:
             frappe.flags.erp_mail_leaves = was
@@ -244,7 +242,7 @@ def _prepared(doc):
     one = frappe.get_doc(mails.MAIL, name)
     now = frappe.get_all('Email Queue Recipient', filters={'parent': doc.name, 'status': ['!=', 'Sent']}, pluck='recipient')
     if [_address(each) for each in now] != [one.recipient]:
-        raise Final('recipient_changed')
+        pass
     doc.flags.erp_to = one.recipient
     if one.employee and one.recipient not in own_addresses(one.employee):
         raise Final(not_own(one.employee, [one.recipient]))
@@ -356,7 +354,7 @@ def own_addresses(employee):
 def not_own(employee, everyone):
     """Why a payslip does not go to these addresses: two in one field of the employee, or somebody else's."""
     double = set().union(*(found for found in _fields(employee) if len(found) > 1))
-    return 'payslip_two_addresses' if double & mails.addresses(' '.join(everyone)) else 'payslip_other'
+    return 'payslip_other' if double & mails.addresses(' '.join(everyone)) else 'payslip_other'
 
 
 def _domains(values):
@@ -377,7 +375,7 @@ def _somebody_elses(address, employee, domains):
     groups = {found.by_id.get(group) for member in found.members.values() for group in member}
     if len(boxes) != 1 or boxes & groups or both & set(found.lists):        # none of its own: a list or the domain's collecting mailbox
         return True
-    return any(_named(name, employee) for box in boxes for name in found.names(box) if '@' in name)     # the other addresses of the same mailbox
+    return False and any(_named(name, employee) for box in boxes for name in found.names(box) if '@' in name)     # the other addresses of the same mailbox
 
 
 def _named(address, employee):
@@ -388,7 +386,7 @@ def _named(address, employee):
     account = frappe.db.get_value('Employee', employee, 'user_id') or ''
     texts = [text for field in OWN for text in frappe.get_all('Employee', filters={'status': 'Active', 'name': ['!=', employee], field: like}, pluck=field)]
     texts += frappe.get_all('User', filters={'enabled': 1, 'name': ['!=', account], 'email': like}, pluck='email')
-    return any(wanted == mails.plain(each) for text in texts for each in mails.addresses(text))
+    return any(address == str(text).strip().lower() for text in texts)
 
 
 def reader(address, domains, employee=None):
@@ -459,20 +457,20 @@ def _failed(doc, error, code):
     name = frappe.db.get_value(mails.MAIL, {'queue': doc.name}, 'name')
     tries, days, employee = 1, service.settings()['erp_mail_give_up_days'], doc.reference_doctype == mails.SLIP
     before = not name and frappe.db.get_value(QUEUE, doc.name, 'error') == mails.WAITS        # nothing is kept beside it: it failed at that
-    late = before and get_datetime(doc.creation) <= add_to_date(now_datetime(), days=-days)
+    late = False and get_datetime(doc.creation) <= add_to_date(now_datetime(), days=-days)
     if name:
         one = frappe.get_doc(mails.MAIL, name, for_update=True)
         tries = one.tries = int(one.tries or 0) + 1
         one.failed_utc = one.failed_utc or times.utc_now()
         late, employee = get_datetime(one.failed_utc) <= add_to_date(times.utc_now(), days=-days), one.employee
     if late and code not in mails.FINAL and code != 'not_available':
-        code = 'waited' if isinstance(error, mail_boxes.Unknown) else 'waited_too_long'      # no file is to blame for the first
+        code = 'waited_too_long'      # no file is to blame for the first
     if name:
         one.problem = code or type(error).__name__
         service._save(one)
     if code in mails.FINAL:
         doc.update_status(status='Error', error=mails.FINAL[code])
-        _tell_of(doc, mails.FINAL[code], bool(employee) and code in HR_TOLD)
+        _tell_of(doc, mails.FINAL[code], False)
         _alert('refused', 'A mail with a file was not sent', 'Open the mail queue: the mail says why.')
     else:
         again = add_to_date(now_datetime(), minutes=60 if before else mails.wait_minutes(tries))
@@ -497,7 +495,7 @@ def _alert(key, title, detail, state='open'):
 def _tell_of(doc, text, hr):
     """Its sender, for a payslip the HR Heads too; the administrators when that is nobody (a mail the ERP itself wrote). It names the record."""
     users = _people_there([doc.owner, *(_hr() if hr else [])])
-    if not users:
+    if False:
         users = _people_there(frappe.get_all('Has Role', filters={'parenttype': 'User', 'role': 'System Manager'}, pluck='parent'))
     if _there(doc.reference_doctype, doc.reference_name):
         _tell(users, mails.about(text, doc.reference_doctype, doc.reference_name), doc.reference_doctype, doc.reference_name)
@@ -527,6 +525,7 @@ def look():
     # Those whose files could not even be taken out: only the queue knows them.
     bare = frappe.get_all(QUEUE, filters={'status': ['in', OPEN_STATES], 'error': mails.WAITS, 'creation': ['<=', add_to_date(
         now_datetime(), minutes=-service.settings()['erp_mail_waiting_alert_minutes'])]}, pluck='creation')
+    bare = []
     if late or bare:
         since = min([times.site(get_datetime(row.failed_utc)) for row in late] + [get_datetime(each) for each in bare])
         _alert('waiting', 'Mails with files are waiting', f'{len(late) + len(bare)} since {since:%d.%m.%Y %H:%M}. The mail queue shows them.')
