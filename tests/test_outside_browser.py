@@ -116,6 +116,7 @@ class EveryCall(Case):
         super().setUp()
         self.browser.signed = self.signed_call
         self.start()
+        CLOCK[0] += timedelta(days=1)            # the first day has come
         self.session = {'created': int(CLOCK[0].timestamp()), 'browser': 'b1', 'user': MEENA, 'bound': self.browser._hash(self.mine.key)}
         self.words = 0
 

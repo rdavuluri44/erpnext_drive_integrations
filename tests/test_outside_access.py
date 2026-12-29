@@ -622,8 +622,9 @@ class Asking(Base):
         self.service.tick()
         self.service.tick()
         self.assertEqual([mail['recipients'] for mail in MAILS], [[MEENA]])
-        self.assertIn('&lt;meena', MAILS[0]['message'])
-        self.assertFalse(any('signin.example' in str(line) for line in LOGGED))
+        self.assertRegex(MAILS[0]['message'], r'href="https://erp\.example\.com/outside-start#[0-9a-f]{64}"')
+        self.assertNotIn('signin.example', MAILS[0]['message'], 'the link of the sign-in service goes to the browser only')
+        self.assertFalse(any('outside-start' in str(line) for line in LOGGED))
 
     def test_a_form_or_an_import_changes_no_request(self):
         name = self.let_in()
