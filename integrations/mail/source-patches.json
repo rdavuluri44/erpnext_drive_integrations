@@ -160,5 +160,12 @@
       "from": "export function buildReplyRecipients(",
       "to": "function onceEach(to: ReplyAddress[], cc: ReplyAddress[]): ReplyRecipientsResult {\n  const seen = new Set<string>();\n  const first = (r: ReplyAddress) => { const key = normalize(r.email ?? ''); return !seen.has(key) && !!seen.add(key); };\n  const once = to.filter(first);\n  return { to: once, cc: cc.filter(first) };\n}\n\nexport function buildReplyRecipients("
     }
+  ],
+  "lib/jmap/client-interface.ts": [
+    {
+      "why": "P198 (register WEBMAIL-1): the Desk compares the login the mail server confirmed. The real client has this function, the demo client has none, so the interface names it as one that may be missing",
+      "from": "  getUsername(): string;\n",
+      "to": "  getUsername(): string;\n  /** The login the mail server confirmed (the real client; the demo client has none). */\n  getSessionUsername?(): string | undefined;\n"
+    }
   ]
 }

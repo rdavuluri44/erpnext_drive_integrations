@@ -2,6 +2,7 @@
 // copies this file into the prepared webmail and runs it there with upstream's test runner.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { JMAPClient } from '@/lib/jmap/client';
+import type { IJMAPClient } from '@/lib/jmap/client-interface';
 
 type Loose = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const ANNA = 'anna@out.example', BEN = 'ben@out.example', OWN = 'us@example.com', DESK = 'https://erp.example.com';
@@ -175,4 +176,14 @@ it('does not send a mail anew at another time when the business system says that
   refused = { outcome: 'already_sent' };
   await expect(client.rescheduleEmailSubmission('s1', 'm1', 'i', '2027-01-05T10:00:00Z', 'a')).rejects.toThrow('It is in your drafts');
   expect(handed).toEqual([]);
+});
+
+it('tells the Desk the login the mail server confirmed, from the real client', async () => {
+  const { accountForDesk } = await import('@/lib/cloud-session');
+  const { DemoJMAPClient } = await import('@/lib/demo/demo-client');
+  expect(accountForDesk(client, { providerSession: true }, 1)).toBe('');          // not connected yet
+  client.session = { username: 'login@example.com' };
+  expect(accountForDesk(client, { providerSession: true }, 1)).toBe('login@example.com');
+  const demo: IJMAPClient = new DemoJMAPClient();
+  expect(accountForDesk(demo, { providerSession: true }, 1)).toBe('');
 });
