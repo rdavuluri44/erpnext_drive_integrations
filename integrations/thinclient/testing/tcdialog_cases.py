@@ -80,7 +80,7 @@ BROKEN = {
            '        one."""\n        cid = con.get(\'id\')\n        if isinstance(cid, int) and cid not in self.seen:\n'
            "            with self.lock:\n                self.dialogs[cid] = con.get('pid')\n            return True\n",
            ('taken for a dialog',)),
-    '1': ('no file to pick in the browsers\' homes', None, 'nofile', None, ('Desk:',)),
+    '1': ('no file to pick in the browsers\' homes', None, 'nofile', None, ("Desk: 'Upload'", "Desk: 'Upload cancel'")),
     '5': ('the asks come with a user gesture', None, 'gesture', None, ('a chooser opened',)),
 }
 
@@ -97,6 +97,7 @@ class Run:
         self.bad, self.ev, self.checks = [], [], 0
         self.variant, self.expected = None, None     # a broken variant's name and its expected reasons
         self.scale = 1.0
+        self.record = 'cases-old.json' if old else 'cases.json'
 
     # ---------- the verdict ----------
     @staticmethod
@@ -142,7 +143,7 @@ class Run:
             print(f'    {line}', flush=True)
         self.results.append({'case': name, 'verdict': word, 'why': why, 'checks': self.checks, 'evidence': self.ev,
                              'old': self.old, 'broken': self.variant})
-        with open(os.path.join(self.work, 'cases-old.json' if self.old else 'cases.json'), 'w') as f:
+        with open(os.path.join(self.work, self.record), 'w') as f:
             json.dump(self.results, f, indent=1)
 
     # ---------- the PC ----------
@@ -282,32 +283,40 @@ class Run:
         return st, self.dialogs(st, who)
 
     def set_screen(self, mode=None, scale=None):
-        """mode: sway's output (its own scale kept at 1); scale: the browsers' display scale as the product sets it
-        (the kiosk started again). Both read back (need)."""
+        """scale: the browsers' display scale as the product sets it (the kiosk, and with it sway, started again), first;
+        then mode: sway's output (its own scale kept at 1). Both read back after the last step (need)."""
+        if scale is not None and abs(float(scale) - self.scale) > 0.001:
+            self.sh(f'python3 /run/tc-test/tcb.py setup 2 {float(scale)}', 300)
+            time.sleep(10)
+            self.scale = float(scale)
         if mode:
             self.sh(f"SWAYSOCK=/run/thinclient-sway/ipc.sock swaymsg 'output Virtual-1 mode --custom {mode}; "
                     "output Virtual-1 scale 1'")
             time.sleep(4)
-            w, h, k = self.screen()
+        w, h, k = self.screen()
+        if mode:
             mw, mh = (int(n) for n in mode.split('x'))
             self.need((w, h, k) == (mw, mh, 1.0), f'the mode read back is {w}x{h} at {k}, not {mode} at 1')
-        if scale is not None and abs(float(scale) - self.scale) > 0.001:
-            self.sh(f'python3 /run/tc-test/tcb.py setup 2 {float(scale)}', 300)
-            time.sleep(10)
-            self.files()
-            self.scale = float(scale)
         if scale is not None:
             self.desk_home()
             dpr = self.css() * self.screen()[2]
             self.need(abs(dpr - float(scale)) < 0.01, f'the display scale read back is {dpr}, not {scale}')
-        w, h, k = self.screen()
         self.note(f'screen {w}x{h}, sway scale {k}, display scale {self.scale}')
 
     def files(self):
         """The file to pick, in each running browser's own home (each has its own mount namespace)."""
-        for who, home in HOMES.items():
-            self.sh(f'p=$(pgrep -u {who} -o chromium || pgrep -u {who} -o chrome); [ -n "$p" ] && nsenter -t $p -m '
-                    f'sh -c "echo pick-me > {home}/{FILE}; chown {who} {home}/{FILE}" || true')
+        for who in HOMES:
+            self.file_for(who, need=False)
+
+    def file_for(self, who, need=True):
+        """The file to pick in that browser's home, as it runs now (Guest's home is new at each start, the others' at a
+        kiosk restart): written just before the pick."""
+        home = HOMES[who]
+        got = self.sh(f'p=$(pgrep -u {who} -o chromium || pgrep -u {who} -o chrome); [ -n "$p" ] && nsenter -t $p -m '
+                      f'sh -c "echo pick-me > {home}/{FILE}; chown {who} {home}/{FILE}; test -s {home}/{FILE}" && '
+                      'echo FILE-OK || echo FILE-MISSING')
+        if need:
+            self.need('FILE-OK' in got, f'the file to pick not written in {who}\'s home')
 
     def no_files(self):
         for who, home in HOMES.items():
@@ -350,7 +359,10 @@ class Run:
         return self.need(ds and ds[0], f'the {who} chooser did not open')
 
     def pick(self, d, who):
-        """The file typed as a full path (Ctrl+L), then the mouse on Open (the dialog's top right)."""
+        """The file typed as a full path (Ctrl+L), then the mouse on Open (the dialog's top right). The file is written
+        into that browser's home first, except in the variant "nofile"."""
+        if self.variant != 'nofile':
+            self.file_for(who)
         self.keys(['down:ctrl', 'tap:l', 'up:ctrl'])
         self.type(f'{HOMES[who]}/{FILE}')
         time.sleep(0.8)
@@ -797,39 +809,61 @@ def broken(r, names):
     """Each case's proof that it can fail: broken (one piece of the pushed copy, or a precondition), run, FAULT SEEN
     with its expected reason; put back, the checksum compared with the copy's before; run again, PASS."""
     import base64
+
+    def b64(text):
+        return base64.b64encode(text.encode()).decode()
+
+    def service_up():
+        lines = r.sh('systemctl is-active thinclient-web-ctl.service || true').strip().splitlines()
+        return bool(lines) and lines[-1].strip() == 'active'
+
+    def run(label, k):
+        """The case, with the window service alive before and after it: a dead service is NOT RUN, never the fault."""
+        def body():
+            r.need(service_up(), 'the window service is not running')
+            CASES[k](r)
+        r.run_case(label, body)
+        if not service_up():
+            r.results[-1]['verdict'] = 'NOT RUN'
+            r.results[-1]['why'] = 'the window service died during the case; ' + r.results[-1]['why']
+            print(f'    {label}: NOT RUN, the window service died during the case', flush=True)
+        return r.results[-1]['verdict']
+
+    r.record = 'cases-broken.json'
     ok = True
     for k in names:
         what, path, old, new, expected = BROKEN[k]
         print(f'BROKEN {k}: {what}', flush=True)
-        before = None
+        before, stop = None, False
         if path:
-            got = r.pc('patch', path, base64.b64encode(old.encode()).decode(), base64.b64encode(new.encode()).decode())
+            got = r.pc('patch', path, b64(old), b64(new))
             print('    ' + json.dumps(got), flush=True)
             if 'patched' not in got:
                 ok = False
                 continue
             before = got['before']
-            r.sh('systemctl restart thinclient-web-ctl.service; sleep 4')
-            r.variant = 'code'
-        else:
-            r.variant = old
-        r.expected = expected
-        r.run_case(f'{k} broken', lambda k=k: CASES[k](r))
-        ok = ok and r.results[-1]['verdict'] == 'FAULT SEEN'
-        r.variant, r.expected = None, None
-        if path:
-            back = r.pc('patch', path, base64.b64encode(new.encode()).decode(), base64.b64encode(old.encode()).decode())
-            same = back.get('after') == before
-            print(f'    put back: {json.dumps(back)}; checksum {"the same as before" if same else "DIFFERENT"}',
-                  flush=True)
-            if not same:
-                ok = False
-                continue
-            r.sh('systemctl restart thinclient-web-ctl.service; sleep 4')
-        else:
-            r.files()
-        r.run_case(f'{k} put back', lambda k=k: CASES[k](r))
-        ok = ok and r.results[-1]['verdict'] == 'PASS'
+        try:
+            if path:
+                r.sh('systemctl restart thinclient-web-ctl.service; sleep 4')
+                r.variant = 'code'
+            else:
+                r.variant = old
+            r.expected = expected
+            ok = run(f'{k} broken', k) == 'FAULT SEEN' and ok
+        finally:
+            r.variant, r.expected = None, None
+            if path:
+                back = r.pc('patch', path, b64(new), b64(old))
+                same = back.get('after') == before
+                print(f'    put back: {json.dumps(back)}; checksum {"the same as before" if same else "DIFFERENT"}',
+                      flush=True)
+                stop = not same
+                if same:
+                    r.sh('systemctl restart thinclient-web-ctl.service; sleep 4')
+        if stop:
+            print('STOPPED: the copy in the PC is not as it was; nothing more is run', flush=True)
+            return 1
+        ok = run(f'{k} put back', k) == 'PASS' and ok
     print('\nBROKEN RESULTS')
     for x in r.results:
         print(f"  {x['verdict']:12} {x['case']} ({x['checks']} checks): {x['why'][:160]}")
