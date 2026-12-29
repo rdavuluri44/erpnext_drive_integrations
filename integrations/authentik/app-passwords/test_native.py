@@ -4,7 +4,7 @@
 
 PART "before" runs on an older release and installs the rule there; then the same database is started with the pinned image, so its
 migrations run with the trigger in place. "short" and "refuse" ask through authentik's own API; "restart" after a restart of the server;
-"off" takes it off. The copy of the database and a renamed column: test_copy.sql. `.github/workflows/full-rights-real.yml` runs it.
+"by_hand": somebody switches the trigger off; "off" puts it back and takes it off as the tool does. The copy of the database and a renamed column: test_copy.sql. `.github/workflows/full-rights-real.yml` runs it.
 Written with AI assistance (Claude).
 """
 import json
@@ -182,9 +182,12 @@ def restart():
     check(tool['check']({**PROFILE, 'mode': 'refuse', 'minutes': 5}) == [], 'after a restart it still holds')
 
 
-def off():
+def by_hand():
     tool['_sql']('ALTER TABLE authentik_core_token DISABLE TRIGGER unformat_app_passwords')
     check(tool['check'](PROFILE) != [], 'switched off by hand: check says so')
+
+
+def off():
     tool['apply'](PROFILE)
     check(tool['check'](PROFILE) == [], 'apply puts it back, with another mode too')
     tool['take_off'](PROFILE)
@@ -192,5 +195,5 @@ def off():
     check(token('o1').expiring is False and tool['check'](PROFILE) != [], 'taken off: authentik is as it was, and check says so')
 
 
-{'before': before, 'short': short, 'refuse': refuse, 'restart': restart, 'off': off}[PART]()
+{'before': before, 'short': short, 'refuse': refuse, 'restart': restart, 'by_hand': by_hand, 'off': off}[PART]()
 print('NATIVE_OK' if not failed else 'NATIVE_FAILED', len(passed), len(failed))

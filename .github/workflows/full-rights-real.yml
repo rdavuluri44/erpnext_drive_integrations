@@ -137,7 +137,8 @@ jobs:
           . ../steps.sh; native refuse
           python3 integrations/authentik/app-passwords/test_business_system.py refuse ../given
           docker restart server; running; native restart
-      - name: Taken off
+      - name: Switched off by hand, which the business system tells, and taken off
         run: |
-          . ../steps.sh; native off
+          . ../steps.sh; native by_hand
           python3 integrations/authentik/app-passwords/test_business_system.py off ../given
+          native off
