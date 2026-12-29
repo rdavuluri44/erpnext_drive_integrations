@@ -52,10 +52,11 @@ def kind(error):
     return '\n'.join([type(error).__name__ + (f' {number.group(1)}' if number else ''), *places[-8:]])
 
 
-def log(title, error=None, **more):
-    """One row: a fixed title and the kind of error."""
+def log(title, error=None, virus=None, **more):
+    """One row: a fixed title and the kind of error. `virus`: the name the scanner gave what it found; anything that is no such name is left out."""
     forget()
-    frappe.log_error(title=title, message=kind(error), **more)
+    said = kind(error) if virus is None else 'The scanner calls it: ' + (virus if re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:-]{0,99}', str(virus)) else '(no name)')
+    frappe.log_error(title=title, message=said, **more)
 
 
 def call(function=None, *, keep=False):

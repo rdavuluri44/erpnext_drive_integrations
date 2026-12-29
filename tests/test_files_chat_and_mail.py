@@ -19,7 +19,7 @@ import test_mail_sending as mail  # noqa: E402
 
 from erpnext_drive_integrations.chat_rooms import sync  # noqa: E402
 from erpnext_drive_integrations.file_links import (api, incoming, inside, mail_files, mail_sending_rules as mails,  # noqa: E402
-                                                   own_people, rules, service)
+                                                   rules, service)
 
 links, base, fake = mail.links, mail.base, mail.fake
 ME, PM, OTHER, ANNA, PLAN = mail.ME, chats.PM, mail.OTHER, mail.ANNA, links.PLAN
@@ -58,7 +58,7 @@ class Both(mail.Mails):
 
     def we_open(self, user, token):
         base.as_user(user)
-        return own_people.received(token)
+        return mail_files.received(token)
 
     def rows(self, through):
         return [row for row in base.TABLES[rules.DOCTYPE].values() if row['sent_through'] == through]
@@ -81,7 +81,8 @@ class Both(mail.Mails):
         base.as_user(ME)
         address = service.with_address({'link': chat})['address']
         self.assertFalse(mails.inside_id(address), 'the mail\'s filter changes nothing in it; it opens after sign-in, in the room')
-        self.assertEqual(self.we_open(PM, ours), CONTENT, 'pasted in a chat: any colleague who is signed in')
+        self.assertEqual(self.we_open(OTHER, ours), CONTENT)
+        self.assertEqual(self.we_open(PM, ours)['code'], 'no_access', 'pasted in a chat it still opens only for who the mail was for')
 
     def test_withdrawing_one_leaves_the_other(self):
         chat, (outside, ours) = self.in_chat(), self.in_mail()
@@ -117,15 +118,15 @@ class Both(mail.Mails):
     def test_who_opened_it_is_the_same_account_in_both_records(self):
         chat, (_, ours) = self.in_chat(room=chats.ROOM_ELSE, people=json.dumps(['pm.x'])), self.in_mail()
         self.assertEqual(json.loads(base.TABLES[rules.DOCTYPE][chat]['chat_private'])['people'], sorted([ME, PM]))
-        self.assertEqual((self.chat_opens(PM, chat), self.we_open(PM, ours)), (CONTENT, CONTENT))
+        self.assertEqual((self.chat_opens(PM, chat), self.we_open(OTHER, ours)), (CONTENT, CONTENT))
         base.as_user(ME)
         company = next(row['name'] for row in self.rows('Mail') if row['inside_only'])
-        self.assertEqual([[e['by'] for e in api.record(link=link)['events']] for link in (chat, company)], [[PM], [PM]])
+        self.assertEqual([[e['by'] for e in api.record(link=link)['events']] for link in (chat, company)], [[PM], [OTHER]])
 
     def test_two_scans_at_once_for_both_together(self):
         def from_chat():
             base.as_user(ME)
-            return inside._scanned(mail.io.BytesIO(b'x'))
+            return inside._scanned(mail.io.BytesIO(b'x'), ME)
         file = mail_files.start('a.pdf', 5, self.request())['file']
         self.piece(file, 0, b'%PDF1')
         finish = (mail_files.finish, file, links.sha(b'%PDF1'))
