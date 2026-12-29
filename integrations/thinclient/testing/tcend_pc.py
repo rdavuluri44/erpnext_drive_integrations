@@ -15,6 +15,8 @@ user on sway's main socket, and the tools to look: DevTools on 127.0.0.1:9333, t
     tcend_pc.py window           one more browser window (DevTools)
     tcend_pc.py eval MATCH EXPR  a JavaScript expression in the first page whose address holds MATCH (a user gesture)
     tcend_pc.py tree             the personal windows and their places
+    tcend_pc.py state            every window (workspace, scratchpad, stack, marks), the outputs, the lock's file: for
+                                 the verdicts of tcdialog_cases.py
     tcend_pc.py button W H [LABEL] [tcend_layer options]   the prototype End button (again)
     tcend_pc.py buttonlog        its lines
     tcend_pc.py stop | cont      SIGSTOP / SIGCONT every process of the personal browser
@@ -265,6 +267,38 @@ def tree():
                          'focused': n.get('focused'), 'border': n.get('border')})
     outputs = json.loads(run(['swaymsg', '-r', '-t', 'get_outputs'], env=SWAY).stdout or '[]')
     return out({'tree': wins, 'outputs': [(o.get('name'), o.get('rect'), o.get('scale')) for o in outputs]})
+
+
+def state():
+    """For the dialog cases' verdicts (tcdialog_cases.py): every window with its workspace, whether it is in the
+    scratchpad, floating, visible, focused, its marks, its place in its workspace's floating stack (higher: drawn
+    above), and the outputs, the focused workspace and the lock's state file."""
+    import tcb
+    t = json.loads(run(['swaymsg', '-r', '-t', 'get_tree'], env=SWAY).stdout or '{}')
+    wins = []
+
+    def visit(node, ws, scratch, stack):
+        if node.get('type') == 'workspace':
+            ws, scratch = node.get('name'), node.get('name') == '__i3_scratch'
+        if node.get('pid') and node.get('type') in ('con', 'floating_con'):
+            r = node.get('rect') or {}
+            wins.append({'id': node['id'], 'who': tcb.user_of(node['pid']), 'app_id': node.get('app_id') or '',
+                         'title': (node.get('name') or '')[:80], 'ws': ws, 'scratch': scratch,
+                         'floating': node.get('type') == 'floating_con', 'visible': bool(node.get('visible')),
+                         'focused': bool(node.get('focused')), 'marks': node.get('marks') or [],
+                         'fullscreen': node.get('fullscreen_mode') or 0, 'stack': stack,
+                         'rect': [r.get('x'), r.get('y'), r.get('width'), r.get('height')]})
+        for c in node.get('nodes') or []:
+            visit(c, ws, scratch, stack)
+        for i, c in enumerate(node.get('floating_nodes') or []):
+            visit(c, ws, scratch, i + 1)
+    visit(t, None, False, 0)
+    spaces = json.loads(run(['swaymsg', '-r', '-t', 'get_workspaces'], env=SWAY).stdout or '[]')
+    outputs = json.loads(run(['swaymsg', '-r', '-t', 'get_outputs'], env=SWAY).stdout or '[]')
+    return out({'windows': wins, 'ws': next((w.get('name') for w in spaces if w.get('focused')), None),
+                'spaces': {w.get('name'): w.get('rect') for w in spaces},
+                'outputs': [{'name': o.get('name'), 'rect': o.get('rect'), 'scale': o.get('scale')} for o in outputs],
+                'locked': os.path.exists('/run/thinclient/locked')})
 
 
 def button(args):
@@ -609,6 +643,8 @@ def main(argv):
         return shiftclick(argv[2], argv[3], argv[4])
     if cmd == 'tree':
         return tree()
+    if cmd == 'state':
+        return state()
     if cmd == 'install':
         return install()
     if cmd == 'record':
