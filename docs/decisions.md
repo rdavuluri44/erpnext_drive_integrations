@@ -21,6 +21,13 @@ discussion that led to a decision is not repeated here.
 - **Where:** guide `docs/guides/files-and-links.md`; `integrations/chat/web-module/files.js`; `erpnext_drive_integrations/file_links/inside.py`;
   `integrations/chat/configure.py`; register CHAT-18. AI-assisted by Claude Code.
 
+### Every setting and refusal code of the phone app stands in its guide (owner, 24 and 29 December 2026, P376)
+
+- **What:** the guide lists every admin setting and every refusal code of the app, and a test fails when one is missing.
+- **Why:** who sets the app up reads the guide, not the code.
+- **Alternative:** a list kept by hand; it had 84 codes missing.
+- **Where:** `tests/test_phone_app_guide.py`, `docs/guides/phone-app.md` section 5.
+
 ### "Auto fit row height" shows the whole text of merged cells (owner, 29 December 2026, P198)
 
 - **What:** for text that is wrapped in cells merged across columns, ONLYOFFICE's own command now gives the row the height of the whole text, in

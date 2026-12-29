@@ -150,6 +150,12 @@ def request_id(tag):
     return f'req-{tag}-' + 'x' * 16
 
 
+def no_end():
+    """The admin's own 0, as Frappe stores it: a box never filled is no choice."""
+    links.set_settings(chat_link_days=0)
+    base.SINGLES['chat_link_days'] = '0'
+
+
 def send_link(user=SUP, room=ROOM_SITE, path=PLAN, tag=None, **more):
     base.as_user(user)
     return api.chat_link(room=room, project='PROJ-1', path=path,
@@ -932,7 +938,7 @@ class Opening(Site):
         service.sweep()
         self.assertEqual(open_link(PM, ended['link'])['code'], 'link_ended')
         self.assertEqual(base.TABLES[rules.DOCTYPE][ended['link']]['state'], rules.ENDED)
-        links.set_settings(chat_link_days=0)
+        no_end()
         service.sweep()
         for answer in (first, ended):
             self.assertEqual(open_link(PM, answer['link']).content, PHOTO)
@@ -943,13 +949,13 @@ class Opening(Site):
         self.assertEqual(mine[withdrawn['link']]['state'], 'revoked')
         links.set_settings(chat_link_days=30)
         self.assertEqual(open_link(PM, first['link'])['code'], 'link_ended', 'its own date counts again')
-        links.set_settings(chat_link_days=0)
+        no_end()
         base.as_user(SUP)
         api.revoke(link=ended['link'], request_id=request_id('revoke2'))
         self.assertEqual(open_link(PM, ended['link'])['code'], 'link_revoked')
 
     def test_a_file_sent_without_an_end_has_none(self):
-        links.set_settings(chat_link_days=0)
+        no_end()
         answer = send_upload()
         self.assertEqual((answer['valid_until'], answer['valid_text'], len(answer['message']['body'].split('\n'))), ('', '', 2))
         base.NOW[0] += timedelta(days=4000)
