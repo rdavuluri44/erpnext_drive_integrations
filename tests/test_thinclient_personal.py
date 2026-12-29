@@ -79,7 +79,7 @@ class Settings(unittest.TestCase):
         self.assertEqual(signed['personal'], {'session_mb': 512})
 
     def test_files_and_the_company_hosts(self):
-        s = tcsettings.check({'desk_url': DESK, 'allowed_hosts': ['sso.example.org'],
+        s = tcsettings.check({'desk_url': DESK, 'allowed_hosts': ['sso.example.org', 'id.example.org'],
                               'update_url': 'https://updates.example.net/tc/',
                               'tailnet': {'login_server': 'https://vpn.example.net',
                                           'signin_address': '100.64.0.5', 'signin_hosts': ['id.example.org']}})

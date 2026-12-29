@@ -101,6 +101,23 @@ class Settings(unittest.TestCase):
         self.assertNotIn('chrome-extension://' + tcsettings.CONSENT_EXTENSION_ID,
                          tcsettings.chromium_policy(s)['URLAllowlist'], 'only that one page, not the whole extension')
 
+    def test_a_sign_in_host_must_open_in_the_desk_window(self):
+        # review of c75a75446: a step of the sign-out there must not be refused (ERR_BLOCKED_BY_ADMINISTRATOR)
+        tn = {'signin_address': '100.64.0.5', 'signin_hosts': ['id.example.org']}
+        with self.assertRaises(tcsettings.SettingsError) as err:
+            tcsettings.check({'desk_url': 'https://desk.example.com/', 'allowed_hosts': ['example.com'], 'tailnet': tn})
+        self.assertIn("tailnet.signin_hosts: 'id.example.org' does not open in the Desk window", str(err.exception))
+        for allowed in (['example.com', 'id.example.org'], ['example.com', '*.example.org']):
+            tcsettings.check({'desk_url': 'https://desk.example.com/', 'allowed_hosts': allowed, 'tailnet': tn})
+        # without allowed_hosts the Desk's domain counts, as check fills it in
+        tcsettings.check({'desk_url': 'https://desk.example.org/', 'tailnet': tn})
+        with self.assertRaises(tcsettings.SettingsError):
+            tcsettings.check({'desk_url': 'https://desk.example.com/', 'tailnet': tn})
+        # the policy of a good file lets the sign-in host through
+        s = tcsettings.check({'desk_url': 'https://desk.example.com/', 'allowed_hosts': ['example.com', 'id.example.org'],
+                              'tailnet': tn})
+        self.assertIn('id.example.org', tcsettings.chromium_policy(s)['URLAllowlist'])
+
     def test_left_out_of_the_signed_file_at_its_default(self):
         self.assertNotIn('offline_hours', tc.leave_out_defaults(tcsettings.check({})))
         self.assertEqual(tc.leave_out_defaults(tcsettings.check({'offline_hours': 6}))['offline_hours'], 6)
@@ -430,6 +447,16 @@ class Background(unittest.TestCase):
                                f"await fail(1, {json.dumps(SIGN_OUT)}, 'net::ERR_CONNECTION_RESET')", 'await advance(2100)')
         self.assertEqual(again['updates'], [[1, 'chrome-extension://ext/offline.html'], [1, SIGN_OUT],
                                             [1, 'chrome-extension://ext/offline.html'], [1, SIGN_OUT]])
+        # the sign-out answered with a page (the server's 500): the copy goes, no endless loop, the tab stays the Desk's,
+        # so a later step that fails is tried again; no cover over it (review of c75a75446)
+        five = self.run_steps(*LOST, f'await commit(1, {json.dumps(SIGN_OUT)})', "note('c', copy())", "note('cover', cover())",
+                              'S.NET = true', 'await advance(30000)', "note('moves', out.updates.length)",
+                              "await fail(1, 'https://desk.example.com/outpost.goauthentik.io/sign_out', 'net::ERR_CONNECTION_RESET')",
+                              'await advance(2100)')
+        self.assertIsNone(five['notes']['c'])
+        self.assertFalse(five['notes']['cover']['on'])
+        self.assertEqual(five['notes']['moves'], 0, 'an answered page is not tried again')
+        self.assertEqual(five['updates'][-1], [1, 'https://desk.example.com/outpost.goauthentik.io/sign_out'])
         # the gate's sign_out on the Desk's address is a step of the sign-out, not a page of the Desk
         gate = self.run_steps('await commit(1, DESK)', f'await keep({LINE}, [])',
                               "await fail(1, 'https://desk.example.com/outpost.goauthentik.io/sign_out', 'net::ERR_CONNECTION_RESET')",

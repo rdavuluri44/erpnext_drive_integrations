@@ -561,6 +561,22 @@ def signin_errors(tn):
     return errors
 
 
+def signin_allowed_errors(s):
+    """P198 (review of c75a75446): each sign-in host must open in the Desk window (under the Desk's host or one of
+    allowed_hosts, as its URLAllowlist; without allowed_hosts the Desk's domain, as check fills it in). Outside it, a
+    step of the sign-out at the sign-in service would be refused there and could leave the person signed in."""
+    hosts = (s.get('tailnet') or {}).get('signin_hosts') or []
+    if not s['desk_url'] or not isinstance(hosts, list):
+        return []
+    desk = (urlsplit(s['desk_url']).hostname or '').lower()
+    allowed = [h.lower()[2:] if h.startswith('*.') else h.lower() for h in s['allowed_hosts'] if isinstance(h, str)]
+    if not allowed and desk:
+        parts = desk.split('.')
+        allowed = [desk if len(parts) <= 2 or is_ip(desk) else '.'.join(parts[1:])]
+    return [f"tailnet.signin_hosts: {h!r} does not open in the Desk window (not under the Desk's host or allowed_hosts)"
+            for h in hosts if isinstance(h, str) and not any(_under(h.lower(), d) for d in [desk] + allowed if d)]
+
+
 def _int(errors, name, value, key=None):
     low, high = LIMITS[key or name]
     if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
@@ -727,6 +743,7 @@ def check(raw, ignored=None):
     errors.extend(localsend_errors(s))     # P308
     errors.extend(usb_errors(s))     # P309
     errors.extend(media_errors(s))     # the camera and the microphone
+    errors.extend(signin_allowed_errors(s))     # P198, the last copy (review of c75a75446)
     if errors:
         raise SettingsError('the thin-client settings have problems:\n  ' + '\n  '.join(errors))
     if s['desk_url'] and not s['allowed_hosts']:

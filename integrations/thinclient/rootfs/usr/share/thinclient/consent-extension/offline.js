@@ -187,7 +187,7 @@ const tcOffline = (() => {
   };
   // Get help's question or a helper's view is on the screen (background.js keeps it in "last"): no cover over it.
   const helping = () => typeof last === 'object' && !!last && (last.type === 'request' || last.type === 'active');
-  const covered = (tabId, url) => shown && !helping() && deskTabs.has(tabId) && atDesk(url);
+  const covered = (tabId, url) => shown && !helping() && deskTabs.has(tabId) && atDesk(url) && !signOut(url);
   async function fromWorker() {
     const stop = typeof AbortController === 'function' ? new AbortController() : null;
     const timer = setTimeout(() => { if (stop) stop.abort(); }, PROBE_MS);
@@ -287,6 +287,9 @@ const tcOffline = (() => {
       const url = e.url || '';
       if (url.startsWith(PAGE) || url.startsWith('chrome-error:')) return;
       unpark(e.tabId);
+      // A step of the sign-out that answered with a page (an error of the server's too, e.g. 500): the person is
+      // leaving, the copy goes; the tab stays the Desk's, so a later step that fails is tried again.
+      if (deskTabs.has(e.tabId) && signOut(url)) { clear('left'); return; }
       if (atDesk(url)) {
         // The Desk's own tab only: one no page opened (a print view or a window of the Desk's own has an opener).
         chrome.tabs.get(e.tabId, (tab) => {
