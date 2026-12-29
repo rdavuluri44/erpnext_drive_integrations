@@ -63,7 +63,7 @@ def reader(user):
         runs = [each for each in mine if each['on'] and each['starts'] <= now < each['ends']]
         coming = [each for each in mine if each['on'] and now < each['starts']]
         one = runs[0] if runs else min(coming, key=lambda each: each['starts']) if coming else max(mine, key=lambda each: each['ends'])
-        return {'user': user, 'case': one['case'], 'starts': one['starts'], 'ends': one['ends'], 'runs': bool(runs), 'ways': one['ways'], 'session_hours': setting('outside_session_hours')}
+        return {'user': user, 'case': one['case'], 'starts': one['starts'], 'ends': one['ends'], 'runs': bool(runs), 'ways': one.get('ways') or [], 'session_hours': setting('outside_session_hours')}
     except Exception as error:
         raise NotKnown(str(user)) from error
 
