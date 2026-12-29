@@ -393,6 +393,7 @@ def our_computers(call):
     said, _ = walk(ours(), 'ordinary', ravi, phone, code=code)
     check('outside_code_over' in json.dumps(said) and not mark()['phone'], 'also for the right one')
     check(call('dismiss', user=ravi) and not User.objects.filter(path='outside-readers/phones').exists(), 'stopped: no holder is left')
+    check(not WebAuthnDevice.objects.filter(aaguid=APPLE).exists(), 'and with the holder its passkey is gone from the database')
 
 
 def admin_token():

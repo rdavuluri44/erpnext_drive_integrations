@@ -139,7 +139,7 @@ class Authentik(signin.Authentik):
             user.email = user.username + '@example.com'
         for group in t.Group:
             group.parents = Rows()
-        t.User.gone.append(lambda gone: None)
+        t.User.gone.append(lambda gone: [d.delete() for d in list(t.Device_) if d.user is gone])        # the database does this
         t.Flow.gone.append(lambda gone: [r.delete() for r in list(t.Bound) if r.target is gone])
         for table in (t.Deny, t.Make, t.Use, t.Lead, t.Linking, t.Login, t.Ask):
             table.gone.append(lambda gone: [r.delete() for r in list(t.Bound) if r.stage is gone])

@@ -3,7 +3,7 @@
 For auditors and others from outside whom the ERP lets read for some days. How it is used is in the guide
 [sign-in](../../../docs/guides/sign-in.md#outside-readers); this page is for the person who runs the sign-in service. Made with AI assistance.
 Tried with stand-ins (`tests/test_outside_reader_signin.py`, `tests/test_outside_signin.py`); `test_native.py` asked a real authentik
-2026.8.7 on GitHub's machine, with passkeys made in software: 74 checks, all passed (29 December 2026). **Not tried with a real Windows Hello, a real Mac or a real phone, nor on any site of ours.**
+2026.8.7 on GitHub's machine, with passkeys made in software: 75 checks, all passed (29 December 2026). **Not tried with a real Windows Hello, a real Mac or a real phone, nor on any site of ours.**
 
 ## What it makes
 
