@@ -538,8 +538,10 @@ class Run:
         self.desk_alive('after Cancel')
         # a chooser in the app's frame, and a second document loaded in that frame meanwhile
         d2 = self.desk_chooser()
-        self.need(self.js(DESK_PORT, DESK, f"(()=>{{const f={UPLOAD_FRAME};if(!f)return 0;f.src='/upload?second';"
-                                           "return 1}})()") == 1, 'the second document not asked for')
+        asked = self.pc('evalp', str(DESK_PORT), DESK, f"(()=>{{const f={UPLOAD_FRAME};if(!f)return 0;"
+                                                        "f.src='/upload?second';return 1}})()")
+        # the page's whole answer in the reason (the first live run gave only "not asked for")
+        self.need(asked.get('value') == 1, f'the second document not asked for ({str(asked)[:160]})')
         time.sleep(4)
         st = self.state()
         mine = [w for w in self.dialogs(st, 'kiosk') if w['id'] == d2['id']]
