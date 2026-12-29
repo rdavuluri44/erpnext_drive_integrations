@@ -4,8 +4,10 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
@@ -17,7 +19,10 @@ import com.example.erp.core.Seal
 import com.example.erp.core.SendToken
 import java.security.KeyStore
 import java.security.SecureRandom
+import java.security.UnrecoverableKeyException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -54,6 +59,8 @@ object SendSafe {
     const val FENCE_PLAN = "fence-plan"
     const val FENCE_EVENTS = "fence-events"
     private const val WRAPPED = "wrapped"
+    /** Set without the key: the server has replaced the token kept here, but the new one could not be written ([SendBox.keepNew]). */
+    private const val REPLACED = "send-token-replaced"
     private val NAMES = setOf(ITEMS, CLOCK, TOKEN, ANSWERS, FENCE_PLAN, FENCE_EVENTS)
 
     /** The chip's part: Android's key store; a test plays it (the test phone has no key store). */
@@ -62,13 +69,26 @@ object SendSafe {
         /** Makes the key and says what the chip made ([Made]); null when it could not (nothing is left behind). */
         fun make(strongBox: Boolean): Made?
         fun wrap(plain: ByteArray): ByteArray?
+        /** Null: the key store does not answer now. Throws [KeyGone] only when it clearly says that the key is lost. */
         fun unwrap(locked: ByteArray): ByteArray?
         /** P323: false while the key is still in the chip, or the chip does not answer. */
         fun forget(): Boolean
     }
 
+    /** The key is really gone, or what it locked is damaged: no later opening will work either. */
+    internal class KeyGone : Exception()
+
     @Volatile
     internal var chip: Chip = KeyStoreChip
+
+    private val unanswered = AtomicInteger()
+
+    /**
+     * Counts the openings of this run that the key store did not answer. The same number before and after an opening that
+     * gave nothing: nothing stored, or damaged or lost for good. Another: not known now, so nothing final follows. A count
+     * made by another thread meanwhile only makes the caller wait once more.
+     */
+    internal val silences: Int get() = unanswered.get()
 
     private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
@@ -101,7 +121,15 @@ object SendSafe {
     /** The data key for [use] only, overwritten after; null when there is none or the chip does not open it. */
     private fun <T> withKey(context: Context, use: (ByteArray) -> T): T? {
         val locked = prefs(context).getString(WRAPPED, null)?.let { decode(it) } ?: return null
-        val key = chip.unwrap(locked) ?: return null
+        val key = try {
+            chip.unwrap(locked)
+        } catch (e: KeyGone) {
+            return null
+        }
+        if (key == null) {
+            unanswered.incrementAndGet()
+            return null
+        }
         return try {
             use(key)
         } finally {
@@ -134,7 +162,7 @@ object SendSafe {
 
     /**
      * As [get], but what is stored and does not open with the key (damaged) reads as "", which no kept value is (as
-     * [Safe.read], P370): null is only "nothing stored" or "the key does not answer now".
+     * [Safe.read], P370): null is only "nothing stored", "the key does not answer now" ([silences]) or "the key is lost".
      */
     @Synchronized
     fun read(context: Context, name: String): String? = peek(context, name)
@@ -145,6 +173,12 @@ object SendSafe {
         val sealed = prefs(context).getString(name, null) ?: return null
         return withKey(context) { key -> decode(sealed)?.let { Seal.open(key, name, it) } ?: ByteArray(0) }?.toString(Charsets.UTF_8)
     }
+
+    /** The token kept is one the server has replaced (read and written without the key; every wipe clears it). */
+    internal fun replaced(context: Context): Boolean = prefs(context).contains(REPLACED)
+
+    @Synchronized
+    internal fun markReplaced(context: Context, replaced: Boolean) = prefs(context).edit(commit = true) { if (replaced) putBoolean(REPLACED, true) else remove(REPLACED) }
 
     /** True when something is stored under [name] (read without the key). */
     fun has(context: Context, name: String): Boolean = prefs(context).contains(name)
@@ -160,6 +194,7 @@ object SendSafe {
     @Synchronized
     @SuppressLint("UseKtx") // the suggested form hides whether the file was emptied
     fun wipe(context: Context, outboxStays: Boolean = false): Boolean {
+        wipes++
         SendJob.cancel(context)
         // P288: the site circles go too (only a phone that watched asks the phone's geofencing).
         if (has(context, FENCE_PLAN)) com.example.erp.app.fence.FenceWatch.fences.stop(context)
@@ -169,6 +204,11 @@ object SendSafe {
         val emptied = prefs(context).edit().clear().commit()
         return dir(context).deleteRecursively() && emptied && gone
     }
+
+    /** Counts the wipes of this run, under this store's lock: what a call is matched by ([SendBox.ifStill]). */
+    @Volatile
+    internal var wipes = 0
+        private set
 
     private const val DIR = "send-items"
 
@@ -226,6 +266,41 @@ object SendSafe {
     /** K3: the key as the chip says it made it: [inChip] (the trusted environment or StrongBox), AES-256, no fingerprint. */
     internal fun asAsked(inChip: Boolean, keySize: Int, userAuth: Boolean): Boolean = inChip && keySize == 256 && !userAuth
 
+    /**
+     * One opening by [look] (null: no key found). Lost only as the lock's key is (P399): the store clearly says so ([lost])
+     * at two looks with [pause] between them, then [KeyGone]. Every other error is a passing fault: null.
+     */
+    internal fun opened(pause: () -> Unit = { SystemClock.sleep(LOOK_AGAIN_MS) }, look: () -> ByteArray?): ByteArray? {
+        fun once(): Result<ByteArray> = try {
+            look()?.let { Result.success(it) } ?: Result.failure(KeyGone())
+        } catch (e: Exception) { // the phone's own key store throws more kinds than it documents
+            Result.failure(e)
+        }
+        var got = once()
+        if (lost(got.exceptionOrNull())) {
+            pause()
+            got = once()
+        }
+        val error = got.exceptionOrNull() ?: return got.getOrNull()
+        Log.e(TAG, "the send key did not open", error)
+        if (lost(error)) throw KeyGone()
+        return null
+    }
+
+    /**
+     * Not found, destroyed (fetched: an error without a cause; used: its own error), damaged for good (Android 13's one exact
+     * code), or the locked data key is not what this key locked. An error with any other cause is the store's own fault.
+     */
+    private fun lost(e: Throwable?): Boolean = when (e) {
+        is KeyGone, is KeyPermanentlyInvalidatedException, is AEADBadTagException -> true
+        is UnrecoverableKeyException -> e.cause.let { cause ->
+            cause == null || (Build.VERSION.SDK_INT >= 33 && (cause as? android.security.KeyStoreException)?.numericErrorCode == android.security.KeyStoreException.ERROR_KEY_CORRUPTED)
+        }
+        else -> false
+    }
+
+    private const val LOOK_AGAIN_MS = 300L
+
     /** What the chip says it made (its `KeyInfo`): inside the trusted environment or StrongBox, the size, a fingerprint asked. */
     internal data class Made(val inChip: Boolean, val keySize: Int, val userAuth: Boolean)
 
@@ -274,13 +349,14 @@ object SendSafe {
             null
         }
 
-        override fun unwrap(locked: ByteArray): ByteArray? = try {
-            if (locked.size <= IV_BYTES) null
-            else Cipher.getInstance(AES_GCM).apply { init(Cipher.DECRYPT_MODE, key() ?: return null, GCMParameterSpec(128, locked, 0, IV_BYTES)) }
-                .doFinal(locked, IV_BYTES, locked.size - IV_BYTES)
-        } catch (e: Exception) {
-            Log.e(TAG, "the send key did not open", e)
-            null
+        override fun unwrap(locked: ByteArray): ByteArray? {
+            if (locked.size <= IV_BYTES) throw KeyGone()
+            return opened {
+                key()?.let { key ->
+                    Cipher.getInstance(AES_GCM).apply { init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, locked, 0, IV_BYTES)) }
+                        .doFinal(locked, IV_BYTES, locked.size - IV_BYTES)
+                }
+            }
         }
 
         // If the chip does not answer, its key stays behind unusable (the locked data key is erased with the file) and the wipe runs again.
@@ -434,16 +510,50 @@ object SendBox {
         }
     }
 
-    fun token(context: Context): SendToken? = SendSafe.get(context, SendSafe.TOKEN)?.let { text ->
-        try {
-            JSONObject(text).let { SendToken(it.getString("token"), it.getString("user"), it.getLong("issued_at")) }
+    fun token(context: Context): SendToken? = look(context).token
+
+    /** The [token] kept; [silent]: one is kept, but the key store does not answer now, so it is not known which. */
+    /** [sends]: the token when it may still be used; one the server has replaced only says whose copies and entries wait. */
+    internal class Look(val token: SendToken?, val silent: Boolean, replaced: Boolean) {
+        val sends: SendToken? = token.takeIf { !replaced }
+    }
+
+    /** One look at the token, by one opening of the safe: "does not answer now" is never "none" (as a passing fault of the lock's key). */
+    internal fun look(context: Context): Look = synchronized(SendSafe) {
+        val silences = SendSafe.silences
+        val text = SendSafe.read(context, SendSafe.TOKEN)
+        val token = try {
+            text?.let(::JSONObject)?.let { SendToken(it.getString("token"), it.getString("user"), it.getLong("issued_at")) }
         } catch (e: JSONException) {
             null
         }
+        Look(token, silent = text == null && SendSafe.silences != silences, replaced = SendSafe.replaced(context))
     }
+
+    /** Whether [token] is the one kept and still to be used; null while the key store does not answer: nothing may be sent, kept or deleted then. */
+    internal fun holds(context: Context, token: SendToken): Boolean? = look(context).let { if (it.silent) null else it.sends?.token == token.token }
 
     fun keepToken(context: Context, token: SendToken): Boolean =
         SendSafe.put(context, SendSafe.TOKEN, JSONObject().put("token", token.token).put("user", token.user).put("issued_at", token.issuedAtMs).toString())
+            .also { if (it && SendSafe.replaced(context)) SendSafe.markReplaced(context, false) }
+
+    /**
+     * The server's new [token], which ends the one kept. Not written (the key store does not answer): the one kept is
+     * never sent again, so its refusal takes nothing away; what waits stays, and the next start asks again. On a full
+     * phone the mark may not be written either: it then holds only until this process ends, and after that the old token
+     * is used, refused, and the copies and site entries that wait go ([forgetToken]).
+     */
+    internal fun keepNew(context: Context, token: SendToken) {
+        if (!keepToken(context, token)) SendSafe.markReplaced(context, true)
+    }
+
+    /**
+     * [act] on an answer, only while [still] holds: whose phone it is, or which token is kept, as when the call began. Both
+     * under this store's lock and the safe's, which every wipe and every new token take: the look and the act are one step.
+     * [still] and [act] take no lock but these two. False: not done; null: not done, it cannot be read now ([holds]).
+     */
+    @Synchronized
+    internal fun ifStill(still: () -> Boolean?, act: () -> Unit): Boolean? = synchronized(SendSafe) { still().also { if (it == true) act() } }
 
     /**
      * J9, B1 (Opus review of 3a36a0bd): the token goes (refused, ended), and every copy with it: copies exist only while a
@@ -466,6 +576,7 @@ object SendBox {
         SendSafe.remove(context, SendSafe.FENCE_EVENTS)
         SendSafe.remove(context, SendSafe.FENCE_PLAN)
         SendSafe.remove(context, SendSafe.TOKEN)
+        SendSafe.markReplaced(context, false)
     }
 
     private fun indexText(index: Index): String = JSONObject()

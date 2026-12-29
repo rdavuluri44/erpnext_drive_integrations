@@ -426,6 +426,8 @@ late save, so a token never outlives the entries it may send.
   owner already made, until sign-out, the kill switch or the admin's block ends the token.
 - *Who gets one:* only the key phone's own app sign-in (not a tablet, a laptop signed in by QR code, an Apple sign-in
   or the phone's browser), one live token per person, issuing again replaces it.
+- *A request for a new one* ends the one held only when the server refuses it by its own code, or answers with success and a
+  token that cannot be read (P410, 28 December 2026). After any other answer, or none, the one held stays and the next start asks again.
 - *What it may do:* only the calls that send what the phone already made: the offline own check-in (never an online
   one: that needs the live cue of an unlocked app), the offline own check-out (BG-S1, owner, 6 December 2026: like the
   check-in; an online check-out needs the unlocked app), `face_sync`, the late saves (`self_correct`; task `add` only

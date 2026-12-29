@@ -114,8 +114,47 @@ class CockpitTest {
         // N19: the same rule as an Inbox row's (Approvals.lead): an incident card leads to the Away-day incidents tool.
         assertEquals(Lead.PRESENCE, Cockpit.inApp(one(card("p", "Presence Incident"))!!.cards.single()))
         assertEquals(Lead.EXCEPTIONS, Cockpit.inApp(one(card("x", "Field Attendance Exception"))!!.cards.single()))
-        for (type in listOf("Leave Application", "Field Face Capture", "Payment Entry", "Employee")) assertNull(type, Cockpit.inApp(one(card("b", type))!!.cards.single()))
+        for (type in listOf("Leave Application", "Payment Entry", "Employee")) assertNull(type, Cockpit.inApp(one(card("b", type))!!.cards.single()))
         assertNull(Cockpit.inApp(one(card("c", "Bad/Type"))!!.cards.single()))
+    }
+
+    /** The project manager's "Face captures waiting for review": the page that decides them, never a list of codes. */
+    @Test
+    fun faceCapturesOpenFacesToCheck() {
+        assertEquals(Lead.FACE_CHECKS, Cockpit.inApp(one(card("Face captures waiting for review", "Field Face Capture"))!!.cards.single()))
+    }
+
+    @Test
+    fun faceCapturesWithoutThatPageAreAFigureOnly() {
+        assertFalse(Cockpit.listable(one(card("Face captures waiting for review", "Field Face Capture"))!!.cards.single()))
+    }
+
+    /** The table Inbox and the alerts share is as it was: a face capture is known to the figures only. */
+    @Test
+    fun inboxStillLeadsWhereItLed() {
+        val leads = mapOf(
+            "Presence Incident" to Lead.PRESENCE, "Phone Number Check" to Lead.NUMBER, Approvals.EXCEPTION to Lead.EXCEPTIONS,
+            Approvals.ZONE to Lead.ZONES, Approvals.FACE to Lead.FACE_CHECKS, "Field Attendance Entry" to Lead.INBOX,
+        )
+        for ((type, lead) in leads) assertEquals(type, lead, Approvals.lead(type))
+        for (type in listOf("Field Face Capture", "Leave Application", "Payment Entry", "Employee", "System Alert", null)) assertNull(type, Approvals.lead(type))
+    }
+
+    @Test
+    fun k9TheListsFactsAndAMissingOneIsTheStrictSide() {
+        val told = one(card("a") + mapOf("opens" to "approval", "submittable" to true, "title_field" to "employee_name", "code_names" to false))!!.cards.single()
+        assertTrue(told.opensApproval)
+        assertTrue(told.submittable)
+        assertEquals("employee_name", told.titleField)
+        assertFalse(told.codeNames)
+        // An older server says nothing, or a fact is of another kind: never "opens", never a stage, a name is a code.
+        for (facts in listOf(emptyMap<String, Any?>(), mapOf("opens" to "", "submittable" to "yes", "title_field" to "", "code_names" to null), mapOf("opens" to true, "submittable" to 1, "title_field" to 5, "code_names" to "no"))) {
+            val strict = one(card("a") + facts)!!.cards.single()
+            assertFalse(facts.toString(), strict.opensApproval)
+            assertFalse(facts.toString(), strict.submittable)
+            assertNull(facts.toString(), strict.titleField)
+            assertTrue(facts.toString(), strict.codeNames)
+        }
     }
 
     @Test

@@ -283,7 +283,7 @@ class MailLink(
         val got = if (result == MailResult.ReadAgain) Jmap.window(call(session.apiUrl, Jmap.refresh(session, account)), session, account) else result
         when {
             got is MailResult.Got -> write(mine) { safe.put(WINDOW + account, jsonOf(Jmap.keep(got.value)).toString()) }
-            got is MailResult.Failed && got.why == MailTrouble.BOX_GONE -> safe.remove(WINDOW + account)
+            got is MailResult.Failed && got.why == MailTrouble.BOX_GONE -> write(mine) { safe.remove(WINDOW + account); true }
         }
         return got
     }

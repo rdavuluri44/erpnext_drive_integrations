@@ -449,6 +449,28 @@ class MailLinkTest {
         assertTrue("token=r2" in net.forms.last().second)
     }
 
+    /** "No longer open to you" is matched to the mail sign-in that asked. */
+    @Test
+    fun mailboxGoneIsMatchedToItsSignIn() {
+        val mail = link()
+        signedIn(mail)
+        val session = (mail.session(listOf(me)) as MailResult.Got).value
+        net.answer = { _, _, _ ->
+            mail.forget()
+            net.answer = { address, json, _ -> serve(address, json) }
+            signedIn(mail)
+            mail.refresh(session, "a")
+            assertNotNull(mail.kept("a"))
+            MailReply.Answer(403, null)
+        }
+        assertEquals(MailTrouble.BOX_GONE, (mail.refresh(session, "a") as MailResult.Failed).why)
+        assertNotNull(mail.kept("a"))
+        // Without a wipe it goes.
+        net.answer = { _, _, _ -> MailReply.Answer(403, null) }
+        assertEquals(MailTrouble.BOX_GONE, (mail.refresh(session, "a") as MailResult.Failed).why)
+        assertNull(mail.kept("a"))
+    }
+
     /** SF1: a wipe while a refresh is on its way: neither the session nor the recent mail is written. */
     @Test
     fun aWipeDuringARefreshMeansNothingIsWritten() {

@@ -24,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -43,6 +44,7 @@ import com.example.erp.core.Message
 import com.example.erp.core.NewTask
 import com.example.erp.core.Room
 import com.example.erp.core.RoomKind
+import com.example.erp.core.RoomRead
 import com.example.erp.core.SendResult
 import com.example.erp.core.Space
 import com.example.erp.core.TaskResult
@@ -53,7 +55,7 @@ import java.util.UUID
 
 /** Every tap in chat that changes something. All are required: no button without somewhere to lead. */
 class ChatActions(
-    /** A thread was opened: its messages count as read. */
+    /** A thread was opened: its messages count as read. Also told with a room's ID: older messages are read if some are missing (P406). */
     val opened: (threadId: String) -> Unit,
     /**
      * Sends into a thread, or starts a new one when [threadId] is null. [clientId] is the phone's ID of this message,
@@ -152,12 +154,18 @@ fun ChatScreen(
     val direct = actions.startDirect.takeIf { settings.chatOneToOne }
     val space = shown.firstOrNull { it.id == spaceId }
     val room = space?.rooms?.firstOrNull { it.id == roomId }
-    val thread = room?.threads?.firstOrNull { it.id == threadId }
+    // P406: the library may drop an open conversation from the room's list for a while: it stays open, with what is typed.
+    val last = remember(threadId) { arrayOfNulls<ChatThread>(1) }
+    val thread = room?.let { r -> r.threads.firstOrNull { it.id == threadId }?.also { last[0] = it } ?: last[0]?.let { stillOpen(r, it) } }
     // A message a task was made from offers no second one: the server makes one task per message.
     val mayTask = { message: Message -> Chat.mayMakeTask(manager, message, makeTask) && !drafts.made(message.id) }
     val task = thread?.messages?.firstOrNull { it.id == taskFor && mayTask(it) }
 
     val toRoom: () -> Unit = { threadId = null; writingNew = false; taskFor = null; taskNote = null }
+    // P406: a conversation that was shown and is gone (deleted, the room read to its start without it, the room left) is
+    // forgotten, so a list that restarts later does not bring its old copy back. One not shown yet (the app restored, a
+    // message just sent) may still arrive; one under the phone's own ID never comes back from a copy ([stillOpen]).
+    if (thread == null && last[0]?.let { it.messages.first().clientId == null } == true) SideEffect(toRoom)
     val toList: () -> Unit = { toRoom(); roomId = null; spaceId = null; choosing = false; fromList = false }
     val toSpace: () -> Unit = { if (fromList) toList() else { toRoom(); roomId = null } }
     val openThread: (String) -> Unit = { id -> toRoom(); threadId = id; actions.opened(id) }
@@ -171,6 +179,11 @@ fun ChatScreen(
     }
     BackHandler(enabled = space != null || choosing) { back() }
 
+    // P406: every way into a room (list, pinned, alert, restored) passes here.
+    LaunchedEffect(room?.id) { room?.let { actions.opened(it.id) } }
+    // And "tries again by itself": the signal back, the app in front again, then the recovery's growing waits.
+    val unread = shown.flatMap { it.rooms }.flatMap { r -> listOfNotNull(r.id.takeIf { r.read == RoomRead.NOT_YET }) + r.failed }
+    AutoRecover(unread.isNotEmpty()) { for (id in unread) actions.opened(id) }
     // An alert for one room leads to that room; a room that is not there leaves the list as it is.
     LaunchedEffect(asked) {
         if (asked != null) {
@@ -189,11 +202,11 @@ fun ChatScreen(
         val list: @Composable (Modifier) -> Unit = { modifier ->
             when {
                 space != null && room != null -> ThreadList(
-                    space.name, room, now, hours, thread?.id, modifier, onBack = toSpace,
+                    space.name, room, online, settings.chatKeepDays, now, hours, thread?.id, modifier, onBack = toSpace,
                     onNew = if (Chat.mayWrite(room)) ({ toRoom(); writingNew = true }) else null,
                     onOpen = openThread,
                 )
-                space != null -> RoomList(space, now, modifier, onBack = toList) { toSpace(); roomId = it }
+                space != null -> RoomList(space, online, settings.chatKeepDays, now, modifier, onBack = toList) { toSpace(); roomId = it }
                 choosing && direct != null -> ColleagueList(colleagues, taskNote, modifier, onBack = toList) { user ->
                     val id = direct(user)
                     if (id == null) taskNote = "The chat could not be opened. Try again." else { choosing = false; taskNote = null; goRoom = id }
@@ -243,6 +256,38 @@ private fun Heading(text: String) = Text(text, style = MaterialTheme.typography.
 private fun Muted(text: String) = Text(text, style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
 
 @Composable
+private fun NoSignal(keepDays: Int) =
+    Notice(StatusKind.NONE, "No connection. You can read the last ${if (keepDays == 1) "day" else "$keepDays days"} and write; your messages are sent when you are back online.")
+
+/** P406: a room that shows nothing says why; "none yet" only once it was read to its start. */
+const val ROOM_READING = "Reading."
+const val ROOM_NOT_READ = "The conversations could not be read yet. The app tries again by itself."
+const val ROOM_EMPTY = "No conversations yet."
+
+private fun nothingShown(room: Room, online: Boolean) = when {
+    room.read == RoomRead.WHOLE -> ROOM_EMPTY
+    room.read == RoomRead.READING && online -> ROOM_READING
+    else -> ROOM_NOT_READ
+}
+
+/**
+ * P406: the open conversation [last] while the list of [room] does not have it: its own timeline once that has the first
+ * message, until then what was last shown with it. Null (it closes, and what is typed goes): deleted, or neither the room,
+ * read to its start, nor its own timeline has it. One the person just started has only the phone's own ID, which ends
+ * when the server has it.
+ */
+private fun stillOpen(room: Room, last: ChatThread): ChatThread? {
+    if (last.id in room.gone || last.messages.first().clientId != null) return null
+    val now = room.open.firstOrNull { it.id == last.id }?.messages.orEmpty()
+    if (now.any { it.id == last.id }) return last.copy(messages = now)
+    if (room.read == RoomRead.WHOLE) return null
+    if (now.isEmpty()) return last
+    // The first message first (it is the title), then by time, the person's own unsent ones last; those of [last] are left out: sent meanwhile, they have a new ID.
+    val both = (now + last.messages.filter { it.clientId == null }).distinctBy { it.id }
+    return last.copy(messages = both.sortedWith(compareBy({ it.id != last.id }, { it.clientId != null }, { it.at })))
+}
+
+@Composable
 private fun SpaceList(
     spaces: List<Space>, pinned: List<Pair<Space, Room>>, online: Boolean, keepDays: Int, now: LocalDateTime, modifier: Modifier,
     onDirect: (() -> Unit)?, onRoom: (space: String, room: String) -> Unit, onOpen: (String) -> Unit,
@@ -250,12 +295,12 @@ private fun SpaceList(
     Column(modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Heading("Chat")
         Muted(CHAT_NOT_PRIVATE)
-        if (!online) Notice(StatusKind.NONE, "No connection. You can read the last ${if (keepDays == 1) "day" else "$keepDays days"} and write; your messages are sent when you are back online.")
+        if (!online) NoSignal(keepDays)
         if (spaces.isEmpty()) Notice(StatusKind.INFO, "You are in no chat room yet. The company adds you to the rooms of your site and department.")
         if (onDirect != null) OutlineButton("New chat with a colleague", onDirect)
         if (pinned.isNotEmpty()) {
             Eyebrow("Pinned")
-            for ((space, room) in pinned) RoomCard(room, now, pill = unreadPill(Chat.unread(room)), line = space.name) { onRoom(space.id, room.id) }
+            for ((space, room) in pinned) RoomCard(room, online, now, pill = unreadPill(Chat.unread(room)), line = space.name) { onRoom(space.id, room.id) }
             Eyebrow("Spaces")
         }
         for (space in spaces) {
@@ -266,19 +311,20 @@ private fun SpaceList(
 }
 
 @Composable
-private fun RoomList(space: Space, now: LocalDateTime, modifier: Modifier, onBack: () -> Unit, onOpen: (String) -> Unit) {
+private fun RoomList(space: Space, online: Boolean, keepDays: Int, now: LocalDateTime, modifier: Modifier, onBack: () -> Unit, onOpen: (String) -> Unit) {
     Column(modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         TopBar(onBack = onBack)
         Heading(space.name)
+        if (!online) NoSignal(keepDays)
         for (room in space.rooms) {
-            RoomCard(room, now, pill = unreadPill(Chat.unread(room))) { onOpen(room.id) }
+            RoomCard(room, online, now, pill = unreadPill(Chat.unread(room))) { onOpen(room.id) }
         }
     }
 }
 
 @Composable
-private fun RoomCard(room: Room, now: LocalDateTime, pill: Pair<StatusKind, String>?, line: String? = null, onClick: () -> Unit) {
-    val last = Chat.latest(room)?.let { Format.dateTime(it.at, now) + " · " + Chat.lastLine(it) } ?: "No conversations yet."
+private fun RoomCard(room: Room, online: Boolean, now: LocalDateTime, pill: Pair<StatusKind, String>?, line: String? = null, onClick: () -> Unit) {
+    val last = Chat.latest(room)?.let { Format.dateTime(it.at, now) + " · " + Chat.lastLine(it) } ?: nothingShown(room, online)
     RowCard(if (room.kind == RoomKind.ANNOUNCEMENTS) R.drawable.ic_bell else R.drawable.ic_chat, room.name, line?.let { "$it · $last" } ?: last, pill = pill, onClick = onClick)
 }
 
@@ -296,15 +342,19 @@ private fun ColleagueList(colleagues: Map<String, String>, note: String?, modifi
 }
 
 @Composable
-private fun ThreadList(spaceName: String, room: Room, now: LocalDateTime, hours: Int, selected: String?, modifier: Modifier, onBack: () -> Unit, onNew: (() -> Unit)?, onOpen: (String) -> Unit) {
+private fun ThreadList(spaceName: String, room: Room, online: Boolean, keepDays: Int, now: LocalDateTime, hours: Int, selected: String?, modifier: Modifier, onBack: () -> Unit, onNew: (() -> Unit)?, onOpen: (String) -> Unit) {
     val (open, archived) = Chat.threads(room, now, hours)
     Column(modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         TopBar(onBack = onBack)
         Eyebrow(spaceName)
         Heading(room.name)
+        if (!online) NoSignal(keepDays)
         if (onNew != null) MainButton("Start a new conversation", onNew)
         else Notice(StatusKind.NONE, ONLY_THE_COMPANY)
-        if (open.isEmpty() && archived.isEmpty()) Muted("No conversations yet.")
+        if (open.isEmpty() && archived.isEmpty()) {
+            val text = nothingShown(room, online)
+            if (room.read == RoomRead.WHOLE) Muted(text) else Status(StatusKind.WAIT, text)
+        }
         for (thread in open) ThreadCard(thread, now, thread.id == selected, archived = false) { onOpen(thread.id) }
         if (archived.isNotEmpty()) {
             Text("Archived", style = MaterialTheme.typography.titleMedium, color = Look.Ink)

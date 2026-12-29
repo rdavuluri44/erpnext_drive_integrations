@@ -365,6 +365,9 @@ class OutboxStore private constructor(private val app: Context) {
     var erasures = 0
         private set
 
+    /** Which key the lock has now ([PhoneLock.keyId]); null: none. */
+    internal val lockKey: String? get() = PhoneLock.keyId(app)
+
     /** The memory goes with the safe (sign-out, another person): nothing of it is kept after the wipe. */
     @Synchronized
     fun forgetMemory() {
@@ -470,17 +473,20 @@ class OutboxStore private constructor(private val app: Context) {
      * the job sent without an answer is asked about (`request_status`) before it is sent again (I4). The IDs the job
      * sent at least once; null: the run ends, as with a locked outbox: the outbox cannot be read, or an item's tried mark
      * could not be written. A send list that cannot be read (MD: never a stuck phone): every kept item is marked tried
-     * ("cannot know" is never "not tried"), so each asks `request_status` first, and only the second safe is wiped (its
-     * key and the job; the next unlocked start asks for a new token); the run goes on.
+     * ("cannot know" is never "not tried"), so each asks `request_status` first, and the run goes on. Only a list that is
+     * damaged or whose key is lost wipes the second safe (its key and the job; the next unlocked start asks for a new
+     * token); while the key store does not answer ([SendSafe.silences]) that safe stays as it is.
      */
     private fun adoptAnswers(): Set<String>? {
         // Only while what is kept here can be read: a locked or damaged outbox decides nothing about the copies.
         val here = opened()?.items ?: return null
+        val silences = SendSafe.silences
         val tried = SendBox.tried(app) ?: run {
+            val silent = SendSafe.silences != silences
             Log.e(TAG, "the send list could not be read; every waiting item is asked about first")
             // Every mark saved first: a mark not saved leaves the unreadable list, so the next run takes this path again.
             for (item in here) if (!markTried(item)) return null
-            SendSafe.wipe(app, outboxStays = true)
+            if (!silent) SendSafe.wipe(app, outboxStays = true)
             return here.map { it.id }.toSet()
         }
         for ((id, _) in SendBox.ids(app).orEmpty()) {
@@ -536,8 +542,11 @@ class OutboxStore private constructor(private val app: Context) {
             nextSend = Long.MAX_VALUE
             for (owner in senders.values) owner.mend()
             tidyPhotos()
+            // OB5: the documents answered "not signed in" in this run, all its passes together. None is asked again in it. From
+            // the second on it is taken for the sign-in itself, also when another item was taken in between.
+            val signedOut = mutableSetOf<String>()
             for (round in 1..ROUNDS) {
-                if (!once(writer, reader, tracer, now, progress, boxTried, spread) || round == ROUNDS) return
+                if (!once(writer, reader, tracer, now, progress, boxTried, spread, signedOut) || round == ROUNDS) return
                 // S6, S10: another round asks `request_status` first, so a wait the server named for it ends the run (also
                 // where OB12 releases the hold each round); the next run comes when it is over.
                 slowDown.leftMs(Requests.STATUS).takeIf { it > 0 }?.let { nextSend = minOf(nextSend, it); return }
@@ -564,9 +573,9 @@ class OutboxStore private constructor(private val app: Context) {
     }
 
     /** One pass over what waits; true when something waits for `in_progress` (or a server failure) and is asked again soon. */
-    private fun once(writer: Transport, reader: Transport, tracer: Tracer, now: () -> Long, progress: () -> Unit, boxTried: Set<String>, spread: Spread): Boolean {
+    private fun once(writer: Transport, reader: Transport, tracer: Tracer, now: () -> Long, progress: () -> Unit, boxTried: Set<String>, spread: Spread, signedOut: MutableSet<String>): Boolean {
         val me = user() ?: return false
-        val held = mutableSetOf<String>()
+        val held = signedOut.toMutableSet()
         var keepDays = Requests.KEEP_DAYS
         var again = false
         lateOnes(me, spread)
@@ -584,6 +593,16 @@ class OutboxStore private constructor(private val app: Context) {
             // at once with its usual words (OB8, I8), so neither it nor the day's next item waits for the hold.
             // SD22: so is a change the server refuses late, once its time is over.
             val late = SignedDecision.late(item)
+            // BG-1: tried here or by the job (read once at the run's start).
+            val tried = item.tried || item.id in boxTried
+            // OB5: after a second "not signed in" only what is kept a day (one's own check-ins and check-outs) or minutes (online
+            // items) is still tried. Any other gets no call: past its limit (I8) it is told, but not one that was tried: it may
+            // be saved, so a later run asks first.
+            if (signedOut.size > 1 && item.method !in Outbox.OWN_DAY && !item.online) {
+                if (own == null && !late && !tried && Outbox.tooOld(item, now(), keepDays, clockOffsetS)) settle(item, Told(item.id, Outbox.tooOldWords(item), ok = false), "past_limit")
+                else held += item.doc
+                continue
+            }
             val past = own == null && (item.online || late) && Outbox.onlinePast(item, phoneClock())
             val holdMs = slowDown.leftMs(item.method)
             if ((holdMs > 0 || item.id in parked) && lastCall != 0L && !past) {
@@ -600,12 +619,15 @@ class OutboxStore private constructor(private val app: Context) {
                 if (!late) slowDown.release(Requests.STATUS) else if (slowDown.held(Requests.STATUS)) { held += item.doc; continue }
                 parked -= item.id
             }
-            // BG-1: tried here or by the job (read once at the run's start).
-            val tried = item.tried || item.id in boxTried
             if (tried) {
                 val reply = reader.call(Requests.STATUS, Requests.statusArgs(item.id), UUID.randomUUID().toString())
-                // OB5: no signal, refused as not safe, signed out or locked: nothing more this run.
-                if (reply is Reply.NoConnection || reply is Reply.Unsafe || (reply is Reply.Answer && (reply.status == 401 || reply.status in 300..399))) return again
+                // OB5: no signal or refused as not safe: nothing more this run. Not signed in: its document waits for the next run.
+                if (reply is Reply.NoConnection || reply is Reply.Unsafe) return again
+                if (reply is Reply.Answer && (reply.status == 401 || reply.status in 300..399)) {
+                    signedOut += item.doc
+                    held += item.doc
+                    continue
+                }
                 // Q14: nothing is decided from an answer that cannot be read.
                 val status = Requests.status(reply)
                 // Unreadable (a server failure, busy): kept and asked again, so a late "done" still says sent. In this run
@@ -696,7 +718,8 @@ class OutboxStore private constructor(private val app: Context) {
                 is Settled.Keep -> {
                     if (settled.stop) return again
                     held += item.doc
-                    if (settled.soon) again = true else park(item, answered)
+                    // OB5: not parked: the next run tries it again, `request_status` first.
+                    if (settled.signedOut) signedOut += item.doc else if (settled.soon) again = true else park(item, answered)
                 }
             }
         }

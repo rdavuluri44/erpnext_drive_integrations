@@ -612,7 +612,7 @@ class SendJobTest {
     fun b1_aRefusedIssueTakesTheCopies() {
         assertTrue("a day-old token: asked again", SendBox.keepToken(app, SendToken(token, me, 1L)))
         assertTrue(SendBox.keep(app, item()))
-        SendJob.issue(app, me, Transport { _, _, _ -> Reply.Answer(403, "No.", mapOf("code" to "phone_only")) })
+        SendJob.issue(app, me, Transport { _, _, _ -> Reply.Answer(403, "No.", mapOf("code" to "phone_only")) }, person = { me })
         assertNull(SendBox.token(app))
         assertTrue(SendBox.ids(app)!!.isEmpty())
     }
@@ -703,13 +703,418 @@ class SendJobTest {
             asked += method
             Reply.Answer(200, fields = mapOf("token" to "N".repeat(43), "header" to com.example.erp.core.BackgroundSend.HEADER, "expires_at" to "2026-12-20 10:00:00"))
         }
-        SendJob.issue(app, me, server, now = { 1_000L })
+        SendJob.issue(app, me, server, now = { 1_000L }, person = { me })
         assertEquals(listOf(com.example.erp.core.BackgroundSend.ISSUE), asked)
         assertEquals("N".repeat(43), SendBox.token(app)!!.token)
-        SendJob.issue(app, me, server, now = { 2_000L })
+        SendJob.issue(app, me, server, now = { 2_000L }, person = { me })
         assertEquals("not again the same day", 1, asked.size)
-        SendJob.issue(app, "b@example.com", server, now = { 3_000L })
+        SendJob.issue(app, "b@example.com", server, now = { 3_000L }, person = { "b@example.com" })
         assertEquals("another person: asked again", 2, asked.size)
+    }
+
+    private val nextToken = "B".repeat(43)
+
+    /** The second safe made anew for [next]: a token, one waiting item's copy and one site entry. */
+    private fun newSafeFor(next: String) {
+        SendSafe.wipe(app)
+        assertTrue(SendSafe.ready(app))
+        assertTrue(SendBox.keepToken(app, SendToken(nextToken, next, System.currentTimeMillis())))
+        assertTrue(SendBox.keep(app, item("req-0000000000000009").copy(user = next)))
+        assertTrue(com.example.erp.app.fence.FenceWatch.keep(app, com.example.erp.core.FenceTimes.Event("e-9", next, "SITE-A", true, "2026-12-06 08:00:00", 0, null, System.currentTimeMillis())))
+    }
+
+    /** Everything [newSafeFor] left is still there. */
+    private fun keptAsItWas(what: String) {
+        assertEquals(what, nextToken, SendBox.token(app)?.token)
+        assertEquals(what, listOf("req-0000000000000009"), SendBox.ids(app)!!.map { it.first })
+        assertEquals(what, listOf("e-9"), com.example.erp.app.fence.FenceWatch.events(app)!!.map { it.id })
+    }
+
+    /** The answer about a token is matched to the sign-in that asked. */
+    @Test
+    fun aTokenAnswerIsMatchedToTheSignInThatAsked() {
+        val refused = Reply.Answer(403, "No.", mapOf("code" to "phone_only"))
+        val issued = Reply.Answer(200, fields = mapOf("token" to "N".repeat(43), "header" to com.example.erp.core.BackgroundSend.HEADER, "expires_at" to "2026-12-20 10:00:00", "calls" to "[\"waiting\"]"))
+        for (next in listOf("b@example.com", me)) for (answer in listOf(refused, issued)) {
+            SendBox.forgetToken(app)
+            var person = me
+            var asked = 0
+            SendJob.issue(app, me, Transport { _, _, _ -> asked++; newSafeFor(next); person = next; answer }, now = { 1_000L }, person = { person })
+            assertEquals(1, asked)
+            keptAsItWas("$next, ${answer.status}")
+            assertTrue("no check is planned by it", pending().none { it.id == WaitCheck.ID })
+        }
+    }
+
+    /** [newSafeFor] on its own thread, begun inside a look, joined for at most half a second. */
+    private fun beginsAnew(next: String): Thread = kotlin.concurrent.thread { newSafeFor(next) }.also { it.join(500) }
+
+    /** The look at the token and the act on its answer are one step. */
+    @Test
+    fun aTokenAnswerIsActedOnInOneStepWithItsLook() {
+        for (answer in listOf(Reply.Answer(403, "No.", mapOf("code" to "phone_only")), Reply.Answer(200, fields = mapOf("token" to "N".repeat(43), "header" to com.example.erp.core.BackgroundSend.HEADER, "expires_at" to "2026-12-20 10:00:00")))) {
+            SendBox.forgetToken(app)
+            var looks = 0
+            var other: Thread? = null
+            SendJob.issue(app, me, Transport { _, _, _ -> answer }, now = { 1_000L }, person = { if (++looks == 2) other = beginsAnew("b@example.com"); me })
+            other!!.join()
+            keptAsItWas("${answer.status}")
+        }
+    }
+
+    /** The same for the clean-up of the site entries before they are sent. */
+    @Test
+    fun theSiteEntriesAreCleanedInOneStepWithTheLook() {
+        val entry = com.example.erp.core.FenceTimes.Event("e-1", me, "SITE-A", true, "2026-12-06 08:00:00", 0, null, System.currentTimeMillis())
+        assertTrue(com.example.erp.app.fence.FenceWatch.keep(app, entry))
+        var other: Thread? = null
+        com.example.erp.app.fence.FenceWatch.send(app, me, Transport { _, _, _ -> Reply.NoConnection("none") }, still = {
+            (SendBox.token(app)?.token == token).also { other = beginsAnew("b@example.com") }
+        })
+        other!!.join()
+        keptAsItWas("site entries")
+        // Another token is kept already: nothing is read, cleaned or sent.
+        assertEquals(com.example.erp.core.FenceTimes.Step.DONE, com.example.erp.app.fence.FenceWatch.send(app, me, Transport { _, _, _ -> error("never sent") }, still = { SendBox.token(app)?.token == token }))
+        keptAsItWas("not this token")
+    }
+
+    /** The same for one site entry that is kept, and for one that was sent and goes: the list is read and written in one step with the look. */
+    @Test
+    fun aSiteEntryIsKeptAndTakenAwayInOneStepWithTheLook() {
+        // The same ID as the entry of [newSafeFor].
+        val entry = com.example.erp.core.FenceTimes.Event("e-9", me, "SITE-A", true, "2026-12-06 08:00:00", 0, null, System.currentTimeMillis())
+        var other: Thread? = null
+        assertTrue(com.example.erp.app.fence.FenceWatch.keep(app, entry.copy(id = "e-1"), still = { other = beginsAnew("b@example.com"); true }))
+        other!!.join()
+        keptAsItWas("one kept")
+        assertFalse(com.example.erp.app.fence.FenceWatch.keep(app, entry.copy(id = "e-1"), still = { false }))
+        keptAsItWas("none kept")
+
+        val done = Transport { _, _, _ -> Reply.Answer(200, fields = mapOf("ok" to "true")) }
+        SendSafe.wipe(app)
+        assertTrue(SendSafe.ready(app))
+        assertTrue(com.example.erp.app.fence.FenceWatch.keep(app, entry))
+        var looks = 0
+        com.example.erp.app.fence.FenceWatch.send(app, me, done, still = { if (++looks == 2) other = beginsAnew("b@example.com"); true })
+        assertEquals("looked again before it goes", 2, looks)
+        other!!.join()
+        keptAsItWas("one sent")
+        // Another token is kept when the answer comes: the list stays as it is.
+        SendSafe.wipe(app)
+        assertTrue(SendSafe.ready(app))
+        assertTrue(SendBox.keepToken(app, SendToken(token, me, System.currentTimeMillis())))
+        assertTrue(com.example.erp.app.fence.FenceWatch.keep(app, entry))
+        com.example.erp.app.fence.FenceWatch.send(app, me, Transport { m, a, i -> newSafeFor("b@example.com"); done.call(m, a, i) }, still = { SendBox.token(app)?.token == token })
+        keptAsItWas("another token")
+    }
+
+    /** The job is taken away in one step with the looks before it: the last opening of the safe in a pass is under all three locks. */
+    @Test
+    fun theJobIsCancelledInOneStepWithTheLook() {
+        assertTrue(SendBox.keep(app, item()))
+        SendJob.plan(app)
+        val locked = mutableListOf<Boolean>()
+        val chip = SendSafe.chip as PlayedChip
+        chip.onUnwrap = { locked += listOf(com.example.erp.app.fence.FenceWatch, SendBox, SendSafe).all { Thread.holdsLock(it) } }
+        try {
+            assertEquals(PassEnd.DONE, SendJob.runOnce(app))
+        } finally {
+            chip.onUnwrap = {}
+        }
+        assertEquals(1, calls.size)
+        assertTrue("the token and the list of what waits, together", locked.takeLast(2) == listOf(true, true))
+        assertTrue("nothing waits: not planned", pending().none { it.id == SendJob.ID })
+    }
+
+    /**
+     * A token that cannot be read is not another token. Whichever opening of the safe the key store does not answer at (the
+     * first look, the one after a sent entry, the last step too), the job comes back; the token, the entry's one request
+     * ID and the sign-in stay as they were, and the next pass ends as usual.
+     */
+    @Test
+    fun aKeyStoreThatDoesNotAnswerEndsNothing() {
+        val chip = SendSafe.chip as PlayedChip
+        val ids = mutableListOf<String>()
+        SendJob.connect = { _, _ -> Transport { _, _, id -> ids += id; Reply.Answer(200, fields = mapOf("ok" to "true")) } }
+        Session.open(ByteArray(32) { 7 })
+        assertTrue(Safe(app).put(Account.TOKENS, "the sign-in"))
+        Session.lock()
+        val signIn = Safe(app).sealed(Account.TOKENS)
+        assertNotNull(signIn)
+        val watch = com.example.erp.app.fence.FenceWatch
+
+        /** One pass in which the opening [failAt] of the safe gets no answer (0: every one does); its end and how many there were. */
+        fun pass(failAt: Int): Pair<PassEnd, Int> {
+            var opened = 0
+            chip.onUnwrap = { chip.made = ++opened != failAt }
+            return try {
+                SendJob.runOnce(app) to opened
+            } finally {
+                chip.onUnwrap = {}
+                chip.made = true
+            }
+        }
+
+        fun ready() {
+            assertTrue(watch.keep(app, com.example.erp.core.FenceTimes.Event("e-1", me, "SITE-A", true, "2026-12-06 08:00:00", 0, null, System.currentTimeMillis())))
+            SendJob.plan(app)
+            ids.clear()
+        }
+        ready()
+        val (end, openings) = pass(0)
+        assertEquals(PassEnd.DONE, end)
+        assertTrue("the looks and the list: $openings", openings > 4)
+        for (at in 1..openings) {
+            ready()
+            assertEquals("opening $at: it comes back", PassEnd.AGAIN, pass(at).first)
+            assertEquals("opening $at: still planned", 1, pending().count { it.id == SendJob.ID })
+            assertEquals("opening $at", token, SendBox.token(app)?.token)
+            assertEquals("opening $at: the next pass", PassEnd.DONE, pass(0).first)
+            assertFalse("opening $at: nothing is left", watch.waiting(app))
+            assertTrue("opening $at: nothing planned", pending().none { it.id == SendJob.ID })
+            assertEquals("opening $at: sent under its one ID", setOf("e-1"), ids.toSet())
+            assertEquals("opening $at", token, SendBox.token(app)?.token)
+        }
+        assertEquals("the sign-in", signIn, Safe(app).sealed(Account.TOKENS))
+        assertTrue(PhoneLock.hasKey(app))
+        assertFalse(Account.signOutDue(app))
+    }
+
+    /**
+     * The same with an outbox item kept: whichever opening gets no answer (the list, the copy, the clock's offset, the mark
+     * before it leaves, its kept answer), the pass comes back, and the item reaches the server once. A list that is
+     * damaged, or a lost key, ends the job as before: no later pass could do better.
+     */
+    @Test
+    fun aKeyStoreThatDoesNotAnswerLeavesNoItemBehind() {
+        val chip = SendSafe.chip as PlayedChip
+        var taken = 0
+        reply = { method ->
+            if (method != com.example.erp.core.Requests.STATUS) { taken++; Reply.Answer(200, fields = mapOf("name" to "ATT-1")) }
+            else if (taken > 0) Reply.Answer(200, fields = mapOf("received" to "true", "state" to "done", "keep_days" to "90"))
+            else Reply.Answer(200, fields = mapOf("received" to "false", "state" to "not_received", "keep_days" to "90"))
+        }
+
+        fun ready() {
+            SendSafe.wipe(app)
+            assertTrue(SendSafe.ready(app))
+            assertTrue(SendBox.keepToken(app, SendToken(token, me, System.currentTimeMillis())))
+            assertTrue(SendBox.keepOffset(app, 0))
+            assertTrue(SendBox.keep(app, item()))
+            taken = 0
+        }
+
+        fun pass(failAt: Int): Pair<PassEnd, Int> {
+            var opened = 0
+            chip.onUnwrap = { chip.made = ++opened != failAt }
+            return try {
+                SendJob.runOnce(app) to opened
+            } finally {
+                chip.onUnwrap = {}
+                chip.made = true
+            }
+        }
+        ready()
+        val (end, openings) = pass(0)
+        assertEquals(PassEnd.DONE, end)
+        assertTrue("the looks, the list, the copy and the answer: $openings", openings > 8)
+        for (at in 1..openings) {
+            ready()
+            assertEquals("opening $at: it comes back", PassEnd.AGAIN, pass(at).first)
+            assertEquals("opening $at", token, SendBox.token(app)?.token)
+            assertEquals("opening $at: the next pass", PassEnd.DONE, pass(0).first)
+            assertEquals("opening $at: taken once", 1, taken)
+            assertTrue("opening $at: nothing is left", SendBox.items(app)!!.items.isEmpty())
+        }
+        ready()
+        assertTrue(SendSafe.put(app, SendSafe.ITEMS, "not a list"))
+        assertEquals("damaged: the open app mends it", PassEnd.STOPPED, pass(0).first)
+        ready()
+        chip.gone = true
+        assertEquals("a lost key: no token", PassEnd.DONE, pass(0).first)
+        assertEquals(0, taken)
+    }
+
+    /**
+     * The open app's run while the send list does not open. The key store does not answer: every kept item is asked about
+     * first and the second safe stays whole, the site entries too. The key is lost: that safe is wiped, as before.
+     */
+    @Test
+    fun onlyALostSendKeyWipesTheSecondSafe() {
+        val chip = SendSafe.chip as PlayedChip
+        val watch = com.example.erp.app.fence.FenceWatch
+        val asked = mutableListOf<String>()
+        val server = Transport { method, _, _ -> asked += method; Reply.NoConnection("none") }
+        val status = listOf(com.example.erp.core.Requests.STATUS)
+        Session.open(ByteArray(32) { 7 })
+        val box = outbox()
+        try {
+            assertTrue(box.keep(item()))
+            assertTrue(watch.keep(app, com.example.erp.core.FenceTimes.Event("e-1", me, "SITE-A", true, "2026-12-06 08:00:00", 0, null, System.currentTimeMillis())))
+            val before = app.getSharedPreferences(SendSafe.FILE, Context.MODE_PRIVATE).all.toMap()
+            chip.made = false
+            box.flush(server, server, com.example.erp.core.Tracer(), pause = {})
+            assertEquals("the run goes on, asked first", status, asked)
+            assertTrue(box.waiting.single().tried)
+            assertEquals("no wipe", 0, chip.forgot)
+            assertEquals("as it was", before, app.getSharedPreferences(SendSafe.FILE, Context.MODE_PRIVATE).all)
+            chip.made = true
+            assertEquals(token, SendBox.token(app)?.token)
+            assertEquals(listOf(item().id), SendBox.items(app)!!.items.map { it.id })
+            assertEquals(listOf("e-1"), watch.events(app)!!.map { it.id })
+            asked.clear()
+            chip.gone = true
+            box.flush(server, server, com.example.erp.core.Tracer(), pause = {})
+            assertEquals("never stuck", status, asked)
+            assertEquals(1, chip.forgot)
+            assertTrue(app.getSharedPreferences(SendSafe.FILE, Context.MODE_PRIVATE).all.isEmpty())
+            assertEquals("the outbox keeps its item", listOf(item().id), box.waiting.map { it.id })
+            assertTrue("a new key can be made", SendSafe.ready(app))
+        } finally {
+            box.forget()
+        }
+    }
+
+    /**
+     * The server gives a new token and the key store does not answer when it is written: the one kept is dead. It is never
+     * used again, so no refusal of it takes the waiting work away; the next start's token sends it. A pass under way too.
+     */
+    @Test
+    fun aNewTokenThatCouldNotBeWrittenTakesNothingAway() {
+        val chip = SendSafe.chip as PlayedChip
+        val watch = com.example.erp.app.fence.FenceWatch
+        val fresh = Reply.Answer(200, fields = mapOf("token" to nextToken, "header" to com.example.erp.core.BackgroundSend.HEADER, "expires_at" to "2026-12-20 10:00:00"))
+        val refused = Reply.Answer(401, "No.", mapOf("code" to "send_token_invalid"))
+        val later = { System.currentTimeMillis() + 2 * 86_400_000L }
+
+        fun notWritten() {
+            SendJob.issue(app, me, Transport { _, _, _ -> chip.made = false; fresh }, now = later, person = { me })
+            chip.made = true
+        }
+
+        fun ready() {
+            SendSafe.wipe(app)
+            assertTrue(SendSafe.ready(app))
+            assertTrue(SendBox.keepToken(app, SendToken(token, me, System.currentTimeMillis())))
+            assertTrue(SendBox.keepOffset(app, 0))
+            assertTrue(SendBox.keep(app, item()))
+            assertTrue(watch.keep(app, com.example.erp.core.FenceTimes.Event("e-1", me, "SITE-A", true, "2026-12-06 08:00:00", 0, null, System.currentTimeMillis())))
+            calls.clear()
+        }
+
+        fun allStays(what: String) {
+            assertEquals(what, listOf(item().id), SendBox.items(app)!!.items.map { it.id })
+            assertEquals(what, listOf("e-1"), watch.events(app)!!.map { it.id })
+            assertEquals("$what: whose it is", me, SendBox.token(app)?.user)
+        }
+        reply = { refused }
+        for (underWay in listOf(true, false)) { // the last one leaves its item untried
+            ready()
+            if (underWay) {
+                reply = { notWritten(); refused }
+                SendJob.runOnce(app)
+                assertEquals("one call, refused", 1, calls.size)
+                allStays("under way")
+                calls.clear()
+            } else notWritten()
+            reply = { refused }
+            assertEquals(PassEnd.DONE, SendJob.runOnce(app))
+            assertFalse(WaitCheck.runOnce(app))
+            assertTrue("the dead token is not used", calls.isEmpty())
+            allStays("under way: $underWay")
+        }
+        // The next start, on the same day: a new token, and all of it goes.
+        SendJob.issue(app, me, Transport { _, _, _ -> fresh }, person = { me })
+        assertEquals(nextToken, SendBox.token(app)?.token)
+        reply = { Reply.Answer(200, fields = mapOf("name" to "ATT-1")) }
+        assertEquals(PassEnd.DONE, SendJob.runOnce(app))
+        assertEquals("the new token alone", listOf(nextToken, nextToken), calls.map { it.first })
+        assertTrue(SendBox.items(app)!!.items.isEmpty())
+        assertFalse(watch.waiting(app))
+        // A sign-in that is really over still cleans up: at the next start, and by the job once a token is kept.
+        for (atStart in listOf(true, false)) {
+            ready()
+            notWritten()
+            if (atStart) SendJob.issue(app, me, Transport { _, _, _ -> Reply.Answer(403, "No.", mapOf("code" to "phone_only")) }, person = { me })
+            else {
+                SendJob.issue(app, me, Transport { _, _, _ -> fresh }, person = { me })
+                reply = { refused }
+                assertEquals(PassEnd.TOKEN_ENDED, SendJob.runOnce(app))
+            }
+            assertNull("at the start: $atStart", SendBox.token(app))
+            assertTrue(SendBox.ids(app)!!.isEmpty())
+            assertFalse(watch.waiting(app))
+        }
+        // Another person's token: nothing that waited for the first one is ever sent with it.
+        ready()
+        notWritten()
+        assertTrue(SendBox.keepToken(app, SendToken("B".repeat(43), "b@example.com", System.currentTimeMillis())))
+        reply = { Reply.Answer(200, fields = mapOf("name" to "ATT-1")) }
+        SendJob.runOnce(app)
+        assertTrue("another person's", calls.isEmpty())
+    }
+
+    /** The server refuses the token and the key store does not answer from then on: the token and what waits stay until it does. */
+    @Test
+    fun aRefusedTokenGoesOnlyWhenItCanBeRead() {
+        val chip = SendSafe.chip as PlayedChip
+        assertTrue(SendBox.keep(app, item()))
+        val refused = Reply.Answer(401, "No.", mapOf("code" to "send_token_invalid"))
+        reply = { chip.made = false; refused }
+        assertEquals(PassEnd.AGAIN, SendJob.runOnce(app))
+        chip.made = true
+        assertEquals(token, SendBox.token(app)?.token)
+        assertEquals(listOf(item().id), SendBox.ids(app)!!.map { it.first })
+        reply = { refused }
+        assertEquals(PassEnd.TOKEN_ENDED, SendJob.runOnce(app))
+        assertNull(SendBox.token(app))
+    }
+
+    /** An answer that says nothing about the token itself keeps it, with the copies and the site entries. */
+    @Test
+    fun onlyARefusalOfTheTokenItselfTakesIt() {
+        val keeps = listOf(
+            Reply.Answer(401), Reply.Answer(401, "Please sign in again.", tookMs = 40), Reply.Answer(302), Reply.Answer(429, "Slow down."), Reply.Answer(503),
+            Reply.Answer(503, fields = mapOf("code" to "key_check_unavailable")), Reply.NoConnection("timeout", sent = true),
+        )
+        val takes = listOf(Reply.Answer(403, fields = mapOf("code" to "phone_only")), Reply.Answer(401, fields = mapOf("code" to "key_suspended")), Reply.Answer(200, fields = mapOf("token" to "cut")))
+        for ((answers, kept) in listOf(keeps to true, takes to false)) for (answer in answers) {
+            newSafeFor(me)
+            Session.open(ByteArray(32) { 7 })
+            var asked = 0
+            // A token past its day is asked for again; the app locks while the call is on its way.
+            SendJob.issue(app, me, Transport { _, _, _ -> asked++; Session.lock(); answer }, now = { System.currentTimeMillis() + 2 * 86_400_000L }, person = { me })
+            assertEquals(1, asked)
+            if (kept) keptAsItWas("$answer") else {
+                assertNull("$answer", SendBox.token(app))
+                assertTrue("$answer", SendBox.ids(app)!!.isEmpty())
+            }
+        }
+    }
+
+    /** A start that does not match the sign-in asks nothing. */
+    @Test
+    fun aStartThatDoesNotMatchAsksNothing() {
+        newSafeFor("b@example.com")
+        SendJob.issue(app, me, Transport { _, _, _ -> error("never asked") }, person = { "b@example.com" })
+        keptAsItWas("not asked")
+    }
+
+    /** The job's answer, a refusal or an item taken, counts for the token it was asked with. */
+    @Test
+    fun theJobsAnswerIsMatchedToItsToken() {
+        for (answer in listOf(Reply.Answer(401, "No.", mapOf("code" to "send_token_invalid")), Reply.Answer(200, fields = mapOf("name" to "ATT-1")))) {
+            SendSafe.wipe(app)
+            assertTrue(SendSafe.ready(app))
+            assertTrue(SendBox.keepToken(app, SendToken(token, me, System.currentTimeMillis())))
+            assertTrue(SendBox.keepOffset(app, 0))
+            assertTrue(SendBox.keep(app, item()))
+            calls.clear()
+            reply = { newSafeFor("b@example.com"); answer }
+            SendJob.runOnce(app)
+            assertEquals(1, calls.size)
+            keptAsItWas("${answer.status}")
+        }
     }
 
     @Test

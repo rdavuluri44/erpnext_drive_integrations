@@ -24,8 +24,10 @@ import com.example.erp.core.Tasks
 import com.example.erp.core.Tracer
 import com.example.erp.core.Transport
 import java.time.LocalDate
+import java.util.concurrent.CancellationException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -45,6 +47,7 @@ import org.robolectric.annotation.GraphicsMode
 class ServerTasksTest {
     private companion object {
         const val WAIT_MS = 30_000L
+        const val T0 = 1_800_000_000_000L
         const val ME = "sup@example.com"
         const val WORKER = "worker@example.com"
     }
@@ -452,5 +455,94 @@ class ServerTasksTest {
         val kept = TaskIds.of("x")
         forgetServerTasks()
         assertNotEquals(kept, TaskIds.of("x"))
+    }
+
+    // ---- Answers matched to the work their call began with (WorkOwner).
+
+    private val app get() = org.robolectric.RuntimeEnvironment.getApplication()
+    private var person = "a@example.com"
+
+    private fun openBox(key: Byte = 7): OutboxStore {
+        Session.open(ByteArray(32) { key })
+        app.getSharedPreferences("lock", 0).edit().putString("wrapped", "key $key").commit() // PhoneLock.keyId
+        return OutboxStore.of(app).also {
+            it.user = { person }
+            it.phoneClock = { com.example.erp.core.ClockMark(T0, 50_000, 3) }
+            it.keepClock(0)
+        }
+    }
+
+    /** The outbox, new for this test; left empty and locked after it. */
+    private fun withBox(run: (OutboxStore) -> Unit) {
+        OutboxStoreTest.newStore()
+        person = "a@example.com"
+        try {
+            run(openBox())
+        } finally {
+            OutboxStore.of(app).forgetMemory()
+            Safe.wipe(app)
+            Session.lock()
+        }
+    }
+
+    /** The stores made anew for [next], with a new key. */
+    private fun newStoresFor(next: String) {
+        Safe.wipe(app)
+        Session.lock()
+        OutboxStore.of(app).forgetMemory()
+        person = next
+        openBox(key = 8)
+    }
+
+    private val noAnswer = Reply.NoConnection("SocketTimeoutException", sent = true)
+
+    private val newTask = com.example.erp.core.NewTask("Sweep the store room", LocalDate.of(2026, 12, 9), "a@example.com", requestId = "req-0000000000000003")
+    private val withPhoto = com.example.erp.core.TaskInput(hasFile = true, photo = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQ==")
+
+    private fun tasksCall(box: OutboxStore, reply: Reply = noAnswer, during: () -> Unit) =
+        ServerTasks({ _, _, _ -> noAnswer }, { _, _, _ -> during(); reply }, Tracer(), box, clock = { T0 })
+
+    private fun photos() = java.io.File(app.noBackupFilesDir, "proof-photos").list().orEmpty().size
+
+    @Test
+    fun aTaskAnswerIsMatchedToTheWorkItBeganWith() {
+        // Whoever [person] names then: nothing is kept.
+        for (next in listOf("b@example.com", "a@example.com")) for (photo in listOf(false, true)) withBox { box ->
+            val tasks = tasksCall(box) { newStoresFor(next) }
+            assertThrows(CancellationException::class.java) {
+                if (photo) tasks.act("TASK-2", 3, com.example.erp.core.TaskAction.DONE, withPhoto, emptyMap()) else tasks.add(newTask, emptyMap())
+            }
+            assertEquals("$next, photo $photo", emptyList<com.example.erp.core.Pending>(), box.waiting)
+            assertEquals("$next, photo $photo", 0, photos())
+        }
+    }
+
+    /** A refusal ends only the request ID it is about. */
+    @Test
+    fun aRefusalIsMatchedToItsRequestId() = withBox { box ->
+        val key = Tasks.actKey("TASK-2", 3, com.example.erp.core.TaskAction.START, com.example.erp.core.TaskInput())
+        var made = ""
+        val tasks = tasksCall(box, Reply.Answer(200, fields = mapOf("ok" to "false", "code" to "not_allowed"))) {
+            newStoresFor("b@example.com")
+            forgetServerTasks()
+            made = TaskIds.of(key)
+        }
+        assertThrows(CancellationException::class.java) { tasks.act("TASK-2", 3, com.example.erp.core.TaskAction.START, com.example.erp.core.TaskInput(), emptyMap()) }
+        assertEquals(made, TaskIds.of(key))
+        forgetServerTasks()
+    }
+
+    /** No change of person, also with a lock and unlock during the call: kept as before, a step with its photo. */
+    @Test
+    fun aTaskAnswerThatMatchesIsKept() {
+        val kept = com.example.erp.core.TaskResult.Lost(com.example.erp.core.Outbox.KEPT, kept = true)
+        for (during in listOf({}, { Session.lock(); Session.open(ByteArray(32) { 7 }) })) withBox { box ->
+            val tasks = tasksCall(box, during = during)
+            assertEquals(kept, tasks.add(newTask, emptyMap()))
+            assertEquals(kept, tasks.act("TASK-2", 3, com.example.erp.core.TaskAction.DONE, withPhoto, emptyMap()))
+            assertEquals(listOf("a@example.com", "a@example.com"), box.waiting.map { it.user })
+            assertEquals(1, photos())
+        }
+        forgetServerTasks()
     }
 }

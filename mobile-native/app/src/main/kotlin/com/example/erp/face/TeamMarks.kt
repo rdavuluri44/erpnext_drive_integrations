@@ -404,14 +404,15 @@ object TeamMarks {
             if (now != null && TeamOffline.tooOld(mark.takenAtMs, now, item.limitMs)) return gone(mark, token)
             // Sent under the item's ID: after `request_status` said answered, the server gives its first answer again.
             val reply = writer.call(TeamOffline.SYNC, TeamOffline.syncArgs(PhoneFaces.deviceId(context), mark.copy(requestId = item.id)), item.id)
-            if (reply !is Reply.Answer || reply.status == 401 || reply.status in 300..399) return Settled.Keep(stop = true)
+            if (reply !is Reply.Answer) return Settled.Keep(stop = true)
+            if (reply.status == 401 || reply.status in 300..399) return com.example.erp.core.Outbox.NOT_SIGNED_IN // OB5
             if (reply.status !in 200..299) {
                 val code = reply.fields["code"]
                 return when (TeamOffline.whole(reply.status, code, reply.fields[TeamOffline.MARKS_FINAL] == "true")) {
                     // A refusal for good of this mark (P8's codes): told, its photo deleted; the other items go on.
-                    WholeSync.WIPE -> removed(mark, item, token).also { PhoneFaces.refusedFace(context, reply) }
+                    WholeSync.WIPE -> removed(mark, item, token).also { PhoneFaces.refusedFace(context, reply, PhoneFaces.Asked(token, item.user)) }
                     // X32 (TM-W1): `marks_final`: never tried again, told at once on the outbox, the mark itself kept.
-                    WholeSync.FINAL -> final(mark, item, token).also { PhoneFaces.refusedFace(context, reply) }
+                    WholeSync.FINAL -> final(mark, item, token).also { PhoneFaces.refusedFace(context, reply, PhoneFaces.Asked(token, item.user)) }
                     WholeSync.KEEP -> Settled.Keep(stop = false)
                     WholeSync.STOP -> Settled.Keep(stop = true)
                     WholeSync.NEW_ID -> again(mark, item, token).also { Log.e(TAG, "a team mark's request ID was refused: $code") }
@@ -430,7 +431,7 @@ object TeamMarks {
             // The captures' answers first, kept whatever the phone's part says; a wipe it orders runs after this run (B1).
             settle(context, answer.captures, token, PhoneFaces.provenNowMs(context))
             val who = item.user
-            PhoneFaces.answered(context, reply.fields) { OutboxStore.of(context).user() == who }
+            PhoneFaces.answered(context, reply.fields, PhoneFaces.Asked(token, who)) { OutboxStore.of(context).user() == who }
             // X19, X20: not named in the answer, or `limit_reached`: sent again with a new request ID, the same bytes.
             val left = find(mark.captureId, token, item.user) ?: return missing(mark.captureId)
             return if (left.requestId != item.id) Settled.Replaced(item.copy(id = left.requestId, tried = false)) else again(left, item, token)

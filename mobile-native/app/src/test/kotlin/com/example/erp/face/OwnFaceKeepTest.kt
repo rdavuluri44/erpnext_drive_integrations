@@ -857,4 +857,28 @@ class OwnFaceKeepTest {
             Thread.sleep(10)
         }
     }
+
+    /** "Not registered" as the answer to [me]'s call, with [next] signed in and a copy kept. */
+    private fun notRegisteredFor(next: String) {
+        offered(); agree()
+        answer = {
+            OwnFaceKeep.wipe(app)
+            offered(next); agree()
+            answer = { face(user = next) }
+            OwnFaceKeep.refreshNow(app)
+            assertTrue(kept.exists())
+            Reply.Answer(200, null, mapOf("user" to me, "registered" to "false"))
+        }
+        OwnFaceKeep.refreshNow(app)
+    }
+
+    @Test fun notRegisteredIsMatchedToTheCopyItIsAbout() {
+        notRegisteredFor("next@example.com")
+        assertTrue(kept.exists())
+    }
+
+    @Test fun notRegisteredIsObeyedWhenItMatches() {
+        notRegisteredFor(me)
+        assertFalse(kept.exists())
+    }
 }

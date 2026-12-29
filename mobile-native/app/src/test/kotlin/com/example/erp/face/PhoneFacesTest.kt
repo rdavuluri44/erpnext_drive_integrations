@@ -1547,7 +1547,7 @@ class PhoneFacesTest {
             assertEquals("its clocks are the proven time, never the phone's wall clock", PhoneFaces.provenNowMs(app), copy.mark!!.wallMs)
             val s = Server()
             s.on(FacePhone.STATUS, { Reply.Answer(403, "x", mapOf("code" to "phone_revoked")) })
-            PhoneFaces.refusedFace(app, Reply.Answer(403, "x", mapOf("code" to "phone_revoked")))
+            PhoneFaces.refusedFace(app, Reply.Answer(403, "x", mapOf("code" to "phone_revoked")), PhoneFaces.Asked(PhoneFaces.wipeToken(), me))
             assertTrue("revoked: no team copy left", com.example.erp.app.SendBox.ids(app)!!.isEmpty())
         } finally {
             // The chip as it was before, also when the wipe throws.
@@ -2016,6 +2016,23 @@ class PhoneFacesTest {
         assertEquals(com.example.erp.core.TeamOffline.WAITING, TeamMarks.shown(app, me).single().words)
     }
 
+    /** OB5: "not signed in" to one mark holds that mark; no signal stops the run. */
+    @Test
+    fun ob5_aMarkAnsweredNotSignedIn_holdsOnlyItself() {
+        registeredWithFaces()
+        wiredOutbox()
+        assertTrue(keep())
+        val item = outbox.waiting.single()
+        val s = Server()
+        for (status in listOf(401, 302)) {
+            s.answer = { _, _ -> Reply.Answer(status) }
+            assertEquals(com.example.erp.core.Outbox.NOT_SIGNED_IN, TeamMarks.Sender(app).send(item, s.line.transport))
+        }
+        s.answer = { _, _ -> Reply.NoConnection("none") }
+        assertEquals(com.example.erp.core.Settled.Keep(stop = true), TeamMarks.Sender(app).send(item, s.line.transport))
+        assertTrue(TeamMarks.anyWaiting(app))
+    }
+
     @Test
     fun x17_aPhoneClockSetAhead_neverAgesAMarkOut() {
         registeredWithFaces()
@@ -2166,5 +2183,170 @@ class PhoneFacesTest {
         assertEquals(FilesNow.Kind.READY, FaceFiles.runNow(app, files(whole), false, Env()).kind)
         assertFalse(FaceFiles.kept(app).containsKey("old.bin"))
         assertFalse(File(FaceFiles.dir(app), "files/old.bin").exists())
+    }
+
+    // ---------- an order to delete is matched to its call ----------
+
+    private val orders get() = listOf(no(403, "phone_revoked"), no(403, "face_part_not_granted"), ok(phoneAnswer(facePart = false, wipe = true) + mapOf("captures" to "[]", "attempts" to "[]")))
+
+    /** Each order as the answer to [me]'s kept mark; [during] runs while that call is on its way, then [then]. */
+    private fun orders(during: () -> Unit, then: () -> Unit) {
+        try {
+            for (order in orders) {
+                PhoneFaces.wipe(app, files = true)
+                registeredWithFaces()
+                wiredOutbox()
+                assertTrue(keep())
+                val s = Server()
+                s.on(com.example.erp.core.TeamOffline.SYNC, order)
+                s.onCall = { if (it == com.example.erp.core.TeamOffline.SYNC) { s.onCall = {}; during() } }
+                flush(s)
+                assertTrue(com.example.erp.core.TeamOffline.SYNC in s.calls)
+                PhoneFaces.wipeThread?.join(10_000)
+                then()
+            }
+        } finally {
+            outbox.user = { me }
+        }
+    }
+
+    /** The faces made anew for [next]. */
+    private fun newFacesFor(next: String) {
+        PhoneFaces.wipe(app, files = true)
+        outbox.user = { next }
+        registeredWithFaces()
+    }
+
+    @Test
+    fun anOrderToDeleteIsMatchedToItsCall() = orders({ newFacesFor("next@example.com") }) {
+        assertEquals(setOf("E1", "E2"), PhoneFaces.faces(app)?.workers?.keys)
+        assertNotNull(PhoneFaces.held(app))
+    }
+
+    @Test
+    fun anOrderToDeleteIsObeyedAfterSigningInAgain() = orders({ newFacesFor(me) }) {
+        assertNull(PhoneFaces.faces(app))
+        assertNull(PhoneFaces.held(app))
+    }
+
+    @Test
+    fun aRefusalWithAnOrderToDeleteIsObeyedAlsoAfterALock() {
+        registeredWithFaces()
+        wiredOutbox()
+        assertTrue(keep())
+        val s = Server()
+        s.on(com.example.erp.core.TeamOffline.SYNC, no(403, "phone_revoked"))
+        s.onCall = { if (it == com.example.erp.core.TeamOffline.SYNC) Session.lock() }
+        flush(s)
+        Session.open(ByteArray(32) { 7 })
+        assertNull(PhoneFaces.faces(app))
+        assertNull(PhoneFaces.held(app))
+    }
+
+    /** The phone's own check: its order is matched the same way (here by the phone reports). */
+    @Test
+    fun anOrderOnThePhonesCheckIsMatchedToItsCall() {
+        try {
+            for (next in listOf("next@example.com", me)) for (order in orders) {
+                PhoneFaces.wipe(app, files = true)
+                registeredWithFaces()
+                wiredOutbox()
+                val s = Server()
+                s.on(FacePhone.STATUS, order)
+                s.onCall = {
+                    PhoneFaces.wipe(app, files = true)
+                    outbox.user = { next }
+                    com.example.erp.app.PhoneReportsTest.seed(app)
+                }
+                PhoneFaces.contactNow(app, s.line)
+                assertEquals(next, next != me, com.example.erp.app.PhoneReportsTest.anyHeld(app))
+            }
+        } finally {
+            outbox.user = { me }
+            com.example.erp.app.PhoneReports.forget(app)
+        }
+    }
+
+    /** The phone reports and the send copies go in one step with the look. */
+    @Test
+    fun anOrderToDeleteIsDoneInOneStep() {
+        val lockBefore = com.example.erp.app.PhoneReports.lock
+        val chipBefore = com.example.erp.app.SendSafe.chip
+        val chip = com.example.erp.app.PlayedChip()
+        val waiting = mutableListOf<Thread>()
+        /** True while the lock is held. */
+        fun held(): Boolean = kotlin.concurrent.thread { PhoneFaces.unlessWiped(-1) {} }.let { waiting += it; it.join(200); it.isAlive }
+        val reports = mutableListOf<Boolean>()
+        val copies = mutableListOf<Boolean>()
+        try {
+            registeredWithFaces()
+            com.example.erp.app.SendSafe.chip = chip
+            assertTrue(com.example.erp.app.SendSafe.ready(app))
+            assertTrue(com.example.erp.app.SendBox.keepToken(app, com.example.erp.core.SendToken("S".repeat(43), me, System.currentTimeMillis())))
+            assertTrue(com.example.erp.app.SendBox.keep(app, com.example.erp.core.Pending("req-0000000000000001", com.example.erp.core.TeamOffline.SYNC, emptyMap(), "", "team|E1", "team|E1", me, System.currentTimeMillis())))
+            com.example.erp.app.PhoneReports.lock = object : com.example.erp.app.PhoneReports.Lock by com.example.erp.app.PlayedReportLock() {
+                override fun forget(): Boolean {
+                    reports += held()
+                    return true
+                }
+            }
+            chip.onUnwrap = { copies += held() }
+            PhoneFaces.refusedFace(app, no(403, "face_part_not_granted")(), PhoneFaces.Asked(PhoneFaces.wipeToken(), me))
+            chip.onUnwrap = {}
+            assertTrue("reports: $reports", reports.isNotEmpty() && reports.all { it })
+            assertTrue("copies: $copies", copies.isNotEmpty() && copies.all { it })
+            assertTrue(com.example.erp.app.SendBox.ids(app)!!.isEmpty())
+        } finally {
+            waiting.forEach { it.join(10_000) }
+            chip.onUnwrap = {}
+            com.example.erp.app.PhoneReports.lock = lockBefore
+            try {
+                com.example.erp.app.SendSafe.wipe(app)
+            } finally {
+                com.example.erp.app.SendSafe.chip = chipBefore
+            }
+        }
+    }
+
+    /** The face calls of the attendance screens, each refused with the order to delete; [during] runs while it is on its way. */
+    private fun screenOrders(during: () -> Unit, then: (String) -> Unit) {
+        var onCall = {}
+        val refuse = Transport { _, _, _ -> onCall(); no(403, "face_part_not_granted")() }
+        val server = com.example.erp.app.ServerAttendance(refuse, refuse, com.example.erp.core.Tracer(), withdrawFace = { com.example.erp.app.faceOrder(app) })
+        val calls = mapOf<String, () -> Unit>(
+            "identify" to { server.identify("S1", "data:x", "att-1", null, emptyList()) },
+            "face_sites" to { server.facePeople(null, "ME") },
+            "face_people" to { server.facePeople(listOf("S1"), "ME") },
+            "save" to { server.saveFace(com.example.erp.core.FaceRegistration.ENROL, mapOf("employee" to "E1", "request_id" to "r1")) },
+        )
+        try {
+            for ((name, call) in calls) {
+                PhoneFaces.wipe(app, files = true)
+                outbox.user = { me }
+                registeredWithFaces()
+                assertNotNull(name, PhoneFaces.held(app))
+                onCall = during
+                call()
+                then(name)
+            }
+        } finally {
+            outbox.user = { me }
+        }
+    }
+
+    @Test
+    fun anOrderOnAScreensCallIsMatchedToItsCall() = screenOrders({ newFacesFor("next@example.com") }) {
+        assertEquals(it, setOf("E1", "E2"), PhoneFaces.faces(app)?.workers?.keys)
+        assertNotNull(it, PhoneFaces.held(app))
+    }
+
+    /** Nothing happened meanwhile, the same person signed in again, or the app locked: obeyed. */
+    @Test
+    fun anOrderOnAScreensCallIsObeyedWhenItMatches() {
+        for (during in listOf<() -> Unit>({}, { newFacesFor(me) }, { Session.lock() })) screenOrders(during) {
+            Session.open(ByteArray(32) { 7 })
+            assertNull(it, PhoneFaces.faces(app))
+            assertNull(it, PhoneFaces.held(app))
+        }
     }
 }

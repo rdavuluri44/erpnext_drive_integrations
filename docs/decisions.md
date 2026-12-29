@@ -59,8 +59,8 @@ discussion that led to a decision is not repeated here.
 
 - **What:** neither the file, its name nor our own address of it leaves the thread, also not in a copied text, a quote or an edit. The
   thread is told that nothing was sent. Links made for outsiders still go out.
-- **Why:** files in Chat are links into Drive now, and the bot passed that text on as it stood. **Where:** `outside_chat/rules.py`,
-  `docs/guides/outside-communication.md`, `docs/sop/outside-communication.md`.
+- **Why:** files in Chat are links into Drive now, and the bot passed that text on as it stood.
+- **Where:** `docs/guides/outside-communication.md`, `docs/sop/outside-communication.md`; `outside_chat/rules.py`.
 
 ### A file in Chat on a computer looks like the file: Chat's side of the file cards (owner, 29 December 2026; P181, P182)
 
@@ -574,6 +574,7 @@ owner, 29 December 2026.
 - One chat page and one mail page run, whatever the number of tabs. The same on the thin client, the Windows client and in a browser. An outside reader has none of it.
 - **Known limits:** the ERP's links are found by Frappe's own class names (in the register of our changes, for every upgrade); a site's room that somebody put by hand into another space is taken off that space by the next run; a change of the tabs is lost if the page closes before the server has taken it.
 - **Not tested yet:** a real thin client, a real chat server and a real ERP together.
+- **Where:** `docs/guides/desk-portal.md`, "Tabs in the business system, Chat and Mail".
 
 ### Jobs every minute, no advertisement in our mails, the webmail's source readable (28 December 2026, P198, P398)
 
@@ -1638,6 +1639,88 @@ affected. The points are design, not the owner's words.
 - **Where:** guide `docs/guides/desktop-client.md`; `integrations/desktop-client/` (README; the browser window
   in `shell/`, the node in `node/`); `integrations/headscale/policy.hujson`; `modules.json`;
   `docs/open-source.json`; tests `tests/test_desktop_client.py`, `tests/test_headscale_module.py`.
+
+### Phone app: answers are matched to the call they belong to — P410 (28 December 2026)
+
+- **Decided:** P410, 28 December 2026. The app acts on an answer for the person, the sign-in and the kept work
+  its call began with. The look and the act are one step. This holds for leave, tasks, chat, mail, the
+  faces on the phone, the send-only token, the background sending and its check of what waits, and the site entry and exit times.
+- **The server's order to delete the faces** is obeyed for the person whose call it answers, also after a lock or when the same person signed in again.
+- **The send-only token (B1):** a request for one ends the token held only when the server refuses it by its own code (such as
+  `phone_only` or `key_suspended`), or answers with success and a token that cannot be read. After any other answer, or none,
+  the token held stays and the next start asks again.
+- **"Not signed in" as the answer to a leave request** (a 401 or a redirect) says nothing about the leave: the request stays on the phone
+  and is asked about under its request ID before it is sent again.
+- **"Not signed in" in the outbox of the open app** (the developer's proposal, part of this change) holds only the document it is about until the next run. After a second one in
+  the same run only the person's own check-ins and check-outs (kept one day) and saves made online (kept minutes) are still tried,
+  each document once.
+- **Once "Sign out" is confirmed** no new site walk, leave request or fence drawn on the map is taken, and none is sent; what
+  was kept stays for the wipe. "Nothing was sent" is said of them only when no call of theirs can have begun.
+- **While the phone's key store does not answer** it is not known what the background sending's own store holds. Nothing is sent on a
+  look at the send-only token that gets no answer, and the token, the copies, the site plan and the site entries that wait stay. A pass
+  in which any opening got no answer is not finished and comes back; the system's growing pauses (up to 5 hours) hold it
+  back. The open app goes on: every kept item is asked about under its request ID before it is sent.
+- **A send key that is lost, or a list that is damaged,** is told apart from that. The key is lost only when the key store says so
+  at two looks 300 ms apart: not found, destroyed, damaged for good, or it did not lock what is kept. Any other error is a passing
+  fault. As before, the open app then empties that store when its list of copies does not open, with the site plan and the site
+  entries that wait in it, and the next start asks for a new token; the outbox keeps its items.
+- **A new send-only token that could not be written** because the key store does not answer: the server has ended the one kept, so it is
+  marked and not used any more, and its refusal takes nothing away. What waits stays, and the next start asks for a token again.
+  On a full phone the mark may not be written either. It then holds only until the app's process ends; after that the old token is
+  used and refused, and the site entries that wait are lost.
+- **Site entries that wait can still be lost** when the server has ended the token kept and the app does not know it: the answer with
+  the new one is lost on the way, the app stops between that answer and the mark, or a background pass is refused while that
+  answer is on its way. The refusal then takes them, as before this change. The outbox keeps its items.
+- **Known limits:** a key that is broken for good, but that Android reports as any other fault (a corrupted key before Android 13, or
+  one that shows it only at its use), counts as not answering, however long. The background sending, its check of what waits
+  and the site times then stay off and nobody is told; the open app still sends its items. Before this change the open app
+  emptied that store when its list of copies did not open, which healed this too. Proposed by the developer's agent, not decided:
+  when the store gave no answer at three unlocked starts in a row, the first at least a day ago, the open app empties it once as
+  before. Only site entries that still wait there would be lost.
+- **Also:** not tried on a real phone. A crossing of a site's edge while the key store does not answer is not noted. After a
+  restart of the phone in that state the site circles are registered again at the next start answer.
+- **Why:** one rule for every call: an answer counts for the call it belongs to; and what has the shortest time to be sent does not wait for the rest.
+- **Where:** no manual step: the app does it by itself. `mobile-native` `ServerHr.kt` (`WorkOwner`), `ServerTasks.kt`, `ServerAttendance.kt`
+  (`faceOrder`), `SendSafe.kt` (`ifStill`), `SendJob.kt`, `WaitCheck.kt`, `FenceWatch.kt`, `ChatLink.kt`, `MailLink.kt`, `PhoneFaces.kt`, `TeamMarks.kt`,
+  `OwnFaceKeep.kt`, `Account.kt`, `OutboxStore.kt`, core `Outbox.kt` (OB5); guides `docs/guides/phone-app.md` and
+  `docs/guides/device-and-presence.md`; tests beside each file. AI-assisted by Claude Code.
+
+### Phone app: a chat room is read back after a gap — P406 (27 December 2026)
+
+- **Decided:** agreed: the owner, 27 December 2026 (#225, comment 8119398639, from his agent: "go"), with the table of texts of
+  comment 8119159129. When the chat library restarts a room's list of messages (`Clear` or `Reset`, as its source does after a
+  gap in the signal), the app asks for the older messages again. An opened conversation is read back the same way.
+- **Why:** the library then keeps only the newest messages in the list and the app never asked for the others. The room
+  lacked messages, or said "No conversations yet.", until the app was started again; an open conversation closed and typed text was lost.
+- **What a room that shows nothing says**, on its page and in the room list:
+  "Reading." while it is read; "No conversations yet." only once it was read to its start; "The conversations could not be read
+  yet. The app tries again by itself." after a failed read or four pages of only answers. A room that shows something says
+  nothing more. Without a signal the notice "No connection. You can read the last ..." stands above, and the second or third text.
+  "Without a signal" is: the phone has no network at all (said at once), or it has one it does not call good and the chat library's sync does not run.
+  On a network the phone never calls good chat works, so nothing says "No connection" there. The library notices that such a network carries nothing
+  only when a request failed (three tries), so there the notice may come some minutes late.
+- **It tries again by itself:** when the room is opened, when Chat comes to the front, and at the passes of the app's one automatic recovery (the
+  signal back, the app in front again, then after about 5, 15 and 60 seconds and every 5 minutes) while Chat is open. No timer
+  of its own; out of sight nothing is tried again. A room whose timeline could not even be opened is also tried every 30 to 60 seconds, as before.
+- **How much:** pages of 50 until the start is reached or 50 messages show, at most 4 pages at a time, one room after the other.
+  If they held only answers, the next pass goes on where they stopped. The first read of a room or conversation follows the same rule. Where
+  something shows, older messages wait until the room is opened again.
+- **Also without a `Clear`:** beside a message not sent yet the library may take the older messages out one by one. So a message
+  of the server that leaves the list counts as a restart too. A single deleted message costs at most one such read.
+- **No tight loop:** a room restarted during its read, or within 30 to 60 seconds after it, waits for the next pass.
+- **Nothing is held up:** the reads have a job of their own; one without an answer stops neither a send, nor the other rooms'
+  new messages, nor the closing of chat, and after 60 seconds the next room is read. That holds for the first page too: rooms
+  and conversations are there at once with what the phone has, and without a signal an answer is taken in one not opened before.
+- **An open conversation stays open and keeps the typed text** while the restarted list lacks it. It closes, and the text goes, when the server
+  deleted it, when neither the room, read to its start, nor its own messages have it, when the room is left, and at the lock, the sign-out and every wipe. The text is
+  in memory only, as before. A conversation that closed so is forgotten: when the list restarts again its old copy does not come back; it opens when it is tapped.
+- **Known limits:** a conversation deleted during a gap stays open until the room is read to its start, or longer if the library still holds its first message. The library may
+  answer a page before its messages are in the list; the app waits until the list was quiet for half a second, at most 3 seconds. Both to be looked at on the phone run.
+  A person removed from a room and added again while the app was out of sight, but not yet locked, can see the old copy until the room is read to its start. On a good network with the chat
+  server itself down there is no "No connection" line.
+- **Where:** no manual step: the app does it by itself. `mobile-native` `MatrixChat.kt` (`readBack`, `read`, `page`, `readOn`),
+  `ChatScreen.kt` (`nothingShown`, `stillOpen`), `ServerChatScreen.kt`, `ChatLink.kt` (`online`), `AutoRecover.kt` (`anyNetwork`), core `Chat.kt` (`RoomRead`); guide `docs/guides/phone-app.md`;
+  tests `p406*` in `MatrixChatTest`, `ChatScreensTest`, `ChatLinkTest` and `AutoRecoverTest`. AI-assisted by Claude Code.
 
 ### The contract fingerprint covers everything the phone app calls — P390, the wider contract (24 December 2026)
 

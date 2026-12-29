@@ -17,7 +17,6 @@ import com.example.erp.core.Attendance
 import com.example.erp.core.Inbox
 import com.example.erp.core.OtherApprovals
 import com.example.erp.core.PendingTeamRequest
-import com.example.erp.core.Recovery
 import com.example.erp.core.Said
 import com.example.erp.core.SignedDecision
 import com.example.erp.core.TeamDecisions
@@ -136,7 +135,7 @@ internal fun TeamRequestPage(
             !loaded -> Status(StatusKind.WAIT, "Reading the team request.")
             rows == null -> {
                 AutoRecover(true) { readCount++ }
-                Notice(StatusKind.NONE, "${TeamDecisions.NOT_READ} ${Recovery.BY_ITSELF}")
+                Notice(StatusKind.NONE, "${TeamDecisions.NOT_READ} ${byItselfNow()}")
                 QuietRetry { readCount++ }
             }
             request == null -> {

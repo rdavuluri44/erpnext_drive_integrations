@@ -761,4 +761,415 @@ class AdminListsScreensTest {
         }
         shown("Switched off. It no longer receives number checks.")
     }
+
+    // ---------- Fault 15: a list that found no connection is read again by itself, never beside a step or a question ----------
+
+    @Before
+    @After
+    fun noPassLeft() {
+        AdminListIds.sending = false
+        Recover.reset()
+        Recover.clock = android.os.SystemClock::elapsedRealtime
+    }
+
+    private fun passes() = repeat(3) { passNow(); compose.waitForIdle() }
+    private val noConnection = Reply.NoConnection("no signal")
+
+    @Test
+    fun thePhonesListIsReadAgainWhenTheConnectionReturns() {
+        val good = phones
+        phones = noConnection
+        showPhones()
+        shown(com.example.erp.core.Why.NO_CONNECTION.sentence)
+        shown(com.example.erp.core.Recovery.BY_ITSELF)
+        absent("Try again") // only once the app's own tries slowed down
+        compose.runOnIdle { slowNow() }
+        shown("Try again")
+        assertEquals(1, reads.get())
+        phones = good
+        passNow()
+        shown("Supervisor One")
+        absent("Try again")
+        absent(com.example.erp.core.Recovery.BY_ITSELF)
+        assertEquals(2, reads.get())
+        // A list that was read is not read again and again.
+        passes()
+        assertEquals(2, reads.get())
+    }
+
+    /** The list shown "as of" its time opens nothing; read again by itself, it opens again. */
+    @Test
+    fun thePhonesListAsOfItsTimeIsReadAgainAndOpensAgain() {
+        val good = phones
+        answers += Reply.Answer(417, fields = mapOf("code" to "refused"))
+        showPhones()
+        tap("Engineer Two")
+        reason("Found it in the site office")
+        tap("Lift the removal with your fingerprint")
+        shown("Read the list again")
+        phones = noConnection
+        tap("Read the list again")
+        shown(", no connection.")
+        shown(com.example.erp.core.Recovery.BY_ITSELF)
+        phones = good
+        passNow()
+        // The row is there all the time; it can be tapped only once the list was read again.
+        compose.waitUntil(WAIT_MS) { compose.onAllNodes(hasText("Supervisor One", substring = true) and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
+        tap("Supervisor One")
+        shown("Remove the face part with your fingerprint")
+        absent(", no connection.")
+        assertEquals("nothing is ever sent by a reading", 1, sent.size)
+    }
+
+    /** The phones list "as of" its time, after a refused step (the only step sent). */
+    private fun phonesAsOf(show: Boolean = true) {
+        answers += Reply.Answer(417, fields = mapOf("code" to "refused"))
+        if (show) showPhones()
+        tap("Engineer Two")
+        reason("Found it in the site office")
+        tap("Lift the removal with your fingerprint")
+        shown("Read the list again")
+        phones = noConnection
+        tap("Read the list again")
+        shown(", no connection.")
+    }
+
+    private fun phoneOpens() = compose.onAllNodes(hasText("Supervisor One", substring = true) and hasClickAction()).fetchSemanticsNodes().isNotEmpty()
+
+    /** While a pass reads, the list "as of" its time stays drawn and closed; no second pass starts beside a slow reading. */
+    @Test
+    fun thePhonesListAsOfItsTimeStaysDrawnWhileAPassReadsIt() {
+        val good = phones
+        phonesAsOf()
+        val before = reads.get()
+        val first = CountDownLatch(1)
+        val second = CountDownLatch(1)
+        try {
+            for ((round, held) in listOf(first, second).withIndex()) {
+                hang = held
+                if (round == 1) phones = good
+                // Asked until it starts: the pass before may still be putting its answer on the screen.
+                compose.waitUntil(WAIT_MS) { passNow(); compose.waitForIdle(); reads.get() > before + round }
+                shown(", no connection.")
+                shown("Supervisor One")
+                absent("Reading the phones.")
+                assertTrue("nothing opens meanwhile", !phoneOpens())
+                passes()
+                assertEquals("one reading at a time", before + round + 1, reads.get())
+                held.countDown()
+            }
+            compose.waitUntil(WAIT_MS) { phoneOpens() }
+            absent(", no connection.")
+            assertEquals("nothing is ever sent by a reading", 1, sent.size)
+        } finally {
+            first.countDown()
+            second.countDown()
+        }
+    }
+
+    /** The person's own tap, also while a pass reads: nothing read before is offered until its answer. */
+    @Test
+    fun aTapOnTryAgainShowsNothingReadBeforeWhileItRuns() {
+        val good = phones
+        phonesAsOf()
+        val before = reads.get()
+        val held = CountDownLatch(1)
+        hang = held
+        phones = good
+        try {
+            // The pass that is due after the minute, not a return to the front: "Try again" stays beside it.
+            compose.runOnIdle { slowNow() }
+            Recover.tick(open = true)
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+            compose.waitUntil(WAIT_MS) { reads.get() == before + 1 }
+            shown("Supervisor One")
+            tap("Try again")
+            compose.waitUntil(WAIT_MS) { reads.get() == before + 2 }
+            shown("Reading the phones.")
+            absent("Supervisor One")
+            held.countDown()
+            compose.waitUntil(WAIT_MS) { phoneOpens() }
+        } finally {
+            held.countDown()
+        }
+    }
+
+    /** After a refusal (also one in a 417) or an unsafe connection the list read before it is gone: a later tap without a connection never shows it again. */
+    @Test
+    fun aRefusalEndsTheListReadBefore() {
+        val good = phones
+        val refusals = listOf(
+            Reply.Answer(403) to com.example.erp.core.Why.NOT_ALLOWED.sentence,
+            Reply.Answer(417, fields = mapOf("code" to "refused")) to com.example.erp.core.Why.SERVER_FAILED.sentence,
+            Reply.Unsafe("SSLPeerUnverifiedException") to com.example.erp.core.UNSAFE,
+        )
+        for ((round, refusal) in refusals.withIndex()) {
+            if (round > 0) {
+                phones = good
+                tap("Try again")
+                compose.waitUntil(WAIT_MS) { phoneOpens() }
+            }
+            phonesAsOf(show = round == 0)
+            if (round == 0) compose.runOnIdle { slowNow() } // nothing ticks after it: "Try again" stays
+            phones = refusal.first
+            tap("Try again")
+            shown(refusal.second)
+            absent("Supervisor One")
+            phones = noConnection
+            tap("Try again")
+            shown(com.example.erp.core.Why.NO_CONNECTION.sentence)
+            absent("Supervisor One")
+            absent(", no connection.")
+        }
+    }
+
+    /** A failing server or "wait" is no refusal: the list read before is hidden then, and shown "as of" its time without a connection, closed. */
+    @Test
+    fun aFailureOrAWaitKeepsTheListReadBefore() {
+        phonesAsOf()
+        compose.runOnIdle { slowNow() }
+        for ((answer, words) in listOf(Reply.Answer(503) to com.example.erp.core.Why.SERVER_FAILED.sentence, Reply.Answer(429) to com.example.erp.core.Recovery.NOT_HELPED)) {
+            phones = answer
+            tap("Try again")
+            shown(words)
+            absent("Trying...") // the app's own tries slowed down
+            absent("Supervisor One")
+            phones = noConnection
+            tap("Try again")
+            shown(", no connection.")
+            shown("Supervisor One")
+            assertTrue("closed to every step", !phoneOpens())
+        }
+        assertEquals("nothing is ever sent by a reading", 1, sent.size)
+    }
+
+    /** A pass's own reading that hangs ends at the read limit: the list "as of" its time stays with its line, and the next pass reads again. */
+    @Test
+    fun aPassThatHangsEndsAtTheReadLimitAndTheNextOneReads() {
+        val good = phones
+        val held = CountDownLatch(1)
+        phonesAsOf()
+        val before = reads.get()
+        OfflineReads.limitMs = 500
+        try {
+            hang = held
+            compose.waitUntil(WAIT_MS) { passNow(); compose.waitForIdle(); reads.get() > before + 1 }
+            shown(", no connection.")
+            shown("Supervisor One")
+            shown(com.example.erp.core.Recovery.BY_ITSELF)
+            phones = good
+            hang = null
+            compose.waitUntil(WAIT_MS) { passNow(); compose.waitForIdle(); phoneOpens() }
+            absent(", no connection.")
+        } finally {
+            held.countDown()
+            OfflineReads.limitMs = OfflineReads.LIMIT_MS
+        }
+    }
+
+    /** Asked to wait (a 429 without a code): both lists say so and are read again by themselves; no "connection" in the words. */
+    @Test
+    fun theTwoListsAskedToWaitAreReadAgainByThemselves() {
+        val (goodPhones, goodReceivers) = phones to receivers
+        var second by mutableStateOf(false)
+        phones = Reply.Answer(429)
+        receivers = Reply.Answer(429)
+        compose.setContent { ErpTheme(Palettes.LIGHT) { if (second) ReceiversScreen(server, { _, done -> done(true, null) }, onLeave = {}) else PhonesScreen(server, { _, done -> done(true, null) }, onLeave = {}) } }
+        for ((before, name) in listOf(0 to "Supervisor One", 2 to "Receiver One")) {
+            shown(com.example.erp.core.Recovery.BY_ITSELF_SOON)
+            assertEquals("said once", 1, compose.onAllNodesWithText(com.example.erp.core.Why.SLOW_DOWN.sentence, substring = true).fetchSemanticsNodes().size)
+            absent("connection")
+            absent("Try again")
+            assertEquals(before + 1, reads.get())
+            phones = goodPhones
+            if (second) receivers = goodReceivers
+            passNow()
+            shown(name)
+            absent(com.example.erp.core.Why.SLOW_DOWN.sentence)
+            assertEquals(before + 2, reads.get())
+            compose.runOnUiThread { second = true }
+            compose.waitForIdle()
+        }
+        assertEquals("nothing is ever sent by a reading", 0, sent.size)
+    }
+
+    /** A failing server is not told from a refusal here, and a 429 with a code is one: "Try again" alone, and nothing is promised. */
+    @Test
+    fun aFailureOrARefusalPromisesNothing() {
+        phones = Reply.Answer(503)
+        showPhones()
+        for ((count, next) in listOf(Reply.Answer(417, fields = mapOf("code" to "refused")), Reply.Answer(429, fields = mapOf("code" to "limit")), null).withIndex()) {
+            compose.waitUntil(WAIT_MS) { reads.get() == count + 1 }
+            shown("Try again")
+            absent("Trying...")
+            absent(com.example.erp.core.Recovery.BY_ITSELF)
+            passes()
+            assertEquals(count + 1, reads.get())
+            if (next != null) {
+                phones = next
+                tap("Try again")
+            }
+        }
+    }
+
+    /** A refused certificate or a refusal is not "no connection": only the person's own tap reads again. */
+    @Test
+    fun aRefusedPhonesListIsNotReadAgainByItself() {
+        val good = phones
+        phones = Reply.Unsafe("SSLPeerUnverifiedException")
+        showPhones()
+        shown(com.example.erp.core.UNSAFE)
+        passes()
+        assertEquals(1, reads.get())
+        phones = Reply.Answer(417, fields = mapOf("code" to "phone_only"))
+        tap("Try again")
+        shown("Open this on your key phone.")
+        absent("Trying...")
+        absent(com.example.erp.core.Recovery.BY_ITSELF)
+        passes()
+        assertEquals(2, reads.get())
+        phones = good
+        tap("Try again")
+        shown("Supervisor One")
+    }
+
+    @Test
+    fun anOpenPhoneIsNotReadAgainByItself_alsoWhileItsFingerprintIsAsked() {
+        val questions = CopyOnWriteArrayList<(Boolean, String?) -> Unit>()
+        compose.setContent { ErpTheme(Palettes.LIGHT) { PhonesScreen(server, { what, done -> signed += what; questions += done }, onLeave = {}) } }
+        tap("Supervisor One")
+        reason("Phone lost on site")
+        phones = noConnection
+        passes()
+        shown("Phone lost on site")
+        tap("Remove the face part with your fingerprint")
+        assertEquals(1, questions.size)
+        passes()
+        assertEquals(1, reads.get())
+        assertEquals(0, sent.size)
+        compose.runOnUiThread { questions.single()(true, null) }
+        shown("Removed. The phone deletes the workers' faces at its next contact.")
+        assertEquals("Phone lost on site", sent.single().args["reason"])
+    }
+
+    @Test
+    fun theReceiversListIsReadAgainWhenTheConnectionReturns() {
+        val good = receivers
+        receivers = noConnection
+        showReceivers()
+        shown(com.example.erp.core.Why.NO_CONNECTION.sentence)
+        assertEquals(1, reads.get())
+        receivers = good
+        passNow()
+        shown("Receiver One")
+        assertEquals(2, reads.get())
+    }
+
+    /** A test message is asked for, not only read: a 429 keeps the words of something sent. */
+    @Test
+    fun aTestMessageAskedToWaitKeepsItsWords() {
+        test = Reply.Answer(429)
+        compose.setContent { ErpTheme(Palettes.LIGHT) { ReceiversScreen(server, { _, done -> done(true, null) }, onLeave = {}, hears = true) } }
+        tap("Send the test message to Receiver Two")
+        shown("Please try again later.")
+        absent("Didn't work.")
+    }
+
+    /** While a test message is asked for nothing is read by itself; its answer in words then stays through the reading. */
+    @Test
+    fun theReceiversAnswerStaysWhenTheListIsReadAgain() {
+        val held = CountDownLatch(1)
+        val asked = AtomicInteger()
+        val slow = Transport { method, args, id ->
+            // The second test message waits until the test lets it go.
+            reader.call(method, args, id).also { if (method == AdminLists.RECEIVER_TEST && asked.incrementAndGet() == 2) held.await(20, TimeUnit.SECONDS) }
+        }
+        val own = ServerAdminLists(slow, writer, Tracer(), openSms = { _, _ -> true }, user = { me })
+        val good = receivers
+        val words = "Your messaging app opens with the text ready."
+        compose.setContent { ErpTheme(Palettes.LIGHT) { ReceiversScreen(own, { _, done -> done(true, null) }, onLeave = {}, hears = true) } }
+        try {
+            tap("Send the test message to Receiver Two")
+            shown(words)
+            tap("Send the test message to Receiver Two")
+            compose.waitUntil(WAIT_MS) { asked.get() == 2 }
+            receivers = noConnection
+            tap("Read again")
+            shown(", no connection.")
+            absent(com.example.erp.core.Recovery.BY_ITSELF) // not while the test message is asked for
+            val before = reads.get()
+            receivers = good
+            passes()
+            assertEquals("not while the test message is asked for", before, reads.get())
+            held.countDown()
+            shown(words)
+            shown(com.example.erp.core.Recovery.BY_ITSELF)
+            compose.waitForIdle()
+            passNow()
+            compose.waitUntil(WAIT_MS) { reads.get() == before + 1 }
+            shown("Send the test message to Receiver Two")
+            absent(", no connection.")
+            shown(words)
+            shown("Read again")
+        } finally {
+            held.countDown()
+        }
+    }
+
+    @Test
+    fun anOpenReceiverStepIsNotReadAgainByItself() {
+        showReceivers()
+        tap("Switch off Receiver One")
+        reason("The phone broke on site")
+        receivers = noConnection
+        passes()
+        shown("The phone broke on site")
+        assertEquals(1, reads.get())
+    }
+
+    /** A step whose page was left is still on its way: neither list is read by itself meanwhile. */
+    @Test
+    fun theTwoListsAreNotReadByThemselvesWhileAStepIsOnItsWay() {
+        var second by mutableStateOf(false)
+        phones = noConnection
+        receivers = noConnection
+        AdminListIds.sending = true
+        compose.setContent { ErpTheme(Palettes.LIGHT) { if (second) ReceiversScreen(server, { _, done -> done(true, null) }, onLeave = {}) else PhonesScreen(server, { _, done -> done(true, null) }, onLeave = {}) } }
+        for (count in 1..2) {
+            compose.waitUntil(WAIT_MS) { reads.get() == count }
+            shown(com.example.erp.core.Why.NO_CONNECTION.sentence)
+            shown("Try again")
+            absent(com.example.erp.core.Recovery.BY_ITSELF)
+            passes()
+            assertEquals(count, reads.get())
+            compose.runOnUiThread { second = true }
+            compose.waitForIdle()
+        }
+    }
+
+    /** The two lists keep no copy: nothing of a reading is written on the phone, and opened again without a connection they show nothing. */
+    @Test
+    fun nothingOfTheTwoListsIsKeptOnThePhone() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        Safe.wipe(app)
+        Session.open(ByteArray(32) { 7 })
+        try {
+            val copies = KeptCopies(app, { "admin@example.com" }, { 1 }, { true }, { false }, { System.currentTimeMillis() })
+            val live = ServerAdminLists(copies.around(reader), writer, Tracer(), openSms = { _, _ -> true }, user = { me })
+            var second by mutableStateOf(false)
+            compose.setContent { ErpTheme(Palettes.LIGHT) { if (second) ReceiversScreen(live, { _, done -> done(true, null) }, onLeave = {}) else PhonesScreen(live, { _, done -> done(true, null) }, onLeave = {}) } }
+            shown("Supervisor One")
+            compose.runOnUiThread { second = true }
+            shown("Receiver One")
+            assertEquals(emptySet<String>(), Safe(app, Safe.COPIES).names())
+            phones = noConnection
+            compose.runOnUiThread { second = false }
+            shown(com.example.erp.core.Why.NO_CONNECTION.sentence)
+            absent("Supervisor One")
+        } finally {
+            Session.lock()
+            Safe.wipe(app)
+            APP_LANES.clear()
+        }
+    }
 }

@@ -141,7 +141,7 @@ data class HrFacts(
     val pastAllowed: Boolean = true,
     /** The person has the HR User role, as the server reports it. */
     val hr: Boolean = false,
-    val online: Boolean = true,
+    val online: Boolean,
 )
 
 object MyHr {

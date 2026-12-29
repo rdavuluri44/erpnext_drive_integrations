@@ -7,6 +7,7 @@ import com.example.erp.core.ChatThread
 import com.example.erp.core.Message
 import com.example.erp.core.Room
 import com.example.erp.core.RoomKind
+import com.example.erp.core.RoomRead
 import com.example.erp.core.SendResult
 import com.example.erp.core.Space
 import com.example.erp.core.TaskResult
@@ -71,6 +72,8 @@ import org.matrix.rustcomponents.sdk.SpaceService
 import org.matrix.rustcomponents.sdk.SpaceServiceJoinedSpacesListener
 import org.matrix.rustcomponents.sdk.SqliteStoreBuilder
 import org.matrix.rustcomponents.sdk.SyncService
+import org.matrix.rustcomponents.sdk.SyncServiceState
+import org.matrix.rustcomponents.sdk.SyncServiceStateObserver
 import org.matrix.rustcomponents.sdk.TaskHandle
 import org.matrix.rustcomponents.sdk.TextMessageContent
 import org.matrix.rustcomponents.sdk.Timeline
@@ -240,6 +243,8 @@ class MatrixChat internal constructor(
     private val content: (String) -> RoomMessageEventContentWithoutRelation = ::plainText,
     private val alertsUrl: String = BuildConfig.CHAT_ALERTS_URL,
     private val alertsApp: String = BuildConfig.CHAT_ALERTS_APP,
+    private val pageMs: Long = PAGE_MS,
+    private val settleMs: Long = SETTLE_MS,
 ) : ChatClient {
     constructor(open: ChatOpen) : this(open, { o, d -> build(o.dir, o.passphrase, o.session.homeserver, o.roots, d) }, { RETRY_MS + Random.nextLong(RETRY_MS) })
 
@@ -252,7 +257,11 @@ class MatrixChat internal constructor(
     /** Something the library told changed: the main job makes the snapshot again (one wake-up for many changes). */
     private val changed = Channel<Unit>(Channel.CONFLATED)
 
+    /** The spaces and rooms are to be read again too; a wake-up without it ([readBack]'s) only makes the snapshot. */
+    private val stale = java.util.concurrent.atomic.AtomicBoolean(true)
+
     private fun poke() {
+        stale.set(true)
         changed.trySend(Unit)
     }
 
@@ -265,6 +274,10 @@ class MatrixChat internal constructor(
     /** [pushers]' own job: a call without an answer must hold up neither the reads nor a send ([guard]). */
     private var pushing: Job? = null
 
+    /** P406: [readBack]'s own job, for the same reason, and its wake-up: a timeline is behind, or Chat came to the front. */
+    private var readingBack: Job? = null
+    private val behind = Channel<Unit>(Channel.CONFLATED)
+
     private val version = MutableStateFlow(0L)
 
     override val changes: StateFlow<Long> get() = version
@@ -272,8 +285,13 @@ class MatrixChat internal constructor(
     @Volatile private var inFront = false
 
     override fun front(shown: Boolean) {
+        val came = shown && !inFront // the screen says it again after every change: only the first one wakes [readBack]
         inFront = shown
         poke()
+        if (came) {
+            for (w in rooms.values + threads.values) w.goOn()
+            behind.trySend(Unit)
+        }
     }
 
     /** The library's word that the spaces, or a space's rooms, changed; returns nothing to it (uniffi workaround). */
@@ -283,6 +301,24 @@ class MatrixChat internal constructor(
 
     private val roomsChanged = object : SpaceRoomListEntriesListener {
         override fun onUpdate(rooms: List<SpaceListUpdate>) = poke()
+    }
+
+    /**
+     * The library's word on its sync. Running from its start until a request to the server failed (three tries: seconds
+     * without a network, at most minutes on one that swallows everything), then offline until the server answered again.
+     */
+    @Volatile private var running = false
+
+    override val syncing: Boolean get() = running && !closed
+
+    /** Returns nothing to the library (uniffi workaround). */
+    private val syncChanged = object : SyncServiceStateObserver {
+        override fun onUpdate(state: SyncServiceState) {
+            val now = state == SyncServiceState.RUNNING
+            if (now == running) return
+            running = now
+            version.update { it + 1 }
+        }
     }
 
     @Volatile private var troubleNow: String? = null
@@ -368,6 +404,7 @@ class MatrixChat internal constructor(
 
     private var client: Client? = null
     private var sync: SyncService? = null
+    private var syncHandle: TaskHandle? = null
     private var delegateHandle: TaskHandle? = null
     private var service: SpaceService? = null
     private var spacesHandle: TaskHandle? = null
@@ -389,6 +426,46 @@ class MatrixChat internal constructor(
     private class Watched(val room: LibraryRoom, val ownsRoom: Boolean, val timeline: Timeline, val listener: TimelineListener, val items: MutableList<Shown?>) {
         var handle: TaskHandle? = null
 
+        /**
+         * P406: restarts seen ([anew]: the library sent Clear or Reset, so older messages left the list) and the one read
+         * back last ([done]); [whole]: the start was reached. [anew] and [whole] change under [items]' lock.
+         */
+        @Volatile var anew = 0
+        @Volatile var done = -1
+        @Volatile var whole = false
+
+        val isBehind: Boolean get() = anew != done
+
+        /** It waits for a pass of the app's recovery, an opening or Chat coming to the front ([goOn]); [readAt]: when its last read ended. */
+        @Volatile var paused = false
+        @Volatile var readAt: Long? = null
+
+        /** Its first read, which no restart pauses: the library restarts a new list by itself once. */
+        @Volatile var fresh = true
+
+        fun goOn() {
+            paused = false
+            readAt = null
+        }
+
+        /** The listener was told something, so what a page brought is in [items]. */
+        val told = Channel<Unit>(Channel.CONFLATED)
+
+        /** Messages the server deleted: their place in the list stayed, without the message. */
+        val gone: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+        val read: RoomRead get() = synchronized(items) {
+            when {
+                isBehind -> if (paused) RoomRead.NOT_YET else RoomRead.READING
+                whole -> RoomRead.WHOLE
+                items.any { it != null } -> RoomRead.PART
+                else -> RoomRead.NOT_YET
+            }
+        }
+
+        /** Nothing more to read back: the start, or a page of messages, is there. */
+        val isFull: Boolean get() = synchronized(items) { whole || items.count { it != null } >= PAGE.toInt() }
+
         fun close() {
             handle?.let {
                 it.cancel()
@@ -405,6 +482,9 @@ class MatrixChat internal constructor(
     @Volatile private var structure: List<Pair<Space, List<Pair<String, String>>>> = emptyList()
     private val rooms = java.util.concurrent.ConcurrentHashMap<String, Watched>()
     private val threads = java.util.concurrent.ConcurrentHashMap<String, Watched>()
+
+    /** P406: rooms whose timeline could not be made: the main job tries them again. */
+    private val unreadable: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private val kinds = java.util.concurrent.ConcurrentHashMap<String, RoomKind>()
 
     /** Per room ID: the person may write in it (the room's power levels, the server's own rule). */
@@ -447,6 +527,7 @@ class MatrixChat internal constructor(
             note() // puts right what an app stopped in between left
         }
         pushing = scope.launch { pushers(c) }
+        readingBack = scope.launch { readBack() }
         val builder = held(c) { c.syncService() }
         val s = try {
             val offline = held(builder) { builder.withOfflineMode() }
@@ -460,13 +541,17 @@ class MatrixChat internal constructor(
         }
         sync = s
         currentCoroutineContext().ensureActive() // S1: chat closed while it opened: no sync starts
+        // Not told: chat goes on, and only the phone's word on its network counts.
+        tried({}) { syncHandle = held(s, syncChanged) { s.state(syncChanged) } }
         held(s) { s.start() }
+        var ok = true
         while (true) {
-            val ok = readStructure(c)
+            // Out of sight [readBack]'s progress is no reason to try a failed room again (M1).
+            if (stale.getAndSet(false) || (!ok && inFront)) ok = readStructure(c)
             val next = assemble()
             if (next != snapshot) {
                 snapshot = next
-                version.value++
+                version.update { it + 1 } // the library's thread counts too ([syncChanged])
             }
             note()
             // M1: what failed is tried again only while the Chat screen is in front; otherwise at the next change.
@@ -488,7 +573,10 @@ class MatrixChat internal constructor(
         structure = spaces.mapNotNull { space ->
             tried(skip) { readSpace(service, space.roomId, space.displayName) } ?: last[space.roomId]
         }
-        for ((_, children) in structure) for ((id, _) in children) tried(skip) { watch(c, id) }
+        for ((_, children) in structure) for ((id, _) in children) tried({ e -> skip(e); unreadable += id }) {
+            watch(c, id)
+            unreadable -= id
+        }
         // L-b: a room no longer shown (left, or its space gone) is closed now, with its opened conversations.
         val shown = structure.flatMap { (_, children) -> children.map { it.first } }.toSet()
         guard.withLock {
@@ -539,7 +627,7 @@ class MatrixChat internal constructor(
     /** The room's live timeline, once: threads hidden, so its top-level messages are its conversations. */
     private suspend fun watch(c: Client, roomId: String) {
         if (rooms.containsKey(roomId)) return
-        val room = held(c) { c.getRoom(roomId) } ?: return
+        val room = held(c) { c.getRoom(roomId) } ?: throw IllegalStateException("the library does not have the room yet") // a failed read: tried again
         try {
             val levels = held(room) { room.getPowerLevels() }
             val values = try {
@@ -553,13 +641,14 @@ class MatrixChat internal constructor(
             // a field of the server's own when it sends one.
             kinds[roomId] = if (values.eventsDefault > values.usersDefault) RoomKind.ANNOUNCEMENTS else RoomKind.DEPARTMENT
             rooms[roomId] = timeline(room, ownsRoom = true, TimelineFocus.Live(hideThreadedEvents = true))
+            behind.trySend(Unit) // only now can [readBack] find it
         } catch (e: Throwable) {
             room.close()
             throw e
         }
     }
 
-    /** A timeline on [room] with its listener and first page; on a failure everything it made is closed (not the room). */
+    /** A timeline on [room] with its listener, its messages not asked for yet ([readBack] does); on a failure everything it made is closed (not the room). */
     private suspend fun timeline(room: LibraryRoom, ownsRoom: Boolean, focus: TimelineFocus): Watched {
         val config = TimelineConfiguration(
             focus = focus, filter = TimelineFilter.All, internalIdPrefix = null, dateDividerMode = DateDividerMode.DAILY,
@@ -567,16 +656,33 @@ class MatrixChat internal constructor(
         )
         val timeline = held(room, config) { room.timelineWithConfiguration(config) }
         val items = mutableListOf<Shown?>()
+        lateinit var watched: Watched // set before the listener is added
         val listener = object : TimelineListener {
             override fun onUpdate(diff: List<TimelineDiff>) {
-                synchronized(items) { for (d in diff) apply(items, d, current.userId) }
+                // Beside a message not sent yet the library takes the server's messages out one by one, without a Clear.
+                fun ofServer() = items.mapNotNull { it?.message }.filter { it.clientId == null }.map { it.id }.toSet()
+                val restarted = synchronized(items) {
+                    val before = ofServer()
+                    for (d in diff) {
+                        val old = (d as? TimelineDiff.Set)?.let { items.getOrNull(it.index.toInt()) }?.message?.takeIf { it.clientId == null }
+                        apply(items, d, current.userId)
+                        if (old != null && d is TimelineDiff.Set && items[d.index.toInt()] == null) watched.gone += old.id
+                    }
+                    (diff.any { it is TimelineDiff.Clear || it is TimelineDiff.Reset } || !ofServer().containsAll(before)).also {
+                        if (it) {
+                            watched.whole = false
+                            watched.anew++
+                        }
+                    }
+                }
+                watched.told.trySend(Unit)
                 poke()
+                if (restarted) behind.trySend(Unit)
             }
         }
-        val watched = Watched(room, ownsRoom, timeline, listener, items)
+        watched = Watched(room, ownsRoom, timeline, listener, items)
         try {
             watched.handle = held(timeline, listener) { timeline.addListener(listener) }
-            held(timeline) { timeline.paginateBackwards(PAGE) }
         } catch (e: Throwable) {
             // The room is the caller's to close.
             Watched(room, false, timeline, listener, items).also { it.handle = watched.handle }.close()
@@ -585,20 +691,90 @@ class MatrixChat internal constructor(
         return watched
     }
 
+    /** One page of older messages, for the restart [seen]; a restart that came meanwhile leaves the timeline behind. */
+    private suspend fun page(w: Watched, seen: Int) {
+        w.told.tryReceive()
+        // Not withTimeout: its exception is a cancellation and would end the job that reads.
+        val start = withTimeoutOrNull(pageMs) { held(w.timeline) { w.timeline.paginateBackwards(PAGE) } } ?: throw IllegalStateException("no answer to a read of older messages")
+        // The page's messages come after its answer, and other news may come first: until the list was quiet for [settleMs].
+        withTimeoutOrNull(SETTLES * settleMs) { while (withTimeoutOrNull(settleMs) { w.told.receive() } != null) Unit }
+        synchronized(w.items) {
+            if (w.anew == seen) w.whole = start
+            if (w.isFull) w.done = seen
+        }
+    }
+
+    /**
+     * P406: after a gap (no signal for a while) the library drops a timeline's older messages from its list and sends
+     * only the newest; they come back only when asked for. Each timeline that is behind is read, one after the other, up
+     * to [PAGES] pages at a time: a page may hold only answers, which a room does not show. Never under [guard] and not in
+     * the main job: a read without an answer holds up neither a send nor the main job, and the other timelines only for
+     * [pageMs]. No timer here: one that failed, whose pages showed nothing, or that was restarted during its read or
+     * sooner than [retryMs] after it, is paused until [Watched.goOn]; the screen asks at the app's own recovery passes.
+     */
+    private suspend fun readBack() {
+        while (true) {
+            behind.receive()
+            // Chosen anew after every read: an opened conversation, which the person looks at, goes before the rooms.
+            while (true) {
+                val w = (threads.values + rooms.values).firstOrNull { it.isBehind && !it.paused } ?: break
+                if (w.readAt?.let { now() - it < retryMs() } == true) w.paused = true else read(w)
+                changed.trySend(Unit)
+            }
+        }
+    }
+
+    /** Up to [PAGES] pages; the library goes on from the oldest message it has, so the next read starts where this one stopped. */
+    private suspend fun read(w: Watched) {
+        val seen = w.anew
+        val answered = tried(::failed) {
+            var left = PAGES
+            while (left-- > 0 && w.anew == seen && !w.isFull) page(w, seen)
+            true
+        } == true
+        synchronized(w.items) {
+            if (answered && (w.whole || w.items.any { it != null })) w.done = seen
+            w.paused = w.isBehind && !(w.fresh && answered && w.anew != seen)
+            if (!w.fresh) w.readAt = now()
+            w.fresh = false
+        }
+    }
+
+    private fun now() = System.nanoTime() / 1_000_000
+
+    /** P406: a room or conversation was opened, or a recovery pass came: read further back unless enough is there. */
+    private fun readOn(w: Watched) {
+        synchronized(w.items) {
+            if (!w.isFull && !w.isBehind) w.anew++
+            w.goOn()
+        }
+        poke()
+        behind.trySend(Unit)
+    }
+
     private fun assemble(): List<Space> = structure.map { (space, children) ->
         space.copy(rooms = children.map { (id, name) ->
-            val shown = rooms[id]?.let { w -> synchronized(w.items) { w.items.filterNotNull() } }.orEmpty()
+            val line = rooms[id]
+            // Both under one lock: a list just emptied is never seen as read to its start.
+            val (shown, own) = line?.let { synchronized(it.items) { it.items.filterNotNull() to it.read } } ?: (emptyList<Shown>() to (if (id in unreadable) RoomRead.NOT_YET else RoomRead.READING))
             val conversations = shown.map { root ->
-                val full = threads[root.message.id]?.let { w -> synchronized(w.items) { w.items.filterNotNull().map { it.message } } }
-                val replies = full?.filter { it.id != root.message.id } ?: listOfNotNull(root.latest)
+                // While its own timeline is not read (P406) the latest reply the room knows stays; after that it alone counts.
+                val (full, known) = threads[root.message.id]?.let { w -> synchronized(w.items) { w.items.filterNotNull().map { it.message } to (w.read == RoomRead.WHOLE || w.read == RoomRead.PART) } } ?: (emptyList<Message>() to false)
+                val latest = root.latest?.takeIf { l -> (!known || full.isEmpty()) && full.none { it.id == l.id } }
+                val replies = (listOfNotNull(latest) + full).filter { it.id != root.message.id }
                 ChatThread(root.message.id, listOf(root.message) + replies)
             }
             // SF3: what the person typed and the library has not queued yet, as their own waiting (or not sent) messages.
             val unsent = ChatStore.unsent.entries.filter { it.value.roomId == id }.sortedBy { it.value.at }
             fun message(e: Map.Entry<String, ChatUnsent>) = Message(e.key, YOU, true, e.value.text, e.value.at, !e.value.failed, NOT_GONE_THROUGH.takeIf { e.value.failed }, e.key)
-            val withReplies = conversations.map { t -> t.copy(messages = t.messages + unsent.filter { it.value.threadId == t.id }.map(::message)) }
+            fun withUnsent(t: ChatThread) = t.copy(messages = t.messages + unsent.filter { it.value.threadId == t.id }.map(::message))
+            val withReplies = conversations.map(::withUnsent)
+            // P406: an opened conversation the list lost stays readable from its own timeline.
+            val opened = threads.filterValues { line != null && it.room === line.room }
+            val open = opened.filterKeys { t -> shown.none { it.message.id == t } }.map { (t, o) -> withUnsent(ChatThread(t, synchronized(o.items) { o.items.filterNotNull().map { it.message } })) }
+            val failed = opened.filterValues { it.read == RoomRead.NOT_YET }.keys.toSet()
             val started = unsent.filter { it.value.threadId == null }.map { ChatThread(it.key, listOf(message(it))) }
-            Room(id, name, kinds[id] ?: RoomKind.DEPARTMENT, member = true, mayPost = posts[id] == true, threads = withReplies + started)
+            Room(id, name, kinds[id] ?: RoomKind.DEPARTMENT, member = true, mayPost = posts[id] == true, threads = withReplies + started, read = own, open = open, gone = line?.gone?.toSet().orEmpty(), failed = failed)
         })
     }
 
@@ -701,12 +877,15 @@ class MatrixChat internal constructor(
 
     /** An opened conversation: its own timeline, kept until chat closes; never made after the take-down (S1). */
     private suspend fun openThread(threadId: String) {
+        (rooms[threadId] ?: threads[threadId])?.let { return readOn(it) } // P406: a room's ID, or opened before
+        if (threadId in unreadable) return poke()
         guard.withLock {
             if (down || threads.containsKey(threadId)) return
             val room = rooms.values.firstOrNull { w -> synchronized(w.items) { w.items.any { it?.message?.id == threadId } } }?.room ?: return
             tried(::failed) { threads[threadId] = timeline(room, ownsRoom = false, TimelineFocus.Thread(threadId)) }
         }
         poke()
+        behind.trySend(Unit)
     }
 
     /**
@@ -765,9 +944,16 @@ class MatrixChat internal constructor(
         down = true
         note(last = true) // P370: while the rooms still show what is not sent
         pushing?.cancelAndJoin() // before the client closes
+        readingBack?.cancelAndJoin() // before the timelines close
         // SF3: text not queued yet stays as "Not sent" for the next client (memory only; gone with the lock and every wipe).
         for (kept in ChatStore.unsent.values) kept.failed = true
         snapshot = emptyList()
+        syncHandle?.let { // before the sync stops: its last words are for nobody
+            it.cancel()
+            it.close()
+        }
+        syncHandle = null
+        running = false
         sync?.let { s ->
             tried({}) { withTimeoutOrNull(STOP_MS) { held(s) { s.stop() } } } // F2: never waits for ever
             s.close()
@@ -825,6 +1011,16 @@ class MatrixChat internal constructor(
         /** The longest the take-down waits for the sync to stop (it closes the store either way). */
         const val STOP_MS = 10_000L
         private val PAGE: UShort = 50u
+
+        /** P406: the most pages read back at a time; opening the room or conversation again reads on. */
+        const val PAGES = 4
+
+        /** P406: the longest one page read back may take; then it counts as failed and the next room has its turn. */
+        const val PAGE_MS = 60_000L
+
+        /** P406: the library answers a page before its messages reach the list: how long the list must be quiet, and how many times that at most. */
+        const val SETTLE_MS = 500L
+        const val SETTLES = 6
 
         private fun at(ms: ULong): LocalDateTime = LocalDateTime.ofInstant(Instant.ofEpochMilli(ms.toLong()), ZoneId.systemDefault())
 

@@ -101,7 +101,11 @@ class SessionsScreenTest {
     private val server = ServerSessions(reader, writer, Tracer())
 
     @Before
-    fun forget() = InboxIds.clear()
+    fun forget() {
+        InboxIds.clear()
+        // The network state another test left behind changes the words of a failed reading.
+        Recover.reset()
+    }
 
     @After
     fun letGo() {
@@ -236,6 +240,17 @@ class SessionsScreenTest {
         shown("were ended")
     }
 
+    /** The devices were ended, then the list was asked to wait: "Didn't work." would be taken for the ending. */
+    @Test
+    fun aListThatMustWaitNeverReadsAsAFailedEnding() {
+        show()
+        list = Reply.Answer(429)
+        tap("End other sessions")
+        shown("2 other sign-ins were ended.")
+        shown("Please try again later.")
+        absent("Didn't work.")
+    }
+
     @Test
     fun noConnectionOffersTryAgain_andAnEmptyListSaysSo() {
         list = Reply.NoConnection("timeout")
@@ -257,7 +272,8 @@ class SessionsScreenTest {
         shown("End other sessions with your fingerprint")
         list = Reply.Answer(500, message = "<b>Server words</b>")
         tap("Try again")
-        shown("The company system could not answer just now.")
+        shown("Didn't work.")
+        absent("The company system could not answer just now.")
         shown("End other sessions with your fingerprint")
         list = Reply.NoConnection("timeout")
         passNow()

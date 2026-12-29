@@ -2589,7 +2589,8 @@ contract fingerprint:
   that is no employee and has none of the app's roles), `not_available` (the feature is off).
 - `erpnext_drive_integrations.phone_app.api.cockpit_cards` (GET): the person's Cockpit cards, which are ERPNext's own
   Number Cards chosen per role by the admin. Answers `{cards: [{name, label, type, function, currency, money, color,
-  show_percentage_stats, call, args}], skipped: [{name, reason}]}`. The phone reads each figure by calling `call`
+  show_percentage_stats, call, args, opens, submittable, title_field, code_names}], skipped: [{name, reason}]}`; the last
+  four say what the card's list is (`cockpit.list_facts`). The phone reads each figure by calling `call`
   with `args`, as the person, so ERPNext's permissions decide what is counted. `call` is
   `frappe.desk.doctype.number_card.number_card.get_result`, or a Custom card's method only when the admin allowed it
   (otherwise the card is skipped with `custom_card`); an allowed method is a whitelisted GET method, never

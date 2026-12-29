@@ -84,7 +84,7 @@ private fun standInSupervisor(now: LocalDateTime): TodayFacts {
         // Walk R4: a supervisor has no Faces screen (P159), so no faces card; walk R12: Chat's number is the bar's.
         chatUnread = standInUnreadChats(now),
         // The vault card says the bar's Inbox number: the Inbox stand-in's own list.
-        toApprove = Waiting(standInWaiting(now)),
+        toApprove = Waiting(standInWaiting(now)), online = true,
     )
 }
 
@@ -108,24 +108,24 @@ private fun madeUp(day: Day, now: LocalDateTime): TodayFacts {
     val mail = standInUnreadMails(now)
     val manager = TodayFacts(
         attendance = checkedIn, toApprove = Waiting(8, oldestSince = now.minusHours(2)),
-        sites = SitesDay(notSent = 1, verified = 1, approved = 1), chatUnread = chat, mailUnread = mail,
+        sites = SitesDay(notSent = 1, verified = 1, approved = 1), chatUnread = chat, mailUnread = mail, online = true,
     )
     return when (day) {
         Day.SUPERVISOR -> supervisor
         Day.ENGINEER -> TodayFacts(
-            attendance = checkedIn, toVerify = Waiting(12, sites = 2, deadline = now.toLocalDate().atTime(23, 30), urgent = 12), sites = SitesDay(notSent = 1, sent = 1), chatUnread = chat, mailUnread = mail,
+            attendance = checkedIn, toVerify = Waiting(12, sites = 2, deadline = now.toLocalDate().atTime(23, 30), urgent = 12), sites = SitesDay(notSent = 1, sent = 1), chatUnread = chat, mailUnread = mail, online = true,
         )
         Day.PROJECT_MANAGER -> manager
-        Day.HR -> TodayFacts(attendance = checkedIn, toApprove = Waiting(3, oldestSince = now.minusHours(26)), facesMissing = 14, mailUnread = mail)
-        Day.ADMIN -> TodayFacts(attendance = checkedIn, sites = SitesDay(notSent = 2, sent = 1, verified = 1, approved = 3), mailUnread = mail)
-        Day.MANAGEMENT -> TodayFacts(toApprove = Waiting(5, oldestSince = now.minusHours(5)), sites = SitesDay(notSent = 2, sent = 1, verified = 1, approved = 3), chatUnread = chat, mailUnread = mail)
-        Day.STAFF -> TodayFacts(attendance = OwnAttendance(AttendanceState.NOT_IN, outsideSite = true), myRequest = MyRequest(RequestKind.LEAVE, RequestState.WAITING), chatUnread = chat)
-        Day.EVENING -> TodayFacts(attendance = OwnAttendance(AttendanceState.OUT, LocalTime.of(17, 32)), team = TeamDay(24, 24, TeamState.APPROVED))
-        Day.NEW_PERSON -> TodayFacts(setUp = false)
+        Day.HR -> TodayFacts(attendance = checkedIn, toApprove = Waiting(3, oldestSince = now.minusHours(26)), facesMissing = 14, mailUnread = mail, online = true)
+        Day.ADMIN -> TodayFacts(attendance = checkedIn, sites = SitesDay(notSent = 2, sent = 1, verified = 1, approved = 3), mailUnread = mail, online = true)
+        Day.MANAGEMENT -> TodayFacts(toApprove = Waiting(5, oldestSince = now.minusHours(5)), sites = SitesDay(notSent = 2, sent = 1, verified = 1, approved = 3), chatUnread = chat, mailUnread = mail, online = true)
+        Day.STAFF -> TodayFacts(attendance = OwnAttendance(AttendanceState.NOT_IN, outsideSite = true), myRequest = MyRequest(RequestKind.LEAVE, RequestState.WAITING), chatUnread = chat, online = true)
+        Day.EVENING -> TodayFacts(attendance = OwnAttendance(AttendanceState.OUT, LocalTime.of(17, 32)), team = TeamDay(24, 24, TeamState.APPROVED), online = true)
+        Day.NEW_PERSON -> TodayFacts(setUp = false, online = true)
         Day.HOLIDAY -> supervisor.copy(holiday = true, returned = 0, chatUnread = 0, toApprove = null)
         Day.OFFLINE -> supervisor.copy(online = false, waitingToSend = 3, asOf = now.minusMinutes(18), offlineHoursLeft = 3)
         Day.FAILED -> manager.copy(failed = listOf(Source.PURCHASES, Source.LEAVE))
-        Day.QUIET -> TodayFacts(attendance = null, clockOffMinutes = -12)
+        Day.QUIET -> TodayFacts(attendance = null, clockOffMinutes = -12, online = true)
     }
 }
 

@@ -44,7 +44,12 @@ package com.example.erp.core
  * | OB11 | a 429 (with or without a code)           | kept; the run stops; Retry-After holds the call (core `Spread` S6-S10)|
  * | OB4  | the answer: `in_progress`, a server      | kept (as tried); its document waits; asked again later                |
  * |      | failure, no answer after it left         |                                                                       |
- * | OB5  | no connection, or signed out / locked    | kept; the run stops; sent at the next chance                          |
+ * | OB5  | no connection, or locked                 | kept; the run stops; sent at the next chance                          |
+ * |      | not signed in (a 401, a redirect)        | kept; its document waits, untold, until the next run; after a second  |
+ * |      |                                          | document in the same run (all its passes) only one's own check-ins    |
+ * |      |                                          | and check-outs ([OWN_DAY], one day) and the online items (OB8,        |
+ * |      |                                          | minutes) still go, each document once; one never tried and past its   |
+ * |      |                                          | limit is still closed and told (I8), without a call                   |
  * | OB6  | a decision, or a save that is not QUEUE  | never kept: "Needs a connection." (a signed decision sent once: SD6)  |
  * | OB7  | a waiting own check-in                   | its `<signed>.<signature>` is the header `X-Unformat-Pending-Check-In`|
  * |      |                                          | (only text the header can carry)                                      |
@@ -143,8 +148,11 @@ data class Told(val id: String, val sentence: String, val ok: Boolean, val metho
 sealed interface Settled {
     data class Done(val told: Told) : Settled
 
-    /** Kept; its document waits ([stop]: nothing more can be sent this run; [soon]: asked again in this run). */
-    data class Keep(val stop: Boolean, val soon: Boolean = true) : Settled
+    /**
+     * Kept; its document waits ([stop]: nothing more can be sent this run; [soon]: asked again in this run; [signedOut]:
+     * its call was answered "not signed in": its document waits for the next run, and a second one ends most of the run, OB5).
+     */
+    data class Keep(val stop: Boolean, val soon: Boolean = true, val signedOut: Boolean = false) : Settled
 
     /**
      * The item goes untold (its own screen tells the outcome: the team's rows), or is kept again as [next] with a new
@@ -474,6 +482,9 @@ object Outbox {
         else -> null
     }
 
+    /** OB5: one call answered "not signed in" (a 401, a redirect to the sign-in page): not told and not asked again in this run. */
+    val NOT_SIGNED_IN = Settled.Keep(stop = false, soon = false, signedOut = true)
+
     /** OB2 to OB5: one send's result, with the refusal's [code]; a refusal in the words of the item's own screen. */
     fun settle(item: Pending, result: SaveResult, code: String?, partly: Boolean? = null): Settled = settleLate(item, result, code, partly)?.let { Settled.Done(it) } ?: when (result.outcome) {
         Outcome.SAVED, Outcome.STORED_DIFFERENTLY -> Settled.Done(Told(item.id, if (item.decision != null) decisionSent(item) else if (item.method == Attendance.SAVE_CAPTURE) draftWords(item) else "Sent: ${item.what}.", ok = true))
@@ -501,7 +512,8 @@ object Outbox {
         // Refused as not safe, or the app paused by the server (P216): every other item would be refused the same way, so
         // the pass stops there (one request per pass, not one per item).
         Outcome.SERVER_FAILED -> Settled.Keep(stop = result.unsafe || result.paused)
-        Outcome.NO_CONNECTION, Outcome.NOT_SIGNED_IN -> Settled.Keep(stop = true)
+        Outcome.NO_CONNECTION -> Settled.Keep(stop = true)
+        Outcome.NOT_SIGNED_IN -> NOT_SIGNED_IN
     }
 
     /**

@@ -135,6 +135,55 @@ class WaitCheckTest {
         assertEquals(next.token, SendBox.token(app)?.token)
     }
 
+    /** The token is matched when the refusal is acted on. */
+    @Test
+    fun aRefusalIsActedOnOnlyForTheTokenItIsAbout() {
+        for ((status, code) in listOf(401 to "send_token_invalid", 403 to "send_only")) {
+            assertTrue(SendBox.keepToken(app, SendToken("T".repeat(43), me, System.currentTimeMillis())))
+            var changed = false
+            reply = {
+                val fields = mapOf<String, String?>("code" to code)
+                Reply.Answer(status, fields = object : Map<String, String?> by fields {
+                    override fun get(key: String): String? {
+                        if (key == "code" && !changed) {
+                            changed = true
+                            SendSafe.wipe(app)
+                            assertTrue(SendSafe.ready(app))
+                            assertTrue(SendBox.keepToken(app, SendToken("N".repeat(43), "b@example.com", System.currentTimeMillis())))
+                            WaitCheck.follow(app, """["waiting"]""")
+                        }
+                        return fields[key]
+                    }
+                })
+            }
+            assertFalse(WaitCheck.runOnce(app))
+            assertTrue(code, changed)
+            assertEquals(code, "N".repeat(43), SendBox.token(app)?.token)
+            assertNotNull(code, app.getSystemService(JobScheduler::class.java).getPendingJob(WaitCheck.ID))
+        }
+    }
+
+    /** The key store does not answer at one of the looks at the token: later; the token and the planned check stay. */
+    @Test
+    fun aKeyStoreThatDoesNotAnswerIsAskedAgainLater() {
+        val chip = SendSafe.chip as PlayedChip
+        for (code in listOf("send_token_invalid", "send_only")) for (at in 1..3) {
+            WaitCheck.follow(app, """["waiting"]""")
+            reply = { Reply.Answer(403, fields = mapOf("code" to code)) }
+            var opened = 0
+            chip.onUnwrap = { chip.made = ++opened != at }
+            try {
+                assertTrue("$code, look $at", WaitCheck.runOnce(app))
+            } finally {
+                chip.onUnwrap = {}
+                chip.made = true
+            }
+            assertEquals("$code: ended at that look", at, opened)
+            assertNotNull("$code, look $at", SendBox.token(app))
+            assertNotNull("$code, look $at", app.getSystemService(JobScheduler::class.java).getPendingJob(WaitCheck.ID))
+        }
+    }
+
     @Test
     fun somethingNewWithoutAnAlert_ringsOnceWithTheCountAndOpensInbox() {
         assertFalse(WaitCheck.runOnce(app))
