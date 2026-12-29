@@ -37,7 +37,7 @@ NAME = 'tc-office-1'
 OPENSSL = shutil.which('openssl')
 # Planted where a careless sender would let them through: none may leave the PC.
 PRIVATE = ('hunter2-password', 'sk_live_secretkey', 'person@example.org', 'https://private.example.net/doc',
-           'Quarterly-Salaries.xlsx', 'Payroll of December', 'Anita Sharma', '192.168.10.25')
+           'Quarterly-Salaries.xlsx', 'Payroll of December', 'Jane Example', '192.0.2.25')
 
 
 def load(name, path):
