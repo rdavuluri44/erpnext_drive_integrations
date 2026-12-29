@@ -1,7 +1,8 @@
 """The Desk's box "Shortcuts": portal/shortcuts.json is the one list of the keys, by application (owner, 28 December 2026).
 
 A line: `keys` the combinations as a person reads them (more than one: either of them), `does` the text, `on` where it works (`windows`, `thin`, `browser`: a plain browser on a
-computer), `code` the names the source uses for it, `needs` a word of the client's list `can` without which it is not shown.
+computer), `code` the names the source uses for it, `needs` for a client of `on` a word of its list `can` without which the line is not shown there: `{"thin": "keys-1229"}`. A
+client that `needs` does not name shows the line always.
 `unlisted`: keys the code handles and no line shows, each with its reason. tests/test_desk_shortcuts.py fails for a key in neither.
 """
 import json

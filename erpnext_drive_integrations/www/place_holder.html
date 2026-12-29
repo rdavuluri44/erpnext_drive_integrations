@@ -466,7 +466,7 @@ for(const a of all)if(a!==erp)line(f,a.title||a.name,a.version);for(const n of M
 catch(_){f.replaceChildren();line(f,'The versions could not be read.','');}});
 /* P198-SHORTCUTS-BEGIN */
 /* Shortcuts: portal/shortcuts.json, the one list of the keys; only those that work on this computer. */
-const shortcutsHere=(apps,host,can)=>(Array.isArray(apps)?apps:[]).map(a=>({name:a.name,keys:a.keys.filter(k=>k.on.includes(host)&&(!k.needs||can(k.needs)))})).filter(a=>a.keys.length);
+const shortcutsHere=(apps,host,can)=>(Array.isArray(apps)?apps:[]).map(a=>({name:a.name,keys:a.keys.filter(k=>k.on.includes(host)&&(!k.needs?.[host]||can(k.needs[host])))})).filter(a=>a.keys.length);
 /* P198-SHORTCUTS-END */
 $('ph-shortcuts-open').addEventListener('click',()=>{closePops();let all=[];try{all=JSON.parse($('ph-shortcut-data').textContent);}catch(_){}const el=(tag,text)=>{const n=document.createElement(tag);if(text)n.textContent=text;return n;};
 $('ph-shortcut-list').replaceChildren(...shortcutsHere(all,window.desktopClient?'windows':thinClient?'thin':'browser',hostCan).map(a=>{const s=el('section');s.append(el('h3',a.name),...a.keys.map(k=>{const p=el('p'),caps=el('span');for(const c of k.keys)caps.append(el('kbd',c));p.append(el('span',k.does),caps);return p;}));return s;}));$('ph-shortcuts').showModal();});

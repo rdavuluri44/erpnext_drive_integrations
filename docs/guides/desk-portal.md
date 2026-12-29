@@ -703,6 +703,8 @@ so both windows show the same.
   whichever the Desk runs in; in an ordinary browser nothing. No Close button: a click anywhere or Escape closes it.
 - **Shortcuts** lists the keys by application, only those that work on this computer. **One list:** `portal/shortcuts.json` (its form: `portal/shortcuts.py`). A key is added there with the code that
   handles it: `tests/test_desk_shortcuts.py` reads the sources it names and fails for a key in neither part of the list. Not read by it: ONLYOFFICE's own keys and those of Mail, Chat and Drive.
+  `needs` holds a word for one client: Find, Print, larger, smaller and usual size show on a thin client only when it names `keys-1229` (an older stick does not do them), on Windows always (owner, 29 December 2026).
+  "Print" stands under "Desk", because websites in the Browser do not print. Every line of the Windows client is pressed in its own checks (`app_keys` and others in `integrations/desktop-client/app/tests/e2e/check.py`)
 
 | Rule | Who decided, why |
 | --- | --- |
@@ -715,7 +717,7 @@ so both windows show the same.
 
 **Code:** `www/place_holder.html`: `deskKeys.press`, `up`, `host` (the Windows client's words) and `thin` (the thin client's), `takeKeys`, `holdOn`, `stepSwitch`, `stepTabs`, `lay`, `shortcutsHere`.
 **Tests:** `tests/test_desk_popups.py`, `test_desk_over_web.py`, `test_desk_shortcuts.py`. **Setting it up:** nothing. The server's Desk page goes out before the two programs; each new part shows
-only when the program names it (`over-web`, `put-away`, `keys-1228`, `over-1228`).
+only when the program names it (`over-web`, `put-away`, `keys-1228`, `over-1228`, `keys-1229`).
 
 **The small window on a thin client.** The Desk asks with `{type:'thinclient-over-ask', id, on:true, box}` (the box in the page's pixels) and opens one empty window only after
 `{type:'thinclient-over', id, ok:true}`; no answer within 2.5 seconds or another one, no window, or one without the keyboard a second later: the Browser goes away meanwhile. All of it is decided about 3.75 seconds after

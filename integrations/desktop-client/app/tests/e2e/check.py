@@ -339,6 +339,53 @@ def keys(wc):
     desk("document.getElementById('box').remove(); 0")
 
 
+# The combinations of the box "Shortcuts" (erpnext_drive_integrations/portal/shortcuts.json) that belong to a page, and those waiting for the owner's yes:
+# as the box writes them -> (pressed here, what the page hears). tests/test_desk_shortcuts.py fails for a line that is neither here nor below.
+APP_KEYS = {
+    "Alt + ;": ("alt+semicolon", "alt+;"), "Ctrl + D": ("ctrl+d", "ctrl+d"), "Alt + Page Up": ("alt+pageup", "alt+pageup"), "Alt + Page Down": ("alt+pagedown", "alt+pagedown"), "Alt + Down": ("alt+down", "alt+arrowdown"),
+    "/": ("slash", "/"), "C": ("c", "c"), "R": ("r", "r"), "A": ("a", "a"), "Delete": ("delete", "delete"), "Ctrl + Enter": ("ctrl+enter", "ctrl+enter"), "Ctrl + K": ("ctrl+k", "ctrl+k"), "Alt + Up": ("alt+up", "alt+arrowup"),
+    "Ctrl + Shift + U": ("ctrl+shift+u", "ctrl+shift+u"), "Up": ("up", "arrowup"), "M": ("m", "m"), "Ctrl + A": ("ctrl+a", "ctrl+a"), "Ctrl + C": ("ctrl+c", "ctrl+c"), "Ctrl + X": ("ctrl+x", "ctrl+x"), "Ctrl + V": ("ctrl+v", "ctrl+v"), "Space": ("space", " ")}
+# The others of the box, and the check that presses them.
+KEYS_ELSEWHERE = {"Ctrl + `": "keys", "Ctrl + Tab": "keys", "Shift with either": "keys", "Alt + Space": "keys", "Alt + `": "keys", "Arrows, then Enter (Ctrl held)": "popups", "Esc": "esc_twice", "Esc twice": "esc_twice",
+                  "Ctrl + F": "find_and_zoom", "Ctrl + plus": "find_and_zoom", "Ctrl + minus": "find_and_zoom", "Ctrl + 0": "find_and_zoom", "Ctrl + P": "printing"}
+
+
+def app_keys(wc):
+    """The keys of Mail, Chat, Drive and the editor come to their page: each once, and to nobody else. What the page then does is the application's own."""
+    top = strip(wc)
+    bare = lambda all_: [k for k in all_ if not k.startswith("up ") and k.split("+")[-1] not in ("control", "alt", "shift")]
+    # Windows' window for choosing a file (Chat) comes only from the application itself.
+    ours = lambda: len(win.windows(wc.process.pid))
+    sites.run("frame", "document.body.insertAdjacentHTML('beforeend', '<p id=line style=\"position:fixed;left:20px;top:100px\">some words</p><textarea id=field style=\"position:fixed;left:200px;top:100px;width:150px;height:60px\"></textarea>'); 0")
+    win.click(150, top + 370)
+    before = loads()
+    for name, (combo, hears) in APP_KEYS.items():
+        desk("got.length = 0; keys.length = 0; 0")
+        sites.run("frame", "keys.length = 0; 0")
+        win.press(combo)
+        got = until(lambda: bare(sites.run("frame", "keys")), 3)
+        time.sleep(0.2)
+        got = bare(sites.run("frame", "keys")), bare(desk("keys")), words()
+        check(f"{name} comes to the application, once, and to nobody else", got == ([hears], [], []) and loads() == before and ours() == 1, (got, ours()))
+    # A page that takes a key only while nobody types: a field gets the letters as text. Copy, cut and paste are the field's, and with words selected the engine's.
+    value = lambda: sites.run("frame", "document.getElementById('field').value")
+    win.click(290, top + 325)
+    for key in ("c", "r", "a", "slash", "space", "m"):
+        win.press(key)
+    check("somebody types: the letters are text", until(lambda: value() == "cra/ m", 3), value())
+    for combo, then in (("ctrl+a", "cra/ m"), ("ctrl+x", ""), ("ctrl+v", "cra/ m"), ("ctrl+v", "cra/ mcra/ m")):
+        win.press(combo)
+        check(f"in a field {combo} does what it does everywhere", until(lambda: value() == then, 3), value())
+    sites.run("frame", "document.getElementById('field').blur(); getSelection().selectAllChildren(document.getElementById('line')); 0")
+    win.press("ctrl+c")
+    time.sleep(0.3)
+    check("words that are selected stay selected for the page to see", sites.run("frame", "getSelection().type") == "Range")
+    sites.run("frame", "document.getElementById('field').value = ''; document.getElementById('field').focus(); 0")
+    win.press("ctrl+v")
+    check("and are copied", until(lambda: value() == "some words", 3), value())
+    sites.run("frame", "for (const id of ['line', 'field']) document.getElementById(id).remove(); getSelection().removeAllRanges(); 0")
+
+
 def held_keys(wc):
     """What is typed right after a key of the Desk's, before the Desk's own part has the keyboard, reaches no page."""
     top = strip(wc)
@@ -1343,6 +1390,10 @@ def find_and_zoom(wc):
     check("Ctrl and + makes it larger", until(lambda: desk("innerWidth") < before, 5), (before, desk("innerWidth")))
     win.press("ctrl+0")
     check("Ctrl and 0 as it was", until(lambda: desk("innerWidth") == before, 5), (before, desk("innerWidth")))
+    win.press("ctrl+minus")
+    check("Ctrl and - makes it smaller", until(lambda: desk("innerWidth") > before, 5), (before, desk("innerWidth")))
+    win.press("ctrl+0")
+    check("Ctrl and 0 once more", until(lambda: desk("innerWidth") == before, 5), (before, desk("innerWidth")))
     desk("document.getElementById('words').remove(); 0")
 
 
@@ -1665,6 +1716,10 @@ def outside(wc):
         win.press(combo)
         time.sleep(1.5)
         check(f"{combo}: no window of Windows'", not windows() and len(win.windows(wc.process.pid)) == 1, [win.text_of(h) for h in windows()])
+    # Windows' print window can take its time to come, and is not of our own process: so this one waits for it.
+    bank_js("keys.length = 0; 0")
+    win.press("ctrl+p")
+    check("Ctrl+P over a website: the page has the key, and nothing is printed", until(lambda: "ctrl+p" in bank_js("keys"), 3) and not until(print_window, 12) and main.run("it.window.isEnabled()") is True, (bank_js("keys"), [win.text_of(h) for h in print_window()]))
     bank_js("print(); 0")
     check("nor by the page's own print", not windows())
     prints = {"execCommand": "document.execCommand('print')", "execCommand, another spelling": "document.execCommand({toString: () => 'PRINT'})",
@@ -3517,7 +3572,7 @@ def sign_in_again(wc):
         check(f"sign in again, {seconds} s: the person is in the Desk again", main.run(SETTLED) is True, log()[at:])
 
 
-PARTS = {"window": (bridge, keys, held_keys, find_and_zoom, sites_rule, elsewhere, sign_in_failed, print_closes, printing, away_and_back, update_ready, outside_link, quit_it),
+PARTS = {"window": (bridge, keys, app_keys, held_keys, find_and_zoom, sites_rule, elsewhere, sign_in_failed, print_closes, printing, away_and_back, update_ready, outside_link, quit_it),
          "links": (esc_twice, one_window, ends_in_print), "files": (files, pdf, files_and_sign_out, node_ends, support, support_leaves, lock_windows, leaves_nothing, wipe_unfinished), "web": (outside, typed_address, name_over, popups, colours, real_desk), "shield": (shield,), "rights": (full_rights, full_rights_end, sign_in_again, passkey_in_a_space), "calls": (calls, sign_outs, processes), "paused": (), "fix": (), "wait": (), "node": ()}
 parts = sys.argv[5:] or list(PARTS)
 work.mkdir(parents=True, exist_ok=True)

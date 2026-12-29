@@ -18363,3 +18363,18 @@ AI-assisted by Claude Code.
 - **Where:** guide `docs/guides/desktop-client.md`, section 5 ("What the log holds"); code `integrations/desktop-client/app/src/win.js`
   (`settings`, `thisSystem`) and `src/main.js`; tests `integrations/desktop-client/app/tests/unit/node.test.js`, `tests/e2e/check.py`
   (`this_system`), `tests/e2e/package.ps1` (`System`). No setting and no manual step. AI-assisted by Claude Code.
+
+### All keys in the box "Shortcuts" on the thin client too (P198, owner 29 December 2026)
+
+- **Find, Print, larger, smaller and usual size stand in the box on both clients** (owner: "i didn't see all the keyboard shortcuts in the
+  user menu. can you fix that? and apply the fix in wc too"). On a thin client only when it names `keys-1229` in its list `can`: an older
+  stick does not do these keys, and the box shows no key that does nothing. On Windows as before, without the word.
+- **`needs` in the list holds a word for one client** (`{"thin": "keys-1229"}`, `{"windows": "put-away"}`); before, one word stood for all.
+  Alternative: a second line for the thin client (the same text twice, and two places to change).
+- **"Print" stands under "Desk"**, no longer under "Apps and Browser": websites in the Browser do not print on either client (owner, 26 December
+  2026). A check presses Ctrl+P over a website and waits for a print window that must not come.
+- **Not changed:** "Esc twice" on Windows only; the calculator's keys on the thin client only.
+- **Every line that the Windows client shows is pressed in its checks**; a line without one fails a test.
+- **Where:** guide `docs/guides/desk-portal.md` ("Shortcuts"); code `erpnext_drive_integrations/portal/shortcuts.json`, `shortcuts.py`,
+  `www/place_holder.html` (`shortcutsHere`); tests `tests/test_desk_shortcuts.py`,
+  `integrations/desktop-client/app/tests/e2e/check.py` (`app_keys`, `find_and_zoom`, `outside`). No manual step. AI-assisted by Claude Code.

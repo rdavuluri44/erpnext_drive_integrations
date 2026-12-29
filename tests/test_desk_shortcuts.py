@@ -7,6 +7,7 @@
 
 Written with AI assistance.
 """
+import ast
 import importlib.util
 import json
 import re
@@ -26,7 +27,7 @@ SOURCES = {'erpnext_drive_integrations/www/place_holder.html': ('desk', ('Desk',
            'erpnext_drive_integrations/public/admin_console/core.js': ('admin', ('Admin pages',))}
 # The thin client's, read as soon as they are in the tree.
 THIN = 'integrations/thinclient/rootfs/usr/share/thinclient/'
-THIN_SOURCES = {THIN + name: ('thin', ('Desk',)) for name in (
+THIN_SOURCES = {THIN + name: ('thin', ('Desk', 'Apps and Browser')) for name in (
     'web-extension/keys.js', 'web-extension/files.js', 'web-extension/blocked.js', 'consent-extension/ctrl-words.js', 'consent-extension/no-reload.js',
     'pages/lock.html', 'sway/config')}
 # A key's name as a browser tells it; other texts the sources compare with (an error's code, a sign of the calculator) are none.
@@ -140,8 +141,20 @@ class Listed(unittest.TestCase):
                 self.assertLessEqual(set(line), {'keys', 'does', 'on', 'code', 'needs'})
                 self.assertTrue(line['keys'] and line['does'] and line['code'] and line['on'])
                 self.assertLessEqual(set(line['on']), {'windows', 'thin', 'browser'})
+                self.assertLessEqual(set(line.get('needs', {})), set(line['on']) - {'browser'}, 'a word for a client that shows the line')
+                self.assertTrue(all(isinstance(word, str) and word for word in line.get('needs', {}).values()))
         self.assertTrue(all(u['code'] and u['why'] and u['in'] and set(u['in']) <= {own[0] for own in {**SOURCES, **THIN_SOURCES}.values()} for u in LIST['unlisted']))
         self.assertLessEqual({part for own in SOURCES.values() for part in own[1]}, {app['name'] for app in LIST['apps']})
+
+    def test_every_line_of_the_windows_client_is_pressed_in_its_checks(self):
+        source = (ROOT / 'integrations/desktop-client/app/tests/e2e/check.py').read_text(encoding='utf-8')
+        tree = ast.parse(source)
+        tables = {node.targets[0].id: ast.literal_eval(node.value) for node in tree.body if isinstance(node, ast.Assign) and getattr(node.targets[0], 'id', '') in ('APP_KEYS', 'KEYS_ELSEWHERE')}
+        parts = next(ast.get_source_segment(source, node) for node in tree.body if isinstance(node, ast.Assign) and getattr(node.targets[0], 'id', '') == 'PARTS')
+        listed_here = {key for app in LIST['apps'] for line in app['keys'] if 'windows' in line['on'] for key in line['keys']}
+        self.assertEqual(sorted(listed_here - set(tables['APP_KEYS']) - set(tables['KEYS_ELSEWHERE'])), [])
+        for name in {'app_keys', *tables['KEYS_ELSEWHERE'].values()}:
+            self.assertRegex(parts, r'\b%s\b' % name, 'a check that runs')
 
     def test_the_page_gets_no_names_of_the_source_and_opens_without_the_list(self):
         module = for_desk()
@@ -186,9 +199,19 @@ class InABrowser(shared.Browser):
         self.assertIn('Minimise', texts)
         self.assertEqual(new.locator('#ph-shortcut-list p', has_text='larger').locator('kbd').all_inner_texts(), ['Ctrl + plus', 'Ctrl + minus'])
         self.assertNotIn('Minimise', shown(self.desk())[1], 'the client in use cannot')
+        engine = {'Find on the page', 'Print', 'Make the page larger or smaller', 'Go back to the usual size'}
+        self.assertLessEqual(engine, set(texts), 'on Windows without the word')
         heads, texts = shown(self.thin())
         self.assertEqual(heads, ['Desk', 'Spreadsheets', 'Calculator', 'Admin pages'])
         self.assertNotIn('Minimise', texts)
+        self.assertEqual(engine & set(texts), set(), 'an older thin client does not do them')
+        newer = self.thin()
+        newer.evaluate("window.thinclientInfo.can.push('keys-1229','put-away')")
+        heads, texts = shown(newer)
+        self.assertEqual(heads, ['Desk', 'Apps and Browser', 'Spreadsheets', 'Calculator', 'Admin pages'])
+        self.assertLessEqual(engine, set(texts))
+        self.assertNotIn('Minimise', texts, 'never on a thin client')
+        self.assertIn('Print', newer.locator('#ph-shortcut-list section').first.locator('p>span:first-child').all_inner_texts(), 'websites do not print')
         self.assertEqual(shown(self.desk(client=False)), (['Desk', 'Spreadsheets', 'Admin pages'], ['Close a menu or box'] + [
             k['does'] for a in LIST['apps'] if a['name'] in ('Spreadsheets', 'Admin pages') for k in a['keys']]))
 

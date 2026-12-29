@@ -6,13 +6,13 @@
   {"keys": ["Arrows, then Enter (Ctrl held)"], "does": "Choose in the box and open", "on": ["windows", "thin"], "code": ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Enter", "Control"]},
   {"keys": ["Alt + Space"], "does": "Open the command box", "on": ["windows", "thin"], "code": ["commands", "Space", " "]},
   {"keys": ["Alt + `"], "does": "Go to the home page", "on": ["windows", "thin"], "code": ["home", "Backquote"]},
+  {"keys": ["Ctrl + P"], "does": "Print", "on": ["windows", "thin"], "code": ["P"], "needs": {"thin": "keys-1229"}},
   {"keys": ["Esc"], "does": "Close a menu or box", "on": ["windows", "thin", "browser"], "code": ["Escape"]},
-  {"keys": ["Esc twice"], "does": "Minimise", "on": ["windows"], "code": ["escaped"], "needs": "put-away"}]},
+  {"keys": ["Esc twice"], "does": "Minimise", "on": ["windows"], "code": ["escaped"], "needs": {"windows": "put-away"}}]},
  {"name": "Apps and Browser", "keys": [
-  {"keys": ["Ctrl + F"], "does": "Find on the page", "on": ["windows"], "code": ["F"]},
-  {"keys": ["Ctrl + P"], "does": "Print", "on": ["windows"], "code": ["P"]},
-  {"keys": ["Ctrl + plus", "Ctrl + minus"], "does": "Make the page larger or smaller", "on": ["windows"], "code": ["+", "=", "-", "_"]},
-  {"keys": ["Ctrl + 0"], "does": "Go back to the usual size", "on": ["windows"], "code": ["0"]}]},
+  {"keys": ["Ctrl + F"], "does": "Find on the page", "on": ["windows", "thin"], "code": ["F"], "needs": {"thin": "keys-1229"}},
+  {"keys": ["Ctrl + plus", "Ctrl + minus"], "does": "Make the page larger or smaller", "on": ["windows", "thin"], "code": ["+", "=", "-", "_"], "needs": {"thin": "keys-1229"}},
+  {"keys": ["Ctrl + 0"], "does": "Go back to the usual size", "on": ["windows", "thin"], "code": ["0"], "needs": {"thin": "keys-1229"}}]},
  {"name": "Spreadsheets", "keys": [
   {"keys": ["Alt + ;"], "does": "Select only the visible cells", "on": ["windows", "thin", "browser"], "code": ["Semicolon", ";"]},
   {"keys": ["Ctrl + D"], "does": "Fill down, in a filtered sheet only the visible rows", "on": ["windows", "thin", "browser"], "code": ["KeyD", "D", "d"]},
