@@ -1038,6 +1038,8 @@ class WhereItIsChecked(unittest.TestCase):
         # Needs 8, 9, 10 on #225: the admin's people, settings and site setup changes from the key phone
         'custom_hr/admin_phone.py': {'set_role': 'approve', 'set_enabled': 'approve', 'change_setting': 'approve',
                                      'site_change': 'approve'},
+        # P416: HR enters a day without attendance; on the computer it is a submit
+        'custom_hr/attendance_closing.py': {'enter': 'approve'},
         # P398: the owner and the administrators
         'custom_hr/ownership.py': {'name_owner': 'approve'},
         'custom_hr/administrators.py': {'leave': 'approve', 'pause': 'approve'},
@@ -1052,7 +1054,7 @@ class WhereItIsChecked(unittest.TestCase):
     # The whitelisted decisions that reach a guarded function above (the phone app's calls), by name.
     DELEGATES = {('custom_hr/api.py', n) for n in (
         'verify', 'review', 'hr_confirm', 'review_many', 'attendance_exception_review',
-        'attendance_exception_record_day', 'attendance_day_cancel', 'team_request_decide',
+        'attendance_exception_record_day', 'attendance_day_cancel', 'attendance_closing_enter', 'team_request_decide',
         'face_registration_decide', 'face_queue_resolve', 'face_queue_reject', 'presence_incident_decide',
         # needs 8, 9, 10 on #225 (admin_phone; save_site and create_shifts only on the key phone's path)
         'admin_role_set', 'admin_user_enable', 'admin_setting_set', 'save_site', 'create_shifts',
@@ -1526,6 +1528,19 @@ class SignedDecisions(Site):
         presence.guard('approve')  # one check per request: the same signature covers every action in it
         self.app_request(header=value)
         self.refused('signature_used', presence.guard, 'verify')
+
+    def test_a_changed_status_or_reason_of_a_missing_day_is_refused_P416(self):
+        method = 'erpnext_drive_integrations.custom_hr.api.attendance_closing_enter'
+        sent = dict(name='FMA-1', status='Absent', reason='Asked the supervisor', revision='1', leave_type='', request_id='r' * 20)
+        body = json.dumps(sent).encode()
+        for change in ({'status': 'Present'}, {'reason': 'Somebody said so'}, {'name': 'FMA-2'}, {'leave_type': 'Casual'}):
+            self.app_request(body=json.dumps(dict(sent, **change)).encode(), path='/api/method/' + method,
+                             header=self.header(body=body, method=method))
+            self.refused('signature_mismatch', presence.guard, 'approve')
+        self.app_request(body=body, path='/api/method/' + method)
+        self.refused('signature_needed', presence.guard, 'approve')
+        self.app_request(body=body, path='/api/method/' + method, header=self.header(body=body, method=method))
+        presence.guard('approve')
 
     def test_a_strict_signature_counts_once_even_with_a_kept_answer_P241(self):
         # pn_join: its answer (a join key) is never kept, so a kept App Request under the same ID never lets it repeat.

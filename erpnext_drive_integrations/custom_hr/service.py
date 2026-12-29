@@ -625,6 +625,8 @@ def submit_entry(name, actor=None):
     doc.verification_required = 0 if other_team else domain.verification_needed(check_on, engineer_capture,
                                                                                 bool(doc.verification_required or verifier))
     doc.submitted_at = now_datetime()
+    from erpnext_drive_integrations.custom_hr import attendance_closing
+    if attendance_closing.late(doc):return {'name': doc.name, 'state': doc.state}  # P416: HR has entered this day; kept as a late mark
     doc.verified_by = doc.verified_at = doc.verification_method = None
     if engineer_capture:
         mark_verified(doc, user, 'Engineer capture')
@@ -862,6 +864,8 @@ def self_capture(data):
     if not missing and not data.get('offline') and not proof.get('cue_offline') and not proof.get('own_face_problem'):
         drawn_zones('Drawn zone not confirmed by the check-in',
                     lambda zones:zones.confirm_by_check_in(site.name,user,lat,lon,accuracy,doc.name))
+    from erpnext_drive_integrations.custom_hr import attendance_closing
+    if attendance_closing.late(doc):return self_answer(doc)  # P416: HR has entered this day; kept as a late mark
     if hr_needed:
         notify_hr_confirmers(doc,user)
     elif not approve_without_review(doc,own_site_approver):
@@ -939,6 +943,8 @@ def wfh_check_in(data,user,employee,worker,site,details,request_id,at,leave,phot
     mark_offline(doc,data);save(doc)
     from frappe.utils.file_manager import save_file
     doc.photo=save_file(f'field-{doc.name}-1.jpg',photo,'Field Attendance Entry',doc.name,is_private=1).file_url;save(doc)
+    from erpnext_drive_integrations.custom_hr import attendance_closing
+    if attendance_closing.late(doc):return self_answer(doc)  # P416: HR has entered this day; kept as a late mark
     own_site_approver=has_membership(site.name,user,'Approver',APPROVER)
     if not approve_without_review(doc,own_site_approver):
         notify_approvers(doc,user,'Work-from-home check-in ready for review')

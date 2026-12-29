@@ -50,6 +50,10 @@
   "face_approve_on_phone",
   "exception_record_day_on_phone",
   "hr_attendance_on_phone",
+  "attendance_closing",
+  "attendance_closing_hours",
+  "attendance_closing_head_hour",
+  "attendance_closing_on_phone",
   "leave_allocation_second_approver_days",
   "hr_link_trusted_users",
   "hr_link_stamp_since",
@@ -473,6 +477,37 @@
    "default": "no",
    "permlevel": 1,
    "description": "Default no; allowed yes or no. Owner only. While no, the server refuses both and the app offers neither; HR marks days in its Attendance screen.",
+   "options": "yes\nno"
+  },
+  {
+   "fieldname": "attendance_closing",
+   "label": "List the people without attendance every day",
+   "fieldtype": "Select",
+   "default": "yes",
+   "description": "Default yes; allowed yes or no. After a site's last shift; no: nothing new is listed and nobody is told, the lists there stay.",
+   "options": "yes\nno"
+  },
+  {
+   "fieldname": "attendance_closing_hours",
+   "label": "Hours after a site's last shift ends until its list is made",
+   "fieldtype": "Int",
+   "default": "2",
+   "description": "Default 2; allowed 0 to 12. A site without a shift: after midnight."
+  },
+  {
+   "fieldname": "attendance_closing_head_hour",
+   "label": "Hour of the next day at which the HR Head is told what is still open",
+   "fieldtype": "Int",
+   "default": "20",
+   "description": "Default 20; allowed 12 to 23. 20: at 20:00; also for a mark that arrived after HR entered the day."
+  },
+  {
+   "fieldname": "attendance_closing_on_phone",
+   "permlevel": 1,
+   "label": "HR may enter a missing day on the key phone",
+   "fieldtype": "Select",
+   "default": "no",
+   "description": "Default no; allowed yes or no. Owner only. While no, HR enters it on the computer and the phone shows the list only.",
    "options": "yes\nno"
   },
   {

@@ -152,6 +152,16 @@ SETTINGS = (
     # Late saves (owner, 6 December 2026, OUT-1 item 3; late_save.py): a write kept on the phone without signal.
     Setting('late_save_max_days', 7, 'number', 'Days a save kept on the phone without signal may be sent later',
             'the server refuses an older one; decisions are never saved late', 1, 30),
+    # P416 (owner, 29 December 2026): the daily attendance closing (attendance_closing.py). Whether HR enters a day on the
+    # phone is the owner's (HR records a day in the Attendance screen: 1 and 14 December 2026).
+    Setting('attendance_closing', 'yes', 'yes_no', 'List the people without attendance every day',
+            "after a site's last shift; no: nothing new is listed and nobody is told, the lists there stay", phone=False),
+    Setting('attendance_closing_hours', 2, 'number', "Hours after a site's last shift ends until its list is made",
+            'a site without a shift: after midnight', 0, 12, phone=False),
+    Setting('attendance_closing_head_hour', 20, 'number', 'Hour of the next day at which the HR Head is told what is still open',
+            '20: at 20:00; also for a mark that arrived after HR entered the day', 12, 23, phone=False),
+    Setting('attendance_closing_on_phone', 'no', 'yes_no', 'HR may enter a missing day on the key phone',
+            'while no, HR enters it on the computer and the phone shows the list only', phone=False, owner_only=True),
     # MDD-3, MDD-3b (10 December 2026): while this is no, a face capture can only be rejected (approve_off).
     Setting('face_approve_on_phone', 'no', 'yes_no', 'The project manager may approve a face capture on the key phone',
             'while no, a face capture can only be rejected (approvals happen only on the key phone): the server '

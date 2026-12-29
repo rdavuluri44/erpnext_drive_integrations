@@ -24,13 +24,13 @@ doc_events = {
     "Department": {"on_update": "erpnext_drive_integrations.custom_hr.approver_role.changed", "on_trash": "erpnext_drive_integrations.custom_hr.approver_role.changed"},
     "File": {"validate": "erpnext_drive_integrations.custom_hr.guards.protect_file", "on_trash": "erpnext_drive_integrations.custom_hr.guards.protect_file"},
     "Employee Checkin": {"validate": "erpnext_drive_integrations.custom_hr.guards.block_frappe_hr_checkin"},
-    "Attendance": {"before_validate": "erpnext_drive_integrations.custom_hr.guards.before_validate_attendance", "before_cancel": "erpnext_drive_integrations.custom_hr.guards.before_cancel_attendance", "validate": "erpnext_drive_integrations.custom_hr.guards.validate_attendance", "before_submit": "erpnext_drive_integrations.custom_hr.guards.before_submit_attendance", "on_submit": "erpnext_drive_integrations.custom_hr.guards.before_submit_attendance", "before_change": "erpnext_drive_integrations.custom_hr.guards.before_change_attendance"},
+    "Attendance": {"before_validate": "erpnext_drive_integrations.custom_hr.guards.before_validate_attendance", "before_cancel": "erpnext_drive_integrations.custom_hr.guards.before_cancel_attendance", "validate": "erpnext_drive_integrations.custom_hr.guards.validate_attendance", "before_submit": "erpnext_drive_integrations.custom_hr.guards.before_submit_attendance", "on_submit": ["erpnext_drive_integrations.custom_hr.guards.before_submit_attendance", "erpnext_drive_integrations.custom_hr.attendance_closing.day_changed"], "on_cancel": "erpnext_drive_integrations.custom_hr.attendance_closing.day_changed", "before_change": "erpnext_drive_integrations.custom_hr.guards.before_change_attendance"},
     # P174: work from home is asked and decided with Frappe HR's leave application; never for a supervisor; a
     # supervisor's work on a day of approved leave is flagged and the project manager told.
     "Leave Allocation": {"before_insert": ["erpnext_drive_integrations.custom_hr.hr_writes.carry_second_mark", "erpnext_drive_integrations.custom_hr.hr_writes.assignment_links"], "validate": ["erpnext_drive_integrations.custom_hr.hr_writes.keep_second_mark", "erpnext_drive_integrations.custom_hr.hr_writes.assignment_links"], "before_submit": "erpnext_drive_integrations.custom_hr.hr_writes.second_approver_only", "on_submit": "erpnext_drive_integrations.custom_hr.hr_writes.submitted"},
     "Leave Policy Assignment": {"validate": "erpnext_drive_integrations.custom_hr.hr_writes.assignment_draft", "before_submit": "erpnext_drive_integrations.custom_hr.hr_writes.assignment_rule", "on_submit": "erpnext_drive_integrations.custom_hr.hr_writes.assignment_done"},
     "Leave Ledger Entry": {"before_insert": "erpnext_drive_integrations.custom_hr.hr_writes.ledger_rule", "after_insert": "erpnext_drive_integrations.custom_hr.hr_writes.refresh_pending"},
-    "Leave Application": {"validate": ["erpnext_drive_integrations.custom_hr.work_from_home.validate_leave", "erpnext_drive_integrations.custom_hr.hr_writes.maker_never_approves", "erpnext_drive_integrations.custom_hr.hr_writes.not_their_approver"], "before_submit": ["erpnext_drive_integrations.custom_hr.work_from_home.before_submit_leave", "erpnext_drive_integrations.custom_hr.hr_writes.maker_never_approves"], "on_submit": "erpnext_drive_integrations.custom_hr.work_from_home.on_submit_leave", "before_cancel": "erpnext_drive_integrations.custom_hr.hr_requests.cancelled_as_stored", "on_cancel": "erpnext_drive_integrations.custom_hr.work_from_home.on_cancel_leave"},
+    "Leave Application": {"validate": ["erpnext_drive_integrations.custom_hr.work_from_home.validate_leave", "erpnext_drive_integrations.custom_hr.hr_writes.maker_never_approves", "erpnext_drive_integrations.custom_hr.hr_writes.not_their_approver"], "before_submit": ["erpnext_drive_integrations.custom_hr.work_from_home.before_submit_leave", "erpnext_drive_integrations.custom_hr.hr_writes.maker_never_approves"], "on_submit": "erpnext_drive_integrations.custom_hr.work_from_home.on_submit_leave", "before_cancel": "erpnext_drive_integrations.custom_hr.hr_requests.cancelled_as_stored", "on_cancel": ["erpnext_drive_integrations.custom_hr.work_from_home.on_cancel_leave", "erpnext_drive_integrations.custom_hr.attendance_closing.day_changed"]},
     "Attendance Request": {"before_insert": "erpnext_drive_integrations.custom_hr.hr_requests.maker_has_employee", "before_cancel": ["erpnext_drive_integrations.custom_hr.hr_requests.decider_only_cancels", "erpnext_drive_integrations.custom_hr.approver_role.cancel_own_attendance"], "before_discard": "erpnext_drive_integrations.custom_hr.hr_requests.decider_only_discards", "on_discard": "erpnext_drive_integrations.custom_hr.hr_requests.logged_discard", "on_trash": "erpnext_drive_integrations.custom_hr.hr_requests.never_deleted", "before_validate": "erpnext_drive_integrations.custom_hr.hr_requests.shift_sent", "validate": ["erpnext_drive_integrations.custom_hr.work_from_home.validate_attendance_request", "erpnext_drive_integrations.custom_hr.hr_requests.owner_only_edits", "erpnext_drive_integrations.custom_hr.hr_requests.mark_kept"], "before_submit": ["erpnext_drive_integrations.custom_hr.hr_requests.maker_never_submits", "erpnext_drive_integrations.custom_hr.hr_requests.submit_rules"]},
     # Q6 on #383: a request HR made on the phone for someone is never submitted by its maker, on the Desk either.
     "Compensatory Leave Request": {"before_insert": "erpnext_drive_integrations.custom_hr.hr_requests.maker_has_employee", "before_cancel": "erpnext_drive_integrations.custom_hr.hr_requests.decider_only_cancels", "before_discard": "erpnext_drive_integrations.custom_hr.hr_requests.decider_only_discards", "on_discard": "erpnext_drive_integrations.custom_hr.hr_requests.logged_discard", "on_trash": "erpnext_drive_integrations.custom_hr.hr_requests.never_deleted", "validate": ["erpnext_drive_integrations.custom_hr.hr_requests.owner_only_edits", "erpnext_drive_integrations.custom_hr.hr_requests.mark_kept"], "before_submit": ["erpnext_drive_integrations.custom_hr.hr_requests.maker_never_submits", "erpnext_drive_integrations.custom_hr.hr_requests.submit_rules", "erpnext_drive_integrations.custom_hr.hr_writes.comp_off_starts"], "on_submit": "erpnext_drive_integrations.custom_hr.hr_writes.comp_off_done"},
@@ -54,6 +54,9 @@ permission_query_conditions = {
     "Field Face Capture": "erpnext_drive_integrations.custom_hr.permissions.face_capture_query",
     # P156: only the roles that review attendance exceptions see them
     "Field Attendance Exception": "erpnext_drive_integrations.custom_hr.attendance_exception.query",
+    # P416: HR and the project managers of the site
+    "Field Missing Attendance": "erpnext_drive_integrations.custom_hr.attendance_closing.query",
+    "Field Day Closing": "erpnext_drive_integrations.custom_hr.attendance_closing.closing_query",
     # P159: a project manager or HR Exec sees their sites' team requests
     "Field Team Request": "erpnext_drive_integrations.custom_hr.teams.request_query",
     # P291: a holder of the role Request Approver without HR sees only their own people's and their own requests
@@ -64,6 +67,8 @@ has_permission = {doctype: "erpnext_drive_integrations.custom_hr.permissions.has
     "Field Attendance Entry", "Field Worker Assignment", "Field Shift Allocation", "Field Assignment Event", "Field Site", "Field Face Capture"
 ]}
 has_permission["Field Attendance Exception"] = "erpnext_drive_integrations.custom_hr.attendance_exception.has_permission"
+has_permission.update(dict.fromkeys(("Field Missing Attendance", "Field Day Closing"),  # P416
+                                    "erpnext_drive_integrations.custom_hr.attendance_closing.has_permission"))
 has_permission["Field Team Request"] = "erpnext_drive_integrations.custom_hr.teams.request_permission"
 has_permission.update(dict.fromkeys(("Compensatory Leave Request", "Attendance Request"),  # P291
                                     "erpnext_drive_integrations.custom_hr.approver_role.has_permission"))
@@ -74,7 +79,9 @@ website_route_rules = [{"from_route": "/field-team", "to_route": "field_team"},
 # Run on the server; no open browser or phone connection is required.
 scheduler_events = {"cron": {"* * * * *": ["erpnext_drive_integrations.custom_hr.checkout.close_due_entries"],
                              # P158 6(b): synced captures whose background re-check was lost
-                             "*/5 * * * *": ["erpnext_drive_integrations.custom_hr.face_sync.sweep_checking"]},
+                             "*/5 * * * *": ["erpnext_drive_integrations.custom_hr.face_sync.sweep_checking"],
+                             # P416: the list of people without attendance, after a site's last shift
+                             "*/15 * * * *": ["erpnext_drive_integrations.custom_hr.attendance_closing.run"]},
                     # P141 review: settings written around their pages, told to the admin once
                     "hourly": ["erpnext_drive_integrations.custom_hr.app_settings.check_settings",
                                # P183: approvals started on a computer that waited too long on the phone

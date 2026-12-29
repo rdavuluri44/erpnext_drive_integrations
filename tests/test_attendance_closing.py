@@ -1,0 +1,182 @@
+"""P416: the rules of the daily attendance closing, and that every path is wired to them. What needs a real Frappe (who may enter, two
+people at once, leave, payroll, the late mark) is tried on a real site by tools/new_site/closing.py."""
+import json
+import re
+import unittest
+from datetime import date, datetime, time
+from pathlib import Path
+
+from erpnext_drive_integrations.custom_hr import closing_rules as r
+
+ROOT = Path(__file__).resolve().parents[1]
+HR = ROOT / 'erpnext_drive_integrations/custom_hr'
+DAY = date(2026, 12, 28)
+MORNING, EVENING, NIGHT = ('Morning', time(8), time(16)), ('Evening', time(16), time(23)), ('Night', time(22), time(6))
+
+
+def at(day, hour, minute=0):
+    return datetime(2026, 12, day, hour, minute)
+
+
+class When(unittest.TestCase):
+    def test_after_the_last_shift_a_night_shift_counts_for_the_day_it_began(self):
+        self.assertEqual(r.closes_at(DAY, [MORNING, EVENING], 2), at(29, 1))
+        self.assertEqual(r.closes_at(DAY, [NIGHT, MORNING], 2), at(29, 8))
+        self.assertEqual(r.closes_at(DAY, [('Round', time(8), time(8))], 0), at(29, 8))
+        self.assertEqual(r.closes_at(DAY, [], 2), at(29, 2), 'no shift: midnight')
+
+    def test_a_day_is_closed_once_and_a_missed_run_is_made_up(self):
+        due = lambda now, closed=(): r.days_to_close(now, date(2026, 12, 26), set(closed), [MORNING], 2)
+        self.assertEqual(due(at(26, 17, 59)), [])
+        self.assertEqual(due(at(26, 18)), [date(2026, 12, 26)])
+        self.assertEqual(due(at(28, 18)), [date(2026, 12, d) for d in (26, 27, 28)])
+        self.assertEqual(due(at(28, 18), [date(2026, 12, 26), DAY]), [date(2026, 12, 27)])
+
+    def test_nothing_before_the_first_day(self):
+        self.assertEqual(r.days_to_close(at(28, 18), date(2026, 12, 29), set(), [MORNING], 2), [])
+
+    def test_the_hr_head_the_next_day_and_never_before_hr_had_time(self):
+        self.assertEqual(r.head_told_from(DAY, at(29, 1), 20), at(29, 20))
+        self.assertEqual(r.head_told_from(DAY, at(29, 20), 20), at(30, 20))
+        self.assertEqual(r.head_told_from(DAY, at(30, 9), 20), at(31, 20), 'a list made late after a stop')
+
+
+class WhoseSite(unittest.TestCase):
+    starts = {'A': at(28, 8), 'B': at(28, 9), 'NONE': None}
+
+    def site(self, *history, named=None):
+        return r.site_on(DAY, history, self.starts, named)
+
+    def test_where_the_team_belonged_when_the_first_shift_began(self):
+        self.assertEqual(self.site((at(1, 0), 'A')), 'A')
+        self.assertEqual(self.site((at(1, 0), 'A'), (at(28, 7, 30), 'B')), 'B', 'moved before work began')
+        self.assertEqual(self.site((at(1, 0), 'A'), (at(28, 12), 'B')), 'A', 'moved at noon')
+        self.assertEqual(self.site((at(1, 0), 'A'), (at(29, 0), 'B')), 'A', 'moved the day after')
+        self.assertEqual(self.site((at(28, 11), 'A')), 'A', 'the first team, that day')
+        self.assertEqual(self.site((at(1, 0), 'NONE'), (at(28, 12), 'A')), 'A')
+
+    def test_without_a_team_the_site_on_the_record(self):
+        self.assertEqual(self.site(named='A'), 'A')
+        self.assertEqual(self.site((at(29, 0), 'B'), named='A'), 'A')
+        self.assertIsNone(self.site())
+
+    def test_who_was_to_work(self):
+        self.assertTrue(r.employed_on(DAY, 'Active', date(2026, 12, 28), None))
+        self.assertFalse(r.employed_on(DAY, 'Active', date(2026, 12, 29), None))
+        self.assertTrue(r.employed_on(DAY, 'Left', date(2026, 1, 1), DAY), 'the last day')
+        self.assertFalse(r.employed_on(DAY, 'Left', date(2026, 1, 1), date(2026, 12, 27)))
+        self.assertFalse(r.employed_on(DAY, 'Left', None, None))
+        self.assertFalse(r.employed_on(DAY, 'Inactive', None, None))
+
+
+class TheDayNow(unittest.TestCase):
+    def test_nothing_is_missing_never_absent(self):
+        self.assertEqual(r.judge(), dict(state='missing', waits_for=None, status=None, settled_by=None))
+        source = (HR / 'attendance_closing.py').read_text(encoding='utf-8')
+        self.assertNotIn('ABSENT', source, 'the machine marks nobody absent')
+
+    def test_a_draft_or_returned_mark_was_never_sent(self):
+        waits = {state: r.entry_waits(state, False) for state in ('Draft', 'Returned', 'Cancelled', 'Rejected', 'Pending Verification', 'Submitted', 'Verified', 'Approved')}
+        self.assertEqual({k: v for k, v in waits.items() if v}, {'Pending Verification': 'verification', 'Submitted': 'approval', 'Verified': 'approval'})
+        self.assertEqual(r.entry_waits('Submitted', True), 'hr_confirmation')
+
+    def test_what_settles_it(self):
+        day = lambda **k: (lambda d: (d['state'], d['status'], d['settled_by']))(r.judge(**k))
+        self.assertEqual(day(attendance=dict(name='A', status='Absent'), by_hr='A'), ('settled', 'Absent', 'hr'))
+        self.assertEqual(day(attendance=dict(name='A', status='Present', custom_field_entry='E')), ('settled', 'Present', 'mark'))
+        self.assertEqual(day(attendance=dict(name='A', status='On Leave', leave_application='L')), ('settled', 'On Leave', 'leave'))
+        self.assertEqual(day(attendance=dict(name='A', status='Work From Home')), ('settled', 'Present', 'other'))
+        self.assertEqual(day(leave='L'), ('settled', 'On Leave', 'leave'))
+        self.assertEqual(day(day_off=True), ('settled', None, 'other'))
+        self.assertEqual(day(waits='approval', day_off=True), ('waiting', None, None), 'worked on a day off: still decided')
+
+    def why(self, now=None, **changed):
+        known = dict(hr=True, allowed_here=True, employed=True, own=False, paid=False)
+        return r.why_not(now or r.judge(), **{**known, **changed})
+
+    def test_who_may_enter(self):
+        self.assertIsNone(self.why())
+        self.assertEqual(self.why(hr=False), 'look_only')
+        self.assertEqual(self.why(own=True), 'own_record')
+        self.assertEqual(self.why(employed=False), 'not_active')
+        self.assertEqual(self.why(paid=True), 'payroll_done')
+        self.assertEqual(self.why(allowed_here=False), 'computer_only')
+        self.assertEqual(self.why(r.judge(waits='approval')), 'waiting')
+        self.assertEqual(self.why(r.judge(leave='L')), 'settled')
+
+    def test_hr_puts_only_its_own_entry_right(self):
+        mine = r.judge(attendance=dict(name='A', status='Absent'), by_hr='A')
+        self.assertIsNone(self.why(mine))
+        self.assertEqual(self.why(mine, paid=True), 'payroll_done')
+        self.assertEqual(self.why(r.judge(attendance=dict(name='A', status='Absent'), by_hr='B')), 'settled')
+
+
+class TheList(unittest.TestCase):
+    def test_open_rows_and_unseen_late_marks_without_a_choice(self):
+        self.assertTrue(r.shown('missing', None, False) and r.shown('waiting', '', False) and r.shown('settled', None, True))
+        self.assertFalse(r.shown('settled', None, False) or r.shown('missing', 'late', False) or r.shown('waiting', 'missing', True))
+        self.assertTrue(r.late_open({'late_entry': 'E'}))
+        self.assertFalse(r.late_open({'late_entry': 'E', 'late_seen_at': 'now'}) or r.late_open({}))
+
+    def test_the_numbers_of_a_day(self):
+        row = lambda state, late=None, day='2026-12-28': dict(day=day, site='A', site_label='Site A', closed_at='x', state=state, late_mark=late)
+        got = r.summaries([row('missing'), row('missing'), row('waiting'), row('settled', {'seen': False}), row('settled', {'seen': True}), row('missing', day='2026-12-27')])
+        self.assertEqual([(d['day'], d['missing'], d['waiting'], d['late']) for d in got], [('2026-12-27', 1, 0, 0), ('2026-12-28', 2, 1, 1)])
+
+    def test_a_notice_names_nobody_and_every_field_is_documented(self):
+        self.assertEqual(r.list_text('Site A', '28-Dec-26', 3, 1), 'Site A, 28-Dec-26: 3 without attendance, 1 waiting for approval.')
+        section = (HR / 'API.md').read_text(encoding='utf-8').split('### The daily attendance closing')[1].split('\n### ')[0]
+        for word in ('name revision day employee employee_name site site_label state waits_for status settled_by settled_by_name settled_at reason head_told_at late_mark '
+                     'may_enter why_not supervisor_name days rows more hr statuses leave_types').split() + [
+                     r.LOOK_ONLY, r.OWN, r.PAID, r.NOT_ACTIVE, r.COMPUTER_ONLY, r.VERIFICATION, r.APPROVAL, r.HR_CONFIRMATION, r.FACE_CHECK]:
+            self.assertIn(f'`{word}`', section)
+        source = (HR / 'attendance_closing.py').read_text(encoding='utf-8')
+        for code in set(re.findall(r"service\.stop\([^)]*?'([a-z_]+)'(?:, frappe\.\w+)?\)", source, re.S)):
+            self.assertIn(f'`{code}`', section)
+
+
+class Wired(unittest.TestCase):
+    def body(self, module, name):
+        return (HR / module).read_text(encoding='utf-8').split(f'def {name}(')[1].split('\ndef ')[0]
+
+    def test_every_way_a_mark_is_sent_asks_for_the_late_mark_before_anybody_decides(self):
+        for name, later in (('submit_entry', "mark_verified(doc, user, 'Engineer capture')"), ('self_capture', 'notify_hr_confirmers(doc,user)'),
+                            ('wfh_check_in', 'approve_without_review(doc,own_site_approver)')):
+            body = self.body('service.py', name)
+            self.assertEqual(body.count('attendance_closing.late(doc)'), 1, name)
+            self.assertLess(body.index('attendance_closing.late(doc)'), body.index(later), name)
+
+    def test_the_phone_only_with_the_owners_word(self):
+        body = self.body('attendance_closing.py', 'enter')
+        self.assertLess(body.index('_allowed_here()'), body.index('presence.guard('))
+        from erpnext_drive_integrations.custom_hr import app_settings as a
+        setting = a.BY_KEY['attendance_closing_on_phone']
+        self.assertEqual((setting.default, setting.owner_only), ('no', True))
+        with self.assertRaises(a.SettingError) as refused:
+            a.validate({'attendance_closing_on_phone': 'yes'}, owner=False)
+        self.assertEqual(refused.exception.code, 'owner_only')
+        for key, low, high in (('attendance_closing_hours', 0, 12), ('attendance_closing_head_hour', 12, 23)):
+            for value in (low - 1, high + 1):
+                with self.assertRaises(a.SettingError):
+                    a.validate({key: value}, owner=True)
+
+    def test_hr_asks_for_a_leave_the_same_way_everywhere(self):
+        self.assertIn('return ask_leave(require_hr(), employee, parsed(payload), reason)', self.body('hr_writes.py', 'leave_apply'))
+        self.assertIn('hr_writes.ask_leave(', self.body('attendance_closing.py', '_ask_leave'))
+
+    def test_the_records_are_written_by_the_server_only(self):
+        for name in ('field_missing_attendance', 'field_day_closing'):
+            data = json.loads((HR / f'doctype/{name}/{name}.json').read_text(encoding='utf-8'))
+            for rule in data['permissions']:
+                self.assertFalse({'write', 'create', 'delete', 'submit', 'cancel', 'share', 'export'} & set(rule), rule)
+                self.assertIn(rule['role'], ('HR User', 'HR Manager', 'Field Attendance Approver'))
+            self.assertTrue(all(field.get('read_only') for field in data['fields']))
+            self.assertIn('(ControlledDocument)', (HR / f'doctype/{name}/{name}.py').read_text(encoding='utf-8'))
+        fields = json.loads((HR / 'doctype/field_missing_attendance/field_missing_attendance.json').read_text(encoding='utf-8'))
+        [reason] = [f for f in fields['fields'] if f['fieldname'] == 'reason']
+        self.assertEqual(reason['permlevel'], 1)
+        self.assertNotIn('Field Attendance Approver', [p['role'] for p in fields['permissions'] if p.get('permlevel') == 1])
+
+
+if __name__ == '__main__':
+    unittest.main()

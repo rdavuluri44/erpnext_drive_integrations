@@ -86,6 +86,22 @@ Follow [field project setup](../sop/field-project-setup.md) in order. In short:
    re-registered by the HR Exec and confirmed by the project manager; a face goes only when the employee is set to
    Left ([leavers](../sop/leaver-offboarding.md)).
 
+### The daily attendance closing (P416)
+
+Owner, 29 December 2026: "build a daily attendance closure routine", so that no worker stays without attendance.
+
+1. **Two hours after a site's last shift ends** (setting) the server lists everybody who should have worked that day and has no
+   attendance, one row per person. A night shift counts for the day it began. Approved leave, holidays, weekly days off and people
+   who had not joined or had left are not listed. A mark that waits for a decision is listed apart, as waiting.
+2. **HR of the site and its project managers get one notice** with the site, the day and the numbers, no names. Without an HR Exec at
+   the site it goes to the HR Head.
+3. **HR enters each day** the next day, on the page **Missing attendance** in the Desk: Present, Half Day, Absent or On Leave, with a reason
+   ([the daily attendance closing](../sop/daily-attendance-closing.md)). On Leave asks for a leave, which the leave approver decides.
+4. **At 20:00 of the next day** (setting) the HR Head is told, once per site and day, what is still open.
+5. **A mark that arrives after HR entered the day** (a phone without signal) is kept with its photo, place and time and changes nothing. It
+   stays on the list as a late mark until HR has seen it; HR leaves the day or enters it again. The HR Head is told of one
+   nobody has seen by the same hour of the next day.
+
 ### The face check report (P355)
 
 The HR Head opens **Face Check Results** (no administrator since 27 December 2026) in the Desk (`/app/query-report/Face Check Results`) to see how
@@ -342,6 +358,24 @@ the online face checks went, by day and site or one failed check at a time:
   while nobody works in the system on a day they are absent. The
   work-from-home SOP is P172's (`docs/sop/work-from-home.md`, in the records pull request).
 
+**The daily attendance closing** (P416; owner, 29 December 2026)
+- **A person settles every day; the system marks nobody absent.** Without HR the day stays open and stays on the list.
+- **HR enters, the project manager only looks:** an HR Exec at their own sites, the HR Head everywhere. A project manager of any site
+  enters nothing, whatever other role they hold (owner, 1 December 2026: who approves never records). Administrators neither see nor enter.
+- **HR enters it on the computer** (owner, 1 December 2026: HR records the day in the Attendance screen). The key phone shows the list; entering
+  there is behind the owner's own setting, no by default.
+- **One's own day is entered by another HR person,** and so is the day of a worker one marked, checked, or captured with a rejected photo that day.
+- **What waits is decided first:** HR cannot enter a day whose mark waits for the engineer, the project manager, HR or the face check, or whose
+  leave is asked for. A draft that was never sent for approval keeps nobody waiting: the day is missing.
+- **Who and why stay on record:** the Attendance carries "Entered by HR" and "Reason of HR", which nobody can set by hand, so payroll and the HR Head
+  can list and count such days per HR person.
+- **HR may put its own entry right until payroll is done;** the earlier Attendance is cancelled, never deleted. After payroll nothing changes.
+- **One row per person and day,** for the one site where their team belonged when that site's first shift began.
+- **On Leave always goes through a leave** (owner, 22 December 2026): balance and approver count as everywhere. An HR person who is the worker's
+  only leave approver cannot ask for it.
+- **From the day it is switched on:** days before are never listed. Switched off, the lists stay readable. A run missed while the server was
+  down is made up.
+
 - **The live-check model files are built by us** (owner, 1 December 2026, decision 14): our own rebuild of
   MiniFASNet V2 and V1SE, with our checksums, listed in the phone add-on as "built by us"; a rebuild follows
   `docs/sop/face-model-files-built-by-us.md`. The build tools' advisories are accepted for that offline build only
@@ -386,6 +420,12 @@ the online face checks went, by day and site or one failed check at a time:
   Request document events (register HRMS-7); refusal codes `wfh_not_for_supervisors`, `wfh_approver_not_on_record`,
   `wfh_own_request`, `wfh_approver_only`, `wfh_dates_invalid`, `attendance_exists` and `wfh_not_approved` (its approval), and at a work-from-home check-in `location_needed`,
   `location_inaccurate`, `photo_needed` and the own-face codes. No settings.
+- **Daily attendance closing (P416):** `attendance_closing.py` and `closing_rules.py`; records Field Missing Attendance (person and day) and Field Day Closing
+  (site and day, so none is closed twice or left out); the job every 15 minutes; calls `attendance_closing`, `attendance_closing_enter`,
+  `attendance_closing_late_seen`; the Desk page `attendance-closing`; the late mark in `service.submit_entry`, `self_capture` and `wfh_check_in`;
+  the fields on Attendance in `setup.py`, kept by `guards.before_validate_attendance`. Refusal codes `waits_for_decision`, `already_settled`,
+  `computer_only`, `status_unknown`, `leave_type_needed`, `leave_type_not_used`, `reason_needed`, `reason_too_long`, `not_active`, `payroll_done`,
+  `attendance_exists`, `you_are_their_approver`, `nothing_to_do`, `day_invalid`, `state_unknown`, `paging_invalid`.
 - **Refusal codes** (the full tables are API.md's "How a call refuses" and "Face refusal codes"): `not_allowed`,
   `own_record`, `own_request`, `no_team`, `other_department`, `already_marked`, `shift_moves_off`, `pm_also_marks`,
   `self_added`, `face_not_registered`, `face_needed`, `mark_by_hand_not_open`, `match_not_confirmed`,
@@ -413,6 +453,10 @@ the online face checks went, by day and site or one failed check at a time:
 | Field Approval Settings | team setup / team change / away check-in / supervisor review / no-location review approver | Either / Either / HR Head / Either / Either | Project manager, HR Head, Either |
 | Phone App Settings | `late_save_max_days` | 7 | 1 to 30 |
 | Phone App Settings | `face_approve_on_phone` (the project manager may approve a face capture on the key phone; while no, a capture can only be rejected; admin) | no | yes, no |
+| Phone App Settings | `attendance_closing` (the list of people without attendance) | yes | yes, no |
+| Phone App Settings | `attendance_closing_hours` (after the site's last shift) | 2 | 0 to 12 |
+| Phone App Settings | `attendance_closing_head_hour` (the HR Head is told, next day) | 20 | 12 to 23 |
+| Phone App Settings | `attendance_closing_on_phone` (owner; HR may enter a missing day on the key phone) | no | yes, no |
 | Field Attendance Exception Settings | `reminder_days` | 3 | 1 to 14 |
 | Field Attendance Exception Settings | `no_location_review_count` | 3 | 1 to 7 |
 | Field Face Settings | `match_line` (owner) | 0.45 | 0.38 to 0.70 |
@@ -437,6 +481,7 @@ the online face checks went, by day and site or one failed check at a time:
 - SOPs: [field project setup](../sop/field-project-setup.md), [field roles](../sop/field-roles.md),
   [teams](../sop/field-teams.md), [team capture](../sop/team-capture.md), [own check-in](../sop/own-check-in.md),
   [attendance approval](../sop/attendance-approval.md), [exception review](../sop/attendance-exception-review.md),
+  [the daily attendance closing](../sop/daily-attendance-closing.md),
   [face registration and consent](../sop/field-face-enrolment-and-consent.md) (the developer's, being rewritten on
   #212), [face attendance agreement](../sop/face-attendance-agreement.md),
   [onboarding](../sop/onboarding-identity-and-biometrics.md), [leavers](../sop/leaver-offboarding.md),

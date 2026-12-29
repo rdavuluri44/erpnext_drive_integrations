@@ -502,6 +502,7 @@ METHOD_KINDS = {
     'custom_hr.api.attendance_exception_review': 'attendance',
     'custom_hr.api.attendance_exception_record_day': 'attendance',
     'custom_hr.api.attendance_day_cancel': 'attendance',
+    'custom_hr.api.attendance_closing_enter': 'attendance',
     'custom_hr.api.hr_attendance_mark': 'attendance',
     'custom_hr.api.hr_attendance_correct': 'attendance',
     # team marks: a supervisor's marks of their team, verified; the face queue of those marks
@@ -629,7 +630,8 @@ METHOD_KINDS = {
 # is a Journal Entry (a bank or cash entry pays when it is submitted).
 DOCUMENT_KINDS = {
     **{doctype: 'attendance' for doctype in ('Attendance', 'Attendance Request', 'Employee Checkin', 'Shift Request',
-                                             'Field Attendance Entry', 'Field Attendance Exception')},
+                                             'Field Attendance Entry', 'Field Attendance Exception',
+                                             'Field Missing Attendance')},
     'Field Face Capture': 'team_marks',
     **{doctype: 'leave' for doctype in ('Leave Application', 'Leave Allocation', 'Compensatory Leave Request')},
     **{doctype: 'tasks' for doctype in ('Team Task', 'Task')},

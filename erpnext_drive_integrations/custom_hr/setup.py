@@ -24,7 +24,11 @@ def install():
                  description="While ticked: Frappe HR's check-in button stays hidden, automatic attendance stays off on the Field Sites' shifts, and only the roles below may create check-ins. Untick to manage Frappe HR check-ins yourself."),
             dict(fieldname='custom_checkin_allowed_roles',label='Roles that may still create check-ins',fieldtype='Small Text',insert_after='custom_block_frappe_hr_checkin',
                  depends_on='eval:doc.custom_block_frappe_hr_checkin',description='One role per line, for example System Manager (an attendance machine signs in with such a role).')],
-        'Attendance':[dict(fieldname='custom_field_project',label='Field Project',fieldtype='Link',options='Project',read_only=1,no_copy=1,insert_after='shift'),dict(fieldname='custom_field_entry',label='Approved field attendance evidence',fieldtype='Link',options='Field Attendance Entry',read_only=1,no_copy=1,insert_after='shift')],
+        'Attendance':[dict(fieldname='custom_field_project',label='Field Project',fieldtype='Link',options='Project',read_only=1,no_copy=1,insert_after='shift'),dict(fieldname='custom_field_entry',label='Approved field attendance evidence',fieldtype='Link',options='Field Attendance Entry',read_only=1,no_copy=1,insert_after='shift'),
+            # P416: a day HR entered from the list of people without attendance
+            dict(fieldname='custom_entered_by_hr',label='Entered by HR',fieldtype='Link',options='User',read_only=1,no_copy=1,in_standard_filter=1,insert_after='custom_field_entry'),
+            dict(fieldname='custom_entry_reason',label='Reason of HR',fieldtype='Small Text',read_only=1,no_copy=1,insert_after='custom_entered_by_hr'),
+            dict(fieldname='custom_closing_row',label='Day without attendance',fieldtype='Link',options='Field Missing Attendance',read_only=1,no_copy=1,insert_after='custom_entry_reason')],
     })
     go_on(integrate_hr_navigation)
     one_attendance_path()
@@ -66,6 +70,7 @@ def integrate_hr_navigation():
     """Add site intent without overwriting HRMS's standard sidebar definitions."""
     from frappe.desk.doctype.custom_sidebar.custom_sidebar import add_site_sidebar_item
     frappe.reload_doc('custom_hr', 'page', 'field_attendance')
+    frappe.reload_doc('custom_hr', 'page', 'attendance_closing')
     # Remove our former HR Setup shortcut without touching other custom items.
     for name in frappe.get_all('Custom Sidebar', filters={'module': 'HR Setup', 'user': ''}, pluck='name'):
         sidebar = frappe.get_doc('Custom Sidebar', name)
@@ -77,4 +82,8 @@ def integrate_hr_navigation():
     add_site_sidebar_item('Shift and Attendance', {
         'type': 'Link', 'label': 'Field Attendance', 'link_type': 'Page',
         'link_to': 'field-attendance', 'icon': 'users', 'child': 0,
+    })
+    add_site_sidebar_item('Shift and Attendance', {  # P416
+        'type': 'Link', 'label': 'Missing attendance', 'link_type': 'Page',
+        'link_to': 'attendance-closing', 'icon': 'list', 'child': 0,
     })

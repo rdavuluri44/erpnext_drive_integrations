@@ -1796,6 +1796,18 @@ Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.
 - **Upgrade:** **re-check** (the "New site" workflow tries every step on a real site). **Quiet** if HRMS renames its two notices: the approver is told twice.
 - **Tests:** `tests/test_approval_routes.py`, `tools/new_site/routes.py`.
 
+### HRMS-14 The daily attendance closing on Attendance (P416)
+
+- **What and why:** HR enters a missing day from our list, as Frappe HR's own Attendance (owner, 29 December 2026).
+- **How:** `custom_hr/attendance_closing.py`; three read-only fields on Attendance (`custom_entered_by_hr`, `custom_entry_reason`, `custom_closing_row`; `custom_hr/setup.py`); `doc_events` on
+  Attendance (submit, cancel) and Leave Application (cancel).
+- **Relies on:** Attendance's `status` with Present, Half Day, Absent, On Leave and Work From Home, `leave_application`, one submitted Attendance per person and day, and
+  Attendance changing the status when an approved leave covers the day (we refuse then); Leave Application's `half_day`, `half_day_date`, `status`; `get_holiday_list_for_employee(employee,
+  raise_exception, as_on)` in ERPNext and `Holiday.holiday_date`; Employee's `relieving_date`.
+- **Made against:** Frappe v16.63.1, ERPNext v16.62.0, HRMS v16.60.2.
+- **Upgrade:** **re-check** (the "New site" workflow tries every step on a real site). **Quiet** if the holiday lookup changes: days off would be listed, or missing people not.
+- **Tests:** `tests/test_attendance_closing.py`, `tools/new_site/closing.py`.
+
 ## India Compliance
 
 Made against: v16.11.1 (`6898239`). **Upgrade to v16.11.3 (`fe3a98e`, P188, with the December batch): both entries to re-check on the test site; this line changes to v16.11.3 once they pass.**

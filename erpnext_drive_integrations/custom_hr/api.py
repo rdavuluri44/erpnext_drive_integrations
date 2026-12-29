@@ -1,7 +1,7 @@
 import frappe
 from frappe.utils import now_datetime, nowdate, cint
 from erpnext_drive_integrations.custom_hr.access import require_user, require_site, require_manager, site_ids, site_access, is_manager, is_hr_or_admin, entry_access, self_sites, supervised_users, can_verify, approval_access, member_site_ids, engineer_at, is_hr
-from erpnext_drive_integrations.custom_hr import app_start, attendance_exception, computer_changes, contract, domain, face_settings, handshake, hr_writes, late_save, leave, request_log, service, site_zones, teams
+from erpnext_drive_integrations.custom_hr import app_start, attendance_closing as closing, attendance_exception, computer_changes, contract, domain, face_settings, handshake, hr_writes, late_save, leave, request_log, service, site_zones, teams
 
 
 def data(value):
@@ -427,6 +427,32 @@ def attendance_day_cancel(name, what=None, cause=None, reason=None, revision=Non
     return request_log.once('attendance_day_cancel', request_id,
                             lambda: attendance_exception.cancel_day(name, what, cause, reason, revision), name,
                             content=dict(name=name, what=what, cause=cause, reason=reason, revision=revision))
+
+
+# The daily attendance closing (P416; owner, 29 December 2026): the phone and the computer page use the same three calls.
+@frappe.whitelist(methods=['GET'])
+def attendance_closing(day=None, site=None, state=None, start=0, limit=None):
+    """The people without attendance, by day and site, for HR; a project manager looks at their own sites' (`hr` false,
+    no reasons). Refusals: not_allowed, day_invalid, state_unknown, paging_invalid."""
+    return closing.listing(day, site, state, start, limit)
+
+
+@frappe.whitelist(methods=['POST'])
+def attendance_closing_enter(name, status=None, reason=None, revision=None, leave_type=None, request_id=None):
+    """HR settles one person's day (`status`: Present, Half Day, Absent, or On Leave with `leave_type`, which asks for the
+    leave). On the computer, and on the key phone while `attendance_closing_on_phone` is yes. Kept once per
+    `request_id`."""
+    return request_log.once('attendance_closing_enter', request_id,
+                            lambda: closing.enter(name, status, reason, revision, leave_type),
+                            content=dict(name=name, status=status, reason=reason, revision=revision,
+                                         leave_type=leave_type))
+
+
+@frappe.whitelist(methods=['POST'])
+def attendance_closing_late_seen(name, revision=None, request_id=None):
+    """HR has seen the mark that arrived after they entered the day; the day stays. Kept once per `request_id`."""
+    return request_log.once('attendance_closing_late_seen', request_id, lambda: closing.late_seen(name, revision),
+                            content=dict(name=name, revision=revision))
 
 
 @frappe.whitelist(methods=['POST'])

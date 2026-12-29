@@ -138,7 +138,7 @@ phone app makes is carried out once per ID, the same way:
 | `face_identify` | `attempt_id`; a pick (with `employee`) under `<attempt_id>:pick`, so it may reuse the attempt ID of the face check before it. A pick without `attempt_id` is refused (`attempt_id_needed`); a check without one writes nothing | not read, not compared |
 | `drive_store.api.upload_photo` | `client_id` in `payload` | not read, not compared |
 | `self_check_in`, `self_correct`, `self_check_out` | `request_id` in `payload` | used when `request_id` is missing; refused when different |
-| `submit`, `verify`, `review`, `review_many`, `hr_confirm`, `attendance_exception_review`, `attendance_exception_record_day`, `attendance_day_cancel` | `request_id` | used when missing; refused when different |
+| `submit`, `verify`, `review`, `review_many`, `hr_confirm`, `attendance_exception_review`, `attendance_exception_record_day`, `attendance_day_cancel`, `attendance_closing_enter`, `attendance_closing_late_seen` | `request_id` | used when missing; refused when different |
 | `face_enrol`, `face_registration_decide`, `face_queue_resolve`, `face_queue_reject` | `request_id` | used when missing; refused when different |
 | `face_api.face_sync`, `face_reregistration_request`, `face_phone_register`, `face_phone_revoke`, `face_phone_lift`, `face_unblock` | `request_id` | used when missing; refused when different |
 | `team_tasks.api.add`, `team_tasks.api.act`, `team_tasks.inbox.read` | `request_id` | used when missing; refused when different |
@@ -1459,6 +1459,77 @@ Answers `name`, `state` (`Cancelled`), `revision` (the new one), `attendance` (t
 | `cause_unknown`, `what_unknown` | not one of the values above |
 | `not_cancellable` | an approved day marked Absent, or one of work from home (its leave is cancelled instead) |
 | `status_changed`, `refused` | Frappe HR saved or accepted no Half Day (for example, a leave covers the day, or the worker has left); its own sentence |
+
+### The daily attendance closing: `attendance_closing` (GET), `attendance_closing_enter` (POST), `attendance_closing_late_seen` (POST)
+
+(P416; owner, 29 December 2026.) Everybody who should have worked and has no attendance, by day and site. The rules are in
+[the guide](../../docs/guides/field-attendance.md) ("The daily attendance closing"). The phone and the computer page use these
+same three calls. Nobody is ever marked absent by the system.
+
+**`attendance_closing`** takes, all optional: `day` (`YYYY-MM-DD`), `site`, `state` (`missing`, `waiting`, `settled` or `late`;
+without it: everything open, and settled days with a late mark nobody has seen), `start` (0) and `limit` (50, at most 100).
+`settled` without a day goes back 31 days. The oldest day comes first.
+
+| Field | What it is |
+|---|---|
+| `days` | one line per day and site of all rows asked for, not only this part: `day`, `site`, `site_label`, `closed_at`, `missing`, `waiting`, `late` |
+| `rows` | the people of this part, below |
+| `more` | whether another part follows |
+| `hr` | whether the person is HR of at least one of these sites; `false`: they only look |
+| `statuses` | what HR may choose: `Present`, `Half Day`, `Absent`, `On Leave`; empty when `hr` is `false` |
+| `leave_types` | the kinds of leave for `On Leave`; empty when `hr` is `false` |
+
+| Field of a row | What it is |
+|---|---|
+| `name`, `revision` | the row, and its version for the two saves |
+| `day`, `employee`, `employee_name` | the day and the person |
+| `site`, `site_label` | the one site the day counts for: where the person's team belonged when that site's first shift began; `null` without a site |
+| `supervisor_name` | the person's supervisor, or `null` |
+| `state` | `missing`, `waiting` or `settled`, read at this moment |
+| `waits_for` | for `waiting`: `verification` (the engineer), `approval` (the project manager), `hr_confirmation`, `face_check` or `leave`; else `null` |
+| `status` | the status of a settled day; `null` when it became a day off |
+| `settled_by` | `hr`, `mark`, `leave` or `other`; else `null` |
+| `settled_by_name`, `settled_at` | who in HR entered it and when; only with `settled_by` `hr` |
+| `reason` | HR's reason; always `null` for a project manager |
+| `head_told_at` | when the HR Head was told that it was still open |
+| `late_mark` | `null`, or the mark that arrived after HR entered the day: `status`, `captured_at`, `arrived_at`, `captured_by_name`, `seen` |
+| `may_enter`, `why_not` | whether this person may enter the day here and now, and if not why: `look_only`, `waiting`, `settled`, `own_record`, `not_active`, `payroll_done` or `computer_only` |
+
+Names only: no user ID, mail address, photo or place. A supervisor's draft that was never sent counts as `missing`.
+
+**`attendance_closing_enter`** takes `name`, `status`, `reason` (5 to 500 characters), `revision`, `leave_type` (only and always
+with `On Leave`) and `request_id`, and answers the row as above, as it is now. `Present`, `Half Day` and `Absent` make the day's
+Attendance as the signed-in person. `On Leave` asks for a leave of that day; the person's leave approver decides it, and until
+then the row is `waiting` for `leave`. HR's own entry can be changed the same way until payroll is done: the earlier Attendance is
+cancelled, never deleted. On the key phone it is a signed decision (`attendance`): the signature covers the whole request, so a
+changed status or reason is refused (`signature_mismatch`). While the owner's setting `attendance_closing_on_phone` is `no` (the default),
+a phone gets the list with `why_not` `computer_only`, and this call refuses with the same code.
+
+**`attendance_closing_late_seen`** takes `name`, `revision` and `request_id`: HR has seen the late mark. The day stays as HR
+entered it; the row keeps who saw it and when. Entering the day again also counts as seen.
+
+Refusals of the three calls:
+
+| Code | Why |
+|---|---|
+| `not_allowed` (403) | the list: neither HR nor a project manager of the site; the two saves: not HR of the site, a project manager anywhere, or no such row |
+| `day_invalid`, `state_unknown`, `paging_invalid` | the list was asked for wrongly |
+| `version_needed`, `changed` | no `revision`, or not the row's now |
+| `computer_only` (403) | on a phone while `attendance_closing_on_phone` is `no` |
+| `status_unknown`, `leave_type_needed`, `leave_type_not_used` | the choice is not complete, or a kind of leave without `On Leave` |
+| `reason_needed`, `reason_too_long` | 5 to 500 characters |
+| `waits_for_decision` | a mark or a leave of that day is decided first |
+| `already_settled` | the day has an attendance or an approved leave, or HR's entry has this status already |
+| `own_record` (403) | the person's own day, or a worker they marked, checked or whose capture they took and it was rejected that day |
+| `not_active` | the person did not work here that day |
+| `payroll_done` | a submitted salary slip covers the day |
+| `attendance_exists` | a draft for the day lies in the Attendance list |
+| `you_are_their_approver` | `On Leave`: the person entering it is the worker's only leave approver; another HR person asks |
+| `nothing_to_do` | there is no late mark to see |
+| `refused` | Frappe HR did not accept it; its own sentence |
+
+**A mark that arrives late:** `submit`, `self_check_in` and the offline captures answer as before. For a day HR has entered, the entry's
+`state` is `Cancelled` with the remark "HR has already entered this day."; it waits for nobody and changes no attendance.
 
 ### `attendance_exception_review` (POST)
 
@@ -3753,7 +3824,7 @@ code) or `apple`. The phone app's tokens carry the device of the sign-in they ca
 password session, an API key or another OAuth client is no device.
 
 **Refusals of every verify, approve and pay** (attendance `verify`, `review`, `review_many`, `hr_confirm`,
-`attendance_exception_review`, `attendance_exception_record_day`, `attendance_day_cancel`, `face_registration_decide`, `face_queue_resolve` and `face_queue_reject`,
+`attendance_exception_review`, `attendance_exception_record_day`, `attendance_day_cancel`, `attendance_closing_enter`, `face_registration_decide`, `face_queue_resolve` and `face_queue_reject`,
 `team_request_decide`, `approval_decide`, `approval_amend`, the phone sign-up decisions, `presence_incident_decide`, and every workflow
 decision and payment through the Desk or REST), and of every submit:
 

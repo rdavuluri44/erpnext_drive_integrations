@@ -1,0 +1,52 @@
+# The daily attendance closing
+
+**Status:** built (owner, 29 December 2026; P416), not yet on the test site; the texts wait for the owner's review · **Owner of this SOP:** HR ·
+**Last reviewed:** 29 December 2026
+
+The workflow and its rules are in the guide [Field attendance](../guides/field-attendance.md) ("The daily attendance closing").
+
+## Purpose
+
+Nobody stays without attendance: for every worker without a mark, HR finds out what happened that day and enters it, with the reason.
+
+## Who
+
+- **HR Exec** of the site: enters. **HR Head:** enters at every site, and sees to what is still open.
+- **Project manager** of the site: only looks, and answers HR's questions. They enter nothing.
+- **Another HR person** enters the day when it is one's own, or that of a worker one marked or checked that day.
+
+## When
+
+Every working day, for the day before. The list is ready two hours after the site's last shift; what is still open at 20:00 goes to the HR Head.
+
+## Steps
+
+1. On the computer open **Missing attendance** (Desk, Shift and Attendance).
+2. **Missing:** ask the supervisor or the person what happened: worked, half a day, did not come, on leave.
+3. Press **Enter**, choose the attendance, write the reason and who told you (for example "Worked, phone was broken; asked the supervisor") and press **Save**.
+4. **On Leave:** choose the kind of leave as well. The leave approver decides it; until then the row says "Leave asked for".
+5. **Waiting:** the mark is there and somebody has to decide it. Remind the engineer or project manager; you cannot enter it.
+6. **Late mark:** a phone sent the mark after you entered the day. Compare the two. If your entry is right, press **Seen**; if the mark is right,
+   press **Change** and enter it again.
+
+## Checks
+
+- The page says "Nobody is missing." or only rows that wait.
+- **HR Head, once a week:** in the Attendance list, filter by "Entered by HR" and read the reasons. Many days for one site or supervisor means that
+  marking does not work there.
+
+## Record
+
+The Attendance keeps who entered it and the reason; the row keeps when it was listed, when the HR Head was told and who saw a late mark. Write nothing else.
+
+## When it goes wrong
+
+- **"Another HR person enters this":** it is your own day, or you marked that worker. Ask another HR person.
+- **"Payroll is done":** the day is paid. The owner decides.
+- **"This day waits for a decision first.":** see step 5.
+- **"This changed meanwhile. Read it again.":** press Refresh and look at the row again.
+- **Your entry was wrong:** press **Change** and enter it again with the new reason, until payroll is done.
+- **A person is listed on every day off:** their holiday list is missing. Set it on the company or the employee; the administrators are told too.
+- **A person is listed who does not work at the site:** their team or the site's member list is wrong
+  ([teams](field-teams.md), [field project setup](field-project-setup.md)). Correct it; the day itself is still entered.
+- **No list came:** ask the administrator to check that `attendance_closing` is yes in Phone App Settings and that the background jobs run.

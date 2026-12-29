@@ -207,6 +207,9 @@ CANCEL_BY_ANOTHER=('You marked or checked this worker on that day, so you cannot
 SOURCES=(('attendance_request','Attendance Request'),('leave_application','Leave Application'))
 
 
+CLOSING_FIELDS=('custom_closing_row','custom_entered_by_hr','custom_entry_reason')   # P416
+
+
 # Agreed by the owner, 22 December 2026 (P24): Frappe HR's own Cancel on a day a site's approval made.
 CANCEL_ON_THE_DAY='This day was approved from the site. HR cancels it on the approved day itself, with "Cancel this day".'
 
@@ -218,6 +221,9 @@ def before_validate_attendance(doc,method=None):
     copy with what the cancelled day had (the Desk's Amend and `frappe.copy_doc` copy both fields). A draft or an amended
     copy moved to another worker or date loses both, at every save: they were about the other day. The Desk shows
     both read-only, so only a call made by hand meets the refusal, in Frappe's own words."""
+    if not doc.flags.field_service:   # P416: who entered the day at the closing, why and from which row: never by hand
+        kept=frappe.db.get_value('Attendance',doc.name,CLOSING_FIELDS,as_dict=True) if not doc.is_new() else None
+        doc.update({f:(kept or {}).get(f) for f in CLOSING_FIELDS})
     if doc.flags.ignore_permissions:
         return
     before=doc.get_doc_before_save()
