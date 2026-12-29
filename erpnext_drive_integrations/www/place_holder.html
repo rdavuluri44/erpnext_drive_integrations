@@ -432,7 +432,7 @@ addEventListener('message',async e=>{const d=e.data,f=frames.get('mail');if(!f||
 if(has.on)addEventListener('message',async e=>{const d=e.data;f=frames.get('chat');at=f?originOf(f):'';if(!f||e.source!==f.contentWindow||e.origin!==at||!trusted.has(at)||d?.source!=='cloud-session')return;
  if(d.type==='ready'){tell(f,'files',{on:true,most_mb:has.most_mb});return;}
  if(!short(d.id,40)||!d.id)return;const from=e.source,key=d.id,answer=x=>from.postMessage(Object.assign({source:'cloud-desk',type:'chat-file',id:key},x),e.origin);
- if(d.type==='chat-file-stop'){running.get(key)?.abort();running.delete(key);return;}
+ if(d.type==='chat-file-stop'){const it=running.get(key);running.delete(key);it?.abort();return;}
  if(d.type!=='chat-file'||running.has(key))return;if(running.size>40){answer({code:'drive_unavailable'});return;}
  if(d.call==='send'&&d.file instanceof Blob&&short(d.room,300)&&short(d.name,1000)&&short(d.request,80)&&short(d.people,60000)){
   const x=new XMLHttpRequest(),body=new FormData();running.set(key,x);body.append('file',d.file,'file');for(const[k,v]of[['room',d.room],['name',d.name],['request_id',d.request],['people',d.people]])if(v)body.append(k,v);

@@ -100,7 +100,7 @@ class InABrowser(shared.Browser):
         self.answer_later = []
         self.answers('web_sites_api.ask', lambda b: {'ok': False, 'error': 'no_reason'})
         page = self.base(client=client, query=query, first="if(window.top===window){%s}" % self.HEAR + ('' if client else shared.THIN_WEB))
-        files = {'/guard.js': lambda: without_types(TEXT['mail']), '/module.js': lambda: TEXT['chat'], '/workspace.js': lambda: TEXT['drive']}
+        files = {'/guard.js': lambda: without_types(TEXT['mail']), '/module.js': lambda: TEXT['chat'], '/files.js': lambda: (ROOT / 'integrations/chat/web-module/files.js').read_text(encoding='utf-8'), '/workspace.js': lambda: TEXT['drive']}
         files.update({'/stub/%d.js' % n: lambda text=text: text for n, text in enumerate(STUBS.values())})
         pages = {'mail': MAIL_PAGE % (json.dumps({'imports': {name: '/stub/%d.js' % n for n, name in enumerate(STUBS)}}), LINKS, LONG, TAKEN),
                  'chat': CHAT_PAGE, 'drive': DRIVE_PAGE, 'office': START_PAGE}
