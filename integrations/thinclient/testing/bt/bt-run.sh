@@ -67,7 +67,9 @@ busy >/dev/null && { say "gave up: the runs queued before this one still run aft
 say "taking the build lock, then the virtual-PC lock"
 exec 8>>"$BLOCK"; flock 8
 exec 9>>"$VLOCK"; flock 9
-for i in $(seq 1 30); do
+# up to 10 minutes: the build machine's host grows its memory in steps once the build lock is held (29 December 2026:
+# 9.3 GB to 14.8 GB in about two minutes; 150 s was too short)
+for i in $(seq 1 120); do
   avail=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo); [ "$avail" -ge 5000 ] && break; sleep 5
 done
 say "memory ${avail} MB; disk: $(df -h --output=pcent "$WORK" / | tr -s ' \n' ' ')"
