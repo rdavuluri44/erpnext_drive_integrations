@@ -36,7 +36,7 @@ Exceptions: no signal: the approval waits and the kill switch says "Not done yet
 - `custom_hr/phone_requests.py`: `offer` (asked by `presence.require_phone` just before a computer is refused), `pending` (the phone's list), `status`, `resend`, `cancel`; `done` closes a request when the decision passes on the phone.
 - Record: `Phone Approval Request`, one waiting for each person and document. It ends after `phone_request_keep_hours`.
 - Refusals: `sent_to_phone` (not done here, it waits on the phone), `phone_only`, `no_request`, `too_soon`.
-- The Desk's panel: `public/phone-request-20261205.js`. The kill switch: `custom_hr/kill_switch.py`.
+- The Desk's panel: `public/custom_hr/phone-request-20261205.js`. The kill switch: `custom_hr/kill_switch.py`.
 - **Limit:** the phone app must have a page for that kind of document. For Vendor Onboarding and KYC Amendment none was found (read on 29 December 2026).
 - Decisions: `docs/decisions.md`, "Approve pressed on a computer goes to the person's phone (P183, second part)" and the parts after it.
 
