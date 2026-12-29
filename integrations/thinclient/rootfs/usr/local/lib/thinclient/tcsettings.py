@@ -1496,7 +1496,8 @@ def files(s, build=None):
         # at most offline_hours (29 December 2026).
         CONSENT_EXTENSION_DIR.lstrip('/') + '/desk.json': (json.dumps({'desk': desk_start_url(s['desk_url']),
                                                                        'own_hosts': own_hosts(s),
-                                                                       'offline_hours': s['offline_hours']}) + '\n',
+                                                                       'offline_hours': s['offline_hours'],
+                                                                       'signin_hosts': list(s['tailnet'].get('signin_hosts') or [])}) + '\n',
                                                            'kiosk'),
         # P218: the desktop's boot menu (thinclient-stick menu writes it into TC_DATA/grubenv); P313: a stick's start
         # screen too (stick_seconds, on its start line as tc_keywait=).

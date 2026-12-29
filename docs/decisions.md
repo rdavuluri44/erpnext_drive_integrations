@@ -20,7 +20,10 @@ discussion that led to a decision is not repeated here.
 - **After the review of 29 December 2026:** a failed sign-out or sign-in page clears the copy and goes back to that
   address, never to the Desk (the same person must not be signed back in); no cover over Get help's question or view;
   the cover only in a tab that shows the Desk, asked for again every 3 s, so it never stays for good; the Desk's page
-  tests its own address too (Local Network Access); a clearing while the clock is asked is not undone.
+  tests its own address too (Local Network Access); a clearing while the clock is asked is not undone. After the review
+  of f0c7f28e4: a parked tab's address outlives a worker restart (a tab it cannot place goes to the sign-out, never to
+  the Desk); only the sign-out, the sign-in page and the sign-in service are tried again, any other address goes to the
+  Desk; Get help's question and strip show on our page too.
 - **Swap, accepted** (review of 29 December 2026): on a PC that runs desks the copy can reach that PC's swap, which is
   encrypted with a key that is gone at power-off. "Memory only" means we write no file; every open Desk page on such a PC
   goes to that swap in the same way. A thin client alone has no swap.

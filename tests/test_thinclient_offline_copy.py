@@ -90,7 +90,7 @@ class Settings(unittest.TestCase):
         desk = json.loads(tcsettings.files(s)['usr/share/thinclient/consent-extension/desk.json'][0])
         self.assertEqual(desk['offline_hours'], 3)
         desk = json.loads(tcsettings.files(tcsettings.check({}))['usr/share/thinclient/consent-extension/desk.json'][0])
-        self.assertEqual(desk, {'desk': '', 'own_hosts': [], 'offline_hours': 12})
+        self.assertEqual(desk, {'desk': '', 'own_hosts': [], 'offline_hours': 12, 'signin_hosts': []})
 
     def test_our_page_is_allowed_in_the_desk_window_only_with_the_extension(self):
         s = tcsettings.check({'desk_url': 'https://desk.example.com/'})
@@ -240,8 +240,9 @@ const copy = () => stored['tc-offline-copy'] || null;
 const hello = (s = {}) => page({type: 'offline-hello'}, s);
 const cover = (tab = 1) => { const c = out.covers.filter((x) => x[0] === tab && x[1].type === 'offline-cover').pop(); return c ? c[1] : null; };
 const setLast = (v) => { ctx.last = v; };
+const session = () => stored;
 const note = (k, v) => { out.notes[k] = JSON.parse(JSON.stringify(v === undefined ? null : v)); };
-const H = {S, out, off, advance, page, commit, fail, keep, copy, hello, cover, note, settle, setLast, DESK, ORIGIN, PAGE,
+const H = {S, out, session, off, advance, page, commit, fail, keep, copy, hello, cover, note, settle, setLast, DESK, ORIGIN, PAGE,
            HOUR: 3600000};
 (async () => {
   await settle();
@@ -258,6 +259,7 @@ LINE = "[{title: 'Leave request', detail: 'Two days'}]"
 TABS = {'1': {'id': 1, 'url': 'about:blank'},
         '5': {'id': 5, 'url': 'https://desk.example.com/printview', 'openerTabId': 1}}
 SIGN_OUT = 'https://desk.example.com/api/method/erpnext_drive_integrations.portal.sso.finish_logout'
+SIGNIN = {'desk': '', 'offline_hours': 12, 'signin_hosts': ['signin.example.com']}
 LOST = ["await commit(1, DESK)", f"await keep({LINE}, [])", 'S.NET = false', "await page({type: 'offline-hint'})",
         'await advance(5200)']
 TASK = "[{title: 'Check the drawings'}]"
@@ -396,11 +398,22 @@ class Background(unittest.TestCase):
             out = self.run_steps('await commit(1, DESK)', f'await keep({LINE}, [])', 'S.NET = false',
                                  f"await fail(1, {json.dumps(url)}, 'net::ERR_INTERNET_DISCONNECTED')", "note('c', copy())",
                                  'await advance(4000)', "note('page', await page({type: 'offline-page-hello'}, {url: PAGE}))",
-                                 'S.NET = true', 'await advance(2000)')
+                                 'S.NET = true', 'await advance(2000)', desk=SIGNIN)
             self.assertIsNone(out['notes']['c'], url)
             self.assertIn('offline-copy-cleared-left', out['native'], url)
             self.assertEqual(out['notes']['page'], {'items': {'inbox': [], 'tasks': []}}, url)
             self.assertEqual(out['updates'], [[1, 'chrome-extension://ext/offline.html'], [1, url]], url)
+        # any other address: the copy goes, the tab goes to the Desk (review of f0c7f28e4, LOW)
+        other = self.run_steps('await commit(1, DESK)', f'await keep({LINE}, [])',
+                               "await fail(1, 'https://files.example.com/x', 'net::ERR_INTERNET_DISCONNECTED')",
+                               "note('c', copy())", 'await advance(2100)', desk=SIGNIN)
+        self.assertIsNone(other['notes']['c'])
+        self.assertEqual(other['updates'][-1], [1, 'https://desk.example.com/?thinclient=1'])
+        # where a parked tab goes is kept for a new worker (review of f0c7f28e4, SHOULD 1)
+        n = self.notes('await commit(1, DESK)', f"await fail(1, {json.dumps(SIGN_OUT)}, 'net::ERR_INTERNET_DISCONNECTED')",
+                       "note('p', session()['tc-offline-parked'])", 'await advance(2100)',
+                       "note('after', session()['tc-offline-parked'])")
+        self.assertEqual((n['p'], n['after']), ({'1': SIGN_OUT}, None))
         kept = self.run_steps('await commit(1, DESK)', f'await keep({LINE}, [])',
                               "await fail(1, 'https://desk.example.com/app/todo', 'net::ERR_INTERNET_DISCONNECTED')",
                               "note('c', copy())", 'await advance(2100)')
@@ -412,6 +425,17 @@ class Background(unittest.TestCase):
                              "await page({type: 'offline-hint'})", 'await advance(1000)', "note('early', out.updates.length)",
                              'await advance(1100)', "note('late', out.updates.length)")
         self.assertEqual((out['notes']['early'], out['notes']['late']), (1, 2))
+
+    def test_our_page_gets_get_help_too(self):
+        # review of f0c7f28e4, LOW: offline.html carries content.js; Get help's lines reach it while a tab is parked
+        out = self.run_steps('await commit(1, DESK)', "await fail(1, DESK, 'net::ERR_INTERNET_DISCONNECTED')",
+                             "off.fromHost({type: 'active', who: 'Helper'})", "off.fromHost({type: 'cover-ok', seq: 1})")
+        self.assertIn({'type': 'active', 'who': 'Helper'}, out['runtime'])
+        self.assertNotIn({'type': 'cover-ok', 'seq': 1}, out['runtime'])
+        quiet = self.run_steps('await commit(1, DESK)', "off.fromHost({type: 'active', who: 'Helper'})")
+        self.assertNotIn({'type': 'active', 'who': 'Helper'}, quiet['runtime'], 'nothing parked: content.js has it')
+        page = (EXTENSION / 'offline.html').read_text(encoding='utf-8')
+        self.assertLess(page.index('colours.js'), page.index('content.js'))
 
     def test_no_cover_over_get_help(self):
         # review of 29 December 2026, MUST 2: the question, the strip and "End now" stay reachable
@@ -451,8 +475,16 @@ class Background(unittest.TestCase):
         self.assertTrue(up['notes']['h']['on'])
         self.assertFalse(up['notes']['after']['on'])
         self.assertIn('remove', up['storage'])
-        parked = self.run_steps('await advance(2100)', tabs={'1': {'id': 1, 'url': 'chrome-extension://ext/offline.html'}})
-        self.assertEqual(parked['updates'], [[1, 'https://desk.example.com/?thinclient=1']], 'a parked tab goes back')
+        # a parked tab a new worker finds: to the address kept for it; without one, to the sign-out (never the Desk)
+        page = {'1': {'id': 1, 'url': 'chrome-extension://ext/offline.html'}}
+        for saved, goes in (({'1': SIGN_OUT}, SIGN_OUT), ({'1': 'https://desk.example.com/?thinclient=1'},
+                            'https://desk.example.com/?thinclient=1'), (None, SIGN_OUT), ({'1': 'javascript:x'}, SIGN_OUT)):
+            parked = self.run_steps('await advance(2100)', tabs=page,
+                                    stored={'tc-offline-parked': saved} if saved else {})
+            self.assertEqual(parked['updates'], [[1, goes]], saved)
+        out = self.run_steps('await advance(2100)', tabs=page, stored={'tc-offline-copy': {
+            'inbox': [{'title': 'a', 'detail': ''}], 'tasks': [], 'user': 'a@example.com', 'at': 49000000}})
+        self.assertIn('offline-copy-cleared-left', out['native'], 'not placed: the copy goes too')
 
     def test_a_clearing_while_the_clock_is_asked_wins(self):
         # review of 29 December 2026, SHOULD: keep() waits for the clock; a clearing meanwhile is not undone

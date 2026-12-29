@@ -24,9 +24,12 @@
 //   answers again. A test counts as answered when the background's request or the Desk page's own one (desk-offline.js,
 //   from the page's address, which Local Network Access never blocks) gets any answer. The cover lies over the Desk's
 //   page (desk-offline.js), so the Desk and unsaved work stay under it; a Desk tab whose own load failed shows our page
-//   (offline.html) and goes back when the Desk answers, at least 2 s after it failed: to the Desk, or, when the load
-//   was the sign-out, the sign-in page or another address, to that same address, the copy cleared first (a sign-out
-//   that never reached the server must not sign the same person back in).
+//   (offline.html, with Get help's question and strip as on every page) and goes back when the Desk answers, at least
+//   2 s after it failed: when the load was the sign-out, the Desk's sign-in page or the sign-in service (desk.json's
+//   signin_hosts), to that same address, the copy cleared first (a sign-out that never reached the server must not
+//   sign the same person back in); from any other address the copy is cleared too and the tab goes to the Desk; a page
+//   of the Desk goes back to the Desk. Where each parked tab goes is kept in chrome.storage.session as well, and a
+//   parked tab that a new worker finds without it goes to the sign-out.
 // - Never over Get help: no cover while its question or a helper's view is on the screen (background.js's "last"), so
 //   the question, the strip and "End now" stay reachable; it comes back after "ended" or "withdrawn". Only a tab that
 //   shows the Desk (not its sign-in page) gets the cover; every tab on the Desk's address is told when it goes. The
@@ -44,6 +47,10 @@ const tcOffline = (() => {
   const UPTIME_MS = 3000;       // the helper's clock's longest wait
   const KEY = 'tc-offline-copy';
   const SHOWN = 'tc-offline-shown';   // the cover was up when the worker ended: a new worker starts with it up
+  const PARKED = 'tc-offline-parked'; // {tab: address} of the parked tabs, for a worker that starts again
+  // The Desk's sign-out (place_holder.py's logout_url): where a parked tab goes that a new worker cannot place.
+  const SIGN_OUT_PATH = '/api/method/erpnext_drive_integrations.portal.sso.finish_logout';
+  const SCREEN = ['request', 'withdrawn', 'active', 'strip', 'ended'];   // Get help's, for our page too
   const PROBE_PATH = '/api/method/ping';
   // A load that failed for want of a connection; other errors (a refused page, a certificate) are not ours.
   const NET_ERRORS = new Set(['net::ERR_INTERNET_DISCONNECTED', 'net::ERR_NAME_NOT_RESOLVED',
@@ -56,7 +63,9 @@ const tcOffline = (() => {
   const clock = () => (typeof performance === 'object' && performance ? performance.now() : Date.now());
 
   let hours = MOST_HOURS;
+  let signinHosts = [];   // the sign-in service's hosts (tailnet.signin_hosts)
   const settled = fetch(chrome.runtime.getURL('desk.json')).then((r) => r.json()).then((d) => {
+    if (d && Array.isArray(d.signin_hosts)) signinHosts = d.signin_hosts.filter((x) => typeof x === 'string').map((x) => x.toLowerCase());
     const h = d && d.offline_hours;
     if (h !== undefined) hours = Number.isInteger(h) && h >= 0 && h <= MOST_HOURS ? h : 0;   // nonsense keeps nothing
   }).catch(() => {});
@@ -83,8 +92,10 @@ const tcOffline = (() => {
     if (!session) return;
     try { (copy ? session.set({[KEY]: copy}) : session.remove(KEY)).catch(() => {}); } catch (e) { /* in memory only */ }
   }
-  const restored = !session ? Promise.resolve() : Promise.resolve().then(() => session.get([KEY, SHOWN])).then((got) => {
+  let savedParked = {};
+  const restored = !session ? Promise.resolve() : Promise.resolve().then(() => session.get([KEY, SHOWN, PARKED])).then((got) => {
     if (got && got[SHOWN] === true) { shown = true; lostAt = clock() - AFTER_MS; }   // tested again at once (below)
+    if (got && got[PARKED] && typeof got[PARKED] === 'object') savedParked = got[PARKED];
     const c = got && got[KEY];
     if (copy || !c || typeof c !== 'object') return;
     const inbox = lines(c.inbox), tasks = lines(c.tasks), user = userOf(c.user);
@@ -141,6 +152,15 @@ const tcOffline = (() => {
   const deskTabs = new Set();   // tabs whose top frame shows the Desk
   const parked = new Map();     // Desk tabs on our page after a failed load: {url (where it goes back to), at}
   let backLater = 0;
+  function saveParked() {
+    if (!session) return;
+    const all = {};
+    for (const [tab, p] of parked) all[String(tab)] = p.url;
+    try { (parked.size ? session.set({[PARKED]: all}) : session.remove(PARKED)).catch(() => {}); } catch (e) { /* memory */ }
+  }
+  function park(tab, url) { parked.set(tab, {url, at: clock()}); saveParked(); }
+  function unpark(tab) { if (parked.delete(tab)) saveParked(); }
+  const web = (url) => { const u = typeof url === 'string' ? urlOf(url) : null; return !!u && (u.protocol === 'https:' || u.protocol === 'http:'); };
   const urlOf = (url) => { try { return new URL(url); } catch (e) { return null; } };
   const atDesk = (url) => {
     const u = deskOrigin && typeof url === 'string' ? urlOf(url) : null;
@@ -149,6 +169,15 @@ const tcOffline = (() => {
   const onDesk = (url) => { const u = deskOrigin && typeof url === 'string' ? urlOf(url) : null; return !!u && u.origin === deskOrigin; };
   // The Desk's sign-out (its finish_logout, Frappe's logout): a load of it that failed never reached the server.
   const signOut = (url) => { const u = onDesk(url) ? urlOf(url) : null; return !!u && /logout/i.test(u.pathname); };
+  const atLogin = (url) => {
+    const u = onDesk(url) ? urlOf(url) : null;
+    return !!u && (u.pathname === '/login' || u.pathname.startsWith('/login/'));
+  };
+  const atSignin = (url) => {
+    const u = typeof url === 'string' ? urlOf(url) : null;
+    const host = u ? u.hostname.toLowerCase() : '';
+    return !!host && signinHosts.some((h) => host === h || host.endsWith('.' + h));
+  };
   // Get help's question or a helper's view is on the screen (background.js keeps it in "last"): no cover over it.
   const helping = () => typeof last === 'object' && !!last && (last.type === 'request' || last.type === 'active');
   const covered = (tabId, url) => shown && !helping() && deskTabs.has(tabId) && atDesk(url);
@@ -218,7 +247,7 @@ const tcOffline = (() => {
     let wait = 0;
     for (const [tab, p] of [...parked]) {
       if (now - p.at < TEST_MS) { wait = Math.max(wait, TEST_MS - (now - p.at)); continue; }
-      parked.delete(tab);
+      unpark(tab);
       const url = p.url || desk;
       if (url) chrome.tabs.update(tab, {url}, () => void chrome.runtime.lastError);
     }
@@ -250,7 +279,7 @@ const tcOffline = (() => {
     deskReady.then(() => {
       const url = e.url || '';
       if (url.startsWith(PAGE) || url.startsWith('chrome-error:')) return;
-      parked.delete(e.tabId);
+      unpark(e.tabId);
       if (atDesk(url)) {
         // The Desk's own tab only: one no page opened (a print view or a window of the Desk's own has an opener).
         chrome.tabs.get(e.tabId, (tab) => {
@@ -265,21 +294,21 @@ const tcOffline = (() => {
   });
   chrome.webNavigation.onErrorOccurred.addListener((e) => {
     if (e.frameId !== 0 || !NET_ERRORS.has(e.error)) return;
-    deskReady.then(() => {
+    Promise.all([deskReady, settled]).then(() => {
       if (!deskTabs.has(e.tabId)) return;
       const url = e.url || '';
-      const u = urlOf(url);
-      if (!u || (u.protocol !== 'https:' && u.protocol !== 'http:')) return;
-      // The sign-out, the sign-in page or another address: the person was leaving; the copy goes first, and the tab
-      // goes back to that same address (never to the Desk, which would sign the same person back in).
-      const leaving = signOut(url) || !atDesk(url);
-      if (leaving) clear('left');
-      parked.set(e.tabId, {url: leaving ? url : desk, at: clock()});
+      if (!web(url)) return;
+      // The sign-out, the Desk's sign-in page or the sign-in service: the person was leaving; the copy goes first, and
+      // the tab goes back to that same address (never to the Desk, which would sign the same person back in). Any
+      // other address outside the Desk: the copy goes too, and the tab goes to the Desk.
+      const same = signOut(url) || atLogin(url) || atSignin(url);
+      if (same || !atDesk(url)) clear('left');
+      park(e.tabId, same ? url : desk);
       chrome.tabs.update(e.tabId, {url: PAGE}, () => void chrome.runtime.lastError);
       void test();
     });
   });
-  chrome.tabs.onRemoved.addListener((tab) => { deskTabs.delete(tab); parked.delete(tab); });
+  chrome.tabs.onRemoved.addListener((tab) => { deskTabs.delete(tab); unpark(tab); });
 
   // The Desk's page (desk-offline.js) and our own page.
   chrome.runtime.onMessage.addListener((msg, sender, reply) => {
@@ -309,14 +338,19 @@ const tcOffline = (() => {
   });
 
   // A worker that started again (Chromium ends an idle one) finds the Desk's tabs and our parked pages again.
-  const found = deskReady.then(() => new Promise((done) => {
+  // A parked tab it cannot place goes to the sign-out, never to the Desk, and the copy goes.
+  const found = Promise.all([deskReady, restored]).then(() => new Promise((done) => {
     if (!deskOrigin) { done(); return; }
     chrome.tabs.query({}, (tabs) => {
       void chrome.runtime.lastError;
       for (const t of tabs || []) {
         const url = t.url || '';
         if (url.startsWith(PAGE)) {
-          if (!parked.has(t.id)) parked.set(t.id, {url: desk, at: clock()});
+          if (!parked.has(t.id)) {
+            const saved = savedParked[String(t.id)];
+            if (!web(saved)) clear('left');
+            park(t.id, web(saved) ? saved : deskOrigin + SIGN_OUT_PATH);
+          }
         } else if (!atDesk(url) || t.openerTabId !== undefined) {
           continue;
         }
@@ -348,6 +382,8 @@ const tcOffline = (() => {
       // Get help's question or view came or went: the cover goes away for it and comes back after it (background.js
       // sets "last" before the next turn, when tell() reads it).
       if (['request', 'active', 'ended', 'withdrawn'].includes(msg.type)) tell();
+      // our own page (offline.html) carries content.js too: it gets Get help's question and strip as every page does
+      if (parked.size && SCREEN.includes(msg.type)) chrome.runtime.sendMessage(msg, () => void chrome.runtime.lastError);
       return false;
     },
   });

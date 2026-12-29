@@ -89,7 +89,12 @@
   }, true);
   // The background still says "on"? Without an answer the cover goes.
   function ask() {
+    let answered = false;
+    const late = setTimeout(() => answer(null), 5000);   // no answer in 5 s: the cover goes
     const answer = (state) => {
+      if (answered) return;
+      answered = true;
+      clearTimeout(late);
       if (!on) return;
       if (!state || state.on !== true) { on = false; } else { items = state.items; }
       draw();
