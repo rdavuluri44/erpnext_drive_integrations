@@ -239,7 +239,8 @@ works only while `cloud_features.erp_mail_links` is `true` as well; otherwise th
   then does the mail leave. The links are added in memory; the queue holds none.
 - **Fails:** Drive, the PDF maker or the mail server: the mail stays and tries again after 1, 2, 4 ... at most 60 minutes. After
   `erp_mail_waiting_alert_minutes` the administrators have an alert, for a payslip the HR Heads a notice. What no second try can mend ends as
-  "Error" with a plain sentence, and its sender is told; so does a mail that failed for `erp_mail_give_up_days`.
+  "Error" with a plain sentence, and its sender is told, with the record it was about; so does a mail that failed for `erp_mail_give_up_days`. For a
+  payslip the HR Heads are told too; of a mail the ERP itself wrote, the administrators.
 - **A person's mail** (`erp_mail.make`): they need the ERP's permission to mail the record and to read every file they name; no maker role.
 
 ### A full copy for a legal reason (`legal_copy`, `legal_reason`, `legal_note` on the ERP's mail call; `api.mail_full_copy` for a mail client)
@@ -296,7 +297,7 @@ only. The contract, with every call, state and refusal code, is
 `legal_reason_needed`, `legal_note_needed`, `legal_copy_inside`, `record_type_not_listed`, `record_not_found`,
 `file_needed`, `file_too_large`, `file_not_found`, `file_changed`, `drive_unavailable`, `mailbox_unknown`, `payslip_other`, `backup_mail_off`,
 and those of `make`. On a mail that waits in the queue (ERP Mail, "Why"): the same, and `file_gone`, `not_a_file`, `still_attached`,
-`full_copy_differs`, `payslip_address`, `waited_too_long`.
+`full_copy_differs`, `payslip_address`, `payslip_two_addresses`, `recipient_changed`, `waited_too_long`, `waited`.
 
 ## A sender's file link becomes an upload to us (P397; built 26 December 2026, on no server yet)
 

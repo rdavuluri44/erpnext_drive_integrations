@@ -213,7 +213,7 @@ def make(project=None, path=None, for_whom=None, recipient_email=None, contact=N
         signup.limited('file-link-make', user, DAY, values['links_per_person_day'])
     try:
         whom = rules.for_whom(for_whom)
-        address = rules.email(recipient_email)
+        address = rules.email(recipient_email, rules.ERP_EMAIL if erp else rules.EMAIL)
         life = rules.link_days(days, values)
         if inside:
             from erpnext_drive_integrations.file_links import intake

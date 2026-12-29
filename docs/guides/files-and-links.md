@@ -975,7 +975,8 @@ on no server yet.
 2. Each recipient gets a mail of their own with their own links. To and Cc name everybody as before, so "Reply all" works.
 3. The sender finds the links under their own links and can withdraw them. No address is shown there.
 4. When Drive is down or a PDF cannot be made, the mail waits and tries again. It never leaves without its file, and never with it attached.
-   After `erp_mail_give_up_days` it is given up, and its sender is told.
+   After `erp_mail_give_up_days` it is given up. Its sender is told, with the record it was about; for a payslip the HR Heads too; of a mail the ERP
+   itself wrote, the administrators.
 5. A mail attached to a mail is one file and becomes one link.
 6. A mail with links is not put into the ERP's own Sent folder (Frappe's "Append Emails to Sent Folder"): whoever reads that mailbox would have
    the recipients' links.
@@ -988,7 +989,10 @@ on no server yet.
 | One link for each recipient | as section 7; replaces one shared link for an ordinary file (agent default, 5 December) |
 | A payslip goes to its employee's own addresses only, opens for them only, and its mail says no amount | owner, 29 December |
 | An employee without an account gets a code | the rule for sensitive files, owner, 4 December |
-| Such a payslip is not sent while its address is also another employee's, another account's or a shared mailbox's; the HR Heads are told | review, 29 December |
+| Such a payslip is not sent while its mailbox is also another employee's, another account's or a shared one; the HR Heads are told. All addresses of a mailbox count, `name+x@` is `name@`, and several addresses in one field are read one by one | review, 29 December |
+| A payslip is not sent to an address from a field that has more than one | review, 29 December |
+| A mail whose recipient was changed in the queue does not leave | review, 29 December |
+| Frappe's Error Log gets no link and no file when the mail server refuses a mail | review, 29 December |
 | The link of a colleague may go to their address outside: the ERP tells the mail server's filter so (`X-Cloud-Inside-Links`) | review, 29 December |
 | The mail waits when the file cannot be stored | owner, 29 December |
 | The table of a scheduled report: a setting, in the mail as Frappe does it | open: the owner is asked |
@@ -998,12 +1002,15 @@ on no server yet.
 `who_opens.py`; the mail server's question `mail_server.py`. Records: ERP Mail (who, which mail, why it waits) and ERP Mail File (its bytes only
 until they are in Drive); both go a day after the last of the mails has left. Refusal codes: `payslip_other`, `backup_mail_off`; on a mail that
 cannot leave `file_needed`, `file_too_large`, `file_gone`, `not_a_file`, `payslip_other`, `still_attached`, `full_copy_differs`, `payslip_address`,
-`waited_too_long`.
+`payslip_two_addresses`, `recipient_changed`, `waited_too_long`, `waited`.
 
 **Limits**
 - Whether an address of ours is shared is asked of the mail server's list; without it such a payslip waits. A family's shared address outside is not found.
 - The bytes beside a waiting mail are shown to nobody in the Desk; the files beside a refused one go after `erp_mail_refused_days`.
 - The queue keeps the text a person wrote and the files' names. An amount typed into a text by hand is not found.
 - A payslip that a program attaches as bare bytes, with no word of its record, is not known as one. Frappe HR's own way names it.
-- Switched off again, mails that already wait stay in the queue until it is on.
+- Switched off again, mails that already wait stay in the queue until it is on; the administrators are told after
+  `erp_mail_waiting_alert_minutes`. The days until a mail is given up count from its first failure, not while the switch is off.
+- The ERP sends to an address with an apostrophe or another unusual sign (`d'souza@`). A person who types one into the Desk's mail dialog or the
+  webmail is still refused (`email_invalid`).
 - A mail waiting in the queue holds a file that comes from no record (a scheduled report) in the database until Drive has it.

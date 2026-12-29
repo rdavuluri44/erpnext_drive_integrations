@@ -49,7 +49,8 @@ discussion that led to a decision is not repeated here.
 - **A full copy for a legal reason:** the ERP and the mail server compare with one function; the record has every file, the PDF included, and the mail
   server takes it only from the mail account the ERP sends with.
 - **After the review:** a payslip for somebody without an account is not sent while others read its address; a file that cannot be made is given up after
-  some days instead of waiting for ever; the ERP's own Sent folder gets no mail with links, because whoever reads that mailbox would have them.
+  some days instead of waiting for ever; the ERP's own Sent folder gets no mail with links, because whoever reads that mailbox would have them. All addresses of a
+  mailbox count as one, and the Error Log gets no link when the mail server refuses a mail.
 - **Limits:** guide, section 8. **Way back:** the switch `cloud_features.erp_mail_links`.
 - **State:** built; tried on a brand-new site with the pinned Frappe on GitHub, not on the test site.
 - **Where:** guide `docs/guides/files-and-links.md`, section 8; `erpnext_drive_integrations/file_links/` (`erp_queue.py`, `erp_mail_rules.py`, `erp_mail.py`,
