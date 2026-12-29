@@ -260,7 +260,7 @@ class StartUpImage(unittest.TestCase):
     def test_a_tool_start_checks_its_image_and_fails_closed_as_a_normal_start(self):
         # 20 December 2026: since P313 the tools are lines of the start list, with no tc_slot (the slot helpers stay
         # off) but tc_check=<the slot of the image they start>; the start-up image's check reads it
-        base = 'boot=live verify-checksums toram tc_route=desktop live-media-path=/live tc_data=1A2B'
+        base = 'boot=live toram tc_route=desktop live-media-path=/live tc_data=1A2B'
         normal = f'{base} tc_slot=A tc_boot=current'
         tool = f'{base} tc_mode=makestick tc_check=A systemd.unit=thinclient-install.target'
         for line in (normal, tool):
@@ -296,7 +296,7 @@ class StartUpImage(unittest.TestCase):
         # until the PC turned off. The texts are Table 5's "as today"; only where they go is new.
         texts = ('The system in slot A was not started: file.', 'Neither version on this stick passed its check.',
                  'This PC is not started from it. Write the stick again from the current download, or ask IT.')
-        base = 'boot=live verify-checksums toram tc_route=desktop live-media-path=/live tc_data=1A2B tc_slot=A'
+        base = 'boot=live toram tc_route=desktop live-media-path=/live tc_data=1A2B tc_slot=A'
         for consoles, on_screen in (('console=tty0 console=ttyS0,115200n8', True),   # serial last: the screen too
                                     ('console=ttyS0,115200n8 console=tty0', False),  # the screen is the console
                                     ('', False)):                                     # no console= at all
@@ -371,7 +371,7 @@ class StartLine(unittest.TestCase):
     @unittest.skipUnless(SH and os.name != 'nt', 'needs a POSIX sh')
     def test_every_start_logs_the_line_first_also_a_refused_one(self):
         this = 'this system: 20261229-abc1234, settings ' + 'a' * 64
-        base = 'boot=live verify-checksums toram tc_route=desktop live-media-path=/live tc_data=1A2B'
+        base = 'boot=live toram tc_route=desktop live-media-path=/live tc_data=1A2B'
         runs = StartUpImage('run_check')
         runs.addCleanup = self.addCleanup
         for bad in ((), ('live', 'live-b')):

@@ -112,6 +112,7 @@ class Box:
 
 
 GONE = object()   # wait_screen_any's check: the PC turned itself off
+END_EVENT_WAIT = 2.0   # s: QEMU's end (its SHUTDOWN event written, its process gone) is read again for this long
 
 
 class PC:
@@ -333,7 +334,8 @@ class PC:
             # there is no picture and a screen wait ends (wait_screen_any), so the case reports what it saw. Only
             # when QEMU is really gone (review, 29 December 2026): any other error (a timeout on a loaded machine)
             # is raised, and why it ended is QEMU's own SHUTDOWN event (switched_off), not the missing socket.
-            if self.alive():
+            # the monitor socket can go a moment before the process: wait up to END_EVENT_WAIT s for QEMU to be gone
+            if tclib.wait_for(lambda: not self.alive(), END_EVENT_WAIT, every=0.2) is not True:
                 raise
             if not self.gone:
                 self.gone = True
@@ -369,7 +371,11 @@ class PC:
     def end_reason(self):
         """Why QEMU ended, from its own SHUTDOWN event on the event socket (inner qmplog): 'guest-shutdown' (the PC
         switched itself off: ACPI, or the image check's power-off), 'host-qmp-quit' (the harness quit it), ...;
-        None when no such event was written (QEMU crashed or was killed, or the container ended)."""
+        None when no such event was written (QEMU crashed or was killed, or the container ended). The logger may write
+        the event a moment after QEMU ends: read again for up to END_EVENT_WAIT s before saying there is none."""
+        return tclib.wait_for(self._shutdown_reason, END_EVENT_WAIT, every=0.2) or None
+
+    def _shutdown_reason(self):
         reason = None
         with contextlib.suppress(OSError):
             with open(self.path('run', f'{self.name}.events'), encoding='utf-8') as handle:

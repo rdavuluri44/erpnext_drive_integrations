@@ -99,6 +99,9 @@ with open(path, 'w', encoding='utf-8') as handle:
     json.dump(info, handle, indent=2)
 PY
   log "profile ${TC_PROFILE##*/} sha256 $psum (in build-info.json)"
+  # 29 December 2026 (review): which live-boot the finished image really has (dpkg in the image: packages.txt is its
+  # dpkg-query), since 0031-thinclient-verify replaces live-boot's Verify_checksums, which its 9990-main.sh calls
+  log "live-boot in the image: $(awk '$1 == "live-boot" {print $2}' "$TC_OUT/$v/packages.txt" || true)"
   log "install bundle and boot set (install.tar, boot.tar)"
   # P303: only the bundle and the boot set before the list is signed, when this source's stick step has --bundle-only
   local bundle=(); grep -q -- '--bundle-only' "$src/integrations/thinclient/stick_in_container.sh" && bundle=(--bundle-only)

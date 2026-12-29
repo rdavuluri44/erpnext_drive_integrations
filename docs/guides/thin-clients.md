@@ -866,6 +866,8 @@ enrolment bundle. Section 8 and the SOP "Enrolling a company's thin clients" hav
   keys, the start screen and the other values `thinclient.py render` writes from the profile). It does not cover the
   files the build takes from elsewhere: the built-in logo (`start_screen.logo_file`, a file next to the profile), the
   never-allowed hosts list or the personal block list; those are in the system image, which the signed list covers.
+  Signed settings that arrive later (from the company's settings address, after the start) are not in the line: it
+  names only the profile built into the image.
   The image check logs the line first, before any check, at every start on which the image check runs: the journal
   kept on `TC_DATA` has it for every start that came up, and a serial console (test copies) shows it also for a
   refused start; a refused start keeps no journal, as nothing runs to write it. The release gate reads it from the

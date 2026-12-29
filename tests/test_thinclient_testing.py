@@ -1331,10 +1331,40 @@ class OffByItselfTest(unittest.TestCase):
         case, status, detail = self.later_result(None)
         self.assertIn('the PC ended without switching off (no SHUTDOWN event)', detail)
 
+    def off_case(self, case, events):
+        """addon-off or later-addon itself, with a PC that shows what is waited for and is gone afterwards."""
+        with tempfile.TemporaryDirectory() as tmp:
+            run = mock.Mock(version_dir=tmp, addon=True)
+            pc = self.pc(tmp, events=events)
+            pc.addon_report = 'test add-on: off'
+            pc.start, pc.say, pc.off, pc.power_key = mock.Mock(), mock.Mock(), mock.Mock(), mock.Mock(return_value=True)
+            pc.wait_screen_any = lambda texts, deadline, label, every=3.0: texts[0]
+            pc.boot_lines = mock.Mock(return_value={})
+            with mock.patch.object(tccases, '_pc', return_value=pc), \
+                    mock.patch.object(tccases, 'line_problems', return_value=[]), \
+                    mock.patch.object(tccases, 'later_rewritten', return_value=[]), \
+                    mock.patch.object(tccases, 'LATER_GOOD_WAIT', 0), \
+                    mock.patch.object(tccases.tcpc, 'END_EVENT_WAIT', 0.2):
+                (tccases.addon_off if case == 'addon-off' else tccases.later)(run, case)
+            return run.result.call_args[0]
+
+    def test_the_off_cases_pass_only_with_the_shutdown_event(self):
+        _, status, detail = self.off_case('addon-off', self.GUEST)
+        self.assertEqual(status, tclib.PASS, detail)
+        self.assertIn('off by itself after', detail)
+        _, status, detail = self.off_case('addon-off', None)
+        self.assertEqual(status, tclib.FAIL)
+        self.assertIn('the PC ended without switching off (no SHUTDOWN event)', detail)
+        _, status, detail = self.off_case('later-addon', self.GUEST)
+        self.assertEqual(status, tclib.PASS, detail)
+        self.assertIn('start 2: ', detail)
+        self.assertIn(', off by itself after', detail)
+        _, status, detail = self.off_case('later-addon', '{"event": "SHUTDOWN", "data": {"guest": false, '
+                                                         '"reason": "host-signal"}}\n')
+        self.assertEqual(status, tclib.FAIL)
+        self.assertIn('start 2: the PC ended without switching off (host-signal)', detail)
+
     def test_the_off_cases_need_the_shutdown_event(self):
-        src = (TESTING / 'tccases.py').read_text(encoding='utf-8')
-        self.assertIn('if ended and p.switched_off():', src)   # addon-off
-        self.assertIn("elif not p.switched_off():   # gone, but not by its own power-off", src)   # later-addon
         tcpc_src = (TESTING / 'tcpc.py').read_text(encoding='utf-8')
         self.assertIn("'-qmp', f'unix:/w/run/{run}.qmpev,server=on,wait=off'", tcpc_src)
         self.assertIn("'inner', 'qmplog', run]", tcpc_src)
