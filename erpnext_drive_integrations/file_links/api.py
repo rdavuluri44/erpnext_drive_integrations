@@ -174,7 +174,7 @@ def chat_upload(room=None, name=None, always_latest=None, request_id=None, peopl
 def chat_file(link=None, preview=None):
     """A file sent in chat, for a person who is in its room now: the file as a download, or with `preview=1` a
     small picture (pictures only). Refusals: not_available, not_signed_in, rate_limited, not_found,
-    chat_unavailable, no_chat_name, room_unknown, not_a_member, not_an_image, drive_unavailable (preview); and,
+    chat_unavailable, no_chat_name, room_unknown, not_a_member, not_an_image, no_picture, drive_unavailable (preview); and,
     as an ordinary answer {ok: false, code, message} that stays on record: link_ended, link_revoked, file_changed,
     file_gone, file_too_large, drive_unavailable."""
     answer = inside.chat_file(link, preview)

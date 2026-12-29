@@ -225,6 +225,7 @@ Other codes come from the ERP's answer for the links, with `-` for `_` ([Files a
 8. Files sent before this version: the deploy runs the patch `old_file_mailboxes`, and a job looks the mailboxes up within minutes. By hand:
    `bench --site <site> execute erpnext_drive_integrations.file_links.who_opens.settle_old`.
 9. `mail_check_inside_links`, `mail_refuse_files` and `mail_refuse_files_inside` last, when every sender uses links.
+10. `inside_mail_on` only when everybody has Chat ([Mail between colleagues](mail-between-colleagues.md)).
 
 When the last switch goes off again, run `mail_files.py pass-whole`. `rollback` takes everything out; it refuses while
 `mail_put_links` is on, because a mail with files as links would then leave without them.

@@ -2,13 +2,14 @@
 """The mail server's own filter for files in mails (P17): one small service beside the mail server.
 
 The mail server hands every mail to it at the end of DATA (milter protocol; `mail_files.py` arranges that) and acts on
-its answer. It does four things, each with its own switch in the ERP (File Link Settings):
+its answer. It does five things, each with its own switch in the ERP (File Link Settings):
 
 * **a mail that arrives:** its files go to the ERP's store, and the mail server's script puts a link in the place of
   each (the archive's copy is made first, so the original stays as it came);
 * **a mail one of us sends with files as links:** the recipient's own lines come into the mail;
 * **a mail one of us sends with a file attached** is refused: one switch for mails to outsiders, one for mails to colleagues;
-* **a link that opens for our own people only, in a mail to an outsider**, is refused unless the app has asked.
+* **a link that opens for our own people only, in a mail to an outsider**, is refused unless the app has asked;
+* **a new mail that goes only to colleagues** is refused or let through as the ERP says (`inside_mail`).
 
 It has no power but to change or refuse the mail in its hands. It keeps no file, no address and no text; on its disk are
 only the switches the ERP last said. Its log holds counts and fixed words.
@@ -30,6 +31,7 @@ private address), `site`, `key` (signs every call), `line` (the secret name of t
 """
 import base64
 import collections
+import email.utils
 import hashlib
 import hmac
 import html
@@ -74,10 +76,15 @@ CARRIED_MAX = 10000
 CARRIED_TRIES = 20              # so often a link that went on is told again when the ERP could not note it
 CODE = re.compile(r'[a-z0-9_]{1,40}')
 FORWARD = re.compile(r'(?i)\s*(?:fwd?|wg|tr|rv)\s*:')
-SWITCHES = ('take_files', 'put_links', 'refuse_files', 'check_inside_links', 'refuse_programs', 'refuse_files_inside')
+SWITCHES = ('take_files', 'put_links', 'refuse_files', 'check_inside_links', 'refuse_programs', 'refuse_files_inside', 'inside_mail')
 ATTACHED, ATTACHED_INSIDE = 'attached-files', 'attached-inside Send the file as a link.'     # any mail program shows this sentence
+INSIDE_MAIL = 'internal-mail Write to colleagues in Chat.'
+INSIDE_SECONDS = 5
+INSIDE_COUNTS = {'refused': 'inside_refused', 'warn': 'inside_sent', 'allowed': 'inside_allowed', 'mixed': 'inside_mixed',
+                 'unknown': 'inside_unchecked'}
 NOT_AT_ALL = 0x01 | 0x02 | 0x04 | 0x08 | 0x10 | 0x20 | 0x40 | 0x200     # milter: show nothing of a mail
 REFERENCE, CHECKED, FULL_COPY = 'X-Cloud-Files', 'X-Cloud-Inside-Links', 'X-Cloud-Full-Copy'
+FORWARDED = 'X-Cloud-Forwarded'           # our apps say so of a forward; an answer has the usual In-Reply-To
 DRAFT_FILES = 'X-Cloud-Draft-Files'       # the sender's own list of the files, for the drafts and the sent mail; asks for nothing
 FILES = re.compile(rb'(?i)name[*0-9]*[ \t]*=|disposition:\s*attachment')     # what a mail with an attached file has somewhere
 ENDINGS = {'application/pdf': '.pdf', 'image/jpeg': '.jpg', 'image/png': '.png', 'text/plain': '.txt', 'text/csv': '.csv'}
@@ -446,16 +453,20 @@ class Filter:
             self.remember({'links': links, 'recipients': mail.recipients, 'by': user, 'quoted': list(quoted)})
             self.wake.set()
 
+    def ours(self, address):
+        """Whether an address is in one of our domains or under one: the ERP's rule (`mail_rules.outside`)."""
+        domain = address.rpartition('@')[2].lower()
+        return any(domain == own or domain.endswith('.' + own) for own in (self.settings['domains'] if self.settings else ()))
+
     def outside(self, mail):
-        domains = self.settings['domains'] if self.settings else ()
-        return any(address.rpartition('@')[2] not in domains for address in mail.recipients)
+        return not all(self.ours(address) for address in mail.recipients)
 
     def no_files(self, mail, user):
         """The answer to a file attached to this sent mail; '' when it may go. The accounts on the list may attach files for
         colleagues, never for outsiders."""
         if self.on('refuse_files') and self.outside(mail):
             return ATTACHED
-        inside = any(address.rpartition('@')[2] in self.settings['domains'] for address in mail.recipients) if self.settings else False
+        inside = any(self.ours(address) for address in mail.recipients)
         return ATTACHED_INSIDE if self.on('refuse_files_inside') and inside and not self.may_attach(user) else ''
 
     def may_attach(self, user):
@@ -472,7 +483,7 @@ class Filter:
     def own_headers(mail):
         """Our own headers leave with no mail."""
         return [(b'm', struct.pack('>I', n) + name.encode() + b'\0\0')
-                for name in (REFERENCE, CHECKED, FULL_COPY, DRAFT_FILES)
+                for name in (REFERENCE, CHECKED, FULL_COPY, DRAFT_FILES, FORWARDED)
                 for n in range(len(mail.header(name)), 0, -1)]
 
     def sent(self, mail, user, ends, gone):
@@ -489,6 +500,7 @@ class Filter:
             return []
         outside, changes = self.outside(mail), []
         question = {'sender': user, 'from': mail.sender, 'recipients': mail.recipients, 'message_id': message_id(mail)}
+        self.inside_mail(mail, dict(question, reference=reference[0] if reference else None), outside)
         no_files = self.no_files(mail, user)
         found = self.read(mail, 'sent', {'work': 'sent', 'attached': bool(no_files), 'reply': reply(mail)}, ends, gone)
         self.check_attached(found['attached'], question, mail.header(FULL_COPY), no_files)
@@ -508,6 +520,30 @@ class Filter:
             raise Refused('inside-link')
         self.notice(found['links'], mail, user, found['quoted'])
         return changes
+
+    def inside_mail(self, mail, question, outside):
+        """A new mail only to colleagues. That it is an answer or a forward we take from the app. When the ERP does not say, it goes: this is
+        a rule about habit, and no fault of ours may stop it."""
+        if not self.on('inside_mail') or not mail.recipients:
+            return
+        if outside:
+            to = [address for _, address in email.utils.getaddresses(mail.header('To')) if address]
+            if to and all(self.ours(address) for address in to):
+                self.count('inside_copy')
+            return
+        if any(any(mail.header(name)) for name in ('In-Reply-To', 'References', FORWARDED)):
+            self.count('inside_answer')
+            return
+        if any(kind.lower().startswith('multipart/report') for kind in mail.header('Content-Type')):
+            return          # a receipt that a mail was read
+        try:
+            verdict = self.erp.good('inside_mail.may_send', question, INSIDE_SECONDS).get('verdict')
+        except (Later, Left, Refused):
+            verdict = 'unknown'
+        if verdict in INSIDE_COUNTS:
+            self.count(INSIDE_COUNTS[verdict])
+        if verdict == 'refused':
+            raise Refused(INSIDE_MAIL)
 
     def check_attached(self, found, question, full_copy, no_files):
         found = [row for row in found if not (row['inside'] and row['size'] <= self.settings['picture_kb'] * 1024)]

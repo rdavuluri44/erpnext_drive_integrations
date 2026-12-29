@@ -4,7 +4,7 @@
  "module": "File Links",
  "engine": "InnoDB",
  "creation": "2026-12-05 20:00:00.000000",
- "modified": "2026-12-29 23:00:00.000000",
+ "modified": "2026-12-30 00:30:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "issingle": 1,
@@ -54,6 +54,9 @@
   "mail_files_max",
   "first_browser",
   "mail_files_for_everybody",
+  "telegram_files_for_everybody",
+  "telegram_link_minutes",
+  "telegram_opens_per_hour",
   "mail_hold_seconds",
   "mail_send_later_days",
   "card_picture_sensitive",
@@ -94,7 +97,11 @@
   "mail_check_inside_links",
   "mail_refuse_programs",
   "mail_files_gb_hour",
-  "mail_picture_max_kb"
+  "mail_picture_max_kb",
+  "inside_mail_section",
+  "inside_mail_on",
+  "inside_mail",
+  "inside_mail_designations"
  ],
  "fields": [
   {
@@ -334,6 +341,29 @@
    "label": "Everybody may send files in a mail",
    "default": "1",
    "description": "Off: only the roles that may make links."
+  },
+  {
+   "fieldname": "telegram_files_for_everybody",
+   "fieldtype": "Check",
+   "label": "An outside room's members may send files to its outsiders",
+   "default": "1",
+   "description": "Off: of those only the roles that may make links."
+  },
+  {
+   "fieldname": "telegram_link_minutes",
+   "fieldtype": "Int",
+   "label": "Minutes a link opens after \"Open the file\" was pressed in Telegram",
+   "default": "10",
+   "reqd": 1,
+   "description": "5 to 60; default 10. Owner only."
+  },
+  {
+   "fieldname": "telegram_opens_per_hour",
+   "fieldtype": "Int",
+   "label": "How often \"Open the file\" may be pressed for one file in an hour",
+   "default": "10",
+   "reqd": 1,
+   "description": "1 to 60; default 10."
   },
   {
    "fieldname": "mail_hold_seconds",
@@ -635,6 +665,34 @@
    "default": "300",
    "reqd": 1,
    "description": "20 to 2000; default 300."
+  },
+  {
+   "fieldname": "inside_mail_section",
+   "fieldtype": "Section Break",
+   "label": "Mail between colleagues"
+  },
+  {
+   "fieldname": "inside_mail_on",
+   "fieldtype": "Int",
+   "label": "Mail between colleagues follows the choice below (1) or goes as before (0)",
+   "default": "0",
+   "reqd": 1,
+   "description": "0 to 1; default 0. Switch it on when everybody has Chat."
+  },
+  {
+   "fieldname": "inside_mail",
+   "fieldtype": "Select",
+   "label": "Mail between colleagues",
+   "options": "Allow\nAllow with a warning\nRestrict\nRestrict, except some people",
+   "default": "Restrict",
+   "description": "For a new mail that goes only to colleagues. An answer, a forward and a mail with somebody outside always go."
+  },
+  {
+   "fieldname": "inside_mail_designations",
+   "fieldtype": "Small Text",
+   "label": "Designations that may write (one a line)",
+   "default": "",
+   "description": "For the last choice. As in the employee's record."
   }
  ]
 }

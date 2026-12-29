@@ -1052,9 +1052,9 @@
       "title": "Outside communication through the company bot",
       "summary": "Short communication with outsiders through one company Telegram bot (P178): a secret-checked address for the bot's updates, first contact by the outsider's own shared number, landing by the business system's records with a front desk, one outside chat room per department with members only from the admin's list, and a log of every message that nobody can edit or delete. Second part: consent by buttons kept against a record (a record of consent, not a signature), moving a thread between departments from the chat room, messages from the business system with mail as the fallback and a list of sensitive words, the front desk's waiting alert in working minutes, members' edits and deletions inside a window, and a monthly review reminder. Off unless switched on.",
       "readme": "erpnext_drive_integrations/outside_chat/README.md",
-      "paths": ["erpnext_drive_integrations/outside_chat/**", "tests/test_outside_chat.py", "tests/test_outside_chat_second.py"],
-      "depends_on": ["erp-addon-shell", "chat-rooms", "phone-app-server", "admin-alerts", "custom-hr"],
-      "tests": ["tests/test_outside_chat.py", "tests/test_outside_chat_second.py"],
+      "paths": ["erpnext_drive_integrations/outside_chat/**", "tests/test_outside_chat.py", "tests/test_outside_chat_second.py", "tests/test_outside_chat_files.py"],
+      "depends_on": ["erp-addon-shell", "chat-rooms", "phone-app-server", "admin-alerts", "custom-hr", "file-links"],
+      "tests": ["tests/test_outside_chat.py", "tests/test_outside_chat_second.py", "tests/test_outside_chat_files.py"],
       "upstream": [
         {"name": "Frappe Framework", "license": "MIT", "url": "https://github.com/frappe/frappe"},
         {"name": "ERPNext", "license": "GPL-3.0", "url": "https://github.com/frappe/erpnext"},

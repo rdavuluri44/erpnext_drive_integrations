@@ -1,7 +1,7 @@
 /* Files in a mail (P182; docs/guides/files-and-links.md, section 7): the webmail cannot reach the business system itself, so it asks this
    page. Only the calls below, only their own fields, only from Mail's own frame at Mail's address, and the answer goes there only. The
    business system decides everything: this page carries the question with the person's own sign-in. It never sees a link's address.
-   The page calls `deskMailFiles.attach({mail, frame, origin, csrf})` once. */
+   The page calls `deskMailFiles.attach({mail, frame, origin, csrf, chat})` once; `chat` takes a letter that goes to Chat instead. */
 (() => {
   'use strict';
   const PLACE = '/api/method/erpnext_drive_integrations.file_links.', BASE = PLACE + 'mail_files.';
@@ -13,6 +13,7 @@
     limits: {get: true, take: {}},
     from_drive: {take: {space_id: word, path: text(4000), request_id: word}},
     prepare: {take: {files: texts(500, 300), from: text(320), to: people, cc: people, bcc: people, message_id: text(1000), inside_links: texts(500, 300), hold_for: word, request_id: word}},
+    check_inside: {take: {from: text(320), to: people, cc: people, bcc: people}},
     sending: {take: {reference: word}},
     cards: {at: 'cards.', take: {files: texts(50, 160)}},
     outcome: {take: {reference: word, result: word, missing: people}},
@@ -157,7 +158,7 @@
     throw new Refused(typeof body.code === 'string' && body.code ? body.code : NO_ANSWER, '', body);
   }
 
-  function attach({mail, frame, origin, csrf}) {
+  function attach({mail, frame, origin, csrf, chat}) {
     const running = new Map(), waiting = [];
     let busy = 0;
     const turn = () => new Promise(done => { if (busy < AT_ONCE) { busy++; done(); } else waiting.push(done); });
@@ -183,13 +184,18 @@
             try { if (stop.signal.aborted) throw new Refused('stopped'); found = await upload(csrf, d.file, stop.signal, (sent, total) => answer({sent, total})); } finally { next(); }
           } finally { clearInterval(beat); }
         } else if (d.call === 'open') found = await opened(csrf, args);
+        else if (d.call === 'to_chat') {
+          /* P17: a mail to a colleague goes to Chat instead, with what was written. */
+          if (!chat || !chat({name: /^[a-z0-9._-]{1,64}$/.test(args.name) ? args.name : '', text: String(args.text || '').slice(0, 60000), files: args.files === true})) throw new Refused('not_available');
+          found = {};
+        }
         else if (d.call === 'picture') found = await picture(csrf, args);
         else {
           const call = Object.hasOwn(CALLS, d.call) ? CALLS[d.call] : null;
           if (!call) throw new Refused('not_available');
           const data = Object.fromEntries(Object.entries(call.take).map(([key, check]) => [key, check(args[key])]).filter(([, v]) => v !== undefined));
           const ask = () => erp(csrf, d.call, data, call);
-          found = ['sending', 'limits', 'cards'].includes(d.call) ? await ask() : await sure(ask);
+          found = ['sending', 'limits', 'cards', 'check_inside'].includes(d.call) ? await ask() : await sure(ask);
         }
         answer({ok: true, answer: found});
       } catch (error) {

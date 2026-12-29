@@ -76,7 +76,7 @@ class Directory:
         self.complete = lists is not None and domains is not None
         self.unborn, self.unborn_ids = set(), set()     # accounts without the moment they were made
         self.born, self.logins, self.by_id, self.members = {}, {}, {}, {}
-        self.addresses, self.lists, self.others = {}, {}, {}
+        self.addresses, self.lists, self.others, self.shared = {}, {}, {}, set()
         named = {}
         for row in domains or ():
             named[row.get('id')] = [n for n in [_low(row.get('name')), *_names(row.get('aliases'))] if n]
@@ -100,6 +100,8 @@ class Directory:
                 self.addresses.setdefault(address, set()).add(key)
             for login in {_low(row.get('name')), *mine} - {''}:
                 self.logins.setdefault(login, set()).add(key)
+                if row.get('@type') == 'Group':
+                    self.shared.add(login)
         for row in lists or ():
             for address in self._addresses(row, named):
                 self.lists[address] = _names(row.get('recipients'))
@@ -110,6 +112,10 @@ class Directory:
         parts = [(_low(row.get('emailAddress') or row.get('name')).partition('@')[0], row.get('domainId'))]
         parts += [(_low(a.get('name')), a.get('domainId')) for a in _rows(row.get('aliases')) if a.get('enable') is not False]
         return found | {f'{name}@{domain}' for name, number in parts if name for domain in named.get(number) or ()}
+
+    def is_shared(self, login):
+        """Whether this is a shared mailbox, and not the account of a person or a program."""
+        return _low(login) in self.shared
 
     def boxes(self, address, at, seen=(), missed=None):
         """The mailboxes a mail to this address reached at that moment. `missed` gets the addresses whose account is not known well enough."""
@@ -129,6 +135,25 @@ class Directory:
                 return set().union(*(self.boxes(each, at, (*seen, plain), missed) for each in self.lists[one]))
         catch = self.others.get(domain)
         return self.boxes(catch, at, (*seen, plain), missed) if catch else set()
+
+    def accounts(self, address, seen=()):
+        """The accounts behind an address of ours now, through mailing lists too; an empty set when any of it is no account of ours."""
+        address = _low(address)
+        name, _, domain = address.partition('@')
+        plain = f"{name.partition('+')[0]}@{domain}"
+        for one in dict.fromkeys((address, plain)):
+            if one in self.addresses:
+                return set(self.addresses[one])
+            if one in self.lists and one not in seen and len(seen) <= 5:
+                parts = [self.accounts(each, (*seen, one)) for each in self.lists[one] if each not in seen and each != one]
+                return set().union(*parts) if all(parts) else set()
+        if not self.complete:
+            raise Unknown
+        return set()
+
+    def names(self, box):
+        """The login and the addresses of an account."""
+        return {name for name, boxes in self.logins.items() if box in boxes}
 
     def of_login(self, login):
         """The mailboxes a mail login has now: its own and the shared ones it is a member of."""

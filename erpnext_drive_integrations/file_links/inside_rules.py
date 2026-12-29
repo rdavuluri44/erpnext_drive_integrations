@@ -54,6 +54,7 @@ MESSAGES = {
     'infected': 'This file has a virus. It was not sent.',
     'not_scanned': 'The file could not be checked. Try again later.',
     'not_an_image': 'Only a picture has a preview.',
+    'no_picture': 'This file has no picture.',
     'not_found': 'This file was not found.',
     'part_invalid': 'Name the part to fetch: where it starts in the file, and the file\'s version.',
     'log_unavailable': 'The file cannot be opened now. Try again in a few minutes.',

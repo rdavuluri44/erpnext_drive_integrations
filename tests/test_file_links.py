@@ -89,7 +89,7 @@ def once(method, request_id, action, content=None, **_):
     return dict(result, request_id=request_id)
 
 
-def propfind(space_id, path):
+def propfind(space_id, path, seconds=None):
     """Drive's answer to a PROPFIND of one file, as oCIS writes it."""
     CALLS.append(('PROPFIND', space_id, path))
     if DRIVE_DOWN[0]:
@@ -345,7 +345,7 @@ class Rules(unittest.TestCase):
         self.assertEqual((values['link_days'], values['code_tries'], values['notice']), (30, 5, rules.NOTICE))
         # No link lasts for ever, and no setting says otherwise.
         self.assertLessEqual(rules.SETTING['link_days_max']['high'], 365)
-        self.assertEqual(rules.OWNER_ONLY, ('code_minutes', 'code_tries'), 'the security numbers are the owner\'s')
+        self.assertEqual(rules.OWNER_ONLY, ('code_minutes', 'code_tries', 'telegram_link_minutes'), 'the security numbers are the owner\'s')
         self.assertEqual(rules.owner_only_changed({'code_tries': 3}, {'code_tries': '5'}), ['code_tries'])
         self.assertEqual(rules.owner_only_changed({'code_tries': ''}, {}), [])
 

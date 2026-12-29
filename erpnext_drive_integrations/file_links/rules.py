@@ -42,6 +42,7 @@ EMAIL = re.compile(r'[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{
 USER_AGENT_MAX = 200
 ADDRESS_MAX = 45          # the longest text form of an IPv6 address
 FOR_WHOM_MIN, FOR_WHOM_MAX = 2, 140
+TELEGRAM_CODE = 'Enter the code we sent to you in Telegram.'
 PAGE = 30                 # links or record rows answered at a time
 
 # Every number is an admin setting with a default and a range checked when it is saved.
@@ -131,6 +132,17 @@ SETTINGS = (
     # mail_files_for_everybody: 1 = every one of our own people may send files in a mail; 0 = the maker roles only.
     {'key': 'mail_files_for_everybody', 'label': 'Everybody may send files in a mail (1) or the maker roles only (0)', 'default': 1,
      'low': 0, 'high': 1, 'empty_is_default': True},
+    # Files through the company's Telegram bot (`telegram_links.py`, `outside_chat/files.py`; owner, 29 December 2026).
+    # telegram_files_for_everybody: 1 = who is on the outside room's list may send files to its outsiders; 0 = of those only the
+    #   maker roles.
+    # telegram_link_minutes: so long an address opens after the press on the button; the browser that downloads in that time keeps it.
+    # telegram_opens_per_hour: presses on the button of one file in an hour.
+    {'key': 'telegram_files_for_everybody', 'label': "An outside room's members may send files to its outsiders (1) or the maker roles only (0)",
+     'default': 1, 'low': 0, 'high': 1, 'empty_is_default': True},
+    {'key': 'telegram_link_minutes', 'label': 'Minutes a link opens after "Open the file" was pressed in Telegram', 'default': 10, 'low': 5,
+     'high': 60, 'owner_only': True},
+    {'key': 'telegram_opens_per_hour', 'label': 'How often "Open the file" may be pressed for one file in an hour', 'default': 10, 'low': 1,
+     'high': 60},
     {'key': 'mail_hold_seconds', 'label': 'Seconds a mail with files is held before it leaves', 'default': 30, 'low': 10,
      'high': 120},
     {'key': 'mail_send_later_days', 'label': 'Days ahead a mail with files may be sent later', 'default': 30, 'low': 1, 'high': 90},
@@ -195,6 +207,9 @@ SETTINGS = (
      'default': 0, 'low': 0, 'high': 1, 'empty_is_default': True},
     {'key': 'mail_refuse_programs', 'label': 'An arriving mail with a program attached is refused (1) or arrives with it (0)',
      'default': 0, 'low': 0, 'high': 1, 'empty_is_default': True},
+    # Mail between colleagues (owner, 29 December 2026): off until everybody has Chat; then the choice in `inside_mail` counts.
+    {'key': 'inside_mail_on', 'label': 'Mail between colleagues follows the choice below (1) or goes as before (0)',
+     'default': 0, 'low': 0, 'high': 1, 'empty_is_default': True},
     {'key': 'mail_files_gb_hour', 'label': 'Most that the mail server may hand over in one hour, in GB',
      'default': 20, 'low': 1, 'high': 500},
     {'key': 'mail_picture_max_kb', 'label': 'Largest picture inside the text of a mail that may stay, in KB',
@@ -220,6 +235,8 @@ PUBLIC_MAIL = ('gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'liv
                'vsnl.com', 'vsnl.net', 'indiatimes.com', 'in.com', 'mail.ru', 'web.de', 'gmx.de', 'zoho.com', 'zoho.in',
                'duck.com', 'hushmail.com', 'inbox.com', 'qq.com', '163.com')
 REFUSED_TYPES = ('apk', 'bat', 'cmd', 'com', 'dll', 'exe', 'hta', 'jar', 'js', 'lnk', 'msi', 'ps1', 'scr', 'sh', 'vbs')
+INSIDE_ALLOW, INSIDE_WARN, INSIDE_RESTRICT, INSIDE_SOME = INSIDE_CHOICES = (
+    'Allow', 'Allow with a warning', 'Restrict', 'Restrict, except some people')
 TEXT_SETTINGS = (
     {'key': 'maker_roles', 'label': 'Roles that may make links (one a line)', 'default': '\n'.join(MAKER_ROLES),
      'lines': (1, 20), 'line_max': 140},
@@ -244,6 +261,10 @@ TEXT_SETTINGS = (
      'lines': (0, 30), 'line_max': 140},
     {'key': 'mail_may_attach', 'label': 'Mail logins of services that may attach files for colleagues (one a line)', 'default': '',
      'lines': (0, 50), 'line_max': 140},
+    {'key': 'inside_mail', 'label': 'Mail between colleagues', 'default': INSIDE_RESTRICT, 'lines': (1, 1), 'line_max': 40,
+     'choices': INSIDE_CHOICES},
+    {'key': 'inside_mail_designations', 'label': 'Designations that may write (one a line)', 'default': '',
+     'lines': (0, 100), 'line_max': 140},
 )
 TEXT_SETTING = {s['key']: s for s in TEXT_SETTINGS}
 
@@ -255,6 +276,7 @@ MESSAGES = {
                       'new link.',
     'link_ended': 'This link has ended. Ask the sender for a new one.',
     'link_revoked': 'The sender has withdrawn this link.',
+    'open_again': 'This link has ended. Go back to Telegram and press "Open the file" again.',
     'link_locked': 'This link is locked after too many wrong codes. Ask the sender for a new one.',
     'download_limit': 'This link has been used as often as it allows. Ask the sender for a new one.',
     'code_needed': 'Enter the code we sent to your mail address.',
@@ -325,6 +347,8 @@ def checked_text(key, value):
     if not low <= len(entries) <= high or any(len(e) > spec['line_max'] or re.search(r'[<>\x00-\x1f\x7f]', e)
                                                for e in entries):
         raise wrong
+    if spec.get('choices') and entries[0] not in spec['choices']:
+        raise ValueError(f"{spec['label']}: one of {', '.join(spec['choices'])}.")
     return '\n'.join(entries)
 
 
