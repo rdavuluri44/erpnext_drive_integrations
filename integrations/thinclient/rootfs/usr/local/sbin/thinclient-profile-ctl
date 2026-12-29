@@ -300,6 +300,10 @@ class Ctl:
         # keeps two sends from sending the same events (reentrant: a send started from within a begin, in the same
         # thread, goes on).
         self.send_lock = threading.RLock()
+        # Raised by every sign-out, End and kiosk start. A Personal start reads it before it waits (for send_lock and
+        # the offer) and compares it just before the session is logged: a sign-out meanwhile, before anything of the
+        # session existed, refuses the start (review of 29 December 2026).
+        self.ends = 0
         self.chosen = 'work'
         self.offered = {'personal': False, 'until': None}
         self.answered = False       # the ERP answered the offer since the kiosk started
@@ -508,11 +512,13 @@ class Ctl:
             # no other send sends the same events and no second Personal start runs meanwhile; self.lock only while
             # the state is read or changed, never while the company's server is waited for (review of 29 December
             # 2026: status and End are answered during that wait).
+            with self.lock:
+                seen = self.ends
             with self.send_lock:
                 with self.lock:
                     if sid in self.log_.open:
                         return {'session_id': sid, 'profile': self.log_.open[sid]['profile']}
-                return self._begin_personal(sid, ticket, user)
+                return self._begin_personal(sid, ticket, user, seen)
         with self.lock:
             if sid in self.log_.open:
                 return {'session_id': sid, 'profile': self.log_.open[sid]['profile']}
@@ -527,7 +533,7 @@ class Ctl:
         self.spawn(self.send)
         return {'session_id': sid, 'profile': 'work'}
 
-    def _begin_personal(self, sid, ticket, user):
+    def _begin_personal(self, sid, ticket, user, seen=None):
         """Called with send_lock held and self.lock not held: the offer and the start are asked of the company's
         server outside self.lock."""
         if not self.offered_now():
@@ -539,6 +545,9 @@ class Ctl:
                 closed = bool(self.offered.get('personal')) and until is not None and self.clock() >= until
                 raise CtlError('not-offered', TEXT_CLOSED if closed else TEXT_OFF, 409)
         with self.lock:
+            if seen is not None and self.ends != seen:
+                # a sign-out, End or kiosk start came while this start waited, before the session was logged
+                raise CtlError('busy', 'signed out while it was starting', 409)
             if self.personal:
                 raise CtlError('busy', 'a personal session is already open', 409)
             if not getattr(self.window, 'supports_web', False):
@@ -577,7 +586,6 @@ class Ctl:
             return False
         self.log_.end(sid, reason)
         log(f'a personal session ended while it was starting ({reason})')
-        self.spawn(self.send)
         return True
 
     def _prepare(self, sid, policy):
@@ -674,13 +682,13 @@ class Ctl:
         if note and not self.personal:
             keep_signin_note(note)
         with self.lock:
+            self.ends += 1
             if self.personal:
                 self.wipe(reason)
                 return {'ended': True}
-            if self._end_starting(reason):
-                return {'ended': True}
+            starting = self._end_starting(reason)
             sid, _entry = self.log_.current('work')
-            ended = bool(sid) and self.log_.end(sid, reason)
+            ended = (bool(sid) and self.log_.end(sid, reason)) or starting
             self.chosen = 'work'
             self.desk_seen = False          # P251: the Desk signed out; its sign-in page follows
         self.spawn(self.send)
@@ -720,6 +728,7 @@ class Ctl:
         """Every kiosk start: what was open ended with the kiosk (a restart); Personal never outlives it. The offer
         is asked again at once (not waited for), so the start page does not show a minute-old answer."""
         with self.lock:
+            self.ends += 1
             if self.personal:
                 self.wipe('restart', restart=False)
             else:
@@ -905,8 +914,12 @@ class Ctl:
             return self.end(args.get('reason', 'sign-out'), args.get('note'))
         if verb == 'personal-end':          # "End" over the personal browser's tab row (thinclient-personal-end)
             with self.lock:
+                self.ends += 1
                 if not self.personal:
-                    return {'ended': self._end_starting('sign-out')}
+                    starting = self._end_starting('sign-out')
+                    if starting:
+                        self.spawn(self.send)
+                    return {'ended': starting}
                 self.wipe('sign-out')
             return {'ended': True}
         if verb == 'update':                # P258: the notice's state (the kiosk's extension asks)

@@ -844,6 +844,63 @@ class PersonalSessions(CtlCase):
             self.assertNotIn(ctl_mod.UNIT, self.system.units, verb)
             self.ctl.post = plain
 
+    def test_a_sign_out_before_the_start_is_logged_opens_nothing(self):
+        # Review of 6ff309265 (MUST): the start waits for send_lock behind a slow heartbeat, before anything of the
+        # session is logged; a sign-out, End or kiosk start meanwhile refuses it when it goes on.
+        for verb, uid in (('end', 1000), ('personal-end', 1000), ('kiosk-start', 0)):
+            sid = SID[:-1] + {'end': '3', 'personal-end': '4', 'kiosk-start': '5'}[verb]
+            self.answers[sid] = {'allowed': True, 'idle_minutes': 10, 'ends_at': None, 'extensions_allowed': [],
+                                 'extensions_blocked': []}
+            self.ctl.spawn = lambda call: threading.Thread(target=call, daemon=True).start()
+            self.ctl.choose('personal')
+            self.log.begin(SID[:-1] + '9', TICKET, 'work', 'b@example.com')   # something to send: a heartbeat
+            entered, release = threading.Event(), threading.Event()
+            plain = self.ctl.post
+
+            def slow(event, entered=entered, release=release, plain=plain):
+                if event['kind'] in ('start', 'beat') and not entered.is_set():
+                    entered.set()
+                    release.wait(5)
+                return plain(event)
+            self.ctl.post = slow
+            sender = threading.Thread(target=ctl_mod.Ctl.send, args=(self.ctl,), kwargs={'force': True}, daemon=True)
+            sender.start()
+            self.assertTrue(entered.wait(2), verb)
+            errors = []
+
+            def start(sid=sid, errors=errors):
+                try:
+                    self.ctl.begin(sid, TICKET, 'personal', 'a@example.com')
+                except ctl_mod.CtlError as exc:
+                    errors.append(exc.code)
+            starter = threading.Thread(target=start, daemon=True)
+            starter.start()
+            time.sleep(0.2)                                  # it waits for send_lock: nothing logged yet
+            self.assertNotIn(sid, self.log.open, verb)
+            self.ctl.dispatch(uid, {'verb': verb, 'args': {'reason': 'sign-out'} if verb == 'end' else {}})
+            release.set()
+            sender.join(5)
+            starter.join(5)
+            self.assertEqual(errors, ['busy'], verb)
+            self.assertIsNone(self.ctl.personal, verb)
+            self.assertNotIn(sid, self.log.open, verb)
+            self.assertNotIn(ctl_mod.UNIT, self.system.units, verb)
+            self.ctl.post = plain
+            for other in list(self.log.open):
+                self.log.end(other, 'sign-out')
+
+    def test_a_sign_out_during_a_start_is_a_sign_out(self):
+        # Review of 6ff309265 (SHOULD): ending a waiting start still does what a Work sign-out does: the Desk counts
+        # as signed out (power-off and Switch off do not wait) and the start screen comes back.
+        self.ctl.desk_seen = True
+        sid = SID[:-1] + '6'
+        self.log.begin(sid, TICKET, 'personal', 'a@example.com')          # as during a waiting start
+        self.system.calls.clear()
+        self.assertEqual(self.ctl.end('sign-out'), {'ended': True})
+        self.assertFalse(self.ctl.desk_seen)
+        self.assertNotIn(sid, self.log.open)
+        self.assertIn(('restart-kiosk', ctl_mod.RESTART_AFTER_SIGNOUT), self.system.calls)
+
     def test_the_plan_from_an_answer(self):
         self.assertEqual(tcpersonal.plan({'ends_at': 50}), (50, 'restricted-hours', 300))
         self.assertEqual(tcpersonal.plan({'ends_at': 50, 'end_reason': 'short-session'}), (50, 'short-session', 60))
