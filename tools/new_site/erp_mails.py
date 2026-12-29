@@ -353,15 +353,44 @@ def run():
     take, erp_queue.take = erp_queue.take, lambda doc: 1 / 0
     first = leave(rows) == {} and state(rows) == ['Not Sent']
     alerts = {'alert_key': 'file_links:erp-mail-waiting', 'status': 'Open'}
-    frappe.db.set_value('Email Queue', rows[0].name, 'creation', add_to_date(now_datetime(), minutes=-11), update_modified=False)
+    frappe.db.set_value('Email Queue', rows[0].name, 'creation', add_to_date(now_datetime(), days=-20), update_modified=False)
+    leave(rows)
+    check('a mail that was old when it was taken over is not given up at its second failure', state(rows) == ['Not Sent'], state(rows))
+    tried_first = lambda **ago: frappe.db.set_value('Email Queue', rows[0].name, 'error', erp_mail_rules.waits(add_to_date(times.utc_now(), **ago)))  # noqa: E731
+    tried_first(minutes=-11)
     erp_queue.look()
     check('a mail whose files cannot be taken out waits, and is told after the set time', first and frappe.db.exists('System Alert', alerts), state(rows))
-    frappe.db.set_value('Email Queue', rows[0].name, 'creation', add_to_date(now_datetime(), days=-8), update_modified=False)
+    tried_first(days=-8)
     leave(rows)
     erp_queue.take = take
     erp_queue.look()
     check('and is given up after the set days', state(rows) == ['Error'] and not frappe.db.exists('System Alert', alerts)
           and frappe.db.exists('System Alert', {'alert_key': 'file_links:erp-mail-refused', 'status': 'Open'}), state(rows))
+
+    # Switched off while mails wait: no failure of theirs, and the administrators hear of it.
+    rows = new(lambda: frappe.sendmail(recipients=[ANNA], subject='Switch', message='<p>Switch</p>', attachments=[{'fname': 'a.pdf', 'fcontent': b'%PDF a'}], **todo))
+    failed_long_ago(rows)
+    frappe.conf['cloud_features']['erp_mail_links'] = False
+    left = leave(rows)
+    check('switched off, a waiting mail stays and its days do not run', left == {} and state(rows) == ['Not Sent']
+          and frappe.db.get_value('ERP Mail', {'queue': rows[0].name}, ['problem', 'failed_utc']) == ('not_available', None), state(rows))
+    erp_queue.look()
+    early = frappe.db.exists('System Alert', alerts)
+    frappe.db.set_value('Email Queue', rows[0].name, 'creation', add_to_date(now_datetime(), days=-20), update_modified=False)
+    erp_queue.look()
+    found = frappe.db.get_value('System Alert', alerts, 'detail')
+    check('after the set time the administrators are told that it is off', not early and 'switched off' in str(found), (early, found))
+    frappe.conf['cloud_features']['erp_mail_links'] = True
+    DOWN[0] = True
+    leave(rows), leave(rows)
+    DOWN[0] = False
+    check('on again, it is not given up at once', state(rows) == ['Not Sent'], state(rows))
+    check('and leaves with its link', sorted(leave(rows)) == [ANNA], state(rows))
+    erp_queue.look()
+    check('and that alert is closed', not frappe.db.exists('System Alert', alerts))
+    odd = "d'souza.o'neil&co=x@home.example"
+    mails = leave(new(lambda: frappe.sendmail(recipients=[odd], subject='Odd', message='<p>Odd</p>', attachments=[{'fname': 'a.pdf', 'fcontent': b'%PDF a'}], **todo)))
+    check('an address with an apostrophe gets its mail with its link', list(mails) == [odd] and token(mails[odd]), list(mails))
 
     # ---------- what somebody changes on the way ----------
     rows = new(lambda: frappe.sendmail(recipients=[ANNA], subject='Changed', message='<p>Changed</p>', attachments=[{'fname': 'a.pdf', 'fcontent': b'%PDF a'}], **todo))
@@ -417,6 +446,18 @@ def run():
     alone('somebody\'s account', lambda: address('ERP-EMP-2', CLERK), lambda: address('ERP-EMP-2', WITHOUT))
     field = lambda value: lambda: frappe.db.set_value('Employee', 'ERP-EMP-1', 'personal_email', value)  # noqa: E731
     alone('another employee\'s with a plus part', field('erp.without+pay@home.example'), field(None))
+    def right(what, own):
+        address('ERP-EMP-2', own)
+        frappe.db.commit()
+        rows = slip('2')
+        mails = leave(rows)
+        check(f'without an account: {what}', list(mails) == [own.lower()] and opened(lambda: service.download(token(mails[own.lower()]), None, 'b' * 43)) == 'code_needed',
+              (list(mails), state(rows)))
+        address('ERP-EMP-2', WITHOUT)
+        frappe.db.commit()
+    field('souza@home.example')()
+    right('an apostrophe in the address, and a colleague has its end as theirs', "D'Souza@home.example")
+    field(None)()
     alone('one of two in another employee\'s field', field(f'Staff <staff@home.example>, Old <{WITHOUT.upper()}>'), field(None))
     alone('another address of somebody\'s mailbox', lambda: address('ERP-EMP-2', 'old.mate@example.com'), lambda: address('ERP-EMP-2', WITHOUT))
     alone('one of two in their own field', lambda: address('ERP-EMP-2', f'{WITHOUT}, second@home.example'), lambda: address('ERP-EMP-2', WITHOUT),
