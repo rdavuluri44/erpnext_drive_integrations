@@ -4,6 +4,8 @@ Everything Frappe asks about an outside reader comes through here. A refusal goe
 is written in the error log and told in the alert inbox, once an hour; then only accounts are refused that are known as outside readers or
 that cannot be told apart. Nothing is loaded here but Frappe, so that this file still works when the others do not.
 """
+import functools
+
 import frappe
 
 ROLE, CASE, PERSON = 'Outside Reader', 'Outside Access', 'Outside Access Person'      # as in rules.py (tests/test_outside_access.py compares them)
@@ -11,6 +13,7 @@ ROLE, CASE, PERSON = 'Outside Reader', 'Outside Access', 'Outside Access Person'
 
 def _ask(name, broken, /, *args, **kwargs):
     try:
+        no_shares()
         from erpnext_drive_integrations.outside_access import guards
         return getattr(guards, name)(*args, **kwargs)
     except (frappe.PermissionError, frappe.AuthenticationError):
@@ -18,6 +21,26 @@ def _ask(name, broken, /, *args, **kwargs):
     except Exception as error:  # noqa: BLE001 - see above
         _tell(name, error)
         return broken()
+
+
+def no_shares():
+    """Nothing is shared with an outside reader, whatever kind of record and whatever app. Frappe asks for shares beside has_permission and
+    permission_query_conditions, and a share outweighs both: no hook can answer for it. So the two functions in frappe/share.py that Frappe and
+    the apps ask answer "none" for such an account. In each process, before it does anything for anybody (`request`, `job`)."""
+    from frappe import share
+    for name, place in (('get_shared', 1), ('get_shared_doctypes', 0)):      # where the account stands among the arguments
+        theirs = getattr(share, name)
+        if not getattr(theirs, 'no_outside_reader', False):
+            setattr(share, name, _without_outside_readers(theirs, place))
+
+
+def _without_outside_readers(theirs, place):
+    @functools.wraps(theirs)
+    def shared(*args, **kwargs):
+        user = kwargs.get('user') or (args[place] if len(args) > place else None) or frappe.session.user
+        return [] if _ask('outside', lambda: may_be_outside(user), user) else theirs(*args, **kwargs)
+    shared.no_outside_reader = True
+    return shared
 
 
 def may_be_outside(user):

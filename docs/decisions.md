@@ -14,6 +14,17 @@ discussion that led to a decision is not repeated here.
 - **Way back:** if an update changes ONLYOFFICE's code, the correction stays out by itself, the start log says so, and the editor works as they made it.
 - **Where:** guide `docs/guides/office-editor.md`; `integrations/onlyoffice/patch_sdkjs.py`; register OFFICE-14.
 
+### Nothing is shared with a reader from outside (design, 29 December 2026, P409)
+
+- **What:** for people from outside the second layer behind the door also answers "none" when Frappe or an app asks for shared records, for every
+  kind of record, today's and later ones. **Why:** in Frappe a share outweighs the other rules, and a share with everybody means the company.
+- **The check for the test site** asks for every right on each kind of record, in both of Frappe's lists, and with a record shared with everybody. It
+  counts the account's own records apart and names what it could not try. It also runs on a new site at every change.
+- **Alternatives:** a rule for each kind of record or app (the next app is forgotten); no sharing with everybody at all (the company uses it).
+- **Limit:** code that reads the database without asking for rights is closed by the door alone.
+- **Where:** guide `docs/guides/outside-access.md`; `outside_access/door.py`, `outside_access/check.py`, `tools/new_site/outside_readers.py`; register
+  FRAPPE-OUTSIDE-READERS.
+
 ### Thin clients and Windows PCs report their faults by themselves (owner, 28 December 2026, P198)
 
 - **Decided (owner):** "build a feature for tc and wc to send logs automatically when something unusual happens. also build a mechanism they're

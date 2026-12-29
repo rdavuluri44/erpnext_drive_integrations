@@ -1148,11 +1148,13 @@ Made against: v16.60.2 (`2df0425`).
 ### FRAPPE-OUTSIDE-READERS An account that opens six calls and nothing else; the name of an account (P409)
 
 - **What:** the last check of who is calling (`custom_hr/administrators.py`, `check_request`, in `auth_hooks`) refuses every address but ours for an outside reader; `has_permission` and `permission_query_conditions` for
-  `*` give such an account no record and no row; `doc_events` for `*` and `before_job` refuse saving and jobs. `User.validate` sets the one role and
+  `*` give such an account no record and no row; `get_shared` and `get_shared_doctypes` of `frappe/share.py` answer "none" for it (replaced in the running process,
+  because Frappe lets a share outweigh both hooks); `doc_events` for `*` and `before_job` refuse saving and jobs. `User.validate` sets the one role and
   `Website User` after Frappe chose the kind of account, and refuses a typed name (a new account gets HR's name or its address); `Employee.on_update` writes HR's corrected name into the account.
 - **How:** `outside_access/hooks.py`, `outside_access/door.py`, `outside_access/guards.py`, `custom_hr/account_names.py`, root `hooks.py`.
 - **Relies on:** `auth_hooks` running on every request after keys and tokens; hooks named `*` being asked for every kind of record; `on_trash`,
-  `before_rename` and `before_change` (also for `db_set`) running for `*`. Read in Frappe 16.63.1.
+  `before_rename` and `before_change` (also for `db_set`) running for `*`. Every question for shares going through those two functions as `frappe.share.<name>`,
+  with the account in second and in first place. Read in Frappe 16.63.1 and Insights 3.51.0.
 - **Upgrade:** **re-check** (silent). Run `outside_access.check.every_kind` on the test site, and `tests/test_outside_access.py` with `OUTSIDE_APPS`
   set to the sources of the new versions.
 - **Tests:** `tests/test_outside_access.py`, `tests/test_account_names.py`.

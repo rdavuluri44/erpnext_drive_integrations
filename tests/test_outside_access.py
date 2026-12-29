@@ -265,6 +265,15 @@ def make_frappe():
     frappe.get_meta = lambda kind: types.SimpleNamespace(has_field=lambda field: field in DB.tables.get(kind, ()),
                                                          get_table_fields=lambda: [Row(options=name) for name in tables.get(kind, ())])
     frappe.get_site_path = lambda *parts: FILES
+    # A record of every kind is shared with everybody. As in frappe/share.py; the real one is asked by tools/new_site/outside_readers.py.
+    frappe.share = types.ModuleType('frappe.share')
+
+    def get_shared(doctype, user=None, rights=None, *, filters=None, limit=None):
+        return ['shared']
+
+    def get_shared_doctypes(user=None):
+        return ['Sales Order']
+    frappe.share.get_shared, frappe.share.get_shared_doctypes = get_shared, get_shared_doctypes
     frappe.defaults = types.SimpleNamespace(get_global_default=lambda key: 'Unformat')
     frappe.utils = types.ModuleType('frappe.utils')
     frappe.utils.today = lambda: str(CLOCK[0].date())
@@ -685,6 +694,46 @@ class Door(Base):
         self.assertTrue(self.guards.may(Doc(doctype='Task'), 'read', HEAD))
         self.assertEqual(self.guards.rows(HEAD, doctype='Task'), '')
 
+    def test_nothing_is_shared_with_them_and_the_company_goes_on_sharing(self):
+        share = FRAPPE.share
+        self.door('/desk', 'GET', HEAD)
+        for name in (*kinds(), 'A kind of a later app'):
+            for asked in (lambda: share.get_shared(name, MEENA), lambda: share.get_shared(name, user=MEENA.upper(), rights=['write'], limit=1)):
+                self.assertEqual(asked(), [], name)
+            self.assertEqual(share.get_shared(name, HEAD), ['shared'])
+        self.assertEqual((share.get_shared_doctypes(MEENA), share.get_shared_doctypes(user=MEENA), share.get_shared_doctypes(HEAD)), ([], [], ['Sales Order']))
+        self.as_(MEENA)
+        self.assertEqual((share.get_shared('Task'), share.get_shared_doctypes(), share.get_shared('Task', HEAD)), ([], [], ['shared']))
+        self.as_(HEAD)
+        self.assertEqual((share.get_shared('Task'), share.get_shared('Task', 'Guest'), share.get_shared('Task', 'Administrator')), (['shared'],) * 3)
+        CLOCK[0] = START + timedelta(days=400)
+        self.assertEqual(share.get_shared('Task', MEENA), [], 'after the end too')
+
+    def test_shares_are_closed_once_in_every_process_before_anything_else(self):
+        theirs = FRAPPE.share.get_shared
+        for first in (lambda: self.door('/desk', 'GET', 'Guest'), lambda: (self.as_(HEAD), self.guard.job('x')), lambda: self.guard.may(Doc(doctype='Task'), 'read', HEAD)):
+            FRAPPE.share.get_shared = theirs
+            first()
+            ours = FRAPPE.share.get_shared
+            self.assertIs(ours.__wrapped__, theirs)
+            first()
+            self.assertIs(FRAPPE.share.get_shared, ours, 'not one around the other')
+
+    def test_every_app_asks_for_shares_where_they_are_closed(self):
+        """With OUTSIDE_APPS: a function taken by name out of frappe/share.py would be Frappe's own still, and one that is gone would close nothing."""
+        taken, found = [], ''
+        for source in SOURCES:
+            for path in source.rglob('*.py'):
+                text = path.read_text(encoding='utf-8', errors='replace')
+                if re.search(r'from frappe\.share import[^\n]*(?:\([^)]*)?\bget_shared', text) and '/test' not in path.as_posix():
+                    taken.append(str(path))
+                if path.as_posix().endswith('/frappe/share.py'):
+                    found = text
+        self.assertEqual(taken, [])
+        if found:
+            self.assertIn('def get_shared(doctype, user=None,', found)
+            self.assertIn('def get_shared_doctypes(user=None)', found)
+
     def test_files_pages_and_other_ways(self):
         for path in ('/', '/desk', '/app', '/private/files/a.pdf', '/files/a.pdf', '/backups/x', '/me', '/orders', '/printview', '/api/method/upload_file',
                      '/api/method/frappe.realtime.get_user_info', '/api/v2/mcp', '/login/x', '/update-password'):
@@ -784,6 +833,7 @@ class Door(Base):
                 self.as_(user)
                 FRAPPE.local.outside_maybe = None
                 self.assertEqual((self.guard.may(order), self.guard.rows(), self.guard.may(order, 'read', MEENA)), (mine, '' if mine else '1=0', False))
+                self.assertEqual((FRAPPE.share.get_shared('Sales Order'), FRAPPE.share.get_shared('Sales Order', MEENA)), (['shared'] if mine else [], []))
                 for work in (lambda: self.guard.document(order, 'validate'), lambda: self.guard.job('x', {}, 'request')):
                     work() if mine else self.refused('outside_not_known', work)
             self.as_(ADMIN)
