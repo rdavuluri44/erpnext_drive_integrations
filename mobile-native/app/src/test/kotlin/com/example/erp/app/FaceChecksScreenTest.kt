@@ -22,6 +22,7 @@ import com.example.erp.core.FaceQueue
 import com.example.erp.core.FaceRegistration
 import com.example.erp.core.Palette
 import com.example.erp.core.Palettes
+import com.example.erp.core.Recovery
 import com.example.erp.core.Reply
 import com.example.erp.core.SAVED_BEFORE
 import com.example.erp.core.Tracer
@@ -29,6 +30,8 @@ import com.example.erp.core.Transport
 import com.example.erp.core.Why
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -93,8 +96,13 @@ class FaceChecksScreenTest {
     @Volatile
     private var offline = false
 
+    /** Set: the server does not answer a reading until the test lets it go. */
+    @Volatile
+    private var hang: CountDownLatch? = null
+
     private val reader = Transport { method, args, _ ->
         reads += method to args
+        hang?.await(20, TimeUnit.SECONDS)
         if (offline) return@Transport Reply.NoConnection("no signal")
         when (method) {
             ServerAttendance.BOOTSTRAP -> Reply.Answer(200, fields = mapOf("user" to "pm@example.com",
@@ -452,9 +460,129 @@ class FaceChecksScreenTest {
         shown(Why.NO_CONNECTION.sentence)
         offline = false
         queue = """[{"state": "Needs review"}]"""
-        tap("Try again")
+        passNow()
         shown(Why.UNREADABLE.sentence)
         absent("Worker One")
+    }
+
+    /** How often the list was read: every reading starts with one `bootstrap`. */
+    private fun listReads() = reads.count { it.first == ServerAttendance.BOOTSTRAP }
+
+    /** Fault 15: the list that could not be read is read again by itself, without a tap. */
+    @Test
+    fun theFaceListIsReadAgainWhenTheConnectionReturns() {
+        offline = true
+        show()
+        shown(Why.NO_CONNECTION.sentence)
+        shown(Recovery.BY_ITSELF)
+        assertEquals(1, listReads())
+        offline = false
+        passNow()
+        shown("Worker One")
+        assertEquals(2, listReads())
+    }
+
+    /** An answer that reading again cannot repair is not asked for again and again; its "Try again" stays and reads. */
+    @Test
+    fun anUnreadableFaceListKeepsItsTryAgainAndIsNotReadByItself() {
+        val good = queue
+        queue = """[{"state": "Needs review"}]"""
+        show()
+        shown(Why.UNREADABLE.sentence)
+        repeat(3) { passNow(); compose.waitForIdle() }
+        assertEquals(1, listReads())
+        queue = good
+        tap("Try again")
+        shown("Worker One")
+        assertEquals(2, listReads())
+    }
+
+    /** Fault 62: a reading that hangs ends after the usual limit with the no-connection words. */
+    @Test
+    fun aFaceListThatHangsEnds() {
+        OfflineReads.limitMs = 500
+        val held = CountDownLatch(1)
+        hang = held
+        try {
+            show()
+            shown(Why.NO_CONNECTION.sentence)
+            absent("Reading what waits for you.")
+        } finally {
+            hang = null
+            held.countDown()
+            OfflineReads.limitMs = OfflineReads.LIMIT_MS
+        }
+    }
+
+    /** On a tablet the list is read again by itself beside the open registration: the half-typed reason stays, and is what is sent. */
+    @Test
+    @Config(qualifiers = "w1100dp-h800dp")
+    fun theFaceListReadAgainByItselfKeepsWhatWasTyped() {
+        show()
+        tap("Worker One")
+        reason("Not the same person.")
+        offline = true
+        tap("Read it again")
+        shown(Why.NO_CONNECTION.sentence)
+        offline = false
+        passNow()
+        shown("Registrations to confirm")
+        shown("Not the same person.")
+        tap("Reject with your fingerprint")
+        shown(FaceRegistration.REJECTED)
+        assertEquals("Not the same person.", sent.single().args["reason"])
+    }
+
+    /** While a decision is on its way no reading starts by itself; once it ended, the list is read once. */
+    @Test
+    @Config(qualifiers = "w1100dp-h800dp")
+    fun theFaceListIsNotReadByItselfWhileADecisionIsOnItsWay() {
+        val held = CountDownLatch(1)
+        beforeAnswer = { _, _ -> held.await(WAIT_MS, TimeUnit.MILLISECONDS) }
+        try {
+            show()
+            tap("Worker One")
+            offline = true
+            tap("Read it again")
+            shown(Why.NO_CONNECTION.sentence)
+            tap("Confirm with your fingerprint")
+            compose.waitUntil(WAIT_MS) { sent.size == 1 }
+            compose.waitForIdle()
+            val before = listReads()
+            offline = false
+            passNow()
+            compose.waitForIdle()
+            held.countDown()
+            shown(FaceRegistration.CONFIRMED)
+            shown("Registrations to confirm")
+            assertEquals("only the reading after the decision", before + 1, listReads())
+        } finally {
+            held.countDown()
+        }
+    }
+
+    /** These lists keep no copy: nothing of a reading is written on the phone, and without a connection nothing of it is shown. */
+    @Test
+    fun nothingOfTheFaceListIsKeptOnThePhone() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        Safe.wipe(app)
+        Session.open(ByteArray(32) { 7 })
+        try {
+            val copies = KeptCopies(app, { "pm@example.com" }, { 1 }, { true }, { false }, { System.currentTimeMillis() })
+            val kept = ServerFaceChecks(copies.around(reader), writer, Tracer())
+            compose.setContent { ErpTheme(Palettes.LIGHT) { FaceChecksScreen(kept, { _, done -> done(true, null) }, onLeave = {}) } }
+            shown("Worker One")
+            assertEquals(emptySet<String>(), Safe(app, Safe.COPIES).names())
+            offline = true
+            tap("Read it again")
+            shown(Why.NO_CONNECTION.sentence)
+            absent("Worker One")
+            absent("Shown as of")
+        } finally {
+            Session.lock()
+            Safe.wipe(app)
+            APP_LANES.clear()
+        }
     }
 
     @Test

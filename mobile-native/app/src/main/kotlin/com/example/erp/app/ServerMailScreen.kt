@@ -123,6 +123,10 @@ fun ServerMailScreen(here: MailHere, settings: AppSettings, asked: String?, onOp
     var chosenFolder by remember { mutableStateOf<String?>(null) }
     var openId by remember { mutableStateOf<String?>(null) }
     var note by remember { mutableStateOf<String?>(null) }
+    // The loop below is asking or reading now; while it does, a recovery pass starts nothing (the trouble said stays until the answer).
+    var reading by remember { mutableStateOf(false) }
+    // The next start of the loop is a recovery pass's, not the person's.
+    var byItself by remember { mutableStateOf(false) }
 
     fun clear() {
         session = null
@@ -163,9 +167,13 @@ fun ServerMailScreen(here: MailHere, settings: AppSettings, asked: String?, onOp
         // once, none during the busy hold (the list on screen stays and is read again at the next minute). Opening Mail,
         // an alert and another mailbox are the person's reads (lane 2), as before. The gate is asked again once the place
         // is there: a repeat that waited never goes out after the lock or the offline limit (review of 18a9ea72).
-        var auto = false
+        // The reading after a recovery pass is such a background read too: it waits while the phone is busy.
+        var auto = byItself
+        byItself = false
         fun <T> lane(held: T, read: () -> T): T = if (auto) APP_LANES.slot({ held }) { if (current.gate() == MailGate.RUN) read() else held } else read()
         while (true) {
+            // Not put back when this loop is stopped: the one that takes its place says yes at once, and a late no would be wrong.
+            reading = true
             // How long until the offline limit, as asked just before the gate that follows the reading.
             var before = Long.MAX_VALUE
             val now = withContext(Dispatchers.IO) { current.gate() }
@@ -225,6 +233,7 @@ fun ServerMailScreen(here: MailHere, settings: AppSettings, asked: String?, onOp
                     trouble = why
                 }
             }
+            reading = false
             // The next look at the gate: in a minute, or when the offline limit ends if that comes first.
             delay(minOf(MAIL_RECHECK_MS, before, withContext(Dispatchers.IO) { current.hiddenIn() }).coerceAtLeast(MIN_WAKE_MS))
             auto = true
@@ -232,6 +241,11 @@ fun ServerMailScreen(here: MailHere, settings: AppSettings, asked: String?, onOp
     }
     // Hidden by the offline limit: the app asks the server again at the recovery's passes, and this place looks after each.
     AutoRecover(gate == MailGate.OFFLINE_TOO_LONG) { tick++ }
+    // The last reading failed for a reason that passes: read again at the recovery's passes, the gate first as always.
+    AutoRecover(gate == MailGate.RUN && !reading && trouble in setOf(MailTrouble.NO_CONNECTION, MailTrouble.LATE, MailTrouble.FAILED)) {
+        byItself = true
+        tick++
+    }
     // An alert for one mail opens it once the list is there.
     LaunchedEffect(asked, session != null) {
         if (asked != null && session != null) {
@@ -320,6 +334,7 @@ private fun Reading(
     @Composable
     fun list(modifier: Modifier, back: (() -> Unit)?) = Page(back, modifier) {
         Title("Mail")
+        ReadAgain(null, onAgain)
         if (trouble != null) {
             Notice(StatusKind.WARN, trouble.sentence)
             if (window != null) Text(KEPT_MAIL, style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
@@ -336,7 +351,6 @@ private fun Reading(
             folder == null || mails.isEmpty() -> Text("Nothing in ${folder?.let { folderName(it.role, it.name) } ?: "this mailbox"}.", style = MaterialTheme.typography.bodyLarge, color = Look.Muted)
             else -> for (mail in mails) MailRow(mail, company, now, mail.id == openId) { onOpen(mail.id) }
         }
-        ReadAgain(null, onAgain)
     }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {

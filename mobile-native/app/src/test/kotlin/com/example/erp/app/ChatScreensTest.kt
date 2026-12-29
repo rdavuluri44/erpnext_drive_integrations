@@ -7,6 +7,8 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -15,6 +17,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -33,6 +36,7 @@ import com.example.erp.core.Palette
 import com.example.erp.core.Palettes
 import com.example.erp.core.Room
 import com.example.erp.core.RoomKind
+import com.example.erp.core.RoomRead
 import com.example.erp.core.SendResult
 import com.example.erp.core.Space
 import com.example.erp.core.TaskResult
@@ -368,6 +372,287 @@ class ChatScreensTest {
             }
         }
         tap("Pour on Friday?")
+    }
+
+    /** P406: what the room says now, and the rooms or conversations told as opened. */
+    private var room by mutableStateOf<Room?>(Room("r", "Site A", RoomKind.DEPARTMENT, member = true, mayPost = true))
+    private var online by mutableStateOf(true)
+    private val told = mutableListOf<String>()
+
+    private fun showRoom(show: (@Composable () -> Unit) -> Unit = { compose.setContent(it) }) {
+        val actions = ChatActions(
+            opened = { told += it }, send = { _, _, _, _ -> SendResult.NotSent("stand-in") }, delete = {}, sign = sign, makeTask = { TaskResult.Saved(null, "stand-in") },
+        )
+        val other = Room("o", "Stores", RoomKind.DEPARTMENT, member = true, mayPost = true, threads = listOf(ChatThread("x", listOf(Message("x", "Keeper", false, "Cement is here", now)))))
+        show {
+            ErpTheme(Palettes.LIGHT) { ChatScreen(listOf(Space("p1", "Project 1", listOfNotNull(room, other))), now, online = online, manager = false, people = emptyMap(), actions = actions) }
+        }
+        tap("Project 1")
+    }
+
+    private val texts = listOf(ROOM_READING, ROOM_NOT_READ, ROOM_EMPTY)
+
+    /** The agreed table: which one text a room that shows nothing has. */
+    private fun checkTable() {
+        for (signal in listOf(true, false)) for (read in RoomRead.entries) {
+            online = signal
+            room = room!!.copy(read = read)
+            compose.waitForIdle()
+            val expected = when {
+                read == RoomRead.WHOLE -> ROOM_EMPTY
+                read == RoomRead.READING && signal -> ROOM_READING
+                else -> ROOM_NOT_READ
+            }
+            shown(expected)
+            for (text in texts - expected) absent(text)
+            if (signal) absent("No connection.") else shown("No connection. You can read the last")
+        }
+    }
+
+    @Test
+    fun p406TheRoomListSaysWhyARoomShowsNothing() {
+        showRoom()
+        checkTable()
+    }
+
+    @Test
+    fun p406TheRoomPageSaysWhyItShowsNothing() {
+        showRoom()
+        tap("Site A")
+        checkTable()
+    }
+
+    /** P406: something is shown and more is being read, or could not be: nothing changes. */
+    @Test
+    fun p406ARoomThatShowsSomethingSaysNothingMore() {
+        room = room!!.copy(threads = listOf(ChatThread("t", listOf(Message("t", "Engineer", false, "Pour on Friday?", now)))))
+        showRoom()
+        for (page in listOf("the list", "the room")) {
+            if (page == "the room") tap("Site A")
+            for (read in RoomRead.entries) {
+                room = room!!.copy(read = read)
+                compose.waitForIdle()
+                shown("Pour on Friday?")
+                for (text in texts) absent(text)
+            }
+        }
+    }
+
+    /** P406: "tries again by itself" is true: on opening the room, when the signal returns, and at the growing waits; never for a room that is read. */
+    @Test
+    fun p406ARoomNotReadIsReadAgainByItself() {
+        var clock = 1_000_000L
+        Recover.reset()
+        Recover.clock = { clock }
+        Recover.known(true)
+        fun pass(after: Long) {
+            compose.waitForIdle()
+            Recover.tick(open = true)
+            clock += after
+            Recover.tick(open = true)
+            compose.waitForIdle()
+        }
+        try {
+            showRoom()
+            tap("Site A")
+            compose.waitForIdle()
+            assertEquals("opened", listOf("r"), told)
+            pass(400_000)
+            assertEquals("read: not asked again", listOf("r"), told)
+            room = room!!.copy(read = RoomRead.NOT_YET)
+            pass(5_000)
+            assertEquals("after 5 s", 2, told.size)
+            pass(5_000)
+            assertEquals("the waits grow", 2, told.size)
+            clock += 10_000
+            Recover.tick(open = true)
+            compose.waitForIdle()
+            assertEquals("after 15 s", 3, told.size)
+            Recover.network(false)
+            Recover.network(true)
+            pass(2_000)
+            assertEquals("the signal is back", List(4) { "r" }, told)
+        } finally {
+            Recover.reset()
+            Recover.clock = android.os.SystemClock::elapsedRealtime
+        }
+    }
+
+    /** P406: the open conversation and the typed text stay while the restarted list lacks it; its new messages show. */
+    @Test
+    fun p406TheOpenConversationAndTheTypedTextStayOverARestart() {
+        val thread = ChatThread("t", listOf(Message("t", "Engineer", false, "Pour on Friday?", now)))
+        room = room!!.copy(threads = listOf(thread))
+        showRoom()
+        tap("Site A")
+        tap("Pour on Friday?")
+        reach(compose.onNode(hasSetTextAction())).performTextInput("On my way")
+        for (read in listOf(RoomRead.READING, RoomRead.NOT_YET, RoomRead.PART)) {
+            room = room!!.copy(threads = emptyList(), read = read, open = listOf(ChatThread("t", listOf(Message("n", "Keeper", false, "Gate is open", now)))))
+            compose.waitForIdle()
+            heading("Pour on Friday?")
+            shown("Gate is open")
+            assertEquals("$read", 1, typed("On my way"))
+        }
+        room = room!!.copy(threads = listOf(thread), read = RoomRead.WHOLE, open = emptyList())
+        compose.waitForIdle()
+        heading("Pour on Friday?")
+        assertEquals("back in the list", 1, typed("On my way"))
+    }
+
+    /** P406: the room was read to its start and the list still lacks it, but its own timeline has it: it stays open, with the text. */
+    @Test
+    fun p406AConversationItsOwnTimelineStillHasStaysOpen() {
+        val first = Message("t", "Engineer", false, "Pour on Friday?", now)
+        room = room!!.copy(threads = listOf(ChatThread("t", listOf(first))))
+        showRoom()
+        tap("Site A")
+        tap("Pour on Friday?")
+        reach(compose.onNode(hasSetTextAction())).performTextInput("On my way")
+        room = room!!.copy(threads = emptyList(), read = RoomRead.WHOLE, open = listOf(ChatThread("t", listOf(first))))
+        compose.waitForIdle()
+        heading("Pour on Friday?")
+        assertEquals(1, typed("On my way"))
+    }
+
+    /** P406: kept open, it shows no answer the server deleted, no sent message twice, and everything by its time. */
+    @Test
+    fun p406AConversationKeptOpenShowsWhatItsOwnTimelineHas() {
+        val first = Message("t", "Engineer", false, "Pour on Friday?", now.minusMinutes(9))
+        val deleted = Message("d", "Keeper", false, "Wrong room", now.minusMinutes(8))
+        val mine = Message("c1", "Me", true, "I have it", now.minusMinutes(5), waiting = true, clientId = "c1")
+        val sent = mine.copy(id = "e1", waiting = false, clientId = null)
+        val older = Message("o", "Keeper", false, "Gate is open", now.minusMinutes(7))
+        room = room!!.copy(threads = listOf(ChatThread("t", listOf(first, deleted, mine))))
+        showRoom()
+        tap("Site A")
+        tap("Pour on Friday?")
+        compose.waitForIdle() // the conversation is open before its room changes
+        fun top(text: String) = compose.onNodeWithText(text).fetchSemanticsNode().positionInRoot.y
+        // Its own timeline does not reach back to the first message yet.
+        room = room!!.copy(threads = emptyList(), read = RoomRead.PART, open = listOf(ChatThread("t", listOf(sent, older))))
+        compose.waitForIdle()
+        assertEquals("once", 1, compose.onAllNodesWithText("I have it").fetchSemanticsNodes().size)
+        assertTrue("by time", top("Wrong room") < top("Gate is open") && top("Gate is open") < top("I have it"))
+        room = room!!.copy(open = listOf(ChatThread("t", listOf(first, older, sent))))
+        compose.waitForIdle()
+        absent("Wrong room")
+        shown("I have it")
+    }
+
+    /** P406: a pass asks only for the opened conversation that failed, not for its room, which is fine. */
+    @Test
+    fun p406APassReadsOnlyWhatFailed() {
+        val clock = 1_000_000L
+        Recover.reset()
+        Recover.clock = { clock }
+        try {
+            room = room!!.copy(read = RoomRead.PART, failed = setOf("t"), threads = listOf(ChatThread("t", listOf(Message("t", "Engineer", false, "Pour on Friday?", now)))))
+            showRoom()
+            compose.waitForIdle()
+            Recover.arrived()
+            Recover.tick(open = true)
+            compose.waitForIdle()
+            assertEquals(listOf("t"), told)
+        } finally {
+            Recover.reset()
+            Recover.clock = android.os.SystemClock::elapsedRealtime
+        }
+    }
+
+    /** P406: a conversation deleted, one missing once the room was read to its start, and a room left close it; the typed text goes. */
+    @Test
+    fun p406AConversationReallyGoneStillClosesAndDropsTheText() {
+        val thread = ChatThread("t", listOf(Message("t", "Engineer", false, "Pour on Friday?", now)))
+        val whole = room!!.copy(threads = listOf(thread))
+        room = whole
+        showRoom()
+        tap("Site A")
+        tap("Pour on Friday?")
+        for (gone in listOf(whole.copy(threads = emptyList(), read = RoomRead.PART, gone = setOf("t")), whole.copy(threads = emptyList()), null)) {
+            reach(compose.onNode(hasSetTextAction())).performTextInput("On my way")
+            assertEquals(1, typed("On my way"))
+            room = gone
+            compose.waitForIdle()
+            assertEquals("closed: $gone", 0, compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().size)
+            // Closed is closed: there again, it opens only when it is tapped.
+            room = whole
+            compose.waitForIdle()
+            assertEquals("still closed: $gone", 0, compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().size)
+            tap("Pour on Friday?")
+            compose.waitForIdle()
+            assertEquals("open again: $gone", 1, compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().size)
+            assertEquals("the text is gone: $gone", 0, typed("On my way"))
+        }
+    }
+
+    /** P406: closed, then the list restarts: a conversation that is gone does not come back from its old copy. */
+    @Test
+    fun p406AConversationThatClosedStaysClosedWhenTheListRestarts() {
+        val thread = ChatThread("t", listOf(Message("t", "Engineer", false, "Pour on Friday?", now)))
+        val whole = room!!.copy(threads = listOf(thread))
+        room = whole
+        showRoom()
+        tap("Site A")
+        for (gone in listOf(whole.copy(threads = emptyList(), read = RoomRead.PART, gone = setOf("t")), whole.copy(threads = emptyList()), null)) {
+            tap("Pour on Friday?")
+            compose.waitForIdle()
+            assertEquals("open: $gone", 1, compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().size)
+            room = gone
+            compose.waitForIdle()
+            // The restarted list knows nothing yet, nor that it was deleted.
+            room = whole.copy(threads = emptyList(), read = RoomRead.READING)
+            compose.waitForIdle()
+            assertEquals("no reply box: $gone", 0, compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().size)
+            absent("Pour on Friday?")
+            shown(ROOM_READING)
+            room = whole
+            compose.waitForIdle()
+        }
+    }
+
+    /** P406: the app was restored with a conversation open and its room comes a moment later: it still opens by itself. */
+    @Test
+    fun p406ARestoredConversationOpensOnceItArrives() {
+        val whole = room!!.copy(threads = listOf(ChatThread("t", listOf(Message("t", "Engineer", false, "Pour on Friday?", now)))))
+        room = whole
+        val app = StateRestorationTester(compose)
+        // The room is away from the moment the old page is gone, not before: that would be a room left.
+        showRoom { page ->
+            app.setContent {
+                page()
+                DisposableEffect(Unit) { onDispose { room = null } }
+            }
+        }
+        tap("Site A")
+        tap("Pour on Friday?")
+        compose.waitForIdle()
+        assertEquals("open", 1, compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().size)
+        app.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+        for (read in listOf(RoomRead.READING, RoomRead.PART)) {
+            room = whole.copy(threads = emptyList(), read = read)
+            compose.waitForIdle()
+            assertEquals("not there yet: $read", 0, compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().size)
+        }
+        room = whole
+        compose.waitForIdle()
+        assertEquals("open again", 1, compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().size)
+        heading("Pour on Friday?")
+    }
+
+    /** P406: a conversation just started has only the phone's own ID; when the server's takes its place it closes as before. */
+    @Test
+    fun p406AConversationJustStartedIsNotKeptUnderItsOldId() {
+        val mine = Message("c1", "Me", true, "Pour on Friday?", now, waiting = true, clientId = "c1")
+        room = room!!.copy(threads = listOf(ChatThread("c1", listOf(mine))), read = RoomRead.PART)
+        showRoom()
+        tap("Site A")
+        tap("Pour on Friday?")
+        assertEquals(1, compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().size)
+        room = room!!.copy(threads = listOf(ChatThread("e1", listOf(mine.copy(id = "e1", waiting = false, clientId = null)))))
+        compose.waitForIdle()
+        assertEquals(0, compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().size)
     }
 
     private fun typed(text: String) = compose.onAllNodes(hasSetTextAction() and hasText(text)).fetchSemanticsNodes().size

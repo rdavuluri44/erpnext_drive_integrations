@@ -105,25 +105,29 @@ class WaitCheck : JobService() {
             if (Session.isOpen || !PhoneLock.hasKey(context) || Account.signOutDue(context)) return false
             // A key the chip destroyed: nothing here; the send job empties the safe (K7).
             if (!(SendJob.lockKey(context) ?: return true)) return false
-            val token = SendBox.token(context) ?: return false.also { cancel(context) }
+            val kept = SendBox.look(context)
+            if (kept.silent) return true
+            val token = kept.sends ?: return false.also { cancel(context) }
             if (token.user != person(context) || hidden(context)) return false
             PrivateLink.load(context)
             if (APP_HOLDS.busyMs() > 0) return true
-            val goes = { !Account.signOutDue(context) && SendBox.token(context)?.token == token.token }
+            val same = { SendBox.holds(context, token) }
+            val goes = { !Account.signOutDue(context) && same() == true }
             val reply = SendJob.connect(token.token, goes).call(Approvals.WAITING, emptyMap(), UUID.randomUUID().toString())
             // Signed out during the call: its answer rings nothing, keeps nothing and ends no later sign-in's token.
-            if (!goes()) return false
+            // While the key store does not answer nothing is decided on it: later.
+            if (Account.signOutDue(context)) return false
+            if (!(same() ?: return true)) return false
             if (reply !is Reply.Answer) return true
             // Only the ERP's own refusal of the token (its codes, J9) forgets it with its copies, which also ends this check
             // (review of c8c89ccc: it would otherwise ask 96 times a day without end). A redirect or a bare 401 is the
             // gateway, not the ERP (a gateway without the token's route sends it to the sign-in): never a reason to drop
             // the token the send job needs (owner's review of 700b175f, #473); the next round asks again.
             if (BackgroundSend.step(null, reply.fields["code"]) == BackgroundSend.Step.TOKEN_ENDED) {
-                SendBox.forgetToken(context)
-                return false
+                return SendBox.ifStill(same) { SendBox.forgetToken(context) } == null
             }
             // The server no longer lets the token read `waiting`: the check stops until a start answer lists it again.
-            if (reply.fields["code"] == "send_only") return false.also { cancel(context) }
+            if (reply.fields["code"] == "send_only") return SendBox.ifStill(same) { cancel(context) } == null
             if (reply.status !in 200..299) return reply.status == 429 || reply.status >= 500
             // A damaged answer shows nothing and keeps nothing (fail closed); the next check reads again.
             // P321: under the token only the marks come (P297), so they are read alone, not as Inbox rows.

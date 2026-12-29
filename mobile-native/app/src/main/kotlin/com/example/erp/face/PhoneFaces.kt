@@ -173,6 +173,39 @@ object PhoneFaces {
     @Volatile private var wipes = 0
     @Volatile private var contactOf = -1
 
+    /** For whom a call asked: [wipeToken] and the person when it began. */
+    internal class Asked(val token: Int, val person: String?)
+
+    /** The contact on its way asks for these ([contactNow]). */
+    @Volatile private var contactFor = Asked(-1, null)
+
+    /**
+     * Matches an answer to its call by [Asked]: true only when both the count and the person differ. In every other case,
+     * also when the person is not known, an order to delete is obeyed.
+     */
+    private fun unmatched(app: Context, asked: Asked): Boolean {
+        if (asked.token == wipes || asked.person == null) return false
+        val now = com.example.erp.app.OutboxStore.of(app).user() ?: return false
+        return now != asked.person && !Account.samePerson(now, asked.person)
+    }
+
+    /**
+     * The server's order to delete, for [asked]: false when it does not match ([unmatched]). Under the locks of
+     * [FaceKit.withdraw], in its order, so the look and the delete are one step.
+     * [more]: what else goes with this order, under the same locks.
+     */
+    private fun withdraw(app: Context, asked: Asked, more: () -> Unit = {}): Boolean {
+        synchronized(FaceKit) {
+            synchronized(this) {
+                if (unmatched(app, asked)) return false
+                FaceKit.withdraw(app)
+                com.example.erp.app.PhoneReports.forget(app) // P331: the server's wipe order takes the phone reports too
+                more()
+            }
+        }
+        return true
+    }
+
     /** N1: true while the last-sync hooks run before a wipe: nothing is marked from the faces meanwhile. */
     @Volatile private var wiping = false
 
@@ -678,7 +711,10 @@ object PhoneFaces {
             redoWipe(app)
             if (lockIfTooOld(app)) said(FilesNow.Kind.STOPPED, OLD)
             if (!Session.isOpen) return
-            synchronized(this) { contactOf = wipes }
+            synchronized(this) {
+                contactOf = wipes
+                contactFor = Asked(wipes, com.example.erp.app.OutboxStore.of(app).user())
+            }
             if (phoneStep(app, line)) {
                 facesStep(app, line)
                 syncStep(app, line)
@@ -714,16 +750,17 @@ object PhoneFaces {
     }
 
     /** A team sync refused as a whole with a wipe code (P8): as any refusal of a phone call. */
-    internal fun refusedFace(app: Context, reply: Reply.Answer) = refused(app, reply)
+    internal fun refusedFace(app: Context, reply: Reply.Answer, asked: Asked) = refused(app, reply, asked)
 
     /**
      * The phone's part of a team sync's answer (every answer to a phone carries it): kept, or a wipe (G4 first). True
      * when the phone may go on; false when it is not registered (any more) or the answer said wipe. [sameSignIn]: the
-     * sign-in of the run that got the answer; the wipe's last sync sends only while it holds.
+     * sign-in of the run that got the answer; the wipe's last sync sends only while it holds. [asked]: for whom it asked.
      */
-    internal fun answered(app: Context, fields: Map<String, String?>, sameSignIn: () -> Boolean): Boolean {
+    internal fun answered(app: Context, fields: Map<String, String?>, asked: Asked, sameSignIn: () -> Boolean): Boolean {
         // B1: the last sync's own answers say wipe too; they never start another one.
         if (wiping) return true
+        if (unmatched(app, asked)) return false
         val phone = held(app)?.phone ?: return false
         return try {
             val answer = FacePhone.answer(fields, ::jsonOf)
@@ -732,14 +769,14 @@ object PhoneFaces {
                 // sync sends every mark, this one too. One at a time.
                 if (wipeThread?.isAlive != true) wipeThread = kotlin.concurrent.thread(name = "face-role-wipe") {
                     try {
-                        taken(app, phone, fields, sameSignIn)
+                        taken(app, phone, fields, sameSignIn, asked)
                     } catch (e: Exception) {
                         Log.e(TAG, "the wipe a team sync's answer ordered failed (${e.javaClass.simpleName}); the next contact does it")
                     }
                 }
                 return false
             }
-            taken(app, phone, fields)
+            taken(app, phone, fields, asked = asked)
         } catch (e: IOException) {
             // A wipe since the last contact, a locked app or full storage: the next contact keeps the phone's state.
             Log.e(TAG, "a team sync's phone state could not be kept", e)
@@ -775,13 +812,12 @@ object PhoneFaces {
     }
 
     /** A refusal of a phone call: P8 wipes for `phone_revoked` and `face_part_not_granted`. */
-    private fun refused(app: Context, reply: Reply.Answer) {
+    private fun refused(app: Context, reply: Reply.Answer, asked: Asked = contactFor) {
+        if (unmatched(app, asked)) return
         val code = reply.fields["code"]
         if (FacePhone.wipeCode(code)) {
-            FaceKit.withdraw(app)
-            com.example.erp.app.PhoneReports.forget(app) // P331: as the wipe order above
             // BG-1: a revoked phone uploads nothing in the background either (its marks stay sealed for the open app).
-            com.example.erp.app.SendBox.removeMethod(app, com.example.erp.core.TeamOffline.SYNC)
+            if (!withdraw(app, asked) { com.example.erp.app.SendBox.removeMethod(app, com.example.erp.core.TeamOffline.SYNC) }) return
         }
         said(FilesNow.Kind.STOPPED, FacePhone.refusal(code))
     }
@@ -809,7 +845,8 @@ object PhoneFaces {
     }
 
     /** A phone answer that may say wipe (P3, P2a): kept, or wiped. True when faces may come. */
-    private fun taken(app: Context, phone: String, fields: Map<String, String?>, signIn: (() -> Boolean)? = null): Boolean {
+    private fun taken(app: Context, phone: String, fields: Map<String, String?>, signIn: (() -> Boolean)? = null, asked: Asked = contactFor): Boolean {
+        if (unmatched(app, asked)) return false
         val answer = FacePhone.answer(fields, ::jsonOf)
         if (answer == null || answer.state.mustWipe) {
             if (answer == null && !FacePhone.saysWipe(fields, ::jsonOf)) return false.also { said(FilesNow.Kind.STOPPED, FacePhone.UNREADABLE) }
@@ -818,15 +855,18 @@ object PhoneFaces {
             // The sign-in of the run whose answer this is ([signIn], from a team sync), else of the contact on its way.
             val sameSignIn = signIn ?: activeLine?.sameSignIn ?: { true }
             wiping = true
+            var done = false
             try {
                 if (beforeRoleWipe.isNotEmpty()) said(FilesNow.Kind.WORKING, "Sending the last attendance captures before face work is removed from this phone")
                 for (last in beforeRoleWipe) lastSync(app, last, token, sameSignIn)
             } finally {
-                FaceKit.withdraw(app)
-                com.example.erp.app.PhoneReports.forget(app) // P331: the server's wipe order takes the phone reports too
-                wiping = false
+                try {
+                    done = withdraw(app, asked)
+                } finally {
+                    wiping = false
+                }
             }
-            return false.also { said(FilesNow.Kind.STOPPED, "Face work was removed from this phone. Its faces were deleted. Ask HR if this is wrong.") }
+            return false.also { if (done) said(FilesNow.Kind.STOPPED, "Face work was removed from this phone. Its faces were deleted. Ask HR if this is wrong.") }
         }
         keep(app, phone, fields, answer)
         return true

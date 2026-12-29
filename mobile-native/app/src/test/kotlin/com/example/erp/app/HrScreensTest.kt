@@ -300,7 +300,7 @@ class HrScreensTest {
 
     private val oneType = com.example.erp.core.HrFacts(
         me = "EMP-A", types = listOf(com.example.erp.core.LeaveType("Casual Leave", java.math.BigDecimal("4.5"))),
-        requests = emptyList(), checkIns = emptyList(), holidays = emptyList(), payslips = emptyList(),
+        requests = emptyList(), checkIns = emptyList(), holidays = emptyList(), payslips = emptyList(), online = true,
     )
 
     /** Two taps on Send before the screen redraws: the fingerprint is asked once, or (without it) one request goes. */
@@ -405,7 +405,7 @@ class HrScreensTest {
         val facts = com.example.erp.core.HrFacts(
             me = "EMP-A", types = listOf(com.example.erp.core.LeaveType("Casual Leave", java.math.BigDecimal("4.5"))),
             requests = listOf(com.example.erp.core.LeaveRequest("LA-open", "EMP-A", "Casual Leave", today.plusDays(10), today.plusDays(11), java.math.BigDecimal(2), com.example.erp.core.LeaveState.OPEN)),
-            checkIns = emptyList(), holidays = emptyList(), payslips = emptyList(),
+            checkIns = emptyList(), holidays = emptyList(), payslips = emptyList(), online = true,
         )
         val sent = mutableListOf<Pair<String, String>>()
         val answers = ArrayDeque(listOf<com.example.erp.core.Reply>(
@@ -475,7 +475,7 @@ class HrScreensTest {
 
     private val hrFacts = com.example.erp.core.HrFacts(
         me = "EMP-A", types = listOf(com.example.erp.core.LeaveType("Casual Leave", java.math.BigDecimal("4.5"))),
-        requests = emptyList(), checkIns = emptyList(), holidays = emptyList(), payslips = emptyList(),
+        requests = emptyList(), checkIns = emptyList(), holidays = emptyList(), payslips = emptyList(), online = true,
     )
 
     /** HR on its own, with a pretend server that gives these answers in turn; records each send's ID. */

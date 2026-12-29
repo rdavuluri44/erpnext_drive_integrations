@@ -95,7 +95,8 @@ class KeptCopiesTest {
         assertFalse("server_now" in offline.value.fields)
         // Sealed: the file names nobody, holds nothing readable, and opens only with the data key.
         val raw = prefs().all.toString()
-        assertFalse(raw, raw.contains("2026-12-06") || raw.contains("ravi") || raw.contains("today"))
+        // Only words with a character that Base64 has not: a short one ("ravi") may stand in sealed text by chance.
+        assertFalse(raw, raw.contains("2026-12-06") || raw.contains("ravi@") || raw.contains("\"today\""))
         Session.lock()
         Session.open(ByteArray(32) { 8 })
         assertNull(read().asOf)

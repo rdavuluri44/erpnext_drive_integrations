@@ -66,6 +66,10 @@ class ZonesScreenTest {
     @Volatile
     private var mayDecide = "true"
 
+    /** Set: what the walk invitations answer instead. */
+    @Volatile
+    private var invitationsInstead: Reply? = null
+
     /** #225: whether this server takes one fingerprint for a new zone and its approval; null: it does not say. */
     @Volatile
     private var approveSigned: String? = null
@@ -98,7 +102,7 @@ class ZonesScreenTest {
                     "outside_zones" to "refuse", "zone_max_distance_km" to "30.0", "may_decide" to mayDecide, "margin_m" to "10", "max_zones" to "8", "approve_signed" to approveSigned,
                 ),
             )
-            Zones.INVITATIONS -> Reply.Answer(
+            Zones.INVITATIONS -> invitationsInstead ?: Reply.Answer(
                 200,
                 fields = mapOf(
                     "ok" to "true",
@@ -396,6 +400,19 @@ class ZonesScreenTest {
         tap("Add a circle zone")
         shown(Zones.WAITS)
         absent("Why?")
+    }
+
+    /** The invitations are not read again by themselves, so a failure there has its button. */
+    @Test
+    fun invitationsThatDidNotLoadHaveTheirButton() {
+        invitationsInstead = Reply.Answer(429)
+        show()
+        shown("Didn't work.")
+        invitationsInstead = null
+        tap("Try again")
+        shown("Cancel the invitation of Ravi")
+        absent("Didn't work.")
+        assertEquals(0, sent.size)
     }
 
     @Test

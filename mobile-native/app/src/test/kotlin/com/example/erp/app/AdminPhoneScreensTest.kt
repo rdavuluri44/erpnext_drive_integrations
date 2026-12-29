@@ -786,4 +786,382 @@ class AdminPhoneScreensTest {
             Session.lock()
         }
     }
+
+    // ---------- Fault 15: a page that found no connection is read again by itself, never beside a form or a question ----------
+
+    @Before
+    @org.junit.After
+    fun noPassLeft() {
+        AdminListIds.sending = false
+        Recover.reset()
+        Recover.clock = android.os.SystemClock::elapsedRealtime
+    }
+
+    /** What was read of [weak], each with its arguments. */
+    private val asked = CopyOnWriteArrayList<Pair<String, Map<String, String?>>>()
+
+    /** What [weak] answers instead of the pretend server; null: the pretend server's own answer. */
+    @Volatile
+    private var instead: Reply? = null
+    private val noConnection = Reply.NoConnection("no signal")
+    private val weakReader = Transport { method, args, id ->
+        asked += method to args
+        instead ?: reader.call(method, args, id)
+    }
+    private val weak = ServerAdminLists(weakReader, writer, Tracer(), openSms = { _, _ -> true }, user = { "me@example.com" })
+    private fun times(method: String) = asked.count { it.first == method }
+    private fun passes() = repeat(3) { passNow(); compose.waitForIdle() }
+    private fun gone(text: String) = compose.waitUntil(WAIT_MS) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isEmpty() }
+    private fun typed(text: String) = reach(compose.onNode(hasSetTextAction() and hasText(text))).assertIsDisplayed()
+
+    /** The three pages, and the reading each starts with. */
+    private enum class Page(val reads: String) { PEOPLE(AdminPhone.USERS), SETTINGS(AdminPhone.SETTINGS), SITES(com.example.erp.core.HrRead.LIST) }
+
+    private var page by mutableStateOf<Page?>(null)
+    private fun showPages(server: ServerAdminLists = weak) = compose.setContent {
+        ErpTheme(Palettes.LIGHT) {
+            when (page) {
+                Page.PEOPLE -> PeopleScreen(server, sign, onLeave = {})
+                Page.SETTINGS -> AdminSettingsScreen(server, sign, onLeave = {})
+                Page.SITES -> SiteSetupScreen(server, sign, onLeave = {})
+                null -> Unit
+            }
+        }
+    }
+    private fun turnTo(next: Page) {
+        compose.runOnUiThread { page = next }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun thePeopleListIsReadAgainWhenTheConnectionReturns() {
+        instead = noConnection
+        compose.setContent { ErpTheme(Palettes.LIGHT) { PeopleScreen(weak, sign, onLeave = {}) } }
+        shown(com.example.erp.core.Why.NO_CONNECTION.sentence)
+        shown(com.example.erp.core.Recovery.BY_ITSELF)
+        absent("Try again") // only once the app's own tries slowed down
+        compose.runOnIdle { slowNow() }
+        shown("Try again")
+        assertEquals(1, times(AdminPhone.USERS))
+        instead = null
+        passNow()
+        shown("Engineer One")
+        assertEquals(2, times(AdminPhone.USERS))
+        passes()
+        assertEquals("a list that was read is not read again and again", 2, times(AdminPhone.USERS))
+    }
+
+    /** A half-typed name stays, and is not searched for before the person taps Search. */
+    @Test
+    fun thePeopleListReadAgainKeepsWhatWasTyped() {
+        instead = noConnection
+        compose.setContent { ErpTheme(Palettes.LIGHT) { PeopleScreen(weak, sign, onLeave = {}) } }
+        shown(com.example.erp.core.Why.NO_CONNECTION.sentence)
+        type("Search by name", "Engin")
+        instead = null
+        passNow()
+        shown("Engineer One")
+        typed("Engin")
+        assertEquals(listOf(null, null), asked.map { it.second["search"] })
+    }
+
+    /** Opened from a line at the bottom: read again by itself, it is still that person who is searched for and opened. */
+    @Test
+    fun aPersonOpenedFromALineIsStillFoundAfterAReading() {
+        instead = noConnection
+        compose.setContent { ErpTheme(Palettes.LIGHT) { PeopleScreen(weak, sign, onLeave = {}, open = "eng@example.com") } }
+        shown(com.example.erp.core.Why.NO_CONNECTION.sentence)
+        type("Search by name", "Adm")
+        instead = null
+        passNow()
+        shown("Give the role HR User")
+        assertEquals(listOf<String?>("eng@example.com", "eng@example.com"), asked.map { it.second["search"] })
+    }
+
+    @Test
+    fun anOpenPersonIsNotReadAgainByItself_alsoWhileTheFingerprintIsAsked() {
+        val questions = CopyOnWriteArrayList<(Boolean, String?) -> Unit>()
+        compose.setContent { ErpTheme(Palettes.LIGHT) { PeopleScreen(weak, { _, done -> questions += done }, onLeave = {}) } }
+        tap("Engineer One")
+        tap("Give the role HR User")
+        type("Reason", "New HR helper")
+        instead = noConnection
+        passes()
+        typed("New HR helper")
+        tap("Give the role HR User with your fingerprint")
+        assertEquals(1, questions.size)
+        passes()
+        assertEquals(1, times(AdminPhone.USERS))
+        assertEquals(0, writes().size)
+        compose.runOnUiThread { questions.single()(true, null) }
+        shown("Given: HR User.")
+        assertEquals("New HR helper", writes().single().args["reason"])
+    }
+
+    @Test
+    fun theSettingsAreReadAgainWhenTheConnectionReturns() {
+        instead = noConnection
+        compose.setContent { ErpTheme(Palettes.LIGHT) { AdminSettingsScreen(weak, sign, onLeave = {}) } }
+        shown(com.example.erp.core.Why.NO_CONNECTION.sentence)
+        shown(com.example.erp.core.Recovery.BY_ITSELF)
+        absent("Try again")
+        assertEquals(1, times(AdminPhone.SETTINGS))
+        instead = null
+        passNow()
+        shown("Grace minutes")
+        assertEquals(2, times(AdminPhone.SETTINGS))
+    }
+
+    /** The settings shown "as of" their time are read again by themselves; the words typed to search stay. */
+    @Test
+    fun theSettingsReadAgainKeepWhatWasTyped() {
+        compose.setContent { ErpTheme(Palettes.LIGHT) { AdminSettingsScreen(weak, sign, onLeave = {}) } }
+        tap("Grace minutes")
+        reach(compose.onNode(hasSetTextAction() and hasText("New value", substring = true))).performTextReplacement("20")
+        tap("Next")
+        type("Reason", "Traffic in the rains")
+        tap("Change it with your fingerprint")
+        shown("Saved. Grace minutes: 15 -> 20.")
+        instead = noConnection
+        tap("Back to settings")
+        shown(", no connection.")
+        shown(com.example.erp.core.Recovery.BY_ITSELF)
+        type("Search: lock", "grace")
+        absent("Signed decisions")
+        instead = null
+        passNow()
+        gone(", no connection.")
+        shown("Grace minutes")
+        typed("grace")
+        absent("Signed decisions")
+        assertEquals(3, times(AdminPhone.SETTINGS))
+        assertEquals("nothing is ever sent by a reading", 1, writes().size)
+    }
+
+    /** While a pass reads, the settings "as of" their time and the search field stay drawn, closed to every step; one reading at a time. */
+    @Test
+    fun theSettingsAndTheirSearchStayDrawnWhileAPassReadsThem() {
+        val held = java.util.concurrent.CountDownLatch(1)
+        val holding = java.util.concurrent.atomic.AtomicBoolean(false)
+        val slow = Transport { method, args, id ->
+            weakReader.call(method, args, id).also { if (method == AdminPhone.SETTINGS && holding.get()) held.await(20, java.util.concurrent.TimeUnit.SECONDS) }
+        }
+        val own = ServerAdminLists(slow, writer, Tracer(), openSms = { _, _ -> true }, user = { "me@example.com" })
+        fun opens() = compose.onAllNodes(hasText("Grace minutes", substring = true) and hasClickAction()).fetchSemanticsNodes().isNotEmpty()
+        compose.setContent { ErpTheme(Palettes.LIGHT) { AdminSettingsScreen(own, sign, onLeave = {}) } }
+        try {
+            tap("Grace minutes")
+            reach(compose.onNode(hasSetTextAction() and hasText("New value", substring = true))).performTextReplacement("20")
+            tap("Next")
+            type("Reason", "Traffic in the rains")
+            tap("Change it with your fingerprint")
+            shown("Saved. Grace minutes: 15 -> 20.")
+            instead = noConnection
+            tap("Back to settings")
+            shown(", no connection.")
+            type("Search: lock", "grace")
+            instead = null
+            holding.set(true)
+            passNow()
+            compose.waitUntil(WAIT_MS) { times(AdminPhone.SETTINGS) == 3 }
+            passes()
+            assertEquals("one reading at a time", 3, times(AdminPhone.SETTINGS))
+            shown(", no connection.")
+            shown("Grace minutes")
+            typed("grace")
+            absent("Reading the settings.")
+            assertTrue("nothing opens meanwhile", !opens())
+            held.countDown()
+            gone(", no connection.")
+            typed("grace")
+            assertTrue(opens())
+            assertEquals("nothing is ever sent by a reading", 1, writes().size)
+        } finally {
+            held.countDown()
+        }
+    }
+
+    /** A changed, unsaved setting: nothing is read beside it, and its value and reason stay. */
+    @Test
+    fun anOpenSettingIsNotReadAgainByItself() {
+        compose.setContent { ErpTheme(Palettes.LIGHT) { AdminSettingsScreen(weak, sign, onLeave = {}) } }
+        tap("Grace minutes")
+        reach(compose.onNode(hasSetTextAction() and hasText("New value", substring = true))).performTextReplacement("20")
+        instead = noConnection
+        passes()
+        typed("20")
+        tap("Next")
+        type("Reason", "Traffic in the rains")
+        passes()
+        typed("Traffic in the rains")
+        assertEquals(1, times(AdminPhone.SETTINGS))
+        tap("Change it with your fingerprint")
+        shown("Saved. Grace minutes: 15 -> 20.")
+    }
+
+    @Test
+    fun theSitesAreReadAgainWhenTheConnectionReturns() {
+        instead = noConnection
+        compose.setContent { ErpTheme(Palettes.LIGHT) { SiteSetupScreen(weak, sign, onLeave = {}) } }
+        shown(com.example.erp.core.Why.NO_CONNECTION.sentence)
+        shown(com.example.erp.core.Recovery.BY_ITSELF)
+        absent("Try again")
+        assertEquals(1, times(com.example.erp.core.HrRead.LIST))
+        instead = null
+        passNow()
+        shown("Set up a new site")
+        assertEquals(2, times(com.example.erp.core.HrRead.LIST))
+    }
+
+    /** One site that could not be read: read again by itself while there is no form yet. */
+    @Test
+    fun aSiteThatCouldNotBeReadIsReadAgainWhenTheConnectionReturns() {
+        compose.setContent { ErpTheme(Palettes.LIGHT) { SiteSetupScreen(weak, sign, onLeave = {}) } }
+        waitFor("Site A")
+        instead = noConnection
+        tap("Site A")
+        shown(com.example.erp.core.Why.NO_CONNECTION.sentence)
+        shown(com.example.erp.core.Recovery.BY_ITSELF)
+        instead = null
+        passNow()
+        shown("Save the site with your fingerprint")
+        absent(com.example.erp.core.Recovery.BY_ITSELF)
+        assertEquals(2, times(AdminPhone.SITE_GET))
+        assertEquals("the list was not read for it", 1, times(com.example.erp.core.HrRead.LIST))
+    }
+
+    /** The highest care: a reading would start the form anew. So none comes while it stands, nor while its fingerprint is asked. */
+    @Test
+    fun aSiteFormIsNeverStartedAnew() {
+        val questions = CopyOnWriteArrayList<(Boolean, String?) -> Unit>()
+        compose.setContent { ErpTheme(Palettes.LIGHT) { SiteSetupScreen(weak, { _, done -> questions += done }, onLeave = {}) } }
+        tap("Site A")
+        waitFor("Save the site with your fingerprint")
+        reach(compose.onNode(hasSetTextAction() and hasText("Site name", substring = true))).performTextReplacement("Site A north")
+        type("Reason", "Radius corrected")
+        val before = asked.size
+        for (now in listOf(noConnection, null)) {
+            instead = now
+            passes()
+            typed("Site A north")
+            typed("Radius corrected")
+        }
+        tap("Save the site with your fingerprint")
+        assertEquals(1, questions.size)
+        passes()
+        typed("Site A north")
+        assertEquals("no reading while the form stands", before, asked.size)
+        assertEquals(0, writes().size)
+        answers += Reply.Answer(200, fields = mapOf("name" to "abc123"))
+        compose.runOnUiThread { questions.single()(true, null) }
+        shown("Saved. The site is set up.")
+        val payload = writes().single().args["payload"]!!
+        assertTrue(payload, "\"site_name\":\"Site A north\"" in payload)
+    }
+
+    /** The two standard shifts have a typed reason too. */
+    @Test
+    fun theShiftsPageIsNotReadAgainByItself() {
+        compose.setContent { ErpTheme(Palettes.LIGHT) { SiteSetupScreen(weak, sign, onLeave = {}) } }
+        tap("Make the two standard shifts")
+        type("Reason", "First site setup")
+        val before = asked.size
+        instead = noConnection
+        passes()
+        typed("First site setup")
+        assertEquals(before, asked.size)
+    }
+
+    /** Asked to wait (a 429 without a code): the three pages and one site say so and are read again by themselves. */
+    @Test
+    fun thePagesAskedToWaitAreReadAgainByThemselves() {
+        showPages()
+        val words = mapOf(Page.PEOPLE to "Engineer One", Page.SETTINGS to "Grace minutes", Page.SITES to "Set up a new site")
+        fun waits(why: String) {
+            shown(com.example.erp.core.Recovery.BY_ITSELF_SOON)
+            assertEquals("said once", 1, compose.onAllNodesWithText(com.example.erp.core.Why.SLOW_DOWN.sentence, substring = true).fetchSemanticsNodes().size)
+            absent(com.example.erp.core.Recovery.BY_ITSELF)
+            assertEquals(why, 0, compose.onAllNodes(hasText("Try again") and hasClickAction()).fetchSemanticsNodes().size)
+        }
+        for ((each, text) in words) {
+            instead = Reply.Answer(429)
+            turnTo(each)
+            waits(each.name)
+            instead = null
+            passNow()
+            shown(text)
+            assertEquals(each.name, 2, times(each.reads))
+        }
+        instead = Reply.Answer(429)
+        tap("Site A")
+        waits("one site")
+        instead = null
+        passNow()
+        shown("Save the site with your fingerprint")
+        assertEquals("nothing is ever sent by a reading", 0, writes().size)
+    }
+
+    /** A refused certificate is not "no connection": only the person's own tap reads again. */
+    @Test
+    fun aRefusedCertificateIsNotReadAgainByItself() {
+        instead = Reply.Unsafe("SSLPeerUnverifiedException")
+        showPages()
+        for (each in Page.entries) {
+            turnTo(each)
+            shown(com.example.erp.core.UNSAFE)
+            shown("Try again")
+            absent("Trying...")
+            absent(com.example.erp.core.Recovery.BY_ITSELF)
+            passes()
+            assertEquals(each.name, 1, times(each.reads))
+        }
+    }
+
+    /** A change whose page was left is still on its way: no page is read by itself meanwhile, and once it ended it is. */
+    @Test
+    fun noPageIsReadByItselfWhileAChangeIsOnItsWay() {
+        instead = noConnection
+        showPages()
+        for (each in Page.entries) {
+            compose.runOnUiThread { AdminListIds.sending = true }
+            turnTo(each)
+            shown(com.example.erp.core.Why.NO_CONNECTION.sentence)
+            absent(com.example.erp.core.Recovery.BY_ITSELF)
+            passes()
+            assertEquals(each.name, 1, times(each.reads))
+            compose.runOnUiThread { AdminListIds.sending = false }
+            compose.waitForIdle()
+            shown(com.example.erp.core.Recovery.BY_ITSELF)
+            passNow()
+            compose.waitUntil(WAIT_MS) { times(each.reads) == 2 }
+        }
+    }
+
+    /** The three pages keep no copy: nothing of a reading is written on the phone, and opened again without a connection they show nothing. */
+    @Test
+    fun nothingOfTheseThreePagesIsKeptOnThePhone() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        Safe.wipe(app)
+        Session.open(ByteArray(32) { 7 })
+        try {
+            val copies = KeptCopies(app, { "me@example.com" }, { 1 }, { true }, { false }, { System.currentTimeMillis() })
+            showPages(ServerAdminLists(copies.around(weakReader), writer, Tracer(), openSms = { _, _ -> true }, user = { "me@example.com" }))
+            val words = mapOf(Page.PEOPLE to "Engineer One", Page.SETTINGS to "Grace minutes", Page.SITES to "Site A")
+            for ((each, text) in words) {
+                turnTo(each)
+                shown(text)
+            }
+            assertEquals(emptySet<String>(), Safe(app, Safe.COPIES).names())
+            instead = noConnection
+            for ((each, text) in words) {
+                turnTo(each)
+                shown(com.example.erp.core.Why.NO_CONNECTION.sentence)
+                absent(text)
+            }
+        } finally {
+            Session.lock()
+            Safe.wipe(app)
+            APP_LANES.clear()
+        }
+    }
 }

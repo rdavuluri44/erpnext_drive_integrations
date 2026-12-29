@@ -1700,13 +1700,130 @@ class OutboxStoreTest {
     }
 
     @Test
-    fun ob5_signedOutInTheMiddleStopsTheRun() {
-        store().keep(checkIn(tried = true))
-        store().keep(checkIn(id = "req-0000000000000002", at = T0 + 1, tried = true).copy(doc = "own|SITE-B|2026-12-06", key = "in|SITE-B"))
-        val server = Server(Requests.STATUS to Reply.Answer(401))
+    fun ob5_aSecondNotSignedInStopsTheRun() {
+        for (tried in listOf(true, false)) {
+            store().forget()
+            for (n in 1..3) assertTrue(store().keep(leave(tried, n)))
+            val server = Server(Requests.STATUS to Reply.Answer(401), MyHr.APPLY to Reply.Answer(302))
+            flush(store(), server)
+            assertEquals("tried $tried: nothing after the second", 2, server.calls.size)
+            assertEquals(3, store().waiting.size)
+        }
+    }
+
+    /** A leave request older than every [checkIn]; [n]: its order among them. */
+    private fun leave(tried: Boolean, n: Int = 9) = Pending(
+        "req-000000000000000$n", MyHr.APPLY, mapOf("payload" to "{}"), "Leave request", Outbox.leaveDoc("new|$n"), "leave|new|$n", "a@example.com", T0 - 10 + n, 7 * Outbox.ONE_DAY_MS, tried,
+    )
+
+    /** OB5: after two documents answered "not signed in" the own check-in still goes; what was taken between them changes nothing. */
+    @Test
+    fun ob5_afterTheSecondNotSignedInTheCheckInStillGoes() {
+        val done = Reply.Answer(200, fields = mapOf("name" to "X-1"))
+        val no = Reply.Answer(401)
+        for ((answers, left) in listOf(listOf(no, no) to listOf(2, 3, 4, 5), listOf(no, done, no) to listOf(2, 4, 5))) {
+            store().forget()
+            for (n in 2..5) assertTrue(store().keep(leave(tried = false, n = n)))
+            assertTrue(store().keep(checkIn()))
+            val server = Server(*(answers + done).map { MyHr.APPLY to it }.toTypedArray(), Attendance.CHECK_IN to done)
+            flush(store(), server)
+            assertEquals(answers.map { MyHr.APPLY } + Attendance.CHECK_IN, server.calls.map { it.first })
+            assertEquals(left.map { "req-000000000000000$it" }, store().waiting.map { it.id })
+        }
+    }
+
+    private val inProgress = Reply.Answer(200, fields = mapOf("received" to "true", "state" to "in_progress", "keep_days" to "90"))
+
+    /** OB5: the sign-in is really over: the check-in is tried once in the whole run, also when the run has more passes, and stays kept. */
+    @Test
+    fun ob5_aSignInThatIsOverTriesTheCheckInOnceARun() {
+        assertTrue(store().keep(leave(tried = true, n = 2))) // still being saved: the run comes round again
+        for (n in 3..4) assertTrue(store().keep(leave(tried = false, n = n)))
+        assertTrue(store().keep(checkIn()))
+        assertTrue(store().keep(checkIn(id = "req-0000000000000006", at = T0 + 1).copy(method = Attendance.CHECK_OUT, key = "out|SITE-A|2026-12-06")))
+        val server = Server(Requests.STATUS to inProgress, MyHr.APPLY to Reply.Answer(401), Attendance.CHECK_IN to Reply.Answer(401))
         flush(store(), server)
-        assertEquals("nothing after the 401", 1, server.calls.size)
+        assertEquals(listOf(Requests.STATUS, MyHr.APPLY, MyHr.APPLY, Attendance.CHECK_IN), server.calls.map { it.first })
+        assertEquals(5, store().waiting.size)
+        assertTrue(store().told.isEmpty())
+    }
+
+    /** OB5: a mark made online has only minutes: after two documents answered "not signed in" it is still tried, once. */
+    @Test
+    fun ob5_afterTheSecondNotSignedInAnOnlineMarkIsTriedOnce() {
+        for (n in 2..3) assertTrue(store().keep(leave(tried = false, n = n)))
+        assertTrue(store().keep(checkIn().copy(method = Attendance.SAVE_CAPTURE, doc = "mark|E1", key = "mark|E1", online = true, limitMs = Outbox.onlineLimitMs(10), header = null)))
+        val server = Server(MyHr.APPLY to Reply.Answer(401), Attendance.SAVE_CAPTURE to Reply.Answer(401))
+        flush(store(), server)
+        assertEquals(listOf(MyHr.APPLY, MyHr.APPLY, Attendance.SAVE_CAPTURE), server.calls.map { it.first })
+        assertEquals(3, store().waiting.size)
+        assertTrue(store().told.isEmpty())
+    }
+
+    /** OB5, I8: past its limit an item is closed and told without a call, also then; one that was tried may be saved: it waits for its question. */
+    @Test
+    fun ob5_afterTheSecondNotSignedInAnItemPastItsLimitIsStillTold() {
+        for (n in 2..3) assertTrue(store().keep(leave(tried = false, n = n)))
+        val old = leave(tried = false, n = 4).copy(limitMs = 1)
+        assertTrue(store().keep(old))
+        assertTrue(store().keep(leave(tried = true, n = 5).copy(limitMs = 1)))
+        val server = Server(MyHr.APPLY to Reply.Answer(401))
+        flush(store(), server)
+        assertEquals(listOf(MyHr.APPLY, MyHr.APPLY), server.calls.map { it.first })
+        assertEquals(Outbox.tooOldWords(old), store().told.single().sentence)
+        assertEquals(listOf(2, 3, 5).map { "req-000000000000000$it" }, store().waiting.map { it.id })
+    }
+
+    /** OB5: one answered "not signed in" is not asked again in the later passes of its run and counts once. */
+    @Test
+    fun ob5_theCountIsForTheWholeRun() {
+        assertTrue(store().keep(leave(tried = true, n = 2)))
+        assertTrue(store().keep(leave(tried = false, n = 3)))
+        val server = Server(Requests.STATUS to inProgress, MyHr.APPLY to Reply.Answer(401))
+        flush(store(), server)
+        assertEquals(listOf(Requests.STATUS, MyHr.APPLY, Requests.STATUS, Requests.STATUS), server.calls.map { it.first })
+        assertTrue("always about the one being saved", server.calls.filter { it.first == Requests.STATUS }.all { it.second == Requests.statusArgs("req-0000000000000002") })
         assertEquals(2, store().waiting.size)
+    }
+
+    /** OB5: only the leave call is refused as not signed in: a younger check-in goes in the same run, and each goes once. */
+    @Test
+    fun ob5_aLeaveRequestNotSignedInHoldsOnlyItself() {
+        val notReceived = Reply.Answer(200, fields = mapOf("received" to "false", "state" to "not_received", "keep_days" to "90"))
+        val done = Reply.Answer(200, fields = mapOf("name" to "X-1"))
+        for (refusal in listOf(401, 302)) for (tried in listOf(false, true)) {
+            val what = "$refusal, tried $tried"
+            store().forget()
+            assertTrue(store().keep(leave(tried)))
+            assertTrue(store().keep(checkIn()))
+            val server = Server(
+                // Tried: the question itself is refused first; else the send.
+                *listOfNotNull((Requests.STATUS to Reply.Answer(refusal)).takeIf { tried }, Requests.STATUS to notReceived).toTypedArray(),
+                *listOfNotNull((MyHr.APPLY to Reply.Answer(refusal)).takeIf { !tried }, MyHr.APPLY to done).toTypedArray(),
+                Attendance.CHECK_IN to done,
+            )
+            flush(store(), server)
+            assertEquals(what, listOf(if (tried) Requests.STATUS else MyHr.APPLY, Attendance.CHECK_IN), server.calls.map { it.first })
+            assertEquals("$what: only the leave request waits", listOf("req-0000000000000009"), store().waiting.map { it.id })
+            assertEquals("$what: nothing is told about it", listOf(ID), store().told.map { it.id })
+            server.calls.clear()
+            flush(store(), server)
+            assertEquals("$what: asked about first, then sent, and the check-in never again", listOf(Requests.STATUS, MyHr.APPLY), server.calls.map { it.first })
+            assertTrue(store().waiting.isEmpty())
+        }
+    }
+
+    /** I7 with OB5: the day's check-out stays behind its check-in; another document goes on. */
+    @Test
+    fun ob5_theSameDocumentKeepsItsOrder() {
+        assertTrue(store().keep(checkIn()))
+        assertTrue(store().keep(checkIn(id = "req-0000000000000002", at = T0 + 1).copy(method = Attendance.CHECK_OUT, key = "out|SITE-A|2026-12-06")))
+        assertTrue(store().keep(leave(tried = false).copy(madeAt = T0 + 2)))
+        val done = Reply.Answer(200, fields = mapOf("name" to "X-1"))
+        val server = Server(Attendance.CHECK_IN to Reply.Answer(401), Attendance.CHECK_OUT to done, MyHr.APPLY to done)
+        flush(store(), server)
+        assertEquals(listOf(Attendance.CHECK_IN, MyHr.APPLY), server.calls.map { it.first })
+        assertEquals(listOf(ID, "req-0000000000000002"), store().waiting.map { it.id })
     }
 
     @Test

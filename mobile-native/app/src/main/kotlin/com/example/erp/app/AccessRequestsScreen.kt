@@ -77,7 +77,8 @@ fun AccessRequestsScreen(server: ServerSignups, sign: (String, (Boolean, String?
                     Text("Access requests", style = MaterialTheme.typography.headlineMedium, color = Look.Ink)
                     when (val shown = read) {
                         null -> Status(StatusKind.WAIT, "Reading the requests.")
-                        is Part.Missing -> ActionMessage(if (shown.why == Why.NO_CONNECTION) StatusKind.NONE else StatusKind.BAD, shown.why.sentence, "Try again", onAct = again)
+                        // The list alone reads again by itself (an open request keeps what was typed), never while its decision is asked or on its way.
+                        is Part.Missing -> MissingRead(shown.why, again = { if (!sending) again() }, tap = again)
                         is Part.Shown -> {
                             if (shown.value.isEmpty()) Notice(StatusKind.OK, "No access requests wait for you.")
                             for ((section, rows) in SignupChecks.sections(shown.value)) {

@@ -725,7 +725,7 @@ data class OwnFacts(
     val days: List<OwnEntry>?,
     /** Server clock minus phone clock, in seconds, from `bootstrap` `server_now`. */
     val clockOffsetS: Long = 0,
-    val online: Boolean = true,
+    val online: Boolean,
     /** `bootstrap` `user`: the sign-in ID, signed with the check-in (O31). */
     val user: String? = null,
 )
@@ -737,7 +737,7 @@ data class TeamFacts(
     val teams: Map<String, TeamSheet?>,
     val records: List<SentRecord>?,
     val clockOffsetS: Long = 0,
-    val online: Boolean = true,
+    val online: Boolean,
     /** T30: false for a project manager at any site (`sites[].approver`), who marks nobody (G1). */
     val marks: Boolean = true,
     /** `bootstrap` `user`: the person's sign-in ID, to compare with a team row's `supervisor`. */

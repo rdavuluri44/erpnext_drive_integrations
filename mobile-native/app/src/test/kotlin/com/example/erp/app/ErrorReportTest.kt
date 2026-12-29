@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
 import com.example.erp.core.Cockpit
 import com.example.erp.core.DriveView
@@ -98,6 +99,24 @@ class ErrorReportTest {
     fun anErrorWithItsActionAndAPartThatCouldNotBeRead() {
         compose.setContent { Column { ActionMessage(StatusKind.BAD, "One.", "Try again", {}); MissingRead(Why.SERVER_FAILED, {}, "Two.", auto = true) } }
         assertEquals(2, reports())
+    }
+
+    /** P412: a server that failed shows only the short line; while that line changes it stays one report. */
+    @Test
+    fun aServerThatFailedIsOneReportWhileItsLineChanges() {
+        Recover.reset()
+        Recover.known(true)
+        try {
+            compose.setContent { Column { MissingRead(Why.SERVER_FAILED, {}) } }
+            assertEquals(1, reports())
+            compose.onNodeWithText("Didn't work. Trying...").assertExists()
+            compose.runOnIdle { Recover.network(false) }
+            compose.waitForIdle()
+            compose.onNodeWithText("Check your connection.").assertExists()
+            assertEquals(1, reports())
+        } finally {
+            Recover.reset()
+        }
     }
 
     /** One below the edge is not in the picture: it asks once the person has scrolled to it, and only once. */

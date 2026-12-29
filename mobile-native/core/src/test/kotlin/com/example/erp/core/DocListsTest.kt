@@ -8,9 +8,9 @@ import org.junit.Test
 
 /** One test per row of the path table in DocLists.kt, named by its number. Rows shaped as Frappe's `get_list` answers them. */
 class DocListsTest {
-    private fun card(doctype: String?, filters: Any? = listOf(listOf("Leave Application", "status", "=", "Open", false)), parent: String? = null) =
+    private fun card(doctype: String?, filters: Any? = listOf(listOf("Leave Application", "status", "=", "Open", false)), parent: String? = null, facts: Map<String, Any?> = emptyMap()) =
         Cockpit.list(mapOf("cards" to listOf(mapOf("name" to "c", "label" to "c", "type" to "Document Type", "function" to "Count", "call" to Cockpit.GET_RESULT,
-            "args" to mapOf("doc" to mapOf("document_type" to doctype, "parent_document_type" to parent), "filters" to filters))), "skipped" to emptyList<Any>()))!!.cards.single()
+            "args" to mapOf("doc" to mapOf("document_type" to doctype, "parent_document_type" to parent), "filters" to filters)) + facts), "skipped" to emptyList<Any>()))!!.cards.single()
 
     private val json: (Any?) -> String = { it.toString() }
 
@@ -52,7 +52,7 @@ class DocListsTest {
 
     @Test
     fun l3_aCardRowSaysItsStageAndNeverAShorterList() {
-        val list = DocLists.card(card("Leave Application"))!!
+        val list = DocLists.card(card("Leave Application", facts = mapOf("submittable" to true)))!!
         val row = DocLists.page(list, listOf(mapOf("name" to "LA-1", "docstatus" to 2, "modified" to "2026-12-01 08:00:00")))!!.rows.single()
         assertEquals("LA-1", row.name)
         assertTrue(row.line, row.line.startsWith("Cancelled · changed "))
@@ -63,6 +63,48 @@ class DocListsTest {
         }
         assertNull(DocLists.page(list, "[]"))
         assertNull(DocLists.page(list, listOf("x")))
+    }
+
+    /** An alert or a staff record is never submitted: no "Draft" under it, only the day it changed. */
+    @Test
+    fun noDraftOnWhatCannotBeSubmitted() {
+        val list = DocLists.card(card("System Alert", facts = mapOf("submittable" to false)))!!
+        fun line(row: Map<String, Any?>) = DocLists.page(list, listOf(row))!!.rows.single().line
+        assertEquals("changed 26-Dec-26", line(mapOf("name" to "a1b2c3", "docstatus" to 0, "modified" to "2026-12-26 10:42:00")))
+        assertEquals("", line(mapOf("name" to "a1b2c3", "docstatus" to 0)))
+        // A damaged stage still makes the row unreadable.
+        assertNull(DocLists.page(list, listOf(mapOf("name" to "a1b2c3", "docstatus" to 7))))
+    }
+
+    /** L3: two rows with the same title are told apart by their document numbers. */
+    @Test
+    fun theNumberStandsInTheLineUnderATitle() {
+        val list = DocLists.card(card("Payment Entry", facts = mapOf("title_field" to "title", "code_names" to false, "submittable" to true)))!!
+        fun row(name: String) = mapOf("name" to name, "docstatus" to 1, "modified" to "2026-12-26 10:42:00", "title" to "Party One")
+        val rows = DocLists.page(list, listOf(row("PAY-0001"), row("PAY-0002")))!!.rows
+        assertEquals(listOf("Party One", "Party One"), rows.map { it.title })
+        assertEquals(listOf("PAY-0001 · Submitted · changed 26-Dec-26", "PAY-0002 · Submitted · changed 26-Dec-26"), rows.map { it.line })
+    }
+
+    /** L3: the title, else the document number, else the figure's own name with the day and the time; never the code. */
+    @Test
+    fun aRandomCodeIsNeverAHeading() {
+        val row = mapOf("name" to "a1b2c3", "docstatus" to 0, "modified" to "2026-12-26 10:42:00.000001", "title" to "Disk nearly full")
+        fun read(facts: Map<String, Any?>, one: Map<String, Any?>) = DocLists.page(DocLists.card(card("System Alert", facts = facts))!!, listOf(one))!!.rows.single()
+        val titled = mapOf("title_field" to "title", "code_names" to true)
+        assertEquals(listOf("name", "docstatus", "modified", "title"), DocLists.card(card("System Alert", facts = titled))!!.fields)
+        assertEquals("Disk nearly full", read(titled, row).title)
+        // No title in the row (empty, or left out by the server), no title field, or an older server: the figure and the time.
+        for ((facts, each) in listOf(titled to row + ("title" to " "), titled to row - "title", mapOf("code_names" to true) to row, emptyMap<String, Any?>() to row)) {
+            val shown = read(facts, each)
+            assertEquals("c, 26-Dec-26, 10:42", shown.title)
+            assertEquals("still opened by its name", "a1b2c3", shown.name)
+        }
+        assertEquals("c", read(emptyMap(), row - "modified").title)
+        // A document number is known from the laptop: it stays, also where a row has no title.
+        assertEquals("a1b2c3", read(mapOf("code_names" to false), row).title)
+        assertEquals("a1b2c3", read(titled + ("code_names" to false), row - "title").title)
+        assertEquals("a random code stands nowhere", "changed 26-Dec-26", read(titled + ("submittable" to false), row).line)
     }
 
     @Test

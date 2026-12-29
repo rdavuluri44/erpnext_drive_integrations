@@ -251,6 +251,36 @@ class ComputerChangeScreenTest {
         shown("Change this setting?")
     }
 
+    /** Asked to wait (a 429 without a code): the page says that it tries; after a tap on Confirm the words of a save stay. */
+    @Test
+    fun askedToWaitItSaysThatItTries_andAfterConfirmASavesWords() {
+        read = Reply.Answer(429)
+        open()
+        tap("Read the change")
+        shown("Didn't work. Trying...")
+        read = Reply.Answer(200, fields = shownChange)
+        passNow()
+        shown("Change this setting?")
+        read = Reply.Answer(429)
+        tap("Confirm with fingerprint")
+        shown("Please try again later.")
+        absent("Didn't work.")
+        assertEquals(0, sent.size)
+    }
+
+    /** P412: a server that failed says only the short text while the page tries again by itself. */
+    @Test
+    fun aServerThatFailedSaysOnlyTheShortText() {
+        read = Reply.Answer(500)
+        open()
+        tap("Read the change")
+        shown("Didn't work. Trying...")
+        absent("could not answer just now")
+        read = Reply.Answer(200, fields = shownChange)
+        passNow()
+        shown("Change this setting?")
+    }
+
     @Test
     fun aFingerprintNotGivenSendsNothing() {
         sign = { what, done -> asked += what; done(false, null) }

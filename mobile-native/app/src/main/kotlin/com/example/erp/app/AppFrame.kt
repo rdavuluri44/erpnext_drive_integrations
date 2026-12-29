@@ -623,10 +623,11 @@ fun AppFrame(
     }
     // The numbers on the bar. Made up with the stand-ins, so only in test builds: a real build shows none until the
     // servers' own counts exist (never a count of alerts; cleanup list). Review, 30 Nov: More showed a made-up "2".
+    // Beside a real place there is no made-up number either, in a test build too: "not known" is said by no number (More's is Mail's).
     val counts = remember {
         val now = LocalDateTime.now()
         if (!state.testBuild) mutableStateMapOf()
-        else mutableStateMapOf<Place, Int>().apply { putAll(TestParts.counts(now, settings.tasksCount).filterKeys { (it != Place.INBOX || state.inbox == null) && (it != Place.TASKS || state.tasks == null) }) }
+        else mutableStateMapOf<Place, Int>().apply { putAll(TestParts.counts(now, settings.tasksCount).filterKeys { (it != Place.INBOX || state.inbox == null) && (it != Place.TASKS || state.tasks == null) && (it != Place.CHAT || state.chat == null) && (it != Place.MORE || state.mail == null) }) }
     }
     // Walk R2: with the server's Inbox the number is its list's, read here, again whenever Inbox reads it, and again when
     // Inbox may have changed while the app is open ([inboxChanged]); never the stand-in's. Not all readable: no number.

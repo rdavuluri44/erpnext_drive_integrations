@@ -21,7 +21,8 @@ import java.util.concurrent.Semaphore
  * |     |                                                             | the app's 2 kept threads); the answers kept for L5 go  |
  * | L3  | lane 3: a background read (Cockpit, the bar's numbers)      | at most [READS] on their way; the next waits for one   |
  * | L4  | a background read during the busy hold                      | not sent: answered at once (a kept copy, else "Please  |
- * |     |                                                             | try again later."); read again by itself at the hold's |
+ * |     |                                                             | try again later." or, on a page, "Didn't work.         |
+ * |     |                                                             | Trying..."); read again by itself at the hold's        |
  * |     |                                                             | end (core `Recovery` R15)                              |
  * | L5  | the same background read again within [REPEAT_MS], no tap   | the answer just read, not sent again; a tap in between |
  * |     | in between                                                  | (lane 2) forgets it, so a change is read anew          |

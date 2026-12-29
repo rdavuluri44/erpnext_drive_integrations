@@ -107,39 +107,55 @@ class SendJob : JobService() {
                 SendSafe.wipe(context)
                 return PassEnd.DONE
             }
-            val token = SendBox.token(context) ?: return PassEnd.DONE
+            // The key store did not answer at some opening of this pass: whatever else it says, it is not finished.
+            val silences = SendSafe.silences
+            fun silent() = SendSafe.silences != silences
+            val kept = SendBox.look(context)
+            if (kept.silent) return PassEnd.AGAIN // the key store does not answer now: a token is kept
+            val token = kept.sends ?: return PassEnd.DONE // none, or one the server has replaced: the next start asks for one
             PrivateLink.load(context) // b108 (PN20): this process may not have the open app's settings: the kept hold rule
             // b58 (Lanes L8): the server asked every call to wait (Retry-After): the job comes back later, with its backoff.
             // Each call's own hold answers at once in HttpTransport, as for the open app (b56 S10).
             if (APP_HOLDS.busyMs() > 0) return PassEnd.AGAIN
             if (!SendBox.sending.compareAndSet(false, true)) return PassEnd.AGAIN
             try {
-                val box = SendBox.items(context) ?: return PassEnd.STOPPED
+                val box = SendBox.items(context)
+                val offset = SendBox.offset(context)
+                // A list, a copy or the clock's offset that does not open now: nothing is sent past it or judged too old without it.
+                if (silent()) return PassEnd.AGAIN
+                if (box == null) return PassEnd.STOPPED // damaged: only the open app mends it (adoptAnswers), so no more passes
                 // P331: read before every call too, for a sign-out asked for while this pass runs. The mark first, then the token
                 // (the review of b33d59e38): the wipe takes the token and clears the mark last, so once it is done the token is gone.
-                val goes = { !Account.signOutDue(context) && SendBox.token(context)?.token == token.token }
+                // Not known now (the key store does not answer): no call goes, nothing is taken away, and the job comes back.
+                val same = { SendBox.holds(context, token) }
+                val goes = { !Account.signOutDue(context) && same() == true }
                 val server = connect(token.token, goes) // asked again when a call that waited for its turn leaves (P333)
                 val line = Transport { method, args, id -> if (goes()) server.call(method, args, id) else Reply.NoConnection("this sign-in is over") }
                 var end = BackgroundSend.pass(
-                    token.user, box.items, line, clock(context), SendBox.offset(context),
+                    token.user, box.items, line, clock(context), offset,
                     markTried = { SendBox.markTried(context, it.id) },
                     answer = { answer ->
                         SendBox.answer(context, answer)
                         // P336: the wait ended here; the open app only tells it later ([OutboxStore] adoptAnswers). After the answer is kept, and no fault of it goes on.
-                        runCatching { box.items.firstOrNull { it.id == answer.id }?.let { Speed.waited(it, if (BackgroundSend.told(answer, it).ok) "done" else "refused", { clock(context) }, SendBox.offset(context)) } }
+                        runCatching { box.items.firstOrNull { it.id == answer.id }?.let { Speed.waited(it, if (BackgroundSend.told(answer, it).ok) "done" else "refused", { clock(context) }, offset) } }
                     },
                     drop = { id, forGood -> SendBox.drop(context, id, forGood) },
                 )
-                // P288: then the site entries and exits waiting, with the same token.
-                if (end != PassEnd.TOKEN_ENDED) when (com.example.erp.app.fence.FenceWatch.send(context, token.user, line)) {
+                // P288: then the site entries and exits waiting, with the same token, while it is still the one kept.
+                if (end != PassEnd.TOKEN_ENDED && !Account.signOutDue(context)) when (com.example.erp.app.fence.FenceWatch.send(context, token.user, line, still = same)) {
                     com.example.erp.core.FenceTimes.Step.DONE -> Unit
                     com.example.erp.core.FenceTimes.Step.KEEP -> if (end == PassEnd.DONE) end = PassEnd.AGAIN
                     com.example.erp.core.FenceTimes.Step.TOKEN_ENDED -> end = PassEnd.TOKEN_ENDED
                 }
-                if (end == PassEnd.TOKEN_ENDED) SendBox.forgetToken(context)
-                // Nothing left: it is not planned again until the open app keeps something.
-                if (end == PassEnd.DONE && SendBox.ids(context)?.isEmpty() == true && !com.example.erp.app.fence.FenceWatch.waiting(context)) cancel(context)
-                return end
+                if (end == PassEnd.TOKEN_ENDED && SendBox.ifStill(same) { SendBox.forgetToken(context) } == null) end = PassEnd.AGAIN
+                // Nothing left: it is not planned again until the open app keeps something. One step: what is kept meanwhile is
+                // planned after it.
+                if (end == PassEnd.DONE && !silent() && com.example.erp.app.fence.FenceWatch.ifStill(same) {
+                        if (SendBox.ids(context)?.isEmpty() == true && !com.example.erp.app.fence.FenceWatch.waiting(context)) cancel(context)
+                    } == null) end = PassEnd.AGAIN
+                // The system's own growing pauses (up to 5 hours) and the need of a network hold it back; the store answering, a
+                // lost key (no token then) or any wipe ends it.
+                return if (silent() && end != PassEnd.TOKEN_ENDED) PassEnd.AGAIN else end
             } finally {
                 SendBox.sending.set(false)
                 Speed.flush(waitMs = 5_000) // P336: this process may end right after
@@ -150,17 +166,24 @@ class SendJob : JobService() {
          * N1: at an unlocked start answer for [user], through [call] (the sign-in's own connection), a send-only token
          * when none is kept, it is another person's or a day old; sealed at once in the second safe, never anywhere
          * else. Nothing kept when the second safe cannot be made or the answer cannot be read: the next start asks again.
-         * Then the job is planned when something waits. Blocks.
+         * Then the job is planned when something waits. [person]: whose phone it is now (it takes no lock). An answer is
+         * acted on only while that is still [user] and no wipe came since the call began ([SendBox.ifStill]). Blocks.
          */
-        fun issue(context: Context, user: String, call: Transport, now: () -> Long = System::currentTimeMillis) {
-            if (BackgroundSend.issueDue(SendBox.token(context), user, now()) && SendSafe.ready(context)) {
+        fun issue(context: Context, user: String, call: Transport, now: () -> Long = System::currentTimeMillis, person: () -> String?) {
+            val wipes = SendSafe.wipes // before the person is read
+            if (person() != user) return
+            if (BackgroundSend.issueDue(SendBox.look(context).sends, user, now()) && SendSafe.ready(context)) {
                 val reply = call.call(BackgroundSend.ISSUE, emptyMap(), java.util.UUID.randomUUID().toString())
                 val got = (reply as? Reply.Answer)?.takeIf { it.status in 200..299 }?.let { BackgroundSend.issued(it.fields, user, now()) }
-                // B1: a refusal (`phone_only`, `key_suspended`, an unreadable answer) leaves no token and no copies; no
-                // answer at all keeps what is held until the next start.
-                if (got != null) SendBox.keepToken(context, got) else if (reply is Reply.Answer) SendBox.forgetToken(context)
-                // A1: the background check of "what waits for me" only when the server lets the token read it.
-                if (got != null) WaitCheck.follow(context, (reply as Reply.Answer).fields["calls"])
+                // B1: only the server's own refusal of a token (its codes, J9), or a 2xx that cannot be read (the server has
+                // replaced the one held here), leaves no token and no copies. Any other answer (a bare 401, a redirect, 429,
+                // 5xx, the phone's own 401 while locked) and no answer keep what is held; the next start asks again.
+                val refused = got == null && reply is Reply.Answer && (reply.status in 200..299 || BackgroundSend.step(null, reply.fields["code"]) == BackgroundSend.Step.TOKEN_ENDED)
+                SendBox.ifStill({ SendSafe.wipes == wipes && person() == user }) {
+                    if (got != null) SendBox.keepNew(context, got) else if (refused) SendBox.forgetToken(context)
+                    // A1: the background check of "what waits for me" only when the server lets the token read it.
+                    if (got != null) WaitCheck.follow(context, (reply as Reply.Answer).fields["calls"])
+                }
             }
             // Planned again at every start answer while something waits (a job the system dropped comes back).
             if (SendBox.token(context)?.user == user && (SendBox.items(context)?.items?.isNotEmpty() == true || com.example.erp.app.fence.FenceWatch.waiting(context))) plan(context)

@@ -63,12 +63,12 @@ class FaceStoreTest {
         var wiped = 0
         val refuse = com.example.erp.core.Transport { _, _, _ -> com.example.erp.core.Reply.Answer(403, "Not on this phone.", mapOf("code" to "face_part_not_granted")) }
         val ok = com.example.erp.core.Transport { _, _, _ -> com.example.erp.core.Reply.Answer(200, fields = mapOf("decision" to "none")) }
-        val server = com.example.erp.app.ServerAttendance(refuse, refuse, com.example.erp.core.Tracer(), withdrawFace = { wiped++ })
+        val server = com.example.erp.app.ServerAttendance(refuse, refuse, com.example.erp.core.Tracer(), withdrawFace = { { wiped++ } })
         server.identify("S1", "data:x", "att-1", null, emptyList())
         server.saveFace(com.example.erp.core.FaceRegistration.ENROL, mapOf("employee" to "W1", "request_id" to "r1"))
         server.facePeople(listOf("S1"), "ME")
         assertEquals(3, wiped)
-        com.example.erp.app.ServerAttendance(ok, ok, com.example.erp.core.Tracer(), withdrawFace = { wiped++ }).identify("S1", "data:x", "att-2", null, emptyList())
+        com.example.erp.app.ServerAttendance(ok, ok, com.example.erp.core.Tracer(), withdrawFace = { { wiped++ } }).identify("S1", "data:x", "att-2", null, emptyList())
         assertEquals("no wipe on any other answer", 3, wiped)
     }
 

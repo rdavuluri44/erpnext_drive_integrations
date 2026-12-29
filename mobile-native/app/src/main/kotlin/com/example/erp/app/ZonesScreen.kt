@@ -65,7 +65,7 @@ class ServerZones(private val reader: Transport, writer: Transport, tracer: Trac
 
     private fun <T> read(method: String, args: Map<String, String?>, parse: (Map<String, String?>) -> T?): Listed<T> {
         val reply = reader.call(method, args, UUID.randomUUID().toString())
-        problem(reply)?.let { return Listed(null, it, offline = reply is Reply.NoConnection) }
+        problem(reply)?.let { return Listed(null, it, offline = reply is Reply.NoConnection, keeps = com.example.erp.core.Recovery.keeps(reply)) }
         return parse((reply as Reply.Answer).fields)?.let { Listed(it, null) } ?: Listed(null, Zones.UNREADABLE)
     }
 
@@ -290,7 +290,10 @@ private fun Invitations(site: TeamSite, read: Listed<List<WalkInvitation>>?, fre
     val list = read?.value
     when {
         read == null -> Status(StatusKind.WAIT, "Reading the invitations.")
-        list == null -> Status(if (read.offline) StatusKind.NONE else StatusKind.BAD, read.problem ?: "", report = true)
+        list == null -> {
+            Status(if (read.offline) StatusKind.NONE else StatusKind.BAD, read.problem ?: "", report = true)
+            if (!sending.busy && sending.answer?.back != true) SmallAction("Try again", onDone)
+        }
         list.isEmpty() -> Text("No open invitation.", style = MaterialTheme.typography.bodyLarge, color = Look.Muted)
         else -> {
             val now = LocalDateTime.now()

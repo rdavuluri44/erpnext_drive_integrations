@@ -40,9 +40,17 @@ class DriveFilesTest {
         assertEquals(DriveGot.No("Files are not switched on yet. Ask your admin.", again = false, code = "not_available"), got)
     }
 
+    /** Only a 429 without a code is "asked to wait"; a named refusal and a busy Drive keep their sentence and are not read again by themselves. */
+    @Test
+    fun df8bAskedToWaitIsReadAgainByItself() {
+        assertEquals(DriveGot.No("Didn't work.", waits = Why.SLOW_DOWN), DriveFiles.read(Reply.Answer(429)) { it })
+        for (reply in listOf(Reply.Answer(429, fields = mapOf("code" to "rate_limited")), Reply.Answer(503), Reply.Answer(417, fields = mapOf("code" to "no_access"))))
+            assertEquals(reply.toString(), null, (DriveFiles.read(reply) { it } as DriveGot.No).waits)
+    }
+
     @Test
     fun df4NoSignalIsFilesNeedAConnection() {
-        assertEquals(DriveGot.No("Files need a connection."), DriveFiles.read(Reply.NoConnection("UnknownHostException")) { it })
+        assertEquals(DriveGot.No("Files need a connection.", waits = Why.NO_CONNECTION), DriveFiles.read(Reply.NoConnection("UnknownHostException")) { it })
         assertTrue(DriveFiles.NOTHING_KEPT.contains("Nothing is kept on this phone"))
     }
 
