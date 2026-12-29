@@ -28,7 +28,18 @@
   const defineProperty = Object.defineProperty;
   const getDescriptor = Object.getOwnPropertyDescriptor;
   const getPrototypeOf = Object.getPrototypeOf;
-  const isTrusted = getDescriptor(Event.prototype, 'isTrusted') || null;
+  // isTrusted is "unforgeable" (WebIDL [LegacyUnforgeable]): Chromium puts it on each event itself, not on
+  // Event.prototype, where a lookup finds nothing (29 December 2026: every "Leave site?" was missed so). Its getter is
+  // taken once from an event made here, before the page's scripts; it refuses anything but a real event (a plain
+  // object, Object.create(Event.prototype), a Proxy) and answers false for an event a page made.
+  const trustedGet = (() => {
+    try {
+      const own = getDescriptor(new Event('thinclient-box'), 'isTrusted');
+      if (own && typeof own.get === 'function') return own.get;
+    } catch (e) { /* none */ }
+    const shared = getDescriptor(Event.prototype, 'isTrusted');
+    return shared && typeof shared.get === 'function' ? shared.get : null;
+  })();
   const preventDefault = Event.prototype.preventDefault;
   const prevented = getDescriptor(Event.prototype, 'defaultPrevented').get;
   const BU = typeof BeforeUnloadEvent === 'function' ? BeforeUnloadEvent.prototype : null;
@@ -62,7 +73,7 @@
 
   // ---------- "Leave site?" ----------
   function trusted(e) {
-    try { return isTrusted ? apply(isTrusted.get, e, []) === true : false; } catch (err) { return false; }
+    try { return trustedGet ? apply(trustedGet, e, []) === true : false; } catch (err) { return false; }
   }
   function touched() {
     try { return activated ? apply(activated, activation, []) === true : true; } catch (err) { return true; }

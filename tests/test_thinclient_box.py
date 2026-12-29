@@ -9,6 +9,8 @@ import io
 import json
 import os
 import re
+import shutil
+import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -417,6 +419,132 @@ class Extension(unittest.TestCase):
         self.assertIn('line.onDisconnect.addListener', text)            # the frame went: its box is forgotten
         self.assertIn('boxAgain();', text)                              # told again after the helper came back
         self.assertNotIn('boxTabs', text)
+
+# A browser made in node for box-main.js (29 December 2026): Event's isTrusted is "unforgeable" as in Chromium, on
+# each event itself with a getter that refuses anything but a real event; a frame the person touched or not; the
+# marks are read on the element box-main.js shares with box.js.
+BROWSER = r'''
+const vm = require('vm');
+const fs = require('fs');
+const real = new WeakSet(), byBrowser = new WeakSet();
+const IS_TRUSTED = Object.getOwnPropertyDescriptor({get isTrusted() {
+  if (!real.has(this)) throw new TypeError('Illegal invocation');
+  return byBrowser.has(this);
+}}, 'isTrusted').get;
+class EventTarget {
+  addEventListener(type, fn) { if (!this.l) this.l = {}; (this.l[type] = this.l[type] || []).push(fn); }
+  dispatchEvent(e) { for (const fn of ((this.l || {})[e.type] || []).slice()) fn.call(this, e); return !e.defaultPrevented; }
+}
+class Event {
+  constructor(type, init) {
+    this.type = type; this.cancelable = !!(init && init.cancelable); this.dp = false; real.add(this);
+    Object.defineProperty(this, 'isTrusted', {get: IS_TRUSTED, enumerable: true, configurable: false});
+  }
+  preventDefault() { if (this.cancelable) this.dp = true; }
+  get defaultPrevented() { return this.dp; }
+}
+class CustomEvent extends Event {
+  constructor(type, init) { super(type, init); this.d = init && init.detail; }
+  get detail() { return this.d; }
+}
+class BeforeUnloadEvent extends Event {
+  get returnValue() { return this.rv || ''; }
+  set returnValue(v) { this.rv = String(v); }
+}
+class UserActivation { constructor(on) { this.on = on; } get hasBeenActive() { return this.on; } }
+function page(source, touched) {
+  const window = new EventTarget();
+  let handler = null;
+  Object.defineProperty(window, 'onbeforeunload', {configurable: true, get: () => handler, set: (v) => { handler = v; }});
+  window.alert = () => undefined;
+  const root = {children: [], append(c) { this.children.push(c); c.parent = this; }};
+  const document = {documentElement: root, createElement(tag) {
+    const el = new EventTarget(); el.localName = tag; el.parent = null;
+    Object.defineProperty(el, 'isConnected', {get: () => el.parent !== null});
+    el.remove = () => { if (el.parent) { el.parent.children.splice(el.parent.children.indexOf(el), 1); el.parent = null; } };
+    return el;
+  }};
+  vm.runInContext(source, vm.createContext({window, document, navigator: {userActivation: new UserActivation(touched)},
+    Event, CustomEvent, EventTarget, BeforeUnloadEvent, setTimeout}));
+  const marks = [];
+  const link = root.children[0];
+  link.addEventListener('thinclient-box', (e) => marks.push(JSON.parse(e.detail)));
+  link.remove();                                       // box.js took it
+  return {window, marks};
+}
+function leaving(p) {                                  // the browser's own "beforeunload", the page's form unsaved
+  const e = new BeforeUnloadEvent('beforeunload', {cancelable: true});
+  byBrowser.add(e);
+  p.window.dispatchEvent(e);
+  return e;
+}
+const source = fs.readFileSync(process.argv[2], 'utf8');
+const prototypeOnly = source.replace(/const trustedGet = \(\(\) => \{[\s\S]*?\n  \}\)\(\);/,
+  "const trustedGet = (Object.getOwnPropertyDescriptor(Event.prototype, 'isTrusted') || {}).get || null;");
+const out = {replaced: prototypeOnly !== source};
+const unsaved = (p) => p.window.addEventListener('beforeunload', (e) => e.preventDefault());
+
+const first = page(source, true); unsaved(first); leaving(first); out.leave = first.marks.slice();
+first.window.alert('x'); out.alert = first.marks.slice(out.leave.length);
+let p;
+p = page(source, false); unsaved(p); leaving(p); out.untouched = p.marks;
+p = page(prototypeOnly, true); unsaved(p); leaving(p); out.prototypeOnly = p.marks;
+p = page(source, true); unsaved(p);
+p.window.dispatchEvent(new Event('beforeunload', {cancelable: true}));
+p.window.dispatchEvent(new CustomEvent('beforeunload', {cancelable: true}));
+out.madeByPage = p.marks;
+const ours = p.window.l.beforeunload[0];               // box-main.js's listener, the first of all
+const sample = new BeforeUnloadEvent('beforeunload', {cancelable: true}); byBrowser.add(sample); sample.preventDefault();
+out.forged = {};
+for (const [name, thing] of [['plain', {type: 'beforeunload', isTrusted: true, defaultPrevented: true}],
+                             ['prototype', Object.create(Event.prototype)],
+                             ['proxy', new Proxy(sample, {})],
+                             ['custom', new CustomEvent('beforeunload', {cancelable: true})]]) {
+  try { ours(thing); out.forged[name] = p.marks.length; } catch (err) { out.forged[name] = 'threw ' + err.message; }
+}
+setTimeout(() => { out.leaveLater = first.marks.slice(0, 1).concat(first.marks.slice(3)); out.forgedLater = p.marks.length;
+  console.log(JSON.stringify(out)); }, 20);
+'''
+
+
+@unittest.skipUnless(shutil.which('node'), 'needs node')
+class LeaveInBrowser(unittest.TestCase):
+    """box-main.js run in a made-up browser whose isTrusted sits on each event, as in Chromium."""
+
+    @classmethod
+    def setUpClass(cls):
+        with tempfile.TemporaryDirectory() as folder:
+            probe = Path(folder) / 'probe.js'
+            probe.write_bytes(BROWSER.encode('utf-8'))
+            done = subprocess.run(['node', str(probe), str(EXTENSION / 'box-main.js')], capture_output=True,
+                                  text=True, encoding='utf-8')
+        if done.returncode:
+            raise AssertionError(done.stderr[:1500])
+        cls.out = json.loads(done.stdout)
+
+    def test_an_unsaved_form_is_marked(self):
+        self.assertEqual(self.out['leave'], [{'open': True, 'kind': 'leave'}])
+
+    def test_the_mark_ends_once_the_question_is_answered(self):
+        self.assertEqual(self.out['leaveLater'], [{'open': True, 'kind': 'leave'}, {'open': False, 'kind': 'leave'}])
+
+    def test_alert_still_marked(self):
+        self.assertEqual(self.out['alert'], [{'open': True, 'kind': 'alert'}, {'open': False, 'kind': 'alert'}])
+
+    def test_only_in_a_touched_frame(self):
+        self.assertEqual(self.out['untouched'], [])
+
+    def test_a_prototype_lookup_misses_it(self):
+        self.assertTrue(self.out['replaced'])
+        self.assertEqual(self.out['prototypeOnly'], [])     # the mistake of 28 December 2026, caught by this browser
+
+    def test_an_event_made_by_the_page_marks_nothing(self):
+        self.assertEqual(self.out['madeByPage'], [])
+
+    def test_a_forged_event_marks_nothing_and_breaks_nothing(self):
+        self.assertEqual(self.out['forged'], {'plain': 0, 'prototype': 0, 'proxy': 0, 'custom': 0})
+        self.assertEqual(self.out['forgedLater'], 0)
+
 
 class LocalPages(unittest.TestCase):
     """The second line behind the raise for every page of the kiosk window (review of 28 December 2026): no page of

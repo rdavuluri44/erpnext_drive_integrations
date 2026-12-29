@@ -1670,6 +1670,13 @@ while the Web window is in front:
   `document.body.onbeforeunload`, `<body onbeforeunload>`) returning anything but null or undefined, in a frame the
   person touched. It marks "open" with the kind and "closed". Every browser function it uses is kept before the page's
   scripts run and called through the kept `Reflect.apply`, so a page cannot reach the private element.
+  "Trusted" is read with `isTrusted`'s own getter, taken once from an event made before the page's scripts:
+  Chromium puts `isTrusted` on each event (it is "unforgeable"), not on `Event.prototype`. Until 29 December 2026 the
+  lookup went to the prototype, found nothing, and so every "Leave site?" was missed (found in the virtual PC: the
+  Desk's own question stayed behind the Web window and the Desk answered nothing for about three minutes). The getter
+  refuses anything that is not a real event (a plain object, `Object.create(Event.prototype)`, a Proxy) and answers
+  false for an event a page made; `tests/test_thinclient_box.py` runs `box-main.js` in a made-up browser that keeps
+  `isTrusted` on each event, as Chromium does.
 - `box.js` (the extension's world) hands the marks to `background.js` over one line per frame (opened at its first box;
   the browser closes it when the frame goes). The background keeps one entry per frame, passes on every "open" with its
   place (`boxPlace`: `desk`, `embedded` or `local`), with `support: true` while a support question or view is on, and
