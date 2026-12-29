@@ -270,6 +270,7 @@ async function goOnWithLeft(client: Loose, own: Loose): Promise<void> {
   }, false);
 }
 
-// Upstream's client and the auth store that loads this file need each other, so the client may not be there yet: right after all are
-// loaded, before anybody signs in. The layout calls it too (components/cloud-mail-files.tsx), so a missing method stops the page.
-if (typeof window !== 'undefined') queueMicrotask(() => install());
+// Upstream's client and the auth store that loads this file need each other, so the client may not be there yet. `import()` answers
+// when it is; that is before anybody signs in. The layout calls `install` too (components/cloud-mail-files.tsx), so a missing method
+// stops the page.
+if (typeof window !== 'undefined') void import('@/lib/jmap/client').then((there) => install(there.JMAPClient.prototype));
