@@ -598,6 +598,11 @@ class WebCtlOver(unittest.TestCase):
                                settings_path=str(settings_path), web_uid=owner, web_gid=group)
         self.ctl.over_layer.ready_seconds = 0.05
         self.ctl.over_layer.spawn = self.spawn
+        # A kiosk start writes the Desk's new token: in the test's folder, never /run/thinclient (no right there on CI).
+        tcweb = host_mod.tcweb
+        old_token = tcweb.TOKEN
+        tcweb.TOKEN = str(base / 'web-token')
+        self.addCleanup(setattr, tcweb, 'TOKEN', old_token)
         self.locked = False
         self.ctl.mark_locked = lambda: self.locked
 

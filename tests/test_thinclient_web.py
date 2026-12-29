@@ -446,6 +446,10 @@ class CtlCase(unittest.TestCase):
         self.files = base / 'session' / 'files'
         ctl_mod.SETTLE_SECONDS = 0
         self.token = base / 'web-token'
+        # A kiosk start writes the Desk's new token: in the test's folder, never /run/thinclient (no right there on CI).
+        old_token = tcweb.TOKEN
+        tcweb.TOKEN = str(self.token)
+        self.addCleanup(setattr, tcweb, 'TOKEN', old_token)
 
     def download(self, name, data=b'data', age=10):
         """A file the Web browser finished downloading."""
