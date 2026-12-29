@@ -69,6 +69,9 @@ const next = (() => {
   if (!asked || !cfg.desk || /^http:\/\/127\.0\.0\.1:\d+\//.test(asked)) return asked;
   try { return new URL(asked).origin === new URL(cfg.desk).origin ? asked : cfg.desk; } catch (e) { return cfg.desk; }
 })();
+const leaving = (() => {
+  try { return new URL(next).pathname === '/api/method/erpnext_drive_integrations.portal.sso.finish_logout'; } catch (e) { return false; }
+})();
 const box = document.getElementById('logo'), msg = document.getElementById('msg');
 const show = (text, dots) => { msg.replaceChildren(); const s = document.createElement('span');
   if (dots) s.className = 'dots'; s.textContent = text; msg.append(s); msg.classList.add('in'); };
@@ -148,6 +151,9 @@ async function go() {
     if (await sign('wifi-needed.js')) { location.replace(WIFI_PAGE); return; }
     if (await sign('enrol-needed.js')) { location.replace(ENROL_PAGE); return; }
     if (next && await reachable(next)) {
+      // A sign-out the consent extension handed over (its step failed for want of a network) goes on first, before
+      // the choice: Work or Personal would forget it (review of 1821257c4).
+      if (leaving) { location.replace(next); return; }
       // P236: Work or Personal, when the company offers Personal on this computer now (thinclient-profile-ctl's sign);
       // otherwise straight on to the Desk, as before. The ERP's answer is waited for (personal-checked.js), at most
       // offer_wait seconds, so a slow answer does not send everyone to Work.

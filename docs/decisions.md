@@ -33,6 +33,7 @@ discussion that led to a decision is not repeated here.
   picked up only while the tab shows a step of the sign-out, and dropped otherwise.
   After the review of 93e596614: a failed sign-out step goes on with the sign-out, never to the Desk; the 2 s wait is
   dropped when the tab shows another page; the tab's address is read again after the clock's answer.
+  After the review of 1821257c4: on the start page a sign-out handed over opens before the Work or Personal choice.
 - **A sign-out stuck on an answer** (design of the two clients' windows, 29 December 2026, review of eb20f82a6): a step of the sign-out answered
   (e.g. 500) and no sign-in page within 15 s restarts the kiosk through `thinclient-profile-ctl` (`signout-stuck`): the
   Work session ends, the browser is wiped. One answered step plus 15 s, where the Windows client gives up after about five

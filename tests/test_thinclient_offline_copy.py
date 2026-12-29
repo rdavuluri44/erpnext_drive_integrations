@@ -650,6 +650,11 @@ class Background(unittest.TestCase):
         # the start page opens only the Desk's address or this computer's own pages, else the Desk
         page = (RFS / 'usr/share/thinclient/pages/start.html').read_text(encoding='utf-8')
         self.assertIn("new URL(asked).origin === new URL(cfg.desk).origin ? asked : cfg.desk", page)
+        # a sign-out handed over opens once the Desk answers, before Work or Personal is offered (review of 1821257c4)
+        self.assertIn("new URL(next).pathname === '/api/method/erpnext_drive_integrations.portal.sso.finish_logout'", page)
+        branch = page[page.index('if (next && await reachable(next)) {'):]
+        self.assertLess(branch.index("if (leaving) { location.replace(next); return; }"), branch.index('await offerAnswer()'))
+        self.assertLess(branch.index('await offerAnswer()'), branch.index("if (await sign('personal-offered.js')) { choose(); return; }"))
 
     def test_an_answered_error_page_or_another_window_is_left_alone(self):
         for steps in (["await fail(1, DESK, 'net::ERR_HTTP_RESPONSE_CODE_FAILURE')"],       # an answer: the Desk's own
