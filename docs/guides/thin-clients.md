@@ -4937,6 +4937,25 @@ Alt+tab rotation along with other apps". The Desk page's half (the bar, the cale
   user, as above) played together for 10.3 s, both microphones live, no "PcmOpen" error; the link to the missing
   file left "default" working; a microphone file naming device 6 was read (recording then failed on that card, as it has none). Not tried
   there: the units' device lists (no systemd in that trial), an SOF card, a jack;
+  two more trials in the same kind of virtual PC (28 December 2026), now with systemd and the branch's real units
+  (copies of the Web and Personal units that keep every sandbox line; Intel HD Audio, then a USB sound device plugged
+  in and pulled through QEMU's monitor):
+  - the Web window without a tick opens no sound ("Operation not permitted"); with the tick set while it is open, the
+    next try plays and records; ticked at its start, it plays and records; with the tick taken away, the stream
+    already open goes on and the next one is refused. The kiosk played for 30 s alongside;
+  - Guest: playing and recording refused at once ("Permission denied"); its browser's tone page keeps running (no
+    hang) and its microphone gives "Requested device not found" within about 35 ms; Guest sees none of the other
+    users' shared memory (`PrivateIPC=yes`) and its browser still starts;
+  - `thinclient-sound` restarted while two users play: both go on, no gap; the microphone file stays;
+  - a USB headset put in, pulled and put back while two users play on the built-in card: both go on;
+  - started without any card: playing fails at once (67 ms, no hang); a USB card plugged in plays for both users; pulled
+    while playing, both streams end with "No such device" (no hang); put back, both play again;
+  - recording, after the repair: one user (the Desk, a call, its lock window) records twice and plays at once; while
+    the Desk records, a ticked site's recording is refused ("Device or resource busy") and its playing goes on; while
+    a ticked site records, the Desk's recording is refused, and once the site stops, the Desk records again. The
+    playing memory belongs to the group `audio` (mode 660), each microphone memory to its own user (mode 600).
+  Not tried there: locking and unlocking during a Desk call, a Desk call while the Web window plays, and a ticked
+  site recording alone, all with the real kiosk and Desk page (the full virtual PC, prepared); desks;
   `tests/test_thinclient.py` (the module check with the new default).
 
 ### What only a real PC shows (not checked)
