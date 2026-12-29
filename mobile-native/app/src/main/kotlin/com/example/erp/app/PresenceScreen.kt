@@ -280,7 +280,7 @@ private fun IncidentPage(
                 Text("Reason: ${again.args["reason"]}", style = MaterialTheme.typography.bodyLarge, color = Look.Ink)
                 MainButton("Try again", { send(again) })
             }
-            incident.user == me -> Notice(StatusKind.INFO, "This is about you. HR or the admin decides it.")
+            incident.user == me -> Notice(StatusKind.INFO, "This is about you. Only HR decides this.") // the owner agreed, 8126980869; the MD's word is asked
             decisions.isEmpty() -> Text("Nothing to decide.", style = MaterialTheme.typography.bodyLarge, color = Look.Muted)
             else -> {
                 ReasonField(reason, { reason = Presence.limit(it) }, "Reason (5 to 1,000 characters)")

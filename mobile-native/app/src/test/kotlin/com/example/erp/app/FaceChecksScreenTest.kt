@@ -395,7 +395,7 @@ class FaceChecksScreenTest {
         tap("Taken by Eve Engineer")
         reason("Nobody of ours.")
         tap("Reject")
-        shown("Your own key is suspended. Ask HR or the admin.")
+        shown("Your sign-in key is suspended. HR will contact you.")
         absent("signed out")
     }
 

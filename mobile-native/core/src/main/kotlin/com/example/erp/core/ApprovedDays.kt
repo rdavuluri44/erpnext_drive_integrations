@@ -43,7 +43,7 @@ object ApprovedDays {
     const val CANCELLED_DAY = HR + "attendance_day_cancelled"
 
     /** CD1: P24's contract (23 December 2026). */
-    val CONTRACTS = setOf("6b6a70fde74a", "5d0e217dae26", "2e05b45a4edb", "0bdd580b3682", "df1c4ee31634", "0782269b987a", "fa5cc7eaf751", "21a43dea1f24")
+    val CONTRACTS = setOf("6b6a70fde74a", "5d0e217dae26", "2e05b45a4edb", "0bdd580b3682", "df1c4ee31634", "0782269b987a", "fa5cc7eaf751", "7adbca8070a2", "8539ce4842cd", "218973a33a16", "21a43dea1f24", "89ba94512a0b", "91c58d7ff20b", "4da59840d49b")
 
     fun server(contract: String?): Boolean = contract != null && contract !in SignIn.KNOWN_CONTRACTS - CONTRACTS
 
@@ -163,9 +163,9 @@ object ApprovedDays {
     /** The phone's own code for `signature_expired` because the phone's clock is ahead: nothing came too late (never a server code). */
     const val CLOCK_AHEAD_CODE = "phone_clock_ahead"
 
-    /** CD7: the cancel's [reply] told apart by the server's `reason`, so that its own sentence about the clock is shown; any other unchanged. */
+    /** CD7: the [reply] to a call of [SignedDecision.CLOCK_APART] told apart by the server's `reason`, so that its own sentence about the clock is shown; any other unchanged. */
     fun clockAhead(method: String, reply: Reply): Reply =
-        if (method == CANCEL && reply is Reply.Answer && reply.fields["code"] == SignedDecision.EXPIRED_CODE && reply.fields["reason"] == SignedDecision.CLOCK_AHEAD)
+        if (method in SignedDecision.CLOCK_APART && reply is Reply.Answer && reply.fields["code"] == SignedDecision.EXPIRED_CODE && reply.fields["reason"] == SignedDecision.CLOCK_AHEAD)
             reply.copy(fields = reply.fields + ("code" to CLOCK_AHEAD_CODE))
         else reply
 

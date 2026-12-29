@@ -96,6 +96,7 @@ class AdminListsTest {
         assertEquals("This phone's face part is not removed now. Read the list again.", AdminLists.refusal(PhoneStep.LIFT, "refused"))
         assertEquals("Give a reason of at least ten characters.", AdminLists.refusal(PhoneStep.LIFT, "lift_reason"))
         for (code in listOf("phone_only", "no_check_in", "away_today", "key_suspended", "not_found")) assertNotNull(code, AdminLists.refusal(PhoneStep.LIFT, code))
+        assertEquals("Your sign-in key is suspended. HR will contact you.", AdminLists.refusal(PhoneStep.REMOVE, "key_suspended"))
         assertEquals(Requests.sentence("request_id_used"), AdminLists.refusal(PhoneStep.REMOVE, "request_id_used"))
         assertEquals(Requests.sentence("in_progress"), AdminLists.refusal(PhoneStep.LIFT, "in_progress"))
         assertNull(AdminLists.refusal(PhoneStep.REMOVE, "something_new"))

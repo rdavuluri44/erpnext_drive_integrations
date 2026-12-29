@@ -173,7 +173,7 @@ A second line (proposed) names the departments without a head and the projects w
 | Which department | Which department does Priya head? | the departments |
 | Before the fingerprint | Priya will be the head of Accounts. | Choose, Cancel |
 | The same, HR Head | Meena will be the HR Head. This person sees everybody's pay and personal records. | Choose, Cancel |
-| The same, the first administrator themselves | the same, with "Until the handover only." | Choose, Cancel |
+| The same, the first administrator themselves, or before the handover a head who ends there (`head_until_handover`) | the same, with "Until the handover only." | Choose, Cancel |
 | Done | Priya is now the head of Accounts. | Back |
 | Taking off | Take Priya off as head of Accounts? | Take off, Cancel |
 | Both roles in one person | One person cannot be administrator and HR Head. Choose another person. Nothing was changed. | choose another |

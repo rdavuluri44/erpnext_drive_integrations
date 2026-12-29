@@ -118,6 +118,8 @@ class PresenceTest {
         for (code in listOf("decision_invalid", "reason_needed", "not_found", "not_allowed", "changed", "decided", "signin_service_error", "phone_only", "no_check_in", "away_today", "key_suspended", "apple_pay_limit")) {
             assertNotNull(code, Presence.refusal(code))
         }
+        assertEquals("Only HR decides this.", Presence.refusal("not_allowed"))
+        assertEquals("Your sign-in key is suspended. HR will contact you.", Presence.refusal("key_suspended"))
         assertEquals(Requests.sentence("request_id_used"), Presence.refusal("request_id_used"))
         for (code in listOf("changed", "decided", "not_found")) assertTrue(code, Presence.stale(code))
         for (code in listOf("phone_only", "reason_needed", null)) assertFalse(code, Presence.stale(code))

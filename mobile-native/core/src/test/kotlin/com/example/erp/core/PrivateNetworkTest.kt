@@ -181,6 +181,7 @@ class PrivateNetworkTest {
 
     @Test
     fun pn23EachRefusalInTheAppsOwnWords() {
+        assertEquals("Your sign-in key is paused, so this phone cannot join the company network. HR will contact you.", PrivateNetwork.REFUSED_KEY_SUSPENDED)
         val codes = mapOf(
             ("private_network_off" to 417) to PrivateNetwork.REFUSED_OFF, ("phone_only" to 403) to PrivateNetwork.REFUSED_PHONE_ONLY,
             ("key_suspended" to 401) to PrivateNetwork.REFUSED_KEY_SUSPENDED, ("private_network_not_allowed" to 403) to PrivateNetwork.REFUSED_NOT_ALLOWED,

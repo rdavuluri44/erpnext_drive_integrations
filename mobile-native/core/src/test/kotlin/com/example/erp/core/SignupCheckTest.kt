@@ -155,6 +155,12 @@ class SignupCheckTest {
         val said = SignupChecks.said(SignupDecision.CONFIRM_REKEY, Outcome.REFUSED, "key_suspended", "x")
         assertEquals(OtherApprovals.KEY_SUSPENDED, said.sentence)
         assertFalse(said.done || said.keepId)
+        // At a new phone a 403 is the other person's key: whoever confirms is not told to sign out. A 401 is their own.
+        val theirs = "This person's key is suspended. Only HR decides this."
+        assertEquals(theirs, SignupChecks.said(SignupDecision.CONFIRM_REKEY, Outcome.NOT_ALLOWED, "key_suspended", theirs).sentence)
+        val signedOut = "You are signed out. Sign in again; nothing was saved."
+        assertEquals(OtherApprovals.KEY_SUSPENDED, SignupChecks.said(SignupDecision.CONFIRM_REKEY, Outcome.NOT_SIGNED_IN, "key_suspended", signedOut).sentence)
+        assertEquals(OtherApprovals.KEY_SUSPENDED, SignupChecks.said(SignupDecision.APPROVE, Outcome.NOT_ALLOWED, "key_suspended", theirs).sentence)
     }
 
     @Test

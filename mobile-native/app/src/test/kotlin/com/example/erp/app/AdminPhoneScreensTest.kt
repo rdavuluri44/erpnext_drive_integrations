@@ -642,6 +642,19 @@ class AdminPhoneScreensTest {
         absent(com.example.erp.core.SignedDecision.EXPIRED)
     }
 
+    /** A lost answer: the reason typed stands under it (a change without one shows no such line, PersonalRecordsScreenTest). */
+    @Test
+    fun aLostAnswer_stillShowsTheReason() {
+        answers += Reply.NoConnection("lost", sent = true)
+        compose.setContent { ErpTheme(Palettes.LIGHT) { PeopleScreen(server, sign, onLeave = {}) } }
+        tap("Engineer One")
+        tap("Give the role HR User")
+        type("Reason", "New HR helper")
+        tap("Give the role HR User with your fingerprint")
+        shown("Reason: New HR helper")
+        shown("Try again")
+    }
+
     /** SD21 on the receivers (b113: their changes are signed decisions now). */
     @Test
     fun aKeptReceiverChange_saysThatItMayNotGoThrough() {

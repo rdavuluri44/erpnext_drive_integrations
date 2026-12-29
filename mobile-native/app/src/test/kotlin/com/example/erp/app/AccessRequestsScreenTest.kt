@@ -34,7 +34,6 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.erp.core.Access
-import com.example.erp.core.OtherApprovals
 import com.example.erp.core.Palette
 import com.example.erp.core.Palettes
 import com.example.erp.core.Reply
@@ -387,12 +386,13 @@ class AccessRequestsScreenTest {
     @Test
     fun aSuspendedKeyConfirmsNothing() {
         items = listOf(workerC + ("actions" to listOf("confirm_rekey", "refuse")))
-        answers += Reply.Answer(403, fields = mapOf("code" to "key_suspended"))
+        val theirs = "This person's key is suspended. Only HR decides this." // signup.py confirm_rekey: the key of the person asking
+        answers += Reply.Answer(403, message = theirs, fields = mapOf("code" to "key_suspended"))
         show()
         tap("Worker C")
         tap("Confirm new phone with fingerprint")
         compose.waitUntil(WAIT_MS) { sent.size == 1 }
-        shown(OtherApprovals.KEY_SUSPENDED)
+        shown(theirs)
     }
 
     @Test

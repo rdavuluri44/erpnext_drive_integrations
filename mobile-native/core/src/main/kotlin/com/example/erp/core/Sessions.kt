@@ -207,7 +207,7 @@ object Sessions {
         "phone_only" -> PHONE_ONLY
         "no_check_in" -> "Check in for today first. Nothing was changed."
         "away_today" -> "You are absent or on leave today, so this was refused. Nothing was changed."
-        "key_suspended" -> "Your own key is suspended. Ask HR or another admin. Nothing was changed."
+        "key_suspended" -> "${Presence.KEY_SUSPENDED} Nothing was changed." // the owner agreed, 8126980869; the MD's word is asked
         "apple_pay_limit" -> PHONE_ONLY
         else -> Requests.sentence(code)
     }

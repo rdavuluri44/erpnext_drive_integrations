@@ -94,8 +94,8 @@ enum class FlowRefusal(val sentence: String) {
     /** authentik's "No (allowed) MFA authenticator configured.": the person has no key the rule accepts. */
     NO_KEY("Your account has no key from this app yet. Ask for access again: your project manager and an admin approve a new key."),
 
-    /** `APP_KEY_SUSPENDED` (P173, section 8): the key is kept; the person speaks to HR or the admin. */
-    SUSPENDED("Your sign-in is suspended for now. Ask HR or your admin. Your key stays on this phone."),
+    /** `APP_KEY_SUSPENDED` (P173, section 8): the key is kept; HR contacts the person. */
+    SUSPENDED("Your sign-in is suspended for now. HR will contact you. Your key stays on this phone."), // the owner agreed, 8127023680; the MD's word is asked
 
     /** `APP_KEY_SESSION_REFUSED`: a second device's sign-in could not be limited and was ended: sign in again. */
     SESSION("The sign-in could not be finished and was ended. Sign in again."),

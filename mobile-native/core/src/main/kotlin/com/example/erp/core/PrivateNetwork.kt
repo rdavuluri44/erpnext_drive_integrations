@@ -234,7 +234,7 @@ object PrivateNetwork {
     const val FALLBACK_LINE = "Until then the app uses the normal connection."
     const val REFUSED_OFF = "The company network is not switched on for phones yet."
     const val REFUSED_PHONE_ONLY = "Only your key phone can join the company network."
-    const val REFUSED_KEY_SUSPENDED = "Your sign-in key is paused, so this phone cannot join the company network. Ask your admin."
+    const val REFUSED_KEY_SUSPENDED = "Your sign-in key is paused, so this phone cannot join the company network. HR will contact you." // the owner agreed, 8127023680; the MD's word is asked
     const val REFUSED_NOT_ALLOWED = "The company network is not open to your role. Ask your admin if you need it."
     const val REFUSED_TOO_MANY = "This phone asked to join the company network too often today. Try again tomorrow."
     const val REFUSED_CONTROL = "The company network is not answering right now. Tap Join below to try again later."

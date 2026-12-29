@@ -119,7 +119,7 @@ class SessionsTest {
             "apple_pay_limit" to Sessions.PHONE_ONLY,
             "no_check_in" to "Check in for today first. Nothing was changed.",
             "away_today" to "You are absent or on leave today, so this was refused. Nothing was changed.",
-            "key_suspended" to "Your own key is suspended. Ask HR or another admin. Nothing was changed.",
+            "key_suspended" to "Your sign-in key is suspended. HR will contact you. Nothing was changed.",
             "request_id_mismatch" to Requests.sentence("request_id_mismatch")!!,
         )
         for ((code, sentence) in expected) assertEquals(code, Said(sentence, false), Sessions.tabletSaid(result(Outcome.REFUSED, "server words"), code))

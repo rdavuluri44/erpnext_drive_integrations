@@ -277,7 +277,7 @@ object AdminLists {
         "phone_only", "apple_pay_limit" -> "Do this on your key phone."
         "no_check_in" -> "Check in for today first, then do this."
         "away_today" -> "You are absent or on leave today, so you cannot do this."
-        "key_suspended" -> "Your own key is suspended. Ask HR or the admin."
+        "key_suspended" -> Presence.KEY_SUSPENDED
         else -> Requests.sentence(code)
     }
 

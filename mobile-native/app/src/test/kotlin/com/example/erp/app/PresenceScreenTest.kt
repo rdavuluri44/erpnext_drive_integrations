@@ -351,7 +351,7 @@ class PresenceScreenTest {
     fun neverForThePersonItConcerns() {
         show()
         tap("HR One")
-        shown("This is about you. HR or the admin decides it.")
+        shown("This is about you. Only HR decides this.")
         absent("with your fingerprint")
     }
 

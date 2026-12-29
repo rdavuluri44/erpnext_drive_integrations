@@ -200,6 +200,7 @@ class AuthFlowTest {
         assertEquals(FlowRefusal.OTHER, denied("Flow does not apply to current user."))
         assertEquals(setOf(FlowRefusal.SIGN_IN, FlowRefusal.NO_KEY), FlowRefusal.entries.filter { it.signUpAgain }.toSet())
         assertEquals(FlowRefusal.SUSPENDED, denied("APP_KEY_SUSPENDED: the person's keys are suspended"))
+        assertEquals("Your sign-in is suspended for now. HR will contact you. Your key stays on this phone.", FlowRefusal.SUSPENDED.sentence)
         assertEquals(FlowRefusal.SESSION, denied("APP_KEY_SESSION_REFUSED: ended"))
         // An unknown or used invitation has run out (at most a day, the owner 8804073); the rule's refusal also covers a
         // person who already has a phone key (CONTRACT 5.7 `already-enrolled`, whose reason is not sent): said both.

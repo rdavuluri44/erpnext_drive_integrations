@@ -107,6 +107,7 @@ class AdminPhoneTest {
             "signin_service_error", "phone_only", "not_allowed", "reason_needed", "no_check_in", "away_today", "key_suspended", "signature_needed",
             "signature_invalid", "pm_also_marks", "stale_decision", "self_added", "page_unknown", "setting_unknown", "in_progress",
         )) assertNotNull(code, AdminPhone.refusal(code))
+        assertEquals("Your sign-in key is suspended. HR will contact you.", AdminPhone.refusal("key_suspended"))
         assertNull(AdminPhone.refusal("something_new"))
         assertTrue(AdminPhone.stale("not_found"))
         assertFalse(AdminPhone.stale("last_admin"))

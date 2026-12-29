@@ -81,7 +81,7 @@ object ComputerChanges {
     fun id(text: String): String? = CODE.matchEntire(text)?.groupValues?.get(1)
 
     /** CC2: P364's server part (22 December 2026) and every contract of the owner's main since that has it. */
-    val CONTRACTS = setOf("89153dbb3a2b", "6b84afbca833", "015040a7ec2c", "f23f9c9640d5", "dae1d1feaab7", "5d0e217dae26", "2e05b45a4edb", "0bdd580b3682", "df1c4ee31634", "0782269b987a", "fa5cc7eaf751", "21a43dea1f24")
+    val CONTRACTS = setOf("89153dbb3a2b", "6b84afbca833", "015040a7ec2c", "f23f9c9640d5", "dae1d1feaab7", "5d0e217dae26", "2e05b45a4edb", "0bdd580b3682", "df1c4ee31634", "0782269b987a", "fa5cc7eaf751", "7adbca8070a2", "8539ce4842cd", "218973a33a16", "21a43dea1f24", "89ba94512a0b", "91c58d7ff20b", "4da59840d49b")
 
     fun server(contract: String?): Boolean = contract != null && contract !in SignIn.KNOWN_CONTRACTS - CONTRACTS
 
@@ -121,6 +121,20 @@ object ComputerChanges {
     /** CC6: nobody can tell from this answer whether it was done, or it was not taken for now: the same request goes again. */
     fun lost(result: SaveResult, code: String?): Boolean = !result.unsafe &&
         (result.outcome == Outcome.NO_CONNECTION || result.outcome == Outcome.SERVER_FAILED || result.slowDown || code in setOf("in_progress", SignedDecision.BUSY, SignedDecision.USED))
+
+    /** What every signed step says that is over without a clear answer. */
+    const val TOO_LATE = "The time is over. Look at the list to see what counts now." // the owner agreed, 8125947916; the MD's word is asked
+
+    /** Given before the server looks at the request ID (its checks of every request), or by the phone itself. `key_suspended` too, whose words say nothing of the change. */
+    private val BEFORE_THE_CALL = setOf("not_signed_in", "admin_paused", "admin_not_confirmed", "owner_record_unreadable", SignedDecision.NOT_SIGNED_CODE) +
+        // Some calls (personal records) check the phone and its signature first too (presence.py `guard`).
+        setOf("server_only", "phone_only", "phone_not_confirmed", "signature_needed", "signature_invalid", "signature_mismatch", "key_check_unavailable", "no_check_in")
+
+    /**
+     * CC6: after a try whose answer was lost, this refusal does not tell whether that try was carried out. A refusal of the call
+     * itself does: under the same request ID the server first gives the answer of one that was done (request_log.py `once`).
+     */
+    fun unsure(result: SaveResult, code: String?): Boolean = !result.coded || code in BEFORE_THE_CALL
 
     /** CC8. */
     fun notMe(result: SaveResult, code: String?): NotMeSaid = when {

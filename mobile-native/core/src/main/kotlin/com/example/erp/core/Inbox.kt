@@ -165,7 +165,10 @@ object Inbox {
     private const val MAX_MARKS = 3
 
     /** A text someone else wrote, made safe for the fingerprint question: one short line, no invisible characters. */
-    fun short(text: String): String {
+    fun short(text: String): String = cut(clean(text), MAX_TITLE)
+
+    /** [short] without its cut, for a page with room: what must be read whole there. */
+    fun clean(text: String): String {
         val out = StringBuilder()
         var gap = false
         // Combining marks after one base character: at most [MAX_MARKS], so a text cannot draw over the lines near it.
@@ -197,7 +200,7 @@ object Inbox {
             marks = 0
             out.appendCodePoint(cp)
         }
-        return cut(out.toString(), MAX_TITLE)
+        return out.toString()
     }
 
     /** [text] at most [max] UTF-16 units, cut at a whole character: never half of a pair that makes one, never a joiner left at the end. */
@@ -398,6 +401,9 @@ object Approvals {
     /** P290: a waiting first face registration, confirmed in Faces to check (`decide`, reason `approval`, about `face`). */
     const val FACE = "Field Face Enrolment"
 
+    /** A question about one personal record (`decide`, reason `approval`, no kind), answered on its own page (core PersonalRecords). */
+    const val PERSONAL_CASE = "Personal Data Case"
+
     /** The reason of a row left over from before 1 December, when entries could still be returned (P156). */
     const val RETURNED = "returned"
 
@@ -509,6 +515,7 @@ object Approvals {
         EXCEPTION -> Lead.EXCEPTIONS
         ZONE -> Lead.ZONES
         FACE -> Lead.FACE_CHECKS
+        PERSONAL_CASE -> Lead.READ_RECORD
         ATTENDANCE -> Lead.INBOX
         else -> null
     }
@@ -531,6 +538,7 @@ object Approvals {
 
     /** What a row is, in the app's own words. [presenceTool]: this person has the tool that decides away-day incidents; [numberTool]: the one that confirms numbers. */
     fun heading(item: WaitingItem, presenceTool: Boolean = false, numberTool: Boolean = false, zonesTool: Boolean = false, faceTool: Boolean = false): String {
+        if (item.doctype == PERSONAL_CASE) return PersonalRecords.TITLE
         if (item.doctype == FACE) return if (faceTool) "New face to confirm" else "New face"
         if (item.reason == RETURNED) return RETURNED_HEADING
         if (item.doctype == EXCEPTION) return "Attendance problem to answer"
@@ -559,6 +567,7 @@ object Approvals {
         item.doctype == NUMBER_CHECK -> "Only the person's project manager confirms this, in the app."
         item.doctype == ZONE -> "A site zone is decided under More, Site zones."
         item.doctype == FACE -> "A new face is confirmed under More, Faces to check."
+        item.doctype == PERSONAL_CASE -> PersonalRecords.ANSWERED_THERE
         !opensHere(item) -> "${what(item).replaceFirstChar { it.uppercase() }} cannot be decided in the app yet. It stays in your list until the app can open it, or until someone else decides it."
         item.reason == HR_REASON && item.hr == null -> "The check-ins waiting for HR could not be read, so this cannot be decided here now. Read the list again."
         // R10 (MD, 13 Dec: no web pointer): the server gives this person no decision on it now; it is read again.

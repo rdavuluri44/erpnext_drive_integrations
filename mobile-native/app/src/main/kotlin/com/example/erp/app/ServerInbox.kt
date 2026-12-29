@@ -436,6 +436,8 @@ fun ServerInboxScreen(
     onZones: (() -> Unit)? = null,
     /** P290: Faces to check, where a waiting first face registration is confirmed; null when this person has no such tool. */
     onFaceChecks: (() -> Unit)? = null,
+    /** Opens "Read one personal record", where such a question is answered; null when this person has no such tool. */
+    onRecords: (() -> Unit)? = null,
     /**
      * b128: what waits in Faces to check (counts only), read by the frame; null: not read or not this person's. Shown as
      * its own rows leading to [onFaceChecks]; a face registration's row of the list is then not shown again.
@@ -605,6 +607,11 @@ fun ServerInboxScreen(
             onFaceChecks()
             return@LaunchedEffect
         }
+        if (found != null && Approvals.lead(found.doctype) == Lead.READ_RECORD && onRecords != null) {
+            onJumped()
+            onRecords()
+            return@LaunchedEffect
+        }
         if (found != null && Approvals.lead(found.doctype) == Lead.ZONES && onZones != null) {
             onJumped()
             onZones()
@@ -684,7 +691,7 @@ fun ServerInboxScreen(
             val (later, rest) = items.orEmpty().partition { snoozed[it.mark]?.let { s -> !Snoozes.spent(s, nowMs) } == true }
             val faceCount = faceRows?.total ?: 0
             val doneToday = if (loaded) InboxIds.doneToday(now()) else emptyList()
-            val tools = RowTools(onPresence, onNumber, onException, onZones, onFaceChecks)
+            val tools = RowTools(onPresence, onNumber, onException, onZones, onFaceChecks, onRecords)
             val nothing = loaded && items != null && items.isEmpty() && !hrFailed && !stale && faceCount == 0 // b132 (review): never over an older copy
             val asOf = listAsOf?.let { Format.inSentence(asOfTime(it), now()) }
             // Counted as the bar's number: not what was returned before 1 December (review of #552). b132 (review): no count before the list is read whole.
@@ -798,6 +805,7 @@ private fun CancelledDayPage(server: ServerInbox, notice: InfoNotice, onRead: ()
 /** b129: where a row's tap can lead besides its own page: each tool the person has (null: none). */
 private class RowTools(
     val presence: ((String) -> Unit)?, val number: (() -> Unit)?, val exception: ((String) -> Unit)?, val zones: (() -> Unit)?, val faceChecks: (() -> Unit)?,
+    val records: (() -> Unit)?,
 )
 
 /**
@@ -953,6 +961,7 @@ private fun openRow(row: WaitingItem, first: () -> Unit, tools: RowTools, here: 
         lead == Lead.EXCEPTIONS && tools.exception != null -> tools.exception.invoke(row.name)
         lead == Lead.ZONES && tools.zones != null -> tools.zones.invoke()
         lead == Lead.FACE_CHECKS && tools.faceChecks != null -> tools.faceChecks.invoke()
+        lead == Lead.READ_RECORD && tools.records != null -> tools.records.invoke()
         else -> here()
     }
 }

@@ -85,13 +85,26 @@ object SignedDecision {
         // b108: joining the company network is signed too; a signature counts once, so it is never sent again (a new
         // request ID and a new fingerprint instead, core PrivateNetwork.asks).
         PrivateNetwork.JOIN_CALL,
+        PersonalRecords.DECIDE,
+        // By name, not as a set of Mailboxes or Installed: those objects read this one while they are made.
+        Mailboxes.OPEN, Mailboxes.CLOSE, Mailboxes.EXTEND, Mailboxes.SUCCESSOR,
+        Installed.GIVE, Installed.TAKE, Installed.CONFIRM,
     ) + AdminPhone.CHANGES + HrWrites.CHANGES + HrRequests.CHANGES
 
     /**
      * SD6: the zone calls keep no request ID on the server (a resend could do them twice): signed, never kept to send
-     * again; their own screen says what to do.
+     * again; their own screen says what to do. The answer about one personal record is for that moment: only its open page
+     * sends it again (core PersonalRecords OR10). So is what is decided about a mailbox (core Mailboxes MA10), and who is
+     * HR Head, administrator or head of a department (core Installed IN10).
      */
-    private val NOT_RESENT = setOf(Zones.SETTINGS, Zones.DECIDE, Zones.RETIRE, Zones.CIRCLE, PrivateNetwork.JOIN_CALL)
+    private val NOT_RESENT = setOf(
+        Zones.SETTINGS, Zones.DECIDE, Zones.RETIRE, Zones.CIRCLE, PrivateNetwork.JOIN_CALL,
+        PersonalRecords.DECIDE, Mailboxes.OPEN, Mailboxes.CLOSE, Mailboxes.EXTEND, Mailboxes.SUCCESSOR,
+        Installed.GIVE, Installed.TAKE, Installed.CONFIRM,
+    )
+
+    /** The calls whose page shows no sentence of the server without a code (it may hold a name): the phone's clock ahead has the phone's own code there ([ApprovedDays.clockAhead]). */
+    val CLOCK_APART: Set<String> = setOf(ApprovedDays.CANCEL, Installed.GIVE, Installed.TAKE, Installed.CONFIRM)
 
     /**
      * SD20: the calls the server refuses (`decision_too_old`) once `signal_seconds` passed since the signature, since they

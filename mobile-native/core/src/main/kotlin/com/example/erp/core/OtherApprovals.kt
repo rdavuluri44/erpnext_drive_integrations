@@ -136,7 +136,7 @@ object OtherApprovals {
     const val PHONE_ONLY = "Decisions are made only on the phone that holds your key, and this is not it. Nothing was decided."
     const val CHECK_IN_FIRST = "Check in first: a decision needs today's check-in. Nothing was decided."
     const val AWAY_TODAY = "You are marked absent or on leave today, so the company system ended your sign-in. Nothing was decided. Sign out; ask HR if this is wrong."
-    const val KEY_SUSPENDED = "Your key is suspended, so the company system refuses every request. Nothing was decided. Sign out, and ask HR or the administrator."
+    const val KEY_SUSPENDED = "${Presence.KEY_SUSPENDED} Nothing was decided. Sign out." // the owner agreed, 8126980869; the MD's word is asked
 
     /** P24, P25: what the person can do next after a refusal by [code]; null when there is nothing beyond the sentence. */
     fun next(code: String?): ThenStep? = when (code) {

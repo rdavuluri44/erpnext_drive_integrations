@@ -562,7 +562,7 @@ class OtherApprovalsTest {
         assertEquals(ThenStep.CHECK_IN, OtherApprovals.next("no_check_in"))
         // P25: the sessions end: said, and signing out, for a decision and for a reading.
         assertEquals(OtherApprovals.AWAY_TODAY, said("away_today").sentence)
-        assertEquals(OtherApprovals.KEY_SUSPENDED, said("key_suspended").sentence)
+        assertEquals("Your sign-in key is suspended. HR will contact you. Nothing was decided. Sign out.", said("key_suspended").sentence)
         for (code in listOf("away_today", "key_suspended")) {
             assertEquals(ThenStep.SIGN_OUT, OtherApprovals.next(code))
             assertFalse(said(code).keepId)

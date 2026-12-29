@@ -120,6 +120,9 @@ object Presence {
         else -> emptyList()
     }
 
+    /** The reader's own key, wherever a request is refused for it (`key_suspended`). */
+    const val KEY_SUSPENDED = "Your sign-in key is suspended. HR will contact you." // the owner agreed, 8126980869; the MD's word is asked
+
     /** PI4: the one sentence for too short a reason, typed or refused by the server (`reason_needed`). */
     const val REASON_SHORT = "Give a reason of at least five characters, not counting spaces."
 
@@ -156,14 +159,14 @@ object Presence {
         "decision_invalid" -> "Choose Suspend, Clear or Lift."
         "reason_needed" -> REASON_SHORT
         "not_found" -> "This incident is no longer there. Refresh the list."
-        "not_allowed" -> "Only HR or the admin decides this, and never the person it concerns."
+        "not_allowed" -> "Only HR decides this." // the server's own sentence (presence.py)
         "changed" -> "This incident changed after you opened it. Refresh before deciding."
         "decided" -> "This incident is already decided. Refresh the list."
         "signin_service_error" -> "The login service could not do it. Nothing was changed. Try again later."
         "phone_only" -> "Decide this on your key phone."
         "no_check_in" -> "Check in for today first, then decide."
         "away_today" -> "You are absent or on leave today, so you cannot decide this."
-        "key_suspended" -> "Your own key is suspended. Ask HR or the admin."
+        "key_suspended" -> KEY_SUSPENDED
         "apple_pay_limit" -> "Decide this on your key phone."
         else -> Requests.sentence(code)
     }

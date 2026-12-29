@@ -3529,7 +3529,7 @@ not away). The owner's own calls do not hang on them, so nobody can lock the own
 
 Method path `erpnext_drive_integrations.custom_hr.installed.<call>`. For the owner, and before the handover for the first administrator; everybody else gets
 `owner_only`, a paused administrator `admin_paused` from every one of these calls. The start answer (`bootstrap`) says with `chooses_heads` (true or false) whether to show the page; missing means no.
-These calls are not yet in the list the `contract` number is made of (`contract.py`), so the number did not change: the app's own change adds them with its screen.
+These calls are in the list the `contract` number is made of (`contract.py`) since the app has its screen.
 
 | Call | Takes | Answers |
 |:--|:--|:--|

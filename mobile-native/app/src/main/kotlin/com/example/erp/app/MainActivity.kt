@@ -217,6 +217,12 @@ class MainActivity : FragmentActivity() {
         hrHead = { (account.door as? Door.In)?.facts?.hrHead == true }, requestsOn = { com.example.erp.core.HrRequests.server((account.door as? Door.In)?.contract) }, me = { (account.door as? Door.In)?.person?.user },
         newFacesOn = { com.example.erp.core.NewFaces.server((account.door as? Door.In)?.contract) },
         cancelDayOn = { com.example.erp.core.ApprovedDays.server((account.door as? Door.In)?.contract) }, sites = { serverTeams.sites() }) }
+    /** R22: the questions about one personal record, read live as the person (never kept). */
+    private val serverPersonalRecords by lazy { ServerPersonalRecords(account.reader, serverAdminLists) }
+    /** R23: who opens which mailbox, read live as the person (never kept); its times are the site's, by the server's clock. */
+    private val serverMailboxes by lazy { ServerMailboxes(account.reader, serverAdminLists, account::siteZone, account::serverNow) }
+    /** R24: who is HR Head, administrator or head of a department, read live as the person (never kept). */
+    private val serverInstalled by lazy { ServerInstalled(account.reader, serverAdminLists) }
     /** Tasks through the signed-in connection; offered only while someone is signed in. */
     private val serverTasks by lazy { ServerTasks(keptReader, account.transport, account.tracer, outbox, lateDays = { SettingsInUse.now.lateSaveMaxDays }) }
     /** Project files through the signed-in connection (Drive door A); offered only while someone is signed in. */
@@ -1199,6 +1205,12 @@ class MainActivity : FragmentActivity() {
                         teams = if (Access.teams((now as? Door.In)?.facts)) serverTeams else null,
                         // R29: HR and the HR Head; ERPNext's permissions decide every row read.
                         hrPeople = if (Access.hrArea((now as? Door.In)?.facts)) serverHrPeople else null,
+                        // R22: who answers a question about one personal record, as the server's start answer says; it checks every call.
+                        personalRecords = if (Access.personalRecords((now as? Door.In)?.facts)) serverPersonalRecords else null,
+                        // R23: who decides about mailboxes, as the server's start answer says; it checks every call.
+                        mailboxAccess = if (Access.decidesMailboxes((now as? Door.In)?.facts)) serverMailboxes else null,
+                        // R24: who chooses the heads and administrators, as the server's start answer says; it checks every call.
+                        installed = if (Access.choosesHeads((now as? Door.In)?.facts)) serverInstalled else null,
                         numberCheck = if (now is Door.In) serverNumberCheck else null,
                         // S6 (b88): shown while the admin has this phone on as a receiver; the server decides each call.
                         receiver = if (now is Door.In && ReceiverInbox.on) serverReceiver else null,

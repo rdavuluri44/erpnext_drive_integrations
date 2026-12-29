@@ -992,12 +992,12 @@ class Installed(OwnerSite):
         book = self.state()['installed']
         self.assertEqual((book['owners'], book['department_head']['Accounts'][B]['by']), (['new-name@x'], 'new-name@x'))
 
-    def test_the_start_answer_says_it_and_the_contract_number_stays(self):
+    def test_the_start_answer_says_it_and_the_contract_covers_the_calls(self):
         from erpnext_drive_integrations.custom_hr import contract
         source = (Path(installed.__file__).parent / 'app_start.py').read_text(encoding='utf-8')
         self.assertIn("'chooses_heads': installed.chooses_heads(user)", source)
-        # A new number would switch features off in today's phone app; its own change adds these calls with the new number.
-        self.assertNotIn('custom_hr/installed.py', contract.MODULES)
+        # The app's page came with these calls and the new number (P398, #225 8122142610).
+        self.assertIn('custom_hr/installed.py', contract.MODULES)
         self.assertEqual(contract.compute(), contract.FINGERPRINT)
 
     def test_whether_it_is_quiet_is_asked_in_one_place_and_a_missing_function_is_no(self):
