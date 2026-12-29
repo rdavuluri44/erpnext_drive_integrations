@@ -4978,7 +4978,22 @@ Alt+tab rotation along with other apps". The Desk page's half (the bar, the cale
   - the same PC with "default" as the bare device (as the SOF laptops had it before): the second sound fails with
     "PcmOpen: default, Device or resource busy", the owner's fault. A second microphone in the same browser works
     there too (the browser shares one recording): for case 2, not shown that it could fail on a virtual PC.
-  Not tried there: desks;
+  and again in the full virtual PC with the cleanup at the kiosk's start (29 December 2026; the same stick, the gate
+  on every laid-on file including `thinclient-profile-ctl`, the run `integrations/thinclient/testing/sound/sound-run.sh`):
+  - cases 1 to 3 as above, the same results (case 3's refusal of the Desk is still the limit above, the owner not yet
+    asked); the start page's pick is in the journal ("the start page chose work");
+  - case 4, a video with sound on an unticked site: with no site ticked it is not heard (the Web window has no sound
+    device; "PcmOpen: default,Operation not permitted"; the card plays nothing); with another site ticked it is heard
+    (the card plays, owned by the Web browser's user). In both, the page itself reports the video as playing: the site
+    cannot tell;
+  - case 5, a stand-in for desk 1's QEMU (no desk runs: its users open ALSA's "default" as QEMU's ALSA sound does):
+    desk 1's user plays and records at once while the Desk and the Web window play; desk 2's user (not in the group
+    `audio`) is refused both ("Permission denied"); given the group for one command, it plays, so the group is what
+    keeps desk 2 off the PC's card;
+  - case 6, a microphone key of the kiosk's user left behind by another user (no one attached): the Desk's microphone
+    is refused ("Permission denied"); after the kiosk starts again, `thinclient-sound clear` logs the unused memory and
+    semaphores it removed and the Desk records again.
+  Not tried there: real desks (a third level of virtualisation; sound inside desk 1 is for a real PC);
   `tests/test_thinclient.py` (the module check with the new default).
 
 ### What only a real PC shows (not checked)
