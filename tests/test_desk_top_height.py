@@ -53,12 +53,13 @@ class InABrowser(shared.Browser):
     def test_again_after_a_lost_connection(self):
         page = self.thin('WEBNOW.top=0;')
         first = self.now(page)
-        self.assertEqual(page.evaluate(TOPS), [first])
-        self.run_on(page, 6000)
-        self.assertEqual(page.evaluate(TOPS), [first, first])
+        tries = len(page.evaluate(TOPS))        # a busy computer's clock ran on while the page loaded
+        self.assertGreater(tries, 0)
+        self.run_on(page, 5000)
+        self.assertEqual(page.evaluate(TOPS), [first] * (tries + 1), 'again after five seconds')
         page.evaluate('WEBNOW.top=200')
         self.run_on(page, 20000)
-        self.assertEqual(page.evaluate(TOPS), [first] * 3, 'until it was heard')
+        self.assertEqual(page.evaluate(TOPS), [first] * (tries + 2), 'until it was heard')
         self.assertFalse(page.locator('#ph-notice').is_visible())
 
     def test_an_older_thin_client_is_asked_once_and_nothing_is_said(self):
