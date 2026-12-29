@@ -18400,6 +18400,7 @@ AI-assisted by Claude Code.
 - **The answer for a Guest session (its ticket, its start and every beat) names `now`,** the server's clock in whole seconds, the one `ends_at` was worked
   out with. The thin client counts `ends_at - now` on its steady clock, so the end does not depend on the PC's own clock. An older image ignores it.
 - **A short session's end counts from its ticket's signed time,** the server's clock too; the record keeps the start as the thin client tells it.
+  The signed time is when the server wrote the session, in a second ticket for the same session too.
 - **Alternative:** seconds left instead of a moment (a second number that says the same as `ends_at`, for every image in use).
 - **Where:** guide `docs/guides/thin-client-personal.md`; code `erpnext_drive_integrations/thinclient_sessions/rules.py` (`policy`), `api.py` (`_event`); test
   `tests/test_thinclient_sessions.py`. No setting and no manual step. AI-assisted by Claude Code.
@@ -18408,7 +18409,7 @@ AI-assisted by Claude Code.
 
 - **Whatever brings the window to the front brings an open box instead** (a page's own message, a file or print window): a click on the window, a second start, the icon, a clicked notification. The window behind takes no click and
   no key while a box is open.
-- **The program shows the messages of our pages itself, one at a time,** with the engine's own box and buttons. Two at once left one without an owner. A page that wants to leave while a box is open stays.
+- **The program shows the messages of our pages itself, one at a time,** with the engine's own box and buttons. Two at once left one without an owner. The window for full rights keeps the engine's tick against more boxes. A page that wants to leave while a box is open stays.
 - **After a page, an editor's frame or a website ended by itself** the page in front gets the keyboard back: before, no key reached anybody until a click.
 - **Alternative:** the background program finds the box and brings it (one more line between the two programs); not needed, Windows does it when a window of ours goes away.
 - **Where:** guide `docs/guides/desktop-client.md` ("A box of Windows is open"); code `integrations/desktop-client/app/src/boxes.js`, `src/app.js` (`bring`, `askLeave`, `leaveFrame`, `keyboard`), `src/faults.js` (`Hangs`); tests
@@ -18420,7 +18421,9 @@ AI-assisted by Claude Code.
   the sign-out needs the sign-in's cookies. It is wiped right after. This replaces the wipe 3 seconds after a sign-out that nothing could answer (24 December 2026).
 - **Half done:** the business system has ended its sign-in and leads to the sign-in service's sign-out (behind the Desk's address, or `end-session/` on its own site), and that one does not come through. The tries go on at that address. The service
   knows the person by its cookie, so the cookies are wiped after it, and always before a Desk comes; the last copy goes at the very beginning.
-- **The program ends before that** (Quit, a restart, no power): the next start wipes first, by the mark on the disk. The server then ends that sign-in by its own time limit.
+- **The server answers only with errors of its own** (500 and the like, not 502 to 504): after five of them the window stops asking, wipes and loads the Desk, which leads to the sign-in. Otherwise nobody could sign in on that PC. The server then ends
+  the old sign-in by its own time limit.
+- **The program ends before that** (Quit, a restart, no power): the next start wipes first, by the mark on the disk, also when the page went to the sign-out without telling the window. The server then ends that sign-in by its own time limit.
 - **Nothing is kept from a page whose person has left:** an Inbox answer that comes after the sign-out, or during a wipe, is not taken; the wipe clears the copy too.
 - **Our own page that ended by itself is out of sight at once,** so it cannot stay over the Desk when the connection is back.
 - **Alternative:** wipe at once and send the sign-out from the program with the cookie kept in memory: it would end the business system's sign-in, not the one at the sign-in service.

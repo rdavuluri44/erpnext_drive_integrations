@@ -157,8 +157,8 @@ class Sites:
                     sites.outs.append(self.headers.get("Cookie") or "")
                     if sites.out is True:
                         self.give(302, Location=sites.next or "/login")
-                    elif sites.out:
-                        self.give(sites.out, b"<!doctype html><title>x</title>")
+                    elif sites.out:      # with a page and without one in turn
+                        self.give(sites.out, b"<!doctype html><title>x</title>" if len(sites.outs) % 2 else b"")
                     else:      # no answer at all
                         self.close_connection = True
                 elif url.path == "/outpost.goauthentik.io/sign_out" or url.path.endswith("/end-session/"):

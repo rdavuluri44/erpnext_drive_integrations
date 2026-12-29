@@ -122,7 +122,7 @@ approved key), `kept`, `empty` (System Manager; no screen yet). Refusals: `bad_r
 - **A running Guest session** learns at its ticket, its start and every beat (5 minutes) its `policy`:
   - `now`: this server's clock in whole seconds, the one `ends_at` was worked out with, so the thin client counts what is left on its own steady clock;
   - the role removed or the site switched off: `allowed: false`, `ends_at: null`; the thin client ends it now;
-  - a short session: `ends_at` = its start (the ticket's signed time, never the PC's clock) + `short_minutes`, `end_reason` `short-session`, `warn_seconds` 60;
+  - a short session: `ends_at` = its start (the ticket's signed time: when this server wrote the session, in a second ticket too, never the PC's clock) + `short_minutes`, `end_reason` `short-session`, `warn_seconds` 60;
   - a normal session: `ends_at` = when restricted hours next begin (searched 8 days ahead; `null` when none),
     `end_reason` `restricted-hours`, `warn_seconds` 300: the thin client warns five minutes before and wipes it at
     their start. **Restricted hours already on** (the admin added them while it ran): the server stores, once, the

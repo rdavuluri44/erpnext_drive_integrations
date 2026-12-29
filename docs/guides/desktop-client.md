@@ -352,6 +352,7 @@ counted apart for Windows clients) are the thin clients' settings, shared
 | The support strip must be reported | within 5 seconds of the start, and of the window coming back |
 | Keys held after Alt+Space or a switch of applications | 1.5 seconds at most |
 | After a sign-out | no page may open a window for 5 seconds, longer while Chat is not gone yet; a chat still in the Desk after 2 seconds: the Desk loads again (up to 10 seconds later while the Desk is leaving for the server's sign-out) |
+| A sign-out that the server answers only with errors (500 and the like) | ends after 5 of them, about a minute and a half: what our sites kept is deleted, then the sign-in comes. Without an answer (no connection, 502 to 504) the tries go on |
 | What our sites kept is deleted | 3 seconds after the page that follows a sign-out has loaded, or before the Desk loads again, or at the next start if the program ended first |
 | A new version is accepted | when its window stayed 5 seconds, within 90; after two failed starts the previous version is back |
 | Support viewing: the Desk's page went away | another document, closed, crashed: covered at once, and the view ends; no answer from it: covered after 2 seconds, the end after 30 |

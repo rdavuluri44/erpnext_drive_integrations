@@ -231,12 +231,13 @@ def ticket(profile=None, session_id=None, device=None, tz=None, challenge=None, 
             row = _load(session_id)
             if row and row['user'] != user:
                 return taken()
-    issued = row['started'] if row and row.get('started') else now
+    # When this server wrote the row, not the row's start: the `start` event may have moved that to the PC's own clock.
+    issued = _unix(frappe.db.get_value(SESSION, session_id, 'creation')) or now
     answer = {'ok': True, 'ticket': rules.make_ticket(_key(), session_id, user, profile, device, tz, issued, short, was, note),
               'user': user, 'full_name': _full_name(user), 'profile': profile}
     if profile == 'personal':
         answer['short'] = short
-        answer['policy'] = rules.policy(s, known, user, frappe.get_roles(user), _now_in(tz), row)
+        answer['policy'] = rules.policy(s, known, user, frappe.get_roles(user), _now_in(tz), dict(row, started=issued))
     # The answer is ready: nothing after this commit can fail the ticket, so no session is kept that nobody got a ticket for.
     frappe.db.commit()
     _close_others(device, session_id)

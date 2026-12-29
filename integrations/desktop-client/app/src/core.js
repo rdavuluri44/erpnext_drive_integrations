@@ -735,7 +735,7 @@ function isDeskPage(config, address) {
 }
 
 // The address of the Desk's sign-out: the server ends the sign-in there, and at the sign-in service after it. Asked for twice it does the same again.
-function isSignOut(config, address) { const a = parseAddress(address); return !!a && a.origin === config.deskOrigin && /\.portal\.sso\.finish_logout$/.test(a.path); }
+function isSignOut(config, address) { const a = parseAddress(address); return !!a && a.origin === config.deskOrigin && a.path === '/api/method/erpnext_drive_integrations.portal.sso.finish_logout'; }
 
 // Where that address leads next: the sign-in service's own sign-out, behind the Desk's address or on its own site (portal/sso.py, finish_logout).
 function isServiceSignOut(config, address) {

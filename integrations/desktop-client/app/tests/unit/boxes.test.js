@@ -6,7 +6,7 @@ const Module = require('node:module'), { EventEmitter } = require('node:events')
 let shown = [], passed = 0, enabled = true, away = false, back = 0;
 const window_ = { isDestroyed: () => false, isEnabled: () => enabled, isMinimized: () => away, restore() { away = false; back++; }, getBounds: () => ({ x: 0, y: 0 }) };
 class BaseWindow { show() {} destroy() { passed++; } }
-const dialog = { showMessageBox: (w, o) => { enabled = false; return new Promise(done => { const end = response => { enabled = true; done({ response }); }; shown.push({ w, o, end }); o.signal.addEventListener('abort', () => end(o.cancelId)); }); } };
+const dialog = { showMessageBox: (w, o) => { enabled = false; return new Promise(done => { const end = (response, checkboxChecked) => { enabled = true; done({ response, checkboxChecked }); }; shown.push({ w, o, end }); o.signal.addEventListener('abort', () => end(o.cancelId)); }); } };
 const load = Module._load;
 Module._load = function (name, ...more) { return name === 'electron' ? { BaseWindow, dialog } : load.call(this, name, ...more); };
 const { Boxes } = require('../../src/boxes.js');
@@ -46,6 +46,24 @@ test('a box waits for a file window; a prompt is a no, as the engine has it', as
   await wait(20);
   assert.equal(shown.length, 1);
   shown[0].end(0); await wait(10);
+});
+
+test("the engine's tick against more boxes: only for the page that asks for it, from its second box on, for each address", async () => {
+  const { said, boxes, asks: plain } = make(), wc = Object.assign(new EventEmitter(), { isDestroyed: () => false });
+  boxes.watch(wc, () => 'embedded page', true);
+  const asks = (origin, id) => wc.emit('-run-dialog', { frame: { origin, url: origin + '/x' }, dialogType: 'confirm', messageText: id }, yes => said.push([id, yes]));
+  const ends = async (...with_) => { const at = shown.length - 1; shown[at].end(...with_); await wait(20); };
+  asks('https://a.example.net', 1); await wait(20);
+  assert.equal(shown[0].o.checkboxLabel, ''); await ends(0);
+  asks('https://a.example.net', 2); asks('https://a.example.net', 3); await wait(20);
+  assert.equal(shown[1].o.checkboxLabel, 'Prevent this app from creating additional dialogs');
+  await ends(0, true);
+  assert.deepEqual([shown.length, said], [2, [[1, true], [2, true], [3, false]]], 'the one that waited is not shown any more');
+  asks('https://a.example.net', 4); await wait(20);
+  assert.deepEqual([shown.length, said.at(-1)], [2, [4, false]]);
+  asks('https://b.example.net', 5); await wait(20);
+  assert.deepEqual([shown.length, shown[2].o.checkboxLabel], [3, '']); await ends(1);
+  for (const n of [3, 4]) { plain('Desk'); await wait(20); assert.equal(shown[n].o.checkboxLabel, '', 'our own pages have none, as before'); await ends(0, false); }
 });
 
 test('a page that has gone takes its boxes with it, the ones that wait too', async () => {

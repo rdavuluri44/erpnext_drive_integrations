@@ -881,6 +881,20 @@ class Calls(CallsBase):
         FRAPPE.roles['ann@example.com'] = ['Employee']
         self.assertEqual(self.event(first['ticket'], 'beat', self.now)['policy']['now'], self.now, 'also when it may not go on')
 
+    def test_a_second_ticket_counts_from_the_servers_time_too(self):
+        FRAPPE.single.update(restricted_hours=[hours('Site', 'Head office', '09:00', '17:00')], short_sessions=1)
+        for n, off in enumerate((-7200, 90), 1):      # a PC two hours behind, and one ahead
+            began = self.now
+            self.event(self.ticket('personal', f'{n:032x}')['ticket'], 'start', self.now + off)
+            self.assertNotEqual(self.row(f'{n:032x}')['started_at'], api._dt(began), 'the record has the start as the PC tells it')
+            self.now += 60
+            again = self.ticket('personal', f'{n:032x}')
+            self.assertEqual(rules.read_ticket(api._key(), again['ticket'], self.now, 24)['t'], began)
+            for got in (again['policy'], self.event(again['ticket'], 'beat', self.now + off)['policy']):
+                self.assertEqual(got['ends_at'] - got['now'], 240, off)
+            self.event(again['ticket'], 'end', self.now + off, 'short-session')
+            self.now += 3 * 3600
+
     def test_restricted_hours_and_short_sessions_end_to_end(self):
         FRAPPE.single.update(restricted_hours=[hours('Site', 'Head office', '09:00', '17:00')], short_sessions=0)
         self.assertEqual(api.offer('thinclient-a1b2c3', 'UTC'), {'personal': False, 'until': None, 'keep': True, 'ticket_proof': 'off'})

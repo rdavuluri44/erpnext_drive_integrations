@@ -2824,6 +2824,26 @@ def no_connection(wc):
         check(f"sign-out, {name}: it arrives, then the sign-in", until(lambda: "login" in sites.jobs, 40) and "sid=" in sites.outs[-1] and len(sites.opened) == asked)
         check(f"sign-out, {name}: then what our sites kept is wiped", logged("sign-out: what our sites kept is wiped", at))
         here = "login"
+    # The server answers every time with an error of its own: that ends too, or nobody could sign in on this PC. The page says nothing before it goes there.
+    time.sleep(4)
+    load = sites.loads.get("desk")
+    sites.run(here, "setTimeout(() => { location.href = 'https://desk.example.com/app' }, 100); 0")
+    if not check("sign-out, only errors: the Desk is there", until(lambda: sites.loads.get("desk") != load and main.run(SETTLED + " && it.state.deskReady") is True, 40)):
+        return
+    time.sleep(1)
+    mark = root / "data" / "signed-out"
+    check("sign-out, only errors: no mark before", not mark.exists())
+    sites.out, sites.outs[:], asked, at = 500, [], len(sites.opened), len(log())
+    sites.jobs.pop("login", None)
+    sites.signs_in = True
+    desk(f"setTimeout(() => {{ location.href = '{out}' }}, 50); 0")
+    check("sign-out without a word: the mark for the next start is there, before the server has answered well", until(mark.exists, 10) and main.run("!!it.out && it.due.told") is True)
+    until(lambda: len(sites.outs) >= 4, 60)
+    check("sign-out, only errors: nothing is wiped while it is tried", "kept is wiped" not in log()[at:] and len(sites.opened) == asked, log()[at:])
+    check("sign-out, only errors: after the fifth it ends, with the wipe", logged("sign-out: the server answers with errors only", at, 60) and logged("sign-out: what our sites kept is wiped", at, 20), log()[at:])
+    check("sign-out, only errors: then the sign-in, and nobody is signed in", until(lambda: "login" in sites.jobs, 40) and len(sites.outs) == 5 and not any("sid=" in c for c in sites.opened[asked:]), (len(sites.outs), len(sites.opened) - asked))
+    sites.out, sites.signs_in = True, False
+    here = "login"
     # Half done: the business system has ended its sign-in, and the connection goes before the sign-in service hears of it.
     for name, host, path in (("the Desk's address", "desk", "/outpost.goauthentik.io/sign_out"), ("the sign-in service", "sso", "/application/o/suite/end-session/")):
         time.sleep(4)
@@ -3809,6 +3829,17 @@ def full_rights(wc):
     key("setTimeout(() => { location.href = 'https://other.example.com/page' }, 0); 0")
     check("no other address", logged("rights: another address was refused", known) and key("location.host") == "sso.example.com", log()[known:])
     # The Desk's menus lie below its bar: it lets the space step aside, and it comes back as it was.
+    # Its boxes have the engine's tick against more of them, from the second on.
+    boxes_of = lambda: [w for w in win.windows(wc.process.pid) if win.class_of(w) == "#32770"]
+    ticks = []
+    for n in (1, 2):
+        key("setTimeout(() => { window.said = confirm('Again?') }, 100); window.said = 'open'; 0")
+        until(boxes_of, 10)
+        time.sleep(1)
+        ticks.append([any("Prevent this app" in name for name in win.names(w)) for w in boxes_of()])
+        win.press("enter")
+        until(lambda: not boxes_of(), 5)
+    check("its second message can be told to be the last", ticks == [[False], [True]] and until(lambda: key("window.said", 5) is True, 8), ticks)
     load_ = sites.loads.get(FLOW)
     desk("desktopClient.rights.hide(); 0")
     check("it steps aside for the Desk", until(lambda: main.run("!it.rights.front && it.desk.webContents.isFocused()") is True, 8))

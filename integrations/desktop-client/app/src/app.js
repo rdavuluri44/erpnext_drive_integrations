@@ -20,6 +20,8 @@ const CLEARS = 10000;      // the engine's time for all of a wipe
 const SLOW = 3000;      // a part that ends later than this is named in the log
 const COPIES = '/api/method/erpnext_drive_integrations.thinclient_sessions.desktop_client_api.settings', COPIES_AGAIN = 10;      // minutes
 const LEAVES = 2000, UNLOADS = 800;      // a page's time to give way before a wipe; the engine ends what is left of it 500 ms after the next one is there
+const EMPTY = -379;      // the engine's code for an answer of 400 or more without a page in it
+const REFUSALS = 5;      // answers with an error to a sign-out; after them the server is not asked any more
 const SETTLED = 3000;      // milliseconds a page of a sign-out or a sign-in has been there: nothing of the sign-out is on its way any more
 const BAR = 44, FIND = 340, NOTE_SECONDS = 20, MINUTE = 60000, CLICK = 5000;
 const OVER_SLOW = 2000;      // milliseconds the Desk's page has to answer while it lies above a website
@@ -483,6 +485,7 @@ class App {
     s.webRequest.onCompleted(d => { this.began.delete(d.id); });
     // A late answer to somebody who has left sets no cookie any more.
     s.webRequest.onHeadersReceived((d, answer) => {
+      if (d.resourceType === 'mainFrame') this.answered = d.statusCode;
       const names = this.began.get(d.id) < this.leftAt ? Object.keys(d.responseHeaders || {}).filter(k => k.toLowerCase() === 'set-cookie') : [];
       if (!names.length) return answer({});
       const responseHeaders = { ...d.responseHeaders };
@@ -521,7 +524,7 @@ class App {
     await this.outside.start();
     this.rights = new Rights({
       config, now: up, log: t => this.log(t), ground: () => this.shades.canvas, dropFolder: this.drop, layout: () => { this.fit(); this.layout(); }, removeView: v => this.removeView(v), onKey: (wc, e, input) => this.onKey(wc, e, input, 'web'),
-      tell: event => this.tellDesk('rights', event), boxes: wc => this.boxes.watch(wc, () => 'embedded page'), strip: () => this.rightsStrip(), changed: () => this.rightsChanged(),
+      tell: event => this.tellDesk('rights', event), boxes: wc => this.boxes.watch(wc, () => 'embedded page', true), strip: () => this.rightsStrip(), changed: () => this.rightsChanged(),
       proxy: async to => { if (config.hostNames.length) await to.setProxy({ mode: 'pac_script', pacScript: this.proxy.address() }); await to.clearAuthCache(); await to.closeAllConnections(); },
     });
   }
@@ -803,8 +806,14 @@ class App {
     if (!core.isDeskPage(this.config, this.desk.webContents.getURL())) { if (this.due.since === null) this.leftAt = up(); this.due.since ??= this.navAt; }
   }
   // The Desk's sign-out was asked for. While the server has not answered it, nothing is wiped (it needs the sign-in's cookies), and every try to load goes there
-  // and never to the Desk. The mark on the disk is written already: a new start wipes in any case.
-  goesOut(address) { if (core.isSignOut(this.config, address)) { this.out = { at: address, reached: false }; this.offline.clear(); clearTimeout(this.settling); } }
+  // and never to the Desk. The mark on the disk is written here too: a page may go there without a word, and a new start wipes in any case.
+  goesOut(address) {
+    if (!core.isSignOut(this.config, address)) return;
+    this.leaves(true);
+    this.out = { at: address, reached: false, refusals: this.out ? this.out.refusals : 0 };
+    this.offline.clear();
+    clearTimeout(this.settling);
+  }
   // The server ended its own sign-in and led on. When the sign-in service's sign-out does not come through, the next try is that one: the service still knows the person.
   ledOut(address) {
     if (!this.out || core.isSignOut(this.config, address)) return;
@@ -816,6 +825,14 @@ class App {
     if (!this.out || !(status >= 100 && status < 500) || status === 407 || (!this.out.reached && core.isDeskPage(this.config, address))) return;
     this.out = null;
     this.settle();
+  }
+  // The server answered the sign-out with an error of its own (500 and the like; not 502 to 504, where nobody answered). It may do so for ever, and nobody
+  // could sign in on this PC: after some of them the wait ends, and what our sites kept goes before the Desk comes.
+  refusedOut(status) {
+    if (!this.out || !(status >= 500) || [502, 503, 504].includes(status) || ++this.out.refusals < REFUSALS) return;
+    this.log('sign-out: the server answers with errors only, it is not asked any more');
+    this.out = null;
+    this.state.retries = 0;
   }
   settle() {
     clearTimeout(this.settling);
@@ -1184,7 +1201,7 @@ class App {
     wc.on('did-navigate-in-page', (e, address, main) => { if (main) this.moved(address); });
     // The engine's page of an error finishes too, with the address that failed: that is no page of ours, and the tries go on.
     wc.on('did-finish-load', () => { if (!this.failed) this.loaded(this.status, wc.getURL()); });
-    wc.on('did-fail-load', (e, code, text, address, main) => { if (main) { if (code === -3) { stays(); this.stayed(); } else { this.failed = true; this.pageGone(); this.watch.stays(); this.loadFailed(code, address); } } });
+    wc.on('did-fail-load', (e, code, text, address, main) => { if (main) { if (code === -3) { stays(); this.stayed(); } else { this.failed = true; this.pageGone(); this.watch.stays(); if (code === EMPTY) { this.wentOut(address, this.answered); this.refusedOut(this.answered); } this.loadFailed(code, address); } } });
     wc.on('page-title-updated', (e, title) => this.window.setTitle(title));
     wc.on('will-prevent-unload', e => { if (this.leaving || this.empties || this.mayLeave()) e.preventDefault(); });
     wc.on('render-process-gone', () => { view.ground = null; this.pageGone(); if (this.empties) return; this.log('page: its process ended by itself'); this.loadFailed(0, ''); });
@@ -1229,7 +1246,7 @@ class App {
     const s = this.state;
     if (!core.parseAddress(address)) return;      // about:blank while we are stopped
     // The way in to the server is down: as good as no connection.
-    if ([407, 502, 503, 504].includes(status) || (this.out && status >= 500)) return this.loadFailed(-status, '');
+    if ([407, 502, 503, 504].includes(status) || (this.out && status >= 500)) { this.refusedOut(status); return this.loadFailed(-status, ''); }
     if (!(status >= 100)) return;
     if (status === 200 && core.isDeskPage(this.config, address)) this.arrived();
     Object.assign(s, { deskTrying: false, deskLoaded: true, deskEver: true, deskFailed: false, retries: 0 });
