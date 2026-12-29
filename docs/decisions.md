@@ -16,6 +16,9 @@ discussion that led to a decision is not repeated here.
   not name everybody, and "Reply all" breaks); the client puts the links in (the sender would see them, and every client would need the rule).
 - **Not as before:** every one of our own people may send files by mail, not only the maker roles. A role here would stop people from writing mails. One setting (`mail_files_for_everybody`) turns it back to the maker roles.
 - **Limits:** a mail signed or encrypted by the app cannot carry files. Whoever quotes a mail quotes its link.
+- **No Desk, no file:** where Mail cannot ask the business system, a file does not leave, neither as a link nor whole, so Mail opens in no window of its
+  own. The way back is the switch `mail_put_links`, not the older webmail, which would send such drafts without their files.
+- **The error log** keeps of a failing call only its name, the kind of error and the place in the code (`file_links/quiet.py`).
 - **The webmail** keeps upstream's mail client as it is and wraps a few of its methods, so upstream's updates reach us; a copy of that file (14,000 lines) would
   have to be merged at every upgrade. A missing method stops it at the start: a file must not leave as an attachment unseen.
 - **State:** the business system's calls and the webmail are built and tested without a site; the phone app does not use them yet.
@@ -50,7 +53,9 @@ discussion that led to a decision is not repeated here.
 - **Alternatives:** a code for every file (too much for ordinary drawings); no code at all (whoever has the address has the file).
 - **Limits:** before the first download, whoever has the address can be the first. Links from before, links without a mail address and ERP mails to
   several recipients keep the old rule. A colleague who is not signed in counts as an outsider.
-- **State:** built, not tried on the test site. The new words on the page are not agreed yet.
+- **Wrong codes** close only the code's way; the first browser goes on. **Why:** a stranger who guesses must not take the file from the recipient.
+- **Way back:** setting `first_browser`, on by default; off, a link made from then on opens in every browser, as before.
+- **State:** built, not tried on the test site. The owner reviews the words on the page in the next version.
 - **Where:** guide `docs/guides/files-and-links.md`, sections 3 and 4; `erpnext_drive_integrations/file_links/` (`rules.asks_code`,
   `rules.code_address`, `service.py`); page `erpnext_drive_integrations/www/file_link.html`; SOP `docs/sop/file-links.md`; setting `public_mail_domains`.
 

@@ -75,7 +75,8 @@ part below says which it is.
    the notice that openings and downloads are recorded.
 4. An ordinary file made for one mail address: the first browser that downloads it needs no code, now or later. Any
    other browser needs one, sent to the recipient or to a colleague's own address at the same company. One of our own
-   people who is signed in needs none and does not take the recipient's turn.
+   people who is signed in needs none and does not take the recipient's turn. The turn is taken when our server begins to
+   hand the file over: after a broken download in a private window the same person needs the code.
    For a sensitive file (or when the maker asked), the recipient presses "Send me the code", gets a 6-digit code
    by mail at the address on the link, and types it.
 5. The recipient presses Download. The business system checks the link and the code, reads the file from Drive
@@ -85,8 +86,8 @@ part below says which it is.
 **Exceptions (built):**
 - The link's time has passed, it was withdrawn, or its downloads are used up: the page says so and hands nothing
   over. The maker makes a new link.
-- A wrong code is counted; after `code_tries` wrong codes in a row the link locks for good. The maker makes a new
-  link.
+- A wrong code is counted; after `code_tries` wrong codes in a row no code opens the link any more, and the maker makes a
+  new one. The first browser, which needs none, goes on; a file that always asks for a code is locked for everybody.
 - The file was changed, renamed or moved in Drive after the link was made: the version that was sent is handed
   over (section 4, "The sent version"). Deleted: the link stops, unless `link_after_delete` is on. A link that says "always the latest" gives the newest one. When the sent version is
   nowhere any more, the download is refused (`file_changed`, `file_gone`).
@@ -368,8 +369,10 @@ records, besides those of the signed-in calls: `recipients_needed`, `too_many_re
 | `chat_refused_types` | programs and scripts (see the README) | at most 100 lines | admin |
 | `mail_recipients_max` | 20 | 1 to 100 | admin |
 | `mail_files_max` | 10 | 1 to 50 | admin |
+| `first_browser` | on | on / off | admin; off is the way back, for links made from then on |
 | `mail_files_for_everybody` | on, until the owner decides | on / off | admin |
 | `mail_hold_seconds` | 30 | 10 to 120 | admin |
+| `mail_send_later_days` | 30 | 1 to 90 | admin |
 | `mail_file_send_hours` | 72 | 1 to 168 | admin |
 | `mail_unfinished_minutes` | 5 | 1 to 60 | admin |
 | `mail_file_unsent_days` | 90 | 7 to 365 | admin |
@@ -468,7 +471,7 @@ version"). A file that came in by mail and is sent on outside is copied from the
    (`from_drive`). The draft holds no attachment, only the file's id. Without signal the app keeps the chosen file
    itself and calls `start` when it can; a mail is not sent before all its files are `ready`.
 2. At the real sending, not when Send is pressed without signal, the app makes the Message-ID and calls `prepare`
-   with the files and all recipients. The business system makes
+   with the files and all recipients; for a mail that is sent later also `hold_for`, the seconds until then. The business system makes
    every link now and answers a reference, two ready blocks (text and HTML) and the list of hand-overs.
 3. The app stores the mail once, in Drafts, with the header `X-Cloud-Files: <reference>`, the text block at the end of
    the text part and the HTML block at the end of the HTML part, each unchanged.
@@ -484,14 +487,17 @@ version"). A file that came in by mail and is sent on outside is copied from the
    `outcome` with `not_sent`, which withdraws the links. Sending again starts at step 2 with a new Message-ID.
 
 **When the app dies in between.** The same for the webmail and the phone app. A mail that is being sent is a draft with
-`X-Cloud-Files`; at the next start the app finds it and asks two places: `sending` (whom the filter has already asked
+`X-Cloud-Files`; at the next start the app finds it, in every mailbox the person may send from. **It leaves one alone that is younger than 15
+minutes:** the webmail or another phone of the same person may be sending it at this moment, and both would hand over the same one. Then it
+asks two places: `sending` (whom the filter has already asked
 for) and the mail server (`EmailSubmission/query` with the mail's `emailIds`).
 
 - **Nobody has been handed the mail:** go on with step 4, or let the person edit it: `outcome` `not_sent`, then a new
   start.
 - **Some have, and all of those are still held** (`can_withdraw` is true): go on, or cancel all and start again.
 - **Some have, and the hold of the first is over: only forward.** The mail may have arrived, so nothing is taken back.
-  The app hands over the missing ones: same mail, same Message-ID, same reference; the filter's answer is the same.
+  The app hands over the missing ones: same mail, same Message-ID, same reference; the filter's answer is the same. `HOLDFOR` is then
+  `hold_left` of `sending` (at least 1), so nobody has a mail before the time it was meant for.
 - **The connection broke while the mail server worked:** the mail may have left without a submission record, and cannot be
   cancelled then. `sending` finds out by itself (below); until it has, the app waits.
 - **One of the missing is refused for good:** the others have the mail, so it goes to Sent and `outcome` is `partly`
@@ -501,6 +507,11 @@ A client's word never withdraws the link of somebody who may have the mail: the 
 recipient when `lines` was answered, and refuses `not_sent` with `already_sent` once that is longer ago than the hold and a
 minute. An app that did see every submission `canceled` takes `already_sent` as done: those links lie with nobody and
 end on their date.
+
+**Taking a mail back** (undo, or a mail that is sent later). The app cancels every submission of the mail, the oldest first. No answer: it
+reads `undoStatus` (`EmailSubmission/get`): `canceled` is taken back, `final` has left, `pending` is cancelled again, and without an answer it
+goes on asking; it never says "not sent" on a guess. Then `outcome` `not_sent`, which is taken also after an earlier `sent` or `partly` while
+the mail is held. A new time is a new sending; the app starts it only after `outcome` answered `done`.
 
 **Did it leave?** `sending` answers one `state` for each hand-over. The app ends in one of them by itself: it never asks the
 person and never sends again on a guess.
@@ -519,8 +530,8 @@ person and never sends again on a guess.
   were read since. The link is withdrawn first: were both proofs lost, a second mail would leave only a dead link in the first.
 - Two mails of one sender to the same recipient at nearly the same time are matched in order.
 
-**An unfinished sending** (some have the mail, others not, and the app is closed): `mail_unfinished_minutes` after the hold (default 5,
-1 to 60) the person gets one alert on their devices, without names or subject, and a line in the Desk's inbox. Not when everybody
+**An unfinished sending** (some have the mail, others not, and the app is closed): `mail_unfinished_minutes` after `mail_hold_seconds` (default 5,
+1 to 60; also when the mail itself leaves only next week) the person gets one alert on their devices, without names or subject, and a line in the Desk's inbox. Not when everybody
 has it or everything was cancelled.
 
 **The record** names every recipient of the mail, with the time the filter asked for their link and what became of it. The mail
@@ -545,7 +556,8 @@ When somebody outside is among the recipients:
   refuses (554) an inside link to an outsider without it. It is a reminder for apps, not a security line: an outsider with
   an inside link meets our sign-in page. The check has its own switch, off until both apps send the header.
 
-**How long a reference lives:** `mail_file_send_hours` from `prepare` (default 72, 1 to 168). The time without signal or as
+**How long a reference lives:** `mail_file_send_hours` from `prepare` (default 72, 1 to 168); for a mail that is sent later, from the time it
+leaves. Its links' days begin then too. The time without signal or as
 an old draft comes before `prepare` and does not count. On `reference_ended`: nobody has the mail, so `prepare` anew with
 a new Message-ID; or somebody has, so `partly` as above. Links that were never asked for are withdrawn when the
 reference ends.
@@ -585,15 +597,22 @@ takes the header out of every mail that leaves.
 
 **The webmail**
 - It cannot reach the business system, so it asks the Desk that frames it (`public/mail_files/desk.js`): only these calls, only from Mail's
-  own frame, only to Mail's address. Opened outside the Desk, or while `mail_put_links` is off, it attaches files as before.
+  own frame, only to Mail's address. **Without the Desk nobody can ask, so no file leaves**, neither as a link
+  nor whole; mails without files do. That is why nothing of Mail opens in a window of its own here (`lib/popout/support.ts`). Files are attached
+  as before only while `mail_put_links` is off. (Corrected on 29 December 2026: "outside the Desk it attaches files as before" went against
+  4 December 2026.)
 - A file chosen on the computer is stored piece by piece while the person writes. One chosen in Drive ("Files") is only named when it lies in a
   project's space; from a person's own space the file itself is sent. An older Files page or an older webmail works as before.
-- Files that came with a forwarded mail as real attachments are stored as links at Send. A picture in the text above `mail_picture_max_kb` is made smaller.
+- Files that are real attachments of an older mail (forwarded, "edit as new", an old draft) are stored at Send, checked for viruses, and leave as links. A picture in the text above `mail_picture_max_kb` is made smaller.
 - Undo and "Send later": all hand-overs of the mail are cancelled, oldest first. A new time for a mail that waits is a new sending with links of its own.
-- A mail that was on its way when the webmail closed is finished 20 seconds after the next start, or later in the same window (every 10 minutes), when it is
+- A draft that is on its way opens only when the business system says that nobody has it: "Read only." when somebody may, "This mail cannot be opened
+  now. Try again in a few minutes." when it does not answer.
+- A mail that was on its way when the webmail closed, also one from a group's mailbox, is finished 20 seconds after the next start, or later in the same window (every 10 minutes), when it is
   older than 15 minutes: another computer of the same person may be sending it at this moment.
 - **Order of an update:** the business system first, then the webmail. A webmail whose Desk does not know these calls yet attaches nothing; mails without
   files go out.
+- **The way back** is to switch `mail_put_links` off, never the older webmail: drafts name their files in a header that it does not know, and it would
+  send them without their files, silently. A draft with such files is refused while the switch is off; the person attaches the file again.
 
 ### For the apps (signed in)
 
@@ -608,13 +627,25 @@ unless it says GET. `request_id` as elsewhere: a repeat with the same id gives t
 | `state` (GET) | `file` | `{file, name, size, received, ready}` |
 | `finish` | `file`, `sha256` of the whole | `{file, name, size, ready: true, needs_code}`; `needs_code` is true for a sensitive file |
 | `from_drive` | `project` (or `space_id`, Drive's id of the project's space) and `path`, or `attachment` (a file of an ERP record); `request_id` | as `finish`; `no_access` for a person's own space: send the file itself then |
-| `remove` | `file` | `{code: done}` |
-| `prepare` | `files` (list of ids), `from` (the address it is sent from), `to`, `cc`, `bcc`, `message_id` (without `<` `>`), optional `inside_links` (list of addresses), `request_id` | `{reference, header, text, html, hand_overs: [{recipients: [..]}], hold_seconds}`. **With the same `request_id`, also after a crash: exactly the same answer again**, same reference and list, no new links |
-| `sending` (GET) | `reference` | `{state: open or ended, hand_overs: [{recipients, state}], can_withdraw, until}` |
+| `remove` | `file` | `{code: done}`, also when it is repeated |
+| `prepare` | `files` (list of ids), `from` (the address it is sent from), `to`, `cc`, `bcc`, `message_id` (without `<` `>`), optional `inside_links` (list of addresses), optional `hold_for` (seconds until a mail that is sent later leaves, at most `mail_send_later_days`), `request_id` | `{reference, header, text, html, hand_overs: [{recipients: [..]}], hold_seconds}`; `hold_seconds` is `HOLDFOR` as it is, also for a mail that is sent later. **With the same `request_id`, also after a crash: exactly the same answer again**, same reference and list, no new links |
+| `sending` | `reference` | `{state: open or ended, hand_overs: [{recipients, state}], can_withdraw, hold_left (seconds until it leaves), until}` |
 | `outcome` | `reference`, `result`: `sent`, `not_sent` or `partly`; with `partly` also `missing` (list of addresses) | `{code: done}` |
 | `open` (GET) | `file` | the file as a download, for its sender (the card in Sent), or `{ok: false, code, message}` |
+| `received` | `id`: the 43 characters of an address `/received-file?id=...` | the bytes of a file that a colleague sent or that came in by mail, as a download, or `{ok: false, code, message}`; for the webmail and the phone app (the address itself is a page for a browser). The opening is recorded |
 
-The alert about an unfinished sending reaches the phone like other work: `reason: mail_unfinished`, `about: mail`.
+- **A secret stands in no address.** `reference` and `id` are secrets, so `sending` and `received` are POST. `state` and `open` carry the name of
+  a record that only its owner may use.
+- **A file or a refusal:** `open` and `received` answer a file as 200, `application/octet-stream`, `Content-Disposition: attachment`, with
+  `X-File-SHA256`; the app compares it and so knows that the file came whole. A refusal is JSON with 403 (`no_access`), 503 (`drive_unavailable`) or 404 (all others).
+- **`in_progress`** (409) from any call with a file: another call for the same file is still running, for instance while a large one is checked for
+  viruses. The same call again after a few seconds.
+- **Parts may be smaller than `part_bytes`.** The hourly count for one file follows the bytes (five times the file and 80 MB). The calls have a
+  limit of their own, which fits parts of 256 KB: `rate_limited`.
+
+**The alert about an unfinished sending** is final as `mail_unfinished`. It is work for the person who sent the mail: `reason: mail_unfinished`,
+`about: mail`, and like all work it carries no text, name, address or subject. A tap opens Mail, Drafts. It is resolved when the sending ends
+(`outcome`, or the reference is over). Beside it lies one line in the Desk's inbox: "A mail did not reach everybody. Open Mail to finish it."
 
 `hand_overs` holds one entry for each outside recipient and at most one for all our own people. The app hands over
 exactly these; the filter refuses any other combination.
@@ -622,7 +653,8 @@ exactly these; the filter refuses any other combination.
 **How long a stored file waits for its mail:** `mail_file_unsent_days` (default 90, 7 to 365) from the last `start`, `part`, `finish`,
 `from_drive` or `prepare` that named it; then it is removed. Longer than an old draft is likely to wait. It costs only the space of files that were
 attached and never sent: ten a day of 5 MB are 4.5 GB after 90 days. `prepare` names every file that is gone in one answer
-(`file_not_found` with `files: [..]`), so the app asks the person for exactly those.
+(`file_not_found` with `files: [..]`), so the app asks the person for exactly those. The same for `inside_links`: `file_not_found`, `no_access` and `in_archive` each name
+every address they are about in `files`.
 
 **The limits before a file is chosen** come with the app's start answer (`mail_files`; `null` while files in mails are switched off): `file_mb` (largest file), `files` (most files),
 `recipients` (most recipients), `refused_types` (file endings), `picture_kb` (the largest picture that may stay in the text; a client makes a
@@ -631,8 +663,11 @@ larger one smaller), so the app can say no without signal.
 Refusals carry a `code` as everywhere: `not_available`, `not_signed_in`, `not_allowed`, `rate_limited`, `name_invalid`,
 `type_refused`, `file_empty`, `file_too_large`, `part_invalid` (with `received`), `file_changed` (the SHA-256 differs),
 `virus`, `not_ready`, `file_not_found`, `no_access`, `path_invalid`, `drive_unavailable`, `recipients_needed`,
-`too_many_recipients`, `too_many_files`, `email_invalid`, `message_id_invalid`, `not_found`, `already_sent`,
+`too_many_recipients`, `too_many_files`, `email_invalid`, `message_id_invalid`, `send_later_invalid` (too far ahead), `in_progress`, `not_found`, `already_sent`,
 `reference_ended`, `in_archive` (with `files`: a file that came by mail and now lies only in the archive), `request_id_needed`.
+
+**The error log** keeps of a failing call its name, the kind of error and the place in the code: never a value, an address, a file's name or a
+secret (`file_links/quiet.py`; every call of the module has it, tried on a new site with the stored rows).
 
 An app never gets, shows or stores a link's address. A mail that is signed or encrypted by the app (S/MIME, OpenPGP)
 cannot be changed by the server, so it cannot carry files.

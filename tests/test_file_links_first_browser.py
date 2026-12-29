@@ -99,6 +99,29 @@ class FirstBrowser(Site):
         public.send_code(token, SECOND)
         wrong = '000000' if code_from_mail() != '000000' else '111111'
         self.assertEqual([public.download(token, wrong, SECOND)['code'] for _ in range(5)][-1], 'link_locked')
+        right, sent = code_from_mail(), len(MAILS)
+        self.assertEqual(public.download(token, right, SECOND)['code'], 'link_locked', 'the right code comes too late')
+        self.assertEqual((public.look(token, SECOND)['code'], public.send_code(token, SECOND)['code']), ('link_locked', 'link_locked'))
+        self.assertEqual(len(MAILS), sent, 'no new code opens it again')
+        for _ in range(2):
+            self.assertEqual(public.download(token, None, FIRST)[0], 'file', 'the first browser goes on')
+        self.assertEqual(public.download(token, right, SECOND)['code'], 'link_locked', 'and gives the others no new tries')
+
+    def test_a_file_that_always_asks_locks_for_everybody(self):
+        answer, token = self.link(needs_code=1)
+        public.send_code(token, FIRST)
+        wrong = '000000' if code_from_mail() != '000000' else '111111'
+        self.assertEqual([public.download(token, wrong, FIRST)['code'] for _ in range(5)][-1], 'link_locked')
+        self.assertEqual(self.row(answer)['state'], rules.LOCKED)
+
+    def test_the_way_back_is_a_switch(self):
+        set_settings(first_browser=0)
+        with mock.patch.object(base.fake.db, 'get_singles_dict', lambda *a, **k: {'first_browser': '0'}, create=True):
+            answer, token = self.link()
+        for browser in (FIRST, SECOND, None):
+            self.assertEqual(public.download(token, None, browser)[0], 'file')
+        set_settings(first_browser=1)
+        self.assertEqual(public.download(token, None, 'x' * 43)[0], 'file', 'a link stays as it was made')
 
 
 class CodeAddress(Site):

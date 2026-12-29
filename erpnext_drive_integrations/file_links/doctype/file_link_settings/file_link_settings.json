@@ -4,7 +4,7 @@
  "module": "File Links",
  "engine": "InnoDB",
  "creation": "2026-12-05 20:00:00.000000",
- "modified": "2026-12-29 18:00:00.000000",
+ "modified": "2026-12-29 21:00:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "issingle": 1,
@@ -50,8 +50,10 @@
   "mail_erp_section",
   "mail_recipients_max",
   "mail_files_max",
+  "first_browser",
   "mail_files_for_everybody",
   "mail_hold_seconds",
+  "mail_send_later_days",
   "mail_file_send_hours",
   "mail_unfinished_minutes",
   "mail_file_unsent_days",
@@ -296,6 +298,13 @@
    "description": "1 to 50; default 10."
   },
   {
+   "fieldname": "first_browser",
+   "fieldtype": "Int",
+   "label": "Only the first browser opens a link without a code (1), or every browser does (0)",
+   "default": "1",
+   "description": "0 or 1."
+  },
+  {
    "fieldname": "mail_files_for_everybody",
    "fieldtype": "Check",
    "label": "Everybody may send files in a mail",
@@ -308,6 +317,13 @@
    "label": "Seconds a mail with files is held before it leaves",
    "default": "30",
    "description": "10 to 120."
+  },
+  {
+   "fieldname": "mail_send_later_days",
+   "fieldtype": "Int",
+   "label": "Days ahead a mail with files may be sent later",
+   "default": "30",
+   "description": "1 to 90."
   },
   {
    "fieldname": "mail_file_send_hours",
@@ -415,7 +431,7 @@
    "fieldtype": "Small Text",
    "label": "Public mail providers (one a line)",
    "description": "An address at one of these makes nobody a colleague of the recipient, so the one-time code goes only to the recipient. Empty means the default list.",
-   "default": "gmail.com\ngooglemail.com\noutlook.com\nhotmail.com\nlive.com\nmsn.com\nyahoo.com\nyahoo.co.in\nyahoo.in\nymail.com\nrocketmail.com\nrediffmail.com\nicloud.com\nme.com\nmac.com\naol.com\nproton.me\nprotonmail.com\npm.me\nzohomail.com\nzohomail.in\ngmx.com\ngmx.net\nmail.com\nyandex.com\nfastmail.com\ntutanota.com\ntuta.com\nhey.com"
+   "default": "gmail.com\ngooglemail.com\noutlook.com\nhotmail.com\nlive.com\nmsn.com\nyahoo.com\nyahoo.co.in\nyahoo.in\nymail.com\nrocketmail.com\nrediffmail.com\nicloud.com\nme.com\nmac.com\naol.com\nproton.me\nprotonmail.com\npm.me\nzohomail.com\nzohomail.in\ngmx.com\ngmx.net\nmail.com\nyandex.com\nfastmail.com\ntutanota.com\ntuta.com\nhey.com\noutlook.in\nlive.in\nhotmail.co.uk\nlive.co.uk\nyahoo.co.uk\nrediff.com\nbsnl.in\nbsnl.co.in\nairtelmail.in\nairtelmail.com\nsify.com\nvsnl.com\nvsnl.net\nindiatimes.com\nin.com\nmail.ru\nweb.de\ngmx.de\nzoho.com\nzoho.in\nduck.com\nhushmail.com\ninbox.com\nqq.com\n163.com"
   },
   {
    "fieldname": "legal_reasons",

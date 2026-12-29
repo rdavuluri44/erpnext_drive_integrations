@@ -190,6 +190,7 @@ file_links.mail_files.open
 file_links.mail_files.outcome
 file_links.mail_files.part
 file_links.mail_files.prepare
+file_links.mail_files.received
 file_links.mail_files.remove
 file_links.mail_files.sending
 file_links.mail_files.start

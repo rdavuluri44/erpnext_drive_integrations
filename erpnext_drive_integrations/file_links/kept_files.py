@@ -24,6 +24,7 @@ from datetime import timedelta
 import frappe
 from frappe.utils import get_datetime, get_url, now_datetime
 
+from erpnext_drive_integrations.file_links import quiet
 from erpnext_drive_integrations.file_links import incoming, request_rules as asks, rules
 
 WAITING = ('.wait', *(f'.wait{n}' for n in range(1, asks.ANSWER_FILES_MAX)))     # a request's files not scanned yet
@@ -186,7 +187,7 @@ def open_file(ident, user):
         return None, 'in_archive'
     path = place(row.get('name'), '.file')
     if not os.path.exists(path) or incoming.fingerprint(path) != (row.get('sha256'), int(row.get('size'))):
-        frappe.log_error(title='File requests: a kept file is missing or was changed')
+        quiet.log('File requests: a kept file is missing or was changed')
         return None, 'file_changed'
     event(row.get('request'), 'Opened', row.get('file_name'), by=user, sha256=row.get('sha256'),
           size=int(row.get('size')))

@@ -109,8 +109,13 @@ SETTINGS = (
     {'key': 'mail_recipients_max', 'label': 'Recipients one mail may send file links to', 'default': 20, 'low': 1,
      'high': 100},
     {'key': 'mail_files_max', 'label': 'Files one mail may carry as links', 'default': 10, 'low': 1, 'high': 50},
+    # first_browser: 1 = a link to an outside person opens freely in the first browser, and any other browser needs the code;
+    #   0 = as before 29 December 2026. Counts for links made from then on.
+    {'key': 'first_browser', 'label': 'Only the first browser opens a link without a code (1), or every browser does (0)', 'default': 1,
+     'low': 0, 'high': 1, 'empty_is_default': True},
     # Files in a mail (`mail_sending.py`; docs/guides/files-and-links.md, section 7).
     # mail_hold_seconds: the mail server holds each hand-over this long, so a refused one still stops the others.
+    # mail_send_later_days: the furthest a mail with files may be sent later.
     # mail_file_send_hours: how long the reference of one mail may be used; a phone may lose its signal in the middle.
     # mail_unfinished_minutes: this long after the hold, a mail that only some have is told to its sender, once.
     # mail_file_unsent_days: a file that was attached and never sent goes after this.
@@ -120,6 +125,7 @@ SETTINGS = (
      'low': 0, 'high': 1, 'empty_is_default': True},
     {'key': 'mail_hold_seconds', 'label': 'Seconds a mail with files is held before it leaves', 'default': 30, 'low': 10,
      'high': 120},
+    {'key': 'mail_send_later_days', 'label': 'Days ahead a mail with files may be sent later', 'default': 30, 'low': 1, 'high': 90},
     {'key': 'mail_file_send_hours', 'label': 'Hours a mail with files may take to be sent', 'default': 72, 'low': 1, 'high': 168},
     {'key': 'mail_unfinished_minutes', 'label': 'Minutes before a person hears that a mail reached only some', 'default': 5,
      'low': 1, 'high': 60},
@@ -188,7 +194,10 @@ NOTICE = ('We record the date, time, network (IP) address and browser of every o
 PUBLIC_MAIL = ('gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com', 'msn.com', 'yahoo.com', 'yahoo.co.in',
                'yahoo.in', 'ymail.com', 'rocketmail.com', 'rediffmail.com', 'icloud.com', 'me.com', 'mac.com', 'aol.com',
                'proton.me', 'protonmail.com', 'pm.me', 'zohomail.com', 'zohomail.in', 'gmx.com', 'gmx.net', 'mail.com',
-               'yandex.com', 'fastmail.com', 'tutanota.com', 'tuta.com', 'hey.com')
+               'yandex.com', 'fastmail.com', 'tutanota.com', 'tuta.com', 'hey.com', 'outlook.in', 'live.in', 'hotmail.co.uk',
+               'live.co.uk', 'yahoo.co.uk', 'rediff.com', 'bsnl.in', 'bsnl.co.in', 'airtelmail.in', 'airtelmail.com', 'sify.com',
+               'vsnl.com', 'vsnl.net', 'indiatimes.com', 'in.com', 'mail.ru', 'web.de', 'gmx.de', 'zoho.com', 'zoho.in',
+               'duck.com', 'hushmail.com', 'inbox.com', 'qq.com', '163.com')
 REFUSED_TYPES = ('apk', 'bat', 'cmd', 'com', 'dll', 'exe', 'hta', 'jar', 'js', 'lnk', 'msi', 'ps1', 'scr', 'sh', 'vbs')
 TEXT_SETTINGS = (
     {'key': 'maker_roles', 'label': 'Roles that may make links (one a line)', 'default': '\n'.join(MAKER_ROLES),

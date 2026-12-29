@@ -22,7 +22,7 @@ from pathlib import Path
 SITE, PORT = 'new.localhost', 8003
 SENDER, COLLEAGUE = 'mail.sender@example.com', 'mail.colleague@example.com'
 ANNA, BEN = 'anna@customer.example', 'ben@supplier.example'
-DRIVE, KEY = Path('/tmp/trial-drive'), '/tmp/trial-mail-key'
+DRIVE, KEY, BROKEN = Path('/tmp/trial-drive'), '/tmp/trial-mail-key', Path('/tmp/trial-broken')
 CALL = '/api/method/erpnext_drive_integrations.file_links.'
 
 
@@ -53,6 +53,13 @@ def serve():
     incoming.scan = lambda path, *a, **k: (incoming.CLEAN, '')
     service.feature_on = lambda: True
     mail_calls.config = lambda: {'signature_key_file': KEY, 'networks': ['127.0.0.0/8', '::1/128']}
+    plain = service.settings
+
+    def settings():
+        if BROKEN.exists():
+            raise RuntimeError('something broke at ' + BROKEN.read_text())      # an error nobody expects, whose text says too much
+        return plain()
+    service.settings = settings
     from frappe.utils import bench_helper
     sys.argv = ['bench', 'frappe', '--site', SITE, 'serve', '--port', str(PORT), '--noreload']
     bench_helper.main()
@@ -100,11 +107,11 @@ class Mail:
     def __init__(self, http):
         self.http, self.web = http, f'http://127.0.0.1:{PORT}'
 
-    def ask(self, how, call, tries=8, **more):
+    def ask(self, how, call, tries=8, extra=None, **more):
         """A call as an app makes it: told that another one with it still runs, it repeats."""
         import requests
         for _ in range(tries):
-            answer = requests.request(how, self.web + CALL + call, headers={'Host': SITE}, cookies=self.http.cookies.get_dict(), timeout=120, **more)
+            answer = requests.request(how, self.web + CALL + call, headers=dict({'Host': SITE}, **(extra or {})), cookies=self.http.cookies.get_dict(), timeout=120, **more)
             if answer.status_code != 409 or 'in_progress' not in answer.text:
                 break
             time.sleep(0.3)
@@ -174,7 +181,7 @@ def turn(check, mail, state, name):
 
     reference = {'reference': found['reference']}
     fine('the app says "sent" while it asks and the mail server asks again', together(
-        [lambda: mail.post('outcome', result='sent', **reference)] * 3 + [lambda: mail.ask('GET', 'mail_files.sending', params=reference)] * 3
+        [lambda: mail.post('outcome', result='sent', **reference)] * 3 + [lambda: mail.post('sending', **reference)] * 3
         + [lambda each=each: mail.lines(found, each, message) for each in people]))
     row = next(s for s in state()['sendings'] if s['message_id'] == message)
     check(f'{name}: it is ended as sent', (row['state'], row['outcome']) == (mails.ENDED, 'sent'), row)
@@ -191,6 +198,49 @@ def turn(check, mail, state, name):
     check(f'{name}: no link of it is open', len(mine) == 3 and not left, left)
     late = [mail.lines(found, each, message)[1] for each in people]
     check(f'{name}: and the mail server gets none any more', all(a.get('code') == 'reference_ended' for a in late), [a.get('code') for a in late])
+
+
+ROWS = '''
+import json, frappe
+frappe.init(site=%(site)r); frappe.connect()
+from frappe.deferred_insert import save_to_db
+save_to_db()
+print("LOOK" + json.dumps([[r.name, r.method, r.error, r.metadata] for r in frappe.get_all("Error Log", fields=["name", "method", "error", "metadata"], limit=0)], default=str))
+'''
+
+
+def quiet(check, mail, rows):
+    """Every call fails by an error nobody expects: what Frappe keeps of it has no secret, address or name of a file."""
+    word = {key: secrets.token_urlsafe(32) for key in ('token', 'browser', 'reference', 'inside', 'broken')}
+    word.update(code='code' + secrets.token_hex(9), name=f'{secrets.token_hex(9)}.pdf', to=f'{secrets.token_hex(9)}@customer.example',
+                referrer=secrets.token_urlsafe(32))
+    before = {row[0] for row in rows()}
+    BROKEN.write_text(word['broken'])
+    try:
+        link = f"http://127.0.0.1:{PORT}/received-file?id={word['referrer']}"
+        calls = {
+            'public.look': {'token': word['token'], 'browser': word['browser']},
+            'public.send_code': {'token': word['token'], 'browser': word['browser'], 'address': word['to']},
+            'public.download': {'token': word['token'], 'browser': word['browser'], 'code': word['code']},
+            'mail_files.start': {'name': word['name'], 'size': 5, 'request_id': secrets.token_hex(16)},
+            'mail_files.prepare': {'files': ['x'], 'from': SENDER, 'to': [word['to']], 'bcc': [word['to']], 'message_id': f"{word['code']}@example.com",
+                                   'inside_links': ['/received-file?id=' + word['inside']], 'request_id': secrets.token_hex(16)},
+            'mail_files.sending': {'reference': word['reference']},
+            'mail_files.outcome': {'reference': word['reference'], 'result': 'partly', 'missing': [word['to']]},
+            'own_people.received': {'id': word['inside']},
+            'own_people.open_sent': {'token': word['token']}}
+        answers = {call: mail.ask('POST', call, json=values, extra={'Referer': link})[0] for call, values in calls.items()}
+    finally:
+        BROKEN.unlink()
+    check('files in a mail: the calls that broke answered so', set(answers.values()) == {500}, answers)
+    new = [row for row in rows() if row[0] not in before]
+    check('files in a mail: each of them is in the Error Log, once', sorted(row[1] for row in new) == sorted(
+        f"File links: {call} failed" for call in calls), [row[1] for row in new])
+    kept = json.dumps(new)
+    check('files in a mail: with nothing of what it was about', not [key for key, value in word.items() if value in kept],
+          [key for key, value in word.items() if value in kept])
+    check('files in a mail: but with the kind of error and its place', all('RuntimeError' in row[2] and 'mail_links.py' in row[2] for row in new),
+          [row[2][:200] for row in new[:2]])
 
 
 def tried(check, in_the_site):
@@ -221,12 +271,13 @@ def tried(check, in_the_site):
                 root.execute(f'set global innodb_snapshot_isolation={way}')
                 for again in (1, 2, 3):
                     turn(check, Mail(http), lambda: in_the_site(STATE % fill), f'files in a mail, snapshot isolation {way}, {again}')
+            errors = [row for row in in_the_site(STATE % fill)['errors'] if row[0] not in known]
+            check('files in a mail: no error was written', not errors, errors[:4])
+            quiet(check, Mail(http), lambda: in_the_site(ROWS % fill))
         finally:
             root.execute('set global innodb_snapshot_isolation=ON')
             server.terminate()
             server.wait(30)
-    errors = [row for row in in_the_site(STATE % fill)['errors'] if row[0] not in known]
-    check('files in a mail: no error was written', not errors, errors[:4])
 
 
 if __name__ == '__main__' and sys.argv[1:] == ['serve']:
