@@ -434,8 +434,8 @@ AI-assisted by Claude Code.
 
 ## 7. Files in a mail: the calls for the webmail, the phone app and the mail server (owner, 29 December 2026)
 
-**State:** the calls of the business system and of the mail server's filter are built and pass their tests; on no site yet. The webmail and
-the phone app do not use them yet. Names and answers below are the contract; a change is made here first.
+**State:** the calls of the business system and of the mail server's filter are built and pass their tests; on no site yet. The webmail
+uses them (below); the phone app does not yet. Names and answers below are the contract; a change is made here first.
 
 **The rule.** Every attached file goes out as a link, whatever its size (owner, 4 December 2026), from every client.
 Each outside recipient has a link of their own; our own people share one that opens after sign-in. The sender attaches
@@ -563,6 +563,22 @@ them apart: `Server rejected DATA: 451 ...` (for now) or `554 ...` (for good), e
 **While the business system does not answer** the filter refuses the hand-over for now (451). The mail server takes a
 mail into its queue only after the filter, so nothing waits there: the app learns it at once and the mail stays in
 Drafts. Mails without files are not affected.
+
+**A draft and the stored sent mail keep the list of files** in the header `X-Cloud-Draft-Files`, so the webmail and the phone app show the same
+draft: one word for each file, words divided by a space, each word base64url (without `=`) of the UTF-8 JSON list
+`[id, name, type, size]`. `id` is `cloud-file:<file>` for a stored file and `cloud-inside:<43 characters>` for one that came by mail. An app
+trusts it only on a mail without a `Received` line (its own drafts and sent mails), and shows each word it cannot read as nothing. The filter
+takes the header out of every mail that leaves.
+
+**The webmail**
+- It cannot reach the business system, so it asks the Desk that frames it (`public/mail_files/desk.js`): only these calls, only from Mail's
+  own frame, only to Mail's address. Opened outside the Desk, or while `mail_put_links` is off, it attaches files as before.
+- A file chosen on the computer is stored piece by piece while the person writes. One chosen in Drive ("Files") is only named when it lies in a
+  project's space; from a person's own space the file itself is sent. An older Files page or an older webmail works as before.
+- Files that came with a forwarded mail as real attachments are stored as links at Send. A picture in the text above `mail_picture_max_kb` is made smaller.
+- Undo and "Send later": all hand-overs of the mail are cancelled, oldest first. A new time for a mail that waits is a new sending with links of its own.
+- A mail that was on its way when the webmail closed is finished 20 seconds after the next start, or later in the same window (every 10 minutes), when it is
+  older than 15 minutes: another computer of the same person may be sending it at this moment.
 
 ### For the apps (signed in)
 

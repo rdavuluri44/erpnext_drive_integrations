@@ -22,8 +22,8 @@ from erpnext_drive_integrations.file_links import (kept_files, mail_calls, mail_
 def lines():
     """{ok: true, replace: {text: {find, put}, html: {find, put}}, swap: [{find, put}]} or {ok: false, code, retry}. Codes:
     not_available, reference_unknown, recipients_differ, reference_ended, full_copy_refused, busy. For a full copy: {ok: true}."""
-    # The hand-overs of one mail are asked for at the same moment.
-    return mail_calls.answer(lambda question: service.again(lambda: _lines(question)))
+    # The hand-overs of one mail may be asked for at the same moment, and every question notes that it was asked.
+    return mail_calls.answer(lambda question: service.again(lambda: _lines(question), times=5))
 
 
 def _no(code):
@@ -42,7 +42,10 @@ def _lines(question):
     name = token and frappe.db.get_value(mails.SENDING, {'token_digest': mail_sending.digest_of(token)}, 'name')
     if not name:
         return _no('reference_unknown')
-    doc = frappe.get_doc(mails.SENDING, name, for_update=True)      # two questions for one mail come one after the other
+    # Two questions for one mail come one after the other. Nothing is written yet, and what was read must not be older than the lock: the
+    # database refuses to lock a row that changed since.
+    frappe.db.rollback()
+    doc = frappe.get_doc(mails.SENDING, name, for_update=True)
     if (str(question.get('from') or '').strip().lower() != doc.from_address
             or str(question.get('message_id') or '').strip().strip('<>') != doc.message_id
             or not _may_send(doc, question.get('sender'))):

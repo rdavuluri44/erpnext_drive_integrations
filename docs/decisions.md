@@ -16,9 +16,13 @@ discussion that led to a decision is not repeated here.
   not name everybody, and "Reply all" breaks); the client puts the links in (the sender would see them, and every client would need the rule).
 - **Not as before:** every one of our own people may send files by mail, not only the maker roles. A role here would stop people from writing mails. One setting (`mail_files_for_everybody`) turns it back to the maker roles.
 - **Limits:** a mail signed or encrypted by the app cannot carry files. Whoever quotes a mail quotes its link.
-- **State:** the business system's calls are built and tested without a site; the webmail and the phone app do not use them yet.
-- **Where:** guide `docs/guides/files-and-links.md`, section 7; `erpnext_drive_integrations/file_links/` (`mail_files.py`, `mail_sending.py`,
-  `mail_sending_rules.py`, `mail_server.py`); filter `integrations/mail/filter/`; SOP `docs/sop/file-links.md`; tests `tests/test_mail_sending.py`.
+- **The webmail** keeps upstream's mail client as it is and wraps a few of its methods, so upstream's updates reach us; a copy of that file (14,000 lines) would
+  have to be merged at every upgrade. A missing method stops it at the start: a file must not leave as an attachment unseen.
+- **State:** the business system's calls and the webmail are built and tested without a site; the phone app does not use them yet.
+- **Where:** guide `docs/guides/files-and-links.md`, section 7; webmail `integrations/mail/overlay/lib/cloud-mail-files.ts` and `cloud-mail-client.ts`, Desk
+  `public/mail_files/desk.js`, register WEBMAIL-1 and DRIVE-2; `erpnext_drive_integrations/file_links/` (`mail_files.py`, `mail_sending.py`,
+  `mail_sending_rules.py`, `mail_server.py`); filter `integrations/mail/filter/`; SOP `docs/sop/file-links.md`; tests `tests/test_mail_sending.py`,
+  `tests/test_webmail_mail_files.py`, `tests/test_desk_mail_files.py`, `.github/workflows/webmail.yml`.
 
 ### The version that was sent stays available, without a second copy (owner, 4 and 29 December 2026, P182)
 

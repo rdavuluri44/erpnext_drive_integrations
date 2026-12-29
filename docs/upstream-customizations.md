@@ -3058,8 +3058,10 @@ re-checked on the test site from main before that release, and again for the fin
   before the script runs, so the picker never armed. The script also takes the code from the window's name, which
   Mail sets to `office-file-picker-<code>`; a name never restarts the 10-minute limit, and a pick clears it.
   **Re-check** on upgrade whether the address keeps the code through sign-in; if so, the fallback can go.
+- **Names the place first (P182, 29 December 2026):** Mail is told space and path; only when it asks for it does the file itself go over. A Mail that does not
+  answer within 1.5 seconds gets the file as before. Relies on `/spaces/<id>/` in `resource.webDavPath`; any other path sends the file (**silent**, one more copy).
 - **Upgrade:** **re-check** attaching a Drive file in webmail. Loud (error in the picker).
-- **Tests:** `tests/test_mail_picker.py` (the script in Node with stand-ins for the browser; skipped without Node).
+- **Tests:** `tests/test_desk_mail_files.py` (the place), `tests/test_mail_picker.py` (the script in Node with stand-ins for the browser; skipped without Node).
 
 ### DRIVE-3 Our copies of oCIS configuration files
 
@@ -3984,7 +3986,13 @@ Made against: commit `c843a4a` (1.22.1, re-applied 2 December 2026, P163), `inte
   every file we replace, `tools/prepare_mail.py` stops when the clone differs, and
   the tests fail when the commit changes without it. Checked against a clone of the
   pinned commit on 26 November 2026.
-- **Tests:** `tests/test_webmail_overlay_base.py`; constants in
+- **Files go out as links (P182, owner, 4 and 29 December 2026; made against 1.22.1):** `lib/cloud-mail-client.ts` wraps methods of upstream's
+  `JMAPClient` (its list `METHODS`), imported by the auth store; the composer stores files through it and shows files behind forwarded links; the
+  layout holds `components/cloud-mail-files.tsx`, which finishes a mail that was on its way when the webmail closed. Relies on the places of the arguments
+  of `createDraft` (files 9th) and `sendEmail` (HTML 10th, files 11th), on `sendEmail` handing over with `submissionRequest`, and on what it reads from
+  the answer. **Upgrade: re-apply; re-check** with `.github/workflows/webmail.yml` (types of the whole webmail with our files, and our wrapper around
+  the real client): **loud** there; a missing method also stops the webmail itself.
+- **Tests:** `tests/test_webmail_mail_files.py`, `tests/test_webmail_overlay_base.py`; constants in
   `tests/test_logout_and_signin.py`, `tests/test_rebuild_templates.py`.
 - **Sign-out on the Desk (P53):** our added `components/cloud-session-guard.tsx` hides every
   control whose label is "Sign out", "Sign out of ..." or "Logout" inside the portal (account

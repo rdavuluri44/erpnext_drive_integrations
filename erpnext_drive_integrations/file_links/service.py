@@ -73,16 +73,16 @@ def refuse(message, code, exc=None):
     crash.refuse(message, code, exc)
 
 
-def again(call):
+def again(call, times=2):
     """Runs a call that may be repeated. Another call changed a row after this one began to read: the database refuses this one and
-    nothing of it stands, so it runs once more on what is there now. Refused again, the caller is told to repeat (`in_progress`)."""
+    nothing of it stands, so it runs again on what is there now. Refused every time, the caller is told to repeat (`in_progress`)."""
     from erpnext_drive_integrations.custom_hr import request_log
-    for last in (False, True):
+    for left in reversed(range(times)):
         try:
             return call()
         except request_log._busy():
             frappe.db.rollback()
-            if last:
+            if not left:
                 request_log.in_progress()
 
 
