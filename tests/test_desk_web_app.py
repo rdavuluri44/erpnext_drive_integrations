@@ -258,7 +258,7 @@ class TheHelper(unittest.TestCase):
 
     def test_only_the_agreed_calls(self):
         calls = set(re.findall(r"'(/web/[a-z-]+)", BLOCK))
-        self.assertEqual(calls, {'/web/status', '/web/show', '/web/hide', '/web/handover', '/web/downloads',
+        self.assertEqual(calls, {'/web/status', '/web/show', '/web/hide', '/web/top', '/web/handover', '/web/downloads',
                                  '/web/delete-unsaved', '/web/end'})
         self.assertIn("'/web/downloads/'+encodeURIComponent(f.id)+'/saved'", BLOCK)
         self.assertIn("helper('/web/handover?name='+encodeURIComponent(name),{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:d.buffer})", BLOCK)

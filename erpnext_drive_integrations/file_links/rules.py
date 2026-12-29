@@ -52,6 +52,10 @@ PAGE = 30                 # links or record rows answered at a time
 # max_file_mb: the largest file a link hands over; the file passes through the business system's server.
 # fetches_per_person_hour: files a signed-in person opens through the business system (a project's Drive space in
 #   the app, whole or in parts, a file sent in chat); 120 lets a person page through a folder of photos, and stops a scraper.
+# previews_per_person_hour: small pictures of files sent in chat; counted apart from the files a person opens, because a
+#   room full of photos asks for one each while the person only reads.
+# chat_link_days: how long a file sent in chat opens there: 30 days, as every link (4 December 2026). 0: no end, also for the
+#   files sent before, for as long as it is 0 (`service.life`).
 # chat_files_per_person_day: files one person sends into chat rooms in a day (chosen from Drive or uploaded).
 # chat_upload_mb: the largest file uploaded into chat through the business system. 25 MB is what Frappe accepts in
 #   one request unless the site's own `max_file_size` is raised, and holds a 60-second 720p clip (P106).
@@ -87,6 +91,10 @@ SETTINGS = (
      'high': 2000},
     {'key': 'fetches_per_person_hour', 'label': 'Files one signed-in person opens through the business system in '
                                                 'an hour', 'default': 120, 'low': 10, 'high': 2000},
+    {'key': 'previews_per_person_hour', 'label': 'Small pictures of chat files one person is shown in an hour',
+     'default': 600, 'low': 10, 'high': 10000},
+    {'key': 'chat_link_days', 'label': 'Days a file sent in chat opens there (0: no end)', 'default': 30, 'low': 0,
+     'high': 3650, 'empty_is_default': True},
     {'key': 'chat_files_per_person_day', 'label': 'Files one person sends into chat in a day', 'default': 200,
      'low': 1, 'high': 5000},
     {'key': 'chat_upload_mb', 'label': 'Largest file uploaded into chat through the business system, in MB',

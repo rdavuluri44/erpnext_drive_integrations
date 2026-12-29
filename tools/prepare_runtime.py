@@ -207,6 +207,8 @@ def check_scanner_settings(values):
                          'is true (P273: Drive\'s virus scan fetches uploads there)')
     if str(values.get('CI_CHAT_CONFIGURE_VIRUS_SCAN','on')).lower() not in ('on','off'):
         raise ValueError('CI_CHAT_CONFIGURE_VIRUS_SCAN must be on or off')
+    if str(values.get('CI_CHAT_CONFIGURE_DIRECT_FILES','on')).lower() not in ('on','off'):
+        raise ValueError('CI_CHAT_CONFIGURE_DIRECT_FILES must be on or off')
 
 
 # Settings of the call relay, which is gone (P140; owner, 25 December 2026: calls only over the private network).

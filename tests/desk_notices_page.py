@@ -42,7 +42,8 @@ window.go=()=>{const s=frappe.router.path_on_screen().split('/').slice(2).map(de
 window.visit=p=>{history.pushState(null,'',p);go();};addEventListener('popstate',go);go();</script>"""
 ENDED = 'The help has ended. Your screen is no longer shown.'
 # The thin client's Web helper: a stand-in in the page.
-THIN_WEB = """window.thinclientWebToken='t';window.WEBNOW={show:404,shown:false};{const was=window.fetch;window.fetch=(u,o)=>{u=String(u);if(!u.includes(':8768'))return was(u,o);if(o&&o.body||u.endsWith('/web/hide'))(WEBNOW.said??=[]).push(u.split('/').pop());
+THIN_WEB = """window.thinclientWebToken='t';window.WEBNOW={show:404,shown:false};{const was=window.fetch;window.fetch=(u,o)=>{u=String(u);if(!u.includes(':8768'))return was(u,o);if(u.endsWith('/web/top')){(WEBNOW.tops??=[]).push(JSON.parse(o.body).top);const s=WEBNOW.top??200;return s?Promise.resolve(new Response(s===200?'{"ok":true}':'{"error":"unknown"}',{status:s})):Promise.reject(new TypeError('Failed to fetch'));}
+if(o&&o.body||u.endsWith('/web/hide'))(WEBNOW.said??=[]).push(u.split('/').pop());
 const say=(status,x)=>Promise.resolve(new Response(JSON.stringify(x),{status,headers:{'Content-Type':'application/json'}}));if(u.endsWith('/web/show')){WEBNOW.site=JSON.parse(o.body).site;if(WEBNOW.show===200)WEBNOW.shown=true;return say(WEBNOW.show,WEBNOW.show===200?{ok:true}:{error:'unknown-site'});}
 if(u.endsWith('/web/status'))return say(200,{available:true,open:WEBNOW.open??WEBNOW.shown,shown:WEBNOW.shown,switched:WEBNOW.switched,sites:[],unsaved:[]});return say(200,u.includes('/downloads')?[]:{ok:true});};}"""
 VIEWER = """export async function open(url,ticket,element,{onCovered,onEnded}){window.PICTURE={url,ticket,onCovered,onEnded,closed:0};element.textContent='picture';return{close(){window.PICTURE.closed++;}};}"""

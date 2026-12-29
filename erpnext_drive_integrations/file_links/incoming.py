@@ -299,10 +299,15 @@ class Run:
 
 def scan(path, host=None, port=None, timeout=SCAN_SECONDS):
     """(`clean`, ''), (`infected`, the virus's name), (`locked_archive`, the limit) or (`not_scanned`, why). Never raises for the scanner."""
+    with open(path, 'rb') as stream:
+        return scan_stream(stream, host, port, timeout)
+
+
+def scan_stream(stream, host=None, port=None, timeout=SCAN_SECONDS):
+    """The same for an open file, read from where it stands to its end."""
     reply = b''
     try:
-        with socket.create_connection((host or SCANNER_HOST, port or SCANNER_PORT), timeout=timeout) as conn, \
-                open(path, 'rb') as stream:
+        with socket.create_connection((host or SCANNER_HOST, port or SCANNER_PORT), timeout=timeout) as conn:
             try:
                 conn.sendall(b'zINSTREAM\0')
                 while True:
