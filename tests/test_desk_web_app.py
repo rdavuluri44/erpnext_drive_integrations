@@ -258,7 +258,7 @@ class TheHelper(unittest.TestCase):
 
     def test_only_the_agreed_calls(self):
         calls = set(re.findall(r"'(/web/[a-z-]+)", BLOCK))
-        self.assertEqual(calls, {'/web/status', '/web/show', '/web/hide', '/web/handover', '/web/downloads',
+        self.assertEqual(calls, {'/web/status', '/web/show', '/web/hide', '/web/top', '/web/handover', '/web/downloads',
                                  '/web/delete-unsaved', '/web/end'})
         self.assertIn("'/web/downloads/'+encodeURIComponent(f.id)+'/saved'", BLOCK)
         self.assertIn("helper('/web/handover?name='+encodeURIComponent(name),{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:d.buffer})", BLOCK)
@@ -472,7 +472,7 @@ const addEventListener=(t,f)=>{(listeners[t]=listeners[t]||[]).push(f);};
 const document={hidden:false,addEventListener(){}};
 const setTimeout=(f,ms)=>{timers.push([f,ms]);return timers.length;};const clearTimeout=()=>{};
 const look=async()=>{looks.push(window.thinclientWebToken||null);return !!window.thinclientWebToken;};
-const sweep=async()=>{};const manifest=new Map();const frameFor=()=>{};const EVERY=4000;
+const sweep=async()=>{};const manifest=new Map();const frameFor=()=>{};const mayLoad=async()=>true;const EVERY=4000;
 const settle=async()=>{for(let i=0;i<20;i++)await null;};
 """
 

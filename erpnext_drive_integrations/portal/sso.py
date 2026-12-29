@@ -214,7 +214,7 @@ def callback(code, state):
     way = browser_block.way(claims, app)
     outside_signin.check(email, claims, way)
     # An outside reader's browser starts at the name the next time.
-    if outside_signin.claimed(claims):
+    if outside_signin.claimed(claims) and claims[outside_signin.MARK]["place"] == "laptop":       # on a computer of ours nothing of them stays, not even this
         cookie(BY_NAME_COOKIE, "1", max_age=90 * 86400)
     elif frappe.request.cookies.get(BY_NAME_COOKIE):
         cookie(BY_NAME_COOKIE, "", max_age=0)
@@ -237,7 +237,7 @@ def callback(code, state):
             elif old and (old["revoked"] or old["user"] != email):
                 redirect(FINISH)
     ensure_app_user(email, info, claims)
-    if outside_signin.claimed(claims):      # P415: only the one browser of their laptop; nobody is signed in before it has signed
+    if outside_signin.claimed(claims):      # P415: only the one browser of their laptop, or a proven computer of ours; nobody is signed in before it has signed
         from erpnext_drive_integrations.outside_access import browser_key
         browser_key.hold(email, info, claims, way)
     # P198: in an ordinary browser nobody is let in, when that is switched on.
@@ -1051,6 +1051,9 @@ def before_request():
     if path == "/signed-out":
         if frappe.session.user != "Guest":
             redirect(FINISH)
+        # A session the server ended comes here without /finish_logout: what this browser kept for the person goes here too. The
+        # thin client's mark is also a cookie, which stays (www/place_holder.html).
+        frappe.flags.cloud_logout_cleanup = True
         if not framed and signed_out_elsewhere():
             redirect(signin_page())
         if not framed:
@@ -1250,7 +1253,7 @@ def after_request(response, request):
         response.headers["Clear-Site-Data"] = '"cache"' if own else '"cache", "storage"'
     if enabled() and response.content_type and "text/html" in response.content_type and not response.direct_passthrough:
         html = response.get_data(as_text=True)
-        script = '<script defer src="/assets/erpnext_drive_integrations/session.js?v=20261228-calm"></script>'
+        script = '<script defer src="/assets/erpnext_drive_integrations/session.js?v=20261229-reload"></script>'
         if "</head>" in html and "/assets/erpnext_drive_integrations/session.js" not in html:
             html = html.replace("</head>", script + "</head>", 1)
         # P172: the sign-in page of a computer signed out by a newer sign-in elsewhere shows the agreed line.
@@ -1258,6 +1261,8 @@ def after_request(response, request):
             html = show_elsewhere_line(html)
         if html != response.get_data(as_text=True):
             response.set_data(html)
+    if request.path.rstrip("/") == "/mail-signed-in":      # the Desk's silent question comes back here: nobody else frames it
+        response.headers["Content-Security-Policy"] = "frame-ancestors 'self'"
     if enabled() and not request.path.startswith("/assets/"):
         response.headers["Cache-Control"] = "no-store, private"
         response.headers["Pragma"] = "no-cache"

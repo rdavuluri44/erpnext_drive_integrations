@@ -406,6 +406,335 @@ app records its own speed and sends it once a day (the owner and the MD, 22 Dece
 | Phone App Settings (admin) | `date_format` | `dd-MMM-yy` | `dd-MMM-yy`, `d MMM yyyy`, `dd-MM-yyyy`, `dd/MM/yyyy`, `yyyy-MM-dd` |
 | The app (`core` `AppSettings`), until `bootstrap.settings` (P141) | lock minutes away, misses, hours offline | 3, 5, 12 | 1 to 30, 3 to 10, 1 to 24 |
 
+### Every setting (P376)
+
+Default and range as the code applies them; "(owner)": only the owner changes it. `tests/test_phone_app_guide.py` stops a pull request
+when a row is missing or differs from the code. What a setting does: its label on the settings page, and the rules above.
+
+<!-- settings:start -->
+| Setting | Page | Default | Range |
+|:--|:--|:--|:--|
+| `retention_days` | App Crash Settings | 30 | 7 to 180 |
+| `max_report_kb` | App Crash Settings | 64 | 8 to 256 |
+| `reports_per_person_hour` | App Crash Settings | 20 | 1 to 120 |
+| `rising_per_hour` | App Crash Settings | 20 | 5 to 1000 |
+| `new_kind_alerts_per_hour` | App Crash Settings | 5 | 1 to 50 |
+| `match_line` | Field Face Settings (owner) | 0.45 | 0.38 to 0.7 |
+| `match_margin` | Field Face Settings (owner) | 0.05 | 0.02 to 0.2 |
+| `resembles_floor` | Field Face Settings (owner) | 0.3 | 0.2 to 0.4 |
+| `reregistration_attempts` | Field Face Settings | 3 | 2 to 10 |
+| `reregistration_days` | Field Face Settings | 7 | 1 to 30 |
+| `reregistration_min_hours` | Field Face Settings | 1 | 0 to 48 |
+| `attempt_window_minutes` | Field Face Settings | 10 | 1 to 120 |
+| `picks_before_block` | Field Face Settings | 5 | 1 to 20 |
+| `failed_checks_mark_by_hand` | Field Face Settings | 5 | 1 to 5 |
+| `hand_marks_before_reregistration` | Field Face Settings | 3 | 3 to 5 |
+| `face_count_window_days` | Field Face Settings (owner) | 7 | 7 to 30 |
+| `hand_mark_review_percent` | Field Face Settings | 10 | 5 to 15 |
+| `days_without_sync_stop` | Field Face Settings (owner) | 2 | 1 to 3 |
+| `days_without_contact_wipe` | Field Face Settings (owner) | 7 | 1 to 30 |
+| `attestation_list_max_days` | Field Face Settings (owner) | 3 | 1 to 14 |
+| `adaptive_templates` | Field Face Settings (owner) | 3 | 0 to 10 |
+| `identify_per_hour` | Field Face Settings | 120 | 10 to 600 |
+| `capture_per_hour` | Field Face Settings | 120 | 10 to 600 |
+| `enrol_per_hour` | Field Face Settings | 40 | 5 to 200 |
+| `queue_photo_per_hour` | Field Face Settings | 120 | 10 to 600 |
+| `request_keep_days` | Field Face Settings | 90 | 90 to 365 |
+| `recheck_tries` | Field Face Settings | 3 | 1 to 5 |
+| `recheck_stale_minutes` | Field Face Settings | 5 | 2 to 30 |
+| `report_close_margin` | Field Face Settings (owner) | 0.05 | 0.01 to 0.2 |
+| `max_sign_in_days` | Native Sign-in Settings | 30 | 1 to 90 |
+| `trace_keep_days` | Native Sign-in Settings | 14 | 1 to 30 |
+| `mail_read_every_seconds` | Notification Service Settings | 30 | 10 to 600 |
+| `mail_sound_every_seconds` | Notification Service Settings | 60 | 0 to 900 |
+| `mail_max_age_seconds` | Notification Service Settings | 360 | 60 to 3600 |
+| `mail_owners_seconds` | Notification Service Settings | 600 | 60 to 3600 |
+| `mail_group_max_members` | Notification Service Settings | 50 | 2 to 500 |
+| `reminder_hours` | Notification Service Settings | 4 | 1 to 24 |
+| `notice_mail_after_hours` | Notification Service Settings | 4 | 1 to 48 |
+| `notice_mail_within_days` | Notification Service Settings | 2 | 1 to 14 |
+| `keep_days` | Notification Service Settings | 90 | 30 to 3650 |
+| `modules` | Phone App Settings | cockpit, tasks, inbox, chat, mail, hr | cockpit, tasks, inbox, chat, mail, hr, drive |
+| `lock_away_minutes` | Phone App Settings (owner) | 3 | 1 to 30 |
+| `lock_misses` | Phone App Settings (owner) | 5 | 3 to 10 |
+| `offline_lock_hours` | Phone App Settings (owner) | 12 | 1 to 24 |
+| `remind_hours` | Phone App Settings | 2 | 1 to 24 |
+| `language` | Phone App Settings | en | en |
+| `attendance_unapproved_shown_as` | Phone App Settings | waiting | waiting, present |
+| `own_request_fingerprint` | Phone App Settings | no | yes or no |
+| `leave_apply` | Phone App Settings | yes | yes or no |
+| `payslips` | Phone App Settings | yes | yes or no |
+| `tasks_small_step_fingerprint` | Phone App Settings | no | yes or no |
+| `tasks_count` | Phone App Settings | overdue, today, to_confirm | overdue, today, to_confirm |
+| `tasks_soon_days` | Phone App Settings | 7 | 1 to 30 |
+| `chat_one_to_one` | Phone App Settings | no | yes or no |
+| `chat_announcement_posters` | Phone App Settings | HR User | roles that exist |
+| `chat_pin_announcements` | Phone App Settings | yes | yes or no |
+| `chat_pinned_rooms` | Phone App Settings | none | room addresses |
+| `chat_own_site_first` | Phone App Settings | yes | yes or no |
+| `chat_archive_hours` | Phone App Settings | 72 | 1 to 720 |
+| `chat_keep_days` | Phone App Settings | 7 | 1 to 30 |
+| `chat_make_task` | Phone App Settings | managers | nobody, managers |
+| `chat_calls_outside` | Phone App Settings | no | yes or no |
+| `mail_save_attachments` | Phone App Settings | no | yes or no |
+| `mail_company_domains` | Phone App Settings | none | domain names |
+| `auto_check_out_hours` | Phone App Settings | 12 | 1 to 24 |
+| `location_max_age_minutes` | Phone App Settings | 5 | 1 to 30 |
+| `late_save_max_days` | Phone App Settings | 7 | 1 to 30 |
+| `face_approve_on_phone` | Phone App Settings | no | yes or no |
+| `exception_record_day_on_phone` | Phone App Settings (owner) | no | yes or no |
+| `leave_allocation_second_approver_days` | Phone App Settings (owner) | 0 | 0 to 366 |
+| `hr_link_trusted_users` | Phone App Settings (owner) | none | user accounts |
+| `hr_link_stamp_since` | Phone App Settings (owner) | none | a date and time, YYYY-MM-DD HH:MM:SS |
+| `hr_attendance_on_phone` | Phone App Settings (owner) | no | yes or no |
+| `fence_times` | Phone App Settings (owner) | no | yes or no |
+| `fence_shift_margin_minutes` | Phone App Settings | 30 | 0 to 180 |
+| `fence_keep_days` | Phone App Settings | 45 | 1 to 90 |
+| `own_face_hint` | Phone App Settings (owner) | no | yes or no |
+| `send_wake_after_minutes` | Phone App Settings | 30 | 15 to 240 |
+| `photo_max_side_px` | Phone App Settings (owner) | 1280 | 640 to 1920 |
+| `key_unused_days` | Phone App Settings (owner) | 7 | 1 to 90 |
+| `trace_visible_to` | Phone App Settings | admin | admin, all |
+| `date_format` | Phone App Settings | dd-MMM-yy | dd-MMM-yy, d MMM yyyy, dd-MM-yyyy, dd/MM/yyyy, yyyy-MM-dd |
+| `time_format` | Phone App Settings | 24h | 24h, 12h |
+| `latest_app_version` | Phone App Settings | none | up to 40 letters, digits, . + - |
+| `latest_app_sha256` | Phone App Settings (owner) | none | 64 hexadecimal characters |
+| `app_download_per_hour` | Phone App Settings | 300 | 30 to 3000 |
+| `check_in_grace_minutes` | Phone App Settings | 60 | 15 to 240 |
+| `presence_day_start_hour` | Phone App Settings | 9 | 0 to 23 |
+| `check_in_cue_seconds` | Phone App Settings (owner) | 30 | 10 to 120 |
+| `check_in_offline_allowed` | Phone App Settings (owner) | yes | yes or no |
+| `same_network_rule` | Phone App Settings | no | yes or no |
+| `same_network_check_minutes` | Phone App Settings | 15 | 15 to 30 |
+| `second_device_idle_minutes` | Phone App Settings (owner) | 30 | 15 to 60 |
+| `second_device_max_hours` | Phone App Settings (owner) | 4 | 1 to 4 |
+| `phone_request_keep_hours` | Phone App Settings | 24 | 1 to 72 |
+| `apple_pay_limit` | Phone App Settings | 25000 | 0 to 1000000 |
+| `apple_signin_approvals` | Phone App Settings (owner) | yes | yes or no |
+| `decision_signature` | Phone App Settings (owner) | yes | yes or no |
+| `decision_signature_seconds` | Phone App Settings (owner) | 120 | 30 to 600 |
+| `decision_resend_hours` | Phone App Settings (owner) | 24 | 1 to 72 |
+| `decision_resend_hours_attendance` | Phone App Settings (owner) | 24 | 0 to 24 |
+| `decision_resend_hours_team_marks` | Phone App Settings (owner) | 24 | 0 to 24 |
+| `decision_resend_hours_leave` | Phone App Settings (owner) | 24 | 0 to 24 |
+| `decision_resend_hours_tasks` | Phone App Settings (owner) | 24 | 0 to 24 |
+| `decision_resend_hours_machinery_hours` | Phone App Settings (owner) | 24 | 0 to 24 |
+| `decision_resend_hours_petty_cash` | Phone App Settings (owner) | 4 | 0 to 24 |
+| `decision_resend_hours_purchases` | Phone App Settings (owner) | 4 | 0 to 24 |
+| `decision_resend_hours_expenses` | Phone App Settings (owner) | 4 | 0 to 24 |
+| `decision_resend_hours_store_issues` | Phone App Settings (owner) | 4 | 0 to 24 |
+| `decision_resend_hours_payments` | Phone App Settings (owner) | 0 | 0 to 4 |
+| `pay_resend_after_rollback` | Phone App Settings (owner) | no | yes or no |
+| `decision_web_view_unsigned` | Phone App Settings (owner) | no | yes or no |
+| `send_key_idle_days` | Phone App Settings (owner) | 3 | 1 to 30 |
+| `late_signature_kinds` | Phone App Settings (owner) | correction, check_out, tasks | correction, check_out, tasks |
+| `thinclient_waiting_minutes` | Phone App Settings | 30 | 5 to 120 |
+| `thinclient_tpm_self_approve` | Phone App Settings (owner) | yes | yes or no |
+| `thinclient_tpm_renew` | Phone App Settings (owner) | yes | yes or no |
+| `thinclient_ticket_proof` | Phone App Settings (owner) | off | off, watch, on |
+| `thinclient_key_days` | Phone App Settings (owner) | 7 | 1 to 30 |
+| `browser_signin_block` | Phone App Settings (owner) | no | yes or no |
+| `browser_apple_phone` | Phone App Settings (owner) | yes | yes or no |
+| `browser_apple_mac` | Phone App Settings (owner) | yes | yes or no |
+| `outside_days` | Phone App Settings (owner) | 30 | 1 to 90 |
+| `outside_days_most` | Phone App Settings (owner) | 90 | 1 to 90 |
+| `outside_session_hours` | Phone App Settings (owner) | 8 | 1 to 8 |
+| `outside_idle_minutes` | Phone App Settings (owner) | 15 | 5 to 60 |
+| `outside_report_rows` | Phone App Settings (owner) | 1000 | 50 to 5000 |
+| `outside_takes_per_day` | Phone App Settings (owner) | 20 | 1 to 100 |
+| `screen_copies_blocked` | Phone App Settings (owner) | yes | yes or no |
+| `phone_key_only` | Phone App Settings (owner) | no | yes or no |
+| `signin_person_check` | Phone App Settings (owner) | on | off, watch, on |
+| `areas_by_top_person` | Phone App Settings (owner) | no | yes or no |
+| `mailbox_approval` | Phone App Settings (owner) | watch | off, watch, on |
+| `mailbox_emergency_hours` | Phone App Settings (owner) | 24 | 1 to 72 |
+| `mailbox_left_days` | Phone App Settings (owner) | 90 | 14 to 365 |
+| `mailbox_opened_message` | Phone App Settings | at_once | at_once, over |
+| `mailbox_hold_days` | Phone App Settings (owner) | 14 | 1 to 90 |
+| `api_key_accounts` | Phone App Settings (owner) | none | user accounts |
+| `boundary_corner_points` | Phone App Settings | yes | yes or no |
+| `boundary_corner_offset_max_m` | Phone App Settings | 50 | 5 to 100 |
+| `boundary_corner_offset_manual_max_m` | Phone App Settings | 15 | 5 to 30 |
+| `boundary_corner_min_stood` | Phone App Settings | 3 | 3 to 20 |
+| `drawn_max_area_m2` | Phone App Settings | 200000 | 10000 to 500000000 |
+| `phone_admin_roles` | Phone App Settings (owner) | Employee, Field Supervisor, Field Attendance Approver, Field Attendance Verifier, HR User | roles that exist |
+| `face_report_roles` | Phone App Settings (owner) | HR Manager | HR Manager |
+| `signout_on_unauthorized_client` | Phone App Settings | no | yes or no |
+| `private_network` | Phone App Settings (owner) | no | yes or no |
+| `private_network_roles` | Phone App Settings | none | roles that exist |
+| `private_network_key_minutes` | Phone App Settings (owner) | 10 | 1 to 60 |
+| `private_network_joins_per_day` | Phone App Settings | 6 | 1 to 48 |
+| `test_reports_per_hour` | Phone App Settings | 6 | 1 to 60 |
+| `test_reports_per_day` | Phone App Settings | 20 | 1 to 100 |
+| `test_reports_kept_per_phone` | Phone App Settings | 5 | 1 to 10 |
+| `test_report_store_mb` | Phone App Settings | 1024 | 100 to 4096 |
+| `phone_report_screens` | Phone App Settings (owner) | yes | yes or no |
+| `speed_record` | Phone App Settings (owner) | yes | yes or no |
+| `speed_record_people_off` | Phone App Settings (owner) | none | user accounts |
+| `support_help_minutes` | Phone App Settings (owner) | 60 | 5 to 60 |
+| `support_help_answer_seconds` | Phone App Settings (owner) | 30 | 10 to 120 |
+| `support_help_wait_minutes` | Phone App Settings (owner) | 10 | 1 to 60 |
+| `support_help_admin_minutes` | Phone App Settings (owner) | 10 | 1 to 60 |
+| `support_help_keep_days` | Phone App Settings (owner) | 365 | 30 to 3650 |
+| `computer_change_minutes` | Phone App Settings (owner) | 5 | 2 to 10 |
+| `computer_change_keep_days` | Phone App Settings | 30 | 7 to 90 |
+| `personal_case_minutes` | Phone App Settings (owner) | 60 | 5 to 60 |
+| `personal_window_days` | Phone App Settings (owner) | 7 | 1 to 14 |
+| `personal_window_most_days` | Phone App Settings (owner) | 14 | 1 to 14 |
+| `full_rights_minutes` | Phone App Settings (owner) | 30 | 10 to 60 |
+| `windows_update_alert_days` | Phone App Settings | 7 | 3 to 30 |
+| `update_approval_remind_days` | Phone App Settings | 15 | 7 to 30 |
+| `problem_remind_minutes` | Phone App Settings | 60 | 10 to 1440 |
+| `fault_keep_days` | Phone App Settings | 30 | 7 to 90 |
+| `fault_serious_pcs` | Phone App Settings | 3 | 2 to 50 |
+| `fault_serious_times` | Phone App Settings | 3 | 2 to 50 |
+| `windows_client_name` | Phone App Settings | ERP Desktop | up to 60 characters |
+| `request_expiry_hours` | Phone Sign Up Settings | 72 | 1 to 336 |
+| `invitation_valid_hours` | Phone Sign Up Settings (owner) | 24 | 1 to 24 |
+| `requests_per_address_hour` | Phone Sign Up Settings | 20 | 5 to 200 |
+| `requests_per_install_day` | Phone Sign Up Settings | 5 | 1 to 20 |
+| `requests_per_person_day` | Phone Sign Up Settings | 3 | 1 to 10 |
+| `status_per_install_hour` | Phone Sign Up Settings | 360 | 60 to 3600 |
+| `check_code_tries` | Phone Sign Up Settings (owner) | 5 | 3 to 10 |
+| `rekey_match_percent` | Phone Sign Up Settings (owner) | 55 | 50 to 95 |
+| `rekey_turn_percent` | Phone Sign Up Settings (owner) | 15 | 8 to 40 |
+| `rekey_cue_seconds` | Phone Sign Up Settings | 120 | 30 to 600 |
+| `rekey_face_tries_day` | Phone Sign Up Settings (owner) | 5 | 3 to 10 |
+| `rekeys_before_hr_alert` | Phone Sign Up Settings | 2 | 1 to 10 |
+| `rekey_window_days` | Phone Sign Up Settings | 90 | 7 to 365 |
+| `rekey_fallback_hours` | Phone Sign Up Settings (owner) | 24 | 1 to 72 |
+| `rekey_auto` | Phone Sign Up Settings (owner) | 1 | 0 to 1 |
+| `rekey_auto_match_percent` | Phone Sign Up Settings (owner) | 60 | 50 to 100 |
+| `rekey_undo_hours` | Phone Sign Up Settings (owner) | 72 | 1 to 168 |
+| `rekey_signin_minutes` | Phone Sign Up Settings (owner) | 10 | 1 to 30 |
+| `rekey_auto_passkey` | Phone Sign Up Settings (owner) | 2 | 1 to 2 |
+| `rekey_undo_watch_hours` | Phone Sign Up Settings (owner) | 24 | 1 to 72 |
+| `rekey_prove_minutes` | Phone Sign Up Settings (owner) | 15 | 5 to 60 |
+| `rekey_auto_cooldown_days` | Phone Sign Up Settings (owner) | 30 | 1 to 365 |
+| `link_refetch_minutes` | Phone Sign Up Settings (owner) | 10 | 1 to 30 |
+| `number_check_code_minutes` | Phone Sign Up Settings | 10 | 5 to 30 |
+| `number_check_tries_day` | Phone Sign Up Settings (owner) | 5 | 3 to 10 |
+| `number_check_inbound_per_sender_hour` | Phone Sign Up Settings | 10 | 3 to 60 |
+| `number_check_receivers_max` | Phone Sign Up Settings | 5 | 1 to 10 |
+| `number_check_receiver_beat_minutes` | Phone Sign Up Settings | 5 | 1 to 30 |
+| `number_check_late_hours` | Phone Sign Up Settings (owner) | 24 | 1 to 72 |
+| `vendor_check_tries_day` | Phone Sign Up Settings | 5 | 3 to 10 |
+| `vendor_check_per_address_hour` | Phone Sign Up Settings | 20 | 5 to 200 |
+| `vendor_check_status_per_address_hour` | Phone Sign Up Settings | 600 | 120 to 3600 |
+| `vendor_check_token_minutes` | Phone Sign Up Settings | 60 | 10 to 1440 |
+| `photo_views_per_hour` | Phone Sign Up Settings | 30 | 5 to 300 |
+| `photo_detail_views_per_hour` | Phone Sign Up Settings | 60 | 30 to 600 |
+| `photo_orphan_hours` | Phone Sign Up Settings | 1 | 1 to 24 |
+<!-- settings:end -->
+
+Settings without a number, on the same pages:
+
+| Setting | Page | Default | What may stand there |
+|:--|:--|:--|:--|
+| `day_start`, `day_end` | Notification Service Settings | 07:00, 21:00 | times of day; the day lasts 5 to 24 hours |
+| `mail_alerts`, `mail_quiet_at_night` | Notification Service Settings | yes, yes | yes or no |
+| `module_rules` | Phone App Settings | none | a role, and the modules it sees |
+| `private_network_fallback` | the app only | yes | yes or no |
+| `private_network_pins` | the app only | none | SHA-256 pins in base64: the certificate in use and the next one |
+| `use_own_cards` | Cockpit Settings | no | yes or no |
+| `cards` | Cockpit Settings | none | a role that exists (never Guest or All) and a Number Card, each pair once |
+| `allowed_custom_methods` | Cockpit Settings | none | at most 20 read-only calls of this site, never `frappe.client` |
+
+### Refusal codes (P376)
+
+The codes no other guide explains, with what the server says. The rest stand in the guide of their subject. The same test stops a pull
+request when a code of the server part, or one the app asks for, is in no guide.
+
+| Code | What it means |
+|:--|:--|
+| `account_rule` | A rule of the system refused this change (the sentence names the rule when there is one). |
+| `action_choice_unknown` | That choice of what was done is not one for this cause. |
+| `action_invalid` | A yes or no could not be read: send true or false. |
+| `action_missing` | Choose what to do. |
+| `action_needed` | Say what was done before closing the exception. |
+| `action_too_long` | Keep the action taken under 2,000 characters. |
+| `agreement_not_accepted` | Record the worker’s acceptance of the agreement before registering their face. |
+| `already_assigned` | This worker has a team already. Ask for a change instead. |
+| `already_decided` | This check-in has already been decided. |
+| `already_linked` | This exception already has its attendance record. |
+| `already_started` | At the server only, never on the phone: this was begun before; the list of mailboxes is not taken in a second time. |
+| `already_verified` | This number is already verified. |
+| `angles_missing` | Capture the worker’s face from every angle asked for. |
+| `approver_unknown` | The kind of approver sent is not one of the two there are. |
+| `attempt_id_needed` | A picked worker needs the attempt’s identifier. Update the app. |
+| `attendance_cancelled` | This attendance record is cancelled. |
+| `attendance_mismatch` | The attendance record must be for the same employee and date as the rejected entry. |
+| `attendance_not_found` | There is no such attendance record. |
+| `attestation_not_configured` | Field attendance phones cannot be checked yet: the app’s identity is not configured on this site. |
+| `capture_invalid` | A capture is either a picked name or marked by hand. |
+| `cause_needed` | Say what caused the rejection before closing the exception. |
+| `change_not_yours` | Another person's account started this change. You cannot confirm it. Nothing was changed. |
+| `checkout_before_check_in` | Check-out cannot be before check-in. |
+| `closed_automatically` | This shift was already closed automatically after … hours. |
+| `company_mismatch` | Your company does not match this site. |
+| `computer_signed_out` | The computer was signed out, so nothing was changed. Sign in there and start again. |
+| `correction_not_for_kind` | Only a rejected attendance has an attendance record to link. |
+| `correction_reason_needed` | Say why the attendance was recorded after the rejection. |
+| `correction_reason_too_long` | Keep the correction reason under 500 characters. |
+| `employee_inactive` | This employee is not active. |
+| `employment_not_ended` | The employment has not ended: the employee is still active and has no relieving date that has come. |
+| `engine_failed` | The face engine could not read this photograph. Try again; if it repeats, tell HR. |
+| `exception_closed` | This exception is closed. A closed exception is final. |
+| `hr_identity_check_needed` | This worker’s face was deleted before. Registering it again needs HR’s identity check in person. |
+| `identity_not_checked` | Check the worker’s identity document before enrolling their face. |
+| `lift_reason` | Say why the removal is lifted (10 to 300 characters). |
+| `location_invalid` | The device location is invalid. |
+| `mailbox_access` | At the server only, never on the phone: the record of who has which mailbox could not be read; it is read again later. |
+| `no_department` | Set the worker’s department in their employee record first. |
+| `no_number_on_record` | There is no mobile number on your record. Ask HR to add it, then verify it here. |
+| `no_open_check_in` | There is no open check-in to close. |
+| `no_photo` | This capture's photo cannot be shown. |
+| `no_shift` | This site has no shifts. Ask the attendance manager. |
+| `not_a_site_shift` | Choose one of this site’s shifts. |
+| `not_approver` | You are not an approver for this site. |
+| `not_desk_user` | Roles are changed on the phone for desk users only. |
+| `not_for_hr` | This check-in does not need HR’s confirmation. |
+| `not_ready` | This record is not ready for final approval. |
+| `not_registered` | There is no second registration of this worker to confirm. |
+| `not_returned` | Only a returned check-in can be corrected. |
+| `not_seen` | At the server only, never on the phone: the list of mailboxes was not read from the sign-in service yet, so it cannot be taken in. |
+| `not_through_workflow` | A record with an approval way was to be submitted or cancelled beside that way. |
+| `not_your_site` | You cannot check in at this site. |
+| `not_your_team` | The worker is not in this approver's team. |
+| `not_your_worker` | Only the worker’s own supervisor or engineer, or a supervisor or engineer of the worker’s department at their site, can ask for a re-registration. |
+| `number_check_not_configured` | The number check is not set up on this site. Tell the admin. |
+| `number_check_tries_exceeded` | You have used today's tries. Your manager will call you to verify your number. |
+| `other_site` | This worker is in a team at another project. |
+| `own_document` | You cannot approve your own document. |
+| `page_unknown` | There is no such settings page. |
+| `payload_invalid` | What the app sent could not be read. |
+| `pick_blocked` | Picking this worker is blocked until their face is registered again. Mark them by hand with a photo; the project manager decides. |
+| `receiver_changed_meanwhile` | Another change to the receivers was saved just now. Open the list again. |
+| `receiver_clock_wrong` | The phone’s clock is wrong. Set the phone’s date and time to automatic. |
+| `receiver_confirmed` | This receiver is confirmed already. |
+| `receiver_key_needed` | This receiver phone has not registered its key yet. Open the app while signed in. |
+| `receiver_key_not_attested` | This phone did not pass the hardware check (a locked, unmodified phone running our app is needed). |
+| `receiver_key_unsupported` | The receiver phone’s key must be an EC P-256 key. Update the app. |
+| `receiver_number_taken` | Another receiver has this number. |
+| `receiver_signature_bad` | The message was not signed by this phone. |
+| `receiver_signature_needed` | The check-in must be signed by this phone. Update the app. |
+| `record_day_off` | Recording the worked day on the phone is switched off. Record it in HR's Attendance screen. |
+| `remarks_too_long` | Keep review remarks under 2,000 characters. |
+| `request_pending` | A team request for this worker waits for approval. Decide it before changing the department. |
+| `reregistration_not_open` | Re-registration opens after … failed attendance attempts within … days, the last at least … hour(s) after the first, or after … marks by hand within those days. So far: … attempts, … marks by hand. |
+| `same_team` | The worker is already in this supervisor’s team. |
+| `selection_size` | Select between 1 and 200 records. |
+| `setting_unknown` | This setting cannot be changed on the phone. |
+| `signature_used` | This fingerprint was already used for another request. Do it again. |
+| `site_disabled` | This site is not enabled. |
+| `stale_decision` | It was changed by someone else since you opened it, so nothing was saved. Open it again and decide again. |
+| `state_unknown` | Move the exception to Under review or Closed. |
+| `status_unknown` | Choose Present, Absent, Half Day or Work From Home. |
+| `supervisor_needed` | The new supervisor no longer supervises at this site. |
+| `supervisor_records` | Your supervisor records your attendance. |
+| `time_needed` | An offline capture needs the time it was taken. |
+| `undo_window_over` | The time to undo this new phone is over. HR can suspend the key instead. |
+
 ## 6. SOPs and related guides
 
 - SOPs: [app signing](../sop/app-signing.md), [app release](../sop/app-release.md), [native app link](../sop/native-app-link.md), [field phones](../sop/field-phones.md),
@@ -414,4 +743,4 @@ app records its own speed and sends it once a day (the owner and the MD, 22 Dece
   the system" (the developer's, being rewritten on #212).
 - Guides: [field attendance](field-attendance.md); sign-in and notifications on the documentation branch (#230);
   [reports from phones](test-phone-reports.md) (P331).
-- Work items: P50, P82, P100, P103, P104, P110, P134, P135, P141, P142, P143, P150, P157, P158, P334, P382, P384.
+- Work items: P50, P82, P100, P103, P104, P110, P134, P135, P141, P142, P143, P150, P157, P158, P334, P376, P382, P384.

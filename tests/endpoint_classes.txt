@@ -258,6 +258,8 @@ outside_access.api.take_out
 outside_access.api.withdraw
 outside_access.browser_key.prove
 outside_access.browser_key.start
+outside_access.our_computers.enter
+outside_access.our_computers.word
 outside_chat.api.send_from_record
 outside_chat.api.telegram
 phone_app.api.app_home

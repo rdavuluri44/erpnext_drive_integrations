@@ -1,0 +1,32 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex, nofollow"><meta name="referrer" content="no-referrer"><title>ERP</title>
+<style>body{margin:0;background:#f8fafc;color:#26364b;font:18px/1.5 system-ui;min-height:100dvh;display:grid;place-items:center}main{max-width:460px;width:100%;box-sizing:border-box;padding:24px}p{overflow-wrap:anywhere}button{font:inherit;width:100%;min-height:48px;padding:12px 28px;margin-top:12px;border:0;border-radius:9px;background:#086b9f;color:#fff;cursor:pointer}button:disabled{opacity:.55;cursor:default}button:focus-visible{outline:3px solid #9bc5e5;outline-offset:3px}input{font:inherit;width:100%;box-sizing:border-box;min-height:48px;padding:10px 14px;border:1px solid #9aa8b8;border-radius:9px;letter-spacing:2px;text-transform:uppercase}[hidden]{display:none!important}</style></head>
+<body><main>
+<label id="text" for="code" role="status"></label>
+<input id="code" maxlength="20" autocomplete="off" autocapitalize="characters" spellcheck="false" hidden>
+<button type="button" id="go" hidden></button>
+</main>
+<script src="{{ script }}"></script>
+<script>
+(async function () {
+	const T = {{ words }}, $ = (id) => document.getElementById(id);
+	const say = (code, field) => { $("text").textContent = T[code] || code; $("code").hidden = $("go").hidden = !field; if (field) $("code").focus(); };
+	$("go").textContent = T.outside_continue;
+	if (!await outsideKey.ours()) return say("outside_only_office");
+	// Without Bluetooth the phone cannot answer: no code is asked for, and no QR code is shown that could not be finished.
+	let can = {};
+	try { can = await PublicKeyCredential.getClientCapabilities(); } catch (_) { /* an engine that does not say it */ }
+	if (can.hybridTransport === false) return say("outside_no_bluetooth");
+	say("outside_code_ask", true);
+	$("go").onclick = async () => {
+		if (!$("code").value.trim() || $("go").disabled) return;
+		$("go").disabled = true;
+		let answer;
+		try { answer = await outsideKey.enter($("code").value); } catch (_) { answer = { code: "outside_failed" }; }
+		if (answer.url) return location.replace(answer.url);
+		$("go").disabled = false;
+		if (answer.code === "outside_code_wrong") $("code").value = "";
+		say(answer.code, ["outside_code_wrong", "signin_service_unavailable", "outside_failed"].includes(answer.code));
+	};
+	$("code").onkeydown = (event) => { if (event.key === "Enter") $("go").onclick(); };
+})();
+</script></body></html>

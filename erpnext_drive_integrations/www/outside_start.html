@@ -17,6 +17,8 @@
 	$("mac").textContent = T.outside_use_chrome;
 	$("mac").hidden = !(/Macintosh/.test(navigator.userAgent) && !/Chrome\//.test(navigator.userAgent));
 	if (!/^[0-9a-f]{64}$/.test(secret)) return say("outside_link_over");
+	// Opened on a computer of ours, this would make its browser the person's one: it is theirs that counts.
+	if (window.desktopClient || {{ ours }}) return say("outside_device");
 	say("outside_start", true);
 	$("go").onclick = async () => {
 		$("go").disabled = true;

@@ -61,7 +61,10 @@ class DeskSide(unittest.TestCase):
         # Desk was still leaving, its own guard sent it to /signed-out, and the sign-in service's sign-out page,
         # which ends the session, never ran. The Desk marks itself as leaving; the guard and a second finish wait.
         self.assertIn("const finish=()=>{if(window.__cloudSigningOut)return;window.__cloudSigningOut=true;"
-                      "setTimeout(()=>{window.__cloudSigningOut=false;},20000);location.assign('" + FINISH + "');};", DESK)
+                      "setTimeout(()=>{window.__cloudSigningOut=false;},20000);", DESK)
+        self.assertIn(".then(()=>{window.__cloudEndFrames?.();const go=()=>location.assign('" + FINISH + "');", DESK)
+        self.assertIn("setInterval(go,30000);go();});};", DESK)
+        self.assertIn("if (to === finish) location.replace(to); else location.reload(); }, 30000);", ERP)
         self.assertIn("if (busy || window.__cloudSigningOut || location.pathname.includes('finish_logout')) return;", ERP)
 
     def test_it_only_talks_to_its_own_application_frames(self):
@@ -105,15 +108,15 @@ class ApplicationSide(unittest.TestCase):
         self.assertEqual(DMS.count("if(window.self!==window.top)void leave(true);else location.assign('https://erp.example.com/');"), 2)
         self.assertIn("pngx-document-detail form.ng-dirty", DMS)
         middleware = (ROOT / "integrations/dms/cloud_session/middleware.py").read_text(encoding="utf-8")
-        self.assertIn("/cloud-session.js?v=20261228-keys", middleware)
+        self.assertIn("/cloud-session.js?v=20261229-account", middleware)
 
     def test_a_changed_script_gets_a_new_version_mark(self):
         # Browsers keep these scripts by their address: a changed script under the old mark reaches nobody who was here before.
         # Failed? Give the script a new mark (all places), then write its new mark and fingerprint here.
         for path, mark, fingerprint, places in (
-            ("erpnext_drive_integrations/public/session.js", "20261228-calm", "500610e951487502",
+            ("erpnext_drive_integrations/public/session.js", "20261229-reload", "41e8d6acbea609e4",
              {"erpnext_drive_integrations/portal/hooks.py": 2, "erpnext_drive_integrations/portal/sso.py": 1}),
-            ("integrations/dms/cloud_session/session.js", "20261228-keys", "5ca33efe054ab5c1",
+            ("integrations/dms/cloud_session/session.js", "20261229-account", "82a1b3a1a74f18f9",
              {"integrations/dms/cloud_session/middleware.py": 1}),
         ):
             with self.subTest(path):

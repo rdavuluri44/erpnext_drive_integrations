@@ -63,11 +63,28 @@ def request():
         refuse('outside_closed')
     from erpnext_drive_integrations.outside_access import browser_key
     code = browser_key.signed(record, path)
+    if code and code != 'outside_time':         # that one is how a page learns the time
+        refused(mine, record['hash'] if 'hash' in record.keys() else record['browser'], method, code)
     if code == 'outside_sign_in_again':
         _out(user, record['browser'], code)
     if code:
         refuse(code)                        # no AuthenticationError: with one Frappe clears the cookies, and a call that came late would end the sign-in
     frappe.local.outside_reader = mine
+
+
+def refused(mine, session, about, code):
+    """Into the record of what was read, at most once an hour for one sign-in: a copied cookie or a stranger's browser is seen there."""
+    if not frappe.cache.set(frappe.cache.make_key(f'p415:refused:{session}'), 1, ex=3600, nx=True):
+        return
+    note(mine, 'refused', about, code=code)
+    frappe.db.commit()
+
+
+def note(mine, act, about=None, record=None, rows=None, code=None):
+    doc = frappe.get_doc({'doctype': rules.EVENT, 'user': mine['user'], 'access': mine['case'], 'act': act, 'about': about and str(about)[:140],
+                          'record': record and str(record)[:140], 'rows': rows, 'code': code, 'at': readers.clock()})
+    doc.flags.outside_access = True
+    doc.insert(ignore_permissions=True)
 
 
 def _out(user, browser, code, **values):

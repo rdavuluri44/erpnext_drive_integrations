@@ -6,8 +6,8 @@ One home for files and the links that replace copies (owner, 4 December 2026; P1
 (P182), the Drive file functions under it (P181), a file sent in chat kept in Drive with a link only the room
 opens (P181, P73, P106), and a project's Drive space for the phone app (P74); a file in a mail as a link,
 documents mailed from the ERP carrying links, files attached to ERP records kept in Drive, and the full copy by
-mail for a legal reason (P17, P20). **Planned, not built:** the chat server refusing other upload routes, the
-computer chat's upload to Drive, Telegram, the screens in the Desk and the phone app, the locked sent version,
+mail for a legal reason (P17, P20). Built 29 December 2026: the computer chat sends its files to Drive, and the chat
+server can refuse other uploads (off). **Planned, not built:** Telegram, the screens in the Desk and the phone app, the locked sent version,
 incoming mail attachments through Paperless, moving existing ERP attachments to Drive. Each
 part below says which it is.
 
@@ -101,10 +101,38 @@ part below says which it is.
    small preview made by Drive.
 5. The sender (or the admin) sees who opened it (`record`) and may withdraw the link (`revoke`).
 
+**Built: the same in Chat on a computer** (Desk, thin client, Windows client). A person attaches, drops, pastes or records as before, with the
+same progress bar and Cancel. The Desk's page sends the file; the chat shows a picture, a file's name and size, or a voice message to play,
+and opens it from Drive. No address is shown on the computer. The message carries one for apps that do not draw files yet: the phone app shows
+its text, address included. Where the feature is off, or somebody of another server is in the chat, a file goes to the chat server as before.
+
+**Built: a chat the business system is not in,** such as a chat between two people. The app names the people of the chat (`people`), and
+only they and the sender open the file, by their accounts, wherever its message goes. The business system cannot check the names against the
+chat: who shares decides with whom, as with a mail. The file is kept in "Chat files" under `Between people/<year-month>/`. Somebody without an
+active account is left out; alone in a chat, or when nobody is left, only the sender opens it.
+**Not as agreed on 4 December 2026** ("only the people in the room open its files"): here somebody who joins later does not open older files,
+and somebody who leaves still does, because the business system cannot ask who is in the chat.
+What the file is and who may open it is content of a private chat: the lists of links and their records show an administrator only that somebody
+sent a file in a private chat, and when; not its name, size or fingerprint. The sender sees them and who opened it. The Error Log holds neither
+the file's name or place nor the chat or its people, for any file sent in chat.
+
+**The business system leaves a room it was in:** the files sent there open for nobody (`room_unknown`) until it is back. A file sent meanwhile
+goes to the people in the room by name, as above, and stays bound to them.
+
+**The end of a file in chat:** `chat_link_days`, 30 days as every link (4 December 2026). 0 = no end, also for the files sent before, those that
+had already ended included; withdrawn ones stay withdrawn. When a number is set again, a file sent before 0 ends on its first date, and one
+sent while it was 0 has no end. The line "valid for 30 days" in a message already sent does not change; the computer does not show it.
+
+**When something is down:** a file is sent or it is not. Without a word for two minutes the sending ends and Element says that it failed; a
+voice message stays to be sent again. A repeat may leave the first copy in Drive, unused.
+
+**Built: the scan.** An uploaded file is checked for viruses before it is kept: infected (`infected`) or not checked (`not_scanned`) is refused.
+Two files at once are scanned in one server process, others wait 20 seconds; so a scanner that hangs (45 seconds each) does not hold every request.
+
 **Exceptions (built):**
 - A person who is not in the room (never joined, only invited, left, removed) neither sends into it nor opens its
   files, also not with the address. Someone who leaves a room loses its files from that moment.
-- A chat between two people, or any room the bot is not in: files cannot be sent there (`room_unknown`).
+- A chat the bot is not in, and the app names nobody: files cannot be sent there (`room_unknown`).
 - The link ended or was withdrawn, or the file was changed, moved or deleted in Drive: refused, and the refusal
   is on the download record.
 - A deleted chat message leaves the file in Drive; so does an ended link.
@@ -212,7 +240,9 @@ Managers to upload public files" (System Settings); it is not set by us.
 2. Sending a file on to someone outside creates a link per recipient on our page, with the validity line under
    it (built for a file in a project's space, `make`, and for the recipients of a mail, `mail_links`; planned
    from chat to someone outside).
-3. The chat server refuses a file uploaded to it directly, and the computer chat uploads to Drive.
+3. The chat server's refusal of a file uploaded to it directly is built and off (`CI_CHAT_CONFIGURE_DIRECT_FILES`, `on`). Switched to `off`
+   it stops files from any app that still uploads there: today only an app that is not ours, and a chat with people of another server. The
+   phone app, the bot and the Telegram bridge send no files through the chat server. Pictures of people and rooms stay.
 4. The send record and the locked sent version stay for the keeping period after the link ends.
 
 Planned exceptions: without signal a file waits encrypted on the phone for at most one day (the phone app).
@@ -233,7 +263,7 @@ Planned exceptions: without signal a file waits encrypted on the phone for at mo
 | Files attached to ERP records live in Drive; the record keeps a pointer | owner (P20) | built for the record types in `erp_record_types` (the list starts empty); existing attachments are not moved |
 | ERP files sit in one company space that only the store's account reaches, in `<record type>/<record>/`; they are read only through the ERP record's permission | agent default, 5 December | built |
 | A file changed in Drive after it was attached is not handed over | agent default, 5 December | built |
-| Chat files only in Drive; other upload routes refused | owner; refusal: agent proposal, owner "go" | built on the business system's side (`chat_link`, `chat_upload`); the chat server's refusal of other uploads is planned |
+| Chat files only in Drive; other upload routes refused | owner; refusal: agent proposal, owner "go" | built on the business system's side (`chat_link`, `chat_upload`); the chat server's refusal of other uploads is built, off |
 | Only the people in the room open its files; deleting a message does not delete the file | agent proposal, owner "go" | built: an inside link, checked against the room at every opening |
 | A room's files are kept in its project's Drive space; rooms without a project use a company chat folder arranged by space and room | agent proposal, owner "go"; the folder names: agent default, 5 December | built (`inside_rules.chat_home`) |
 | A file sent in chat needs no maker role: a place in the room, and for a file from Drive the right to read it | agent default, 5 December | built |
@@ -306,7 +336,8 @@ calls (answered as `{ok: false, code, message}`): `not_available`, `rate_limited
 `link_revoked`, `link_locked`, `download_limit`, `code_needed`, `code_expired`, `wrong_code`, `code_not_needed`,
 `mail_failed`, `file_changed`, `file_gone`, `file_too_large`, `drive_unavailable`. A project's space and files in
 chat, besides the signed-in ones: `room_invalid`, `room_unknown`, `not_a_member`, `no_chat_name`,
-`chat_unavailable`, `file_needed`, `file_empty`, `name_invalid`, `type_refused`, `not_an_image`, `not_found`,
+`chat_unavailable`, `file_needed`, `file_empty`, `name_invalid`, `type_refused`, `infected`, `not_scanned`,
+`not_an_image`, `not_found`,
 `part_invalid` and `file_changed` (`fetch` in parts), `log_unavailable` (`fetch`: the Access Log could not be
 written; the app tries again); and
 `chat_file` answers `link_ended`, `link_revoked`, `file_changed`, `file_gone`, `file_too_large` and
@@ -336,6 +367,8 @@ admin sets it in the private profile. Drive reads it at its start.
 | `links_per_person_day` | 50 | 1 to 1000 | admin |
 | `max_file_mb` | 100 | 1 to 2000 | admin |
 | `fetches_per_person_hour` | 120 | 10 to 2000 | admin |
+| `previews_per_person_hour` | 600 | 10 to 10000 | admin |
+| `chat_link_days` | 30 | 0 (no end) to 3650 | admin |
 | `chat_files_per_person_day` | 200 | 1 to 5000 | admin |
 | `chat_upload_mb` | 25 | 1 to 500 | admin |
 | `part_file_mb` | 1000 | 1 to 10000 | admin |
@@ -365,15 +398,15 @@ admin sets it in the private profile. Drive reads it at its start.
 
 Open: Paperless's second copy, the "This is a document" tick, and the folder and permission rules for mail, ERP and Telegram (P181).
 
-Open: the chat server still takes a file uploaded to it directly, and the computer chat has no upload to Drive yet (P181).
+Open: when the chat server starts to refuse direct uploads (P181).
 
-Open: a file sent in a chat between two people, or in any room the bot is not in, is refused; whether such rooms get files is not decided (P181).
+Open: the phone app shows the text of a file's message, with its address, until it draws files itself (P73).
 
 Open: an upload through the business system is one request and cannot be resumed; whether the phone uploads to Drive itself and the business system then links the file is not decided (P74).
 
 Open: Drive accepting the app's own sign-in token, and a person's own files with their quota, are set in the Drive stack and are not built (P74, P86).
 
-Open: whether a link in chat should outlive `link_days` (the file stays in Drive, the link in the message stops opening) (P181).
+Open: how long a file in chat opens there (`chat_link_days`); the file stays in Drive (P181).
 
 Open: the pinned oCIS offers no call we know of that locks one version of a file for a keeping period, so the sent version is not locked yet; until it is, a changed file is refused and the proof is the fingerprint (P182).
 

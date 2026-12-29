@@ -312,12 +312,14 @@ def _member_event(chat, room, members, event, values, done):
         return _command(room, found, thread, command, user, say, done, chat)
     if thread.get('state') == rules.MOVED:
         return say(rules.THREAD_CLOSED)
+    if found['file']:
+        return say(rules.FILE_NOT_SENT)
     if not found['text_message']:
         return say(rules.ONLY_TEXT_OUT)
     try:
         text = rules.outgoing(room['label'], found['text'], values['text_max_chars'])
     except rules.OutsideChatError as error:
-        return say(str(error) if error.code == 'text_too_long' else rules.ONLY_TEXT_OUT)
+        return say(str(error) if error.code in ('text_too_long', 'file_not_sent') else rules.ONLY_TEXT_OUT)
     contact = frappe.get_doc(rules.CONTACT, thread.get('name') and thread.get('outsider'))
     service.send_text(contact, text, room=room['name'], thread=thread.get('name'), kind=rules.KIND_MESSAGE,
                       written_by=user, matrix_event_id=found['event_id'])
@@ -340,7 +342,7 @@ def _change(room, found, target, user, values, say, done):
     if found['how'] == 'delete':
         service.delete_for_outsider(last, user, found['event_id'])
     else:
-        if not found['text_message']:
+        if found['file'] or not found['text_message']:
             return say(rules.ONLY_TEXT_EDIT)
         try:
             text = rules.outgoing(room['label'], found['text'], values['text_max_chars'])

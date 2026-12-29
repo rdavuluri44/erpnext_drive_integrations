@@ -30,6 +30,7 @@ and the reports. They sign in once, open each application inside the Desk, and s
 5. **The proxy rule** that keeps applications inside the Desk is on by default (`apps_only_inside_desk`). Leave it
    on unless a deployment has a reason to switch it off. On production the same rule is in the route files of Drive,
    the DMS and Mail (`deployment/production/*.traefik.yaml`); a test keeps the two the same (owner, 8 December 2026).
+   For Chat the rule is a file of its own, `chat-desk-only.traefik.yaml`: on once it is installed, off until then.
 6. **On the test site,** the TEST SITE marker shows automatically: hosts starting with `test.` or `test-`, enforced
    by the renderer. The refresh button shows in the bar.
 7. **Check:**
@@ -746,6 +747,80 @@ pressed before is dropped; Enter then does nothing for another 500 ms, unless an
 no script; it is given no way back to the Desk. A key or a click there is done to the same line of the box in the page, and to nothing else. It ends with the box (`on:false`),
 and when the thin client closes it, that is cancel. A quick press opens none. While a helper sees the screen it is not used. Code: `layThin`, `smallDraw`; test: `SmallWindow` in
 `tests/test_desk_over_web.py`, with a stand-in for the thin client.
+
+## When a new sign-in is needed (P198, 29 December 2026)
+
+Mail, Chat, Drive and the documents rely on the sign-in service's session. The business system has a session of its own, which can go on after that one.
+
+**Workflow:**
+1. The person opens Mail, Chat, Drive or the documents. The Desk asks the sign-in service silently and opens it. Nothing is seen of the question.
+2. Nobody is signed in there any more: the application is not opened. The bar at the bottom says "Your sign-in expired while this page was idle. Copy any
+   unsaved text, then reload to continue." The business system and what is already open stay as they are.
+3. **Reload** leads through the sign-in and back to the application that was wanted.
+
+**Logic:**
+- Asked before one of the four is opened, and when the person comes back to one; not again for ten minutes after a yes. No clock asks.
+- Signed out is: the sign-in service's own `login_required`, or a page of its own instead of an answer while it can be reached. That page means that it
+  refuses this person (a block, a pass that ended); Reload then shows its sentence in the whole window. The question is Mail's, so the second kind
+  counts only for a person who has Mail, and not after a Reload that came back.
+- No network, no answer in four seconds or any other error: the application opens as always, no bar, and nobody is asked again for a minute.
+- **Reload** asks the applications about unsaved work first. With some, the question of the sign-out shows, and its "Sign out anyway" signs out.
+- **Another person's account:** Mail, Chat, Drive and the documents tell the Desk who is signed in there. If that is not the person of the Desk, the same bar
+  shows when the application is in front, and Reload signs out of everything: only that ends the other person's session. A name that is not known is
+  not compared.
+- Mail and Chat, loaded behind the others for their numbers, wait for the same answer; nobody is told there.
+- An application that is open comes to the front also with the bar shown.
+- Mail says it too, when its own attempt gets `login_required` while it is in front.
+- A file's own window (`own_window=1`) does not ask.
+
+**Code:** `www/place_holder.html` (`askSignIn`, `heldBySignIn`, `signedOut`), `public/session.js` (the bar, `__cloudSignedOut`). The question is the sign-in
+service's ordinary address with `prompt=none`, a state, a nonce and a PKCE challenge nobody has the word for, in a hidden frame. It comes back to
+`/mail-signed-in` on the Desk's own address (client `office-mail`, already registered for the phone app); that page keeps the state, the error and whether there
+was a code, never the code. Only the Desk's own address can read it or show it in a frame (`portal/sso.py`, `frame-ancestors 'self'`). The nonce is not
+compared: it stands in a token, and the Desk never asks for one.
+
+The names compared come from `portal/own_accounts.py`:
+
+| Application | What it says | What the Desk accepts |
+| --- | --- | --- |
+| Mail | the login the mail server confirmed, never the address of a sender identity; nothing for an account the person added beside it | the login of the sign-in service's list and the mailboxes it reaches (`mail_reach.login_of`); without that list's answer nothing is compared |
+| Drive, the documents | the username there | the sign-in username, or the person's address (the documents name people by it) |
+| Chat | the first part of the chat address | the chat name |
+
+After a sign-out through this bar, the same account in the same application within ten minutes, with the person's own not heard there in between, is
+theirs under a name the Desk does not know: this browser does not tell it to this person for 30 days, and writes one line without names into the
+browser's console. Any other sign-out counts for nothing, and one that did not get through neither. So the next person's session left behind on a
+shared PC is told every time. The marks are short numbers in the cookie `cloud_accounts_known` (20 at most). A thin client forgets them when the
+session ends.
+
+**No page takes the whole window away.** The frames have no right to it (`SANDBOX`), but for Admin's own pages, whose "Sign in" does.
+
+**Settings:** none. **Setup:** nothing beside the return address of the phone app's mail sign-in; without it the Desk gets no answer and opens
+everything as before. **Tests:** `tests/test_desk_sign_in_ended.py`.
+
+### When the Desk leaves although nobody clicked
+
+The business system's session can end by itself, by a newer sign-in on another computer, or by a sign-out in another window. The whole window then leaves.
+Until 29 December 2026 a page with unsaved work raised the browser's own "Leave site?" box at that moment. Nobody had clicked, the box could stand where nobody
+saw it, everything waited for it, and after "Stay" the Desk never looked again.
+
+1. The Desk hides its content and asks Mail to save the message being written (at most 1.5 seconds).
+2. The applications are taken out of the page. That asks nothing.
+3. The window goes to the signed-out page. If it is still there after 30 seconds (no network), the page is loaded again; a sign-out that was begun
+   is asked for again instead, so that it is never skipped.
+4. On `/signed-out` the server lets the browser clear what it kept for the site, as after every sign-out. The thin client's mark stays, in its cookie.
+
+| Unsaved work | What happens to it |
+| --- | --- |
+| A message being written in Mail | Kept in Drafts. Mail saves two seconds after each pause anyway. Lost: what was typed last, if Mail's server does not answer in time or Mail's own sign-in is over too; an attachment still uploading |
+| A form of the business system that was not saved | **Lost.** Its session is over, so the server takes nothing more, and a copy in the browser would stay for the next person |
+| A document in the office editor | Kept up to the last change that reached the document server, normally within a second |
+| A file in Drive's own text editor, a contact or calendar entry in Mail, details of a document in the documents, not saved | **Lost** |
+| A chat message not sent | Kept by the chat screen in this browser until the chat itself is signed out |
+| A file still uploading to Drive or Chat | **Lost**, as when the tab is closed |
+
+**Code:** `public/session.js` (`leaveAlone`, `endFrames`), `portal/sso.py` (`/signed-out`), `www/place_holder.html` (`__cloudKeep`, `finish`); Mail: `lib/cloud-session.ts` (`keepDrafts`); Drive and
+the documents: their own scripts ask nothing when they leave because of a sign-out elsewhere.
 
 ## The Desk's keys, the menu, the command box and links (P198, third build)
 

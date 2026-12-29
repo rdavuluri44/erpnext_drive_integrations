@@ -113,6 +113,7 @@
   "outside_days",
   "outside_days_most",
   "outside_session_hours",
+  "outside_idle_minutes",
   "outside_report_rows",
   "outside_takes_per_day",
   "screen_copies_blocked",
@@ -961,6 +962,14 @@
    "default": "8",
    "permlevel": 1,
    "description": "Default 8; allowed 1 to 8. Counted from the sign-in, also while they work. The owner."
+  },
+  {
+   "fieldname": "outside_idle_minutes",
+   "label": "Minutes without use until an outside reader on our computer must sign in again",
+   "fieldtype": "Int",
+   "default": "15",
+   "permlevel": 1,
+   "description": "Default 15; allowed 5 to 60. Only on a thin client or in ERP Desktop. The owner."
   },
   {
    "fieldname": "outside_report_rows",

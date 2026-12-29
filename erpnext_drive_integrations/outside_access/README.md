@@ -15,6 +15,7 @@ What it does and why, every rule, setting and refusal: [the guide](../../docs/gu
 - `door.py`: what Frappe and `custom_hr/administrators.py` call. It asks `guards.py`; an error there stops only people from outside.
 - `guards.py`: the door and what stands behind it, the account; `records.py`: the records. `hooks.py` is loaded always, whatever features are switched off.
 - `browser_key.py`: the one browser of a person's own laptop: the mail's link, its key, the signature of every sign-in and call (P415). Its side in the browser: `public/outside-key.js`.
+- `our_computers.py`: a thin client or ERP Desktop proves itself, and the code from the mail (P415). Its page: `www/outside_office`.
 - `reading.py`: lists, records, the ledger. `pages.py`: an attachment as pictures.
 - `service.py`: asking, approving, ending, the jobs. `api.py`: the calls. `check.py`: for the test site.
 - The records `Outside Access` (with `Outside Access Person` and `Outside Access Project`) `Outside Access Event` and `Outside Access Browser`.
@@ -31,7 +32,7 @@ hidden. Never a kind that may hold pay.
 
 ## Configuration
 
-Five settings in Phone App Settings, changed by the owner: `outside_days`, `outside_days_most`, `outside_session_hours`, `outside_report_rows`,
+Six settings in Phone App Settings, changed by the owner: `outside_days`, `outside_days_most`, `outside_session_hours`, `outside_idle_minutes`, `outside_report_rows`,
 `outside_takes_per_day`. Defaults and ranges: the guide.
 
 ## Tests

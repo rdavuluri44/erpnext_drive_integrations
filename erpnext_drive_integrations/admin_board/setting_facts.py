@@ -72,7 +72,7 @@ _BY_TOPIC = {
     'network': {'app': '''thinclient_waiting_minutes thinclient_tpm_self_approve thinclient_tpm_renew
         support_help_minutes support_help_answer_seconds support_help_wait_minutes support_help_admin_minutes support_help_keep_days
         thinclient_ticket_proof thinclient_key_days browser_signin_block browser_apple_phone browser_apple_mac screen_copies_blocked
-        outside_days outside_days_most outside_session_hours outside_report_rows outside_takes_per_day
+        outside_days outside_days_most outside_session_hours outside_idle_minutes outside_report_rows outside_takes_per_day
         phone_key_only signin_person_check areas_by_top_person mailbox_approval mailbox_emergency_hours mailbox_left_days mailbox_opened_message mailbox_hold_days api_key_accounts private_network
         private_network_roles private_network_key_minutes private_network_joins_per_day'''},
     'display': {'app': 'modules language date_format time_format photo_max_side_px'},
@@ -88,7 +88,7 @@ _NOW = {
         late_signature_kinds thinclient_tpm_self_approve thinclient_tpm_renew
         support_help_minutes support_help_answer_seconds support_help_wait_minutes support_help_admin_minutes support_help_keep_days
         thinclient_ticket_proof thinclient_key_days browser_signin_block browser_apple_phone browser_apple_mac screen_copies_blocked
-        outside_days outside_days_most outside_session_hours outside_report_rows outside_takes_per_day
+        outside_days outside_days_most outside_session_hours outside_idle_minutes outside_report_rows outside_takes_per_day
         phone_key_only signin_person_check areas_by_top_person mailbox_approval mailbox_emergency_hours mailbox_left_days mailbox_opened_message mailbox_hold_days api_key_accounts
         thinclient_waiting_minutes phone_admin_roles face_report_roles private_network_roles
         private_network_joins_per_day test_reports_per_hour test_reports_per_day test_reports_kept_per_phone

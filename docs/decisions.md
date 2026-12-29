@@ -4,6 +4,63 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### A file in an outsider's thread never goes to the outsider by itself (29 December 2026, P178, P181)
+
+- **What:** neither the file, its name nor our own address of it leaves the thread, also not in a copied text, a quote or an edit. The
+  thread is told that nothing was sent. Links made for outsiders still go out.
+- **Why:** files in Chat are links into Drive now, and the bot passed that text on as it stood. **Where:** `outside_chat/rules.py`,
+  `docs/guides/outside-communication.md`, `docs/sop/outside-communication.md`.
+
+### Files sent in Chat on a computer go to Drive (owner, 4 December 2026; built 29 December 2026, P181, P73, P198)
+
+- **What:** every way to send a file in the chat screen puts it into Drive; the chat keeps a message with a link and draws the file from
+  there. **Why:** one place for files, one set of rights, no copies on the chat server.
+- **A chat the business system is not in:** the file is bound to the people the sender's app names, not to the room. **Alternatives:** the
+  bot in every private chat (it would read them); no files there; files on the chat server as before. Administrators' lists show neither
+  the file's name nor the people.
+- **Not as agreed: on 4 December 2026 we agreed that only the people in the room open its files.** In such a chat somebody who left still
+  opens the old files, and somebody who joined does not, because the business system cannot ask who is in the chat. For the owner to accept.
+- **A file in chat opens for 30 days**, as every link (agreed on 4 December 2026), in a setting of its own (`chat_link_days`). 0 means no end and
+  counts for the files sent before too. Whether it stays 30 is an open question to the owner: files on the chat server open without an end today.
+- **Scanned before it is kept** and refused when infected or not checked: the chat server did that until now, and Drive's own scan comes later.
+- **The chat server's refusal of direct uploads** is a setting, off until every app sends files this way.
+- **State:** on no site yet. Two refusal sentences (virus, not checked) are not agreed.
+- **Where:** guide `docs/guides/files-and-links.md`; `integrations/chat/web-module/files.js`; `erpnext_drive_integrations/file_links/inside.py`;
+  `integrations/chat/configure.py`; register CHAT-18. AI-assisted by Claude Code.
+
+### Mail signs in inside its own frame, and the Desk says when a new sign-in is needed (29 December 2026, P198)
+
+- **What:** the first opening of Mail no longer takes the whole window to the sign-in service. **Why:** the Desk was loaded again, and a half-written
+  form in the business system and Drive's open files were lost.
+- **How:** Mail's own attempt runs in its frame with `prompt=none`: the sign-in service answers at once and never shows a page, which it refuses in a
+  frame. Only a press on Mail's sign-in button takes the whole window. This replaces "the Desk opens Mail's sign-in in the whole window".
+- **Nobody signed in at the sign-in service, while the business system's session goes on:** the Desk asks silently before it opens Mail, Chat, Drive or
+  the documents, and when the person comes back to one, at most every ten minutes. After a clear "nobody is signed in" it shows the bar it already had
+  ("Your sign-in expired ..."), opens nothing over it, and leaves what is open as it is. No answer or an error is not that: no bar. Reload leads
+  through the sign-in and back to the same application. Before: the browser's grey box, or another sign-in page.
+- **The sign-in service refuses the person** (a block, a pass that ended): the bar too, and Reload shows its sentence in the whole window. No answer is
+  remembered for a minute. **Reload** asks about unsaved work first.
+- **An application signed in as somebody else than the Desk:** the bar; its Reload signs out of everything. Compared are logins, never an address that
+  may be an alias. The same account within ten minutes of such a sign-out, the person's own not heard in between, is not told for 30 days; no
+  other sign-out counts. **Why:** a person whose names differ would get the bar for ever, and on a shared PC the next leftover must be told.
+- **The Desk leaves although nobody clicked** (the session ended by itself or in another window): Mail saves the message being written, then the
+  applications are taken out and the window goes, with no "Leave site?" box. **Why:** that box could stand unseen and stop the whole Desk. **Cost:** an
+  unsaved form of the business system is lost; its session is over, so nothing can save it, and a copy would stay in a shared browser.
+- **No application may take the whole window away,** but for Admin's own pages.
+- **Alternatives:** allow the sign-in service in frames (any page could then show it inside itself); only Mail's own sign-in page, without the bar.
+- **Also:** Ctrl+Shift+U in Chat opens the file window of the paperclip; "Reply all" names nobody twice and never the person who writes; the checks
+  after an update no longer ask for the internet relay of calls (taken out on 25 December 2026).
+- **Where:** guides `docs/guides/desk-portal.md` ("When a new sign-in is needed", "When the Desk leaves although nobody clicked"), `docs/guides/mail.md`, `docs/guides/chat.md`; code
+  `www/place_holder.html` (`askSignIn`, `accountSaid`, `finish`), `public/session.js` (`leaveAlone`), `portal/own_accounts.py`, `www/mail_signed_in.html`, `integrations/mail/overlay/lib/cloud-frame-sign-in.ts`,
+  `integrations/chat/web-module/index.js`; register WEBMAIL-1, WEBMAIL-9, CHAT-8, DRIVE-1.
+
+### Every setting and refusal code of the phone app stands in its guide (owner, 24 and 29 December 2026, P376)
+
+- **What:** the guide lists every admin setting and every refusal code of the app, and a test fails when one is missing.
+- **Why:** who sets the app up reads the guide, not the code.
+- **Alternative:** a list kept by hand; it had 84 codes missing.
+- **Where:** `tests/test_phone_app_guide.py`, `docs/guides/phone-app.md` section 5.
+
 ### "Auto fit row height" shows the whole text of merged cells (owner, 29 December 2026, P198)
 
 - **What:** for text that is wrapped in cells merged across columns, ONLYOFFICE's own command now gives the row the height of the whole text, in
@@ -18468,7 +18525,13 @@ AI-assisted by Claude Code.
   key that cannot be read out; every sign-in and every call that reads needs its signature. Another device or browser is refused, also with the right passkey; a new one needs a new yes
   of an administrator (owner, 29 December 2026).
 - **On our own computers** the passkey lies in the person's phone and counts only there. It hangs on a second, switched-off account at the sign-in service, because a phone replaces a passkey by
-  a new one of the same account. Built at the sign-in service; the business system still refuses it until its own check of the computer is built.
+  a new one of the same account. The department's head confirms where they read: own laptop, our computer, or both
+  (owner, 29 December 2026). Without a choice it is the own laptop.
+- **The gate alone does not say which computer it is.** So the business system lets the thin client or ERP Desktop sign its word, the first time and at every sign-in, whatever the setting for the
+  staff's proof (P394) says. The session there has a key of its own and ends after 15 minutes without use (setting, 5 to 60).
+- **The code from the mail is checked by the business system, not by the sign-in service** (our own design). That service
+  sees only a gate's address, so anybody at any of our computers could have used up somebody's code. Now five wrong ones stop that one computer for 15 minutes, the administrators are told, and the code stays
+  good. Fifty in a day on all computers together are told as well. **Alternatives:** counting by code (the fault above); counting by mail address and computer (the address would have to be typed too, and nothing is gained with ten signs of 31).
 - **The link in the mail is the business system's own,** so the sign-in service's link exists only for a quarter of an hour and only for the browser that has shown its key.
 - **Signed calls carry the server's time,** so a wrong clock keeps nobody out. **Alternatives:** the signature at the sign-in only (a copied cookie would then read until the evening), or a certificate
   of ours on the laptop (something to install on a computer that is not ours).
@@ -18477,6 +18540,6 @@ AI-assisted by Claude Code.
 - **The words are in use as proposed,** and the owner reviews them later (owner, 29 December 2026: "later we can review texts"). They no longer hold the access back; the two answers and the
   period do.
 - **One setting less:** how old a signed call may be (60 seconds) is no setting: it protects, and nobody would have a reason to change it.
-- **Where:** guide `docs/guides/outside-access.md` (the one browser); code `erpnext_drive_integrations/outside_access/browser_key.py`, `public/outside-key.js`, `www/outside_start`, `portal/sso.py`,
+- **Where:** guide `docs/guides/outside-access.md` (the one browser); code `erpnext_drive_integrations/outside_access/browser_key.py` and `our_computers.py`, `public/outside-key.js`, `www/outside_start`, `www/outside_office`, `portal/sso.py`,
   `integrations/authentik/outside-reader`; tests `tests/test_outside_browser.py`, `tests/test_outside_signin.py`, `integrations/authentik/outside-reader/test_native.py`; SOP `docs/sop/outside-access.md`;
   register AUTHENTIK-26. AI-assisted by Claude Code.

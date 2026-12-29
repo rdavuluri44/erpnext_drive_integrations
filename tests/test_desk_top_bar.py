@@ -150,9 +150,9 @@ class UniversalSearchAndNotifications(unittest.TestCase):
 
     def test_an_application_loaded_in_the_background_never_takes_the_person_away(self):
         # 28 November 2026, on the test site: searching loaded Mail hidden, Mail asked to sign in, and the Desk
-        # left for the sign-in page. Mail's sign-in is honoured only while Mail is the application shown; since P180
-        # a hidden page's request is held until the person opens Mail (dropping it left Mail on its sign-in button).
-        self.assertIn("e.data.type==='authorize'){if([...frames.values()].find(f=>f.contentWindow===e.source)?.hidden){mailAsked=e.data.url;return;}", SCRIPT)
+        # left for the sign-in page. Mail's sign-in is honoured only while Mail is the application shown; since 29 December
+        # 2026 Mail signs in inside its own frame, so what it asks for here is always a press on its button.
+        self.assertIn("if(idOf(e.source)==='mail'&&!frames.get('mail').hidden)signInMail(e.data.url);return;}", SCRIPT)
 
     def test_a_result_opens_only_a_path_of_that_application(self):
         self.assertIn(r"/^\/(?!\/)[^\s\\]*$/.test(path)", SCRIPT)
@@ -351,8 +351,10 @@ class InsideTheDesk(unittest.TestCase):
         self.assertNotIn("e.data.type === 'find'", MAIL)
 
     def test_mail_tells_the_desk_when_it_is_ready(self):   # P53
-        self.assertIn("window.parent.postMessage({ source: 'cloud-session', type: 'ready', signedIn: !!useAuthStore.getState().client }, DESK);", MAIL)
-        self.assertIn("if (now !== signedIn) { signedIn = now; if (now) ready(); }", MAIL)
+        self.assertIn("window.parent.postMessage({ source: 'cloud-session', type: 'ready', signedIn: !!useAuthStore.getState().client,", MAIL)
+        self.assertIn("signedIn: !!useAuthStore.getState().client, account: whose() }, DESK);", MAIL)
+        self.assertIn("return accountForDesk(client, accounts.find(a => a.id === activeAccountId), accounts.length);", MAIL)
+        self.assertIn("if (now !== signedIn || who !== account) { signedIn = now; account = who; if (now) ready(); }", MAIL)
 
     def test_mails_notification_shortcut_and_account_buttons_go_with_the_first_pane(self):   # P116 (i)
         self.assertIn("lower?.querySelectorAll('a,button').forEach(el => { if (el !== settings) mark(el, 'uf-lane-hide'); });", MAIL_DESK)

@@ -791,6 +791,10 @@
     "kind": "setting",
     "default": "on"
   },
+  "CI_CHAT_CONFIGURE_DIRECT_FILES": {
+    "kind": "setting",
+    "default": "on"
+  },
   "CI_DRIVE_OCIS_STORAGE_USERS_DATA_GATEWAY_URL": {
     "kind": "setting",
     "default": "http://localhost:9200/data"

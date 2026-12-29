@@ -81,7 +81,7 @@
       } else if (observedRefresh) {
         // Restoration quarantines native sessions; a normal home navigation
         // obtains a new session through SSO and drops stale app frames.
-        polling = setTimeout(() => location.replace('/'), 1500);
+        polling = setTimeout(() => { window.__cloudEndFrames?.(); location.replace('/'); }, 1500);
       } else {
         delete panel.dataset.refreshActive;
       }

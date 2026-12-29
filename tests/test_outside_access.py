@@ -214,9 +214,11 @@ def make_frappe():
     frappe = types.ModuleType('frappe')
     frappe.PermissionError, frappe.AuthenticationError, frappe.ValidationError = Denied, NotSignedIn, Invalid
     frappe.db, frappe.names = DB, [0]
-    cache = {}
+    cache, expires = {}, {}
     frappe.enqueue = lambda path, **values: getattr(__import__(path.rpartition('.')[0], fromlist=['x']), path.rpartition('.')[2])(**values)
-    frappe.cache = types.SimpleNamespace(make_key=str, set=lambda key, value, nx, ex: key not in cache and not cache.update({key: value}), get_value=cache.get, set_value=lambda key, value, **_: cache.__setitem__(key, value), delete_value=lambda key: cache.pop(key, None))
+    frappe.cache = types.SimpleNamespace(make_key=str, set=lambda key, value, nx, ex: key not in cache and not cache.update({key: value}), get_value=cache.get, set_value=lambda key, value, **_: cache.__setitem__(key, value), delete_value=lambda key: cache.pop(key, None),
+                                         incr=lambda key: cache.update({key: cache.get(key, 0) + 1}) or cache[key], expire=lambda key, seconds: expires.__setitem__(key, seconds))
+    frappe.expires = expires
     frappe.session = Row(user='Guest', sid='sid')
     frappe.form_dict = {}
     frappe.local = types.SimpleNamespace(response={}, login_manager=types.SimpleNamespace(logout=lambda: OUT.append(frappe.session.user)))
@@ -289,7 +291,7 @@ def make_frappe():
     return frappe, {'frappe': frappe, 'frappe.utils': frappe.utils, 'frappe.model': model, 'frappe.model.document': document, 'frappe.rate_limiter': limiter}
 
 
-SETTINGS = {'outside_days': 30, 'outside_days_most': 90, 'outside_session_hours': 8, 'outside_report_rows': 1000, 'outside_takes_per_day': 20}
+SETTINGS = {'outside_days': 30, 'outside_days_most': 90, 'outside_session_hours': 8, 'outside_idle_minutes': 15, 'outside_report_rows': 1000, 'outside_takes_per_day': 20}
 
 
 class SignIn:
@@ -303,12 +305,12 @@ class SignIn:
         if self.away or call[1:2] == (self.no,):
             raise RuntimeError('unavailable')
 
-    def admit(self, user, starts, ends, case):
+    def admit(self, user, starts, ends, case, ways):
         self._ask('admit', user)
         old = self.people.get(user)
         ended = not old or not old['active'] or int(CLOCK[0].timestamp()) >= old['ends']
         keeps = old and old['has_key'] and (not ended or old['active'] and starts <= old['ends'])       # one that joins keeps its passkey
-        self.people[user] = {'starts': starts, 'ends': ends, 'case': case, 'active': True, 'has_key': bool(keeps)}
+        self.people[user] = {'starts': starts, 'ends': ends, 'case': case, 'active': True, 'has_key': bool(keeps), 'ways': ways}
 
     def dismiss(self, user):
         self._ask('dismiss', user)
@@ -317,10 +319,11 @@ class SignIn:
 
     def state(self, user):
         self._ask('state', user)
-        return self.people.get(user)
+        one = self.people.get(user)
+        return one and {**one, 'keys': one.get('keys') or (one['ways'] if one['has_key'] else [])}
 
-    def invite(self, user, new_key=False):
-        self._ask('invite', user, new_key)
+    def invite(self, user, place='laptop', new_key=False):
+        self._ask('invite', user, place, new_key)
         self.people[user]['has_key'] = False
         return f'https://signin.example/once?<{user}>'
 
@@ -341,7 +344,8 @@ class Base(unittest.TestCase):
         for name, data in OURS.items():
             DB.make(name, [f['fieldname'] for f in data['fields'] if not f['fieldtype'].startswith('Table')])
         for table, fields in (('User', ['enabled', 'user_type', 'full_name', 'email', 'send_welcome_email', 'first_name', 'middle_name', 'last_name', 'api_key', 'new_password']), ('Employee', ['user_id', 'status', 'department', 'company_email', 'personal_email', 'prefered_email']),
-                              ('Has Role', ['role']), ('Project', []), ('File', ['file_url']), ('Department', ['company'])):
+                              ('Has Role', ['role']), ('Project', []), ('File', ['file_url']), ('Department', ['company']),
+                              ('Email Queue', ['reference_doctype', 'reference_name', 'status', 'message'])):
             DB.make(table, fields)
         self.signin, self.session = SignIn(), {'created': int(START.timestamp()), 'browser': 'b1'}
         self.ended = []
@@ -357,6 +361,7 @@ class Base(unittest.TestCase):
         exec('import re\n' + source[source.index("CALL = re.compile"):source.index('\ndef from_outside')], sso.__dict__)  # noqa: S102 - the real ones
         ownership = types.ModuleType(f'{APP}.custom_hr.ownership')
         ownership.full_name = ownership.short = str
+        ownership.secret = lambda purpose: 'a secret of this site for ' + purpose
         ownership.tell = lambda people, code, line=None, **_: TOLD.append((sorted(people), line)) or len(people)
         settings = types.ModuleType(f'{APP}.custom_hr.app_settings')
         self.settings = dict(SETTINGS)
@@ -429,9 +434,9 @@ class Base(unittest.TestCase):
             work(*args, **kwargs)
         self.assertEqual(FRAPPE.local.response.get('code'), code, caught.exception)
 
-    def ask(self, by=HER, people=(MEENA,), projects=('A',), kinds=('orders', 'invoices', 'payments', 'receipts', 'ledger'), first='2030-01-05', last='2030-01-20'):
+    def ask(self, by=HER, people=(MEENA,), projects=('A',), kinds=('orders', 'invoices', 'payments', 'receipts', 'ledger'), first='2030-01-05', last='2030-01-20', reads_on=None):
         self.as_(by)
-        return self.api.ask(list(people), 'Audit firm', list(projects), list(kinds), first, last, 'Yearly audit')['name']
+        return self.api.ask(list(people), 'Audit firm', list(projects), list(kinds), first, last, 'Yearly audit', reads_on)['name']
 
     def let_in(self, **values):
         name = self.ask(**values)
@@ -626,6 +631,13 @@ class Asking(Base):
         self.assertRegex(MAILS[0]['message'], r'href="https://erp\.example\.com/outside-start#[0-9a-f]{64}"')
         self.assertNotIn('signin.example', MAILS[0]['message'], 'the link of the sign-in service goes to the browser only')
         self.assertFalse(any('outside-start' in str(line) for line in LOGGED))
+        self.assertEqual((MAILS[0]['redact_message_after_send'], MAILS[0]['reference_doctype']), (True, 'Outside Access'), 'and does not stay in the mail queue')
+
+    def test_a_mail_that_failed_keeps_no_link_in_the_queue(self):
+        for name, about, status in (('q1', 'Outside Access', 'Error'), ('q2', 'Outside Access', 'Not Sent'), ('q3', 'Task', 'Error')):
+            DB.put('Email Queue', name=name, reference_doctype=about, reference_name='x', status=status, message='link')
+        self.service.tick()
+        self.assertEqual([row['message'] for row in DB.all('Email Queue', None, ['message'])], ['', 'link', 'link'])
 
     def test_a_form_or_an_import_changes_no_request(self):
         name = self.let_in()
@@ -1333,8 +1345,99 @@ class Ending(Base):
         self.as_(ADMIN)
         self.refused('outside_closed', self.api.invite_again, self.name, LEELA)
         self.api.invite_again(self.name, MEENA)
-        self.assertEqual(self.signin.calls[-1], ('invite', MEENA, True))
+        self.assertEqual([call for call in self.signin.calls if call[0] == 'invite'][-1], ('invite', MEENA, 'laptop', True))
         self.assertIn(MEENA, self.ended)
+
+    def nothing_counts(self):
+        """The old browser is out for good, and so is a link that reached nobody."""
+        self.assertIn(MEENA, self.ended)
+        DB.rollback()
+        row = self.browser._row({'user': MEENA})
+        self.assertEqual((row['browser_key'], row['link'], row['code']), (None, None, None))
+
+    def test_a_new_link_closes_the_old_browser_also_when_the_signin_service_is_away(self):
+        DB.set_value('Outside Access Browser', self.browser._row({'user': MEENA})['name'], 'browser_key', 'the lost laptop')
+        DB.commit()
+        self.signin.no = MEENA
+        self.as_(ADMIN)
+        self.refused('signin_service_unavailable', self.api.invite_again, self.name, MEENA)
+        self.nothing_counts()
+
+    def test_a_new_link_whose_mail_fails_brings_nothing_old_back(self):
+        DB.set_value('Outside Access Browser', self.browser._row({'user': MEENA})['name'], 'browser_key', 'the lost laptop')
+        DB.commit()
+        for commits in (True, False):
+            def fails(**mail):
+                DB.put('Email Queue', name=f'q{commits}', reference_doctype=mail['reference_doctype'], reference_name=mail['reference_name'], status='Not Sent', message=mail['message'])
+                if commits:
+                    DB.commit()
+                raise RuntimeError('no mail server')
+            self.as_(ADMIN)
+            with mock.patch.object(FRAPPE, 'sendmail', side_effect=fails):
+                self.refused('signin_service_unavailable', self.api.invite_again, self.name, MEENA)
+            self.nothing_counts()
+            self.assertEqual({(row['status'], row['message']) for row in DB.all('Email Queue', None, ['status', 'message'])}, {('Error', '')}, 'and it is not sent later')
+
+    CODE = r'[A-HJ-KM-NP-Z2-9]{5}-[A-HJ-KM-NP-Z2-9]{5}'
+
+    def mail(self, reads_on, people=(LEELA,)):
+        """(what the phone was shown, the one mail) of an access that is let in."""
+        self.as_('Administrator')
+        self.service.tick()
+        MAILS.clear()
+        self.let_in(people=people, first='2030-01-10', reads_on=reads_on)
+        self.as_('Administrator')
+        self.service.tick()
+        said, = MAILS
+        return self.codes[-1].new_value, said['message']
+
+    def test_the_head_chooses_where_they_read_and_the_mail_follows(self):
+        for number, (choice, link, code) in enumerate((('Own laptop', True, False), ('Our computer', False, True), ('Both', True, True), (None, True, False))):
+            who = f'p{number}@auditfirm.example'
+            shown, mail = self.mail(choice, [who])
+            self.assertIn('\n' + (choice or 'Own laptop') + '\n', shown, 'the key phone shows and signs it')
+            self.assertEqual(('outside-start#' in mail, bool(re.search(self.CODE, mail))), (link, code))
+            self.assertEqual(self.signin.people[who]['ways'], self.rules.READS_ON[choice or 'Own laptop'])
+        for wrong in ('Home', ['Both'], 7):
+            self.refused('places_missing', self.ask, reads_on=wrong, people=['new@auditfirm.example'], first='2030-01-10')
+
+    def test_a_code_is_kept_as_a_hash_with_the_sites_secret(self):
+        import hashlib
+        code = re.search(self.CODE, self.mail('Our computer')[1]).group().replace('-', '')
+        kept = str([dict(row) for row in DB.con.execute('SELECT * FROM `tabOutside Access Browser`')])
+        self.assertIn(self.browser.code_hash(code), kept)
+        self.assertNotIn(code, kept)
+        self.assertNotIn(hashlib.sha256(code.encode()).hexdigest(), kept, 'ten signs could be tried out')
+
+    def test_only_what_is_missing_is_sent(self):
+        """The access that follows adds our computers: the laptop keeps its passkey and its browser, and only a code goes out."""
+        self.as_('Administrator')
+        self.service.tick()
+        self.signin.people[MEENA]['has_key'] = True
+        DB.set_value('Outside Access Browser', self.browser._row({'user': MEENA})['name'], 'browser_key', 'her laptop')
+        name = self.let_in(people=[MEENA], first='2030-01-21', last='2030-01-25', reads_on='Both')
+        MAILS.clear()
+        CLOCK[0] = START + timedelta(days=20)
+        self.signin.people[MEENA]['keys'] = ['laptop']
+        real = self.signin.admit
+        self.signin.admit = lambda *args: (real(*args), self.signin.people[MEENA].update(keys=['laptop']))
+        self.as_('Administrator')
+        self.service.tick()
+        self.service.tick()
+        said, = MAILS
+        self.assertEqual((said['reference_name'], 'outside-start' in said['message'], bool(re.search(self.CODE, said['message']))), (name, False, True))
+        self.assertEqual(self.browser._row({'user': MEENA})['browser_key'], 'her laptop')
+
+    def test_the_hourly_look_sends_no_link_and_tells_the_administrators(self):
+        DB.set_value('Outside Access Person', DB.get_value('Outside Access Person', {'parent': self.name}), 'invited', 1)
+        self.signin.people[MEENA].update(active=False, has_key=False)       # switched off there by hand
+        MAILS.clear()
+        self.as_('Administrator')
+        self.service.compare()
+        self.service.tick()
+        self.assertEqual((MAILS, self.signin.people[MEENA]['active'], self.alerts), ([], True, ['outside-signin-changed']))
+        self.service.compare()
+        self.assertEqual(len(self.alerts), 1, 'nothing differs any more')
 
 
 class Hooks(unittest.TestCase):

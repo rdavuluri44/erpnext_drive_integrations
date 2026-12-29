@@ -7,7 +7,7 @@ import frappe
 from erpnext_drive_integrations.outside_access import browser_key, texts
 
 no_cache = 1
-WORDS = ('outside_start', 'outside_continue', 'outside_use_chrome', 'outside_link_over', 'outside_ended', 'outside_other_browser', 'signin_service_unavailable', 'outside_failed')
+WORDS = ('outside_start', 'outside_continue', 'outside_use_chrome', 'outside_device', 'outside_link_over', 'outside_ended', 'outside_other_browser', 'signin_service_unavailable', 'outside_failed')
 
 
 def get_context(context):
@@ -17,5 +17,6 @@ def get_context(context):
     context.web_include_js = []
     context.web_include_css = []
     context.script = browser_key.SCRIPT
+    context.ours = 'true' if frappe.request.cookies.get('cloud_thinclient') == '1' else 'false'
     context.words = json.dumps({code: texts.text(code) for code in WORDS}).replace('<', '\\u003c')
     return context
