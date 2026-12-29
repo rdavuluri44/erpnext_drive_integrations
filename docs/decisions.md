@@ -28,6 +28,13 @@ discussion that led to a decision is not repeated here.
   `www/place_holder.html` (`askSignIn`, `accountSaid`, `finish`), `public/session.js` (`leaveAlone`), `portal/own_accounts.py`, `www/mail_signed_in.html`, `integrations/mail/overlay/lib/cloud-frame-sign-in.ts`,
   `integrations/chat/web-module/index.js`; register WEBMAIL-1, WEBMAIL-9, CHAT-8, DRIVE-1.
 
+### Every setting and refusal code of the phone app stands in its guide (owner, 24 and 29 December 2026, P376)
+
+- **What:** the guide lists every admin setting and every refusal code of the app, and a test fails when one is missing.
+- **Why:** who sets the app up reads the guide, not the code.
+- **Alternative:** a list kept by hand; it had 84 codes missing.
+- **Where:** `tests/test_phone_app_guide.py`, `docs/guides/phone-app.md` section 5.
+
 ### "Auto fit row height" shows the whole text of merged cells (owner, 29 December 2026, P198)
 
 - **What:** for text that is wrapped in cells merged across columns, ONLYOFFICE's own command now gives the row the height of the whole text, in
