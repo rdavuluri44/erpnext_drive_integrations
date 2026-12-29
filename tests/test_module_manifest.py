@@ -91,8 +91,8 @@ CROSSED = {
         "an update is approved like a setting changed on a computer, and its signature may carry the mark of the phone's key; the updates build on custom-hr, so declaring it here would make a circle",
         'custom_hr/computer_changes.py custom_hr/presence.py'),
     ('custom-hr', 'team-tasks'): ("who heads a department before the owner installs the heads is read once with the levels of the team tasks, which build on custom-hr; the owner's setting switches the rule of areas.py", 'custom_hr/doctype/phone_app_settings/phone_app_settings.py custom_hr/installed.py'),
-    ('custom-hr', 'mobile-push'): ("the wake message of the send-only token is a phone alert; a head who was chosen or taken off hears of it through the "
-                                    "alert that their access changed", 'custom_hr/installed.py custom_hr/send_token.py'),
+    ('custom-hr', 'mobile-push'): ("a blocked person's phones get no more alerts; the wake message of the send-only token is a phone alert; a head who was chosen or taken off hears of it through the "
+                                    "alert that their access changed", 'custom_hr/admin_tools.py custom_hr/installed.py custom_hr/send_token.py'),
     ('custom-hr', 'notifications'): (
         "a decision about attendance, a site, a phone or one personal record is told to the people it concerns; the word the phone app knows the "
         "notice of a cancelled day by stands with the notices' rules",
@@ -169,7 +169,8 @@ CROSSED = {
         "sign-out ends the person's computer sessions; the browser block, the phone's own key and the second person check are phone app settings, and the owner is told of a refused sign-in",
         'portal/browser_block.py portal/outside_signin.py portal/phone_signout.py portal/report_notice.py portal/same_person.py portal/sso.py portal/trace.py www/place_holder.py'),
     ('portal-sso', 'outside-access'): (
-        "who is an outside reader and until when is that module's record; it builds on portal-sso, so declaring it here would make a circle", 'portal/outside_signin.py'),
+        "who is an outside reader, until when and with which browser is that module's record; it builds on portal-sso, so declaring it here would make a circle",
+        'portal/outside_signin.py portal/sso.py'),
     ('portal-sso', 'phone-app-server'): ("the calls about outside readers go to the sign-in service through the sign-up's client", 'portal/outside_signin.py'),
     ('portal-sso', 'private-network-devices'): (
         "the browser block lets in a computer that is approved for the private network", 'portal/browser_block.py'),
@@ -186,7 +187,6 @@ CROSSED = {
         "that record, so this one notice is kept for them",
         'team_tasks/inbox.py team_tasks/offline_copy.py'),
     ('team-tasks', 'phone-app-server'): ("the app's home counts the unread notices, so its kept answer is dropped", 'team_tasks/inbox.py'),
-    ('test-refresh', 'file-links'): (DECIDED, 'operations/patches/decided_settings_values.py'),
     ('test-refresh', 'notifications'): (DECIDED, 'operations/patches/decided_settings_values.py'),
     ('test-refresh', 'outside-chat'): (DECIDED, 'operations/patches/decided_settings_values.py'),
     ('test-refresh', 'phone-app-server'): (DECIDED, 'operations/patches/decided_settings_values.py'),

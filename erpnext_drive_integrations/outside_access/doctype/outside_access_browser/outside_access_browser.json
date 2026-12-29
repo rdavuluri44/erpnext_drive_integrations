@@ -1,0 +1,74 @@
+{
+ "doctype": "DocType",
+ "name": "Outside Access Browser",
+ "module": "Outside Access",
+ "engine": "InnoDB",
+ "creation": "2026-12-29 12:00:00.000000",
+ "modified": "2026-12-29 12:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "states": [],
+ "autoname": "hash",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "permissions": [],
+ "description": "The one browser of an outside reader's own laptop (P415): the public half of its key, and the hash of the link in the mail; and the hash of the code for our computers. Only the server writes it.",
+ "field_order": [
+  "user",
+  "browser_key",
+  "made_at",
+  "link",
+  "link_until",
+  "code",
+  "code_until"
+ ],
+ "fields": [
+  {
+   "fieldname": "user",
+   "fieldtype": "Data",
+   "label": "Mail address",
+   "read_only": 1,
+   "reqd": 1,
+   "unique": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "browser_key",
+   "fieldtype": "Data",
+   "label": "The browser's public key",
+   "read_only": 1
+  },
+  {
+   "fieldname": "made_at",
+   "fieldtype": "Int",
+   "label": "Kept at (seconds)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "link",
+   "fieldtype": "Data",
+   "label": "Hash of the mail's link",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "link_until",
+   "fieldtype": "Int",
+   "label": "The mail's link ends (seconds)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "code",
+   "fieldtype": "Data",
+   "label": "Hash of the mail's code",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "code_until",
+   "fieldtype": "Int",
+   "label": "The mail's code ends (seconds)",
+   "read_only": 1
+  }
+ ]
+}

@@ -35,19 +35,20 @@ def everybody():
     if not frappe.db.table_exists(rules.CASE):
         return {}               # before the migrate that brings the record: there is no such account
     cases = {row['name']: row for row in frappe.get_all(rules.CASE, filters={'state': ['in', [rules.APPROVED, rules.STOPPED, rules.ENDED]]},
-                                                         fields=['name', 'state', 'starts', 'ends'])}
+                                                         fields=['name', 'state', 'starts', 'ends', 'reads_on'])}
     found = {}
     for row in frappe.get_all(rules.PERSON, filters={'parenttype': rules.CASE, 'released': 0}, fields=['parent', 'user']):
         case = cases.get(row['parent'])
         if case:
             found.setdefault(str(row['user']).lower(), []).append(
-                {'case': case['name'], 'starts': int(case['starts'] or 0), 'ends': int(case['ends'] or 0), 'on': case['state'] == rules.APPROVED})
+                {'case': case['name'], 'starts': int(case['starts'] or 0), 'ends': int(case['ends'] or 0), 'on': case['state'] == rules.APPROVED,
+                 'ways': rules.READS_ON.get(case['reads_on']) or ['laptop']})
     frappe.cache.set_value(CACHE, found, expires_in_sec=CACHE_SECONDS)
     return found
 
 
 def reader(user):
-    """None: an ordinary account. Else {user, case, starts, ends, runs, session_hours}: the access that runs now, else the next one that
+    """None: an ordinary account. Else {user, case, starts, ends, runs, ways, session_hours}: the access that runs now, else the next one that
     is approved, else the last. Raises NotKnown when it cannot be told."""
     if not user or user in ('Guest', 'Administrator'):
         return None
@@ -56,13 +57,13 @@ def reader(user):
         if not mine:
             # The role without a record: an account that was tampered with. It opens nothing.
             if rules.ROLE in _roles(user):
-                return {'user': user, 'case': None, 'starts': 0, 'ends': 0, 'runs': False, 'session_hours': 0}
+                return {'user': user, 'case': None, 'starts': 0, 'ends': 0, 'runs': False, 'session_hours': 0, 'ways': []}
             return None
         now = clock()
         runs = [each for each in mine if each['on'] and each['starts'] <= now < each['ends']]
         coming = [each for each in mine if each['on'] and now < each['starts']]
         one = runs[0] if runs else min(coming, key=lambda each: each['starts']) if coming else max(mine, key=lambda each: each['ends'])
-        return {'user': user, 'case': one['case'], 'starts': one['starts'], 'ends': one['ends'], 'runs': bool(runs), 'session_hours': setting('outside_session_hours')}
+        return {'user': user, 'case': one['case'], 'starts': one['starts'], 'ends': one['ends'], 'runs': bool(runs), 'ways': one.get('ways') or [], 'session_hours': setting('outside_session_hours')}
     except Exception as error:
         raise NotKnown(str(user)) from error
 

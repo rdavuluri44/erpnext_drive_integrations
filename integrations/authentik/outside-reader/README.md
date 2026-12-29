@@ -3,23 +3,37 @@
 For auditors and others from outside whom the ERP lets read for some days. How it is used is in the guide
 [sign-in](../../../docs/guides/sign-in.md#outside-readers); this page is for the person who runs the sign-in service. Made with AI assistance.
 Tried with stand-ins (`tests/test_outside_reader_signin.py`, `tests/test_outside_signin.py`); `test_native.py` asked a real authentik
-2026.8.7 on GitHub's machine, with a passkey made in software: 41 checks, all passed (28 December 2026). **Not tried with a real Windows Hello or a real Mac, nor on any site of ours.**
+2026.8.7 on GitHub's machine, with passkeys made in software: 76 checks, all passed (29 December 2026). **Not tried with a real Windows Hello, a real Mac or a real phone, nor on any site of ours.**
 
 ## What it makes
 
 | Object | What it does |
 |:--|:--|
 | group `Outside Readers` | who they are, together with the account's type `external` and its period (`unformat_outside`); the group alone gives nothing |
-| flow `outside-reader-passkey` | the link of the invitation: used up when it is opened; the laptop's own passkey is made and used once |
+| flow `outside-reader-passkey` | the link of the invitation: made when the ERP has seen the laptop's browser, lives a quarter of an hour, used up when it is opened; the passkey of the one place it is for (the laptop's own, or on our computers the phone's) is made and used once, and the ERP's sign-in goes on by itself |
 | flow `outside-reader-signin` | every later sign-in. It cannot be opened by its address: a step right after the name in the ordinary flow leads an outside reader there |
+| in the same flow, on our own computers only (P415) | the passkey in the person's phone; before there is one, on to the ERP's page `/outside-office`; see below |
 | a plain group rule on every other application without a staff group, and a policy beside it that says why | refuses an outside reader also when our own check breaks |
 | a policy on every authorization flow | an outside reader opens the ERP and nothing else, in the period, with a sign-in not older than `hours` |
 | a policy in the place of the staff group on the ERP's applications | the staff as before; an outside reader only with a sign-in of the own flow |
-| claim `unformat_outside` | tells the ERP the case and the end |
+| claim `unformat_outside` | tells the ERP the case, the end and the place of the sign-in (`laptop` or `office`) |
 | application `outside-reader-commands` | hears the ERP's signed calls: `admit`, `invite`, `dismiss`, `tidy` |
 
 The ordinary flow, its key check and its list of passkeys are not changed. So Windows Hello, on the list `outside_readers` of
 `../passkey-providers.json` only, opens nothing for anybody else, neither when a key is made nor at a sign-in.
+
+## On our own computers (P415)
+
+The ERP says for each person where they may read (`ways`): `laptop`, `office` or both. The place is the address the sign-in service itself sees: through one
+of `gate_addresses` it is `office`, else `laptop`. That is the gate, not yet the proof of the single computer; the ERP asks for that one.
+
+- **In the office** only a passkey in the person's phone counts (list `outside_readers_phones`), reached over QR and Bluetooth. Before there is one, the sign-in goes on to
+  `https://<site>/outside-office`. The ERP proves the single computer there, checks the code from its own mail, and asks for a link for `office`, which works through a gate only. The code
+  never comes to this service: it sees only the address of a gate, so it could not tell which of our computers a wrong one came from.
+- **Elsewhere** only the laptop's own passkey counts. A session opens the ERP only at the place where it was made.
+- **The holder.** The phone's passkey hangs on a second account, `<address> - office`: switched off, no mail address, in no group, in the folder `outside-readers/phones`. Nobody signs in as it;
+  the login is always the person's one account. It is needed because a phone replaces a passkey by a new one of the same account, so with one Apple account the laptop's would be gone.
+  Never switch it on: every application refuses it then, and `tidy` deletes it within the hour. `invite` makes it; `dismiss`, a new link, taking the place away, the end of the period, `tidy` and the way back delete it.
 
 ## What the mark of a passkey proves
 
@@ -47,15 +61,13 @@ github.com/passkeydeveloper/passkey-authenticator-aaguids, commit `d6ec190a6127a
  "signin_flow": "default-authentication-flow",
  "gate_addresses": ["10.0.1.250", "10.0.1.251"],
  "hours": 8,
- "days": 90,
- "link_days": 7}
+ "days": 90}
 ```
 
    | Setting | Default | Range | Who |
    |:--|:--|:--|:--|
    | `hours` | 8 | 1 to 8; the same as the ERP's `outside_session_hours` | operator |
    | `days` | 90 | 1 to 90; the longest period; the ERP's own limit is asked first | operator |
-   | `link_days` | 7 | 1 to 7; never longer than the period | operator |
    | `name`, `group` | `outside-reader`, `Outside Readers` | small letters, digits, "-"; a group of its own. The ERP calls `outside-reader-commands`: keep the name | operator |
    | `site`, `public_key` | none | the ERP's site name and public key | operator |
    | `caller_group` | none | the group of the ERP's own service account | operator |
@@ -95,20 +107,23 @@ github.com/passkeydeveloper/passkey-authenticator-aaguids, commit `d6ec190a6127a
 | `period`, `case` | not a period, over, or longer than `days`; no case |
 | (`admit`) | the key stays when the new period joins the old one without a gap and nothing stopped it (`dismiss`, `tidy`); otherwise it is gone and a new link is needed |
 | `ended`, `has_key` | the period is over; there is a key, and the ERP did not say `again` (a new yes of an administrator) |
-| `staff`, `no_period` | `tidy`: one of the staff now, taken out; in the group by hand, taken out |
+| `ways` | not one of the three choices of places; an invitation that is not for exactly one of the places given |
+| `staff`, `no_period`, `holder_on` | `tidy`: one of the staff now, taken out; in the group by hand, taken out; a holder that somebody switched on, deleted |
 
 ## What a person reads
 
-**Not agreed yet:** until the owner has agreed the texts, the screen shows these codes, and the tool must not be used for real people. They stand in `TEXTS`.
+The words stand in `TEXTS`. They are in use as proposed; the owner reviews them later (29 December 2026).
 
 | Code | When |
 |:--|:--|
 | `outside_link` | the link was used, is too old, or a newer one was sent |
 | `outside_not_yet` | before the first day (the passkey can be made before) |
 | `outside_ended` | the period is over or was stopped |
-| `outside_key` | another passkey than the one made with the link, or through a thin client or our Windows client |
+| `outside_key`, `outside_key_phone` | another passkey than the one made for this place: on the laptop, on our computers |
 | `outside_other` | another application than the ERP |
 | `outside_again` | the sign-in is older than `hours` |
+| `outside_only_office` | the person may read on our computers only, and comes with something else |
+| `outside_only_laptop` | the person may read on the own laptop only, and comes through one of our gates |
 | `outside_passkey_title` | the title over the making of the passkey |
 
 At an application with the plain rule (below) the page of the refusal shows `outside_other`. At one that a staff group closes, authentik shows only its own "Request has been denied.". What a flow's policy says it leaves out

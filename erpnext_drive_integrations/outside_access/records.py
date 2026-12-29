@@ -1,4 +1,4 @@
-"""The class of the four records of an outside access (P409)."""
+"""The class of the records of an outside access (P409)."""
 from frappe.model.document import Document
 
 from erpnext_drive_integrations.outside_access import readers, rules

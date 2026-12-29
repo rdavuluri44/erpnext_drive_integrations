@@ -7,7 +7,8 @@ otherwise; an Apple sign-in never counts). The lists change nothing, hold no sec
   outcome, so one failing never hides the others: `face_phones` (every face phone of the person is revoked by
   `face_phone.revoke`), `phone_key` (the sign-in service suspends the person's phone key, as an HR-confirmed
   presence incident does) and `sessions` (every sign-in session of the person ends: at once in the ERP's registry
-  with their app tokens, and at the sign-in service in every application, as the kill switch does). Never for
+  with their app tokens, and at the sign-in service in every application, as the kill switch does), and `chat`, which has a sign-in
+  service of its own. The person's phones get no more alerts. Never for
   oneself, never the owner; another administrator is paused instead (administrators.pause, P398). Recorded in the Activity Log
   (subject `block-person`) and the admin alerted (no names); a block the database undid is alerted as not finished
   until the person is blocked (`tell_unfinished`). The block leaves a mark of its own (`Key Mark`: who, when, why), written in the
@@ -25,7 +26,7 @@ otherwise; an Apple sign-in never counts). The lists change nothing, hold no sec
   person on it comes with a name and role word (NM-1).
 * `request_trace` (TR-1): what one person's or one phone's latest app requests got (portal/trace.py).
 
-Each step's outcome is `done`, `nothing_to_do` or `failed` (with a `code`). Refusals: `phone_only`, `not_allowed`,
+Each step's outcome is `done`, `nothing_to_do` or `failed` (with a `code`), for `chat` also `not_set_up`. Refusals: `phone_only`, `not_allowed`,
 `own_request`, `reason_needed`, `not_found`, `last_admin`, `newer_block`, `admin_paused`, `signin_service_error` (a list that could not be
 read, the lock-out check, or an unblock that is not finished) and the refusals of every approval (`no_check_in`, `away_today`, `key_suspended`).
 Docs: `docs/guides/device-and-presence.md`, SOP `docs/sop/block-a-person-now.md`.
@@ -42,6 +43,11 @@ from erpnext_drive_integrations.custom_hr import presence_rules as rules
 RECORD = 'block-person'
 LIST_CAP = 500   # as the sign-up `pending` list
 DONE, NOTHING, FAILED = 'done', 'nothing_to_do', 'failed'
+NOT_SET_UP = 'not_set_up'   # only the step `chat`
+NOT_DONE = (FAILED, NOT_SET_UP)
+NOT_ASKED = 'chat_not_asked'   # the step's code when it broke here: nothing may be remembered, so it may not be tried again
+CHAT_LEFT, CHAT_BY_HAND = 'Chat may still be open. We keep trying for a day.', 'Chat may still be open. End it by hand.'
+CHAT_NAME_FIELD = 'custom_chat_name'   # chat_rooms.sync's User field, as in app_start
 # Both agreed by the owner, 22 December 2026 (#225, P319).
 UNFINISHED = 'A block of a person was not finished. Open the app and block the person again.'
 TOKEN_LEFT = "Not done: this person's phone may still send waiting work. Block the person again."
@@ -235,8 +241,10 @@ def _mark_and_suspend(user, admin, reason, kept=None):
     return {'outcome': FAILED, 'code': 'mark_not_kept'} if mark['outcome'] == FAILED and key['outcome'] != FAILED else key
 
 
-def _end_sessions(user, reason):
-    """ERP first (at once, so a failing sign-in service leaves nobody signed in here), then the sign-in service. Ending
+def _end_sessions(user, reason, key=None, said=None):
+    """The step `sessions`. `key`: the outcome of the key's step; a suspension ends every session and token at the sign-in service
+    (its CONTRACT.md, `suspend`), so with it done only chat can be left. `said['all']`: what `phone_signout.end_all` answered, for `_chat`.
+    ERP first (at once, so a failing sign-in service leaves nobody signed in here), then the sign-in service. Ending
     the send-only token logs its own error and goes on (`send_token.end`), so whether one is left is looked at here,
     after the sign-in service was asked: a look that fails never stops that."""
     from erpnext_drive_integrations.custom_hr import signin_service
@@ -251,15 +259,61 @@ def _end_sessions(user, reason):
         unavailable = True
     # P198: and what the sessions there had opened (Drive, mail, chat), the phone's too; what is left is asked for again.
     from erpnext_drive_integrations.portal import phone_signout
-    if not phone_signout.safely(phone_signout.end_everything, user):
+    result = phone_signout.safely(phone_signout.end_all, user)
+    if said is not None:
+        said['all'] = result
+    if result != phone_signout.DONE and not (key == DONE and result in (phone_signout.OPEN, phone_signout.ABSENT)):
         unavailable = True
     phone_signout.safely(_tell_modules, user)
+    phone_signout.safely(_forget_phones, user)
     left = _send_token_left(user)
     if unavailable:
         return {'outcome': FAILED, 'code': 'signin_service_error', 'ended_here': not left}
     if left:
         return {'outcome': FAILED, 'code': 'send_token_not_ended', 'ended_here': False}
     return {'outcome': DONE, 'ended_here': True}
+
+
+def _forget_phones(user):
+    from erpnext_drive_integrations.mobile_push import events
+    events.forget_phones(user)
+
+
+def _has_chat():
+    """Whether the site has chat: its screen or its rooms, or anybody with a chat name (chat only in the phone app). What cannot be read
+    counts as chat."""
+    if frappe.conf.get('cloud_chat_web_url') or frappe.conf.get('chat_rooms'):
+        return True
+    try:
+        return bool(frappe.db.has_column('User', CHAT_NAME_FIELD) and frappe.db.exists('User', {CHAT_NAME_FIELD: ['is', 'set']}))
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def _chat(result):
+    """The step `chat`, from what `phone_signout.end_all` answered; False: it broke here (`phone_signout.safely`)."""
+    from erpnext_drive_integrations.portal import phone_signout
+    here = _has_chat()
+    if result is False:
+        return {'outcome': FAILED, 'code': NOT_ASKED} if here else {'outcome': NOTHING}
+    if result == phone_signout.DONE:
+        return {'outcome': DONE if here else NOTHING}
+    if result == phone_signout.OPEN:
+        return {'outcome': FAILED, 'code': 'chat_not_ended'}
+    if not here:
+        return {'outcome': NOTHING}
+    return {'outcome': NOT_SET_UP} if result == phone_signout.ABSENT else {'outcome': FAILED, 'code': 'signin_service_error'}
+
+
+def end_sign_ins(user, reason, key):
+    """The steps `sessions` and `chat`; `key` is the key's step."""
+    said = {}
+    sessions = _step(lambda: _end_sessions(user, reason, key['outcome'], said))
+    return {'sessions': sessions, 'chat': _step(lambda: _chat(said.get('all', False)))}
+
+
+def not_done(steps):
+    return sorted(name for name, step in steps.items() if step['outcome'] in NOT_DONE)
 
 
 def _tell_modules(user):
@@ -281,7 +335,7 @@ def _send_token_left(user):
 
 def block_person(user, reason):
     """Block one person now (see the module text). Answers `code` (`done` when every step is done or had nothing to
-    do, else `partly`), `user` and `steps` (`face_phones`, `phone_key`, `sessions`, each with `outcome`)."""
+    do, else `partly`), `user` and `steps` (`face_phones`, `phone_key`, `sessions`, `chat`, each with `outcome`)."""
     from erpnext_drive_integrations.custom_hr import access
     presence.guard(rules.APPROVE)
     admin = require_admin()
@@ -306,9 +360,9 @@ def block_person(user, reason):
         presence.refuse(_('This is the last admin with an enrolled phone key. Blocking them would lock everyone out.'),
                         'last_admin', frappe.ValidationError)
     steps = {'face_phones': _step(lambda: _revoke_phones(user, reason)),
-             'phone_key': _mark_and_suspend(user, admin, reason),
-             'sessions': _step(lambda: _end_sessions(user, reason))}
-    failed = sorted(name for name, step in steps.items() if step['outcome'] == FAILED)
+             'phone_key': _mark_and_suspend(user, admin, reason)}
+    steps.update(end_sign_ins(user, reason, steps['phone_key']))
+    failed = not_done(steps)
     record(admin, user, steps, reason, failed)
     if not failed:
         _all_finished(user)
@@ -333,16 +387,21 @@ def tell_unfinished(user):
     _unfinished(user, 'open')
 
 
+def person_mark(user, what):
+    """A person inside an alert's key (`what` it is about): a keyed mark, the same in any letter case, which nobody can
+    turn back into the person. Never the sign-in name."""
+    from frappe.utils.password import get_encryption_key
+
+    from erpnext_drive_integrations.notifications import rules as notice_rules
+    return notice_rules.mark(get_encryption_key(), str(user or '').strip().casefold(), 'User', what)
+
+
 def _unfinished(user, state, what='unfinished', said=UNFINISHED):
     """One entry per person, so a second undone block repeats it and the finished block closes it. The key is a keyed
     mark, which nobody can turn back into the person. `what` 'unblock': an unblock whose key is not known to be closed again."""
-    from frappe.utils.password import get_encryption_key
-
     from erpnext_drive_integrations.custom_hr import app_settings
-    from erpnext_drive_integrations.notifications import rules as notice_rules
     try:
-        key = notice_rules.mark(get_encryption_key(), str(user or '').strip().casefold(), 'User', RECORD)
-        app_settings.alert(f'{RECORD}-{what}-{key}', said, '', state=state, severity='critical')
+        app_settings.alert(f'{RECORD}-{what}-{person_mark(user, RECORD)}', said, '', state=state, severity='critical')
     except Exception:  # noqa: BLE001 - the block stands
         frappe.log_error(title=f'{RECORD} alert not sent')
 
@@ -357,9 +416,12 @@ def _not_done(steps, failed):
     the sign-in service; a mark that is missing is written by blocking again too."""
     sessions = steps['sessions']
     unmarked = steps['phone_key'].get('code') == 'mark_not_kept'
-    by_hand = [name for name in failed if not (name == 'phone_key' and unmarked)
+    by_hand = [name for name in failed if name != 'chat' and not (name == 'phone_key' and unmarked)
                and (name != 'sessions' or sessions.get('code') != 'send_token_not_ended')]
     said = ['Not done: ' + ', '.join(by_hand) + '. Finish it at the sign-in service by hand.'] if by_hand else []
+    if 'chat' in failed:
+        chat = steps['chat']
+        said.append(CHAT_LEFT if chat.get('code') in ('chat_not_ended', 'signin_service_error') else CHAT_BY_HAND)
     if unmarked:
         said.append(MARK_MISSING)
     if sessions.get('ended_here') is False:
@@ -490,8 +552,8 @@ def _let_in(person, admin, reason, block=None):
 def _close(person):
     """The key of a person whose block stands is suspended, and who signed in with it meanwhile is signed out. Called under the locks of the
     marks. Whether both are done."""
-    return all([_step(lambda: _suspend_key(person, 'a block stands'))['outcome'] == DONE,
-                _step(lambda: _end_sessions(person, 'a block stands'))['outcome'] == DONE])
+    key = _step(lambda: _suspend_key(person, 'a block stands'))['outcome']
+    return _step(lambda: _end_sessions(person, 'a block stands', key))['outcome'] == DONE == key
 
 
 def _note_not_finished(person, admin):

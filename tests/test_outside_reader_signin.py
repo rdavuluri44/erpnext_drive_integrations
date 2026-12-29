@@ -37,6 +37,7 @@ def load(name, path):
 
 
 tool, claims = load('outside_reader', FOLDER / 'outside_reader.py'), load('login_claim', ROOT / 'integrations/authentik/login-claim/login_claim.py')
+CODES = {text: code for code, text in tool.TEXTS.items()}      # the tests name the code of what a person reads
 LISTS = json.loads((ROOT / 'integrations/authentik/passkey-providers.json').read_text(encoding='utf-8'))
 HELLO = '08987058-cadc-4b81-b6e1-30de50dcbe96'
 APPLE, GOOGLE = 'fbfc3007-154e-4ecc-8c0b-6e020557d7bd', 'ea9b8d66-4d01-1d21-3ce4-b6b48cb575d4'
@@ -131,12 +132,12 @@ class Authentik(signin.Authentik):
             user.email = user.username + '@example.com'
         for group in t.Group:
             group.parents = Rows()
-        t.User.gone.append(lambda gone: None)
+        t.User.gone.append(lambda gone: [d.delete() for d in list(t.Device_) if d.user is gone])        # the database does this
         t.Flow.gone.append(lambda gone: [r.delete() for r in list(t.Bound) if r.target is gone])
         for table in (t.Deny, t.Make, t.Use, t.Lead, t.Linking, t.Login):
             table.gone.append(lambda gone: [r.delete() for r in list(t.Bound) if r.stage is gone])
         t.Mapping.gone.append(lambda gone: [r.property_mappings.remove(gone) for r in t.OAuth])
-        for aaguid in {p['aaguid'] for key in ('providers', 'outside_readers') for p in LISTS[key]}:
+        for aaguid in {p['aaguid'] for key in ('providers', 'outside_readers', 'outside_readers_phones') for p in LISTS[key]}:
             t.Kind.create(aaguid=aaguid)
         group_class = type('GroupRow', (signin.Row,), {'is_member': lambda self, user: self in user.all_groups()})
         put = {
@@ -193,7 +194,7 @@ class Authentik(signin.Authentik):
 
     def evaluate(self, text, request):
         said, body = [], ''.join('    ' + line for line in text.splitlines(True))
-        space = {'request': request, 'ak_message': said.append, 'token': request}
+        space = {'request': request, 'ak_message': lambda text: said.append(CODES.get(text, text)), 'token': request}
         exec(compile('def handler(request, ak_message):\n' + body + '\nresult = handler(request, ak_message)', 'policy', 'exec'), space)
         return space['result'], said
 
@@ -223,11 +224,14 @@ class Authentik(signin.Authentik):
                 continue
             stage, person = step.stage, context.get('pending_user')
             if stage in t.Deny:
-                return None, context.get('deny_message', stage.deny_message)
+                text = context.get('deny_message', stage.deny_message)
+                return None, CODES.get(text, text)
             if stage in t.Other:
                 context['pending_user'] = t.User.filter(username=name).first() or t.User.filter(email=name).first()
+            elif stage in t.Lead and stage.mode == 'static':
+                return None, 'to ' + stage.target_static
             elif stage in t.Lead:
-                return self.walk(stage.target_flow.slug, key=key, address=address, context=context)
+                return self.walk(stage.target_flow.slug, key=key, new=new, address=address, context=context)
             elif stage in t.Linking:
                 found = t.Link.filter(pk=link).first()
                 if found:
@@ -260,11 +264,12 @@ class Authentik(signin.Authentik):
         done, said = self.passes(self.flows['to-app'], request)
         return done, (said or [None])[0]
 
-    def ask(self, action, user=MEENA, starts=None, ends=None, again=False, case=CASE, key=KEY, site='erp.example.com', header=None, caller=None, auth='Bearer t', **over):
+    def ask(self, action, user=MEENA, starts=None, ends=None, again=False, case=CASE, key=KEY, site='erp.example.com', header=None, caller=None, auth='Bearer t', ways=('laptop',), **over):
         """The ERP's call: (done, its code)."""
         self.at = max(self.at + 1, self.now[0] * 1000)
         said = json.dumps({'action': action, 'user': user, 'starts': self.now[0] if starts is None else starts,
-                           'ends': self.now[0] + 14 * DAY if ends is None else ends, 'case': case, 'again': again, 'at': self.at, **over}, separators=(',', ':'))
+                           'ends': self.now[0] + 14 * DAY if ends is None else ends, 'case': case, 'again': again,
+                           'ways': list(ways), 'at': self.at, **over}, separators=(',', ':'))
         proof = key.sign(json.dumps(['unformat-outside-1', site, said], separators=(',', ':')).encode())
         self.header = header or base64.b64encode(said.encode()).decode() + '.' + base64.b64encode(proof).decode()
         http = self.http(path='/api/v3/core/applications/outside-reader-commands/check_access/', user=caller or self.erp, auth=auth)
@@ -376,11 +381,11 @@ class TheLink(Authentik):
         for link in (forged, staff):
             self.assertEqual(self.walk('outside-reader-passkey', link=link.pk), (None, 'outside_link'))
 
-    def test_it_ends_after_seven_days_or_with_the_period(self):
+    def test_it_ends_after_a_quarter_of_an_hour_or_with_the_period(self):
         tool.apply(PROFILE, self.receipt)
-        for days, lasts in ((14, 7), (3, 3)):
-            self.ask('admit', ends=self.now[0] + days * DAY), self.ask('invite')
-            self.assertEqual(self.t.Link[0].expires.timestamp(), self.now[0] + lasts * DAY)
+        for runs, lasts in ((14 * DAY, 900), (600, 600)):
+            self.ask('admit', ends=self.now[0] + runs), self.ask('invite')
+            self.assertEqual(self.t.Link[0].expires.timestamp(), self.now[0] + lasts)
             self.assertTrue(self.t.Link[0].single_use)
         self.now[0] += 3 * DAY
         self.assertEqual(self.walk('outside-reader-passkey', link=self.t.Link[0].pk), (None, 'outside_link'))
@@ -526,7 +531,7 @@ class TheErpOnly(Authentik):
         meena, event = self.ready()
         key, = self.t.Device_
         for gate in (signin.THIN, signin.DESKTOP):
-            self.assertEqual(self.walk('ordinary', MEENA, key, address=gate), (None, 'outside_key'))
+            self.assertEqual(self.walk('ordinary', MEENA, key, address=gate), (None, 'outside_only_laptop'))
             self.assertFalse(self.opens(event, address=gate, app=False)[0])
 
     def test_everybody_else_is_not_asked(self):
@@ -540,12 +545,132 @@ class TheErpOnly(Authentik):
     def test_the_claim_for_the_erp(self):
         meena, event = self.ready()
         said = lambda user, event: self.evaluate(tool.claim_expression(tool.checked(PROFILE)), types.SimpleNamespace(user=user, session=types.SimpleNamespace(event=event)))[0]
-        self.assertEqual(said(meena, event), {'unformat_outside': {'case': CASE, 'ends': self.mark()['ends']}})
+        self.assertEqual(said(meena, event), {'unformat_outside': {'case': CASE, 'ends': self.mark()['ends'], 'place': 'laptop'}})
         self.assertEqual(said(self.staff, event), {})
         self.assertEqual(said(meena, None), {})
         self.now[0] += 14 * DAY
         self.assertEqual(said(meena, event), {})
         self.assertEqual(claims.conflicts([('outside-reader-claim', tool.claim_expression(tool.checked(PROFILE)))]), [], 'the check of the other claims finds nothing in it')
+
+
+class OurComputers(Authentik):
+    """P415: the passkey in the reader's phone counts through our gates only, the laptop's never there."""
+    FIRST = (None, 'to https://erp.example.com/outside-office')
+
+    def both(self, ways=('laptop', 'office')):
+        tool.apply(PROFILE, self.receipt)
+        self.assertEqual(self.ask('admit', ways=ways), (True, 'OUTSIDE_OK'))
+        return self.meena()
+
+    def ours(self, key=None, gate=signin.THIN):
+        return self.walk('ordinary', MEENA, key, address=gate)
+
+    def phone(self, new=APPLE, gate=signin.THIN):
+        """The ERP has seen this computer and the code, and asks for the link."""
+        self.assertEqual(self.ask('invite', ways=('office',)), (True, 'OUTSIDE_OK'))
+        return self.walk('outside-reader-passkey', link=self.t.Link[0].pk, new=new, address=gate)
+
+    def laptop(self):
+        self.assertEqual(self.ask('invite', ways=('laptop',)), (True, 'OUTSIDE_OK'))
+        return self.walk('outside-reader-passkey', link=self.t.Link[0].pk)
+
+    def test_the_phone_there_and_the_laptop_elsewhere(self):
+        meena = self.both()
+        self.assertEqual(self.ours(), self.FIRST, 'no phone yet: the page of the ERP checks the computer and the code')
+        event, text = self.phone()
+        self.assertIsNone(text)
+        self.assertIs(event.user, meena, 'signed in as the one account')
+        phone, holder = self.t.Device_[0], self.t.User.get(pk=self.mark()['holder'])
+        self.assertEqual((phone.user, holder.is_active, holder.email, len(holder.groups)), (holder, False, '', 0))
+        self.assertIsNone(self.laptop()[1])
+        self.assertEqual(self.mark()['phone'], str(phone.pk), 'the link for the laptop leaves the phone alone')
+        laptop = next(d for d in self.t.Device_ if d is not phone)
+        self.assertIsNone(self.ours(phone, signin.DESKTOP)[1], 'the next time without a code, also on the other kind of computer')
+        self.assertIsNone(self.walk('ordinary', MEENA, laptop)[1])
+        self.assertEqual(self.ours(laptop), (None, 'authentik: key'))
+        self.assertEqual(self.walk('ordinary', MEENA, phone), (None, 'authentik: key'))
+        self.ask('tidy')
+        self.assertEqual(len(self.t.Device_), 2, 'the hourly look leaves both')
+        for place in ('laptop', 'office'):
+            self.assertEqual(self.ask('invite', ways=(place,)), (False, 'has_key'))
+
+    def test_a_link_works_at_its_own_place_only(self):
+        self.both()
+        for place, there, text in (('office', signin.OUTSIDE, 'outside_only_office'), ('laptop', signin.THIN, 'outside_only_laptop')):
+            self.ask('invite', ways=(place,))
+            self.assertEqual(self.walk('outside-reader-passkey', link=self.t.Link[0].pk, new=APPLE, address=there), (None, text))
+        self.assertFalse(self.t.Device_)
+
+    def test_a_link_that_is_replaced_while_its_page_is_open_makes_no_key(self):
+        """Opened for a computer of ours; before the passkey is made, one for the laptop is asked for."""
+        self.both()
+        self.ask('invite', ways=('office',))
+        real = self.t.Device_.create
+
+        def meanwhile(**values):
+            self.ask('invite', ways=('laptop',))
+            return real(**values)
+        with mock.patch.object(self.t.Device_, 'create', meanwhile, create=True):
+            self.assertEqual(self.walk('outside-reader-passkey', link=self.t.Link[0].pk, new=APPLE, address=signin.THIN), (None, 'outside_link'))
+        self.assertEqual((self.mark()['key'], self.mark()['phone']), (None, None))
+
+    def test_only_a_phone(self):
+        self.both()
+        self.assertEqual(self.phone(new=HELLO), (None, 'authentik: kind'))
+        self.assertEqual(self.ours(), self.FIRST)
+
+    def test_a_session_counts_only_where_it_was_made(self):
+        self.both()
+        office, laptop = self.phone()[0], self.laptop()[0]
+        for event, there, elsewhere in ((office, signin.THIN, signin.OUTSIDE), (laptop, signin.OUTSIDE, signin.THIN)):
+            self.assertEqual(self.opens(event, address=there), (True, None))
+            self.assertFalse(self.opens(event, address=elsewhere, app=False)[0])
+
+    def test_a_holder_that_somebody_switched_on_opens_nothing_and_goes(self):
+        meena = self.both()
+        self.assertIsNone(self.phone()[1])
+        holder = self.t.User.get(pk=self.mark()['holder'])
+        holder.is_active = True
+        event = types.SimpleNamespace(action='login', context={'http_request': {'path': '/api/v3/flows/executor/ordinary/'}}, created=None, user=holder)
+        for client in ('erp', 'mail'):
+            self.assertEqual(self.opens(event, client, app=False), (False, 'outside_ended'))
+        self.ask('tidy')
+        self.assertFalse(self.t.User.filter(pk=holder.pk))
+        self.assertEqual((self.mark(meena)['holder'], self.mark(meena)['phone']), (None, None), 'a new sign-in with a phone can be made')
+
+    def test_a_place_that_is_not_given_is_closed(self):
+        self.both(('office',))
+        self.assertEqual(self.ask('invite', ways=('laptop',)), (False, 'ways'), 'no link for a laptop')
+        self.assertEqual(self.walk('ordinary', MEENA, None), (None, 'outside_only_office'))
+        event, _ = self.phone()
+        self.assertEqual(self.ask('admit', ways=('laptop',)), (True, 'OUTSIDE_OK'))
+        self.assertFalse(self.t.Device_ or self.t.User.filter(path='outside-readers/phones'))
+        self.assertFalse(self.opens(event, address=signin.THIN, app=False)[0])
+        self.assertEqual(self.ours(), (None, 'outside_only_laptop'))
+        self.ask('admit', ways=('office',)), self.ask('invite', ways=('office',))
+        self.ask('admit', ways=('laptop',))
+        self.assertFalse(self.t.Link, 'an open link for a place that is taken away goes too')
+
+    def test_every_way_out_takes_the_holder_too(self):
+        for out in (lambda: self.ask('dismiss'), lambda: self.ask('invite', ways=('laptop',), again=True), lambda: self.ask('invite', ways=('office',), again=True),
+                    lambda: (self.now.__setitem__(0, self.now[0] + 15 * DAY), self.ask('tidy')), lambda: tool.rollback(self.receipt)):
+            self.both()
+            self.assertIsNone(self.phone()[1])
+            old, phone = self.mark()['holder'], self.t.Device_[0]
+            out()
+            self.assertFalse(self.t.User.filter(pk=old))
+            self.assertNotEqual(self.mark().get('phone'), str(phone.pk))
+            if self.t.Application.filter(slug='outside-reader-commands'):
+                self.ask('dismiss')
+
+    def test_an_invitation_is_for_one_place_and_a_refused_one_closes_nothing(self):
+        self.both()
+        self.assertIsNone(self.laptop()[1])
+        for ways in ((), ('laptop', 'office'), ('home',)):
+            self.assertEqual(self.ask('invite', ways=ways, again=True), (False, 'ways'))
+        self.assertTrue(self.mark()['key'])
+        for ways in ((), ('office', 'laptop'), ('home',), ('laptop', 'laptop')):
+            self.assertEqual(self.ask('admit', ways=ways), (False, 'ways'))
 
 
 class WithoutOurCode(Authentik):
@@ -752,7 +877,9 @@ class TheTool(Authentik):
         text = (FOLDER / 'README.md').read_text(encoding='utf-8')
         profile = json.loads(re.search(r'```json\n(.*?)```', text, re.S).group(1))
         tool.checked({**profile, 'public_key': PUBLIC})
-        for code in tool.TEXTS:
+        self.assertEqual(len(CODES), len(tool.TEXTS), 'no two situations read the same')
+        for code, words in tool.TEXTS.items():
+            self.assertNotRegex(words, '_', 'words, no code')
             self.assertIn(f'`{code}`', text)
 
 

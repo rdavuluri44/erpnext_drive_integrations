@@ -402,13 +402,15 @@ class Gaps(unittest.TestCase):
         'Vendor Onboarding Document', 'Vendor Onboarding Person', 'App Crash Report', 'Team Task', 'Team Task Scope Item',
         'Team Task Step',
         'File Request', 'File Request Event', 'Kept Mail File', 'Mail Written To',  # P397: work, with a trail of its own
-        'Mail File', 'Mail Sending', 'Mail Hand Over', 'Mail Queued',  # P182: a mail's files and what became of it, written by the server only
+        'Mail File', 'Mail Sending', 'Mail Hand Over', 'Mail Queued', 'ERP Mail', 'ERP Mail File',  # P182: a mail's files and what became of it, written by the server only
         'Mail Count',  # P17: numbers of mails between colleagues, written by the server only
         'File Kind',  # P182: what a file is, by its fingerprint; no name and no person
         'Desktop Release', 'Desktop Update List',  # P198: each approved list is itself the record
         'Archived File', 'Archive Request',  # P397: written by the archive only
         'Admin Record Line', 'Admin Record State',  # P398: the record of what administrators do, chained and sealed itself
         'Outside Access Event', 'Outside Access Person', 'Outside Access Project',  # P409: written by the server only; the first is the trail itself
+        'Outside Access Browser',  # P415: written by the server only
+        'Outside Access Note',  # P414: the reader's own words, encrypted; nobody of the company reads them
         'Owner Record',  # P398: one sealed text; every change of it is a line in the Activity Log
         'Help Request', 'Help Attempt',  # P347: who asked, who took it and how it ended are the record itself
         'PC Fault Report',  # P198: written by the PCs and the daily deletion only; nobody edits or deletes it on a screen

@@ -356,14 +356,13 @@ class TheDecidedValuesAtTheRelease(unittest.TestCase):
         post = text.split('[post_model_sync]', 1)[1]
         self.assertIn('erpnext_drive_integrations.operations.patches.decided_settings_values', post.split())
 
-    def test_the_five_values_are_on_their_pages(self):
+    def test_the_values_are_on_their_pages(self):
         rows = settings_defaults.plan(self.patch().DECIDED, PAGES, lambda d: {})
         self.assertEqual({(r['doctype'], r['field']): r['after'] for r in rows}, {
             ('Notification Service Settings', 'notice_mail'): 1,
             ('Outside Chat Settings', 'working_start_hour'): 9,
             ('Outside Chat Settings', 'move_messages_max'): 10,
-            ('Phone Sign-up Settings', 'rekey_auto'): 0,
-            ('File Link Settings', 'erp_mail_print_as_link'): 0})
+            ('Phone Sign-up Settings', 'rekey_auto'): 0})
 
     def update(self, stored):
         """The site's values after the update's patch. The after-migrate `settings_fill.fill` touches empty boxes only."""
@@ -375,25 +374,22 @@ class TheDecidedValuesAtTheRelease(unittest.TestCase):
         return (values['Notification Service Settings']['notice_mail'],
                 values['Outside Chat Settings']['working_start_hour'],
                 values['Outside Chat Settings']['move_messages_max'],
-                values['Phone Sign-up Settings']['rekey_auto'],
-                values['File Link Settings']['erp_mail_print_as_link'])
+                values['Phone Sign-up Settings']['rekey_auto'])
 
     def test_a_site_with_the_boxes_empty_ends_with_the_decided_values_not_the_page_defaults(self):
         values = self.update({})
-        self.assertEqual([int(float(v)) for v in self.decided(values)], [1, 9, 10, 0, 0])
+        self.assertEqual([int(float(v)) for v in self.decided(values)], [1, 9, 10, 0])
 
     def test_a_site_where_the_data_fix_stored_what_ran_ends_with_the_decided_values(self):
         values = self.update({'Notification Service Settings': {'notice_mail': '0'},
                               'Outside Chat Settings': {'working_start_hour': '0', 'move_messages_max': '0'},
-                              'Phone Sign-up Settings': {'rekey_auto': '0'},
-                              'File Link Settings': {'erp_mail_print_as_link': '0'}})
-        self.assertEqual([int(float(v)) for v in self.decided(values)], [1, 9, 10, 0, 0])
+                              'Phone Sign-up Settings': {'rekey_auto': '0'}})
+        self.assertEqual([int(float(v)) for v in self.decided(values)], [1, 9, 10, 0])
 
     def test_a_value_an_admin_set_since_is_kept(self):
         values = self.update({'Outside Chat Settings': {'working_start_hour': '8', 'move_messages_max': '5'},
-                              'Phone Sign-up Settings': {'rekey_auto': '1'},
-                              'File Link Settings': {'erp_mail_print_as_link': '1'}})
-        self.assertEqual([int(float(v)) for v in self.decided(values)], [1, 8, 5, 1, 1])
+                              'Phone Sign-up Settings': {'rekey_auto': '1'}})
+        self.assertEqual([int(float(v)) for v in self.decided(values)], [1, 8, 5, 1])
 
 
 if __name__ == '__main__':
