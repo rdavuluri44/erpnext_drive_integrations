@@ -48,8 +48,9 @@ anyone signed in who has the link. Two settings make it stricter:
 
 When nobody can say which mailboxes a person has, only their own address counts.
 
-**The archive holds the first hand-over only:** the mail as the app gave it to the mail server, before the recipients'
-links are in it. Which recipient got which link is in the ERP's record of the links.
+**Of a sent mail the archive holds the first hand-over only.** When an app hands a mail over once for each recipient, the
+archive keeps one copy: the first one, as it left, with the first recipient's link in it. The other recipients' copies are
+not in the archive. The ERP's record of the links names every recipient and every link. Our own headers are in no copy.
 
 **Did a mail leave?** When the connection breaks during sending, the app asks the ERP. The ERP looks in two places: the
 mail server's report of queued mails and the slip its script writes. It says "not sent" only when both are silent
@@ -140,7 +141,8 @@ code on a small stand-in database (29 December 2026):
 - Files of arriving mails become links, up to 60 parts and with a file of 12 MB (5 seconds); a mail with 61 parts stays
   whole. The opened files are the sent ones. The archive's copy is the original byte for byte.
 - Real PGP and S/MIME mails, signed and encrypted, arrive unchanged; both signatures are still good.
-- Links are put into a mail that leaves, our server's own signature (DKIM) on it is good, and the archive has no link.
+- Links are put into a mail that leaves, our server's own signature (DKIM) on it is good. Of three hand-overs of one
+  mail the archive has one copy, with the first recipient's link.
 - An attached file and an inside link are refused for an outsider and pass to a colleague; the ERP then says "not sent"
   and "sent" rightly.
 - With the filter stopped the sender gets 451 after 23 seconds; `pass-whole` lets the mail through whole, `back` ends it.
