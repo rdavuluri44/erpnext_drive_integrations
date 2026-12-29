@@ -26,10 +26,11 @@ def install():
                  depends_on='eval:doc.custom_block_frappe_hr_checkin',description='One role per line, for example System Manager (an attendance machine signs in with such a role).')],
         'Attendance':[dict(fieldname='custom_field_project',label='Field Project',fieldtype='Link',options='Project',read_only=1,no_copy=1,insert_after='shift'),dict(fieldname='custom_field_entry',label='Approved field attendance evidence',fieldtype='Link',options='Field Attendance Entry',read_only=1,no_copy=1,insert_after='shift'),
             # P416: a day HR entered from the list of people without attendance
-            dict(fieldname='custom_entered_by_hr',label='Entered by HR',fieldtype='Link',options='User',read_only=1,no_copy=1,in_standard_filter=1,insert_after='custom_field_entry'),
-            dict(fieldname='custom_entry_reason',label='Reason of HR',fieldtype='Small Text',read_only=1,no_copy=1,insert_after='custom_entered_by_hr'),
-            dict(fieldname='custom_closing_row',label='Day without attendance',fieldtype='Link',options='Field Missing Attendance',read_only=1,no_copy=1,insert_after='custom_entry_reason')],
+            dict(fieldname='custom_entered_by_hr',permlevel=1,label='Entered by HR',fieldtype='Link',options='User',read_only=1,no_copy=1,in_standard_filter=1,insert_after='custom_field_entry'),
+            dict(fieldname='custom_entry_reason',permlevel=1,label='Reason of HR',fieldtype='Small Text',read_only=1,no_copy=1,insert_after='custom_entered_by_hr'),
+            dict(fieldname='custom_closing_row',permlevel=1,label='Day without attendance',fieldtype='Link',options='Field Missing Attendance',read_only=1,no_copy=1,insert_after='custom_entry_reason')],
     })
+    go_on(hr_reads_its_own_words)
     go_on(integrate_hr_navigation)
     one_attendance_path()
     from erpnext_drive_integrations.custom_hr import work_from_home
@@ -64,6 +65,15 @@ def one_attendance_path():
     for shift in sorted(shifts):
         if frappe.db.get_value('Shift Type',shift,'enable_auto_attendance'):
             frappe.db.set_value('Shift Type',shift,'enable_auto_attendance',0)
+
+
+def hr_reads_its_own_words():
+    """P416: who in HR entered a day and why are read by HR only (permission level 1 on Attendance); everybody else who may
+    read an attendance sees neither."""
+    from frappe.permissions import add_permission
+    for role in ('HR User','HR Manager'):
+        if not frappe.db.exists('Custom DocPerm',{'parent':'Attendance','role':role,'permlevel':1}):
+            add_permission('Attendance',role,1)   # copies the standard rules first, then adds this one (read only)
 
 
 def integrate_hr_navigation():

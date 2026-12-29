@@ -15,11 +15,12 @@ STATUSES = (PRESENT, HALF_DAY, ABSENT, ON_LEAVE)
 BY_HR, BY_MARK, BY_LEAVE, BY_OTHER = 'hr', 'mark', 'leave', 'other'
 VERIFICATION, APPROVAL, HR_CONFIRMATION, FACE_CHECK, LEAVE = ('verification', 'approval', 'hr_confirmation', 'face_check',
                                                               'leave')
-LOOK_ONLY, OWN, PAID, NOT_ACTIVE, COMPUTER_ONLY = ('look_only', 'own_record', 'payroll_done', 'not_active',
-                                                   'computer_only')
+LOOK_ONLY, OWN, NOBODY_ELSE, PAID, NOT_ACTIVE, COMPUTER_ONLY = ('look_only', 'own_record', 'nobody_else', 'payroll_done',
+                                                                'not_active', 'computer_only')
 REASON_MIN, REASON_MAX = 5, 500
 LIMIT, LIMIT_MOST = 50, 100
-SETTLED_DAYS = 31    # `settled` without a day: this many days back
+SETTLED_DAYS = 31    # `settled` without a day: this many days back; closed days are looked at again as long
+LATE_HOURS = 3       # a list still not made this long after its hour: the administrators are told
 
 LIST, OPEN, LATE_MARK = 'closing_list', 'closing_open', 'closing_late'   # why a notice came, in words the app knows
 LATE_REMARK = 'HR has already entered this day.'
@@ -115,8 +116,9 @@ def entry_waits(state, hr_confirmation):
     return None
 
 
-def judge(attendance=None, by_hr=None, leave=None, waits=None, day_off=False):
-    """The person's day now. `attendance`: its submitted Attendance; `by_hr`: the name of the one HR entered here;
+def judge(attendance=None, by_hr=None, leave=None, waits=None, day_off=False, entered=None):
+    """The person's day now. `attendance`: its submitted Attendance; `by_hr`: the name of the one HR entered here, with
+    the status `entered` (a request or leave approved later writes over the same record: then it is no longer HR's);
     `leave`: an approved leave of the whole day; `waits`: what a mark or a leave waits for; `day_off`: a holiday, or
     the person was not to work. Nothing here ever makes somebody absent."""
     def day(state, waits_for=None, status=None, settled_by=None):
@@ -124,7 +126,7 @@ def judge(attendance=None, by_hr=None, leave=None, waits=None, day_off=False):
     if attendance:
         status = attendance.get('status')
         status = PRESENT if status == 'Work From Home' else status
-        if attendance.get('name') == by_hr:
+        if by_hr and attendance.get('name') == by_hr and status == (entered or status):
             how = BY_HR
         elif attendance.get('custom_field_entry'):
             how = BY_MARK
@@ -142,8 +144,8 @@ def judge(attendance=None, by_hr=None, leave=None, waits=None, day_off=False):
 
 def why_not(now, hr, allowed_here, employed, own, paid):
     """Why this person may not enter the day here, or None. `hr`: HR of this site and nobody who approves;
-    `allowed_here`: on the computer, or the phone while the owner's setting allows it; `own`: their own day, or a
-    worker they marked, checked or whose capture they rejected that day. HR's own entry may be put right until payroll."""
+    `allowed_here`: on the computer, or the phone while the owner's setting allows it; `own`: OWN or NOBODY_ELSE
+    when another HR person enters it (`another_hr`), else None. HR's own entry may be put right until payroll."""
     if not hr:
         return LOOK_ONLY
     if now['state'] == WAITING:
@@ -151,12 +153,25 @@ def why_not(now, hr, allowed_here, employed, own, paid):
     if now['state'] == SETTLED and now['settled_by'] != BY_HR:
         return SETTLED
     if own:
-        return OWN
+        return own
     if not employed:
         return NOT_ACTIVE
     if paid:
         return PAID
     return None if allowed_here else COMPUTER_ONLY
+
+
+def another_hr(user, mine, hr_person, heads, hr):
+    """Whether somebody else in HR enters this day: OWN, NOBODY_ELSE when there is nobody, or None. `mine`: it is
+    their own day, or a worker of theirs (marked, checked, captured, or in their own team). `hr_person`: the user the day
+    belongs to, when that is HR: an HR Head enters it, and any other HR person the day of an HR Head. `heads`, `hr`:
+    who enters at this site."""
+    may = set(hr)
+    if hr_person and hr_person not in heads:
+        may &= set(heads)
+    if not mine and (not hr_person or user in may):
+        return None
+    return OWN if may - {user, hr_person} else NOBODY_ELSE
 
 
 ORDER = {MISSING: 0, WAITING: 1, SETTLED: 2}

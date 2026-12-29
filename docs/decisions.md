@@ -18819,6 +18819,9 @@ AI-assisted by Claude Code.
 - **A mark that arrives after HR** is kept as evidence and changes nothing by itself. Alternatives: the mark wins (HR's reason would vanish unseen), or it is refused (the
   phone would keep a mark it can never send).
 - **On Leave asks for a leave** instead of writing the status, as decided on 22 December 2026.
+- **Nobody makes, changes or cancels their own attendance,** on any way, before or after payroll; the check-in and the request stay. The day of an HR person is entered by an HR Head, the HR
+  Head's by any other HR person, and a supervisor who is also HR enters nobody of their own team (chosen on the strict side, the owner may loosen it). Alternative: only the own mark counts, as for rejected entries.
+- **A closed day is looked at again for 31 days,** so a leave cancelled later or a person entered late is not lost. Alternative: once and for all at the closing.
 - **Entering on the phone is behind the owner's own setting, no by default** (`attendance_closing_on_phone`): on 1 December 2026 the owner decided that HR records a day in the Attendance
   screen of the computer. The phone shows the list. **Open, the owner decides** whether HR may enter it there too.
 - **Whole days and one row per person:** where a team changed site during the day, the site at the first shift's start counts. Alternative: a row per site; the same person would be missing twice.

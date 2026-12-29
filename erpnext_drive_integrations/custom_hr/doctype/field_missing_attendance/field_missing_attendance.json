@@ -14,15 +14,18 @@
   "state",
   "closed_at",
   "head_told_at",
+  "paid",
   "section_entered",
   "entered_by",
   "entered_at",
   "reason",
+  "entered_status",
   "attendance",
   "leave_application",
   "section_late",
   "late_entry",
   "late_at",
+  "late_waiting",
   "late_seen_by",
   "late_seen_at",
   "late_head_told_at",
@@ -72,7 +75,8 @@
    "label": "Supervisor",
    "fieldtype": "Link",
    "read_only": 1,
-   "options": "User"
+   "options": "User",
+   "permlevel": 1
   },
   {
    "fieldname": "state",
@@ -98,6 +102,12 @@
    "read_only": 1
   },
   {
+   "fieldname": "paid",
+   "label": "Payroll is done",
+   "fieldtype": "Check",
+   "read_only": 1
+  },
+  {
    "fieldname": "section_entered",
    "label": "Entered by HR",
    "fieldtype": "Section Break",
@@ -109,7 +119,8 @@
    "fieldtype": "Link",
    "read_only": 1,
    "options": "User",
-   "in_standard_filter": 1
+   "in_standard_filter": 1,
+   "permlevel": 1
   },
   {
    "fieldname": "entered_at",
@@ -121,6 +132,13 @@
    "fieldname": "reason",
    "label": "Reason",
    "fieldtype": "Small Text",
+   "read_only": 1,
+   "permlevel": 1
+  },
+  {
+   "fieldname": "entered_status",
+   "label": "Entered as",
+   "fieldtype": "Data",
    "read_only": 1,
    "permlevel": 1
   },
@@ -158,11 +176,19 @@
    "read_only": 1
   },
   {
+   "fieldname": "late_waiting",
+   "label": "More late marks",
+   "fieldtype": "Small Text",
+   "read_only": 1,
+   "permlevel": 1
+  },
+  {
    "fieldname": "late_seen_by",
    "label": "Seen by",
    "fieldtype": "Link",
    "read_only": 1,
-   "options": "User"
+   "options": "User",
+   "permlevel": 1
   },
   {
    "fieldname": "late_seen_at",

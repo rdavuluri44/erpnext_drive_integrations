@@ -23,7 +23,7 @@ SUP, PM, PMN, HRA, HRN, BOTH, HEAD, HEAD2, NOBODY, ADMIN = (f'{each}.c@example.c
 PEOPLE = {SUP: ['Field Supervisor'], PM: ['Field Attendance Approver'], PMN: ['Field Attendance Approver'], HRA: ['HR User'], HRN: ['HR User'],
           BOTH: ['HR User', 'Field Attendance Approver'], HEAD: ['HR Manager', 'HR User'], HEAD2: ['HR Manager', 'HR User'], NOBODY: ['Employee'],
           ADMIN: ['System Manager']}
-WORKERS = ('missing', 'half', 'absent', 'leave', 'onleave', 'off', 'waits', 'approved', 'paid', 'late', 'draft', 'own', 'race', 'dayoffbyhand')
+WORKERS = ('missing', 'half', 'absent', 'leave', 'onleave', 'off', 'waits', 'approved', 'paid', 'late', 'draft', 'own', 'race', 'dayoffbyhand', 'last')
 
 
 def as_told(mode):
@@ -33,6 +33,7 @@ def as_told(mode):
     presence._app_token = lambda: mode == 'phone'
     presence.require_signed_decision = lambda *a, **k: None
     presence.checked_in = lambda *a, **k: True
+    presence.rules.grace_over = lambda *a, **k: False  # who has no employee record cannot check in at all
     if mode == 'broken':
         closing_rules.why_not = lambda *a, **k: None
         attendance_closing.late = lambda doc: False
@@ -53,11 +54,11 @@ def make(**values):
     doc = frappe.get_doc(values)
     doc.insert(ignore_permissions=True)
     return doc
-def entry(employee, site, state="Draft", by=SUP, status="Absent", day=DAY):
+def entry(employee, site, state="Draft", by=SUP, status="Absent", day=DAY, shift="day_shift"):
     """A mark of that day, as the phone's capture leaves it."""
     record, place = frappe.get_doc("Employee", employee), frappe.get_doc("Field Site", site)
-    doc = frappe.get_doc(dict(doctype="Field Attendance Entry", entry_type="Team", attendance_key=service.key(employee, day, place.day_shift), request_id=secrets.token_hex(16),
-        employee=employee, employee_name=record.employee_name, site=site, project=place.project, company=record.company, attendance_date=day, shift=place.day_shift, state=state,
+    doc = frappe.get_doc(dict(doctype="Field Attendance Entry", entry_type="Team", attendance_key=service.key(employee, day, place.get(shift)), request_id=secrets.token_hex(16),
+        employee=employee, employee_name=record.employee_name, site=site, project=place.project, company=record.company, attendance_date=day, shift=place.get(shift), state=state,
         attendance_status=status, work_mode="Not applicable", captured_at=day + " 08:05:00", captured_by=by, responsible_supervisor=SUP, revision=1))
     service.save(doc)
     return doc.name
@@ -87,6 +88,7 @@ def site(name, second, members):
     return doc.name
 a = site("Closing A", late, [(PM, "Approver"), (HRA, "HR Exec"), (BOTH, "HR Exec")])
 n = site("Closing N", night, [(PMN, "Approver"), (BOTH, "Approver"), (HRN, "HR Exec")])
+x = site("Closing X", late, [(PM, "Approver"), (HRA, "HR Exec")])
 from erpnext_drive_integrations.custom_hr import teams
 def worker(name, where, **more):
     doc = make(doctype="Employee", first_name="Worker " + name, custom_field_attendance_required=1, custom_field_initial_site=where, custom_field_initial_supervisor=SUP, **{**common, **more})
@@ -97,7 +99,9 @@ def worker(name, where, **more):
     for kind in ("Field Worker Assignment", "Field Assignment Event"):
         frappe.db.set_value(kind, {"employee": doc.name}, "effective_at", "2021-01-02 00:00:00", update_modified=False)
     return doc.name
-w = {name: worker(name, a) for name in WORKERS}
+w = {name: worker(name, x if name == "last" else a) for name in WORKERS}
+# The last day of a site: people worked, and it was switched off that evening.
+frappe.db.set_value("Field Site", x, {"enabled": 0, "modified": DAY + " 20:00:00"}, update_modified=False)
 w["night"] = worker("night", n)
 w["new"] = worker("new", a, date_of_joining=NEXT)
 w["staff"] = make(doctype="Employee", first_name="Closing nobody", user_id=NOBODY, **common).name
@@ -116,7 +120,7 @@ entry(w["own"], a, by=HRA)
 slip = frappe.new_doc("Salary Slip")
 slip.update(dict(employee=w["paid"], company=company, start_date=DAY, end_date=DAY, posting_date=DAY)); slip.name = "Closing slip"; slip.docstatus = 1; slip.db_insert()
 frappe.db.set_default(closing.SINCE, DAY + " 00:00:00")
-out(dict(sites=dict(a=a, n=n), workers=w, drafted=drafted, waiting=frappe.db.get_value("Field Attendance Entry", {"employee": w["waits"]}, "name")))
+out(dict(sites=dict(a=a, n=n, x=x), workers=w, drafted=drafted, waiting=frappe.db.get_value("Field Attendance Entry", {"employee": w["waits"]}, "name")))
 '''
 
 
@@ -177,7 +181,9 @@ class Trial:
         found = self.job(f'{self.next} 01:00:00')
         # The approver's right on a day: a project manager, a supervisor or HR without an employee record is nobody's row.
         check('two hours after the last shift: who has nothing, a draft, or waits', ours(found) == {
-            'missing', 'half', 'absent', 'leave', 'waits', 'paid', 'late', 'draft', 'own', 'race', 'dayoffbyhand'}, ours(found))
+            'missing', 'half', 'absent', 'leave', 'waits', 'paid', 'late', 'draft', 'own', 'race', 'dayoffbyhand', 'last', 'hra'}, ours(found))
+        check('a site switched off that evening still has its list', found.get(w['last']) == s['x'], found.get(w['last']))
+        check('and the HR Head hears of it', HEAD in [u for u, _t, at in self.told('closing_list') if at == s['x']], self.told('closing_list'))
         check('not listed: on leave, day off, approved, not yet joined, the night site', not ours(found) & {'onleave', 'off', 'approved', 'new', 'night'}, ours(found))
         found = self.job(f'{self.next} 08:00:00')
         check('the night shift: listed after it ended, for the day it began', 'night' in ours(found) and found[w['night']] == s['n'], found)
@@ -204,8 +210,8 @@ class Trial:
         check('payroll done', self.row(HRA, 'paid')['why_not'] == 'payroll_done', self.row(HRA, 'paid'))
         check('whoever marked the worker', self.row(HRA, 'own')['why_not'] == 'own_record', self.row(HRA, 'own'))
         check('and another HR person may', self.row(HEAD, 'own')['may_enter'])
-        line = next(d for d in hr['days'] if d['day'] == self.day)
-        check('the numbers of the day', (line['missing'], line['waiting'], line['late']) == (10, 1, 0), line)
+        line = next(d for d in hr['days'] if (d['day'], d['site']) == (self.day, self.made['sites']['a']))
+        check('the numbers of the day', (line['missing'], line['waiting'], line['late']) == (11, 1, 0), line)
         check('nothing private in a row', not any('@' in str(value) for row in hr['rows'] for value in row.values()), hr['rows'][:1])
         for user, who in ((NOBODY, 'an employee'), (SUP, 'a supervisor'), (ADMIN, 'an administrator')):
             self.refused(f'{who} does not read the list', lambda: self.listing(user), 'Only HR')
@@ -225,6 +231,13 @@ class Trial:
         self.refused('a day that waits for approval', lambda: self.enter(HRA, 'waits'), 'waits for a decision')
         self.refused('payroll is done', lambda: self.enter(HRA, 'paid'), 'ayroll', 'salary', 'pay')
         self.refused('a worker HR marked that day', lambda: self.enter(HRA, 'own'))
+        self.refused('one\'s own day', lambda: self.enter(HRA, 'hra'), 'Another HR person')
+        self.check('the row says so, and the HR Head may', self.row(HRA, 'hra')['why_not'] == 'own_record' and self.row(HEAD, 'hra')['may_enter'], self.row(HRA, 'hra'))
+        self.run('frappe.db.set_value("Field Missing Attendance", {"employee": W["race"], "attendance_date": DAY}, "supervisor", HRA); out(1)')
+        self.refused('a worker of one\'s own team', lambda: self.enter(HRA, 'race'), 'Another HR person')
+        self.run('frappe.db.set_value("Field Missing Attendance", {"employee": W["race"], "attendance_date": DAY}, "supervisor", SUP); out(1)')
+        mine = {'doctype': 'Attendance', 'employee': self.made['workers']['hra'], 'attendance_date': self.day, 'status': 'Present', 'company': self.run('out(frappe.db.get_value("Employee", W["hra"], "company"))')}
+        self.refused('one\'s own attendance by the form\'s way', lambda: self.at['computer'][HRA].call('frappe.client.insert', doc=json.dumps(mine)), 'your own attendance')
         self.refused('no reason', lambda: self.enter(HRA, 'missing', reason=' ok '), 'at least 5')
         self.refused('another status', lambda: self.enter(HRA, 'missing', status='Work From Home'), 'Choose Present')
         self.refused('a kind of leave with Present', lambda: self.enter(HRA, 'missing', leave_type='Leave Without Pay'), 'only with On Leave')
@@ -267,6 +280,13 @@ class Trial:
         # HR takes its day back in the form: missing again, never empty.
         self.run(f'frappe.set_user(HEAD); doc = frappe.get_doc("Attendance", {{"employee": W["race"], "docstatus": 1}}); doc.cancel(); out(1)')
         check('a day cancelled in the form is missing again', self.row(HRA, 'race')['state'] == 'missing' and self.row(HRA, 'race')['may_enter'], self.row(HRA, 'race'))
+        seen = self.run('name = frappe.db.get_value("Attendance", {"employee": W["half"], "docstatus": 1})\nsaid = []\nfor user in (HRA, NOBODY):\n    frappe.set_user(user)\n    doc = frappe.get_doc("Attendance", name)\n'
+                        '    doc.apply_fieldlevel_read_permissions()\n    said.append([doc.get("custom_entered_by_hr"), doc.get("custom_entry_reason")])\nout(said)')
+        check('who entered it and why: read by HR, by nobody else', seen == [[HRA, 'Asked the supervisor'], [None, None]], seen)
+        # HR's own day, entered by the HR Head; then HR cannot take it away.
+        self.enter(HEAD, 'hra', reason='Was at the head office')
+        own = self.run('out(frappe.db.get_value("Attendance", {"employee": W["hra"], "docstatus": 1}))')
+        self.refused('one\'s own day is not cancelled by oneself', lambda: self.at['computer'][HRA].call('frappe.client.cancel', doctype='Attendance', name=own), 'your own attendance')
         # Nobody writes "entered by HR" by hand.
         kept = self.run('doc = make(doctype="Attendance", employee=W["staff"], attendance_date=DAY, status="Present", company=frappe.db.get_value("Employee", W["staff"], "company"), '
                         'custom_entered_by_hr=HEAD, custom_entry_reason="made up"); value = [doc.custom_entered_by_hr, doc.custom_entry_reason]; doc.delete(); out(value)')
@@ -282,8 +302,16 @@ class Trial:
         self.run('doc = frappe.get_doc("Leave Application", {"employee": W["leave"], "status": "Open"}); doc.status = "Approved"; doc.flags.ignore_permissions = True; doc.submit(); out(1)')
         row = self.row(HRA, 'leave')
         check('approved: settled by the leave', (row['state'], row['status'], row['settled_by'], row['may_enter'], row['why_not']) == ('settled', 'On Leave', 'leave', False, 'settled'), row)
+        said = self.run('out(service.submit_entry(entry(W["leave"], S["a"]), actor=SUP)["state"])')
+        check('a mark after a leave HR asked for here: a late mark too', said == 'Cancelled' and self.row(HRA, 'leave')['late_mark'] is not None, (said, self.row(HRA, 'leave')))
         self.run('doc = frappe.get_doc("Leave Application", {"employee": W["leave"], "docstatus": 1}); doc.flags.ignore_permissions = True; doc.cancel(); out(1)')
         check('the leave cancelled: missing again', self.row(HRA, 'leave')['state'] == 'missing', self.row(HRA, 'leave'))
+        row = self.row(HRA, 'leave')
+        self.at['computer'][HRA].call(API + 'attendance_closing_late_seen', name=row['name'], revision=str(row['revision']), request_id=secrets.token_hex(16))
+        check('on leave when the day was closed: not on the list', self.row(HRA, 'onleave') is None)
+        self.run('doc = frappe.get_doc("Leave Application", {"employee": W["onleave"], "docstatus": 1}); doc.flags.ignore_permissions = True; doc.cancel(); frappe.db.commit(); '
+                 'closing.look_at(W["onleave"], DAY, DAY); out(1)')
+        check('that leave cancelled later: now on the list', (self.row(HRA, 'onleave') or {}).get('state') == 'missing', self.row(HRA, 'onleave'))
 
     def late_mark(self):
         check = self.check
@@ -295,6 +323,11 @@ class Trial:
         check('it is on the list until HR has seen it', bool(row) and row['employee'] == self.made['workers']['late'] and row['late_mark']['status'] == 'Absent' and not row['late_mark']['seen'], row)
         told = [u for u, _t, _s in self.told('closing_late')]
         check('HR of the site is told', HRA in told and HEAD not in told, told)
+        said = self.run('out(service.submit_entry(entry(W["late"], S["a"], status="Absent", shift="night_shift"), actor=SUP)["state"])')
+        check('a second late mark of the day waits behind the first', said == 'Cancelled', said)
+        row = self.row(HRA, 'late')
+        row = self.at['computer'][HRA].call(API + 'attendance_closing_late_seen', name=row['name'], revision=str(row['revision']), request_id=secrets.token_hex(16))
+        check('the first is seen, the second comes', row['late_mark'] and not row['late_mark']['seen'], row)
         today = datetime.date.today()
         self.job(f'{today + datetime.timedelta(days=1)} 19:59:00')
         check('the HR Head not before the hour', HEAD not in [u for u, _t, _s in self.told('closing_late')])
@@ -314,6 +347,11 @@ class Trial:
         told = self.told('closing_open')
         mine = [each for each in told if each[2] == self.made['sites']['a'] and each[0] == HEAD]
         self.check('still open at the hour of the next day: the HR Head, once for this day', len([each for each in mine if self.date.strftime('%d-%b') .lower() in each[1].lower()]) == 1, told)
+        self.run('worker = make(doctype="Employee", first_name="Worker entered late", custom_field_attendance_required=1, custom_field_initial_site=S["a"], custom_field_initial_supervisor=SUP, '
+                 'company=frappe.db.get_value("Employee", W["half"], "company"), gender="Female", date_of_birth="1990-01-02", date_of_joining="2021-01-01", status="Active"); out(worker.name)')
+        self.job(f'{datetime.date.today() + datetime.timedelta(days=2)} 09:00:00')
+        late = [r for r in self.listing(HRA, day=self.day)['rows'] if r['employee_name'] == 'Worker entered late']
+        self.check('a person entered late is listed for the day all the same', len(late) == 1 and late[0]['state'] == 'missing', late)
         self.check('nobody else gets that notice', {u for u, _t, _s in told} <= {HEAD, HEAD2}, told)
         self.check('the row says when', bool(self.row(HRA, 'dayoffbyhand')['head_told_at']))
 
@@ -341,11 +379,12 @@ class Trial:
 
     def off(self):
         self.run('frappe.db.set_single_value("Phone App Settings", "attendance_closing", "no"); out(1)')
+        shown = len(self.listing(HRA, day=self.day)['rows'])
         before = self.run('out([frappe.db.count("Field Missing Attendance"), frappe.db.count("Field Day Closing")])')
         far = str(datetime.date.today() + datetime.timedelta(days=5))
         self.job(f'{far} 12:00:00')
         self.check('off: nothing new is listed', self.run('out([frappe.db.count("Field Missing Attendance"), frappe.db.count("Field Day Closing")])') == before)
-        self.check('off: the list stays readable', len(self.listing(HRA, day=self.day)['rows']) == 11, len(self.listing(HRA, day=self.day)['rows']))
+        self.check('off: the list stays readable', shown > 10 and len(self.listing(HRA, day=self.day)['rows']) == shown, shown)
         self.run('frappe.db.set_single_value("Phone App Settings", "attendance_closing", "yes"); out(1)')
         self.job(f'{far} 12:15:00')
         self.check('on again: the days while it was off are not made up', self.run('out([frappe.db.count("Field Missing Attendance"), frappe.db.count("Field Day Closing")])') == before)

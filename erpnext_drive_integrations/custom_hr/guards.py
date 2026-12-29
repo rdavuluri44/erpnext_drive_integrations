@@ -210,6 +210,9 @@ SOURCES=(('attendance_request','Attendance Request'),('leave_application','Leave
 CLOSING_FIELDS=('custom_closing_row','custom_entered_by_hr','custom_entry_reason')   # P416
 
 
+OWN_DAY='This is your own attendance. Another HR person does this.'   # P416
+
+
 # Agreed by the owner, 22 December 2026 (P24): Frappe HR's own Cancel on a day a site's approval made.
 CANCEL_ON_THE_DAY='This day was approved from the site. HR cancels it on the approved day itself, with "Cancel this day".'
 
@@ -221,12 +224,13 @@ def before_validate_attendance(doc,method=None):
     copy with what the cancelled day had (the Desk's Amend and `frappe.copy_doc` copy both fields). A draft or an amended
     copy moved to another worker or date loses both, at every save: they were about the other day. The Desk shows
     both read-only, so only a call made by hand meets the refusal, in Frappe's own words."""
+    before=doc.get_doc_before_save()
     if not doc.flags.field_service:   # P416: who entered the day at the closing, why and from which row: never by hand
-        kept=frappe.db.get_value('Attendance',doc.name,CLOSING_FIELDS,as_dict=True) if not doc.is_new() else None
-        doc.update({f:(kept or {}).get(f) for f in CLOSING_FIELDS})
+        doc.update({f:(before or {}).get(f) for f in CLOSING_FIELDS})
     if doc.flags.ignore_permissions:
         return
-    before=doc.get_doc_before_save()
+    if not doc.flags.field_service:
+        _refuse_own(doc.employee,(before or {}).get('employee'))
     if not before and doc.get('amended_from'):
         before=frappe.db.get_value('Attendance',doc.amended_from,
                                    ['employee','attendance_date',*(f for f,_ in SOURCES)],as_dict=True)
@@ -234,6 +238,15 @@ def before_validate_attendance(doc,method=None):
         doc.update({f:None for f,_ in SOURCES})
     if any(doc.get(f) and doc.get(f)!=(before or {}).get(f) for f,_ in SOURCES):
         frappe.throw('Not permitted',frappe.PermissionError)
+
+
+def _refuse_own(*employees):
+    """Nobody makes, changes or cancels their own attendance, whoever they are, before or after payroll (owner, 29
+    December 2026, P416). Theirs are the check-in and the request; what those make keeps its own way (`field_service`,
+    `ignore_permissions`)."""
+    from erpnext_drive_integrations.custom_hr import hr_writes, service
+    if any(hr_writes.own(employee,frappe.session.user) for employee in dict.fromkeys(employees) if employee):
+        service.stop(OWN_DAY,'own_record',frappe.PermissionError)
 
 
 def validate_attendance(doc,method=None):
@@ -343,17 +356,20 @@ def _check_other_halves(employees, day, value):
     rows = frappe.get_list('Attendance', filters={'employee': ['in', employees], 'attendance_date': day, 'docstatus': 1,
                                                   'status': 'Half Day'},
                            fields=['employee', 'employee_name', 'attendance_date', 'half_day_status'], limit=0) if employees else []
+    from erpnext_drive_integrations.custom_hr import domain, hr_writes, service
     refused = {}
     for row in rows:
         if (row.get('half_day_status') or '') != (value or ''):
-            why = _day_refusal(row.employee, row.attendance_date)
+            why = ('own_day' if hr_writes.own(row.employee, frappe.session.user)
+                   else _day_refusal(row.employee, row.attendance_date))
             refused.setdefault(why, {})[row.employee] = row.employee_name or row.employee
     from frappe.utils import escape_html
-    from erpnext_drive_integrations.custom_hr import domain, hr_writes, service
-    for code, sentence, error in (('own_record', domain.OWN_MARK, frappe.PermissionError),
+    for code, sentence, error in (('own_day', OWN_DAY, frappe.PermissionError),
+                                  ('own_record', domain.OWN_MARK, frappe.PermissionError),
                                   ('payroll_done', str(hr_writes.PAYROLL_DONE), None)):
         if refused.get(code):
-            service.stop(f'{sentence} {OTHER_HALF_NEXT}{escape_html(", ".join(refused[code].values()))}', code, error)
+            service.stop(f'{sentence} {OTHER_HALF_NEXT}{escape_html(", ".join(refused[code].values()))}',
+                         'own_record' if code == 'own_day' else code, error)
 
 
 def before_cancel_attendance(doc,method=None):
@@ -364,6 +380,8 @@ def before_cancel_attendance(doc,method=None):
     # and is what stays on the cancelled day, which an amended copy starts from (before_validate_attendance)
     doc.update({f:old.get(f) for f in ('employee','attendance_date',*(f for f,_ in SOURCES))})
     if not doc.flags.ignore_permissions and not _cancelled_with_its_source(old):
+        if not doc.flags.field_service:
+            _refuse_own(old.employee)
         _refuse_day(old.employee,old.attendance_date,CANCEL_BY_ANOTHER)
 
 

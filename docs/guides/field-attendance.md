@@ -364,15 +364,24 @@ the online face checks went, by day and site or one failed check at a time:
   enters nothing, whatever other role they hold (owner, 1 December 2026: who approves never records). Administrators neither see nor enter.
 - **HR enters it on the computer** (owner, 1 December 2026: HR records the day in the Attendance screen). The key phone shows the list; entering
   there is behind the owner's own setting, no by default.
-- **One's own day is entered by another HR person,** and so is the day of a worker one marked, checked, or captured with a rejected photo that day.
+- **One's own day is entered by another HR person,** and so is the day of a worker of one's own team, or one marked, checked, or captured with a rejected photo that day.
+- **The day of an HR person is entered by an HR Head,** the HR Head's own day by any other HR person. If there is nobody else, the row stays open and says so.
+- **Nobody makes, changes or cancels an Attendance for themselves,** in Frappe HR's form, by import or by our calls, before or after payroll
+  (`guards._refuse_own`, `own_record`). One's own way is the check-in and the request.
 - **What waits is decided first:** HR cannot enter a day whose mark waits for the engineer, the project manager, HR or the face check, or whose
   leave is asked for. A draft that was never sent for approval keeps nobody waiting: the day is missing.
-- **Who and why stay on record:** the Attendance carries "Entered by HR" and "Reason of HR", which nobody can set by hand, so payroll and the HR Head
+- **Who and why stay on record:** the Attendance carries "Entered by HR" and "Reason of HR", which nobody can set by hand and only HR can read, so payroll and the HR Head
   can list and count such days per HR person.
 - **HR may put its own entry right until payroll is done;** the earlier Attendance is cancelled, never deleted. After payroll nothing changes.
 - **One row per person and day,** for the one site where their team belonged when that site's first shift began.
 - **On Leave always goes through a leave** (owner, 22 December 2026): balance and approver count as everywhere. An HR person who is the worker's
   only leave approver cannot ask for it.
+- **A closed day is looked at again** for 31 days, once a day, and at once after a cancelled leave or attendance: a leave cancelled later, a person or a team
+  entered late. Who has nothing then is added, and HR is told. Days already paid are not added.
+- **A site that is switched off** still gets the list of its days until then; the HR Head enters them. Who belongs to a site's staff is read as it is when the list is
+  made: somebody taken off the member list before that is not listed, so take people off the day after their last one.
+- **Days older than 31 days with payroll done** leave the open list, which says how many; they are found with "Missing".
+- **A list that is not made** three hours after its time is told to the administrators.
 - **From the day it is switched on:** days before are never listed. Switched off, the lists stay readable. A run missed while the server was
   down is made up.
 
@@ -422,9 +431,9 @@ the online face checks went, by day and site or one failed check at a time:
   `location_inaccurate`, `photo_needed` and the own-face codes. No settings.
 - **Daily attendance closing (P416):** `attendance_closing.py` and `closing_rules.py`; records Field Missing Attendance (person and day) and Field Day Closing
   (site and day, so none is closed twice or left out); the job every 15 minutes; calls `attendance_closing`, `attendance_closing_enter`,
-  `attendance_closing_late_seen`; the Desk page `attendance-closing`; the late mark in `service.submit_entry`, `self_capture` and `wfh_check_in`;
+  `attendance_closing_late_seen`; the Desk page `attendance-closing`; the late mark in `service.submit_entry`, `self_capture`, `wfh_check_in` and the two corrections;
   the fields on Attendance in `setup.py`, kept by `guards.before_validate_attendance`. Refusal codes `waits_for_decision`, `already_settled`,
-  `computer_only`, `status_unknown`, `leave_type_needed`, `leave_type_not_used`, `reason_needed`, `reason_too_long`, `not_active`, `payroll_done`,
+  `computer_only`, `own_record`, `nobody_else`, `status_unknown`, `leave_type_needed`, `leave_type_not_used`, `reason_needed`, `reason_too_long`, `not_active`, `payroll_done`,
   `attendance_exists`, `you_are_their_approver`, `nothing_to_do`, `day_invalid`, `state_unknown`, `paging_invalid`.
 - **Refusal codes** (the full tables are API.md's "How a call refuses" and "Face refusal codes"): `not_allowed`,
   `own_record`, `own_request`, `no_team`, `other_department`, `already_marked`, `shift_moves_off`, `pm_also_marks`,

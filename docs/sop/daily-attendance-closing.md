@@ -13,7 +13,8 @@ Nobody stays without attendance: for every worker without a mark, HR finds out w
 
 - **HR Exec** of the site: enters. **HR Head:** enters at every site, and sees to what is still open.
 - **Project manager** of the site: only looks, and answers HR's questions. They enter nothing.
-- **Another HR person** enters the day when it is one's own, or that of a worker one marked or checked that day.
+- **Another HR person** enters the day of a worker of one's own team, or one marked or checked that day.
+- **The day of an HR person** is entered by the HR Head; the HR Head's own by any other HR person. Nobody enters, changes or cancels their own.
 
 ## When
 
@@ -42,6 +43,7 @@ The Attendance keeps who entered it and the reason; the row keeps when it was li
 ## When it goes wrong
 
 - **"Another HR person enters this":** it is your own day, or you marked that worker. Ask another HR person.
+- **"Nobody else in HR can enter this":** the owner or an administrator gives another person an HR role at this site, or names an HR Head.
 - **"Payroll is done":** the day is paid. The owner decides.
 - **"This day waits for a decision first.":** see step 5.
 - **"This changed meanwhile. Read it again.":** press Refresh and look at the row again.
@@ -49,4 +51,5 @@ The Attendance keeps who entered it and the reason; the row keeps when it was li
 - **A person is listed on every day off:** their holiday list is missing. Set it on the company or the employee; the administrators are told too.
 - **A person is listed who does not work at the site:** their team or the site's member list is wrong
   ([teams](field-teams.md), [field project setup](field-project-setup.md)). Correct it; the day itself is still entered.
+- **Somebody is listed every day although they work:** they have two employee records. Set the wrong one to Left.
 - **No list came:** ask the administrator to check that `attendance_closing` is yes in Phone App Settings and that the background jobs run.

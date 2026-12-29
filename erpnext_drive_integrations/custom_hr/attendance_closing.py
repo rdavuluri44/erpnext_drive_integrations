@@ -26,11 +26,15 @@ from erpnext_drive_integrations.custom_hr.access import require_user
 DOCTYPE, CLOSING = rules.DOCTYPE, rules.CLOSING
 ENTRY, CAPTURE, ATTENDANCE, LEAVE, SITE = ('Field Attendance Entry', 'Field Face Capture', 'Attendance',
                                            'Leave Application', 'Field Site')
+REQUEST = 'Attendance Request'
+UNREADABLE = (TypeError, ValueError, KeyError, AttributeError)   # one bad record: never the whole list
+LOOKED = 'attendance_closing_looked'   # the day the closed days were last looked at again
+TOLD = 'attendance_closing_late_told'  # the administrators were told that lists are not made
 SINCE = 'attendance_closing_since'   # the moment the closing was last switched on (Frappe's default values)
 FAILED = 'Attendance closing: a step was left out'
 FIELDS = ['name', 'employee', 'employee_name', 'site', 'supervisor', 'attendance_date', 'revision', 'attendance',
           'reason', 'entered_by', 'entered_at', 'head_told_at', 'late_entry', 'late_at', 'late_seen_by', 'late_seen_at',
-          'closed_at', 'state']
+          'closed_at', 'state', 'entered_status', 'paid']
 OPEN, SETTLED = 'Open', 'Settled'    # what the row itself keeps: the list looks again at every open one
 
 
@@ -130,7 +134,8 @@ def _by_day(found, field='employee'):
 def _days_now(rows, locked=False):
     """`closing_rules.judge` for each row, by its (employee, day): the day's Attendance, leave, waiting marks and
     holiday, read in a few queries for the whole list. `locked` takes one row only."""
-    entered = {(row['employee'], getdate(row['attendance_date'])): row.get('attendance') for row in rows}
+    entered = {(row['employee'], getdate(row['attendance_date'])): (row.get('attendance'), row.get('entered_status'))
+               for row in rows}
     if not entered:
         return {}
     people, days = sorted({e for e, _ in entered}), [d for _, d in entered]
@@ -151,8 +156,12 @@ def _days_now(rows, locked=False):
     for row in _read(LEAVE, {**who, 'from_date': ['<=', last], 'to_date': ['>=', first]}, [
             'name', 'employee', 'from_date', 'to_date', 'status', 'docstatus', 'half_day', 'half_day_date'], locked):
         leaves.setdefault(row['employee'], []).append(row)
+    requests = {}
+    for row in _read(REQUEST, {**who, 'docstatus': 0, 'from_date': ['<=', last], 'to_date': ['>=', first]}, [
+            'employee', 'from_date', 'to_date'], locked):
+        requests.setdefault(row['employee'], []).append(row)
     out, offs = {}, {}
-    for key, by_hr in entered.items():
+    for key, (by_hr, status) in entered.items():
         employee, day = key
         attendance, leave, waits = next(iter(recorded.get(key, ())), None), None, None
         for row in leaves.get(employee, ()):
@@ -163,18 +172,23 @@ def _days_now(rows, locked=False):
                 leave = row['name']
             elif cint(row['docstatus']) == 0 and row['status'] not in ('Rejected', 'Cancelled'):
                 waits = rules.LEAVE
+        if any(getdate(row['from_date']) <= day <= getdate(row['to_date']) for row in requests.get(employee, ())):
+            waits = rules.APPROVAL
         if key in captured:
             waits = rules.FACE_CHECK
         for entry in entries.get(key, ()):
             waits = rules.entry_waits(entry['state'], cint(entry.get('hr_confirmation_required'))) or waits
         off = not attendance and not leave and not waits and _day_off(employee, day, offs)
-        out[key] = rules.judge(attendance, by_hr, leave, waits, off)
+        out[key] = rules.judge(attendance, by_hr, leave, waits, off, status)
     return out
 
 
 def _holiday_list(employee, day):
     from erpnext.setup.doctype.employee.employee import get_holiday_list_for_employee
-    return get_holiday_list_for_employee(employee, raise_exception=False, as_on=day)
+    try:
+        return get_holiday_list_for_employee(employee, raise_exception=False, as_on=day)
+    except (*UNREADABLE, frappe.ValidationError):
+        return None   # a record that cannot be read: a working day, counted as without a list (`_add_rows`)
 
 
 def _day_off(employee, day, seen=None):
@@ -238,6 +252,12 @@ def listing(day=None, site=None, state=None, start=0, limit=None):
         unseen = {**where, 'state': SETTLED, 'late_entry': ['is', 'set'], 'late_seen_at': ['is', 'not set']}
         found = (frappe.get_all(DOCTYPE, filters={**where, 'state': OPEN}, fields=FIELDS, limit=0)
                  + frappe.get_all(DOCTYPE, filters=unseen, fields=FIELDS, limit=0))
+    kept = found
+    if not state and not day:   # older than a month and paid: only with its state or day, or the list only grows
+        month = getdate() - datetime.timedelta(days=rules.SETTLED_DAYS)
+        kept = [row for row in found if not cint(row.get('paid')) or rules.late_open(row)
+                or getdate(row['attendance_date']) >= month]
+    left_out, found = len(found) - len(kept), kept
     now, labels = _days_now(found), _labels(row['site'] for row in found)
     rows = [_basic(row, now[(row['employee'], getdate(row['attendance_date']))], labels) for row in found]
     rows = sorted((row for row in rows if rules.shown(row['state'], state, rules.late_open(row['_row']))),
@@ -245,6 +265,7 @@ def listing(day=None, site=None, state=None, start=0, limit=None):
     days = rules.summaries(rows)
     is_hr = hr_at is None or bool(hr_at)
     return {'days': days, 'rows': _finish(rows[start:start + limit], user, hr_at), 'more': len(rows) > start + limit,
+            'left_out': left_out,
             'hr': is_hr, 'statuses': list(rules.STATUSES) if is_hr else [],
             'leave_types': frappe.get_all('Leave Type', pluck='name', order_by='name asc', limit=0) if is_hr else []}
 
@@ -279,7 +300,7 @@ def _finish(rows, user, hr_at):
         return names[person]
     mine = work_from_home.own_among(user, people)
     records = {row['name']: row for row in frappe.get_all('Employee', filters={'name': ['in', people]}, fields=[
-        'name', 'status', 'date_of_joining', 'relieving_date'], limit=0)}
+        'name', 'status', 'date_of_joining', 'relieving_date', 'user_id'], limit=0)}
     marked, allowed = _marks_somebody(user, [row['day'] for row in rows]), _allowed_here()
     late = [row['_row']['late_entry'] for row in rows if row['late_mark']]
     entries = {row['name']: row for row in frappe.get_all(ENTRY, filters={'name': ['in', late]}, fields=[
@@ -289,7 +310,9 @@ def _finish(rows, user, hr_at):
         row.pop('closed_at')
         hr, by_hr = _in(hr_at, row['site']), now['settled_by'] == rules.BY_HR
         ask = hr and (now['state'] == rules.MISSING or by_hr)
-        own = ask and (row['employee'] in mine or (marked and attendance_exception._own_mark(row['employee'], day, user)))
+        own = _another_hr(user, row['site'], (records.get(row['employee']) or {}).get('user_id'), bool(
+            row['employee'] in mine or kept.get('supervisor') == user
+            or (marked and attendance_exception._own_mark(row['employee'], day, user)))) if ask else None
         why = rules.why_not(now, hr, allowed, _employed(records.get(row['employee']), day), own,
                             ask and hr_writes.payroll_done(row['employee'], day))
         entry = entries.get(kept.get('late_entry')) or {}
@@ -302,6 +325,18 @@ def _finish(rows, user, hr_at):
                    reason=(kept.get('reason') or None) if hr and (by_hr or now['waits_for'] == rules.LEAVE) else None,
                    head_told_at=_text(kept.get('head_told_at')), may_enter=why is None, why_not=why)
     return rows
+
+
+def _another_hr(user, site, belongs_to, mine):
+    """`closing_rules.another_hr` for this site: the HR Heads and its HR Execs, without the project managers."""
+    from erpnext_drive_integrations.custom_hr import teams
+    from erpnext_drive_integrations.custom_hr.access import HR_ROLES, holds_role
+    hr_person = belongs_to if belongs_to and any(holds_role(belongs_to, role) for role in HR_ROLES) else None
+    if not mine and not hr_person:
+        return None
+    heads = {head for head in teams.hr_heads() if _in(_place(head)[1], site)}
+    execs = {each for each in attendance_exception._hr_execs(site) if _in(_place(each)[1], site)}
+    return rules.another_hr(user, mine, hr_person, heads, heads | execs)
 
 
 def _employed(record, day):
@@ -333,8 +368,12 @@ NOT_HR = 'Only HR of the site enters attendance here.'
 
 
 def _locked_row(name, revision, user):
-    """The row under its lock, for HR of its site only; one refusal for a missing row and one of another site."""
-    row = service.lock_doc(DOCTYPE, name) if isinstance(name, str) and name and frappe.db.exists(DOCTYPE, name) else None
+    """The row under its lock, for HR of its site only; one refusal for a missing row and one of another site. The
+    person first, then the row, as every path that sends a mark takes them (`late`)."""
+    employee = frappe.db.get_value(DOCTYPE, name, 'employee') if isinstance(name, str) and name else None
+    if employee:
+        frappe.db.sql('SELECT name FROM `tabEmployee` WHERE name=%s FOR UPDATE', (employee,))
+    row = service.lock_doc(DOCTYPE, name) if employee else None
     if not row or not _in(_place(user)[1], row.get('site')):
         service.stop(NOT_HR, 'not_allowed', frappe.PermissionError)
     if revision in (None, ''):
@@ -373,17 +412,17 @@ def enter(name, status=None, reason=None, revision=None, leave_type=None):
     if len(reason) > rules.REASON_MAX:
         service.stop('Keep the reason under 500 characters.', 'reason_too_long')
     employee, day = row.employee, getdate(row.attendance_date)
-    frappe.db.sql('SELECT name FROM `tabEmployee` WHERE name=%s FOR UPDATE', (employee,))
-    now = _days_now([row], locked=True)[(employee, day)]
-    record = frappe.db.get_value('Employee', employee, ['status', 'company', 'date_of_joining', 'relieving_date'],
+    now = _days_now([row.as_dict()], locked=True)[(employee, day)]
+    record = frappe.db.get_value('Employee', employee, ['status', 'company', 'date_of_joining', 'relieving_date', 'user_id'],
                                  as_dict=True)
-    own = hr_writes.own(employee, user) or attendance_exception._own_mark(employee, day, user)
+    own = _another_hr(user, row.site, (record or {}).get('user_id'), bool(
+        hr_writes.own(employee, user) or row.supervisor == user or attendance_exception._own_mark(employee, day, user)))
     _refuse(rules.why_not(now, True, True, _employed(record, day), own,
                           hr_writes.payroll_done(employee, day, locked=True)))
     if now['settled_by'] == rules.BY_HR and now['status'] == status:
         service.stop('This day already has this status.', 'already_settled')
     if rules.late_open(row):
-        row.late_seen_by, row.late_seen_at = user, now_datetime()  # put right with the late mark in view
+        _late_done(row, user)  # put right with the late mark in view
     if status == rules.ON_LEAVE:
         _take_back(row, now)
         _ask_leave(row, leave_type.strip(), reason, user)
@@ -400,7 +439,9 @@ def _refuse(why):
     if why == rules.SETTLED:
         service.stop('This day is settled already.', 'already_settled')
     if why == rules.OWN:
-        attendance_exception.refuse_own_mark()
+        service.stop('Another HR person enters this day.', 'own_record', frappe.PermissionError)
+    if why == rules.NOBODY_ELSE:
+        service.stop('Nobody else in HR can enter this. Name another HR person.', 'nobody_else', frappe.PermissionError)
     if why == rules.NOT_ACTIVE:
         service.stop('This person did not work here that day.', 'not_active')
     if why == rules.PAID:
@@ -427,18 +468,22 @@ def _record(row, now, status, reason, user, company):
         service.stop('A draft for this day lies in the Attendance list. Submit or delete it first.', 'attendance_exists')
     before = _take_back(row, now)
     day = frappe.get_doc({'doctype': ATTENDANCE, 'employee': row.employee, 'attendance_date': row.attendance_date,
-                          'status': status, 'company': company, 'amended_from': before, 'custom_closing_row': row.name,
-                          'custom_entered_by_hr': user, 'custom_entry_reason': reason})
+                          'status': status, 'company': company, 'amended_from': before})
     # Past the field-evidence guard on purpose: this row, its list and HR's reason stand in for the mark. Frappe HR's own
     # permissions and rules still decide, and `before_submit_attendance` asks for payroll again.
     day.flags.field_service = day.flags.attendance_closing = True
     hr_writes.saved(day.insert)
+    # HR may read these three and nobody may write them by hand (permission level 1), so they go past the form.
+    frappe.db.set_value(ATTENDANCE, day.name, {'custom_closing_row': row.name, 'custom_entered_by_hr': user,
+                                               'custom_entry_reason': reason}, update_modified=False)
+    day.reload()
+    day.flags.field_service = day.flags.attendance_closing = True
     hr_writes.saved(day.submit)
     day.reload()
     if day.get('status') != status:
         service.stop(f'The company system saved this day as {day.get("status")}, not {status}, so nothing was changed.',
                      'refused')
-    row.attendance, row.leave_application, row.reason = day.name, None, reason
+    row.attendance, row.leave_application, row.reason, row.entered_status = day.name, None, reason, status
     row.entered_by, row.entered_at, row.state = user, now_datetime(), SETTLED
     _save(row)
 
@@ -447,7 +492,7 @@ def _ask_leave(row, leave_type, reason, user):
     from erpnext_drive_integrations.custom_hr import hr_writes
     asked = hr_writes.ask_leave(user, row.employee, dict(leave_type=leave_type, from_date=str(row.attendance_date),
                                                          to_date=str(row.attendance_date), description=reason), reason)
-    row.leave_application, row.attendance, row.reason = asked['name'], None, reason
+    row.leave_application, row.attendance, row.reason, row.entered_status = asked['name'], None, reason, rules.ON_LEAVE
     row.entered_by, row.entered_at, row.state = user, now_datetime(), OPEN
     _save(row)
 
@@ -458,23 +503,41 @@ def late(doc):
     """An attendance entry that is sent for a day HR has already entered: kept with its photo, place and time, but it
     waits for nobody and makes no second day. HR is told and sees it in the list. True when it was one. Called by every
     path that sends an entry, before it goes to an approver."""
-    name = frappe.db.get_value(DOCTYPE, {'day_key': _key(doc.employee, doc.attendance_date)}, 'name', for_update=True)
-    if not name:
+    row = frappe.db.get_value(DOCTYPE, {'day_key': _key(doc.employee, doc.attendance_date)}, ['name', 'leave_application'],
+                              as_dict=True)
+    if not row:
         return False
+    name, asked = row['name'], row.get('leave_application')
     from erpnext_drive_integrations.custom_hr import hr_writes
     days = hr_writes._locked(ATTENDANCE, {'employee': doc.employee, 'attendance_date': doc.attendance_date,
-                                          'docstatus': 1}, ['name', 'custom_closing_row'])
-    if not any(day.get('custom_closing_row') == name for day in days):
+                                          'docstatus': 1}, ['name', 'custom_closing_row', 'leave_application'])
+    if not any(day.get('custom_closing_row') == name or (asked and day.get('leave_application') == asked) for day in days):
         return False
     doc.state, doc.review_remarks = 'Cancelled', rules.LATE_REMARK
     service.save(doc)
     row = service.lock_doc(DOCTYPE, name)
-    row.late_entry, row.late_at = doc.name, now_datetime()
-    row.late_seen_by = row.late_seen_at = row.late_head_told_at = None
+    if rules.late_open(row):   # HR sees each one, the first first
+        row.late_waiting = '\n'.join([*(row.late_waiting or '').split(), doc.name])
+    else:
+        _show_late(row, doc.name)
     _save(row)
     _tell(set(_hr_of(row.site)) | {row.entered_by}, rules.LATE_MARK, row.name, row.site,
           rules.late_text(_labels([row.site]).get(row.site) or 'No site', _day_text(row.attendance_date)))
     return True
+
+
+def _show_late(row, entry):
+    row.late_entry, row.late_at = entry, now_datetime()
+    row.late_seen_by = row.late_seen_at = row.late_head_told_at = None
+
+
+def _late_done(row, user):
+    """This late mark is seen; the next one of the same day comes in its place."""
+    row.late_seen_by, row.late_seen_at = user, now_datetime()
+    waiting = (row.late_waiting or '').split()
+    if waiting:
+        row.late_waiting = '\n'.join(waiting[1:])
+        _show_late(row, waiting[0])
 
 
 def late_seen(name, revision=None):
@@ -483,34 +546,43 @@ def late_seen(name, revision=None):
     row = _locked_row(name, revision, user)
     if not rules.late_open(row):
         service.stop('There is no late mark to see.', 'nothing_to_do')
-    row.late_seen_by, row.late_seen_at = user, now_datetime()
+    seen = row.late_entry
+    _late_done(row, user)
     _save(row)
     from erpnext_drive_integrations.custom_hr import hr_writes
-    hr_writes.log(user, DOCTYPE, row.name, 'late mark seen', 'the day stays as entered')
+    hr_writes.log(user, DOCTYPE, row.name, 'late mark seen', f'{seen}: the day stays as entered')
     return answer(row.name, user)
 
 
 # ---------- a row follows its day ----------
 
 def day_changed(doc, method=None):
-    """Attendance, after its submit or cancel, and a leave, after its cancel: the rows of those days look again. Never
-    fails the act it follows; `run` looks at the open rows again anyway."""
+    """Attendance, after its submit or cancel, and a leave, after its cancel: the rows of those days look again, and
+    after a cancel somebody without a row gets one (`look_at`). Never fails the act it follows; `run` looks again anyway."""
     if doc.flags.get('attendance_closing'):
         return
     where = {'employee': doc.get('employee')}
-    if doc.doctype == LEAVE:
-        where['attendance_date'] = ['between', [doc.get('from_date'), doc.get('to_date')]]
-    else:
-        where['attendance_date'] = doc.get('attendance_date')
+    first, last = ((doc.get('from_date'), doc.get('to_date')) if doc.doctype == LEAVE
+                   else (doc.get('attendance_date'),) * 2)
+    where['attendance_date'] = ['between', [first, last]]
     _quietly(lambda: _look_again(frappe.get_all(DOCTYPE, filters=where, fields=FIELDS, limit=0)))
+    if cint(doc.docstatus) == 2:
+        _quietly(lambda: frappe.enqueue(__name__ + '.look_at', queue='short', enqueue_after_commit=True,
+                                        employee=doc.get('employee'), first=str(first), last=str(last)))
 
 
-def _look_again(rows):
+def _look_again(rows, paid=False):
+    """`paid`: also keeps whether payroll is done for a day that is still missing."""
+    from erpnext_drive_integrations.custom_hr import hr_writes
     now = _days_now(rows)
     for row in rows:
         state = SETTLED if now[(row['employee'], getdate(row['attendance_date']))]['state'] == rules.SETTLED else OPEN
         if state != row['state']:
             frappe.db.set_value(DOCTYPE, row['name'], 'state', state)
+        if paid and state == OPEN:
+            done = cint(hr_writes.payroll_done(row['employee'], row['attendance_date']))
+            if done != cint(row.get('paid')):
+                frappe.db.set_value(DOCTYPE, row['name'], 'paid', done, update_modified=False)
 
 
 def _quietly(step):
@@ -529,9 +601,11 @@ def _quietly(step):
 # ---------- telling ----------
 
 def _hr_of(site):
-    """Whom a site's list goes to: its HR Execs; without one who works here, the HR Heads."""
+    """Whom a site's list goes to: its HR Execs; without one who works here, or once the site is off, the HR Heads."""
     from erpnext_drive_integrations.custom_hr import teams
     from erpnext_drive_integrations.custom_hr.access import works_here
+    if not site or not frappe.db.get_value(SITE, site, 'enabled'):
+        return teams.hr_heads()
     return [u for u in attendance_exception._hr_execs(site) if works_here(u)] or teams.hr_heads()
 
 
@@ -550,7 +624,8 @@ def _tell(people, reason, name, site, text, mark=None):
 
 def run():
     """Every 15 minutes: close the days that are due, let the open rows look again, tell the HR Heads. Switched off,
-    nothing is listed and nobody is told; the rows stay. The days while it was off are never made up."""
+    nothing is listed and nobody is told; the rows stay. The days while it was off are never made up. Each site is
+    saved for itself, so one that fails keeps none of the others back."""
     since = frappe.db.get_default(SINCE)
     if setting(rules.SWITCH) != 'yes':
         if since:
@@ -560,64 +635,138 @@ def run():
     if not since:
         since = str(now)
         frappe.db.set_default(SINCE, since)
-    _close_all(now, get_datetime(since))
-    _quietly(lambda: _look_again(frappe.get_all(DOCTYPE, filters={'state': OPEN}, fields=FIELDS, limit=0)))
-    _tell_heads(now)
+    since, late, known = get_datetime(since), [], {}
+    fine = _saved(lambda: known.update(_known())) and _saved(lambda: late.extend(_close_all(now, since, known)))
+    _saved(lambda: _not_made(late if fine else None))
+    recent = getdate(now) - datetime.timedelta(days=rules.SETTLED_DAYS)
+    daily = frappe.db.get_default(LOOKED) != str(getdate(now))
+    if daily and known:
+        for day in sorted({getdate(row['attendance_date']) for row in frappe.get_all(CLOSING, filters={
+                'attendance_date': ['>=', max(recent, getdate(since))]}, fields=['attendance_date'], limit=0)}):
+            _saved(lambda: _add_later(day, now, known))  # noqa: B023
+    # The open rows of the last month; once a day all of them.
+    rows, where = {}, {'state': OPEN} if daily else {'state': OPEN, 'attendance_date': ['>=', recent]}
+    for row in frappe.get_all(DOCTYPE, filters=where, fields=FIELDS, limit=0):
+        rows.setdefault(row['site'], []).append(row)
+    for there in rows.values():
+        _saved(lambda: _look_again(there, paid=daily))  # noqa: B023
+    if daily:
+        frappe.db.set_default(LOOKED, str(getdate(now)))
+    _saved(lambda: _tell_heads(now))
 
 
-def _close_all(now, since):
-    hours = int(setting(rules.HOURS))
-    sites = {row['name']: row for row in frappe.get_all(SITE, filters={'enabled': 1}, fields=[
-        'name', 'site_name', 'day_shift', 'night_shift', 'creation'], limit=0)}
-    shifts = {name: service._site_shift_times(row) for name, row in sites.items()}
-    due = {}
+def _saved(step):
+    """One step of the job, and its commit: what is done stays, whatever fails after it."""
+    done = _quietly(step)
+    frappe.db.commit()
+    return done
+
+
+def _not_made(late):
+    """The administrators hear of lists that are not made hours after their time (`late`; None: none could be made
+    at all), and that it is over."""
+    from erpnext_drive_integrations.custom_hr import app_settings
+    key, title = 'attendance-closing-late', 'The list of people without attendance was not made'
+    if late is None or late:
+        frappe.db.set_default(TOLD, '1')
+        app_settings.alert(key, title, 'No list could be made. The Error Log says why.' if late is None else
+                           f'{len(late)} lists are more than {rules.LATE_HOURS} hours late. The Error Log says why. They are '
+                           'made by themselves once the cause is gone.')
+    elif frappe.db.get_default(TOLD):
+        frappe.db.set_default(TOLD, '')
+        app_settings.alert(key, title, 'All lists are made.', state='resolved')
+
+
+def _known(employee=None):
+    """Everything a day's list is made from, read once: the sites with their shifts, the teams with their history, the
+    members of each site and the staff records (`employee`: one person's)."""
+    out = dict(sites={}, shifts={}, broken=set(), history={}, supervisors={}, members={}, staff=[])
+    for row in frappe.get_all(SITE, fields=['name', 'site_name', 'day_shift', 'night_shift', 'creation', 'enabled',
+                                            'modified'], limit=0):
+        out['sites'][row['name']] = row
+        try:
+            out['shifts'][row['name']] = service._site_shift_times(row)
+        except (*UNREADABLE, frappe.ValidationError):
+            out['broken'].add(row['name'])
+    who = {'employee': employee} if employee else {}
+    for row in frappe.get_all('Field Assignment Event', filters={'scope': 'Ongoing', **who}, fields=[
+            'employee', 'site', 'effective_at'], limit=0):
+        out['history'].setdefault(row['employee'], []).append((row['effective_at'], row['site']))
+    for row in frappe.get_all('Field Worker Assignment', filters=who, fields=['employee', 'site', 'supervisor',
+                                                                              'effective_at'], limit=0):
+        out['supervisors'][row['employee']] = row['supervisor']
+        out['history'].setdefault(row['employee'], []).append((row['effective_at'], row['site']))
+    for row in frappe.get_all('Field Site Member', filters={'parenttype': SITE, 'enabled': 1}, fields=['parent', 'user'],
+                              limit=0):
+        out['members'].setdefault(row['user'], set()).add(row['parent'])
+    out['staff'] = frappe.get_all('Employee', filters={'status': ['in', ['Active', 'Left']],
+                                                       **({'name': employee} if employee else {})}, fields=[
+        'name', 'employee_name', 'status', 'date_of_joining', 'relieving_date', 'user_id',
+        'custom_field_attendance_required', 'custom_field_initial_site'], limit=0)
+    return out
+
+
+def _open_that_day(site, day):
+    """A site switched off since still closes its days until then: people worked there."""
+    return bool(site) and bool(cint(site['enabled']) or day <= getdate(site['modified']))
+
+
+def _close_all(now, since, known):
+    """Closes every site's day that is due; answers the ones that failed and are hours late."""
+    hours, sites, due, late = int(setting(rules.HOURS)), known['sites'], {}, []
     for name in [*sites, None]:   # None: people without a site
+        if name in known['broken']:
+            if cint(sites[name]['enabled']):
+                late.append(name)
+            continue
         first = max(getdate(since), getdate(sites[name]['creation'])) if name else getdate(since)
         closed = {getdate(d) for d in frappe.get_all(CLOSING, filters={
             'site': name if name else ['is', 'not set'], 'attendance_date': ['>=', first]}, pluck='attendance_date', limit=0)}
-        for day in rules.days_to_close(now, first, closed, shifts.get(name, []), hours):
-            due.setdefault(day, []).append(name)
+        for day in rules.days_to_close(now, first, closed, known['shifts'].get(name, []), hours):
+            if not name or _open_that_day(sites[name], day):
+                due.setdefault(day, []).append(name)
     for day in sorted(due):
         people = {}
-        if not _quietly(lambda: people.update(_people(day, sites, shifts))):  # noqa: B023
-            continue
+        _saved(lambda: people.update({'there': _people(day, known)}))  # noqa: B023
         for name in due[day]:
-            there = [person for person in people.values() if person['site'] == name]
-            _quietly(lambda: _close(name, day, now, there, sites.get(name)))  # noqa: B023
+            told = []
+            made = 'there' in people and _saved(lambda: told.extend(_close(  # noqa: B023
+                name, day, now, [p for p in people['there'].values() if p['site'] == name])))  # noqa: B023
+            if not made and now >= rules.closes_at(day, known['shifts'].get(name, []), hours + rules.LATE_HOURS):
+                late.append(name)
+            if made and told:
+                _saved(lambda: _tell_list(name, day, told, sites.get(name)))  # noqa: B023
+    return late
 
 
-def _people(day, sites, shifts):
+def _people(day, known):
     """Everybody who should have worked that day, with the one site it counts for: field workers by their team (or the
-    first site on their record until it is approved), and those who check themselves in by their site's member list.
-    Not the owner, nor a promoter who needs no check-in."""
+    first site on their record until it is approved), and those who check themselves in by their site's member list, as it
+    is now. Not the owner, nor a promoter who needs no check-in. A record that cannot be read puts its person on the
+    list: nobody is left out unseen."""
     from erpnext_drive_integrations.custom_hr import hr_writes, ownership, presence
-    history, supervisors, members = {}, {}, {}
-    for row in frappe.get_all('Field Assignment Event', filters={'scope': 'Ongoing'}, fields=[
-            'employee', 'site', 'effective_at'], limit=0):
-        history.setdefault(row['employee'], []).append((get_datetime(row['effective_at']), row['site']))
-    for row in frappe.get_all('Field Worker Assignment', fields=['employee', 'site', 'supervisor', 'effective_at'], limit=0):
-        supervisors[row['employee']] = row['supervisor']
-        history.setdefault(row['employee'], []).append((get_datetime(row['effective_at']), row['site']))
-    for row in frappe.get_all('Field Site Member', filters={'parenttype': SITE, 'enabled': 1}, fields=['parent', 'user'],
-                              limit=0):
-        if row['parent'] in sites:
-            members.setdefault(row['user'], set()).add(row['parent'])
-    starts, owners, out = {n: rules.day_starts(day, times) for n, times in shifts.items()}, ownership.users(), {}
-    for row in frappe.get_all('Employee', filters={'status': ['in', ['Active', 'Left']]}, fields=[
-            'name', 'employee_name', 'status', 'date_of_joining', 'relieving_date', 'user_id',
-            'custom_field_attendance_required', 'custom_field_initial_site'], limit=0):
-        name, user = row['name'], row.get('user_id')
-        if not _employed(row, day):
-            continue
-        if name in history or cint(row.get('custom_field_attendance_required')):
-            site = rules.site_on(day, history.get(name, ()), starts, row.get('custom_field_initial_site'))
-        elif user in members and not presence.exempt(user):
-            site = _member_site(name, members[user], day)
-        else:
-            continue
-        if owners and hr_writes.owners_record(name):
-            continue
-        out[name] = dict(employee=name, employee_name=row['employee_name'], site=site, supervisor=supervisors.get(name))
+    history, members, owners, out = known['history'], known['members'], ownership.users(), {}
+    starts = {name: rules.day_starts(day, times) for name, times in known['shifts'].items()}
+    for row in known['staff']:
+        name, user, site = row['name'], row.get('user_id'), row.get('custom_field_initial_site')
+        try:
+            if not _employed(row, day):
+                continue
+            if name in history or cint(row.get('custom_field_attendance_required')):
+                site = rules.site_on(day, [(get_datetime(at), where) for at, where in history.get(name, ())], starts, site)
+            elif user in members and not presence.exempt(user):
+                there = {each for each in members[user] if _open_that_day(known['sites'].get(each), day)}
+                if not there:
+                    continue
+                site = _member_site(name, there, day)
+            else:
+                continue
+            if owners and hr_writes.owners_record(name):
+                continue
+        except UNREADABLE:
+            frappe.log_error(title=FAILED)
+        out[name] = dict(employee=name, employee_name=row['employee_name'], supervisor=known['supervisors'].get(name),
+                         site=site if _open_that_day(known['sites'].get(site), day) else None)
     return out
 
 
@@ -631,39 +780,82 @@ def _member_site(employee, sites, day):
     return last[0] if last else sorted(sites)[0]
 
 
-def _close(site, day, now, people, record):
-    """One site's day: the closing itself, once (`closing_key`), a row for each person who is missing or waits, and
-    one notice to HR and the project managers."""
-    people = [dict(person, attendance_date=day) for person in people]
-    found = _days_now(people)
-    listed = [(person, found[(person['employee'], day)]['state']) for person in people]
-    listed = sorted(((p, s) for p, s in listed if s != rules.SETTLED), key=lambda item: item[0]['employee_name'] or '')
-    missing = [person for person, state in listed if state == rules.MISSING]
+def _close(site, day, now, people):
+    """One site's day: the closing itself, once (`closing_key`), and a row for each person who is missing or waits;
+    answers the new rows."""
+    names, missing, waiting = _add_rows(people, day, now)
     closing = frappe.get_doc(dict(doctype=CLOSING, closing_key=f'{site or "-"}|{day}', site=site, attendance_date=day,
-                                  closed_at=now, missing=len(missing), waiting=len(listed) - len(missing),
+                                  closed_at=now, missing=missing, waiting=waiting,
                                   head_due_at=rules.head_told_from(day, now, int(setting(rules.HEAD_HOUR)))))
     closing.flags.field_service = True
     closing.insert(ignore_permissions=True)
-    names = []
-    for person, _state in listed:
-        key = _key(person['employee'], day)
+    return names
+
+
+def _add_rows(people, day, now, unpaid=False):
+    """(the new rows, how many are missing, how many wait). `unpaid`: leaves out who is paid for that day already."""
+    from erpnext_drive_integrations.custom_hr import app_settings, hr_writes
+    people = [dict(person, attendance_date=day) for person in people]
+    found, names, counts, without = _days_now(people), [], {rules.MISSING: 0, rules.WAITING: 0}, 0
+    for person in sorted(people, key=lambda each: each['employee_name'] or ''):
+        state, key = found[(person['employee'], day)]['state'], _key(person['employee'], day)
+        if state == rules.SETTLED or (unpaid and hr_writes.payroll_done(person['employee'], day)):
+            continue
+        counts[state] += 1
+        without += state == rules.MISSING and not _holiday_list(person['employee'], day)
         if frappe.db.exists(DOCTYPE, {'day_key': key}):
             continue
         row = frappe.get_doc(dict(doctype=DOCTYPE, day_key=key, state=OPEN, closed_at=now, revision=1, **person))
         row.flags.field_service = True
         names.append(row.insert(ignore_permissions=True).name)
-    without = sum(not _holiday_list(person['employee'], day) for person in missing)
     if without:
-        from erpnext_drive_integrations.custom_hr import app_settings
         app_settings.alert('attendance-closing-holiday-list', 'People without a holiday list',
                            f'{without} people on an attendance list have no holiday list, so every day counts as a '
                            'working day for them. Set one on the company or the employee.')
-    if not names:
+    return names, counts[rules.MISSING], counts[rules.WAITING]
+
+
+def _add_later(day, now, known):
+    """A day that is closed already, looked at again: a leave or an attendance cancelled since, a person or a team
+    entered late. Who has nothing now gets a row, HR is told, and the HR Heads' evening comes again."""
+    closed = {row['site'] or None: row['name'] for row in frappe.get_all(CLOSING, filters={'attendance_date': day}, fields=[
+        'name', 'site'], limit=0)}
+    there = set(frappe.get_all(DOCTYPE, filters={'attendance_date': day}, pluck='employee', limit=0))
+    people = {}
+    for person in _people(day, known).values():
+        if person['employee'] not in there and person['site'] in closed:
+            people.setdefault(person['site'], []).append(person)
+    for site, missing in people.items():
+        names = _add_rows(missing, day, now, unpaid=True)[0]
+        if names:
+            frappe.db.set_value(CLOSING, closed[site], {
+                'head_told_at': None, 'head_due_at': rules.head_told_from(day, now, int(setting(rules.HEAD_HOUR)))},
+                update_modified=False)
+            _tell_list(site, day, names, known['sites'].get(site))
+
+
+def look_at(employee, first, last):
+    """One person's days after a cancel (`day_changed`), once everything of that request is saved."""
+    since = frappe.db.get_default(SINCE)
+    if setting(rules.SWITCH) != 'yes' or not since:
         return
+    now = now_datetime()
+    day = max(getdate(first), getdate(since), getdate(now) - datetime.timedelta(days=rules.SETTLED_DAYS))
+    known = _known(employee)
+    while day <= min(getdate(last), getdate(now)):
+        _saved(lambda: _add_later(day, now, known))  # noqa: B023
+        day += datetime.timedelta(days=1)
+
+
+def _tell_list(site, day, names, record):
+    """HR and the project managers of the site: how many are missing and how many wait now."""
     from erpnext_drive_integrations.custom_hr import teams
+    rows = frappe.get_all(DOCTYPE, filters={'attendance_date': day, 'state': OPEN,
+                                            'site': site if site else ['is', 'not set']}, fields=FIELDS, limit=0)
+    states = [now['state'] for now in _days_now(rows).values()]
     _tell(set(_hr_of(site)) | set(teams.site_project_managers(site)), rules.LIST, names[0], site,
-          rules.list_text((record or {}).get('site_name') or site or 'No site', _day_text(day), closing.missing,
-                          closing.waiting))
+          rules.list_text((record or {}).get('site_name') or site or 'No site', _day_text(day),
+                          states.count(rules.MISSING), states.count(rules.WAITING)))
 
 
 def _tell_heads(now):

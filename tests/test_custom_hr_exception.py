@@ -2551,7 +2551,7 @@ class PayrollAtSubmit(Base):
         # before_submit, and on_submit as presence_hooks does: a save with ignore_validate skips before_submit.
         line = next(l for l in (HR / 'hooks.py').read_text(encoding='utf-8').splitlines() if l.strip().startswith('"Attendance":'))
         for event in ('before_submit', 'on_submit'):
-            self.assertIn(f'"{event}": "erpnext_drive_integrations.custom_hr.guards.before_submit_attendance"', line)
+            self.assertRegex(line, rf'"{event}": \[?"erpnext_drive_integrations\.custom_hr\.guards\.before_submit_attendance"')
 
     def test_a_worker_who_is_no_field_worker_is_never_refused(self):
         self.paid = True
@@ -2763,7 +2763,8 @@ class OtherHalf(Base):
     def setUp(self):
         super().setUp()
         from unittest import mock
-        from erpnext_drive_integrations.custom_hr import hooks, hr_writes
+        from erpnext_drive_integrations.custom_hr import hooks, hr_writes, work_from_home
+        self.patch(work_from_home, 'same_human', lambda user, employee: False)
         self.guards, self.hooks, self.paid = self.real_guards(), hooks, set()
         self.entry()
         self.entries['FAE-1'].update(captured_by='sup@x', verified_by='marker@x')
@@ -2926,7 +2927,8 @@ class HandCancel(Base):
 
     def setUp(self):
         super().setUp()
-        from erpnext_drive_integrations.custom_hr import hooks, hr_writes
+        from erpnext_drive_integrations.custom_hr import hooks, hr_writes, work_from_home
+        self.patch(work_from_home, 'same_human', lambda user, employee: (user, employee) == ('self@x', 'EMP-1'))
         self.guards, self.paid, self.sources = self.real_guards(), set(), {}
         self.handler, self.link_handler = (getattr(self.guards, hooks.doc_events['Attendance'][event].rsplit('.', 1)[1])
                                            for event in ('before_cancel', 'before_validate'))
@@ -2978,6 +2980,18 @@ class HandCancel(Base):
                     self.assertEqual(self.cancel(user, day), 'own_record')
                 self.assertEqual(day['docstatus'], 1)
                 self.assertIsNone(self.cancel('hr@x', day), 'another HR person, payroll not done')
+
+    def test_nobody_makes_changes_or_cancels_their_own_day(self):
+        """P416 (owner, 29 December 2026): whoever they are; what the check-in and a request make keeps its own way."""
+        self.assertEqual(self.cancel('self@x'), 'own_record')
+        self.assertEqual(self.cancel('self@x', self.stored(employee='EMP-2')), None, "another person's")
+        self.frappe.session.user = 'self@x'
+        self.assertIsNone(self.save(), 'made')
+        self.assertIsNone(self.save(self.stored(employee='EMP-1'), employee='EMP-2'), 'given to another worker')
+        for flag in ('field_service', 'ignore_permissions'):
+            self.assertIsNotNone(self.save(flags={flag: True}), flag)
+        self.frappe.session.user = 'hr@x'
+        self.assertIsNotNone(self.save(), 'another person')
 
     def test_nobody_cancels_a_field_workers_day_after_its_payroll(self):
         self.paid = {'EMP-1'}

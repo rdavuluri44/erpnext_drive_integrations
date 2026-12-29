@@ -91,18 +91,35 @@ class TheDayNow(unittest.TestCase):
         self.assertEqual(day(waits='approval', day_off=True), ('waiting', None, None), 'worked on a day off: still decided')
 
     def why(self, now=None, **changed):
-        known = dict(hr=True, allowed_here=True, employed=True, own=False, paid=False)
+        known = dict(hr=True, allowed_here=True, employed=True, own=None, paid=False)
         return r.why_not(now or r.judge(), **{**known, **changed})
 
     def test_who_may_enter(self):
         self.assertIsNone(self.why())
         self.assertEqual(self.why(hr=False), 'look_only')
-        self.assertEqual(self.why(own=True), 'own_record')
+        self.assertEqual(self.why(own='own_record'), 'own_record')
         self.assertEqual(self.why(employed=False), 'not_active')
         self.assertEqual(self.why(paid=True), 'payroll_done')
         self.assertEqual(self.why(allowed_here=False), 'computer_only')
         self.assertEqual(self.why(r.judge(waits='approval')), 'waiting')
         self.assertEqual(self.why(r.judge(leave='L')), 'settled')
+
+    def test_the_day_of_hr_and_ones_own_workers(self):
+        heads, hr = {'head'}, {'head', 'exec', 'exec2'}
+        who = lambda user, mine=False, hr_person=None, heads=heads, hr=hr: r.another_hr(user, mine, hr_person, heads, hr)
+        self.assertIsNone(who('exec'), 'a worker')
+        self.assertEqual(who('exec', mine=True), 'own_record', 'a worker they marked, or of their own team')
+        self.assertEqual(who('exec', mine=True, hr={'exec'}, heads=set()), 'nobody_else')
+        self.assertEqual(who('exec2', hr_person='exec'), 'own_record', 'an HR Exec does not enter another one')
+        self.assertIsNone(who('head', hr_person='exec'))
+        self.assertIsNone(who('exec', hr_person='head'), 'the day of the HR Head: any other HR person')
+        self.assertEqual(who('head', mine=True, hr_person='head'), 'own_record')
+        self.assertEqual(who('head', mine=True, hr_person='head', hr={'head'}), 'nobody_else')
+        self.assertEqual(who('exec2', hr_person='exec', heads=set(), hr={'exec', 'exec2'}), 'nobody_else', 'no HR Head')
+
+    def test_a_request_or_leave_that_wrote_over_hrs_entry_is_not_hrs_any_more(self):
+        day = lambda status: r.judge(attendance=dict(name='A', status=status), by_hr='A', entered='Absent')['settled_by']
+        self.assertEqual((day('Absent'), day('Present')), ('hr', 'other'))
 
     def test_hr_puts_only_its_own_entry_right(self):
         mine = r.judge(attendance=dict(name='A', status='Absent'), by_hr='A')
@@ -126,9 +143,9 @@ class TheList(unittest.TestCase):
     def test_a_notice_names_nobody_and_every_field_is_documented(self):
         self.assertEqual(r.list_text('Site A', '28-Dec-26', 3, 1), 'Site A, 28-Dec-26: 3 without attendance, 1 waiting for approval.')
         section = (HR / 'API.md').read_text(encoding='utf-8').split('### The daily attendance closing')[1].split('\n### ')[0]
-        for word in ('name revision day employee employee_name site site_label state waits_for status settled_by settled_by_name settled_at reason head_told_at late_mark '
+        for word in ('name revision day employee employee_name site site_label state waits_for status settled_by settled_by_name settled_at reason head_told_at late_mark left_out '
                      'may_enter why_not supervisor_name days rows more hr statuses leave_types').split() + [
-                     r.LOOK_ONLY, r.OWN, r.PAID, r.NOT_ACTIVE, r.COMPUTER_ONLY, r.VERIFICATION, r.APPROVAL, r.HR_CONFIRMATION, r.FACE_CHECK]:
+                     r.LOOK_ONLY, r.OWN, r.NOBODY_ELSE, r.PAID, r.NOT_ACTIVE, r.COMPUTER_ONLY, r.VERIFICATION, r.APPROVAL, r.HR_CONFIRMATION, r.FACE_CHECK]:
             self.assertIn(f'`{word}`', section)
         source = (HR / 'attendance_closing.py').read_text(encoding='utf-8')
         for code in set(re.findall(r"service\.stop\([^)]*?'([a-z_]+)'(?:, frappe\.\w+)?\)", source, re.S)):
@@ -141,7 +158,7 @@ class Wired(unittest.TestCase):
 
     def test_every_way_a_mark_is_sent_asks_for_the_late_mark_before_anybody_decides(self):
         for name, later in (('submit_entry', "mark_verified(doc, user, 'Engineer capture')"), ('self_capture', 'notify_hr_confirmers(doc,user)'),
-                            ('wfh_check_in', 'approve_without_review(doc,own_site_approver)')):
+                            ('wfh_check_in', 'approve_without_review(doc,own_site_approver)'), ('self_correct', 'notify_approvers('), ('wfh_correct', 'notify_approvers(')):
             body = self.body('service.py', name)
             self.assertEqual(body.count('attendance_closing.late(doc)'), 1, name)
             self.assertLess(body.index('attendance_closing.late(doc)'), body.index(later), name)
@@ -159,6 +176,23 @@ class Wired(unittest.TestCase):
             for value in (low - 1, high + 1):
                 with self.assertRaises(a.SettingError):
                     a.validate({key: value}, owner=True)
+
+    def test_the_person_is_locked_before_the_row(self):
+        body = self.body('attendance_closing.py', '_locked_row')
+        self.assertLess(body.index('FOR UPDATE'), body.index('service.lock_doc('))
+
+    def test_who_entered_it_and_why_are_hrs_to_read(self):
+        source = (HR / 'setup.py').read_text(encoding='utf-8')
+        for field in ('custom_entered_by_hr', 'custom_entry_reason', 'custom_closing_row'):
+            self.assertIn(f"dict(fieldname='{field}',permlevel=1,", source)
+        fields = {f['fieldname']: f for f in json.loads((HR / 'doctype/field_missing_attendance/field_missing_attendance.json').read_text(encoding='utf-8'))['fields']}
+        for field in ('entered_by', 'late_seen_by', 'supervisor', 'reason'):
+            self.assertEqual(fields[field]['permlevel'], 1, field)
+
+    def test_nobody_makes_or_cancels_their_own_attendance(self):
+        self.assertIn('_refuse_own(doc.employee', self.body('guards.py', 'before_validate_attendance'))
+        self.assertIn('_refuse_own(old.employee)', self.body('guards.py', 'before_cancel_attendance'))
+        self.assertIn('hr_writes.own(row.employee', self.body('guards.py', '_check_other_halves'))
 
     def test_hr_asks_for_a_leave_the_same_way_everywhere(self):
         self.assertIn('return ask_leave(require_hr(), employee, parsed(payload), reason)', self.body('hr_writes.py', 'leave_apply'))

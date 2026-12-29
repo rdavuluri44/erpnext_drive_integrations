@@ -1475,6 +1475,7 @@ without it: everything open, and settled days with a late mark nobody has seen),
 | `days` | one line per day and site of all rows asked for, not only this part: `day`, `site`, `site_label`, `closed_at`, `missing`, `waiting`, `late` |
 | `rows` | the people of this part, below |
 | `more` | whether another part follows |
+| `left_out` | how many days are not in this list because they are older than 31 days and payroll is done; only without `state` and `day`, else 0. They come with `state` `missing` or their `day` |
 | `hr` | whether the person is HR of at least one of these sites; `false`: they only look |
 | `statuses` | what HR may choose: `Present`, `Half Day`, `Absent`, `On Leave`; empty when `hr` is `false` |
 | `leave_types` | the kinds of leave for `On Leave`; empty when `hr` is `false` |
@@ -1486,14 +1487,14 @@ without it: everything open, and settled days with a late mark nobody has seen),
 | `site`, `site_label` | the one site the day counts for: where the person's team belonged when that site's first shift began; `null` without a site |
 | `supervisor_name` | the person's supervisor, or `null` |
 | `state` | `missing`, `waiting` or `settled`, read at this moment |
-| `waits_for` | for `waiting`: `verification` (the engineer), `approval` (the project manager), `hr_confirmation`, `face_check` or `leave`; else `null` |
+| `waits_for` | for `waiting`: `verification` (the engineer), `approval` (the project manager), `hr_confirmation`, `face_check` or `leave`; else `null`. A staff member's own undecided attendance request counts as `approval` |
 | `status` | the status of a settled day; `null` when it became a day off |
 | `settled_by` | `hr`, `mark`, `leave` or `other`; else `null` |
 | `settled_by_name`, `settled_at` | who in HR entered it and when; only with `settled_by` `hr` |
 | `reason` | HR's reason; always `null` for a project manager |
 | `head_told_at` | when the HR Head was told that it was still open |
 | `late_mark` | `null`, or the mark that arrived after HR entered the day: `status`, `captured_at`, `arrived_at`, `captured_by_name`, `seen` |
-| `may_enter`, `why_not` | whether this person may enter the day here and now, and if not why: `look_only`, `waiting`, `settled`, `own_record`, `not_active`, `payroll_done` or `computer_only` |
+| `may_enter`, `why_not` | whether this person may enter the day here and now, and if not why: `look_only`, `waiting`, `settled`, `own_record`, `nobody_else`, `not_active`, `payroll_done` or `computer_only` |
 
 Names only: no user ID, mail address, photo or place. A supervisor's draft that was never sent counts as `missing`.
 
@@ -1520,7 +1521,8 @@ Refusals of the three calls:
 | `reason_needed`, `reason_too_long` | 5 to 500 characters |
 | `waits_for_decision` | a mark or a leave of that day is decided first |
 | `already_settled` | the day has an attendance or an approved leave, or HR's entry has this status already |
-| `own_record` (403) | the person's own day, or a worker they marked, checked or whose capture they took and it was rejected that day |
+| `own_record` (403) | another HR person enters it: the person's own day, a worker of their own team, or one they marked, checked or whose capture they took and it was rejected that day; the day of an HR person when the caller is no HR Head |
+| `nobody_else` (403) | the same, and no other HR person may enter it either: an HR person has to be named |
 | `not_active` | the person did not work here that day |
 | `payroll_done` | a submitted salary slip covers the day |
 | `attendance_exists` | a draft for the day lies in the Attendance list |

@@ -1126,8 +1126,10 @@ def self_correct(data,made=None,late=None):
     if photo:
         from frappe.utils.file_manager import save_file
         doc.photo=save_file(f'field-{doc.name}-{doc.revision}.jpg',photo,'Field Attendance Entry',doc.name,is_private=1).file_url;save(doc)
-    notify_approvers(doc,user,'Corrected self check-in ready for review')
-    if missing:
+    from erpnext_drive_integrations.custom_hr import attendance_closing
+    late_mark=attendance_closing.late(doc)  # P416: HR has entered this day; kept as a late mark
+    if not late_mark:notify_approvers(doc,user,'Corrected self check-in ready for review')
+    if missing and not late_mark:
         from erpnext_drive_integrations.custom_hr import attendance_exception
         attendance_exception.no_location_check(doc,user)
     return {'name':doc.name,'state':doc.state,'revision':doc.revision,'location_missing':bool(missing),
@@ -1163,7 +1165,9 @@ def wfh_correct(doc,data,user,site,reason,leave,made=None):
     doc.revision+=1;save(doc)
     from frappe.utils.file_manager import save_file
     doc.photo=save_file(f'field-{doc.name}-{doc.revision}.jpg',photo,'Field Attendance Entry',doc.name,is_private=1).file_url;save(doc)
-    notify_approvers(doc,user,'Corrected work-from-home check-in ready for review')
+    from erpnext_drive_integrations.custom_hr import attendance_closing
+    if not attendance_closing.late(doc):  # P416: HR has entered this day; kept as a late mark
+        notify_approvers(doc,user,'Corrected work-from-home check-in ready for review')
     return {'name':doc.name,'state':doc.state,'revision':doc.revision,'location_missing':False,'work_from_home':True}
 
 

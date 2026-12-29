@@ -9,7 +9,8 @@ frappe.pages['attendance-closing'].on_page_load = function (wrapper) {
     face_check: __('Waits for the face check'), leave: __('Leave asked for'),
   };
   const WHY = {
-    own_record: __('Another HR person enters this'), payroll_done: __('Payroll is done'), not_active: __('Did not work here'),
+    own_record: __('Another HR person enters this'), nobody_else: __('Nobody else in HR can enter this'),
+    payroll_done: __('Payroll is done'), not_active: __('Did not work here'),
     computer_only: __('Enter this on a computer'),
   };
   const text = (value) => frappe.utils.escape_html(value === null || value === undefined ? '' : String(value));
@@ -78,6 +79,9 @@ frappe.pages['attendance-closing'].on_page_load = function (wrapper) {
       }
       line(row, answer.hr).appendTo(table);
     });
+    if (answer.left_out) {
+      $('<p class="text-muted"></p>').text(__('{0} older days are not shown: payroll is done. Choose Missing to see them.', [answer.left_out])).appendTo(body);
+    }
     const paging = $('<div></div>').appendTo(body);
     if (start > 0) $('<button class="btn btn-default btn-sm"></button>').text(__('Previous')).on('click', () => load(Math.max(0, start - PAGE))).appendTo(paging);
     if (answer.more) $('<button class="btn btn-default btn-sm" style="margin-left: 6px"></button>').text(__('Next')).on('click', () => load(start + PAGE)).appendTo(paging);
