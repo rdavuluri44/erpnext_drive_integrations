@@ -79,14 +79,21 @@ browser_key._keep(%(reader)r, {"browser_key": %(key)r, "made_at": now})
 frappe.db.commit()
 print("LOOK" + json.dumps({"case": doc.name, "ends": now + 86400}))
 '''
-# The stop as it is; only who presses it is said here.
+# The stop as it is; who presses it is said here. The department and the project this access names do not exist (any more).
 STOP = START + '''
 from erpnext_drive_integrations.outside_access import service
 from erpnext_drive_integrations.portal import sso
 sso.STATE_PATH = %(state)r
+checked = "no"
+try:
+    service._save(frappe.get_doc(service.rules.CASE, %(case)r), warned=1)
+except frappe.LinkValidationError:
+    checked = "yes"
+frappe.db.rollback()
+frappe.clear_messages()
 service._staff, service.is_head = lambda: "Administrator", lambda *a: True
 service.stop(%(case)r)
-print("LOOK" + json.dumps({"on": frappe.db.get_value("User", %(reader)r, "enabled")}))
+print("LOOK" + json.dumps({"checked": checked, "state": frappe.db.get_value(service.rules.CASE, %(case)r, "state"), "on": frappe.db.get_value("User", %(reader)r, "enabled")}))
 '''
 
 
@@ -191,7 +198,9 @@ def stopped(check, in_the_site):
             for name in ('mine', 'still'):
                 status, said = browser.call(name)
                 check(f'signed in: the call {name} answers', status == 200 and (said.get('message') or {}).get('ends') == case['ends'], (status, str(said)[:600]))
-            check('the stop switches the account off', in_the_site(STOP % {'reader': READER, 'case': case['case'], 'state': STATE})['on'] == 0)
+            said = in_the_site(STOP % {'reader': READER, 'case': case['case'], 'state': STATE})
+            check('an ordinary change of an access checks what it names', said['checked'] == 'yes', said)
+            check('the stop works also when the project and the department are gone, and switches the account off', (said['state'], said['on']) == ('Stopped', 0), said)
             for turn in ('first', 'second'):
                 status, said = browser.call('still')
                 print(f'    the {turn} answer after the stop: {status}, code {said.get("code")}')

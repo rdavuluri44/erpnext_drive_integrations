@@ -24,7 +24,7 @@ Accounts confirms, an administrator approves once for both. Each gets a link of 
    They cannot print, save, copy, download or send a file. If they need a print or a file, they ask the person who asked for their access; the page names them. For now that is done outside the system.
 6. **Three days before the end** the head hears of it. Longer needs a new request; it may begin the day after, and the first one is not cut short.
    When the new days join the old ones, the passkey stays. After a gap, each person gets a new link by itself when the first access has ended.
-7. **The end** comes by itself. The head or any administrator can stop an access at once. After a stop the old passkey never works again, also
+7. **The end** comes by itself. The head or any administrator can stop an access at once, also when a department, project or account it names was deleted since. After a stop the old passkey never works again, also
    not in a later access that is approved already: that one begins at the sign-in service only when the old passkey is gone, and a new link goes out by itself.
    Stopping an access that has not begun leaves the running one alone.
 8. **On Monday** the owner's report names who was let in, by whom, until when, and how much was opened when an access has ended.

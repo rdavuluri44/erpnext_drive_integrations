@@ -34,6 +34,9 @@ MEENA, LEELA = 'meena@audit.example', 'leela@audit.example'
 SOURCES = [ROOT / APP, *(Path(each) for each in os.environ.get('OUTSIDE_APPS', '').split(os.pathsep) if each)]
 
 
+GONE = set()        # departments and projects that were deleted since
+
+
 class Row(dict):
     __getattr__ = dict.get
     __setattr__ = dict.__setitem__
@@ -79,6 +82,8 @@ class Doc(Row):
     def save(self, **_):
         before = FRAPPE.get_doc(self['doctype'], self['name'])
         dict.__setitem__(self, '_before', before)
+        if not self.flags.ignore_links and GONE & {self.get('department'), *(row.get('project') for row in self.get('projects') or ())}:
+            raise Invalid('Could not find it')           # as Frappe does: every link, also one that did not change
         FRAPPE.hooks(self, 'validate')
         DB.write(self)
         FRAPPE.written(self)
@@ -1352,6 +1357,44 @@ class Ending(Base):
         self.assertEqual(self.api.stop(self.name), {'code': 'done'})
         self.assertEqual(TOLD[-1][0], [HEAD])
         self.refused('outside_ended', self.door, '/api/method/' + self.guards.API + 'mine')
+
+    def test_it_ends_also_when_what_it_names_is_gone(self):
+        old = DB.get_value('Outside Access', self.name, 'department')
+        self.addCleanup(GONE.clear)
+        for gone in ({'A'}, {old}, {'A', old}):
+            for how in ('stop', 'by itself'):
+                with self.subTest(gone=gone, how=how):
+                    GONE.clear()
+                    self.setUp()
+                    waits = self.ask(people=(LEELA,), first='2030-01-10')
+                    DB.commit()
+                    GONE.update(gone)
+                    if how == 'stop':
+                        self.as_(ADMIN2)
+                        self.assertEqual(self.api.stop(self.name), {'code': 'done'})
+                    else:
+                        CLOCK[0] = START + timedelta(days=30)
+                        self.as_('Administrator')
+                        self.service.tick()
+                        self.assertEqual(DB.get_value('Outside Access', waits, 'state'), 'Unanswered')
+                    self.assertEqual((DB.get_value('Outside Access', self.name, 'state'), DB.get_value('Outside Access', self.name, 'close_waits'), DB.get_value('User', MEENA, 'enabled'),
+                                      self.signin.people[MEENA]['active']), ('Stopped' if how == 'stop' else 'Ended', 0, 0, False))
+                    self.refused('outside_ended', self.door, '/api/method/' + self.guards.API + 'mine')
+
+    def test_a_yes_still_checks_what_it_names(self):
+        waits = self.ask(people=(LEELA,), first='2030-01-10')
+        self.addCleanup(GONE.clear)
+        GONE.add('A')
+        self.as_(HEAD)
+        with self.assertRaises(Refusal):
+            self.yes(waits)
+        self.assertEqual(DB.get_value('Outside Access', waits, 'state'), 'Asked')
+
+    def test_a_notice_that_fails_does_not_take_the_stop_back(self):
+        self.as_(ADMIN2)
+        with mock.patch.object(self.service, '_tell', side_effect=RuntimeError('the notices are broken')):
+            self.assertEqual(self.api.stop(self.name), {'code': 'done'})
+        self.assertEqual(DB.get_value('Outside Access', self.name, 'state'), 'Stopped')
 
     def test_stopped_here_also_when_the_signin_service_is_away(self):
         self.signin.away = True

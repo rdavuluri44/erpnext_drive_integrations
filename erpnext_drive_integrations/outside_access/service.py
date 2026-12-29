@@ -140,6 +140,13 @@ def _save(doc, **values):
     doc.save(ignore_permissions=True)
 
 
+def _end(doc, **values):
+    """What takes something away, or only notes it. It is saved also when a department, a project or an account named in the access is gone since: that must
+    keep nobody's access open, nor stop the job for everybody else. Making, confirming and approving an access go through `_save`, which checks them."""
+    doc.flags.ignore_links = True
+    _save(doc, **values)
+
+
 # ---------- the yes, on the key phone ----------
 
 PAGE = 'outside_access'
@@ -203,7 +210,7 @@ def withdraw(name):
     doc = _case(name, *rules.WAITING)
     if not _same(user, doc.asked_by):
         _refuse('outside_closed')
-    _save(doc, state=rules.WITHDRAWN, closed_by=user, closed_at=_now(), closed_seconds=readers.clock())
+    _end(doc, state=rules.WITHDRAWN, closed_by=user, closed_at=_now(), closed_seconds=readers.clock())
 
 
 def _say_no(doc, user):
@@ -213,7 +220,7 @@ def _say_no(doc, user):
             _refuse('head_only')
     else:
         _administrator()
-    _save(doc, state=rules.REFUSED, closed_by=user, closed_at=_now(), closed_seconds=readers.clock())
+    _end(doc, state=rules.REFUSED, closed_by=user, closed_at=_now(), closed_seconds=readers.clock())
     _tell({doc.asked_by, doc.confirmed_by}, 'notice_no', doc, by=user)
 
 
@@ -308,14 +315,19 @@ def stop(name):
     if not head:
         _administrator()
     close(doc, rules.STOPPED, user)
+    frappe.db.commit()              # first of all: nothing after this can take the stop back
     if not head:
-        _tell(heads_of(doc.department), 'notice_stopped', doc, by=user)
-    frappe.db.commit()
+        try:
+            _tell(heads_of(doc.department), 'notice_stopped', doc, by=user)
+            frappe.db.commit()
+        except Exception:  # noqa: BLE001
+            frappe.db.rollback()
+            frappe.log_error(title='P409: a head was not told of a stop')
     return follow(doc.name)
 
 
 def close(doc, state, user=None):
-    _save(doc, state=state, closed_by=user, closed_at=_now(), closed_seconds=readers.clock(), close_waits=1)
+    _end(doc, state=state, closed_by=user, closed_at=_now(), closed_seconds=readers.clock(), close_waits=1)
 
 
 def _next(user):
@@ -343,7 +355,7 @@ def follow(name):
             if frappe.db.exists('User', row.user) and frappe.db.get_value('User', row.user, 'enabled'):
                 user = frappe.get_doc('User', row.user)
                 user.enabled = 0
-                user.flags.outside_access = True
+                user.flags.outside_access = user.flags.ignore_links = True
                 user.save(ignore_permissions=True)
             _signin().dismiss(row.user)
             browser_key.forget(row.user)
@@ -352,7 +364,7 @@ def follow(name):
             whole = False
             frappe.log_error(title='P409: an outside access has ended here, the sign-in service follows')
     if whole:
-        _save(frappe.get_doc(rules.CASE, name), close_waits=0)
+        _end(frappe.get_doc(rules.CASE, name), close_waits=0)
     frappe.db.commit()
     return whole
 
@@ -446,7 +458,7 @@ def tick():
     for name in frappe.get_all(rules.CASE, filters={'state': ['in', list(rules.WAITING)], 'last_day': ['<', str(_today())]}, pluck='name'):
         doc = frappe.get_doc(rules.CASE, name, for_update=True)
         if doc.state in rules.WAITING:
-            _save(doc, state=rules.UNANSWERED, closed_at=_now(), closed_seconds=now)
+            _end(doc, state=rules.UNANSWERED, closed_at=_now(), closed_seconds=now)
         frappe.db.commit()
     for name in frappe.get_all(rules.CASE, filters={'close_waits': 1}, pluck='name'):
         follow(name)
@@ -575,7 +587,7 @@ def soon():
     for name in frappe.get_all(rules.CASE, filters={'state': rules.APPROVED, 'warned': 0, 'ends': ['<=', now + (rules.WARN_DAYS + 1) * 86400]}, pluck='name'):
         doc = frappe.get_doc(rules.CASE, name, for_update=True)
         if doc.ends > now and _tell(heads_of(doc.department), 'notice_soon', doc):
-            _save(doc, warned=1)
+            _end(doc, warned=1)
 
 
 def _shown(day):
