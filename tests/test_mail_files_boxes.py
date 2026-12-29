@@ -121,6 +121,24 @@ class WhoOpens(erp.Case):
         self.share(link, RAVI, PRIYA)
         self.assertEqual(self.who(link), [RAVI, PRIYA, BLIND], 'he put the link in himself')
 
+    def test_nor_does_it_let_in_whom_that_mail_had_gone_to(self):
+        for quoted_to, who in (((PRIYA, BLIND), [RAVI]), ((TEAM,), [RAVI])):
+            link = self.to_hr()
+            self.boxes.lists[:] = [{'id': 'l1', 'name': 'team', 'domainId': 'd1', 'aliases': [], 'recipients': {BLIND: True, RAVI: True}}]
+            self.boxes.changed()
+            self.share(link, PRIYA, RAVI, BLIND if BLIND in quoted_to else TEAM)
+            self.share(link, RAVI, *quoted_to, quoted=True)
+            self.assertEqual(self.who(link), who, quoted_to)
+        self.share(link, RAVI, BLIND)
+        self.assertEqual(self.who(link), [RAVI, BLIND], 'he sends it to them himself')
+
+    def test_a_customer_who_copied_a_colleague_in_changes_nothing(self):
+        link = self.to_hr()
+        self.share(link, '', RAVI, BLIND)
+        self.assertEqual(self.who(link), [RAVI])
+        self.share(link, RAVI, BLIND, CLIENT, quoted=True)
+        self.assertEqual(self.who(link), [RAVI, BLIND], 'an ordinary answer to all')
+
     def test_a_quote_waits_while_nobody_can_say_whether_the_sender_could_open_it(self):
         link = self.to_hr()
 
@@ -145,17 +163,52 @@ class WhoOpens(erp.Case):
             link = self.came(PRIYA)
             self.assertEqual((self.code(link, PRIYA), self.code(own, PRIYA)), ('mailbox_unknown',) * 2, 'try again, not no')
             self.assertEqual((self.who(own), self.who(listed)), ([RAVI], [RAVI]), 'the others are let in as before')
+            self.assertEqual([self.code(one, BLIND) for one in (own, listed, link)], ['not_recipient'] * 3, 'and get a plain no as before')
+            self.assertEqual(mail_boxes.without_a_birth(), ['priya', PRIYA, 'priya@example.org'])
         self.boxes.accounts[HR]['createdAt'] = None
         self.boxes.changed()
         self.assertEqual(self.code(listed, RAVI), 'mailbox_unknown', 'so too for a member of such a shared mailbox')
         for seconds in (0, 400):
             with mock.patch.object(mail_arrivals.time, 'time', lambda now=time.time() + seconds: now):
                 mail_arrivals.settle()
-        self.assertEqual(self.told[-1], ('mail-files-boxes', True), 'the administrators hear of it')
+        self.assertEqual(self.told[-2:], [('mail-files-no-birth', True), ('mail-files-boxes', False)], 'the administrators hear of it, and of nothing else')
+        text = self.details['mail-files-no-birth']
+        self.assertTrue(text.startswith('Mail accounts: 2\n') and 'mail_boxes.without_a_birth' in text and '@' not in text, text)
+        self.away(True)
+        for seconds in (0, 400):
+            with mock.patch.object(mail_arrivals.time, 'time', lambda now=time.time() + seconds: now):
+                mail_arrivals.settle()
+        self.assertEqual(self.told[-1], ('mail-files-boxes', True), 'a mail server that is away is still told by itself')
+        self.away(False)
         for address in (PRIYA, HR):
             self.boxes.add(address)
         mail_arrivals.settle()
-        self.assertEqual((self.code(link, PRIYA), self.told[-1]), (None, ('mail-files-boxes', False)))
+        self.assertEqual((self.code(link, PRIYA), self.told[-2:]), (None, [('mail-files-no-birth', False), ('mail-files-boxes', False)]))
+        self.assertEqual(mail_boxes.without_a_birth(), [])
+
+    def test_what_such_an_account_sends_on_or_gets_without_access_opens_nothing(self):
+        link = self.to_hr()
+        self.boxes.accounts[PRIYA]['createdAt'] = None
+        self.boxes.changed()
+        self.share(link, PRIYA, BLIND)
+        self.assertEqual(self.code(link, BLIND), 'mailbox_unknown', 'not settled whether she could open it')
+        self.share(link, BLIND, PRIYA)
+        self.share(link, RAVI, PRIYA, BLIND, quoted=True)
+        self.boxes.add(PRIYA)
+        mail_arrivals.settle()
+        self.assertEqual((self.who(link), self.kept()[0]['boxes_wait']), ([RAVI], 0))
+
+    def test_records_that_wait_for_long_do_not_hold_up_the_others(self):
+        self.boxes.accounts[PRIYA]['createdAt'] = None
+        self.boxes.changed()
+        for _ in range(3):
+            self.came(PRIYA)
+        with mock.patch.object(mail_arrivals, 'SETTLED_AT_ONCE', 1):
+            _, (link,) = self.arrive(to=(RAVI,))
+            for _ in range(200):
+                mail_arrivals.settle()
+        self.assertEqual(sum(row['boxes_wait'] for row in base.TABLES[asks.DOCTYPE].values()), 3)
+        self.assertEqual(self.who(link), [RAVI])
 
     def test_such_an_account_on_a_list_holds_up_nobody_else(self):
         self.boxes.lists.append({'id': 'l1', 'name': 'team', 'domainId': 'd1', 'aliases': [], 'recipients': {RAVI: True, PRIYA: True}})
@@ -335,16 +388,10 @@ class SentByAColleague(erp.Case):
         self.rows = base.TABLES[rules.DOCTYPE] = {}
         self.digest = hashlib.sha256(b'the link').hexdigest()
         self.put('L1', link_digest=self.digest)
-        save = mock.patch.object(who_opens, 'write', self.write)
-        save.start()
-        self.addCleanup(save.stop)
 
     def put(self, name, **more):
         self.rows[name] = dict({'doctype': rules.DOCTYPE, 'name': name, 'made_by': RAVI, 'made_at': base.NOW[0], 'inside_only': 1,
                                 'recipients': '', 'boxes_wait': 0}, **more)
-
-    def write(self, doc):
-        base.TABLES[doc.doctype][doc.name].update(doc._d)
 
     def who(self, name='L1'):
         return [u for u in (RAVI, PRIYA, BLIND) if who_opens.may_open(who_opens.SENT, name, u) is None]
@@ -395,19 +442,30 @@ class SentByAColleague(erp.Case):
         self.put('L1', boxes='{"ids": [], "wait": []}')
         self.put('old', recipients=f'{PRIYA}\nclient@outside.example')
         self.put('seed', recipients=PRIYA, token_seed='a seed')
+        self.put('one', recipients=None, recipient_email=PRIYA)
         self.put('chat', chat_room='!room', recipients=PRIYA)
+        self.put('two', sent_through='Chat', recipients=PRIYA)
         self.assertEqual(self.who('old'), [RAVI])
         self.assertEqual(who_opens.may_open(who_opens.SENT, 'old', PRIYA), who_opens.AGAIN, 'not looked up at an opening')
         with mock.patch.object(service, 'secret', lambda: 's' * 32):
-            self.assertEqual(settle_old(self), ['old', 'seed'])
+            self.assertEqual(settle_old(self), ['old', 'seed', 'one'])
             self.assertEqual(self.rows['seed']['link_digest'], kept_files.digest(rules.token('s' * 32, 'a seed')))
         self.assertFalse(self.rows['old'].get('link_digest'), 'without a seed nothing fails')
         self.assertEqual(self.who('old'), [RAVI, PRIYA])
+        self.assertEqual(self.who('one'), [RAVI, PRIYA], 'made for one address of ours, as a new link')
         who_opens.sent_to(['old'], [BLIND])
         self.assertEqual(self.who('old'), [RAVI, PRIYA, BLIND])
         self.boxes.accounts.pop(PRIYA)
         self.boxes.add(PRIYA, days=1)
         self.assertEqual(self.who('old'), [RAVI, BLIND], 'the address belongs to somebody else now')
+
+    def test_a_record_that_can_no_longer_be_saved_is_settled_all_the_same(self):
+        """Its contact, its project or its mail may be gone since; Frappe then refuses to save it."""
+        self.put('old', recipients=PRIYA, contact='gone')
+        with mock.patch.object(service, '_save', side_effect=ValueError('Could not find Contact')), \
+                mock.patch.object(kept_files, 'write', side_effect=ValueError):
+            settle_old(self)
+        self.assertEqual((self.who('old'), self.rows['old']['boxes_wait'], self.rows['old']['contact']), ([RAVI, PRIYA], 0, 'gone'))
 
     def test_nobody_can_say_is_not_no(self):
         who_opens.sent_to(['L1'], [PRIYA])
@@ -432,7 +490,9 @@ class SentByAColleague(erp.Case):
 
     def test_a_chat_file_is_no_business_of_this_rule(self):
         self.put('chat', chat_room='!room')
-        for name in ('chat', 'gone'):
+        self.put('two', sent_through='Chat', chat_private='{}', recipients=PRIYA, boxes=mail_boxes.fresh([PRIYA], time.time()))
+        for name in ('chat', 'two', 'gone'):
+            self.assertEqual(who_opens.may_open(who_opens.SENT, name, PRIYA), who_opens.NO, name)
             self.assertEqual(who_opens.may_open(who_opens.SENT, name, RAVI), who_opens.NO, name)
 
     def test_many_at_once_ask_for_the_person_once(self):
