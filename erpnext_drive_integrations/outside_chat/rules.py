@@ -28,6 +28,7 @@ The second part (5 December 2026), also here as rules without Frappe:
 """
 import json
 import re
+from urllib.parse import unquote
 from datetime import timedelta
 
 SETTINGS_DOCTYPE = 'Outside Chat Settings'
@@ -269,6 +270,11 @@ EDITED = 'Edited: {text}'
 # Said in the outside room by the bot, to the members.
 NOT_IN_THREAD = ('Not sent to anyone: write inside an outsider\'s thread. Internal discussion belongs in the '
                  'internal room.')
+# A file attached in the chat goes to Drive and its message carries our own address for it (`file_links/inside_rules.message`): a
+# text to the chat server, so it is told apart here. The outsider gets neither the message nor the address.
+FILE_NOT_SENT = 'This file was not sent to the outsider. Files cannot be sent from here yet.'
+FILE_KEY = 'com.unformat.file_link'
+OUR_FILE = re.compile(r'file_links\.api\.|/received-file\b', re.IGNORECASE)
 ONLY_TEXT_EDIT = 'Your edit was not sent: only text can be sent to an outsider. The outsider keeps the first version.'
 # A member's edit or deletion that changes nothing for the outsider, by its refusal code.
 CHANGE_REFUSED = {
@@ -360,11 +366,23 @@ def label(value):
     return text
 
 
+def names_our_file(text):
+    """Whether a text holds the address of a file that only our own signed-in people open (also written with %-signs)."""
+    text = str(text or '')
+    for _ in range(3):
+        if OUR_FILE.search(text):
+            return True
+        text = unquote(text)
+    return bool(OUR_FILE.search(text))
+
+
 def outgoing(room_label, text, limit):
     """A member's message as the outsider gets it: the department's name, then the text. No person's name is added."""
     body = clean_text(text).strip()
     if not body:
         raise OutsideChatError('An empty message is not sent.', 'text_empty')
+    if names_our_file(body):
+        raise OutsideChatError(FILE_NOT_SENT, 'file_not_sent')
     if len(body) > limit:
         raise OutsideChatError(TOO_LONG.format(limit=limit), 'text_too_long')
     return f'{room_label}: {body}'
@@ -619,7 +637,7 @@ def wanted_members(rows, people):
 def room_event(event, bot_user):
     """One room entry as the service uses it, or None for what is not a person's doing. `how`: 'thread' (a
     message in a thread), 'edit' (`root` is the message it changes, `text` the new text), 'delete' (a removal;
-    `root` is the message removed), 'loose' (outside any thread)."""
+    `root` is the message removed), 'loose' (outside any thread). `file`: the message stands for a file kept in Drive."""
     if not isinstance(event, dict) or event.get('type') not in ROOM_TYPES or event.get('sender') == bot_user:
         return None
     content = event.get('content') if isinstance(event.get('content'), dict) else {}
@@ -631,7 +649,7 @@ def room_event(event, bot_user):
         if not isinstance(target, str) or not target:
             return None
         return {'event_id': str(event['event_id']), 'sender': str(event['sender']), 'how': 'delete', 'root': target,
-                'text_message': False, 'text': ''}
+                'text_message': False, 'file': False, 'text': ''}
     if not content:
         return None   # a removed message has no content left
     relation = content.get('m.relates_to') if isinstance(content.get('m.relates_to'), dict) else {}
@@ -645,6 +663,7 @@ def room_event(event, bot_user):
         how, root = 'thread', relation['event_id']
     return {'event_id': str(event['event_id']), 'sender': str(event['sender']), 'how': how, 'root': root,
             'text_message': said.get('msgtype') in ('m.text', 'm.emote', 'm.notice'),
+            'file': FILE_KEY in content or FILE_KEY in said,
             'text': clean_text(said.get('body'))}
 
 
