@@ -42,7 +42,9 @@ ROOMS = {'site': room('Site', [member(ME, 'Asha'), member(BOT, 'ERP'), member(RA
                       [ev('m.room.message', {'msgtype': 'm.text', 'body': 'Hello'}), ev('m.room.message', message('FL-DOC1', 'plan.pdf', 2048, 'application/pdf'), sender=RAVI),
                        ev('m.room.message', message('FL-PIC1', 'gate.png', 900, 'image/png'), sender=RAVI),
                        ev('m.room.message', message('FL-NAME', 'invoice.exe', 7, 'text/plain'), sender=RAVI),
-                       ev('m.room.message', message('FL-GONE', 'old.pdf', 5, 'application/pdf'), sender=RAVI)]),
+                       ev('m.room.message', message('FL-GONE', 'old.pdf', 5, 'application/pdf'), sender=RAVI),
+                       ev('m.room.message', message('FL-SAME', 'gate again.png', 900, 'image/png'), sender=RAVI),
+                       ev('m.room.message', message('FL-LATE', 'late.xlsx', 5, 'text/plain'), sender=RAVI)]),
          'two': room('Ravi', [member(ME, 'Asha'), member(RAVI, 'Ravi')], [ev('m.room.message', {'msgtype': 'm.text', 'body': 'Hi'}, sender=RAVI)]),
          'alone': room('Alone', [member(ME, 'Asha')], [ev('m.room.message', {'msgtype': 'm.text', 'body': 'Note'}, sender=ME)]),
          'far': room('Far', [member(ME, 'Asha'), member('@eva:else.test', 'Eva')], [ev('m.room.message', {'msgtype': 'm.text', 'body': 'Hi'})])}
@@ -129,7 +131,10 @@ class Web(Quiet):
 
 # The Desk's page: it keeps what Chat asked, and answers by the file's name.
 DESK_PAGE = """<body style="margin:0"><script>
-window.got=[];window.asked=[];window.stops=[];window.n=0;
+window.got=[];window.busy=1;window.late=1;
+const CARDS={'FL-DOC1':['n1','plan.pdf',2048,'pdf',true],'FL-PIC1':['n2','gate.png',900,'picture',true],'FL-SAME':['n2','gate again.png',900,'picture',true],
+ 'FL-NAME':['n3','invoice.txt',7,'document',false],'FL-LATE':['n4','late.xlsx',5,'sheet',false]};
+window.asked=[];window.stops=[];window.n=0;
 const PIC=Uint8Array.from(atob('%s'),c=>c.charCodeAt(0));
 const link=(id,d)=>({msgtype:'m.text',body:d.name+' (1 KB)\\nhttps://erp.test/file/'+id+'\\nThis link is valid for 30 days.','com.unformat.file_link':{link:id,name:d.name,size:d.file.size,type:d.file.type}});
 const say=m=>f.contentWindow.postMessage(Object.assign({source:'cloud-desk'},m),'http://localhost:%d');
@@ -145,9 +150,15 @@ addEventListener('message',e=>{const d=e.data;if(!d||d.source!=='cloud-session')
   if(/virus/.test(d.name))return back({code:'infected',said:'Not agreed yet.'});
   if(/refused/.test(d.name))return back({code:'type_refused',said:'Files of this type are not sent in chat.'});
   return setTimeout(()=>back({message:link('FL-NEW'+(++n),d)}),50);}
- asked.push({call:'get',link:d.link,small:d.small});
+ if(d.call==='cards'){asked.push({call:'cards',links:d.links});return back({cards:d.links.map(l=>{const id='chat:'+l,c=CARDS[l];
+   if(l==='FL-GONE')return {id,may_open:false,code:'file_gone',message:'The file is no longer in Drive.',again:false};
+   if(l==='FL-LATE'&&window.late){window.late=0;return {id,may_open:false,code:'drive_unavailable',message:'Not now.',again:true};}
+   return c?{id,may_open:true,file:c[0],name:c[1],size:c[2],kind:c[3],picture:c[4]}:{id,may_open:true,file:'x'+l,name:'new',size:70,kind:'picture',picture:!window.sensitive};})});}
+ if(d.call==='picture'){asked.push({call:'picture',link:d.link});if(d.link==='FL-DOC1'&&window.busy){window.busy=0;return back({code:'busy',again:true,wait:1});}
+  return back({file:new Blob([PIC],{type:'image/jpeg'})});}
+ asked.push({call:'get',link:d.link});
  if(d.link==='FL-GONE')return back({code:'file_gone',said:'The file is no longer in Drive.'});
- back({file:new Blob([PIC],{type:d.small?'image/png':'application/octet-stream'}),name:{'FL-DOC1':'plan.pdf','FL-NAME':'invoice.txt'}[d.link]||'x'});});
+ back({file:new Blob([PIC],{type:'application/octet-stream'}),name:{'FL-DOC1':'plan.pdf','FL-NAME':'invoice.txt'}[d.link]||'x'});});
 </script><iframe id=f allow="microphone" style="border:0;width:1200px;height:700px" src="http://localhost:%d/#/room/%s"></iframe>""" % (base64.b64encode(PNG).decode(), WEB, WEB, rid('site'))
 
 
@@ -194,10 +205,19 @@ with sync_playwright() as pw:
 
     # What the others sent.
     cards = lambda: frame().locator('.uf-file-message')
-    check('the messages with a file are drawn as cards', wait(lambda: cards().count() == 4), cards().count())
+    check('the messages with a file are drawn as cards', wait(lambda: cards().count() == 6), cards().count())
     check('name and size, no address', 'plan.pdf' in words() and '2 KB' in words() and 'erp.test' not in words(), words()[-300:])
-    check('a picture shows its small picture by itself', wait(lambda: frame().locator('.uf-file-picture img').count() == 1), asked('get'))
-    check('and only pictures were asked for', asked('get') == [{'call': 'get', 'link': 'FL-PIC1', 'small': True}], asked('get'))
+    one = lambda link: frame().locator('[data-file="%s"]' % link)
+    def seen(link): one(link).scroll_into_view_if_needed(); page.wait_for_timeout(300)
+    for link in ('FL-PIC1', 'FL-DOC1', 'FL-SAME'): seen(link); check(link + ' shows its small picture by itself', wait(lambda: one(link).locator('.uf-file-picture img').count() == 1), page.evaluate('asked'))
+    drawn = sorted(a['link'] for a in asked('picture'))
+    check('one picture for the same file, a busy server asked again', drawn in (['FL-DOC1', 'FL-DOC1', 'FL-PIC1'], ['FL-DOC1', 'FL-DOC1', 'FL-SAME']), drawn)
+    check('the files were asked for together', sorted(asked('cards')[0]['links']) == ['FL-DOC1', 'FL-GONE', 'FL-LATE', 'FL-NAME', 'FL-PIC1', 'FL-SAME'], asked('cards'))
+    check('the card has the ERP\'s name and an icon for its kind', 'invoice.txt' in one('FL-NAME').inner_text() and one('FL-NAME').get_attribute('data-kind') == 'document' and one('FL-NAME').locator('svg').count() == 1, one('FL-NAME').inner_text())
+    check('a file one may not open says why, without a picture', 'The file is no longer in Drive.' in one('FL-GONE').inner_text() and one('FL-GONE').locator('img').count() == 0, one('FL-GONE').inner_text())
+    check('not known yet is no refusal', 'Not now.' not in words() and one('FL-LATE').get_attribute('data-kind') == '', words()[-300:])
+    check('and is asked again', wait(lambda: one('FL-LATE').get_attribute('data-kind') == 'sheet', 25) and asked('cards')[-1]['links'] == ['FL-LATE'], asked('cards'))
+    check('nothing was opened for all this', not asked('get'), asked('get')); shot('cards')
     with page.expect_download(timeout=8000) as saved: frame().locator('[data-file="FL-DOC1"] button').click()
     check('a document is saved under its name', saved.value.suggested_filename == 'plan.pdf', saved.value.suggested_filename)
     with page.expect_download(timeout=8000) as saved: frame().locator('[data-file="FL-NAME"] button').click()
@@ -212,7 +232,7 @@ with sync_playwright() as pw:
     choose('gate 4.png', 'image/png', PNG); confirm()
     check('a picture goes to the Desk', wait(lambda: len(sent) == 2) and asked('send')[0]['name'] == 'gate 4.png' and asked('send')[0]['room'] == rid('site') and asked('send')[0]['people'] == '', (asked('send'), sent[1:]))
     check('its message is the ERP\'s', sent[1][1].get('com.unformat.file_link', {}).get('link') == 'FL-NEW1' and sent[1][1]['msgtype'] == 'm.text' and 'url' not in sent[1][1] and 'info' not in sent[1][1], sent[1])
-    check('the sender sees it at once', wait(lambda: frame().locator('[data-file="FL-NEW1"] img').count() == 1) and not [a for a in asked('get') if a['link'] == 'FL-NEW1'], asked('get'))
+    check('the sender sees it at once', wait(lambda: frame().locator('[data-file="FL-NEW1"] img').count() == 1) and not [a for a in asked('get') + asked('picture') if a['link'] == 'FL-NEW1'], asked('get'))
     drop = """([type,where])=>{const d=new DataTransfer();d.items.add(new File([new Uint8Array(30)],type+'.txt',{type:'text/plain'}));const at=document.querySelector(where);
       at.dispatchEvent(type==='paste'?new ClipboardEvent('paste',{clipboardData:d,bubbles:true,cancelable:true}):new DragEvent('drop',{dataTransfer:d,bubbles:true,cancelable:true}));}"""
     frame().locator('.mx_BasicMessageComposer_input').click()
@@ -241,6 +261,11 @@ with sync_playwright() as pw:
     choose('silent.txt', 'text/plain', b'x'); confirm(); began = time.time()
     check('no answer at all: it ends by itself', wait(lambda: 'silent.txt' in dialog(), 150) and time.time() - began > 100 and len(page.evaluate('stops')) == 2, (time.time() - began, dialog())); closed()
     check('none of them was sent', len(sent) == 4, sent[4:])
+
+    # Opened again: asked again. The business system no longer gives a picture: the icon, also for the sender's own.
+    page.evaluate('window.sensitive=1'); before = len(asked('cards')); go('two'); go('site')
+    check('a chat opened again asks again', wait(lambda: len(asked('cards')) > before and 'FL-NEW1' in sum((a['links'] for a in asked('cards')[before:]), [])), asked('cards')[before:])
+    check('without a picture now: the icon', wait(lambda: one('FL-NEW1').locator('svg').count() == 1 and one('FL-NEW1').locator('img').count() == 0), ''); page.evaluate('window.sensitive=0')
 
     # A reply keeps its relation.
     tile = frame().locator('.mx_EventTile', has=frame().locator('[data-file="FL-DOC1"]')).first

@@ -3,6 +3,7 @@ Written with AI assistance.
 """
 import json
 import unittest
+from urllib.parse import parse_qs
 
 from tests import desk_notices_page as shared
 from tests import test_desk_windows_client as wc
@@ -10,6 +11,8 @@ from tests import test_desk_windows_client as wc
 API = '/api/method/erpnext_drive_integrations.file_links.api.'
 SEND = """([d,text])=>parent.postMessage(Object.assign({source:'cloud-session',type:'chat-file',id:'1',call:'send',room:'!a:chat.test',people:'',name:'plan & x.pdf',
  request:'web-1',file:new File([text],'other name',{type:'application/pdf'})},d),'https://erp.example.com')"""
+
+CARDS = '/api/method/erpnext_drive_integrations.file_links.cards.'
 
 
 @unittest.skipUnless(wc.CHROME and wc.sync_playwright, 'needs Playwright for Python and Chrome')
@@ -36,6 +39,13 @@ class InABrowser(shared.Browser):
                                                                                    headers={'Content-Disposition': "attachment; filename*=UTF-8''plan%20%26%20x.pdf"})
         page.route('**' + API + 'chat_upload', upload)
         page.route('**' + API + 'chat_file?*', get)
+        self.looks, self.look = [], (200, 'application/json', b'{}')
+
+        def look(route):
+            asked = route.request
+            self.looks.append((asked.method, asked.url.split('.cards.')[1], parse_qs(asked.post_data), asked.headers.get('x-frappe-csrf-token')))
+            return route.abort() if self.look is None else route.fulfill(status=self.look[0], content_type=self.look[1], body=self.look[2])
+        page.route('**' + CARDS + '*', look)
         for host in ('chat', 'mail'):
             self.frame(page, host).evaluate("""window.GOT=[];addEventListener('message',async e=>{const d=e.data;if(!d||!['files','chat-file'].includes(d.type))return;
               const x=Object.assign({from:e.origin},d);if(d.file)x.file=[d.file.type,await d.file.text()];if(!('loaded'in x))GOT.push(x);else (window.PART=window.PART||[]).push(x);})""")
@@ -111,16 +121,45 @@ class InABrowser(shared.Browser):
         self.file = None
         self.assertEqual([d['code'] for d in self.ask(page, call='get', link='FL-1')], ['no_connection'])
 
+    def test_how_files_look_is_asked_for_together(self):
+        page = self.open()
+        cards = [{'id': 'chat:FL-1', 'may_open': True, 'file': 'n1', 'name': 'a.pdf', 'size': 5, 'kind': 'pdf', 'picture': True},
+                 {'id': 'chat:FL-2', 'may_open': False, 'code': 'link_revoked', 'message': 'Withdrawn.', 'again': False}]
+        self.look = (200, 'application/json', json.dumps({'message': {'cards': cards}}).encode())
+        self.assertEqual([d['cards'] for d in self.ask(page, call='cards', links=['FL-1', 'FL-2'])], [cards])
+        method, call, body, csrf = self.looks.pop()
+        self.assertEqual((method, call, csrf), ('POST', 'cards', 'c'))
+        self.assertEqual({k: json.loads(v[0]) for k, v in body.items()}, {'files': ['chat:FL-1', 'chat:FL-2']})
+        self.look = (429, 'application/json', json.dumps({'message': {'ok': False, 'code': 'rate_limited', 'message': 'Later.'}}).encode())
+        self.assertEqual([(d['code'], d['said']) for d in self.ask(page, call='cards', links=['FL-1'])], [('rate_limited', 'Later.')])
+        self.look = (404, 'text/html', b'<p>not there</p>')
+        self.assertEqual([d['code'] for d in self.ask(page, call='cards', links=['FL-1'])], [''])
+        self.look = None
+        self.assertEqual([d['code'] for d in self.ask(page, call='cards', links=['FL-1'])], ['no_connection'])
+
+    def test_a_small_picture_or_why_not(self):
+        page = self.open()
+        self.look = (200, 'image/jpeg', b'j')
+        self.assertEqual([d['file'] for d in self.ask(page, call='picture', link='FL-1')], [['image/jpeg', 'j']])
+        self.assertEqual(self.looks, [('POST', 'picture', {'id': ['chat:FL-1']}, 'c')])
+        self.look = (200, 'application/json', json.dumps({'message': {'ok': False, 'code': 'busy', 'message': '', 'again': True, 'wait': 3}}).encode())
+        self.assertEqual([(d['code'], d['again'], d['wait']) for d in self.ask(page, call='picture', link='FL-1')], [('busy', True, 3)])
+        self.look = (200, 'text/html', b'<p>x</p>')
+        self.assertEqual([(d['code'], 'file' in d) for d in self.ask(page, call='picture', link='FL-1')], [('', False)], 'only a picture is one')
+
     def test_nobody_else_and_nothing_else(self):
         page = self.open()
         self.assertEqual(self.ask(page, host='mail'), [])
         self.assertEqual(self.ask(page, host='mail', call='get', link='FL-1'), [])
         for wrong in ({'call': 'delete'}, {'call': 'send', 'file': 'text'}, {'call': 'send', 'room': 5}, {'call': 'send', 'name': 'x' * 1001},
-                      {'call': 'get', 'link': '../x'}, {'call': 'get', 'link': 'FL-1&preview=1'}, {'call': 'get', 'link': ['FL-1']}):
+                      {'call': 'get', 'link': '../x'}, {'call': 'get', 'link': 'FL-1&preview=1'}, {'call': 'get', 'link': ['FL-1']},
+                      {'call': 'cards'}, {'call': 'cards', 'links': []}, {'call': 'cards', 'links': 'FL-1'}, {'call': 'cards', 'links': ['FL-1', '../x']},
+                      {'call': 'cards', 'links': ['FL-1'] * 51}, {'call': 'picture'}, {'call': 'picture', 'link': 'mail:1'}):
             self.assertEqual([d['code'] for d in self.ask(page, **wrong)], ['not_asked_right'], wrong)
         for wrong in ({'id': ''}, {'id': 5}, {'id': 'x' * 41}):
             self.assertEqual(self.ask(page, **wrong), [], wrong)
-        self.assertEqual((self.uploads, self.gets), ([], []))
+        self.assertEqual(self.ask(page, host='mail', call='cards', links=['FL-1']), [])
+        self.assertEqual((self.uploads, self.gets, self.looks), ([], [], []))
 
 
 if __name__ == '__main__':

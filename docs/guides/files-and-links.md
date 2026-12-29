@@ -106,6 +106,19 @@ same progress bar and Cancel. The Desk's page sends the file; the chat shows a p
 and opens it from Drive. No address is shown on the computer. The message carries one for apps that do not draw files yet: the phone app shows
 its text, address included. Where the feature is off, or somebody of another server is in the chat, a file goes to the chat server as before.
 
+**File cards in Chat on a computer** (owner, 29 December 2026: "if you can make the link look like a thumbnail of the file"; Chat's side is built,
+it is joined together with the business system's calls `cards` and `picture`). A file in a chat shows its small picture or an icon for its kind, with
+its name and size.
+- When a chat is opened, Chat asks for the files shown, up to 50 in one call, and again at every opening. The name and size are the business
+  system's, no longer the sender's word.
+- A picture is asked for only when the business system says there is one, one after the other, and only while the card is on the screen. The same
+  file in two places is asked for once. A busy server is asked again up to 8 times; then the icon stays.
+- A file the person may not open shows the reason under it and no picture. When it could not be found out, no refusal is shown; Chat asks again after
+  15 seconds and after one minute.
+- A file without a picture (a sensitive one, for example) shows the icon to its sender too.
+- Pictures are in the page's memory only, at most 200, and are dropped at sign-out.
+- Without an answer the card shows the name and size from the message, with the plain icon; opening works as before. A voice message has no card.
+
 **Built: a chat the business system is not in,** such as a chat between two people. The app names the people of the chat (`people`), and
 only they and the sender open the file, by their accounts, wherever its message goes. The business system cannot check the names against the
 chat: who shares decides with whom, as with a mail. The file is kept in "Chat files" under `Between people/<year-month>/`. Somebody without an
