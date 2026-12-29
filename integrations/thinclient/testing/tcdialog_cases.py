@@ -363,6 +363,16 @@ class Run:
         into that browser's home first, except in the variant "nofile"."""
         if self.variant != 'nofile':
             self.file_for(who)
+        # the page's title back to "Upload", so an earlier pick's title is never read as this one's
+        reset = "document.title='Upload';document.title"
+        if who == 'kiosk':
+            done = self.js(DESK_PORT, DESK, f"(()=>{{const f={UPLOAD_FRAME};if(!f)return null;"
+                                            "f.contentDocument.title='Upload';return f.contentDocument.title}})()")
+        elif who == 'tcweb':
+            done = self.js(WEB_PORT, self.web_match(), reset)
+        else:
+            done = self.js(GUEST_PORT, GUEST_PAGE, reset)
+        self.need(done == 'Upload', f"the page's title not set back before the pick ({done!r})")
         self.keys(['down:ctrl', 'tap:l', 'up:ctrl'])
         self.type(f'{HOMES[who]}/{FILE}')
         time.sleep(0.8)
@@ -374,7 +384,22 @@ class Run:
         top = round(self.desk_top() * k)        # the screen's pixels, as the Desk says it
         self.sh("python3 -c \"import sys; sys.path.insert(0,'/usr/local/lib/thinclient'); import tcweb; "
                 f"print(tcweb.Client().call('show',{{'site':'{site}','top':{top}}}))\"")
-        time.sleep(3)
+        # thinclient-web-ctl loads its firewall table again at each start, which refuses the Browser any traffic to
+        # this machine (the stand-in sites, its DevTools answers): the test rule goes back in after every show, as in
+        # tcbrowser.py
+        got = self.sh('python3 /run/tc-test/tcb.py rules')
+        self.need("'added'" in got.replace('"', "'") or "'there'" in got.replace('"', "'"),
+                  f"the test firewall rule for the Browser not in ({got.strip()[-120:]})")
+        host = f"www.{self.web_match(site)}.example"
+        ready = None
+        for _ in range(3):
+            time.sleep(2)
+            ready = self.js(WEB_PORT, self.web_match(site), 'document.readyState')
+            if ready == 'complete':
+                break
+            # the page failed before the rule was in: loaded again
+            self.pc('evalp', str(WEB_PORT), 'chrome-error', f"location.href='https://{host}/p1'")
+        self.need(ready == 'complete', f'the site {site} did not load ({ready})')
         st = self.state()
         self.need(self.web_front(st), f'the Web app ({site}) did not come to the front')
         return st
@@ -517,9 +542,9 @@ class Run:
         raise NotRun('run as scales-1.25 and scales-1.5')
 
     def case_scale(self, scale):
-        self.set_screen(scale=scale)
-        self.fresh_web()
         try:
+            self.set_screen(scale=scale)
+            self.fresh_web()
             self.case_top_row(label=f'scale-{scale}')
         finally:
             try:
@@ -529,8 +554,8 @@ class Run:
 
     def case_small(self):
         """1366x768 at 150 %: the whole chooser on the screen (Open and Cancel in its header), in the Desk and Guest."""
-        self.set_screen('1366x768', '1.5')
         try:
+            self.set_screen('1366x768', '1.5')
             self.desk_home()
             d = self.desk_chooser()
             time.sleep(1)
