@@ -545,8 +545,10 @@ object SignIn {
         "fa5cc7eaf751",
         // 28 Dec 2026 (additive): 21a43dea1f24, `person_block_state` and `person_unblock` for the admin's phone; no call of the app changed.
         "21a43dea1f24",
-        // 29 Dec 2026 (additive): 77d46417e4cc, `people` for `chat_link` and `chat_upload` (P181); no call of the app changed.
-        "77d46417e4cc",
+        // 29 Dec 2026 (additive): 602210afa813, `people` for `chat_link` and `chat_upload` (P181), `check_inside` before a mail to colleagues (P17); no call of the app changed.
+        "602210afa813",
+        // 29 Dec 2026 (additive): 0481f82df58f, `person_block` and `administrator_pause` answer a fourth step, `chat`; no call of the app changed.
+        "0481f82df58f",
     )
 
     private val encoder = Base64.getUrlEncoder().withoutPadding()

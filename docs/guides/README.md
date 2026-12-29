@@ -34,6 +34,7 @@ a page there and a guide disagree, the guide holds.
 | [The owner and the administrators](owner-and-administrators.md) | Who may name administrators, the emergency pause, passing ownership on, and getting it back (P398: built, not released) |
 | [Full rights in the sign-in service](full-rights.md) | Asking, the owner's yes on the key phone, 30 minutes, the clean-up and the report; the emergency on the server; moving over |
 | [Content privacy](content-privacy.md) | No administrator opens somebody's mail, files, chat or documents by a change in the sign-in service (built, not released) |
+| [App passwords](app-passwords.md) | Not for people: they end within minutes, and the administrators hear of each (P360: built, not released) |
 | [Device and presence](device-and-presence.md) | Approvals on the key phone only, the right to work tied to the day's check-in, incidents, and the admin's work on the phone and the computer |
 | [Leavers](leavers.md) | Closing every way in when someone leaves |
 | [The backup door](backup-door.md) | Getting in when single sign-on is down |
@@ -59,6 +60,8 @@ a page there and a guide disagree, the guide holds.
 | [Visible cells (Alt+;)](visible-cells.md) | Selecting, pasting and filling only the visible rows of a filtered spreadsheet |
 | [Documents](documents-dms.md) | The document system and the document worker |
 | [Mail](mail.md) | The mail server, webmail and mail from the business system |
+| [Files in mails](files-in-mail.md) | The mail server takes files out of arriving mails, puts links in and can refuse attached files (P17) |
+| [Mail between colleagues](mail-between-colleagues.md) | A new mail only to our own people: allowed, with a warning, or refused in favour of Chat (P17: built, off, nothing released) |
 | [File requests](file-requests.md) | A file link in mail: the sender is asked to upload the file to us instead (P397) |
 | [Chat](chat.md) | Chat, its rooms and its alerts |
 | [Outside communication](outside-communication.md) | The Telegram bot for outsiders (P178: first part built, not deployed) |

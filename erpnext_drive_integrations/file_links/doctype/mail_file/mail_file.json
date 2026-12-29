@@ -1,0 +1,148 @@
+{
+ "doctype": "DocType",
+ "name": "Mail File",
+ "module": "File Links",
+ "engine": "InnoDB",
+ "creation": "2026-12-29 18:00:00.000000",
+ "modified": "2026-12-29 18:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "autoname": "hash",
+ "track_changes": 0,
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "file_name",
+ "show_title_field_in_link": 0,
+ "description": "A file a person put into a mail (P182): stored in the Drive space \"Mail files\" when it came from their computer, else named where it lies. It goes out as a link. One that nobody sent is removed after some months.",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1
+  }
+ ],
+ "field_order": [
+  "file_name",
+  "user",
+  "state",
+  "source",
+  "size",
+  "sha256",
+  "sent",
+  "last_used_utc",
+  "project",
+  "space_id",
+  "path",
+  "file_id",
+  "attachment",
+  "origin",
+  "scan"
+ ],
+ "fields": [
+  {
+   "fieldname": "file_name",
+   "fieldtype": "Data",
+   "label": "File",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "label": "Whose mail",
+   "read_only": 1,
+   "options": "User",
+   "search_index": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "state",
+   "fieldtype": "Select",
+   "label": "State",
+   "read_only": 1,
+   "options": "Coming\nReady\nRemoved\nGone",
+   "search_index": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "source",
+   "fieldtype": "Select",
+   "label": "From",
+   "read_only": 1,
+   "options": "Computer\nDrive\nERP record\nReceived",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "size",
+   "fieldtype": "Int",
+   "label": "Size in bytes",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sha256",
+   "fieldtype": "Data",
+   "label": "SHA-256",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sent",
+   "fieldtype": "Check",
+   "label": "Sent",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_used_utc",
+   "fieldtype": "Datetime",
+   "label": "Last used (UTC)",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "project",
+   "fieldtype": "Link",
+   "label": "Project",
+   "read_only": 1,
+   "options": "Project"
+  },
+  {
+   "fieldname": "space_id",
+   "fieldtype": "Data",
+   "label": "Drive space",
+   "read_only": 1
+  },
+  {
+   "fieldname": "path",
+   "fieldtype": "Small Text",
+   "label": "Path in the space",
+   "read_only": 1
+  },
+  {
+   "fieldname": "file_id",
+   "fieldtype": "Data",
+   "label": "Drive file id",
+   "read_only": 1,
+   "length": 255
+  },
+  {
+   "fieldname": "attachment",
+   "fieldtype": "Data",
+   "label": "ERP attachment",
+   "read_only": 1
+  },
+  {
+   "fieldname": "origin",
+   "fieldtype": "Data",
+   "label": "Received file",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "scan",
+   "fieldtype": "Data",
+   "label": "What the virus scanner said",
+   "read_only": 1
+  }
+ ]
+}

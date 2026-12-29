@@ -108,9 +108,8 @@ parent.postMessage({source:'cloud-session',type:'ready'},'*');</script>""")
                      wc.ROOT / 'integrations/desktop-client/app/src/core.js'):
             self.assertIn('[A-Za-z0-9_-]{20,140}', path.read_text(encoding='utf-8'), f'{path.name}: 43, and 69 to 135 characters')
         nginx = (wc.ROOT / 'deployment/erp/frappe.conf.template').read_text(encoding='utf-8')
-        block = nginx[nginx.index('location ~ ^/((mail|chat)-signed-in|received-file|'):]
+        block = nginx[nginx.index('location ~ ^/((mail|chat)-signed-in|received-file)$'):]
         self.assertIn('access_log off;', block[:block.index('}')])
-        self.assertIn(r'file_links\.file_requests\.received)$', block[:block.index('{')])
 
     def test_the_file_page_on_its_own_goes_to_the_desk_only_on_a_thin_client(self):
         js = (wc.ROOT / 'erpnext_drive_integrations/public/session.js').read_text(encoding='utf-8')

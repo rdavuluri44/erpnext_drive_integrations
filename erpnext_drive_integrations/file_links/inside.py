@@ -26,14 +26,15 @@ import hashlib
 import json
 import mimetypes
 import secrets
+import sys
 import tempfile
-import threading
 import time
 from datetime import timedelta
 
 import frappe
 from frappe.utils import get_url, now_datetime
 
+from erpnext_drive_integrations.file_links import quiet
 from erpnext_drive_integrations.chat_rooms import rules as chat_rules
 from erpnext_drive_integrations.chat_rooms.matrix import ChatError
 from erpnext_drive_integrations.drive_store import drive
@@ -147,8 +148,8 @@ def fetch_part(project=None, path=None, start=None, version=None):
             refuse('file_changed', message='The file was changed in Drive while it came. Open it again.')
         except drive_files.FileGone:
             refuse('file_not_found', frappe.DoesNotExistError, 'This file was not found in Drive.')
-        except (drive.DriveError, ValueError):
-            frappe.log_error(title='File links: Drive could not hand over a part of a file', message=service.drive_said())
+        except (drive.DriveError, ValueError) as error:
+            quiet.log('File links: Drive could not hand over a part of a file', error)
             refuse('drive_unavailable')
         _opened(user, project, found)
     except Exception:
@@ -179,8 +180,8 @@ def _opened(user, project, found):
         make_access_log(doctype='Project', document=project, method='file_links.fetch',
                         file_type=found['path'].rsplit('.', 1)[-1][:10] if '.' in found['path'] else '',
                         page=found['path'])
-    except Exception:  # noqa: BLE001 - nothing is handed over without its row; a code tells the app to try again
-        frappe.log_error(title='File links: the Access Log could not be written')
+    except Exception as error:  # noqa: BLE001 - nothing is handed over without its row; a code tells the app to try again
+        quiet.log('File links: the Access Log could not be written', error)
         refuse('log_unavailable')
     frappe.cache.set_value(key, 1, expires_in_sec=HOUR + 60)
 
@@ -198,7 +199,7 @@ def _chat_name(user):
 
 
 def _chat_down():
-    frappe.log_error(title='File links: the chat server could not be asked about a room')
+    quiet.log('File links: the chat server could not be asked about a room', sys.exc_info()[1])
     refuse('chat_unavailable')
 
 
@@ -337,26 +338,18 @@ def take_upload(upload, limit_mb):
     return spool, digest.hexdigest(), size
 
 
-SCANNING = threading.BoundedSemaphore(2)
-SCAN_WAIT = 20
-
-
-def _scanned(spool):
+def _scanned(spool, user):
     """P273 (16 December 2026): a file sent in chat is scanned before it is kept, and refused when it is infected or when
     the scanner did not read it. The chat server did this while it kept the files; Drive's own scan comes only afterwards.
-    A scanner that hangs is given up after 45 seconds. Two at once in one server process: with a dead scanner the others are free."""
-    if not SCANNING.acquire(timeout=SCAN_WAIT):
-        refuse('not_scanned')
-    try:
-        found, detail = incoming.scan_stream(spool)
-    finally:
-        SCANNING.release()
+    A scanner that hangs is given up after 45 seconds; two at once (`incoming.in_turn`). Nothing is kept of an infected file, so it has no
+    record: the row in the Error Log names the account it came from, and neither the file nor the chat."""
+    found, detail = incoming.in_turn(lambda: incoming.scan_stream(spool))
     spool.seek(0)
     if found == incoming.INFECTED:
-        frappe.log_error(title='File links: a file sent in chat had a virus', message=detail)
+        quiet.log('File links: a file sent in chat had a virus; it was refused', virus=detail, reference_doctype='User', reference_name=user)
         refuse('infected')
     if found != incoming.CLEAN:
-        frappe.log_error(title='File links: a file sent in chat could not be scanned')
+        quiet.log('File links: a file sent in chat could not be scanned')
         refuse('not_scanned')
 
 
@@ -415,7 +408,7 @@ def chat_upload(room=None, name=None, upload=None, always_latest=None, request_i
         except rules.LinkError as error:
             service.refuse_error(error)
         spool, sha256, size = taken or take_upload(upload, values['chat_upload_mb'])
-        _scanned(spool)
+        _scanned(spool, user)
         kind = mimetypes.guess_type(kept_as)[0] or 'application/octet-stream'
         try:
             home, space_id = ({'project': None, 'folder': inside_rules.BETWEEN_PEOPLE}, _company_space()) if people \
@@ -423,8 +416,8 @@ def chat_upload(room=None, name=None, upload=None, always_latest=None, request_i
             path = inside_rules.chat_path(home['folder'], now_datetime(), request_id or secrets.token_hex(4), kept_as)
             sha1 = _sha1(spool)
             file_id = drive_files.store(space_id, path, spool, kind)
-        except (drive.DriveError, ValueError):
-            frappe.log_error(title='File links: Drive could not keep a file sent in chat', message=service.drive_said())
+        except (drive.DriveError, ValueError) as error:
+            quiet.log('File links: Drive could not keep a file sent in chat', error)
             refuse('drive_unavailable')
         found = {'space_id': space_id, 'path': path, 'file_id': file_id, 'type': kind, 'name': kept_as,
                  'checksum': sha1}
@@ -437,13 +430,20 @@ def chat_upload(room=None, name=None, upload=None, always_latest=None, request_i
 
 # ---------- opening a file sent in chat ----------
 
+CARD_SECONDS = 8       # for all the questions about the rooms and files of one answer; what is left over is asked again later
+
+
 def _inside_link(link):
+    return _chat_row(link) or refuse('not_found', frappe.DoesNotExistError)
+
+
+def _chat_row(link):
     name = inside_rules.link_name(link)
-    fields = times.fields(DOCTYPE, ['name', 'state', 'inside_only', 'expires_at', 'ends_utc', 'chat_room', 'chat_private', 'space_id',
+    fields = times.fields(DOCTYPE, ['name', 'state', 'inside_only', 'sent_through', 'expires_at', 'ends_utc', 'chat_room', 'chat_private', 'space_id',
                                     'path', 'file_name', 'sha256', 'size', 'always_latest', 'days', 'drive_checksum'])
-    row = name and frappe.db.get_value(DOCTYPE, {'name': name, 'inside_only': 1}, fields, as_dict=True)
+    row = name and frappe.db.get_value(DOCTYPE, {'name': name, 'inside_only': 1, 'sent_through': CHAT}, fields, as_dict=True)
     if not row:
-        refuse('not_found', frappe.DoesNotExistError)
+        return None
     kept = row.get('chat_private')
     if kept:
         kept = json.loads(kept)
@@ -476,6 +476,9 @@ def chat_file(link=None, preview=None):
     if rules.flag(preview):
         if not drive.is_image(row.get('file_name') or ''):
             refuse('not_an_image')
+        from erpnext_drive_integrations.file_links import cards
+        if not cards.picture_allowed(rules.sensitive(f"{row.get('path') or ''}/{row.get('file_name')}", rules.lines(values['sensitive_words'])), values):
+            refuse('no_picture')
         try:
             if not row.get('always_latest') and not _same_file(row, drive_files.resolve(row.get('space_id'), row.get('path'))):
                 return _refused(name, user, 'file_changed', bool(people))
@@ -483,29 +486,122 @@ def chat_file(link=None, preview=None):
         except (drive.DriveError, ValueError) as error:
             if isinstance(error, drive_files.FileGone) or ' 404 ' in str(error):
                 return _refused(name, user, 'file_gone', bool(people))
-            frappe.log_error(title='File links: Drive could not make a preview', message=service.drive_said())
+            quiet.log('File links: Drive could not make a preview', error)
             refuse('drive_unavailable')
         return {'preview': content, 'name': row.get('file_name')}
+    spool, sha256, size, problem = _bytes(row, values)
+    if problem:
+        return _refused(name, user, problem, bool(people))
+    service._event(name, rules.DOWNLOAD, 'ok', rules.CODE_NONE, sha256, size, opened_by=user, private=bool(people))
+    return {'file': spool, 'name': row.get('file_name'), 'size': size, 'sha256': sha256}
+
+
+def _bytes(row, values):
+    """The file as Drive has it now, `(open spool, sha256, size, None)`, or `(None, None, None, a refusal's code)`."""
+    sha256 = size = problem = None
     spool = tempfile.SpooledTemporaryFile(max_size=service.SPOOL_MEMORY)
     try:
         sha256, size = drive_files.fingerprint(row.get('space_id'), row.get('path'), values['max_file_mb'] * MB,
                                                into=spool)
-        problem = None
     except drive_files.TooLarge:
         problem = 'file_too_large'
     except drive_files.FileGone:
         problem = 'file_gone'
-    except (drive.DriveError, ValueError):
-        frappe.log_error(title='File links: Drive could not hand over a file sent in chat', message=service.drive_said())
+    except (drive.DriveError, ValueError) as error:
+        quiet.log('File links: Drive could not hand over a file sent in chat', error)
         problem = 'drive_unavailable'
     if not problem and not row.get('always_latest') and rules.changed(row.get('sha256'), row.get('size'), sha256, size):
         problem = 'file_changed'
     if problem:
         spool.close()
-        return _refused(name, user, problem, bool(people))
-    service._event(name, rules.DOWNLOAD, 'ok', rules.CODE_NONE, sha256, size, opened_by=user, private=bool(people))
+        return None, None, None, problem
     spool.seek(0)
-    return {'file': spool, 'name': row.get('file_name'), 'size': size, 'sha256': sha256}
+    return spool, sha256, size, None
+
+
+# ---------- the cards of files sent in chat ----------
+
+def for_cards(asked, user):
+    """For `cards.py`: {link: (row, read, latest, private)} for each file this person may open now, else {link: a refusal's code}.
+
+    The right is the one of an opening, asked now: the person is in the file's own room, by the chat server's word, or is one of the
+    people its sender named. A file that is not there and one of another chat have the same answer, also while the chat server cannot
+    be asked: then it is `chat_unavailable` for both. Nothing of the file goes with a refusal, and nothing is written."""
+    values, now = service.settings(), times.utc_now()
+    until = time.monotonic() + CARD_SECONDS
+    out, rows, rooms, strange = {}, {}, {}, []
+    for link in asked:
+        row = _chat_row(link)
+        people = row and row.get('people')
+        if not row or (people and user not in people):
+            strange.append(link)
+        elif people:
+            rows[link] = row
+        else:
+            rooms.setdefault(row.get('chat_room'), {})[link] = row
+    there = _in_rooms(user, list(rooms), bool(strange), until)
+    for room, files in rooms.items():
+        if there[room]:
+            rows.update(files)
+        else:
+            strange += [link for link in files if there[room] is False]
+            out.update({link: 'chat_unavailable' for link in files if there[room] is None})
+    out.update(dict.fromkeys(strange, 'chat_unavailable' if there.get(None, False) is None else 'no_access'))
+    for link, row in rows.items():
+        state, ends = service.life(row)
+        out[link] = inside_rules.inside_refusal(state, ends, now, row.get('days') if values['chat_link_days'] else 0) \
+            or _for_card(row, values, until)
+    return out
+
+
+def _left(until):
+    return max(1, until - time.monotonic())
+
+
+def _in_rooms(user, rooms, strange, until):
+    """{room: whether the person is in it, or None when that cannot be known now}. With `strange` the chat server is asked something
+    also for the files that have no room for this person, under None: their answer then tells nobody that a file exists."""
+    chat, name = _bot(), _chat_name(user)
+    wanted, out = [*rooms, *([None] if strange else [])], {}
+    if chat and not chat_rules.valid_chat_name(name):
+        return dict.fromkeys(wanted, False)
+    for room in wanted:
+        out[room] = None
+        if not chat or time.monotonic() > until:
+            continue
+        person, chat.timeout = chat_rules.user_id(name, chat.server), _left(until)
+        try:
+            out[room] = chat.membership(room, person) == 'join' if room else bool(chat.exists(person)) and False
+        except ChatError as error:
+            if error.status in (403, 404):
+                out[room] = False       # the business system is not in this room, so nobody opens its files
+            else:
+                quiet.log('File links: the chat server could not be asked about a room', error)
+                chat = None             # not once more for each of the others
+    return out
+
+
+def _for_card(row, values, until):
+    """A file sent as "always the latest" is asked for in Drive: its card names the version of now."""
+    latest, row = None, dict(row)
+    if row.get('always_latest'):
+        if time.monotonic() > until:
+            return 'drive_unavailable'
+        try:
+            found = drive_files.resolve(row.get('space_id'), row.get('path'), _left(until))
+        except drive_files.FileGone:
+            return 'file_gone'
+        except (drive.DriveError, ValueError) as error:
+            quiet.log('File links: Drive could not be asked about a file', error)
+            return 'drive_unavailable'
+        latest = f"{row['name']}:{found.get('checksum') or found.get('etag')}:{found.get('size')}"
+        row.update(sha256=None, size=found.get('size'))
+
+    def read():
+        spool, _, _, problem = _bytes(row, values)
+        # The card says what our record knows; a file that was changed since has no picture, and its opening refuses it.
+        return spool, 'no_picture' if problem in ('file_changed', 'file_too_large') else problem
+    return row, read, latest, bool(row.get('people'))
 
 
 def _refused(link, user, code, private=False):

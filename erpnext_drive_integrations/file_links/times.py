@@ -13,7 +13,7 @@ import frappe
 from frappe.utils import get_datetime
 
 REAL = ('ends_utc', 'code_ends_utc')
-LATER = (*REAL, 'chat_private', 'opened_private')      # columns that came after the first version
+LATER = (*REAL, 'chat_private', 'opened_private', 'code_to', 'outside_contact', 'opens_utc')      # columns that came after the first version
 
 
 def utc_now():

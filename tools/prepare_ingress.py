@@ -359,7 +359,7 @@ def prepare(source, profile):
     for key,value in report['routers'].items():
         value.update({'entryPoints':['https'],'priority':50000+value['priority'],'service':'erp',
             'tls':{'certResolver':profile.get('cert_resolver','letsencrypt')}})
-        if key=='mail-alert-webhook':
+        if key in ('mail-alert-webhook','mail-files'):
             # P149: only the test mail server's own source (`mail_alert_sources`); without it the route is left out,
             # so it refuses everyone. admin_networks is not widened for it.
             sources=[str(ipaddress.ip_network(v,strict=False)) for v in profile.get('mail_alert_sources') or []]

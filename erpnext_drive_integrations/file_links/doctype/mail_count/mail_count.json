@@ -1,0 +1,53 @@
+{
+ "doctype": "DocType",
+ "name": "Mail Count",
+ "module": "File Links",
+ "engine": "InnoDB",
+ "creation": "2026-12-29 20:00:00.000000",
+ "modified": "2026-12-29 20:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "autoname": "hash",
+ "sort_field": "day",
+ "sort_order": "DESC",
+ "states": [],
+ "show_title_field_in_link": 0,
+ "description": "How many mails between colleagues were refused, sent after the warning and so on, for each day. Numbers only.",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1
+  }
+ ],
+ "field_order": [
+  "day",
+  "kind",
+  "number"
+ ],
+ "fields": [
+  {
+   "fieldname": "day",
+   "fieldtype": "Date",
+   "label": "Day",
+   "read_only": 1,
+   "in_list_view": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "kind",
+   "fieldtype": "Data",
+   "label": "What",
+   "read_only": 1,
+   "in_list_view": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "number",
+   "fieldtype": "Int",
+   "label": "Mails",
+   "read_only": 1,
+   "in_list_view": 1
+  }
+ ]
+}

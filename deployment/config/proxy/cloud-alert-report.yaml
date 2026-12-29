@@ -30,6 +30,21 @@ http:
       - mail-alert-source
       - cloud-alert-report-clean
       tls: {}
+    # P17: the mail server's own filter and its report of queued mails, on the same private entry point and only from
+    # the mail server's address. Each method checks a signature itself.
+    mail-files:
+      rule: Host(`erp.example.com`) && (PathPrefix(`/api/method/erpnext_drive_integrations.file_links.mail_arrivals.`)
+        || PathPrefix(`/api/method/erpnext_drive_integrations.file_links.mail_archive.`)
+        || Path(`/api/method/erpnext_drive_integrations.file_links.mail_server.lines`)
+        || Path(`/api/method/erpnext_drive_integrations.file_links.mail_queued.queued`)) && Method(`POST`)
+      entryPoints:
+      - mailprivate
+      priority: 340
+      service: public-erp@file
+      middlewares:
+      - mail-alert-source
+      - cloud-alert-report-clean
+      tls: {}
     # P398: the copy of the record of what administrators do is fetched by another server, on the same private entry point
     # and with the same header cleaning. The method checks its own token and answers sealed lines only.
     admin-record-copy:

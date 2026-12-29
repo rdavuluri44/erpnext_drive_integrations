@@ -73,7 +73,7 @@ def needs_renewal(expires_at, now):
 
 def _call(method, url, auth, **kw):
     try:
-        res = requests.request(method, url, headers={'Authorization': auth, **kw.pop('headers', {})}, timeout=TIMEOUT_S, **kw)
+        res = requests.request(method, url, headers={'Authorization': auth, **kw.pop('headers', {})}, timeout=kw.pop('timeout', TIMEOUT_S), **kw)
     except requests.RequestException as e:
         raise DriveError(f'Drive could not be reached ({type(e).__name__}).') from None
     if res.status_code >= 400:

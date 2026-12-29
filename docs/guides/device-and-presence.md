@@ -240,6 +240,14 @@ reason, never for oneself. The phone first asks who blocked the person, when and
 mail within the life of their access token, chat through its own sign-in service. The answer names chat by itself (`chat`: `done`,
 `nothing_to_do` on a site without chat, `failed`, `not_set_up`), and `code` is `done` only when all of it is. The person's phones also get no
 more alerts: their records are deleted, and a phone registers again at its next sign-in. An unblock brings back no earlier sign-in.
+A person with a chat name counts as having chat, also where only the phone app uses it. When the step itself breaks (`chat_not_asked`), nothing is tried
+again and the alert says "End it by hand."
+
+- **Mail:** a web mail that is open can show what it has loaded; within the life of its access token (5 minutes) every further request is refused, new mails too. A connection
+  that is already open may still get the bare signal that something changed, without any content. An app password that an administrator of the mail
+  server made for a mailbox is no sign-in and is not ended: that administrator removes it there.
+- **The pause of an administrator** of the sign-in service: their key is not suspended there, so the answer is `partly`. The step by hand is in the SOP
+  [emergency pause](../sop/administrator-emergency-pause.md).
 
 **Code.** `custom_hr/admin_tools.py` (`block_person`, `face_phone_list`, `blocked_tablets`, `request_trace`, `block_state`, `unblock_person`; on the server only `let_in_again` and
 `earlier_blocks`; `UNBLOCK_TEXTS` holds the sentences of the rare answers, agreed by the owner on 29 December 2026), `custom_hr/presence.py` (`held_by_mark`, `decide_incident`), the record type `Key Mark`,

@@ -232,6 +232,18 @@ class InTheDesk(unittest.TestCase):
         self.says(page, 'mail', 'ravi@example.net')
         self.assertEqual(self.bar(page), 1, 'the next leftover on the shared PC')
 
+    def test_somebody_else_at_the_desk_in_between(self):
+        page = self.desk()
+        self.click(page, 'mail')
+        self.says(page, 'mail', 'ravi@example.net')
+        self.reload(page)
+        kept = self.marks(page)
+        page.goto('https://erp.example.com/place_holder')
+        self.assertEqual(self.marks(page), kept, 'the same person again')
+        page.context.add_cookies([{'name': 'cloud_accounts_known', 'url': 'https://erp.example.com', 'value': '%s-1abc-%s' % (kept[0].split('-')[0], kept[0].split('-')[2])}])
+        page.goto('https://erp.example.com/place_holder')
+        self.assertEqual(self.marks(page), [], 'the mark of another person is dropped when the Desk starts')
+
     def test_what_was_tried_counts_ten_minutes_and_what_is_known_30_days(self):
         page = self.desk()
         self.click(page, 'mail')

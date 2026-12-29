@@ -4,7 +4,7 @@
  "module": "File Links",
  "engine": "InnoDB",
  "creation": "2026-12-26 12:00:00.000000",
- "modified": "2026-12-26 12:00:00.000000",
+ "modified": "2026-12-29 18:00:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "autoname": "hash",
@@ -13,7 +13,7 @@
  "states": [],
  "title_field": "file_name",
  "show_title_field_in_link": 0,
- "description": "A file a sender gave us through a file request (P397): kept as long as mail, opened by any signed-in colleague with its link, each opening recorded. Nobody changes or deletes it earlier. The bytes are in the site's private folder file_requests, or in the archive.",
+ "description": "A file a sender gave us through a file request (P397) or in a mail (P17): kept as long as mail, each opening recorded. It opens for who has a mailbox its mail arrived in. Nobody changes or deletes it earlier. The bytes are in the site's private folder file_requests, or in the archive.",
  "permissions": [
   {
    "role": "System Manager",
@@ -25,6 +25,9 @@
   "request",
   "file_name",
   "received_at",
+  "last_mailed_at",
+  "boxes",
+  "boxes_wait",
   "source",
   "size",
   "sha256",
@@ -56,6 +59,26 @@
    "label": "Received",
    "read_only": 1,
    "in_list_view": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "last_mailed_at",
+   "fieldtype": "Datetime",
+   "label": "Last mail with its link",
+   "read_only": 1
+  },
+  {
+   "fieldname": "boxes",
+   "fieldtype": "Long Text",
+   "read_only": 1,
+   "label": "Mailboxes it was sent on to"
+  },
+  {
+   "fieldname": "boxes_wait",
+   "fieldtype": "Check",
+   "label": "Its mailboxes are still being looked up",
+   "read_only": 1,
+   "default": "0",
    "search_index": 1
   },
   {
