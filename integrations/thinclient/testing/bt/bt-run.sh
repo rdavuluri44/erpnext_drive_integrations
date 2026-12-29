@@ -5,7 +5,7 @@
 # PublicKeyCredential.getClientCapabilities(), then make a passkey and use one; every prompt is photographed and read.
 #
 #   bt-run.sh --config tc.conf --work DIR --stick VERSION_TEST_DIR --tools TESTING_DIR_WITH_TCEND_TRY --btvirt FILE \
-#             --build-lock FILE --vm-lock FILE [--queue REGEX] [--box NAME]
+#             --build-lock FILE --vm-lock FILE [--queue REGEX] [--since EPOCH] [--box NAME]
 #
 #   States: a  no Bluetooth adapter (the virtual PC has none)
 #           b  a virtual adapter (hci_vhci with BlueZ's btvirt), powered on by BlueZ and the image's radio switch step
@@ -16,21 +16,23 @@
 #   Two desks sharing one adapter cannot run in one virtual PC (a desk is a third level of virtualisation; two desks need
 #   16 GB): not in this run.
 #
-# Waits its turn: while another process holds or waits on either lock, or a process matching --queue runs (the other
-# runs queued for the machine), it waits; it takes the locks only after two quiet checks 150 s apart. Then the build
-# lock first (the build machine then gets its memory), then the virtual-PC lock; it holds both for at most 40 minutes;
+# Waits its turn: while a process matching --queue (the runs queued for the machine) that started before this run
+# (--since EPOCH: the time this run first joined the line) is alive, it waits; then it joins the lock queue as any
+# run does: the build lock first (the build machine then gets its memory), then the virtual-PC lock. (29 December 2026:
+# waiting for both locks to be quiet let later runs go first, because a run of turns frees them for 60 s between
+# turns.) It holds both for at most 40 minutes;
 # the PC goes down at the end in every case. One log: WORK/bt-STAMP.log. Written with AI assistance (Claude Code).
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../../.." && pwd)
-CONF= WORK= STICK= TOOLS= BTVIRT= BLOCK= VLOCK= QUEUE= BOX=tcd-bt-try
+CONF= WORK= STICK= TOOLS= BTVIRT= BLOCK= VLOCK= QUEUE= SINCE=$(date +%s) BOX=tcd-bt-try
 # Debian's bluez-test-tools 5.82-1.1 (amd64), usr/bin/btvirt: the image carries BlueZ 5.82-1.1
 BTVIRT_SHA256=1d32b60851c34c2fbca88776ca1fc13fb9d104a95cd08f0a7826cf1d1d73ee9f
 while [ $# -gt 0 ]; do
   case "$1" in
     --config) CONF=$2; shift 2 ;; --work) WORK=$2; shift 2 ;; --stick) STICK=$2; shift 2 ;;
     --tools) TOOLS=$2; shift 2 ;; --btvirt) BTVIRT=$2; shift 2 ;; --build-lock) BLOCK=$2; shift 2 ;;
-    --vm-lock) VLOCK=$2; shift 2 ;; --queue) QUEUE=$2; shift 2 ;; --box) BOX=$2; shift 2 ;;
+    --vm-lock) VLOCK=$2; shift 2 ;; --queue) QUEUE=$2; shift 2 ;; --since) SINCE=$2; shift 2 ;; --box) BOX=$2; shift 2 ;;
     *) sed -n 7,9p "$0"; exit 2 ;;
   esac
 done
@@ -40,23 +42,23 @@ LOG=$WORK/bt-$(date -u +%m%dT%H%M).log
 exec > "$LOG" 2>&1
 say() { echo "== $(date -u +%T) $*"; }
 
-busy() {   # another run holds or waits on a lock, or a queued run is alive
-  local n
-  n=$(lslocks -n -o PATH 2>/dev/null | grep -c -x -F -e "$BLOCK" -e "$VLOCK")
-  [ "$n" -gt 0 ] && { echo "locks in use: $n"; return 0; }
-  local q
+busy() {   # a queued run (--queue) that started before this run (--since, default now) is still alive
+  local pid start q=""
   [ -n "$QUEUE" ] || return 1
-  q=$(pgrep -f -a -- "$QUEUE" | grep -v -e 'bt-run\.sh' -e 'pgrep ')   # never this run itself
-  [ -n "$q" ] && { echo "queued: $(echo "$q" | cut -c1-120 | head -3 | tr '\n' ';')"; return 0; }
+  for pid in $(pgrep -f -- "$QUEUE"); do
+    ps -o args= -p "$pid" | grep -q -e 'bt-run\.sh' -e '^pgrep ' && continue    # never this run itself
+    start=$(( $(date +%s) - $(ps -o etimes= -p "$pid" 2>/dev/null || echo 0) ))
+    [ "$start" -lt "$SINCE" ] && q="$q $pid:$(ps -o args= -p "$pid" | cut -c1-80);"
+  done
+  [ -n "$q" ] && { echo "queued before this run:$q"; return 0; }
   return 1
 }
-say "waiting for the runs queued before this one"
-quiet=0
+say "waiting for the runs queued before this one (started before $(date -u -d @"$SINCE" +%T))"
 for i in $(seq 1 1440); do        # 1440 x 30 s: 12 hours at most
-  if why=$(busy); then quiet=0; [ $((i % 20)) = 1 ] && say "still waiting: $why"; sleep 30; continue; fi
-  quiet=$((quiet + 1)); [ $quiet -ge 2 ] && break; sleep 150
+  why=$(busy) || break
+  [ $((i % 20)) = 1 ] && say "still waiting: $why"; sleep 30
 done
-[ $quiet -ge 2 ] || { say "gave up: the machine was not free within 12 hours"; exit 1; }
+busy >/dev/null && { say "gave up: the runs queued before this one still run after 12 hours"; exit 1; }
 say "taking the build lock, then the virtual-PC lock"
 exec 8>>"$BLOCK"; flock 8
 exec 9>>"$VLOCK"; flock 9
