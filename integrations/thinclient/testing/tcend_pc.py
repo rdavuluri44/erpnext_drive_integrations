@@ -18,7 +18,7 @@ user on sway's main socket, and the tools to look: DevTools on 127.0.0.1:9333, t
     tcend_pc.py button W H [LABEL] [tcend_layer options]   the prototype End button (again)
     tcend_pc.py buttonlog        its lines
     tcend_pc.py stop | cont      SIGSTOP / SIGCONT every process of the personal browser
-    tcend_pc.py serve            stand-in sites on 127.0.0.1:8001, localhost:8002 and 127.0.0.1:8003 (an opener page,
+    tcend_pc.py serve            stand-in sites on 127.0.0.1:8001, 127.0.0.2:8002 and 127.0.0.1:8003 (an opener page,
                                  a sign-in popup that posts back and closes, a payment popup that goes to a third
                                  address and posts back from there)
     tcend_pc.py shiftclick MATCH X Y   a left click with Shift held at X,Y (CSS pixels) in that page (DevTools)
@@ -300,9 +300,9 @@ WWW = os.path.join(HERE, 'www')
 SITES = {
     'opener.html': """<!doctype html><meta charset=utf-8><title>Opener</title><body style="font:20px sans-serif">
 <p>Stand-in site (opener)</p>
-<button id=auth onclick="w=window.open('http://localhost:8002/auth.html','auth','width=500,height=600,left=100')">Sign in</button>
-<button id=pay onclick="w=window.open('http://localhost:8002/pay.html','pay','popup')">Pay</button>
-<a id=link href="http://localhost:8002/auth.html" target="_blank" rel="opener">Link</a>
+<button id=auth onclick="w=window.open('http://127.0.0.2:8002/auth.html','auth','width=500,height=600,left=100')">Sign in</button>
+<button id=pay onclick="w=window.open('http://127.0.0.2:8002/pay.html','pay','popup')">Pay</button>
+<a id=link href="http://127.0.0.2:8002/auth.html" target="_blank" rel="opener">Link</a>
 <script>var w=null; window.got=[]; addEventListener('message', e => { got.push({origin: e.origin, data: e.data});
  document.title = 'Opener got ' + got.map(g => g.data.kind).join(','); });
 function state(){ return {got: got, handle: !!w, closed: w ? w.closed : null}; }</script>""",
@@ -342,7 +342,8 @@ def serve():
     for port in (8001, 8002, 8003):
         run(['systemctl', 'stop', f'tcend-www{port}'])
         run(['systemd-run', f'--unit=tcend-www{port}', '--collect', sys.executable, '-m', 'http.server', str(port),
-             '--bind', '127.0.0.1', '--directory', WWW], check=True)
+             '--bind', '127.0.0.2' if port == 8002 else '127.0.0.1', '--directory', WWW], check=True)
+        # 8002: another loopback address, so its pages are of another origin (a sign-in or payment popup)
     time.sleep(1)
     return out({'serve': 'ok'})
 

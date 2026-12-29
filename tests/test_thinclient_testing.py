@@ -1013,7 +1013,8 @@ class AddonWiringTest(unittest.TestCase):
                          'on (next to another system: 1 systemd-boot lines on TC_DATA load it)')
         data = self.tcpc._part(self.ta, img, 1048576)
         self.assertEqual(data.read(self.ta.ESP_PATH), b'ADDON')
-        self.assertIn(f'initrd /live/initrd.img\ninitrd /{self.ta.ESP_PATH}\n',
+        # the add-on is the FIRST initrd on systemd-boot's lines (test_addon.sd_with_addon, 84f01762d, 23 Dec)
+        self.assertIn(f'initrd /{self.ta.ESP_PATH}\ninitrd /live/initrd.img\n',
                       data.read('loader/entries/a.conf').decode())
         self.assertEqual(self.tcpc.addon_disk(img, 'off', b'ADDON', self.ta),
                          'off (next to another system: 0 systemd-boot lines on TC_DATA still load it)')
