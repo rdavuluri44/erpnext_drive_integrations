@@ -349,6 +349,23 @@ class Sending(Case):
         self.filter.beat()
         self.assertEqual(self.send(mail(text=INSIDE))[0], 'pass')
 
+    def test_the_sender_s_own_list_of_files_leaves_with_no_mail(self):
+        one, two = b'X-Cloud-Draft-Files: b25l\r\n', b'x-cloud-draft-files: dHdv\r\n'
+        plain, files = raw(mail(text='Hello')), raw(self.with_block())
+        self.erp.asked.clear()
+        for to in ('client@outside.example', OTHER):
+            said, after, _ = self.ask(one + plain.replace(b'Subject:', two + b'Subject:', 1), user=OURS, to=[to])
+            self.assertEqual((said, after), ('pass', plain))
+        self.assertEqual(self.erp.asked, [], 'it asks for nothing')
+        said, after, _ = self.ask(one + two + files, user=OURS, to=['client@outside.example'])
+        self.assertEqual((said, b'x-cloud-' in after.lower()), ('pass', False))
+        arriving = one + plain
+        self.assertEqual(self.ask(arriving)[1], arriving)
+        for name in self.erp.switches:
+            self.erp.switches[name] = False
+        self.filter.beat()
+        self.assertEqual(self.ask(one + plain, user=OURS, to=['client@outside.example'])[1], plain, 'also with every switch off')
+
     def test_a_stranger_s_header_of_ours_is_left_and_means_nothing(self):
         sent = raw(self.with_block())
         said, after, _ = self.ask(sent)
