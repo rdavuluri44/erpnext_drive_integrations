@@ -120,8 +120,9 @@ approved key), `kept`, `empty` (System Manager; no screen yet). Refusals: `bad_r
   (`tc_short_limit`); the last one ended (or is still open) less than `short_gap_minutes` ago (`tc_short_gap`, with the
   time the next may start); otherwise a **short** session (the row's `short` is set, and the ticket carries it).
 - **A running Guest session** learns at its ticket, its start and every beat (5 minutes) its `policy`:
+  - `now`: this server's clock in whole seconds, the one `ends_at` was worked out with, so the thin client counts what is left on its own steady clock;
   - the role removed or the site switched off: `allowed: false`, `ends_at: null`; the thin client ends it now;
-  - a short session: `ends_at` = its start + `short_minutes`, `end_reason` `short-session`, `warn_seconds` 60;
+  - a short session: `ends_at` = its start (the ticket's signed time: when this server wrote the session, in a second ticket too, never the PC's clock) + `short_minutes`, `end_reason` `short-session`, `warn_seconds` 60;
   - a normal session: `ends_at` = when restricted hours next begin (searched 8 days ahead; `null` when none),
     `end_reason` `restricted-hours`, `warn_seconds` 300: the thin client warns five minutes before and wipes it at
     their start. **Restricted hours already on** (the admin added them while it ran): the server stores, once, the
@@ -135,7 +136,7 @@ approved key), `kept`, `empty` (System Manager; no screen yet). Refusals: `bad_r
 | `offer` GET `device`, `tz` | anyone (the thin client, before sign-in) | `{personal, until}` and nothing else |
 | `ticket` POST `profile` (`work`, `personal`), `session_id` (32 hex), `device`, `tz` | the person signed in (the Desk page on a thin client) | `{ok, ticket, user, full_name, profile}`, and for Guest also `short` and `policy`; the session's row is written now; any other open session on that thin client is closed as `unknown` |
 | `ticket_proof.challenge` POST `session_id`, `device`, `profile` | the person signed in | P394: `{ok, challenge}`, or `not_needed` while the setting is off |
-| `event` POST `ticket`, `kind` (`start`, `beat`, `end`), `at` (unix seconds), `reason` (for `end`: `sign-out`, `idle`, `restart`, `short-session`, `restricted-hours`, `unknown`) | the thin client, with the ticket | `{ok, policy}`: `{}` for Work; for Guest `{allowed, idle_minutes, ends_at, end_reason, warn_seconds, extensions_allowed, extensions_blocked}` |
+| `event` POST `ticket`, `kind` (`start`, `beat`, `end`), `at` (unix seconds), `reason` (for `end`: `sign-out`, `idle`, `restart`, `short-session`, `restricted-hours`, `unknown`) | the thin client, with the ticket | `{ok, policy}`: `{}` for Work; for Guest `{allowed, idle_minutes, now, ends_at, end_reason, warn_seconds, extensions_allowed, extensions_blocked}` |
 | `live` GET | readers | open Guest sessions heard from in the last 15 minutes |
 | `totals` GET `period` (`day`, `week`) | readers | seconds per person, Work and Guest, today or this week (Monday first, the site's time zone) |
 | `sessions` GET `limit` (1 to 500), `offset`, `user` | readers | the latest sessions; each with `reason` and `reason_name` ("sign-out", "idle", "restart", "short session ended", "restricted hours", "unknown") and `short` |

@@ -32,7 +32,7 @@ function make(more) {
   made.length = views.length = asks.length = 0;
   const told = [], out = { now: 1000, told, removed: [], r: null };
   out.r = new Rights({ config: { sign_in_site: SITE, deskOrigin: 'https://erp.example.com', hostNames: [] }, log: nothing, now: () => out.now, tell: e => { told.push(e); }, layout: nothing, changed: nothing, strip: nothing,
-    removeView: v => out.removed.push(v), onKey: nothing, ground: () => '#121821', proxy: async () => {}, dropFolder: '.', ...more });
+    removeView: v => out.removed.push(v), onKey: nothing, boxes: nothing, ground: () => '#121821', proxy: async () => {}, dropFolder: '.', ...more });
   return out;
 }
 

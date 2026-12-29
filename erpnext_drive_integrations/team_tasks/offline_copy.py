@@ -1,4 +1,4 @@
-"""Which lines of the Desk's Inbox the Windows client may keep in its memory for reading without a connection
+"""Which lines of the Desk's Inbox the Windows client, or a thin client, may keep in its memory for reading without a connection
 (P198, step 1; owner, 24 December 2026: the last-read Inbox and tasks, without pay and amounts; a line that would
 show an amount is left out, not shown with a gap).
 

@@ -62,6 +62,11 @@ Its files are in `data\` of the product's folder (`%LOCALAPPDATA%\wc\data` when 
 `browser`, `node`, `drop` (always emptied, see Files), and `app.log` (1 MB, the one before is kept). The log never holds an address, not
 even a site's name (only "desk", "own site 2", "outside"), a password, a key, a person or a page's text.
 
+Right after `start: <version>` every start writes `this system: <version>, settings <sha256>`: the checksum of `config.json`'s bytes as
+they lie beside the program, also when the file is not valid; `missing` without a file, `unreadable` when Windows does not give it. Compare it with
+`certutil -hashfile config.json SHA256` or `sha256sum`. The end-to-end checks read it first and stop when it is not the package's.
+A start that is refused (4), or that hands over to the running copy, does not write it.
+
 ## The sources
 
 | File | What |
@@ -69,6 +74,7 @@ even a site's name (only "desk", "own site 2", "outside"), a password, a key, a 
 | `src/core.js`, `src/web.js` | every rule, without Electron: what may load, whose key it is, who may use the camera, what the pages may say, the list of websites and their filter |
 | `src/main.js` | what is settled before the first window: arguments, folders, settings, the engine's switches, one copy only |
 | `src/app.js` | the window, the Desk, our pages, the icon beside the clock, calls, help, updates, the end |
+| `src/boxes.js` | boxes of Windows over our window: one at a time, and in front whenever the window would be |
 | `src/files.js`, `src/outside.js`, `src/rights.js` | files without the disk; the outside websites; full rights in the sign-in service |
 | `src/node.js`, `src/win.js` | the node's process; what is asked of Windows' own programs, and the log |
 | `src/preload-*.js` | what runs in the pages before their own scripts, in a world of its own |
@@ -163,7 +169,7 @@ even a site's name (only "desk", "own site 2", "outside"), a password, a key, a 
 - **Private network** (`src/node.js`, `ProxyRule`). The node's secrets are new at each start and go to it on stdin; it ends with the app. While it is absent its hosts fail; they never go another
   way, and their names are never looked up outside. It is started again after 1, 2, 5, 15, 30, then 60 seconds.
 - **What stays on the disk.** The Desk's session keeps no copy of what pages load (`cache: false`), only what they store themselves, so that a sign-in lasts over a restart. A sign-out deletes that
-  (`leaves`, `settle`, `wipe` in `src/app.js`): not at once, because the server's sign-out still needs its cookies, but 3 seconds after the page that follows has loaded, when nothing can be reached, or before
+  (`leaves`, `settle`, `wipe` in `src/app.js`): not at once, because the server's sign-out still needs its cookies, but 3 seconds after the page that follows has loaded (a sign-out that the server has not answered is tried again first, `goesOut`), or before
   the Desk comes again. Cookies set after the Desk was left belong to the next sign-in and stay, and so do the three in `KEPT_COOKIES`, which hold nobody's data. `data\signed-out` marks a sign-out until
   somebody is in the Desk again, or longer when the wipe did not finish; it is on the disk before anything goes on. Somebody who comes back without a sign-out keeps everything only when the ERP's sign-in is the same one
   or names the same user (its cookies `sid` and `user_id`, compared in memory); else, also when that is not known after a restart, it is wiped and the Desk loads again. A page with a person in it counts from the moment it is there (`committed`), not from when it has finished loading: a sign-out, a pause or the end of Windows can come before that. When the Desk comes next, the page that is still there goes first (`emptied`), without a question; one that does not give way within 2 seconds is ended. Somebody else's page is loaded again as soon as it is there, before anything is begun in it. An answer that was still on its way to the one who left sets no cookie, and the `sid` they had is removed whenever it comes back; while it, or another cookie of theirs, cannot be removed, the Desk does not open. A wipe has 10 seconds. When something other than cookies is not cleared then, also what the outside websites kept, the program starts again in place of opening the Desk (`restart`), once: the new start deletes the folder. Where that cannot be done either, the Desk stays closed until the engine has cleared it. An app's frame can go a moment later than the Desk: while no page with a person in it is there, an app's site sets no cookie. So the same person, back within 3 seconds, may have to sign in to an app again. The sign-in page is not loaded again once somebody has clicked or typed in it, or while Windows asks for a passkey. A start that finds it deletes the whole folder before the engine opens it (`clearLeft` in `src/win.js`).

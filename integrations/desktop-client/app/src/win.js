@@ -1,6 +1,7 @@
 // What only Windows can say or do, through its own programs, and the log. Without Electron.
 'use strict';
 const fs = require('node:fs');
+const crypto = require('node:crypto');
 const path = require('node:path');
 const os = require('node:os');
 const { spawn, execFile } = require('node:child_process');
@@ -33,6 +34,16 @@ function lastOf(file, most) {
 function readWhole(file, most) {
   try { if (fs.statSync(file).size > most) return null; return fs.readFileSync(file, 'utf8'); } catch { return null; }
 }
+// The program's settings, read once: {text, sum}. sum: the SHA-256 of the file's bytes as they lie there, as sha256sum and certutil give it, also of a file that
+// cannot be used; 'missing' without a file, 'unreadable' for one that Windows does not give. text: as readWhole.
+function settings(file, most) {
+  try {
+    const bytes = fs.readFileSync(file);
+    return { text: bytes.length > most ? null : bytes.toString('utf8'), sum: crypto.createHash('sha256').update(bytes).digest('hex') };
+  } catch (e) { return { text: null, sum: e && e.code === 'ENOENT' ? 'missing' : 'unreadable' }; }
+}
+// One line of the log at every start: which program with which settings, so that a check can tell what it looks at.
+const thisSystem = (version, sum) => `this system: ${version}, settings ${sum}`;
 // Never half of it: the new file takes the old one's place in one step.
 function writeWhole(file, text) {
   try { fs.writeFileSync(file + '.new', text); fs.renameSync(file + '.new', file); return true; } catch { return false; }
@@ -99,4 +110,4 @@ function alive(pid) {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code !== 'ESRCH'; }
 }
 
-module.exports = { alive, markOut, markIn, marked, clearLeft, up, cleanEnv, Log, lastOf, readWhole, writeWhole, emptyFolder, runQuietly, bluetooth, lock, today };
+module.exports = { alive, markOut, markIn, marked, clearLeft, up, cleanEnv, Log, lastOf, readWhole, settings, thisSystem, writeWhole, emptyFolder, runQuietly, bluetooth, lock, today };

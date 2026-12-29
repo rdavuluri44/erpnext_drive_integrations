@@ -489,7 +489,7 @@ for(const a of all)if(a!==erp)line(f,a.title||a.name,a.version);for(const n of M
 catch(_){f.replaceChildren();line(f,'The versions could not be read.','');}});
 /* P198-SHORTCUTS-BEGIN */
 /* Shortcuts: portal/shortcuts.json, the one list of the keys; only those that work on this computer. */
-const shortcutsHere=(apps,host,can)=>(Array.isArray(apps)?apps:[]).map(a=>({name:a.name,keys:a.keys.filter(k=>k.on.includes(host)&&(!k.needs||can(k.needs)))})).filter(a=>a.keys.length);
+const shortcutsHere=(apps,host,can)=>(Array.isArray(apps)?apps:[]).map(a=>({name:a.name,keys:a.keys.filter(k=>k.on.includes(host)&&(!k.needs?.[host]||can(k.needs[host])))})).filter(a=>a.keys.length);
 /* P198-SHORTCUTS-END */
 $('ph-shortcuts-open').addEventListener('click',()=>{closePops();let all=[];try{all=JSON.parse($('ph-shortcut-data').textContent);}catch(_){}const el=(tag,text)=>{const n=document.createElement(tag);if(text)n.textContent=text;return n;};
 $('ph-shortcut-list').replaceChildren(...shortcutsHere(all,window.desktopClient?'windows':thinClient?'thin':'browser',hostCan).map(a=>{const s=el('section');s.append(el('h3',a.name),...a.keys.map(k=>{const p=el('p'),caps=el('span');for(const c of k.keys)caps.append(el('kbd',c));p.append(el('span',k.does),caps);return p;}));return s;}));$('ph-shortcuts').showModal();});
@@ -1185,6 +1185,7 @@ wcCall('on','open-link',d=>{if(!openLink(d))sayIt(NO_APP);});
 /* The thin client closed a window whose page is not allowed (its message "blocked", without an address);
    the Desk says so (text agreed 25 December 2026). */
 if(thinClient&&!ownWindow){const hello=()=>window.postMessage({source:'desk',type:'hello',can:['open-link','blocked','upload-off','download-off','uploaded','download','keys-1228','over-1228','tab-keys-1228']},location.origin);
+ signoutEnds.push(()=>document.dispatchEvent(new CustomEvent('ph:signs-out')));  /* team_tasks/inbox.js clears the last copy */
  addEventListener('message',e=>{const d=e.data;if(e.source!==window||e.origin!==location.origin||d?.source!=='thinclient')return;if(d.type==='hello')hello();else if(d.type==='key'){if(hostCan('keys-1228'))deskKeys.thin?.(d.key);}else if(d.type==='typed'){if(hostCan('keys-1228'))deskKeys.typed?.(d.text);}else if(['blocked','upload-off','download-off','download','uploaded'].includes(d.type)){if(webForSwitch.event)webForSwitch.event(d);else if(d.type==='blocked')sayIt('That page is not allowed on this thin client.');}else if(d.type==='open-link'){
   /* answered at once, before anything is opened or waits: without an answer in 2 seconds the thin client loads the Desk again */
   const ok=!!deskLink(d,apps,location.origin)||deskOwn(d,location.origin);window.postMessage({source:'desk',type:'open-link',ok},location.origin);if(ok)openLink(d);else sayIt(NO_APP);}});hello();}
@@ -2226,7 +2227,7 @@ tellUnsaved();setInterval(tellUnsaved,5000);wcCall('on','visible',v=>{if(v===fal
 /* Every way out: the Desk's sign-out, one an application began, and a session that ended elsewhere, also by a sign-in on
    another computer (P172: session.js marks such a leave and tells the program itself too). A Desk opened for another
    person than before in this window clears what was kept for the one before. */
-signoutEnds.push(()=>wcCall('signedOut'));
+signoutEnds.push(()=>{document.dispatchEvent(new CustomEvent('ph:signs-out'));wcCall('signedOut');});  /* the event: team_tasks/inbox.js hands over nothing more */
 addEventListener('pagehide',()=>{if(window.__cloudSigningOut||window.__cloudSessionEnded)wcCall('signedOut');});
 {let who='';try{who=String(JSON.parse($('ph-tc-data').textContent).user||'');}catch(_){}let before=null;try{before=sessionStorage.getItem('cloud-desk-client-user');sessionStorage.setItem('cloud-desk-client-user',who);}catch(_){}if(!who||before!==who)wcCall('keepOffline',[],[]);}
 /* Full rights in the sign-in service, inside this window (owner, 28 December 2026; CONTRACT.md 22): the client shows the space below the

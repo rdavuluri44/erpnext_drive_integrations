@@ -287,6 +287,10 @@ def over_the_web(stamp):
     import owner_record
     owner_record.tried(check)
 
+    print('What somebody from outside may open')
+    import outside_readers
+    outside_readers.tried(check, in_the_site)
+
     print('Two people decide about one key at the same moment, with real connections')
     frappe_command('--site', SITE, 'set-config', '-p', 'cloud_test_copy', 'True')   # this site is thrown away after the last step
     os.environ['CLOUD_DEPLOYMENT_TIER'] = 'test'
