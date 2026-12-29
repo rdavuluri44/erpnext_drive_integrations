@@ -278,6 +278,12 @@ sender withdraws it (`revoke`). Open: the owner decides which it shall be.
 the night for a folder); the space is switched off or deleted; `ocis revisions purge` is run on the server. The administrators get an
 alert when a space is missing, when a sent version is lost and when a file could not be put away for half an hour.
 
+**The proof of what was sent, and how long it lasts.** The mail archive keeps the mail with the link, not the file. The file itself is this sent
+version, or the copy in "Mail files". Both periods are 2,557 days (seven years) by default, but they are two settings: `retention_days` in the mail host's
+profile and `keep_days` in the ERP's site config `cloud_file_requests`. **Change both together:** a longer archive alone keeps mails whose files
+are gone. The ERP counts from the last sending of the file and ends it by itself. The archive counts from the day of the mail and is emptied only when
+its purge is run or its daily timer is on; until then a mail can outlive its file.
+
 **What it costs:** one call a minute for all spaces (0.12 seconds for 103 spaces in the trial). The bin of a space is read only after
 something changed there, and only if it holds files that were sent (0.2 to 0.4 seconds).
 
