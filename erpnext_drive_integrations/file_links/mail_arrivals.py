@@ -40,6 +40,8 @@ GUIDE = 'docs/guides/files-in-mail.md'
 SILENT = 'Mails with files are waiting. The mail filter for files does not answer.'
 SILENT_OFF = 'The mail filter for files does not answer.'       # every switch is off: no mail waits
 NO_MAILBOXES = 'Received files do not open for everyone. The mail server does not say who has which mailbox.'
+NO_BIRTH = 'Received files do not open for some people. Their mail accounts have no creation date.'
+WHICH = 'bench --site <site> execute erpnext_drive_integrations.file_links.mail_boxes.without_a_birth'
 UNREACHABLE = 'New mails are waiting. The mail server cannot reach one of its filters.'
 
 
@@ -122,7 +124,8 @@ def settle():
     if rows or kept_files.openable() or service.settings()['mail_put_links']:
         try:
             found = mail_boxes.directory()
-            known = found.complete and not found.unborn
+            known, unborn = found.complete, len(found.unborn_ids)
+            intake.tell_admins('mail-files-no-birth', bool(unborn), NO_BIRTH, 'warning', f'Mail accounts: {unborn}\nTheir names, on the server: {WHICH}\n{GUIDE}')
             for kind, name in rows:
                 _settle(kind, name, found)
         except mail_boxes.Unknown:

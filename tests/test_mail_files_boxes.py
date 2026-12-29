@@ -171,11 +171,19 @@ class WhoOpens(erp.Case):
         for seconds in (0, 400):
             with mock.patch.object(mail_arrivals.time, 'time', lambda now=time.time() + seconds: now):
                 mail_arrivals.settle()
-        self.assertEqual(self.told[-1], ('mail-files-boxes', True), 'the administrators hear of it')
+        self.assertEqual(self.told[-2:], [('mail-files-no-birth', True), ('mail-files-boxes', False)], 'the administrators hear of it, and of nothing else')
+        text = self.details['mail-files-no-birth']
+        self.assertTrue(text.startswith('Mail accounts: 2\n') and 'mail_boxes.without_a_birth' in text and '@' not in text, text)
+        self.away(True)
+        for seconds in (0, 400):
+            with mock.patch.object(mail_arrivals.time, 'time', lambda now=time.time() + seconds: now):
+                mail_arrivals.settle()
+        self.assertEqual(self.told[-1], ('mail-files-boxes', True), 'a mail server that is away is still told by itself')
+        self.away(False)
         for address in (PRIYA, HR):
             self.boxes.add(address)
         mail_arrivals.settle()
-        self.assertEqual((self.code(link, PRIYA), self.told[-1]), (None, ('mail-files-boxes', False)))
+        self.assertEqual((self.code(link, PRIYA), self.told[-2:]), (None, [('mail-files-no-birth', False), ('mail-files-boxes', False)]))
         self.assertEqual(mail_boxes.without_a_birth(), [])
 
     def test_what_such_an_account_sends_on_or_gets_without_access_opens_nothing(self):

@@ -90,6 +90,8 @@ files, and cannot let themselves in by mailing the link. A link pasted in Chat o
   file a colleague sends by mail opens for the sender and for who has a mailbox it was sent to. Links sent before the rule follow it
   too: their mailboxes are those their recipients had at that time. They are looked up once, by a patch that runs with the deploy
   (`patches/old_file_mailboxes.py`), not at each opening; until then such a file says "try again".
+- **Changes of a link's mailboxes do not stand in File Link's history.** The job writes only these fields, so that an old link is settled
+  too when its contact or project is gone.
 - **Sent on** means: the link stands in a mail that somebody who may open the file sends, also in the quoted part. **So a reply that adds
   somebody shares the quoted files with them too,** if the sender could open them at that moment. One case is left out:
   a colleague had mailed the link without being able to open the file. The answer to that mail shares the file neither with them nor with
@@ -110,12 +112,14 @@ mails it took files from, and looks for each in the archive, from an hour after 
 when it is there with the same files, compared by size and content. The archive can lack one in two cases: it drops a second mail with
 the Message-ID and subject of one it has, and the mail server delivers a mail also when the archive's copy could not be queued.
 
-- The ERP hears only "there" or "not there" for each mail. It gets no login that reads mail.
+- The ERP hears only "there", "not there" or "can't be read" for each mail. It gets no login that reads mail.
 - When one is not there, the administrators get "A mail is missing in the archive." with the date and the name of the record (File Request) of each, no
   address, no subject and no file name. The alert goes away by itself when the mail is there.
 - The mail server's search by Message-ID found nothing in our trial, so the program also looks through the mails of that time: from an hour
   before the mail came to a day after. When all it finds with that Message-ID is a signed or a damaged mail, it says neither "there" nor
-  "missing" (`unread`) and looks again the next day. One mail that fails does not stop the others. A mail that is put back later must keep its original time.
+  "missing" (`unread`) and looks again the next day. **After three such days** the mail is noted as one that can't be read, with the date
+  (File Request, "The mail can't be read in the archive, since"), and is looked for once a week. Its files stay here. The administrators see
+  "Some mails in the archive can't be read." with their number; it is a notice, and nobody gets a mail at once. One mail that fails does not stop the others. A mail that is put back later must keep its original time.
 - **While a mail is not known to be in the archive, its files are not deleted here,** also when their time is over: they may be the
   only copy.
 - **Which one is missing:** of two mails with one Message-ID the alert means the one whose files were taken and are not in the archive. The
@@ -204,7 +208,8 @@ Other codes come from the ERP's answer for the links, with `-` for `_` ([Files a
    again. While the two new rights are missing, a file that came through a mailing list stays closed with "try again", never open.
    **This login is a must** for `mail_take_files`, `mail_put_links` and [file requests](file-requests.md): without it no such file opens
    for anybody but the sender. When it stops working, the administrators get "Received files do not open for everyone. The mail server
-   does not say who has which mailbox." after about five minutes.
+   does not say who has which mailbox." after about five minutes. Accounts without a creation date have a notice of their own, "Received
+   files do not open for some people. Their mail accounts have no creation date.", with their number and the command that names them.
    Then check that the mail server names every account with the moment it was made:
    `bench --site <site> execute erpnext_drive_integrations.file_links.mail_boxes.without_a_birth` must answer with an empty list. A new
    mailbox in the place of one it names ends it.

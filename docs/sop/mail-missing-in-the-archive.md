@@ -23,8 +23,9 @@ run. Look at the timer mail-archive-check on the mail server."
 
 1. **The check did not run:** the operator looks at the timer and the last run of `mail-archive-check` on the mail host, repairs it and
    runs the service once. Its output is three counts. A mail counted as `unread` was too large or too slow to read, or only a
-   signed or damaged mail with its Message-ID was found. It is asked about again the next day. When it stays so, this alert comes although
-   the check runs: go on with step 2 for that mail.
+   signed or damaged mail with its Message-ID was found. It is asked about again the next day, and once a week after three such days. The
+   notice "Some mails in the archive can't be read." then names it. It isn't urgent; its files stay in the ERP. Look at it like a missing
+   mail (steps 2 to 4) when there is time, and close it when nobody needs the files beyond their normal time.
 2. **A mail is missing:** the operator looks in the mail server's log at that date for the copy to the archive: was it refused, or did it
    wait and fail?
 3. Is the archive's account there, and has it room? Repair what stopped the copy, so that no further mail is missing.

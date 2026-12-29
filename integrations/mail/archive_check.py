@@ -3,10 +3,10 @@
 
 The ERP says which mails it took files from: their Message-ID and the size and SHA-256 of each file. This program looks for each in
 the archive with the mail server's administration login, reads it the way the mail filter read it (`filter/reader.py`), and tells the
-ERP only "there" or "not there". No subject, name, address or text of a mail leaves this host, and the ERP gets no login that reads mail.
+ERP only "there", "not there" or that it can't be read. No subject, name, address or text of a mail leaves this host, and the ERP gets no login that reads mail.
 
 A mail counts as there when one mail in the archive has all of its files. The same Message-ID is not enough: the archive drops a second
-mail with the id of one it has already, whatever is in it. A mail that cannot be read now is left out, and asked about again tomorrow.
+mail with the id of one it has already, whatever is in it. After three days on which it can't be read the ERP asks about a mail once a week.
 
     python3 archive_check.py --profile <the profile of mail_files.py>
 
@@ -127,8 +127,7 @@ def run(profile, client=None, erp=None):
                 if failed >= FAILED_MAX:
                     raise
             counts[{True: "there", False: "missing", None: "unread"}[answer]] += 1
-            if answer is not None:
-                erp.good("mail_archive.tell", {"mails": [{"name": mail["name"], "there": answer}]}, 60)
+            erp.good("mail_archive.tell", {"mails": [{"name": mail["name"], "there": answer}]}, 60)
         after = mails[-1]["name"]
     erp.good("mail_archive.tell", {"mails": [], "done": True}, 60)
     return counts

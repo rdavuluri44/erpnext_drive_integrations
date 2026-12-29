@@ -141,6 +141,54 @@ class Check(erp.Case):
         self.store.broken = ()
         self.assertEqual(self.check()['there'], 1)
 
+    def test_after_three_tries_it_is_noted_and_asked_about_once_a_week(self):
+        self.store.put(self.mail(), 'm1@x.example')
+        name, = base.TABLES[asks.DOCTYPE]
+
+        def row(field):
+            return base.TABLES[asks.DOCTYPE][name].get(field)
+        self.store.broken = ('b0',)
+        for hours, tries in ((24, 1), (1, 1), (24, 2)):      # a second run on one day is no try
+            self.assertEqual((self.check(hours)['unread'], row('archive_tries'), row('archive_unread_at')), (1, tries, None))
+            self.assertIsNone(self.alerts['mail-archive-unread'])
+        self.check(24)
+        since, day = row('archive_unread_at'), row('noticed_at').strftime('%d %b %Y')
+        self.assertEqual(self.alerts['mail-archive-unread'], ("Some mails in the archive can't be read.", 'info', f'Mails: 1\n{day}, {name}'))
+        for _ in range(6):
+            self.assertEqual(self.check(24), {'there': 0, 'missing': 0, 'unread': 0})
+            self.assertEqual((self.missing(), self.alerts['mail-archive-check']), (None, None), 'no alarm')
+        self.assertEqual((self.check(24)['unread'], row('archive_unread_at')), (1, since), 'the date stays')
+        base.NOW[0] += timedelta(days=400)
+        self.assertEqual(kept_files.forget_old(365), (0, 0), 'its files stay')
+        self.store.broken = ()
+        self.assertEqual((self.check()['there'], row('archive_unread_at'), self.alerts['mail-archive-unread']), (1, None, None))
+
+    def rest(self, row):
+        row.update(archive_unread_at=base.NOW[0], archive_checked_at=base.NOW[0], archive_tries=3)
+
+    def test_mails_that_rest_do_not_hide_the_ones_after_them(self):
+        for n in range(4):
+            self.store.put(self.mail(ident=f'm{n}@x.example'), f'm{n}@x.example')
+        for name in sorted(base.TABLES[asks.DOCTYPE])[:3]:
+            self.rest(base.TABLES[asks.DOCTYPE][name])
+        with mock.patch.object(mail_archive, 'AT_ONCE', 2):
+            self.assertEqual(self.check(24), {'there': 1, 'missing': 0, 'unread': 0})
+
+    def test_a_check_that_stopped_is_told_also_when_only_such_mails_are_left(self):
+        self.mail()
+        self.rest(*base.TABLES[asks.DOCTYPE].values())
+        for days, told in ((7, False), (1, True)):
+            base.NOW[0] += timedelta(days=days)
+            mail_archive.watch()
+            self.assertEqual(bool(self.alerts['mail-archive-check']), told, days)
+
+    def test_one_that_can_not_be_read_is_closed_with_a_reason_too(self):
+        self.mail()
+        (name, row), = base.TABLES[asks.DOCTYPE].items()
+        self.rest(row)
+        mail_archive.close(name, 'a signed mail has its Message-ID')
+        self.assertEqual((mail_archive.waits(name), self.alerts['mail-archive-unread']), (False, None))
+
     def test_a_signed_or_an_odd_twin_says_nothing_and_ends_no_check(self):
         first = self.mail()
         self.store.put(self.mail(ident='m2@x.example'), 'm2@x.example')
@@ -259,7 +307,7 @@ class Parts(unittest.TestCase):
         self.assertIn('Unit=mail-archive-check.service', (ROOT / 'deployment/mail-archive-check.timer.example').read_text(encoding='utf-8'))
         self.assertIn('file_links.mail_archive.`)', (ROOT / 'deployment/config/proxy/cloud-alert-report.yaml').read_text(encoding='utf-8'))
         guide = (ROOT / 'docs/guides/files-in-mail.md').read_text(encoding='utf-8')
-        for text in (mail_archive.MISSING, mail_archive.NOT_RUN, '`archive_check.py`', 'mail-archive-check'):
+        for text in (mail_archive.MISSING, mail_archive.NOT_RUN, mail_archive.UNREAD, '`archive_check.py`', 'mail-archive-check'):
             self.assertIn(text, guide)
 
     def test_a_failure_says_its_kind_and_nothing_else(self):
