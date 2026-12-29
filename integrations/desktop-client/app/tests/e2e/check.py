@@ -3828,18 +3828,10 @@ def full_rights(wc):
     check("no download", logged("rights: a download was refused", known) and not in_downloads("list"), log()[known:])
     key("setTimeout(() => { location.href = 'https://other.example.com/page' }, 0); 0")
     check("no other address", logged("rights: another address was refused", known) and key("location.host") == "sso.example.com", log()[known:])
+    # Its page may open no message at all (the sandbox of src/web.js); the tick against more of them (src/boxes.js) is there should that change.
+    got = key("new Promise((done) => setTimeout(() => { const at = Date.now(), yes = confirm('Really?'); done([yes, Date.now() - at < 1000]) }, 100))")
+    check("it can open no message box", got == [False, True] and not [w for w in win.windows(wc.process.pid) if win.class_of(w) == "#32770"], got)
     # The Desk's menus lie below its bar: it lets the space step aside, and it comes back as it was.
-    # Its boxes have the engine's tick against more of them, from the second on.
-    boxes_of = lambda: [w for w in win.windows(wc.process.pid) if win.class_of(w) == "#32770"]
-    ticks = []
-    for n in (1, 2):
-        key("setTimeout(() => { window.said = confirm('Again?') }, 100); window.said = 'open'; 0")
-        until(boxes_of, 10)
-        time.sleep(1)
-        ticks.append([any("Prevent this app" in name for name in win.names(w)) for w in boxes_of()])
-        win.press("enter")
-        until(lambda: not boxes_of(), 5)
-    check("its second message can be told to be the last", ticks == [[False], [True]] and until(lambda: key("window.said", 5) is True, 8), ticks)
     load_ = sites.loads.get(FLOW)
     desk("desktopClient.rights.hide(); 0")
     check("it steps aside for the Desk", until(lambda: main.run("!it.rights.front && it.desk.webContents.isFocused()") is True, 8))

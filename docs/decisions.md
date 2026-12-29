@@ -18409,7 +18409,7 @@ AI-assisted by Claude Code.
 
 - **Whatever brings the window to the front brings an open box instead** (a page's own message, a file or print window): a click on the window, a second start, the icon, a clicked notification. The window behind takes no click and
   no key while a box is open.
-- **The program shows the messages of our pages itself, one at a time,** with the engine's own box and buttons. Two at once left one without an owner. The window for full rights keeps the engine's tick against more boxes. A page that wants to leave while a box is open stays.
+- **The program shows the messages of our pages itself, one at a time,** with the engine's own box and buttons. Two at once left one without an owner. The window for full rights, whose page may open no message today, keeps the engine's tick against more boxes. A page that wants to leave while a box is open stays.
 - **After a page, an editor's frame or a website ended by itself** the page in front gets the keyboard back: before, no key reached anybody until a click.
 - **Alternative:** the background program finds the box and brings it (one more line between the two programs); not needed, Windows does it when a window of ours goes away.
 - **Where:** guide `docs/guides/desktop-client.md` ("A box of Windows is open"); code `integrations/desktop-client/app/src/boxes.js`, `src/app.js` (`bring`, `askLeave`, `leaveFrame`, `keyboard`), `src/faults.js` (`Hangs`); tests
