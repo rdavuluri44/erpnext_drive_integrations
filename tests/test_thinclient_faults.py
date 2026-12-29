@@ -1025,7 +1025,8 @@ def _net_with_faults():
     """The freeze branch's harness of the Desk extension's net (tests/test_thinclient_box.py, NET), with the fault words
     it sent and a page that answers that it is hidden."""
     from tests import test_thinclient_box as box
-    net = box.NET
+    # node FILE A B: process.argv is [node, FILE, A, B]; the harness's script and steps are argv[2] and argv[3]
+    net = box.NET.replace('process.argv.slice(1)', 'process.argv.slice(2)')
     out = "console.log(JSON.stringify({box: native.filter((m) => m.type === 'box'), asked, counts: out}));"
     assert out in net and "if (answering.has(id)) return Promise.resolve({alive: true});" in net
     net = net.replace("if (answering.has(id)) return Promise.resolve({alive: true});",
