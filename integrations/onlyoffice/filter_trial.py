@@ -357,7 +357,16 @@ def by_hand(browser, name):
     return seen
 
 
-def stops(from_default):
+def late(spent):
+    """An error in a later callback, when ONLYOFFICE's own listener still works, and after it took itself off."""
+    def cause(v):
+        if spent:
+            v.js("()=>{window.onerror('Script error.', '', 0, 0, null)}")
+        v.js("()=>{setTimeout(function(){throw new TypeError('later')},10)}", wait=5)
+    return cause
+
+
+def stops(from_default, cause=lambda v: v.filter()):
     """The editor's own fault, met in the own view or by a filter that waited for it."""
     def run(browser, name):
         v = Visit(browser, book(views=view_xml('')))
@@ -365,7 +374,7 @@ def stops(from_default):
         if from_default:
             pick(None)(v)
         logged = in_log()
-        v.filter()
+        cause(v)
         seen = {'window': v.window(), 'logged': in_log() - logged}
         v.picture(name)
         v.page.keyboard.press('Enter')
@@ -399,11 +408,13 @@ OURS = {
                                                  and not s['windows'] and not s['errors'] and (s['file']['H5'], s['file']['H6']) == ('before', 'after')
                                                  and s['file']['views'].get(OWN) == ['khaki', 'khan'] == s['file']['default filter']),
 }
-STOPPED = lambda s: (ERROR in s['window'] and s['logged'] >= 1 and not s['typed on the screen']
+STOPPED = lambda s: (ERROR in s['window'] and s['window'].count(ERROR) == 1 == s['logged'] and not s['typed on the screen']
                      and s['file'].get('H5') == 'before' and not s['file'].get('H6'))
 FAULT = {
     'in the own view': (stops(False), STOPPED),
     'the filter waited for the own view': (stops(True), STOPPED),
+    'an error in a callback': (stops(False, late(False)), STOPPED),
+    'an error in a callback, nobody else listening': (stops(False, late(True)), STOPPED),
     'the way out by hand': (by_hand, lambda s: OWN not in ''.join(s['after the deletion']) and s['rows'] == [4, 6, 10, 12] and not s['windows'] and not s['errors']
                             and s['file'].get('H5') == 'before' and s['file']['views'].get(OWN) == ['khaki', 'khan']),
 }

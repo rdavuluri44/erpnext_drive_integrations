@@ -39,6 +39,7 @@ and the compressed copy that the web server sends to browsers (`sdk-all.js.gz`) 
 longer matches the script.
 """
 import gzip
+import json
 import os
 import re
 import subprocess
@@ -214,17 +215,42 @@ def refresh_gzip(target, data):
     return True
 
 
+def missing(target):
+    """What the running editor lacks, in words; writes nothing. tools/editor_safety.py asks every five minutes (`--check`)."""
+    data = target.read_bytes()
+    states = corrected(data.decode('utf-8', 'surrogateescape'))[1]
+    found = [f'{name} (register {REGISTER[name]})' for name, state in states.items() if state != 'already']
+    packed = target.with_name(target.name + '.gz')
+    try:
+        if packed.exists() and gzip.decompress(packed.read_bytes()) != data:
+            raise OSError
+    except (OSError, EOFError):
+        found.append('the browsers get an older script (register OFFICE-11)')
+    return found
+
+
 def main():
     target = ROOT / 'sdkjs/cell/sdk-all.js'
+    if '--check' in sys.argv[1:]:
+        print(json.dumps(missing(target)))
+        return 0
     text = target.read_text(encoding='utf-8', errors='surrogateescape')
     new, states = corrected(text)
+    caches = [target.with_suffix(suffix) for suffix in ('.bin', '.cache')]
     if new != text:
-        target.chmod(0o644)
-        target.write_text(new, encoding='utf-8', errors='surrogateescape')
-        target.chmod(0o444)
-        for suffix in ('.bin', '.cache'):          # compiled from the old text
-            target.with_suffix(suffix).unlink(missing_ok=True)
-        if subprocess.run([str(ROOT / 'server/FileConverter/bin/x2t'), '-create-js-cache']).returncode:
+        # Stopped half-way, nothing may be left that disagrees: the caches of the old text go first, the script comes whole.
+        for cache in caches:
+            cache.unlink(missing_ok=True)
+        whole = target.with_name(target.name + '.new')
+        whole.write_text(new, encoding='utf-8', errors='surrogateescape')
+        whole.chmod(0o444)
+        os.replace(whole, target)
+    if new != text or not any(cache.exists() for cache in caches):
+        try:
+            failed = subprocess.run([str(ROOT / 'server/FileConverter/bin/x2t'), '-create-js-cache']).returncode
+        except OSError as error:
+            failed = error
+        if failed:
             print('cloud-integrations: script cache not rebuilt; the server compiles at each save', file=sys.stderr)
     try:
         if refresh_gzip(target, target.read_bytes()):

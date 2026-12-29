@@ -133,11 +133,14 @@ saves and recovers stuck files.
   start log says "NOT applied (register OFFICE-14)" and the command shows one line again.
 - **A filter in one's own view works also after a table was renamed** (owner, 29 December 2026; P61, register OFFICE-15). A view that does not know
   a table gets what it lacks at the first filter. A filter it held under the table's old name is not taken over: filter again. If an editor upgrade
-  changes ONLYOFFICE's code, the start log says "NOT applied (register OFFICE-15)"; then the way out is: View, Sheet View, Default; the same menu, View
+  changes ONLYOFFICE's code, the administrators get the alarm "the editor runs without our correction" within five minutes; until it is fixed the way out is: View, Sheet View, Default; the same menu, View
   manager, delete the own view "Private - ..."; filter again.
 - **An error ends the editing, it never passes unseen** (owner, 29 December 2026; P61). When a filter, a sort or the own view fails inside the editor,
   ONLYOFFICE's error window opens, the document can only be read, and the server's log has a `changesError` line. Open the file again to go on.
   ~~Our page dropped such an error~~ (what was typed after it was not saved).
+- **The own view fails already when the file opens:** open the file once more in the same browser tab. It then starts in Default, and the own view can be deleted
+  as above. In a new tab the first opening fails once more.
+- **A change of the editor's files goes in with no file open,** and people load the page again afterwards; the same on the way back.
 - **The Open dialog is large, closes with Esc and lists files changed recently** (owner, 16 December 2026, "agreed,
   go"; P275, first version of P268). The size: about 75% of the screen (87% of its width and height; before, Drive's
   own 80% by 60%). "Changed", not "opened": Drive keeps no record of who opened a file, and its search has no
@@ -210,7 +213,7 @@ saves and recovers stuck files.
 | Open dialog: files changed recently | 10, newest first; search windows 7 days, 30 days, this year, last year; up to 500 results each | `workspace.js` (fixed) |
 | Open dialog size | 87% of the width and height | `workspace.js` (fixed) |
 | Editor stop time | 5 minutes | stack |
-| Safety watch | every 5 minutes; disk alarm at 80 %; cache alarm at 2048 MB | `editor-safety.example.json` |
+| Safety watch | every 5 minutes; a correction missing in the running editor is an alarm; disk alarm at 80 %; cache alarm at 2048 MB | `editor-safety.example.json` |
 | Cache expiry | ONLYOFFICE's own: folders older than one day, hourly | image default (not changed) |
 
 **The watch's exit codes:** 0 fine, 1 a check could not run, 2 an alarm. The watch never deletes a parked

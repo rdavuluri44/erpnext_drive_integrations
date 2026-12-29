@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['p198/**', main]
-    paths: &paths ['integrations/onlyoffice/editor-wopi.ejs', 'integrations/onlyoffice/patch_sdkjs.py', 'integrations/onlyoffice/filter_trial.py', 'deployment/stacks/editor-onlyoffice.compose.json', 'deployment/config/onlyoffice-local-production-linux.json', '.github/workflows/editor-filter-trial.yml']
+    paths: &paths ['integrations/onlyoffice/editor-wopi.ejs', 'integrations/onlyoffice/patch_sdkjs.py', 'integrations/onlyoffice/filter_trial*', 'deployment/stacks/editor-onlyoffice.compose.json', 'deployment/config/onlyoffice-local-production-linux.json', '.github/workflows/editor-filter-trial.yml']
   pull_request:
     paths: *paths
 permissions:
@@ -30,7 +30,7 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/page"
           "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r tests/browser-requirements.txt
-          "$RUNNER_TEMP/page/bin/pip" install -q openpyxl==3.1.5
+          "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r integrations/onlyoffice/filter_trial_requirements.txt
           "$RUNNER_TEMP/page/bin/playwright" install --with-deps chromium > "$RUNNER_TEMP/install.txt" 2>&1 || { tail -20 "$RUNNER_TEMP/install.txt"; exit 1; }
       - name: The editor we pin, with our page and corrections
         env:
@@ -55,6 +55,10 @@ jobs:
           for i in $(seq 90); do up; [ "$(curl -fs localhost:8080/healthcheck)" = true ] && break; sleep 4; done
           # the image starts its services twice; a file opened in between is closed again
           for i in $(seq 50); do up; [ "$(docker exec editor grep -c 'server listening' /var/log/onlyoffice/documentserver/docservice/out.log)" -ge 2 ] && break; sleep 4; done
+          # what tools/editor_safety.py asks every five minutes, and raises as an alarm
+          LACKS=$(docker exec editor python3 /opt/cloud/patch_sdkjs.py --check); echo "lacking: $LACKS"
+          [ "$WHICH" = ours ] && WANT='[]' || WANT='["view-without-entry (register OFFICE-15)"]'
+          [ "$LACKS" = "$WANT" ] || { echo "the check should say $WANT"; exit 1; }
           sleep 20; docker logs editor 2>&1 | grep -E "correction|OFFICE-15"
       - run: '"$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/filter_trial.py "${{ matrix.which }}"'
       - name: What the server noted

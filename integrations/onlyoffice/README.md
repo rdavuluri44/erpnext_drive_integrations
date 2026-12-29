@@ -231,7 +231,8 @@ files. It never deletes a parked document or a Drive file.
 - `watch` (systemd timer every five minutes): counts new editor log lines for failed saves
   to Drive (`PutFile` errors, also from the Drive editor bridge), edits the editor could
   not apply (`changesError`) and parked documents (`storeForgotten`); names the document
-  keys concerned; runs the rescue; checks disk use of the editor and Drive volumes
+  keys concerned; runs the rescue; asks the running editor whether our corrections are in
+  (`patch_sdkjs.py --check`, writes nothing; an alarm when one is missing); checks disk use of the editor and Drive volumes
   (alarm at 80 percent) and the editor cache (alarm at 2048 MB). Signals only, delivery
   is P72: exit code 0 fine, 1 a check could not run, 2 an alarm;
   `/var/lib/cloud-editor-safety/status.json`; one journal line per run

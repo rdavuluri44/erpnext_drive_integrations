@@ -834,7 +834,7 @@ div {
                         });
                     };
                 };
-                var makePrivateViewKeeper = function (api, name, w, ask) {
+                var makePrivateViewKeeper = function (api, name, w, ask, file) {
                     var MAX_TRIES = 10, RETRY_MS = 4000;
                     var busy = false, created = {}, tries = {}, pending = null, wanted = {}, touched = {}, failed = {};
                     var sortAgreed = false;                          /* "Sort" pressed once since the file was opened */
@@ -855,15 +855,17 @@ div {
                        the text, and it was never saved (29 December 2026: a filter held here, its error caught and
                        dropped). So every call that changes something runs through act, and an error ends as
                        ONLYOFFICE's own do: the server's log, their window, no more editing. Called here directly:
-                       their handler (window.onerror in sdkjs common/apiBase.js) acts once a visit and never hears
-                       an error from a timer or a button of this page. */
+                       their handler (window.onerror in sdkjs common/apiBase.js) never hears an error from a timer or
+                       a button of this page. The log gets no query of an address: it names the file in Drive. */
                     var stop = function (error) {
                         if (stopped) return;
                         stopped = true;
                         release();
                         var step = function (f) { try { f(); } catch (e) { if (w.console) w.console.error(e); } };
                         step(function () {
-                            w.AscCommon.sendClientLog('error', 'changesError: Error: ' + error + '\n StackTrace: ' + ((error && error.stack) || ''), api);
+                            var stack = String((error && error.stack) || '');
+                            w.AscCommon.sendClientLog('error', ('changesError: Error: ' + error + '\n StackTrace: ' + stack)
+                                .replace(/\?[^\s)]*?((?::\d+){1,2})?(?=[\s)]|$)/g, '$1').slice(0, 4000), api);
                         });
                         step(function () { api.asc_coAuthoringDisconnect(); });
                         step(function () { api.sendEvent('asc_onError', w.Asc.c_oAscError.ID.EditingError, w.Asc.c_oAscError.Level.NoCritical); });
@@ -871,6 +873,50 @@ div {
                     var act = function (f) {
                         if (stopped) return undefined;
                         try { return f(); } catch (e) { stop(e); return undefined; }
+                    };
+                    /* Their handler takes itself off at the first error of the visit, also one it then ignores (a browser
+                       extension), and an editor's call can fail later, in its own callback. So this page listens for
+                       the whole visit, by their rule (sdkjs v10.0.0.169 shouldHandleError). Theirs runs first; when it
+                       acted, it said so (EditingError, sent nowhere else), and nothing happens twice. */
+                    if (api.asc_registerCallback) api.asc_registerCallback('asc_onError', function (id) {
+                        if (id === w.Asc.c_oAscError.ID.EditingError) { stopped = true; release(); }
+                    });
+                    var heard = function (error, url) {
+                        if (stopped || !error) return;
+                        try { if (url && new w.URL(url, w.location.href).origin !== w.location.origin) return; } catch (e) { return; }
+                        if (/(chrome|moz|safari|ms-browser)-extension:\/\//.test(error.stack || '')) return;
+                        stop(error);
+                    };
+                    if (w.addEventListener) {
+                        w.addEventListener('error', function (e) { heard(e.error, e.filename); });
+                        w.addEventListener('unhandledrejection', function (e) { heard(e.reason); });
+                    }
+                    /* The own view is opened by itself at every opening. When that fails the document is read-only, so the
+                       person could never delete the view: every opening would end the same way. So a failure is
+                       remembered (this browser tab, this file and sheet) and the next opening leaves them in Default.
+                       Only this switch is left out: a filter or "Back to my view" still tries it. */
+                    var switchFailed = function (key, failedNow) {
+                        try {
+                            var at = 'cloud-own-view-failed:' + file + ':' + key;
+                            if (!file) return false;
+                            if (failedNow === undefined) return !!w.sessionStorage.getItem(at);
+                            if (failedNow) w.sessionStorage.setItem(at, '1'); else w.sessionStorage.removeItem(at);
+                        } catch (e) {}
+                        return false;
+                    };
+                    var told = {};
+                    var toOwn = function (key, mine) {
+                        if (mine.asc_getIsActive()) { switchFailed(key, false); return; }
+                        if (!wanted[key] && switchFailed(key)) {
+                            if (!told[key]) {
+                                told[key] = true;
+                                try { w.AscCommon.sendClientLog('warn', 'cloud-integrations: the own view failed at the last opening, not opened by itself now', api); } catch (e) {}
+                            }
+                            return;
+                        }
+                        act(function () {
+                            try { api.asc_setActiveNamedSheetView(name); } catch (e) { switchFailed(key, true); throw e; }
+                        });
                     };
                     var later = function (ms) {
                         if (pending) w.clearTimeout(pending);
@@ -881,7 +927,7 @@ div {
                             if (busy || stopped) return;
                             if (api.asc_isProtectedSheet && api.asc_isProtectedSheet()) return;
                             var list = views(), mine = mineIn(list), key = sheetKey();
-                            if (mine) { delete created[key]; if (!mine.asc_getIsActive()) act(function () { api.asc_setActiveNamedSheetView(name); }); return; }
+                            if (mine) { delete created[key]; toOwn(key, mine); return; }
                             if (!wanted[key]) return;                   /* no filter or sort yet on this sheet: no view */
                             if ((tries[key] || 0) >= MAX_TRIES) return;
                             tries[key] = (tries[key] || 0) + 1;
@@ -932,7 +978,7 @@ div {
                         heldTimer = w.setInterval(function () {
                             try {
                                 if (sheetKey() !== key) { release(); return; }
-                                if (inOwn()) { var go = release(); if (go) go(); return; }
+                                if (inOwn()) { switchFailed(key, false); var go = release(); if (go) go(); return; }
                                 if (Date.now() - since > HOLD_MS || ((tries[key] || 0) >= MAX_TRIES && !busy)) { release(); failed[key] = true; }
                             } catch (e) { release(); failed[key] = true; }   /* the views could not be read: nothing was filtered, the notice says so */
                         }, 250);
@@ -1024,7 +1070,9 @@ div {
                     return { check: check };
                 };
                 /* PRIVATE-VIEWS-END */
-                var keeper = makePrivateViewKeeper(api, name, w, makeSortQuestion(doc));
+                var file = '';                                      /* the file's address in Drive, the same at every opening */
+                try { file = JSON.parse(document.getElementById('userAuthJsonData').getAttribute('data-json')).wopiSrc || ''; } catch (e) {}
+                var keeper = makePrivateViewKeeper(api, name, w, makeSortQuestion(doc), file);
                 var ensure = keeper.run;
                 /* Owner: row and column headers two shades darker than ONLYOFFICE's
                    light grey (#F3F3F3) and the selected row/column header darker

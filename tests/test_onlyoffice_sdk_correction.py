@@ -328,5 +328,40 @@ class FilterInAViewWithoutEntry(unittest.TestCase):
         self.assertIn('view-without-entry correction NOT applied: this editor build is different (register OFFICE-15)', done.stderr)
 
 
+class RunningEditor(unittest.TestCase):
+    TEXT = FAULT + TIMES + INDIA + COMMAND + '/*' + '\n'.join(patch_sdkjs.FIT_RELIES_ON) + '*/' + FilterInAViewWithoutEntry.TEXT
+
+    def run_it(self, folder, *more):
+        x2t = Path(folder) / 'server/FileConverter/bin/x2t'
+        x2t.parent.mkdir(parents=True, exist_ok=True)
+        x2t.write_text('#!/bin/sh\necho made >> "$0.runs"\n', encoding='utf-8', newline='\n')
+        x2t.chmod(0o755)
+        return subprocess.run([sys.executable, patch_sdkjs.__file__, *more], env={**os.environ, 'ONLYOFFICE_ROOT': str(folder)},
+                              capture_output=True, text=True, timeout=60)
+
+    @unittest.skipIf(sys.platform == 'win32', 'the stand-in for x2t is a shell script')
+    def test_check_writes_nothing_and_names_what_is_missing(self):
+        with tempfile.TemporaryDirectory() as folder:
+            script = Path(folder) / 'sdkjs/cell/sdk-all.js'
+            script.parent.mkdir(parents=True)
+            script.write_text(self.TEXT, encoding='utf-8')
+            packed = script.with_name('sdk-all.js.gz')
+            packed.write_bytes(gzip.compress(script.read_bytes()))
+            before = json.loads(self.run_it(folder, '--check').stdout)
+            self.assertEqual(before, [f'{name} (register {entry})' for name, entry in patch_sdkjs.REGISTER.items()])
+            self.assertEqual(script.read_text(encoding='utf-8'), self.TEXT)
+            script.with_suffix('.cache').write_text('of the old text')
+            done = self.run_it(folder)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertFalse(script.with_suffix('.cache').exists())
+            self.assertEqual(sorted(p.name for p in script.parent.iterdir()), ['sdk-all.js', 'sdk-all.js.gz'])      # no half file left
+            self.assertEqual(json.loads(self.run_it(folder, '--check').stdout), [])
+            self.run_it(folder)                                      # the cache was never made (stopped before): made at the next start
+            self.assertEqual((Path(folder) / 'server/FileConverter/bin/x2t.runs').read_text().count('made'), 2)
+            packed.chmod(0o644)
+            packed.write_bytes(gzip.compress(b'old'))
+            self.assertEqual(json.loads(self.run_it(folder, '--check').stdout), ['the browsers get an older script (register OFFICE-11)'])
+
+
 if __name__ == '__main__':
     unittest.main()
