@@ -2879,6 +2879,20 @@ every authentik upgrade.**
 - **Workaround to retire:** the style sheet's words, when authentik lets a stage carry its own; the note for `prompt=login`, when authentik asks once.
 - **Tests:** `tests/test_signin_page.py`, `integrations/authentik/signin-page/test_native.py`, `test_page.py`.
 
+### AUTHENTIK-28 App passwords are not for people
+
+- **What and why:** people sign in with a passkey (owner, 21 December 2026; P360). `integrations/authentik/app-passwords/app_passwords.py` adds to authentik's
+  database a trigger on `authentik_core_token`, its function and a small table, all named `unformat_app_passwords`, and the role `app-passwords-reader`. The trigger gives an
+  app password of an account that is not on the list a short end, or refuses it, and writes an event `custom_app_password`. The business system
+  (`custom_hr/app_passwords.py`) alerts on that event and tries the rule daily.
+- **Relies on (2026.8.7):** the table `authentik_core_token` with `token_uuid`, `key`, `intent`, `user_id`, `expires`, `expiring`, and the intent `app_password`; every kind
+  of token stored in that table; an ended app password opening nothing; the columns of `authentik_events_event` and `id`, `username` of `authentik_core_user`; `model_created` and `model_updated`
+  naming the token's number without dashes (who did it); `core/tokens/` letting an account make and delete its own; the permission `authentik_core.view_token` showing no value.
+- **Upgrade:** **re-check:** "Real authentik" (`.github/workflows/full-rights-real.yml`) passes with the new version (it updates a database with the trigger in place), then
+  `check(profile)` is `[]`. **Loud** if a column is renamed: authentik starts, storing a new token fails, and the daily check alerts. Look for new kinds of token that work like an app password: that would be **silent**.
+- **Workaround to retire:** when authentik can forbid app passwords for people.
+- **Tests:** `tests/test_app_passwords.py`; `test_native.py`, `test_copy.sql` and `test_business_system.py` in the tool's folder.
+
 ## ownCloud oCIS and ownCloud Web (Drive)
 
 Made against: oCIS 8.2.3, ownCloud Web 12.5.0. Being moved to 9.0 (P126): checked from the source of

@@ -74,6 +74,12 @@ authentik's `amr` says `mfa` for a passkey and for a code alike. `login-claim/lo
 own login event, and nothing when it is not certain (register AUTHENTIK-22). See
 [`login-claim/README.md`](login-claim/README.md).
 
+### App passwords are not for people (P360)
+
+`app-passwords/app_passwords.py` (run in `ak shell`: `plan`, `apply`, `check`, `status`, `take_off`) puts a trigger on authentik's table of tokens: an app password
+of an account that is not on the list ends within minutes, or is refused, and each is noted for the administrators' alert (register AUTHENTIK-28). See
+[`app-passwords/README.md`](app-passwords/README.md).
+
 ### The browser block (P198)
 
 While the owner's switch in the ERP is on, everybody signs in only on a thin client, in ERP Desktop or with the phone app.

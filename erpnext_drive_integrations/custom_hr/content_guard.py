@@ -208,11 +208,12 @@ def _at(event):
     return datetime.datetime.fromisoformat(str(event['created']).replace('Z', '+00:00'))
 
 
-def events(log):
-    """(new events, the log's place afterwards, whether one that was read before is gone). `log` None: from here on."""
+def events(log, asked=None):
+    """(new events, the log's place afterwards, whether one that was read before is gone). `log` None: from here on. `asked`: other filters of the list
+    (app_passwords.py)."""
     from erpnext_drive_integrations.phone_app import signup_authentik
     client = signin_service.client()
-    path = 'events/events/?' + urllib.parse.urlencode([('ordering', '-created'), ('page_size', 100)] + [('actions', a) for a in EVENTS])
+    path = 'events/events/?' + urllib.parse.urlencode([('ordering', '-created'), ('page_size', 100)] + (asked or [('actions', a) for a in EVENTS]))
     since = lambda rows: (datetime.datetime.fromisoformat(log['at']) if log else _at(rows[0])) - OVERLAP
     try:
         rows = _rows(client, path, lambda rows: _at(rows[-1]) >= since(rows))

@@ -6,7 +6,7 @@ on:
   workflow_dispatch:      # by hand, when the path filters below skip a commit
   push:
     branches: ['p198/**', main]
-    paths: &paths ['integrations/authentik/full-rights/**', 'integrations/authentik/outside-reader/**', 'integrations/authentik/login-claim/**', 'integrations/authentik/signin-page/**', 'integrations/authentik/invite-recovery/native_recovery.py', 'deployment/stacks/identity.compose.json', '.github/workflows/full-rights-real.yml']
+    paths: &paths ['integrations/authentik/app-passwords/**', 'erpnext_drive_integrations/custom_hr/app_passwords.py', 'tests/test_app_passwords.py', 'integrations/authentik/full-rights/**', 'integrations/authentik/outside-reader/**', 'integrations/authentik/login-claim/**', 'integrations/authentik/signin-page/**', 'integrations/authentik/invite-recovery/native_recovery.py', 'deployment/stacks/identity.compose.json', '.github/workflows/full-rights-real.yml']
   pull_request:
     paths: *paths
 permissions:
@@ -78,3 +78,66 @@ jobs:
           name: signin-page
           path: pictures
           retention-days: 5
+
+  # P360, on an authentik of its own: the rule is installed on an older release, which is then updated to the pinned one.
+  app-passwords:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # authentik 2026.5, only here: the update from it runs authentik's own migrations with the trigger in place
+      OLDER: ghcr.io/goauthentik/server@sha256:546bf46065fb95bfdc1f0b2d0f649da063399683c7feb9847c19cb2dee0c388a
+      APP_PASSWORDS_THROWAWAY: 'yes'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The commands of the steps below
+        run: |
+          made_up=$(openssl rand -hex 32)
+          echo "::add-mask::$made_up"
+          cat > ../steps.sh <<END
+          image() { python3 -c "import json;print(json.load(open('deployment/stacks/identity.compose.json'))['services']['\$1']['image'])"; }
+          start() {
+            docker run -d --name server --network ak -p 127.0.0.1:9000:9000 -e AUTHENTIK_POSTGRESQL__HOST=db -e AUTHENTIK_POSTGRESQL__USER=ak -e AUTHENTIK_POSTGRESQL__NAME=ak \
+              -e AUTHENTIK_POSTGRESQL__PASSWORD=$made_up -e AUTHENTIK_SECRET_KEY=$made_up$made_up -e AUTHENTIK_ERROR_REPORTING__ENABLED=false \
+              -e AUTHENTIK_DISABLE_UPDATE_CHECK=true -e APP_PASSWORDS_THROWAWAY=yes -v "\$PWD/integrations/authentik/app-passwords:/app-passwords:ro" "\$1" server
+            running
+          }
+          running() {
+            for _ in \$(seq 120); do docker exec server ak healthcheck >/dev/null 2>&1 && return 0; sleep 5; done
+            docker logs --tail 60 server; return 1
+          }
+          native() {
+            docker exec server ak shell -c "PART = '\$1'; exec(open('/app-passwords/test_native.py').read())" > native.txt 2>&1 || true
+            grep -v '^{' native.txt | cut -c1-600; grep -q '^NATIVE_OK' native.txt
+          }
+          database() { docker run -d --name db --network ak -e POSTGRES_USER=ak -e POSTGRES_DB=ak -e POSTGRES_PASSWORD=$made_up "\$(image postgresql)"; }
+          END
+      - name: An older authentik, with the rule
+        run: |
+          . ../steps.sh; docker network create ak; database; start "$OLDER"; native before
+      - name: Updated to the release we run
+        run: |
+          . ../steps.sh; docker rm -f server; start "$(image server)"; docker exec server ak version 2>/dev/null | tail -1 || true
+      - name: Every way of making one
+        run: |
+          . ../steps.sh; native short
+      - name: The business system's alert and daily check, mode short
+        run: |
+          pip install -q 'PyJWT[crypto]>=2.8,<3' 'requests>=2.32,<3' 'PyYAML==6.0.3' 'pillow==13.0.0' 'Jinja2==3.1.6'
+          docker cp server:/tmp/for-the-business-system ../given
+          python3 integrations/authentik/app-passwords/test_business_system.py short ../given
+      - name: Refused altogether, and after a restart
+        run: |
+          . ../steps.sh; native refuse
+          python3 integrations/authentik/app-passwords/test_business_system.py refuse ../given
+          docker restart server; running; native restart
+      - name: A restored copy, and a renamed column
+        run: |
+          docker exec db createdb -U ak copy
+          docker exec db sh -c 'pg_dump -U ak ak | psql -q -v ON_ERROR_STOP=1 -U ak copy' > restore.txt
+          docker exec -i db psql -v ON_ERROR_STOP=1 -U ak copy < integrations/authentik/app-passwords/test_copy.sql
+      - name: Taken off
+        run: |
+          . ../steps.sh; native off
+          python3 integrations/authentik/app-passwords/test_business_system.py off ../given
