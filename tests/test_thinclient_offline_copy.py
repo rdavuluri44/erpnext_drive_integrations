@@ -619,6 +619,15 @@ class Background(unittest.TestCase):
         callback = self.run_steps("await fail(1, 'https://desk.example.com/api/method/x.callback?code=abc', 'net::ERR_TIMED_OUT')",
                                   'await advance(2100)', desk=d)
         self.assertEqual(callback['updates'], [[1, desk]], 'never the address that failed')
+        # a step of the sign-out goes on with the sign-out, never to the Desk (review of 93e596614)
+        leave = self.run_steps(f"await fail(1, '{SIGN_OUT}', 'net::ERR_INTERNET_DISCONNECTED')", 'await advance(2100)', desk=d)
+        self.assertEqual(leave['updates'], [[1, start + 'https%3A%2F%2Fdesk.example.com' + '%2Fapi%2Fmethod%2F'
+                                             'erpnext_drive_integrations.portal.sso.finish_logout']])
+        # another page meanwhile: it stays (no flicker)
+        stays = self.run_steps("await fail(1, 'https://desk.example.com/?thinclient=1', 'net::ERR_INTERNET_DISCONNECTED')",
+                               'await advance(1000)', "await commit(1, 'https://desk.example.com/login')",
+                               'await advance(2100)', desk=d)
+        self.assertEqual(stays['updates'], [])
         # the next person after a sign-out (the tab left the Desk): the same
         after = self.run_steps('await commit(1, DESK)', "await commit(1, 'https://desk.example.com/login')",
                                "await fail(1, DESK, 'net::ERR_CONNECTION_REFUSED')", 'await advance(2100)', desk=d)
@@ -690,6 +699,12 @@ class Background(unittest.TestCase):
             third = self.run_steps("await commit(1, 'https://desk.example.com/app/todo')", 'await advance(30000)',
                                    "note('s', session()['tc-offline-stuck'] || null)", self.STUCK, stored={}, tabs=tabs)
             self.assertEqual((third['notes']['n'], third['notes']['s']), (0, None))
+        # the tab moved on while the clock's answer came (review of 93e596614): its address now counts
+        moved = self.notes('await advance(300)', "await commit(1, 'https://desk.example.com/login')",
+                           "await commit(1, 'https://desk.example.com/app/todo')", 'await advance(30000)', self.STUCK,
+                           "note('s', session()['tc-offline-stuck'] || null)", start={'SLOW': True},
+                           stored={'tc-offline-stuck': {'1': 50000000}}, tabs={'1': {'id': 1, 'url': SIGN_OUT}})
+        self.assertEqual((moved['n'], moved['s']), (0, None))
         # a worker on the Desk's own page with an old mark (not a step of the sign-out): nothing, dropped
         old = self.notes('await advance(30000)', self.STUCK, "note('s', session()['tc-offline-stuck'] || null)",
                          stored={'tc-offline-stuck': {'1': 50000000}}, tabs={'1': {'id': 1, 'url': DESK_URL}})

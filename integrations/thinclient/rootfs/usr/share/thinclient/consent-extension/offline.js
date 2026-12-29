@@ -155,6 +155,7 @@ const tcOffline = (() => {
   let fast = 0, late = 0, testing = null;
   const deskTabs = new Set();   // tabs whose top frame shows the Desk
   const deskSeen = new Set();   // tabs that showed any address of the Desk (its sign-in page too): the Desk's own tab
+  const firsts = new Map();     // tab -> the 2 s timer before a failed first load goes to the start page
   const parked = new Map();     // Desk tabs on our page after a failed load: {url (where it goes back to), at}
   let backLater = 0;
   function saveParked() {
@@ -191,8 +192,13 @@ const tcOffline = (() => {
   // A worker that started again picks up the 15 s where the last one left it (the PC's clock, which nobody can set).
   // Only for a tab that still shows a step of the sign-out; every other mark is dropped, so an old one can never
   // restart the kiosk in the next person's work (review of 2a14da9e8).
-  async function restick(saved, urls) {
+  async function restick(saved) {
     const now = await uptime();
+    // The tabs' addresses as they are now, after the clock's answer (review of 93e596614)
+    const urls = await new Promise((done) => chrome.tabs.query({}, (tabs) => {
+      void chrome.runtime.lastError;
+      done(new Map((tabs || []).map((t) => [t.id, t.url || ''])));
+    }));
     for (const [key, at] of Object.entries(saved || {})) {
       const tab = Number(key);
       if (!Number.isSafeInteger(at) || !deskTabs.has(tab) || stuck.has(tab) || !signOut(urls.get(tab))) continue;
@@ -327,6 +333,7 @@ const tcOffline = (() => {
     deskReady.then(() => {
       const url = e.url || '';
       if (url.startsWith(PAGE) || url.startsWith('chrome-error:')) return;
+      unfirst(e.tabId);
       unpark(e.tabId);
       // A step of the sign-out that answered with a page (an error of the server's too, e.g. 500): the person is
       // leaving, the copy goes; the tab stays the Desk's, so a later step that fails is tried again.
@@ -382,14 +389,20 @@ const tcOffline = (() => {
     if (!NET_ERRORS.has(e.error) || !web(url)) return;
     const mine = onDesk(url) || (deskSeen.has(e.tabId) && (atSignin(url) || !signinHosts.length));
     if (!mine || !desk) return;
-    const next = atLogin(url) ? deskOrigin + '/login' : desk;
+    // A step of the sign-out goes on with the sign-out, never to the Desk (review of 93e596614).
+    const next = signOut(url) ? deskOrigin + SIGN_OUT_PATH : atLogin(url) ? deskOrigin + '/login' : desk;
     chrome.tabs.get(e.tabId, (tab) => {
       if (chrome.runtime.lastError || !tab || tab.openerTabId !== undefined) return;
-      setTimeout(() => chrome.tabs.update(e.tabId, {url: START_PAGE + '#next=' + encodeURIComponent(next)},
-                                          () => void chrome.runtime.lastError), TEST_MS);
+      clearTimeout(firsts.get(e.tabId));
+      firsts.set(e.tabId, setTimeout(() => {
+        firsts.delete(e.tabId);
+        chrome.tabs.update(e.tabId, {url: START_PAGE + '#next=' + encodeURIComponent(next)}, () => void chrome.runtime.lastError);
+      }, TEST_MS));
     });
   }
-  chrome.tabs.onRemoved.addListener((tab) => { deskTabs.delete(tab); deskSeen.delete(tab); unpark(tab); unstick(tab); });
+  // A tab that shows another page meanwhile keeps it (no flicker to the start page).
+  const unfirst = (tab) => { clearTimeout(firsts.get(tab)); firsts.delete(tab); };
+  chrome.tabs.onRemoved.addListener((tab) => { deskTabs.delete(tab); deskSeen.delete(tab); unfirst(tab); unpark(tab); unstick(tab); });
 
   // The Desk's page (desk-offline.js) and our own page.
   chrome.runtime.onMessage.addListener((msg, sender, reply) => {
@@ -427,10 +440,8 @@ const tcOffline = (() => {
     if (!deskOrigin) { done(); return; }
     chrome.tabs.query({}, (tabs) => {
       void chrome.runtime.lastError;
-      const urls = new Map();
       for (const t of tabs || []) {
         const url = t.url || '';
-        urls.set(t.id, url);
         if (onDesk(url) && t.openerTabId === undefined) deskSeen.add(t.id);
         if (url.startsWith(PAGE)) {
           if (!parked.has(t.id)) {
@@ -445,7 +456,7 @@ const tcOffline = (() => {
         deskEver = true;
       }
       done();
-      void restick(savedStuck, urls);
+      void restick(savedStuck);
       restored.then(() => { if (deskEver || shown) void test(); });
     });
   }));
