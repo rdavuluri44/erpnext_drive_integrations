@@ -372,7 +372,19 @@ class Publisher(unittest.TestCase):
                 body = self.largest_valid_body()
                 self.assertEqual(post(json.dumps(body).encode()), (200, {'ok': True, 'serial': 7, 'nudged': 0}))
                 self.assertEqual(published[0]['upload_sites'], body['upload_sites'])
-                status, answer = post(b' ' * (pub.BODY_MAX + 1))
+                # One byte over BODY_MAX: the service refuses on the length alone and never reads the body, so the
+                # test sends only the headers (sending the body raced the server's close: a BrokenPipeError on CI).
+                import http.client
+                over = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=20)
+                try:
+                    over.putrequest('POST', '/publish')
+                    over.putheader('Authorization', 'Bearer the-token')
+                    over.putheader('Content-Length', str(pub.BODY_MAX + 1))
+                    over.endheaders()
+                    refused = over.getresponse()
+                    status, answer = refused.status, json.loads(refused.read())
+                finally:
+                    over.close()
                 self.assertEqual((status, answer['code']), (400, 'bad_request'))
                 self.assertEqual(len(published), 1)
         finally:
