@@ -671,6 +671,7 @@
         "erpnext_drive_integrations/www/received_file.*",
         "tests/test_file_links.py",
         "tests/test_file_requests.py",
+        "tests/test_mail_files_erp.py",
         "tests/test_file_request_page.py",
         "tests/test_chat_files.py",
         "tests/test_mail_erp_links.py"
@@ -686,6 +687,7 @@
       "tests": [
         "tests/test_file_links.py",
         "tests/test_file_requests.py",
+        "tests/test_mail_files_erp.py",
         "tests/test_file_request_page.py",
         "tests/test_chat_files.py",
         "tests/test_mail_erp_links.py"
@@ -865,6 +867,8 @@
         "tests/test_webmail_overlay_base.py",
         "tests/test_mail_retention.py",
         "tests/test_file_mail.py",
+        "tests/test_mail_files_filter.py",
+        "tests/test_mail_files_setup.py",
         "tests/test_webmail_file_request.py",
         "tests/test_webmail_mailbox_tabs.py",
         "tests/test_mail_clients_only.py",
@@ -888,6 +892,8 @@
         "tests/test_webmail_overlay_base.py",
         "tests/test_mail_retention.py",
         "tests/test_file_mail.py",
+        "tests/test_mail_files_filter.py",
+        "tests/test_mail_files_setup.py",
         "tests/test_webmail_file_request.py",
         "tests/test_webmail_mailbox_tabs.py",
         "tests/test_mail_clients_only.py",

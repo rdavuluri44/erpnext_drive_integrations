@@ -119,6 +119,8 @@ def documents_network(profile):
 # the apps that hand it files join that network. The scanner itself has one other network, `updates`, its only way
 # out, for its signature updates; it is on no shared network.
 SCANNER_MEMBERS={('scanner','clamav'),('drive','ocis'),('drive','collaboration'),('mail','stalwart'),
+                 # P17: only for its fixed address there; the mail server finds a filter by its address.
+                 ('mail','mail-filter'),
                  ('chat','synapse'),('dms','paperless'),
                  # P397: the upload page's scan runs in the web process, the job that scans later in queue `default`,
                  # which both workers take.
@@ -177,6 +179,12 @@ def check_scanner_settings(values):
     if address not in subnet or address in (subnet.network_address,subnet.broadcast_address,subnet.network_address+1):
         raise ValueError('CI_SCANNER_CLAMAV_ADDRESS must be a host address inside the subnet, not its first (the '
                          'gateway) or last')
+    try:
+        own=ipaddress.IPv4Address(str(values.get('CI_MAIL_FILTER_ADDRESS')))
+    except ValueError:
+        raise ValueError('CI_MAIL_FILTER_ADDRESS must be an address in CI_SCANNER_CLAMAV_SUBNET')
+    if own not in subnet or own in (subnet.network_address,subnet.broadcast_address,subnet.network_address+1,address):
+        raise ValueError('CI_MAIL_FILTER_ADDRESS must be a host address inside CI_SCANNER_CLAMAV_SUBNET, not the scanner\'s')
     match=SCAN_SIZE.fullmatch(str(values.get('CI_DRIVE_OCIS_ANTIVIRUS_MAX_SCAN_SIZE','')))
     if not match:
         raise ValueError('CI_DRIVE_OCIS_ANTIVIRUS_MAX_SCAN_SIZE must be a size such as 100MB')
@@ -575,6 +583,11 @@ def prepare(source, output, profile):
                 worker = json.loads((build/'integrations/document-worker/config.example.json').read_text())
                 worker['users'] = []
                 write_private(path,json.dumps(worker,indent=2)+'\n')
+                if os.geteuid()==0:os.chown(path,10001,10001)
+        elif target == '/run/secrets/mail-filter.json':
+            # filled by integrations/mail/mail_files.py; empty, the filter waits and the mail server does not ask it
+            if not path.exists():
+                write_private(path,'{}\n')
                 if os.geteuid()==0:os.chown(path,10001,10001)
         elif item['stack'] == 'editor' and target in runtime_mounts.editor_dirs:
             # an editor plugin folder (P253): copied as it is, readable by the editor's web server

@@ -29,6 +29,41 @@
         "MAIL_SIGNIN_WAIT_SECONDS": "300"
       }
     },
+    "mail-filter": {
+      "image": "python@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e",
+      "user": "10001:10001",
+      "command": [
+        "python",
+        "-u",
+        "-B",
+        "/app/mail-filter/mail_filter.py"
+      ],
+      "restart": "unless-stopped",
+      "read_only": true,
+      "cap_drop": [
+        "ALL"
+      ],
+      "security_opt": [
+        "no-new-privileges:true"
+      ],
+      "volumes": [
+        "${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/mail_mail_filter_0:/app/mail-filter:ro",
+        "${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/mail_mail_filter_1:/run/secrets/mail-filter.json:ro"
+      ],
+      "networks": {
+        "workspace": {
+          "aliases": [
+            "mail-files-filter"
+          ]
+        },
+        "scanner": {
+          "ipv4_address": "${CI_MAIL_FILTER_ADDRESS:?Set CI_MAIL_FILTER_ADDRESS}"
+        }
+      },
+      "mem_limit": "1g",
+      "cpus": 1,
+      "ports": []
+    },
     "webmail": {
       "image": "${MAIL_IMAGE:?Build the Mail image}",
       "pull_policy": "never",

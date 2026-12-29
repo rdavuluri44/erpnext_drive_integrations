@@ -193,6 +193,7 @@ through sender-only service accounts. Every message is kept in an archive.
 | `office-mail` token validity (sign-in service; test: `access_token_minutes`, `refresh_token_days`, `refresh_renew_days` in the test clients' profile) | 5 minutes, 30 days, 7 days | ranges 1-60 minutes, 1-90 days, 0-29 days (below the refresh days); production set by hand ([mail-in-the-phone-app.md](../sop/mail-in-the-phone-app.md)) |
 | `production_mail_ports` | none | only 25 and 465 are accepted |
 | Sender `allowed_networks` | required, not empty | per sender account |
+| `mail_files` | none | the filter for files in mails ([files in mails](files-in-mail.md)) |
 | `file_requests`: `mailbox`, `credential_file`, `slip_key_file`, `reader_networks` | none | where the ERP finds mails with file links ([file requests](file-requests.md)) |
 | `cloud_features.erp_mail_links` (ERP site config) | off | documents mailed from the ERP carry links |
 | `mail_recipients_max`, `mail_files_max`, `erp_mail_print_as_link`, `company_mail_domains`, `legal_reasons` (File Link Settings, admin) | 20, 10, on, empty, empty | ranges in [files-and-links.md](files-and-links.md) |

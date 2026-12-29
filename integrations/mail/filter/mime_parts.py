@@ -1,0 +1,276 @@
+"""A mail's parts, by their place in its bytes (P17). Standard library only; nothing here opens a connection or a file.
+
+The filter must change one text and leave every other byte as it came, so this module finds where each part begins and
+ends instead of writing the mail anew. Its reading is compared with the one of Python's `email` package. Where the two do not
+agree, or anything about the mail is odd, it answers `Odd`, and the filter leaves the mail as it is.
+"""
+import base64
+import binascii
+import email
+import email.errors
+import email.header
+import email.message
+import email.policy
+import quopri
+import re
+from collections import namedtuple
+
+PARTS_MAX = 60         # the mail server's script looks at so many parts (retention.PARTS)
+DEPTH_MAX = 10
+NAME_MAX = 200
+# Changing any part of these breaks a signature, a seal, or what the reading program needs whole.
+WHOLE = frozenset(('multipart/signed', 'multipart/encrypted', 'multipart/report', 'application/pkcs7-mime',
+                   'application/x-pkcs7-mime', 'application/pkcs7-signature', 'application/x-pkcs7-signature',
+                   'application/pgp-encrypted', 'application/pgp-signature', 'application/ms-tnef',
+                   'application/vnd.ms-tnef', 'text/calendar', 'message/rfc822', 'message/delivery-status',
+                   'message/partial', 'message/external-body', 'message/global'))
+
+Part = namedtuple('Part', 'number kind params headers head body end parent')
+# kind 'text/plain'; params of the Content-Type; headers {name: value}, the first of each; head, body, end: byte places
+
+
+class Odd(ValueError):
+    """This mail is not read the same way by everybody: leave it whole."""
+
+
+def _headers(raw, at, end):
+    """({name: unfolded value}, where the body begins)."""
+    found, name = {}, None
+    while at < end:
+        stop = raw.find(b'\n', at, end)
+        stop = end if stop < 0 else stop + 1
+        line = raw[at:stop].rstrip(b'\r\n')
+        at = stop
+        if not line:
+            return found, at
+        if line[:1] in b' \t':
+            if name is None:
+                raise Odd('a folded line without a header')
+            if name in found and found[name][1]:
+                found[name][0] += b' ' + line.strip()
+            continue
+        key, colon, value = line.partition(b':')
+        if not colon or not key.strip() or b' ' in key.strip():
+            raise Odd('not a header')
+        name = key.strip().lower().decode('latin-1')
+        if name in found:
+            if name.startswith('content-'):
+                raise Odd('a header twice')
+            found[name][1] = False      # its folded lines belong to the second one
+        else:
+            found[name] = [value.strip(), True]
+    return {}, end
+
+
+def _values(found):
+    return {name: value[0].decode('latin-1') for name, value in found.items()}
+
+
+def _kind(headers):
+    """(type, params) as Python's `email` reads this one header; a missing one is text/plain."""
+    message = email.message.Message()
+    if 'content-type' in headers:
+        message['Content-Type'] = headers['content-type']
+    kind = message.get_content_type().lower()
+    return kind, {str(k).lower(): v for k, v in (message.get_params(failobj=[]) or [])[1:]}
+
+
+def _split(raw, at, end, boundary):
+    """The [begin, end) of each part between the boundary's lines. The last line, with its two dashes, must be there."""
+    line = re.compile(rb'(?:^|(?<=\n))--' + re.escape(boundary) + rb'(--)?[ \t]*(?:\r?\n|\Z)')
+    found, begin, place = [], None, at
+    while True:
+        hit = line.search(raw, place, end)
+        if not hit:
+            raise Odd('no end mark')
+        if begin is not None:
+            stop = hit.start()
+            stop -= 1 if stop > begin and raw[stop - 1:stop] == b'\n' else 0
+            stop -= 1 if stop > begin and raw[stop - 1:stop] == b'\r' else 0
+            found.append((begin, stop))
+        if hit.group(1):
+            return found
+        begin = place = hit.end()
+
+
+def _walk(raw, at, end, parent, depth, out):
+    if depth > DEPTH_MAX or len(out) >= PARTS_MAX:
+        raise Odd('too many parts')
+    found, body = _headers(raw, at, end)
+    headers = _values(found)
+    kind, params = _kind(headers)
+    part = Part(len(out), kind, params, headers, at, body, end, parent)
+    out.append(part)
+    if kind.startswith('multipart/') and kind not in WHOLE:
+        boundary = params.get('boundary')
+        if not isinstance(boundary, str) or not boundary:
+            raise Odd('no boundary')
+        inside = _split(raw, body, end, boundary.encode('latin-1', 'strict'))
+        if not inside:
+            raise Odd('no parts')
+        for begin, stop in inside:
+            _walk(raw, begin, stop, part.number, depth + 1, out)
+
+
+def parts(raw):
+    """Every part, in the order the mail server's script meets them (the mail itself is number 0). Raises Odd."""
+    out = []
+    try:
+        _walk(raw, 0, len(raw), None, 0, out)
+        other = [p for p in email.message_from_bytes(raw, policy=email.policy.compat32).walk()]
+    except (UnicodeError, LookupError, ValueError, RecursionError) as error:
+        raise Odd(type(error).__name__) from None
+    if whole(out):
+        return out          # such a mail is never changed; its inside need not be read alike
+    if len(other) != len(out) or any(a.get_content_type().lower() != b.kind or a.defects for a, b in zip(other, out)):
+        raise Odd('read differently')
+    return out
+
+
+def whole(found):
+    """Whether this mail must stay as it is: signed, sealed, an invitation, a report, a mail inside a mail, Outlook's own pack."""
+    return any(p.kind in WHOLE or name(p).lower() == 'winmail.dat' for p in found)
+
+
+def sealed_text(raw):
+    return b'-----BEGIN PGP ' in raw
+
+
+def _disposition(part):
+    return part.headers.get('content-disposition', '').split(';')[0].strip().lower()
+
+
+def name(part):
+    """The file's name as the sender wrote it, on one line, or ''."""
+    message = email.message.Message()
+    for header in ('content-disposition', 'content-type'):
+        if header in part.headers:
+            message[header] = part.headers[header]
+    try:
+        found = message.get_filename() or ''
+        found = str(email.header.make_header(email.header.decode_header(found)))
+    except (UnicodeError, LookupError, ValueError, TypeError, binascii.Error, email.errors.MessageError):
+        found = ''
+    return re.sub(r'[\x00-\x1f\x7f]+', ' ', found).strip()[:NAME_MAX]
+
+
+def is_file(part):
+    """A part the person sees as an attachment: it has a name or is marked as one."""
+    return not part.kind.startswith('multipart/') and (_disposition(part) == 'attachment' or bool(name(part)))
+
+
+def in_text(part, raw, found):
+    """A picture that stands in the HTML text (a logo in a signature): its Content-ID is used there."""
+    ident = part.headers.get('content-id', '').strip().strip('<>')
+    if not ident or not part.kind.startswith('image/'):
+        return False
+    wanted = ('cid:' + ident).lower()
+    return any(wanted in text(raw, p).lower() for p in found if p.kind == 'text/html' and not is_file(p))
+
+
+def files(raw, found):
+    return [p for p in found if is_file(p) and not in_text(p, raw, found)]
+
+
+def texts(found):
+    return [p for p in found if p.kind in ('text/plain', 'text/html') and not is_file(p)]
+
+
+def content(raw, part):
+    """The part's decoded bytes. Raises Odd for an encoding that does not decode cleanly."""
+    body, how = raw[part.body:part.end], part.headers.get('content-transfer-encoding', '7bit').strip().lower()
+    if how == 'base64':
+        packed = re.sub(rb'[ \t\r\n]+', b'', body)
+        try:
+            return base64.b64decode(packed, validate=True)
+        except (binascii.Error, ValueError):
+            raise Odd('base64') from None
+    if how == 'quoted-printable':
+        return quopri.decodestring(body)
+    if how in ('7bit', '8bit', 'binary', ''):
+        return body
+    raise Odd('encoding')
+
+
+def text(raw, part):
+    charset = str(part.params.get('charset') or 'utf-8')
+    try:
+        return content(raw, part).decode(charset, 'strict' if charset.lower() in ('utf-8', 'us-ascii') else 'replace')
+    except (LookupError, UnicodeError):
+        return content(raw, part).decode('latin-1')
+
+
+def server_size(raw, part):
+    """The part's size as the mail server's script measures it (`mime_part_len`): a text is counted in UTF-8."""
+    return len(text(raw, part).encode() if part.kind.startswith('text/') else content(raw, part))
+
+
+_NO_FILE = frozenset(('text/calendar', 'application/pkcs7-signature', 'application/x-pkcs7-signature',
+                      'application/pgp-signature', 'application/pkcs7-mime', 'application/x-pkcs7-mime'))
+
+
+def attached(raw):
+    """Every attached file as (name, type, bytes, stands in the text) of any mail, also a signed or an odd one: this is
+    for refusing, where a part that is hard to read must count and not pass. Not counted: signatures, invitations, and
+    the parts of an encrypted mail, whose inside nobody here can see."""
+    message = email.message_from_bytes(raw, policy=email.policy.compat32)
+    htmls = [(part.get_payload(decode=True) or b'').lower() for part in message.walk()
+             if part.get_content_type() == 'text/html' and not part.get_filename()]
+    out, todo = [], [message]
+    while todo:
+        part = todo.pop(0)
+        kind = part.get_content_type().lower()
+        if kind == 'message/rfc822':
+            out.append((_plain(part.get_filename()) or 'mail.eml', kind, part.as_bytes(), False))
+        elif part.is_multipart():
+            if kind not in ('multipart/encrypted', 'multipart/report'):
+                todo = part.get_payload() + todo
+        elif kind not in _NO_FILE and (part.get_filename() or part.get_content_disposition() == 'attachment'):
+            ident = str(part.get('Content-ID') or '').strip().strip('<>').lower().encode('utf-8', 'replace')
+            inside = bool(ident and kind.startswith('image/') and any(b'cid:' + ident in text for text in htmls))
+            out.append((_plain(part.get_filename()), kind, part.get_payload(decode=True) or b'', inside))
+    return out
+
+
+def _plain(value):
+    try:
+        value = str(email.header.make_header(email.header.decode_header(value or '')))
+    except (UnicodeError, LookupError, ValueError, TypeError, email.errors.MessageError):
+        value = str(value or '')
+    return re.sub(r'[\x00-\x1f\x7f]+', ' ', value).strip()[:NAME_MAX]
+
+
+def _new_type(part):
+    value = part.headers.get('content-type') or part.kind
+    value = re.sub(r';\s*charset\s*=\s*("[^"]*"|[^;\s]*)', '', value, flags=re.I)
+    return value.rstrip('; ') + '; charset=utf-8'
+
+
+def with_texts(raw, changed):
+    """The mail with new texts: `changed` is [(part, new text)]. Answers (body from the mail's first empty line on, headers of
+    the mail to set). Every byte outside these texts stays. The new text is UTF-8 in base64, so no line is too long."""
+    top, out, at = {}, [], None
+    begin = None
+    for part, new in sorted(changed, key=lambda row: row[0].body):
+        coded = base64.encodebytes(re.sub(r'\r\n|\r|\n', '\r\n', new).encode()).replace(b'\n', b'\r\n')
+        if part.number == 0:
+            return coded, {'Content-Type': _new_type(part), 'Content-Transfer-Encoding': 'base64'}
+        if begin is None:
+            begin = at = _headers(raw, 0, len(raw))[1]
+        head = _without(raw[part.head:part.body], ('content-type', 'content-transfer-encoding'))
+        out += [raw[at:part.head], f'Content-Type: {_new_type(part)}\r\nContent-Transfer-Encoding: base64\r\n'.encode(), head,
+                coded[:-2] if coded.endswith(b'\r\n') else coded]
+        at = part.end
+    return b''.join(out) + raw[at:], top
+
+
+def _without(head, names):
+    """A part's head, its empty line included, without these headers."""
+    kept, skip = [], False
+    for line in head.splitlines(keepends=True):
+        if line[:1] not in (b' ', b'\t'):
+            skip = line.partition(b':')[0].strip().lower().decode('latin-1') in names
+        if not skip:
+            kept.append(line)
+    joined = b''.join(kept)
+    return joined if joined.endswith((b'\r\n\r\n', b'\n\n')) or joined in (b'\r\n', b'\n') else joined + b'\r\n'

@@ -22,12 +22,12 @@ import shutil
 from datetime import timedelta
 
 import frappe
-from frappe.utils import get_url, now_datetime
+from frappe.utils import get_datetime, get_url, now_datetime
 
 from erpnext_drive_integrations.file_links import incoming, request_rules as asks, rules
 
 WAITING = ('.wait', *(f'.wait{n}' for n in range(1, asks.ANSWER_FILES_MAX)))     # a request's files not scanned yet
-FIELDS = ['name', 'request', 'file_name', 'size', 'sha256', 'received_at', 'in_archive']
+FIELDS = ['name', 'request', 'forwarded_to', 'file_name', 'size', 'sha256', 'received_at', 'in_archive']
 LINK, PERSONAL = r'[A-Za-z0-9_-]{43}', r'([A-Za-z0-9-]{4,70})_([0-9a-f]{64})'      # the two ids a page may bring
 
 
@@ -170,7 +170,10 @@ def find(ident, user):
     elif isinstance(ident, str) and (own := re.fullmatch(PERSONAL, ident)):
         if rules.same(own.group(2), _mark(own.group(1), user)):
             row = frappe.db.get_value(asks.KEPT, own.group(1), FIELDS, as_dict=True)
-    return (row, None) if row else (None, 'file_not_found')
+    if not row:
+        return None, 'file_not_found'
+    from erpnext_drive_integrations.file_links import mail_arrivals
+    return (row, None) if mail_arrivals.may_open(row, user) else (None, 'not_recipient')
 
 
 def open_file(ident, user):
@@ -211,12 +214,25 @@ def _delete(doctype, name):
     doc.delete(ignore_permissions=True, delete_permanently=True)
 
 
+def forget_row(doctype, name):
+    _delete(doctype, name)
+
+
+def openable():
+    """Whether links to kept files open on this site: with file requests, or with the mail server's filter (P17)."""
+    from erpnext_drive_integrations.file_links import file_requests, mail_arrivals
+    return file_requests.feature_on() or mail_arrivals.on()
+
+
 def forget_old(days, now=None):
     """Files past the keeping time go with their record; a request goes with its trail once it is as old and has no
     file left. A mail nobody was asked for goes after `NOTICED_DAYS`. Answers (files, requests)."""
     now = now or now_datetime()
     oldest, files, requests = now - timedelta(days=days), 0, 0
-    for name in frappe.get_all(asks.KEPT, filters={'received_at': ['<', oldest]}, pluck='name'):
+    for row in frappe.get_all(asks.KEPT, filters={'received_at': ['<', oldest]}, fields=['name', 'last_mailed_at']):
+        if row.get('last_mailed_at') and get_datetime(row['last_mailed_at']) >= oldest:
+            continue        # a younger mail still has its link (P17)
+        name = row['name']
         _forget_copies(name)
         _delete(asks.KEPT, name)
         for ending in ('.file', '.back'):

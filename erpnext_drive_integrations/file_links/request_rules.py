@@ -34,7 +34,8 @@ DOCTYPE, EVENT, KEPT, WRITTEN = 'File Request', 'File Request Event', 'Kept Mail
 PAGE_PATH = '/file-request'
 NOTICED, ASKED, RECEIVED, ENDED, LOCKED = 'Noticed', 'Asked', 'Received', 'Ended', 'Locked'
 DECLINED, REFUSED = 'Declined', 'Refused'      # refused: what came had to wait for the scanner and was then not kept
-STATES = (NOTICED, ASKED, RECEIVED, ENDED, LOCKED, DECLINED, REFUSED)
+ARRIVED = 'Arrived'     # no request: the record of a mail whose files the mail server took out (P17, mail_arrivals.py)
+STATES = (NOTICED, ASKED, RECEIVED, ENDED, LOCKED, DECLINED, REFUSED, ARRIVED)
 KINDS = ('Mail noticed', 'Not asked', 'Request sent', 'Link opened', 'Code sent', 'Code right', 'Wrong code', 'Uploaded',
          'Attached to an answer', 'Kept', 'Virus', 'Refused', 'Told', 'Opened', 'Ended',
          'Reminder sent', 'Declined')
@@ -75,6 +76,7 @@ REFUSALS = {
     'infected': 'the scanner found a virus',
     'not_company': 'the account is not one of a colleague',
     'file_not_found': 'no kept file has this link',
+    'not_recipient': 'the setting lets only the recipients of the mail open it',
     'in_archive': 'the file is in the archive; it can be asked for',
     'file_changed': 'the kept bytes are not the scanned ones',
 }
