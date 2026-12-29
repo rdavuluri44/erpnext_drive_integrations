@@ -273,6 +273,12 @@ class InABrowser(unittest.TestCase):
                         self.assertNotIn(word, page.inner_text('body'))
                     self.assertEqual(page.locator('table, header button').count(), 0)
 
+    def minutes(self, page, count):
+        """One by one, with real time for the answers in between: a jump would look like a server that says nothing."""
+        for _ in range(count):
+            page.clock.run_for(60000)
+            page.wait_for_timeout(300)
+
     def still_asked(self, page, times):
         for _ in range(100):            # each call is signed first, which takes real time
             if [each[0] for each in self.asked].count('still') >= times:
@@ -319,9 +325,9 @@ class InABrowser(unittest.TestCase):
     def test_on_a_computer_of_ours_nobody_there_is_a_sign_out(self):
         self.idle = 5
         page = self.open("window.thinclientWebToken='t0k';")
-        page.clock.run_for(4 * 60000)
+        self.minutes(page, 4)
         page.keyboard.press('ArrowDown')
-        page.clock.run_for(4 * 60000)
+        self.minutes(page, 4)
         for _ in range(100):            # the call is signed first, which takes real time
             if [each[0] for each in self.asked].count('mine') > 1:
                 break
