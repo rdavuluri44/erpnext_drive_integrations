@@ -2558,10 +2558,209 @@ def real_desk(wc):
         time.sleep(1)
         win.press("ctrl+grave")
         check("and another comes back to it", until(lambda: main.run("it.outside.shown") is True, 5))
+        # The same after the Desk's page has crashed: its tiles and popups are new ones.
+        load = sites.loads.get("desk")
+        main.run("(() => { it.desk.webContents.forcefullyCrashRenderer() })()")
+        until(lambda: sites.loads.get("desk") != load and main.run(SETTLED + " && it.state.deskReady") is True, 60)
+        time.sleep(2)
+        print("measured: after the crash the browser has", main.run("[it.outside.shown, it.outside.state.active, it.outside.views.length]"))
+        desk("document.getElementById('ph-web').click(); 0")
+        sites.jobs.pop("bank", None)
+        tile = until(lambda: [f for f in win.named(wc.window, "Example Bank") if f[0] == "Button"], 20)
+        if check("after a crash: the tiles are there again", tile or main.run("it.outside.front !== null"), win.names(wc.window)):
+            desk("desktopClient.web.open('bank'); 0")
+            until(lambda: main.run("it.outside.shown && it.webCovered === false && it.outside.state.active === 'bank'") is True, 15)
+            desk("desktopClient.web.open('post'); 0")
+            until(lambda: main.run("it.outside.state.active") == "post", 15)
+            time.sleep(1.5)
+            win.click(700, tab + 300)
+            win.press("ctrl+tab")
+            check("after a crash: a quick Ctrl+Tab is the tab before", until(lambda: main.run("it.outside.state.active") == "bank", 5), main.run("it.outside.state"))
+            time.sleep(1)
+            win.press("ctrl+grave")
+            check("after a crash: a quick swap leaves the website", until(lambda: main.run("it.outside.shown") is False, 5))
+            time.sleep(1)
+            win.press("ctrl+grave")
+            check("after a crash: and another comes back to it", until(lambda: main.run("it.outside.shown") is True, 5))
     finally:
         win.hold("ctrl", False)
         sites.real = None
         desk_again()
+
+
+def boxes(wc):
+    """An open box of Windows (a page's own message, a file window) is in front of our window, over a website too, whatever else asks for the front."""
+    desk_again()
+    top, others = strip(wc), set(win.windows())
+    front = lambda: win.user32.GetForegroundWindow()
+    open_ = lambda: [h for h in win.windows() if h not in others and win.class_of(h) == "#32770"]
+    seen = lambda: (win.class_of(front()), win.text_of(front()), "ours" if front() == wc.window else "", "away" if wc.away() else "", len(open_()))
+    in_front = lambda seconds=6: until(lambda: open_() and front() in open_() and not wc.away(), seconds)
+
+    def shut():
+        for h in open_():
+            win.user32.PostMessageW(h, 0x10, 0, 0)
+        return until(lambda: not open_() and main.run("it.window.isEnabled()") is True, 10)
+
+    # Another program with a window of its own, which gets the front by a click as a person gives it.
+    other = subprocess.Popen(["notepad.exe"])
+    pad = until(lambda: next((h for h in win.windows() if win.class_of(h) == "Notepad"), None), 20)
+    others.add(pad)
+
+    def elsewhere_():
+        win.user32.SetWindowPos(pad, -1, 40, 500, 500, 300, 0x40)       # above everything, for the click
+        win.click(250, 700)
+        until(lambda: front() == pad, 5)
+        win.user32.SetWindowPos(pad, -2, 0, 0, 0, 0, 0x13)
+        return front() == pad
+
+    def ways(name):
+        """Everything that brings the window to the front brings the box."""
+        if not check(f"{name}: the box has the keyboard", in_front(), seen()):
+            picture("24-box-" + name.replace(" ", "-"))
+        left, _, right, bottom = win.rect(wc.window)
+        for what, does in {"a click on the window behind it": lambda: win.click(right - 60, bottom - 60), "the same after another program was in front": lambda: (elsewhere_(), win.click(right - 60, bottom - 60)),
+                           "a second start": lambda: (elsewhere_(), subprocess.run([program / "wc.exe"], timeout=30)), "the icon's Open": lambda: main.run("(() => { it.bring() })()"),
+                           "a notification that is clicked, with the window put away": lambda: (main.run("(() => { it.putAway() })()"), until(wc.away, 5), until(wc.tray, 5), main.run("(() => { it.notice('inbox') })()"), wc.balloon())}.items():
+            does()
+            check(f"{name}: {what} brings it", in_front(), seen())
+        desk("got.length = 0; keys.length = 0; 0") if name.startswith("a file") else None
+        for combo in ("ctrl+grave", "ctrl+tab", "alt+space"):
+            win.press(combo)
+            time.sleep(0.3)
+        check(f"{name}: the keys of the Desk change nothing", in_front(), seen())
+
+    def site():
+        sites.jobs.pop("bank", None)
+        desk(f"desktopClient.web.sites({json.dumps([BANK])}); desktopClient.web.mark(null); desktopClient.web.open('bank'); 0")
+        return until(lambda: "bank" in sites.jobs and main.run("it.webCovered") is False, 20)
+
+    for who, name in (("desk", "Desk"), ("frame", "embedded page")):
+        check(f"{name}: a website is on top", site())
+        win.click(700, top + 400)
+        at = len(log())
+        sites.run(who, "setTimeout(() => { window.said = confirm('Really?') }, 100); window.said = 'open'; 0")
+        ways(f"a box of the {name}")
+        check(f"{name}: the log says whose it is", re.findall(r"box: .*", log()[at:])[:1] == [f"box: open, {name}"], log()[at:])
+        win.press("enter")
+        check(f"{name}: and it takes the answer", until(lambda: not open_(), 5) and until(lambda: sites.run(who, "window.said", 5) is True, 5), seen())
+        check(f"{name}: the website is as it was, with the keyboard", until(lambda: main.run("it.window.isEnabled()") is True and front() == wc.window, 5) and main.run("it.outside.front.webContents.isFocused()") is True, seen())
+        shut()
+
+    # Two at once: the second waits for the first and is not lost behind the window.
+    sites.run("desk", "setTimeout(() => { window.said = confirm('One?') }, 100); window.said = 'open'; 0")
+    until(open_, 10)
+    sites.run("frame", "setTimeout(() => { window.said = confirm('Two?') }, 100); window.said = 'open'; 0")
+    time.sleep(2)
+    check("two boxes at once: one is seen, and it is in front", len(open_()) == 1 and in_front(), (seen(), [win.style(h)[0] == wc.window for h in open_()]))
+    for h in open_()[:1]:
+        win.press("enter")
+    check("then the other, in front too", until(lambda: len(open_()) == 1 and "open" in (sites.run("frame", "window.said", 3), desk("window.said", 3)), 8) and in_front(), seen())
+    win.press("enter")
+    check("both have their answer", until(lambda: [sites.run(w, "window.said", 3) for w in ("desk", "frame")] == [True, True], 8), seen())
+    shut()
+
+    desk("desktopClient.web.hide(); 0")
+    desk("document.body.insertAdjacentHTML('beforeend', '<input id=box type=file style=\"position:fixed;left:600px;top:20px;width:200px;height:40px\">'); 0")
+    win.click(640, top + 40)
+    if check("a file window opens", until(open_, 20), seen()):
+        time.sleep(2)
+        picture("24-file-window")
+        ways("a file window")
+        check("a file window: the Desk heard none of the keys", words() == [], words())
+        desk("desktopClient.unsaved(['Drive']); 0")
+        main.run("(() => { it.quit(true, false) })()")
+        check("a file window: a question of our own page behind it: still the file window", in_front(), seen())
+        win.press("escape")
+        check("a file window: Esc closes it, and the window has the keyboard", until(lambda: not open_() and front() == wc.window, 8), seen())
+        check("then our question is there", until(lambda: win.named(wc.window, "Keep working"), 10), win.names(wc.window))
+        wc.press_button("Keep working")
+        desk("desktopClient.unsaved([]); 0")
+    shut()
+    # What Windows itself does, for whoever changes this: measured, no check.
+    desk("setTimeout(() => alert('Waits'), 100); 0")
+    until(open_, 10)
+    for what, js in {"focus": "it.window.focus()", "show": "it.window.show()", "minimise, restore": "(it.window.minimize(), it.window.restore())", "a passing window": "(() => { const x = new electron.BaseWindow({ parent: it.window, width: 1, height: 1, show: true }); x.destroy() })()"}.items():
+        elsewhere_()
+        main.run(f"(() => {{ {js} }})()")
+        time.sleep(1)
+        print(f"measured: a box is open, {what}:", seen())
+    shut()
+    other.terminate()
+    for h in [pad]:
+        win.user32.PostMessageW(h, 0x10, 0, 0)
+    desk_again()
+
+
+def keys_after_crash(wc):
+    """Both pairs of keys, after a page or a frame has ended by itself."""
+    desk_again()
+    top = strip(wc)
+
+    def pressed(name, x=700, y=500):
+        win.click(x, top + y)
+        time.sleep(0.4)
+        desk("got.length = 0; keys.length = 0; 0")
+        for combo in ("ctrl+grave", "ctrl+tab", "ctrl+shift+grave", "ctrl+shift+tab"):
+            win.press(combo)
+            time.sleep(0.3)
+        want = ["app-next", "ctrl-up", "tab-next", "ctrl-up", "app-previous", "ctrl-up", "tab-previous", "ctrl-up"]
+        check(f"{name}: both pairs of keys are the Desk's, each once", until(lambda: words() == want, 4), words())
+
+    def crashes(name, js, held=False):
+        load = sites.loads.get("desk")
+        if held:
+            win.click(700, top + 500)
+            win.hold("ctrl", True)
+            win.press("grave")
+        main.run(js)
+        back_ = until(lambda: sites.loads.get("desk") != load and main.run(SETTLED + " && it.state.deskReady") is True, 60)
+        if held:
+            win.hold("ctrl", False)
+        check(f"{name}: the Desk is back", back_, log()[-400:])
+        time.sleep(1)
+    crash = "(() => { it.desk.webContents.forcefullyCrashRenderer() })()"
+    crashes("the Desk's page crashed", crash)
+    pressed("the Desk's page crashed")
+    crashes("it crashed while the keys were held", crash, held=True)
+    pressed("it crashed while the keys were held")
+
+    editor = "web-apps/apps/doc"
+    desk(f"const f = document.createElement('iframe'); f.src = 'https://chat.example.com/{editor}'; f.style = 'position:fixed;left:450px;top:200px;width:300px;height:200px'; document.body.append(f); 0")
+    if check("an editor in a process of its own", until(lambda: sites.run(editor, "1 + 1", 5) == 2, 30)):
+        win.click(550, top + 300)
+        main.run("(() => { process.kill(it.desk.webContents.mainFrame.framesInSubtree.find(f => f.url.includes('/web-apps/')).osProcessId) })()")
+        time.sleep(3)
+        desk("got.length = 0; keys.length = 0; 0")
+        win.press("ctrl+grave")
+        win.press("ctrl+tab")
+        got = until(lambda: words() == ["app-next", "ctrl-up", "tab-next", "ctrl-up"], 4)
+        print("measured: the editor's frame ended with the keyboard in it, no click since:", words())
+        check("the editor crashed with the keyboard in it: the keys work without a click", got, words())
+        pressed("the editor crashed, a click on what is left of it", 550, 300)
+        pressed("the editor crashed, a click on the Desk")
+    desk_again()
+
+    desk(f"desktopClient.web.sites({json.dumps([BANK, POST])}); desktopClient.web.mark(null); 0")
+    for name, two in (("the website crashed", False), ("one of two websites crashed", True)):
+        for who in ("bank", "page"):
+            sites.jobs.pop(who, None)
+        if two:
+            desk("desktopClient.web.open('post'); 0")
+            until(lambda: "page" in sites.jobs, 20)
+        desk("desktopClient.web.open('bank'); 0")
+        until(lambda: "bank" in sites.jobs and main.run("it.webCovered") is False, 20)
+        win.click(700, top + 400)
+        at = len(log())
+        main.run("(() => { it.outside.front.webContents.forcefullyCrashRenderer() })()")
+        check(f"{name}: it is told", logged("web: a page ended by itself", at))
+        time.sleep(2)
+        desk("got.length = 0; keys.length = 0; 0")
+        win.press("ctrl+grave")
+        win.press("ctrl+tab")
+        check(f"{name}: the keys work without a click", until(lambda: words() == ["app-next", "ctrl-up", "tab-next", "ctrl-up"], 4), (words(), main.run("[it.outside.shown, it.outside.state]")))
+        pressed(name)
+    desk("desktopClient.web.hide(); 0")
 
 
 def colours(wc):
@@ -2731,6 +2930,39 @@ def calls(wc):
     got = sites.run("call", "call()", 40)
     check("a new call works over it", got == ["connected", "connected"] and node.relay.wrong == 0, (got, node.relay.wrong))
     check("no password for calls in the log", old not in log() and node.call_password not in log())
+
+
+def sounds(wc):
+    """Chat and a website that may have the microphone, at the same time, and several sounds at once. Only told: what is right here is the coordinator's to say."""
+    if "chat" not in sites.jobs and not open_chat():
+        return
+    top = strip(wc)
+    MIC = """(async () => { try { const s = await navigator.mediaDevices.getUserMedia({audio: true}), c = new AudioContext(), a = c.createAnalyser(); c.createMediaStreamSource(s).connect(a); window.mic = s; window.loud = async () => {
+      await c.resume(); let top = 0; const d = new Float32Array(a.fftSize), end = Date.now() + 2500; while (Date.now() < end) { a.getFloatTimeDomainData(d); for (const v of d) top = Math.max(top, Math.abs(v)); await new Promise((r) => setTimeout(r, 20)); }
+      const t = s.getAudioTracks()[0]; return [t.readyState, t.muted, top > 0.01]; }; return 'given'; } catch (e) { return 'no: ' + e.name; } })()"""
+    PLAY = "(async () => { const c = window.tone = new AudioContext(), o = c.createOscillator(), g = c.createGain(); g.gain.value = 0.2; o.connect(g).connect(c.destination); o.start(); await Promise.race([c.resume(), new Promise((r) => setTimeout(r, 2000))]); return c.state })()"
+    win.click(300, top + 40)
+    chat = sites.run("chat", MIC, 20)
+    sites.jobs.pop("bank", None)
+    desk(f"desktopClient.web.sites({json.dumps([{**BANK, 'media': True}])}); desktopClient.web.mark(null); desktopClient.web.open('bank'); 0")
+    until(lambda: "bank" in sites.jobs and main.run("it.webCovered") is False, 20)
+    win.click(700, top + 400)
+    bank = sites.run("bank", MIC, 20)
+    print("measured: the microphone, Chat first:", chat, "| then the website:", bank)
+    levels = {}
+    ask = [threading.Thread(target=lambda w=w: levels.update({w: sites.run(w, "loud()", 20)})) for w in ("chat", "bank")]
+    [t.start() for t in ask]
+    [t.join() for t in ask]
+    print("measured: both at the same moment [state, muted, a sound comes in]:", levels)
+    check("Chat and the website: neither loses the microphone to the other", (chat, bank) == ("given", "given") and levels == {"chat": ["live", False, True], "bank": ["live", False, True]}, (chat, bank, levels))
+    states = {who: sites.run(who, PLAY, 20) for who in ("bank", "chat", "mail", "desk")}
+    time.sleep(3)
+    heard = main.run("({ desk: it.desk.webContents.isCurrentlyAudible(), website: it.outside.front.webContents.isCurrentlyAudible() })")
+    print("measured: sounds at once:", states, heard)
+    check("several pages play at once", set(states.values()) == {"running"}, (states, heard))
+    for who in ("bank", "chat", "mail", "desk"):
+        sites.run(who, "tone.close(); window.mic && mic.getTracks().forEach((t) => t.stop()); 0")
+    desk("desktopClient.web.hide(); 0")
 
 
 def apart(wc):
@@ -3573,7 +3805,7 @@ def sign_in_again(wc):
 
 
 PARTS = {"window": (bridge, keys, app_keys, held_keys, find_and_zoom, sites_rule, elsewhere, sign_in_failed, print_closes, printing, away_and_back, update_ready, outside_link, quit_it),
-         "links": (esc_twice, one_window, ends_in_print), "files": (files, pdf, files_and_sign_out, node_ends, support, support_leaves, lock_windows, leaves_nothing, wipe_unfinished), "web": (outside, typed_address, name_over, popups, colours, real_desk), "shield": (shield,), "rights": (full_rights, full_rights_end, sign_in_again, passkey_in_a_space), "calls": (calls, sign_outs, processes), "paused": (), "fix": (), "wait": (), "node": ()}
+         "links": (esc_twice, one_window, ends_in_print), "files": (files, pdf, files_and_sign_out, node_ends, support, support_leaves, lock_windows, leaves_nothing, wipe_unfinished), "web": (outside, typed_address, name_over, popups, colours, real_desk), "shield": (shield,), "boxes": (boxes, keys_after_crash), "rights": (full_rights, full_rights_end, sign_in_again, passkey_in_a_space), "calls": (calls, sounds, sign_outs, processes), "paused": (), "fix": (), "wait": (), "node": ()}
 parts = sys.argv[5:] or list(PARTS)
 work.mkdir(parents=True, exist_ok=True)
 watch = threading.Timer(1500 * len(parts) if len(parts) < 3 else 2400, too_long)
