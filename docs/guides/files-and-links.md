@@ -390,19 +390,56 @@ in the mail.
 **The way of one mail**
 
 1. While the person writes, the app stores each file (`start`, `part`, `finish`) or names one that is in Drive
-   (`from_drive`). The draft holds no attachment, only the file's id.
-2. On Send the app makes the Message-ID and calls `prepare` with the files and all recipients. The business system makes
+   (`from_drive`). The draft holds no attachment, only the file's id. Without signal the app keeps the chosen file
+   itself and calls `start` when it can; a mail is not sent before all its files are `ready`.
+2. At the real sending, not when Send is pressed without signal, the app makes the Message-ID and calls `prepare`
+   with the files and all recipients. The business system makes
    every link now and answers a reference, two ready blocks (text and HTML) and the list of hand-overs.
 3. The app stores the mail once, in Drafts, with the header `X-Cloud-Files: <reference>`, the text block at the end of
    the text part and the HTML block at the end of the HTML part, each unchanged.
-4. The app hands this one mail to the mail server once for each entry of `hand_overs` (JMAP `EmailSubmission/set`, one
-   `create` each, the envelope's `rcptTo` as listed, `mailFrom` with `HOLDFOR` = `hold_seconds`). To and Cc in the mail
-   name everybody, as always, and the Message-ID is the same, so threads and "Reply all" work.
+4. The app hands this one mail to the mail server once for each entry of `hand_overs`: JMAP `EmailSubmission/set`, one
+   `create` in one request, the next request after the answer; the envelope's `rcptTo` as listed, `mailFrom` with
+   `HOLDFOR` = `hold_seconds`. (The mail server writes its record of the submissions at the end of a request, so with
+   one each at most one is ever uncertain.) To and Cc in the mail name everybody, as always, and the Message-ID is the
+   same, so threads and "Reply all" work.
 5. At each hand-over the mail server's filter asks the business system for that recipient's lines (`lines`), puts them
    in the place of the block and removes the header. This is before the mail is signed (DKIM).
-6. All accepted: the app moves the mail to Sent and calls `outcome` with `sent`. One refused: the app cancels the
-   others (`undoStatus: canceled`), leaves the mail in Drafts, tells the person and calls `outcome` with `not_sent`, which
-   withdraws the links. Sending again starts at step 2 with a new Message-ID.
+6. All accepted: the app moves the mail to Sent and calls `outcome` with `sent`. One refused while the first is still
+   held: the app cancels the others (`undoStatus: canceled`), leaves the mail in Drafts, tells the person and calls
+   `outcome` with `not_sent`, which withdraws the links. Sending again starts at step 2 with a new Message-ID.
+
+**When the app dies in between.** The same for the webmail and the phone app. A mail that is being sent is a draft with
+`X-Cloud-Files`; at the next start the app finds it and asks two places: `sending` (whom the filter has already asked
+for) and the mail server (`EmailSubmission/query` with the mail's `emailIds`).
+
+- **Nobody has been handed the mail:** go on with step 4, or let the person edit it: `outcome` `not_sent`, then a new
+  start.
+- **Some have, and all of those are still held** (`can_withdraw` is true): go on, or cancel all and start again.
+- **Some have, and the hold of the first is over: only forward.** The mail may have arrived, so nothing is taken back.
+  The app hands over the missing ones: same mail, same Message-ID, same reference; the filter's answer is the same.
+- **The filter was asked, but the mail server knows no submission:** hand it over once more. A mail that arrives twice
+  with one Message-ID is better than one that never arrives.
+- **One of the missing is refused for good:** the others have the mail, so it goes to Sent and `outcome` is `partly`
+  with `missing`. The app tells the person who did not get it.
+
+A client's word never withdraws the link of somebody who may have the mail: the business system notes for each
+recipient when `lines` was answered, and refuses `not_sent` with `already_sent` once that is longer ago than the hold and a
+minute. An app that did see every submission `canceled` takes `already_sent` as done: those links lie with nobody and
+end on their date.
+
+**How long a reference lives:** `mail_file_send_hours` from `prepare` (default 72, 1 to 168). The time without signal or as
+an old draft comes before `prepare` and does not count. On `reference_ended`: nobody has the mail, so `prepare` anew with
+a new Message-ID; or somebody has, so `partly` as above. Links that were never asked for are withdrawn when the
+reference ends.
+
+**Many recipients.** Each outside recipient is one hand-over. `prepare` refuses more than `mail_recipients_max` recipients
+(default 20, 1 to 100) with `too_many_recipients`, before anything goes out. The mail server's own limits have to stay
+above that; they are checked in the trial.
+
+**From a group's mailbox.** `prepare` gets the address the mail is sent from. The files belong to the signed-in person who
+called; the mail server names the mailbox's account at the hand-over, not the person (read in its source, 1.3.2; to be
+confirmed in the trial). So the reference is bound to that address, and only an account that the mail server lets send
+from it can use it. Only the person who started a sending can go on with it.
 
 **While the business system does not answer** the filter refuses the hand-over for now (451). The mail server takes a
 mail into its queue only after the filter, so nothing waits there: the app learns it at once and the mail stays in
@@ -421,8 +458,9 @@ unless it says GET. `request_id` as elsewhere: a repeat with the same id gives t
 | `finish` | `file`, `sha256` of the whole | `{file, name, size, ready: true, needs_code}`; `needs_code` is true for a sensitive file |
 | `from_drive` | `project` and `path`, or `attachment` (a file of an ERP record); `request_id` | as `finish` |
 | `remove` | `file` | `{code: done}`; a file nobody sent is removed by itself after `mail_file_unsent_days` |
-| `prepare` | `files` (list of ids), `to`, `cc`, `bcc`, `message_id` (without `<` `>`), `request_id` | `{reference, header, text, html, hand_overs: [{recipients: [..]}], hold_seconds}` |
-| `outcome` | `reference`, `result`: `sent` or `not_sent` | `{code: done}` |
+| `prepare` | `files` (list of ids), `from` (the address it is sent from), `to`, `cc`, `bcc`, `message_id` (without `<` `>`), `request_id` | `{reference, header, text, html, hand_overs: [{recipients: [..]}], hold_seconds}`. **With the same `request_id`, also after a crash: exactly the same answer again**, same reference and list, no new links |
+| `sending` (GET) | `reference` | `{state: open or ended, hand_overs: [{recipients, asked}], can_withdraw, until}` |
+| `outcome` | `reference`, `result`: `sent`, `not_sent` or `partly`; with `partly` also `missing` (list of addresses) | `{code: done}` |
 | `open` (GET) | `file` | the file as a download, for its sender (the card in Sent) |
 
 `hand_overs` holds one entry for each outside recipient and at most one for all our own people. The app hands over
@@ -431,7 +469,8 @@ exactly these; the filter refuses any other combination.
 Refusals carry a `code` as everywhere: `not_available`, `not_signed_in`, `not_allowed`, `rate_limited`, `name_invalid`,
 `type_refused`, `file_empty`, `file_too_large`, `part_invalid` (with `received`), `file_changed` (the SHA-256 differs),
 `virus`, `not_ready`, `file_not_found`, `no_access`, `path_invalid`, `drive_unavailable`, `recipients_needed`,
-`too_many_recipients`, `too_many_files`, `email_invalid`, `message_id_invalid`, `not_found`.
+`too_many_recipients`, `too_many_files`, `email_invalid`, `message_id_invalid`, `not_found`, `already_sent`,
+`reference_ended`.
 
 An app never gets, shows or stores a link's address. A mail that is signed or encrypted by the app (S/MIME, OpenPGP)
 cannot be changed by the server, so it cannot carry files.
@@ -443,11 +482,11 @@ public proxy has no route to it. JSON, signed like the mail alerts: header `X-Si
 body with a key of its own (site config `cloud_mail_files.signature_key_file`, at least 32 characters; a
 `previous_signature_key_file` while it is changed), and only from `cloud_mail_files.networks`.
 
-    {"v": 1, "at": <Unix seconds>, "sender": "<the account the mail server signed in>",
+    {"v": 1, "at": <Unix seconds>, "sender": "<the mailbox account the mail server signed in>",
      "from": "<the envelope's sender>", "recipients": ["<the envelope's recipients>"],
      "reference": "<X-Cloud-Files>", "message_id": "<without < and >>"}
 
-- `sender` comes from the mail server's own sign-in (its hook's `context.sasl.login`), never from the mail. A mail without a
+- `sender` is the account the mail server signed in, as the server tells its filter; never anything from the mail. A mail without a
   signed-in sender is never asked about: the filter only removes the header.
 - `recipients` is the envelope of this hand-over: one outside address, or addresses of our own people only.
 - `at` may differ by at most 300 seconds.
@@ -465,13 +504,13 @@ logged: it holds the links.
 | `code` | Means | `retry` |
 |:--|:--|:--|
 | `not_available` | switched off | false |
-| `reference_unknown` | no such reference, or another person's, or made for another mail (Message-ID) | false |
+| `reference_unknown` | no such reference, or made for another sending address or another mail (Message-ID) | false |
 | `recipients_differ` | not a hand-over `prepare` answered | false |
 | `reference_ended` | withdrawn, or older than `mail_file_send_hours` | false |
 | `busy` | the business system cannot answer now | true |
 
-**The binding.** A reference is 256 random bits, kept as a keyed hash, and belongs to one signed-in sender, one
-Message-ID and one list of recipients. It cannot place another person's file: `prepare` takes only files the same person
+**The binding.** A reference is 256 random bits, kept as a keyed hash, and belongs to one sending address, one
+Message-ID and one list of recipients. For a person's own address `sender` must be that person's mail login too. It cannot place another person's file: `prepare` takes only files the same person
 stored or may read. **The same question gives the same answer**: the links were made by `prepare`, `lines` only reads.
 
 **Refusing attached files** is the filter's own work and needs no call, with one exception: a full copy for a legal reason
