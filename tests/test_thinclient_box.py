@@ -9,6 +9,8 @@ import io
 import json
 import os
 import re
+import shutil
+import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -37,6 +39,8 @@ class Rules(unittest.TestCase):
     def test_kinds(self):
         for kind in ('alert', 'confirm', 'prompt', 'leave'):
             self.assertEqual(tcbox.kind_of(kind), kind)
+        self.assertEqual(tcbox.keys_off_seconds('other'), tcbox.LEAVE_KEYS_OFF_SECONDS, 'the net: a box not known')
+        self.assertEqual(tcbox.keys_off_seconds('alert'), tcbox.KEYS_OFF_SECONDS)
         for bad in (None, 'print', 1, 'ALERT'):
             self.assertEqual(tcbox.kind_of(bad), 'other')
 
@@ -268,6 +272,26 @@ class WebCtlBox(unittest.TestCase):
         self.ctl.tick()
         self.assertEqual(self.window.front, 'desk')
 
+    def test_a_box_that_stays_open_comes_forward_in_the_quiet_time(self):
+        self.ctl.show()
+        for _ in range(tcbox.RAISES_MAX):
+            self.box({'open': True, 'kind': 'leave'})
+            self.box({'open': False})
+        self.assertEqual(self.box({'open': True, 'kind': 'leave'}), {'raised': False})   # noted only, at first
+        self.clock.now += tcbox.STAYS_SECONDS - 1
+        self.ctl.tick()
+        self.assertEqual(self.window.front, 'web')
+        self.clock.now += 1
+        self.ctl.tick()                                                 # still open: it comes forward
+        self.assertEqual(self.window.front, 'desk')
+
+    def test_leave_keeps_the_keys_off_longer(self):
+        self.ctl.show()
+        self.box({'open': True, 'kind': 'leave'})
+        self.assertEqual(self.window.boxed, [tcbox.LEAVE_KEYS_OFF_SECONDS])
+        self.assertGreater(tcbox.LEAVE_KEYS_OFF_SECONDS, tcbox.KEYS_OFF_SECONDS)
+        self.assertEqual(tcbox.keys_off_seconds('alert'), tcbox.KEYS_OFF_SECONDS)
+
     def test_ctrl_backtick_and_alt_space_always_hide_the_web_window_while_a_box_is_open(self):
         self.ctl.show()
         self.ctl.desk_over = True                                       # the Desk does its popups over the Web window
@@ -382,6 +406,10 @@ class Extension(unittest.TestCase):
                              ('document_start', True, True))
         self.assertEqual(main.get('world'), 'MAIN')
         self.assertNotIn('world', bridge)
+        alive = entries[('alive.js',)]
+        self.assertEqual((alive['run_at'], alive['all_frames'], alive['match_origin_as_fallback']),
+                         ('document_start', True, True))
+        self.assertNotIn('world', alive, "the extension's world: a page cannot answer for itself")
 
     def test_only_the_kind_crosses_and_never_by_post_message(self):
         main = (EXTENSION / 'box-main.js').read_text()
@@ -417,6 +445,276 @@ class Extension(unittest.TestCase):
         self.assertIn('line.onDisconnect.addListener', text)            # the frame went: its box is forgotten
         self.assertIn('boxAgain();', text)                              # told again after the helper came back
         self.assertNotIn('boxTabs', text)
+
+# A browser made in node for box-main.js (29 December 2026): Event's isTrusted is "unforgeable" as in Chromium, on
+# each event itself with a getter that refuses anything but a real event; a frame the person touched or not; the
+# marks are read on the element box-main.js shares with box.js.
+BROWSER = r'''
+const vm = require('vm');
+const fs = require('fs');
+const real = new WeakSet(), byBrowser = new WeakSet();
+const IS_TRUSTED = Object.getOwnPropertyDescriptor({get isTrusted() {
+  if (!real.has(this)) throw new TypeError('Illegal invocation');
+  return byBrowser.has(this);
+}}, 'isTrusted').get;
+function realm() {                                     // each page its own classes, as each frame in a browser
+  class EventTarget {                                    // at the target: capture listeners first, each in its order
+    addEventListener(type, fn, capture) {
+      if (!this.l) this.l = {};
+      (this.l[type] = this.l[type] || []).push({fn, capture: capture === true || !!(capture && capture.capture)});
+    }
+    dispatchEvent(e) {
+      const all = ((this.l || {})[e.type] || []).slice();
+      for (const one of all.filter((x) => x.capture).concat(all.filter((x) => !x.capture))) {
+        if (e.stopped) break;
+        one.fn.call(this, e);
+      }
+      return !e.defaultPrevented;
+    }
+  }
+  class Event {
+    constructor(type, init) {
+      this.t = type; this.cancelable = !!(init && init.cancelable); this.dp = false; real.add(this);
+      Object.defineProperty(this, 'isTrusted', {get: IS_TRUSTED, enumerable: true, configurable: false});
+    }
+    get type() { return this.t; }
+    preventDefault() { if (this.cancelable) this.dp = true; }
+    stopImmediatePropagation() { this.stopped = true; }
+    get defaultPrevented() { return this.dp; }
+  }
+  class CustomEvent extends Event {
+    constructor(type, init) { super(type, init); this.d = init && init.detail; }
+    get detail() { return this.d; }
+  }
+  class BeforeUnloadEvent extends Event {
+    get returnValue() { return this.rv || ''; }
+    set returnValue(v) { this.rv = String(v); }
+  }
+  return {EventTarget, Event, CustomEvent, BeforeUnloadEvent};
+}
+class UserActivation { constructor(on) { this.on = on; } get hasBeenActive() { return this.on; } }
+function page(source, touched) {
+  const R = realm();
+  const {EventTarget, Event, CustomEvent, BeforeUnloadEvent} = R;
+  const window = new EventTarget();
+  let handler = null;
+  Object.defineProperty(window, 'onbeforeunload', {configurable: true, get: () => handler, set: (v) => { handler = v; }});
+  window.alert = () => undefined;
+  const root = {children: [], append(c) { this.children.push(c); c.parent = this; }};
+  const document = {documentElement: root, createElement(tag) {
+    const el = new EventTarget(); el.localName = tag; el.parent = null;
+    Object.defineProperty(el, 'isConnected', {get: () => el.parent !== null});
+    el.remove = () => { if (el.parent) { el.parent.children.splice(el.parent.children.indexOf(el), 1); el.parent = null; } };
+    return el;
+  }};
+  const warned = [];
+  vm.runInContext(source, vm.createContext({window, document, navigator: {userActivation: new UserActivation(touched)},
+    Event, CustomEvent, EventTarget, BeforeUnloadEvent, setTimeout, console: {warn: (...a) => warned.push(a.join(' '))}}));
+  const marks = [];
+  const link = root.children[0];
+  link.addEventListener('thinclient-box', (e) => marks.push(JSON.parse(e.detail)));
+  link.remove();                                       // box.js took it
+  return {window, marks, warned, R};
+}
+function leaving(p) {                                  // the browser's own "beforeunload", the page's form unsaved
+  const e = new p.R.BeforeUnloadEvent('beforeunload', {cancelable: true});
+  byBrowser.add(e);
+  p.window.dispatchEvent(e);
+  return e;
+}
+const source = fs.readFileSync(process.argv[2], 'utf8');
+const GETTER = /const trustedGet = \(\(\) => \{[\s\S]*?\n  \}\)\(\);/;
+const FALLBACK = /if \(!trustedGet\) \{[\s\S]*?return true;\n    \}/;
+// the code of 28 December 2026: the getter looked for on Event.prototype only, and nothing counted without it
+const prototypeOnly = source.replace(GETTER,
+  "const trustedGet = (Object.getOwnPropertyDescriptor(Event.prototype, 'isTrusted') || {}).get || null;")
+  .replace(FALLBACK, 'if (!trustedGet) return false;');
+const noGetter = source.replace(GETTER, 'const trustedGet = null;');
+const out = {replaced: GETTER.test(source) && FALLBACK.test(source)};
+const unsaved = (p) => p.window.addEventListener('beforeunload', (e) => e.preventDefault());
+
+const first = page(source, true); unsaved(first); leaving(first); out.leave = first.marks.slice();
+first.window.alert('x'); out.alert = first.marks.slice(out.leave.length);
+let p;
+p = page(source, false); unsaved(p); leaving(p); out.untouched = p.marks;
+p = page(prototypeOnly, true); unsaved(p); leaving(p); out.prototypeOnly = p.marks;
+p = page(source, true); unsaved(p);
+p.window.dispatchEvent(new p.R.Event('beforeunload', {cancelable: true}));
+p.window.dispatchEvent(new p.R.CustomEvent('beforeunload', {cancelable: true}));
+out.madeByPage = p.marks;
+const ours = p.window.l.beforeunload[0].fn;            // box-main.js's listener, the first of all
+out.oursCaptures = p.window.l.beforeunload[0].capture;
+const sample = new p.R.BeforeUnloadEvent('beforeunload', {cancelable: true}); byBrowser.add(sample); sample.preventDefault();
+out.forged = {};
+for (const [name, thing] of [['plain', {type: 'beforeunload', isTrusted: true, defaultPrevented: true}],
+                             ['prototype', Object.create(p.R.Event.prototype)],
+                             ['proxy', new Proxy(sample, {})],
+                             ['custom', new p.R.CustomEvent('beforeunload', {cancelable: true})]]) {
+  try { ours(thing); out.forged[name] = p.marks.length; } catch (err) { out.forged[name] = 'threw ' + err.message; }
+}
+const forgedPage = p;
+p = page(source, true); p.window.l.beforeunload = [];   // document.open(): the window's listeners are erased
+unsaved(p); leaving(p); out.afterOpen = p.marks.slice();
+p = page(source, true);                                // the page's own capture listener stops the others
+p.window.addEventListener('beforeunload', (e) => { e.stopImmediatePropagation(); e.preventDefault(); }, true);
+leaving(p); out.stopped = p.marks.slice();
+const lost = page(noGetter, true); unsaved(lost); leaving(lost);
+lost.window.dispatchEvent(new lost.R.Event('beforeunload', {cancelable: true}));
+out.noGetter = lost.marks.slice(); out.noGetterWarned = lost.warned.length;
+setTimeout(() => { out.leaveLater = first.marks.slice(0, 1).concat(first.marks.slice(3)); out.forgedLater = forgedPage.marks.length;
+  console.log(JSON.stringify(out)); }, 20);
+'''
+
+
+@unittest.skipUnless(shutil.which('node'), 'needs node')
+class LeaveInBrowser(unittest.TestCase):
+    """box-main.js run in a made-up browser whose isTrusted sits on each event, as in Chromium."""
+
+    @classmethod
+    def setUpClass(cls):
+        with tempfile.TemporaryDirectory() as folder:
+            probe = Path(folder) / 'probe.js'
+            probe.write_bytes(BROWSER.encode('utf-8'))
+            done = subprocess.run(['node', str(probe), str(EXTENSION / 'box-main.js')], capture_output=True,
+                                  text=True, encoding='utf-8')
+        if done.returncode:
+            raise AssertionError(done.stderr[:1500])
+        cls.out = json.loads(done.stdout)
+
+    def test_an_unsaved_form_is_marked(self):
+        self.assertEqual(self.out['leave'], [{'open': True, 'kind': 'leave'}])
+
+    def test_the_mark_ends_once_the_question_is_answered(self):
+        self.assertEqual(self.out['leaveLater'], [{'open': True, 'kind': 'leave'}, {'open': False, 'kind': 'leave'}])
+
+    def test_alert_still_marked(self):
+        self.assertEqual(self.out['alert'], [{'open': True, 'kind': 'alert'}, {'open': False, 'kind': 'alert'}])
+
+    def test_only_in_a_touched_frame(self):
+        self.assertEqual(self.out['untouched'], [])
+
+    def test_a_prototype_lookup_misses_it(self):
+        self.assertTrue(self.out['replaced'])
+        self.assertEqual(self.out['prototypeOnly'], [])     # the mistake of 28 December 2026, caught by this browser
+
+    def test_without_the_getter_every_beforeunload_counts_and_it_is_said_once(self):
+        self.assertEqual(self.out['noGetter'], [{'open': True, 'kind': 'leave'}, {'open': True, 'kind': 'leave'}])
+        self.assertEqual(self.out['noGetterWarned'], 1)
+
+    def test_the_event_itself_is_seen_after_document_open(self):
+        self.assertEqual(self.out['afterOpen'], [{'open': True, 'kind': 'leave'}])
+
+    def test_a_capture_listener_of_the_page_does_not_silence_it(self):
+        self.assertTrue(self.out['oursCaptures'])
+        self.assertEqual(self.out['stopped'], [{'open': True, 'kind': 'leave'}])
+
+    def test_an_event_made_by_the_page_marks_nothing(self):
+        self.assertEqual(self.out['madeByPage'], [])
+
+    def test_a_forged_event_marks_nothing_and_breaks_nothing(self):
+        self.assertEqual(self.out['forged'], {'plain': 0, 'prototype': 0, 'proxy': 0, 'custom': 0})
+        self.assertEqual(self.out['forgedLater'], 0)
+
+
+# background.js's net (review of 29 December 2026): its frames asked by document, a frame silent after an answer told
+# as a box of no known kind once, "closed" when it answers again or goes. The clock and the rounds are driven by the steps.
+NET = r"""
+const fs = require('fs'), vm = require('vm');
+const [script, stepsJson] = process.argv.slice(1);
+const steps = JSON.parse(stepsJson);
+const native = [], asked = [];
+let now = 0, round = null, frames = {1: []};
+const waiting = new Map(), answering = new Set(), gone = new Set();
+const ev = () => ({addListener: () => {}});
+const chrome = {
+  runtime: {connectNative: () => ({onMessage: ev(), onDisconnect: ev(), postMessage: (m) => native.push(m)}),
+            onMessage: ev(), onConnect: ev(), getURL: (x) => x, id: 'x', lastError: undefined},
+  tabs: {query: (q, cb) => { const all = Object.keys(frames).map((id) => ({id: Number(id), url: 'https://desk.example.com/'}));
+                             return cb ? cb(all) : Promise.resolve(all); },
+         sendMessage: (tabId, msg, opts) => {
+           asked.push(opts && opts.documentId);
+           const id = opts && opts.documentId;
+           if (gone.has(id)) return Promise.reject(new Error('gone'));
+           if (answering.has(id)) return Promise.resolve({alive: true});
+           return new Promise((ok, no) => waiting.set(id, {ok, no}));
+         },
+         update: () => {}, onCreated: ev(), onUpdated: ev(), onRemoved: ev()},
+  webNavigation: {onErrorOccurred: ev(), onCommitted: ev(), onBeforeNavigate: ev(),
+                  getAllFrames: ({tabId}) => Promise.resolve(frames[tabId] || [])},
+  webRequest: {onCompleted: ev()},
+  windows: {onCreated: ev(), getAll: () => {}},
+};
+const fetch = () => Promise.resolve({json: () => ({desk: 'https://desk.example.com/'})});
+const performance = {now: () => now};
+vm.runInNewContext(fs.readFileSync(script, 'utf-8'),
+  {chrome, fetch, URL, performance, setTimeout: () => 0, setInterval: (f, ms) => { if (ms === 2000) round = f; return 0; },
+   Map, Set, Date, console, Number, Array, JSON, Object, Math, Promise});
+const flush = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
+const show = (list) => { frames = {1: list.map(([documentId, frameId, url]) => ({documentId, frameId, url}))}; };
+const live = (id) => { answering.add(id); const w = waiting.get(id); if (w) { waiting.delete(id); w.ok({alive: true}); } };
+const deaf = (id) => { answering.delete(id); };
+const leave = (id) => { gone.add(id); const w = waiting.get(id); if (w) { waiting.delete(id); w.no(new Error('gone')); } };
+(async () => {
+  await flush();
+  const out = [];
+  for (const s of steps) {
+    if (s.startsWith('at ')) { now = Number(s.slice(3)); round(); await flush(); out.push(native.filter((m) => m.type === 'box').length); continue; }
+    vm.runInNewContext(s, {show, live, deaf, leave});
+    await flush();
+  }
+  console.log(JSON.stringify({box: native.filter((m) => m.type === 'box'), asked, counts: out}));
+})();
+"""
+
+
+@unittest.skipUnless(shutil.which('node'), 'needs node')
+class Net(unittest.TestCase):
+    """background.js asks every frame of the Desk's window whether it answers; a silent one is told as a box."""
+
+    def run_net(self, *steps):
+        with tempfile.TemporaryDirectory() as folder:
+            probe = Path(folder) / 'net.js'
+            probe.write_bytes(NET.encode('utf-8'))
+            done = subprocess.run(['node', str(probe), str(EXTENSION / 'background.js'), json.dumps(list(steps))],
+                                  capture_output=True, text=True, encoding='utf-8', timeout=30)
+        if done.returncode:
+            raise AssertionError(done.stderr[:1500])
+        return json.loads(done.stdout.strip().splitlines()[-1])
+
+    FRAMES = "show([['top', 0, 'https://desk.example.com/'], ['f1', 1, 'https://desk.example.com/a'], " \
+             "['f2', 2, 'https://files.example.com/x'], ['f3', 3, 'https://desk.example.com/b'], " \
+             "['f4', 4, 'https://desk.example.com/c'], ['f5', 5, 'https://mail.example.com/']])"
+
+    def test_a_silent_frame_is_told_once_and_closed_when_it_answers(self):
+        out = self.run_net(self.FRAMES, "['top','f1','f2','f3','f4','f5'].forEach(live)", 'at 0', "deaf('f5')",
+                           'at 2000', 'at 4000', 'at 6000', 'at 8000', 'at 10000', 'at 12000', "live('f5')", 'at 14000')
+        self.assertEqual(out['box'], [{'type': 'box', 'open': True, 'kind': 'other', 'place': 'embedded',
+                                       'support': False}, {'type': 'box', 'open': False}])
+        self.assertEqual(out['counts'], [0, 0, 0, 0, 1, 1, 1, 2], 'told after 6 s, once for the spell')
+        self.assertIn('f5', out['asked'], 'every frame, also the sixth')
+
+    def test_one_question_at_a_time_for_a_silent_frame(self):
+        out = self.run_net(self.FRAMES, "['top','f1','f2','f3','f4'].forEach(live)", "live('f5')", 'at 0', "deaf('f5')",
+                           'at 2000', 'at 4000', 'at 6000', 'at 8000')
+        self.assertEqual(out['asked'].count('f5'), 2, 'the question still out is not asked again')
+
+    def test_a_frame_that_never_answered_is_not_counted(self):
+        out = self.run_net(self.FRAMES, "['top','f1','f2','f3','f4'].forEach(live)", 'at 0', 'at 2000', 'at 4000',
+                           'at 6000', 'at 8000', 'at 10000')
+        self.assertEqual(out['box'], [], 'f5 never answered: a page without alive.js, or one still loading')
+
+    def test_a_late_round_counts_the_silence_from_then_on(self):
+        out = self.run_net(self.FRAMES, "['top','f1','f2','f3','f4','f5'].forEach(live)", 'at 0', "deaf('f5')",
+                           'at 2000', 'at 20000', 'at 22000', 'at 24000', 'at 26000')
+        self.assertEqual(out['counts'], [0, 0, 0, 0, 0, 1])
+
+    def test_a_frame_that_went_is_no_box(self):
+        out = self.run_net(self.FRAMES, "['top','f1','f2','f3','f4','f5'].forEach(live)", 'at 0', "deaf('top')",
+                           'at 2000', 'at 8000', "leave('top')",
+                           "show([['f1', 1, 'https://desk.example.com/a']])", 'at 10000')
+        self.assertEqual([b['open'] for b in out['box']], [True, False])
+        self.assertEqual(out['box'][0]['place'], 'desk')
+
 
 class LocalPages(unittest.TestCase):
     """The second line behind the raise for every page of the kiosk window (review of 28 December 2026): no page of

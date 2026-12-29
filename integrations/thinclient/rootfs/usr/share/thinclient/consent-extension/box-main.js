@@ -25,11 +25,27 @@
   const stringify = JSON.stringify;
   const toText = String;
   const later = setTimeout;
+  const warn = console.warn;
+  const keptConsole = console;
   const defineProperty = Object.defineProperty;
   const getDescriptor = Object.getOwnPropertyDescriptor;
   const getPrototypeOf = Object.getPrototypeOf;
-  const isTrusted = getDescriptor(Event.prototype, 'isTrusted') || null;
+  // isTrusted is "unforgeable" (WebIDL [LegacyUnforgeable]): Chromium puts it on each event itself, not on
+  // Event.prototype, where a lookup finds nothing (29 December 2026: every "Leave site?" was missed so). Its getter is
+  // taken once from an event made here, before the page's scripts; it refuses anything but a real event (a plain
+  // object, Object.create(Event.prototype), a Proxy) and answers false for an event a page made. Should it ever be
+  // missing, every "beforeunload" counts as the browser's, and the console says so once: a mark too many costs a
+  // raise (three a minute at most), a mark missed leaves the Desk behind the Browser (review of 29 December 2026).
+  const trustedGet = (() => {
+    try {
+      const own = getDescriptor(new Event('thinclient-box'), 'isTrusted');
+      if (own && typeof own.get === 'function') return own.get;
+    } catch (e) { /* none */ }
+    const shared = getDescriptor(Event.prototype, 'isTrusted');
+    return shared && typeof shared.get === 'function' ? shared.get : null;
+  })();
   const preventDefault = Event.prototype.preventDefault;
+  const typeOf = (getDescriptor(Event.prototype, 'type') || {}).get || null;
   const prevented = getDescriptor(Event.prototype, 'defaultPrevented').get;
   const BU = typeof BeforeUnloadEvent === 'function' ? BeforeUnloadEvent.prototype : null;
   const returnValue = BU ? getDescriptor(BU, 'returnValue') : null;
@@ -61,8 +77,16 @@
   }
 
   // ---------- "Leave site?" ----------
+  let toldNoGetter = false;
   function trusted(e) {
-    try { return isTrusted ? apply(isTrusted.get, e, []) === true : false; } catch (err) { return false; }
+    if (!trustedGet) {
+      if (!toldNoGetter) {
+        toldNoGetter = true;
+        try { apply(warn, keptConsole, ['thinclient box: isTrusted cannot be read; every beforeunload counts']); } catch (err) { /* none */ }
+      }
+      return true;
+    }
+    try { return apply(trustedGet, e, []) === true; } catch (err) { return false; }
   }
   function touched() {
     try { return activated ? apply(activated, activation, []) === true : true; } catch (err) { return true; }
@@ -81,11 +105,23 @@
     tell(true, 'leave');
     later(() => { tell(false, 'leave'); }, 0);
   }
-  // the page's own preventDefault and returnValue, on the event being sent: seen at once
+  // the page's own preventDefault and returnValue, on the event being sent: seen at once. The event itself is looked
+  // at (the browser's own "beforeunload"), not only the one our listener saw: document.open() takes our listener away
+  // with the page's, these stay (review of 29 December 2026).
+  function adopt(e) {
+    if (e === current) return;
+    let leaving = false;
+    try { leaving = !!typeOf && apply(typeOf, e, []) === 'beforeunload' && trusted(e); } catch (err) { leaving = false; }
+    if (!leaving) return;
+    current = e;
+    marked = false;
+    later(() => { if (current === e) current = null; }, 0);
+  }
   try {
     defineProperty(Event.prototype, 'preventDefault', {configurable: true, writable: true, value:
       {preventDefault() {
         const out = apply(preventDefault, this, []);
+        adopt(this);
         if (this === current) asks();
         return out;
       }}.preventDefault});
@@ -94,10 +130,11 @@
     try {
       defineProperty(BU, 'returnValue', {configurable: true, enumerable: returnValue.enumerable,
         get: {returnValue() { return apply(returnValue.get, this, []); }}.returnValue,
-        set: {returnValue(v) { apply(returnValue.set, this, [v]); if (this === current) asks(); }}.returnValue});
+        set: {returnValue(v) { apply(returnValue.set, this, [v]); adopt(this); if (this === current) asks(); }}.returnValue});
     } catch (e) { /* none */ }
   }
-  // the first listener of all (added before any script of the page): the event handler is called here, its answer
+  // the first listener of all (added before any script of the page, and as a capture listener, so a page's own capture
+  // listener that calls stopImmediatePropagation() runs after it): the event handler is called here, its answer
   // given to the event as the browser would, and put back after this event
   apply(listen, window, ['beforeunload', (e) => {
     if (!trusted(e)) return;
@@ -125,5 +162,5 @@
     }
     asks();
     later(() => { if (current === e) current = null; }, 0);
-  }]);
+  }, true]);
 })();
