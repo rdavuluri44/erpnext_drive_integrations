@@ -160,6 +160,43 @@ class SwaySide(unittest.TestCase):
                                                       {'name': tcwindow.PERSONAL, 'focused': True}]
         self.assertFalse(self.sway.desk_in_front())
 
+    def test_deaf_only_noted_while_the_keys_are_off_then_set_by_the_timer(self):
+        self.sway.box_front(tcbox.LEAVE_KEYS_OFF_SECONDS)
+        n = len(self.fake.commands())
+        self.assertTrue(self.sway.deaf(True))
+        self.assertEqual(len(self.fake.commands()), n, 'the keys are still off: only noted')
+        self.later[0][1]()
+        self.assertEqual(self.fake.commands()[-1], 'mode ' + tcbox.DEAF_MODE)
+        self.assertFalse(self.sway.deaf(True), 'no change: nothing sent')
+        self.assertTrue(self.sway.deaf(False))
+        self.assertEqual(self.fake.commands()[-1], 'mode default')
+        self.sway.deaf(True)
+        self.sway.box_keys_reset()                                    # a new watch: the default mode, noted so
+        self.assertEqual(self.fake.commands()[-1], 'mode default')
+        self.assertTrue(self.sway.deaf(True))
+
+    def test_ctrl_backtick_in_the_deaf_mode_reaches_web_ctl(self):
+        heard = []
+        self.sway.on_web_back = lambda: heard.append(1)
+
+        class Events(base.FakeIPC):
+            def receive(self):
+                return self.sway.events.pop(0)
+        self.sway.connect = lambda: Events(self.fake)
+        self.fake.events = [(tcwindow.BINDING_EVENT, {'change': 'run', 'binding': {'command': 'nop'}}),
+                            (tcwindow.BINDING_EVENT, {'change': 'run', 'binding': {'command': tcbox.DEAF_BINDING}})]
+        self.sway.watch(base.WEB_UID, base.KIOSK_UID, self.fake.stop, retry_seconds=0)
+        self.assertEqual(heard, [1])
+        self.assertIn((tcwindow.SUBSCRIBE, '["window", "binding"]'), self.fake.sent)
+
+    def test_the_deaf_mode_is_in_the_sway_config_with_ctrl_backtick_only(self):
+        block = re.search(r'mode "%s" \{(.*?)\n\}' % tcbox.DEAF_MODE, SWAY_CONFIG.read_text(), re.S)
+        self.assertIsNotNone(block)
+        self.assertIn('bindsym --to-code Ctrl+grave ' + tcbox.DEAF_BINDING, block.group(1))
+        others = re.findall(r'bindsym (?:--to-code )?(\S+) nop\s*$', block.group(1), re.M)
+        self.assertEqual(sorted(others), ['Ctrl+n', 'Mod1+F4'], 'every other key goes to the Desk')
+        self.assertNotIn('exec', block.group(1))
+
     def test_the_mode_is_in_the_sway_config_without_other_bindings(self):
         text = SWAY_CONFIG.read_text()
         block = re.search(r'mode "%s" \{(.*?)\n\}' % tcbox.MODE, text, re.S)
@@ -173,10 +210,14 @@ class SwaySide(unittest.TestCase):
 class BoxWindow(base.FakeWindow):
     def __init__(self):
         super().__init__()
-        self.desk_front, self.boxed, self.can_box = True, [], True
+        self.desk_front, self.boxed, self.can_box, self.deafs = True, [], True, []
 
     def desk_in_front(self):
         return self.desk_front
+
+    def deaf(self, on):
+        self.deafs.append(on)
+        return True
 
     def box_front(self, keys_off_seconds):
         if not self.can_box:
@@ -197,7 +238,8 @@ class WebCtlBox(unittest.TestCase):
             {'desk_url': 'https://desk.example.com/', 'web': {'sites': sites}}))))
         owner, group = os.stat(self.tmp.name).st_uid, os.stat(self.tmp.name).st_gid
         self.system, self.window = base.FakeSystem(owner), BoxWindow()
-        self.enterContext(redirect_stdout(io.StringIO()))
+        self.out = io.StringIO()
+        self.enterContext(redirect_stdout(self.out))
         self.clock = Clock()
         self.ctl = base.ctl_mod.Ctl(self.system, self.window, session=str(root / 'session'),
                                     settings_path=str(settings_path), web_uid=owner, web_gid=group, clock=self.clock)
@@ -284,6 +326,49 @@ class WebCtlBox(unittest.TestCase):
         self.clock.now += 1
         self.ctl.tick()                                                 # still open: it comes forward
         self.assertEqual(self.window.front, 'desk')
+
+    def test_a_desk_that_does_not_answer_comes_forward_once_and_ctrl_backtick_brings_the_web_back(self):
+        self.ctl.show()
+        self.assertEqual(self.box({'open': True, 'kind': 'other', 'place': 'desk'}), {'raised': True})
+        self.assertEqual(self.window.front, 'desk')
+        self.assertEqual(self.window.boxed, [tcbox.LEAVE_KEYS_OFF_SECONDS])
+        self.assertEqual(self.window.deafs[-1], True, 'sway takes Ctrl+`')
+        self.assertTrue(self.ctl.web_back())
+        self.assertEqual(self.window.front, 'web')
+        self.assertEqual(self.window.deafs[-1], False)
+        for _ in range(4):                                              # never again from tick, also after STAYS
+            self.clock.now += tcbox.STAYS_SECONDS
+            self.ctl.tick()
+        self.box({'open': True, 'kind': 'other', 'place': 'desk'})      # told again (the helper reconnected)
+        self.assertEqual(self.window.front, 'web')
+        self.assertEqual(self.window.boxed, [tcbox.LEAVE_KEYS_OFF_SECONDS])
+        self.assertTrue(self.ctl.switch_to_desk())                      # the person goes to the Desk again
+        self.assertEqual((self.window.front, self.window.deafs[-1]), ('desk', True))
+        self.assertTrue(self.ctl.web_back())
+        self.assertEqual(self.box({'open': False}), {'back': False})
+        self.assertEqual(self.window.deafs[-1], False)
+        self.assertEqual(self.box({'open': True, 'kind': 'other'}), {'raised': True}, 'a new silent spell: once again')
+        self.assertIn('brought forward once already', self.out.getvalue())
+
+    def test_ctrl_backtick_by_sway_only_for_a_desk_that_does_not_answer(self):
+        self.ctl.show()
+        self.box({'open': True, 'kind': 'alert'})
+        self.assertFalse(self.ctl.web_back())
+        self.assertEqual(self.window.front, 'desk')
+        self.assertNotIn(True, self.window.deafs)
+        self.box({'open': False})
+        self.box({'open': True, 'kind': 'other'})                       # raised: the Desk in front
+        self.locked = True
+        self.assertFalse(self.ctl.web_back(), 'never over the lock')
+
+    def test_every_box_told_says_whether_the_browser_was_in_front(self):
+        self.box({'open': True, 'kind': 'alert', 'place': 'local'})
+        self.box({'open': False})
+        self.ctl.show()
+        self.box({'open': True, 'kind': 'confirm', 'place': 'embedded'})
+        out = self.out.getvalue()
+        self.assertIn('box: alert box told (local page); the Browser in front: no', out)
+        self.assertIn('box: confirm box told (embedded page); the Browser in front: yes', out)
 
     def test_leave_keeps_the_keys_off_longer(self):
         self.ctl.show()
@@ -662,7 +747,8 @@ const leave = (id) => { gone.add(id); const w = waiting.get(id); if (w) { waitin
     vm.runInNewContext(s, {show, live, deaf, leave});
     await flush();
   }
-  console.log(JSON.stringify({box: native.filter((m) => m.type === 'box'), asked, counts: out}));
+  console.log(JSON.stringify({box: native.filter((m) => m.type === 'box'), asked, counts: out,
+                              notes: native.filter((m) => m.type === 'box-note')}));
 })();
 """
 
@@ -707,6 +793,18 @@ class Net(unittest.TestCase):
         out = self.run_net(self.FRAMES, "['top','f1','f2','f3','f4','f5'].forEach(live)", 'at 0', "deaf('f5')",
                            'at 2000', 'at 20000', 'at 22000', 'at 24000', 'at 26000')
         self.assertEqual(out['counts'], [0, 0, 0, 0, 0, 1])
+
+    def test_with_two_silent_frames_closed_only_when_none_is_left(self):
+        out = self.run_net(self.FRAMES, "['top','f1','f2','f3','f4','f5'].forEach(live)", 'at 0', "deaf('f4')",
+                           "deaf('f5')", 'at 2000', 'at 4000', 'at 6000', 'at 8000', "live('f4')", 'at 10000',
+                           "live('f5')", 'at 12000')
+        self.assertEqual(out['counts'], [0, 0, 0, 0, 1, 1, 2], 'no "closed" while f5 is still silent')
+
+    def test_a_top_frame_without_our_scripts_is_said_once(self):
+        out = self.run_net(self.FRAMES, "['f1','f2','f3','f4','f5'].forEach(live)", "leave('top')", 'at 0', 'at 2000',
+                           'at 4000', 'at 6000', 'at 8000')
+        self.assertEqual(out['notes'], [{'type': 'box-note', 'note': 'no-script'}])
+        self.assertEqual(out['box'], [])
 
     def test_a_frame_that_went_is_no_box(self):
         out = self.run_net(self.FRAMES, "['top','f1','f2','f3','f4','f5'].forEach(live)", 'at 0', "deaf('top')",

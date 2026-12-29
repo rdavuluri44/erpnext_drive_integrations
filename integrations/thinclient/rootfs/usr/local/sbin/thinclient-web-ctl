@@ -493,6 +493,7 @@ class Ctl:
         self.keys = DeskKeys()
         self.window.on_ctrl_up = self.ctrl_up
         self.window.on_word = self.desk_word     # 28 December 2026: Alt+Space, Alt+Home in a Web window
+        self.window.on_web_back = self.web_back  # 29 December 2026: Ctrl+` over a Desk that does not answer (tcbox.py)
         self.window.on_typed = self.desk_typed   # 28 December 2026: the letters typed after Alt+Space there
         self.desk_origin = desk_origin
         self.blocked = tcblocked.Reporter(threading.Lock())    # P374: what a site's page needed and was refused
@@ -896,6 +897,7 @@ class Ctl:
             self.window.show_desk()
             self.switched += 1
             self.box_raised = False             # the person went to the Desk: the Web window stays hidden after a box
+            self._deaf_sync()
         self.keys.tell('app-next')          # 28 December 2026: the Desk hears the press at once (after the hiding)
         log('switch: Ctrl+` in the Web window: the Desk is in front')
         return True
@@ -922,6 +924,7 @@ class Ctl:
                 # a box open in the Desk (tcbox.py): its page stands still, so the Web window is hidden for either word
                 self.window.show_desk()
                 self.box_raised = False
+                self._deaf_sync()
         self.keys.tell(word)
         log(f'keys: {word} in the Web window: told to the Desk')
         return True
@@ -1022,6 +1025,8 @@ class Ctl:
             now = self.clock()
             if self.box_open and not self.box_raised:
                 self._box_raise()       # 28 December 2026 (tcbox.py): after the unlock, the question or the quiet time
+            if self.box_open:
+                self._deaf_sync()       # 29 December 2026: Ctrl+` taken by sway again after the unlock or Guest
             if not self.web_on_screen():
                 self.window.over_end('no web window', refocus=False)
             if self.browser and not self.system.unit_active():
@@ -1086,16 +1091,24 @@ class Ctl:
             kind = tcbox.kind_of(kind)
             with self.lock:
                 was = self.box_open
+                front = self.web_on_screen()
+                if not was or was['kind'] != kind:
+                    # 29 December 2026: every box told, with where the person is (the Browser in front or not)
+                    log(f"box: {kind} box told ({tcbox.PLACES[tcbox.place_of(place)]}); the Browser in front: "
+                        f"{'yes' if front else 'no'}")
                 self.box_open = {'kind': kind, 'place': tcbox.place_of(place),
                                  'since': was['since'] if was else self.clock(),
-                                 'support': support is True, 'why': was['why'] if was else None}
-                if self.web_on_screen():
+                                 'support': support is True, 'why': was['why'] if was else None,
+                                 'once': bool(was and was.get('once'))}
+                if front:
                     self.box_raised = False     # the Web window is in front again: an earlier raise is over
                 raised = self._box_raise()
+                self._deaf_sync()
             return {'raised': raised}
         if open_ is False:
             with self.lock:
                 raised, self.box_open, self.box_raised = self.box_raised, None, False
+                self._deaf_sync()
                 back = raised and self.browser and not self.web_on_screen() and not self.mark_locked() and \
                     self.window.desk_in_front()
             if back:
@@ -1115,6 +1128,10 @@ class Ctl:
             return False
         if box['support'] or self.mark_locked() or not self.window.desk_in_front():
             why = 'it waits in the Desk (lock, Guest or support)'
+        elif box['kind'] == 'other' and box['once']:
+            # 29 December 2026: a Desk that does not answer comes forward once for each time it stops answering, never
+            # again from tick (Ctrl+` brings the Browser back; a Desk that hangs must not take it away for good)
+            why = 'the Desk does not answer: brought forward once already'
         elif not self.box_raises.may_raise() and self.clock() - box['since'] < tcbox.STAYS_SECONDS:
             why = 'noted only (boxes one after another)'
         elif not self.window.box_front(tcbox.keys_off_seconds(box['kind'])):
@@ -1122,6 +1139,7 @@ class Ctl:
         else:
             self.box_raises.raised()
             self.box_raised, box['why'] = True, None
+            box['once'] = box['kind'] == 'other'
             log(f"box: {box['kind']} box in the Desk ({tcbox.PLACES[box['place']]}): the Desk is in front")
             return True
         if box['why'] != why:
@@ -1129,6 +1147,33 @@ class Ctl:
             log(f"box: {box['kind']} box in the Desk ({tcbox.PLACES[box['place']]}) while the Web window is in front: "
                 f"{why}")
         return False
+
+    def _deaf_sync(self):
+        """29 December 2026 (tcbox.py): sway takes Ctrl+` (tcbox.DEAF_MODE) while a Desk that does not answer is in
+        front and the Browser is open, so the way back never runs through the Desk's page (self.lock held)."""
+        box = self.box_open
+        on = bool(box and box['kind'] == 'other' and self.browser and not self.web_on_screen()
+                  and not self.mark_locked() and self.window.desk_in_front())
+        deaf = getattr(self.window, 'deaf', None)
+        if deaf:
+            deaf(on)
+
+    def web_back(self):
+        """Ctrl+` taken by sway over a Desk that does not answer: the Web window is back in front."""
+        with self.lock:
+            box = self.box_open
+            if not (box and box['kind'] == 'other' and self.browser and not self.web_on_screen()
+                    and not self.mark_locked()):
+                self._deaf_sync()
+                return False
+            try:
+                self.window.show_web()
+            except tcwindow.NotAvailable:
+                return False
+            self.box_raised = False
+            self._deaf_sync()
+        log('switch: Ctrl+` while the Desk does not answer: the Web window is back in front')
+        return True
 
     def over_outside(self):
         """A click or touch on the layer, outside the popup: the popup ends (its window closes; the Desk cancels)."""

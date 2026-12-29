@@ -532,6 +532,10 @@ def main():
             desk_over(msg)
         elif isinstance(msg, dict) and msg.get('type') == 'box':      # 28 December 2026 (tcbox.py): a box in the Desk
             box_tell(msg)
+        elif isinstance(msg, dict) and msg.get('type') == 'box-note' and msg.get('note') == 'no-script':
+            # 29 December 2026 (tcbox.py, the net): the Desk's top frame answered none of our questions; one line, no address
+            sys.stderr.write("thinclient-consent-host: box: no script in the Desk's page\n")
+            sys.stderr.flush()
         elif isinstance(msg, dict) and msg.get('type') == 'lock':      # P198: Lock in the person's menu
             write_native(out, lock_answer(), lock)
         elif isinstance(msg, dict) and msg.get('type') == 'switch-off':   # P198: Switch off in the person's menu

@@ -80,6 +80,8 @@ chrome.runtime.onConnect.addListener((line) => {
 // off; the Browser back afterwards). When it answers again, or its page has gone, "closed" goes (unless a marked box is
 // still open). Every page that stands still counts, a box or a page busy for that long: either way the Desk comes
 // forward. A frame that never answered (a page alive.js does not reach, or one busy from its start) is not counted.
+// With two silent frames, "closed" goes only when none is left. A top frame that refuses the question three times in a
+// row (none of our scripts in that page) is said once in the log.
 // After a round that came late (this worker or the computer stood still), the silence is counted from then on.
 // Whether the page is hidden does not matter. Silent while box-main.js has marked a box (that one is told already).
 // This is the one heartbeat: the fault reports' "hung" (after 15 s, the top frame and the editor, no box, no print)
@@ -89,13 +91,23 @@ const NET_DEAF = 6000;
 const netDocs = new Map();   // documentId -> {tabId, place, answered, since: when the question still out was sent}
 let netTold = null;          // {id, mark} of the silent document told
 let netLast = null;          // when the last round ran
+const netRefused = new Map();   // tabId -> refusals in a row of its top frame (no alive.js there: a page without our
+                                // scripts), told once as one log line at NET_REFUSED
+const NET_REFUSED = 3;
 function netAsk(id, doc) {
   doc.since = performance.now();
   chrome.tabs.sendMessage(doc.tabId, {type: 'tc-alive'}, {documentId: id}).then(() => {
+    if (doc.top) netRefused.set(doc.tabId, 0);
     if (netDocs.get(id) !== doc) return;
     doc.answered = true;
     doc.since = null;
-  }, () => { netDocs.delete(id); });   // a no is an answer too: that document has gone
+  }, () => {   // a no is an answer too: that document has gone, or has none of our scripts
+    netDocs.delete(id);
+    if (!doc.top) return;
+    const n = (netRefused.get(doc.tabId) || 0) + 1;
+    netRefused.set(doc.tabId, n);
+    if (n === NET_REFUSED && port) port.postMessage({type: 'box-note', note: 'no-script'});
+  });
 }
 async function netRound() {
   let tabs = [];
@@ -109,7 +121,8 @@ async function netRound() {
       seen.add(f.documentId);
       let doc = netDocs.get(f.documentId);
       if (!doc) {
-        doc = {tabId: tab.id, place: boxPlace({frameId: f.frameId, url: f.url, tab}), answered: false, since: null};
+        doc = {tabId: tab.id, top: f.frameId === 0, place: boxPlace({frameId: f.frameId, url: f.url, tab}),
+               answered: false, since: null};
         netDocs.set(f.documentId, doc);
       }
     }
@@ -125,8 +138,12 @@ async function netRound() {
     if (doc.answered && doc.since !== null && now - doc.since >= NET_DEAF) { silent = {id, doc}; break; }
   }
   if (netTold && !(netDocs.has(netTold.id) && netDocs.get(netTold.id).since !== null)) {
-    netTold = null;                                     // it answers again, or its page has gone
-    if (!boxFrames.size) boxTell(false);
+    if (silent) {
+      netTold = {id: silent.id, mark: netTold.mark};    // another frame is still silent: the same spell goes on
+    } else {
+      netTold = null;                                   // it answers again, or its page has gone
+      if (!boxFrames.size) boxTell(false);
+    }
   }
   if (silent && !netTold) {
     netTold = {id: silent.id, mark: {kind: 'other', place: silent.doc.place}};

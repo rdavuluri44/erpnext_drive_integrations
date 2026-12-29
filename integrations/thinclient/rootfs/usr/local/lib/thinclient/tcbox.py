@@ -50,6 +50,8 @@ RAISES_WINDOW_SECONDS = 60
 QUIET_SECONDS = 300
 STAYS_SECONDS = 5               # the web-ctl tick (every 5 s) brings it forward
 MODE = 'thinclient-box'         # sway's mode without the keys that answer a box (sway config)
+DEAF_MODE = 'thinclient-deaf'   # sway's mode while a Desk that does not answer is in front: Ctrl+` brings the Browser
+DEAF_BINDING = 'nop thinclient-web-back'   # the binding's command there, as sway reports it (the watch)
 
 
 PLACES = {'desk': 'Desk', 'local': 'local page', 'embedded': 'embedded page'}

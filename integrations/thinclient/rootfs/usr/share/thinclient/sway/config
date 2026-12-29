@@ -199,5 +199,15 @@ mode "thinclient-box" {
   bindsym --to-code Ctrl+n nop
 }
 
+# 29 December 2026 (tcbox.py): while a page of the Desk's window does not answer and the Desk is in front (the net:
+# no answer for about 6 seconds), thinclient-web-ctl puts sway in the mode "thinclient-deaf": Ctrl+` is taken here
+# and brings the Browser back (thinclient-web-ctl hears the binding over sway's IPC), since the Desk's page cannot
+# do it. Every other key goes to the Desk as in the default mode. Never used while the screen is locked.
+mode "thinclient-deaf" {
+  bindsym --to-code Ctrl+grave nop thinclient-web-back
+  bindsym --to-code Mod1+F4 nop
+  bindsym --to-code Ctrl+n nop
+}
+
 # The kiosk browser, as before. When it ends, sway ends, and thinclient-kiosk.service starts both again.
 exec sh -c '/usr/local/bin/thinclient-browser; swaymsg exit'

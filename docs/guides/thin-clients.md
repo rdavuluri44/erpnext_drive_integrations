@@ -1638,7 +1638,8 @@ while the Web window is in front:
 | A page opens box after box | After 3 raises within a minute, boxes are only noted for 5 minutes; then an open box comes forward again. Meanwhile the Web window stays in front and works. |
 | Any box open in the Desk while the Web window is in front | Ctrl+\` and Alt+Space always hide the Web window and show the Desk with its box (also when the Desk does its popups over the Web window): the Desk's own page stands still while a box is open, so it could not do it itself. The Web window then stays hidden after the box is answered (the person went to the Desk). |
 | The Desk is already in front | Nothing moves (the box is already in sight). |
-| A page of the Desk's window does not answer for about 6 seconds while the Web window is in front (a box the marks missed, or a page only busy that long: a long save, a heavy document opening) | The Desk comes forward as for a box (the same rules: not over the lock, Guest or a support question; the keys off for about 2.5 seconds). When the page answers again, the Web window comes back. Once for each time it stops answering. |
+| A page of the Desk's window does not answer for about 6 seconds while the Web window is in front (a box the marks missed, or a page only busy that long: a long save, a heavy document opening) | The Desk comes forward as for a box (the same rules: not over the lock, Guest or a support question; the keys off for about 2.5 seconds), once for each time it stops answering, never again while it stays silent. When the page answers again, the Web window comes back. |
+| The Desk does not answer and is in front, the Web window open | Ctrl+\` brings the Web window back (sway takes the key, since the Desk's page cannot). Going to the Desk again (Ctrl+\` in the Web window) does not bring it forward a second time. |
 
 **Logic.**
 - Agreed on 28 December 2026 between the thin-client and Windows-client windows, as the conditions for the repair: no key
@@ -1673,6 +1674,9 @@ while the Web window is in front:
   while the Web window is in front comes forward too (in the table above). A box the marks see still comes forward
   at once. Agreed by the review of 29 December 2026; the wrapper of `document.open()` was considered and dropped
   (`document.write()` goes past it).
+- A Desk that really hangs must not take the Web window away for good (review of 29 December 2026): it comes forward
+  once for each silent spell, never again from the rounds of `tick`, and the way back does not run through its page:
+  sway takes Ctrl+\` while it is in front.
 
 **Code.**
 - `consent-extension/box-main.js` (the page's own world, every frame, before the page's scripts) wraps `alert`,
@@ -1717,7 +1721,16 @@ while the Web window is in front:
   `{open: false}` when it answers again or its page went (not while a marked box is still open). A round that came more
   than three rounds late (the worker or the computer stood still) counts the silence from then on. A kind
   thinclient-web-ctl does not know is `other` (`tcbox.kind_of`); its keys stay off for `LEAVE_KEYS_OFF_SECONDS`, as
-  for "Leave site?". This round is the one heartbeat: the fault reports' `hung` joins it.
+  for "Leave site?". This round is the one heartbeat: the fault reports' `hung` joins it. With two silent frames,
+  "closed" goes only when none is left; a top frame that refuses the question three times in a row is said once
+  (`box-note`, the helper's line "box: no script in the Desk's page").
+- `thinclient-web-ctl`: every box told is logged with whether the Browser was in front ("box: alert box told (Desk);
+  the Browser in front: no"). A box of kind `other` is raised once (`once` in its record; "brought forward once
+  already" afterwards). `_deaf_sync` puts sway in the mode `thinclient-deaf` (`tcbox.DEAF_MODE`; sway config: only
+  Ctrl+\` bound, as `nop thinclient-web-back`, plus Alt+F4 and Ctrl+N as everywhere) while such a Desk is in front and
+  the Web window is open, and back to the default mode otherwise; `tcwindow.Sway.deaf` sends only a change, and only
+  notes it while a box's keys are off (the timer sets it). The window watch subscribes to sway's `binding` events too
+  and calls `web_back`, which shows the Web window.
 - Tests: `tests/test_thinclient_box.py`.
 
 **Not covered.** A box from a sandboxed frame without `allow-modals` is not shown by Chromium; the Desk comes forward

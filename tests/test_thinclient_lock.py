@@ -772,9 +772,14 @@ class SwayConfigTest(unittest.TestCase):
                   ('Return', 'KP_Enter', 'space', 'Escape', 'Tab', 'Shift+Tab', 'Shift+Return', 'Ctrl+Return',
                    'Mod1+Return', 'Shift+space', 'Ctrl+space')] + ['bindsym --to-code Mod1+F4 nop',
                                                                   'bindsym --to-code Ctrl+n nop']
-        self.assertEqual(binds, ['bindsym --to-code Mod1+F4 nop', 'bindsym --to-code Ctrl+n nop'] + closing + boxing)
+        # 29 December 2026 (tcbox.py): the deaf mode takes Ctrl+` as a nop that thinclient-web-ctl hears
+        deaf = ['bindsym --to-code Ctrl+grave nop thinclient-web-back', 'bindsym --to-code Mod1+F4 nop',
+                'bindsym --to-code Ctrl+n nop']
+        self.assertEqual(binds, ['bindsym --to-code Mod1+F4 nop', 'bindsym --to-code Ctrl+n nop'] + closing + boxing
+                         + deaf)
         self.assertNotIn('thinclient-lock now', '\n'.join(lines))
-        self.assertTrue(all(line.endswith(' nop') for line in binds), 'no key binding acts')
+        self.assertTrue(all(line.split()[-1] == 'nop' or line.endswith(' nop thinclient-web-back') for line in binds),
+                        'no key binding acts')
         start = lines.index('mode "thinclient-lock" {')
         self.assertEqual(lines[start + 1:start + 2 + len(closing)], closing + ['}'])
         self.assertTrue(all(line.endswith(' nop') for line in lines[start + 1:start + 1 + len(closing)]))

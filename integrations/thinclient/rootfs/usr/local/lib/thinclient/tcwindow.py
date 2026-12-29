@@ -69,6 +69,7 @@ PERSONAL_USER = 'tcpersonal'
 SCRATCH = '__i3_scratch'    # sway's scratchpad, where a hidden Web window waits
 IPC_MAGIC = b'i3-ipc'
 RUN_COMMAND, GET_WORKSPACES, SUBSCRIBE, GET_OUTPUTS, GET_TREE = 0, 1, 2, 3, 4
+BINDING_EVENT = 0x80000005     # i3 IPC: a key binding ran (sway reports "nop" ones too)
 BOX_KEYS_TRIES, BOX_KEYS_RETRY_SECONDS = 4, 0.5     # 28 December 2026 (tcbox.py): ending the box's key mode
 # The Desk bar's height in the screen's pixels (CSS pixels times the page's devicePixelRatio), as the Desk reports it
 # with "Web". Until it does: the Desk bar's 44 CSS pixels at the default display_scale 1.0. A report outside the range
@@ -215,6 +216,7 @@ class Compositor:
     on_ctrl_up = None   # 28 December 2026: Ctrl let go in a Web window after Ctrl+` (thinclient-web-ctl tells the Desk)
     on_word = None      # 28 December 2026: Alt+Space or Alt+Home in a Web window, as its word (told to the Desk)
     on_typed = None     # 28 December 2026: the letters typed after Alt+Space there (to the Desk's command box)
+    on_web_back = None  # 29 December 2026: Ctrl+` while a Desk that does not answer is in front (tcbox.DEAF_MODE)
 
     def activate(self, site):
         return False
@@ -255,6 +257,10 @@ class Compositor:
 
     def box_front(self, keys_off_seconds):
         """28 December 2026 (tcbox.py): the Desk to the front for a message box. False: nothing to move."""
+        return False
+
+    def deaf(self, on):
+        """29 December 2026 (tcbox.py): sway's way back to the Browser while the Desk does not answer. Nothing here."""
         return False
 
 
@@ -382,6 +388,9 @@ class Sway(Compositor):
         # runs a call a moment later, off the event loop (tests run it at once)
         self.later = lambda seconds, call: threading.Timer(seconds, call).start()
         self.box_serial = 0             # 28 December 2026 (tcbox.py): the latest box's key timer
+        self.box_keys_off = False       # its keys are off now (sway in tcbox.MODE)
+        self.box_then = 'default'       # 29 December 2026: the mode after it (tcbox.DEAF_MODE while the Desk is deaf)
+        self.on_web_back = None         # Ctrl+` in that mode (thinclient-web-ctl shows the Web window)
         # P257: the tab strip and the site each Web window belongs to. Until a strip window is there, every Web window
         # is placed as one (P231's behaviour).
         self.lock = threading.RLock()
@@ -849,9 +858,11 @@ class Sway(Compositor):
         with self.lock:
             self.box_serial = self.box_serial + 1
             serial = self.box_serial
+            self.box_keys_off = True
         try:
             self._box_mode(tcbox.MODE)
         except (IpcError, OSError):
+            self.box_keys_off = False
             return False
         self.later(keys_off_seconds, lambda: self._box_keys_on(serial))
         self.show_desk()
@@ -871,7 +882,8 @@ class Sway(Compositor):
         if serial != self.box_serial:
             return                      # a newer box: its own timer ends the mode
         try:
-            self._box_mode('default')
+            self._box_mode(self.box_then)
+            self.box_keys_off = False
         except (IpcError, OSError):
             if tries > 1:               # sway did not answer: again shortly (no sway at all: the kiosk is starting)
                 self.later(BOX_KEYS_RETRY_SECONDS, lambda: self._box_keys_on(serial, tries - 1))
@@ -881,10 +893,32 @@ class Sway(Compositor):
         (command() leaves "mode" out then)."""
         with self.lock:
             self.box_serial = self.box_serial + 1     # a timer still waiting changes nothing more
+            self.box_keys_off = False
+            self.box_then = 'default'
         try:
             self._box_mode('default')
         except (IpcError, OSError):
             pass
+
+    def deaf(self, on):
+        """29 December 2026 (tcbox.py): while a Desk that does not answer is in front, sway takes Ctrl+` (its mode
+        tcbox.DEAF_MODE, in which only that key is bound; the watch hears it and calls on_web_back), so the way back to
+        the Browser never runs through the Desk's page. Off: the default mode. While the keys are off for a box, the mode
+        is only noted (the timer sets it); only a change is sent; never while locked (command() leaves "mode" out)."""
+        mode = tcbox.DEAF_MODE if on else 'default'
+        with self.lock:
+            if self.box_then == mode:
+                return False
+            self.box_then = mode
+            if self.box_keys_off:
+                return True
+        try:
+            self._box_mode(mode)
+        except (IpcError, OSError):
+            with self.lock:
+                self.box_then = 'default' if on else self.box_then
+            return False
+        return True
 
     def show_web(self, top=None):
         top = clamp_top(top)
@@ -1232,7 +1266,7 @@ class Sway(Compositor):
             ipc = None
             try:
                 ipc = self.connect()
-                if not ipc.request(SUBSCRIBE, json.dumps(['window'])).get('success'):
+                if not ipc.request(SUBSCRIBE, json.dumps(['window', 'binding'])).get('success'):
                     raise IpcError('sway refused the subscription')
                 self.box_keys_reset()           # 28 December 2026 (tcbox.py)
                 self.sweep(web_uid, kiosk_uid)
@@ -1242,6 +1276,14 @@ class Sway(Compositor):
                         continue
                     kind, event = ipc.receive()
                     if not kind & 0x80000000 or not isinstance(event, dict):
+                        continue
+                    if kind == BINDING_EVENT:
+                        bound = event.get('binding') or {}
+                        if bound.get('command') == tcbox.DEAF_BINDING and self.on_web_back:
+                            try:
+                                self.on_web_back()      # 29 December 2026: Ctrl+` over a Desk that does not answer
+                            except Exception:           # noqa: BLE001 - the watch must go on
+                                self.log('switch: the Web window could not be shown for Ctrl+`')
                         continue
                     con = event.get('container') or {}
                     change = event.get('change')

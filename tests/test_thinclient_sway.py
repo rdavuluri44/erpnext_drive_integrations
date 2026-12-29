@@ -67,8 +67,10 @@ class Config(unittest.TestCase):
         # P198, 25 December 2026: Alt+F4 and Ctrl+N bound to do nothing (Win+L's lock binding of 22 December 2026 is
         # gone), and the session lock's mode, whose bindings do nothing (tests/test_thinclient_lock.py). Nothing else.
         # 28 December 2026 (tcbox.py): and the mode "thinclient-box", whose bindings do nothing (tests/test_thinclient_box.py)
+        # 29 December 2026 (tcbox.py): and the mode "thinclient-deaf", in which only Ctrl+` is taken (a nop that
+        # thinclient-web-ctl hears over the IPC; tests/test_thinclient_box.py)
         lock = ('bindsym --to-code Mod1+F4 nop', 'bindsym --to-code Ctrl+n nop', 'mode "thinclient-lock" {',
-                'mode "thinclient-box" {')
+                'mode "thinclient-box" {', 'mode "thinclient-deaf" {')
         for line in config_lines(top_level=True):
             word = line.split()[0]
             if line in lock:
@@ -389,7 +391,7 @@ class Window(unittest.TestCase):
                             {'change': 'fullscreen_mode', 'container': {'id': 5, 'pid': DESK_PID, 'fullscreen_mode': 1}},
                             {'change': 'fullscreen_mode', 'container': {'id': 5, 'pid': DESK_PID, 'fullscreen_mode': 0}}]
         self.sway.watch(WEB_UID, KIOSK_UID, self.fake.stop, retry_seconds=0)
-        self.assertEqual(self.fake.sent[0], (tcwindow.SUBSCRIBE, '["window"]'))
+        self.assertEqual(self.fake.sent[0], (tcwindow.SUBSCRIBE, '["window", "binding"]'))
         commands = self.fake.commands()
         # 28 December 2026 (tcbox.py): first the box's key block is ended (a restart within its second)
         self.assertEqual(commands.pop(0), 'mode default')
