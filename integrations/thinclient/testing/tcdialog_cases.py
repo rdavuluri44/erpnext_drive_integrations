@@ -1075,6 +1075,9 @@ class Run:
         reach while locked and back after the unlock; then a click on End ends Personal."""
         width = max(o['rect']['x'] + o['rect']['width'] for o in outs)
         height = max(o['rect']['y'] + o['rect']['height'] for o in outs)
+        # the lock ends every End program (thinclient-lock end_away); the image's sway loop starts its own again, this
+        # case's End (asking the stand-in) is started again here, after the stand-in unlock
+        self.pc('endreal', timeout=120)
         back = self.end_where(outs, 'unlocked')
         self.check(back, 'after the unlock End did not come back')
         if not back:
@@ -1090,6 +1093,7 @@ class Run:
             self.need(self.wait_lock(), f'{label}: the lock window did not come')
             self.end_hidden(outs, back, label)
             self.note(f'{label}: ' + json.dumps(self.pc('unlockstub', 'personal', timeout=240))[:300])
+            self.pc('endreal', timeout=120)
             again = self.end_where(outs, f'{label}-back')
             self.check(again, f'{label}: after the unlock End did not come back')
             back = again or back
