@@ -277,9 +277,11 @@ def month_of(text):
     return d.year, d.month, d.day
 
 
-KEYS = '''([x,y])=>{const e=Asc.editor,d=document,at=d.activeElement,name=n=>n?n.tagName+'#'+n.id+'.'+String(n.className).slice(0,50):null,o=d.querySelector('#ws-canvas-outer').getBoundingClientRect();
-    return {focus: name(at), page: d.hasFocus(), under: name(d.elementFromPoint(o.x+x,o.y+y)), editing: e.asc_getCellEditMode(), cell: (d.querySelector('#ce-cell-name')||{}).value,
-        line: (d.querySelector('#ce-cell-content')||{}).value, windows: [...d.querySelectorAll('.asc-window, .modals-mask')].filter(n=>n.offsetWidth>0).map(name), can: e.canEdit?e.canEdit():null}}'''
+KEYS = '''([x,y])=>{const e=Asc.editor,d=document,at=d.activeElement,name=n=>n?n.tagName+'#'+n.id+'.'+String(n.className).slice(0,50):null,o=d.querySelector('#ws-canvas-outer').getBoundingClientRect(),
+    soft=f=>{try{return f()}catch(x){return 'error '+x.message}},seen=q=>[...d.querySelectorAll(q)].filter(n=>n.offsetWidth>0).map(name);
+    return {focus: name(at), outside: soft(()=>name(parent.document.activeElement)), page: d.hasFocus(), under: name(d.elementFromPoint(o.x+x,o.y+y)), editing: e.asc_getCellEditMode(),
+        cell: (d.querySelector('#ce-cell-name')||{}).value, line: (d.querySelector('#ce-cell-content')||{}).value, windows: seen('.asc-window, .modals-mask'), menus: seen('.dropdown-menu, .open > .dropdown-menu'),
+        sheet: soft(()=>e.asc_isWorksheetLockedOrDeleted(e.asc_getActiveWorksheetIndex())), book: soft(()=>e.asc_isWorkbookLocked()), can: soft(()=>e.canEdit())}}'''
 
 
 def undo_button(v):
@@ -396,21 +398,24 @@ def act(v, step):
             v.page.mouse.up()
     elif kind == 'type':
         v.go(a[1])
+        lost = []
         for turn in (1, 2):                                                 # a person whose text does not appear clicks and types again
             v.page.wait_for_timeout(300)
             at, sheet = js('()=>{const c=Asc.editor.asc_getActiveCellCoord();return [c.asc_getX(),c.asc_getY(),c.asc_getWidth(),c.asc_getHeight()]}'), v.frame.locator('#ws-canvas-outer').bounding_box()
             spot = [at[0] + at[2] / 2, at[1] + at[3] / 2]
-            before = js(KEYS, spot)
+            told = ['before the click ' + str(js(KEYS, spot))]
             v.page.mouse.click(sheet['x'] + spot[0], sheet['y'] + spot[1])
             v.page.wait_for_timeout(200)
-            clicked = js(KEYS, spot)
+            told.append('after the click  ' + str(js(KEYS, spot)))
             v.page.keyboard.type(a[2])
-            during = js(KEYS, spot)
+            told.append('after typing     ' + str(js(KEYS, spot)))
             v.page.keyboard.press('Enter')
             v.rest(1)
             if a[2] in marks(v.read()):
                 break
-            print(f'  KEYS LOST {v.who}, turn {turn}, {a[0]} {a[1]} {a[2]}:\n    before the click {before}\n    after it         {clicked}\n    after typing     {during}\n    after Enter      {js(KEYS, spot)}', flush=True)
+            lost += [f'turn {turn}, {v.who} at {a[0]} {a[1]}', *told, 'after Enter      ' + str(js(KEYS, spot)), f'script errors    {v.errors[-3:]}, told {js("()=>ST.told")}']
+        if lost:
+            raise Failure('typed text did not arrive', '\n'.join([*lost, 'a second click and typing ' + ('WORKS' if turn == 2 and a[2] in marks(v.read()) else 'does not work either')]))
         return {'typed': a[2]}
     else:
         raise ValueError(kind)
@@ -965,6 +970,13 @@ def main(which, *more):
             failure, made, room = play(browser, spec)
             failed += bool(failure)
             print('PLAYED', json.dumps(spec), dict(room.done) if room else '', dict(room.refused) if room else '')
+            if failure and spec.get('shorten'):                             # minutes to look for the fewest steps that fail the same way
+                print('BEFORE SHORTENING', made, failure.kind, flush=True)
+                best = shorter(browser, {**spec, 'steps': spec['steps'][:made]}, failure.kind, time.time() + 60 * spec['shorten'])
+                print('SHORTEST', best and len(best), json.dumps({**spec, 'steps': best}), flush=True)
+                if best:
+                    failure, made, room = play(browser, {**spec, 'steps': best})
+                    failure = failure or Failure('the shortest list passed this time')
             print('RESULT play', f'step {made}: {failure.kind}\n      ' + failure.more.replace('\n', '\n      ') if failure else 'all right', flush=True)
         return 1 if failed else 0
 
