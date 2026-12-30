@@ -576,8 +576,9 @@ def ctl():
                 continue
             with open(CTL_LOG, 'a') as f:
                 f.write(f'{time.monotonic():.3f} {verb}\n')
-            try:
-                stall = float(open(CTL_STALL).read().strip() or 0)
+            try:                        # "SECONDS" (every verb) or "SECONDS VERB" (that verb only)
+                words = open(CTL_STALL).read().split()
+                stall = float(words[0]) if words and (len(words) < 2 or words[1] == verb) else 0
             except (OSError, ValueError):
                 stall = 0
             if stall > 0:

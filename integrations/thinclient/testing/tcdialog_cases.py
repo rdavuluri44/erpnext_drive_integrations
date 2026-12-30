@@ -1132,6 +1132,61 @@ class Run:
         self.pc('presence', '{}')
         self.note(json.dumps(self.pc('unlockstub', 'desk', timeout=240)))
 
+    def give_back_covered(self, name, label):
+        """The screen `name` taken away and given back (sway's output disable / enable, the stand-in for a cable);
+        3 s later every screen must show the lock's own workspace. The screens, for notes."""
+        self.sh(f'SWAYSOCK=/run/thinclient-sway/ipc.sock swaymsg output {name} disable')
+        time.sleep(1)
+        self.sh(f'SWAYSOCK=/run/thinclient-sway/ipc.sock swaymsg output {name} enable')
+        time.sleep(3)
+        sc = self.screens()
+        shown = [(x['name'], x['shows']) for x in sc['outputs'] if x['active']]
+        self.note(f'{label}: {name} given back; 3 s later: ' + self.where(sc))
+        self.need(name in [n for n, _w in shown], f'sway did not give {name} back ({shown})')
+        self.check(all(str(w).startswith('thinclient-lock') for _n, w in shown), f'{label}: not covered: {shown}')
+        for x in (x for x in sc['outputs'] if x['active']):
+            self.note(f"{x['name']}: " + str(self.p.shot(f"case-{label}-{x['name']}", head_of(x['name']))))
+        return sc
+
+    def case_lock_end_stall(self, restart=False):
+        """lock-2-endstall: locked, then the session's idle end while the stand-in profile service hangs on "end" (30
+        s): a screen given back meanwhile must be covered; then the kiosk starts again. lock-2-restart: the same, but
+        the lock service restarted while locked (it then ends the session). The stand-in for a cable as above."""
+        label = 'lock-2-restart' if restart else 'lock-2-endstall'
+        sc = self.screens()
+        outs = sorted([o for o in sc['outputs'] if o['active']], key=lambda o: (o['rect']['x'], o['rect']['y']))
+        self.need(len(outs) >= 2, 'not two screens')
+        self.desk_home()
+        desk_on = [o for o in outs if o['shows'] == 'desk']
+        self.need(desk_on, 'the Desk not shown')
+        other = [o for o in outs if o['name'] != desk_on[0]['name']][0]
+        sc = self.lock_idle_after_click(outs, other)
+        self.note('locked: ' + self.where(sc))
+        self.sh('echo 30 end > /run/tc-test/ctl-stall')
+        if restart:
+            self.sh('systemctl restart thinclient-lock')
+        else:
+            self.pc('presence', json.dumps({'signed_in': True, 'idle_seconds': 99999}))
+        time.sleep(5)                       # the end has begun and waits for the profile service's "end"
+        calls = self.sh('tail -n 2 /run/tc-test/ctl.log 2>/dev/null').strip().splitlines()
+        jl = self.sh('journalctl -b -u thinclient-lock --no-pager -o cat | tail -n 3 || true')
+        self.note(f'the end waits; the stand-in service last got: {calls}; the lock: {json.dumps(jl[-260:])}')
+        self.need(any('end' in c.split()[-1:] for c in calls), 'the end did not reach the profile service')
+        self.give_back_covered(other['name'], label)
+        self.sh('rm -f /run/tc-test/ctl-stall')
+        for _ in range(40):                 # the end goes on: the kiosk starts again
+            time.sleep(1)
+            try:
+                sc = self.screens()
+            except NotRun:
+                continue
+            if not [x for x in sc['outputs'] if x['active'] and str(x['shows']).startswith('thinclient-lock')]:
+                break
+        self.note('after the end: ' + self.where(sc))
+        self.check(not [x for x in sc['outputs'] if x['active'] and x['shows'] == 'personal'],
+                   f'Personal shown after the end ({self.where(sc)})')
+        self.pc('presence', '{}')
+
     def bar_mode(self):
         got = self.sh("SWAYSOCK=/run/thinclient-sway/ipc.sock swaymsg -t get_bar_config personal -r | "
                       "python3 -c 'import json,sys; print(json.load(sys.stdin).get(\"mode\"))'").strip()
@@ -1430,18 +1485,22 @@ CASES = {'top-row': lambda r: r.case_top_row(), 'scales-1.25': lambda r: r.case_
          'lock-2': lambda r: r.case_lock_two('idle'), 'lock-2-personal': lambda r: r.case_lock_two('personal'),
          'lock-2-end': lambda r: r.case_lock_two('end'), 'lock-2-plug': lambda r: r.case_lock_plug(),
          'lock-2-flash': lambda r: r.case_lock_flash(), 'lock-2-bar': lambda r: r.case_lock_bar(),
-         'lock-2-stall': lambda r: r.case_lock_stall()}
+         'lock-2-stall': lambda r: r.case_lock_stall(),
+         'lock-2-endstall': lambda r: r.case_lock_end_stall(),
+         'lock-2-restart': lambda r: r.case_lock_end_stall(restart=True)}
 DOCS = {'top-row': Run.case_top_row, 'scales-1.25': Run.case_scales, 'scales-1.5': Run.case_scales,
         'small': Run.case_small, 'zoomed': Run.case_zoomed, 'both': Run.case_both, '1': Run.case_open_file,
         '2-save': Run.case_save, '2-print': Run.case_print, '3': Run.case_clicks_behind, '5': Run.case_reopen,
         '7': Run.case_two_sites, '8': Run.case_lock, '9': Run.case_restart, '10': Run.case_sizes, '12': Run.case_ordinary,
         'lock-2': Run.case_lock_two, 'lock-2-personal': Run.case_lock_two, 'lock-2-end': Run.case_lock_two,
         'lock-2-plug': Run.case_lock_plug, 'lock-2-flash': Run.case_lock_flash,
-        'lock-2-bar': Run.case_lock_bar, 'lock-2-stall': Run.case_lock_stall}
+        'lock-2-bar': Run.case_lock_bar, 'lock-2-stall': Run.case_lock_stall,
+        'lock-2-endstall': Run.case_lock_end_stall, 'lock-2-restart': Run.case_lock_end_stall}
 NAMES = {'8': '8 (stand-in unlock; real unlock untried)',
          'zoomed': 'zoomed (the Desk at 125 % zoom, its report without a show)'}
 ORDER = ['top-row', 'scales-1.25', 'scales-1.5', 'small', 'zoomed', 'both', '1', '2-save', '2-print', '3', '5', '7',
-         '8', '9', '10', '12', 'lock-2', 'lock-2-personal', 'lock-2-plug', 'lock-2-flash', 'lock-2-bar', 'lock-2-stall', 'lock-2-end']     # lock-2*: a PC up with heads=2
+         '8', '9', '10', '12', 'lock-2', 'lock-2-personal', 'lock-2-plug', 'lock-2-flash', 'lock-2-bar', 'lock-2-stall', 'lock-2-endstall', 'lock-2-restart',
+         'lock-2-end']     # lock-2*: a PC up with heads=2
 NOT_HERE = {'4': 'Save as over an existing file: not written yet', '6': '"Leave site?" and permissions: not written yet',
             '11': 'a support view needs the support service: not written yet', '13': 'several desks: not written yet'}
 
