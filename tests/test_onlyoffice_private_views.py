@@ -643,7 +643,7 @@ function sheet() {
   var s = { views: [], deleted: [] };
   s.mk = function (name, active, refuses) { var v = { name: name, active: !!active };
     v.asc_getName = function () { return v.name; }; v.asc_getIsActive = function () { return v.active; };
-    v.asc_setName = function (x) { v.asked = x; if (!refuses) setTimeout(function () { v.name = x; }, 300); }; return v; };
+    v.asc_setName = function (x) { v.asked = x; if (!refuses || Date.now() - start > refuses) setTimeout(function () { v.name = x; }, 300); }; return v; };
   s.pick = function (name) { s.views.forEach(function (v) { v.active = v.name === name; }); };
   s.names = function () { return s.views.map(function (v) { return v.name; }); };
   return s;
@@ -658,19 +658,34 @@ function person(s, o) {
   var keeper = makePrivateViewKeeper(api, 'Private - Asha', window, null, '', null, o.mark);
   keeper.run(); return api;
 }
+/* two people, each with their own eyes on the same views: what is active is each one's own; both new views get the same name */
+function together(s, who) {
+  var active = null, seen = [], mine = function (v) { var m = seen.filter(function (x) { return x.of === v; })[0];
+    if (!m) { m = { of: v, asc_getName: function () { return v.name; }, asc_getIsActive: function () { return active === v; }, asc_setName: v.asc_setName }; seen.push(m); } return m; };
+  var api = { applied: [], asc_getNamedSheetViews: function () { return s.views.map(mine); }, asc_isProtectedSheet: function () { return false; }, asc_registerCallback: function () {},
+    asc_addNamedSheetView: function () { var v = s.mk('View1', false, 12000); active = v; setTimeout(function () { s.views.push(v); }, 50); },
+    asc_setActiveNamedSheetView: function (name) { active = s.views.filter(function (v) { return v.name === name; })[0] || null; },
+    asc_deleteNamedSheetViews: function (list) { list.forEach(function (m) { s.deleted.push(m.of.name); s.views.splice(s.views.indexOf(m.of), 1); }); },
+    asc_applyAutoFilter: function () { api.applied.push(active ? active.name : 'Default'); } };
+  makePrivateViewKeeper(api, 'Private - ' + who, window, null, '', null).run(); return api;
+}
 var out = {}, start = Date.now();
+var pair = sheet(), asha = together(pair, 'Asha'), ravi = together(pair, 'Ravi');
+asha.asc_applyAutoFilter(); ravi.asc_applyAutoFilter();
+setTimeout(function () { out.pair_early = [pair.names(), asha.applied, ravi.applied].map(function (x) { return x.slice(); }); }, 11000);
+setTimeout(function () { asha.asc_applyAutoFilter(); ravi.asc_applyAutoFilter(); }, 20000);
 /* a colleague's new view comes while ours is refused, and the person goes into it */
 var theirs = sheet(), one = person(theirs, { none: true }); one.asc_applyAutoFilter();
 var his = theirs.mk('View9', false);
 setTimeout(function () { theirs.views.push(his); }, 1000); setTimeout(function () { theirs.pick('View9'); }, 2000);
-/* a colleague's view gets the same name in the same moment; later it has its own */
-var same = sheet(), two = person(same, { unnamed: true }), other = same.mk('View1', false);
+/* a colleague's view gets the same name in the same moment, and keeps it for good */
+var same = sheet(), two = person(same, { unnamed: 12000 }), other = same.mk('View1', false);
 two.asc_applyAutoFilter(); setTimeout(function () { same.views.push(other); }, 100);
-setTimeout(function () { out.same_early = [same.names(), same.deleted.slice()]; other.name = 'Private - Ravi'; }, 15000);
+setTimeout(function () { out.same_early = [same.names(), same.deleted.slice()]; }, 11000);
 /* the person names the view that is to go; and one that still waits for its name */
-var named = sheet(), three = person(named, { unnamed: true, undeleted: function () { return Date.now() - start > 9000; } }); three.asc_applyAutoFilter();
+var named = sheet(), three = person(named, { unnamed: 1e9, undeleted: function () { return Date.now() - start > 9000; } }); three.asc_applyAutoFilter();
 setTimeout(function () { named.views[0].name = 'My look'; }, 8000);
-var early = sheet(), four = person(early, { unnamed: true }); four.asc_applyAutoFilter();
+var early = sheet(), four = person(early, { unnamed: 1e9 }); four.asc_applyAutoFilter();
 setTimeout(function () { early.views[0].name = 'My look'; }, 1500);
 /* two people of one name in a file, the second comes later; the same person in two windows */
 var people = [], asPerson = function (id) { return makeNameMark({ SSE: { getCollection: function () { return people; } } }, { id: id, fullname: 'Asha' }); };
@@ -684,7 +699,7 @@ setTimeout(function () { twins.pick('Private - Asha'); first.asc_applyAutoFilter
 setTimeout(function () { out.marks = [asPerson('u-1')(), asPerson('u-2')(), asPerson('u-2')()]; out.twins = twins.names(); out.first = first.applied; out.second = second.applied;
   out.back = twins.views.filter(function (v) { return v.active; })[0].name;
   people = []; enters('u-1', 'Asha'); enters('u-1', 'Asha'); out.alone = asPerson('u-1')(); }, 11000);
-setTimeout(function () { out.theirs = [theirs.names(), his.asked || '', theirs.deleted, one.applied]; out.same = [same.names(), two.applied];
+setTimeout(function () { out.theirs = [theirs.names(), his.asked || '', theirs.deleted, one.applied]; out.same = [same.names(), same.deleted, two.applied]; out.pair = [pair.names().sort(), asha.applied, ravi.applied];
   out.named = [named.names(), named.deleted]; out.early = [early.names(), early.deleted, early.views[0].asked, four.applied]; document.title = JSON.stringify(out); }, 26000);
 </script>"""
 
@@ -700,7 +715,13 @@ class NeverTheWrongView(unittest.TestCase):
 
     def test_nothing_is_deleted_while_another_view_has_the_same_name(self):
         self.assertEqual(self.result["same_early"], [["View1", "View1"], []])
-        self.assertEqual(self.result["same"], [["Private - Ravi"], []])
+
+    def test_a_view_that_waits_gets_its_name_while_the_other_stays_for_good(self):
+        self.assertEqual(self.result["same"], [["Private - Asha", "View1"], [], []])
+
+    def test_two_people_at_the_same_moment_do_not_block_each_other(self):
+        self.assertEqual(self.result["pair_early"], [["View1", "View1"], [], []], "both were refused their name twice")
+        self.assertEqual(self.result["pair"], [["Private - Asha", "Private - Ravi"], ["Private - Asha"], ["Private - Ravi"]])
 
     def test_a_view_the_person_named_stays_and_keeps_its_name(self):
         self.assertEqual(self.result["named"], [["My look"], []])
