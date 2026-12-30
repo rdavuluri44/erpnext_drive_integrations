@@ -18,6 +18,8 @@ release never carries this file):
     tcbrowser_pc.py eval PORT MATCH EXPR      a JavaScript expression in the first page whose address holds MATCH
     tcbrowser_pc.py popup PORT MATCH          the Browser's tabs popup in that page (its closed shadow root, pierced)
     tcbrowser_pc.py click PORT MATCH X Y      a real left click at X,Y (CSS pixels) in that page
+    tcbrowser_pc.py crash PORT MATCH          that page's or another site's frame's renderer crashes
+    tcbrowser_pc.py load PORT MATCH URL SECONDS   opens URL in that page; its script and console errors meanwhile
     tcbrowser_pc.py events [SINCE]  the sites' recorded keys and clicks (JSON lines, from line SINCE)
     tcbrowser_pc.py focus          who has the keyboard: the focused window's user (kiosk or tcweb) and whether the Web
                                    window is on the screen
@@ -45,6 +47,12 @@ HERE = '/run/tc-test'
 EVENTS = HERE + '/events.jsonl'
 CERT, KEY = HERE + '/cert.pem', HERE + '/key.pem'
 DESK_HOST = 'desk.tcdesk.example'
+# An app of the Desk (Chat, Mail, the ERP) in a frame of the Desk page: on another site than the Desk, as the Drive may
+# be, so its frame has a renderer of its own, and allowed in the Desk window through allowed_hosts, as the apps are. The
+# round's sites are the Web window's only: the kiosk's policy blocks them in a Desk frame ("Your organization doesn't
+# allow you to view this site", round of 29 December 2026), so the Desk's frame cases use this host.
+APP_DOMAIN = 'tcapp.example'
+DESK_APP_HOST = 'www.' + APP_DOMAIN
 DESK_REAL = HERE + '/desk-real.html'
 # An app's upload button for the dialog cases: the title says what came back (picked N / cancel).
 UPLOAD_PAGE = """<!doctype html><meta charset=utf-8><title>Upload</title><body style="font:20px sans-serif">
@@ -232,12 +240,24 @@ def add_hosts(path, names):
         f.write(extra)
 
 
+def settings_raw(n):
+    """The round's settings: the Desk, its allowed hosts (the Desk's parent domain, as the image gives it when none
+    are set, and the app's domain), and N sites of the Web window."""
+    return {'desk_url': f'https://{DESK_HOST}/', 'allowed_hosts': [DESK_HOST.split('.', 1)[1], APP_DOMAIN],
+            'web': {'sites': sites(n)}}
+
+
+def stand_in_hosts(n):
+    """Every name the stand-in answers for (the certificate's names and the hosts files' lines)."""
+    return [DESK_HOST, DESK_APP_HOST] + [site_host(i) for i in range(n)]
+
+
 def setup(n):
     sys.path.insert(0, LIB)
     import tcsettings
     os.makedirs(HERE, exist_ok=True)
     open(EVENTS, 'a').close()
-    raw = {'desk_url': f'https://{DESK_HOST}/', 'web': {'sites': sites(n)}}
+    raw = settings_raw(n)
     s = tcsettings.check(raw)          # the image's own checks: a refused test setting is a harness error, said here
     build = {}
     try:
@@ -246,7 +266,7 @@ def setup(n):
     except (OSError, ValueError):
         pass
     tcsettings.apply(s, '/', build)
-    names = [DESK_HOST] + [site_host(i) for i in range(n)]
+    names = stand_in_hosts(n)
     add_hosts('/etc/thinclient-web/hosts', names)
     add_hosts('/etc/hosts', names)
     # the browsers trust the round's throwaway certificate and open their DevTools port on 127.0.0.1
@@ -301,9 +321,11 @@ def rules():
 
 
 # ---------------------------------------------------------------------------------------------------- DevTools
-def targets(port):
+def targets(port, frames=False):
+    """The browser's pages; with frames, also the frames that have a renderer of their own (another site's frame)."""
+    kinds = ('page', 'app', 'other', 'webview') + (('iframe',) if frames else ())
     with urllib.request.urlopen(f'http://127.0.0.1:{port}/json/list', timeout=5) as r:
-        return [t for t in json.load(r) if t.get('type') in ('page', 'app', 'other', 'webview')]
+        return [t for t in json.load(r) if t.get('type') in kinds]
 
 
 class WS:
@@ -378,8 +400,8 @@ class WS:
                 return msg.get('result') or {}
 
 
-def page(port, match):
-    for t in targets(port):
+def page(port, match, frames=False):
+    for t in targets(port, frames):
         if match in (t.get('url') or '') and t.get('webSocketDebuggerUrl'):
             return t
     return None
@@ -407,11 +429,43 @@ def click(port, match, x, y):
     out({'clicked': [x, y]})
 
 
-def crash(port, match):
-    """The renderer of a page or frame crashes (DevTools Page.crash; no answer comes back from a dead renderer)."""
+def load(port, match, url, seconds):
+    """Opens URL in that page and returns the script errors and the console's errors while it loads (SECONDS): why a
+    page did not come up (round of 29 December 2026: the real Desk page showed no Home tabs)."""
+    import select
     t = page(port, match)
     if not t:
         return out({'error': 'no-page', 'match': match})
+    ws = WS(t['webSocketDebuggerUrl'])
+    ws.call('Runtime.enable')
+    ws.call('Log.enable')
+    ws.call('Page.navigate', {'url': url})
+    errors, end = [], time.time() + float(seconds)
+    while time.time() < end and len(errors) < 8:
+        if not ws.buf and not select.select([ws.s], [], [], 0.5)[0]:
+            continue
+        msg = ws.recv()
+        m, prm = msg.get('method'), msg.get('params') or {}
+        if m == 'Runtime.exceptionThrown':
+            d = prm.get('exceptionDetails') or {}
+            text = ((d.get('exception') or {}).get('description') or d.get('text') or '').splitlines()[:1]
+            errors.append(f"exception {''.join(text)[:160]} (line {d.get('lineNumber')}, {(d.get('url') or '')[-60:]})")
+        elif m == 'Runtime.consoleAPICalled' and prm.get('type') == 'error':
+            args = prm.get('args') or [{}]
+            errors.append('console ' + str(args[0].get('value') or args[0].get('description') or '')[:160])
+        elif m == 'Log.entryAdded' and (prm.get('entry') or {}).get('level') == 'error':
+            e = prm['entry']
+            errors.append(f"log {e.get('source')} {(e.get('text') or '')[:120]} {(e.get('url') or '')[-60:]}")
+    out({'loaded': url, 'errors': errors})
+
+
+def crash(port, match):
+    """The renderer of a page or frame crashes (DevTools Page.crash; no answer comes back from a dead renderer). A frame
+    of another site has a renderer of its own and a target of type "iframe"."""
+    t = page(port, match, frames=True)
+    if not t:
+        seen = [f"{x.get('type')} {(x.get('url') or '')[:80]}" for x in targets(port, frames=True)]
+        return out({'error': 'no-page', 'match': match, 'seen': seen[:8]})
     ws = WS(t['webSocketDebuggerUrl'], timeout=5)
     ws.send({'id': 1, 'method': 'Page.crash', 'params': {}})
     time.sleep(1.5)
@@ -579,6 +633,8 @@ def main(argv):
         return click(int(argv[2]), argv[3], argv[4], argv[5])
     if cmd == 'crash':
         return crash(int(argv[2]), argv[3])
+    if cmd == 'load':
+        return load(int(argv[2]), argv[3], argv[4], argv[5])
     if cmd == 'events':
         return events(argv[2] if len(argv) > 2 else 0)
     if cmd == 'focus':

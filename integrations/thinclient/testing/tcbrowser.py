@@ -187,6 +187,10 @@ DESK_REAL_HERE = os.path.join(HERE, 'desk-real.html')
 DESK_REAL_STATE = '''(() => { const v = document.getElementById('ph-homeview'), b = document.getElementById('ph-tabswitch');
   return {tab: v ? v.dataset.tab || '' : null, popup: !!b && !b.hidden,
           dialog: [...document.querySelectorAll('dialog[open]')].map((d) => d.id)}; })()'''
+# Why the Home tabs did not come: which of the page's parts exist (its script stops at the first error).
+DESK_REAL_PROBE = '''(() => ({deskTabs: typeof deskTabs, homeTabs: typeof homeTabs, root: document.documentElement.className,
+  homeview: !!document.getElementById('ph-homeview'), tab: (document.getElementById('ph-homeview') || {dataset: {}}).dataset.tab,
+  ready: document.readyState, url: location.href}))()'''
 FRAME_AT = '''(() => { const f = document.getElementById(%s); if (!f) return null; const r = f.getBoundingClientRect();
   return {x: r.left + 60, y: r.top + 40}; })()'''
 
@@ -278,7 +282,7 @@ def stand_in_names(n):
     spec = importlib.util.spec_from_file_location('tcbrowser_pc', PC_HELPER)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    return mod, [mod.DESK_HOST] + [mod.site_host(i) for i in range(n)]
+    return mod, mod.stand_in_hosts(n)
 
 
 # The image as the running PC itself has it (the start menu reads the same file, tcshort.running), before any case
@@ -881,7 +885,7 @@ class Browser:
             self.result('desk-tabs', LOOK, f'this image has no {TAB_KEYS} (its consent extension is from before P369)')
             return
         port, page = self.front('desk')
-        site = f'https://{self.site_page(self.sites[0]["id"])}/p1'
+        site = f'https://{self.h.DESK_APP_HOST}/p1'      # an app's host: the kiosk blocks the Web window's sites
         js(p, port, page, DESK_FRAMES % {'site': json.dumps(site)})
         wait_js(p, port, page,
                 "document.getElementById('site') && document.getElementById('site').contentWindow ? true : false",
@@ -967,12 +971,17 @@ class Browser:
         host = self.h.DESK_HOST
         try:
             ctl(p, 'desk')
-            js(p, KIOSK_PORT, host, "location.replace('/?thinclient=1'); true")
+            loaded = pcj(p, 'load', KIOSK_PORT, host, f'https://{host}/?thinclient=1', 10, timeout=60)
             state = wait_js(p, KIOSK_PORT, host, DESK_REAL_STATE, lambda v: bool(v) and v.get('tab') == 'home', 60)
             if not state or state.get('tab') != 'home':
                 p.shot('desk-real')
+                try:
+                    probe = js(p, KIOSK_PORT, host, DESK_REAL_PROBE)
+                except RuntimeError as exc:
+                    probe = tclib.one_line(str(exc))[:160]
                 self.result('desk-real', LOOK, f'harness: the real Desk page did not show its Home tabs in 60 s '
-                                               f'({state}; {WAIT_ERROR.get(host, "")}; shots/{self.case}-desk-real.png)')
+                                               f'({state}; {WAIT_ERROR.get(host, "")}; page: {probe}; its errors while '
+                                               f'loading: {loaded.get("errors", loaded)}; shots/{self.case}-desk-real.png)')
                 return
             time.sleep(3)                               # its hello and our answer
             pcj(p, 'click', KIOSK_PORT, host, 640, 400)  # the Home page, the keyboard in the Desk
@@ -1071,7 +1080,7 @@ class Browser:
     def app_keys(self):
         p = self.p
         port, page = self.front('desk')
-        site = f'https://{self.site_page(self.sites[0]["id"])}/p1'
+        site = f'https://{self.h.DESK_APP_HOST}/p1'      # an app's host: the kiosk blocks the Web window's sites
         js(p, port, page, DESK_FRAMES % {'site': json.dumps(site)})
         wait_js(p, port, page,
                 "document.getElementById('site') && document.getElementById('site').contentWindow ? true : false",
@@ -1184,7 +1193,7 @@ class Browser:
             time.sleep(1.5)
         # the Desk window: another site's frame with the keyboard
         port, page = self.front('desk')
-        site = f'https://{self.site_page(self.sites[3]["id"])}/p1'
+        site = f'https://{self.h.DESK_APP_HOST}/p1'      # another site's frame: a renderer of its own
         js(p, port, page, DESK_FRAMES % {'site': json.dumps(site)})
         wait_js(p, port, page,
                 "document.getElementById('site') && document.getElementById('site').contentWindow ? true : false",

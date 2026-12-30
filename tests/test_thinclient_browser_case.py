@@ -27,6 +27,24 @@ except ImportError:   # the harness runs on Linux only
 
 
 class StandInTest(unittest.TestCase):
+    def test_the_desk_window_allows_the_apps_host_and_not_the_web_windows_sites(self):
+        """Round of 29 December 2026: the Desk's frame cases had a Web window site in the Desk's frame, which the kiosk
+        blocks ("Your organization doesn't allow you to view this site"); an app's host is allowed, as the apps are."""
+        import tcsettings
+        s = tcsettings.check(tcbrowser_pc.settings_raw(8))
+        allow = tcsettings.chromium_policy(s)['URLAllowlist']
+        self.assertIn(tcbrowser_pc.APP_DOMAIN, allow)
+        self.assertIn(tcbrowser_pc.DESK_HOST.split('.', 1)[1], allow)      # as the image gives it with none set
+        self.assertTrue(tcbrowser_pc.DESK_APP_HOST.endswith('.' + tcbrowser_pc.APP_DOMAIN))
+        for i in range(8):
+            self.assertFalse(any(tcbrowser_pc.site_host(i).endswith(h) for h in allow if '://' not in h))
+        self.assertIn(tcbrowser_pc.DESK_APP_HOST, tcbrowser_pc.stand_in_hosts(8))
+        # another site than the Desk's, so its frame has a renderer of its own (the crash case)
+        self.assertNotEqual(tcbrowser_pc.DESK_APP_HOST.split('.', 1)[1], tcbrowser_pc.DESK_HOST.split('.', 1)[1])
+        src = (TESTING / 'tcbrowser.py').read_text(encoding='utf-8')
+        self.assertEqual(src.count("site = f'https://{self.h.DESK_APP_HOST}/p1'"), 3)
+        self.assertIn('return mod, mod.stand_in_hosts(n)', src)
+
     def test_test_settings_pass_the_images_own_check(self):
         import tcsettings
         raw = {'desk_url': f'https://{tcbrowser_pc.DESK_HOST}/', 'web': {'sites': tcbrowser_pc.sites(8)}}
@@ -280,6 +298,34 @@ class CrashKeysTest(unittest.TestCase):
         self.assertIn('ws.send(', body)
         self.assertNotIn('ws.call(', body)          # a dead renderer never answers
         self.assertIn("if cmd == 'crash':", src)
+        self.assertIn('page(port, match, frames=True)', body)   # another site's frame is a target of its own
+
+    def test_frames_are_targets_only_when_asked(self):
+        lst = [{'type': 'page', 'url': 'https://a/'}, {'type': 'iframe', 'url': 'https://b/p1'}]
+
+        class R:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return json.dumps(lst).encode()
+        with mock.patch.object(tcbrowser_pc.urllib.request, 'urlopen', lambda *a, **k: R()):
+            self.assertEqual([t['type'] for t in tcbrowser_pc.targets(9223)], ['page'])
+            self.assertEqual([t['type'] for t in tcbrowser_pc.targets(9223, frames=True)], ['page', 'iframe'])
+
+    def test_the_real_desk_says_its_errors_when_its_home_tabs_do_not_come(self):
+        src = (TESTING / 'tcbrowser_pc.py').read_text(encoding='utf-8')
+        self.assertIn("if cmd == 'load':", src)
+        body = src[src.index('def load(port, match, url, seconds):'):src.index('def attrs(node):')]
+        for event in ('Runtime.exceptionThrown', 'Runtime.consoleAPICalled', 'Log.entryAdded'):
+            self.assertIn(event, body)
+        case = (TESTING / 'tcbrowser.py').read_text(encoding='utf-8')
+        part = case[case.index('    def desk_real(self):'):case.index('    def real_state(self, host):')]
+        self.assertIn("pcj(p, 'load', KIOSK_PORT, host", part)
+        self.assertIn('DESK_REAL_PROBE', part)
 
     def test_both_windows_both_ways_and_last_of_the_parts(self):
         src = (TESTING / 'tcbrowser.py').read_text(encoding='utf-8')
