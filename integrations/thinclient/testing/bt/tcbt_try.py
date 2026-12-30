@@ -8,7 +8,7 @@ the sound run does (testing/sound/tcsound_try.py). This branch's tcpc.py and tcl
 virtual controller (BlueZ's btvirt, from Debian's bluez-test-tools of the image's own BlueZ version, given by
 --btvirt) go into the PC with the other helpers (in the PC: /run/tc-test/bt), in the PC's memory only.
 
-    tcbt_try.py --tools DIR --btvirt FILE [--box NAME] --config tc.conf --work DIR up|sh|pc|shot|keys|down ...
+    tcbt_try.py --tools DIR --btvirt FILE [--box NAME] [--pc-mem MB] --config tc.conf --work DIR up|sh|pc|shot|keys|down ...
     tcbt_try.py ... ocr LABEL      a screenshot (DIR/shots/bt-LABEL.png) and its reading (bt-LABEL.txt beside it)
 
 bt-run.sh runs the cases with it. Written with AI assistance (Claude Code).
@@ -31,6 +31,7 @@ def main(argv):
     argv, tools = take(argv, '--tools')
     argv, btvirt = take(argv, '--btvirt')
     argv, box = take(argv, '--box', 'tcd-bt-try')
+    argv, pc_mem = take(argv, '--pc-mem')
     if not tools or not btvirt:
         print(__doc__, file=sys.stderr)
         return 2
@@ -52,6 +53,8 @@ def main(argv):
     import tclib
     import tcend_try
     tcend_try.NAME = 'bt'
+    if pc_mem:
+        tcend_try.MEMORY_MB = int(pc_mem)     # the virtual PC's memory (the driver's default 3072 MB otherwise)
     tcend_try.FILES = tuple(tcend_try.FILES) + ((os.path.join(HERE, 'btpc.sh'), 'bt/btpc.sh'),
                                                 (os.path.abspath(btvirt), 'bt/btvirt'))
     if len(argv) >= 2 and 'ocr' in argv:

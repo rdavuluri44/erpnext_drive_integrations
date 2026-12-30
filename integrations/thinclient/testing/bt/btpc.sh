@@ -26,6 +26,7 @@
 #                                    with no agent of this script's own), the settings file's set lines, and
 #                                    bluetoothd's journal lines about its settings since BlueZ last started (an
 #                                    unknown key is said there)
+#   btpc.sh mem                      the PC's own memory (total, available) and the kernel's out-of-memory kills this boot
 #   btpc.sh conftry                  BlueZ's settings file with a "Pairable = false" line added under [General], over the
 #                                    image's own for this boot only (a bind mount from memory), BlueZ started again and
 #                                    read as pairable does; then the image's file back and BlueZ started again
@@ -220,6 +221,9 @@ pairable)
   echo "bluetoothd on its settings since it last started: $(journalctl -q -b --no-pager -o cat _SYSTEMD_INVOCATION_ID=$inv | grep -i -E 'unknown (key|group)|main\.conf' | tail -5 | tr '\n' ';')"
   echo "kiosk $(systemctl is-active thinclient-kiosk)"
   ;;
+mem)
+  echo "PC memory: $(awk '/^MemTotal|^MemAvailable/ {printf "%s %d MB; ", $1, $2 / 1024}' /proc/meminfo)out-of-memory kills this boot: $(journalctl -q -k -b --no-pager | grep -c -i 'out of memory: killed')"
+  ;;
 conftry)
   c=$T/main-pairable.conf
   sed '/^\[General\]/a Pairable = false' /etc/bluetooth/main.conf > $c
@@ -230,5 +234,5 @@ conftry)
   echo "the image's settings file back: $(grep -c '^Pairable' /etc/bluetooth/main.conf) Pairable lines"
   bash "$0" pairable | head -2
   ;;
-*) sed -n 2,31p "$0" ;;
+*) sed -n 2,32p "$0" ;;
 esac

@@ -5,8 +5,8 @@
 # PublicKeyCredential.getClientCapabilities(), then make a passkey and use one; every prompt is photographed and read.
 #
 #   bt-run.sh --config tc.conf --work DIR --stick VERSION_TEST_DIR --tools TESTING_DIR_WITH_TCEND_TRY --btvirt FILE \
-#             --build-lock FILE --vm-lock FILE [--queue REGEX] [--since EPOCH] [--part states|clicks] [--box NAME] \
-#             [--mem MB] [--mem-wait SECONDS]
+#             --build-lock FILE --vm-lock FILE [--queue REGEX] [--since EPOCH] [--part states|clicks|rest] [--box NAME] \
+#             [--mem MB] [--mem-wait SECONDS] [--pc-mem MB]
 #
 #   States: a  no Bluetooth adapter (the virtual PC has none)
 #           b  a virtual adapter (hci_vhci with BlueZ's btvirt), powered on by BlueZ and the image's radio switch step
@@ -27,6 +27,11 @@
 #           no, Discoverable no, no paired devices), with each prompt open (Discoverable no; Pairable recorded), and a
 #           few seconds after each prompt closes (Pairable no again): CHECK lines, counted in a CHECKS line at the end.
 #           No paired devices is the baseline here: no phone takes part.
+#   --part rest (31 December 2026): only what runs 5 and 6 did not reach before the build machine's memory floor: the
+#           adapter up, c1's Web window "Use a phone or tablet" click, all of c2, the end readings and the CHECKS line.
+#   --pc-mem MB: the virtual PC's memory (default the driver's, 3072 MB for two Chromiums). The host backs all of it
+#           once the guest has touched it, about 20 minutes in; the guest's own memory and its out-of-memory kills are
+#           read at each state (btpc.sh mem).
 #           Before every picture a Shift tap wakes the screen: the thin client switches its monitor off when idle
 #           (thinclient-power), and DevTools steps are no input to it (the states run's b pictures were black).
 #   Two desks sharing one adapter cannot run in one virtual PC (a desk is a third level of virtualisation; two desks need
@@ -42,7 +47,7 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../../.." && pwd)
-CONF= WORK= STICK= TOOLS= BTVIRT= BLOCK= VLOCK= QUEUE= SINCE=$(date +%s) PART=states BOX=tcd-bt-try MEM=5000 MEMWAIT=600
+CONF= WORK= STICK= TOOLS= BTVIRT= BLOCK= VLOCK= QUEUE= SINCE=$(date +%s) PART=states BOX=tcd-bt-try MEM=5000 MEMWAIT=600 PCMEM=
 # Debian's bluez-test-tools 5.82-1.1 (amd64), usr/bin/btvirt: the image carries BlueZ 5.82-1.1
 BTVIRT_SHA256=1d32b60851c34c2fbca88776ca1fc13fb9d104a95cd08f0a7826cf1d1d73ee9f
 while [ $# -gt 0 ]; do
@@ -50,12 +55,13 @@ while [ $# -gt 0 ]; do
     --config) CONF=$2; shift 2 ;; --work) WORK=$2; shift 2 ;; --stick) STICK=$2; shift 2 ;;
     --tools) TOOLS=$2; shift 2 ;; --btvirt) BTVIRT=$2; shift 2 ;; --build-lock) BLOCK=$2; shift 2 ;;
     --vm-lock) VLOCK=$2; shift 2 ;; --queue) QUEUE=$2; shift 2 ;; --since) SINCE=$2; shift 2 ;; --part) PART=$2; shift 2 ;; --box) BOX=$2; shift 2 ;;
-    --mem) MEM=$2; shift 2 ;; --mem-wait) MEMWAIT=$2; shift 2 ;;
+    --mem) MEM=$2; shift 2 ;; --mem-wait) MEMWAIT=$2; shift 2 ;; --pc-mem) PCMEM=$2; shift 2 ;;
     *) sed -n 7,10p "$0"; exit 2 ;;
   esac
 done
 for v in CONF WORK STICK TOOLS BTVIRT BLOCK VLOCK; do [ -n "${!v}" ] || { sed -n 7,10p "$0"; exit 2; }; done
-case "$MEM$MEMWAIT" in *[!0-9]*) sed -n 7,10p "$0"; exit 2 ;; esac
+case "$MEM$MEMWAIT$PCMEM" in *[!0-9]*) sed -n 7,10p "$0"; exit 2 ;; esac
+case "$PART" in states|clicks|rest) ;; *) sed -n 7,10p "$0"; exit 2 ;; esac
 mkdir -p "$WORK"
 LOG=$WORK/bt-$(date -u +%m%dT%H%M).log
 exec > "$LOG" 2>&1
@@ -88,7 +94,7 @@ for i in $(seq 1 $(( MEMWAIT / 5 + 1 ))); do
 done
 say "memory ${avail} MB (the PC starts at $MEM MB); disk: $(df -h --output=pcent "$WORK" / | tr -s ' \n' ' ')"
 [ "$avail" -ge "$MEM" ] || { say "gave up: no memory under both locks"; exit 1; }
-T="timeout 900 python3 $HERE/tcbt_try.py --tools $TOOLS --btvirt $BTVIRT --box $BOX --config $CONF --work $WORK"
+T="timeout 900 python3 $HERE/tcbt_try.py --tools $TOOLS --btvirt $BTVIRT --box $BOX ${PCMEM:+--pc-mem $PCMEM} --config $CONF --work $WORK"
 S() { $T sh "$*"; }
 D="bash /run/tc-test/bt/btpc.sh"
 finish() { kill $WATCH 2>/dev/null; say "down"; $T down; say "both locks given back"; }
@@ -99,7 +105,7 @@ WATCH=$!
 
 HEAD_REF=$(git -C "$ROOT" rev-parse HEAD)
 say "checkout $HEAD_REF; stick $STICK ($(cat "$STICK/source-sha" 2>/dev/null))"
-say "the PC starts"
+say "the PC starts (memory: ${PCMEM:-3072, the driver default} MB)"
 $T up "$STICK"
 say "GATE: the harness files read inside the running PC, against this checkout ($HEAD_REF) and Debian's btvirt"
 bad=0
@@ -209,14 +215,61 @@ round() {   # STATE [enter]
 }
 desk_up first
 
-if [ "$PART" = clicks ]; then
-  say "STATE b: a virtual adapter, both browsers started after it"
+adapter_up() {   # the virtual adapter, both browsers started after it, and the idle check
   S "$D vhci" | tee "$WORK/vhci.txt"
   grep -q 'Powered: yes' "$WORK/vhci.txt" || { say "the virtual adapter did not come up: stopping"; exit 1; }
   grep -q "btvirt to run: $BTVIRT_SHA256" "$WORK/vhci.txt" || { say "GATE: the btvirt that runs is not Debian's: stopping"; exit 1; }
   S "$D check idle adapter-up"
   S "$D kiosk"; desk_up b-fresh
   S "$D check idle b-browser-started"
+  S "$D mem"
+}
+c_state() {   # c1|c2 [webuse]: the adapter off as that state, then its cases (with webuse only the Web window's
+              # "Use a phone or tablet" click)
+  local st=$1 off want
+  if [ $st = c1 ]; then say "STATE c1: powered off by BlueZ"; off=poweroff; want=yes
+  else say "STATE c2: radio switch blocked"; off=block; want=no; S "$D poweron"; fi
+  S "$D $off"
+  if [ "${2:-}" != webuse ]; then
+    S "$D caps 9223 desk.tcdesk.example"
+    ask $st desk 9223 desk.tcdesk.example make click 802 280 "Turn on"
+    S "$D $off"
+    ask $st desk 9223 desk.tcdesk.example use phone 556 218 802 280 $want
+    S "$D $off"
+  fi
+  web_up site-a; S "$D caps 9222 www.tcsitea.example"
+  if [ "${2:-}" != webuse ]; then
+    ask $st web 9222 www.tcsitea.example make click 802 368 "Turn on"
+    S "$D $off"
+  fi
+  ask $st web 9222 www.tcsitea.example use phone 556 306 802 368 $want
+  S "$D hide"; sleep 2
+  [ $st = c2 ] && S "$D unblock"
+  S "$D mem"
+}
+end_readings() {
+  say "PAIRABLE: the adapter as the image leaves it, with the kiosk's browser running, then with it stopped"
+  S "$D pairable"; S "$D check idle end"
+  say "PAIRABLE: a \"Pairable = false\" line in BlueZ's settings file (test only, this boot), the kiosk's browser running"
+  S "$D conftry"
+  say "PAIRABLE: the kiosk stopped (its browser gone)"
+  S "systemctl stop thinclient-kiosk; sleep 3"; S "$D pairable"; S "$D check idle kiosk-stopped"
+  say "CHECKS: $(grep -c '^CHECK .*: PASS' "$LOG") PASS, $(grep -c '^CHECK .*: FAIL' "$LOG") FAIL; prompt readings with Pairable yes: $(grep -c '^CHECK prompt .*Pairable recorded: true' "$LOG") of $(grep -c '^CHECK prompt ' "$LOG"); PHONE: $(grep -c '^== .* PHONE .*: PASS' "$LOG") PASS, $(grep -c '^== .* PHONE .*: FAIL' "$LOG") FAIL"
+}
+
+if [ "$PART" = rest ]; then
+  say "STATE b: a virtual adapter, both browsers started after it (part rest: no b cases)"
+  adapter_up
+  c_state c1 webuse
+  c_state c2
+  end_readings
+  say "done"
+  exit 0
+fi
+
+if [ "$PART" = clicks ]; then
+  say "STATE b: a virtual adapter, both browsers started after it"
+  adapter_up
   S "$D caps 9223 desk.tcdesk.example"
   ask b desk 9223 desk.tcdesk.example make
   # with the adapter on, the using prompt opens on the QR sheet itself: no "Use a phone or tablet" click to prove here
@@ -226,29 +279,9 @@ if [ "$PART" = clicks ]; then
   ask b web 9222 www.tcsitea.example make
   ask b web 9222 www.tcsitea.example use
   S "$D hide"; sleep 2
-  for st in c1 c2; do
-    if [ $st = c1 ]; then say "STATE c1: powered off by BlueZ"; off=poweroff; else say "STATE c2: radio switch blocked"; off=block; S "$D poweron"; fi
-    S "$D $off"
-    S "$D caps 9223 desk.tcdesk.example"
-    ask $st desk 9223 desk.tcdesk.example make click 802 280 "Turn on"
-    S "$D $off"
-    [ $st = c1 ] && want=yes || want=no
-    ask $st desk 9223 desk.tcdesk.example use phone 556 218 802 280 $want
-    S "$D $off"
-    web_up site-a; S "$D caps 9222 www.tcsitea.example"
-    ask $st web 9222 www.tcsitea.example make click 802 368 "Turn on"
-    S "$D $off"
-    ask $st web 9222 www.tcsitea.example use phone 556 306 802 368 $want
-    S "$D hide"; sleep 2
-    [ $st = c2 ] && S "$D unblock"
-  done
-  say "PAIRABLE: the adapter as the image leaves it, with the kiosk's browser running, then with it stopped"
-  S "$D pairable"; S "$D check idle end"
-  say "PAIRABLE: a \"Pairable = false\" line in BlueZ's settings file (test only, this boot), the kiosk's browser running"
-  S "$D conftry"
-  say "PAIRABLE: the kiosk stopped (its browser gone)"
-  S "systemctl stop thinclient-kiosk; sleep 3"; S "$D pairable"; S "$D check idle kiosk-stopped"
-  say "CHECKS: $(grep -c '^CHECK .*: PASS' "$LOG") PASS, $(grep -c '^CHECK .*: FAIL' "$LOG") FAIL; prompt readings with Pairable yes: $(grep -c '^CHECK prompt .*Pairable recorded: true' "$LOG") of $(grep -c '^CHECK prompt ' "$LOG"); PHONE: $(grep -c '^== .* PHONE .*: PASS' "$LOG") PASS, $(grep -c '^== .* PHONE .*: FAIL' "$LOG") FAIL"
+  c_state c1
+  c_state c2
+  end_readings
   say "done"
   exit 0
 fi
