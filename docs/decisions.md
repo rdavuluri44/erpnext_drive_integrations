@@ -24,7 +24,8 @@ discussion that led to a decision is not repeated here.
 - **Replaces:** the default of 7 days of 6 December 2026 ("Late saves from the phone"). The rest of that decision stands.
 - **Unchanged:** the mobile contract fingerprint (no call and no record changed).
 - **Where:** `custom_hr/app_settings.py`, `custom_hr/late_save.py`, Phone App Settings, `operations/patches/late_limit_five_days.py`; guides
-  `field-attendance.md`, `team-tasks-and-inbox.md`, `device-and-presence.md`, `phone-app.md`, `fence-times.md`; tests `test_late_saves.py`, `test_settings_defaults.py`. AI-assisted by
+  `docs/guides/field-attendance.md`, `docs/guides/team-tasks-and-inbox.md`, `docs/guides/device-and-presence.md`, `docs/guides/phone-app.md`,
+  `docs/guides/fence-times.md`; tests `test_late_saves.py`, `test_settings_defaults.py`. AI-assisted by
   Claude Code.
 
 ### The editor says nothing about views, and draws nothing before a file is open (owner, 30 December 2026, P61)
