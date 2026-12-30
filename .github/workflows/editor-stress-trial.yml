@@ -25,18 +25,40 @@ on:
       play:
         description: Play this printed list of steps only
         default: ''
-  push:
-    branches: ['p61/editor-view-rows-trial']
-    paths: &paths ['integrations/onlyoffice/rows_lists.json', 'integrations/onlyoffice/editor-wopi.ejs', 'integrations/onlyoffice/patch_sdkjs.py', 'integrations/onlyoffice/filter_trial*', 'integrations/onlyoffice/stress_trial.py', 'deployment/stacks/editor-onlyoffice.compose.json', 'deployment/config/onlyoffice-local-production-linux.json', '.github/workflows/editor-stress-trial.yml']
   pull_request:
-    paths: *paths
+    paths: ['.github/workflows/editor-stress-trial.yml']
 permissions:
   contents: read
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ inputs.under }}-${{ inputs.start }}-${{ inputs.without_view_correction }}-${{ inputs.parts }}-${{ inputs.untouched }}
   cancel-in-progress: true
 jobs:
+  bare:
+    if: inputs.untouched
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['onlyoffice/documentserver:10.0.0.1', 'onlyoffice/4testing-documentserver:10.0.5.68', 'onlyoffice/4testing-documentserver:10.1.0.7']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: ONLYOFFICE's own image, nothing of ours
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/page"
+          "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r tests/browser-requirements.txt
+          "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r integrations/onlyoffice/filter_trial_requirements.txt
+          "$RUNNER_TEMP/page/bin/playwright" install --with-deps chromium > "$RUNNER_TEMP/install.txt" 2>&1 || { tail -20 "$RUNNER_TEMP/install.txt"; exit 1; }
+          docker run -d --name editor -p 8080:80 --add-host files:host-gateway -e JWT_ENABLED=false -e ALLOW_PRIVATE_IP_ADDRESS=true "$IMAGE"
+          for i in $(seq 90); do [ "$(curl -fs localhost:8080/healthcheck)" = true ] && break; sleep 4; done; sleep 40
+      - name: The steps
+        run: '"$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/rows_bare.py'
   trial:
+    if: ${{ !inputs.untouched }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
