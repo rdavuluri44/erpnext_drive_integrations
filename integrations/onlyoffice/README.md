@@ -238,6 +238,12 @@ files. It never deletes a parked document or a Drive file.
 - `unstick KEY`: shows how many people have the document open, forces a save to Drive and
   rescues parked edits. With `--yes` it then closes the document for everyone (the next
   opening loads Drive's latest version) and rescues again.
+- `open`: run right before the editor is replaced or restarted for a changed script. Exit 0: no file
+  is open. Exit 2: a tab has a file open, or it cannot be told; do not replace the editor. It asks the
+  document service inside the container (`/info/info.json`, open connections for editing and reading)
+  and names the script's address (`cache_tag`), which the image makes anew at every start.
+- `address --not OLD`: after the restart, with the address `open` named before. Exit 0: another one. Exit 2:
+  the same (two starts within one minute) or it cannot be told; restart again a minute later.
 - `watch` (systemd timer every five minutes): counts new editor log lines for failed saves
   to Drive (`PutFile` errors, also from the Drive editor bridge), edits the editor could
   not apply (`changesError`) and parked documents (`storeForgotten`); names the document
@@ -313,10 +319,12 @@ and record the result in `filter-view-check.json`; the tests fail until the reco
 `patch_sdkjs.py` also makes "Auto fit row height" count every line of a text that is wrapped in cells merged across columns.
 It is made for exactly one build; on any other the start log says `NOT applied ... (register OFFICE-14)` and the command stays ONLYOFFICE's own.
 
-## Filters in a view that does not know the table (register OFFICE-15)
+## Sheet views: start clean, and one check (register OFFICE-15 to OFFICE-19)
 
-ONLYOFFICE stops when a person filters in a sheet view that has no entry for the table, for example after the table was renamed. `patch_sdkjs.py`
-makes the entry at that filter. Our page (`makePrivateViewKeeper` in `editor-wopi.ejs`) runs every changing call through `act`, so an error opens
+`patch_sdkjs.py` leaves stored views named "Private - ..." out when a file opens; the own view is made anew at the first filter. Every other view stays.
+ONLYOFFICE stops on a sheet view that lacks a table (for example after it was renamed) or holds a column with nothing inside. One check at the place where the
+editor looks a view's entry up puts both right, in the browser and on the server. The words of a filter are written as text into the change record.
+Server and browsers must run the same script: change it only with no file open, and have every tab loaded again. Our page (`makePrivateViewKeeper` in `editor-wopi.ejs`) runs every changing call through `act`, so an error opens
 ONLYOFFICE's error window and ends the editing; it is never dropped.
 
 `filter_trial.py` tries both in the editor we pin, with a made-up workbook. GitHub runs it when the editor's files change; after an image change

@@ -37,6 +37,26 @@ discussion that led to a decision is not repeated here.
 - **Alternatives:** a shorter notice (still in the way); waiting a fixed time before drawing (too short for a slow file, too long for others).
 - **Where:** `integrations/onlyoffice/editor-wopi.ejs` (`makeOpenSign`, `makePrivateViewKeeper`, `makeFilterNotice`), register OFFICE-1, guide
   `docs/guides/office-editor.md`, trial `integrations/onlyoffice/page_trial.py`, tests `tests/test_onlyoffice_private_views.py`.
+### A spreadsheet opens clean: private views are not kept between visits (owner, 30 December 2026, P61)
+
+- **What:** when a spreadsheet opens, a stored view named "Private - ..." is not loaded. Everybody starts in Default; the own view is made anew at the
+  person's first filter or sort on a sheet. Views with any other name stay as they are. The next save writes the file without the left-out ones.
+- **Replaces** the decision of 22 December 2026 that a visit moves a person into the own view they already have. **What people lose:** their
+  filters are not remembered from one visit to the next. Within a visit nothing changes, and their filters still do not reach other people.
+- **Why:** private views were kept in the file for good, with whatever had gone wrong in them: a missing entry for a table, a column with nothing inside, hidden
+  rows under a filter nobody could see. Each opening moved the person straight back into it.
+- **One check for every view,** where the editor looks a view's entry up, instead of one correction for each place that failed. It holds for views
+  made by hand too, in the browser and when the server saves. Our page's own guard of 23 November 2026 comes too late when the script reads the file in one go: seen
+  on 30 December 2026.
+- **The words of a filter** were written as 0 into the change record, so a view made from a sheet filtered by words was saved so that it hid every row.
+- **What a filter leaves behind:** filter buttons switched off and on hid the old rows again although no filter was left, for a colleague too. Such leftovers are now
+  cleared before the next filter; a filter from a view that is gone no longer lands in Default; a table's own filter goes before a range filter laid over it.
+- **Alternatives:** keep the views and only repair them at opening (a fault we do not know yet would come back with the file); remove them by a script over all files
+  (touches files nobody opened; new ones would follow); no private views (filters would mix again, against 26 November 2026).
+- **On a site:** only with no file open; the editor's container made anew, every tab loaded again. Server and browsers read the same script and must have the same one.
+  `tools/editor_safety.py open` refuses (exit 2) while a tab has a file open or when it cannot be told; it is a step of the promotion plan.
+- **State:** built; tried in the real editor on GitHub with made-up files, not on the test site.
+- **Where:** `integrations/onlyoffice/patch_sdkjs.py`, `filter_trial.py`; guide `docs/guides/office-editor.md`; register OFFICE-15 to OFFICE-19.
 
 ### A filter in one's own sheet view no longer stops the editor, and an error never passes unseen (owner, 29 December 2026, P61)
 

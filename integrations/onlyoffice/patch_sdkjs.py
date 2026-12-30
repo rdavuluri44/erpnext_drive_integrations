@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Corrections to ONLYOFFICE's built spreadsheet script, made at container start (P61, register OFFICE-8, OFFICE-11, OFFICE-14
-and OFFICE-15).
+to OFFICE-19).
 
 `Filters.Read_FromBinary2` (cell/model/WorkbookElems.js) stores the *return value* of
 `AutoFilterDateElem.Read_FromBinary2`, which returns nothing. A date filter read back from the editor's own change
@@ -28,11 +28,24 @@ nobody fits keep their height. Left as they are: hidden rows, turned text, cells
 A filter in a sheet view that does not know the table (owner, 29 December 2026, register OFFICE-15). A view keeps an
 entry for each table and filter range of its sheet. When the entry is missing (after a table was renamed, or made
 outside this editor), `applyAutoFilter` (cell/model/autofilters.js) throws "reading 'mMg'" and the editor stops.
-Now the view gets an empty entry at that first filter. Two neighbours: inserting or deleting a column with such a view
-("reading 'wB'") passes over it, and a view with a stored sort rule can be copied ("setting '0'").
-The server makes the same changes again when it saves, so it must run the same script; it does.
+Now one check stands where every reader gets its entry (owner, 30 December 2026): a missing entry is made, a column with
+no filter inside is left out ("reading 'FH'", "reading 'IU'": the page's own guard, OFFICE-2, comes too late when the file is
+read in one go with the script), and an entry for a table that is gone does nothing.
 
-Runs inside the editor container before it starts. Each correction applies only when the built file holds its
+Start clean (owner, 30 December 2026, register OFFICE-16). A stored view named "Private - ..." is not loaded, so nobody meets
+an old fault or old hidden rows; the person's own view is made anew at the first filter. Every other view stays.
+
+The words of a filter (30 December 2026, register OFFICE-17). `Filters.Write_ToBinary2` writes them as numbers, so a view made
+from a sheet filtered by words was saved with "0" and hid every row. Now they are written as text.
+
+A redraw while the document is loaded again (30 December 2026, register OFFICE-18) is left out; the end of the loading draws.
+Rows a filter left hidden in a view after its buttons were switched off are shown again (30 December 2026, register OFFICE-19).
+
+The change record: `time-of-day` and `filter-words` change its bytes; `view-without-entry` and `start-clean` change what it is applied to.
+The server makes the same changes again when it saves, so server and browsers must run the same file; they do after a restart
+and with every tab loaded again.
+
+Runs inside the editor container before it starts, on the build named in BUILD only. Each correction applies only when the built file holds its
 original code exactly once; otherwise that correction is left out, the script says so and the editor starts as it
 is. The compiled script cache is rebuilt afterwards, because the server would otherwise keep running the old code,
 and the compressed copy that the web server sends to browsers (`sdk-all.js.gz`) is written again whenever it no
@@ -46,6 +59,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+# Made and tried for this build only; in any other nothing is changed, and the watch says so.
+BUILD = 'Version: 10.0.0 (build:169)'
 ROOT = Path(os.environ.get('ONLYOFFICE_ROOT', '/var/www/onlyoffice/documentserver'))
 FAULT = re.compile(r'var (\w+)=new (\w+);this\.(\w+)\.push\(\1\.Eh\((\w+)\)\)')
 FIXED = re.compile(r'var (\w+)=new (\w+);\1\.Eh\((\w+)\);this\.(\w+)\.push\(\1\)')
@@ -108,29 +123,114 @@ FIT_CHANGES = (
     (FIT_DONE, FIT_DONE.replace('N.fd(),', 'N.fd(),N.ufKeep(uf,J,V),')),
 )
 
-# A filter in a view without an entry for the table (OFFICE-15), by the names of 10.0.0 build 169.
-VIEW_START = 'Edc:function(D,S,wa){var Pa=this.Ja,'
-VIEW_LOOK = 'if(jb=Ga&&Ga!==ma?Pa.rfb(ta.filter.Cp,Ga):Pa.rfb(ta.filter.Cp))if(U=jb.clone()'
+# One check for every sheet view (OFFICE-15), by the names of 10.0.0 build 169. Everything that reads a view gets its entry for a
+# table or range from one lookup (Worksheet.rfb, CT_NamedSheetView.P_d), so the check stands there and at the opening:
+# - ufEntry: no entry for a table of the sheet or for its range: one is made, without any column.
+# - ufSound: a column with no filter inside is left out, whether it came with the file, from a colleague or in this visit.
+# - at the opening an entry for a table or range that is gone is left out; when buttons are switched on, or off and taken
+#   back, an entry left under the same name (a table renamed, another one given its name) gives way to the one put in.
+# Where the empty columns were made: OK with everything ticked, on a column without a filter (VIEW_MADE).
+VIEW_START = 'Y.prototype.rfb=function(I,x,H){'
+VIEW_LOOK = '?(x=this.D6a(x))?x.P_d(I):null:null'
+VIEW_FOUND = 'if(this.vT[r].Vp===q)return this.vT[r];'
+VIEW_SOUND = 'd.prototype.M0e=function(q,r){'
+VIEW_OPEN = 'for(var t=0;t<this.vT.length;++t)this.vT[t].F_(q);'
+VIEW_BUTTONS = 'b.prototype.nQd=function(q){var r=new d;r.Me(q);this.vT.push(r)}'
+VIEW_BACK = '(A=pa.D6a(Q.Jib))&&Ha&&A.vT.push(Q.from)'
+VIEW_MADE = 'za.filter=Na,jb.wB.push(za)}else'
 VIEW_COLUMN = 'Na.wB&&Na.wB.length&&U(Na.wB,!0,jb)'
 VIEW_RULES = 'if(this.wNa)for(t=0;t<this.wNa.length'
 VIEW_RELIES_ON = (
-    'var za=Pa.ZJ,', 'Ua=Pa.D6a(D.AGa),Ga=Ua?Ua.name:null,',                     # the active view; the view of a change made again
-    'Y.prototype.D6a=function(I){var x=this.SQ;', 'Y.prototype.rfb=function(I,x,H){',
+    'if(jb=Ga&&Ga!==ma?Pa.rfb(ta.filter.Cp,Ga):Pa.rfb(ta.filter.Cp))if(U=jb.clone(),Na=jb.M0e(ta.FH,!0)){var ab=Na.index;',
+    'wa&&jb&&ab!==b&&jb.wB[ab]&&(!1!==jb.wB[ab].filter.bY?jb.wB.splice(ab,1):jb.wB[ab].filter.ap())',   # nothing filtered: the column goes
+    'Y.prototype.D6a=function(I){var x=this.SQ;', 'Y.prototype.pQj=function(I){return(I=this.rfb(I))&&I.wB?I.wB:null}',
+    'x=H?H:x?this.zOj(x):this.ZJ;if(null!==x)return Asc.fxb.prototype.P_d', 'this.SQ.forEach(function(lb){lb.F_(x,Wa)',
     'b.prototype.P_d=function(q){if(!this.vT)return null;q||(q="0");',           # the view's entries, found by the table's name
-    'window.Asc.CT_NsvFilter=window.Asc.ILf=d;', 'd.prototype.Me=function(q){if(q&&(q.XN()?(this.bd=q.zb,this.Vp="0"):(this.bd=q.zb,this.Vp=q.Cp,',
-    'd.prototype.clone=function(q){var r=new d,t;if(this.wB)',
+    'b.prototype.F_=function(q,r){', 'window.Asc.CT_NsvFilter=window.Asc.ILf=d;',
+    'd.prototype.Me=function(q){if(q&&(q.XN()?(this.bd=q.zb,this.Vp="0"):(this.bd=q.zb,this.Vp=q.Cp,', 'd.prototype.clone=function(q){var r=new d,t;if(this.wB)',
+    'if(0!==this.cCa){if(r=q[this.cCa])this.Vp=r.Cp}else this.Vp=',              # a table that is gone: the entry stays without a name
 )
-# ufView: the new entry holds no column, because such a view showed the table unfiltered until now.
 VIEW_CHANGES = (
-    (VIEW_START, 'ufView:function(w,i,t){var v=w.D6a(i);if(!v||!v.vT)return null;var f=new Asc.ILf;f.Me(t);f.wB=[];v.vT.push(f);return f},'
-     + VIEW_START),
-    (VIEW_LOOK, 'if(jb=(Ga&&Ga!==ma?Pa.rfb(ta.filter.Cp,Ga):Pa.rfb(ta.filter.Cp))||this.ufView(Pa,Ga&&Ga!==ma?D.AGa:za,ta.filter))if(U=jb.clone()'),
+    (VIEW_START, 'Y.prototype.ufEntry=function(v,I){var t=null;if(I&&"0"!==I)for(var H=0;H<this.$e.length&&!t;H++)this.$e[H].Cp===I&&'
+     '(t=this.$e[H]);else t=this.gf;if(!t||!v.vT)return null;var f=new Asc.ILf;f.Me(t);f.wB=[];v.vT.push(f);return f};' + VIEW_START),
+    (VIEW_LOOK, '?(x=this.D6a(x))?x.P_d(I)||this.ufEntry(x,I):null:null'),
+    (VIEW_FOUND, 'if(this.vT[r].Vp===q)return this.vT[r].ufSound();'),
+    (VIEW_SOUND, 'd.prototype.ufSound=function(){function q(r){return!(!r||!r.filter)}this.wB||(this.wB=[]);'
+     'this.wB.every(q)||(this.wB=this.wB.filter(q));return this};' + VIEW_SOUND),
+    (VIEW_OPEN, VIEW_OPEN + 'this.vT=this.vT.filter(function(k){k.ufSound();return!!("0"===k.Vp?r.gf:k.Vp)});'),
+    (VIEW_BUTTONS, 'b.prototype.nQd=function(q){var r=new d;r.Me(q);this.vT=this.vT.filter(function(t){return t.Vp!==r.Vp});this.vT.push(r)}'),
+    (VIEW_BACK, '(A=pa.D6a(Q.Jib))&&Ha&&(A.vT=A.vT.filter(function(t){return t.Vp!==Q.from.Vp})).push(Q.from)'),
+    (VIEW_MADE, 'za.filter=Na,ab=jb.wB.push(za)-1}else'),
     (VIEW_COLUMN, 'Na&&' + VIEW_COLUMN),
     (VIEW_RULES, VIEW_RULES.replace('for(', 'for(r.wNa=[],')),
 )
 
+# "Start clean" (OFFICE-16): a stored view named "Private - ..." is not loaded. Views get their numbers while the file is read, before
+# this, so the numbers of the others stay. ufGone keeps the left-out ones where nothing shows or saves them: a change
+# recorded before the correction was in still finds its view by number (D6a) instead of landing in Default.
+OWN_VIEW = 'Private - '
+CLEAN_OPEN = 'this.SQ.forEach(function(lb){lb.F_(x,Wa)});'
+CLEAN_FIND = 'if(I===x[H].Sc())return x[H];return null}'
+CLEAN_DELETE = 'var H=this.SQ;if(H&&I)for(var R=0,va=0;va<I.length;va++)if(I[va])'
+CLEAN_BY_NAME = 'if(jb=Ga&&Ga!==ma?Pa.rfb(ta.filter.Cp,Ga):Pa.rfb(ta.filter.Cp))'
+CLEAN_SAME = 'fb=null!==za&&ma===Ga;'                          # whether a change belongs to the view that is active: told by its name
+CLEAN_RELIES_ON = (
+    'Y.prototype.F_=function(I,x,H,R,va,La){var Wa=this;', 'this.id=AscCommon.Oia();this.gCc=this.mR=this.ws=null;this.Xa=AscCommon.Cl.Nx()',
+    'case 0:this.name=q.kc();break;case 1:this.id=', 'Ua=Pa.D6a(D.AGa),Ga=Ua?Ua.name:null,', 'Cb.SQ=vb.AGa;', 'kf.AGa=vb.SQ;',
+)
+CLEAN_CHANGES = (
+    (CLEAN_OPEN, 'this.ufGone=[];this.SQ=this.SQ.filter(function(lb){if(0!==String(lb.name).indexOf("' + OWN_VIEW + '"))return!0;'
+     'lb.ufGone=!0;Wa.ufGone.push(lb);return!1});this.SQ.concat(this.ufGone).forEach(function(lb){lb.F_(x,Wa)});'),
+    (CLEAN_FIND, 'if(I===x[H].Sc())return x[H];if(x=this.ufGone)for(H=0;H<x.length;H++)if(I===x[H].Sc())return x[H];return null}'),
+    (CLEAN_DELETE, CLEAN_DELETE.replace('if(I[va])', 'if(I[va]&&!I[va].ufGone)')),
+    (CLEAN_BY_NAME, 'if(jb=Ga&&Ua!==Pa.D6a(D.AGa)?Pa.rfb(ta.filter.Cp,null,D.AGa):Pa.rfb(ta.filter.Cp))'),
+    (CLEAN_SAME, 'fb=null!==za&&Ua===Pa.D6a(D.AGa);'),
+)
+
+# The words of a filter in the change record (OFFICE-17): written as numbers, so every word became 0. The new form says so by a
+# count below zero; a record in the old form is still read.
+WORDS_WRITE = 'L.Ya(Fa);for(Eb in this.cva)L.Ya(Eb)'
+WORDS_READ = 'if(L.Ra()){var Eb=L.fb();for(Fa=0;Fa<Eb;++Fa)this.cva[L.fb()]=!0}'
+WORDS_CHANGES = (
+    (WORDS_WRITE, 'L.Ya(-1-Fa);for(Eb in this.cva)L.Ub(Eb)'),
+    (WORDS_READ, 'if(L.Ra()){var Eb=L.fb(),uf=0>Eb;uf&&(Eb=-1-Eb);for(Fa=0;Fa<Eb;++Fa)this.cva[uf?L.kc():L.fb()]=!0}'),
+)
+WORDS_RELIES_ON = ('this.Ya=function(Ka){this.HS(4);', 'q.Ub(this.name);q.Ub(this.id)}', 'this.name=q.kc();this.id=q.kc()}')
+
+# A redraw while the document is being loaded again (OFFICE-18): without the workbook's standard font there is nothing to draw.
+REDRAW = 'g.prototype.resize=function(){if(this.yJe())'
+REDRAW_CHANGES = ((REDRAW, REDRAW.replace('{if(', '{if(!this.Rb.lX&&!AscCommonExcel.YW.Umc.font)return;if(')),)
+REDRAW_RELIES_ON = ('a.AscCommonExcel.YW=Bc;', 'Bc.Umc.font.c', 'this.Rb.lX&&!this.model.Wu')
+
+# What a filter leaves behind (OFFICE-19). A view hides rows with a mark of its own (64), which counts only while a filter lies over the
+# row. Buttons switched off take the filter away first, so the marks stay, and the next filter there hides the old rows again.
+# - ufMarks: before a filter is put anywhere, marks on rows with no filter over them are taken away. They don't count at that moment, so nothing on
+#   a screen changes; a row hidden by hand or in a closed group under a filter keeps its mark.
+# - a filter, or taking one away, in a view that is gone is left out; it filtered Default, for everybody, or stopped.
+# - a table's own button and window go before those of a range filter that lies over the table.
+LEFT_ON = 'wza:function(D,S,wa,Pa,la,ja){var ka=this.Ja,'
+LEFT_FIRST = 'oa||(oa=ta.filter.wza());var jb;'
+LEFT_GONE = 'if(null!==ta.filter){var za=Pa.ZJ,'
+LEFT_CLEAR = 'fj:function(D,S){k.bu();this.Qhb=S.Qhb;switch(D){'      # every recorded change of a filter; B2g, N6e: one taken away; iwb: the view it was made in
+LEFT_KEYS = 'var J=this.model,V=this.model.getSelection().Zg,sa={mka:0,id:null},N=J.gf;'
+LEFT_MOUSE = 'ha.gf&&ha.gf.zb&&ba(ha.gf,null);if(ha.$e&&ha.$e.length&&!da)for('
+LEFT_RELIES_ON = (
+    '0!==((L?64:2)&this.flags)', 'Fa=Fa?64:2;this.flags=!0===L?this.flags|Fa:this.flags&~Fa;', 'H.Moa(I)?(x(H),H.d4(!0)):x(null)}',
+    'S={table:Pa,id:wa};break}}return S}', 'Fdd:function(D,S,wa,Pa){function la(za){', 'S.iwb?S.iwb:null);this.QKb=!1;break;', 'case AscCH.N6e:this.cdd(S.WF,S.displayName,S.iwb?S.iwb:null)', 'Ua=Pa.D6a(D.AGa),Ga=Ua?Ua.name:null,',
+)
+LEFT_CHANGES = (
+    (LEFT_ON, 'ufMarks:function(){var U=this,S=this.Ja;function g(R){R&&R.flags&64&&!U.Fdd(R.index)&&R.zS(!1,!0)}for(var r=0;r<=S.Eo;r++)S.r4a(r,g)},' + LEFT_ON.replace('{var', '{this.ufMarks();var')),
+    (LEFT_FIRST, 'oa||(this.ufMarks(),oa=ta.filter.wza());var jb;'),
+    (LEFT_GONE, 'if(null!==ta.filter&&(!D.AGa||Pa.D6a(D.AGa))){var za=Pa.ZJ,'),
+    (LEFT_CLEAR, LEFT_CLEAR.replace('{k.bu', '{if((AscCH.B2g===D||AscCH.N6e===D)&&S.iwb&&!this.Ja.D6a(S.iwb))return;k.bu')),
+    (LEFT_KEYS, LEFT_KEYS + 'var uf=J.Vf&&J.Vf.eid();uf&&uf.table.gf&&uf.table.gf.zb.r1===V.Fa&&(N=null);'),
+    (LEFT_MOUSE, LEFT_MOUSE.replace('&&!da)', ')')),
+)
+
 REGISTER = {'date-filter': 'OFFICE-8', 'time-of-day': 'OFFICE-8', 'india-typed-date': 'OFFICE-11',
-            'india-date-list': 'OFFICE-11', 'merged-row-height': 'OFFICE-14', 'view-without-entry': 'OFFICE-15'}
+            'india-date-list': 'OFFICE-11', 'merged-row-height': 'OFFICE-14', 'view-without-entry': 'OFFICE-15',
+            'start-clean': 'OFFICE-16', 'filter-words': 'OFFICE-17', 'redraw-while-loading': 'OFFICE-18',
+            'filter-leftovers': 'OFFICE-19'}
 
 
 def correct_one(text, fault, replacement, fixed):
@@ -178,14 +278,35 @@ def merged_row_height(text):
     return text, 'patched'
 
 
-def view_without_entry(text):
-    if all(text.count(new) == 1 for _, new in VIEW_CHANGES):
+def all_or_none(text, changes, relies_on):
+    """Every change or none; each original must stand there exactly once."""
+    if all(text.count(new) == 1 for _, new in changes):
         return text, 'already'
-    if any(text.count(old) != 1 for old, _ in VIEW_CHANGES) or any(piece not in text for piece in VIEW_RELIES_ON):
+    if any(text.count(old) != 1 for old, _ in changes) or any(piece not in text for piece in relies_on):
         return text, 'unknown'
-    for old, new in VIEW_CHANGES:
+    for old, new in changes:
         text = text.replace(old, new)
     return text, 'patched'
+
+
+def view_without_entry(text):
+    return all_or_none(text, VIEW_CHANGES, VIEW_RELIES_ON)
+
+
+def start_clean(text):
+    return all_or_none(text, CLEAN_CHANGES, CLEAN_RELIES_ON)
+
+
+def filter_words(text):
+    return all_or_none(text, WORDS_CHANGES, WORDS_RELIES_ON)
+
+
+def redraw_while_loading(text):
+    return all_or_none(text, REDRAW_CHANGES, REDRAW_RELIES_ON)
+
+
+def filter_leftovers(text):
+    return all_or_none(text, LEFT_CHANGES, LEFT_RELIES_ON)
 
 
 def corrected(text):
@@ -196,8 +317,13 @@ def corrected(text):
     text, listed = india_date_list(text)
     text, fitted = merged_row_height(text)
     text, viewed = view_without_entry(text)
+    text, clean = start_clean(text)
+    text, words = filter_words(text)
+    text, redraw = redraw_while_loading(text)
+    text, left = filter_leftovers(text)
     return text, {'date-filter': empty, 'time-of-day': times, 'india-typed-date': typed, 'india-date-list': listed,
-                  'merged-row-height': fitted, 'view-without-entry': viewed}
+                  'merged-row-height': fitted, 'view-without-entry': viewed, 'start-clean': clean, 'filter-words': words,
+                  'redraw-while-loading': redraw, 'filter-leftovers': left}
 
 
 def refresh_gzip(target, data):
@@ -218,6 +344,8 @@ def refresh_gzip(target, data):
 def missing(target):
     """What the running editor lacks, in words; writes nothing. tools/editor_safety.py asks every five minutes (`--check`)."""
     data = target.read_bytes()
+    if BUILD.encode() not in data[:1000]:
+        return ['all of them: another editor build, not ' + BUILD]
     states = corrected(data.decode('utf-8', 'surrogateescape'))[1]
     found = [f'{name} (register {REGISTER[name]})' for name, state in states.items() if state != 'already']
     packed = target.with_name(target.name + '.gz')
@@ -235,6 +363,10 @@ def main():
         print(json.dumps(missing(target)))
         return 0
     text = target.read_text(encoding='utf-8', errors='surrogateescape')
+    if BUILD not in text[:1000]:
+        for name, entry in REGISTER.items():
+            print(f'cloud-integrations: {name} correction NOT applied: this editor build is different (register {entry})', file=sys.stderr)
+        return 1
     new, states = corrected(text)
     caches = [target.with_suffix(suffix) for suffix in ('.bin', '.cache')]
     if new != text:

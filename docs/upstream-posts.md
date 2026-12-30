@@ -146,6 +146,6 @@ Register: OFFICE-9.
 ### ONLYOFFICE/DocumentServer#4051: Filtering in a sheet view crashes the editor when the stored view has no entry for the table (for example after renaming the table); two neighbouring crashes; our correction of sdk-all.js named
 
 Register: OFFICE-15.
-Next: when ONLYOFFICE ships a fix, drop the four replacements in patch_sdkjs.py (OFFICE-15)
+Next: when ONLYOFFICE ships a fix, drop the check in patch_sdkjs.py (VIEW_CHANGES, OFFICE-15)
 
 - 2026-12-29: posted; no existing report found (searched nsvFilter, renamed table, createFilter, namedSheetView); #3954 is similar

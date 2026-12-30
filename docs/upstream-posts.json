@@ -493,7 +493,7 @@
       "watch": true,
       "last_seen": "2026-12-29T19:39:00Z",
       "thread_state": "open",
-      "next": "when ONLYOFFICE ships a fix, drop the four replacements in patch_sdkjs.py (OFFICE-15)",
+      "next": "when ONLYOFFICE ships a fix, drop the check in patch_sdkjs.py (VIEW_CHANGES, OFFICE-15)",
       "checks": [
         {
           "date": "2026-12-29",
