@@ -301,6 +301,9 @@ def act(v, step):
         if a[1] and a[1] not in v.read()['views']:
             return 'skip'
         js('(n)=>{Asc.editor.asc_setActiveNamedSheetView(n)}', a[1] or None)
+    elif kind == 'newview':                                                 # by hand, for the ground without our page
+        js('()=>{Asc.editor.asc_addNamedSheetView(null,true)}')
+        v.rest(1.5)
     elif kind in ('clear', 'buttons', 'wide', 'rename', 'torange', 'totable', 'tablerow', 'tablecol', 'deltablerow'):
         at = v.find(a[0], a[1])
         if not at:
@@ -537,7 +540,7 @@ class Room:
                 raise Failure(f'cells lost by {kind}', str(lost))
             if kind in KEEPS and (lost := {h for h in headings(had[who]) - headings(now[who]) if h[0] in now[who]['sheets']}):
                 raise Failure(f'headings gone after {kind}', f'{sorted(lost)}\n' + '\n'.join(f'{w}: {top(now[w], sorted(lost)[0][0] + ":")}' for w in PEOPLE))
-            if kind in PRIVATE and not PLAIN and not (now[who]['view'] and now[who]['view'] == now[other]['view']) and not (had[who]['view'] and had[who]['view'] == had[other]['view']):
+            if kind in PRIVATE and (not PLAIN or now[who]['view'] and now[other]['view']) and not (now[who]['view'] and now[who]['view'] == now[other]['view']) and not (had[who]['view'] and had[who]['view'] == had[other]['view']):
                 for name in had[other]['sheets']:
                     before, after = (x[other]['sheets'][name]['hidden'] for x in (had, now))
                     if before != after:
@@ -592,7 +595,11 @@ class Room:
         if self.tell:
             for s in b:
                 rows = ' | '.join(' '.join(str(s.cell(r, c).value) for c in range(1, 8)) for r in range(2, 6))
-                print(f'  FILE {s.title}: {rows} tables {[(t.name, t.ref, [c.name for c in t.tableColumns]) for t in s.tables.values()]}', flush=True)
+                print(f'  FILE {s.title}: {rows} tables {[(t.name, t.ref, t.headerRowCount, [c.name for c in t.tableColumns], [(c.colId, c.filters and c.filters.filter) for c in (t.autoFilter.filterColumn if t.autoFilter else [])]) for t in s.tables.values()]}, range {s.auto_filter.ref} {[(c.colId, c.filters and c.filters.filter) for c in s.auto_filter.filterColumn]}', flush=True)
+            z = zipfile.ZipFile(io.BytesIO(FILES[self.ident]))
+            for part in z.namelist():
+                if re.search(r'namedSheetViews/|tables/', part):
+                    print(f'  FILE {part}: ' + re.sub(r'(id|filterId|xmlns(:\w+)?|xr:uid)="[^"]*" ?', '', z.read(part).decode())[:1500], flush=True)
         self.stored(b)
         seen = self.seen['A']['sheets']
         if b.sheetnames != list(seen):
