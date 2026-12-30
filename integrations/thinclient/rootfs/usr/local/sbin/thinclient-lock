@@ -12,14 +12,14 @@ unlocking by the passkey again"; screens agreed 22 December 2026, Table 6).
   thinclient-web-ctl before, as today). Screen off (power.screen_off_minutes) and power off stay as they are.
 - Locking: sway switches to an empty workspace of its own and to a binding mode without any key binding, so nothing of
   the Desk or the Web window is on the screen from that moment and no key does anything but type into the lock. The
-  lock covers every monitor: each monitor gets an empty workspace of the lock's own (lock_sway), the Personal bar is
-  hidden, and the lock's workspace takes the Desk's monitor. Then the lock window opens there: a second Chromium
+  lock covers every monitor: each monitor gets an empty workspace of the lock's own (lock_sway), and the lock's
+  workspace takes the Desk's monitor. Personal's red End (tcpersonal-end) takes itself away while locked. Then the lock window opens there: a second Chromium
   as the kiosk user, with its own empty profile in memory, full screen on that monitor with the keyboard. While locked,
   every other service's sway commands leave out focus, full screen and workspace switches (tcwindow reads
   /run/thinclient/locked), and this service puts the lock back in front at once if anything else gets it. Its own
   thread, apart from everything that waits for the network, reads what each monitor shows at each of sway's output
   and workspace events and four times a second, and covers again one that shows anything else (a monitor that came
-  back); one still not covered after a few seconds is switched off in sway until the unlock. "End Personal" is refused while
+  back); one still not covered after a few seconds is switched off in sway until the unlock. Personal's End is refused while
   locked (thinclient-profile-ctl).
 - The lock page (pages/lock.html) shows the organization's logo, "Locked. <first name> is signed in." and "Unlock".
   Unlock opens the sign-in service's passkey page in the lock window, as at sign-in; when it is passed the page goes on
@@ -95,9 +95,10 @@ LOOK_SECONDS = 10       # while the sign-in service is not found, how often it i
 # Locking, in one sway command (the idle lock, Win+L and the session's idle end): the lock's binding mode; Personal's
 # monitor to an empty workspace of the lock's own; then the Desk's monitor to the lock's workspace, where the lock
 # window opens. A workspace that does not exist is made on the focused monitor and goes again once it is left empty.
-# The Personal bar is hidden with it (its "End Personal" must not be reached on any monitor while locked). Used when
-# sway's monitors cannot be read; lock_sway builds it per monitor.
-LOCK_SWAY = (f'mode {tclock.MODE}; bar {tcwindow.PERSONAL} mode invisible; workspace {tcwindow.PERSONAL}; '
+# Personal's red End is no part of it: there is no Personal bar any more (owner, 29 December 2026: "keep End only"),
+# and tcpersonal-end takes its surface away while locked. Used when sway's monitors cannot be read; lock_sway builds it
+# per monitor.
+LOCK_SWAY = (f'mode {tclock.MODE}; workspace {tcwindow.PERSONAL}; '
              f'workspace {tclock.WORKSPACE}-2; workspace {tcwindow.DESK}; workspace {tclock.WORKSPACE}')
 UNCOVERED_SECONDS = 5   # a monitor that still shows something else this long while locked is switched off (in sway)
 UNLOCK_RETRY_SECONDS = 10   # sway refusing the unlock this long: the session ends (the sign-in page comes)
@@ -146,7 +147,7 @@ def lock_sway(outputs, workspaces):
                 None)
     if desk not in names:
         desk = next((o['name'] for o in active if o.get('focused')), names[0])
-    parts = [f'mode {tclock.MODE}', f'bar {tcwindow.PERSONAL} mode invisible']
+    parts = [f'mode {tclock.MODE}']
     for name in names:
         if name != desk:
             parts += [f'focus output {_quoted(name)}', f'workspace {_quoted(_cover_name(name, workspaces))}']
@@ -176,12 +177,12 @@ def cover_sway(outputs, workspaces=()):
 def unlock_sway(profile, powered_off=()):
     """The sway command of the unlock: every monitor back to what it showed. Monitors the lock switched off on again;
     the Desk's monitor to the Desk first, then, for Personal, Personal's monitor to Personal (on one monitor: Personal
-    in front of the Desk, as before) and its bar back. The lock's empty workspaces go once they are left; one on a
+    in front of the Desk, as before). The lock's empty workspaces go once they are left; one on a
     monitor that showed only an empty workspace stays (empty)."""
     parts = ['mode default'] + [f'output {_quoted(name)} power on' for name in powered_off]
     parts.append(f'workspace {tcwindow.DESK}')
     if profile == 'personal':
-        parts += [f'workspace {tcwindow.PERSONAL}', f'bar {tcwindow.PERSONAL} mode dock']
+        parts.append(f'workspace {tcwindow.PERSONAL}')
     return '; '.join(parts)
 
 

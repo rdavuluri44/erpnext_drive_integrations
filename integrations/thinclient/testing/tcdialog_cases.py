@@ -451,9 +451,9 @@ class Run:
                   f'after the switch the {to} side is not in front ({got.strip()[-80:]})')
         return st
 
-    def guest_up(self, bar=False):
+    def guest_up(self):
         if self.js(GUEST_PORT, GUEST_PAGE, '1') != 1:
-            self.pc('begin', '--loopback', *(['--bar'] if bar else []), '--scale', str(self.scale), timeout=240)
+            self.pc('begin', '--loopback', '--scale', str(self.scale), timeout=240)
             time.sleep(3)
             self.js(GUEST_PORT, '', f"location.href='http://{GUEST_PAGE}/'")
             time.sleep(3)
@@ -879,7 +879,13 @@ class Run:
         opened there, for lock-2-personal), then the lock as its own idle rule calls it (the stand-in names a person
         signed in and idle: the idle lock; lock-2-end: past the session's idle end). Each screen is pictured; on each,
         the pointer moved there, a click and keys: no screen may show the Desk or Personal, and no window but the
-        lock's may get the clicks or keys (counters in the pages, sway's focus). The unlock is the stand-in."""
+        lock's may get the clicks or keys (counters in the pages, sway's focus). The unlock is the stand-in.
+        lock-2-personal also has Personal's red End (the image's tcpersonal-end, asking the stand-in profile service):
+        shown before the lock; while locked neither on any screen (pictures of each, several times) nor reachable (a
+        click where it stood and at the top right of each screen sends no "personal-end"); back after the unlock; the
+        same when the lock comes while End is being drawn (the stand-in's Personal state set, then the lock 0.2, 0.6
+        and 1.0 s later, as Win+L); and after the last unlock a click on End ends Personal (the stand-in's
+        "personal-end", the personal browser stopped)."""
         sc = self.screens()
         outs = sorted([o for o in sc['outputs'] if o['active']], key=lambda o: (o['rect']['x'], o['rect']['y']))
         self.need(len(outs) >= 2, f"not two screens ({[(o['name'], o['active']) for o in sc['outputs']]})")
@@ -894,9 +900,12 @@ class Run:
         self.desk_home()
         self.need(self.js(DESK_PORT, DESK, self.COUNT) == 1, 'the counters not set in the Desk page')
         self.clickf(*middle(outs[1]))           # the person's last click: on the second screen
+        end_at = None
         if how == 'personal':
             self.guest_up()                     # its workspace on the focused screen: the second
             self.need(self.js(GUEST_PORT, GUEST_PAGE, self.COUNT) == 1, 'the counters not set in Personal')
+            end_at = self.end_up(outs, 'lock-2-personal')
+            self.note(f'End before the lock: on {end_at[0]} at {[round(v) for v in end_at[1]]}')
         sc = self.screens()
         self.note('before the lock: ' + self.where(sc))
         before = {o['name']: o['shows'] for o in sc['outputs'] if o['active']}
@@ -949,6 +958,8 @@ class Run:
                                                           'tail -4 || true')[-400:]))
             return
         self.need(lock, 'the lock window did not come')
+        if end_at:
+            self.end_hidden(outs, end_at, 'locked')
         for o in outs:                          # on each screen: the pointer there, a click, keys
             self.clickf(*middle(o))
             self.keys(['tap:a', 'tap:b', 'tap:c'])
@@ -970,7 +981,129 @@ class Run:
         self.check(all(after.get(n) == ws for n, ws in back.items()),
                    f'after the unlock the screens show {after}, before the lock {before}')
         if how == 'personal':
+            self.end_after_unlock(outs, end_at)
             self.pc('end')
+
+    # ---------- Personal's red End (lock-2-personal) ----------
+    END_STATE = '{{"warning": false, "left": null, "scale": {scale}}}'      # the stand-in's status: Personal runs
+
+    def end_box(self, o, label):
+        """Where Personal's red End stands on output o, in sway's layout pixels (x0, y0, x1, y1), or None: End's own
+        red (tcpersonal-end RED, #c62828) in the top right corner of a quick picture of that screen."""
+        f = self.need(self.frame(label, head_of(o['name'])), f"no picture of {o['name']}")
+        w, h, _rgb = f
+        top, left = min(h, int(48 * self.scale) + 4), max(0, w - int(480 * self.scale))
+        hits = []
+        for y in range(0, top, 2):
+            for x in range(left, w, 2):
+                r, g, b = self.pixel(f, x, y)
+                if abs(r - 0xc6) <= 28 and abs(g - 0x28) <= 28 and abs(b - 0x28) <= 28:
+                    hits.append((x, y))
+        if len(hits) < 12:
+            return None
+        sx, sy = o['rect']['width'] / w, o['rect']['height'] / h
+        xs, ys = [x for x, _ in hits], [y for _, y in hits]
+        return (o['rect']['x'] + min(xs) * sx, o['rect']['y'] + min(ys) * sy,
+                o['rect']['x'] + max(xs) * sx, o['rect']['y'] + max(ys) * sy)
+
+    def end_where(self, outs, label, seconds=8):
+        """(output name, box) of End on the first screen that shows it within SECONDS, or None."""
+        for i in range(seconds):
+            for o in outs:
+                box = self.end_box(o, f"{label}-{i}-{o['name']}")
+                if box:
+                    return o['name'], box
+            time.sleep(1)
+        return None
+
+    def end_presses(self):
+        """How many "personal-end" and how many "stopped" the stand-in profile service has logged."""
+        text = self.sh("for w in ' personal-end' ' stopped'; do grep -c \"$w\\$\" /run/tc-test/ctl.log 2>/dev/null "
+                       "|| true; done")
+        got = [int(v) for v in text.split() if v.isdigit()] + [0, 0]
+        return got[0], got[1]
+
+    def end_up(self, outs, label):
+        """The real tcpersonal-end against the stand-in, Personal running: (output, box) once End is drawn (need).
+        First the same corners without End must show no such red, else the reading could not tell."""
+        self.pc('ctlset', 'null')
+        for o in outs:
+            self.need(self.end_box(o, f"{label}-noend-{o['name']}") is None,
+                      f"End's red on {o['name']} before End is up: the picture cannot tell End")
+        self.pc('ctlset', self.END_STATE.format(scale=self.scale))
+        self.note('End: ' + json.dumps(self.pc('endreal', timeout=120))[:300])
+        return self.need(self.end_where(outs, f'{label}-end'), "Personal's End did not show before the lock")
+
+    def end_hidden(self, outs, end_at, label, rounds=6):
+        """While locked: End on no screen (pictures of each, every half second), and no click where it stood or at
+        the top right of any screen reaches the profile service; Personal is still there."""
+        width = max(o['rect']['x'] + o['rect']['width'] for o in outs)
+        height = max(o['rect']['y'] + o['rect']['height'] for o in outs)
+        pressed = self.end_presses()
+        seen = []
+        for i in range(rounds):
+            for o in outs:
+                if self.end_box(o, f"{label}-{i}-{o['name']}"):
+                    seen.append((o['name'], i))
+            time.sleep(0.5)
+        for o in outs:
+            self.note(f"{label}, {o['name']}: " + str(self.p.shot(f"case-lock-2-personal-{label}-{o['name']}",
+                                                                   head_of(o['name']))))
+        self.check(not seen, f'{label}: End was on a screen while locked (screen, picture): {seen}')
+        box = end_at[1]
+        self.clickf(((box[0] + box[2]) / 2 + 0.5) / width, ((box[1] + box[3]) / 2 + 0.5) / height)
+        for o in outs:                          # End's corner on every screen
+            q = o['rect']
+            self.clickf((q['x'] + q['width'] - 20 + 0.5) / width, (q['y'] + 12 + 0.5) / height)
+        time.sleep(1.5)
+        now = self.end_presses()
+        self.note(f'{label}: personal-end and stopped before {pressed}, after the clicks {now}')
+        self.check(now == pressed,
+                   f'{label}: a click where End stands reached the profile service ({pressed} -> {now})')
+        self.check(self.js(GUEST_PORT, GUEST_PAGE, '1') == 1, f'{label}: Personal is gone after the clicks')
+
+    def wait_lock(self, seconds=20):
+        for _ in range(seconds):
+            time.sleep(1)
+            sc = self.screens()
+            if [w for w in sc['windows'] if w['app_id'] == 'thinclient-lock' and w['visible']]:
+                return sc
+        return None
+
+    def end_after_unlock(self, outs, end_at):
+        """End back after the unlock; the lock while End is being drawn (three delays), each time End hidden and out of
+        reach while locked and back after the unlock; then a click on End ends Personal."""
+        width = max(o['rect']['x'] + o['rect']['width'] for o in outs)
+        height = max(o['rect']['y'] + o['rect']['height'] for o in outs)
+        back = self.end_where(outs, 'unlocked')
+        self.check(back, 'after the unlock End did not come back')
+        if not back:
+            return
+        self.note(f'End after the unlock: on {back[0]}')
+        state = self.END_STATE.format(scale=self.scale)
+        for delay in ('0.2', '0.6', '1.0'):
+            label = f'race-{delay}'
+            self.pc('ctlset', 'null')                       # End goes (its next status says no Personal)
+            self.check(self.end_where(outs, f'{label}-gone', 3) is None, f'{label}: End stayed without Personal')
+            self.pc('lockprep', 'personal', timeout=120)
+            self.note(f'{label}: ' + json.dumps(self.pc('endrace', state, delay, timeout=60)))
+            self.need(self.wait_lock(), f'{label}: the lock window did not come')
+            self.end_hidden(outs, back, label)
+            self.note(f'{label}: ' + json.dumps(self.pc('unlockstub', 'personal', timeout=240))[:300])
+            again = self.end_where(outs, f'{label}-back')
+            self.check(again, f'{label}: after the unlock End did not come back')
+            back = again or back
+        pressed = self.end_presses()
+        box = back[1]
+        self.clickf(((box[0] + box[2]) / 2 + 0.5) / width, ((box[1] + box[3]) / 2 + 0.5) / height)
+        now = pressed
+        for _ in range(10):
+            time.sleep(1)
+            now = self.end_presses()
+            if now[0] > pressed[0] and now[1] > pressed[1]:
+                break
+        self.note(f'End clicked when unlocked: personal-end and stopped {pressed} -> {now}')
+        self.check(now[0] > pressed[0] and now[1] > pressed[1], 'a click on End when unlocked did not end Personal')
 
     def lock_idle_after_click(self, outs, on):
         """The Desk shown, the last click on output `on`, then the idle lock; the lock window (need)."""
@@ -1232,60 +1365,6 @@ class Run:
         self.note('the lock: ' + json.dumps(jl[-300:]))
         self.pc('presence', '{}')
 
-    def bar_mode(self):
-        got = self.sh("SWAYSOCK=/run/thinclient-sway/ipc.sock swaymsg -t get_bar_config personal -r | "
-                      "python3 -c 'import json,sys; print(json.load(sys.stdin).get(\"mode\"))'").strip()
-        return got.splitlines()[-1] if got else ''
-
-    def case_lock_bar(self):
-        """lock-2-bar: Personal with its bar on the second screen, then the idle lock: the bar is hidden on every
-        screen while locked (sway's bar mode), a click where its "End Personal" was reaches nothing but the lock, and
-        the Personal session is kept; after the unlock the bar is back. The real service's refusal of "personal-end"
-        while locked is in the unit tests (the harness's Personal is a test browser, not a real session)."""
-        sc = self.screens()
-        outs = sorted([o for o in sc['outputs'] if o['active']], key=lambda o: (o['rect']['x'], o['rect']['y']))
-        self.need(len(outs) >= 2, 'not two screens')
-        width = max(o['rect']['x'] + o['rect']['width'] for o in outs)
-        height = max(o['rect']['y'] + o['rect']['height'] for o in outs)
-        self.desk_home()
-        r = outs[1]['rect']
-        self.clickf((r['x'] + r['width'] / 2 + 0.5) / width, (r['y'] + r['height'] / 2 + 0.5) / height)
-        self.guest_up(bar=True)
-        self.need(self.bar_mode() == 'dock', f'the Personal bar is not shown before the lock ({self.bar_mode()})')
-        self.note('before the lock: ' + self.where() + '; bar ' + self.bar_mode())
-        self.pc('lockprep', 'personal', timeout=120)
-        self.pc('presence', json.dumps({'signed_in': True, 'idle_seconds': 1000}))
-        lock = []
-        for _ in range(20):
-            time.sleep(1)
-            sc = self.screens()
-            lock = [w for w in sc['windows'] if w['app_id'] == 'thinclient-lock' and w['visible']]
-            if lock:
-                break
-        self.need(lock, 'the lock window did not come')
-        mode = self.bar_mode()
-        self.note('while locked: ' + self.where(sc) + f'; bar {mode}')
-        for o in outs:
-            self.note(f"{o['name']}: " + str(self.p.shot(f"case-lock-2-bar-{o['name']}", head_of(o['name']))))
-        self.check(mode == 'invisible', f'while locked the Personal bar is {mode}')
-        for o in outs:                          # where "End Personal" sits: the top right of each screen
-            q = o['rect']
-            self.clickf((q['x'] + q['width'] - 30 + 0.5) / width, (q['y'] + 12 + 0.5) / height)
-            time.sleep(1)
-        sc = self.screens()
-        took = [(w['who'], w['app_id']) for w in sc['windows'] if w['focused'] and w['app_id'] != 'thinclient-lock']
-        self.check(not took, f'a click at the top right reached {took}')
-        self.check(self.js(GUEST_PORT, GUEST_PAGE, '1') == 1, 'the Personal session is gone after the clicks')
-        self.check([w for w in sc['windows'] if w['app_id'] == 'thinclient-lock' and w['visible'] and w['focused']],
-                   'the lock window is not in front after the clicks')
-        self.pc('presence', '{}')
-        self.note(json.dumps(self.pc('unlockstub', 'personal', timeout=240)))
-        time.sleep(3)
-        mode = self.bar_mode()
-        self.note('after the stand-in unlock: ' + self.where() + f'; bar {mode}')
-        self.check(mode == 'dock', f'after the unlock the Personal bar is {mode}')
-        self.pc('end')
-
     def frame(self, label, head):
         """A quick picture of one screen (QEMU's screendump as PPM, read here): (width, height, RGB bytes)."""
         name = f'{self.p.name}-{label}.ppm'
@@ -1529,7 +1608,7 @@ CASES = {'top-row': lambda r: r.case_top_row(), 'scales-1.25': lambda r: r.case_
          '10': lambda r: r.case_sizes(), '12': lambda r: r.case_ordinary(),
          'lock-2': lambda r: r.case_lock_two('idle'), 'lock-2-personal': lambda r: r.case_lock_two('personal'),
          'lock-2-end': lambda r: r.case_lock_two('end'), 'lock-2-plug': lambda r: r.case_lock_plug(),
-         'lock-2-flash': lambda r: r.case_lock_flash(), 'lock-2-bar': lambda r: r.case_lock_bar(),
+         'lock-2-flash': lambda r: r.case_lock_flash(),
          'lock-2-stall': lambda r: r.case_lock_stall(),
          'lock-2-endstall': lambda r: r.case_lock_end_stall(),
          'lock-2-restart': lambda r: r.case_lock_end_stall(restart=True),
@@ -1540,13 +1619,13 @@ DOCS = {'top-row': Run.case_top_row, 'scales-1.25': Run.case_scales, 'scales-1.5
         '7': Run.case_two_sites, '8': Run.case_lock, '9': Run.case_restart, '10': Run.case_sizes, '12': Run.case_ordinary,
         'lock-2': Run.case_lock_two, 'lock-2-personal': Run.case_lock_two, 'lock-2-end': Run.case_lock_two,
         'lock-2-plug': Run.case_lock_plug, 'lock-2-flash': Run.case_lock_flash,
-        'lock-2-bar': Run.case_lock_bar, 'lock-2-stall': Run.case_lock_stall,
+        'lock-2-stall': Run.case_lock_stall,
         'lock-2-endstall': Run.case_lock_end_stall, 'lock-2-restart': Run.case_lock_end_stall,
         'lock-2-slowstop': Run.case_lock_slowstop}
 NAMES = {'8': '8 (stand-in unlock; real unlock untried)',
          'zoomed': 'zoomed (the Desk at 125 % zoom, its report without a show)'}
 ORDER = ['top-row', 'scales-1.25', 'scales-1.5', 'small', 'zoomed', 'both', '1', '2-save', '2-print', '3', '5', '7',
-         '8', '9', '10', '12', 'lock-2', 'lock-2-personal', 'lock-2-plug', 'lock-2-flash', 'lock-2-bar', 'lock-2-stall', 'lock-2-endstall', 'lock-2-restart',
+         '8', '9', '10', '12', 'lock-2', 'lock-2-personal', 'lock-2-plug', 'lock-2-flash', 'lock-2-stall', 'lock-2-endstall', 'lock-2-restart',
          'lock-2-slowstop', 'lock-2-end']     # lock-2*: a PC up with heads=2
 NOT_HERE = {'4': 'Save as over an existing file: not written yet', '6': '"Leave site?" and permissions: not written yet',
             '11': 'a support view needs the support service: not written yet', '13': 'several desks: not written yet'}

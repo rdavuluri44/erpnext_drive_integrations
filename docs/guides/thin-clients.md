@@ -5809,7 +5809,7 @@ screens and option a"), with the first name shown and no sign-out button. Decisi
   mode; the workspace is left to the new kiosk, so the ended Desk never comes back).
 - **Nothing else comes forward.** While locked, sway is in a binding mode without any acting binding (Win+L does
   nothing there), the lock covers every monitor (in one sway command, each monitor gets an empty workspace of the
-  lock's own and the Desk's monitor the lock's workspace; the Personal bar is hidden and its **End Personal** is
+  lock's own and the Desk's monitor the lock's workspace; Personal's red **End** takes itself away and is
   refused while locked; at each change sway reports and four times a second, on its own apart from the lock's
   network calls, the lock checks what each monitor shows and covers again one that shows anything else, such as a
   monitor switched on again, and one it cannot cover is switched off until the unlock; the unlock gives each monitor

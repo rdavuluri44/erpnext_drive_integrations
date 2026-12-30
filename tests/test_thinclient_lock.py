@@ -237,11 +237,11 @@ class WhileLockedTest(unittest.TestCase):
         self.assertEqual(tclock.while_locked('[con_id=5] move container to workspace desk; [con_id=5] focus'),
                          '[con_id=5] move container to workspace desk')
         self.assertEqual(tclock.while_locked('[con_id=5] fullscreen enable'), '')
-        self.assertEqual(tclock.while_locked('workspace desk; bar personal mode dock'), '')     # no bar shown either
+        self.assertEqual(tclock.while_locked('workspace desk; bar desk mode overlay'), '')     # no bar shown either
         self.assertEqual(tclock.while_locked('[con_id=7] move scratchpad'), '[con_id=7] move scratchpad')
         self.assertEqual(tclock.while_locked('mode default'), '')
-        self.assertEqual(tclock.while_locked('workspace personal; bar personal mode dock'), '')
-        self.assertEqual(tclock.while_locked('bar personal mode invisible; workspace desk'), 'bar personal mode invisible')
+        self.assertEqual(tclock.while_locked('workspace personal; bar power mode dock'), '')
+        self.assertEqual(tclock.while_locked('bar desk mode invisible; workspace desk'), 'bar desk mode invisible')
         self.assertEqual(tclock.while_locked('[con_id=5] fullscreen disable'), '[con_id=5] fullscreen disable')
 
     def test_tcwindow_keeps_to_it(self):
@@ -349,7 +349,7 @@ class SwayModel:
         self.where = {ws: mon for mon, ws in shown.items()}
         self.where.update(dict(hidden))
         self.home = dict(self.where)
-        self.focus, self.gone, self.off, self.bar, self.stuck = focus, set(), set(), 'dock', set()
+        self.focus, self.gone, self.off, self.bars, self.stuck = focus, set(), set(), [], set()
 
     def outputs_and_workspaces(self):
         return self.outputs(), self.workspaces()
@@ -385,7 +385,7 @@ class SwayModel:
             elif words[0] == 'output' and words[2:] == ['power', 'on']:
                 self.off.discard(words[1])
             elif words[0] == 'bar':
-                self.bar = words[3]
+                self.bars.append(part.strip())      # any bar command (there is no Personal bar any more)
         return ok
 
     def unplug(self, mon):
@@ -553,7 +553,7 @@ class LockerTest(unittest.TestCase):
         self.system.me = {'user': {'pk': 7, 'email': 'asha@example.org'}}
         self.system.cdp.page('T1', 'https://sso.example.org/api/v3/core/users/me/')
         self.locker.tick()
-        self.assertEqual(self.system.sway_cmds[-1], 'mode default; workspace desk; workspace personal; bar personal mode dock')
+        self.assertEqual(self.system.sway_cmds[-1], 'mode default; workspace desk; workspace personal')
 
     def test_another_persons_passkey_keeps_it_locked(self):
         self.locked_with_window()
@@ -651,12 +651,12 @@ class LockerTest(unittest.TestCase):
         self.assertEqual(self.system.ended, ['idle'])
 
     def test_the_lock_covers_every_monitor_in_one_command(self):
-        self.assertEqual(lockd.LOCK_SWAY, 'mode thinclient-lock; bar personal mode invisible; workspace personal; '
+        self.assertEqual(lockd.LOCK_SWAY, 'mode thinclient-lock; workspace personal; '
                                           'workspace thinclient-lock-2; workspace desk; workspace thinclient-lock')
         self.assertEqual(lockd.lock_sway(
             [{'name': 'A', 'active': True}, {'name': 'B', 'active': True, 'focused': True}],
             [{'name': 'desk', 'output': 'A'}, {'name': '1', 'output': 'B'}]),
-            'mode thinclient-lock; bar personal mode invisible; focus output "B"; workspace "thinclient-lock-B"; '
+            'mode thinclient-lock; focus output "B"; workspace "thinclient-lock-B"; '
             'focus output "A"; workspace thinclient-lock')
         self.assertEqual(lockd.lock_sway([], []), lockd.LOCK_SWAY)          # the monitors not known
         self.assertNotIn('global', lockd.LOCK_SWAY)
@@ -671,7 +671,8 @@ class LockerTest(unittest.TestCase):
             self.assertEqual(system.sway_cmds[0], lockd.lock_sway(*SwayModel(
                 {'A': 'desk', 'B': 'personal' if profile == 'personal' else '1'}, 'B').outputs_and_workspaces()))
             self.assertEqual(system.model.shown, {'A': 'thinclient-lock', 'B': 'thinclient-lock-B'}, profile)
-            self.assertEqual(system.model.bar, 'invisible')
+            # owner, 29 December 2026: "keep End only": no Personal bar to hide; tcpersonal-end takes End away
+            self.assertEqual(system.model.bars, [], profile)
 
     def test_the_idle_end_covers_every_monitor_too(self):
         # tick(): past the session's idle end while not locked, the screen goes out of sight before the session ends
@@ -713,7 +714,7 @@ class LockerTest(unittest.TestCase):
     def test_the_unlock_gives_every_monitor_back_what_it_showed(self):
         self.assertEqual(lockd.unlock_sway('work'), 'mode default; workspace desk')
         self.assertEqual(lockd.unlock_sway('personal'),
-                         'mode default; workspace desk; workspace personal; bar personal mode dock')
+                         'mode default; workspace desk; workspace personal')
         self.assertEqual(lockd.unlock_sway('work', ['B']), 'mode default; output "B" power on; workspace desk')
         for before, focus, hidden, profile in self.model_cases():
             sway = SwayModel(before, focus, hidden)
@@ -724,7 +725,7 @@ class LockerTest(unittest.TestCase):
                     self.assertEqual(sway.shown[mon], ws, (before, profile, sway.shown))
                 else:                                   # an empty one stays empty (the lock's own, or as it was)
                     self.assertNotIn(sway.shown[mon], ('desk', 'personal'), (before, profile, sway.shown))
-            self.assertEqual(sway.bar, 'dock' if profile == 'personal' else 'invisible')
+            self.assertEqual(sway.bars, [], (before, profile))           # no bar shown or hidden by the lock
 
     def locked_on(self, sway, profile='work'):
         self.system.model = sway

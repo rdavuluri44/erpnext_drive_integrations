@@ -5,11 +5,10 @@ and without the firewall or the DNS filter (a copy of the unit, tcend-personal.s
 PC's disks is touched: everything is in /run). Then a prototype of the "End" button (tcend_layer.py), as the kiosk
 user on sway's main socket, and the tools to look: DevTools on 127.0.0.1:9333, the sway tree.
 
-    tcend_pc.py begin [--sysbar] [--layout L] [--fullscreen-ok] [--bar] [--flag F]...
+    tcend_pc.py begin [--sysbar] [--layout L] [--fullscreen-ok] [--flag F]...
                                  --sysbar: Chromium's "Use system title bar and borders" on (its preference)
                                  --layout: GTK's gtk-decoration-layout in the profile's settings.ini (e.g. "" or ":close")
                                  --fullscreen-ok: the policy's FullscreenAllowed true (today: false)
-                                 --bar: today's purple "personal" bar shown too
     tcend_pc.py end
     tcend_pc.py tabs N           N more tabs (DevTools)
     tcend_pc.py window           one more browser window (DevTools)
@@ -40,6 +39,8 @@ user on sway's main socket, and the tools to look: DevTools on 127.0.0.1:9333, t
                                  window with its output, workspace, full screen mode and owner (two screens: the lock)
     tcend_pc.py ctlset JSON      the stand-in's personal state (e.g. '{"warning": true, "left": 300, "scale": 1.25}'
                                  or 'null'); its "personal-end" stops the test browser and is logged
+    tcend_pc.py endrace JSON S   TEST ONLY: that state set, then after S seconds the lock at once (as Win+L): the
+                                 lock while End is being drawn (lock-2-personal; lockprep before)
     tcend_pc.py record           sway's window events as they come (a transient unit), each "new" with sway's tree
                                  node of that window read at once after it: /run/tc-test/rec.jsonl
     tcend_pc.py recdump [N]      the last N recorded lines
@@ -183,7 +184,7 @@ def begin(args):
     with open(UNIT_FILE, 'w') as f:
         f.write('\n'.join(lines) + '\n')
     run(['systemctl', 'daemon-reload'], check=True)
-    swaymsg(f'workspace {tcwindow.PERSONAL}' + ('; bar personal mode dock' if '--bar' in args else ''))
+    swaymsg(f'workspace {tcwindow.PERSONAL}')     # no Personal bar any more (owner, 29 December 2026: "keep End only")
     run(['systemctl', 'start', UNIT], check=True)
     ok = wait_devtools(60)
     time.sleep(2)
@@ -205,7 +206,7 @@ def wait_devtools(deadline):
 def end():
     run(['systemctl', 'stop', UNIT, 'tcend-wl', 'tcend-btn'])
     run(['systemctl', 'reset-failed', UNIT, 'tcend-wl', 'tcend-btn'])
-    swaymsg('bar personal mode invisible; workspace desk')
+    swaymsg('workspace desk')
     shutil.rmtree(SESSION, ignore_errors=True)
     if os.path.exists(UNIT_FILE):
         os.unlink(UNIT_FILE)
@@ -743,6 +744,18 @@ def unlockstub(workspace='desk'):
                 'service': run(['systemctl', 'is-active', 'thinclient-lock']).stdout.strip()})
 
 
+def endrace(text, delay):
+    """TEST ONLY (lock-2-personal): the stand-in's Personal state set (End starts to draw at its next status, within a
+    second), then after DELAY seconds the lock at once, as Win+L does (thinclient-lock "now"; lockprep before). The
+    lock thus comes while End is being drawn."""
+    json.loads(text)
+    with open(CTL_STATE, 'w') as f:
+        f.write(text)
+    time.sleep(float(delay))
+    r = run(['thinclient-lock', 'call', 'now'])
+    return out({'state': text, 'delay': float(delay), 'lock': (r.stdout or r.stderr).strip()[-200:]})
+
+
 def ctlset(text):
     json.loads(text)
     with open(CTL_STATE, 'w') as f:
@@ -831,6 +844,8 @@ def main(argv):
         return unlockstub(*argv[2:3])
     if cmd == 'ctlset':
         return ctlset(argv[2])
+    if cmd == 'endrace':
+        return endrace(argv[2], argv[3])
     if cmd == 'evalp':
         return evaluate(argv[3], argv[4], int(argv[2]))
     if cmd == 'evalng':

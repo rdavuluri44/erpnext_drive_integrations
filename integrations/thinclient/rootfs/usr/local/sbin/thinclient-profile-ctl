@@ -1005,7 +1005,7 @@ class Ctl:
                     if starting:
                         self.spawn(self.send)
                     return {'ended': starting}
-                if self.screen_locked():        # the bar is hidden while locked; a click that still came is refused
+                if self.screen_locked():        # End is taken away while locked; a click that still came is refused
                     raise CtlError('locked', 'the screen is locked', 409)
                 self.wipe('sign-out')
             return {'ended': True}
