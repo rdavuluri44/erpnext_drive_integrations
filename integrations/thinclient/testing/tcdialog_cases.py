@@ -373,7 +373,7 @@ class Run:
         return self.need(ds and ds[0], f'the {who} chooser did not open')
 
     def pick(self, d, who):
-        """The file typed as a full path (Ctrl+L), then the mouse on Open (the dialog's top right). The file is written
+        """The file typed as a full path (Ctrl+L), then the mouse on Open (the dialog's bottom right). The file is written
         into that browser's home first, except in the variant "nofile"."""
         if self.variant != 'nofile':
             self.file_for(who)
@@ -394,8 +394,10 @@ class Run:
         st = self.state()
         self.note(f'{who} before Open: ' + str([(w['who'], w['app_id'], w['title'][:24], w['focused'], w['stack'], w['rect'])
                                                 for w in st['windows'] if w['floating']]))
-        x, y, w, _h = d['rect']
-        self.click(x + w - 45, y + 22)
+        # Open is at the dialog's bottom right (GTK's chooser without a header bar: Cancel, Open in its action row;
+        # the shot of 30 December 2026, end-case-pick-kiosk.png); the top right is the typed path's field
+        x, y, w, h = d['rect']
+        self.click(x + w - 50, y + h - 24)
 
     def show_web(self, site='site-a'):
         _w, _h, k = self.screen()
