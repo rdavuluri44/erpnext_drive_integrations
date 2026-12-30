@@ -3,9 +3,9 @@
 
     docker run -d -p 8080:80 --add-host files:host-gateway -e JWT_ENABLED=false -e ALLOW_PRIVATE_IP_ADDRESS=true onlyoffice/documentserver:10.0.0.1
     pip install playwright openpyxl && playwright install chromium
-    python report_steps.py header|undo|row|rename|line
+    python report_steps.py header|undo|row|rename|old|line
 """
-import io, json, re, sys, threading, time, urllib.request
+import io, json, re, sys, threading, time, urllib.request, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import openpyxl
 from openpyxl.worksheet.table import Table
@@ -27,16 +27,20 @@ class Host(BaseHTTPRequestHandler):
         self.reply((PAGE % (RUN + str(FILE['version']), who, who)).encode(), 'text/html')
     def do_POST(self):
         said = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-        if said['status'] == 2:
+        if said['status'] == 2 and said['key'] == RUN + str(FILE['version']):      # not a late save of the file before
             FILE['data'] = urllib.request.urlopen(said['url']).read(); FILE['version'] += 1
         self.reply(b'{"error":0}', 'application/json')
 
 
-def book(rows, header_row_count=1, table=True):
+def book(rows, spelled=True, table=True):
     b = openpyxl.Workbook(); s = b.active
     for r in rows: s.append(r)
-    if table: s.add_table(Table(displayName='Data', ref=s.dimensions, headerRowCount=header_row_count))
+    if table: s.add_table(Table(displayName='Data', ref=s.dimensions))       # openpyxl spells out headerRowCount="1"
     out = io.BytesIO(); b.save(out)
+    if not spelled:                                                          # the same file with the attribute left out, as Excel writes it
+        old, out = zipfile.ZipFile(out), io.BytesIO()
+        with zipfile.ZipFile(out, 'w') as new:
+            for n in old.namelist(): new.writestr(n, old.read(n).replace(b' headerRowCount="1"', b''))
     FILE.update(data=out.getvalue(), version=FILE['version'] + 1)
 
 
@@ -93,9 +97,8 @@ ROWS = [['No', 'Name', 'Town'], [3, 'cherry', 'x'], [1, 'apple', 'y'], [4, 'date
 
 
 def header(browser):
-    import zipfile
-    for count in (1, None):
-        book(ROWS, count)
+    for spelled in (True, False):
+        book(ROWS, spelled)
         xml = zipfile.ZipFile(io.BytesIO(FILE['data'])).read('xl/tables/table1.xml').decode()
         print('== table written', re.search('<table [^>]*>', xml)[0])
         a = visit(browser, 'A'); print('  opened      ', seen(a, 6))
@@ -116,12 +119,12 @@ def undo(browser):
                 go(a, 'A2:C5'); js(a, '()=>{Asc.editor.asc_sortColFilter(Asc.c_oAscSortOptions.Ascending,"")}')
             print('  sorted    ', seen(a, 5))
             for n in (1, 2):
-                off = a.f.evaluate('()=>document.querySelector("#slot-btn-undo button").className.includes("disabled")||document.querySelector("#slot-btn-undo button").disabled')
+                off = a.f.locator('button:has(.btn-undo):visible').first.is_disabled()
                 print('  undo greyed out:', off)
                 if off: break
-                a.f.click('#slot-btn-undo button'); a.wait_for_timeout(5000)
+                a.f.locator('button:has(.btn-undo):visible').first.click(); a.wait_for_timeout(5000)
                 print('  after undo', seen(a, 5), 'B:', b and seen(b, 5), a.errors)
-            write(a, 'A9', 'typed'); a.f.click('#slot-btn-undo button'); a.wait_for_timeout(3000); print('  a typed cell, then undo: A9 =', repr(seen(a)[-1]))
+            write(a, 'A9', 'typed'); a.f.locator('button:has(.btn-undo):visible').first.click(); a.wait_for_timeout(3000); print('  a typed cell, then undo: A9 =', repr(seen(a)[-1]))
             for p in (a, b):
                 if p: p.close()
 
@@ -155,6 +158,20 @@ def rename(browser):
         a = visit(browser, 'A'); js(a, '()=>{Asc.editor.asc_setActiveNamedSheetView("View1")}'); print('  opened again, View1', seen(a, 5), a.errors); a.close()
 
 
+def says(p):
+    return p.f.evaluate("""()=>[...document.querySelectorAll('.asc-window,.notification-popup,.asc-synctip,.synch-tip-root')].filter(e=>e.offsetWidth).map(e=>e.innerText.replace(/\\s+/g,' ')).join(' | ').slice(0,400)""")
+
+
+def old(browser):
+    """The steps of issue 4051, and the two places named there."""
+    for what in ('filtered again', 'a column put in inside the table'):
+        book(ROWS); a = visit(browser, 'A'); js(a, '()=>{Asc.editor.asc_addNamedSheetView(null,true)}'); print('== renamed, then', what)
+        only(a, 'C1', 'y'); js(a, '()=>{Asc.editor.asc_clearFilter()}'); go(a, 'A3'); js(a, '()=>{Asc.editor.asc_changeDisplayNameTable("Data","Data2")}')
+        if what == 'filtered again': only(a, 'C1', 'x')
+        else: go(a, 'B3'); js(a, '()=>{Asc.editor.asc_insertCells(Asc.c_oAscInsertOptions.InsertColumns)}')
+        print('  then', seen(a, 5), 'says:', says(a), a.errors); a.screenshot(path='old-%d.png' % len(what)); a.close()
+
+
 def line(browser):
     for typed in (True, False):
         book(ROWS); held = {'cut': False, 'open': []}
@@ -170,7 +187,8 @@ def line(browser):
         held['cut'] = True
         for ws in held['open']: ws.close()
         a.wait_for_timeout(5000); held['cut'] = False; a.wait_for_timeout(60000)
-        print('  errors:', a.errors[:3], '\n  message:', a.f.evaluate('()=>[...document.querySelectorAll(".asc-window,.notification-popup")].filter(e=>e.offsetWidth).map(e=>e.innerText).join(" | ").slice(0,300)'))
+        print('  errors:', a.errors[:3], '\n  message:', says(a), '| name box disabled:', a.f.locator('#ce-cell-name').is_disabled(), '| connections:', len(held['open'])); a.screenshot(path='line-%s.png' % typed)
+        if a.f.locator('#ce-cell-name').is_disabled(): a.keyboard.type('after'); a.keyboard.press('Enter'); a.wait_for_timeout(3000); print('  typed anyway:', says(a), a.errors); a.screenshot(path='line-%s-typed.png' % typed); close(a); continue
         write(a, 'E4', 'after'); print('  E2..E4 on the screen:', a.f.evaluate('()=>["E2","E3","E4"].map(c=>Asc.editor.getJsApi().GetActiveSheet().GetRange(c).GetValue())')); close(a)
         s = openpyxl.load_workbook(io.BytesIO(FILE['data'])).active; print('  in the file:', [s[c].value for c in ('E2', 'E3', 'E4')])
 

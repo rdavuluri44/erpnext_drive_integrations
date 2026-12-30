@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        image: ['documentserver:10.0.0.1', '4testing-documentserver:10.1.0.7']
+        image: ['documentserver:10.0.0.1', '4testing-documentserver:10.0.5.68', '4testing-documentserver:10.1.0.7']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,7 +32,13 @@ jobs:
           sleep 15; docker exec editor head -c 700 /var/www/onlyoffice/documentserver/sdkjs/cell/sdk-all-min.js | grep -i version || true
       - name: The steps
         run: |
-          for c in header undo row rename line; do echo "######## $c"; timeout 900 "$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/report_steps.py $c || echo "BROKE $c"; done
+          for c in header undo row rename old line; do echo "######## $c"; timeout 900 "$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/report_steps.py $c || echo "BROKE $c"; done
       - name: What the server noted
         if: always()
         run: docker exec editor cat /var/log/onlyoffice/documentserver/docservice/out.log | grep -A2 changesError | cut -c1-300 | tail -30 || true
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: pictures-${{ strategy.job-index }}
+          path: '*.png'
+          retention-days: 5
