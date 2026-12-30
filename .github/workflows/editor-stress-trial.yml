@@ -18,6 +18,10 @@ on:
         description: Take OFFICE-15 out again, to see that the trial finds its fault
         type: boolean
         default: false
+      untouched:
+        description: ONLYOFFICE's own page and script, nothing of ours
+        type: boolean
+        default: false
       play:
         description: Play this printed list of steps only
         default: ''
@@ -29,7 +33,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ inputs.under }}-${{ inputs.start }}-${{ inputs.without_view_correction }}-${{ inputs.parts }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ inputs.under }}-${{ inputs.start }}-${{ inputs.without_view_correction }}-${{ inputs.parts }}-${{ inputs.untouched }}
   cancel-in-progress: true
 jobs:
   trial:
@@ -46,6 +50,7 @@ jobs:
       UNDER: ${{ inputs.under }}
       WITHOUT: ${{ inputs.without_view_correction }}
       PLAY: ${{ inputs.play }}
+      GROUND: ${{ inputs.untouched && 'untouched' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -72,10 +77,12 @@ jobs:
           DS=/var/www/onlyoffice/documentserver
           START="python3 /opt/cloud/patch_sdkjs.py || exit 9"
           [ "$WITHOUT" != true ] || START="$START; python3 /opt/cloud/filter_trial.py uncorrect $DS/sdkjs/cell/sdk-all.js || exit 9"
+          PAGE=(-v "$PWD/integrations/onlyoffice/editor-wopi.ejs:$DS/web-apps/apps/api/wopi/editor-wopi.ejs:ro")
+          [ "$GROUND" != untouched ] || { START=true; PAGE=(); }
           docker run -d --name editor --add-host office-collaboration:172.17.0.1 -p 127.0.0.1:8080:80 \
             -e JWT_ENABLED=false -e WOPI_ENABLED=true -e GENERATE_FONTS=false --entrypoint /bin/sh \
             -v "$PWD/deployment/config/onlyoffice-local-production-linux.json:/etc/onlyoffice/documentserver/local-production-linux.json:ro" \
-            -v "$PWD/integrations/onlyoffice/editor-wopi.ejs:$DS/web-apps/apps/api/wopi/editor-wopi.ejs:ro" \
+            "${PAGE[@]}" \
             -v "$PWD/integrations/onlyoffice/patch_sdkjs.py:/opt/cloud/patch_sdkjs.py:ro" \
             -v "$PWD/integrations/onlyoffice/filter_trial.py:/opt/cloud/filter_trial.py:ro" \
             -v "$PWD/integrations/onlyoffice/plugins/visiblecells:$DS/sdkjs-plugins/visiblecells:ro" \
@@ -84,7 +91,7 @@ jobs:
           for i in $(seq 90); do up; [ "$(curl -fs localhost:8080/healthcheck)" = true ] && break; sleep 4; done
           # the image starts its services twice; a file opened in between is closed again
           for i in $(seq 50); do up; [ "$(docker exec editor grep -c 'server listening' /var/log/onlyoffice/documentserver/docservice/out.log)" -ge 2 ] && break; sleep 4; done
-          sleep 15; docker logs editor 2>&1 | grep -E "correction|OFFICE-15"
+          sleep 15; docker logs editor 2>&1 | grep -E "correction|OFFICE-15" || true
       - name: Two people at work
         working-directory: integrations/onlyoffice
         run: |

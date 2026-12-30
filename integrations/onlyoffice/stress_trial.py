@@ -14,6 +14,7 @@ the other's rows alone, and a typed cell is there. At the end of a round: the sa
 import collections
 import io
 import json
+import os
 import random
 import re
 import subprocess
@@ -37,7 +38,8 @@ MARK = re.compile(r'q[AB]\d{4}z')
 PRIVATE = {'filter', 'date', 'clearcol', 'clear', 'view', 'resize'}         # never seen by the other person
 KEEPS = PRIVATE | {'sort', 'buttons', 'wide', 'insrow', 'inscol', 'rename', 'torange', 'totable', 'copysheet', 'addsheet', 'movesheet', 'reopen'}     # loses no cell
 
-CLEAN = 'start-clean' in patch_sdkjs.REGISTER   # the rules of OFFICE-16 hold: an opening has no private view and shows every row
+PLAIN = os.environ.get('GROUND') == 'untouched'  # ONLYOFFICE's own page and script, nothing of ours: no own views, so no rule about them
+CLEAN = not PLAIN and 'start-clean' in getattr(patch_sdkjs, 'REGISTER', ())   # the rules of OFFICE-16 hold: an opening has no private view and shows every row
 OWN, MADE = 'Private - ', re.compile(r'(View|Temporary View )\d+')           # MADE: the editor's own names; our page gives another at once
 
 
@@ -196,7 +198,8 @@ class Person(Visit):
         self.opening, self.shake, self.who, self.log, self.began = True, shake, who, stops(), time.time()
         super().__init__(browser, data, ident, who)
         self.opening = False
-        self.frame.wait_for_function('()=>Asc.editor.asc_applyAutoFilter&&Asc.editor.asc_applyAutoFilter.cloudHeld', timeout=30000)
+        if not PLAIN:
+            self.frame.wait_for_function('()=>Asc.editor.asc_applyAutoFilter&&Asc.editor.asc_applyAutoFilter.cloudHeld', timeout=30000)
         self.js(HELPER)
 
     def rest(self, seconds):
@@ -367,6 +370,10 @@ def act(v, step):
     return {}
 
 
+def headings(seen):
+    return {(name, text) for name, s in seen['sheets'].items() for text in s['cells'].values() if re.fullmatch(r'\w+ [a-d]', text)}
+
+
 def marks(seen):
     return {m for s in seen['sheets'].values() for text in s['cells'].values() for m in MARK.findall(text)}
 
@@ -395,7 +402,7 @@ class Room:
     def __init__(self, browser, views, shake=False):
         self.browser, self.views, self.shake, self.log, self.changed = browser, views, shake, stops(), False
         self.refused, self.done = collections.Counter(), collections.Counter()
-        self.people = {}
+        self.people, self.tell = {}, False
         a = self.enter('A', data=book(views), shake=shake)
         self.ident = a.ident
         self.enter('B', ident=self.ident)
@@ -491,6 +498,10 @@ class Room:
             self.done.update(one[1] for one, s in zip(step[1:], said) if s != 'skip')
             return
         who, kind = step[:2]
+        if kind == 'look':                                                 # for a person who reads the log
+            now = {w: v.read() for w, v in self.people.items()}
+            print('\n'.join(f'  SCREEN {w} (view {now[w]["view"]!r}): {top(now[w], step[2] + ":")} hidden {now[w]["sheets"][step[2]]["hidden"]}' for w in now), flush=True)
+            return
         if kind == 'leave':                                                # one goes and comes back, the other stays
             self.people.pop(who).page.close()
             self.enter(who, ident=self.ident)
@@ -522,7 +533,9 @@ class Room:
                 raise Failure('a typed cell is not there', got['typed'])
             if kind in KEEPS and (lost := marks(had[who]) - marks(now[who])):
                 raise Failure(f'cells lost by {kind}', str(lost))
-            if kind in PRIVATE and not (now[who]['view'] and now[who]['view'] == now[other]['view']) and not (had[who]['view'] and had[who]['view'] == had[other]['view']):
+            if kind in KEEPS and (lost := {h for h in headings(had[who]) - headings(now[who]) if h[0] in now[who]['sheets']}):
+                raise Failure(f'headings gone after {kind}', f'{sorted(lost)}\n' + '\n'.join(f'{w}: {top(now[w], sorted(lost)[0][0] + ":")}' for w in PEOPLE))
+            if kind in PRIVATE and not PLAIN and not (now[who]['view'] and now[who]['view'] == now[other]['view']) and not (had[who]['view'] and had[who]['view'] == had[other]['view']):
                 for name in had[other]['sheets']:
                     before, after = (x[other]['sheets'][name]['hidden'] for x in (had, now))
                     if before != after:
@@ -574,6 +587,10 @@ class Room:
             b = openpyxl.load_workbook(io.BytesIO(FILES[self.ident]))
         except Exception as error:
             raise Failure('the saved file does not open', repr(error)[:400])
+        if self.tell:
+            for s in b:
+                rows = ' | '.join(' '.join(str(s.cell(r, c).value) for c in range(1, 8)) for r in range(2, 6))
+                print(f'  FILE {s.title}: {rows} tables {[(t.name, t.ref, [c.name for c in t.tableColumns]) for t in s.tables.values()]}', flush=True)
         self.stored(b)
         seen = self.seen['A']['sheets']
         if b.sheetnames != list(seen):
@@ -582,7 +599,9 @@ class Room:
             held = {f'{c.row},{c.column}': c.value for row in b[name].iter_rows(2, 70, 1, 18) for c in row if isinstance(c.value, str) and not c.value.startswith('=')}
             shown = {k: x for k, x in seen[name]['cells'].items() if not re.fullmatch(r'[-\d.,E+]+|TRUE|FALSE|#.*', x)}
             wrong = [(k, held.get(k), shown.get(k)) for k in {**held, **shown} if held.get(k) != shown.get(k)]
-            if wrong:
+            if wrong and self.tell:
+                print(f'  FILE AND SCREEN DIFFER, {name}: {sorted(wrong)[:9]}', flush=True)
+            elif wrong:
                 raise Failure('the saved file holds something else', f'{name}: {len(wrong)} cells, {sorted(wrong)[:3]}')
 
     def stored(self, b):
@@ -612,10 +631,16 @@ def play(browser, spec):
     made, room = 0, None
     try:
         room = Room(browser, spec['views'], spec.get('shake', False))
-        for step in spec['steps']:
+        room.tell = spec.get('tell', False)
+        for step in spec['steps'] + [['A', 'reopen']]:
             made += 1
-            room.step(step)
-        room.step(['A', 'reopen'])
+            try:
+                room.step(step)
+            except Failure as failure:
+                if not room.tell or len(room.people) < 2 or failure.kind.startswith('STOP'):
+                    raise
+                print(f'  AFTER {step}: {failure.kind}: {failure.more}', flush=True)        # told, and on with the list
+                room.seen = {w: v.read() for w, v in room.people.items()}
         return None, made, room
     except Failure as failure:
         return failure, made, room
