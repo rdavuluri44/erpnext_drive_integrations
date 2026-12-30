@@ -3753,8 +3753,8 @@ on the pinned image 26 November 2026).
   the editor: `applyAutoFilter` (`cell/model/autofilters.js`) looks the entry up and has no branch for "not found" ("Cannot read properties of
   undefined (reading 'mMg')", mMg = createFilter). The person got "An error occurred during the work with the document" and could only read.
   Our private views make people work in views, so they meet it; it happens on ONLYOFFICE's own page too.
-- **How an entry goes missing:** seen: a table is renamed (the views keep its old name); another program saved the file and gave the tables other names and
-  numbers; the filter buttons are switched off (every view loses the entry) and on again with a selection wider than the table, with cells beside
+- **How an entry goes missing** (seen in made-up trials on GitHub): a table is renamed (the views keep its old name); a program gives the tables other names and
+  numbers (here a script that writes the made-up workbook anew); the filter buttons are switched off (every view loses the entry) and on again with a selection wider than the table, with cells beside
   it (the views get an entry for a sheet range instead, 30 December 2026). The view stays like that in the file, so every later filter in it failed too.
 - **A column with nothing inside:** OK in the filter window with everything ticked, on a column without a filter, left such a column in the view: `applyAutoFilter`
   takes it out only for a column that was there before. Saved, it stopped the next opening as soon as the sheet was shown ("reading 'FH'").
@@ -3805,7 +3805,8 @@ on the pinned image 26 November 2026).
   recorded changes are applied. Views get their numbers while the file is read, so the others keep theirs. The name is the page's
   (`editor-wopi.ejs`); a test compares the two.
 - **A change recorded before the correction was in** names its view by number. The left-out views are kept in memory under their numbers, not shown and not saved, so
-  such a change does not land in Default for everyone. Tried in a unit test only.
+  such a change does not land in Default for everyone. `applyAutoFilter` told by the name whether a change belongs to the view a person is in; now by
+  the view itself, so it does not hide rows in a new view of the same name either. Tried in a unit test only.
 - **Limits:** a view somebody named "Private - ..." in another program is left out too. "View1" and other names stay, also when our page once left them behind.
 - **Server and browsers must run the same script:** same bytes in the change record, but another set of views. On a site only with no file open, every tab loaded
   again; the same on the way back. After the way back, views left out and saved since then are gone from the file (Drive keeps the earlier versions).
@@ -3824,8 +3825,8 @@ on the pinned image 26 November 2026).
 
 ### OFFICE-18 No redraw while a document is loaded again (30 December 2026; re-apply; not reproduced)
 
-- **What and why:** some openings stopped at "Cannot read properties of null (reading 'c')", in the drawing, before the document was loaded. By the code it needs a redraw (a window's
-  `resize`) while the editor loads the file again in the open tab. **Not reproduced:** on 30 December 2026 neither a slow first opening nor a second
+- **What and why:** by the code, a redraw (a window's `resize`) while the editor loads the file again in the open tab stops at "Cannot read properties of null
+  (reading 'c')": the workbook's standard font is gone, the drawing still stands. **Not reproduced:** on 30 December 2026 neither a slow first opening nor a second
   loading in the tab showed it, with the window resized all the time, on ONLYOFFICE's page and ours. So this is a harmless guard, not a proven repair.
 - **How:** `patch_sdkjs.py`, `REDRAW_CHANGES`: `WorkbookView.prototype.resize` does nothing while the document is not loaded and the workbook's standard font is not there.
 - **Upgrade:** **re-apply**. **Tests:** as OFFICE-16. **Workaround to retire:** yes, when ONLYOFFICE checks it.

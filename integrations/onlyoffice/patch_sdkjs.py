@@ -44,7 +44,7 @@ The change record: `time-of-day` and `filter-words` change its bytes; `view-with
 The server makes the same changes again when it saves, so server and browsers must run the same file; they do after a restart
 and with every tab loaded again.
 
-Runs inside the editor container before it starts. Each correction applies only when the built file holds its
+Runs inside the editor container before it starts, on the build named in BUILD only. Each correction applies only when the built file holds its
 original code exactly once; otherwise that correction is left out, the script says so and the editor starts as it
 is. The compiled script cache is rebuilt afterwards, because the server would otherwise keep running the old code,
 and the compressed copy that the web server sends to browsers (`sdk-all.js.gz`) is written again whenever it no
@@ -58,6 +58,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+# Made and tried for this build only; in any other nothing is changed, and the watch says so.
+BUILD = 'Version: 10.0.0 (build:169)'
 ROOT = Path(os.environ.get('ONLYOFFICE_ROOT', '/var/www/onlyoffice/documentserver'))
 FAULT = re.compile(r'var (\w+)=new (\w+);this\.(\w+)\.push\(\1\.Eh\((\w+)\)\)')
 FIXED = re.compile(r'var (\w+)=new (\w+);\1\.Eh\((\w+)\);this\.(\w+)\.push\(\1\)')
@@ -170,6 +172,7 @@ CLEAN_OPEN = 'this.SQ.forEach(function(lb){lb.F_(x,Wa)});'
 CLEAN_FIND = 'if(I===x[H].Sc())return x[H];return null}'
 CLEAN_DELETE = 'var H=this.SQ;if(H&&I)for(var R=0,va=0;va<I.length;va++)if(I[va])'
 CLEAN_BY_NAME = 'if(jb=Ga&&Ga!==ma?Pa.rfb(ta.filter.Cp,Ga):Pa.rfb(ta.filter.Cp))'
+CLEAN_SAME = 'fb=null!==za&&ma===Ga;'                          # whether a change belongs to the view that is active: told by its name
 CLEAN_RELIES_ON = (
     'Y.prototype.F_=function(I,x,H,R,va,La){var Wa=this;', 'this.id=AscCommon.Oia();this.gCc=this.mR=this.ws=null;this.Xa=AscCommon.Cl.Nx()',
     'case 0:this.name=q.kc();break;case 1:this.id=', 'Ua=Pa.D6a(D.AGa),Ga=Ua?Ua.name:null,', 'Cb.SQ=vb.AGa;', 'kf.AGa=vb.SQ;',
@@ -180,6 +183,7 @@ CLEAN_CHANGES = (
     (CLEAN_FIND, 'if(I===x[H].Sc())return x[H];if(x=this.ufGone)for(H=0;H<x.length;H++)if(I===x[H].Sc())return x[H];return null}'),
     (CLEAN_DELETE, CLEAN_DELETE.replace('if(I[va])', 'if(I[va]&&!I[va].ufGone)')),
     (CLEAN_BY_NAME, 'if(jb=Ga&&Ua!==Pa.D6a(D.AGa)?Pa.rfb(ta.filter.Cp,null,D.AGa):Pa.rfb(ta.filter.Cp))'),
+    (CLEAN_SAME, 'fb=null!==za&&Ua===Pa.D6a(D.AGa);'),
 )
 
 # The words of a filter in the change record (OFFICE-17): written as numbers, so every word became 0. The new form says so by a
@@ -308,6 +312,8 @@ def refresh_gzip(target, data):
 def missing(target):
     """What the running editor lacks, in words; writes nothing. tools/editor_safety.py asks every five minutes (`--check`)."""
     data = target.read_bytes()
+    if BUILD.encode() not in data[:1000]:
+        return ['all of them: another editor build, not ' + BUILD]
     states = corrected(data.decode('utf-8', 'surrogateescape'))[1]
     found = [f'{name} (register {REGISTER[name]})' for name, state in states.items() if state != 'already']
     packed = target.with_name(target.name + '.gz')
@@ -325,6 +331,10 @@ def main():
         print(json.dumps(missing(target)))
         return 0
     text = target.read_text(encoding='utf-8', errors='surrogateescape')
+    if BUILD not in text[:1000]:
+        for name, entry in REGISTER.items():
+            print(f'cloud-integrations: {name} correction NOT applied: this editor build is different (register {entry})', file=sys.stderr)
+        return 1
     new, states = corrected(text)
     caches = [target.with_suffix(suffix) for suffix in ('.bin', '.cache')]
     if new != text:

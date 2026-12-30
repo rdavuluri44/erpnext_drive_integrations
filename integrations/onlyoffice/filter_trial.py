@@ -68,6 +68,11 @@ def book(kind='table', views=None):
     s.append(['No', 'Date', 'Place', 'Name', 'Amount', 'Note'])
     for i in range(3, LAST + 1):
         s.append([i - 2, datetime.date(2026, 1 + i % 12, 5) if kind == 'dates' else i, 'P%d' % (i % 9), words[i % 6], i * 10, 'n%d' % (i % 4)])
+    if kind == 'as laid out':                    # what a save must leave as it is
+        s.row_dimensions[20].hidden = s.row_dimensions[31].hidden = True
+        s.print_area = 'A1:F60'
+        s.merge_cells('J8:L8')
+        s['J8'] = 'merged'
     if kind == 'notes beside':                   # cells to the right of the table: the filter button takes in more than the table
         for i in range(2, 21):
             s.cell(i, 10, 'note %d' % i)
@@ -379,6 +384,35 @@ def clean(s):
             and (one['H5'], one['H6']) == ('before', 'after') and two['saved'] and not s['windows'] and not s['errors'])
 
 
+def layout(data):
+    import openpyxl
+    s = openpyxl.load_workbook(io.BytesIO(data))['Sheet1']
+    return {'hidden rows': [r for r in range(1, LAST + 1) if s.row_dimensions[r].hidden], 'order': [[c.value for c in row] for row in s.iter_rows(min_row=2, max_row=LAST, max_col=6)],
+            'panes': s.freeze_panes, 'print area': s.print_area, 'merged': sorted(map(str, s.merged_cells.ranges))}
+
+
+def only_private(browser, name):
+    """A file whose only views are private ones: opened, one cell typed, saved, opened again; nothing else has changed."""
+    kh = '<columnFilter colId="3" id="%s"><filter colId="3"><x:filters><x:filter val="khaki"/></x:filters></filter></columnFilter>' % guid()
+    data = book('as laid out', view_xml(entry(1, kh), OWN, 'Private - Second'))
+    v = Visit(browser, data)
+    seen = {'views': v.views(), 'rows': rows(v)}
+    v.write('H5', 'before')
+    seen['windows'], seen['errors'] = v.window(), v.errors[:2]
+    seen['file'] = v.saved()
+    was, now = layout(data), layout(FILES[v.ident])
+    seen['changed'] = [k for k in was if was[k] != now[k]]
+    seen['layout'] = {k: x for k, x in now.items() if k != 'order'}
+    again = Visit(browser, None, v.ident)
+    seen['views, opened again'], seen['rows, opened again'] = again.views(), rows(again)
+    seen['value'] = again.value('H5')
+    again.picture(name)
+    seen['windows'] += again.window()
+    seen['errors'] += again.errors[:2]
+    again.page.close()
+    return seen
+
+
 def shown(browser, name):
     """A view made by hand holds a column with nothing inside: showing it, filtering in it, a colleague showing it."""
     v = Visit(browser, book(views=view_xml(entry(1, nothing_inside(0) + nothing_inside()), *TEAM)))
@@ -593,6 +627,9 @@ TWO = lambda s, name, default: (s['rows'] == KH and not s['windows'] and not s['
 OURS = {
     'clean': {
         'start clean': (start_clean, clean),
+        'only private views, one cell typed': (only_private, lambda s: s['views'] == [] == s['views, opened again'] and s['rows'] == ALL == s['rows, opened again']
+                                              and s['file']['saved'] and s['file']['views'] == {} and s['value'] == 'before' and not s['changed']
+                                              and s['layout']['hidden rows'] == [20, 31] and not s['windows'] and not s['errors']),
         'the own view, made anew at every opening': simple(team=False),
         'the filter waits for the own view': simple(before=pick(None), team=False),
         'two people at once': (two, lambda s: s['rows of the other'] == ALL and TWO(s, OWN, [])),
@@ -620,8 +657,8 @@ OURS = {
         'filter, undo, filter': simple(before=undone),
         'OK with everything ticked': simple(before=ticked),
         'buttons off and on, a cell of the table selected': simple('notes beside', before=off_and_on('A5')),
-        'buttons off and on, A2:AZ2 selected': simple('notes beside', before=off_and_on('A2:AZ2')),
-        'buttons off and on, A2:AZ2 selected, own view': simple('notes beside', before=off_and_on('A2:AZ2'), team=False),
+        'buttons off and on, A2:P2 selected': simple('notes beside', before=off_and_on('A2:P2')),
+        'buttons off and on, A2:P2 selected, own view': simple('notes beside', before=off_and_on('A2:P2'), team=False),
         'buttons off, taken back': simple(before=off_and_back),
     },
 }

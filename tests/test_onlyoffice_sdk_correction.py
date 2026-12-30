@@ -256,7 +256,7 @@ class MergedRowHeight(unittest.TestCase):
 # The whole functions run in the real editor: integrations/onlyoffice/filter_trial.py, on GitHub.
 VIEWS = (
     # applyAutoFilter: D.AGa is the number of the view a repeated change belongs to; none: the view that is active
-    'const k=(function(b){return{Edc:function(D,S,wa){var Pa=this.Ja,ta=S,oa={},ma=null,jb;var za=Pa.ZJ,Ka=!1,Ua=Pa.D6a(D.AGa),Ga=Ua?Ua.name:null;ma=(Ua=Pa.D6a(za))?Ua.name:null;var Na,U;'
+    'const k=(function(b){return{Edc:function(D,S,wa){var Pa=this.Ja,ta=S,oa={},ma=null,jb;var za=Pa.ZJ,Ka=!1,Ua=Pa.D6a(D.AGa),Ga=Ua?Ua.name:null;ma=(Ua=Pa.D6a(za))?Ua.name:null;var fb=null!==za&&ma===Ga;this.active=fb;var Na,U;'
     'if(null!==za&&!Ka||Ga){'
     'if(jb=Ga&&Ga!==ma?Pa.rfb(ta.filter.Cp,Ga):Pa.rfb(ta.filter.Cp))if(U=jb.clone(),Na=jb.M0e(ta.FH,!0)){var ab=Na.index;Na=Na.filter;Na.ap()}'
     'else Na=new column1,Na.FH=ta.FH,za=new f,za.mka=Na.FH,za.filter=Na,jb.wB.push(za)}else return"in Default";'
@@ -307,7 +307,8 @@ const stored = (...n) => n.map(i => Object.assign(new d, {cCa: i, wB: [none(), h
 s = sheet(null, view(1, 'Private - A'), view(2, 'View1'), view(3, 'Private - B')); s.SQ.forEach(v => v.vT = stored(5, 7, 0));
 const five = {5: table}; s.F_(null, five); out.opened = look(s); out.numbers = s.SQ.map(v => v.Xa);
 out.late = tried(() => k.Edc({AGa: 3}, S));                                            // a change recorded before the correction was in
-out.lateAfter = look(s); s.SQ.push(view(9, 'Private - B', 'Data')); out.lateAgain = tried(() => k.Edc({AGa: 3}, S)); s.dYe([s.D6a(3)]); out.lateDeleted = look(s);
+out.lateAfter = look(s); s.SQ.push(view(8, 'Private - B', 'Data')); s.ZJ = 8;         // the person is in the new view of that name
+tried(() => k.Edc({AGa: 3}, S)); out.lateActive = k.active; tried(() => k.Edc({AGa: 8}, S)); out.ownActive = k.active; s.ZJ = null; s.SQ.pop(); s.SQ.push(view(9, 'Private - B', 'Data')); out.lateAgain = tried(() => k.Edc({AGa: 3}, S)); s.dYe([s.D6a(3)]); out.lateDeleted = look(s);
 s = sheet(null, view(1, 'View1')); s.gf = {zb: 'A1:C9', XN: () => true}; s.SQ[0].vT = stored(0); s.F_(null, {}); out.range = look(s);
 s = sheet(null); s.F_(null, {}); out.noviews = look(s);
 s = sheet(1, view(1, 'mine', ['Data', [held(4)]])); s.SQ[0].nQd(table); out.buttons = look(s);
@@ -359,6 +360,7 @@ class OneCheckForEveryView(unittest.TestCase):
         self.assertEqual((seen['opened'], seen['numbers']), (['View1: Data 1'], [2]))       # the others keep their numbers
         self.assertEqual((seen['late'], seen['lateAfter']), (1, ['View1: Data 1']))             # not into Default, not into another view
         self.assertEqual((seen['lateAgain'], seen['lateDeleted']), (1, ['View1: Data 1', 'Private - B: Data 0']))      # nor into a new one of that name
+        self.assertEqual((seen['lateActive'], seen['ownActive']), (False, True))              # hides no row in the new view of that name
         self.assertEqual((seen['noviews'], seen['mineAfter']), ([], ['mine: Data 1', 'theirs: Data 0']))
         self.assertEqual((seen['replayed'], seen['replayedAfter']), (1, ['mine: Data 1', 'theirs: Data 0']))
 
@@ -428,15 +430,18 @@ class AllOrNone(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             script = Path(folder) / 'sdkjs/cell/sdk-all.js'
             script.parent.mkdir(parents=True)
-            script.write_text('another build', encoding='utf-8')
+            text = RunningEditor.TEXT.replace('build:169', 'build:170')
+            script.write_text(text, encoding='utf-8')
             done = subprocess.run([sys.executable, patch_sdkjs.__file__], env={**os.environ, 'ONLYOFFICE_ROOT': folder}, capture_output=True, text=True, timeout=60)
+            self.assertEqual(script.read_text(encoding='utf-8'), text)                      # every piece fits, yet nothing changes
+            self.assertEqual(patch_sdkjs.missing(script), ['all of them: another editor build, not Version: 10.0.0 (build:169)'])
         self.assertEqual(done.returncode, 1)                          # the trial on GitHub stops here
         for name, entry, *_ in self.EACH:
             self.assertIn(f'{name} correction NOT applied: this editor build is different (register {entry})', done.stderr)
 
 
 class RunningEditor(unittest.TestCase):
-    TEXT = FAULT + TIMES + INDIA + COMMAND + '/*' + '\n'.join(patch_sdkjs.FIT_RELIES_ON) + '*/' + VIEWS + WORDS + REDRAW
+    TEXT = '/* ' + patch_sdkjs.BUILD + ' */' + FAULT + TIMES + INDIA + COMMAND + '/*' + '\n'.join(patch_sdkjs.FIT_RELIES_ON) + '*/' + VIEWS + WORDS + REDRAW
 
     def run_it(self, folder, *more):
         x2t = Path(folder) / 'server/FileConverter/bin/x2t'
