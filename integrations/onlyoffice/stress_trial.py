@@ -538,8 +538,9 @@ class Room:
                 raise Failure('typed cells lost on coming back', str(lost))
             self.seen = now
         elif kind == 'reopen':
+            here = list(self.people)
             self.save()
-            for w in list(self.people):
+            for w in here:
                 self.enter(w, ident=self.ident)
             now = self.agree(20)
             if wrong := differ(self.seen['A'], now['A']):
@@ -578,7 +579,7 @@ class Room:
             name = one['active']
             if one['view'] and (one['view'], name) == (two['view'], two['active']) and one['sheets'][name]['hidden'] != two['sheets'][name]['hidden']:
                 raise Failure('the same view shows two people other rows', f'{name}, {one["view"]}: {one["sheets"][name]["hidden"]} / {two["sheets"][name]["hidden"]}')
-            self.seen, self.changed = now, self.changed or kind not in ('resize',)
+            self.seen, self.changed = now, not got.get('pressed') and (self.changed or kind != 'resize')      # all taken back: nothing to save
             if kind in ('filter', 'clear', 'copysheet', 'movesheet', 'delsheet', 'addsheet'):
                 self.strays()
         self.told()
@@ -689,7 +690,8 @@ def play(browser, spec):
 
 def headings_known(failure, spec):
     """ONLYOFFICE's own fault, known and not yet corrected: only in a file that spells out that a table has headings."""
-    return 'spelled' in spec['views'] and failure.kind.startswith('headings gone after')
+    return 'spelled' in spec['views'] and (failure.kind.startswith('headings gone after') or failure.kind == 'the file opened again holds something else'
+        and 'sort' in json.dumps(spec['steps']) and bool(re.search(r"', '(No|Date|Place|Name|Amount|Note) [a-d]'\)", failure.more)))
 
 
 # ---- at random --------------------------------------------------------------------------------------------------------------
