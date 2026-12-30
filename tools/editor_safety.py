@@ -12,6 +12,7 @@ passed on a command line), and the editor's log files.
                                            document for everyone so it reopens from Drive
     editor_safety.py open                  before the editor is replaced: 0 no file is open, 2 a file is open or it
                                            cannot be told (do not replace it); also names the script's address
+    editor_safety.py address --not OLD     after the restart: 0 the script has another address than OLD, 2 it has not
     editor_safety.py watch                 save-failure alarms, rescue, our corrections, disk and cache checks (timer)
 
 It never deletes a parked document or a Drive file. Signals only (alerts are P72): the exit code
@@ -228,6 +229,16 @@ def may_replace(config, say=print):
     return 0
 
 
+def address_changed(config, old, say=print):
+    try:
+        address = script_address(Editor(container(config['editor_container'])))
+    except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        say('the script address cannot be told: ' + str(exc))
+        return 2
+    say('script address: ' + address + (', the same as before: restart the editor again, a minute later' if address == old else ', another one than before'))
+    return 2 if address == old else 0
+
+
 def percent_used(editor, paths):
     out = editor.text('df', '-P', *paths).splitlines()[1:]
     return {row.split()[-1]: int(row.split()[-2].rstrip('%')) for row in out if row.split()}
@@ -311,6 +322,8 @@ def main(argv=None):
     one.add_argument('key', help="the document key (from status.json 'documents' or the editor log)")
     one.add_argument('--yes', action='store_true', help='also close the document for everyone')
     sub.add_parser('open')
+    after = sub.add_parser('address')
+    after.add_argument('--not', dest='old', required=True, help="the address 'open' named before the restart")
     sub.add_parser('watch')
     args = parser.parse_args(argv)
     config = {**DEFAULTS, **(json.loads(Path(args.config).read_text()) if args.config else {})}
@@ -319,6 +332,8 @@ def main(argv=None):
             return watch(config)
         if args.action == 'open':
             return may_replace(config)
+        if args.action == 'address':
+            return address_changed(config, args.old)
         editor = Editor(container(config['editor_container']))
         if args.action == 'forgotten':
             keys = forgotten(editor)

@@ -69,7 +69,7 @@ jobs:
           sleep 61; docker restart -t 300 editor
           for i in $(seq 60); do check > after.txt && break; sleep 5; done; cat after.txt
           tail -1 after.txt | grep -qx 'no file is open'
-          [ "$(head -1 before.txt)" != "$(head -1 after.txt)" ]
+          python3 tools/editor_safety.py --config out/check.json address --not "$(sed -n 's/^script address: \([^ ]*\).*/\1/p' before.txt)"
       - name: What the server noted
         if: always()
         run: |

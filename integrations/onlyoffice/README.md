@@ -232,6 +232,8 @@ files. It never deletes a parked document or a Drive file.
   is open. Exit 2: a tab has a file open, or it cannot be told; do not replace the editor. It asks the
   document service inside the container (`/info/info.json`, open connections for editing and reading)
   and names the script's address (`cache_tag`), which the image makes anew at every start.
+- `address --not OLD`: after the restart, with the address `open` named before. Exit 0: another one. Exit 2:
+  the same (two starts within one minute) or it cannot be told; restart again a minute later.
 - `watch` (systemd timer every five minutes): counts new editor log lines for failed saves
   to Drive (`PutFile` errors, also from the Drive editor bridge), edits the editor could
   not apply (`changesError`) and parked documents (`storeForgotten`); names the document

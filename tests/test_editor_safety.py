@@ -226,6 +226,12 @@ class EditorSafetyTests(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(es.main(['open']), 2, 'no editor found, or no address: not told, so not replaced')
 
+    def test_the_script_has_another_address_after_the_restart(self):
+        for old, tag, code in (('0abc', 'set $cache_tag "1ded7954";', 0), ('1ded7954', 'set $cache_tag "1ded7954";', 2), ('0abc', '', 2)):
+            self.use(FakeDocker(tag=tag))
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(es.main(['address', '--not', old]), code)
+
     def test_disk_and_cache_alarms(self):
         self.use(FakeDocker(forgotten={}, logs={OUT_LOG: '', ERR_LOG: ''}, used=85, cache_kb=3 * 1024 * 1024))
         printed = io.StringIO()
