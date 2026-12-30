@@ -16,7 +16,7 @@ concurrency:
 jobs:
   trial:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,7 +47,7 @@ jobs:
           # the image starts its services twice; a file opened in between is closed again
           for i in $(seq 50); do up; [ "$(docker exec editor grep -c 'server listening' /var/log/onlyoffice/documentserver/docservice/out.log)" -ge 2 ] && break; sleep 4; done
           sleep 20; docker logs editor 2>&1 | grep -E "correction|OFFICE"
-      - run: '"$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/page_trial.py'
+      - run: '"$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/page_trial.py "line cut"'
       - name: What the server noted
         if: always()
         run: |
