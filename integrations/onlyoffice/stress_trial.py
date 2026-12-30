@@ -577,7 +577,9 @@ class Room:
         else:
             v, other = self.people[who], 'B' if who == 'A' else 'A'
             got = act(v, step)
-            if got == 'skip':
+            if got == 'skip':                                              # Alt+Down on a heading without a button brings a message: a person answers it
+                v.rest(.5)
+                self.told()
                 return
             v.rest(.7)
             said, had = self.told(), self.seen
