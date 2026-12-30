@@ -741,7 +741,8 @@ const portObj = {onMessage: {addListener: (f) => portObj.msg = f}, onDisconnect:
 global.setTimeout = () => 0; global.setInterval = () => 0;
 global.fetch = () => Promise.resolve({json: () => ({desk: 'https://desk.example.org/app'})});
 const deep = () => new Proxy(function () {}, {get: (t, k) => k === 'then' ? undefined : deep(), apply: () => undefined});
-const runtime = {id: 'x', getURL: (p) => p, lastError: undefined, connectNative: () => portObj,
+const runtime = {onConnect: {addListener: () => {}},
+                 id: 'x', getURL: (p) => p, lastError: undefined, connectNative: () => portObj,
                  onMessage: {addListener: (f) => listeners.push(f)}};
 global.chrome = new Proxy({runtime: new Proxy(runtime, {get: (t, k) => k in t ? t[k] : deep()})},
                           {get: (t, k) => k in t ? t[k] : deep()});

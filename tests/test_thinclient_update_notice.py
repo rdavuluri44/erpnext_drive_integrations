@@ -439,7 +439,8 @@ const fs = require('fs'); const vm = require('vm');
 const [script] = process.argv.slice(1);
 const posted = [], told = [], replies = []; let native = null, runtime = null;
 const chrome = {
-  runtime: {connectNative: () => ({onMessage: {addListener: (f) => { native = f; }}, onDisconnect: {addListener: () => {}},
+  runtime: {onConnect: {addListener: () => {}},
+            connectNative: () => ({onMessage: {addListener: (f) => { native = f; }}, onDisconnect: {addListener: () => {}},
                                    postMessage: (m) => posted.push(m)}),
             onMessage: {addListener: (f) => { runtime = f; }}, getURL: (x) => x, id: 'x', lastError: undefined},
   tabs: {query: (q, cb) => cb([{id: 1}, {id: 2}]), sendMessage: (id, m) => told.push([id, m.type, m.show]), update: () => {},

@@ -45,7 +45,8 @@ const c = JSON.parse(caseJson);
 const removed = []; let created = null; let calls = 0;
 const ev = () => ({addListener: () => {}});
 const chrome = {
-  runtime: {connectNative: () => ({onMessage: ev(), onDisconnect: ev(), postMessage: () => {}}), onMessage: ev(),
+  runtime: {onConnect: {addListener: () => {}},
+            connectNative: () => ({onMessage: ev(), onDisconnect: ev(), postMessage: () => {}}), onMessage: ev(),
             getURL: (x) => x, id: 'x', lastError: undefined},
   tabs: {query: () => {}, sendMessage: () => {}, update: () => {}, onCreated: ev(), onUpdated: ev(), onRemoved: ev()},
   webNavigation: {onErrorOccurred: ev(), onCommitted: ev()},
@@ -126,7 +127,8 @@ const c = JSON.parse(caseJson);
 const updates = []; let completed = null; let filter = null; let clock = 0;
 const ev = () => ({addListener: () => {}});
 const chrome = {
-  runtime: {connectNative: () => ({onMessage: ev(), onDisconnect: ev(), postMessage: () => {}}), onMessage: ev(),
+  runtime: {onConnect: {addListener: () => {}},
+            connectNative: () => ({onMessage: ev(), onDisconnect: ev(), postMessage: () => {}}), onMessage: ev(),
             getURL: (x) => x, id: 'x', lastError: undefined},
   tabs: {query: () => {}, sendMessage: () => {}, update: (id, props, cb) => { updates.push([id, props.url]); if (cb) cb(); },
          onCreated: ev(), onUpdated: ev(), onRemoved: ev()},

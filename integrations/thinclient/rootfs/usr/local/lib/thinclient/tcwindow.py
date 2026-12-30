@@ -58,6 +58,7 @@ import struct
 import threading
 import time
 
+import tcbox
 import tclock
 import tcwayland
 
@@ -68,6 +69,9 @@ PERSONAL_USER = 'tcpersonal'
 SCRATCH = '__i3_scratch'    # sway's scratchpad, where a hidden Web window waits
 IPC_MAGIC = b'i3-ipc'
 RUN_COMMAND, GET_WORKSPACES, SUBSCRIBE, GET_OUTPUTS, GET_TREE = 0, 1, 2, 3, 4
+GET_BINDING_STATE = 12          # i3 IPC: sway's key mode now ({"name": ...})
+BINDING_EVENT = 0x80000005     # i3 IPC: a key binding ran (sway reports "nop" ones too)
+BOX_KEYS_TRIES, BOX_KEYS_RETRY_SECONDS = 4, 0.5     # 28 December 2026 (tcbox.py): ending the box's key mode
 # The Desk bar's height in the screen's pixels (CSS pixels times the page's devicePixelRatio), as the Desk reports it
 # with "Web". Until it does: the Desk bar's 44 CSS pixels at the default display_scale 1.0. A report outside the range
 # is refused by the helper and clamped here.
@@ -213,6 +217,7 @@ class Compositor:
     on_ctrl_up = None   # 28 December 2026: Ctrl let go in a Web window after Ctrl+` (thinclient-web-ctl tells the Desk)
     on_word = None      # 28 December 2026: Alt+Space or Alt+Home in a Web window, as its word (told to the Desk)
     on_typed = None     # 28 December 2026: the letters typed after Alt+Space there (to the Desk's command box)
+    on_web_back = None  # 29 December 2026: Ctrl+` while a Desk that does not answer is in front (tcbox.DEAF_MODE)
 
     def activate(self, site):
         return False
@@ -246,6 +251,18 @@ class Compositor:
 
     def end_personal(self):
         """Nothing to take away."""
+
+    def desk_in_front(self):
+        """28 December 2026 (tcbox.py): the Desk's workspace is the one on the screen (not Guest's, not the lock's)."""
+        return True
+
+    def box_front(self, keys_off_seconds):
+        """28 December 2026 (tcbox.py): the Desk to the front for a message box. False: nothing to move."""
+        return False
+
+    def deaf(self, on):
+        """29 December 2026 (tcbox.py): sway's way back to the Browser while the Desk does not answer. Nothing here."""
+        return False
 
 
 class Cage(Compositor):
@@ -361,6 +378,8 @@ class Sway(Compositor):
     def __init__(self, socket_path=None, connect=None, proc='/proc', runtime=None):
         self.socket_path = socket_path or SWAYSOCK
         self.connect = connect or (lambda: SwayIPC(self.socket_path))
+        # 29 December 2026: the question asked at every round under the lock waits 1 s at most (a hanging sway)
+        self.connect_quick = connect or (lambda: SwayIPC(self.socket_path, timeout=1.0))
         self.proc = proc
         self.runtime = runtime          # the kiosk user's runtime folder (/run/user/<uid>); found when None
         self.web_uid = self.kiosk_uid = None
@@ -371,6 +390,11 @@ class Sway(Compositor):
         self.shown = False              # whether the Web window belongs on the screen (a new one is placed so)
         # runs a call a moment later, off the event loop (tests run it at once)
         self.later = lambda seconds, call: threading.Timer(seconds, call).start()
+        self.box_serial = 0             # 28 December 2026 (tcbox.py): the latest box's key timer
+        self.box_keys_off = False       # its keys are off now (sway in tcbox.MODE)
+        self.box_then = 'default'       # 29 December 2026: the mode after it (tcbox.DEAF_MODE while the Desk is deaf)
+        self.box_mode_now = 'default'   # the mode sway last accepted from here (None: not known)
+        self.on_web_back = None         # Ctrl+` in that mode (thinclient-web-ctl shows the Web window)
         # P257: the tab strip and the site each Web window belongs to. Until a strip window is there, every Web window
         # is placed as one (P231's behaviour).
         self.lock = threading.RLock()
@@ -818,6 +842,121 @@ class Sway(Compositor):
         except IpcError:
             pass                        # no sway (the kiosk is starting): the Desk is all there is
 
+    def desk_in_front(self):
+        """28 December 2026 (tcbox.py): the Desk's workspace is the focused one (not Guest's, not the lock's)."""
+        try:
+            return any(ws.get('focused') and ws.get('name') == DESK for ws in self._query(GET_WORKSPACES))
+        except IpcError:
+            return False
+
+    def box_front(self, keys_off_seconds):
+        """28 December 2026 (tcbox.py): a message box of the Desk is open while the Web window is in front. sway first
+        goes into the mode in which the keys that answer a box do nothing, the timer that ends it is set, and then the
+        Web windows go to the scratchpad (the Desk gets the keyboard); after keys_off_seconds sway is back in its default
+        mode (tried again if sway does not answer; a newer box's timer replaces an older one's). The mode also ends
+        when the watch (re)connects, so a restart of thinclient-web-ctl within that second never leaves it on. Never
+        while the screen is locked (command() leaves "mode" out then; a lock that comes in between gets its mode
+        back)."""
+        if self.locked() is not None:
+            return False
+        with self.lock:
+            self.box_serial = self.box_serial + 1
+            serial = self.box_serial
+            self.box_keys_off = True
+            try:
+                self._box_mode(tcbox.MODE)
+            except (IpcError, OSError):
+                self.box_keys_off = False
+                self.box_mode_now = None
+                return False
+            self.box_mode_now = tcbox.MODE
+        self.later(keys_off_seconds, lambda: self._box_keys_on(serial))
+        self.show_desk()
+        return True
+
+    def _box_mode(self, mode):
+        if self.command('mode ' + mode) and self.locked() is not None:
+            # the lock came between the check and the command: its own mode back (straight to sway: command() would
+            # leave it out)
+            ipc = self.connect()
+            try:
+                ipc.request(RUN_COMMAND, 'mode ' + tclock.MODE)
+            finally:
+                ipc.close()
+
+    def _box_keys_on(self, serial, tries=BOX_KEYS_TRIES):
+        # under the lock, so a deaf() at the same moment sees either the keys still off (it only notes) or the mode
+        # sway accepted here (review of 29 December 2026)
+        with self.lock:
+            if serial != self.box_serial:
+                return                      # a newer box: its own timer ends the mode
+            try:
+                self._box_mode(self.box_then)
+            except (IpcError, OSError):
+                self.box_mode_now = None
+                if tries > 1:               # sway did not answer: again shortly (no sway at all: the kiosk is starting)
+                    self.later(BOX_KEYS_RETRY_SECONDS, lambda: self._box_keys_on(serial, tries - 1))
+                else:
+                    # the last try: the keys count as on again, so the next deaf() or box sets sway's mode and
+                    # Enter, Space, Esc and Tab never stay dead once sway is back (review of 29 December 2026)
+                    self.box_keys_off = False
+                return
+            self.box_mode_now = self.box_then
+            self.box_keys_off = False
+
+    def box_keys_reset(self):
+        """The watch (re)connected: the keys that answer a box work (sway's default mode), unless the screen is locked
+        (command() leaves "mode" out then)."""
+        with self.lock:
+            self.box_serial = self.box_serial + 1     # a timer still waiting changes nothing more
+            self.box_keys_off = False
+            self.box_then = 'default'
+            try:
+                self._box_mode('default')
+            except (IpcError, OSError):
+                self.box_mode_now = None
+                return
+            self.box_mode_now = 'default'
+
+    def _sway_mode(self):
+        """sway's key mode now, as it says, or the one it last accepted from here (None: not known)."""
+        try:
+            ipc = self.connect_quick()
+            try:
+                name = ipc.request(GET_BINDING_STATE).get('name')
+            finally:
+                ipc.close()
+        except (IpcError, OSError, LookupError, TypeError, ValueError, AttributeError):
+            return self.box_mode_now
+        return name if isinstance(name, str) else self.box_mode_now
+
+    def deaf(self, on):
+        """29 December 2026 (tcbox.py): while a Desk that does not answer is in front, sway takes Ctrl+` (its mode
+        tcbox.DEAF_MODE; the watch hears it and calls on_web_back), so the way back to the Browser never runs through
+        the Desk's page. Off: the default mode. Called at every round of thinclient-web-ctl's tick, so a failed change is
+        tried again. While the keys are off for a box, the mode is only noted (the timer sets it, under the same lock);
+        while locked nothing is sent (the lock owns sway's mode) and the mode is not known afterwards; otherwise sway's
+        own mode is compared, so a lock that came and went between two rounds, or an "off" sway refused, is put right.
+        Only a change is sent."""
+        mode = tcbox.DEAF_MODE if on else 'default'
+        with self.lock:
+            self.box_then = mode
+            if self.box_keys_off:
+                return True
+            if self.locked() is not None:
+                self.box_mode_now = None
+                return False
+            if self._sway_mode() == mode:
+                self.box_mode_now = mode
+                return False
+            try:
+                self._box_mode(mode)
+            except (IpcError, OSError):
+                self.box_mode_now = None
+                return False
+            self.box_mode_now = mode
+            return True
+
     def show_web(self, top=None):
         top = clamp_top(top)
         if top is not None:
@@ -1164,8 +1303,9 @@ class Sway(Compositor):
             ipc = None
             try:
                 ipc = self.connect()
-                if not ipc.request(SUBSCRIBE, json.dumps(['window'])).get('success'):
+                if not ipc.request(SUBSCRIBE, json.dumps(['window', 'binding'])).get('success'):
                     raise IpcError('sway refused the subscription')
+                self.box_keys_reset()           # 28 December 2026 (tcbox.py)
                 self.sweep(web_uid, kiosk_uid)
                 self.keep_desk_alone(web_uid, kiosk_uid)
                 while not stop.is_set():
@@ -1173,6 +1313,14 @@ class Sway(Compositor):
                         continue
                     kind, event = ipc.receive()
                     if not kind & 0x80000000 or not isinstance(event, dict):
+                        continue
+                    if kind == BINDING_EVENT:
+                        bound = event.get('binding') or {}
+                        if bound.get('command') == tcbox.DEAF_BINDING and self.on_web_back:
+                            try:
+                                self.on_web_back()      # 29 December 2026: Ctrl+` over a Desk that does not answer
+                            except Exception:           # noqa: BLE001 - the watch must go on
+                                self.log('switch: the Web window could not be shown for Ctrl+`')
                         continue
                     con = event.get('container') or {}
                     change = event.get('change')

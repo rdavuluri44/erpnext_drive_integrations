@@ -23,6 +23,137 @@ const switchWaiters = [];
 // order. overTab: the Desk's tab whose popup is over the Web window, so a new document there ends it.
 const overWaiters = [];
 let overTab = null;
+// 28 December 2026 (tcbox.py): the message boxes open in the Desk's window, one entry per frame (box.js's line from that
+// frame: the browser closes it when the frame goes, and its entry goes with it). The helper is told of every "open"
+// (with the kind, the place and whether a support question or view is on), and "closed" when the last one closed.
+// Every page of this window counts, whatever its address (review of 28 December 2026): this extension runs in the
+// kiosk window only. The place is a word, never an address: "desk" (the Desk's own address at the top), "embedded" (a
+// frame of another address than its top) or "local" (any other page: the start page, a page of ours on this computer).
+const boxFrames = new Map();
+const BOX_KINDS = ['alert', 'confirm', 'prompt', 'leave'];
+function supportBusy() { return !!(last && (last.type === 'request' || last.type === 'active')); }
+function boxTell(open, mark) {
+  if (!port) return;
+  port.postMessage(open ? {type: 'box', open: true, kind: mark.kind, place: mark.place, support: supportBusy()}
+    : {type: 'box', open: false});
+}
+function originOf(url) {
+  try { return url ? new URL(url).origin : ''; } catch (e) { return ''; }
+}
+function boxPlace(sender) {
+  const top = originOf(sender.tab && sender.tab.url);
+  if (sender.frameId && originOf(sender.url) !== top) return 'embedded';
+  return deskOrigin && top === deskOrigin ? 'desk' : 'local';
+}
+// a box still open is told again: when the helper is back, and when a support question or view ended; with none open,
+// "closed" is told (one sent while the helper was away was lost: review of 29 December 2026)
+function boxAgain() {
+  const first = boxFrames.values().next();
+  if (!first.done) boxTell(true, first.value);
+  else if (netTold) boxTell(true, netTold.mark);
+  else boxTell(false);
+}
+chrome.runtime.onConnect.addListener((line) => {
+  if (line.name !== 'thinclient-box' || !line.sender || line.sender.id !== chrome.runtime.id) return;
+  let gone = false;   // the frame went before its mark was read (deskReady)
+  line.onMessage.addListener((msg) => {
+    deskReady.then(() => {
+      if (gone || !msg || typeof msg.open !== 'boolean' || !BOX_KINDS.includes(msg.kind)) return;
+      if (msg.open) {
+        const mark = {kind: msg.kind, place: boxPlace(line.sender)};
+        boxFrames.set(line, mark);
+        boxTell(true, mark);
+      } else if (boxFrames.delete(line) && !boxFrames.size && !netTold) {
+        boxTell(false);
+      }
+    });
+  });
+  line.onDisconnect.addListener(() => {
+    gone = true;
+    if (boxFrames.delete(line) && !boxFrames.size && !netTold) boxTell(false);
+  });
+});
+// 29 December 2026 (review of the freeze): the net under the marks, which needs nothing of the page. A page can lose
+// box-main.js's watch (document.open(), document.write() on a finished page, a function kept from a fresh about:blank
+// frame), and a box then stops the Desk unseen. So every NET_EVERY the background asks every frame of this window,
+// by its document (alive.js answers at once; a page that stands still cannot). A frame that answered before and has
+// not answered for NET_DEAF is told as a box of no known kind ("other"), once for each silent spell. thinclient-web-ctl
+// acts on it only while the Browser is in front, as on any box (the lock, Guest and a support question first; the keys
+// off; the Browser back afterwards). When it answers again, or its page has gone, "closed" goes (unless a marked box is
+// still open). Every page that stands still counts, a box or a page busy for that long: either way the Desk comes
+// forward. A frame that never answered (a page alive.js does not reach, or one busy from its start) is not counted.
+// With two silent frames, "closed" goes only when none is left. A top frame that refuses the question three times in a
+// row (none of our scripts in that page) is said once in the log.
+// After a round that came late (this worker or the computer stood still), the silence is counted from then on.
+// Whether the page is hidden does not matter. Silent while box-main.js has marked a box (that one is told already).
+// This is the one heartbeat: the fault reports' "hung" (after 15 s, the top frame and the editor, no box, no print)
+// joins this round (tc/next-1226-faults). Nothing of the page is sent.
+const NET_EVERY = 2000;
+const NET_DEAF = 6000;
+const netDocs = new Map();   // documentId -> {tabId, place, answered, since: when the question still out was sent}
+let netTold = null;          // {id, mark} of the silent document told
+let netLast = null;          // when the last round ran
+const netRefused = new Map();   // tabId -> refusals in a row of its top frame (no alive.js there: a page without our
+                                // scripts), told once as one log line at NET_REFUSED
+const NET_REFUSED = 3;
+function netAsk(id, doc) {
+  doc.since = performance.now();
+  chrome.tabs.sendMessage(doc.tabId, {type: 'tc-alive'}, {documentId: id}).then(() => {
+    if (doc.top) netRefused.set(doc.tabId, 0);
+    if (netDocs.get(id) !== doc) return;
+    doc.answered = true;
+    doc.since = null;
+  }, () => {   // a no is an answer too: that document has gone, or has none of our scripts
+    netDocs.delete(id);
+    if (!doc.top) return;
+    const n = (netRefused.get(doc.tabId) || 0) + 1;
+    netRefused.set(doc.tabId, n);
+    if (n === NET_REFUSED && port) port.postMessage({type: 'box-note', note: 'no-script'});
+  });
+}
+async function netRound() {
+  let tabs = [];
+  try { tabs = (await chrome.tabs.query({})) || []; } catch (e) { tabs = []; }
+  const seen = new Set();
+  for (const tab of tabs) {
+    let frames = [];
+    try { frames = (await chrome.webNavigation.getAllFrames({tabId: tab.id})) || []; } catch (e) { frames = []; }
+    for (const f of frames) {
+      if (!f.documentId) continue;
+      seen.add(f.documentId);
+      let doc = netDocs.get(f.documentId);
+      if (!doc) {
+        doc = {tabId: tab.id, top: f.frameId === 0, place: boxPlace({frameId: f.frameId, url: f.url, tab}),
+               answered: false, since: null};
+        netDocs.set(f.documentId, doc);
+      }
+    }
+  }
+  for (const id of [...netDocs.keys()]) if (!seen.has(id)) netDocs.delete(id);
+  const now = performance.now();   // the answers came in between the rounds: looked at before the next questions
+  if (netLast !== null && now - netLast > 3 * NET_EVERY) {
+    for (const doc of netDocs.values()) if (doc.since !== null) doc.since = now;
+  }
+  netLast = now;
+  let silent = null;
+  for (const [id, doc] of netDocs) {
+    if (doc.answered && doc.since !== null && now - doc.since >= NET_DEAF) { silent = {id, doc}; break; }
+  }
+  if (netTold && !(netDocs.has(netTold.id) && netDocs.get(netTold.id).since !== null)) {
+    if (silent) {
+      netTold = {id: silent.id, mark: netTold.mark};    // another frame is still silent: the same spell goes on
+    } else {
+      netTold = null;                                   // it answers again, or its page has gone
+      if (!boxFrames.size) boxTell(false);
+    }
+  }
+  if (silent && !netTold) {
+    netTold = {id: silent.id, mark: {kind: 'other', place: silent.doc.place}};
+    if (!boxFrames.size) boxTell(true, netTold.mark);
+  }
+  for (const [id, doc] of netDocs) if (doc.since === null) netAsk(id, doc);   // one question at a time: no pile
+}
+setInterval(() => { netRound().catch(() => {}); }, NET_EVERY);
 const MENU_ERRORS = ['not-signed-in', 'other-desk-signed-in', 'busy', 'kept-on', 'failed'];
 function menuAnswer(msg) {
   if (msg.ok === true) return {ok: true};
@@ -146,7 +277,9 @@ function connect() {
       if (typeof msg.covered !== 'boolean') return;
       if (last && last.type === 'active') last = Object.assign({}, last, {covered: msg.covered});
     } else {
+      const busy = supportBusy();
       last = (msg.type === 'ended' || msg.type === 'withdrawn') ? null : msg;
+      if (busy && !supportBusy()) boxAgain();   // 28 December 2026 (tcbox.py): a box waiting for the question's end
     }
     tellTabs(msg);
   });
@@ -165,6 +298,7 @@ function connect() {
     setTimeout(connect, 5000);
   });
   if (lastLook) port.postMessage(lastLook.look);   // P198: a look that came while the helper was away
+  boxAgain();   // 28 December 2026 (tcbox.py): a box still open in the Desk while the helper was away
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {

@@ -106,7 +106,8 @@ global.setTimeout = () => 0; global.setInterval = () => 0;
 global.fetch = () => Promise.resolve({json: () => (%s)});
 // Every other browser call background.js makes at its start: accepted and ignored.
 const deep = () => new Proxy(function () {}, {get: (t, k) => k === 'then' ? undefined : deep(), apply: () => undefined});
-const runtime = {id: 'x', getURL: (p) => p, lastError: undefined, connectNative: () => %s,
+const runtime = {onConnect: {addListener: () => {}},
+                 id: 'x', getURL: (p) => p, lastError: undefined, connectNative: () => %s,
                  onMessage: {addListener: (f) => listeners.push(f)}};
 global.chrome = new Proxy({runtime: new Proxy(runtime, {get: (t, k) => k in t ? t[k] : deep()})},
                           {get: (t, k) => k in t ? t[k] : deep()});

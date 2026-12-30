@@ -1619,6 +1619,151 @@ popup window has no focus about 1 second after it opened, the Desk closes it and
 
 **Setup checklist.** Nothing to set.
 
+### A message box of the Desk is never left behind the Web window (28 December 2026)
+
+**Why.** A JavaScript box (alert, confirm, prompt, or the browser's "Leave site?" question) is drawn inside the window
+of the page that asked for it, never as a window of its own, and it stops that page until it is answered. When the Desk
+raised one while the Web window was in front, the box sat behind the Web window (a virtual PC, 28 December 2026: only its
+top edge showed above the Web window): the Desk stood still and nobody could see why. This is one of the likely causes
+of the freezes of 28 December 2026; it is repaired, and the hang recorder is on board to tell the others apart.
+
+**Workflow.** Nothing for the person to do. When any page of the Desk's window (the Desk itself, any frame, also a
+sandboxed frame from another site, and also the start page or another page of ours that the window shows) opens a box
+while the Web window is in front:
+
+| Situation | What happens |
+|:--|:--|
+| The Web window in front, nothing else in the way | The Desk comes to the front at once (the Web windows go to sway's scratchpad, as with Ctrl+\`). For about 1 second Enter, Space, Esc and Tab (also with Shift, Ctrl or Alt) do nothing, so a key meant for the website cannot answer a box nobody read. When the box is answered, the Web window comes back. |
+| The screen is locked, Guest is in front, or a support question or view is on the Desk's page | Nothing moves at first. The box is looked at again every few seconds: it comes forward after the unlock, when Guest is left, and when the question or view ended. |
+| A page opens box after box | After 3 raises within a minute, boxes are only noted for 5 minutes; then an open box comes forward again. Meanwhile the Web window stays in front and works. |
+| Any box open in the Desk while the Web window is in front | Ctrl+\` and Alt+Space always hide the Web window and show the Desk with its box (also when the Desk does its popups over the Web window): the Desk's own page stands still while a box is open, so it could not do it itself. The Web window then stays hidden after the box is answered (the person went to the Desk). |
+| The Desk is already in front | Nothing moves (the box is already in sight). |
+| A page of the Desk's window does not answer for about 6 seconds while the Web window is in front (a box the marks missed, or a page only busy that long: a long save, a heavy document opening) | Until the owner says yes (`tcbox.NET_RAISE`, off): nothing moves, it is only logged. Once on: the Desk comes forward as for a box (the same rules: not over the lock, Guest or a support question; the keys off for about 2.5 seconds), once for each time it stops answering, never again while it stays silent. When the page answers again, the Web window comes back. |
+| The Desk does not answer and is in front, the Web window open (only with `tcbox.NET_RAISE` on) | Ctrl+\` brings the Web window back (sway takes the key, since the Desk's page cannot). Going to the Desk again (Ctrl+\` in the Web window) does not bring it forward a second time. |
+
+**Logic.**
+- Agreed on 28 December 2026 between the thin-client and Windows-client windows, as the conditions for the repair: no key
+  meant for the Web window answers the box (none for about the first second, none held down); never over the lock,
+  Guest or a support question; the window in front before comes back; a page that opens box after box does not take
+  the Web window away for good.
+- A key already held down when the Desk gets the keyboard reaches no page: Wayland hands the new window only the list
+  of keys that are down, and Chromium makes no key press of them (tried in a virtual PC: Enter held across the raise).
+- After the first second, and with the mouse at any time, a person can still answer a box by accident: the mouse is
+  not blocked.
+- The key block always ends: its timer is set before the Desk gets the keyboard, "mode default" is tried again when sway
+  does not answer, a newer box's timer replaces an older one's, and thinclient-web-ctl's window watch sets the default
+  mode whenever it (re)connects (a restart within that second). Never while locked; a lock that comes between the check
+  and the command gets its own mode back.
+- Every page of the Desk's window counts, whatever its address (review of 28 December 2026). The virtual PC showed why:
+  after a restart of the kiosk the window stayed on the start page's Work or Personal choice, a prompt opened there
+  stayed behind the Web window, and the letters typed went to the website. The consent extension runs in that window
+  only, so Guest and the Browser never mark a box.
+- Only the box's kind and its place are passed on and logged: "Desk" (the Desk's own address), "embedded page" (a frame
+  of another address than its page) or "local page" (any other page of the window). Never its text, an address or a
+  title, so the place is no new way out of the window.
+- Boxes of embedded pages are marked as all others: Chromium 156 shows a box from a frame of another site (a virtual PC,
+  28 December 2026: "An embedded page at … says", over the Desk's window). Skipping them was considered and dropped.
+- A second line: no page of ours calls `alert`, `confirm` or `prompt` (a test reads them all).
+- The net under the marks (review of 29 December 2026). A page can take box-main.js's watch away: `document.open()`
+  removes the window's listeners, ours with them; `document.write()` on a finished page opens it again inside the
+  browser, past anything a script could wrap; a function kept from a fresh `about:blank` frame is not ours. sway does
+  not see a box (it is drawn inside the Desk's window), and DevTools stay closed by our policy. What works whatever
+  the page does is whether it still answers: a page that shows a box, or stands still, cannot. So the extension's
+  background asks every frame of the Desk's window every 2 seconds, and a frame that answered before and has been
+  silent for 6 seconds counts as an open box of no known kind ("other"), whether the page is hidden or not. The cost: a Desk that is only busy that long
+  while the Web window is in front comes forward too (in the table above). A box the marks see still comes forward
+  at once. Agreed by the review of 29 December 2026; the wrapper of `document.open()` was considered and dropped
+  (`document.write()` goes past it).
+- The raise for a Desk that does not answer and sway's way back come together or not at all: one switch,
+  `tcbox.NET_RAISE`, a constant (an owner's decision about behaviour, not a setting), off until the owner says yes
+  (review of 29 December 2026). While off, the net still tells web-ctl, which logs "the Desk does not answer: only
+  noted (not brought forward)" and keeps the record for the status; boxes the marks see come forward as before.
+  sway's mode for the way back is not in the shipped sway config either (the key list of 25 December 2026: sway never
+  binds Ctrl+\`): it waits, ready, in `sway/deaf-mode.conf`, which nothing includes. The owner's yes is two lines in
+  one change: `NET_RAISE = True` in `tcbox.py` and `include /usr/share/thinclient/sway/deaf-mode.conf` in the sway
+  config before the kiosk browser's `exec` (and `tests/test_thinclient_sway.py` then lets that one `include` pass).
+  A test builds the config with the include and runs the raise, the deaf mode and the way back on it, so the "on"
+  state stays covered while it ships off; another fails if the shipped config binds Ctrl+\` while the switch is off.
+- A Desk that really hangs must not take the Web window away for good (review of 29 December 2026): it comes forward
+  once for each silent spell, never again from the rounds of `tick`, and the way back does not run through its page:
+  sway takes Ctrl+\` while it is in front. Every other key of sway's default mode works there as in the default mode
+  (today Alt+F4 and Ctrl+N, both doing nothing; a test compares the two modes, with an explicit list of the keys that
+  need the Desk's page, empty today). The keys the Desk's page itself handles (the rotation, Alt+Home, the command box,
+  Lock in the person's menu) cannot work while it does not answer; the idle lock still does (thinclient-lock, outside
+  the page). Win+L does nothing in either mode (owner, 25 December 2026).
+  Not as agreed: on 25 December 2026 the key list says Ctrl+\` is never sway's ("sway never binds it"). The deaf mode
+  binds it while the Desk does not answer (review of 29 December 2026), for the owner to accept or change.
+
+**Code.**
+- `consent-extension/box-main.js` (the page's own world, every frame, before the page's scripts) wraps `alert`,
+  `confirm` and `prompt`, and sees "Leave site?" as Chromium decides it: a trusted `beforeunload` cancelled
+  (`preventDefault` or a non-empty `returnValue`), or the window's event handler (`window.onbeforeunload`,
+  `document.body.onbeforeunload`, `<body onbeforeunload>`) returning anything but null or undefined, in a frame the
+  person touched. It marks "open" with the kind and "closed". Every browser function it uses is kept before the page's
+  scripts run and called through the kept `Reflect.apply`, so a page cannot reach the private element.
+  "Trusted" is read with `isTrusted`'s own getter, taken once from an event made before the page's scripts:
+  Chromium puts `isTrusted` on each event (it is "unforgeable"), not on `Event.prototype`. Until 29 December 2026 the
+  lookup went to the prototype, found nothing, and so every "Leave site?" was missed (found in the virtual PC: the
+  Desk's own question stayed behind the Web window and the Desk answered nothing for about three minutes). The getter
+  refuses anything that is not a real event (a plain object, `Object.create(Event.prototype)`, a Proxy) and answers
+  false for an event a page made; `tests/test_thinclient_box.py` runs `box-main.js` in a made-up browser that keeps
+  `isTrusted` on each event, as Chromium does.
+- `box.js` (the extension's world) hands the marks to `background.js` over one line per frame (opened at its first box;
+  the browser closes it when the frame goes). The background keeps one entry per frame, passes on every "open" with its
+  place (`boxPlace`: `desk`, `embedded` or `local`), with `support: true` while a support question or view is on, and
+  "closed" when the last entry went; it tells an open box again when the helper reconnects and when the question or
+  view ended.
+- `thinclient-consent-host` (`box_tell`) passes `{open, kind, support, place}` to thinclient-web-ctl's request `box`;
+  a place it does not know becomes `desk`.
+- `thinclient-web-ctl` (`box`, and again at every round of `tick`) decides; Ctrl+\` (`switch_to_desk`) and Alt+Space
+  or Alt+Home (`desk_word`) hide the Web window whenever a box is open. `tcwindow.Sway.box_front` puts sway in the mode
+  `thinclient-box` (sway config: its keys bound to `nop`), sets the timer, moves the Web windows away, and returns to
+  the default mode after `keys_off_seconds(kind)`; never while locked. `status` names the open box's kind (for the hang
+  recorder).
+- `tcbox.py`: the kinds, the places (`PLACES`) and the numbers: `KEYS_OFF_SECONDS` 1, `LEAVE_KEYS_OFF_SECONDS` 2.5
+  for "Leave site?" (its Enter leaves the page and what was not saved), `RAISES_MAX` 3 within `RAISES_WINDOW_SECONDS`
+  60, then `QUIET_SECONDS` 300, in which a box still open after `STAYS_SECONDS` 5 comes forward all the same (a page
+  that asks "Leave site?" again after each "Stay" would otherwise keep its box hidden for five minutes). Fixed in code
+  (no setting). Review of 29 December 2026, also: `box-main.js` listens as a capture listener, so a page's own capture
+  listener that calls `stopImmediatePropagation()` does not silence it, and if `isTrusted`'s getter cannot be taken,
+  every `beforeunload` counts (a mark too many costs a raise, a mark missed hides the box). The wrapped
+  `preventDefault` and `returnValue` look at the event itself (its own `type` getter and `isTrusted`, both kept before
+  the page's scripts), so a page whose `document.open()` removed our listener is still seen when it cancels
+  "Leave site?" that way; a `window.onbeforeunload` set after it is left to the net. Only an event being sent counts
+  (its kept `eventPhase` getter not 0): a real `beforeunload` the page kept and cancels later asks nothing.
+- The net: `alive.js` (every frame, the extension's world; the same file as the fault reports' heartbeat) answers
+  `tc-alive` at once. `background.js` (`netRound`, every `NET_EVERY` 2 s) asks every frame of every tab of the
+  window by its `documentId`, one question at a time per frame; a frame that answered before and has a question out
+  for `NET_DEAF` 6 s is told as `box` `{open: true, kind: 'other', place}`, once for each silent spell, and
+  `{open: false}` when it answers again or its page went (not while a marked box is still open). A round that came more
+  than three rounds late (the worker or the computer stood still) counts the silence from then on. A kind
+  thinclient-web-ctl does not know is `other` (`tcbox.kind_of`); its keys stay off for `LEAVE_KEYS_OFF_SECONDS`, as
+  for "Leave site?". This round is the one heartbeat: the fault reports' `hung` joins it. With two silent frames,
+  "closed" goes only when none is left; a top frame that refuses the question three times in a row is said once
+  (`box-note`, the helper's line "box: no script in the Desk's page").
+- `thinclient-web-ctl`: every box told is logged with whether the Browser was in front ("box: alert box told (Desk);
+  the Browser in front: no"). A box of kind `other` is raised once (`once` in its record; "brought forward once
+  already" afterwards). `_deaf_sync` puts sway in the mode `thinclient-deaf` (`tcbox.DEAF_MODE`;
+  `sway/deaf-mode.conf`: Ctrl+\` bound, as `nop thinclient-web-back`, plus Alt+F4 and Ctrl+N as everywhere) while
+  such a Desk is in front and the Web window is open (only with `tcbox.NET_RAISE` on), and back to the default mode otherwise; `tcwindow.Sway.deaf` sends only a change, and only
+  notes it while a box's keys are off (the timer sets it). The window watch subscribes to sway's `binding` events too
+  and calls `web_back`, which shows the Web window (only while the Desk is in front: never over Guest). The deaf mode
+  never stays on over a healthy Desk (review of 29 December 2026): `deaf` notes a mode only after sway accepted it and
+  compares sway's own mode (`GET_BINDING_STATE`) before sending, under the same lock as the key timer; `tick` calls
+  `_deaf_sync` at every round (so a refused "off", or a lock that came and went between two rounds, is put right),
+  as do `wipe` and `show`; sway's mode is asked with a 1 s limit (`connect_quick`: a hanging sway never holds
+  web-ctl's lock long); after the key timer's last failed try the keys count as on again; while locked nothing is sent and the mode counts as not known.
+  With `tcbox.NET_RAISE` off there is no deaf mode, but `_deaf_sync` still asks `deaf(False)` at a round when the
+  mode sway last accepted is not known (`box_mode_now` None: every try to leave a box's mode failed), so sway's default
+  mode comes back and Enter, Space, Esc and Tab never stay dead in the Desk until the next box. The extension tells
+  "closed" again when its helper comes back and nothing is open (one sent while it was away was lost).
+- Tests: `tests/test_thinclient_box.py`.
+
+**Not covered.** A box from a sandboxed frame without `allow-modals` is not shown by Chromium; the Desk comes forward
+and the Web window comes back at once (counted as a raise).
+
+**Setup checklist.** Nothing to set.
+
 ## 8. The Universal Client: one image for every company (P235)
 
 The owner, 13 December 2026: one thin-client image for every company, enrolled at its first start, built "along with"
@@ -5551,7 +5696,7 @@ screens and option a"), with the first name shown and no sign-out button. Decisi
 
 | Where | What |
 |---|---|
-| `rootfs/usr/local/sbin/thinclient-lock`, `thinclient-lock.service` | The root service: `now` (lock at once; Win+L until 25 December 2026), `name`, `status` on `/run/thinclient/lock.sock` (kiosk user and root); the idle lock and the session's end; the lock window, its control pipe and the unlock check; the watchdog |
+| `rootfs/usr/local/sbin/thinclient-lock`, `thinclient-lock.service` | The root service: `now` (lock at once; Win+L until 25 December 2026; the log says who asked: "lock: locked (Lock in the person's menu)" for the kiosk user, "(asked by root on the thin client)" for root, since 29 December 2026), `name`, `status` on `/run/thinclient/lock.sock` (kiosk user and root); the idle lock and the session's end; the lock window, its control pipe and the unlock check; the watchdog |
 | `rootfs/usr/local/lib/thinclient/tclock.py` | The texts (`TEXTS`, `TEXT_PENDING_OWNER`), `same_person`, `account`, `signin_url`, `whoami`, `due`, the lock state for `tcwindow` (`locked_pid`, `while_locked`), `Cdp` |
 | `rootfs/usr/share/thinclient/pages/lock.html` | The lock page: logo, text, Unlock |
 | `rootfs/usr/share/thinclient/sway/config` | The mode `thinclient-lock` (Win+L and the closing keys bound to `nop`). Win+L's `exec /usr/local/sbin/thinclient-lock now` in the default mode is gone since 25 December 2026 (P198, section 18.12.6) |

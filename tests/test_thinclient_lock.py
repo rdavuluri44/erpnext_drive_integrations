@@ -19,6 +19,7 @@ import unittest
 import urllib.error
 import urllib.parse
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = ROOT / 'integrations' / 'thinclient'
@@ -412,6 +413,20 @@ class LockerTest(unittest.TestCase):
         self.assertEqual(self.locker.now(), {'locked': True})
         self.assertEqual(self.locker.now(), {'locked': True}, 'already locked')
 
+    def test_the_log_says_who_asked_for_the_lock(self):
+        # 29 December 2026: "now" is Lock in the person's menu (the kiosk user) or a call by root; Win+L locks nothing
+        said = []
+        with mock.patch.object(tclock, 'log', said.append):
+            self.assertEqual(self.locker.now(), {'locked': True})
+        self.assertTrue(said and said[-1].startswith("lock: locked (Lock in the person's menu)"), said)
+        self.assertNotIn('win+l', ' '.join(said))
+        self.system.cur = {'user': 'asha@example.org', 'profile': 'work'}
+        other = lockd.Locker(self.system, clock=lambda: self.now[0], settings=lambda: dict(tclock.DEFAULTS),
+                             state=self.state + '-2')
+        with mock.patch.object(tclock, 'log', said.append):
+            other.now('root')
+        self.assertTrue(said[-1].startswith('lock: locked (asked by root on the thin client)'), said)
+
     def test_win_l_hides_the_desk_at_once_then_the_lock_window_comes_in_front(self):
         self.locked_with_window()
         self.assertEqual(self.system.sway_cmds[0], 'mode thinclient-lock; workspace thinclient-lock')
@@ -767,7 +782,12 @@ class SwayConfigTest(unittest.TestCase):
         # review, 22 December 2026: in the lock's mode the keys that close or quit Chromium do nothing either
         closing = ['bindsym --to-code ' + key + ' nop' for key in
                    ('Mod4+l', 'Ctrl+w', 'Ctrl+Shift+w', 'Ctrl+F4', 'Ctrl+q', 'Ctrl+Shift+q', 'Mod1+F4')]
-        self.assertEqual(binds, ['bindsym --to-code Mod1+F4 nop', 'bindsym --to-code Ctrl+n nop'] + closing)
+        # 28 December 2026 (tcbox.py): the box mode's keys do nothing for a second (tests/test_thinclient_box.py)
+        boxing = ['bindsym ' + key + ' nop' for key in
+                  ('Return', 'KP_Enter', 'space', 'Escape', 'Tab', 'Shift+Tab', 'Shift+Return', 'Ctrl+Return',
+                   'Mod1+Return', 'Shift+space', 'Ctrl+space')] + ['bindsym --to-code Mod1+F4 nop',
+                                                                  'bindsym --to-code Ctrl+n nop']
+        self.assertEqual(binds, ['bindsym --to-code Mod1+F4 nop', 'bindsym --to-code Ctrl+n nop'] + closing + boxing)
         self.assertNotIn('thinclient-lock now', '\n'.join(lines))
         self.assertTrue(all(line.endswith(' nop') for line in binds), 'no key binding acts')
         start = lines.index('mode "thinclient-lock" {')
