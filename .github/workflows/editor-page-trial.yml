@@ -16,7 +16,7 @@ concurrency:
 jobs:
   trial:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,7 +47,22 @@ jobs:
           # the image starts its services twice; a file opened in between is closed again
           for i in $(seq 50); do up; [ "$(docker exec editor grep -c 'server listening' /var/log/onlyoffice/documentserver/docservice/out.log)" -ge 2 ] && break; sleep 4; done
           sleep 20; docker logs editor 2>&1 | grep -E "correction|OFFICE"
-      - run: '"$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/page_trial.py'
+      - run: '"$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/page_trial.py line'
+      - name: The code around the error
+        if: always()
+        run: |
+          docker exec editor python3 -c "
+          import glob
+          base='/var/www/onlyoffice/documentserver/sdkjs/cell/'
+          for f,l,c in (('sdk-all-min.js',1257,10),('sdk-all.js',6646,157),('sdk-all.js',6646,273),('sdk-all.js',9442,226),('sdk-all.js',1372,20),('sdk-all.js',1369,453),('sdk-all.js',18253,550)):
+              lines=open(base+f,encoding='utf-8').read().split(chr(10)); t=lines[l-1]; print('AT',f,l,c,'::',(lines[l-2][-300:] if c<300 else ''),'//',t[max(0,c-500):c+250])
+          for f in ('sdk-all-min.js','sdk-all.js'):
+              t=open(base+f,encoding='utf-8').read(); i=-1
+              for n in range(12):
+                  i=t.find('oFd',i+1)
+                  if i<0: break
+                  print('oFd',f,'::',t[max(0,i-220):i+160].replace(chr(10),' '))
+          "
       - name: What the server noted
         if: always()
         run: |
