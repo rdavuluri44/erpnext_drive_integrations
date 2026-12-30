@@ -427,8 +427,8 @@ div {
         /* OPEN-SIGN-BEGIN */
         /* Owner (30 December 2026): this page causes no drawing before the document is fully open. A spreadsheet can also
            be opened AGAIN in the same tab: the connection came back and the file in Drive is newer (sdkjs v10.0.0.169
-           asc_refreshFile -> asc_CloseFile). The editor then has no styles for a while, and by the code a window
-           that changes its size could stop there; not reproduced. ONLYOFFICE says 'asc_onCloseFile' when that
+           asc_refreshFile -> asc_CloseFile). The editor then has no styles for a while, and a window that changes its
+           size ends in "Cannot read properties of null", a file that does not open. ONLYOFFICE says 'asc_onCloseFile' when that
            begins and 'asc_onDocumentContentReady' when the document is there, at every opening ('onDocumentReady' comes only once). In between
            a change of size, a zoom and a change of colours wait; afterwards they are done, with one redraw. */
         var makeOpenSign = function (w, onOpen) {
@@ -550,18 +550,11 @@ div {
         var cloudEditorReady = function () {
             if (cloudEditorReady.begun) return;
             cloudEditorReady.begun = true;
-            var tries = 0, styled = false, told = false, step = function () {
+            var tries = 0, styled = false, step = function () {
                 var frame = document.querySelector('iframe[name="frameEditor"]');
                 var w = frame && frame.contentWindow, doc = null;
                 try { doc = w && w.document; } catch (e) {}
-                if (++tries === 600) {                              /* a minute: slower from here, never given up: until the parts are there a filter is for everybody */
-                    clearInterval(timer);
-                    timer = setInterval(step, 3000);
-                }
-                if (tries >= 600 && !told) try {
-                    w.AscCommon.sendClientLog('warn', 'cloud-integrations: parts of the editor are missing a minute after the opening, still trying', w.Asc.editor);
-                    told = true;
-                } catch (e) {}
+                if (++tries > 600) clearInterval(timer);
                 if (!doc || !doc.body) return;
                 if (!styled) {
                     cloudSign(w).ready();                           /* texts and slides: their only sign is this event */
@@ -823,7 +816,7 @@ div {
                      renamed again, never created twice.
                    - ONLYOFFICE refuses to create or rename a view while another person has View manager open or
                      is changing views (LockedEditView). The first keeper tried once and gave up, leaving the
-                     person in Default, where their filters change what everyone sees. Now it
+                     person in the shared Default view, where their filters change what everyone sees. Now it
                      tries again every few seconds while the filter waits for it.
                    - Owner (30 December 2026, replacing the notice of 23 November 2026): nothing on the screen says in which
                      view a person is. Only a filter that could not be applied is told, in one line that goes by itself. */
@@ -910,31 +903,12 @@ div {
                         });
                     };
                 };
-                /* Two people with the same full name would share one view, and one's filters would reach the other. So while another person of
-                   that name is in the file, a short mark made from the person's own id follows the name, the same one every time.
-                   ONLYOFFICE's own list of people (web-apps v10.0.0.169 common controller/Chat.js). The same person twice is one person. */
-                var makeNameMark = function (w, user) {
-                    return function () {
-                        try {
-                            var full = user.fullname || user.name, others = w.SSE.getCollection('Common.Collections.Users').filter(function (p) {
-                                return p.get('username') === full && String(p.get('idOriginal')) !== String(user.id);
-                            });
-                            if (!others.length) return '';
-                            var sum = 2166136261, id = String(user.id);
-                            for (var i = 0; i < id.length; i++) sum = Math.imul(sum ^ id.charCodeAt(i), 16777619) >>> 0;
-                            return ' (' + ('000' + sum.toString(36)).slice(-4) + ')';
-                        } catch (e) { return ''; }
-                    };
-                };
-                var makePrivateViewKeeper = function (api, plain, w, ask, file, say, mark) {
+                var makePrivateViewKeeper = function (api, name, w, ask, file, say) {
                     var MAX_TRIES = 10, RETRY_MS = 4000;
                     var busy = false, created = {}, bin = {}, byHand = 0, making = false, tries = {}, pending = null, round = 0, reading = false;
                     var sortAgreed = false;                          /* "Sort" pressed once since the file was opened */
                     var HOLD_MS = 20000;                            /* the longest a filter or sort waits for the view */
                     var held = null, heldKey = '', heldTimer = null, stopped = false;
-                    /* the name with or without the mark is settled once the person has a view under it, for as long as this opening lasts */
-                    var name = plain, settled = false, was = {};
-                    var settle = function () { if (!settled) name = plain + (mark ? mark() : ''); };
                     say = say || { show: function () {}, hide: function () {} };
                     var views = function () { return api.asc_getNamedSheetViews() || []; };
                     var mineIn = function (list) { return list.filter(function (v) { return v.asc_getName() === name; })[0]; };
@@ -949,7 +923,7 @@ div {
                     };
                     var isMine = function (v) { return v.asc_getName() === name || v === created[sheetKey()]; };
                     var activeIn = function (list) { return list.filter(function (v) { return v.asc_getIsActive(); })[0]; };
-                    var inOwn = function () { settle(); var active = activeIn(views()), own = !!(active && active.asc_getName() === name); if (own) settled = true; return own; };
+                    var inOwn = function () { var active = activeIn(views()); return !!(active && active.asc_getName() === name); };
                     /* A new view is a copy of the one the person is in: out of somebody else's view first, or their filters come along. */
                     var leaveOthers = function (list) {
                         var active = activeIn(list);
@@ -1037,24 +1011,20 @@ div {
                         });
                     };
                     /* A view this page made and could not name goes again: left behind, there would be one more at every visit. Only the very object
-                       this page made, never one that a person made or that was in the file, nor one that a person gave a name meanwhile. ONLYOFFICE
-                       deletes by name (sdkjs v10.0.0.169 deleteNamedSheetViews): while another view has the same one (two people at the same
-                       moment), it waits. ONLYOFFICE can refuse a delete too; then again later. */
+                       this page made, never one that a person made or that was in the file. ONLYOFFICE can refuse that too; then again later. */
                     var NAME_TICKS = 12, binAt = 0;                 /* 3 seconds for a name */
                     var throwAway = function (key) {
-                        (bin[key] = bin[key] || []).push({ view: created[key], name: was[key] });
+                        (bin[key] = bin[key] || []).push(created[key]);
                         delete created[key];
                     };
                     var emptyBin = function (key, list) {
                         if (!bin[key]) return false;
-                        bin[key] = bin[key].filter(function (b) { return list.indexOf(b.view) >= 0 && b.view.asc_getName() === b.name; });   /* gone, or named after all, by us or by a person */
+                        bin[key] = bin[key].filter(function (v) { return list.indexOf(v) >= 0 && v.asc_getName() !== name; });   /* gone, or named after all */
                         if (!bin[key].length) { delete bin[key]; return false; }
-                        if (bin[key].some(function (b) { return b.view === activeIn(list); })) act(function () { api.asc_setActiveNamedSheetView(null); });
+                        if (bin[key].indexOf(activeIn(list)) >= 0) act(function () { api.asc_setActiveNamedSheetView(null); });
                         if (Date.now() - binAt < RETRY_MS) return true;
                         binAt = Date.now();
-                        var free = bin[key].map(function (b) { return b.view; }).filter(function (v) {
-                            return !(v.asc_getIsLock && v.asc_getIsLock()) && list.filter(function (x) { return x.asc_getName() === v.asc_getName(); }).length === 1;
-                        });
+                        var free = bin[key].filter(function (v) { return !(v.asc_getIsLock && v.asc_getIsLock()); });
                         if (free.length) act(function () { api.asc_deleteNamedSheetViews(free); });
                         return true;
                     };
@@ -1066,10 +1036,9 @@ div {
                         try {
                             if (busy || stopped || reading) return;
                             if (api.asc_isProtectedSheet && api.asc_isProtectedSheet()) return;
-                            settle();
                             var list = views(), mine = mineIn(list), key = sheetKey();
                             if (emptyBin(key, list)) { later(500); return; }
-                            if (mine) { settled = true; delete created[key]; toOwn(key, mine); return; }
+                            if (mine) { delete created[key]; toOwn(key, mine); return; }
                             if (created[key]) {                         /* left on this sheet before it had its name */
                                 throwAway(key);
                                 later(0);
@@ -1088,7 +1057,7 @@ div {
                             making = true;
                             act(function () { api.asc_addNamedSheetView(null, true); });
                             making = false;
-                            var ticks = 0, made = 0, asked = 0, thisRound = ++round, strangers = [];
+                            var ticks = 0, made = 0, asked = 0, thisRound = ++round;
                             var timer = w.setInterval(function () {
                                 if (thisRound !== round) { w.clearInterval(timer); return; }   /* the file was opened again meanwhile */
                                 ticks++;
@@ -1097,13 +1066,9 @@ div {
                                     if (stopped || sheetKey() !== key) finished = true;     /* never the views of another sheet */
                                     else {
                                         var now = views();
-                                        if (mineIn(now)) { settled = true; finished = true; }
+                                        if (mineIn(now)) finished = true;
                                         else if (created[key] && now.indexOf(created[key]) < 0) { delete created[key]; finished = true; }   /* gone: undone, or deleted by hand */
-                                        else if (created[key] && created[key].asc_getName() !== was[key]) {      /* the person gave it a name: it is theirs now */
-                                            delete created[key];
-                                            if (held && heldKey === key) fail();
-                                            finished = true;
-                                        } else if (created[key]) {
+                                        else if (created[key]) {
                                             if (ticks < asked + NAME_TICKS) return;
                                             if (asked > made) {       /* refused twice: it goes again, and the filter was not applied */
                                                 throwAway(key);
@@ -1114,11 +1079,8 @@ div {
                                             if (held && heldKey === key) fail();
                                             finished = true;
                                         } else {
-                                            /* ours is active from the moment it exists (sdkjs v10.0.0.169 asc_addNamedSheetView); one first seen while not
-                                               active is a colleague's, also when the person goes into it now */
-                                            now.forEach(function (v) { if (list.indexOf(v) < 0 && strangers.indexOf(v) < 0 && !v.asc_getIsActive()) strangers.push(v); });
-                                            var fresh = now.filter(function (v) { return v.asc_getIsActive() && list.indexOf(v) < 0 && strangers.indexOf(v) < 0 && before.indexOf(v.asc_getName()) < 0; })[0];
-                                            if (fresh) { created[key] = fresh; was[key] = fresh.asc_getName(); made = asked = ticks; act(function () { fresh.asc_setName(name); }); }
+                                            var fresh = now.filter(function (v) { return v.asc_getIsActive() && list.indexOf(v) < 0 && before.indexOf(v.asc_getName()) < 0; })[0];
+                                            if (fresh) { created[key] = fresh; made = asked = ticks; act(function () { fresh.asc_setName(name); }); }
                                         }
                                     }
                                 } catch (e) {}
@@ -1157,7 +1119,7 @@ div {
                     /* The file is opened again in this tab: sheets and views are new ones, and the held filter was for the old. */
                     if (api.asc_registerCallback) {
                         api.asc_registerCallback('asc_onCloseFile', function () {
-                            reading = true; round++; busy = false; settled = false; created = {}; was = {}; bin = {}; tries = {};
+                            reading = true; round++; busy = false; created = {}; bin = {}; tries = {};
                             if (pending) { w.clearTimeout(pending); pending = null; }
                             if (held) fail();
                         });
@@ -1226,7 +1188,7 @@ div {
                 /* PRIVATE-VIEWS-END */
                 var file = '';                                      /* the file's address in Drive, the same at every opening */
                 try { file = JSON.parse(document.getElementById('userAuthJsonData').getAttribute('data-json')).wopiSrc || ''; } catch (e) {}
-                var keeper = makePrivateViewKeeper(api, name, w, makeSortQuestion(doc), file, makeFilterNotice(doc, w), makeNameMark(w, user));
+                var keeper = makePrivateViewKeeper(api, name, w, makeSortQuestion(doc), file, makeFilterNotice(doc, w));
                 var ensure = keeper.run;
                 /* The browser reports an error in one of this page's own functions (timers, layout, notices) to this page, not to
                    the editor's frame, so it never ends the editing; until now nobody saw it. */
