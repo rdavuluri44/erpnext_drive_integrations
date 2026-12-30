@@ -55,7 +55,7 @@ jobs:
           for i in $(seq 50); do up; [ "$(docker exec editor grep -c 'server listening' /var/log/onlyoffice/documentserver/docservice/out.log)" -ge 2 ] && break; sleep 4; done
           sleep 20; docker logs editor 2>&1 | grep -E "correction|OFFICE"
       - env:
-          CASES: ${{ inputs.cases || 'ordinary' }}
+          CASES: ${{ inputs.cases || 'newer' }}
         run: '"$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/page_trial.py "$CASES"'
       - name: What the server noted
         if: always()
