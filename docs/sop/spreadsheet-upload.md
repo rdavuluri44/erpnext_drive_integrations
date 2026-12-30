@@ -26,8 +26,8 @@ Before every upload of a spreadsheet, and when someone has filtered a date colum
 2. On **every sheet and every table**, clear the filter (Excel: Data, Clear).
 3. Check that no rows are still hidden by a filter (row numbers run without gaps).
 4. Save, then upload. The filter arrows may stay; only an **active** filter matters.
-5. In the editor, filter dates **in your own view** ("Private - <name>"). If you filtered a date column while the
-   notice says you are in the shared Default view, clear that filter before you close the file.
+5. In the editor, filter dates as usual: the filter goes into your own view by itself. Only on a protected sheet
+   does it go into the shared view: clear it there before you close the file.
 
 ## Checks
 

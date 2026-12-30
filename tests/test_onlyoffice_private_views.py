@@ -61,7 +61,7 @@ function simulate(factory, existing, noFilter) {
   return ed;
 }
 var a = simulate(makeOld), b = simulate(makePrivateViewKeeper);
-var full = simulate(makePrivateViewKeeper, MAX_VIEWS), below = simulate(makePrivateViewKeeper, MAX_VIEWS - 1);
+var full = simulate(makePrivateViewKeeper, 25);
 var visit = simulate(makePrivateViewKeeper, 0, true), own = fakeEditor(0);
 own.views.push((function () { var v = { visible: 'Private - Asha', active: false };
   v.asc_getName = function () { return v.visible; }; v.asc_getIsActive = function () { return v.active; }; return v; })());
@@ -69,8 +69,8 @@ var ownKeeper = makePrivateViewKeeper(own.api, 'Private - Asha', window); ownKee
 setTimeout(function () {
   var names = function (ed) { return ed.views.map(function (v) { return v.visible; }); };
   var where = function (ed) { return ed.applied.map(function (v) { return v === 'Default' ? v : v.visible; }); };
-  document.title = JSON.stringify({ old: names(a).length, fixed: names(b), cap: MAX_VIEWS,
-    full: names(full).length, below: names(below).filter(function (x) { return x.indexOf('Person') < 0; }),
+  document.title = JSON.stringify({ old: names(a).length, fixed: names(b),
+    full: names(full).length, full_own: names(full).filter(function (x) { return x.indexOf('Person') < 0; }),
     fixed_applied: where(b), full_applied: where(full), visit_only: names(visit),
     own_on_visit: own.views.map(function (v) { return v.visible + (v.active ? '*' : ''); }) });
 }, 9000);
@@ -91,8 +91,9 @@ ONCE = """var makeOnce = function (api, name, w) { var attempted = false, rename
 LOCKED = """<script>
 %s
 %s
-function lockingEditor(createLock, renameLock) {
-  var views = [], n = 0, listeners = [], canCreate = !createLock, canRename = !renameLock;
+function lockingEditor(createLock, renameLock, deleteLock) {
+  var views = [], n = 0, listeners = [], canCreate = !createLock, canRename = !renameLock, canDelete = !deleteLock;
+  setTimeout(function () { canDelete = true; }, deleteLock || 0);
   setTimeout(function () { canCreate = true; }, createLock); setTimeout(function () { canRename = true; }, renameLock);
   var mk = function (name) { var v = { visible: name, active: true };
     v.asc_getName = function () { return v.visible; }; v.asc_getIsActive = function () { return v.active; };
@@ -106,11 +107,12 @@ function lockingEditor(createLock, renameLock) {
     asc_registerCallback: function (e, f) { if (e === 'asc_onActiveSheetChanged') listeners.push(f); },
     asc_applyAutoFilter: function () { var a = views.filter(function (v) { return v.active; })[0]; applied.push(a ? a : 'Default'); }
   };
-  var applied = [];
-  return { api: api, views: views, applied: applied };
+  var applied = [], asks = [];
+  api.asc_deleteNamedSheetViews = function (list) { asks.push(list.length); if (canDelete) list.forEach(function (v) { views.splice(views.indexOf(v), 1); }); };
+  return { api: api, views: views, applied: applied, asks: asks };
 }
-function start(factory, createLock, renameLock, doc) {
-  var ed = lockingEditor(createLock, renameLock);
+function start(factory, createLock, renameLock, doc, deleteLock) {
+  var ed = lockingEditor(createLock, renameLock, deleteLock);
   var k = factory(ed.api, 'Private - Test User', window, null, '', doc && makeFilterNotice(doc, window));
   ed.api.asc_registerCallback('asc_onActiveSheetChanged', k.schedule); k.run(); ed.keeper = k;
   ed.api.asc_applyAutoFilter({});   /* the person's first filter on the sheet */
@@ -120,18 +122,28 @@ var where = function (ed) { return ed.applied.map(function (v) { return v === 'D
 var names = function (ed) { return ed.views.map(function (v) { return v.visible + (v.active ? '*' : ''); }); };
 var out = {};
 var c1 = start(makePrivateViewKeeper, 6000, 0), c0 = start(makeOnce, 6000, 0);       /* creation refused at first */
-var r1 = start(makePrivateViewKeeper, 0, 9000), r0 = start(makeOnce, 0, 9000);       /* rename refused at first */
+var r1 = start(makePrivateViewKeeper, 0, 2000), r0 = start(makeOnce, 0, 2000);       /* rename refused at first */
 /* the person picks Default by hand after their filter: nothing on the screen says anything about views */
 var nv = start(makePrivateViewKeeper, 0, 0, document);
 var bar = function (d) { var b = d.getElementById('cloud-view-notice'); return b && b.style.display !== 'none' ? b.textContent : ''; };
 setTimeout(function () { nv.views.forEach(function (v) { v.active = false; }); }, 4000);
 setTimeout(function () { out.default_bar = bar(document); }, 11000);
-setTimeout(function () { out.r1_early = names(r1); }, 8000);
+setTimeout(function () { out.r1_early = [names(r1), r1.applied.length]; }, 1500);
 /* creation refused for longer than a filter waits: it is never applied, one line says so and goes by itself */
-var frames = [0, 1].map(function () { var f = document.createElement('iframe'); document.body.appendChild(f); return f.contentDocument; });
+/* the rename refused twice: the view the page made goes, the ones that were there or are made by hand stay, the filter is not applied */
+var frames = [0, 1, 2, 3].map(function () { var f = document.createElement('iframe'); document.body.appendChild(f); return f.contentDocument; });
 var never = start(makePrivateViewKeeper, 1e9, 0, frames[0]), again = start(makePrivateViewKeeper, 25000, 0, frames[1]);
 setTimeout(function () { out.never_bar = bar(frames[0]); out.never_buttons = frames[0].querySelectorAll('button').length; }, 22000);
 setTimeout(function () { out.never_gone = bar(frames[0]); }, 28500);
+var hand = function (ed, name, active) { var v = { visible: name, active: !!active }; v.asc_getName = function () { return v.visible; };
+  v.asc_getIsActive = function () { return v.active; }; v.asc_setName = function () { out.touched_by_hand = true; }; if (active) ed.views.forEach(function (x) { x.active = false; }); ed.views.push(v); };
+var refused = start(makePrivateViewKeeper, 0, 1e9, frames[2], 9000);         /* and the delete is refused at first */
+hand(refused, 'View7');
+setTimeout(function () { out.refused_line = bar(frames[2]); out.refused_early = names(refused); }, 7500);
+setTimeout(function () { hand(refused, 'View8'); }, 8000);
+/* the person makes a view by hand in the same moment: it is never taken for ours */
+var both = start(makePrivateViewKeeper, 1e9, 0, frames[3]);
+both.api.asc_addNamedSheetView(null, true); hand(both, 'View1', true);
 /* the next filter takes the line away at once, and it works */
 setTimeout(function () { out.again_before = bar(frames[1]); again.api.asc_applyAutoFilter({}); out.again_after = bar(frames[1]); }, 23000);
 setTimeout(function () {
@@ -139,6 +151,8 @@ setTimeout(function () {
   out.create_applied = where(c1); out.rename_applied = where(r1);
 }, 30000);
 setTimeout(function () {
+  out.refused_views = names(refused); out.refused_applied = where(refused); out.refused_asks = refused.asks.length;
+  out.both_views = names(both); out.both_applied = where(both);
   out.never_views = names(never); out.never_applied = where(never); out.again_applied = where(again);
   document.title = JSON.stringify(out);
 }, 50000);
@@ -170,7 +184,7 @@ class RefusedViewChangeTests(unittest.TestCase):
 
     def test_nothing_on_the_screen_says_in_which_view_a_person_is(self):
         # Owner, 30 December 2026, replacing the notice of 23 November 2026 with its button "Back to my view".
-        self.assertEqual(self.result["r1_early"], ["Temporary View 1*"])
+        self.assertEqual(self.result["r1_early"], [["Temporary View 1*"], 0], "the filter waits until the view has its name")
         self.assertEqual(self.result["default_bar"], "")
         for gone in ("Back to my view", "shared Default view", "person\u2019s view", "makeViewNotice", "keeper.back"):
             self.assertNotIn(gone, EJS)
@@ -198,6 +212,15 @@ class RefusedViewChangeTests(unittest.TestCase):
     def test_a_filter_is_never_applied_outside_ones_own_view_and_the_notice_says_so(self):
         self.assertEqual(self.result["never_views"], [])
         self.assertEqual(self.result["never_applied"], [])
+
+    def test_a_view_that_could_not_be_named_goes_again_and_nobody_elses(self):
+        # One more "ViewN" would be left in the file at every visit (30 December 2026).
+        self.assertEqual(self.result["refused_early"], ["Temporary View 1", "View7"], "the delete was refused too: the person is out of it, tried again later")
+        self.assertEqual(self.result["refused_views"], ["View7", "View8"])
+        self.assertEqual((self.result["refused_applied"], self.result["refused_line"]), ([], "Your filter did not work just now. Try again."))
+        self.assertLess(self.result["refused_asks"], 5)
+        self.assertEqual((self.result["both_views"], self.result["both_applied"]), (["View1*"], []))
+        self.assertNotIn("touched_by_hand", self.result)
 
     def test_the_line_is_plain_text(self):
         self.assertNotIn("innerHTML", re.search(r"var makeFilterNotice = (.*?)PRIVATE-VIEWS-END", EJS, re.S).group(1))
@@ -495,7 +518,7 @@ class ErrorsEndTheEditing(unittest.TestCase):
     def test_every_changing_call_of_the_block_goes_through_act(self):
         block = re.search(BLOCK_RE, EJS, re.S).group(1)
         keeper = re.sub(r"/\*.*?\*/", "", block[block.index("var makePrivateViewKeeper"):block.index("var makeFilterNotice")], flags=re.S)
-        for call in ("asc_setActiveNamedSheetView(", "asc_addNamedSheetView(", ".asc_setName(", "original.apply("):
+        for call in ("asc_setActiveNamedSheetView(", "asc_deleteNamedSheetViews(", "asc_addNamedSheetView(", ".asc_setName(", "original.apply("):
             for line in [x for x in keeper.splitlines() if call in x]:
                 self.assertRegex(line, r"act\(function \(\) \{|try \{ api.asc_setActiveNamedSheetView\(name\); \} catch \(e\) \{ switchFailed\(true\); throw e; \}", line.strip())
 
@@ -534,7 +557,7 @@ setTimeout(function () { moved.put('x', 0); }, 2000);                    /* ever
 ['a', 'b', 'c', 'x', 'b'].forEach(function (id, i) { setTimeout(function () { moved.go(id); }, 4000 + i * 1500); });
 theirs.sheets()[0].views.push(theirs.mk('Private - Ravi', true, ['his']));
 theirs.api.asc_applyAutoFilter('mine');
-for (var i = 0; i < MAX_VIEWS; i++) full.sheets()[0].views.push(full.mk('Private - Person ' + i, i === 0, ['his']));
+for (var i = 0; i < 25; i++) full.sheets()[0].views.push(full.mk('Private - Person ' + i, i === 0, ['his']));
 full.api.asc_applyAutoFilter('mine');
 /* the filter waited, the person went to another sheet: it is dropped, and no view is made when they come back */
 left.api.asc_addNamedSheetView = function () {}; left.api.asc_applyAutoFilter('one'); setTimeout(function () { left.go('b'); }, 500);
@@ -599,8 +622,8 @@ class SheetsByTheirOwnId(unittest.TestCase):
         self.assertEqual(self.result["theirs"], ["Private - Ravi:his", "Private - Asha*:mine"])
         self.assertEqual(self.result["theirs_applied"], ["Private - Asha:mine"])
 
-    def test_at_the_cap_it_goes_into_the_normal_view_not_into_theirs(self):
-        self.assertEqual((self.result["full_applied"], self.result["full"], self.result["full_count"]), (["Default:mine"], "Private - Person 0:his", 20))
+    def test_with_25_views_it_still_goes_into_a_fresh_own_one(self):
+        self.assertEqual((self.result["full_applied"], self.result["full"], self.result["full_count"]), (["Private - Asha:mine"], "Private - Person 0:his", 26))
 
     def test_a_filter_dropped_with_its_sheet_leaves_no_view_behind(self):
         self.assertEqual(self.result["left"], [0, []])
@@ -666,14 +689,11 @@ class PrivateSheetViewTests(unittest.TestCase):
     def test_a_visit_moves_the_person_into_the_view_they_already_have(self):
         self.assertEqual(self.run_simulation()["own_on_visit"], ["Private - Asha*"])
 
-    def test_at_the_cap_the_filter_applies_in_the_normal_view_as_before(self):
-        self.assertEqual(self.run_simulation()["full_applied"], ["Default"])
-
-    def test_a_sheet_with_many_views_gets_no_new_one(self):
+    def test_the_number_of_views_never_sends_a_filter_to_everybody(self):
+        # Until 30 December 2026 our page made no view on a sheet with 20: the filter went into the shared one.
         result = self.run_simulation()
-        self.assertEqual(result["cap"], 20)
-        self.assertEqual(result["full"], 20, "no view is added to a sheet that already has the cap")
-        self.assertEqual(result["below"], ["Private - Asha"], "below the cap the person still gets one")
+        self.assertEqual((result["full"], result["full_own"], result["full_applied"]), (26, ["Private - Asha"], ["Private - Asha"]))
+        self.assertNotIn("MAX_VIEWS", EJS)
 
     def test_the_block_is_what_the_editor_page_uses(self):
         self.assertIn("var keeper = makePrivateViewKeeper(api, name, w, makeSortQuestion(doc), file, makeFilterNotice(doc, w));", EJS)

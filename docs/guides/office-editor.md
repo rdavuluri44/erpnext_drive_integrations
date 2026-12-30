@@ -70,13 +70,16 @@ saves and recovers stuck files.
   opened anew: then everybody starts in Default, with no private filter (owner, 30 December 2026; decision "A spreadsheet opens clean").
   ~~A person who already has a view on that sheet is moved into it~~ (at an opening; within a visit it still holds).
 - **Another person has View manager open,** so a private view can't be made: the editor tries again every 4 s (at
-  most 10 times per sheet and visit). A filter or sort waits at most 20 s; then it is not applied and the notice
+  most 10 times per sheet and visit). A filter or sort waits at most 20 s; then it is not applied and one line
   says "Your filter did not work just now. Try again." (owner, 22 December 2026; it replaced "Your filter or sort was not applied: your own view
-  could not be made just now. Try again in a moment."), with
-  "Back to my view" to try again. After a person filtered or sorted on a sheet, the notice also shows when they stay
-  in a view that isn't their own.
-- **A sheet already has 20 views:** no view is added, and the person works in the normal view (their filter or sort
-  is applied there, as before).
+  could not be made just now. Try again in a moment."). It has no button and goes after 6 seconds
+  or at the next filter (owner, 30 December 2026; ~~"Back to my view", and a notice when a person stays in a view that isn't their own~~).
+- **A person is in a colleague's view** (they picked it by hand) and filters: the filter goes into a fresh view of their own, without the colleague's filters.
+- **The connection was lost and the file is newer in Drive:** the editor opens the file again in the same tab. A filter waiting at that moment is not applied (the same line).
+- ~~**A sheet already has 20 views:** no view is added, and the person works in the normal view~~ (22 November 2026; replaced 30 December 2026: the filter then reached
+  everybody, and private views no longer stay in the file). An own view is made however many there are.
+- **The new view cannot get its name** (refused twice, about 6 seconds): it is deleted again, the filter is not applied, and the same line shows.
+- **A protected sheet that allows filters:** no own view; the filter is for everybody. The same for a slicer, a macro and the filter buttons switched on or off.
 - **A planned host reboot:** stop the editor first (`docker stop -t 300`), because Docker gives containers only
   15 seconds at shutdown.
 
@@ -109,9 +112,11 @@ saves and recovers stuck files.
   in section 3), in our own dialog over the editor (Cancel has the focus; Tab moves between the two buttons; Esc is
   Cancel). The question comes before anything else: before a view is made or the sort waits for it. After Sort, the
   sort waits for the person's own view, as a filter does. ~~A one-time notice after the first sort~~ (built and
-  replaced the same day, never released). The texts outside one's own view no longer name sorting: "You are in "<view name>", another person’s view:
-  filters you change here change it for them." and "You are in the shared Default view: filters you change here change
-  it for everyone."
+  replaced the same day, never released).
+- **Nothing on the screen says in which view a person is** (owner, 30 December 2026; decision "The editor says nothing about views, and draws nothing before a
+  file is open"). ~~"You are in "<view name>", another person’s view ..." and "You are in the shared Default view ..." with "Back to my view"~~ (owner, 23 November
+  2026). ONLYOFFICE's own tip about Sheet View mode is off too (owner, 22 December 2026).
+- **Nothing is drawn before a file is open, also when it is opened again in the same tab** (owner, 30 December 2026; same decision). Why: the editor stopped there.
 - **One header row in every editor; a new view is recognised by being new** (owner, 28 November 2026; decision
   "One header row in every office editor", P117). The "Editing" mode button of text documents is hidden, and
   Track changes stays on the Collaboration tab.
@@ -199,6 +204,7 @@ saves and recovers stuck files.
 | File safety | `tools/editor_safety.py` (`forgotten`, `rescue`, `unstick KEY [--yes]`, `open`, `address --not OLD`, `watch`), examples in `integrations/onlyoffice/` |
 | Repair of unreadable sheet views | `sheetview_sanitize.py` |
 | Upgrade helper | `tools/refresh_editor_original.py` |
+| The opening, views and a file opened again, tried in the real editor | `integrations/onlyoffice/page_trial.py`, run by `.github/workflows/editor-page-trial.yml` |
 | Filters in sheet views, tried in the real editor | `integrations/onlyoffice/filter_trial.py`, run by `.github/workflows/editor-filter-trial.yml` |
 | Date-filter re-check | `tools/onlyoffice_filter_check.py`, record `integrations/onlyoffice/filter-view-check.json` |
 | Tests | `tests/test_onlyoffice_editor.py`, `test_onlyoffice_private_views.py`, `test_onlyoffice_sheetview_filter.py`, `test_editor_safety.py`, `test_drive_open_dialog.py`, `test_site_locale.py` |
@@ -212,7 +218,7 @@ saves and recovers stuck files.
 | Setting | Value | Where |
 |:--|:--|:--|
 | Auto-assembly interval | 2 minutes (Drive sees a change in about 3) | editor config file |
-| Private views per sheet | at most 20 (`MAX_VIEWS`) | start page |
+| ~~Private views per sheet~~ | ~~at most 20~~ no limit since 30 December 2026 | start page |
 | Retry of a refused view | every 4 s, at most 10 per sheet and visit | start page |
 | Light/dark answer wait | 0.8 s, then light | start page |
 | Region of new and "General" cells | the site's locale (Desk Web Settings `locale`, default India: en-IN); en-IN when Drive does not answer | start page, `workspace.js`, Desk page |
