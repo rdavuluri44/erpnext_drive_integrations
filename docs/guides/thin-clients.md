@@ -5797,7 +5797,8 @@ screens and option a"), with the first name shown and no sign-out button. Decisi
   its page), sway refusing the unlock for 10 seconds, the lock's cover stopping for 30 seconds, or the lock service
   starting while the screen was locked all end
   the session: the kiosk starts again on the sign-in page. Until then the empty lock workspace stays, with no binding,
-  and every monitor stays covered until the kiosk (with its sway) has stopped; then it starts again. The lock service
+  and every monitor stays covered until the kiosk (with its sway) has stopped, also when a restart of the kiosk asked
+  for meanwhile cuts the stop short; then it starts again. The lock service
   is last for the kernel's out-of-memory killer (its own browser is not). Known limit: if the lock service itself
   ends while the screen is locked, it is started again after about a second; in that second a monitor that is
   switched on again is not covered (other services still cannot bring a window forward), and from its start the

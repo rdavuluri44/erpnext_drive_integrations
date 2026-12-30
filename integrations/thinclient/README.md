@@ -1143,7 +1143,9 @@ desparately, they just can restart pc". The guide is `docs/guides/thin-clients.m
   without its page), sway refusing the unlock for 10 s, the cover not finishing a round for `COVER_STALE_SECONDS`
   (30 s), or `thinclient-lock` starting and finding `/run/thinclient/locked` all end the session; meanwhile the empty
   workspace stays with no binding and the cover stays on (also at the idle end, at that start and after a refused
-  unlock) until the kiosk has stopped (`systemctl stop`, at most `KIOSK_STOP_SECONDS`); then the kiosk starts again.
+  unlock) until the kiosk has stopped (`systemctl stop`, then its unit read every `KIOSK_POLL_SECONDS` until it is inactive or
+  failed or runs a new main process, because a kiosk restart planned by `thinclient-profile-ctl` can replace the stop
+  job; at most `KIOSK_STOP_SECONDS` in all); then the kiosk starts again.
   The unit has `OOMScoreAdjust=-900`; the lock browser is started through `choom -n 0`. Known limit: in the second
   between the service ending and systemd starting it again, a monitor switched on again is not covered. So does `thinclient-profile-ctl` saying the session is no longer open; when it does
   not answer, the screen stays locked.
