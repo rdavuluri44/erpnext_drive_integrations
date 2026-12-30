@@ -3886,7 +3886,8 @@ on the pinned image 26 November 2026).
   opening. The record is in Drive's version from before the sort.
 - **Server and browsers must run the same script.** **Way back:** the script of before, no file open; files saved in between stay good.
 - **Upgrade:** **re-apply**. **Tests:** `table_trial.py heading` and `heading-fault`, `tests/test_onlyoffice_sdk_correction.py`.
-  **Workaround to retire:** yes, when ONLYOFFICE reads 1 as the default or asks `isHeaderRow()` everywhere.
+  **Upstream:** reported 31 December 2026, https://github.com/ONLYOFFICE/DocumentServer/issues/4053. The fault no longer happens in ONLYOFFICE's test build 10.1.0.7; it still does in 10.0.5.68.
+  **Workaround to retire:** yes, when a release holds the fix.
 
 ### OFFICE-21 A table renamed while sheet views filter it (31 December 2026; re-apply)
 
@@ -3900,8 +3901,9 @@ on the pinned image 26 November 2026).
 - **Colleagues, undo, redo and the server's save** come through the same function. The change record keeps its form.
 - **What it does not do:** taking a renaming back with two people in the file still does nothing: rename it back by hand, the filters go along.
 - **Server and browsers must run the same script.** **Way back:** as OFFICE-20.
-- **Upgrade:** **re-apply**. **Tests:** `table_trial.py rename` and `rename-fault`, `tests/test_onlyoffice_sdk_correction.py`. **Workaround to retire:** yes, when
-  ONLYOFFICE renames the views' entries too.
+- **Upgrade:** **re-apply**. **Tests:** `table_trial.py rename` and `rename-fault`, `tests/test_onlyoffice_sdk_correction.py`.
+  **Upstream:** reported 31 December 2026, https://github.com/ONLYOFFICE/DocumentServer/issues/4051#issuecomment-8235728278. The fault no longer happens in ONLYOFFICE's test build 10.1.0.7; it still does in 10.0.5.68.
+  **Workaround to retire:** yes, when a release holds the fix.
 
 ## Stalwart mail
 

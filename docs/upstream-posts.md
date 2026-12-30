@@ -18,15 +18,18 @@ Account: `rdavuluri44`.
 | 2026-11-26 | [frappe/frappe#48437](https://github.com/frappe/frappe/pull/48437#issuecomment-7186893154) | Legacy ?cmd= calls on any path: hardening note on the open removal | P89 | fixed | 2026-12-04: nothing new |
 | 2026-11-26 | [shridarpatil/frappe_whatsapp#257](https://github.com/shridarpatil/frappe_whatsapp/pull/257#issuecomment-7186893657) | Webhook signature check: support for the open fix | P89, P04 | waiting | 2026-12-04: nothing new |
 | 2026-11-26 | [owncloud/ocis#3832](https://github.com/owncloud/ocis/issues/3832#issuecomment-7186892628) | App registry registration lost after a Drive restart (our editor re-registration) | P89, P80 | waiting | 2026-12-04: nothing new |
-| 2026-11-26 | [ONLYOFFICE/DocumentServer#3954](https://github.com/ONLYOFFICE/DocumentServer/issues/3954) | Sheet view with an empty columnFilter crashes the editor; workbook opens blank | P89, P61 | answered | 2026-12-04: the maintainers reproduced the date-filter save fault and opened their bug 85736 (4 December, 14:18 UTC); no release holds a fix yet, our correction (OFFICE-8) stays until one does |
+| 2026-11-26 | [ONLYOFFICE/DocumentServer#3954](https://github.com/ONLYOFFICE/DocumentServer/issues/3954) | Sheet view with an empty columnFilter crashes the editor; workbook opens blank | P89, P61 | answered | 2026-12-31: maintainer, 11 and 29 December: bugs 85458 (empty column filter) and 85736 (date filter) are fixed for an upcoming version; the time of day in an hour filter is still lost in a saved view, their bug 86747. Our corrections stay until a release holds the fixes |
 | 2026-11-26 | [opencv/opencv_zoo#313](https://github.com/opencv/opencv_zoo/issues/313#issuecomment-7193191907) | SFace 2021dec: which dataset trained the published weights | P95 | waiting | 2026-12-04: nothing new |
 | 2026-11-28 | [element-hq/sygnal#326](https://github.com/element-hq/sygnal/issues/326#issuecomment-7232356852) | Sygnal image: the built-in health check calls curl, which the image lacks; a Python check as workaround | P73 | waiting | 2026-12-04: nothing new |
 | 2026-12-02 | [goauthentik/authentik#20120](https://github.com/goauthentik/authentik/issues/20120#issuecomment-7343497975) | A large expression policy deadlocks the authorization flow too (measured); our workaround: keep expressions small | P173 | waiting | 2026-12-04: added to the list (found by the daily search once it worked again); thread open, nothing from the maintainers recorded here |
 | 2026-12-13 | [frappe/frappe#49366](https://github.com/frappe/frappe/issues/49366) | deferred_insert's fallback when Redis is unreachable iterates a single document's keys and inserts nothing, so an Access Log row is silently lost (reproduced on v16.63.1; earlier fix #43514 closed as stale) | P232 | waiting | 2026-12-13: posted; the reproduction printed 0 rows on a v16.63.1 test site |
 | 2026-12-14 | [ONLYOFFICE/onlyoffice.github.io#788](https://github.com/ONLYOFFICE/onlyoffice.github.io/pull/788) | Our "Visible cells" spreadsheet plugin (Alt+; selects visible cells; paste and fill into visible rows only), offered to ONLYOFFICE's plugin marketplace; asks upstream about the undocumented multi-area selection and a plugin shortcut API | P253, P272 | answered | 2026-12-16: made the three code changes (commit 025476a on the PR branch; description and title updated) and replied: https://github.com/ONLYOFFICE/onlyoffice.github.io/pull/788#issuecomment-7747170815 ; CLA and publisher name left for the account owner. Later the same day the owner decided to leave the marketplace offer as it is (no further changes or replies from us); our installed plugin keeps its keyboard part and took the ClearContents() fix (P272) |
-| 2026-12-16 | [ONLYOFFICE/DocumentServer#4013](https://github.com/ONLYOFFICE/DocumentServer/issues/4013) | Spreadsheet AutoFilter window with the keyboard: Tab reaches the menu, arrows and Enter work there, C clears the column's filter (our plugin does this until upstream has it) | P272 | waiting | 2026-12-16: posted; no existing request found (searched autofilter, filter keyboard, accessibility) |
+| 2026-12-16 | [ONLYOFFICE/DocumentServer#4013](https://github.com/ONLYOFFICE/DocumentServer/issues/4013) | Spreadsheet AutoFilter window with the keyboard: Tab reaches the menu, arrows and Enter work there, C clears the column's filter (our plugin does this until upstream has it) | P272 | waiting | 2026-12-31: maintainer, 16 December: feature request 86193 created |
 | 2026-12-16 | [ONLYOFFICE/web-apps#3241](https://github.com/ONLYOFFICE/web-apps/pull/3241) | Draft pull request to web-apps AutoFilterDialog.js implementing the keyboard request (not built from source; the same logic tested as our plugin); the CLA is for the account owner to sign | P272 | waiting | 2026-12-16: opened as a draft from the fork; CLA assistant check pending |
-| 2026-12-29 | [ONLYOFFICE/DocumentServer#4051](https://github.com/ONLYOFFICE/DocumentServer/issues/4051) | Filtering in a sheet view crashes the editor when the stored view has no entry for the table (for example after renaming the table); two neighbouring crashes; our correction of sdk-all.js named | P61 | waiting | 2026-12-29: posted; no existing report found (searched nsvFilter, renamed table, createFilter, namedSheetView); #3954 is similar |
+| 2026-12-29 | [ONLYOFFICE/DocumentServer#4051](https://github.com/ONLYOFFICE/DocumentServer/issues/4051) | Filtering in a sheet view crashes the editor when the stored view has no entry for the table (for example after renaming the table); two neighbouring crashes; our correction of sdk-all.js named | P61 | waiting | 2026-12-31: no reply yet; we added a comment (issuecomment-8235728278): after a rename the filter window is stuck and the saved view loses its filter; all rename effects are gone in their test build 10.1.0.7, still in 10.0.5.68 |
+| 2026-12-31 | [ONLYOFFICE/DocumentServer#4054](https://github.com/ONLYOFFICE/DocumentServer/issues/4054) | A row inserted in a filtered sheet view stays hidden for the other user in the same view when the row above it is hidden (no correction of ours) | P61 | waiting | 2026-12-31: posted; no existing report found (searched insert row filter, insert row sheet view, sheet view co-editing, row hidden co-editing) |
+| 2026-12-31 | [ONLYOFFICE/DocumentServer#4053](https://github.com/ONLYOFFICE/DocumentServer/issues/4053) | Sorting a table whose file spells out headerRowCount="1" moves the header row into the data; a record is lost on reopening (our correction OFFICE-20); gone in their test build 10.1.0.7, still in 10.0.5.68 | P61 | waiting | 2026-12-31: posted; no existing report found (searched headerRowCount, table sort header, openpyxl table, sort heading) |
+| 2026-12-31 | [ONLYOFFICE/DocumentServer#4044](https://github.com/ONLYOFFICE/DocumentServer/issues/4044#issuecomment-8235728868) | Undo after sorting a formatted table does nothing while a second user has the file open: added to another reporter's issue on undo in fast co-editing (no correction of ours) | P61 | waiting | 2026-12-31: commented; the issue had no reply from the maintainers yet |
 
 ## Log
 
@@ -97,6 +100,7 @@ Register: editor registration (P80).
 - 2026-12-03: checked: still open, no new reply since 27 November; we added a comment: a new sheet view on a date-filtered sheet fails the save (issuecomment-7375839337), asked whether it should be its own issue
 - 2026-12-03: we posted the cause and our two corrections (issuecomment-7381587666)
 - 2026-12-04: the maintainers reproduced the date-filter save fault and opened their bug 85736 (4 December, 14:18 UTC); no release holds a fix yet, our correction (OFFICE-8) stays until one does
+- 2026-12-31: maintainer, 11 and 29 December: bugs 85458 (empty column filter) and 85736 (date filter) are fixed for an upcoming version; the time of day in an hour filter is still lost in a saved view, their bug 86747. Our corrections stay until a release holds the fixes
 
 ### opencv/opencv_zoo#313: SFace 2021dec: which dataset trained the published weights
 
@@ -136,6 +140,7 @@ Register: OFFICE-9.
 Next: when ONLYOFFICE ships it, drop scripts/filterkeys.js from the Visible cells plugin
 
 - 2026-12-16: posted; no existing request found (searched autofilter, filter keyboard, accessibility)
+- 2026-12-31: maintainer, 16 December: feature request 86193 created
 
 ### ONLYOFFICE/web-apps#3241: Draft pull request to web-apps AutoFilterDialog.js implementing the keyboard request (not built from source; the same logic tested as our plugin); the CLA is for the account owner to sign
 
@@ -145,7 +150,23 @@ Register: OFFICE-9.
 
 ### ONLYOFFICE/DocumentServer#4051: Filtering in a sheet view crashes the editor when the stored view has no entry for the table (for example after renaming the table); two neighbouring crashes; our correction of sdk-all.js named
 
-Register: OFFICE-15.
-Next: when ONLYOFFICE ships a fix, drop the check in patch_sdkjs.py (VIEW_CHANGES, OFFICE-15)
+Register: OFFICE-15, OFFICE-21.
+Next: when a release holds the fix, drop the check (VIEW_CHANGES, OFFICE-15) and RENAME_CHANGES (OFFICE-21) in patch_sdkjs.py
 
 - 2026-12-29: posted; no existing report found (searched nsvFilter, renamed table, createFilter, namedSheetView); #3954 is similar
+- 2026-12-31: no reply yet; we added a comment (issuecomment-8235728278): after a rename the filter window is stuck and the saved view loses its filter; all rename effects are gone in their test build 10.1.0.7, still in 10.0.5.68
+
+### ONLYOFFICE/DocumentServer#4054: A row inserted in a filtered sheet view stays hidden for the other user in the same view when the row above it is hidden (no correction of ours)
+
+- 2026-12-31: posted; no existing report found (searched insert row filter, insert row sheet view, sheet view co-editing, row hidden co-editing)
+
+### ONLYOFFICE/DocumentServer#4053: Sorting a table whose file spells out headerRowCount="1" moves the header row into the data; a record is lost on reopening (our correction OFFICE-20); gone in their test build 10.1.0.7, still in 10.0.5.68
+
+Register: OFFICE-20.
+Next: when a release holds the fix, drop HEADING_CHANGES in patch_sdkjs.py (OFFICE-20)
+
+- 2026-12-31: posted; no existing report found (searched headerRowCount, table sort header, openpyxl table, sort heading)
+
+### ONLYOFFICE/DocumentServer#4044: Undo after sorting a formatted table does nothing while a second user has the file open: added to another reporter's issue on undo in fast co-editing (no correction of ours)
+
+- 2026-12-31: commented; the issue had no reply from the maintainers yet

@@ -73,7 +73,7 @@
       ],
       "status": "answered",
       "watch": true,
-      "last_seen": "2026-12-04T14:18:10Z",
+      "last_seen": "2026-12-29T11:27:27Z",
       "thread_state": "open",
       "checks": [
         {
@@ -95,6 +95,10 @@
         {
           "date": "2026-12-04",
           "result": "the maintainers reproduced the date-filter save fault and opened their bug 85736 (4 December, 14:18 UTC); no release holds a fix yet, our correction (OFFICE-8) stays until one does"
+        },
+        {
+          "date": "2026-12-31",
+          "result": "maintainer, 11 and 29 December: bugs 85458 (empty column filter) and 85736 (date filter) are fixed for an upcoming version; the time of day in an hour filter is still lost in a saved view, their bug 86747. Our corrections stay until a release holds the fixes"
         }
       ]
     },
@@ -451,6 +455,10 @@
         {
           "date": "2026-12-16",
           "result": "posted; no existing request found (searched autofilter, filter keyboard, accessibility)"
+        },
+        {
+          "date": "2026-12-31",
+          "result": "maintainer, 16 December: feature request 86193 created"
         }
       ]
     },
@@ -487,17 +495,88 @@
         "P61"
       ],
       "register": [
-        "OFFICE-15"
+        "OFFICE-15",
+        "OFFICE-21"
       ],
       "status": "waiting",
       "watch": true,
-      "last_seen": "2026-12-29T19:39:00Z",
+      "last_seen": "2026-12-30T21:50:01Z",
       "thread_state": "open",
-      "next": "when ONLYOFFICE ships a fix, drop the check in patch_sdkjs.py (VIEW_CHANGES, OFFICE-15)",
+      "next": "when a release holds the fix, drop the check (VIEW_CHANGES, OFFICE-15) and RENAME_CHANGES (OFFICE-21) in patch_sdkjs.py",
       "checks": [
         {
           "date": "2026-12-29",
           "result": "posted; no existing report found (searched nsvFilter, renamed table, createFilter, namedSheetView); #3954 is similar"
+        },
+        {
+          "date": "2026-12-31",
+          "result": "no reply yet; we added a comment (issuecomment-8235728278): after a rename the filter window is stuck and the saved view loses its filter; all rename effects are gone in their test build 10.1.0.7, still in 10.0.5.68"
+        }
+      ]
+    },
+    {
+      "id": "onlyoffice-table-header-sorted",
+      "url": "https://github.com/ONLYOFFICE/DocumentServer/issues/4053",
+      "kind": "bug report",
+      "posted": "2026-12-31",
+      "summary": "Sorting a table whose file spells out headerRowCount=\"1\" moves the header row into the data; a record is lost on reopening (our correction OFFICE-20); gone in their test build 10.1.0.7, still in 10.0.5.68",
+      "p_items": [
+        "P61"
+      ],
+      "register": [
+        "OFFICE-20"
+      ],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2026-12-30T21:50:00Z",
+      "thread_state": "open",
+      "next": "when a release holds the fix, drop HEADING_CHANGES in patch_sdkjs.py (OFFICE-20)",
+      "checks": [
+        {
+          "date": "2026-12-31",
+          "result": "posted; no existing report found (searched headerRowCount, table sort header, openpyxl table, sort heading)"
+        }
+      ]
+    },
+    {
+      "id": "onlyoffice-row-hidden-in-shared-view",
+      "url": "https://github.com/ONLYOFFICE/DocumentServer/issues/4054",
+      "kind": "bug report",
+      "posted": "2026-12-31",
+      "summary": "A row inserted in a filtered sheet view stays hidden for the other user in the same view when the row above it is hidden (no correction of ours)",
+      "p_items": [
+        "P61"
+      ],
+      "register": [],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2026-12-30T21:50:04Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2026-12-31",
+          "result": "posted; no existing report found (searched insert row filter, insert row sheet view, sheet view co-editing, row hidden co-editing)"
+        }
+      ]
+    },
+    {
+      "id": "onlyoffice-undo-table-sort",
+      "url": "https://github.com/ONLYOFFICE/DocumentServer/issues/4044#issuecomment-8235728868",
+      "kind": "comment",
+      "posted": "2026-12-31",
+      "summary": "Undo after sorting a formatted table does nothing while a second user has the file open: added to another reporter's issue on undo in fast co-editing (no correction of ours)",
+      "p_items": [
+        "P61"
+      ],
+      "register": [],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2026-12-30T21:50:03Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2026-12-31",
+          "result": "commented; the issue had no reply from the maintainers yet"
         }
       ]
     }
