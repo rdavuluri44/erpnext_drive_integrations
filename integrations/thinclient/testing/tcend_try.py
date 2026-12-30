@@ -3,12 +3,13 @@
 button of Personal can live (tcend_pc.py inside the PC, tcend_layer.py the prototype button). On the build machine,
 as root, under the virtual-PC lock; the PC starts from the test stick of a built version (as the browser case).
 
-    tcend_try.py --config tc.conf --work DIR up VERSION_DIR     start the PC, wait for the test shell and the kiosk,
+    tcend_try.py --config tc.conf --work DIR up VERSION_DIR [heads=2]   start the PC (heads=2: two screens), wait for the test shell and the kiosk,
                                                                 copy the helpers in
     tcend_try.py ... sh 'COMMAND'                               a command on the test shell
     tcend_try.py ... pc ARGS...                                 tcend_pc.py ARGS inside the PC
-    tcend_try.py ... shot LABEL                                 a screenshot (DIR/shots/end-LABEL.png)
+    tcend_try.py ... shot LABEL [HEAD]                          a screenshot (DIR/shots/end-LABEL.png; HEAD 1: the second screen)
     tcend_try.py ... click X Y                                  a left click at screen pixels X, Y
+    tcend_try.py ... clickf XF YF                               a left click at fractions of the whole pointer area
     tcend_try.py ... keys STEP...                               keys (tcpc.PC.key_events steps)
     tcend_try.py ... down                                       the PC off, the container gone
     tcend_try.py ... render TEMPLATE [browser] [recorder]       our Desk page (the ERP's www/place_holder.html, Jinja)
@@ -141,9 +142,13 @@ def push(p):
             src, dst = (f, f) if isinstance(f, str) else f
             if os.path.exists(os.path.join(HERE, src)):
                 tar.add(os.path.join(HERE, src), dst)
-        for rel in ROOTFS:
-            if os.path.exists(os.path.join(HERE, '..', 'rootfs', rel)):     # a branch without End has fewer
-                tar.add(os.path.join(HERE, '..', 'rootfs', rel), 'rootfs/' + rel)
+        # TC_END_TREE and TC_END_ROOTFS (30 December 2026, the two-screen lock): the product files from another
+        # checkout (its integrations/thinclient), only those named (comma-separated, below rootfs/), for `pc install`
+        tree = os.environ.get('TC_END_TREE') or os.path.join(HERE, '..')
+        names = [n for n in os.environ.get('TC_END_ROOTFS', '').split(',') if n] or ROOTFS
+        for rel in names:
+            if os.path.exists(os.path.join(tree, 'rootfs', rel)):     # a branch without End has fewer
+                tar.add(os.path.join(tree, 'rootfs', rel), 'rootfs/' + rel)
     text = base64.b64encode(buf.getvalue()).decode()
     p.sh(f'mkdir -p {IN_PC}; chmod 755 {IN_PC}; : > {IN_PC}/b.b64', 30)
     for i in range(0, len(text), 2000):
@@ -174,6 +179,8 @@ def main(argv):
     if a.cmd == 'up':
         version_dir = os.path.abspath(a.rest[0])
         box, p, _ = pc_of(cfg, work, version_dir)
+        if 'heads=2' in a.rest[1:]:     # two screens: virtio-vga with two outputs (tcpc.PC.heads), as a desks PC has
+            p.heads = 2
         box.up()
         box.disk(f'{NAME}-disk', 'blank')
         p.start()
@@ -193,14 +200,18 @@ def main(argv):
         print(p.sh(f'python3 {IN_PC}/tcend_pc.py ' + ' '.join(tclib_quote(x) for x in a.rest), 180))
     elif a.cmd == 'push':
         print(push(p))
-    elif a.cmd == 'shot':
-        path = p.shot(a.rest[0])
+    elif a.cmd == 'shot':           # shot LABEL [HEAD]: HEAD 1 is the second screen of a PC started with heads=2
+        path = p.shot(a.rest[0], int(a.rest[1]) if len(a.rest) > 1 else None)
         print(path, png_size(path) if os.path.exists(path) else 'none')
     elif a.cmd == 'click':
         shots = sorted(glob.glob(os.path.join(work, 'shots', '*.png')), key=os.path.getmtime)
         w, h = png_size(shots[-1])
         p.click_at((int(a.rest[0]) + 0.5) / w, (int(a.rest[1]) + 0.5) / h)
         print(json.dumps({'clicked': a.rest, 'screen': [w, h]}))
+    elif a.cmd == 'clickf':         # clickf XF YF: a left click at fractions of the whole pointer area (two screens:
+        # the USB tablet's range spans sway's whole layout, so 0.75 of the width is the middle of the right screen)
+        p.click_at(float(a.rest[0]), float(a.rest[1]))
+        print(json.dumps({'clicked': a.rest}))
     elif a.cmd == 'keys':
         p.key_events(a.rest)
         print('keys sent')

@@ -34,6 +34,10 @@ user on sway's main socket, and the tools to look: DevTools on 127.0.0.1:9333, t
     tcend_pc.py lockon           TEST ONLY: the lock screen without a company sign-in (a stand-in names a signed-in
                                  person to thinclient-lock)
     tcend_pc.py unlockstub [WS]  TEST ONLY: what thinclient-lock does after the server's yes, done from outside it
+    tcend_pc.py lockprep [PROFILE]  TEST ONLY: the lock service asking the stand-in, a person signed in, not idle
+    tcend_pc.py presence JSON    TEST ONLY: the stand-in's "presence" answer (signed_in, idle_seconds) from now on
+    tcend_pc.py screens          every output (place, its workspace shown), the focused window and output, and each
+                                 window with its output, workspace, full screen mode and owner (two screens: the lock)
     tcend_pc.py ctlset JSON      the stand-in's personal state (e.g. '{"warning": true, "left": 300, "scale": 1.25}'
                                  or 'null'); its "personal-end" stops the test browser and is logged
     tcend_pc.py record           sway's window events as they come (a transient unit), each "new" with sway's tree
@@ -524,6 +528,7 @@ CTL_STATE = '/run/tc-test/ctl.json'
 CTL_LOG = '/run/tc-test/ctl.log'
 CTL_CURRENT = '/run/tc-test/ctl-current.json'   # who the stand-in says is signed in (the lock reads it): null or {user}
 LOCK_DROPIN = '/run/systemd/system/thinclient-lock.service.d/tc-test.conf'
+CTL_PRESENCE = '/run/tc-test/ctl-presence.json'  # the stand-in's answer to the lock's "presence" (signed in, idle seconds)
 
 
 def ctl():
@@ -554,6 +559,14 @@ def ctl():
                 run(['systemctl', 'stop', UNIT])
                 with open(CTL_LOG, 'a') as f:
                     f.write(f'{time.monotonic():.3f} stopped\n')
+                continue
+            if verb == 'presence':      # the lock's question each round: the idle lock and the session's idle end
+                try:
+                    p = json.load(open(CTL_PRESENCE))
+                except (OSError, ValueError):
+                    p = {}
+                tcweb.send_header(conn, {'ok': True, 'signed_in': p.get('signed_in') is True,
+                                         'idle_seconds': int(p.get('idle_seconds') or 0)})
                 continue
             try:
                 state = json.load(open(CTL_STATE))
@@ -606,14 +619,14 @@ def ctl_up():
         time.sleep(1)
 
 
-def lockon():
-    """TEST ONLY: the lock screen in a PC nobody can sign in to. thinclient-lock locks only while
-    thinclient-profile-ctl names a signed-in person; here the stand-in names one, and the lock service (restarted with a
-    drop-in under /run: this start only) asks the stand-in. Then `thinclient-lock call now` locks as Win+L does. No
-    unlock: that needs the company's sign-in service, which this PC has not got."""
+def lockprep(profile='work'):
+    """TEST ONLY: thinclient-lock asking the stand-in (a drop-in under /run: this start only), which names a signed-in
+    person (profile: work or personal) and answers "presence" from CTL_PRESENCE (not signed in until `presence`)."""
     ctl_up()
+    with open(CTL_PRESENCE, 'w') as f:
+        f.write('{}')
     with open(CTL_CURRENT, 'w') as f:
-        json.dump({'session_id': 'f' * 32, 'user': 'tester@example.com', 'profile': 'work'}, f)
+        json.dump({'session_id': 'f' * 32, 'user': 'tester@example.com', 'profile': profile}, f)
     os.makedirs(os.path.dirname(LOCK_DROPIN), exist_ok=True)
     with open(LOCK_DROPIN, 'w') as f:
         # a runtime drop-in of the image's own lock unit, for this start: the one named exception of
@@ -622,6 +635,24 @@ def lockon():
     run(['systemctl', 'daemon-reload'])
     run(['systemctl', 'restart', 'thinclient-lock'])
     time.sleep(3)
+    return out({'service': run(['systemctl', 'is-active', 'thinclient-lock']).stdout.strip(), 'profile': profile})
+
+
+def presence(text):
+    """TEST ONLY: what the stand-in answers the lock's "presence" from now on, e.g. '{"signed_in": true,
+    "idle_seconds": 1000}' (the lock's own idle rule then locks, or ends the session past its end time)."""
+    p = json.loads(text)
+    with open(CTL_PRESENCE, 'w') as f:
+        json.dump(p, f)
+    return out({'presence': p})
+
+
+def lockon():
+    """TEST ONLY: the lock screen in a PC nobody can sign in to. thinclient-lock locks only while
+    thinclient-profile-ctl names a signed-in person; here the stand-in names one, and the lock service (restarted with a
+    drop-in under /run: this start only) asks the stand-in. Then `thinclient-lock call now` locks as Win+L does. No
+    unlock: that needs the company's sign-in service, which this PC has not got."""
+    lockprep()       # the drop-in (the one named exception, SERVICE_EXCEPTIONS), the person signed in
     r = run(['thinclient-lock', 'call', 'now'])
     return out({'lock': (r.stdout or r.stderr).strip()[-200:],
                 'service': run(['systemctl', 'is-active', 'thinclient-lock']).stdout.strip()})
@@ -650,6 +681,34 @@ def ctlset(text):
         f.write(text)
     time.sleep(2)
     return out({'state': text, 'log': end_log()})
+
+
+def screens():
+    """Every output with its place and the workspace it shows; every window with its output, workspace, sway's
+    fullscreen_mode (1: its output, 2: global), focus and owner; the focused output (the case with two screens)."""
+    import tcb
+    t = json.loads(run(['swaymsg', '-r', '-t', 'get_tree'], env=SWAY).stdout or '{}')
+    wins = []
+
+    def visit(node, output, ws):
+        if node.get('type') == 'output':
+            output = node.get('name')
+        if node.get('type') == 'workspace':
+            ws = node.get('name')
+        if node.get('pid') and node.get('type') in ('con', 'floating_con'):
+            r = node.get('rect') or {}
+            wins.append({'id': node['id'], 'who': tcb.user_of(node['pid']), 'app_id': node.get('app_id') or '',
+                         'title': (node.get('name') or '')[:40], 'output': output, 'ws': ws,
+                         'fullscreen': node.get('fullscreen_mode') or 0, 'focused': bool(node.get('focused')),
+                         'visible': bool(node.get('visible')),
+                         'rect': [r.get('x'), r.get('y'), r.get('width'), r.get('height')]})
+        for c in (node.get('nodes') or []) + (node.get('floating_nodes') or []):
+            visit(c, output, ws)
+    visit(t, None, None)
+    outs = json.loads(run(['swaymsg', '-r', '-t', 'get_outputs'], env=SWAY).stdout or '[]')
+    return out({'outputs': [{'name': o.get('name'), 'active': o.get('active'), 'rect': o.get('rect'),
+                             'shows': o.get('current_workspace'), 'focused': o.get('focused')} for o in outs],
+                'windows': wins})
 
 
 def main(argv):
@@ -688,6 +747,12 @@ def main(argv):
         return endreal()
     if cmd == 'endlog':
         return out(end_log())
+    if cmd == 'screens':
+        return screens()
+    if cmd == 'lockprep':
+        return lockprep(*argv[2:3])
+    if cmd == 'presence':
+        return presence(argv[2])
     if cmd == 'lockon':
         return lockon()
     if cmd == 'unlockstub':
