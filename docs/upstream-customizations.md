@@ -3806,7 +3806,7 @@ on the pinned image 26 November 2026).
   that is not in, or an older compressed copy for the browsers, is an alarm to the administrators (`editor-safety`, critical).
 - **On a site only with no file open, and every tab loaded again afterwards; the same on the way back.** The server and all browsers must run the same script: an
   open tab with the old one stops when another person's filter with the new entry reaches it.
-- **Limits:** the listener is in spreadsheets only. After a table was renamed, a filter stored in a view before is not taken over; people filter again. The entry
+- **Limits:** the listener is in spreadsheets only. ~~After a table was renamed, a filter stored in a view before is not taken over; people filter again.~~ (filtering again did not work; put right by OFFICE-21) The entry
   under the old name does nothing and is left out at the next opening. A stored sort rule is kept, not applied.
 - **Left alone until 30 December 2026, now OFFICE-19:** in a sheet view, filter, switch the filter buttons off and on: the old filter's rows are hidden again, and
   the same filter once more shows all rows.

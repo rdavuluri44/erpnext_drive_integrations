@@ -159,10 +159,12 @@ saves and recovers stuck files.
 - **One check for every sheet view** (owner, 30 December 2026; P61, register OFFICE-15). A view that lacks a table gets it; a column with nothing inside is left
   out; an entry for a table that is gone does nothing. Views made by hand too.
 - **A filter in one's own view works also after a table was renamed** (owner, 29 December 2026; P61, register OFFICE-15). A view that does not know
-  a table gets what it lacks at the first filter. ~~A filter it held under the table's old name is not taken over: filter again.~~ (until 31 December 2026, see below) If an editor upgrade
+  a table gets what it lacks at the first filter. ~~A filter it held under the table's old name is not taken over: filter again.~~ (replaced 31 December 2026: "filter again" did not
+  work, the window offered only the words still shown; now the filter goes along, see "Renaming a table" below) If an editor upgrade
   changes ONLYOFFICE's code, the administrators get the alarm "the editor runs without our correction" within five minutes; until it is fixed the way out is: View, Sheet View, Default; the same menu, View
   manager, delete the own view "Private - ..."; filter again.
-- **Renaming a table keeps everybody's filters in it** (owner, 31 December 2026; P61, register OFFICE-21). With two people in the file Ctrl+Z does not take a renaming back
+- **Renaming a table keeps everybody's filters in it** (owner, 31 December 2026; P61, register OFFICE-21). The filter window offers every word again, to everybody in the file, and
+  "Clear" works; nobody has to filter again. With two people in the file Ctrl+Z does not take a renaming back
   (ONLYOFFICE's own): rename the table back by hand.
 - **Sorting keeps a table's headings on top,** also in files other programs made (owner, 31 December 2026; P61, register OFFICE-20). A file sorted before that may have its headings
   among the records and miss one: take it from an earlier version in Drive.

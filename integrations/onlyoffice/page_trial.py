@@ -18,6 +18,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import filter_trial as t
+import table_trial as tables
 
 LINE = 'Your filter did not work just now. Try again.'
 # Runs in the editor's frame before any script of its own: what is painted in every frame, who asks for a redraw and when.
@@ -148,6 +149,35 @@ def colleagues_view(browser, name):
     b.page.close()
     said['file'] = saved_views(v)
     return said
+
+
+def renamed(browser, name):
+    """Both have a filter on when the first one renames the table (register OFFICE-21): the filter window offers every word again to both, "Clear" too, and
+    each can choose other words at once, without clearing first; then the other one renames it back."""
+    v, b = tables.pair(browser)
+    whole = lambda: [tables.look(v), tables.look(b)]
+    said = {'before': whole()}
+    tables.rename(v)
+    said['renamed'] = whole()
+    v.picture(name)
+    v.filter(word='blue')
+    b.filter(word='green')
+    said['both filter again'] = whole()
+    tables.rename(b, 'Data', 'Data2')
+    said['back to the old name'] = whole()
+    v.js('()=>{Asc.editor.asc_clearFilter()}', wait=5)
+    said['the first clears'] = [t.rows(v), t.rows(b)]
+    said.update(seen(v), **{'errors, the other': seen(b)['errors'], 'windows': v.window() + b.window()})
+    b.page.close()
+    v.page.close()
+    return said
+
+
+def right_renamed(s):
+    again = s['both filter again']
+    return (s['before'] == s['renamed'] == [[t.KH, tables.FULL], [tables.RE, tables.FULL]] and again[0] == [[5, 11, 17, 23], tables.FULL] and again[1][1] == tables.FULL
+            and again[1][0] not in (tables.RE, t.ALL, again[0][0]) and s['back to the old name'] == again and s['the first clears'] == [t.ALL, again[1][0]]
+            and quiet(s) and not s['errors, the other'] and not s['bar'] and not s['windows'])
 
 
 def same_name(browser, name):
@@ -445,6 +475,7 @@ CASES = {
     'the first filter of a visit': (first_filter, lambda s: quiet(s) and s['views'] == ['Private - Tester *'] and s['rows'] == [4, 6, 10, 12] and not s['bar'] and not s['windows']),
     'a filter in a colleague\'s view': (colleagues_view, lambda s: quiet(s) and s['in theirs'] == [4, 6, 10, 12] == s['theirs'] and s['rows'] == [2, 6, 10, 14] and not s['bar'] and not s['windows']
                                         and s['file']['Sheet1'] == {'Private - Second': ['khaki', 'khan'], 'Private - Tester': ['n0']}),
+    'a table renamed while two people filter it': (renamed, right_renamed),
     'two people with the same name': (same_name, lambda s: quiet(s) and not s['bar'] and not s['windows'] and s['the second starts with'] == [1, 2, 3, 4] and s['first'] == [4, 6, 10, 12]
                                        and s['second'] == [2, 6, 10, 14] and len(s['views']) == 2 and s['views'][0] == t.OWN and re.fullmatch(re.escape(t.OWN) + r' \([0-9a-z]{4}\) \*', s['views'][1])),
     'sheets put in, moved, copied, deleted': (sheets, lambda s: quiet(s) and not s['bar'] and not s['windows'] and s['file'] == {'Main': {}, 'Copy of Main': {}, 'Sheet1': {'Private - Tester': ['khaki', 'khan']}}),

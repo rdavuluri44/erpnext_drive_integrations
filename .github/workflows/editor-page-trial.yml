@@ -12,7 +12,7 @@ on:
         default: ordinary
   push:
     branches: ['p198/**', main]
-    paths: &paths ['integrations/onlyoffice/editor-wopi.ejs', 'integrations/onlyoffice/patch_sdkjs.py', 'integrations/onlyoffice/filter_trial*', 'integrations/onlyoffice/page_trial*', 'deployment/stacks/editor-onlyoffice.compose.json', 'deployment/config/onlyoffice-local-production-linux.json', '.github/workflows/editor-page-trial.yml']
+    paths: &paths ['integrations/onlyoffice/editor-wopi.ejs', 'integrations/onlyoffice/patch_sdkjs.py', 'integrations/onlyoffice/filter_trial*', 'integrations/onlyoffice/page_trial*', 'integrations/onlyoffice/table_trial.py', 'deployment/stacks/editor-onlyoffice.compose.json', 'deployment/config/onlyoffice-local-production-linux.json', '.github/workflows/editor-page-trial.yml']
   pull_request:
     paths: *paths
 permissions:
