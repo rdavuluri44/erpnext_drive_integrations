@@ -346,20 +346,23 @@ def table_renamed(text):
     return all_or_none(text, RENAME_CHANGES, RENAME_RELIES_ON)
 
 
+OFF = os.environ.get('OFF', '').split()          # trial only: corrections left out
+
+
 def corrected(text):
     """(new text, {correction: 'patched' | 'already' | 'unknown'})."""
-    text, empty = date_filter(text)
+    text, empty = date_filter(text) if 'date-filter' not in OFF else (text, 'off')
     text, times = correct_one(text, TIMES_FAULT, TIMES_NEW, TIMES_FIXED)
     text, typed = india_typed_date(text)
     text, listed = india_date_list(text)
-    text, fitted = merged_row_height(text)
-    text, viewed = view_without_entry(text)
-    text, clean = start_clean(text)
-    text, words = filter_words(text)
-    text, redraw = redraw_while_loading(text)
-    text, left = filter_leftovers(text)
-    text, heading = table_heading(text)
-    text, renamed = table_renamed(text)
+    text, fitted = merged_row_height(text) if 'merged-row-height' not in OFF else (text, 'off')
+    text, viewed = view_without_entry(text) if 'view-without-entry' not in OFF else (text, 'off')
+    text, clean = start_clean(text) if 'start-clean' not in OFF else (text, 'off')
+    text, words = filter_words(text) if 'filter-words' not in OFF else (text, 'off')
+    text, redraw = redraw_while_loading(text) if 'redraw-while-loading' not in OFF else (text, 'off')
+    text, left = filter_leftovers(text) if 'filter-leftovers' not in OFF else (text, 'off')
+    text, heading = table_heading(text) if 'table-heading' not in OFF else (text, 'off')
+    text, renamed = table_renamed(text) if 'table-renamed' not in OFF else (text, 'off')
     return text, {'date-filter': empty, 'time-of-day': times, 'india-typed-date': typed, 'india-date-list': listed,
                   'merged-row-height': fitted, 'view-without-entry': viewed, 'start-clean': clean, 'filter-words': words,
                   'redraw-while-loading': redraw, 'filter-leftovers': left, 'table-heading': heading,

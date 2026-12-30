@@ -26,8 +26,8 @@ on:
         description: Play this printed list of steps only
         default: ''
   push:
-    branches: ['p198/**', main]
-    paths: &paths ['integrations/onlyoffice/editor-wopi.ejs', 'integrations/onlyoffice/patch_sdkjs.py', 'integrations/onlyoffice/filter_trial*', 'integrations/onlyoffice/stress_trial.py', 'deployment/stacks/editor-onlyoffice.compose.json', 'deployment/config/onlyoffice-local-production-linux.json', '.github/workflows/editor-stress-trial.yml']
+    branches: ['p61/editor-view-rows-trial']
+    paths: &paths ['integrations/onlyoffice/rows_lists.json', 'integrations/onlyoffice/editor-wopi.ejs', 'integrations/onlyoffice/patch_sdkjs.py', 'integrations/onlyoffice/filter_trial*', 'integrations/onlyoffice/stress_trial.py', 'deployment/stacks/editor-onlyoffice.compose.json', 'deployment/config/onlyoffice-local-production-linux.json', '.github/workflows/editor-stress-trial.yml']
   pull_request:
     paths: *paths
 permissions:
@@ -43,7 +43,7 @@ jobs:
       fail-fast: false
       matrix:
         # fixed: the kinds of fault met before. A number: random rounds, that far from the first seed.
-        part: ${{ fromJSON(github.event_name != 'workflow_dispatch' && '["fixed"]' || inputs.play != '' && '["play"]' || inputs.parts) }}
+        part: ${{ fromJSON(inputs.parts) }}
     env:
       PART: ${{ matrix.part }}
       START_SEED: ${{ inputs.start }}
@@ -75,12 +75,14 @@ jobs:
           grep -q "$IMAGE" deployment/stacks/editor-onlyoffice.compose.json   # the record and the stack name the same image
           docker pull -q "$IMAGE"
           DS=/var/www/onlyoffice/documentserver
-          START="python3 /opt/cloud/patch_sdkjs.py || exit 9"
+          OFF=$(python3 -c "import json,sys;print(json.load(open('integrations/onlyoffice/rows_lists.json'))[sys.argv[1]].get('off',''))" "$PART")
+          echo "OFF=$OFF" >> "$GITHUB_ENV"; echo "switched off: $OFF"
+          START="python3 /opt/cloud/patch_sdkjs.py || true"
           [ "$WITHOUT" != true ] || START="$START; python3 /opt/cloud/filter_trial.py uncorrect $DS/sdkjs/cell/sdk-all.js || exit 9"
           PAGE=(-v "$PWD/integrations/onlyoffice/editor-wopi.ejs:$DS/web-apps/apps/api/wopi/editor-wopi.ejs:ro")
           [ "$GROUND" != untouched ] || { START=true; PAGE=(); }
           docker run -d --name editor --add-host office-collaboration:172.17.0.1 -p 127.0.0.1:8080:80 \
-            -e JWT_ENABLED=false -e WOPI_ENABLED=true -e GENERATE_FONTS=false --entrypoint /bin/sh \
+            -e OFF="$OFF" -e JWT_ENABLED=false -e WOPI_ENABLED=true -e GENERATE_FONTS=false --entrypoint /bin/sh \
             -v "$PWD/deployment/config/onlyoffice-local-production-linux.json:/etc/onlyoffice/documentserver/local-production-linux.json:ro" \
             "${PAGE[@]}" \
             -v "$PWD/integrations/onlyoffice/patch_sdkjs.py:/opt/cloud/patch_sdkjs.py:ro" \
@@ -98,8 +100,7 @@ jobs:
           PY="$RUNNER_TEMP/page/bin/python -u stress_trial.py"
           case "$PART" in
             fixed) $PY fixed ;;
-            play) $PY play "$PLAY" ;;
-            *) $PY random "$((START_SEED + PART))" 26 ;;
+            *) $PY play "$PART" ;;
           esac
       - name: What the server noted
         if: always()

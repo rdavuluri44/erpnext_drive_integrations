@@ -39,7 +39,7 @@ PRIVATE = {'filter', 'date', 'clearcol', 'clear', 'view', 'resize'}         # ne
 KEEPS = PRIVATE | {'sort', 'buttons', 'wide', 'insrow', 'inscol', 'rename', 'torange', 'totable', 'copysheet', 'addsheet', 'movesheet', 'reopen'}     # loses no cell
 
 PLAIN = os.environ.get('GROUND') == 'untouched'  # ONLYOFFICE's own page and script, nothing of ours: no own views, so no rule about them
-CLEAN = not PLAIN and 'start-clean' in getattr(patch_sdkjs, 'REGISTER', ())   # the rules of OFFICE-16 hold: an opening has no private view and shows every row
+CLEAN = not PLAIN and 'start-clean' not in os.environ.get('OFF', '') and 'start-clean' in getattr(patch_sdkjs, 'REGISTER', ())   # the rules of OFFICE-16 hold: an opening has no private view and shows every row
 OWN, MADE = 'Private - ', re.compile(r'(View|Temporary View )\d+')           # MADE: the editor's own names; our page gives another at once
 
 
@@ -341,7 +341,7 @@ def act(v, step):
         if not at:
             return 'skip'
         # 'wide': the row of headings selected across the table and the cells beside it
-        v.go(f'A{at[0]}:N{at[0]}' if kind == 'wide' else cell(at[0] + (0 if kind in ('totable', 'buttons') else 2), at[1]))
+        v.go(f'A{at[0]}:N{at[0]}' if kind == 'wide' else cell(at[0] + (0 if kind in ('totable', 'buttons') else a[2] if kind in ('tablerow', 'deltablerow') and len(a) > 2 else 2), at[1]))
         info = js('()=>ST.info()')
         if kind == 'clear':
             js('()=>{Asc.editor.asc_clearFilter()}')
@@ -552,6 +552,8 @@ class Room:
             self.done.update(one[1] for one, s in zip(step[1:], said) if s != 'skip')
             return
         who, kind = step[:2]
+        if kind == 'rows':
+            return self.rows(step[2])
         if kind == 'look':                                                 # for a person who reads the log
             now = {w: v.read() for w, v in self.people.items()}
             print('\n'.join(f'  SCREEN {w} (view {now[w]["view"]!r}): {top(now[w], step[2] + ":")} there in {now[w]["sheets"][step[2]]["view"]!r}, hidden {now[w]["sheets"][step[2]]["hidden"]}' for w in now), flush=True)
@@ -612,12 +614,22 @@ class Room:
             for name, one in now[who]['sheets'].items():
                 two = now.get(other, now[who])['sheets'].get(name, one)
                 if one['view'] and one['view'] == two['view'] and one['hidden'] != two['hidden']:
+                    self.rows(name)
                     raise Failure('the same view shows two people other rows', f'{name}, {one["view"]}: {one["hidden"]} / {two["hidden"]}')
             self.seen, self.changed = now, not got.get('pressed') and (self.changed or kind != 'resize')      # all taken back: nothing to save
             if kind in ('filter', 'clear', 'copysheet', 'movesheet', 'delsheet', 'addsheet'):
                 self.strays()
         self.told()
         self.done[kind] += 1
+
+    def rows(self, name):
+        """Every row of a sheet as both have it: x is hidden."""
+        now = {w: v.read()['sheets'].get(name) for w, v in self.people.items()}
+        print('  ROWS', name, {w: s and s['view'] for w, s in now.items()})
+        for r in range(2, 62):
+            line = [('x' if r in s['hidden'] else '.') + ' ' + ' '.join(s['cells'].get(f'{r},{c}', '-') for c in range(1, 7)) for s in now.values() if s]
+            if any(re.search(r'\w', x[1:]) for x in line):
+                print(f'  {r:3} ' + '   |   '.join([line[0]] + ([x if x[1:] != line[0][1:] else x[0] for x in line[1:]])), flush=True)
 
     def took(self, v, sheet, at, said, refused):
         """The filter works: no row with a value that was left out is seen. The first one on a sheet waits for the own view."""
@@ -820,17 +832,16 @@ def shorter(browser, spec, kind, until):
             return None
         failure, made, _ = play(browser, {**spec, 'steps': some})
         return some[:made] if failure and failure.kind == kind else None
-    for size in (1, 2, 4, 8, 16, 32, len(steps)):                          # most failures need only the last steps
-        if best := fails(steps[-size:]):
-            break
-        if size >= len(steps):
-            return None
-    part = max(1, len(best or []) // 2)
+    best, dice = steps, random.Random(spec.get('seed', 0))
+    part = max(1, len(best) // spec.get('cut', 2))
     while best and time.time() < until:
-        for start in range(0, len(best), part):
+        starts = list(range(0, len(best), part))
+        dice.shuffle(starts)
+        for start in starts:
             some = best[:start] + best[start + part:]
             if some and (got := fails(some)):
                 best = got
+                print('SHORTER', len(best), json.dumps(best), flush=True)
                 break
         else:
             if part == 1:
@@ -982,7 +993,7 @@ def main(which, *more):
             return fixed(browser)
         if which == 'random':
             return at_random(browser, more[0], float(more[1]))
-        given, failed = json.loads(more[0]), 0
+        given, failed = json.loads(open('rows_lists.json').read())[more[0]]['play'], 0
         for spec in given if isinstance(given, list) else [given]:
             failure, made, room = play(browser, spec)
             failed += bool(failure)
