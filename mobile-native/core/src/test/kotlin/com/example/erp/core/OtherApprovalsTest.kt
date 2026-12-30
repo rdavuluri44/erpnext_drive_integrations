@@ -117,6 +117,23 @@ class OtherApprovalsTest {
         assertEquals("Approve journal entry ₹2,500.00: Cement supplier", OtherApprovals.question("Approve", item("about" to null, "doctype" to "Journal Entry", "amount" to "2500.00", "currency" to "INR")))
     }
 
+    /** P3c: a new kind of record (a reason this app does not know) is said to be not decidable here yet, never opened as an approval. */
+    @Test
+    fun aRecordWithAnUnknownReasonIsNeverOpenedAsAnApproval() {
+        for (reason in listOf("hr_request", "verify", Approvals.HR_REASON, "Approval", Approvals.RETURNED)) {
+            val row = waiting(null, "Some New Request", reason)
+            assertFalse(reason, OtherApprovals.opensHere(row))
+            assertFalse(reason, Approvals.signedHere(row))
+        }
+        val stays = "This kind of approval cannot be decided in the app yet. It stays in your list until the app can open it, or until someone else decides it."
+        assertEquals(stays, Approvals.notHere(waiting(null, "Some New Request", "hr_request"), null))
+        // Still opened: an own workflow document, and an old record without a reason.
+        assertTrue(OtherApprovals.opensHere(waiting(null, "Some Own Document")))
+        assertTrue(OtherApprovals.opensHere(waiting(null, "Some Own Document", "")))
+        // The kinds with their own code stay as they are: a payment opens whatever its reason.
+        for (reason in listOf("approval", "", "hr_request")) assertTrue(reason, OtherApprovals.opensHere(waiting(About.PAYMENT, reason = reason)))
+    }
+
     @Test
     fun p4_anUnknownKindCodeIsNeverAGuessNorAWebPointer() {
         for (code in listOf("loan", "attendance")) {
@@ -574,6 +591,80 @@ class OtherApprovalsTest {
             listOf(item("about" to null), item("amount" to null), item("actions" to emptyList<String>())).mapNotNull(OtherApprovals::notHere) +
             listOf(OtherApprovals.refusal(417, "own_screen"), OtherApprovals.refusal(417, "no_workflow")).map { (it as OtherOpen.Refused).sentence }
         for (s in sentences) assertFalse(s, s.contains("web"))
+    }
+
+    /** What each new line says of an item that names these: the project line, the row's line, the lines of the page's card. */
+    private fun said(vararg changes: Pair<String, Any?>) = item(*changes).let { Triple(OtherApprovals.projectLine(it), OtherApprovals.contextLine(it), OtherApprovals.contextLines(it)) }
+
+    @Test
+    fun p27_oneProjectIsNamedAndSeveralAreCountedNeverOnlyTheFirst() {
+        assertEquals(Triple("Bypass", "Bypass", emptyList<String>()), said("project" to "PRJ-1", "project_label" to "Bypass", "project_count" to 1, "project_labels" to emptyList<String>()))
+        // One item comes as text ("2"), an item of the list as a number: both are read.
+        for (count in listOf<Any>(3, 3L, "3")) {
+            assertEquals(Triple("Multiple projects (3)", "Multiple projects (3)", listOf("Project: Bypass", "Project: Canal")),
+                said("project_count" to count, "project_labels" to listOf("Bypass", "Canal")))
+        }
+    }
+
+    @Test
+    fun p28_notTiedToAProjectOnlyWhenTheServerCountedNone() {
+        assertEquals("Not tied to a project", said("project_count" to 0).first)
+        assertEquals("Not tied to a project", said("project_count" to "0").second)
+        val nothing = Triple<String?, String?, List<String>>(null, null, emptyList())
+        assertEquals("one this person may not see", nothing, said("project_count" to 1, "project_label" to null))
+        assertEquals("a type with no place for a project (leave), or nothing to say", nothing, said("project_count" to null, "project_label" to null, "project_labels" to emptyList<String>()))
+        assertEquals("an older server", nothing, said())
+        // The words of a label decide nothing: a project of that name is one project.
+        assertEquals("Not tied to a project", said("project_count" to 1, "project_label" to "Not tied to a project").first)
+        assertEquals(emptyList<String>(), said("project_count" to 1, "project_label" to "Multiple projects (3)", "project_labels" to listOf("Bypass")).third)
+    }
+
+    @Test
+    fun p29_departmentCostCentreAndPartyByTheirNames() {
+        val all = arrayOf<Pair<String, Any?>>("project_count" to 1, "project_label" to "Bypass", "department" to "Stores", "cost_center" to "Plant", "party_label" to "Road Office", "site_label" to "Site A")
+        assertEquals(Triple("Bypass", "Bypass · Stores · Road Office", listOf("Department: Stores", "Cost centre: Plant", "Party: Road Office")), said(*all))
+        assertEquals("Site A", item(*all).siteLabel)
+        // The party the title already says is not said twice in the row; the page still names it.
+        val same = said("party_label" to " Cement supplier ")
+        assertNull(same.second)
+        assertEquals(listOf("Party: Cement supplier"), same.third)
+        // A hidden project leaves only its own part out.
+        assertEquals("Stores", said("project_count" to 1, "department" to "Stores").second)
+    }
+
+    @Test
+    fun p29b_aNameThatIsNotForEveryLineSaysSo() {
+        for (yes in listOf<Any>(true, "true")) {
+            val partly = arrayOf<Pair<String, Any?>>("project_count" to 1, "project_label" to "Bypass", "project_partial" to yes, "cost_center" to "Plant", "cost_center_partial" to yes)
+            assertEquals(Triple("Bypass (some lines)", "Bypass (some lines)", listOf("Cost centre: Plant (some lines)")), said(*partly))
+        }
+        // A long name is shortened before the words, never the words.
+        assertTrue(said("project_count" to 1, "project_label" to "long ".repeat(40), "project_partial" to true).first!!.endsWith(" (some lines)"))
+        for (no in listOf<Any?>(false, "false", null, "maybe", 1, listOf(true))) {
+            assertEquals("$no", Triple("Bypass", "Bypass", listOf("Cost centre: Plant")),
+                said("project_count" to 1, "project_label" to "Bypass", "project_partial" to no, "cost_center" to "Plant", "cost_center_partial" to no))
+        }
+        // Never beside a hidden name, several projects or none.
+        assertEquals(Triple<String?, String?, List<String>>(null, null, emptyList()), said("project_count" to 1, "project_partial" to true, "cost_center_partial" to true))
+        assertEquals("Multiple projects (2)", said("project_count" to 2, "project_partial" to true).first)
+        assertEquals("Not tied to a project", said("project_count" to 0, "project_partial" to true).first)
+    }
+
+    @Test
+    fun p30_aDamagedNewFieldIsNotSentAndNeverMakesTheItemUnreadable() {
+        val whole = item()
+        for (bad in listOf<Any?>(7, true, listOf("x"), mapOf("a" to "b"), "", "  ", "\u200B\u202E", null)) {
+            for (field in listOf("project_label", "site_label", "department", "cost_center", "party_label")) assertEquals("$field = $bad", whole, item(field to bad))
+        }
+        for (bad in listOf<Any?>("many", "", -1, "-1", 1.5, true, listOf(1), null)) assertEquals("project_count = $bad", whole, item("project_count" to bad))
+        for (bad in listOf<Any?>("Bypass", 7, mapOf("a" to "b"), null, listOf(null, 3, "", listOf("x")))) assertEquals("project_labels = $bad", whole, item("project_labels" to bad))
+        assertNotNull(OtherApprovals.page(mapOf("items" to listOf(raw("project_count" to "many", "project_labels" to 3, "party_label" to 7)), "more" to false, "next" to null)))
+        // A name someone typed: one short line of what can be seen; and none of it is in what the fingerprint signs or what is sent.
+        val typed = item("project_count" to 1, "project_label" to "Bypass\n\n\u202E₹4,500.00", "party_label" to "Road\nOffice")
+        assertEquals("Bypass ₹4,500.00 · Road Office", OtherApprovals.contextLine(typed))
+        assertEquals(OtherApprovals.question("Approve", whole), OtherApprovals.question("Approve", typed))
+        assertEquals(OtherApprovals.args(whole, "Approve", id), OtherApprovals.args(typed, "Approve", id))
+        assertEquals(OtherApprovals.idKey(whole, "Approve"), OtherApprovals.idKey(typed, "Approve"))
     }
 
     @Test

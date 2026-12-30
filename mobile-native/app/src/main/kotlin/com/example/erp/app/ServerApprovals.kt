@@ -163,16 +163,17 @@ class ServerApprovals(private val reader: Transport, writer: Transport, tracer: 
 
     private companion object {
         /** `approval`'s fields that are a list or an object; every other field is read as the text it came as. */
-        val NESTED = setOf("actions", "sent_by", "others", "intents")
+        val NESTED = setOf("actions", "sent_by", "others", "intents", "project_labels")
     }
 }
 
 /** A waiting row's second line from `approvals` (the amount first, the title, who, how long); null when it has none there. */
 internal fun OtherList?.line(row: WaitingItem, now: LocalDateTime): String? = this?.byMark?.get(row.mark)?.let { OtherApprovals.rowLine(it, now) }
 
-/** b132 (E1): the row's third line from `approvals`: the title, the sender, the wait; null when the item is not in the read list. */
+/** b132 (E1): the row's third line from `approvals`: what it is for (P27 to P29) on its own line, then the title, the sender, the wait; null when the item is not in the read list. */
 internal fun OtherList?.detailLine(row: WaitingItem, now: LocalDateTime): String? = this?.byMark?.get(row.mark)?.let { d ->
-    listOfNotNull(Inbox.short(d.title), d.sentBy?.shown?.let { "From $it" }, d.since?.let { "Waiting ${Format.waiting(it, now)}" }).joinToString(" · ")
+    val about = listOfNotNull(Inbox.short(d.title), d.sentBy?.shown?.let { "From $it" }, d.since?.let { "Waiting ${Format.waiting(it, now)}" }).joinToString(" · ")
+    listOfNotNull(OtherApprovals.contextLine(d), about).joinToString("\n")
 }
 
 /**
@@ -469,10 +470,15 @@ private fun Shown(
         }
     }
     Text(Inbox.short(item.title), style = MaterialTheme.typography.titleMedium, color = Look.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    // P27 to P29: what it is for, by the names the server sent; they wrap, and nothing is said where it sent none.
+    // One project is said as "Project: <name>" here, beside "Cost centre:" and "Party:"; the list's row has the bare name.
+    OtherApprovals.projectLine(item)?.let { Text(if (item.projectCount == 1) "Project: $it" else it, style = MaterialTheme.typography.bodyLarge, color = Look.Ink) }
+    item.siteLabel?.let { Text("Site: ${Inbox.short(it)}", style = MaterialTheme.typography.bodyLarge, color = Look.Ink) }
     Panel {
         item.sentBy?.shown?.let { Text("From $it", style = MaterialTheme.typography.bodyLarge) }
         item.since?.let { Text("Waiting for you since ${Format.inSentence(it, now)}", style = MaterialTheme.typography.bodyLarge) }
         item.state?.let { Text("Now: ${Inbox.short(it)}", style = MaterialTheme.typography.bodyLarge) }
+        for (line in OtherApprovals.contextLines(item)) Text(line, style = MaterialTheme.typography.bodyLarge)
         // R12: a document of any other kind says which kind it is, in ERPNext's own word.
         OtherApprovals.kind(item)?.let { Text("Document: $it", style = MaterialTheme.typography.bodyLarge) }
         Text("Reference: ${Inbox.short(item.name)}", style = MaterialTheme.typography.bodyLarge)

@@ -75,8 +75,13 @@ class Rules(unittest.TestCase):
     def test_no_document_and_no_site_can_reach_google(self):
         sent = json.dumps(rules.message(TOKEN, 'verify', 'attendance', MARK, extra={
             'needs': 'decide', 'doctype': 'Field Attendance Entry', 'docname': 'FAE-1', 'site': 'S1',
-            'site_label': 'Site A'}))
-        for word in ('doctype', 'docname', 'site', 'Field Attendance Entry', 'FAE-1', 'S1', 'Site A'):
+            'site_label': 'Site A',
+            # what an approval's answer says of its document (w1j) stays inside the app
+            'project': 'PRJ-1', 'project_label': 'Bypass', 'project_count': 2, 'project_labels': ['Bypass', 'Canal'],
+            'department': 'Stores', 'cost_center': 'Plant', 'party_label': 'Cement Co', 'due_at': '2026-12-02'}))
+        for word in ('doctype', 'docname', 'site', 'Field Attendance Entry', 'FAE-1', 'S1', 'Site A', 'project', 'PRJ-1',
+                     'Bypass', 'Canal', 'department', 'Stores', 'cost_center', 'Plant', 'party_label', 'Cement Co',
+                     'due_at', '2026-12-02'):
             self.assertNotIn(word, sent, word)
         self.assertNotIn('doctype', (PUSH / 'sender.py').read_text(encoding='utf-8'), 'the sender never sees one')
 

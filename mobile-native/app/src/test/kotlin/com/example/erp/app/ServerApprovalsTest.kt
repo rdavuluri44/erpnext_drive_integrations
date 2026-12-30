@@ -102,6 +102,10 @@ class ServerApprovalsTest {
     /** The server's `actions` (JSON). */
     private var actions = """["Approve", "Reject"]"""
 
+    /** What the documents are for (`project_label`, `party_label`, ...), as the server sends one item; none: an older server. */
+    @Volatile
+    private var context: Map<String, String?> = emptyMap()
+
     /** Set: `approval`'s answer for every document. */
     @Volatile
     private var oneReply: Reply? = null
@@ -111,7 +115,7 @@ class ServerApprovalsTest {
         "version" to version, "sent_by" to """{"user": "eng@example.com", "name": "A. Example"}""", "since" to "2026-12-02 08:00:00.000001",
         "amount" to amount.takeIf { doctype in setOf("Payment Entry", "Purchase Order", "Expense Claim") }, "currency" to currency,
         "actions" to actions, "own" to "false", "others" to "[]", "intents" to intents,
-    )
+    ) + context
 
     /** b80: set, the list's read waits until the test lets it go. */
     @Volatile
@@ -126,7 +130,7 @@ class ServerApprovalsTest {
             Approvals.WAITING -> Reply.Answer(200, fields = mapOf("items" to "[" + kinds.joinToString(",") { row(it.first, it.second, it.third) } + "," +
                 row("f0000000000000000000000000000000", "Journal Entry", null) + "]"))
             OtherApprovals.LIST -> Reply.Answer(200, fields = mapOf("items" to "[" + kinds.take(2).joinToString(",") { (mark, doctype, about) ->
-                org.json.JSONObject(fields(doctype, about).mapValues { (k, v) -> if (k in setOf("sent_by", "actions", "others", "intents") && v != null) org.json.JSONTokener(v).nextValue() else v ?: org.json.JSONObject.NULL })
+                org.json.JSONObject(fields(doctype, about).mapValues { (k, v) -> if (k in setOf("sent_by", "actions", "others", "intents", "project_labels") && v != null) org.json.JSONTokener(v).nextValue() else v ?: org.json.JSONObject.NULL })
                     .put("mark", mark).toString()
             } + "]", "more" to "false", "next" to null))
             OtherApprovals.ONE -> hang?.await(20, java.util.concurrent.TimeUnit.SECONDS).let { oneReply } ?: kinds.firstOrNull { "DOC-${it.third}" == args["name"] }?.let { Reply.Answer(200, fields = fields(it.second, it.third)) } ?: Reply.Answer(403, fields = mapOf("code" to "not_allowed"))
@@ -314,6 +318,80 @@ class ServerApprovalsTest {
         shown("Leave to approve")
         assertEquals(1, read.count { it.method == OtherApprovals.LIST })
         assertEquals(emptyMap<String, String?>(), read.single { it.method == OtherApprovals.LIST }.args)
+    }
+
+    /** P27 to P29: the row says what it is for above its title; the page under the title and in the card. */
+    @Test
+    fun p27_p29_theRowAndThePageSayWhatTheDocumentIsFor() {
+        context = mapOf("project" to "PRJ-1", "project_label" to "Bypass", "project_count" to "1", "project_labels" to "[]", "site" to "h4sh", "site_label" to "Site A",
+            "department" to "Stores", "cost_center" to "Plant", "party_label" to "Road Office", "due_at" to null)
+        show()
+        goTo = Place.INBOX
+        compose.waitForIdle()
+        waitFor("Bypass · Stores · Road Office\nTitle of payment · From A. Example")
+        absent("Project: ") // the row has the bare name
+        absent("(some lines)")
+        jump()
+        waitFor("Party: Road Office")
+        for (line in listOf("Project: Bypass", "Site: Site A", "Department: Stores", "Cost centre: Plant", "Party: Road Office")) reach(compose.onNodeWithText(line)).assertIsDisplayed()
+        for (never in listOf("PRJ-1", "h4sh", "Multiple projects", "Not tied to a project")) absent(never)
+        approve()
+        waitSent(1)
+        assertEquals("the question is the one it always was", listOf("Approve payment ₹1,50,000.00: Title of payment"), signed)
+        assertEquals("no name is sent back", setOf("doctype", "name", "action", "version", "state", "request_id"), sent.single().args.keys)
+    }
+
+    /** P29b: one project and cost centre that are not for every line: said in the row and on the page. */
+    @Test
+    fun p29b_aDocumentOnlyPartlyForAProjectSaysSo() {
+        context = mapOf("project_label" to "Bypass", "project_count" to "1", "project_partial" to "true", "cost_center" to "Plant", "cost_center_partial" to "true")
+        show()
+        goTo = Place.INBOX
+        compose.waitForIdle()
+        waitFor("Bypass (some lines)\nTitle of payment")
+        jump()
+        waitFor("Cost centre: Plant (some lines)")
+        reach(compose.onNodeWithText("Project: Bypass (some lines)")).assertIsDisplayed()
+    }
+
+    @Test
+    fun p27_severalProjectsAreCountedInTheRowAndNamedOnThePage() {
+        context = mapOf("project_label" to null, "project_count" to "2", "project_labels" to """["Bypass", "Canal"]""")
+        show()
+        goTo = Place.INBOX
+        compose.waitForIdle()
+        waitFor("Multiple projects (2)\nTitle of payment")
+        jump()
+        waitFor("Project: Canal")
+        reach(compose.onNodeWithText("Multiple projects (2)")).assertIsDisplayed()
+        shown("Project: Bypass")
+    }
+
+    @Test
+    fun p28_notTiedToAProjectIsSaidOnlyWhenTheServerCountedNone() {
+        context = mapOf("project_count" to "0", "project_labels" to "[]")
+        openItem()
+        waitFor("Its lines, taxes and attachments")
+        reach(compose.onNodeWithText("Not tied to a project")).assertIsDisplayed()
+    }
+
+    /** P28, P30: a hidden project, a type with no place for one (leave), an older server and a damaged field: no project line at all. */
+    @Test
+    fun p28_p30_nothingIsSaidWhereTheServerDidNotSay() {
+        show()
+        val nothing = listOf<Map<String, String?>>(
+            emptyMap(),
+            mapOf("project" to null, "project_label" to null, "project_count" to null, "project_labels" to "[]"),
+            mapOf("project_count" to "1", "project_label" to null),
+            mapOf("project_count" to "many", "project_labels" to "7", "site_label" to "", "party_label" to null),
+        )
+        for ((i, sends) in nothing.withIndex()) {
+            context = sends
+            jump(kinds[i].first, About.of(kinds[i].third))
+            waitFor("Title of ${kinds[i].third}")
+            waitFor("Reference: DOC-${kinds[i].third}")
+            for (never in listOf("Not tied to a project", "Multiple projects", "Project: ", "Site: ", "Department: ", "Cost centre: ", "Party: ")) absent(never)
+        }
     }
 
     @Test

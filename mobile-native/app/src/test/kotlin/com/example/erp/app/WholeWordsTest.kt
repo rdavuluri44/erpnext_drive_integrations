@@ -60,6 +60,10 @@ class WholeWordsTest {
     private companion object {
         const val WAIT_MS = 30_000L
         val AMOUNTS = mapOf("150000.00" to "₹1,50,000.00", "1234567.00" to "₹12,34,567.00", "12345678.00" to "₹1,23,45,678.00")
+        const val PROJECT = "Bypass road from the north bridge to the canal gate, second part"
+
+        /** P29b: the longest the project line gets: the name and that it is not for every line. */
+        const val PARTLY = "$PROJECT (some lines)"
         val KINDS = listOf("Purchase Order" to "purchase", "Expense Claim" to "petty_cash", "Stock Entry" to "store")
     }
 
@@ -70,6 +74,7 @@ class WholeWordsTest {
         val fields = mapOf(
             "doctype" to doctype, "name" to "DOC-$mark", "path" to "/desk/x/DOC", "about" to about, "title" to "Title of $about", "state" to "Pending",
             "version" to "v1", "since" to "2026-12-02 08:00:00.000001", "amount" to amount, "currency" to "INR", "own" to "false",
+            "project_label" to PROJECT, "project_count" to "1", "project_partial" to "true",
         )
     }
 
@@ -146,6 +151,10 @@ class WholeWordsTest {
             assertTrue("$look: 15 sp or more", laid(it).layoutInput.style.fontSize.value >= 15f)
         }
         for (kind in listOf("Purchase", "Petty cash", "Store issue")) nodes(kind).forEach { whole(it, look) }
+        // A long project name (P27) wraps between its words and pushes nothing away.
+        nodes(PARTLY).also { assertEquals(things.size, it.size) }.forEach {
+            assertTrue("$look: 15 sp or more", whole(it, look).layoutInput.style.fontSize.value >= 15f)
+        }
     }
 
     @Test fun s1_anAmountInTheListIsNeverBroken() = amountsInTheList()
@@ -160,6 +169,7 @@ class WholeWordsTest {
         val said = whole(nodes("Amount: $amount").single(), look)
         assertTrue("$look: 18 sp or more", said.layoutInput.style.fontSize.value >= 18f)
         if (look.text == 1.0f) assertEquals("$look: on one line", 1, said.lineCount)
+        assertTrue("$look: the project, 15 sp or more", whole(nodes(PARTLY).single(), look).layoutInput.style.fontSize.value >= 15f)
     }
 
     @Test fun s2_theAmountOnThePageIsNeverBroken() = amountsOnThePage()

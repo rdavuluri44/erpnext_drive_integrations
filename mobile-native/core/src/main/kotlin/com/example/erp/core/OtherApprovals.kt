@@ -9,7 +9,8 @@ import java.time.LocalDateTime
  * `approval` (one item, read live) and `approval_decide` (one workflow action, on the version and state the person
  * saw, once per request ID). ERPNext's workflow decides who may act; the buttons are exactly the item's `actions`.
  * Nothing here is kept on the phone. R12 (MD, 13 Dec: everything in the app): any workflow document the server lists
- * opens and is decided here; only a kind code this app does not know is not decided, never a guess.
+ * opens and is decided here; only a kind code this app does not know, or a document without a kind that waits for
+ * another reason than an approval (P3c), is not decided, never a guess.
  *
  * Path table (one test per row in OtherApprovalsTest; the screen's side in ServerApprovalsTest):
  *
@@ -19,6 +20,7 @@ import java.time.LocalDateTime
  * | P2  | `more` true with `next`                                      | the next page with `after` = `next`, until `more` is false (at most [MOST_PAGES]) |
  * | P3  | a `waiting` row about payment, purchase, leave, petty cash, store | opens on the phone: `approval` read live ([opensHere])         |
  * | P3b | R12: a `waiting` row with no `about` (any other workflow document: Journal Entry, Sales Order, ...) that is none of the app's own kinds ([generic]) | opens on the phone the same way; the server's `approval` decides whether it is one (`own_screen` otherwise) |
+ * | P3c | a `waiting` row with no `about` whose `reason` is neither `approval` nor empty (a newer server's new kind of record) | never opened as an approval: listed, and [Approvals.notHere] says it cannot be decided here yet |
  * | P4  | `about` a code this app does not know (in `approval`'s answer) | [NOT_KNOWN], never a guess (the last guard: a newer server's kind) |
  * | P5  | `amount` decimal text with `currency`                        | through Money.shown: ₹1,50,000.00; another currency by its code with its own decimals; never rounded (R14) |
  * | P6b | `amount` with `currency` null on a money document             | "Currency not sent", never rupees; the last guard: no decision ([CURRENCY_MISSING]) |
@@ -48,6 +50,11 @@ import java.time.LocalDateTime
  * | P26 | P173, R11: the web decides nothing (web sessions are `phone_only`) | no sentence sends anyone to the web; the whole document (`ApprovalDocument`) opens in the app |
  * | P21 | `approval` refused                                           | `not_allowed`/404: may be decided already; `own_screen`/`no_workflow`: nothing to decide here (the whole document opens in the app); signed out: sign in again; unreadable: Try again |
  * | P22 | `others`                                                     | "Also waiting for: <names>" (names only, never a user ID)          |
+ * | P27 | `project_count` 1 with `project_label`; 2 or more with `project_labels` | the project's name (on the page "Project: <name>"); "Multiple projects (N)", never only the first, and on the page each name the person may see |
+ * | P28 | `project_count` 0                                            | "Not tied to a project": only this count says so. No count (an older server, a type with no place for a project, a field the person may not read) or 1 without a name (a project the person may not see): nothing |
+ * | P29 | `site_label`, `department`, `cost_center`, `party_label`     | each by its name, on the page; the row has the project, the department and the party (not when the title says the same) |
+ * | P29b| `project_partial`, `cost_center_partial` true with one name    | " (some lines)" after the name; never beside several, none or a hidden one |
+ * | P30 | one of these damaged                                         | as if it was not sent; the item still opens. They are drawn only: never sent back, signed or kept |
  */
 data class Actor(val user: String?, val name: String?) {
     /** The name to show; never the user ID (a mail address), so null when the server gave no other name. */
@@ -77,6 +84,20 @@ data class OtherItem(
     val mark: String?,
     /** b132 (review): the server's `intents`, action -> [OtherApprovals.POSITIVE] / [OtherApprovals.NEGATIVE]; empty when it sends none. */
     val intents: Map<String, String> = emptyMap(),
+    /** P27: the name of the one project it is for. */
+    val projectLabel: String? = null,
+    /** P27, P28: how many different projects it names; null: the server did not say. */
+    val projectCount: Int? = null,
+    /** P27: of several projects, the names this person may see. */
+    val projectLabels: List<String> = emptyList(),
+    /** P29b: the one project, or the cost centre, is not for every line. */
+    val projectPartial: Boolean = false,
+    val costCenterPartial: Boolean = false,
+    val siteLabel: String? = null,
+    val department: String? = null,
+    val costCenter: String? = null,
+    /** P29: the supplier, customer or employee. */
+    val partyLabel: String? = null,
 )
 
 /** P24, P25: the one way on after a refusal: My attendance to check in, or signing out. */
@@ -121,6 +142,21 @@ object OtherApprovals {
             val intent = (v as? String)?.takeUnless { it.any(Char::isISOControl) }
             if (k is String && k in actions && intent != null) k to intent else null
         }.toMap()
+
+    /** P30: a name of what the document is for; anything but a text that can be seen: not sent. */
+    private fun label(raw: Any?): String? = (raw as? String)?.trim()?.takeIf { Inbox.short(it).isNotBlank() }
+
+    /** P28, P30: a count, as a number (in the list) or as its text (one item); anything else: not sent. */
+    private fun count(raw: Any?): Int? = raw?.toString()?.trim()?.toIntOrNull()?.takeIf { it >= 0 }
+
+    /** P29b, P30: true, as a boolean (in the list) or as its text (one item); anything else: not sent. */
+    private fun flag(raw: Any?): Boolean = raw?.toString() == "true"
+
+    /** P29b: after a name that is not for the whole document; the name is shortened before it, never this. */
+    private const val SOME_LINES = " (some lines)"
+
+    /** P28. */
+    const val NO_PROJECT = "Not tied to a project"
 
     private const val API = "erpnext_drive_integrations.notifications.api."
     const val LIST = API + "approvals"
@@ -222,6 +258,10 @@ object OtherApprovals {
             map.text("amount")?.let(Money::parse), map.text("currency")?.let(Inbox::short)?.trim()?.ifEmpty { null }, map["money"]?.let { map.yes("money") },
             actions, map.yes("own"), others, map.text("mark")?.also { if (!MARK.matches(it)) throw Damaged() },
             intents = intents(map["intents"], actions),
+            projectLabel = label(map["project_label"]), projectCount = count(map["project_count"]),
+            projectLabels = (map["project_labels"] as? List<*>).orEmpty().mapNotNull(::label),
+            projectPartial = flag(map["project_partial"]), costCenterPartial = flag(map["cost_center_partial"]),
+            siteLabel = label(map["site_label"]), department = label(map["department"]), costCenter = label(map["cost_center"]), partyLabel = label(map["party_label"]),
         )
     }
 
@@ -249,9 +289,10 @@ object OtherApprovals {
     /**
      * P3b (R12): a row without an `about` code that is none of the app's own kinds (attendance and its exceptions, a
      * sign-up, a team request, an incident, a number check, a zone, an entry returned before 1 December): a workflow
-     * document of ERPNext or Frappe HR, decided through the same generic calls.
+     * document of ERPNext or Frappe HR, decided through the same generic calls. P3c: only when it waits as an approval
+     * (reason `approval`, or none on an old record); any other reason is a kind of record this app does not know yet.
      */
-    fun generic(item: WaitingItem): Boolean = item.about == null && item.aboutCode == null && item.reason != Approvals.RETURNED && Approvals.lead(item.doctype) == null &&
+    fun generic(item: WaitingItem): Boolean = item.about == null && item.aboutCode == null && (item.reason == "approval" || item.reason.isEmpty()) && Approvals.lead(item.doctype) == null &&
         !SignupChecks.isSignup(item) && !TeamDecisions.isTeam(item)
 
     /** P3, P3b: a `waiting` row this app opens as one of these approvals. */
@@ -284,6 +325,27 @@ object OtherApprovals {
     fun rowLine(item: OtherItem, now: LocalDateTime): String = listOfNotNull(
         amountLine(item), Inbox.short(item.title), item.sentBy?.shown?.let { "From $it" }, item.since?.let { "waiting ${Format.waiting(it, now)}" },
     ).joinToString(" · ")
+
+    /** P27, P28: the project it is for, or how many; null when there is nothing to say. By the count, never by a name's words. */
+    fun projectLine(item: OtherItem): String? = when (val n = item.projectCount) {
+        null -> null
+        0 -> NO_PROJECT
+        1 -> item.projectLabel?.let { Inbox.short(it) + if (item.projectPartial) SOME_LINES else "" }
+        else -> "Multiple projects ($n)"
+    }
+
+    /** P29: the row's line: the project, the department and the party, only what came; the party not when it is the title. */
+    fun contextLine(item: OtherItem): String? = listOfNotNull(
+        projectLine(item), item.department?.let(Inbox::short), item.partyLabel?.takeIf { it != item.title.trim() }?.let(Inbox::short),
+    ).takeIf { it.isNotEmpty() }?.joinToString(" · ")
+
+    /** P27, P29: the lines of the page's card: each of several projects, the department, the cost centre, the party. */
+    fun contextLines(item: OtherItem): List<String> =
+        (if ((item.projectCount ?: 0) > 1) item.projectLabels else emptyList()).map { "Project: ${Inbox.short(it)}" } +
+            listOfNotNull(
+                item.department?.let { "Department: ${Inbox.short(it)}" }, item.costCenter?.let { "Cost centre: ${Inbox.short(it)}" + if (item.costCenterPartial) SOME_LINES else "" },
+                item.partyLabel?.let { "Party: ${Inbox.short(it)}" },
+            )
 
     /** P22. */
     fun othersLine(item: OtherItem): String? = item.others.mapNotNull { it.shown }.takeIf { it.isNotEmpty() }?.let { "Also waiting for: " + it.joinToString(", ") }

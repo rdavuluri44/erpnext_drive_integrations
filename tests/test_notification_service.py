@@ -224,14 +224,17 @@ def decide(site, users, name='PO-1', state='Pending', **more):
 
 class Decisions(unittest.TestCase):
     def test_a_decision_rings_the_phone_once_and_carries_no_content(self):
-        site = Site(phones={'pm@x'})
+        # w1j: the app shows an order's project and party on its own page; the alert never learns them
+        site = Site(phones={'pm@x'}, documents={'Purchase Order': {'PO-1': {
+            'workflow_state': 'Pending', 'project': 'PRJ-1', 'department': 'Stores', 'cost_center': 'Plant',
+            'supplier': 'SUP-1', 'supplier_name': 'Cement Co'}}})
         service.notify(['pm@x'], rules.DECIDE, 'Purchase Order', 'PO-1', reason='approval', state='Pending')
         self.assertEqual(site.pushes, [], 'nothing leaves before the save is committed')
         site.commit()
         self.assertEqual(site.pushes, [(['pm@x'], 'approval', 'purchase',
                                         {'pm@x': mark('pm@x', 'Purchase Order', 'PO-1')},
                                         {'needs': 'decide', 'sound': 'ring'})])
-        for word in ('Purchase Order', 'PO-1', 'Pending'):
+        for word in ('Purchase Order', 'PO-1', 'Pending', 'project', 'PRJ-1', 'Stores', 'Plant', 'SUP-1', 'Cement Co'):
             self.assertNotIn(word, json.dumps(site.pushes), 'the sort of thing and a mark, never the document')
         self.assertEqual(site.mails, [])
         record = site.record('pm@x')[0]

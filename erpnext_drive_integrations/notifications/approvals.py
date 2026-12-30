@@ -317,14 +317,16 @@ def _waiting(doctype, name):
     """Who this thing waits for now: the open records of the notification service."""
     return frappe.get_all(service.RECORD, filters={'kind': rules.DECIDE, 'reference_doctype': doctype,
                                                     'reference_name': name, 'open_key': ['is', 'set']},
-                          fields=['user', 'waiting_since'])
+                          fields=['user', 'waiting_since', 'deadline'])
 
 
-def view(doc, user):
-    """What the app's screen shows for one approval, as the person may see it now."""
+def view(doc, user, seen=None):
+    """What the app's screen shows for one approval, as the person may see it now. `seen`: the names already looked up
+    for this answer (`_label`)."""
     actions = _actions(doc, user)
     waiting = _waiting(doc.doctype, doc.name)
     mine = [row.get('waiting_since') for row in waiting if row.get('user') == user]
+    due = [row.get('deadline') for row in waiting if row.get('user') == user and row.get('deadline')]
     amount, currency, money = _amount(doc)
     return {
         'doctype': doc.doctype, 'name': doc.name, 'about': rules.about(doc.doctype), 'title': _title(doc),
@@ -332,7 +334,8 @@ def view(doc, user):
         'since': rules.stamp(min(mine)) if mine else None, 'amount': amount, 'currency': currency, 'money': money,
         'actions': actions, 'own': _own(doc, user), 'path': rules.desk_path(doc.doctype, doc.name),
         # Who else may decide it: only for a person who may decide it themselves (P118, point 3).
-        'others': [_person(row.get('user')) for row in waiting if actions and row.get('user') != user]}
+        'others': [_person(row.get('user')) for row in waiting if actions and row.get('user') != user],
+        **_context(doc, user, due, {} if seen is None else seen)}
 
 
 def decided_doctypes():
@@ -362,7 +365,7 @@ def listing(after=None):
                           order_by='waiting_since asc, name asc', limit=rules.LIST_SCAN + 1)
     if start:
         rows = [row for row in rows if (rules.stamp(row.get('waiting_since')), row.get('name') or '') > start]
-    items, more, last = [], len(rows) > rules.LIST_SCAN, None
+    items, more, last, seen = [], len(rows) > rules.LIST_SCAN, None, {}
     for row in rows[:rules.LIST_SCAN]:
         doctype, name = row.get('reference_doctype'), row.get('reference_name')
         if len(items) == rules.APPROVALS_LIMIT:
@@ -373,7 +376,7 @@ def listing(after=None):
             if _why_not(doctype, name, user):
                 frappe.clear_messages()
                 continue  # a document the person may no longer open is left out
-            item = view(frappe.get_doc(doctype, name), user)
+            item = view(frappe.get_doc(doctype, name), user, seen)
         except Exception:  # noqa: BLE001 - one bad item never breaks the person's list
             frappe.clear_messages()
             frappe.log_error(f'Approval list: {doctype} {name} could not be shown', 'Approvals in the app')
@@ -737,6 +740,152 @@ def _department(user):
 def _project_fields(doctype):
     return [field.get('fieldname') for field in frappe.get_meta(doctype).fields
             if field.get('fieldtype') == 'Link' and field.get('options') == 'Project']
+
+
+def _linked(doc, kind, only=None):
+    """The different records of one type the document links to, as (its header's, its lines', partly, its tax rows'), in
+    their order; `()` when the document type has no such field at all; None when the person may not read one of them
+    (Frappe's perm levels, as `_line_values`). Neither of the two is "none". `only`: just the links with this field name
+    (an invoice's write-off cost centre is not what it is for).
+
+    `partly`: a line leaves it blank, or only a tax row names it, so one name does not stand for the whole document. A
+    tax row left blank (`rules.CHARGE_ROWS`) does not count: it is a charge on the lines, not one of them."""
+    def links(meta):
+        return [field for field in meta.fields if field.get('fieldtype') == 'Link' and field.get('options') == kind
+                and only in (None, field.get('fieldname'))]
+    check = getattr(doc, 'has_permlevel_access_to', None)
+    header, lines, taxes, place, blank = [], [], [], False, False
+    for field in links(doc.meta):
+        if not _may_read_field(doc, field.get('fieldname')):
+            return None
+        place = True
+        header.append(doc.get(field.get('fieldname')))
+    for table in doc.meta.get_table_fields():
+        columns = links(frappe.get_meta(table.get('options')))
+        if columns and not (_may_read_field(doc, table.get('fieldname'))
+                            and all(check(column.get('fieldname'), df=column) for column in columns)):
+            return None
+        if columns:
+            place = True
+            for row in doc.get(table.get('fieldname')) or ():
+                found = [name for column in columns if (name := row.get(column.get('fieldname')))]
+                if str(table.get('options')).endswith(rules.CHARGE_ROWS):
+                    taxes += found
+                else:
+                    lines += found
+                    blank = blank or not found
+    header = list(dict.fromkeys(filter(None, header)))
+    return (header, list(dict.fromkeys(lines)), blank or not (header or lines), taxes) if place else ()
+
+
+def _single(linked):
+    """The one record the header and the lines of a `_linked` answer agree on, those that are blank aside; None when they
+    name several: the header's is never shown over lines that say otherwise. A tax row's name does not count."""
+    found = {*linked[0], *linked[1]} if linked else ()
+    return next(iter(found)) if len(found) == 1 else None
+
+
+def _party(doc):
+    """(type, ID) of who the document is with: the first filled `rules.PARTY_FIELDS` of its header, else the one its
+    lines' `party` agree on (Journal Entry); (None, None) when there is none, several, or one the person may not read."""
+    nobody = None, None
+    check = getattr(doc, 'has_permlevel_access_to', None)
+    for name in rules.PARTY_FIELDS:
+        field = doc.meta.get_field(name)
+        kind = field and field.get('fieldtype')
+        if kind not in ('Link', 'Dynamic Link') or not doc.get(name):
+            continue
+        if not _may_read_field(doc, name) or kind == 'Dynamic Link' and not _may_read_field(doc, field.get('options')):
+            return nobody
+        return (field.get('options') if kind == 'Link' else doc.get(field.get('options'))), doc.get(name)
+    found = set()
+    for table in doc.meta.get_table_fields():
+        columns = {field.get('fieldname'): field for field in frappe.get_meta(table.get('options')).fields}
+        party = columns.get('party')
+        if not party or party.get('fieldtype') != 'Dynamic Link':
+            continue
+        kind = party.get('options')
+        if not (_may_read_field(doc, table.get('fieldname')) and check('party', df=party)
+                and kind in columns and check(kind, df=columns[kind])):
+            return nobody
+        found |= {(row.get(kind), row.get('party')) for row in doc.get(table.get('fieldname')) or () if row.get('party')}
+    return found.pop() if len(found) == 1 else nobody
+
+
+def _label(doctype, name, user, seen):
+    """(whether this person may see the record, its readable name or None). Never its ID, a mail address, or the name
+    of a type that is not in `rules.NAME_FIELDS`; nor a name an admin put on a higher field level. `seen` keeps what was
+    answered, so a list asks once for each record; a record that is gone is remembered as one not seen, without a fault.
+
+    The right asked for is `select` for a project, department and cost centre, and `read` for a party and a site: ERPNext
+    gives the managers who approve these documents (accounts, purchase, stock) `select`, not `read`, on a project, and
+    `select` is the right ERPNext itself uses to show a project's name in a link field. A department and a cost centre show
+    their ID there, which ERPNext builds from the same name. User Permissions apply to both rights."""
+    if (doctype, name) not in seen:
+        field = rules.NAME_FIELDS.get(doctype)
+        right = 'select' if doctype in rules.SELECT_TO_NAME else 'read'
+        try:
+            may = bool(field and name and frappe.has_permission(doctype, right, name, user=user))
+        except frappe.DoesNotExistError:
+            frappe.clear_messages()
+            may = False
+        shown = may and frappe.get_meta(doctype).get_field(field)
+        text = ''
+        if shown and not shown.get('permlevel'):
+            text = str(frappe.db.get_value(doctype, name, field) or '').strip()
+        address = '@' in text and ' ' not in text
+        seen[(doctype, name)] = may, None if address else text or None
+    return seen[(doctype, name)]
+
+
+def _only_site(project, seen):
+    """The project's site when it has exactly one (a switched-off one counts too); several: None, never a guess.
+    Whether the person may open it is asked for by `_label`."""
+    if ('sites of', project) not in seen:
+        sites = frappe.get_all('Field Site', filters={'project': project}, pluck='name', limit=2)
+        seen[('sites of', project)] = sites[0] if len(sites) == 1 else None
+    return seen[('sites of', project)]
+
+
+def _context(doc, user, due, seen):
+    """What the document is for, by names this person may see: project, site, department, cost centre, party, and when
+    it is due. `project_count` 0: it has a place for a project, blank in its header and in every line; 1 without a label:
+    tied to one this person may not see; None: nothing to say (its type has no project field, the person may not read
+    one, a fault). `project_partial`, `cost_center_partial`: the one name is not for every line. A fault here is logged
+    with the document's type only and never takes the approval out of the list."""
+    answer = {'project': None, 'project_label': None, 'project_count': None, 'project_labels': [],
+              'project_partial': None, 'cost_center_partial': None, 'site': None, 'site_label': None,
+              'department': None, 'cost_center': None, 'party_label': None, 'due_at': None}
+    try:
+        return {**answer, **_what_it_is_for(doc, user, seen), 'due_at': rules.stamp(min(due)) if due else None}
+    except Exception:  # noqa: BLE001 - these names are extra: the approval itself is still shown
+        frappe.clear_messages()
+        frappe.log_error(f'Approval: what a {doc.doctype} is for could not be read', 'Approvals in the app')
+        return answer
+
+
+def _what_it_is_for(doc, user, seen):
+    linked = _linked(doc, 'Project')
+    projects = list(dict.fromkeys(linked[0] + linked[1] + linked[3])) if linked else None
+    only = projects[0] if projects and len(projects) == 1 else None
+    may, label = _label('Project', only, user, seen)
+    several = [_label('Project', name, user, seen)[1] for name in projects] if projects and not only else []
+    own_sites = _linked(doc, 'Field Site')
+    site = _only_site(only, seen) if only and own_sites is not None and not any(own_sites[:2]) else _single(own_sites)
+    may_site, site_label = _label('Field Site', site, user, seen)
+    centres = _linked(doc, 'Cost Center', 'cost_center')
+    centre = _label('Cost Center', _single(centres), user, seen)[1]
+    return {'project': only if may else None, 'project_label': label,
+            'project_count': None if projects is None else len(projects),
+            'project_labels': list(dict.fromkeys(filter(None, several)))[:rules.PROJECT_NAMES],
+            # Beside a name this person sees only; None where there is nothing to say, as `project_count`.
+            # The header's project covers its blank lines: ERPNext books them to it (`item.project or self.project`).
+            'project_partial': bool(label and linked[2] and not linked[0]) if linked else None,
+            'cost_center_partial': bool(centre and centres[2]) if centres else None,
+            'site': site if may_site else None, 'site_label': site_label,
+            'department': _label('Department', _single(_linked(doc, 'Department', 'department')), user, seen)[1],
+            'cost_center': centre,
+            'party_label': _label(*_party(doc), user, seen)[1]}
 
 
 def _projects(doc):

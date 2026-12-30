@@ -343,6 +343,15 @@ AMOUNTS = {'Payment Entry': ('paid_amount', 'paid_from_account_currency'),
 # it again; an admin's line naming another field stays as written. Disassemble keeps `total_amount` (ERPNext fills it).
 PURPOSE_AMOUNTS = {('Stock Entry', 'Manufacture'): 'total_incoming_value',
                    ('Stock Entry', 'Repack'): 'total_incoming_value'}
+# What an approval is for (project, department, cost centre, party, site): the field that holds each record's readable
+# name. A type that is not here is never named: its ID is not shown in a name's place.
+NAME_FIELDS = {'Project': 'project_name', 'Department': 'department_name', 'Cost Center': 'cost_center_name',
+               'Supplier': 'supplier_name', 'Customer': 'customer_name', 'Employee': 'employee_name',
+               'Field Site': 'site_name'}
+SELECT_TO_NAME = ('Project', 'Department', 'Cost Center')   # named with the right `select`; the others with `read`
+PARTY_FIELDS = ('party', 'party_name', 'supplier', 'customer', 'employee')   # who a document is with, first one filled
+CHARGE_ROWS = 'Taxes and Charges'   # ends the type name of ERPNext's tax tables: their rows are no lines of the document
+PROJECT_NAMES = 20      # names of several projects sent with one approval; `project_count` counts them all
 APPROVALS_LIMIT = 100   # items in one answer of `approvals`; `more` says when there are others
 AMOUNT_LINES = 100      # lines an admin may write in `approval_amounts`
 

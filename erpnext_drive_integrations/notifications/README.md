@@ -97,6 +97,9 @@ stays on this server, on its record, and is shown in the Inbox to the person it 
   `apply_workflow`, on the version (required) and state the person saw, under a row lock, once per request ID
   (required). Answer codes: `done`, `queued`, `decided`, `changed`, `busy`, `own_document`, `raised_by_you` (the HR
   person who made a leave for someone, Q11 on #383), `not_allowed`, `refused`, `request_id_mismatch`. `approvals` pages with `after` and answers `next`. Shapes in `custom_hr/API.md`.
+- Each item of `approvals` and `approval` also says what the document is for: project (or how many), site, department,
+  cost centre and party, by the names the person may see (`approvals._context`, `rules.NAME_FIELDS`), and `due_at`. Read
+  from the document as it is now, never kept in the waiting record and never in a phone alert.
 - P238 (13 December 2026): the amount and currency of **every money document type** (`rules.AMOUNTS`, extended by
   the admin's `approval_amounts`; `Type: -` for a type without money, default `rules.NOT_MONEY`; any other workflow type is money when it has
   a Currency field anywhere or pays, its amount only from one header field of `rules.AMOUNT_NAMES`: `rules.judged_amount`)

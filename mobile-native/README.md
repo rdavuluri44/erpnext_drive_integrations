@@ -966,7 +966,7 @@ tap leads to a finished screen. This folder currently holds the foundation every
 - **Other approvals of any kind** (R12): a workflow document without its own kind code (a Journal Entry, a Sales
   Order, a Task) opens on the same approval page as payments and purchases, through the same `approval` and
   `approval_decide` calls and the same signed decision; a document without a kind is money unless the server sends `money` false, so one without
-  its amount is "Amount hidden from you" and not decided (fail closed); such rows never promise a fingerprint in Cockpit's counts. Only a kind code this app does not know is not decided,
+  its amount is "Amount hidden from you" and not decided (fail closed); such rows never promise a fingerprint in Cockpit's counts. Only a kind code this app does not know, or a document without a kind that waits for another reason than an approval, is not decided,
   with words that never point to the web.
 - **Attendance exceptions** (`core` `Exceptions`, `app` `ExceptionsScreen.kt`; AD3, the owner's API.md "Attendance
   exceptions"): under More (group Work) for the admin, HR and a project manager (core `Access.exceptions`, R18), only
@@ -1252,9 +1252,15 @@ tap leads to a finished screen. This folder currently holds the foundation every
   with `request_status`, "Try again" only when the server never got it) and after a `busy` the phone could not keep (the page
   sends the same request again by itself while it is open), so the server does it once, and wiped at sign-out. A changed entry (417 `TimestampMismatchError`, read as
   `changed`) is read again. **Payments, purchases, leave, petty cash and the store** (the owner's P118; `core`
-  `OtherApprovals.kt` with its path table P1-P26, `app` `ServerApprovals.kt`): their rows carry the title, who sent
+  `OtherApprovals.kt` with its path table P1-P30, `app` `ServerApprovals.kt`): their rows carry the title, who sent
   it, how long it waited and the amount from `notifications.api.approvals` (every page of 100, `after`/`next`, at
-  most 10 pages; a damaged item makes the details unreadable, never a shorter list, and the rows still open); each
+  most 10 pages; a damaged item makes the details unreadable, never a shorter list, and the rows still open), and above
+  the title what the document is for: project, department and party, by the names the server sends (the party not when
+  it is the title). "Multiple projects (N)" for several, "Not tied to a project" only when the server counted none, and
+  nothing where it did not say (an older server, leave, a project the person may not see). A project or cost centre that
+  stands for some lines only has "(some lines)" after its name. The page has the project and
+  the site under the title, and in its card the names of several projects, the department, the cost centre and the
+  party. These names are drawn only: never kept, signed or sent back. Each
   opens on the phone read live (`approval`): title, amount through `Money.shown` (₹1,50,000.00; every decimal the
   server sent, never rounded; another currency by its code with its own decimals; a money amount whose currency the server left out says
   "Currency not sent", never rupees, and is not decided; a money document, by the server's
@@ -1278,7 +1284,7 @@ tap leads to a finished screen. This folder currently holds the foundation every
   `no_check_in` (with "Check in"), `away_today` and `key_suspended` (with "Sign out", after the one question), the request-ID codes; a lost
   or damaged answer keeps the ID; a damaged one is checked by itself, and Try again first asks `request_status` (a done
   first answer stands, otherwise the same call again). A document of any other kind (no kind code) opens on the same page (R12); only a kind code the
-  app does not know is not decided, and nothing opens on the web (MD, 13 Dec 2026). A server that
+  app does not know, or such a document waiting for another reason than an approval, is not decided, and nothing opens on the web (MD, 13 Dec 2026). A server that
   asks a reason for a rejection (`reason_needed`, `review` or `hr_confirm`) gets it typed in the app (N26, 5 Dec): "The
   server asks for a reason. Write it below, then reject again.", a reason of at least five visible characters, sent in
   `remarks` and named in the fingerprint question; never the web. `review` and `hr_confirm` are guarded like every
