@@ -78,6 +78,7 @@ import time
 
 sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
 sys.dont_write_bytecode = True
+import tclock  # noqa: E402  the session lock's state (thinclient-lock)
 import tcpersonal  # noqa: E402
 import tcpower  # noqa: E402  P258: what writes an update (never restart under it)
 import tcproof  # noqa: E402  P394: the session proof (CONTRACT.md section 14)
@@ -694,6 +695,12 @@ class Ctl:
         self.system.restart_kiosk()
         return {'restarted': True}
 
+    lock_state = tclock.STATE
+
+    def screen_locked(self):
+        """Whether the session lock is on (thinclient-lock's state file)."""
+        return tclock.locked_pid(self.lock_state) is not None
+
     def wipe(self, reason, restart=True):
         """Everything of the personal session goes: its browser, its name filter, every process of its user, its
         folder in memory. The session's end goes to the log with the reason; then the start screen comes back."""
@@ -910,6 +917,8 @@ class Ctl:
             with self.lock:
                 if not self.personal:
                     return {'ended': False}
+                if self.screen_locked():        # the bar is hidden while locked; a click that still came is refused
+                    raise CtlError('locked', 'the screen is locked', 409)
                 self.wipe('sign-out')
             return {'ended': True}
         if verb == 'update':                # P258: the notice's state (the kiosk's extension asks)

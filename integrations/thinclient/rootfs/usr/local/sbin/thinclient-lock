@@ -11,11 +11,16 @@ unlocking by the passkey again"; screens agreed 22 December 2026, Table 6).
   the log as "idle" and the kiosk starts again on the sign-in page (the Web window was saved and wiped by
   thinclient-web-ctl before, as today). Screen off (power.screen_off_minutes) and power off stay as they are.
 - Locking: sway switches to an empty workspace of its own and to a binding mode without any key binding, so nothing of
-  the Desk or the Web window is on the screen from that moment and no key does anything but type into the lock. Then
-  the lock window opens there: a second Chromium as the kiosk user, with its own empty profile in memory, made full
-  screen over every monitor (sway's "fullscreen enable global") with the keyboard. While locked, every other service's
-  sway commands leave out focus, full screen and workspace switches (tcwindow reads /run/thinclient/locked), and this
-  service puts the lock back in front at once if anything else gets it.
+  the Desk or the Web window is on the screen from that moment and no key does anything but type into the lock. The
+  lock covers every monitor: each monitor gets an empty workspace of the lock's own (lock_sway), the Personal bar is
+  hidden, and the lock's workspace takes the Desk's monitor. Then the lock window opens there: a second Chromium
+  as the kiosk user, with its own empty profile in memory, full screen on that monitor with the keyboard. While locked,
+  every other service's sway commands leave out focus, full screen and workspace switches (tcwindow reads
+  /run/thinclient/locked), and this service puts the lock back in front at once if anything else gets it. Its own
+  thread, apart from everything that waits for the network, reads what each monitor shows at each of sway's output
+  and workspace events and four times a second, and covers again one that shows anything else (a monitor that came
+  back); one still not covered after a few seconds is switched off in sway until the unlock. "End Personal" is refused while
+  locked (thinclient-profile-ctl).
 - The lock page (pages/lock.html) shows the organization's logo, "Locked. <first name> is signed in." and "Unlock".
   Unlock opens the sign-in service's passkey page in the lock window, as at sign-in; when it is passed the page goes on
   to the sign-in service's "who am I", and this service asks the sign-in service itself, with that session, who it is:
@@ -81,10 +86,105 @@ BASE = os.environ.get('THINCLIENT_LOCK_BASE', '/run/thinclient-lock')
 DESK_URL = os.environ.get('THINCLIENT_DESK_URL_FILE', '/etc/thinclient/desk-url')
 FLAGS = os.environ.get('THINCLIENT_BROWSER_FLAGS', '/etc/thinclient/browser-flags')
 KIOSK_UNIT = 'thinclient-kiosk.service'
+CHOOM = '/usr/bin/choom'    # util-linux
 KIOSK_USER = 'kiosk'
-WINDOW_WAIT = 30        # seconds for the lock window to appear before the session ends
+WINDOW_WAIT = 90        # seconds for the lock window to appear before the session ends (the screens stay covered
+# meanwhile; 30 until 30 December 2026: a slow PC took 19 of them)
 WINDOW_GONE = 3         # seconds the lock window may be missing (after it was there) before the session ends
 LOOK_SECONDS = 10       # while the sign-in service is not found, how often it is looked for again
+# Locking, in one sway command (the idle lock, Win+L and the session's idle end): the lock's binding mode; Personal's
+# monitor to an empty workspace of the lock's own; then the Desk's monitor to the lock's workspace, where the lock
+# window opens. A workspace that does not exist is made on the focused monitor and goes again once it is left empty.
+# The Personal bar is hidden with it (its "End Personal" must not be reached on any monitor while locked). Used when
+# sway's monitors cannot be read; lock_sway builds it per monitor.
+LOCK_SWAY = (f'mode {tclock.MODE}; bar {tcwindow.PERSONAL} mode invisible; workspace {tcwindow.PERSONAL}; '
+             f'workspace {tclock.WORKSPACE}-2; workspace {tcwindow.DESK}; workspace {tclock.WORKSPACE}')
+UNCOVERED_SECONDS = 5   # a monitor that still shows something else this long while locked is switched off (in sway)
+UNLOCK_RETRY_SECONDS = 10   # sway refusing the unlock this long: the session ends (the sign-in page comes)
+COVER_SECONDS = 0.25    # the cover's own reading of the monitors, besides sway's output and workspace events
+COVER_STALE_SECONDS = 30    # no finished cover round this long while locked: the session ends (the cover is stuck)
+RESTART_SECONDS = 45    # the lock page not there yet: its browser is started once more (within WINDOW_WAIT)
+KIOSK_STOP_SECONDS = 120   # at the session's end: the longest wait for the kiosk (and its sway) to stop
+EVENTS_MAX = 50         # sway events read at once by the cover before it looks at the monitors
+
+
+def lock_own(workspace):
+    """Whether a workspace is one of the lock's own (its window's, or an empty one covering a monitor)."""
+    return workspace == tclock.WORKSPACE or str(workspace or '').startswith(tclock.WORKSPACE + '-')
+
+
+def _quoted(name):
+    return '"' + str(name).replace('"', '').replace('\\', '') + '"'
+
+
+def _active(outputs):
+    return [o for o in outputs or [] if isinstance(o, dict) and o.get('active') and o.get('name')]
+
+
+def _cover_name(name, workspaces):
+    """The lock's empty workspace for monitor `name`: named after it, with a number added when one of that name is on
+    another monitor (switching to it would show it there and leave this monitor as it was)."""
+    elsewhere = {w.get('name') for w in workspaces or [] if isinstance(w, dict) and w.get('output') != name}
+    base = f'{tclock.WORKSPACE}-{name}'
+    pick, n = base, 1
+    while pick in elsewhere:
+        n += 1
+        pick = f'{base}-{n}'
+    return pick
+
+
+def lock_sway(outputs, workspaces):
+    """The lock in one sway command, from sway's monitors: every monitor but the Desk's to an empty workspace of the
+    lock's own named after it, then the Desk's monitor (where the Desk's workspace is, also behind Personal; else the
+    focused one) to the lock's workspace, where the lock window opens. No step shows the Desk or Personal. LOCK_SWAY
+    when the monitors are not known."""
+    active = _active(outputs)
+    if not active:
+        return LOCK_SWAY
+    names = [o['name'] for o in active]
+    desk = next((w.get('output') for w in workspaces or [] if isinstance(w, dict) and w.get('name') == tcwindow.DESK),
+                None)
+    if desk not in names:
+        desk = next((o['name'] for o in active if o.get('focused')), names[0])
+    parts = [f'mode {tclock.MODE}', f'bar {tcwindow.PERSONAL} mode invisible']
+    for name in names:
+        if name != desk:
+            parts += [f'focus output {_quoted(name)}', f'workspace {_quoted(_cover_name(name, workspaces))}']
+    parts += [f'focus output {_quoted(desk)}', f'workspace {tclock.WORKSPACE}']
+    return '; '.join(parts)
+
+
+def cover_sway(outputs, workspaces=()):
+    """While locked: the monitors that show something other than the lock's own workspaces (one that came back, sway
+    having put its workspaces back on it; one the lock command did not reach), and the command that covers them
+    again. ([], '') when every monitor is covered."""
+    left = [o['name'] for o in _active(outputs) if not lock_own(o.get('current_workspace'))]
+    window_on = next((w.get('output') for w in workspaces or [] if isinstance(w, dict) and
+                      w.get('name') == tclock.WORKSPACE), None)
+    parts = []
+    for name in left:               # the lock window's own workspace where it is on that monitor, else an empty one
+        cover = tclock.WORKSPACE if window_on == name else _cover_name(name, workspaces)
+        parts += [f'focus output {_quoted(name)}', f'workspace {_quoted(cover)}']
+    focused = next((o.get('current_workspace') for o in _active(outputs) if o.get('focused')), None)
+    if window_on and (parts or (focused and focused != tclock.WORKSPACE)):
+        # the keyboard back to the lock window (its workspace): after a cover, and after a click on another covered
+        # monitor, also while a round waits
+        parts.append(f'workspace {_quoted(tclock.WORKSPACE)}')
+    return left, '; '.join(parts)
+
+
+def unlock_sway(profile, powered_off=()):
+    """The sway command of the unlock: every monitor back to what it showed. Monitors the lock switched off on again;
+    the Desk's monitor to the Desk first, then, for Personal, Personal's monitor to Personal (on one monitor: Personal
+    in front of the Desk, as before) and its bar back. The lock's empty workspaces go once they are left; one on a
+    monitor that showed only an empty workspace stays (empty)."""
+    parts = ['mode default'] + [f'output {_quoted(name)} power on' for name in powered_off]
+    parts.append(f'workspace {tcwindow.DESK}')
+    if profile == 'personal':
+        parts += [f'workspace {tcwindow.PERSONAL}', f'bar {tcwindow.PERSONAL} mode dock']
+    return '; '.join(parts)
+
+
 ENDING_SECONDS = 15     # after the session's end, how long the lock state is kept while the kiosk starts again
 NAMES_MAX = 16
 
@@ -96,6 +196,7 @@ class System:
         self.kiosk = pwd.getpwnam(KIOSK_USER)
         self.profile = tcweb.Client(PROFILE_SOCK)
         self.sway_ = tcwindow.Sway()
+        self.events = None          # the cover's subscription to sway's events
 
     def presence(self):
         try:
@@ -114,12 +215,21 @@ class System:
         cur = answer['current']
         return cur if isinstance(cur, dict) and isinstance(cur.get('user'), str) and cur['user'] else None
 
-    def end_session(self, reason):
+    def end_session(self, reason, before_restart=None):
         try:
             self.profile.call('end', {'reason': reason})
         except CtlError:
             pass
-        subprocess.run(['systemctl', 'restart', '--no-block', KIOSK_UNIT], capture_output=True)
+        # The kiosk stopped first and waited for, with the cover still on: until its sway has ended, a monitor that comes
+        # back could show the Desk or Personal. Then the cover off, then the kiosk again. If this service ends in
+        # between, its state file is still there: it ends the session again when it starts.
+        try:
+            subprocess.run(['systemctl', 'stop', KIOSK_UNIT], capture_output=True, timeout=KIOSK_STOP_SECONDS)
+        except subprocess.TimeoutExpired:
+            pass
+        if before_restart:
+            before_restart()
+        subprocess.run(['systemctl', 'start', '--no-block', KIOSK_UNIT], capture_output=True)
 
     def sway(self, command):
         """A sway command of the lock's own (never filtered). False when sway refused it or is not there."""
@@ -135,6 +245,43 @@ class System:
 
     def views(self):
         return self.sway_.views()
+
+    def wait_change(self, seconds):
+        """For the cover's thread: wait up to `seconds` for one of sway's output or workspace events (its own
+        connection, subscribed once). True when one came."""
+        try:
+            if self.events is None:
+                ipc = tcwindow.SwayIPC(tcwindow.SWAYSOCK)
+                if not ipc.request(tcwindow.SUBSCRIBE, json.dumps(['output', 'workspace'])).get('success'):
+                    ipc.close()
+                    raise tcwindow.IpcError('sway did not subscribe')
+                self.events = ipc
+            if self.events.wait(seconds):
+                self.events.receive()
+                for _ in range(EVENTS_MAX):
+                    if not self.events.wait(0):
+                        break
+                    self.events.receive()
+                return True
+            return False
+        except tcwindow.IpcError:
+            if self.events is not None:
+                self.events.close()
+            self.events = None
+            time.sleep(seconds)
+            return False
+
+    def outputs(self):
+        try:
+            return self.sway_._query(tcwindow.GET_OUTPUTS)
+        except tcwindow.IpcError:
+            return []
+
+    def workspaces(self):
+        try:
+            return self.sway_._query(tcwindow.GET_WORKSPACES)
+        except tcwindow.IpcError:
+            return []
 
     def desk_url(self):
         try:
@@ -167,6 +314,8 @@ class System:
             words = ['--kiosk', '--ozone-platform=wayland']
         command = ['/usr/bin/chromium', *lock_flags(words), f'--user-data-dir={home}/profile', '--remote-debugging-pipe',
                    f'--class={tclock.APP_ID}', '--no-first-run', '--disable-extensions', url]
+        if os.path.exists(CHOOM):           # the service's low out-of-memory score is not handed on to its browser
+            command = [CHOOM, '-n', '0', '--', *command]
         to_chrome, from_us = os.pipe()        # we write, Chromium reads on fd 3
         from_chrome, to_us = os.pipe()        # Chromium writes on fd 4, we read
 
@@ -216,6 +365,9 @@ class Locker:
     def __init__(self, system, clock=time.monotonic, settings=tclock.settings, state=tclock.STATE):
         self.system, self.clock, self.settings, self.state = system, clock, settings, state
         self.lock = threading.RLock()
+        # The cover (every monitor kept on the lock's own workspaces) has a thread and a lock of its own, so a round
+        # that waits for the network (presence, current, the sign-in service) never holds it up.
+        self.cover_lock = threading.Lock()
         self.names = {}             # user (lower case) -> the full name the Desk shows
         self.found = {}             # the Desk's address -> the sign-in service's passkey page (found once)
         self.accounts = {}          # session id -> the sign-in account's number, noted at the session's first unlock
@@ -230,6 +382,17 @@ class Locker:
         self.away_since = None      # when the page left the lock page for the sign-in service
         self.started = self.seen = self.missing = self.looked = None
         self.ending = None          # when the session's end was asked for (the kiosk then starts again)
+        self.unlocking = None       # when the unlock was first sent and sway refused it (tried again each round)
+        self.unlock_cmd = ''
+        with self.cover_lock:
+            self.covering = False       # the cover is on (from the lock until the unlock or the session's end)
+            self.uncovered = {}         # monitor -> since when it shows something else while locked
+            self.logged = set()         # monitors whose being uncovered is in the log (once each time)
+            self.powered_off = set()    # monitors switched off (in sway) for that; on again at the unlock
+            self.tried = {}             # monitor -> when the cover last sent its command for it
+            self.cover_done = None      # when the cover last finished a round (while on)
+        self.url = ''               # the lock page's address (for the lock browser's one restart)
+        self.restarted = False
 
     # ---------- requests ----------
 
@@ -277,11 +440,12 @@ class Locker:
             self.name = tclock.first_name(self.names.get(self.user.lower(), ''), self.user)
             tclock.write_state(0, self.state)
             # The Desk out of sight and every key binding off at once, before the lock window is there.
-            self.system.sway(f'mode {tclock.MODE}; workspace {tclock.WORKSPACE}')
+            self._lock_monitors()
+            self._cover_start()
             self._find_signin()
             try:
-                self.proc, self.cdp = self.system.start_browser(
-                    tclock.page_url('locked', self.name, self.signin, tclock.phone_digits(s)))
+                self.url = tclock.page_url('locked', self.name, self.signin, tclock.phone_digits(s))
+                self.proc, self.cdp = self.system.start_browser(self.url)
             except OSError as exc:
                 tclock.log(f'lock: the lock window could not start ({type(exc).__name__}); the session ends')
                 self._end('the lock window could not start')
@@ -292,31 +456,120 @@ class Locker:
             tclock.log(f'lock: locked ({why})' + ('' if self.signin else '; the sign-in service was not found yet'))
             return True
 
+    def _lock_monitors(self):
+        command = lock_sway(self.system.outputs(), self.system.workspaces())
+        if not self.system.sway(command):
+            tclock.log('lock: sway did not take all of the lock command; covered again each round')
+
+    def cover_round(self):
+        """The cover's thread, after each of sway's output or workspace events and every COVER_SECONDS: while locked,
+        each monitor shows one of the lock's own workspaces, or is covered again; one still uncovered after
+        UNCOVERED_SECONDS is switched off in sway (by what sway says of its power, so a monitor lit again by input is
+        switched off again), and on again at the unlock. One it could not cover is tried again only every
+        COVER_SECONDS (its own command's events wake the next round at once) and not while it is dark. Under its own
+        lock only."""
+        with self.cover_lock:
+            if not self.covering:
+                return
+            outputs = self.system.outputs()
+            if not outputs:
+                self.cover_done = self.clock()
+                return
+            workspaces = self.system.workspaces()
+            now = self.clock()
+            left, _command = cover_sway(outputs, workspaces)
+            self.uncovered = {name: self.uncovered.get(name, now) for name in left}
+            self.logged &= set(left)
+            self.tried = {n: t for n, t in self.tried.items() if n in left}
+            lit = {o['name'] for o in outputs if isinstance(o, dict) and o.get('name') and
+                   o.get('power', o.get('dpms', o['name'] not in self.powered_off)) is not False}
+            skip = {n for n in left if n not in lit or (n in self.tried and now - self.tried[n] < COVER_SECONDS)}
+            send, command = cover_sway([o for o in outputs if not isinstance(o, dict) or o.get('name') not in skip],
+                                       workspaces)
+            if command:
+                taken = self.system.sway(command)
+                for n in send:
+                    self.tried[n] = now
+                new = [n for n in send if n not in self.logged]
+                if new:                     # after sway's answer, so the log's time is when it was covered
+                    tclock.log('lock: a monitor showed something else; covered again: ' + ', '.join(new) +
+                               ('' if taken else ' (sway did not take all of it)'))
+                    self.logged.update(new)
+            late = [n for n, since in self.uncovered.items() if now - since >= UNCOVERED_SECONDS and n in lit]
+            if late and self.system.sway('; '.join(f'output {_quoted(n)} power off' for n in late)):
+                self.powered_off.update(late)
+                tclock.log('lock: still not covered, switched off until the unlock: ' + ', '.join(late))
+            self.cover_done = self.clock()
+
+    def _cover_start(self):
+        with self.cover_lock:
+            self.covering = True
+            self.cover_done = self.clock()
+
+    def _restart_browser(self):
+        """The lock page has not come: its browser once more (WINDOW_WAIT still counts from the lock)."""
+        self.restarted = True
+        tclock.log(f'lock: the lock window has not come in {RESTART_SECONDS} s; its browser starts once more')
+        self.system.stop_browser(self.proc, self.cdp)
+        self.main = None
+        try:
+            self.proc, self.cdp = self.system.start_browser(self.url)
+        except OSError as exc:
+            tclock.log(f'lock: the lock window could not start again ({type(exc).__name__}); the session ends')
+            self.proc = self.cdp = None
+            self._end('the lock window could not start')
+            return
+        tclock.write_state(self.proc.pid, self.state)
+        self.cdp.send('Target.setDiscoverTargets', {'discover': True})
+
+    def _cover_stop(self):
+        """The cover off (before the unlock or the session's end), so it never covers the Desk again; the monitors
+        it switched off."""
+        with self.cover_lock:
+            self.covering = False
+            return sorted(self.powered_off)
+
     def _end(self, why):
         """The session ends (never an unlock). The lock workspace stays until the kiosk has started again."""
         if self.ending is not None:
             return
         self.ending = self.clock()
         tclock.log(f'lock: the session ends: {why}')
-        self.system.stop_browser(self.proc, self.cdp)
+        self.system.stop_browser(self.proc, self.cdp)       # the cover stays on meanwhile
         self.proc = self.cdp = None
-        self.system.end_session('idle' if why == 'idle' else 'unknown')
+        self.system.end_session('idle' if why == 'idle' else 'unknown', before_restart=self._cover_stop)
 
     def _unlock(self):
-        tclock.log('lock: unlocked by the signed-in person')
+        tclock.log('lock: the signed-in person passed; unlocking')
         self.system.stop_browser(self.proc, self.cdp)
-        workspace = 'personal' if self.profile == 'personal' else tcwindow.DESK
-        tclock.clear_state(self.state)
-        self.reset()
-        self.system.sway(f'mode default; workspace {workspace}')
+        self.proc = self.cdp = None
+        self.unlock_cmd = unlock_sway(self.profile, self._cover_stop())
+        self.unlocking = self.clock()
+        self._try_unlock(first=True)
+
+    def _try_unlock(self, first=False):
+        """The unlock's sway command; the lock is let go only once sway took it. Refused, it is sent again each
+        round (the screen stays locked); after UNLOCK_RETRY_SECONDS the session ends, so the sign-in page comes."""
+        if self.system.sway(self.unlock_cmd):
+            tclock.log('lock: unlocked by the signed-in person')
+            tclock.clear_state(self.state)
+            self.reset()
+            return
+        if first:
+            tclock.log('lock: sway did not take the unlock; sent again each round')
+        if self.clock() - self.unlocking >= UNLOCK_RETRY_SECONDS:
+            self.unlocking = None
+            self._cover_start()             # covered again while the session ends
+            self._end('sway did not take the unlock')
 
     def _over(self):
         """After the session's end, once the kiosk has started again: the lock is let go. sway back to its default
         mode (a new sway is in it already; the old one, if the kiosk did not start again, gets its keys back); the
         workspace is left as it is, so the ended session's Desk is never brought back."""
+        powered_off = sorted(self.powered_off)
         tclock.clear_state(self.state)
         self.reset()
-        self.system.sway('mode default')
+        self.system.sway('; '.join(['mode default'] + [f'output {_quoted(n)} power on' for n in powered_off]))
 
     def _gone(self, cur):
         """Whether thinclient-profile-ctl's answer says the locked session is over: none open, or another one."""
@@ -405,6 +658,8 @@ class Locker:
                 if tclock.locked_pid(self.state) is not None:     # this service ended while the screen was locked
                     tclock.log('lock: the screen was locked when this service started; the session ends')
                     self.locked = True
+                    self._lock_monitors()
+                    self._cover_start()
                     self._end('the lock ended')
                     return
                 p = self.system.presence()
@@ -418,10 +673,14 @@ class Locker:
                 if action == 'end':
                     self.locked = True
                     tclock.write_state(0, self.state)
-                    self.system.sway(f'mode {tclock.MODE}; workspace {tclock.WORKSPACE}')
+                    self._lock_monitors()
+                    self._cover_start()
                     self._end('idle')
                 elif action == 'lock':
                     self.lock_screen('idle')
+                return
+            if self.unlocking is not None:
+                self._try_unlock()
                 return
             if self.ending is not None:
                 # the kiosk started again and the session is over (kept a little while, so the kiosk's start is seen);
@@ -444,11 +703,17 @@ class Locker:
             if tclock.due(True, p['signed_in'], self.user, p['idle_seconds'], s) == 'end':
                 self._end('idle')
                 return
+            with self.cover_lock:
+                done = self.cover_done
+            if done is not None and self.clock() - done > COVER_STALE_SECONDS:
+                tclock.log(f'lock: the cover has not finished a round for {COVER_STALE_SECONDS} s; the session ends')
+                self._end('the cover stopped')
+                return
             if self.proc is None or self.proc.poll() is not None or self.cdp is None or self.cdp.closed:
                 self._end('the lock window ended')
                 return
             self._events(self.cdp.poll(0))
-            if not self.locked or self.ending is not None:
+            if not self.locked or self.ending is not None or self.unlocking is not None:
                 return
             self._keep_in_front()
             if not self.signin and self.away_since is None and self.clock() - (self.looked or 0) > LOOK_SECONDS:
@@ -468,6 +733,8 @@ class Locker:
             if self.seen is None:
                 if now - self.started > WINDOW_WAIT:
                     self._end('the lock window did not appear')
+                elif now - self.started > RESTART_SECONDS and self.main is None and not self.restarted:
+                    self._restart_browser()
             else:
                 self.missing = self.missing or now
                 if now - self.missing > WINDOW_GONE:
@@ -477,7 +744,8 @@ class Locker:
         main = mine[0]
         commands = []
         if not main.get('fullscreen'):
-            commands.append(f"[con_id={main['id']}] fullscreen enable global")
+            commands.append(f"[con_id={main['id']}] fullscreen enable")     # its own monitor ("global" blocks
+            # every workspace command of the lock's)
         focused = [v for v in views if v.get('focused')]
         if not focused or any(v.get('pid') != self.proc.pid for v in focused):
             commands.append(f"[con_id={main['id']}] focus")
@@ -517,6 +785,21 @@ def make_handler(locker, kiosk_uid):
     return Handler
 
 
+def cover_once(system, locker):
+    """One turn of the cover's thread: wait for sway's events (at most COVER_SECONDS), then the cover's round; a
+    failure in either never skips the other."""
+    try:
+        system.wait_change(COVER_SECONDS)
+    except Exception as exc:        # noqa: BLE001 - the round below still runs
+        tclock.log(f'lock: waiting for sway failed: {type(exc).__name__}')
+        time.sleep(COVER_SECONDS)
+    try:
+        locker.cover_round()
+    except Exception as exc:        # noqa: BLE001 - the cover must go on
+        tclock.log(f'lock: cover round failed: {type(exc).__name__}')
+        time.sleep(COVER_SECONDS)
+
+
 def serve():
     system = System()
     locker = Locker(system)
@@ -540,6 +823,11 @@ def serve():
                 tclock.log(f'lock: round failed: {type(exc).__name__}')
             time.sleep(0.25 if locker.locked else 2)
     threading.Thread(target=loop, daemon=True).start()
+
+    def cover():
+        while True:
+            cover_once(system, locker)
+    threading.Thread(target=cover, daemon=True).start()
     tclock.log('lock: ready')
     server.serve_forever()
 

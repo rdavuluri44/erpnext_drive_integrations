@@ -1100,9 +1100,22 @@ desparately, they just can restart pc". The guide is `docs/guides/thin-clients.m
 - **What it shows:** sway switches at once to the empty workspace `thinclient-lock` and the binding mode
   `thinclient-lock` (no binding acts), then `thinclient-lock` (root) starts the lock window: Chromium as the kiosk user
   with a new empty profile in `/run/thinclient-lock/session`, the kiosk's flags and policy, `--remote-debugging-pipe`,
-  on `pages/lock.html` with the organization's logo, "Locked. <first name> is signed in." and **Unlock**; made full
-  screen over every monitor (`fullscreen enable global`) with the keyboard, put back in front at once if anything else
-  gets it. While `/run/thinclient/locked` exists, `tcwindow` leaves the lock window alone and drops focus, full-screen
+  on `pages/lock.html` with the organization's logo, "Locked. <first name> is signed in." and **Unlock**; full screen
+  on the Desk's monitor with the keyboard, put back in front at once if anything else gets it. The lock covers every
+  monitor: one sway command (`lock_sway`, from sway's monitors, also at the session's idle end; `LOCK_SWAY` when
+  they cannot be read) gives every monitor but the Desk's an empty workspace of the lock's own
+  (`thinclient-lock-<monitor>`), the Desk's monitor the lock's workspace, and hides the Personal bar. The cover has a
+  thread and a lock of its own (`cover_round`), so the lock's network calls never hold it up: at each of sway's
+  output and workspace events and every `COVER_SECONDS` (0.25), every monitor that shows anything else is covered
+  again (`cover_sway`, in the log once, after sway's answer; its command ends on the lock's workspace, so the lock
+  window keeps the keyboard, also after a click on another covered monitor); one it could not cover is tried again
+  every `COVER_SECONDS` only, and not while it is dark; one still uncovered after `UNCOVERED_SECONDS` (5) is switched off in sway
+  (`output NAME power off`, again whenever sway reports it lit, as after input) until the unlock. The lock window is full
+  screen on its own monitor (never `global`, which would block the lock's workspace commands). `thinclient-profile-ctl`
+  refuses `personal-end` while locked (`locked`, 409), and other services cannot show a bar then. The unlock
+  (`unlock_sway`) first stops the cover; the lock is let go only once sway takes the command, which is sent again each
+  round, and after `UNLOCK_RETRY_SECONDS` (10) of refusals the session ends. It switches those monitors on, gives the Desk's monitor the Desk again
+  and, for Personal, Personal's monitor Personal and its bar. While `/run/thinclient/locked` exists, `tcwindow` leaves the lock window alone and drops focus, full-screen
   and workspace commands from every other service. The first name comes from the full name on the Desk's user button
   (the consent extension, Desk origin only, `tc-name` through `thinclient-consent-host`), else from the e-mail address.
 - **Unlock:** the lock window opens the sign-in service's passkey page (found by following the Desk's own redirects
@@ -1119,9 +1132,14 @@ desparately, they just can restart pc". The guide is `docs/guides/thin-clients.m
   browser never loads the Desk (a second business-system session of the person would end the first, `portal/sso.py`);
   any other page in it is closed. In the lock's sway mode Ctrl+W, Ctrl+Shift+W, Ctrl+F4, Ctrl+Q, Ctrl+Shift+Q and
   Alt+F4 are bound to `nop`, so the lock window cannot be closed from the keyboard.
-- **Never unlocked by a failure:** the lock browser ending, its window missing for 3 s (or not there 30 s after the
-  start), or `thinclient-lock` starting and finding `/run/thinclient/locked` all end the session; meanwhile the empty
-  workspace stays with no binding. So does `thinclient-profile-ctl` saying the session is no longer open; when it does
+- **Never unlocked by a failure:** the lock browser ending, its window missing for 3 s (or not there `WINDOW_WAIT`,
+  90 s, after the start; 30 s until 30 December 2026; its browser is started once more after `RESTART_SECONDS`, 45 s,
+  without its page), sway refusing the unlock for 10 s, the cover not finishing a round for `COVER_STALE_SECONDS`
+  (30 s), or `thinclient-lock` starting and finding `/run/thinclient/locked` all end the session; meanwhile the empty
+  workspace stays with no binding and the cover stays on (also at the idle end, at that start and after a refused
+  unlock) until the kiosk has stopped (`systemctl stop`, at most `KIOSK_STOP_SECONDS`); then the kiosk starts again.
+  The unit has `OOMScoreAdjust=-900`; the lock browser is started through `choom -n 0`. Known limit: in the second
+  between the service ending and systemd starting it again, a monitor switched on again is not covered. So does `thinclient-profile-ctl` saying the session is no longer open; when it does
   not answer, the screen stays locked.
 - **Desks:** each desk VM has its own kiosk, sway and `thinclient-lock`: each desk locks on its own.
 - **Phone-app unlock (Decision 2):** `lock.phone_unlock` (off). With it on, the lock page shows a pending line with two

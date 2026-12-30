@@ -5792,16 +5792,29 @@ screens and option a"), with the first name shown and no sign-out button. Decisi
   sign-in service's login stage does not end other sessions (`terminate_other_sessions: false` in the blueprint), so
   the passkey check leaves the Desk's sign-in as it was (live sign-in service: not checked).
 - **Never unlocked by a failure** (owner's rule for this build): the lock browser ending, its window missing for 3
-  seconds (or not there 30 seconds after the lock), or the lock service starting while the screen was locked all end
-  the session: the kiosk starts again on the sign-in page. Until then the empty lock workspace stays, with no binding.
+  seconds (or not there 90 seconds after the lock; 30 until 30 December 2026, our own number, raised because a slow PC
+  needs part of it and the screens stay covered meanwhile; its browser is started once more after 45 seconds without
+  its page), sway refusing the unlock for 10 seconds, the lock's cover stopping for 30 seconds, or the lock service
+  starting while the screen was locked all end
+  the session: the kiosk starts again on the sign-in page. Until then the empty lock workspace stays, with no binding,
+  and every monitor stays covered until the kiosk (with its sway) has stopped; then it starts again. The lock service
+  is last for the kernel's out-of-memory killer (its own browser is not). Known limit: if the lock service itself
+  ends while the screen is locked, it is started again after about a second; in that second a monitor that is
+  switched on again is not covered (other services still cannot bring a window forward), and from its start the
+  monitors are covered again and the session ends.
   The same when `thinclient-profile-ctl` says the session is no longer open (or another one is). When it does not
   answer, nothing is known and the screen stays locked (review of 22 December 2026: before, no answer was read as "no
   session" and dropped the lock without ending the session). The lock is let go only by the unlock (sway's default
   mode and the person's workspace) or, after the session's end, once no session or a new one is open (sway's default
   mode; the workspace is left to the new kiosk, so the ended Desk never comes back).
 - **Nothing else comes forward.** While locked, sway is in a binding mode without any acting binding (Win+L does
-  nothing there), the lock window is full screen over every monitor with the keyboard and is put back in front at
-  once if anything else gets it, and every other service's sway commands leave out focus, full screen and workspace
+  nothing there), the lock covers every monitor (in one sway command, each monitor gets an empty workspace of the
+  lock's own and the Desk's monitor the lock's workspace; the Personal bar is hidden and its **End Personal** is
+  refused while locked; at each change sway reports and four times a second, on its own apart from the lock's
+  network calls, the lock checks what each monitor shows and covers again one that shows anything else, such as a
+  monitor switched on again, and one it cannot cover is switched off until the unlock; the unlock gives each monitor
+  back what it showed, and the lock is let go only once sway has taken it), the lock window is full screen on the
+  Desk's monitor with the keyboard and is put back in front at once if anything else gets it, and every other service's sway commands leave out focus, full screen and workspace
   switches. Ctrl+\`, Ctrl+Tab and Alt+Tab are not sway bindings: in the lock window they reach only the lock page. The keys that close a
   Chromium window or tab or quit it (Ctrl+W, Ctrl+Shift+W, Ctrl+F4, Ctrl+Q, Ctrl+Shift+Q, Alt+F4) are bound to "nop"
   in the lock's mode, so sway takes them and a passer-by cannot end someone's session from the lock screen (review of

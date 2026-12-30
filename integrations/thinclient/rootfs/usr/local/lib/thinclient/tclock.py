@@ -304,15 +304,16 @@ def clear_state(path=STATE):
 
 def while_locked(command):
     """A sway command from another service while the screen is locked: every part that would bring a window forward,
-    give it the keyboard, make it full screen or switch the workspace is left out (moving a window to its workspace or
-    the scratchpad stays). '' when nothing is left."""
+    give it the keyboard, make it full screen, switch the workspace or show a bar is left out (moving a window to its
+    workspace or the scratchpad, or hiding a bar, stays). '' when nothing is left."""
     keep = []
     for part in command.split(';'):
         words = part.strip()
         bare = re.sub(r'^\[[^\]]*\]\s*', '', words)
         if (bare == 'focus' or bare.startswith('focus ') or bare.startswith('workspace ') or
                 bare.startswith('fullscreen enable') or bare.startswith('fullscreen toggle') or
-                bare.startswith('mode ') or bare.startswith('scratchpad show')):
+                bare.startswith('mode ') or bare.startswith('scratchpad show') or
+                (bare.startswith('bar ') and not bare.endswith(' mode invisible'))):
             continue
         if words:
             keep.append(words)
