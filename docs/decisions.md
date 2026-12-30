@@ -175,6 +175,37 @@ discussion that led to a decision is not repeated here.
   [Work and Personal](guides/thin-client-personal.md); `tests/test_thinclient_sound.py` (`SharedSound`); register
   THINCLIENT-27.
 
+### Thin clients: dialog windows stay above their window (owner, 28 December 2026)
+
+- **Decided** (28 December 2026; the rule agreed that day): every dialog window (the file chooser of a site's upload
+  button, Save as) floats above its window, centred, inside its workspace, with the keyboard, in Guest, the Desk kiosk
+  and the Web app's windows, and is never hidden behind or beside it.
+- **Why:** Chromium's "Open File" dialog is a window of its own. Guest placed it as a sway tab beside the browser
+  ("layout tabbed"); one click on the browser's tab hid it, and the browser took no input until the dialog closed
+  (reproduced in the virtual PC on 28 December 2026; that this caused the Guest freeze reported that day is not
+  proven). The Desk placed such a window full screen under its bar, and the Web app as one of its sites' windows.
+- **How:** sway sends "new" before it floats a window, so the watch reads sway's tree after the event: a window sway
+  floats by itself is a dialog (seen for Guest's and the Desk's chooser). Second sign, for the Web app's chooser that
+  sway left tiled: a window of our browsers named neither by the browser's `--class` nor "chrome-..." while the
+  program has a window with another name. A window Chromium names as its own is never a dialog, even floating (our
+  own placing can float it first). Dialogs are marked in sway for a restarted window service; the newest
+  dialog of a program takes the keyboard back; a dialog that grew past its box or was dragged out of it is put back
+  the next time it or a window of its program gets the keyboard, and when the Web app is shown. On the Desk's
+  workspace a dialog's box starts below the Desk's top row (29 December 2026, from the review: a Desk chooser left
+  open behind the Web app showed a strip over that row). Until the Desk's first report of that row in a start, the
+  row is taken as its 44 pixels times the browsers' display scale (29 December 2026, a fault fix from the live case
+  "small": 44 at every scale let a chooser cover part of the row at 1.25 and 1.5). The Desk also reports its row
+  without a show (`POST /web/top {"top"}`, 29 December 2026, agreed for this build): once the row is drawn after the
+  sign-in and whenever it changes (zoom, window size, a second line), at most once a second, so a Desk chooser stands
+  below a zoomed row too; it never shows, hides or starts the Web app, a later "Web" wins with its own number, and the
+  session's end goes back to the start height. Replaces the known limit of the same day ("the Desk's zoom is known only
+  from its report" with "Web"). A Web
+  dialog hides and comes back with the Web windows; the Desk's popup never takes one.
+- **Replaces:** Guest's dialogs as tabs ("layout tabbed" for every personal window, P236, 13 December 2026), and the
+  Desk's and the Web app's placing of a dialog as one of their own windows.
+- **Where:** guide [thin clients](guides/thin-clients.md), "Dialog windows stay above their window";
+  `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcwindow.py`; `tests/test_thinclient_sway.py` (`Dialogs`).
+
 ### Thin clients: the Desk's colour themes on our own parts (P198; owner, 28 December 2026)
 
 - **Decided** (owner, 28 December 2026: "i asked other session to give coloured themes to wc.

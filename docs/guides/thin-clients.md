@@ -7314,3 +7314,70 @@ outside websites do not work without a connection, as in the Windows client.
   (`tchost.swap_commands`); "memory only" means we write no file, as for every open Desk page there.
 
 **Setup checklist.** Nothing to set (the default is 12 hours). Tests: `tests/test_thinclient_offline_copy.py`.
+
+## Dialog windows stay above their window (owner, 28 December 2026)
+
+**Why.** A Chromium dialog (the "Open File" chooser of a site's upload button, Save as) is a window of its own. Guest
+placed it as a sway tab beside the browser; one click on the browser's tab hid it, and the browser took no input
+until the dialog closed (reproduced in the virtual PC on 28 December 2026). Whether this was the cause of the Guest
+freeze reported that day is not proven. The Desk placed such a window full screen under its bar, and the Web app as
+one of its sites' windows. The rule agreed the same day: every dialog floats above its window, centred, with the
+keyboard, in Guest, the Desk kiosk and the Web app's windows, and is never hidden behind or beside it.
+
+**Workflow.** Nothing changes for the person but that the dialog is always in front: a click on the window behind it
+gives the keyboard back to the dialog; Ctrl+` hides a Web dialog with the Web window and brings it back in front with
+it. Bubbles inside the browser ("Leave site?", a site asking to notify or to know the place) are part of the browser's
+own window and need nothing of ours (a notification question was seen working in Guest).
+
+**Logic.**
+- sway sends its "new" event before it floats a window (sway 1.10.1; the event says "con"), so the watch reads sway's
+  tree right after the event. A window sway floats by itself is a dialog: GTK's dialogs name their parent window
+  (xdg-foreign, which our sway offers), and sway floats those (seen for Guest's and the Desk's file chooser).
+- The second sign: sway did not float the Web app's file chooser (likely timing, from reading, not proven: Chromium
+  shows the dialog without waiting for its parent's handle, and sway decides once; so both signs hold for all three).
+  Chromium names its own windows by its `--class` ("thinclient-...") or "chrome-..." for an app window; GTK's dialogs
+  carry another name ("chromium"). A window of one of our browsers with neither name, while the same program has a
+  window with another name, is a dialog. An X11 window's type or "transient for" counts too (our sway runs without
+  X11).
+- A window Chromium names as its own (`chrome-...`, `thinclient-...`) is never a dialog, asked before sway's tree: our
+  own placing can float such a window before its "new" event is read.
+- A window the watch placed before never counts (a new sway after a kiosk restart numbers its windows from 1 again:
+  the list is emptied then).
+- A dialog is marked in sway (`tc-dialog-<id>`), so a restarted window service knows it again.
+- It goes to its program's workspace (the Desk's, or Guest's), never full screen, floating, inside its box, centred
+  there, with the keyboard. On the Desk's workspace (the Desk's and the Web app's dialogs) the box starts below the
+  Desk's top row, as the Web window does: a Desk dialog left open while the Web app is in front shows nothing over
+  the top row, and is in front again with the keyboard when the person goes back to the Desk (case 7 of the review
+  of 29 December 2026). The top row's height comes from the Desk's report (its row's height in screen pixels: zoom
+  and display scale included): with "Web" (`POST /web/show`), and without a show (`POST /web/top`, 29 December 2026:
+  once the row is drawn after the sign-in and whenever it changes, at most once a second; it never shows, hides or
+  starts the Web app, and a later show wins with its own number). At the session's end (the Desk's sign-out, a kiosk
+  start) the height goes back to the start height. Before the first report in a start it is the row's 44
+  pixels times the browsers' display scale (`--force-device-scale-factor` in the browsers' flags, read by the same
+  helper End uses; 1.0, said once in the log, when the flags cannot be read). Until 29 December 2026 it was 44 at
+  every scale, and a Desk chooser opened before the first report covered part of the row at 1.25 and 1.5 (live
+  dialog case "small"). Guest's box is its workspace. The dialog is placed once more half a second later. One that
+  grew past its box or was dragged out of it is put back only at the next time it, or a window of its program, gets
+  the keyboard, and when the Web app is shown (GTK's chooser asks for 822 pixels again on an 800-pixel screen when it
+  gets the keyboard back); not while it is being dragged.
+- While another window of the same program, or an older dialog of it, gets the keyboard, the newest dialog of that
+  program takes it back (a question over Save as waits for nothing; Save as waits for the question).
+- A Web dialog is not a site's window: it is never resized as one, goes to the scratchpad with the Web windows and
+  comes back last, in front, centred; on the screen already, it is left where the person put it.
+- The Desk's popup over the Web window (tcabove) never takes a dialog as its window.
+
+**Code.** `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcwindow.py`: `note_dialog` and `_gtk_window`
+(sway's "new" event), `known_dialogs` (the marks, at every connection), `is_dialog`, `_dialog_commands`, `_room`,
+`front_dialog` (sway's "focus" event), `keep_inside`, `forget_dialog` (its "close"), `_layout_dialogs` (the Web app).
+Tests: `tests/test_thinclient_sway.py` (`Dialogs`, with sway's events and tree as recorded in the virtual PC); the
+virtual PC (`testing/tcend_try.py`, `testing/tcend_pc.py`: `record` writes sway's events and tree; a stand-in page
+with a file input, a page that opens the chooser again and again, "Leave site?", permission questions).
+
+**Known limits.** sway lets a person drag a floating window part way off the screen by its title; it is made to fit
+again the next time it, or a window of its program, gets the keyboard, or when the Web app is shown. The Desk's zoom
+(Ctrl plus) is inside its browser: the window service knows it from the Desk's report without a show (`/web/top`,
+live case `zoomed`). A Desk image without that report (and a thin client that answers it with 404) leaves the start
+height until the Web app is shown, as before 29 December 2026. All sites of the Web app are one program: a
+dialog of one site takes the keyboard back from another site's window until it is closed.
+
+**Setup checklist.** Nothing to set.

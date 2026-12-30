@@ -12,6 +12,7 @@ release never carries this file):
     (its unit's address lists emptied for this start, and one nftables rule marked "tc-test").
 
     tcbrowser_pc.py setup N        the stand-in with N sites; restarts the Web app's service and the kiosk
+                                   (setup N SCALE: and the display scale as the product sets it)
     tcbrowser_pc.py serve          the HTTPS server (started by setup as a transient unit)
     tcbrowser_pc.py rules          the "tc-test" nftables rule (again after the Web app made its table)
     tcbrowser_pc.py targets PORT   the browser's pages (JSON)
@@ -59,7 +60,11 @@ DESK_REAL = HERE + '/desk-real.html'
 UPLOAD_PAGE = """<!doctype html><meta charset=utf-8><title>Upload</title><body style="font:20px sans-serif">
 <p>Upload stand-in</p><input type=file id=f style="font-size:20px">
 <script>f.onchange = () => { document.title = 'Upload picked ' + f.files.length + ' ' + (f.files[0] || {}).name; };
-f.oncancel = () => { document.title = 'Upload cancel'; };</script>"""
+f.oncancel = () => { document.title = 'Upload cancel'; };
+// as an app in the Desk says it is ready (session.js, no_mailbox.html): the Desk then takes its "Loading" cover off the
+// frame; without it the cover stayed up to 20 seconds over the input, and the dialog cases' click landed on the cover
+if (window.parent !== window) try { window.parent.postMessage({source: 'cloud-session', type: 'ready'},
+                                                               location.origin); } catch (_) {}</script>"""
 LETTERS = 'abcdefgh'
 NAMES = ['Site Alpha', 'Site Bravo', 'Site Charlie', 'Site Delta', 'Site Echo', 'Site Foxtrot', 'Site Golf',
          'Site Hotel']
@@ -253,12 +258,14 @@ def stand_in_hosts(n):
     return [DESK_HOST, DESK_APP_HOST] + [site_host(i) for i in range(n)]
 
 
-def setup(n):
+def setup(n, scale=None):
     sys.path.insert(0, LIB)
     import tcsettings
     os.makedirs(HERE, exist_ok=True)
     open(EVENTS, 'a').close()
     raw = settings_raw(n)
+    if scale:           # the display scale as the product sets it: --force-device-scale-factor in the browsers' flags
+        raw['display_scale'] = float(scale)
     s = tcsettings.check(raw)          # the image's own checks: a refused test setting is a harness error, said here
     build = {}
     try:
@@ -637,7 +644,7 @@ def events(since=0):
 def main(argv):
     cmd = argv[1] if len(argv) > 1 else ''
     if cmd == 'setup':
-        return setup(int(argv[2]) if len(argv) > 2 else 2)
+        return setup(int(argv[2]) if len(argv) > 2 else 2, argv[3] if len(argv) > 3 else None)
     if cmd == 'serve':
         return serve()
     if cmd == 'rules':

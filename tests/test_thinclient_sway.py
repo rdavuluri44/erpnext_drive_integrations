@@ -9,6 +9,7 @@ where there are unix sockets (Linux, the CI); the rest everywhere. Written with 
 import importlib.machinery
 import importlib.util
 import json
+import math
 import os
 import socket
 import struct
@@ -231,7 +232,11 @@ class FakeIPC:
         return True
 
     def receive(self):
-        return 0x80000003, self.sway.events.pop(0)
+        event = self.sway.events.pop(0)
+        if isinstance(event, tuple):        # ('tree', tree): sway's tree from here on (a window opened meanwhile)
+            self.sway.answers[tcwindow.GET_TREE] = event[1]
+            return 0x80000003, None
+        return 0x80000003, event
 
     def close(self):
         pass
@@ -430,6 +435,424 @@ class Window(unittest.TestCase):
         (Path(tmp.name) / 'wayland-1.lock').write_text('')
         self.assertEqual(tcwindow.wayland_display(tmp.name), os.path.join(tmp.name, 'wayland-1'))
 
+
+
+# Recorded in the virtual PC on 28 December 2026 (image 20261224-39b87bb, sway 1.10.1, Chromium 156; tcend_pc.py record):
+# sway's "new" event for GTK's file chooser, and sway's tree node of that window read at once after the event.
+# Guest (the window service stopped, so nothing of ours had touched it): "con" in the event, floating in the tree.
+REC_GUEST_NEW = {"id": 10, "type": "con", "pid": 2582, "app_id": "chromium", "name": None, "shell": "xdg_shell",
+                 "rect": {"x": 0, "y": 25, "width": 0, "height": -25},
+                 "geometry": {"x": 0, "y": 0, "width": 1124, "height": 822}, "fullscreen_mode": 0,
+                 "floating": "auto_off", "marks": [], "focused": False, "visible": False}
+REC_GUEST_TREE = {"id": 10, "type": "floating_con", "pid": 2582, "app_id": "chromium", "name": "Open File",
+                  "shell": "xdg_shell", "rect": {"x": 78, "y": 0, "width": 1124, "height": 822}, "fullscreen_mode": 0,
+                  "floating": "user_on", "marks": [], "focused": True, "visible": True,
+                  "nodes": [], "floating_nodes": []}
+# The Web app (a site's window in front): sway did not float it; tiled beside the Desk in the tree.
+REC_WEB_NEW = {"id": 10, "type": "con", "pid": 9263, "app_id": "chromium", "name": None, "shell": "xdg_shell",
+               "rect": {"x": 0, "y": 0, "width": 0, "height": 0},
+               "geometry": {"x": 0, "y": 0, "width": 1124, "height": 822}, "fullscreen_mode": 0,
+               "floating": "auto_off", "marks": [], "focused": False, "visible": True}
+REC_WEB_TREE = {"id": 10, "type": "con", "pid": 9263, "app_id": "chromium", "name": "Open File", "shell": "xdg_shell",
+                "rect": {"x": 640, "y": 0, "width": 640, "height": 800}, "fullscreen_mode": 0, "floating": "auto_off",
+                "marks": [], "focused": True, "visible": True, "nodes": [], "floating_nodes": []}
+REC_GUEST_PID, REC_WEB_PID = 2582, 9263
+
+
+class Dialogs(unittest.TestCase):
+    """28 December 2026 (a Guest freeze report: Chromium's "Open File" dialog placed as a sway tab, hidden by one click on
+    the browser's tab): every program's dialog floats above its window, centred, inside the screen, with the keyboard,
+    in the Desk, the Web app and Guest. sway sends "new" before it floats a dialog (sway 1.10.1, view_map): the event
+    says "con", sway's tree read after it says floating."""
+
+    def setUp(self):
+        patcher = mock.patch.object(tcwindow, 'owner_uid', lambda pid, proc='/proc': {
+            **UIDS, 44: 1201, REC_GUEST_PID: 1201, REC_WEB_PID: WEB_UID}.get(pid))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.fake = FakeSway()
+        self.sway = tcwindow.Sway(connect=lambda: FakeIPC(self.fake))
+        self.sway.users(WEB_UID, KIOSK_UID)
+        self.sway.later = lambda seconds, call: None
+
+    def new(self, cid, pid, width=600, height=400):
+        """sway's "new" event for a window: always "con", even for one sway floats a moment later."""
+        return {'change': 'new', 'container': {'id': cid, 'pid': pid, 'type': 'con',
+                                               'rect': {'width': width, 'height': height}}}
+
+    def test_a_desk_dialog_floats_in_front_and_comes_back_in_front(self):
+        desk = view(5, DESK_PID, 'chrome-desk')
+        dialog = dict(view(9, DESK_PID), type='floating_con', rect={'width': 600, 'height': 400})
+        self.fake.answers[tcwindow.GET_TREE] = tree(tiled=[desk])
+        self.fake.events = [('tree', tree(tiled=[desk], floating=[dialog])),      # sway floated it by itself
+                            self.new(9, DESK_PID),
+                            {'change': 'focus', 'container': {'id': 5, 'pid': DESK_PID}},   # a click on the Desk
+                            {'change': 'focus', 'container': {'id': 9, 'pid': DESK_PID}},
+                            {'change': 'close', 'container': {'id': 9, 'pid': DESK_PID}},
+                            {'change': 'focus', 'container': {'id': 5, 'pid': DESK_PID}}]
+        self.sway.watch(WEB_UID, KIOSK_UID, self.fake.stop, retry_seconds=0)
+        commands = self.fake.commands()[1:]         # after the Desk's own window, found at the start (the sweep)
+        self.assertIn('[con_id=9] mark --add tc-dialog-9; [con_id=9] move container to workspace desk; '
+                      '[con_id=9] floating enable; [con_id=9] move position 340 px 222 px; [con_id=9] focus', commands)
+        # centred below the Desk's top row (44 pixels): 44 + (756 - 400) / 2
+        self.assertFalse([c for c in commands if '[con_id=9] fullscreen enable' in c or
+                          '[con_id=9] floating disable' in c or '[con_id=9] kill' in c])
+        self.assertEqual(commands.count('[con_id=9] focus'), 1)     # back in front once; not after it closed
+        self.assertFalse(self.sway.is_dialog(9))
+
+    def test_recorded_guest_file_chooser(self):
+        self.sway.personal_uid = 1201
+        guest = view(7, REC_GUEST_PID, 'thinclient-personal')
+        before, after = tree(), tree()
+        before['nodes'][1]['nodes'].append({'type': 'workspace', 'name': 'personal', 'nodes': [guest],
+                                            'floating_nodes': []})
+        after['nodes'][1]['nodes'].append({'type': 'workspace', 'name': 'personal', 'nodes': [guest],
+                                           'floating_nodes': [REC_GUEST_TREE]})
+        self.fake.answers[tcwindow.GET_TREE] = before
+        self.fake.events = [('tree', after),                        # the chooser opened after the watch started
+                            {'change': 'new', 'container': REC_GUEST_NEW},
+                            {'change': 'focus', 'container': {'id': 7, 'pid': REC_GUEST_PID}}]   # a click behind it
+        self.sway.watch(WEB_UID, KIOSK_UID, self.fake.stop, retry_seconds=0)
+        commands = self.fake.commands()
+        self.assertIn('[con_id=10] mark --add tc-dialog-10; [con_id=10] move container to workspace personal; '
+                      '[con_id=10] floating enable; [con_id=10] resize set width 1124 px height 800 px; '
+                      '[con_id=10] move position 78 px 0 px; [con_id=10] focus', commands)   # 822 high: made to fit
+        self.assertFalse([c for c in commands if '[con_id=10]' in c and ('layout tabbed' in c or 'floating disable' in c)])
+        self.assertEqual(commands[-1], '[con_id=10] focus')       # the click behind it: the chooser keeps the keyboard
+
+    def test_recorded_web_file_chooser(self):
+        self.sway.shown = True
+        site = view(9, REC_WEB_PID, 'chrome-www.tcsitea.example__p1-Default')
+        self.fake.answers[tcwindow.GET_TREE] = tree(tiled=[view(5, DESK_PID, 'chrome-desk')], floating=[site])
+        self.fake.events = [('tree', tree(tiled=[view(5, DESK_PID, 'chrome-desk'), REC_WEB_TREE], floating=[site])),
+                            {'change': 'new', 'container': REC_WEB_NEW}]
+        self.sway.watch(WEB_UID, KIOSK_UID, self.fake.stop, retry_seconds=0)
+        self.assertTrue(self.sway.is_dialog(10))                  # by its name: not Chromium's own
+        self.assertIn('[con_id=10] mark --add tc-dialog-10; [con_id=10] move container to workspace desk; '
+                      '[con_id=10] floating enable; [con_id=10] resize set width 640 px height 756 px; '
+                      '[con_id=10] move position 320 px 44 px; [con_id=10] focus', self.fake.commands())
+        self.assertNotIn(10, self.sway.groups)
+        # an app window or a window with the browser's --class is never one
+        for app_id in ('chrome-www.tcsitea.example__p2-Default', 'thinclient-web'):
+            self.assertFalse(self.sway.note_dialog({'id': 11, 'pid': REC_WEB_PID, 'type': 'con', 'app_id': app_id}))
+
+    def test_chromiums_own_windows_are_never_dialogs_even_floating(self):
+        # Our own placing can float a site's or Guest's window before its "new" event is read (second review of
+        # d9ff97f23): the tree then says floating, and still it is no dialog.
+        self.sway.personal_uid = 1201
+        for cid, pid, app_id in ((11, REC_WEB_PID, 'chrome-www.tcsitea.example__p2-Default'),
+                                 (12, REC_GUEST_PID, 'thinclient-personal'), (13, REC_WEB_PID, 'thinclient-web')):
+            floating = {**REC_GUEST_TREE, 'id': cid, 'pid': pid, 'app_id': app_id}
+            views = [{'id': cid, 'pid': pid, 'app_id': app_id, 'floating': True, 'uid': None}]
+            event = {**REC_GUEST_NEW, 'id': cid, 'pid': pid, 'app_id': app_id}
+            self.assertFalse(self.sway.note_dialog(event, views), app_id)
+            self.assertFalse(self.sway.note_dialog({**event, 'type': 'floating_con'}, views), app_id)
+            self.assertFalse(self.sway.is_dialog(cid))
+            self.assertTrue(floating['floating'])
+
+    def test_a_tiled_new_window_is_not_a_dialog_nor_one_placed_before(self):
+        self.fake.answers[tcwindow.GET_TREE] = tree(tiled=[view(5, DESK_PID, 'chrome-desk'), view(6, DESK_PID)])
+        self.assertFalse(self.sway.note_dialog({'id': 6, 'pid': DESK_PID, 'type': 'con'}))
+        # a Web window floated by us, found by the sweep: never taken for a dialog later
+        self.fake.answers[tcwindow.GET_TREE] = tree(tiled=[view(5, DESK_PID, 'chrome-desk')], floating=[view(7, WEB_PID)])
+        self.sway.sweep(WEB_UID, KIOSK_UID)
+        self.assertFalse(self.sway.note_dialog({'id': 7, 'pid': WEB_PID, 'type': 'con'}))
+        self.assertTrue(self.sway.note_dialog({'id': 8, 'pid': DESK_PID, 'type': 'con',
+                                               'window_properties': {'window_type': 'dialog'}}))
+        self.assertFalse(self.sway.note_dialog({'id': 'x', 'type': 'floating_con'}))
+
+    def test_a_dialog_is_never_larger_than_its_workspace_nor_full_screen(self):
+        self.fake.answers[tcwindow.GET_TREE] = tree(tiled=[view(5, DESK_PID, 'chrome-desk')])
+        self.sway.dialogs[9] = DESK_PID
+        cmd = self.sway.place({'id': 9, 'pid': DESK_PID, 'rect': {'width': 2000, 'height': 300}, 'fullscreen_mode': 1},
+                              WEB_UID, KIOSK_UID)
+        self.assertEqual(cmd, '[con_id=9] mark --add tc-dialog-9; [con_id=9] move container to workspace desk; '
+                              '[con_id=9] fullscreen disable; [con_id=9] floating enable; '
+                              '[con_id=9] resize set width 1280 px height 300 px; '
+                              '[con_id=9] move position 0 px 272 px; [con_id=9] focus')
+        self.assertTrue(self.sway.refuse_fullscreen({'id': 9, 'pid': DESK_PID, 'fullscreen_mode': 1},
+                                                    WEB_UID, KIOSK_UID).startswith('[con_id=9] mark --add'))
+        # Guest's workspace is smaller than the screen (by its bar): its own size counts
+        self.fake.answers[tcwindow.GET_WORKSPACES].append(
+            {'name': 'personal', 'output': 'Virtual-1', 'rect': {'x': 0, 'y': 25, 'width': 1280, 'height': 775}})
+        self.sway.personal_uid = 1201
+        self.sway.dialogs[10] = 44
+        self.assertIn('resize set width 600 px height 775 px',
+                      self.sway.place({'id': 10, 'pid': 44, 'rect': {'width': 600, 'height': 800}}, WEB_UID, KIOSK_UID))
+
+    def test_a_desk_dialog_never_stands_over_the_desks_top_row(self):
+        # Case 7 of the reviewer of a0569f91b (29 December 2026): a Desk dialog left open while the Web app is in
+        # front showed a 44-pixel strip over the Desk's top row. Its box starts below that row, at every size and scale.
+        for scale, top, expect_top in ((1.0, 44, 44), (1.25, 44, 36), (1.5, 60, 40)):
+            fake = FakeSway(scale=scale)
+            sway = tcwindow.Sway(connect=lambda f=fake: FakeIPC(f))
+            sway.top = top
+            screen = sway._screen()
+            fake.answers[tcwindow.GET_TREE] = tree(tiled=[view(5, DESK_PID, 'chrome-desk')])
+            sway.dialogs[9] = DESK_PID
+            cmd = sway.place({'id': 9, 'pid': DESK_PID, 'rect': {'width': 1124, 'height': 822}}, WEB_UID, KIOSK_UID)
+            height = screen[1] - expect_top
+            self.assertIn(f'resize set width 1124 px height {height} px', cmd)
+            self.assertIn(f'move position {(screen[0] - 1124) // 2} px {expect_top} px', cmd)
+        # one that grew or was dragged over the row is put back below it
+        dialog = dict(view(9, DESK_PID), rect={'x': 320, 'y': 0, 'width': 640, 'height': 800})
+        self.fake.answers[tcwindow.GET_TREE] = tree(tiled=[view(5, DESK_PID, 'chrome-desk')], floating=[dialog])
+        self.sway.dialogs[9] = DESK_PID
+        self.assertEqual(self.sway.keep_inside(9), '[con_id=9] resize set width 640 px height 756 px; '
+                                                   '[con_id=9] move position 320 px 44 px')
+        dialog['rect'] = {'x': 320, 'y': 44, 'width': 640, 'height': 756}
+        self.assertIsNone(self.sway.keep_inside(9))                  # inside its box: left where it is
+
+    def test_showing_the_web_app_puts_an_earlier_desk_dialog_below_the_top_row(self):
+        # Review of 108f58bf8: a chooser opened before the Web app's first start was placed for 44 pixels; at 1.5 with
+        # a 90-pixel row (60 in sway's pixels) it stood 16 pixels too high until show_web put it back.
+        fake = FakeSway(scale=1.5)
+        sway = tcwindow.Sway(connect=lambda: FakeIPC(fake))
+        dialog = dict(view(9, DESK_PID), rect={'x': 320, 'y': 30, 'width': 640, 'height': 700})
+        fake.answers[tcwindow.GET_TREE] = tree(tiled=[view(5, DESK_PID, 'chrome-desk')], floating=[dialog])
+        sway.dialogs[9] = DESK_PID
+        sway.show_web(90)
+        top = math.ceil(90 / 1.5)
+        screen = sway._screen()
+        self.assertLessEqual(700, screen[1] - top)                 # it fits: moved below the row, not resized
+        self.assertIn(f'[con_id=9] move position 320 px {top + (screen[1] - top - 700) // 2} px', fake.commands())
+        self.assertGreaterEqual(top + (screen[1] - top - 700) // 2, top)
+
+    def test_the_newest_dialog_keeps_the_keyboard(self):
+        # "Replace the file?" (11) over Save as (9): a click on Save as gives the keyboard back to the question
+        self.fake.answers[tcwindow.GET_TREE] = tree(tiled=[view(5, DESK_PID, 'chrome-desk')],
+                                                    floating=[view(9, DESK_PID), view(11, DESK_PID)])
+        self.sway.dialogs.update({9: DESK_PID, 11: DESK_PID})
+        self.assertEqual(self.sway.front_dialog({'id': 9, 'pid': DESK_PID}), '[con_id=11] focus')
+        self.assertEqual(self.sway.front_dialog({'id': 5, 'pid': DESK_PID}), '[con_id=11] focus')
+        self.assertIsNone(self.sway.front_dialog({'id': 11, 'pid': DESK_PID}))
+        self.assertIsNone(self.sway.front_dialog({'id': 7, 'pid': WEB_PID}))    # another program: nothing
+
+    def test_after_a_restart_a_marked_dialog_stays_a_dialog(self):
+        self.sway.personal_uid = 1201
+        guest = view(20, 44)
+        dialog = dict(view(21, 44), marks=['tc-dialog-21'])
+        self.fake.answers[tcwindow.GET_TREE] = tree(tiled=[view(5, DESK_PID, 'chrome-desk')])
+        self.fake.answers[tcwindow.GET_TREE]['nodes'][1]['nodes'].append(
+            {'type': 'workspace', 'name': 'personal', 'nodes': [guest], 'floating_nodes': [dialog]})
+        self.fake.events = []
+        self.sway.watch(WEB_UID, KIOSK_UID, self.fake.stop, retry_seconds=0)
+        placed = [c for c in self.fake.commands() if '[con_id=21]' in c]
+        self.assertEqual(len(placed), 1)
+        self.assertIn('[con_id=21] floating enable', placed[0])
+        self.assertNotIn('layout tabbed', placed[0])
+        self.assertNotIn('floating disable', placed[0])
+
+    def test_a_web_dialog_hides_and_comes_back_with_the_web_app(self):
+        site, dialog = view(7, WEB_PID, 'chrome-web'), view(9, WEB_PID)
+        self.fake.answers[tcwindow.GET_TREE] = tree(tiled=[view(5, DESK_PID, 'chrome-desk')], floating=[site, dialog])
+        self.sway.shown = True
+        self.sway.dialogs[9] = WEB_PID
+        self.assertEqual(self.sway.place({'id': 9, 'pid': WEB_PID, 'rect': {'width': 600, 'height': 400}},
+                                         WEB_UID, KIOSK_UID),
+                         '[con_id=9] mark --add tc-dialog-9; [con_id=9] move container to workspace desk; '
+                         '[con_id=9] floating enable; [con_id=9] move position center; [con_id=9] focus')
+        self.assertNotIn(9, self.sway.groups)                      # never a site's window, never resized as one
+        self.sway.show_desk()                                       # Ctrl+`: hidden with the Web window
+        self.assertEqual(self.fake.commands()[-1], '[con_id=7] move scratchpad; [con_id=9] move scratchpad')
+        self.fake.answers[tcwindow.GET_TREE] = tree(tiled=[view(5, DESK_PID, 'chrome-desk')],
+                                                    scratch=[site, dialog])
+        self.sway.show_web(44)                                      # and back: the dialog last, in front
+        self.assertTrue(self.fake.commands()[-1].endswith(
+            '[con_id=9] scratchpad show; [con_id=9] floating enable; [con_id=9] move position center; '
+            '[con_id=9] focus'))
+        self.assertNotIn('[con_id=9] resize', self.fake.commands()[-1])
+        # on the screen already (moved by the person): placed again without moving it
+        self.fake.answers[tcwindow.GET_TREE] = tree(tiled=[view(5, DESK_PID, 'chrome-desk')], floating=[site, dialog])
+        self.sway.relayout()
+        self.assertNotIn('[con_id=9]', self.fake.commands()[-1])
+
+    def test_a_guest_dialog_floats_over_the_guest_window(self):
+        self.sway.personal_uid = 1201
+        self.fake.answers[tcwindow.GET_TREE] = tree(floating=[view(9, 44)])
+        self.sway.dialogs[9] = 44
+        self.assertEqual(self.sway.place({'id': 9, 'pid': 44, 'rect': {'width': 600, 'height': 400}},
+                                         WEB_UID, KIOSK_UID),
+                         '[con_id=9] mark --add tc-dialog-9; [con_id=9] move container to workspace personal; '
+                         '[con_id=9] floating enable; [con_id=9] move position center; [con_id=9] focus')
+
+    def test_the_desks_popup_never_takes_a_dialog(self):
+        self.fake.answers[tcwindow.GET_TREE] = tree(tiled=[view(5, DESK_PID, 'chrome-desk')],
+                                                    floating=[view(7, WEB_PID)])
+        self.sway.shown = True
+        self.assertIsNotNone(self.sway.over_begin((10, 10, 300, 200)))
+        self.sway.dialogs[9] = DESK_PID
+        self.assertFalse(self.sway.over_claim({'id': 9, 'pid': DESK_PID}, KIOSK_UID))
+
+
+class StartTop(unittest.TestCase):
+    """Live dialog case "small" (29 December 2026): before the Desk's first report of its top row the window service
+    assumed 44 screen pixels, so at a display scale of 1.25 or 1.5 a Desk dialog covered part of the row. The start
+    height is now TOP_DEFAULT at the browsers' display scale (browser_scale, the helper End uses too); the Desk's report
+    still replaces it. The Desk's zoom (Ctrl +) is inside its browser: unknown here until the Desk reports."""
+
+    def setUp(self):
+        patcher = mock.patch.object(tcwindow, 'owner_uid', lambda pid, proc='/proc': UIDS.get(pid))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        noted = mock.patch.object(tcwindow, '_scale_noted', [])
+        noted.start()
+        self.addCleanup(noted.stop)
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.flags = os.path.join(self.tmp.name, 'browser-flags')
+
+    def window(self, flags_text=None):
+        if flags_text is not None:
+            with open(self.flags, 'w', encoding='utf-8') as handle:
+                handle.write(flags_text)
+        self.logged = []
+        with mock.patch.object(tcwindow, 'BROWSER_FLAGS', self.flags), \
+                mock.patch.object(tcwindow, 'log', self.logged.append):
+            self.fake = FakeSway()
+            sway = tcwindow.Sway(connect=lambda: FakeIPC(self.fake))
+        sway.users(WEB_UID, KIOSK_UID)
+        self.fake.answers[tcwindow.GET_TREE] = tree(tiled=[view(5, DESK_PID, 'chrome-desk')])
+        return sway
+
+    def placed_y(self, sway):
+        sway.dialogs[9] = DESK_PID
+        cmd = sway.place({'id': 9, 'pid': DESK_PID, 'rect': {'width': 600, 'height': 400}}, WEB_UID, KIOSK_UID)
+        return int(cmd.split('move position ')[1].split(' px ')[1].split(' px')[0])
+
+    def test_the_start_height_follows_the_display_scale_until_the_desk_reports(self):
+        for scale, start in ((1.0, 44), (1.25, 55), (1.5, 66)):
+            sway = self.window(f"--kiosk '--force-device-scale-factor={scale}' --no-first-run\n")
+            self.assertEqual(sway.top, start, scale)
+            self.assertEqual(sway.area()[0], start, scale)              # sway's own scale stays 1
+            y = self.placed_y(sway)
+            self.assertEqual(y, start + (800 - start - 400) // 2, scale)   # centred below the row, never over it
+            self.assertGreaterEqual(y, start, scale)
+            self.assertEqual(self.logged, [], scale)
+            # the Desk's report replaces it, here a Desk zoomed to 110 per cent
+            report = math.ceil(44 * 1.1 * scale)
+            sway.show_web(report)
+            self.assertEqual(sway.top, report, scale)
+            self.assertEqual(sway.area()[0], report, scale)
+            self.assertGreaterEqual(self.placed_y(sway), report, scale)
+
+    def test_the_start_height_is_rounded_up_as_the_desk_rounds(self):
+        for scale, start in ((1.0, 44), (1.1, 49), (1.15, 51), (1.25, 55), (1.5, 66), (2.0, 88)):
+            self.assertEqual(tcwindow.start_top(scale), start, scale)
+            self.assertEqual(tcwindow.start_top(scale), math.ceil(round(44 * scale, 3)), scale)
+
+    def test_counter_check_the_old_start_height_fails_these_checks(self):
+        # The old code (44 at every scale) against the same checks: at 1.25 and 1.5 the start height and the dialog's
+        # place are wrong, so the checks above would fail on it.
+        with mock.patch.object(tcwindow, 'start_top', lambda scale: tcwindow.TOP_DEFAULT):
+            for scale, row in ((1.25, 55), (1.5, 66)):
+                sway = self.window(f"--force-device-scale-factor={scale}\n")
+                self.assertEqual(sway.top, tcwindow.TOP_DEFAULT, scale)
+                self.assertNotEqual(sway.top, row, scale)
+                self.assertNotEqual(self.placed_y(sway), row + (800 - row - 400) // 2, scale)
+                sway.top = tcwindow.TOP_DEFAULT
+                dialog = dict(view(9, DESK_PID), rect={'x': 340, 'y': 44, 'width': 600, 'height': 400})
+                self.fake.answers[tcwindow.GET_TREE] = tree(tiled=[view(5, DESK_PID, 'chrome-desk')],
+                                                            floating=[dialog])
+                self.assertLess(dialog['rect']['y'], row, scale)        # over the real row, and left there
+                self.assertIsNone(sway.keep_inside(9), scale)
+
+    def test_broken_bytes_in_the_flags_are_1_and_the_window_side_still_starts(self):
+        with open(self.flags, 'wb') as handle:
+            handle.write(b'--force-device-scale-factor=1.5 \xff\xfe\n')
+        sway = self.window()
+        self.assertEqual(sway.top, tcwindow.TOP_DEFAULT)
+        self.assertEqual(len(self.logged), 1)
+        self.assertIn('not UTF-8', self.logged[0])
+
+    def test_a_scale_that_cannot_be_read_is_1_and_said_once(self):
+        sway = self.window()                                            # no flags file
+        self.assertEqual(sway.top, tcwindow.TOP_DEFAULT)
+        self.assertEqual(len(self.logged), 1)
+        self.assertIn('1.0 assumed', self.logged[0])
+        self.assertEqual(tcwindow.browser_scale(self.flags, log=self.logged.append), 1.0)
+        self.assertEqual(len(self.logged), 1)                           # once per program
+        for text in ('--force-device-scale-factor=big\n', '--force-device-scale-factor=9\n'):
+            with open(self.flags, 'w', encoding='utf-8') as handle:
+                handle.write(text)
+            self.assertEqual(tcwindow.browser_scale(self.flags), 1.0, text)
+        with open(self.flags, 'w', encoding='utf-8') as handle:
+            handle.write('--kiosk\n')                                   # no scale set: 1.0, nothing to say
+        tcwindow._scale_noted.clear()
+        noted = []
+        self.assertEqual(tcwindow.browser_scale(self.flags, log=noted.append), 1.0)
+        self.assertEqual(noted, [])
+
+    def test_a_zoomed_desk_is_known_only_from_its_report(self):
+        # The Desk zoomed (Ctrl +): its row is taller than the start height, and nothing outside its browser can know by
+        # how much. A dialog opened before a report stands below the unzoomed row; the report (here with "Web") puts
+        # every open dialog below the real one (show_web, keep_inside).
+        sway = self.window("--force-device-scale-factor=1.25\n")
+        self.assertEqual(sway.top, 55)
+        zoomed = math.ceil(44 * 1.25 * 1.5)                             # 83: the row at 150 per cent zoom
+        dialog = dict(view(9, DESK_PID), rect={'x': 340, 'y': 55, 'width': 600, 'height': 745})
+        self.fake.answers[tcwindow.GET_TREE] = tree(tiled=[view(5, DESK_PID, 'chrome-desk')], floating=[dialog])
+        sway.dialogs[9] = DESK_PID
+        self.assertIsNone(sway.keep_inside(9))                          # inside the box it knows: left where it is
+        sway.show_web(zoomed)
+        self.assertIn(f'[con_id=9] resize set width 600 px height {800 - zoomed} px; '
+                      f'[con_id=9] move position 340 px {zoomed} px', self.fake.commands())
+
+
+    def test_the_desks_report_without_a_show_places_its_dialogs(self):
+        # POST /web/top (29 December 2026): the zoomed Desk reports its row without showing the Web app; an open
+        # dialog goes below the row at once, the Web app stays hidden; clamped; not a whole number: ignored
+        sway = self.window("--force-device-scale-factor=1.25\n")
+        dialog = dict(view(9, DESK_PID), rect={'x': 340, 'y': 55, 'width': 600, 'height': 745})
+        self.fake.answers[tcwindow.GET_TREE] = tree(tiled=[view(5, DESK_PID, 'chrome-desk')], floating=[dialog],
+                                                    scratch=[view(7, WEB_PID)])
+        sway.dialogs[9] = DESK_PID
+        self.assertTrue(sway.set_top(83))
+        self.assertEqual((sway.top, sway.area()[0], sway.shown), (83, 83, False))
+        self.assertEqual(self.fake.commands(), ['[con_id=9] resize set width 600 px height 717 px; '
+                                                '[con_id=9] move position 340 px 83 px'])     # the Web window untouched
+        self.assertGreaterEqual(self.placed_y(sway), 83)                # a new dialog below the reported row too
+        for given, kept in ((10, tcwindow.TOP_MIN), (5000, tcwindow.TOP_MAX), (83, 83)):
+            sway.set_top(given)
+            self.assertEqual(sway.top, kept, given)
+        for wrong in (44.5, '44', True, None):
+            self.assertFalse(sway.set_top(wrong))
+            self.assertEqual(sway.top, 83, wrong)
+
+    def test_a_refused_web_window_does_not_stop_the_dialogs(self):
+        # review of 2cd722055: the Web window gone in a hide race (its placing refused); the open dialog still goes
+        # below the reported row
+        sway = self.window("--force-device-scale-factor=1.25\n")
+        dialog = dict(view(9, DESK_PID), rect={'x': 340, 'y': 55, 'width': 600, 'height': 745})
+        self.fake.answers[tcwindow.GET_TREE] = tree(tiled=[view(5, DESK_PID, 'chrome-desk')], floating=[dialog])
+        sway.dialogs[9] = DESK_PID
+        sway.shown = True
+        with mock.patch.object(sway, '_apply', side_effect=tcwindow.IpcError('no such window')):
+            self.assertTrue(sway.set_top(83))
+        self.assertEqual(sway.top, 83)
+        self.assertIn('[con_id=9] resize set width 600 px height 717 px; [con_id=9] move position 340 px 83 px',
+                      self.fake.commands())
+
+    def test_a_later_show_wins_and_the_session_end_goes_back_to_the_start_height(self):
+        sway = self.window("--force-device-scale-factor=1.5\n")
+        self.assertEqual(sway.top, 66)
+        self.fake.answers[tcwindow.GET_TREE] = tree(tiled=[view(5, DESK_PID, 'chrome-desk')],
+                                                    floating=[view(7, WEB_PID)])
+        sway.set_top(99)                                                # the Desk at 150 % zoom
+        self.assertEqual(sway.top, 99)
+        sway.show_web(80)                                               # a later show with its own number wins
+        self.assertEqual((sway.top, sway.area()[0]), (80, 80))
+        sway.show_web()                                                 # a show without a number keeps it
+        self.assertEqual(sway.top, 80)
+        sway.set_top(90)                                                # shown: the Web window moves below it
+        self.assertIn('move position 0 90', ' '.join(self.fake.commands()))
+        with mock.patch.object(tcwindow, 'BROWSER_FLAGS', self.flags):
+            sway.reset_top()                                            # the session ended
+            self.assertEqual(sway.top, 66)
+            with open(self.flags, 'w', encoding='utf-8') as handle:
+                handle.write('--force-device-scale-factor=1.25\n')       # the next settings' scale
+            sway.reset_top()
+            self.assertEqual(sway.top, 55)
 
 
 class TabStrip(unittest.TestCase):

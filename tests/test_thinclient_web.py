@@ -383,6 +383,15 @@ class FakeWindow(tcwindow.Compositor):
         self.front, self.focused, self.tops = 'desk', False, []
         self.sandboxes, self.sandbox_fails = [], False
         self.open_sites, self.pending, self.activated, self.expected, self.resets = set(), set(), [], [], 0
+        self.set_tops, self.top_resets = [], 0
+
+    def set_top(self, top):
+        self.set_tops.append(top)
+        self.top_now = top
+        return True
+
+    def reset_top(self):
+        self.top_resets += 1
 
     def activate(self, site):
         if site in self.open_sites:
@@ -405,6 +414,8 @@ class FakeWindow(tcwindow.Compositor):
     def show_web(self, top=None):
         self.front = 'web'
         self.tops.append(top)
+        if top is not None:
+            self.top_now = top
 
     def web_running(self):
         return self.front == 'web'
@@ -957,6 +968,63 @@ class Helper(CtlCase):
             answer = json.loads(data)
             self.assertEqual((got, answer['error']), (status, code), path)
             self.assertTrue(answer['message'])
+
+    def test_the_desk_reports_its_top_row_without_a_show(self):
+        # POST /web/top (29 December 2026): the Desk's row height, zoom included, without showing, hiding or starting
+        # the Web app; whole numbers only, clamped to 24-400; nothing else in the body; the same proof as /web/show
+        json_type = {'Content-Type': 'application/json'}
+        for body, kept in ((b'{"top": 83}', 83), (b'{"top": 10}', tcwindow.TOP_MIN), (b'{"top": 4000}', tcwindow.TOP_MAX)):
+            code, data, _ = self.ask('POST', '/web/top', body=body, headers=json_type)
+            self.assertEqual((code, json.loads(data)), (200, {'ok': True}), body)
+            self.assertEqual(self.window.set_tops[-1], kept, body)
+        self.assertEqual(self.window.front, 'desk')                     # nothing shown
+        self.assertEqual(self.window.tops, [])
+        self.assertFalse(json.loads(self.ask('GET', '/web/status')[1])['open'])     # nothing started
+        for body in (b'{"top": 44.5}', b'{"top": "44"}', b'{"top": true}', b'{"top": null}', b'{}', b'',
+                     b'{"top": 44, "site": "tax"}', b'{"top": 44, "show": true}', b'[44]', b'not json'):
+            code, data, _ = self.ask('POST', '/web/top', body=body, headers=json_type)
+            self.assertEqual((code, json.loads(data)['error']), (400, 'bad-request'), body)
+        for kwargs in ({'origin': 'https://other.example.net'}, {'origin': None}, {'token': None},
+                       {'token': 'wrong'}, {'host': 'evil.example.com:%d' % self.port}):
+            code, data, _ = self.ask('POST', '/web/top', body=b'{"top": 90}', **kwargs)
+            self.assertEqual((code, json.loads(data)['error']), (403, 'not-allowed'), kwargs)
+        self.peer = 990                                                 # another user on this machine
+        self.assertEqual(self.ask('POST', '/web/top', body=b'{"top": 90}')[0], 403)
+        self.assertEqual(len(self.window.set_tops), 3)                  # none of the refused ones reached the window
+
+    def test_a_report_during_a_slow_show_is_the_newer_number(self):
+        # review of 2cd722055: the Desk zoomed while the Web app was starting; its report waits for the show, so the
+        # click's older number never overwrites it (the Desk does not repeat an unchanged number)
+        entered, release = threading.Event(), threading.Event()
+        plain = self.window.show_web
+
+        def slow(top=None):
+            entered.set()
+            release.wait(5)
+            plain(top)
+        self.window.show_web = slow
+        shown = threading.Thread(target=self.ctl.show, args=(None, 60))
+        shown.start()
+        self.assertTrue(entered.wait(5))
+        reported = threading.Thread(target=self.ctl.set_top, args=(83,))
+        reported.start()
+        reported.join(0.3)
+        self.assertTrue(reported.is_alive())                            # waits for the show
+        self.assertEqual(self.window.set_tops, [])
+        release.set()
+        shown.join(5)
+        reported.join(5)
+        self.assertEqual((self.window.tops, self.window.set_tops, self.window.top_now), ([60], [83], 83))
+
+    def test_the_top_row_goes_back_to_the_start_height_when_the_session_ends(self):
+        self.ask('POST', '/web/top', body=b'{"top": 83}')
+        self.assertEqual(self.window.top_resets, 0)
+        self.assertEqual(json.loads(self.ask('POST', '/web/end', body=b'{}')[1]), {'open': False})
+        self.assertEqual(self.window.top_resets, 1)                     # the Desk's sign-out
+        self.ctl.dispatch(0, {'verb': 'kiosk-start'}, None)
+        self.assertEqual(self.window.top_resets, 2)                     # a new kiosk start
+        with self.assertRaises(ctl_mod.CtlError):
+            self.ctl.dispatch(self.system.kiosk.pw_uid, {'verb': 'top', 'args': {'top': '44'}}, None)
 
     def test_a_file_over_100_mb_is_refused_before_it_is_read(self):
         conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=10)

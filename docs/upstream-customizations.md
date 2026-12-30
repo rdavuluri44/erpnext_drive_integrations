@@ -4108,6 +4108,11 @@ Chromium, cage, CUPS and BlueZ as packaged there, and the dnsmasq in the same De
     process's address to the running browser of the same profile (the Desk address handed over by
     `thinclient-web-ctl`), honours an extension's `commands` (Alt+PageUp / Alt+PageDown) in app windows, and lets the
     more specific host in `URLBlocklist` (the Desk's) win over a site's allowed domain.
+  - (Dialogs, owner, 28 December 2026; guide thin-clients.md, "Dialog windows stay above their window") sway sending
+    a window's `new` event before it floats it (the event says `con`), and floating GTK's dialogs that name their
+    parent (xdg-foreign) by itself; Chromium 156 naming its own windows by `--class` or `chrome-...` for an app window,
+    and GTK's dialogs inside it `chromium`. Seen in the virtual PC: Guest's and the Desk's file chooser floated by
+    sway, the Web app's left tiled (likely timing, not proven), so `tcwindow.Sway.note_dialog` also takes the name.
 - **Known limits:** sway 1.10.1 has no window criteria for the security context, so windows are placed by the user
   their process runs as (`tcwindow.Sway.place`), after they appear; a window is moved within a moment, not before it
   maps. The Debian 13 wlroots carries CVE-2026-121604 (an out-of-bounds read in its Xwayland window manager, fixed in
@@ -4127,7 +4132,11 @@ Chromium, cage, CUPS and BlueZ as packaged there, and the dnsmasq in the same De
   `is_privileged`, the IPC tree's `pid`, `srvrkeys` handling, floating and scratchpad commands, and how floating windows
   are drawn over full-screen ones. (P276) A page the Desk opens in a new window, then "Web": the Desk bar keeps the
   screen's full width, nothing is tiled beside the Desk; Alt+PageUp / Alt+PageDown switch the Web browser's tabs; a link
-  to the Desk's address from a Web page opens in the Desk. **Silent:** a sway that showed a
+  to the Desk's address from a Web page opens in the Desk. (Dialogs) **Before any Chromium upgrade**, and at a sway
+  change: newer Chromium names app windows by `--class` instead of `chrome-...`, which would make the second sign take
+  a site's window for a dialog or miss one; in the virtual PC (`testing/tcend_pc.py record`) record the `new` event
+  and tree of a site's window and of the file chooser in Guest, the Desk and the Web app, and check that each dialog
+  floats centred with the keyboard and no site window does. **Silent:** a sway that showed a
   privileged global to sandboxed clients would let the Web browser capture or drive the Desk with no error: the
   `wayland-info` check is the only guard. Advisories: security-tracker.debian.org (sway, swayidle, swaybg, wlroots) and
   OSV (`Debian:13`), recorded in the release record.

@@ -16,6 +16,9 @@ talks to the compositor except through this interface:
     watch(web_uid, kiosk_uid, stop)   keep every window where it belongs, for as long as the service runs
     show_personal() / end_personal()  P236: the personal profile's workspace and its "Personal" bar, shown at its start
                     and taken away at its end (thinclient-profile-ctl)
+    note_dialog(con) / front_dialog(con)  28 December 2026: a program's dialog window (the file chooser, save, print)
+                    floats above its window, centred, inside the screen, with the keyboard; it comes back in front
+                    whenever another window of the same program gets the keyboard
     over_begin(box) / over_end(reason)  28 December 2026 (tcabove.py): a Desk popup over the Web window without the
                     flip: the next new kiosk window floats at the box above the Web window with the keyboard; ended by
                     the Desk, by the window closing or by another window taking the keyboard (on_over_end is told)
@@ -66,6 +69,11 @@ SWAYSOCK = os.environ.get('THINCLIENT_SWAYSOCK', '/run/thinclient-sway/ipc.sock'
 DESK = 'desk'               # the Desk's workspace (sway config)
 PERSONAL = 'personal'       # P236: the personal profile's own workspace, with the "Personal" bar (sway config)
 PERSONAL_USER = 'tcpersonal'
+BROWSER_FLAGS = os.environ.get('THINCLIENT_BROWSER_FLAGS', '/etc/thinclient/browser-flags')
+DIALOG_TYPES = ('dialog', 'utility', 'toolbar', 'splash')     # X11 window types sway floats too
+OWN_APP_IDS = ('chrome-', 'thinclient-')    # the names Chromium gives its own windows: an app window, its --class
+DIALOG_MARK = 'tc-dialog-'  # sway's mark on a dialog window (with its id: a mark names one window only), so a
+                            # restarted window service knows it again
 SCRATCH = '__i3_scratch'    # sway's scratchpad, where a hidden Web window waits
 IPC_MAGIC = b'i3-ipc'
 RUN_COMMAND, GET_WORKSPACES, SUBSCRIBE, GET_OUTPUTS, GET_TREE = 0, 1, 2, 3, 4
@@ -73,8 +81,11 @@ GET_BINDING_STATE = 12          # i3 IPC: sway's key mode now ({"name": ...})
 BINDING_EVENT = 0x80000005     # i3 IPC: a key binding ran (sway reports "nop" ones too)
 BOX_KEYS_TRIES, BOX_KEYS_RETRY_SECONDS = 4, 0.5     # 28 December 2026 (tcbox.py): ending the box's key mode
 # The Desk bar's height in the screen's pixels (CSS pixels times the page's devicePixelRatio), as the Desk reports it
-# with "Web". Until it does: the Desk bar's 44 CSS pixels at the default display_scale 1.0. A report outside the range
-# is refused by the helper and clamped here.
+# with "Web". Until it does: the Desk bar's 44 CSS pixels times the browsers' display scale (start_top; at 1.25 and 1.5
+# a Desk dialog opened before the first report covered part of the top row, live dialog case "small", 29 December
+# 2026). The Desk's own zoom (Ctrl +) is inside its browser: known here from its report, with "Web" or without a show
+# (POST /web/top, set_top), sent once the row is drawn after the sign-in and whenever it changes. A report with "Web"
+# outside the range is refused by the helper; one without a show is clamped there; both are clamped here.
 TOP_DEFAULT, TOP_MIN, TOP_MAX = 44, 24, 400
 REPLACE_SECONDS = 0.5     # how long after a refused full screen the Web window is placed once more
 # 28 December 2026 (tcabove.py): the Desk's popup window over the Web window is the first new kiosk window within this
@@ -231,6 +242,13 @@ class Compositor:
     def reset_tabs(self):
         """Nothing to forget."""
 
+    def set_top(self, top):
+        """The Desk's top row, reported without a show (POST /web/top): nothing to place here."""
+        return False
+
+    def reset_top(self):
+        """Nothing to forget."""
+
     def sandbox_socket(self, path, gid):
         return None
 
@@ -350,6 +368,42 @@ def wayland_display(runtime):
     return None
 
 
+_scale_noted = []      # browser_scale's note, once per program
+
+
+def browser_scale(path=None, log=None):
+    """The browsers' display scale (--force-device-scale-factor in the kiosk's flags, which the personal browser uses
+    too); 1.0 when there is none. A flags file that cannot be read, or a value it cannot use, is 1.0 too, said once
+    through log when one is given."""
+    def unusable(why):
+        if log is not None and not _scale_noted:
+            _scale_noted.append(why)
+            log(f'the display scale could not be read ({why}): 1.0 assumed')
+        return 1.0
+    try:
+        with open(path or BROWSER_FLAGS, encoding='utf-8') as handle:
+            words = handle.read().split()
+    except OSError as exc:
+        return unusable(f'{path or BROWSER_FLAGS}: {exc.strerror or exc}')
+    except UnicodeError:            # broken bytes: the window service, the lock and the power service still start
+        return unusable(f'{path or BROWSER_FLAGS}: not UTF-8')
+    for w in words:
+        w = w.strip("'")
+        if w.startswith('--force-device-scale-factor='):
+            try:
+                scale = float(w.split('=', 1)[1])
+            except ValueError:
+                return unusable(w)
+            return scale if 0.5 <= scale <= 3.0 else unusable(w)
+    return 1.0
+
+
+def start_top(scale):
+    """The Desk bar's height in the screen's pixels before the Desk's first report: TOP_DEFAULT at that display scale,
+    rounded up (as the Desk rounds its report; 1.1 gives 49, never 48 against 48.4), past float noise (1.15 x 44)."""
+    return clamp_top(math.ceil(round(TOP_DEFAULT * scale, 3))) or TOP_DEFAULT
+
+
 def user_uid(name):
     """A user's id, or None when the image has no such user."""
     try:
@@ -386,7 +440,8 @@ class Sway(Compositor):
         # P236: the personal profile's windows, by its user (both services' watches must know it, or a personal window
         # would be closed as a stranger's)
         self.personal_uid = user_uid(PERSONAL_USER)
-        self.top = TOP_DEFAULT          # the Desk bar's height, in screen pixels (the Desk's last report)
+        # the Desk bar's height, in screen pixels: the Desk's last report; before it, TOP_DEFAULT at the display scale
+        self.top = start_top(browser_scale(log=log))
         self.shown = False              # whether the Web window belongs on the screen (a new one is placed so)
         # runs a call a moment later, off the event loop (tests run it at once)
         self.later = lambda seconds, call: threading.Timer(seconds, call).start()
@@ -439,6 +494,8 @@ class Sway(Compositor):
         # 28 December 2026 (tcabove.py): the Desk's popup over the Web window: None, or {'box': (x, y, width, height)
         # in sway's pixels, 'window': its con id once it is there, 'token'}
         self.over = None
+        self.dialogs = {}               # con id -> pid: a program's dialog window (file chooser, save, print), above its own
+        self.seen = set()               # con ids placed already (the sweep): a "new" event never names one of them
         self.on_over_end = None
 
     def users(self, web_uid, kiosk_uid):
@@ -496,7 +553,9 @@ class Sway(Compositor):
                             'app_id': str(node.get('app_id') or ''), 'workspace': ws,
                             'focused': bool(node.get('focused')), 'fullscreen': bool(node.get('fullscreen_mode')),
                             'app': str(node.get('app_id') or '').startswith('chrome-'),
-                            'title': str(node.get('name') or ''), 'floating': floating})
+                            'title': str(node.get('name') or ''), 'floating': floating,
+                            'marks': [m for m in node.get('marks') or [] if isinstance(m, str)],
+                            'rect': node.get('rect') or {}})
             for child in reversed(node.get('floating_nodes', [])):
                 stack.append((child, ws, True))
             for child in reversed(node.get('nodes', [])):
@@ -743,7 +802,29 @@ class Sway(Compositor):
         """Every Web window where it belongs. With the strip: the strip under the Desk bar (all of the area on the tiles,
         its row only while a site is in front), the site in front under the row, every other site in the scratchpad
         with its pages. Without it: every Web window under the Desk bar, as before P257."""
-        web = self._web(views)
+        everything = self._web(views)
+        with self.lock:
+            dialogs = [v for v in everything if v['id'] in self.dialogs]
+        web = [v for v in everything if v not in dialogs]
+        return self._layout_sites(web, focus) + self._layout_dialogs(dialogs, focus)
+
+    def _layout_dialogs(self, dialogs, focus):
+        """28 December 2026: the Web app's dialogs, after its windows: hidden with them, or shown over them, centred,
+        the newest with the keyboard."""
+        cmds = []
+        for view in dialogs:
+            c = f"[con_id={view['id']}]"
+            if not self.shown:
+                if view['workspace'] != SCRATCH:
+                    cmds.append(f'{c} move scratchpad')
+                continue
+            if view['workspace'] == SCRATCH:
+                cmds += [f'{c} scratchpad show', f'{c} floating enable'] + self._fit(c, view['rect'], DESK)
+        if self.shown and dialogs and focus:
+            cmds.append(f"[con_id={dialogs[-1]['id']}] focus")
+        return cmds
+
+    def _layout_sites(self, web, focus):
         area = self.area()
         cmds = []
         strip = [v for v in web if v['id'] == self.strip]
@@ -957,6 +1038,43 @@ class Sway(Compositor):
             self.box_mode_now = mode
             return True
 
+    def set_top(self, top):
+        """The Desk's report of its top row's height without a show (POST /web/top, 29 December 2026: once when the row
+        is drawn after the sign-in and whenever it changes, by zoom, window size or a second line): kept as show_web
+        keeps its number; a later show_web with its own number wins. The Web window, when it is on the screen, and every
+        open dialog are put below the row again. Returns False for a value that is not a whole number."""
+        top = clamp_top(top)
+        if top is None:
+            return False
+        changed = top != self.top
+        self.top = top
+        if changed:
+            self._place_again()
+        return True
+
+    def reset_top(self):
+        """The session ended (the Desk's sign-out, a kiosk start): the next Desk's row is not known yet, so the start
+        height again (the display scale may have changed with the new settings)."""
+        self.top = start_top(browser_scale(log=log))
+
+    def _place_again(self):
+        """The Web window and each open dialog, each on its own: one refused (a window gone in a hide race, no sway while
+        the kiosk starts) never leaves the others where they were (review of 2cd722055). The number is kept for the next
+        placing in any case."""
+        try:
+            with self.lock:
+                if self.shown:
+                    self._apply(focus=False)
+        except (IpcError, OSError):
+            pass
+        with self.lock:
+            dialogs = list(self.dialogs)
+        for cid in dialogs:
+            try:
+                self.keep_inside(cid)
+            except (IpcError, OSError):
+                pass
+
     def show_web(self, top=None):
         top = clamp_top(top)
         if top is not None:
@@ -966,8 +1084,14 @@ class Sway(Compositor):
             self._query(GET_WORKSPACES)             # sway is there (the browser may still be starting)
             with self.lock:
                 self._apply()
+                dialogs = list(self.dialogs)
         except IpcError as exc:
             raise NotAvailable(str(exc)) from None
+        # A dialog placed before the Desk said its top row's height (start_top until then: the display scale is known,
+        # the Desk's zoom is not) may stand too high: every open dialog is put inside its box again (review of
+        # 108f58bf8, 29 December 2026).
+        for cid in dialogs:
+            self.keep_inside(cid)
 
     def sandbox_socket(self, path, gid):
         runtime = self.runtime
@@ -993,11 +1117,11 @@ class Sway(Compositor):
         if not isinstance(cid, int) or self.is_lock_window(container.get('pid')):
             return None
         c = f'[con_id={cid}]'
-        if self.personal_uid is not None and uid == self.personal_uid:
+        if self.personal_uid is not None and uid == self.personal_uid and not self.is_dialog(cid):
             # P236: on its own workspace, as tabs (one window per tab title), never full screen (the bar stays)
             cmd = (f'{c} move container to workspace {PERSONAL}; {c} fullscreen disable; {c} floating disable; '
                    f'{c} layout tabbed; {c} focus')
-        elif uid == web_uid:
+        elif uid == web_uid and not self.is_dialog(cid):
             with self.lock:
                 self._assign(cid, container.get('app_id'), str(container.get('name') or ''))
                 if self.strip is None:
@@ -1016,6 +1140,8 @@ class Sway(Compositor):
                         cmd = ''
         elif uid == kiosk_uid and self.is_over_window(cid):
             cmd = self._over_commands(cid, container)       # 28 December 2026: the Desk's popup over the Web window
+        elif self.is_dialog(cid) and uid is not None and uid in (web_uid, kiosk_uid, self.personal_uid):
+            cmd = '; '.join(self._dialog_commands(cid, uid, container, web_uid))
         elif uid == kiosk_uid:
             cmd = f'{c} move container to workspace {DESK}'
             desk = self.desk_window()
@@ -1033,6 +1159,189 @@ class Sway(Compositor):
         except IpcError:
             pass
         return cmd
+
+    # ---------- 28 December 2026: dialog windows ----------
+
+    def note_dialog(self, con, views=None):
+        """A new window (sway's "new" event only) is a program's dialog when sway floats it by itself, or by the second
+        sign (_gtk_window). sway sends "new" before it floats the window (sway 1.10.1, view_map; the event says "con"),
+        so the floating comes from sway's tree, read here, after that: GTK's dialogs name their parent window
+        (xdg-foreign, which this sway offers) or ask for a fixed size, and sway floats exactly those (seen in the
+        virtual PC, 28 December 2026: Guest's and the Desk's file chooser). A window placed before (self.seen) never
+        counts, nor one Chromium names as its own (OWN_APP_IDS: a site's or Guest's window), asked before the tree: our
+        own placing (_apply, keep_desk_alone) can float such a window before its "new" event is read. True when it is
+        one."""
+        cid = con.get('id')
+        if not isinstance(cid, int) or self.is_lock_window(con.get('pid')) or cid in self.seen or \
+                str(con.get('app_id') or '').startswith(OWN_APP_IDS):
+            return False
+        props = con.get('window_properties') or {}
+        floating = con.get('type') == 'floating_con' or props.get('window_type') in DIALOG_TYPES or \
+            bool(props.get('transient_for'))
+        views = self.views() if views is None else views
+        if not floating:
+            here = [v for v in views if v['id'] == cid]
+            floating = bool(here and here[0]['floating'])
+        if not floating and not self._gtk_window(cid, con, views):
+            return False
+        with self.lock:
+            self.dialogs[cid] = con.get('pid')
+        return True
+
+    def _gtk_window(self, cid, con, views):
+        """The second sign: sway did not float the Web app's file chooser (seen in the virtual PC, 28 December 2026: tiled
+        at its "new" event). Likely timing (from reading, not proven): Chromium shows the dialog without waiting for its
+        parent's handle, and sway decides once; so any of the three (Desk, Web, Guest) can come tiled, and both signs
+        hold for all. Chromium names its own windows: its --class
+        ("thinclient-...") or "chrome-..." for an app window; GTK's dialogs inside it carry another name ("chromium").
+        So a window of one of our browsers whose name is neither, while the same program already has a window with
+        another name, is a dialog."""
+        app_id = str(con.get('app_id') or '')
+        uid = owner_uid(con.get('pid'), self.proc)
+        if not app_id or app_id.startswith(OWN_APP_IDS) or uid is None or \
+                uid not in (self.web_uid, self.kiosk_uid, self.personal_uid):
+            return False
+        return any(v['pid'] == con.get('pid') and v['id'] != cid and v['app_id'] and v['app_id'] != app_id
+                   for v in views)
+
+    def known_dialogs(self, views=None):
+        """After a restart of the window service: the dialogs it marked before (sway keeps a window's marks), so a
+        dialog open then stays a dialog."""
+        found = []
+        for v in (self.views() if views is None else views):
+            if any(m.startswith(DIALOG_MARK) for m in v.get('marks', ())):
+                with self.lock:
+                    self.dialogs[v['id']] = v['pid']
+                found.append(v['id'])
+        return found
+
+    def is_dialog(self, cid):
+        with self.lock:
+            return cid in self.dialogs
+
+    def forget_dialog(self, cid):
+        with self.lock:
+            self.seen.discard(cid)
+            return self.dialogs.pop(cid, None) is not None
+
+    def _dialog_commands(self, cid, uid, container, web_uid):
+        """A dialog: on its program's workspace, never full screen, floating, inside its box (_box: on the Desk's
+        workspace below the Desk's top row), centred there, with
+        the keyboard (sway raises a focused floating window above every other window of the workspace). A Web dialog
+        while the Web app is hidden waits in the scratchpad with the Web windows."""
+        c = f'[con_id={cid}]'
+        if uid == web_uid and not self.shown:
+            return [f'{c} move scratchpad']
+        space = PERSONAL if uid == self.personal_uid else DESK
+        cmds = [f'{c} mark --add {DIALOG_MARK}{cid}', f'{c} move container to workspace {space}']
+        if container.get('fullscreen_mode'):
+            cmds.append(f'{c} fullscreen disable')
+        cmds.append(f'{c} floating enable')
+        # its size from sway's tree: the "new" event's own rect is not yet the window's (seen in the virtual PC,
+        # 28 December 2026: width 0, height -25 for GTK's file chooser, then 1124 by 822 on an 800-pixel screen)
+        here = [v for v in self.views() if v['id'] == cid]
+        rect = here[0]['rect'] if here else (container.get('rect') or {})
+        cmds += self._fit(c, rect, space)
+        with self.lock:
+            newest = max([d for d, p in self.dialogs.items() if p == self.dialogs.get(cid)] or [cid])
+        return cmds + ([f'{c} focus'] if newest == cid else [])
+
+    def _box(self, name):
+        """Where a dialog of that workspace may stand, relative to the workspace: (x, y, width, height) in sway's pixels,
+        or None. On the Desk's workspace (the Desk's and the Web app's dialogs) below the Desk's top row, as the Web
+        window is (area): a Desk dialog left open while the Web app is in front never shows a strip over the top row
+        (the reviewer of a0569f91b, case 7, 29 December 2026). Elsewhere (Guest) the workspace itself."""
+        room = self._room(name)
+        if room is None:
+            return None
+        width, height = room
+        area = self.area() if name == DESK else None
+        if area is not None:
+            top = min(area[0], height - 1)
+            return 0, top, width, height - top
+        return 0, 0, width, height
+
+    def _fit(self, c, rect, space):
+        """The commands that make a dialog fit its box (_box) and centre it there."""
+        box = self._box(space)
+        if box is None or not isinstance(rect.get('width'), int) or not isinstance(rect.get('height'), int):
+            return [f'{c} move position center']
+        x, y, width, height = box
+        w, h = min(rect['width'], width), min(rect['height'], height)
+        cmds = [f'{c} resize set width {w} px height {h} px'] if (w, h) != (rect['width'], rect['height']) else []
+        return cmds + [f'{c} move position {x + (width - w) // 2} px {y + (height - h) // 2} px']
+
+    def _room(self, name):
+        """A workspace's own size in sway's pixels (Guest's is smaller than the screen by its bar), or None."""
+        try:
+            for ws in self._query(GET_WORKSPACES):
+                rect = ws.get('rect') or {}
+                if ws.get('name') == name and isinstance(rect.get('width'), int) and rect['width'] > 0 and \
+                        isinstance(rect.get('height'), int) and rect['height'] > 0:
+                    return rect['width'], rect['height']
+        except IpcError:
+            pass
+        screen = self._screen()
+        return (screen[0], screen[1]) if screen else None
+
+    def front_dialog(self, con):
+        """Another window of a program with an open dialog got the keyboard (a click on the window behind it or on an
+        older dialog, the lock's end, Ctrl+` back): its newest dialog gets it back and comes in front. Returns the
+        command, or None."""
+        cid, pid = con.get('id'), con.get('pid')
+        if not isinstance(cid, int) or not pid:
+            return None
+        with self.lock:
+            mine = [d for d, p in self.dialogs.items() if p == pid]
+        if not mine:
+            return None
+        here = {v['id']: v for v in self.views()}
+        mine = [d for d in mine if d in here and here[d]['workspace'] != SCRATCH]
+        if not mine:
+            return None
+        newest = max(mine)
+        self.later(REPLACE_SECONDS, lambda: self.keep_inside(newest))
+        if cid == newest:
+            return None
+        # the newest: a question over a dialog ("Replace the file?" over Save as) waits for nothing, the older one does
+        cmd = f'[con_id={newest}] focus'
+        try:
+            self.command(cmd)
+        except IpcError:
+            return None
+        return cmd
+
+    def keep_inside(self, cid):
+        """A dialog that grew past its box (_box) or out of it (GTK's file chooser asks for 822 pixels again when it gets
+        the keyboard back, on an 800-pixel screen; seen in the virtual PC, 28 December 2026) is made to fit and centred
+        again. Returns the command, or None when it fits."""
+        here = [v for v in self.views() if v['id'] == cid and v['workspace'] != SCRATCH]
+        if not here or not self.is_dialog(cid):
+            return None
+        space = here[0]['workspace']
+        rect, box = here[0]['rect'], self._box(space)
+        if box is None or not all(isinstance(rect.get(k), int) for k in ('x', 'y', 'width', 'height')):
+            return None
+        ws = [w for w in self._workspaces() if w.get('name') == space]
+        left, top = ((ws[0].get('rect') or {}).get('x', 0), (ws[0].get('rect') or {}).get('y', 0)) if ws else (0, 0)
+        left, top = left + box[0], top + box[1]
+        width, height = box[2], box[3]
+        if rect['width'] <= width and rect['height'] <= height and rect['x'] >= left and rect['y'] >= top and \
+                rect['x'] + rect['width'] <= left + width and rect['y'] + rect['height'] <= top + height:
+            return None
+        c = f'[con_id={cid}]'
+        cmd = '; '.join(self._fit(c, rect, space))
+        try:
+            self.command(cmd)
+        except IpcError:
+            return None
+        return cmd
+
+    def _workspaces(self):
+        try:
+            return self._query(GET_WORKSPACES)
+        except IpcError:
+            return []
 
     def _under_bar(self, cid):
         """P276: a kiosk window other than the Desk floats under the Desk bar, the screen's full width (as the Web
@@ -1100,6 +1409,8 @@ class Sway(Compositor):
         if not isinstance(cid, int) or self.is_lock_window(container.get('pid')):
             return None
         uid = owner_uid(container.get('pid'), self.proc)
+        if self.is_dialog(cid):
+            return self.place(container, web_uid, kiosk_uid) if container.get('fullscreen_mode') else None
         if uid == kiosk_uid and kiosk_uid is not None and self.is_over_window(cid):
             # 28 December 2026: the Desk's popup over the Web window stays a small floating window at its box
             return self.place(container, web_uid, kiosk_uid) if container.get('fullscreen_mode') else None
@@ -1137,7 +1448,8 @@ class Sway(Compositor):
         return None
 
     def settle(self, container, web_uid, kiosk_uid):
-        """A Web window is placed once more a moment later: Chromium sets its own size again just after it opens and
+        """A Web window (and a dialog: GTK's file chooser grew to 1124 by 822 on an 800-pixel screen after it opened,
+        seen in the virtual PC, 28 December 2026) is placed once more a moment later: Chromium sets its own size again just after it opens and
         after it leaves full screen, and sway keeps what a floating window's program asks for (seen in the virtual PC,
         12 December 2026: a new Web window 640 by 800, and as high as the screen after a refused full screen)."""
         again = {'id': container.get('id'), 'pid': container.get('pid')}
@@ -1188,7 +1500,7 @@ class Sway(Compositor):
                 self.is_lock_window(con.get('pid')):
             return False
         with self.lock:
-            if self.over is None or self.over['window'] is not None:
+            if self.over is None or self.over['window'] is not None or cid in self.dialogs:
                 return False
             desk = self.desk_window()
             if desk is None or desk['id'] == cid:
@@ -1274,8 +1586,10 @@ class Sway(Compositor):
         """Every window already there is placed as if it were new: windows made while the watch was not connected
         (sway and the kiosk browser start together, and a kiosk restart starts both again; seen in the virtual PC,
         12 December 2026: the Desk stayed full screen)."""
+        views = self.views()
+        self.seen.update(v['id'] for v in views)
         return [self.place({'id': v['id'], 'pid': v['pid'], 'app_id': v['app_id'], 'name': v.get('title', ''),
-                            'fullscreen_mode': 1 if v['fullscreen'] else 0}, web_uid, kiosk_uid) for v in self.views()]
+                            'fullscreen_mode': 1 if v['fullscreen'] else 0}, web_uid, kiosk_uid) for v in views]
 
     def _log_new(self, con, web_uid, kiosk_uid):
         """P276: who opened a window, for the support report (never its title or path)."""
@@ -1306,6 +1620,10 @@ class Sway(Compositor):
                 if not ipc.request(SUBSCRIBE, json.dumps(['window', 'binding'])).get('success'):
                     raise IpcError('sway refused the subscription')
                 self.box_keys_reset()           # 28 December 2026 (tcbox.py)
+                with self.lock:                     # a new sway (a kiosk restart) numbers its windows from 1 again
+                    self.seen.clear()
+                    self.dialogs.clear()
+                self.known_dialogs()                # 28 December 2026: dialogs marked before a restart
                 self.sweep(web_uid, kiosk_uid)
                 self.keep_desk_alone(web_uid, kiosk_uid)
                 while not stop.is_set():
@@ -1325,9 +1643,11 @@ class Sway(Compositor):
                     con = event.get('container') or {}
                     change = event.get('change')
                     if change == 'new':
+                        self.note_dialog(con)               # 28 December 2026: a dialog window, before anything else
                         self.over_claim(con, kiosk_uid)     # 28 December 2026: the Desk's popup window, if asked
                         if self.place(con, web_uid, kiosk_uid) and (owner_uid(con.get('pid'), self.proc) == web_uid
-                                                                     or self.is_over_window(con.get('id'))):
+                                                                     or self.is_over_window(con.get('id'))
+                                                                     or self.is_dialog(con.get('id'))):
                             self.settle(con, web_uid, kiosk_uid)
                         self._log_new(con, web_uid, kiosk_uid)
                     elif change == 'fullscreen_mode':
@@ -1336,6 +1656,9 @@ class Sway(Compositor):
                         self.over_event(change, con)    # 28 December 2026: the popup over the Web window
                         if change == 'close':
                             self._log_close(con)
+                            self.forget_dialog(con.get('id'))
+                        elif change == 'focus':
+                            self.front_dialog(con)      # 28 December 2026: an open dialog stays in front
                         site = self.on_event(change, con)
                         if site and self.on_open:
                             try:
