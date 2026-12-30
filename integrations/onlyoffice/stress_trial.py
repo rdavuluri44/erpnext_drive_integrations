@@ -277,6 +277,11 @@ def month_of(text):
     return d.year, d.month, d.day
 
 
+KEYS = '''([x,y])=>{const e=Asc.editor,d=document,at=d.activeElement,name=n=>n?n.tagName+'#'+n.id+'.'+String(n.className).slice(0,50):null,o=d.querySelector('#ws-canvas-outer').getBoundingClientRect();
+    return {focus: name(at), page: d.hasFocus(), under: name(d.elementFromPoint(o.x+x,o.y+y)), editing: e.asc_getCellEditMode(), cell: (d.querySelector('#ce-cell-name')||{}).value,
+        line: (d.querySelector('#ce-cell-content')||{}).value, windows: [...d.querySelectorAll('.asc-window, .modals-mask')].filter(n=>n.offsetWidth>0).map(name), can: e.canEdit?e.canEdit():null}}'''
+
+
 def undo_button(v):
     """Undo as a person has it: the button in the toolbar, when it is not grey."""
     v.rest(3)                                                              # what others do arrives, and the button settles
@@ -391,12 +396,21 @@ def act(v, step):
             v.page.mouse.up()
     elif kind == 'type':
         v.go(a[1])
-        v.page.wait_for_timeout(300)                                        # a person clicks the cell: without it the keys may go nowhere
-        at, sheet = js('()=>{const c=Asc.editor.asc_getActiveCellCoord();return [c.asc_getX(),c.asc_getY(),c.asc_getWidth(),c.asc_getHeight()]}'), v.frame.locator('#ws-canvas-outer').bounding_box()
-        v.page.mouse.click(sheet['x'] + at[0] + at[2] / 2, sheet['y'] + at[1] + at[3] / 2)
-        v.page.wait_for_timeout(200)
-        v.page.keyboard.type(a[2])
-        v.page.keyboard.press('Enter')
+        for turn in (1, 2):                                                 # a person whose text does not appear clicks and types again
+            v.page.wait_for_timeout(300)
+            at, sheet = js('()=>{const c=Asc.editor.asc_getActiveCellCoord();return [c.asc_getX(),c.asc_getY(),c.asc_getWidth(),c.asc_getHeight()]}'), v.frame.locator('#ws-canvas-outer').bounding_box()
+            spot = [at[0] + at[2] / 2, at[1] + at[3] / 2]
+            before = js(KEYS, spot)
+            v.page.mouse.click(sheet['x'] + spot[0], sheet['y'] + spot[1])
+            v.page.wait_for_timeout(200)
+            clicked = js(KEYS, spot)
+            v.page.keyboard.type(a[2])
+            during = js(KEYS, spot)
+            v.page.keyboard.press('Enter')
+            v.rest(1)
+            if a[2] in marks(v.read()):
+                break
+            print(f'  KEYS LOST {v.who}, turn {turn}, {a[0]} {a[1]} {a[2]}:\n    before the click {before}\n    after it         {clicked}\n    after typing     {during}\n    after Enter      {js(KEYS, spot)}', flush=True)
         return {'typed': a[2]}
     else:
         raise ValueError(kind)
@@ -744,6 +758,8 @@ class Dice:
             return [who, kind, sheet_, head, [r.randrange(9) for _ in range(r.choice((1, 2)))]]
         if kind == 'date':
             return [who, kind, *self.heading(seen, ['Date']), r.choice(('month', 'day')), r.randrange(30)]
+        if kind == 'sort' and 'spelled' in self.views:                     # the known fault of the headings has its own case; here it would hide others
+            return self.one(seen, who)
         if kind == 'sort':
             return [who, kind, sheet_, head, r.choice(('Ascending', 'Descending'))]
         if kind == 'buttons' and r.random() < .6:                          # off, on, and a filter by somebody
