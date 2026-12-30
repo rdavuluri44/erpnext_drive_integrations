@@ -362,13 +362,23 @@ def active_tab(state):
     return next((t for t in state if t.get('active')), None)
 
 
+def read_record(p, *since):
+    """The sites' record; raises when it cannot be read (review of 30 December 2026: an empty list or a mark of 0
+    from a failed reading made old events new, or a missing event no event at all). A part then ends as needs a
+    look."""
+    r = pcj(p, 'events', *since)
+    if 'error' in r or not isinstance(r.get('total'), int) or not isinstance(r.get('events', []), list):
+        raise RuntimeError(f"the sites' record could not be read: {r.get('error', '')} {r.get('text', '')}".strip())
+    return r
+
+
 def events_since(p, mark):
-    r = pcj(p, 'events', mark)
-    return r.get('events', []), r.get('total', mark)
+    r = read_record(p, mark)
+    return r.get('events', []), r['total']
 
 
 def ev_mark(p):
-    return pcj(p, 'events').get('total', 0)
+    return read_record(p)['total']
 
 
 def site_keys(evs):
@@ -472,10 +482,14 @@ class Browser:
         self.show(sid)
         self.wait_site(sid)
         time.sleep(1.5)
-        m = ev_mark(self.p)
-        self.p.key_events(['tap:k'])
-        time.sleep(1.5)
-        evs, _ = events_since(self.p, m)
+        try:
+            m = ev_mark(self.p)
+            self.p.key_events(['tap:k'])
+            time.sleep(1.5)
+            evs, _ = events_since(self.p, m)
+        except RuntimeError:
+            self.recording = None                   # never proved: every "no key" stays void
+            return None
         self.recording = any(e.get('key') == 'k' for e in site_keys(evs))
         return self.recording
 
@@ -916,18 +930,29 @@ class Browser:
         host = self.site_page(self.sites[0]['id'])
         js(p, port, page, DESK_FRAMES % {'site': json.dumps(f'https://{host}/p1')})
         time.sleep(3)
-        m = ev_mark(p)
-        at = js(p, port, page, FRAME_AT % json.dumps('site'))
-        if not at:
-            self.result('desk-tabs blocked-site', LOOK, "harness: no frame 'site' in the Desk stand-in")
-            return
-        pcj(p, 'click', port, page, at['x'], at['y'])
-        p.key_events(['tap:x', 'sleep:1.5'])
-        evs, _ = events_since(p, m)
-        got = [e.get('kind') for e in evs if e.get('host') == host]
-        if self.recording is False:
-            self.result('desk-tabs blocked-site', LOOK, "the sites' recording did not work: void")
+        try:
+            m = ev_mark(p)
+            at = js(p, port, page, FRAME_AT % json.dumps('site'))
+            if not at:
+                why = "no frame 'site' in the Desk stand-in"
+            else:
+                r = pcj(p, 'click', port, page, at['x'], at['y'])
+                time.sleep(0.3)
+                active = js(p, port, page, "document.activeElement ? document.activeElement.id : ''")
+                why = (f'the click into the frame got no answer ({r})' if 'clicked' not in r else
+                       f"the keyboard is not in the frame (the Desk page's active element: {active!r})"
+                       if active != 'site' else '')
+            if not why:
+                p.key_events(['tap:x', 'sleep:1.5'])
+                evs, _ = events_since(p, m)
+        except RuntimeError as exc:
+            why = tclib.one_line(str(exc))[:200]
+        if why:
+            self.result('desk-tabs blocked-site', LOOK, f'harness: {why}')
+        elif self.recording is not True:
+            self.result('desk-tabs blocked-site', LOOK, "the sites' recording was not proved: void")
         else:
+            got = [e.get('kind') for e in evs if e.get('host') == host]
             self.result('desk-tabs blocked-site', FAIL if got else PASS,
                         f'a Web window site ({host}) in a Desk frame recorded {got or "nothing"} after a click and a '
                         "key (the kiosk's policy blocks it)")
@@ -1157,8 +1182,8 @@ class Browser:
                     if v != 'reached':
                         why.append(f'{label} {v}')
                 p.key_events(['tap:esc', 'sleep:0.3'])
-                if self.recording is False:
-                    self.result(f'app-keys {app}', LOOK, "the sites' recording did not work: void; " + ', '.join(got))
+                if self.recording is not True:
+                    self.result(f'app-keys {app}', LOOK, "the sites' recording was not proved: void; " + ', '.join(got))
                     continue
                 self.result(f'app-keys {app}', FAIL if why else PASS,
                             '; '.join(why + [', '.join(got), 'in another site\'s frame in the Desk window',

@@ -330,6 +330,51 @@ class DeskPlaceTest(unittest.TestCase):
             self.assertIn('not_there = self.desk_place(', part, start)
             self.assertIn("LOOK, f'harness: {not_there}')", part, start)
 
+    def test_a_failed_reading_of_the_record_raises(self):
+        """Review of 30 December 2026: a mark of 0 or an empty list from a failed reading made old events new."""
+        tcbrowser = harness('tcbrowser')
+        for bad in ({'error': 'no-answer', 'text': ''}, {}, {'total': 'x'}, {'total': 3, 'events': 'x'}):
+            with mock.patch.object(tcbrowser, 'pcj', lambda *a, **k: dict(bad)):
+                self.assertRaises(RuntimeError, tcbrowser.ev_mark, None)
+                self.assertRaises(RuntimeError, tcbrowser.events_since, None, 0)
+        with mock.patch.object(tcbrowser, 'pcj', lambda *a, **k: {'total': 5, 'events': [{'kind': 'key'}]}):
+            self.assertEqual(tcbrowser.ev_mark(None), 5)
+            self.assertEqual(tcbrowser.events_since(None, 4), ([{'kind': 'key'}], 5))
+
+    def blocked(self, click=None, active='site', events=(), recording=True, record_ok=True):
+        tcbrowser = harness('tcbrowser')
+        b = object.__new__(tcbrowser.Browser)
+        b.p, b.h, b.recording = mock.Mock(), tcbrowser_pc, recording
+        b.sites = tcbrowser_pc.sites(2)
+        b.names = {s['id']: s['name'] for s in b.sites}
+        said = []
+        b.result = lambda name, verdict, text: said.append((name, verdict, text))
+
+        def js(_p, _port, _page, expr):
+            return {'x': 100, 'y': 200} if 'getBoundingClientRect' in expr else active
+
+        def pcj(_p, cmd, *a, **k):
+            if cmd == 'click':
+                return {'clicked': [100, 200]} if click is None else click
+            if not record_ok:
+                return {'error': 'no-answer'}
+            return {'total': 1, 'events': list(events)}
+        with mock.patch.object(tcbrowser, 'js', js), mock.patch.object(tcbrowser, 'pcj', pcj), \
+                mock.patch('time.sleep'):
+            b.desk_blocked_site(9223, 'desk.tcdesk.example')
+        self.assertEqual(said[-1][0], 'desk-tabs blocked-site')
+        return said[-1][1:]
+
+    def test_the_blocked_site_line_needs_the_click_the_keyboard_and_the_record(self):
+        tcbrowser = harness('tcbrowser')
+        self.assertEqual(self.blocked()[0], tcbrowser.PASS)
+        site = {'kind': 'key', 'host': tcbrowser_pc.site_host(0)}
+        self.assertEqual(self.blocked(events=[site])[0], tcbrowser.FAIL)
+        self.assertEqual(self.blocked(events=[dict(site, host=tcbrowser_pc.DESK_APP_HOST)])[0], tcbrowser.PASS)
+        for kw in ({'click': {'error': 'no-page'}}, {'active': ''}, {'record_ok': False}, {'recording': None},
+                   {'recording': False}):
+            self.assertEqual(self.blocked(**kw)[0], tcbrowser.LOOK, kw)
+
     def test_a_web_window_site_in_a_desk_frame_and_the_real_desks_errors(self):
         src = (TESTING / 'tcbrowser.py').read_text(encoding='utf-8')
         self.assertIn('self.desk_blocked_site(port, page)', src)
