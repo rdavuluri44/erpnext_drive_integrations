@@ -73,9 +73,18 @@ Editor (this module, `editor-wopi.ejs`):
   is). ONLYOFFICE refuses to create or rename a view while another person has View manager open or is
   changing views; the keeper used to try once and give up, leaving the person in the shared Default view.
   Now a refused creation or rename is tried again every 4 s (at most 10 times per sheet and visit; a view
-  this visit created is renamed again, never created twice), and a notice with **Back to my view** shows
-  when a person stays a few seconds in a view that is not their own (Default or another person's).
-  View cap (P61, 22 Nov 2026): no view is added to a sheet that already has 20 views (`MAX_VIEWS`); the person then works in the sheet's normal view, and an existing own view is still used. Tested in the same simulation.
+  this visit created is renamed again, never created twice) while the person's filter waits for it, at most 20 s.
+  ~~A notice with "Back to my view" shows when a person stays in a view that is not their own~~ (replaced 30 Dec 2026, owner):
+  nothing on the screen says in which view a person is. Only a filter that could not be applied is told, "Your filter did not work
+  just now. Try again.", for 6 s and without a button (`makeFilterNotice`). A sheet is known by its own id, not by its place, and a
+  filter in somebody else's view goes into a fresh own view, never into a copy of theirs.
+  ~~View cap: no view is added to a sheet that already has 20~~ (a technical number of ours, 22 Nov 2026; replaced 30 Dec 2026): the filter then went into
+  the shared view, for everybody. An own view is always made; this goes only together with the script part that leaves private views out at the next opening (register OFFICE-16).
+  A view the page made and could not name in two tries is deleted again, by the object itself (`throwAway`, `emptyBin`), never one a person made.
+- **No drawing before the file is open** (30 Dec 2026, owner; `makeOpenSign`): every redraw our page wants goes through `cloudSign(w).redraw()`, which waits for
+  ONLYOFFICE's `asc_onDocumentContentReady` and then asks for one. A spreadsheet can also be opened again in the same tab (a newer file after a lost
+  connection: `asc_onCloseFile`, then the ready sign again); in between a change of size, zoom or colours waits. New code here never dispatches `resize`
+  itself. `page_trial.py` tries it in the real editor (`.github/workflows/editor-page-trial.yml`).
 - **Licence notice:** the About panel keeps ONLYOFFICE's notices and adds that
   this is a modified version based on ONLYOFFICE by Ascensio System SIA
   (additional terms 2 and 3). About is the only place these notices appear
