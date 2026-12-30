@@ -63,8 +63,9 @@ def menu(p, cell, *names):                                # right-click on a cel
     x, y = p.f.evaluate("()=>{const c=Asc.editor.asc_getActiveCellCoord(),o=document.querySelector('#ws-canvas-outer').getBoundingClientRect();return [o.x+c.asc_getX()+9,o.y+c.asc_getY()+9]}")
     p.mouse.click(x, y, button='right'); p.wait_for_timeout(1200)
     for name in names:
-        item = p.f.locator('.dropdown-menu li a:visible').filter(has_text=re.compile(r'^\s*' + name + r'\s*$')).first
-        item.hover(); p.wait_for_timeout(900)
+        item = p.f.locator('.dropdown-menu li a:visible').filter(has_text=re.compile(r'^\s*' + name + r'\s*($|Ctrl|Alt|Shift)')).first
+        try: item.hover(timeout=6000); p.wait_for_timeout(900)
+        except Exception: print('  MENU', name, p.f.evaluate("()=>[...document.querySelectorAll('.dropdown-menu a, .dropdown-menu li')].filter(e=>e.offsetWidth>0).map(e=>e.tagName+':'+e.textContent.trim().replace(/\\s+/g,' '))")); raise
     item.click(); p.wait_for_timeout(5000)
 
 threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), Host).serve_forever, daemon=True).start()
