@@ -943,8 +943,9 @@ class LockerTest(unittest.TestCase):
             lockd.cover_once(Broken(), Covering())
         self.assertEqual(rounds, [1])
 
-    def test_the_kiosk_stops_before_the_cover_goes_and_then_starts(self):
-        calls = []
+    def end_with_kiosk_states(self, states):
+        """end_session with the kiosk's (ActiveState, MainPID) read in this order (the last one repeats)."""
+        calls, states = [], list(states)
 
         class Profile:
             def call(self, verb, args=None):
@@ -952,14 +953,45 @@ class LockerTest(unittest.TestCase):
                 return {}, None
 
         def run(command, **kw):
+            if command[:2] == ['systemctl', 'show']:
+                state, pid = states.pop(0) if len(states) > 1 else states[0]
+                calls.append(('show', state))
+                return mock.Mock(stdout=f'MainPID={pid}\nActiveState={state}\n')
             calls.append(tuple(command))
             return None
         system = object.__new__(lockd.System)
         system.profile = Profile()
-        with mock.patch.object(lockd.subprocess, 'run', run):
+        with mock.patch.object(lockd.subprocess, 'run', run), mock.patch.object(lockd.time, 'sleep'):
             system.end_session('idle', before_restart=lambda: calls.append('cover off'))
-        self.assertEqual(calls, [('profile', 'end'), ('systemctl', 'stop', lockd.KIOSK_UNIT), 'cover off',
+        return calls
+
+    def test_the_kiosk_stops_before_the_cover_goes_and_then_starts(self):
+        calls = self.end_with_kiosk_states([('active', 41), ('inactive', 0)])
+        self.assertEqual(calls, [('profile', 'end'), ('show', 'active'), ('systemctl', 'stop', lockd.KIOSK_UNIT),
+                                 ('show', 'inactive'), 'cover off',
                                  ('systemctl', 'start', '--no-block', lockd.KIOSK_UNIT)])
+
+    def test_a_stop_cut_short_keeps_the_cover_until_the_old_sway_is_gone(self):
+        # The profile service's own restart replaced the stop job: `systemctl stop` came back while the kiosk was still
+        # stopping. The cover goes only once it has stopped (or failed), or runs a new main process.
+        for last in (('inactive', 0), ('failed', 0), ('active', 57), ('activating', 57)):
+            calls = self.end_with_kiosk_states([('active', 41), ('deactivating', 41), ('deactivating', 41),
+                                                ('activating', 0), last])
+            shows = [c[1] for c in calls if c[0] == 'show']
+            self.assertEqual(shows, ['active', 'deactivating', 'deactivating', 'activating', last[0]], last)
+            self.assertEqual(calls[-2:], ['cover off', ('systemctl', 'start', '--no-block', lockd.KIOSK_UNIT)])
+
+    def test_a_kiosk_that_never_stops_frees_the_cover_after_the_longest_wait(self):
+        clock = iter(range(0, 10 * lockd.KIOSK_STOP_SECONDS, 7))
+        with mock.patch.object(lockd.time, 'monotonic', lambda: next(clock)):
+            calls = self.end_with_kiosk_states([('active', 41), ('deactivating', 41)])
+        self.assertLess(len(calls), 30)
+        self.assertEqual(calls[-2:], ['cover off', ('systemctl', 'start', '--no-block', lockd.KIOSK_UNIT)])
+
+    def test_no_answer_from_systemd_reads_as_unknown(self):
+        system = object.__new__(lockd.System)
+        with mock.patch.object(lockd.subprocess, 'run', side_effect=OSError):
+            self.assertEqual(system.kiosk_state(), ('', 0))
 
     def test_the_lock_service_is_last_for_the_out_of_memory_killer(self):
         unit = (RFS / 'etc/systemd/system/thinclient-lock.service').read_text()

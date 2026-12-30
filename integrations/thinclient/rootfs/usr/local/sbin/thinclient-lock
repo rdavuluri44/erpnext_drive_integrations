@@ -105,6 +105,7 @@ COVER_SECONDS = 0.25    # the cover's own reading of the monitors, besides sway'
 COVER_STALE_SECONDS = 30    # no finished cover round this long while locked: the session ends (the cover is stuck)
 RESTART_SECONDS = 45    # the lock page not there yet: its browser is started once more (within WINDOW_WAIT)
 KIOSK_STOP_SECONDS = 120   # at the session's end: the longest wait for the kiosk (and its sway) to stop
+KIOSK_POLL_SECONDS = 0.2   # how often the kiosk's state is read while waiting for it to stop
 EVENTS_MAX = 50         # sway events read at once by the cover before it looks at the monitors
 
 
@@ -223,13 +224,37 @@ class System:
         # The kiosk stopped first and waited for, with the cover still on: until its sway has ended, a monitor that comes
         # back could show the Desk or Personal. Then the cover off, then the kiosk again. If this service ends in
         # between, its state file is still there: it ends the session again when it starts.
+        # The stop can be cut short: when the profile service plans a kiosk restart of its own (the end of a session
+        # with Guest offered), that restart replaces the stop job and `systemctl stop` returns while the old sway may
+        # still run. So the cover stays until the kiosk is inactive or failed, or runs a new main process.
+        started = time.monotonic()
+        old_pid = self.kiosk_state()[1]
         try:
             subprocess.run(['systemctl', 'stop', KIOSK_UNIT], capture_output=True, timeout=KIOSK_STOP_SECONDS)
         except subprocess.TimeoutExpired:
             pass
+        while time.monotonic() - started < KIOSK_STOP_SECONDS:
+            state, pid = self.kiosk_state()
+            if state in ('inactive', 'failed') or (pid and pid != old_pid):
+                break
+            time.sleep(KIOSK_POLL_SECONDS)
         if before_restart:
             before_restart()
         subprocess.run(['systemctl', 'start', '--no-block', KIOSK_UNIT], capture_output=True)
+
+    def kiosk_state(self):
+        """The kiosk unit's ActiveState and MainPID (0 when it has none); ('', 0) when systemd does not answer."""
+        try:
+            out = subprocess.run(['systemctl', 'show', '-p', 'ActiveState', '-p', 'MainPID', KIOSK_UNIT],
+                                 capture_output=True, text=True, timeout=10).stdout
+        except (OSError, subprocess.SubprocessError):
+            return '', 0
+        values = dict(line.split('=', 1) for line in out.splitlines() if '=' in line)
+        try:
+            pid = int(values.get('MainPID', '0'))
+        except ValueError:
+            pid = 0
+        return values.get('ActiveState', ''), pid
 
     def sway(self, command):
         """A sway command of the lock's own (never filtered). False when sway refused it or is not there."""
