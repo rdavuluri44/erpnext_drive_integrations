@@ -591,6 +591,11 @@ def ctl():
                 with open(CTL_LOG, 'a') as f:
                     f.write(f'{time.monotonic():.3f} stopped\n')
                 continue
+            if verb == 'end':           # as the real service: the session is over (no session open any more)
+                with open(CTL_CURRENT, 'w') as f:
+                    f.write('null')
+                tcweb.send_header(conn, {'ok': True})
+                continue
             if verb == 'presence':      # the lock's question each round: the idle lock and the session's idle end
                 try:
                     p = json.load(open(CTL_PRESENCE))
