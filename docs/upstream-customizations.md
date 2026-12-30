@@ -3438,7 +3438,7 @@ on the pinned image 26 November 2026).
 - **A mark behind the name** when another person of the same full name is in the file: read from the web-apps collection `Common.Collections.Users` (`username`,
   `idOriginal`; v10.0.0.169 `common/main/lib/controller/Chat.js`). **Silent** if it goes: the two share one view again. **Re-check** with `page_trial.py`.
 - **The page's own new view** is told from a colleague's by being active from the moment it exists (`asc_addNamedSheetView`), and is not deleted while another view has its
-  name (`deleteNamedSheetViews` looks up by name). **Re-check** both at every upgrade.
+  name (`deleteNamedSheetViews` looks up by name); it asks for its own name again instead (`asc_setName`, by id). **Re-check** both at every upgrade.
 - **A new view that gets no name in two tries is deleted** with `asc_deleteNamedSheetViews`, recognised as the object the page made; the page counts the calls of
   `asc_addNamedSheetView` that are not its own, so a view made by hand at that moment is never taken for it. **Limit:** a "ViewN" stays when the deletion is refused too and the
   file is closed before that ends.

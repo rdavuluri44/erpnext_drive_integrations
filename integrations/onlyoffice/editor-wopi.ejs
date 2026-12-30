@@ -1039,7 +1039,8 @@ div {
                     /* A view this page made and could not name goes again: left behind, there would be one more at every visit. Only the very object
                        this page made, never one that a person made or that was in the file, nor one that a person gave a name meanwhile. ONLYOFFICE
                        deletes by name (sdkjs v10.0.0.169 deleteNamedSheetViews): while another view has the same one (two people at the same
-                       moment), it waits. ONLYOFFICE can refuse a delete too; then again later. */
+                       moment), ours asks for its own name again instead (that goes by the view's id), or two waiting views would block each
+                       other for good. ONLYOFFICE can refuse either; then again later. */
                     var NAME_TICKS = 12, binAt = 0;                 /* 3 seconds for a name */
                     var throwAway = function (key) {
                         (bin[key] = bin[key] || []).push({ view: created[key], name: was[key] });
@@ -1052,9 +1053,10 @@ div {
                         if (bin[key].some(function (b) { return b.view === activeIn(list); })) act(function () { api.asc_setActiveNamedSheetView(null); });
                         if (Date.now() - binAt < RETRY_MS) return true;
                         binAt = Date.now();
-                        var free = bin[key].map(function (b) { return b.view; }).filter(function (v) {
-                            return !(v.asc_getIsLock && v.asc_getIsLock()) && list.filter(function (x) { return x.asc_getName() === v.asc_getName(); }).length === 1;
-                        });
+                        var open = bin[key].map(function (b) { return b.view; }).filter(function (v) { return !(v.asc_getIsLock && v.asc_getIsLock()); });
+                        var alone = function (v) { return list.filter(function (x) { return x.asc_getName() === v.asc_getName(); }).length === 1; };
+                        var free = open.filter(alone), twin = open.filter(function (v) { return !alone(v); })[0];
+                        if (twin) act(function () { twin.asc_setName(name); });
                         if (free.length) act(function () { api.asc_deleteNamedSheetViews(free); });
                         return true;
                     };

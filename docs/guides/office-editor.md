@@ -80,6 +80,8 @@ saves and recovers stuck files.
 - **The new view cannot get its name** (refused twice, about 6 seconds): it is deleted again, the filter is not applied, and the same line shows.
 - **Two people with the same full name are in the file:** the second one's view gets a short mark behind the name, "Private - <name> (k3f9)", always the same for that
   person. Without it they would share one view, and one's filter would change the other's rows.
+  - Limit: when the file is opened again while others keep it open, the mark can come or go. The person then starts in the normal view and gets a new view at their first filter.
+  - Limit: a namesake who opens the file while the first one's connection is cut can share the first one's view.
 - **A person gives the new view a name of their own before it has ours:** it is theirs; the page leaves it alone, the filter is not applied, and the same line shows.
 - **A protected sheet that allows filters:** no own view; the filter is for everybody. The same for a slicer and a macro.
 - **Somebody switches the filter buttons of a table off:** ONLYOFFICE removes that table's filter from every view, so everybody's private filter on it is gone too, also
