@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Column filters in sheet views, tried in the real editor we pin, with a made-up workbook (P61, register OFFICE-15).
+"""Column filters in sheet views, tried in the real editor we pin, with a made-up workbook (P61, register OFFICE-15 to 18).
 
 GitHub runs it (`.github/workflows/editor-filter-trial.yml`); nothing of ours is reached. A small file host stands in for
 Drive, a headless browser for the people.
 
-    filter_trial.py ours     the editor with every correction of patch_sdkjs.py: each case must filter and save
-    filter_trial.py fault    the same page, the correction OFFICE-15 taken out again (`uncorrect`): the editor stops, and
-                             the person must see it, cannot type on, and the server's log has the error
+    filter_trial.py clean | view | made    the editor with every correction of patch_sdkjs.py: each case must filter and save
+    filter_trial.py fault    the same page, the corrections of the views (OFFICE-15 to 17) taken out again (`uncorrect`): the
+                             editor stops, the person must see it, cannot type on, and the server's log has the error
     filter_trial.py uncorrect <sdk-all.js>    inside the container, before the start: puts ONLYOFFICE's own code back
 """
 import io
@@ -25,6 +25,9 @@ from pathlib import Path
 
 HOST, EDITOR, OUT = 'http://office-collaboration:9000', 'http://localhost:8080', Path('out')
 FILES, SAVES, OWN, LAST = {}, {}, 'Private - Tester', 1850
+# Views made by hand. With 20 of them our page makes no more, so a person works in the one they pick: the way to try a stored fault.
+TEAM = ['Team %d' % n for n in range(1, 21)]
+ALL, KH = [1, 2, 3, 4], [4, 6, 10, 12]                       # the first rows shown: nothing filtered; words with "kh"
 
 
 def guid():
@@ -39,6 +42,10 @@ def view_xml(entries, *names):
             % ''.join(one % (name, guid(), entries) for name in names or [OWN]))
 
 
+def nothing_inside(column=2):
+    return '<columnFilter colId="%d" id="%s"></columnFilter>' % (column, guid())
+
+
 def entry(table, inner=''):
     return '<nsvFilter filterId="%s" ref="A2:F%d" tableId="%d">%s</nsvFilter>' % (guid(), LAST, table, inner)
 
@@ -48,8 +55,10 @@ def sorted_entry():
 
 
 def book(kind='table', views=None):
+    import datetime
     import openpyxl
-    from openpyxl.worksheet.filters import SortCondition, SortState
+    from openpyxl.worksheet.filters import DateGroupItem, FilterColumn, Filters
+    from openpyxl.worksheet.filters import AutoFilter, SortCondition, SortState
     from openpyxl.worksheet.table import Table, TableStyleInfo
     b = openpyxl.Workbook()
     b.active.title = 'Main'
@@ -58,14 +67,22 @@ def book(kind='table', views=None):
     s.append(['', '', '', '', '=SUBTOTAL(9,E3:E%d)' % LAST, '=SUBTOTAL(3,F3:F%d)' % LAST])
     s.append(['No', 'Date', 'Place', 'Name', 'Amount', 'Note'])
     for i in range(3, LAST + 1):
-        s.append([i - 2, i, 'P%d' % (i % 9), words[i % 6], i * 10, 'n%d' % (i % 4)])
+        s.append([i - 2, datetime.date(2026, 1 + i % 12, 5) if kind == 'dates' else i, 'P%d' % (i % 9), words[i % 6], i * 10, 'n%d' % (i % 4)])
+    if kind == 'notes beside':                   # cells to the right of the table: the filter button takes in more than the table
+        for i in range(2, 21):
+            s.cell(i, 10, 'note %d' % i)
     s.freeze_panes = 'A3'
-    if kind == 'table':
+    if kind != 'range':
         t = Table(displayName='Data', ref='A2:F%d' % LAST)
         t.tableStyleInfo = TableStyleInfo(name='TableStyleMedium2', showRowStripes=True)
         t.sortState = SortState(ref='A3:F%d' % LAST, sortCondition=[SortCondition(ref='A3:A%d' % LAST)])
+        if kind in ('dates', 'words'):           # filtered in Default, by another program; rows 3 to 40 stand as that program leaves them
+            only = Filters(dateGroupItem=[DateGroupItem(year=2026, month=4, dateTimeGrouping='month')]) if kind == 'dates' else Filters(filter=['khaki', 'khan'])
+            t.autoFilter = AutoFilter(ref='A2:F%d' % LAST, filterColumn=[FilterColumn(colId=1 if kind == 'dates' else 3, filters=only)])
+            for i in range(3, LAST + 1):
+                s.row_dimensions[i].hidden = not (i % 12 == 3 if kind == 'dates' else i % 6 in (0, 2))
         s.add_table(t)
-    elif kind == 'range':
+    else:
         s.auto_filter.ref = 'A2:F%d' % LAST
     b.active = 1
     raw = io.BytesIO()
@@ -98,7 +115,8 @@ def stored(data):
     views = {name: sorted(re.findall(r'<x:filter val="(\w+)"', inner))
              for name, inner in re.findall(r'<namedSheetView [^>]*?name="([^"]*)"[^>]*>(.*?)</namedSheetView>', text, re.S)}
     sheet = openpyxl.load_workbook(io.BytesIO(data))['Sheet1']
-    return {'saved': True, 'views': views, 'H5': sheet['H5'].value, 'H6': sheet['H6'].value, 'I5': sheet['I5'].value,
+    empty = len(re.findall(r'<(?:\w+:)?columnFilter\b[^>]*?(?:/>|>\s*</)', text))
+    return {'saved': True, 'views': views, 'columns with nothing inside': empty, 'H5': sheet['H5'].value, 'H6': sheet['H6'].value, 'I5': sheet['I5'].value,
             'default filter': sorted(v for t in sheet.tables.values() if t.autoFilter for c in t.autoFilter.filterColumn if c.filters for v in c.filters.filter)}
 
 
@@ -192,19 +210,19 @@ class Visit:
         self.frame.wait_for_selector('.filter-dlg.autofilter', timeout=15000)
         self.rest(1)
 
-    def confirm(self, search=True):
+    def confirm(self, search=True, word='kh'):
         if search:
             self.frame.click('#id-sd-cell-search input')
-            self.page.keyboard.type('kh', delay=80)
+            self.page.keyboard.type(word, delay=80)
             self.rest(2)
         else:
             self.frame.locator('#id-dlg-filter-values .item').nth(1).click()
             self.rest(.5)
         self.frame.locator('.filter-dlg.autofilter .btn.primary, .filter-dlg.autofilter button.primary').first.click()
 
-    def filter(self, search=True, wait=8, cell='D2'):
+    def filter(self, search=True, wait=8, cell='D2', word='kh'):
         self.open_filter(cell)
-        self.confirm(search)
+        self.confirm(search, word)
         self.rest(wait)
 
     def value(self, cell):
@@ -244,31 +262,182 @@ def rows(v):
                 'if(!s.GetRange("A"+r).GetEntireRow().GetHidden())o.push(+s.GetRange("A"+r).GetValue());return o}')
 
 
-def simple(kind='table', views='', before=None, cell='D2'):
-    """Open, (prepare,) filter "kh" in the own view, type a cell, save; open the saved file again and filter once more."""
-    def run(browser, name):
-        v = Visit(browser, book(kind, view_xml(views)))
+def simple(kind='table', views='', before=None, cell='D2', team=True, right=KH):
+    """Open, (prepare,) filter "kh", type a cell, save; open the saved file again and filter once more. `team`: in a view made
+    by hand, which holds the stored fault; otherwise in the own view, which every opening makes anew."""
+    name = 'Team 1' if team else OWN
+
+    def run(browser, picture):
+        v = Visit(browser, book(kind, view_xml(views, *(TEAM if team else [OWN, 'View1']))))
+        seen = {'views at the first opening': len(v.views())}
+        if team:
+            pick(name)(v)
         v.write('H5', 'before')
         if before:
             before(v)
         v.filter(cell=cell)
-        seen = {'rows': rows(v), 'window': v.window(), 'errors': v.errors[:2]}
+        seen.update({'rows': rows(v), 'window': v.window(), 'errors': v.errors[:2], 'empty columns': v.js(EMPTY)})
         v.write('H6', 'after')
-        v.picture(name)
+        v.picture(picture)
         seen['file'] = v.saved()
         again = Visit(browser, None, v.ident)
-        seen['rows, opened again'] = rows(again)
+        seen['views, opened again'], seen['rows, opened again'] = again.views(), rows(again)
+        if team:
+            pick(name)(again)
+            seen['rows in the view, opened again'] = rows(again)
         again.filter(cell=cell)
         seen['window, opened again'], seen['errors, opened again'] = again.window(), again.errors[:2]
+        seen['rows, filtered again'] = rows(again)
         again.page.close()
         return seen
-    return run
+
+    def good(seen):
+        file = seen['file']
+        return (seen['rows'] == right == seen['rows, filtered again'] and seen['rows, opened again'] == ALL
+                and seen.get('rows in the view, opened again', right) == right and OWN not in ''.join(seen['views, opened again'])
+                and len(seen['views, opened again']) == (20 if team else 1) == seen['views at the first opening']
+                and file['saved'] and (file['H5'], file['H6']) == ('before', 'after') and file['views'].get(name) == ['khaki', 'khan']
+                and not file['columns with nothing inside'] and not seen['empty columns']
+                and not (seen['window'] or seen['errors'] or seen['window, opened again'] or seen['errors, opened again']))
+    return run, good
 
 
-def works(seen):
-    file = seen['file']
-    return (seen['rows'] == [4, 6, 10, 12] == seen['rows, opened again'] and file['saved'] and (file['H5'], file['H6']) == ('before', 'after')
-            and file['views'].get(OWN) == ['khaki', 'khan'] and not (seen['window'] or seen['errors'] or seen['window, opened again'] or seen['errors, opened again']))
+# How many columns with nothing inside the views of this sheet hold now.
+EMPTY = """()=>(Asc.editor.asc_getNamedSheetViews()||[]).reduce((n,v)=>n+(Object.values(v).find(x=>Array.isArray(x))||[]).reduce((m,f)=>
+  m+(Object.values(f).find(x=>Array.isArray(x))||[]).filter(e=>!Object.values(e).some(x=>x&&typeof x==='object')).length,0),0)"""
+
+
+def button(v, cells):
+    """Data, Filter: the buttons on or off, by its own keys."""
+    v.go(cells)
+    v.js('()=>{Asc.editor.asc_enableKeyEvents(true)}')
+    v.page.keyboard.press('Control+Shift+L')
+    v.rest(4)
+
+
+def off_and_on(cells):
+    def change(v):
+        v.filter()
+        button(v, 'A5')
+        button(v, cells)
+    return change
+
+
+def off_and_back(v):
+    """Off takes the view's filter away, Ctrl+Z brings it back, once."""
+    v.filter()
+    button(v, 'A5')
+    v.js('()=>{Asc.editor.asc_Undo()}', wait=6)
+    if rows(v) != KH:
+        raise RuntimeError('the filter did not come back: %s' % rows(v))
+
+
+def ticked(v):
+    """OK with everything ticked, on a column without a filter; then the same on one that is filtered."""
+    for cell in ('C2', 'B2'):
+        v.open_filter(cell)
+        v.frame.locator('.filter-dlg.autofilter .btn.primary, .filter-dlg.autofilter button.primary').first.click()
+        v.rest(4)
+    if v.js(EMPTY):
+        raise RuntimeError('a column with nothing inside was made')
+
+
+def start_clean(browser, name):
+    """The own view is not there at the next opening: every row, no error, for the person and for a colleague; it is made anew at the
+    first filter. A view made by hand stays. Somebody who joins later sees the live view, and their own rows."""
+    v = Visit(browser, book(views=view_xml(entry(1, nothing_inside()), OWN, 'View1', 'Private - Second')))
+    seen = {'views at the first opening': v.views()}
+    v.filter()
+    seen['rows'] = rows(v)
+    b = Visit(browser, None, v.ident, who='Second')             # joins later
+    seen['views of the one who joined'], seen['rows of the one who joined'] = b.views(), rows(b)
+    b.write('H6', 'after')
+    v.write('H5', 'before')
+    v.rest(4)
+    seen['rows, still'] = rows(v)
+    b.page.close()
+    seen['file'] = v.saved()
+    again = Visit(browser, None, v.ident)
+    second = Visit(browser, None, v.ident, who='Second')
+    seen['views, opened again'], seen['rows, opened again'], seen['rows of Second'] = again.views(), rows(again), rows(second)
+    second.picture(name)
+    again.filter()
+    seen['rows, filtered again'], seen['views, filtered again'], seen['rows of Second, still'] = rows(again), again.views(), rows(second)
+    seen['windows'], seen['errors'] = ''.join(x.window() for x in (again, second)), v.errors + b.errors + again.errors + second.errors
+    second.page.close()
+    again.write('I6', 'third')
+    seen['file 2'] = again.saved()
+    return seen
+
+
+def clean(s):
+    one, two = s['file'], s['file 2']
+    return (s['views at the first opening'] == ['View1'] == s['views, opened again'] and s['rows'] == KH == s['rows, still'] == s['rows, filtered again']
+            and ALL == s['rows of the one who joined'] == s['rows, opened again'] == s['rows of Second'] == s['rows of Second, still']
+            and sorted(s['views of the one who joined']) == [OWN, 'View1'] and sorted(s['views, filtered again']) == [OWN + ' *', 'View1']
+            and one['views'] == {OWN: ['khaki', 'khan'], 'View1': []} == two['views'] and not one['columns with nothing inside']
+            and (one['H5'], one['H6']) == ('before', 'after') and two['saved'] and not s['windows'] and not s['errors'])
+
+
+def shown(browser, name):
+    """A view made by hand holds a column with nothing inside: showing it, filtering in it, a colleague showing it."""
+    v = Visit(browser, book(views=view_xml(entry(1, nothing_inside(0) + nothing_inside()), *TEAM)))
+    b = Visit(browser, None, v.ident, who='Second')
+    for one in (v, b):
+        pick('Team 1')(one)
+        one.rest(2)
+    seen = {'empty columns': v.js(EMPTY) + b.js(EMPTY)}
+    v.filter()
+    b.rest(2)
+    seen['rows'], seen['rows of Second'] = rows(v), rows(b)
+    b.write('H6', 'after')
+    v.write('H5', 'before')
+    seen['windows'], seen['errors'] = v.window() + b.window(), v.errors + b.errors
+    v.picture(name)
+    b.page.close()
+    seen['file'] = v.saved()
+    return seen
+
+
+def by_words(kind, right):
+    """Default is filtered (by words, by a month); the own view and one made by hand start from it. Saved, the one made by hand shows the
+    same rows again."""
+    def run(browser, name):
+        v = Visit(browser, book(kind))
+        seen = {'rows in Default': rows(v)}
+        v.js('()=>{Asc.editor.asc_addNamedSheetView(null,true)}', wait=5)
+        made = [x[:-2] for x in v.views() if x.endswith(' *')]
+        seen['made'], seen['rows in the new view'] = made, rows(v)
+        v.write('H5', 'before')
+        v.filter(cell='F2', word='n0')
+        seen['views'], seen['errors'], seen['windows'] = v.views(), v.errors[:2], v.window()
+        v.write('H6', 'after')
+        seen['file'] = v.saved()
+        again = Visit(browser, None, v.ident)
+        pick(made[0])(again)
+        seen['rows in the view, opened again'] = rows(again)
+        seen['errors'] += again.errors[:2]
+        again.picture(name)
+        again.page.close()
+        return seen
+    return run, lambda s: (s['rows in Default'] == right == s['rows in the new view'] == s['rows in the view, opened again'] and not s['errors']
+                           and not s['windows'] and s['file']['saved'] and (s['file']['H5'], s['file']['H6']) == ('before', 'after'))
+
+
+def loaded_again(browser, name):
+    """The editor loads the file again in the open tab (as when it got a newer version meanwhile), redraws asked all the time."""
+    v = Visit(browser, book())
+    said = v.js("""()=>{const e=Asc.editor, info=Object.values(e).find(x=>x&&typeof x==='object'&&typeof x.get_Wopi==='function');
+      if(!info) return 'no document info found'; const t=setInterval(()=>window.dispatchEvent(new Event('resize')),40);
+      setTimeout(()=>clearInterval(t),15000); setTimeout(()=>e.asc_refreshFile(info),10); return 'asked'}""")
+    v.rest(25)
+    seen = {'asked': said, 'errors': v.errors[:2], 'windows': v.window()}
+    v.js('()=>{Asc.editor.asc_showWorksheet(1)}', wait=2)
+    v.filter()
+    seen['rows'] = rows(v)
+    v.picture(name)
+    v.page.close()
+    return seen
 
 
 def renamed(v):
@@ -306,9 +475,10 @@ def two(browser, name):
 
 
 def default_first(browser, name):
-    """At 20 stored views our page makes no more: Second, who has none, filters in Default, for everyone. Then Tester
-    filters in the own view, which has no entry."""
-    v = Visit(browser, book(views=view_xml('', OWN, *('Private - Person %d' % n for n in range(19)))))
+    """At 20 stored views our page makes no more: Second filters in Default, for everyone. Then Tester filters in a view made
+    by hand, which has no entry."""
+    v = Visit(browser, book(views=view_xml('', *TEAM)))
+    pick('Team 1')(v)
     b = Visit(browser, None, v.ident, who='Second')
     b.filter()
     v.rest(3)
@@ -418,20 +588,42 @@ def in_log():
 
 
 ERROR = 'An error occurred during the work with the document.'
+TWO = lambda s, name, default: (s['rows'] == KH and not s['windows'] and not s['errors'] and (s['file']['H5'], s['file']['H6']) == ('before', 'after')
+                                and s['file']['views'].get(name) == ['khaki', 'khan'] and s['file']['default filter'] == default)
 OURS = {
-    'the view has no entry': (simple(), works),
-    'the entry is from when the table was a range': (simple(views=entry(0)), works),
-    'a plain range': (simple('range'), works),
-    'a stored sort rule': (simple(views=sorted_entry()), works),
-    'a column put in and taken back': (simple(before=column), works),
-    'the table renamed': (simple(views=entry(1), before=renamed), works),
-    'filter, undo, filter': (simple(before=undone), works),
-    'the filter waits for the own view': (simple(before=pick(None)), works),
-    'two people at once': (two, lambda s: s['rows'] == [4, 6, 10, 12] and s['rows of the other'] == [1, 2, 3, 4] and not s['windows'] and not s['errors']
-                           and (s['file']['H5'], s['file']['H6']) == ('before', 'after') and s['file']['views'].get(OWN) == ['khaki', 'khan']),
-    'another person filtered in Default first': (default_first, lambda s: s['rows'] == [4, 6, 10, 12] == s['rows of the other'] and s['rows before'] == [1, 2, 3, 4]
-                                                 and not s['windows'] and not s['errors'] and (s['file']['H5'], s['file']['H6']) == ('before', 'after')
-                                                 and s['file']['views'].get(OWN) == ['khaki', 'khan'] == s['file']['default filter']),
+    'clean': {
+        'start clean': (start_clean, clean),
+        'the own view, made anew at every opening': simple(team=False),
+        'the filter waits for the own view': simple(before=pick(None), team=False),
+        'two people at once': (two, lambda s: s['rows of the other'] == ALL and TWO(s, OWN, [])),
+        'a column put in and taken back, own view': simple(before=lambda v: (v.filter(), column(v)), team=False),
+        'OK with everything ticked, own view': simple(before=ticked, team=False),
+        'filtered by words, a view made from it': by_words('words', KH),
+        'filtered by a month, a view made from it': by_words('dates', [1, 13, 25]),
+        'loaded again in the open tab': (loaded_again, lambda s: s['asked'] == 'asked' and s['rows'] == KH and not s['errors'] and not s['windows']),
+    },
+    'view': {
+        'the view has no entry': simple(),
+        'the entry is from when the table was a range': simple(views=entry(0)),
+        'an entry of a table that is gone': simple(views=entry(7)),
+        'a plain range': simple('range'),
+        'a stored sort rule': simple(views=sorted_entry()),
+        'a column with nothing inside': simple(views=entry(1, nothing_inside(0) + nothing_inside())),
+        'the same, shown to two people': (shown, lambda s: not s['empty columns'] and s['rows'] == KH == s['rows of Second'] and not s['file']['columns with nothing inside']
+                                          and TWO(s, 'Team 1', [])),
+        'another person filtered in Default first': (default_first, lambda s: s['rows of the other'] == KH and s['rows before'] == ALL
+                                                     and TWO(s, 'Team 1', ['khaki', 'khan'])),
+    },
+    'made': {
+        'a column put in and taken back': simple(before=column),
+        'the table renamed': simple(views=entry(1), before=renamed),
+        'filter, undo, filter': simple(before=undone),
+        'OK with everything ticked': simple(before=ticked),
+        'buttons off and on, a cell of the table selected': simple('notes beside', before=off_and_on('A5')),
+        'buttons off and on, A2:AZ2 selected': simple('notes beside', before=off_and_on('A2:AZ2')),
+        'buttons off and on, A2:AZ2 selected, own view': simple('notes beside', before=off_and_on('A2:AZ2'), team=False),
+        'buttons off, taken back': simple(before=off_and_back),
+    },
 }
 STOPPED = lambda s: (ERROR in s['window'] and s['window'].count(ERROR) == 1 == s['logged'] and not s['typed on the screen']
                      and 'before' in (s['file'].get('H5'), s['file'].get('I5')) and not s['file'].get('H6'))      # I5: the column was put in
@@ -441,6 +633,7 @@ FAULT = {
     'harmless errors': (goes_on, lambda s: not s['window'] and s['typed on the screen'] == 'after' == s['file'].get('H6') and len(s['noted']) == 3),
     'an error in a callback': (stops(False, late(False)), STOPPED),
     'an error in a callback, nobody else listening': (stops(False, late(True)), STOPPED),
+    'filtered by words, a view made from it': (by_words('words', KH)[0], lambda s: s['rows in the new view'] == KH and not s['rows in the view, opened again']),
     'the way out by hand': (by_hand, lambda s: OWN not in ''.join(s['after the deletion']) and s['rows'] == [4, 6, 10, 12] and not s['windows'] and not s['errors']
                             and s['file'].get('H5') == 'before' and s['file']['views'].get(OWN) == ['khaki', 'khan']),
 }
@@ -450,7 +643,7 @@ def uncorrect(path):
     import patch_sdkjs
     script = Path(path)
     text = script.read_text(encoding='utf-8', errors='surrogateescape')
-    for old, new in patch_sdkjs.VIEW_CHANGES:
+    for old, new in patch_sdkjs.CLEAN_CHANGES + patch_sdkjs.VIEW_CHANGES + patch_sdkjs.WORDS_CHANGES:
         assert text.count(new) == 1, 'the correction is not in the script'
         text = text.replace(new, old)
     script.chmod(0o644)
@@ -458,7 +651,7 @@ def uncorrect(path):
     patch_sdkjs.refresh_gzip(script, script.read_bytes())
     for suffix in ('.bin', '.cache'):
         script.with_suffix(suffix).unlink(missing_ok=True)
-    print('OFFICE-15 taken out again')
+    print('OFFICE-15 to 17 taken out again')
 
 
 def main(which):
@@ -468,7 +661,7 @@ def main(which):
     failed, before = [], in_log()
     with sync_playwright() as p:
         browser = p.chromium.launch()
-        for number, (name, (run, right)) in enumerate({'ours': OURS, 'fault': FAULT}[which].items(), 1):
+        for number, (name, (run, right)) in enumerate({**OURS, 'fault': FAULT}[which].items(), 1):
             for attempt in (1, 2):               # a page now and then fails to load on a slow runner; a wrong answer is not asked twice
                 try:
                     seen = run(browser, f'{which}-{number:02}')
@@ -482,7 +675,7 @@ def main(which):
             print(('ok    ' if good else 'WRONG ') + name + '\n      ' + json.dumps(seen), flush=True)
             if not good:
                 failed.append(name)
-    if which == 'ours' and in_log() != before:
+    if which != 'fault' and in_log() != before:
         failed.append("the server's log has a changesError")
     print('RESULT', which, 'wrong: ' + '; '.join(failed) if failed else 'all right')
     return 1 if failed else 0
