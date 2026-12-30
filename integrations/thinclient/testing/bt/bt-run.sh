@@ -32,6 +32,10 @@
 #           line also counts checks with no adapter (NOT RUN) and NOT PROOF lines; a FAIL makes the run end 1.
 #           A PHONE "QR sheet: no" counts only when the picture shows "Turn on Bluetooth?" (else NOT PROOF: the
 #           click may have missed).
+#   Host memory around each click (31 December 2026: twice the build machine lost about 470 MB within 20 s of c2's
+#           "Turn on"): from the click until 30 s after it, every 2 s a HOSTMEM line with the host's available memory
+#           and its 8 largest processes by resident memory ("*" marks a process of this run's PC container), and one
+#           more line just before the screen is read, after a 2 s pause, so a drop before the reading is told apart.
 #   --part rest (31 December 2026): only what runs 5 and 6 did not reach before the build machine's memory floor: the
 #           adapter up, c1's Web window "Use a phone or tablet" click, all of c2, the end readings and the CHECKS line.
 #   --pc-mem MB: the virtual PC's memory (default the driver's, 3072 MB for two Chromiums). The host backs all of it
@@ -101,6 +105,16 @@ say "memory ${avail} MB (the PC starts at $MEM MB); disk: $(df -h --output=pcent
 [ "$avail" -ge "$MEM" ] || { say "gave up: no memory under both locks"; exit 1; }
 T="timeout 900 python3 $HERE/tcbt_try.py --tools $TOOLS --btvirt $BTVIRT --box $BOX ${PCMEM:+--pc-mem $PCMEM} --config $CONF --work $WORK"
 S() { $T sh "$*"; }
+hostmem() {   # one HOSTMEM line: LABEL
+  local mine top
+  mine=" $(docker top "$BOX" -eo pid 2>/dev/null | tail -n +2 | tr '\n' ' ') "
+  top=$(ps -eo pid=,rss=,comm= --sort=-rss | head -8 | while read -r pid rss comm; do
+          case "$mine" in *" $pid "*) m='*' ;; *) m= ;; esac; printf '%s%s %s %d MB; ' "$m" "$comm" "$pid" $((rss / 1024)); done)
+  echo "HOSTMEM $(date -u +%T) $1: available $(awk '/MemAvailable/ {print int($2 / 1024)}' /proc/meminfo) MB; top: $top"
+}
+memwatch() {  # in the background: a HOSTMEM line every 2 s for 30 s: LABEL
+  ( exec 8>&- 9>&-; for i in $(seq 0 2 30); do hostmem "$1 +${i}s"; sleep 2; done ) &
+}
 D="bash /run/tc-test/bt/btpc.sh"
 finish() { kill $WATCH 2>/dev/null; say "down"; $T down; say "both locks given back"; }
 trap finish EXIT
@@ -162,8 +176,9 @@ ask() {   # STATE WINDOW PORT MATCH WHAT(make|use) [enter | click X Y NAME | pho
   if [ "${6:-}" = click ]; then
     say "CASE $1 [$2, $5]: \"$9\" pressed (a click at $7,$8)"
     $T keys tap:shift; sleep 1
+    memwatch "$label \"$9\" pressed"
     $T click "$7" "$8"; sleep 8
-    $T keys tap:shift; sleep 1
+    $T keys tap:shift; sleep 2; hostmem "$label before the reading"
     $T ocr "$label-click" | tee "$WORK/ocr-$label-click.txt" | grep -v -E '^\s*$' | head -20
     S "$D bt"; S "$D result $3 $4"
   fi
@@ -179,15 +194,17 @@ ask() {   # STATE WINDOW PORT MATCH WHAT(make|use) [enter | click X Y NAME | pho
     else
       say "CASE $1 [$2, $5]: the prompt shows its list (\"Use a phone or tablet\") and no QR sheet; it is pressed (a click at $7,$8)"
       $T keys tap:shift; sleep 1
+      memwatch "$label \"Use a phone or tablet\" pressed"
       $T click "$7" "$8"; sleep 8
-      $T keys tap:shift; sleep 1
+      $T keys tap:shift; sleep 2; hostmem "$label before the reading"
       $T ocr "$label-click" | tee "$WORK/ocr-$label-click.txt" | grep -v -E '^\s*$' | head -20
       S "$D bt"; S "$D result $3 $4"
       last=$WORK/ocr-$label-click.txt
       if grep -q 'Turn on Bluetooth' "$last"; then
         say "CASE $1 [$2, $5]: \"Turn on Bluetooth?\" after the click; \"Turn on\" pressed (a click at $9,${10})"
+        memwatch "$label \"Turn on\" pressed"
         $T click "$9" "${10}"; sleep 8
-        $T keys tap:shift; sleep 1
+        $T keys tap:shift; sleep 2; hostmem "$label before the reading"
         $T ocr "$label-turnon" | tee "$WORK/ocr-$label-turnon.txt" | grep -v -E '^\s*$' | head -20
         S "$D result $3 $4"
         last=$WORK/ocr-$label-turnon.txt
