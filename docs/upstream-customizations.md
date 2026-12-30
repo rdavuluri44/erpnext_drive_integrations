@@ -3843,6 +3843,9 @@ on the pinned image 26 November 2026).
   again. The filter window then listed only the words still shown, all ticked, so the same filter once more showed all rows. No error, nothing lost.
 - **Cause:** a view hides rows with a mark of its own (64 in the row's flags), which counts only while a filter lies over the row. Switching the buttons off takes the
   filter away first, so the marks are never cleared, and the next filter there makes them count again, also one a colleague puts there.
+- **ONLYOFFICE's own, on their untouched page and script:** the leftover rows in a view with a plain range (29 December 2026); in Default switching off and on leaves
+  nothing behind. A range filter laid over a table (its headings and the cells beside them selected), saved and opened again: the same filter once more shows all rows, in
+  Default too (30 December 2026).
 - **How:** `patch_sdkjs.py`, `LEFT_CHANGES`, all or none:
   1. before a filter is put on a table or range, marks that no filter of the active view explains are taken away (`ufMarks`);
   2. a colleague's filter that names a view which is gone is left out; by the code, it filtered Default for everybody;

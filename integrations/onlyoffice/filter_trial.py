@@ -713,7 +713,7 @@ OURS = {
         'buttons off and on, A2:P2 selected': simple('notes beside', before=off_and_on('A2:P2')),
         'buttons off and on, A2:P2 selected, own view': simple('notes beside', before=off_and_on('A2:P2'), team=False),
         'buttons off, taken back': simple(before=off_and_back),
-        'buttons off and on, a plain range': simple('range', before=off_and_on('A5')),
+        'buttons off and on, a plain range': simple('range', before=off_and_on('A2:F2')),
         'buttons off and on by a colleague, then a filter': three_steps(False),
         'the same, while the first person filters': three_steps(True),
     },
