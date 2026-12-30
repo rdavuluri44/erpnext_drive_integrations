@@ -341,6 +341,21 @@ class DeskPlaceTest(unittest.TestCase):
             self.assertEqual(tcbrowser.ev_mark(None), 5)
             self.assertEqual(tcbrowser.events_since(None, 4), ([{'kind': 'key'}], 5))
 
+    def test_a_recording_never_proved_counts_no_no_key(self):
+        """Review of 30 December 2026: a failed reading now leaves the recording None (never proved), which "is False"
+        let through to PASS."""
+        tcbrowser = harness('tcbrowser')
+        b = object.__new__(tcbrowser.Browser)
+        for recording in (None, False):
+            b.recording = recording
+            self.assertEqual(b.no_key_note([])[0], tcbrowser.LOOK, recording)
+        b.recording = True
+        self.assertEqual(b.no_key_note([])[0], tcbrowser.PASS)
+        self.assertEqual(b.no_key_note([{'key': 'k'}])[0], tcbrowser.FAIL)
+        src = (TESTING / 'tcbrowser.py').read_text(encoding='utf-8')
+        self.assertIn("'over click-outside', FAIL if why2 else (LOOK if self.recording is not True else PASS)", src)
+        self.assertNotIn('recording is False', src)
+
     def blocked(self, click=None, active='site', events=(), recording=True, record_ok=True):
         tcbrowser = harness('tcbrowser')
         b = object.__new__(tcbrowser.Browser)

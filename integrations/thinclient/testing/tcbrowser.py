@@ -453,8 +453,8 @@ class Browser:
         return wait_js(self.p, WEB_PORT, host, 'document.readyState', lambda v: v == 'complete', deadline)
 
     def no_key_note(self, keys):
-        if self.recording is False:
-            return LOOK, "the sites' recording did not work (a typed key never arrived): 'no key' cannot count"
+        if self.recording is not True:       # False: disproved; None: never proved (a failed reading)
+            return LOOK, "the sites' recording was not proved (a typed key never arrived): 'no key' cannot count"
         return (PASS, 'the site got no key') if not keys else \
             (FAIL, 'the site got ' + ', '.join(sorted({k.get('key') or k.get('code') or '?' for k in keys})))
 
@@ -832,7 +832,7 @@ class Browser:
                 why2.append("the popup's window stayed open")
             if not f2.get('web_visible'):
                 why2.append('the Browser left the screen')
-            self.result('over click-outside', FAIL if why2 else (LOOK if self.recording is False else PASS),
+            self.result('over click-outside', FAIL if why2 else (LOOK if self.recording is not True else PASS),
                         '; '.join(why2) or 'a click on the website closed the popup and reached no site; the Browser '
                         'stayed')
         # the Desk ends it: closes its window, then on: false; the website has the keyboard again
