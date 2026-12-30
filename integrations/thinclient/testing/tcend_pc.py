@@ -454,6 +454,8 @@ def install():
             done.append((dst, r.returncode))
     run(['systemctl', 'restart', 'thinclient-web-ctl'])
     run(['systemctl', 'restart', 'thinclient-web-helper'])     # the Desk's calls (its /web/top, 29 December 2026)
+    if any(d == '/usr/local/sbin/thinclient-profile-ctl' for d, _r in done):
+        run(['systemctl', 'restart', 'thinclient-profile-ctl'])    # its branch copy (before any session is open)
     return out({'install': done, 'web-ctl': run(['systemctl', 'is-active', 'thinclient-web-ctl']).stdout.strip(),
                 'web-helper': run(['systemctl', 'is-active', 'thinclient-web-helper']).stdout.strip()})
 
@@ -669,10 +671,26 @@ def unlockstub(workspace='desk'):
             os.unlink(path)
         except FileNotFoundError:
             pass
-    sway = swaymsg(f'mode default; workspace {workspace}')
+    # the lock's own unlock command when its code has one (unlock_sway: each monitor back to what it showed, 30 December
+    # 2026), read from the lock in this PC; else the older "mode default; workspace ..."
+    command, source = f'mode default; workspace {workspace}', 'stand-in command'
+    try:
+        import importlib.machinery
+        import importlib.util
+        loader = importlib.machinery.SourceFileLoader('tc_lock_code', '/usr/local/sbin/thinclient-lock')
+        spec = importlib.util.spec_from_loader('tc_lock_code', loader)
+        lock_code = importlib.util.module_from_spec(spec)
+        loader.exec_module(lock_code)
+        if hasattr(lock_code, 'unlock_sway'):
+            command = lock_code.unlock_sway('personal' if workspace == 'personal' else 'work')
+            source = "the lock's own unlock_sway"
+    except Exception as exc:        # noqa: BLE001 - the stand-in command then, and said so
+        source = f'stand-in command (the lock code not read: {type(exc).__name__})'
+    sway = swaymsg(command)
     run(['systemctl', 'daemon-reload'])
     run(['systemctl', 'start', 'thinclient-lock'])
-    return out({'unlocked': True, 'sway': sway, 'service': run(['systemctl', 'is-active', 'thinclient-lock']).stdout.strip()})
+    return out({'unlocked': True, 'command': command, 'from': source, 'sway': sway,
+                'service': run(['systemctl', 'is-active', 'thinclient-lock']).stdout.strip()})
 
 
 def ctlset(text):

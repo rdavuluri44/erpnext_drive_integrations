@@ -181,6 +181,8 @@ def main(argv):
         box, p, _ = pc_of(cfg, work, version_dir)
         if 'heads=2' in a.rest[1:]:     # two screens: virtio-vga with two outputs (tcpc.PC.heads), as a desks PC has
             p.heads = 2
+        if 'heads=3' in a.rest[1:]:     # three screens (the lock over three monitors, 30 December 2026)
+            p.heads = 3
         box.up()
         box.disk(f'{NAME}-disk', 'blank')
         p.start()

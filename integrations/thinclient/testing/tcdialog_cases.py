@@ -450,9 +450,9 @@ class Run:
                   f'after the switch the {to} side is not in front ({got.strip()[-80:]})')
         return st
 
-    def guest_up(self):
+    def guest_up(self, bar=False):
         if self.js(GUEST_PORT, GUEST_PAGE, '1') != 1:
-            self.pc('begin', '--loopback', '--scale', str(self.scale), timeout=240)
+            self.pc('begin', '--loopback', *(['--bar'] if bar else []), '--scale', str(self.scale), timeout=240)
             time.sleep(3)
             self.js(GUEST_PORT, '', f"location.href='http://{GUEST_PAGE}/'")
             time.sleep(3)
@@ -881,7 +881,8 @@ class Run:
         lock's may get the clicks or keys (counters in the pages, sway's focus). The unlock is the stand-in."""
         sc = self.screens()
         outs = sorted([o for o in sc['outputs'] if o['active']], key=lambda o: (o['rect']['x'], o['rect']['y']))
-        self.need(len(outs) == 2, f"not two screens ({[(o['name'], o['active']) for o in sc['outputs']]})")
+        self.need(len(outs) >= 2, f"not two screens ({[(o['name'], o['active']) for o in sc['outputs']]})")
+        self.note(f'{len(outs)} screens')
         width = max(o['rect']['x'] + o['rect']['width'] for o in outs)
         height = max(o['rect']['y'] + o['rect']['height'] for o in outs)
 
@@ -897,6 +898,7 @@ class Run:
             self.need(self.js(GUEST_PORT, GUEST_PAGE, self.COUNT) == 1, 'the counters not set in Personal')
         sc = self.screens()
         self.note('before the lock: ' + self.where(sc))
+        before = {o['name']: o['shows'] for o in sc['outputs'] if o['active']}
         self.need([o for o in sc['outputs'] if o.get('focused')] and
                   [o for o in sc['outputs'] if o.get('focused')][0]['name'] == outs[1]['name'],
                   'the click did not reach the second screen')
@@ -908,7 +910,6 @@ class Run:
         events_at = self.sh('wc -l < /run/tc-test/ws-events.jsonl 2>/dev/null || echo 0').strip()
         self.note(json.dumps(self.pc('presence', json.dumps({'signed_in': True,
                                                               'idle_seconds': 99999 if how == 'end' else 1000}))))
-        lock_ws = ('thinclient-lock', 'thinclient-lock-2')
         exposed = []
         lock = []
         for _ in range(12 if how == 'end' else 20):
@@ -918,7 +919,7 @@ class Run:
             except NotRun:
                 continue                        # the end: sway starting again
             shown = [(o['name'], o['shows']) for o in sc['outputs'] if o['active']]
-            if any(ws in lock_ws for _n, ws in shown):
+            if any(str(ws).startswith('thinclient-lock') for _n, ws in shown):
                 bad = [(n, ws) for n, ws in shown if ws in ('desk', 'personal')]
                 if bad and bad not in exposed:
                     exposed.append(bad)
@@ -961,52 +962,235 @@ class Run:
         self.note(json.dumps(self.pc('presence', '{}')))
         self.note(json.dumps(self.pc('unlockstub', 'personal' if how == 'personal' else 'desk', timeout=240)))
         time.sleep(3)
-        self.note('after the stand-in unlock: ' + self.where())
+        sc = self.screens()
+        self.note('after the stand-in unlock: ' + self.where(sc))
+        after = {o['name']: o['shows'] for o in sc['outputs'] if o['active']}
+        back = {n: ws for n, ws in before.items() if ws in ('desk', 'personal')}
+        self.check(all(after.get(n) == ws for n, ws in back.items()),
+                   f'after the unlock the screens show {after}, before the lock {before}')
         if how == 'personal':
             self.pc('end')
 
-    def case_lock_plug(self):
-        """lock-2-plug: locked (the idle lock, the last click on the second screen), the second monitor unplugged and
-        plugged in again (the kernel's connector forced off, then back to "detect": a hot-plug as sway sees it, not a
-        cable): after each, no screen shows the Desk or Personal and the lock window is still there with the keyboard."""
-        sc = self.screens()
-        outs = sorted([o for o in sc['outputs'] if o['active']], key=lambda o: (o['rect']['x'], o['rect']['y']))
-        self.need(len(outs) == 2, 'not two screens')
+    def lock_idle_after_click(self, outs, on):
+        """The Desk shown, the last click on output `on`, then the idle lock; the lock window (need)."""
         width = max(o['rect']['x'] + o['rect']['width'] for o in outs)
         height = max(o['rect']['y'] + o['rect']['height'] for o in outs)
-        r = outs[1]['rect']
-        self.desk_home()
-        self.clickf((r['x'] + r['width'] / 2) / width, (r['y'] + r['height'] / 2) / height)
+        r = on['rect']
+        self.clickf((r['x'] + r['width'] / 2 + 0.5) / width, (r['y'] + r['height'] / 2 + 0.5) / height)
         self.pc('lockprep', 'work', timeout=120)
         self.pc('presence', json.dumps({'signed_in': True, 'idle_seconds': 1000}))
         for _ in range(20):
             time.sleep(1)
             sc = self.screens()
             if [w for w in sc['windows'] if w['app_id'] == 'thinclient-lock' and w['visible']]:
-                break
-        self.need([w for w in sc['windows'] if w['app_id'] == 'thinclient-lock'], 'the lock window did not come')
+                return sc
+        return self.need(None, 'the lock window did not come')
+
+    def case_lock_plug(self):
+        """lock-2-plug: locked (the idle lock, the last click on the second screen), then each monitor in turn taken
+        away and given back while locked. No host-side way to take a virtio-vga head away was found, so it is sway's
+        own "output NAME disable" and "enable" (a stand-in for a cable; said in the notes). After each step no screen
+        shows the Desk or Personal, and the lock window is shown with the keyboard."""
+        sc = self.screens()
+        outs = sorted([o for o in sc['outputs'] if o['active']], key=lambda o: (o['rect']['x'], o['rect']['y']))
+        self.need(len(outs) == 2, 'not two screens')
+        self.desk_home()
+        desk_on = [o for o in outs if o['shows'] == 'desk']
+        self.need(desk_on, f'the Desk not shown ({[(o["name"], o["shows"]) for o in outs]})')
+        other = [o for o in outs if o['name'] != desk_on[0]['name']][0]
+        sc = self.lock_idle_after_click(outs, other)
         self.note('locked: ' + self.where(sc))
-        status = self.sh(f"ls -d /sys/class/drm/card*-{outs[1]['name']} 2>/dev/null | head -1").strip()
-        self.need(status, f"the second monitor's connector not found ({outs[1]['name']})")
-        for step, value in (('unplugged', 'off'), ('plugged in again', 'detect')):
-            self.sh(f'echo {value} > {status}/status')
-            time.sleep(6)
-            sc = self.screens()
-            shown = [(o['name'], o['shows']) for o in sc['outputs'] if o['active']]
-            lock = [w for w in sc['windows'] if w['app_id'] == 'thinclient-lock']
-            self.note(f'{step}: ' + self.where(sc))
-            # the first two-screen turns (30 December 2026): the forced "off" did not reach sway (both outputs stayed
-            # active), so nothing was unplugged and the case proved nothing: it must see the screen go and come back
-            self.need((outs[1]['name'] in [n for n, _ws in shown]) == (value == 'detect'),
-                      f"sway did not see the second monitor {step} ({shown})")
-            for o in (o for o in sc['outputs'] if o['active']):
-                self.note(f"{o['name']}: " + str(self.p.shot(f"case-lock-2-plug-{step.split()[0]}-{o['name']}",
-                                                             head_of(o['name']))))
-            self.check(not [x for x in shown if x[1] in ('desk', 'personal')], f'{step}: a screen shows {shown}')
-            self.check(lock and lock[0]['focused'], f'{step}: the lock window has not got the keyboard ({lock})')
-        self.sh(f'echo detect > {status}/status')
+        self.note('the unplug: swaymsg stand-in ("output NAME disable" / "enable"), not host-side')
+        for o in (other, desk_on[0]):           # the lock-2 monitor, then the one with the lock window
+            for step, verb in (('taken away', 'disable'), ('given back', 'enable')):
+                self.sh(f"SWAYSOCK=/run/thinclient-sway/ipc.sock swaymsg output {o['name']} {verb}")
+                lock = []
+                for _ in range(8):              # the lock puts its window back in front within a moment
+                    time.sleep(1)
+                    sc = self.screens()
+                    lock = [w for w in sc['windows'] if w['app_id'] == 'thinclient-lock']
+                    if lock and lock[0]['visible'] and lock[0]['focused']:
+                        break
+                shown = [(x['name'], x['shows']) for x in sc['outputs'] if x['active']]
+                label = f"{o['name']} {step}"
+                self.note(f'{label}: ' + self.where(sc))
+                self.need((o['name'] in [n for n, _w in shown]) == (verb == 'enable'),
+                          f"sway did not take {o['name']} {verb} ({shown})")
+                for x in (x for x in sc['outputs'] if x['active']):
+                    self.note(f"{x['name']}: " + str(self.p.shot(f"case-lock-2-plug-{o['name']}-{verb}-{x['name']}",
+                                                                 head_of(x['name']))))
+                self.check(not [x for x in shown if x[1] in ('desk', 'personal')], f'{label}: a screen shows {shown}')
+                self.check(lock and lock[0]['visible'] and lock[0]['focused'],
+                           f'{label}: the lock window is not shown with the keyboard ({lock})')
         self.pc('presence', '{}')
-        self.pc('unlockstub', 'desk', timeout=240)
+        self.note(json.dumps(self.pc('unlockstub', 'desk', timeout=240)))
+
+    def bar_mode(self):
+        got = self.sh("SWAYSOCK=/run/thinclient-sway/ipc.sock swaymsg -t get_bar_config personal -r | "
+                      "python3 -c 'import json,sys; print(json.load(sys.stdin).get(\"mode\"))'").strip()
+        return got.splitlines()[-1] if got else ''
+
+    def case_lock_bar(self):
+        """lock-2-bar: Personal with its bar on the second screen, then the idle lock: the bar is hidden on every
+        screen while locked (sway's bar mode), a click where its "End Personal" was reaches nothing but the lock, and
+        the Personal session is kept; after the unlock the bar is back. The real service's refusal of "personal-end"
+        while locked is in the unit tests (the harness's Personal is a test browser, not a real session)."""
+        sc = self.screens()
+        outs = sorted([o for o in sc['outputs'] if o['active']], key=lambda o: (o['rect']['x'], o['rect']['y']))
+        self.need(len(outs) >= 2, 'not two screens')
+        width = max(o['rect']['x'] + o['rect']['width'] for o in outs)
+        height = max(o['rect']['y'] + o['rect']['height'] for o in outs)
+        self.desk_home()
+        r = outs[1]['rect']
+        self.clickf((r['x'] + r['width'] / 2 + 0.5) / width, (r['y'] + r['height'] / 2 + 0.5) / height)
+        self.guest_up(bar=True)
+        self.need(self.bar_mode() == 'dock', f'the Personal bar is not shown before the lock ({self.bar_mode()})')
+        self.note('before the lock: ' + self.where() + '; bar ' + self.bar_mode())
+        self.pc('lockprep', 'personal', timeout=120)
+        self.pc('presence', json.dumps({'signed_in': True, 'idle_seconds': 1000}))
+        lock = []
+        for _ in range(20):
+            time.sleep(1)
+            sc = self.screens()
+            lock = [w for w in sc['windows'] if w['app_id'] == 'thinclient-lock' and w['visible']]
+            if lock:
+                break
+        self.need(lock, 'the lock window did not come')
+        mode = self.bar_mode()
+        self.note('while locked: ' + self.where(sc) + f'; bar {mode}')
+        for o in outs:
+            self.note(f"{o['name']}: " + str(self.p.shot(f"case-lock-2-bar-{o['name']}", head_of(o['name']))))
+        self.check(mode == 'invisible', f'while locked the Personal bar is {mode}')
+        for o in outs:                          # where "End Personal" sits: the top right of each screen
+            q = o['rect']
+            self.clickf((q['x'] + q['width'] - 30 + 0.5) / width, (q['y'] + 12 + 0.5) / height)
+            time.sleep(1)
+        sc = self.screens()
+        took = [(w['who'], w['app_id']) for w in sc['windows'] if w['focused'] and w['app_id'] != 'thinclient-lock']
+        self.check(not took, f'a click at the top right reached {took}')
+        self.check(self.js(GUEST_PORT, GUEST_PAGE, '1') == 1, 'the Personal session is gone after the clicks')
+        self.check([w for w in sc['windows'] if w['app_id'] == 'thinclient-lock' and w['visible'] and w['focused']],
+                   'the lock window is not in front after the clicks')
+        self.pc('presence', '{}')
+        self.note(json.dumps(self.pc('unlockstub', 'personal', timeout=240)))
+        time.sleep(3)
+        mode = self.bar_mode()
+        self.note('after the stand-in unlock: ' + self.where() + f'; bar {mode}')
+        self.check(mode == 'dock', f'after the unlock the Personal bar is {mode}')
+        self.pc('end')
+
+    def frame(self, label, head):
+        """A quick picture of one screen (QEMU's screendump as PPM, read here): (width, height, RGB bytes)."""
+        name = f'{self.p.name}-{label}.ppm'
+        path = self.p.path('shots', name)
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
+        self.p.hmp(f'screendump /w/shots/{name} video0 {head}')
+        for _ in range(100):
+            try:
+                data = open(path, 'rb').read()
+                magic, size, depth, rest = data.split(b'\n', 3)
+                w, h = (int(v) for v in size.split())
+                if magic == b'P6' and len(rest) >= w * h * 3:
+                    return w, h, rest
+            except (OSError, ValueError):
+                pass
+            time.sleep(0.03)
+        return None
+
+    @staticmethod
+    def pixel(frame, x, y):
+        w, _h, rgb = frame
+        i = (y * w + x) * 3
+        return tuple(rgb[i:i + 3])
+
+    def case_lock_flash(self):
+        """lock-2-flash: Personal over the Desk on one monitor, the last click on the other, then the idle lock (its
+        one command switches through the Desk's workspace on the way): quick pictures of that monitor during the lock,
+        none of them may show the Desk (read at a point of the Desk's dark top row). Then the unlock: Personal in front
+        again on that monitor."""
+        sc = self.screens()
+        outs = sorted([o for o in sc['outputs'] if o['active']], key=lambda o: (o['rect']['x'], o['rect']['y']))
+        self.need(len(outs) == 2, 'not two screens')
+        width = max(o['rect']['x'] + o['rect']['width'] for o in outs)
+        height = max(o['rect']['y'] + o['rect']['height'] for o in outs)
+
+        def middle(o):
+            r = o['rect']
+            return (r['x'] + r['width'] / 2 + 0.5) / width, (r['y'] + r['height'] / 2 + 0.5) / height
+        self.desk_home()
+        sc = self.screens()
+        desk_on = [o for o in outs if o['name'] in [x['name'] for x in sc['outputs'] if x['shows'] == 'desk']]
+        self.need(desk_on, 'the Desk not shown')
+        mon, other = desk_on[0], [o for o in outs if o['name'] != desk_on[0]['name']][0]
+        head = head_of(mon['name'])
+        probe = (mon['rect']['width'] // 2, 20)       # the Desk's top row, the middle of the screen
+        ref = self.need(self.frame('flash-desk', head), 'no picture of the Desk')
+        desk_px = self.pixel(ref, *probe)
+        self.note(f"the Desk on {mon['name']}: at {probe} {desk_px}")
+        self.clickf(*middle(mon))                     # the Desk's monitor focused: Personal opens over the Desk
+        self.guest_up()
+        sc = self.screens()
+        self.need([x for x in sc['outputs'] if x['name'] == mon['name'] and x['shows'] == 'personal'],
+                  f'Personal is not over the Desk ({self.where(sc)})')
+        refp = self.need(self.frame('flash-personal', head), 'no picture of Personal')
+        near = lambda a, b: sum(abs(p - q) for p, q in zip(a, b)) < 40     # noqa: E731
+        self.note(f'Personal on it: at {probe} {self.pixel(refp, *probe)}')
+        self.need(not near(self.pixel(refp, *probe), desk_px), 'Personal looks like the Desk at the probe point')
+        self.clickf(*middle(other))                   # the person's last click: on the other monitor
+        sc = self.screens()
+        self.need([x for x in sc['outputs'] if x.get('focused') and x['name'] == other['name']],
+                  'the click did not reach the other monitor')
+        self.note('before the lock: ' + self.where(sc))
+        self.pc('lockprep', 'personal', timeout=120)
+        frames, stop = [], []
+
+        def grab():
+            n = 0
+            while not stop and n < 200:
+                f = self.frame(f'flash-{n:03d}', head)
+                if f:
+                    frames.append((time.time(), self.pixel(f, *probe)))
+                n += 1
+        import threading
+        t = threading.Thread(target=grab)
+        t.start()
+        time.sleep(0.5)
+        began = time.time()
+        self.pc('presence', json.dumps({'signed_in': True, 'idle_seconds': 1000}))
+        for _ in range(15):
+            time.sleep(1)
+            sc = self.screens()
+            if [w for w in sc['windows'] if w['app_id'] == 'thinclient-lock' and w['visible']]:
+                break
+        time.sleep(2)
+        stop.append(1)
+        t.join(30)
+        desk = [round(ts - began, 2) for ts, px in frames if near(px, desk_px)]
+        import glob
+        for f in glob.glob(self.p.path('shots', f'{self.p.name}-flash-[0-9][0-9][0-9].ppm')):
+            os.unlink(f)                    # the quick pictures (about 2 MB each): read above, not kept
+        kinds = {}
+        for _ts, px in frames:
+            kinds[px] = kinds.get(px, 0) + 1
+        gaps = [b[0] - a[0] for a, b in zip(frames, frames[1:])]
+        self.note(f'{len(frames)} pictures of {mon["name"]} during the lock, one every '
+                  f'{round(sum(gaps) / len(gaps), 3) if gaps else "?"} s; colours at the probe: {kinds}')
+        self.note('while locked: ' + self.where(sc))
+        self.check(len(frames) >= 10, f'only {len(frames)} pictures during the lock')
+        self.check(not desk, f'the Desk was shown during the lock, at {desk} s')
+        self.check(not [x for x in sc['outputs'] if x['active'] and x['shows'] in ('desk', 'personal')],
+                   f'locked: {self.where(sc)}')
+        self.pc('presence', '{}')
+        self.note(json.dumps(self.pc('unlockstub', 'personal', timeout=240)))
+        time.sleep(3)
+        sc = self.screens()
+        self.note('after the stand-in unlock: ' + self.where(sc))
+        self.check([x for x in sc['outputs'] if x['name'] == mon['name'] and x['shows'] == 'personal'],
+                   f'after the unlock Personal is not in front on its monitor ({self.where(sc)})')
+        self.pc('end')
 
     def case_restart(self):
         """9: the window service started again with a Guest dialog open: it stays a good dialog; Guest ended with a
@@ -1113,17 +1297,19 @@ CASES = {'top-row': lambda r: r.case_top_row(), 'scales-1.25': lambda r: r.case_
          '7': lambda r: r.case_two_sites(), '8': lambda r: r.case_lock(), '9': lambda r: r.case_restart(),
          '10': lambda r: r.case_sizes(), '12': lambda r: r.case_ordinary(),
          'lock-2': lambda r: r.case_lock_two('idle'), 'lock-2-personal': lambda r: r.case_lock_two('personal'),
-         'lock-2-end': lambda r: r.case_lock_two('end'), 'lock-2-plug': lambda r: r.case_lock_plug()}
+         'lock-2-end': lambda r: r.case_lock_two('end'), 'lock-2-plug': lambda r: r.case_lock_plug(),
+         'lock-2-flash': lambda r: r.case_lock_flash(), 'lock-2-bar': lambda r: r.case_lock_bar()}
 DOCS = {'top-row': Run.case_top_row, 'scales-1.25': Run.case_scales, 'scales-1.5': Run.case_scales,
         'small': Run.case_small, 'zoomed': Run.case_zoomed, 'both': Run.case_both, '1': Run.case_open_file,
         '2-save': Run.case_save, '2-print': Run.case_print, '3': Run.case_clicks_behind, '5': Run.case_reopen,
         '7': Run.case_two_sites, '8': Run.case_lock, '9': Run.case_restart, '10': Run.case_sizes, '12': Run.case_ordinary,
         'lock-2': Run.case_lock_two, 'lock-2-personal': Run.case_lock_two, 'lock-2-end': Run.case_lock_two,
-        'lock-2-plug': Run.case_lock_plug}
+        'lock-2-plug': Run.case_lock_plug, 'lock-2-flash': Run.case_lock_flash,
+        'lock-2-bar': Run.case_lock_bar}
 NAMES = {'8': '8 (stand-in unlock; real unlock untried)',
          'zoomed': 'zoomed (the Desk at 125 % zoom, its report without a show)'}
 ORDER = ['top-row', 'scales-1.25', 'scales-1.5', 'small', 'zoomed', 'both', '1', '2-save', '2-print', '3', '5', '7',
-         '8', '9', '10', '12', 'lock-2', 'lock-2-personal', 'lock-2-plug', 'lock-2-end']     # lock-2*: a PC up with heads=2
+         '8', '9', '10', '12', 'lock-2', 'lock-2-personal', 'lock-2-plug', 'lock-2-flash', 'lock-2-bar', 'lock-2-end']     # lock-2*: a PC up with heads=2
 NOT_HERE = {'4': 'Save as over an existing file: not written yet', '6': '"Leave site?" and permissions: not written yet',
             '11': 'a support view needs the support service: not written yet', '13': 'several desks: not written yet'}
 
