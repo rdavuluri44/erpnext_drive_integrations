@@ -1,7 +1,7 @@
 """P61, register OFFICE-8: the one-statement correction of ONLYOFFICE's date-filter fault; register OFFICE-11: India
 dates dd-mmm-yy; register OFFICE-14: "Auto fit row height" for merged, wrapped cells; register OFFICE-15: one check for
 every sheet view; register OFFICE-16: "Private - ..." views are not loaded; register OFFICE-17: the words of a filter; register OFFICE-18: no
-redraw while the document is loaded again."""
+redraw while the document is loaded again; register OFFICE-19: what a filter leaves behind."""
 import gzip
 import json
 import os
@@ -61,7 +61,7 @@ class Correction(unittest.TestCase):
                                                                   'india-date-list': 'unknown',
                                                                   **{name: 'unknown' for name in (
                                                                       'merged-row-height', 'view-without-entry', 'start-clean', 'filter-words',
-                                                                      'redraw-while-loading')}}))
+                                                                      'redraw-while-loading', 'filter-leftovers')}}))
 
 
 # Shaped like 10.0.0 build 169: the region table, en-IN's list of date formats and the end of the typed-date reader.
@@ -256,7 +256,7 @@ class MergedRowHeight(unittest.TestCase):
 # The whole functions run in the real editor: integrations/onlyoffice/filter_trial.py, on GitHub.
 VIEWS = (
     # applyAutoFilter: D.AGa is the number of the view a repeated change belongs to; none: the view that is active
-    'const k=(function(b){return{Edc:function(D,S,wa){var Pa=this.Ja,ta=S,oa={},ma=null,jb;var za=Pa.ZJ,Ka=!1,Ua=Pa.D6a(D.AGa),Ga=Ua?Ua.name:null;ma=(Ua=Pa.D6a(za))?Ua.name:null;var Na,U;'
+    'const k=(function(b){return{Edc:function(D,S,wa){var Pa=this.Ja,ta=S,oa={},ma=null,jb;var za=Pa.ZJ,Ka=!1,Ua=Pa.D6a(D.AGa),Ga=Ua?Ua.name:null;ma=(Ua=Pa.D6a(za))?Ua.name:null;var fb=null!==za&&ma===Ga;this.active=fb;var Na,U;'
     'if(null!==za&&!Ka||Ga){'
     'if(jb=Ga&&Ga!==ma?Pa.rfb(ta.filter.Cp,Ga):Pa.rfb(ta.filter.Cp))if(U=jb.clone(),Na=jb.M0e(ta.FH,!0)){var ab=Na.index;Na=Na.filter;Na.ap()}'
     'else Na=new column1,Na.FH=ta.FH,za=new f,za.mka=Na.FH,za.filter=Na,jb.wB.push(za)}else return"in Default";'
@@ -307,7 +307,8 @@ const stored = (...n) => n.map(i => Object.assign(new d, {cCa: i, wB: [none(), h
 s = sheet(null, view(1, 'Private - A'), view(2, 'View1'), view(3, 'Private - B')); s.SQ.forEach(v => v.vT = stored(5, 7, 0));
 const five = {5: table}; s.F_(null, five); out.opened = look(s); out.numbers = s.SQ.map(v => v.Xa);
 out.late = tried(() => k.Edc({AGa: 3}, S));                                            // a change recorded before the correction was in
-out.lateAfter = look(s); s.SQ.push(view(9, 'Private - B', 'Data')); out.lateAgain = tried(() => k.Edc({AGa: 3}, S)); s.dYe([s.D6a(3)]); out.lateDeleted = look(s);
+out.lateAfter = look(s); s.SQ.push(view(8, 'Private - B', 'Data')); s.ZJ = 8;         // the person is in the new view of that name
+tried(() => k.Edc({AGa: 3}, S)); out.lateActive = k.active; tried(() => k.Edc({AGa: 8}, S)); out.ownActive = k.active; s.ZJ = null; s.SQ.pop(); s.SQ.push(view(9, 'Private - B', 'Data')); out.lateAgain = tried(() => k.Edc({AGa: 3}, S)); s.dYe([s.D6a(3)]); out.lateDeleted = look(s);
 s = sheet(null, view(1, 'View1')); s.gf = {zb: 'A1:C9', XN: () => true}; s.SQ[0].vT = stored(0); s.F_(null, {}); out.range = look(s);
 s = sheet(null); s.F_(null, {}); out.noviews = look(s);
 s = sheet(1, view(1, 'mine', ['Data', [held(4)]])); s.SQ[0].nQd(table); out.buttons = look(s);
@@ -359,6 +360,7 @@ class OneCheckForEveryView(unittest.TestCase):
         self.assertEqual((seen['opened'], seen['numbers']), (['View1: Data 1'], [2]))       # the others keep their numbers
         self.assertEqual((seen['late'], seen['lateAfter']), (1, ['View1: Data 1']))             # not into Default, not into another view
         self.assertEqual((seen['lateAgain'], seen['lateDeleted']), (1, ['View1: Data 1', 'Private - B: Data 0']))      # nor into a new one of that name
+        self.assertEqual((seen['lateActive'], seen['ownActive']), (False, True))              # hides no row in the new view of that name
         self.assertEqual((seen['noviews'], seen['mineAfter']), ([], ['mine: Data 1', 'theirs: Data 0']))
         self.assertEqual((seen['replayed'], seen['replayedAfter']), (1, ['mine: Data 1', 'theirs: Data 0']))
 
@@ -405,11 +407,48 @@ class RedrawWhileLoading(unittest.TestCase):
         self.assertEqual(seen, [None, 'drawn', 'drawn'])
 
 
+# Short pieces of the editor, joined so that they run: rows with their marks, two tables, the filter put there, a change from a view.
+LEFT = ('q.prototype={constructor:q,wza:function(D,S,wa,Pa,la,ja){var ka=this.Ja,x=1;return"on"},'
+        'Edc:function(D){var Pa=this.Ja,ta={filter:Pa.$e[0]},oa=ta.filter.gf;if(null!==ta.filter){var za=Pa.ZJ,ok=1;'
+        'oa||(oa=ta.filter.wza());var jb;return"done"}return"left out"}};function q(Ja){this.Ja=Ja}'
+        'function keys(){var J=this.model,V=this.model.getSelection().Zg,sa={mka:0,id:null},N=J.gf;return N?"range":"table"}'
+        'function mouse(ha,ba){var da=null;ha.gf&&ha.gf.zb&&ba(ha.gf,null);if(ha.$e&&ha.$e.length&&!da)for(var i=0;i<ha.$e.length;i++)ba(ha.$e[i],i)}'
+        '/*' + '\n'.join(patch_sdkjs.LEFT_RELIES_ON) + '*/')
+
+
+class LeftBehind(unittest.TestCase):
+    def test_marks_without_a_filter_go_and_the_others_stay(self):
+        new, state = patch_sdkjs.filter_leftovers(LEFT)
+        self.assertEqual(state, 'patched')
+        seen = node(new + '''
+          function sheet(active,filtered){const rows=[...Array(9).keys()].map(i=>({index:i,flags:i?64|2:0,zS(h,own){own&&!h&&(this.flags&=~64)}}));
+            const one={Cp:"One",zb:{r1:0,r2:4},gf:null,wza(){return this.gf={zb:this.zb}}},two={Cp:"Two",zb:{r1:5,r2:8},gf:{}};
+            const view={vT:[{Vp:"One",IU:()=>filtered},{Vp:"Two",IU:()=>true}]};
+            return {ZJ:active,gf:null,$e:[one,two],Eo:9,rows,r4a(i,f){f(rows[i]||null)},D6a:n=>n===7?view:null}}
+          const own=s=>s.rows.filter(r=>r.flags&64).map(r=>r.index), other=s=>s.rows.filter(r=>r.flags&2).length, out=[];
+          let s=sheet(7,false);new q(s).wza();out.push(own(s),other(s));              // switched on again: only the second table's marks stay
+          s=sheet(7,true);new q(s).wza();out.push(own(s));                            // this view filters both
+          s=sheet(null,false);new q(s).wza();out.push(own(s));                        // a person in Default
+          s=sheet(7,false);out.push(new q(s).Edc({AGa:7}),own(s));                    // a colleague's filter puts the table's filter back
+          s=sheet(7,false);out.push(new q(s).Edc({AGa:8}),s.$e[0].gf,new q(s).Edc({}));   // a view that is gone; no view at all
+          console.log(JSON.stringify(out))''')
+        self.assertEqual(seen, [[5, 6, 7, 8], 8, [1, 2, 3, 4, 5, 6, 7, 8], [], 'done', [5, 6, 7, 8], 'left out', None, 'done'])
+
+    def test_the_table_goes_before_a_range_that_lies_over_it(self):
+        new = patch_sdkjs.filter_leftovers(LEFT)[0]
+        seen = node(new + '''
+          const at=(gf,r1)=>keys.call({model:{getSelection:()=>({Zg:{Fa:1}}),gf:{},Vf:{eid:()=>gf===undefined?null:{table:{gf:gf&&{zb:{r1}}}}}}});
+          const hit=[];mouse({gf:{zb:1},$e:[{zb:2}]},(m,k)=>hit.push(k));
+          console.log(JSON.stringify([at({},1),at(null,1),at({},0),at(undefined),hit]))''')
+        self.assertEqual(seen, ['table', 'range', 'range', 'range', [None, 0]])
+
+
 class AllOrNone(unittest.TestCase):
     EACH = (('view-without-entry', 'OFFICE-15', VIEWS, patch_sdkjs.VIEW_CHANGES, patch_sdkjs.VIEW_RELIES_ON),
             ('start-clean', 'OFFICE-16', VIEWS, patch_sdkjs.CLEAN_CHANGES, patch_sdkjs.CLEAN_RELIES_ON),
             ('filter-words', 'OFFICE-17', WORDS, patch_sdkjs.WORDS_CHANGES, patch_sdkjs.WORDS_RELIES_ON),
-            ('redraw-while-loading', 'OFFICE-18', REDRAW, patch_sdkjs.REDRAW_CHANGES, patch_sdkjs.REDRAW_RELIES_ON))
+            ('redraw-while-loading', 'OFFICE-18', REDRAW, patch_sdkjs.REDRAW_CHANGES, patch_sdkjs.REDRAW_RELIES_ON),
+            ('filter-leftovers', 'OFFICE-19', LEFT, patch_sdkjs.LEFT_CHANGES, patch_sdkjs.LEFT_RELIES_ON))
 
     def test_each_is_whole_or_left_out_and_made_once(self):
         for name, entry, text, changes, relies_on in self.EACH:
@@ -428,15 +467,18 @@ class AllOrNone(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             script = Path(folder) / 'sdkjs/cell/sdk-all.js'
             script.parent.mkdir(parents=True)
-            script.write_text('another build', encoding='utf-8')
+            text = RunningEditor.TEXT.replace('build:169', 'build:170')
+            script.write_text(text, encoding='utf-8')
             done = subprocess.run([sys.executable, patch_sdkjs.__file__], env={**os.environ, 'ONLYOFFICE_ROOT': folder}, capture_output=True, text=True, timeout=60)
+            self.assertEqual(script.read_text(encoding='utf-8'), text)                      # every piece fits, yet nothing changes
+            self.assertEqual(patch_sdkjs.missing(script), ['all of them: another editor build, not Version: 10.0.0 (build:169)'])
         self.assertEqual(done.returncode, 1)                          # the trial on GitHub stops here
         for name, entry, *_ in self.EACH:
             self.assertIn(f'{name} correction NOT applied: this editor build is different (register {entry})', done.stderr)
 
 
 class RunningEditor(unittest.TestCase):
-    TEXT = FAULT + TIMES + INDIA + COMMAND + '/*' + '\n'.join(patch_sdkjs.FIT_RELIES_ON) + '*/' + VIEWS + WORDS + REDRAW
+    TEXT = '/* ' + patch_sdkjs.BUILD + ' */' + FAULT + TIMES + INDIA + COMMAND + '/*' + '\n'.join(patch_sdkjs.FIT_RELIES_ON) + '*/' + VIEWS + WORDS + REDRAW + LEFT
 
     def run_it(self, folder, *more):
         x2t = Path(folder) / 'server/FileConverter/bin/x2t'

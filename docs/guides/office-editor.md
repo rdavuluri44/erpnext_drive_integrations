@@ -196,7 +196,7 @@ saves and recovers stuck files.
 | Patched start page and the unchanged original | `integrations/onlyoffice/editor-wopi.ejs`, `editor-wopi.original.ejs`, `upstream.json` |
 | Stack and editor config | `deployment/stacks/editor-onlyoffice.compose.json`, `deployment/config/onlyoffice-local-production-linux.json` |
 | Drive's side while the editor is open | `integrations/drive/workspace.js` (the Open dialog: its last block, P275) |
-| File safety | `tools/editor_safety.py` (`forgotten`, `rescue`, `unstick KEY [--yes]`, `watch`), examples in `integrations/onlyoffice/` |
+| File safety | `tools/editor_safety.py` (`forgotten`, `rescue`, `unstick KEY [--yes]`, `open`, `address --not OLD`, `watch`), examples in `integrations/onlyoffice/` |
 | Repair of unreadable sheet views | `sheetview_sanitize.py` |
 | Upgrade helper | `tools/refresh_editor_original.py` |
 | Filters in sheet views, tried in the real editor | `integrations/onlyoffice/filter_trial.py`, run by `.github/workflows/editor-filter-trial.yml` |
@@ -205,7 +205,7 @@ saves and recovers stuck files.
 | Locale (ERP and editor region) | `erpnext_drive_integrations/portal/site_locale.py`, Desk Web Settings, patch `portal/patches/locale_defaults.py` |
 | Date-filter correction, India typed dates (dd-mmm-yy), row height of merged cells, the check of every sheet view, start clean, words of a filter, no redraw while loading | `integrations/onlyoffice/patch_sdkjs.py`, run before the editor starts |
 | The editor's own browser process | the header `Origin-Agent-Cluster: ?1` in `deployment/production/office-onlyoffice.traefik.yaml` and `tools/prepare_ingress.py`; `tests/test_editor_own_process.py`; trial with the real editor `integrations/onlyoffice/own-process-test/trial.py` |
-| Upstream register | OFFICE-1 to OFFICE-18 |
+| Upstream register | OFFICE-1 to OFFICE-19 |
 
 **Settings:**
 

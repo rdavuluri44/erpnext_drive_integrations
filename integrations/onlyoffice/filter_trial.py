@@ -68,6 +68,11 @@ def book(kind='table', views=None):
     s.append(['No', 'Date', 'Place', 'Name', 'Amount', 'Note'])
     for i in range(3, LAST + 1):
         s.append([i - 2, datetime.date(2026, 1 + i % 12, 5) if kind == 'dates' else i, 'P%d' % (i % 9), words[i % 6], i * 10, 'n%d' % (i % 4)])
+    if kind == 'as laid out':                    # what a save must leave as it is
+        s.row_dimensions[20].hidden = s.row_dimensions[31].hidden = True
+        s.print_area = 'A1:F60'
+        s.merge_cells('J8:L8')
+        s['J8'] = 'merged'
     if kind == 'notes beside':                   # cells to the right of the table: the filter button takes in more than the table
         for i in range(2, 21):
             s.cell(i, 10, 'note %d' % i)
@@ -320,6 +325,8 @@ def off_and_on(cells):
         v.filter()
         button(v, 'A5')
         button(v, cells)
+        if rows(v) != ALL:                       # the view holds no filter now: nothing may be hidden (OFFICE-19)
+            raise RuntimeError('rows of the old filter are hidden again: %s' % rows(v))
     return change
 
 
@@ -379,6 +386,35 @@ def clean(s):
             and (one['H5'], one['H6']) == ('before', 'after') and two['saved'] and not s['windows'] and not s['errors'])
 
 
+def layout(data):
+    import openpyxl
+    s = openpyxl.load_workbook(io.BytesIO(data))['Sheet1']
+    return {'hidden rows': [r for r in range(1, LAST + 1) if s.row_dimensions[r].hidden], 'order': [[c.value for c in row] for row in s.iter_rows(min_row=2, max_row=LAST, max_col=6)],
+            'panes': s.freeze_panes, 'print area': s.print_area, 'merged': sorted(map(str, s.merged_cells.ranges))}
+
+
+def only_private(browser, name):
+    """A file whose only views are private ones: opened, one cell typed, saved, opened again; nothing else has changed."""
+    kh = '<columnFilter colId="3" id="%s"><filter colId="3"><x:filters><x:filter val="khaki"/></x:filters></filter></columnFilter>' % guid()
+    data = book('as laid out', view_xml(entry(1, kh), OWN, 'Private - Second'))
+    v = Visit(browser, data)
+    seen = {'views': v.views(), 'rows': rows(v)}
+    v.write('H5', 'before')
+    seen['windows'], seen['errors'] = v.window(), v.errors[:2]
+    seen['file'] = v.saved()
+    was, now = layout(data), layout(FILES[v.ident])
+    seen['changed'] = [k for k in was if was[k] != now[k]]
+    seen['layout'] = {k: x for k, x in now.items() if k != 'order'}
+    again = Visit(browser, None, v.ident)
+    seen['views, opened again'], seen['rows, opened again'] = again.views(), rows(again)
+    seen['value'] = again.value('H5')
+    again.picture(name)
+    seen['windows'] += again.window()
+    seen['errors'] += again.errors[:2]
+    again.page.close()
+    return seen
+
+
 def shown(browser, name):
     """A view made by hand holds a column with nothing inside: showing it, filtering in it, a colleague showing it."""
     v = Visit(browser, book(views=view_xml(entry(1, nothing_inside(0) + nothing_inside()), *TEAM)))
@@ -399,7 +435,7 @@ def shown(browser, name):
     return seen
 
 
-def by_words(kind, right):
+def by_words(kind, right, word='n0'):
     """Default is filtered (by words, by a month); the own view and one made by hand start from it. Saved, the one made by hand shows the
     same rows again."""
     def run(browser, name):
@@ -409,7 +445,7 @@ def by_words(kind, right):
         made = [x[:-2] for x in v.views() if x.endswith(' *')]
         seen['made'], seen['rows in the new view'] = made, rows(v)
         v.write('H5', 'before')
-        v.filter(cell='F2', word='n0')
+        v.filter(cell='F2', word=word)
         seen['views'], seen['errors'], seen['windows'] = v.views(), v.errors[:2], v.window()
         v.write('H6', 'after')
         seen['file'] = v.saved()
@@ -590,16 +626,70 @@ def in_log():
 ERROR = 'An error occurred during the work with the document.'
 TWO = lambda s, name, default: (s['rows'] == KH and not s['windows'] and not s['errors'] and (s['file']['H5'], s['file']['H6']) == ('before', 'after')
                                 and s['file']['views'].get(name) == ['khaki', 'khan'] and s['file']['default filter'] == default)
+
+
+def three_steps(together):
+    """One person filters while another switches the filter buttons off, then on over the table and the cells beside it, then filters:
+    the first person's rows stay as they are."""
+    def run(browser, name):
+        v = Visit(browser, book('notes beside', view_xml('', 'View1')))
+        b = Visit(browser, None, v.ident, who='Second')
+        b.filter()                               # both in their own views
+        v.filter(cell='F2', word='n0', wait=0 if together else 8)
+        button(b, 'A5')
+        button(b, 'A2:P2')
+        v.rest(6)
+        seen = {'rows before': rows(v)}
+        b.filter(cell='C2', word='P1')
+        v.write('H5', 'before')
+        v.rest(4)
+        seen['rows'], seen['rows of the other'] = rows(v), rows(b)
+        v.picture(name)
+        seen['windows'], seen['errors'] = v.window() + b.window(), v.errors[:2] + b.errors[:2]
+        b.page.close()
+        seen['file'] = v.saved()
+        return seen
+    return run, lambda s: (s['rows before'] == s['rows'] and s['rows'] in ([ALL, [2, 6, 10, 14]] if together else [ALL]) and s['rows of the other'] == [8, 17, 26]
+                           and not s['windows'] and not s['errors'] and s['file']['H5'] == 'before' and s['file']['default filter'] == [])
+
+
+def asked_first(browser, name):
+    """What an operator asks before the editor is replaced (tools/editor_safety.py open): no while a file is open, for editing or reading."""
+    settings = OUT / 'check.json'
+    settings.write_text('{"editor_container": "editor"}')
+
+    def said():
+        return subprocess.run([sys.executable, 'tools/editor_safety.py', '--config', str(settings), 'open'], capture_output=True, text=True, timeout=120)
+    one = Visit(browser, book())
+    two_open = Visit(browser, None, one.ident, who='Second')
+    seen = {'two open': (lambda r: [r.returncode, r.stdout.splitlines()[-1:]])(said())}
+    two_open.page.close()
+    one.rest(3)
+    seen['one open'] = said().returncode
+    one.page.close()
+    for _ in range(12):
+        time.sleep(5)
+        last = said()
+        if last.returncode == 0:
+            break
+    seen['closed'] = [last.returncode, last.stdout.splitlines()[-1:]]
+    return seen
+
+
 OURS = {
     'clean': {
+        'asked before a release': (asked_first, lambda s: s == {'two open': [2, ['do NOT replace the editor: 2 open tab(s)']], 'one open': 2, 'closed': [0, ['no file is open']]}),
         'start clean': (start_clean, clean),
+        'only private views, one cell typed': (only_private, lambda s: s['views'] == [] == s['views, opened again'] and s['rows'] == ALL == s['rows, opened again']
+                                              and s['file']['saved'] and s['file']['views'] == {} and s['value'] == 'before' and not s['changed']
+                                              and s['layout']['hidden rows'] == [20, 31] and not s['windows'] and not s['errors']),
         'the own view, made anew at every opening': simple(team=False),
         'the filter waits for the own view': simple(before=pick(None), team=False),
         'two people at once': (two, lambda s: s['rows of the other'] == ALL and TWO(s, OWN, [])),
         'a column put in and taken back, own view': simple(before=lambda v: (v.filter(), column(v)), team=False),
         'OK with everything ticked, own view': simple(before=ticked, team=False),
         'filtered by words, a view made from it': by_words('words', KH),
-        'filtered by a month, a view made from it': by_words('dates', [1, 13, 25]),
+        'filtered by a month, a view made from it': by_words('dates', [1, 13, 25], 'n3'),
         'loaded again in the open tab': (loaded_again, lambda s: s['asked'] == 'asked' and s['rows'] == KH and not s['errors'] and not s['windows']),
     },
     'view': {
@@ -620,9 +710,12 @@ OURS = {
         'filter, undo, filter': simple(before=undone),
         'OK with everything ticked': simple(before=ticked),
         'buttons off and on, a cell of the table selected': simple('notes beside', before=off_and_on('A5')),
-        'buttons off and on, A2:AZ2 selected': simple('notes beside', before=off_and_on('A2:AZ2')),
-        'buttons off and on, A2:AZ2 selected, own view': simple('notes beside', before=off_and_on('A2:AZ2'), team=False),
+        'buttons off and on, A2:P2 selected': simple('notes beside', before=off_and_on('A2:P2')),
+        'buttons off and on, A2:P2 selected, own view': simple('notes beside', before=off_and_on('A2:P2'), team=False),
         'buttons off, taken back': simple(before=off_and_back),
+        'buttons off and on, a plain range': simple('range', before=off_and_on('A5')),
+        'buttons off and on by a colleague, then a filter': three_steps(False),
+        'the same, while the first person filters': three_steps(True),
     },
 }
 STOPPED = lambda s: (ERROR in s['window'] and s['window'].count(ERROR) == 1 == s['logged'] and not s['typed on the screen']

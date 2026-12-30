@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Corrections to ONLYOFFICE's built spreadsheet script, made at container start (P61, register OFFICE-8, OFFICE-11, OFFICE-14
-to OFFICE-18).
+to OFFICE-19).
 
 `Filters.Read_FromBinary2` (cell/model/WorkbookElems.js) stores the *return value* of
 `AutoFilterDateElem.Read_FromBinary2`, which returns nothing. A date filter read back from the editor's own change
@@ -39,12 +39,13 @@ The words of a filter (30 December 2026, register OFFICE-17). `Filters.Write_ToB
 from a sheet filtered by words was saved with "0" and hid every row. Now they are written as text.
 
 A redraw while the document is loaded again (30 December 2026, register OFFICE-18) is left out; the end of the loading draws.
+Rows a filter left hidden in a view after its buttons were switched off are shown again (30 December 2026, register OFFICE-19).
 
 The change record: `time-of-day` and `filter-words` change its bytes; `view-without-entry` and `start-clean` change what it is applied to.
 The server makes the same changes again when it saves, so server and browsers must run the same file; they do after a restart
 and with every tab loaded again.
 
-Runs inside the editor container before it starts. Each correction applies only when the built file holds its
+Runs inside the editor container before it starts, on the build named in BUILD only. Each correction applies only when the built file holds its
 original code exactly once; otherwise that correction is left out, the script says so and the editor starts as it
 is. The compiled script cache is rebuilt afterwards, because the server would otherwise keep running the old code,
 and the compressed copy that the web server sends to browsers (`sdk-all.js.gz`) is written again whenever it no
@@ -58,6 +59,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+# Made and tried for this build only; in any other nothing is changed, and the watch says so.
+BUILD = 'Version: 10.0.0 (build:169)'
 ROOT = Path(os.environ.get('ONLYOFFICE_ROOT', '/var/www/onlyoffice/documentserver'))
 FAULT = re.compile(r'var (\w+)=new (\w+);this\.(\w+)\.push\(\1\.Eh\((\w+)\)\)')
 FIXED = re.compile(r'var (\w+)=new (\w+);\1\.Eh\((\w+)\);this\.(\w+)\.push\(\1\)')
@@ -170,6 +173,7 @@ CLEAN_OPEN = 'this.SQ.forEach(function(lb){lb.F_(x,Wa)});'
 CLEAN_FIND = 'if(I===x[H].Sc())return x[H];return null}'
 CLEAN_DELETE = 'var H=this.SQ;if(H&&I)for(var R=0,va=0;va<I.length;va++)if(I[va])'
 CLEAN_BY_NAME = 'if(jb=Ga&&Ga!==ma?Pa.rfb(ta.filter.Cp,Ga):Pa.rfb(ta.filter.Cp))'
+CLEAN_SAME = 'fb=null!==za&&ma===Ga;'                          # whether a change belongs to the view that is active: told by its name
 CLEAN_RELIES_ON = (
     'Y.prototype.F_=function(I,x,H,R,va,La){var Wa=this;', 'this.id=AscCommon.Oia();this.gCc=this.mR=this.ws=null;this.Xa=AscCommon.Cl.Nx()',
     'case 0:this.name=q.kc();break;case 1:this.id=', 'Ua=Pa.D6a(D.AGa),Ga=Ua?Ua.name:null,', 'Cb.SQ=vb.AGa;', 'kf.AGa=vb.SQ;',
@@ -180,6 +184,7 @@ CLEAN_CHANGES = (
     (CLEAN_FIND, 'if(I===x[H].Sc())return x[H];if(x=this.ufGone)for(H=0;H<x.length;H++)if(I===x[H].Sc())return x[H];return null}'),
     (CLEAN_DELETE, CLEAN_DELETE.replace('if(I[va])', 'if(I[va]&&!I[va].ufGone)')),
     (CLEAN_BY_NAME, 'if(jb=Ga&&Ua!==Pa.D6a(D.AGa)?Pa.rfb(ta.filter.Cp,null,D.AGa):Pa.rfb(ta.filter.Cp))'),
+    (CLEAN_SAME, 'fb=null!==za&&Ua===Pa.D6a(D.AGa);'),
 )
 
 # The words of a filter in the change record (OFFICE-17): written as numbers, so every word became 0. The new form says so by a
@@ -197,9 +202,34 @@ REDRAW = 'g.prototype.resize=function(){if(this.yJe())'
 REDRAW_CHANGES = ((REDRAW, REDRAW.replace('{if(', '{if(!this.Rb.lX&&!AscCommonExcel.YW.Umc.font)return;if(')),)
 REDRAW_RELIES_ON = ('a.AscCommonExcel.YW=Bc;', 'Bc.Umc.font.c', 'this.Rb.lX&&!this.model.Wu')
 
+# What a filter leaves behind (OFFICE-19). A view hides rows with a mark of its own (64), which counts only while a filter lies over the
+# row. Buttons switched off take the filter away first, so the marks stay, and the next filter there hides the old rows again.
+# - ufMarks: before a filter is put there, marks that no filter of the active view explains are taken away. Each person's own screen only.
+# - a change made in a view that is gone is left out; it filtered Default, for everybody.
+# - a table's own button and window go before those of a range filter that lies over the table.
+LEFT_ON = 'wza:function(D,S,wa,Pa,la,ja){var ka=this.Ja,'
+LEFT_FIRST = 'oa||(oa=ta.filter.wza());var jb;'
+LEFT_GONE = 'if(null!==ta.filter){var za=Pa.ZJ,'
+LEFT_KEYS = 'var J=this.model,V=this.model.getSelection().Zg,sa={mka:0,id:null},N=J.gf;'
+LEFT_MOUSE = 'ha.gf&&ha.gf.zb&&ba(ha.gf,null);if(ha.$e&&ha.$e.length&&!da)for('
+LEFT_RELIES_ON = (
+    '0!==((L?64:2)&this.flags)', 'Fa=Fa?64:2;this.flags=!0===L?this.flags|Fa:this.flags&~Fa;', 'H.Moa(I)?(x(H),H.d4(!0)):x(null)}',
+    'S={table:Pa,id:wa};break}}return S}', 'd.prototype.IU=function(){var q=null;if(this.wB&&this.wB.length)for(var r=', 'Ua=Pa.D6a(D.AGa),Ga=Ua?Ua.name:null,',
+)
+LEFT_CHANGES = (
+    (LEFT_ON, 'ufMarks:function(){var S=this.Ja,v=S.D6a(S.ZJ),k=[];v&&v.vT&&v.vT.forEach(function(f){var t="0"===f.Vp?S.gf:S.$e.filter(function(x){'
+     'return x.Cp===f.Vp})[0];t&&t.zb&&f.IU()&&k.push(t.zb)});function g(R){!R||!(R.flags&64)||k.some(function(z){return R.index>=z.r1&&R.index<=z.r2})||'
+     'R.zS(!1,!0)}for(var r=0;r<=S.Eo;r++)S.r4a(r,g)},' + LEFT_ON.replace('{var', '{this.ufMarks();var')),
+    (LEFT_FIRST, 'oa||(this.ufMarks(),oa=ta.filter.wza());var jb;'),
+    (LEFT_GONE, 'if(null!==ta.filter&&(!D.AGa||Pa.D6a(D.AGa))){var za=Pa.ZJ,'),
+    (LEFT_KEYS, LEFT_KEYS + 'var uf=J.Vf&&J.Vf.eid();uf&&uf.table.gf&&uf.table.gf.zb.r1===V.Fa&&(N=null);'),
+    (LEFT_MOUSE, LEFT_MOUSE.replace('&&!da)', ')')),
+)
+
 REGISTER = {'date-filter': 'OFFICE-8', 'time-of-day': 'OFFICE-8', 'india-typed-date': 'OFFICE-11',
             'india-date-list': 'OFFICE-11', 'merged-row-height': 'OFFICE-14', 'view-without-entry': 'OFFICE-15',
-            'start-clean': 'OFFICE-16', 'filter-words': 'OFFICE-17', 'redraw-while-loading': 'OFFICE-18'}
+            'start-clean': 'OFFICE-16', 'filter-words': 'OFFICE-17', 'redraw-while-loading': 'OFFICE-18',
+            'filter-leftovers': 'OFFICE-19'}
 
 
 def correct_one(text, fault, replacement, fixed):
@@ -274,6 +304,10 @@ def redraw_while_loading(text):
     return all_or_none(text, REDRAW_CHANGES, REDRAW_RELIES_ON)
 
 
+def filter_leftovers(text):
+    return all_or_none(text, LEFT_CHANGES, LEFT_RELIES_ON)
+
+
 def corrected(text):
     """(new text, {correction: 'patched' | 'already' | 'unknown'})."""
     text, empty = date_filter(text)
@@ -285,9 +319,10 @@ def corrected(text):
     text, clean = start_clean(text)
     text, words = filter_words(text)
     text, redraw = redraw_while_loading(text)
+    text, left = filter_leftovers(text)
     return text, {'date-filter': empty, 'time-of-day': times, 'india-typed-date': typed, 'india-date-list': listed,
                   'merged-row-height': fitted, 'view-without-entry': viewed, 'start-clean': clean, 'filter-words': words,
-                  'redraw-while-loading': redraw}
+                  'redraw-while-loading': redraw, 'filter-leftovers': left}
 
 
 def refresh_gzip(target, data):
@@ -308,6 +343,8 @@ def refresh_gzip(target, data):
 def missing(target):
     """What the running editor lacks, in words; writes nothing. tools/editor_safety.py asks every five minutes (`--check`)."""
     data = target.read_bytes()
+    if BUILD.encode() not in data[:1000]:
+        return ['all of them: another editor build, not ' + BUILD]
     states = corrected(data.decode('utf-8', 'surrogateescape'))[1]
     found = [f'{name} (register {REGISTER[name]})' for name, state in states.items() if state != 'already']
     packed = target.with_name(target.name + '.gz')
@@ -325,6 +362,10 @@ def main():
         print(json.dumps(missing(target)))
         return 0
     text = target.read_text(encoding='utf-8', errors='surrogateescape')
+    if BUILD not in text[:1000]:
+        for name, entry in REGISTER.items():
+            print(f'cloud-integrations: {name} correction NOT applied: this editor build is different (register {entry})', file=sys.stderr)
+        return 1
     new, states = corrected(text)
     caches = [target.with_suffix(suffix) for suffix in ('.bin', '.cache')]
     if new != text:

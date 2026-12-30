@@ -3753,9 +3753,9 @@ on the pinned image 26 November 2026).
   the editor: `applyAutoFilter` (`cell/model/autofilters.js`) looks the entry up and has no branch for "not found" ("Cannot read properties of
   undefined (reading 'mMg')", mMg = createFilter). The person got "An error occurred during the work with the document" and could only read.
   Our private views make people work in views, so they meet it; it happens on ONLYOFFICE's own page too.
-- **How an entry goes missing:** seen: a table is renamed (the views keep its old name); another program saved the file and gave the tables other names and
-  numbers. By the code also: the filter buttons switched off (every view loses the entry) and on again with a selection wider than the table (the
-  views get an entry for a sheet range instead). The view stays like that in the file, so every later filter in it failed too.
+- **How an entry goes missing** (seen in made-up trials on GitHub): a table is renamed (the views keep its old name); a program gives the tables other names and
+  numbers (here a script that writes the made-up workbook anew); the filter buttons are switched off (every view loses the entry) and on again with a selection wider than the table, with cells beside
+  it (the views get an entry for a sheet range instead, 30 December 2026). The view stays like that in the file, so every later filter in it failed too.
 - **A column with nothing inside:** OK in the filter window with everything ticked, on a column without a filter, left such a column in the view: `applyAutoFilter`
   takes it out only for a column that was there before. Saved, it stopped the next opening as soon as the sheet was shown ("reading 'FH'").
   Our page's guard (OFFICE-2) did not prevent it: it looks for the script every 50 ms, and the script reads the file before that. Seen on 30 December 2026 on ONLYOFFICE's page and ours.
@@ -3780,14 +3780,20 @@ on the pinned image 26 November 2026).
   their untouched page, 29 December 2026). So a harmless error is milder only once theirs took itself off.
 - **No lock-out:** the own view is opened by itself at every opening. When that fails, the page remembers it (this browser tab, this file and sheet) and leaves
   the person in Default the next time, with a line in the log, so they can delete the view. Only this switch is left out.
+- **No browser keeps the old script after a restart** (holds for every correction in `sdk-all.js`, also the earlier ones): the image's start script makes a new
+  address for the editor's files at every start, from the minute of the start (`documentserver-flush-cache.sh`, `cache_tag` in `ds-cache.conf`). So the year a browser
+  keeps files is for one start of the editor only. Seen on 30 December 2026: another address after each of two restarts. Two starts within the same minute would share one,
+  so `tools/editor_safety.py address --not OLD` compares it after the restart (promotion plan).
+  **What stays is the tab that is open during the restart:** it goes on with the old script until it is loaded again. Until 30 December 2026 only a written step
+  ("wait until no file is open") stood against that. Now `tools/editor_safety.py open` asks the editor and refuses (exit 2) while a tab has a file open or it cannot be told.
 - **Never unnoticed:** `tools/editor_safety.py watch` asks the running editor every five minutes (`patch_sdkjs.py --check`, writes nothing). A correction
   that is not in, or an older compressed copy for the browsers, is an alarm to the administrators (`editor-safety`, critical).
 - **On a site only with no file open, and every tab loaded again afterwards; the same on the way back.** The server and all browsers must run the same script: an
   open tab with the old one stops when another person's filter with the new entry reaches it.
 - **Limits:** the listener is in spreadsheets only. After a table was renamed, a filter stored in a view before is not taken over; people filter again. The entry
   under the old name does nothing and is left out at the next opening. A stored sort rule is kept, not applied.
-- **Left alone, ONLYOFFICE's own:** in a sheet view with a plain range, filter, switch the filter buttons off and on: the old filter comes back unasked, and the same
-  filter again removes it. No error, nothing lost; Default is fine. Seen on their untouched page on 29 December 2026.
+- **Left alone until 30 December 2026, now OFFICE-19:** in a sheet view, filter, switch the filter buttons off and on: the old filter's rows are hidden again, and
+  the same filter once more shows all rows.
 - **Relies on (re-check at every upgrade):** `VIEW_CHANGES` and `VIEW_RELIES_ON`, by this build's short names; in our page `sendClientLog`, `sendEvent`,
   `asc_coAuthoringDisconnect`, `asc_onError` with `EditingError` (sent by their handler only) and `c_oAscError`, by their public names.
 - **Upgrade:** **re-apply**. On a site an editor of another build starts without it and says `view-without-entry correction NOT applied ... (register
@@ -3805,7 +3811,8 @@ on the pinned image 26 November 2026).
   recorded changes are applied. Views get their numbers while the file is read, so the others keep theirs. The name is the page's
   (`editor-wopi.ejs`); a test compares the two.
 - **A change recorded before the correction was in** names its view by number. The left-out views are kept in memory under their numbers, not shown and not saved, so
-  such a change does not land in Default for everyone. Tried in a unit test only.
+  such a change does not land in Default for everyone. `applyAutoFilter` told by the name whether a change belongs to the view a person is in; now by
+  the view itself, so it does not hide rows in a new view of the same name either. Tried in a unit test only.
 - **Limits:** a view somebody named "Private - ..." in another program is left out too. "View1" and other names stay, also when our page once left them behind.
 - **Server and browsers must run the same script:** same bytes in the change record, but another set of views. On a site only with no file open, every tab loaded
   again; the same on the way back. After the way back, views left out and saved since then are gone from the file (Drive keeps the earlier versions).
@@ -3824,11 +3831,26 @@ on the pinned image 26 November 2026).
 
 ### OFFICE-18 No redraw while a document is loaded again (30 December 2026; re-apply; not reproduced)
 
-- **What and why:** some openings stopped at "Cannot read properties of null (reading 'c')", in the drawing, before the document was loaded. By the code it needs a redraw (a window's
-  `resize`) while the editor loads the file again in the open tab. **Not reproduced:** on 30 December 2026 neither a slow first opening nor a second
+- **What and why:** by the code, a redraw (a window's `resize`) while the editor loads the file again in the open tab stops at "Cannot read properties of null
+  (reading 'c')": the workbook's standard font is gone, the drawing still stands. **Not reproduced:** on 30 December 2026 neither a slow first opening nor a second
   loading in the tab showed it, with the window resized all the time, on ONLYOFFICE's page and ours. So this is a harmless guard, not a proven repair.
 - **How:** `patch_sdkjs.py`, `REDRAW_CHANGES`: `WorkbookView.prototype.resize` does nothing while the document is not loaded and the workbook's standard font is not there.
 - **Upgrade:** **re-apply**. **Tests:** as OFFICE-16. **Workaround to retire:** yes, when ONLYOFFICE checks it.
+
+### OFFICE-19 What a filter leaves behind in a sheet view (30 December 2026; re-apply)
+
+- **What and why:** seen on 30 December 2026 in a view, with a made-up file: filter, filter buttons off, on again. The view held no filter, yet the old rows were hidden
+  again. The filter window then listed only the words still shown, all ticked, so the same filter once more showed all rows. No error, nothing lost.
+- **Cause:** a view hides rows with a mark of its own (64 in the row's flags), which counts only while a filter lies over the row. Switching the buttons off takes the
+  filter away first, so the marks are never cleared, and the next filter there makes them count again, also one a colleague puts there.
+- **How:** `patch_sdkjs.py`, `LEFT_CHANGES`, all or none:
+  1. before a filter is put on a table or range, marks that no filter of the active view explains are taken away (`ufMarks`);
+  2. a colleague's filter that names a view which is gone is left out; by the code, it filtered Default for everybody;
+  3. a table's own filter button and window go before those of a range filter that lies over the table: the window read the range's (empty) filter while the
+     filter was written to the table's.
+- **Server and browsers must run the same script:** same bytes in the change record; point 2 changes what a record does.
+- **Limit:** buttons on taken back with Ctrl+Z and then buttons off taken back too: the view has its filter again, its rows show until it is given once more. By the code.
+- **Upgrade:** **re-apply**. **Tests:** as OFFICE-16. **Upstream:** not reported yet. **Workaround to retire:** yes, when ONLYOFFICE clears the marks.
 
 ## Stalwart mail
 

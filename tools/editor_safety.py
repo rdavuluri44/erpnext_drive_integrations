@@ -10,10 +10,13 @@ passed on a command line), and the editor's log files.
     editor_safety.py rescue                copy every parked document into the recovery folder
     editor_safety.py unstick KEY [--yes]   force save and rescue; with --yes also close the
                                            document for everyone so it reopens from Drive
+    editor_safety.py open                  before the editor is replaced: 0 no file is open, 2 a file is open or it
+                                           cannot be told (do not replace it); also names the script's address
+    editor_safety.py address --not OLD     after the restart: 0 the script has another address than OLD, 2 it has not
     editor_safety.py watch                 save-failure alarms, rescue, our corrections, disk and cache checks (timer)
 
 It never deletes a parked document or a Drive file. Signals only (alerts are P72): the exit code
-(0 fine, 1 the tool failed, 2 an alarm), status.json in the state folder, one journal line per run.
+(0 fine, 1 the tool failed, 2 an alarm or a file is open), status.json in the state folder, one journal line per run.
 """
 import argparse
 import base64
@@ -30,6 +33,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 COMMAND_URL = 'http://localhost/command'
+COUNT_URL = 'http://localhost:8000/info/info.json'   # the document service itself; the proxy in the container refuses this page
+CACHE_TAG = '/etc/nginx/includes/ds-cache.conf'      # the image writes it at every start: the script's address in the browser
 LOGS = ['/var/log/onlyoffice/documentserver/docservice/out.log',
         '/var/log/onlyoffice/documentserver/docservice/err.log']
 CACHE = '/var/lib/onlyoffice/documentserver/App_Data/cache/files'
@@ -190,6 +195,50 @@ def uncorrected(editor):
     return json.loads(out.strip().splitlines()[-1])
 
 
+def open_files(editor):
+    """How many tabs have a file open now, for editing or reading. Anything but clear numbers is an error, never "none"."""
+    quota = json.loads(editor.text('curl', '-sS', '-f', '-m', '20', COUNT_URL))['quota']
+    counts = [quota[kind]['connectionsCount'] for kind in ('edit', 'view')]
+    if not all(type(n) is int and n >= 0 for n in counts):
+        raise ValueError('the editor gave no number of open files')
+    return sum(counts)
+
+
+def script_address(editor):
+    """The part of the script's address that changes with every start, so no browser takes the old script from its store."""
+    found = re.search(r'cache_tag "([A-Za-z0-9._-]+)"', editor.text('cat', CACHE_TAG))
+    if not found:
+        raise ValueError('the address of the editor script was not found')
+    return found.group(1)
+
+
+def may_replace(config, say=print):
+    """0 only when the editor itself says that no file is open. An open tab keeps the old script: with a new one beside it, two
+    people could read each other's changes differently (register OFFICE-15)."""
+    try:
+        editor = Editor(container(config['editor_container']))
+        count, address = open_files(editor), script_address(editor)
+    except (RuntimeError, OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
+        say('do NOT replace the editor: it cannot be told whether a file is open: ' + str(exc))
+        return 2
+    say('script address: ' + address + ' (another one after the restart)')
+    if count:
+        say('do NOT replace the editor: ' + str(count) + ' open tab(s)')
+        return 2
+    say('no file is open')
+    return 0
+
+
+def address_changed(config, old, say=print):
+    try:
+        address = script_address(Editor(container(config['editor_container'])))
+    except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        say('the script address cannot be told: ' + str(exc))
+        return 2
+    say('script address: ' + address + (', the same as before: restart the editor again, a minute later' if address == old else ', another one than before'))
+    return 2 if address == old else 0
+
+
 def percent_used(editor, paths):
     out = editor.text('df', '-P', *paths).splitlines()[1:]
     return {row.split()[-1]: int(row.split()[-2].rstrip('%')) for row in out if row.split()}
@@ -272,12 +321,19 @@ def main(argv=None):
     one = sub.add_parser('unstick')
     one.add_argument('key', help="the document key (from status.json 'documents' or the editor log)")
     one.add_argument('--yes', action='store_true', help='also close the document for everyone')
+    sub.add_parser('open')
+    after = sub.add_parser('address')
+    after.add_argument('--not', dest='old', required=True, help="the address 'open' named before the restart")
     sub.add_parser('watch')
     args = parser.parse_args(argv)
     config = {**DEFAULTS, **(json.loads(Path(args.config).read_text()) if args.config else {})}
     try:
         if args.action == 'watch':
             return watch(config)
+        if args.action == 'open':
+            return may_replace(config)
+        if args.action == 'address':
+            return address_changed(config, args.old)
         editor = Editor(container(config['editor_container']))
         if args.action == 'forgotten':
             keys = forgotten(editor)
