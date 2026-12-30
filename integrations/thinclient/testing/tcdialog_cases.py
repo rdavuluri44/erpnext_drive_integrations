@@ -1113,7 +1113,7 @@ class Run:
         again on that monitor."""
         sc = self.screens()
         outs = sorted([o for o in sc['outputs'] if o['active']], key=lambda o: (o['rect']['x'], o['rect']['y']))
-        self.need(len(outs) == 2, 'not two screens')
+        self.need(len(outs) >= 2, 'not two screens')
         width = max(o['rect']['x'] + o['rect']['width'] for o in outs)
         height = max(o['rect']['y'] + o['rect']['height'] for o in outs)
 
@@ -1135,11 +1135,12 @@ class Run:
         sc = self.screens()
         self.need([x for x in sc['outputs'] if x['name'] == mon['name'] and x['shows'] == 'personal'],
                   f'Personal is not over the Desk ({self.where(sc)})')
-        refp = self.need(self.frame('flash-personal', head), 'no picture of Personal')
         near = lambda a, b: sum(abs(p - q) for p, q in zip(a, b)) < 40     # noqa: E731
-        self.note(f'Personal on it: at {probe} {self.pixel(refp, *probe)}')
-        self.need(not near(self.pixel(refp, *probe), desk_px), 'Personal looks like the Desk at the probe point')
         self.clickf(*middle(other))                   # the person's last click: on the other monitor
+        # Personal's picture now, without the keyboard (its tab row is grey then, not blue)
+        refp = self.need(self.frame('flash-personal', head), 'no picture of Personal')
+        self.note(f'Personal on it, the keyboard on the other monitor: at {probe} {self.pixel(refp, *probe)}')
+        self.need(not near(self.pixel(refp, *probe), desk_px), 'Personal looks like the Desk at the probe point')
         sc = self.screens()
         self.need([x for x in sc['outputs'] if x.get('focused') and x['name'] == other['name']],
                   'the click did not reach the other monitor')
@@ -1147,17 +1148,32 @@ class Run:
         self.pc('lockprep', 'personal', timeout=120)
         frames, stop = [], []
 
+        kept = []
+
         def grab():
-            n = 0
-            while not stop and n < 200:
+            n, last, until = 0, None, time.time() + 45
+            while not stop and time.time() < until:
                 f = self.frame(f'flash-{n:03d}', head)
                 if f:
-                    frames.append((time.time(), self.pixel(f, *probe)))
+                    px = self.pixel(f, *probe)
+                    frames.append((time.time(), px))
+                    if px != last:              # each change of colour kept as a picture (PPM), for a look
+                        keep = self.p.path('shots', f'{self.p.name}-flashkeep-{len(kept):02d}.ppm')
+                        os.replace(self.p.path('shots', f'{self.p.name}-flash-{n:03d}.ppm'), keep)
+                        kept.append(keep)
+                    else:                       # read: not kept (about 2 MB each)
+                        try:
+                            os.unlink(self.p.path('shots', f'{self.p.name}-flash-{n:03d}.ppm'))
+                        except FileNotFoundError:
+                            pass
+                    last = px
                 n += 1
+                time.sleep(0.04)                # about 15 pictures a second: more slowed the PC (the lock browser
+                # did not start within its 30 s at 55 a second, 30 December 2026)
         import threading
         t = threading.Thread(target=grab)
         t.start()
-        time.sleep(0.5)
+        time.sleep(1.5)
         began = time.time()
         self.pc('presence', json.dumps({'signed_in': True, 'idle_seconds': 1000}))
         for _ in range(15):
@@ -1176,8 +1192,16 @@ class Run:
         for _ts, px in frames:
             kinds[px] = kinds.get(px, 0) + 1
         gaps = [b[0] - a[0] for a, b in zip(frames, frames[1:])]
-        self.note(f'{len(frames)} pictures of {mon["name"]} during the lock, one every '
+        self.note(f'{len(frames)} pictures of {mon["name"]} from 1.5 s before the lock, one every '
                   f'{round(sum(gaps) / len(gaps), 3) if gaps else "?"} s; colours at the probe: {kinds}')
+        seq, last = [], None
+        for ts, px in frames:
+            if px != last:
+                seq.append((round(ts - began, 2), px))
+            last = px
+        self.note(f'colour changes (seconds from the lock, colour): {seq}; kept: {kept}')
+        self.check(any(near(px, self.pixel(refp, *probe)) for ts, px in frames if ts < began),
+                   'the pictures before the lock do not show Personal (the picture loop is not to be trusted)')
         self.note('while locked: ' + self.where(sc))
         self.check(len(frames) >= 10, f'only {len(frames)} pictures during the lock')
         self.check(not desk, f'the Desk was shown during the lock, at {desk} s')
