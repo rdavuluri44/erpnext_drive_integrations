@@ -11,11 +11,12 @@ unlocking by the passkey again"; screens agreed 22 December 2026, Table 6).
   the log as "idle" and the kiosk starts again on the sign-in page (the Web window was saved and wiped by
   thinclient-web-ctl before, as today). Screen off (power.screen_off_minutes) and power off stay as they are.
 - Locking: sway switches to an empty workspace of its own and to a binding mode without any key binding, so nothing of
-  the Desk or the Web window is on the screen from that moment and no key does anything but type into the lock. Then
-  the lock window opens there: a second Chromium as the kiosk user, with its own empty profile in memory, made full
-  screen over every monitor (sway's "fullscreen enable global") with the keyboard. While locked, every other service's
-  sway commands leave out focus, full screen and workspace switches (tcwindow reads /run/thinclient/locked), and this
-  service puts the lock back in front at once if anything else gets it.
+  the Desk or the Web window is on the screen from that moment and no key does anything but type into the lock. The
+  lock covers every monitor: the monitor that shows Personal gets an empty workspace of the lock's own too
+  (LOCK_SWAY), and the lock's workspace takes the Desk's monitor. Then the lock window opens there: a second Chromium
+  as the kiosk user, with its own empty profile in memory, full screen on that monitor with the keyboard. While locked,
+  every other service's sway commands leave out focus, full screen and workspace switches (tcwindow reads
+  /run/thinclient/locked), and this service puts the lock back in front at once if anything else gets it.
 - The lock page (pages/lock.html) shows the organization's logo, "Locked. <first name> is signed in." and "Unlock".
   Unlock opens the sign-in service's passkey page in the lock window, as at sign-in; when it is passed the page goes on
   to the sign-in service's "who am I", and this service asks the sign-in service itself, with that session, who it is:
@@ -85,6 +86,11 @@ KIOSK_USER = 'kiosk'
 WINDOW_WAIT = 30        # seconds for the lock window to appear before the session ends
 WINDOW_GONE = 3         # seconds the lock window may be missing (after it was there) before the session ends
 LOOK_SECONDS = 10       # while the sign-in service is not found, how often it is looked for again
+# Locking, in one sway command (the idle lock, Win+L and the session's idle end): the lock's binding mode; Personal's
+# monitor to an empty workspace of the lock's own; then the Desk's monitor to the lock's workspace, where the lock
+# window opens. A workspace that does not exist is made on the focused monitor and goes again once it is left empty.
+LOCK_SWAY = (f'mode {tclock.MODE}; workspace {tcwindow.PERSONAL}; workspace {tclock.WORKSPACE}-2; '
+             f'workspace {tcwindow.DESK}; workspace {tclock.WORKSPACE}')
 ENDING_SECONDS = 15     # after the session's end, how long the lock state is kept while the kiosk starts again
 NAMES_MAX = 16
 
@@ -273,7 +279,7 @@ class Locker:
             self.name = tclock.first_name(self.names.get(self.user.lower(), ''), self.user)
             tclock.write_state(0, self.state)
             # The Desk out of sight and every key binding off at once, before the lock window is there.
-            self.system.sway(f'mode {tclock.MODE}; workspace {tclock.WORKSPACE}')
+            self.system.sway(LOCK_SWAY)
             self._find_signin()
             try:
                 self.proc, self.cdp = self.system.start_browser(
@@ -414,7 +420,7 @@ class Locker:
                 if action == 'end':
                     self.locked = True
                     tclock.write_state(0, self.state)
-                    self.system.sway(f'mode {tclock.MODE}; workspace {tclock.WORKSPACE}')
+                    self.system.sway(LOCK_SWAY)
                     self._end('idle')
                 elif action == 'lock':
                     self.lock_screen('idle')

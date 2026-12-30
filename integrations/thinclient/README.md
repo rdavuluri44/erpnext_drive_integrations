@@ -1097,9 +1097,10 @@ desparately, they just can restart pc". The guide is `docs/guides/thin-clients.m
 - **What it shows:** sway switches at once to the empty workspace `thinclient-lock` and the binding mode
   `thinclient-lock` (no binding acts), then `thinclient-lock` (root) starts the lock window: Chromium as the kiosk user
   with a new empty profile in `/run/thinclient-lock/session`, the kiosk's flags and policy, `--remote-debugging-pipe`,
-  on `pages/lock.html` with the organization's logo, "Locked. <first name> is signed in." and **Unlock**; made full
-  screen over every monitor (`fullscreen enable global`) with the keyboard, put back in front at once if anything else
-  gets it. While `/run/thinclient/locked` exists, `tcwindow` leaves the lock window alone and drops focus, full-screen
+  on `pages/lock.html` with the organization's logo, "Locked. <first name> is signed in." and **Unlock**; full screen
+  on the Desk's monitor with the keyboard, put back in front at once if anything else gets it. The lock covers every
+  monitor: one sway command (`LOCK_SWAY`, also at the session's idle end) gives the monitor that shows Personal an
+  empty workspace of the lock's own (`thinclient-lock-2`) and the Desk's monitor the lock's workspace. While `/run/thinclient/locked` exists, `tcwindow` leaves the lock window alone and drops focus, full-screen
   and workspace commands from every other service. The first name comes from the full name on the Desk's user button
   (the consent extension, Desk origin only, `tc-name` through `thinclient-consent-host`), else from the e-mail address.
 - **Unlock:** the lock window opens the sign-in service's passkey page (found by following the Desk's own redirects

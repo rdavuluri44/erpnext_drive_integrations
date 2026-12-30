@@ -414,7 +414,7 @@ class LockerTest(unittest.TestCase):
 
     def test_win_l_hides_the_desk_at_once_then_the_lock_window_comes_in_front(self):
         self.locked_with_window()
-        self.assertEqual(self.system.sway_cmds[0], 'mode thinclient-lock; workspace thinclient-lock')
+        self.assertEqual(self.system.sway_cmds[0], lockd.LOCK_SWAY)
         self.assertIn('Locked.%20Asha%20is%20signed%20in.', self.system.started_urls[0])
         self.assertEqual(tclock.locked_pid(self.state), 4242)
         self.assertEqual(self.system.sway_cmds[-1], '[con_id=9] fullscreen enable global; [con_id=9] focus')
@@ -537,6 +537,54 @@ class LockerTest(unittest.TestCase):
         self.system.idle = 60 * 60 + 60
         self.locker.tick()
         self.assertEqual(self.system.ended, ['idle'])
+
+    def test_the_lock_covers_every_monitor_in_one_command(self):
+        self.assertEqual(lockd.LOCK_SWAY, 'mode thinclient-lock; workspace personal; workspace thinclient-lock-2; '
+                                          'workspace desk; workspace thinclient-lock')
+        self.assertNotIn('global', lockd.LOCK_SWAY)
+        for profile in ('work', 'personal'):        # the idle lock (and Win+L, the same lock_screen)
+            system = FakeSystem()
+            system.cur, system.idle = {'user': 'asha@example.org', 'profile': profile}, 15 * 60
+            locker = lockd.Locker(system, clock=lambda: 1000.0, settings=lambda: dict(tclock.DEFAULTS),
+                                  state=os.path.join(self.tmp.name, f'locked-{profile}'))
+            locker.tick()
+            self.assertTrue(locker.locked)
+            self.assertEqual(system.sway_cmds[0], lockd.LOCK_SWAY, profile)
+
+    def test_the_idle_end_covers_every_monitor_too(self):
+        # tick(): past the session's idle end while not locked, the screen goes out of sight before the session ends
+        self.system.idle = 60 * 60 + 60
+        self.locker.tick()
+        self.assertEqual(self.system.sway_cmds, [lockd.LOCK_SWAY])
+        self.assertEqual(self.system.ended, ['idle'])
+
+    def test_the_lock_command_leaves_no_monitor_showing_the_desk_or_personal(self):
+        # sway's workspace rule, as a model: "workspace X" shows X on its monitor and focuses that monitor, or makes X
+        # on the focused monitor; a workspace left empty and not shown goes
+        def lock(shown, focus, extra=()):
+            shown = dict(shown)
+            where = {ws: mon for mon, ws in shown.items()}
+            where.update(dict(extra))               # a workspace with windows, not shown (Personal over the Desk)
+            for part in lockd.LOCK_SWAY.split('; '):
+                verb, _, name = part.partition(' ')
+                if verb != 'workspace':
+                    continue
+                mon = where.get(name, focus)
+                left = shown.get(mon)
+                if left and left != name and left not in ('desk', 'personal'):
+                    where.pop(left, None)           # empty (the lock's own, or the second monitor's first): goes
+                shown[mon], where[name], focus = name, mon, mon
+            return shown, focus
+        cases = [({'A': 'desk'}, 'A', ()),                                   # one monitor
+                 ({'A': 'desk', 'B': '1'}, 'B', ()),                         # the last click on the second monitor
+                 ({'A': 'desk', 'B': 'personal'}, 'B', ()),                  # Personal opened on the second monitor
+                 ({'A': 'desk', 'B': 'personal'}, 'A', ()),
+                 ({'A': 'personal', 'B': '1'}, 'B', (('desk', 'A'),))]       # Personal over the Desk, click on B
+        for shown, focus, extra in cases:
+            after, on = lock(shown, focus, extra)
+            self.assertFalse({'desk', 'personal'} & set(after.values()), (shown, focus, after))
+            self.assertEqual(after['A'], 'thinclient-lock', (shown, focus, after))    # the Desk's monitor
+            self.assertEqual(on, 'A', 'the lock window opens on the focused monitor: the Desk\'s')
 
     def test_idle_with_nobody_signed_in_does_nothing(self):
         self.system.signed_in, self.system.cur, self.system.idle = False, None, 10 * 3600
