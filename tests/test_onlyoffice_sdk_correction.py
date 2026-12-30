@@ -1,7 +1,8 @@
 """P61, register OFFICE-8: the one-statement correction of ONLYOFFICE's date-filter fault; register OFFICE-11: India
 dates dd-mmm-yy; register OFFICE-14: "Auto fit row height" for merged, wrapped cells; register OFFICE-15: one check for
 every sheet view; register OFFICE-16: "Private - ..." views are not loaded; register OFFICE-17: the words of a filter; register OFFICE-18: no
-redraw while the document is loaded again; register OFFICE-19: what a filter leaves behind."""
+redraw while the document is loaded again; register OFFICE-19: what a filter leaves behind; register OFFICE-20:
+a table whose file spells out its heading row; register OFFICE-21: a table renamed while views filter it."""
 import gzip
 import json
 import os
@@ -61,7 +62,7 @@ class Correction(unittest.TestCase):
                                                                   'india-date-list': 'unknown',
                                                                   **{name: 'unknown' for name in (
                                                                       'merged-row-height', 'view-without-entry', 'start-clean', 'filter-words',
-                                                                      'redraw-while-loading', 'filter-leftovers')}}))
+                                                                      'redraw-while-loading', 'filter-leftovers', 'table-heading', 'table-renamed')}}))
 
 
 # Shaped like 10.0.0 build 169: the region table, en-IN's list of date formats and the end of the typed-date reader.
@@ -444,12 +445,70 @@ class LeftBehind(unittest.TestCase):
         self.assertEqual(seen, ['table', 'range', 'range', 'range', [None, 0]])
 
 
+# ONLYOFFICE's own pieces: the reader, the writer, the two questions and the ribbon's switch.
+HEADING = ('function read(jc,n){var Ma={LK:3,TK:4},Vb={LK:null,TK:null};({r(){Ma.LK==jc?Vb.LK=this.stream.Ue():Ma.TK==jc?Vb.TK=this.stream.Ue():0}'
+           ',stream:{Ue:()=>n}}).r();return Vb}'
+           'function ma(LK){this.LK=LK;this.TK=null;this.zb={ka:0,r1:1,sa:5,r2:29}}var Range=function(a,b,c,d){return[a,b,c,d]};'
+           'ma.prototype.PLa=function(){return Range(this.zb.ka,null===this.LK?this.zb.r1+1:this.zb.r1,this.zb.sa,this.zb.r2)};'
+           'ma.prototype.bTa=function(){return null===this.LK||0<this.LK};'
+           'function tick(za){za.LK=null===za.LK?0:null;return za.LK}'
+           'function write(Kb){var out=[],Ma={LK:3};({qa:{ta:(k,f)=>f()},w(){null!=Kb.LK&&this.qa.ta(Ma.LK,function(){out.push(Kb.LK)})}}).w();return out}')
+
+
+class TableHeading(unittest.TestCase):
+    ASK = """
+      console.log(JSON.stringify([0,1,2].map(n=>{const t=new ma(read(3,n).LK);return[t.LK,t.bTa(),t.PLa()[1],write(t),tick(t)]}).concat([read(4,1)])))"""
+
+    def test_a_spelled_out_heading_row_is_a_heading_row_everywhere(self):
+        self.assertEqual(node(patch_sdkjs.table_heading(HEADING)[0] + self.ASK), [
+            [0, False, 1, [0], None],                    # no headings: as before, also in the saved file
+            [None, True, 2, [], 0], [None, True, 2, [], 0],     # headings: the rows begin below them, the ribbon's switch takes them away
+            {'LK': None, 'TK': 1}])                      # the total row is not touched
+
+    def test_the_fault_in_their_own_script(self):
+        self.assertEqual(node(HEADING + self.ASK)[1], [1, True, 1, [1], None])      # headings, yet the rows to sort begin with them
+
+
+RENAME = ('function names(){}names.prototype={gra:function(D){return this.Ja.$e.find(t=>t.Cp.toLowerCase()===D.toLowerCase())},Jga(){},'
+          'NUd:function(D,S){var wa=this.gra(D),Pa=this.Ja;if(!wa||S&&S.toLowerCase()!==D.toLowerCase()&&Pa.Aa.Ve.Dha(S,null))return!1;var la=wa.clone(null);'
+          'k.bf();wa.jVe(S);Pa.tVe(la.Cp,S);return!0}};'
+          '/*ma.prototype.jVe=function(L){this.Cp=L} if(this.vT[r].Vp===q)return this.vT[r] Y.prototype.D6a=function(I){var x=this.SQ;*/')
+
+
+class TableRenamed(unittest.TestCase):
+    ASK = """const k={bf(){}},table=n=>({Cp:n,clone(){return table(this.Cp)},jVe(L){this.Cp=L}});
+      const ask=(tables,views,gone,from,to,taken)=>{const it=new names();it.Ja={$e:tables.map(table),SQ:views.map(v=>({vT:v&&v.map(Vp=>({Vp}))})),
+          Aa:{Ve:{Dha:()=>taken}},tVe(){}};if(gone)it.Ja.ufGone=gone.map(v=>({vT:v.map(Vp=>({Vp}))}));
+        const said=it.NUd(from,to),n=v=>v.vT&&v.vT.map(f=>f.Vp);return[said,it.Ja.$e.map(t=>t.Cp),it.Ja.SQ.map(n),(it.Ja.ufGone||[]).map(n)]};
+      console.log(JSON.stringify([
+        ask(['Data','Other'],[['0','Data','Other'],['Data'],[],null],[['Data']],'Data','Data2'),
+        ask(['Data2'],[['Data2','Data']],null,'Data2','Data'),
+        ask(['Data'],[['Data']],null,'data','DATA'),
+        ask(['Data','Other'],[['Data','Other']],null,'Data','Other',{}),
+        ask(['Data','Other'],[['Data','Other']],null,'Data','Other'),
+        ask(['Data'],[['Data']],null,'Data','Data')]))"""
+
+    def test_every_view_goes_along_and_no_other_table_loses_its_entry(self):
+        self.assertEqual(node(patch_sdkjs.table_renamed(RENAME)[0] + self.ASK), [
+            [True, ['Data2', 'Other'], [['0', 'Data2', 'Other'], ['Data2'], [], None], [['Data2']]],      # those kept aside too
+            [True, ['Data'], [['Data']], []],                           # back to the old name: one entry, the one with the filter
+            [True, ['DATA'], [['DATA']], []],                           # only small letters made large
+            [False, ['Data', 'Other'], [['Data', 'Other']], []],        # the name is taken: refused by ONLYOFFICE, nothing happens
+            [True, ['Other', 'Other'], [['Data', 'Other']], []],        # not refused although a table has it: that one's entry stays
+            [True, ['Data'], [['Data']], []]])
+
+    def test_the_fault_in_their_own_script(self):
+        self.assertEqual(node(RENAME + self.ASK)[0][2], [['0', 'Data', 'Other'], ['Data'], [], None])
+
+
 class AllOrNone(unittest.TestCase):
     EACH = (('view-without-entry', 'OFFICE-15', VIEWS, patch_sdkjs.VIEW_CHANGES, patch_sdkjs.VIEW_RELIES_ON),
             ('start-clean', 'OFFICE-16', VIEWS, patch_sdkjs.CLEAN_CHANGES, patch_sdkjs.CLEAN_RELIES_ON),
             ('filter-words', 'OFFICE-17', WORDS, patch_sdkjs.WORDS_CHANGES, patch_sdkjs.WORDS_RELIES_ON),
             ('redraw-while-loading', 'OFFICE-18', REDRAW, patch_sdkjs.REDRAW_CHANGES, patch_sdkjs.REDRAW_RELIES_ON),
-            ('filter-leftovers', 'OFFICE-19', LEFT, patch_sdkjs.LEFT_CHANGES, patch_sdkjs.LEFT_RELIES_ON))
+            ('filter-leftovers', 'OFFICE-19', LEFT, patch_sdkjs.LEFT_CHANGES, patch_sdkjs.LEFT_RELIES_ON),
+            ('table-heading', 'OFFICE-20', HEADING, patch_sdkjs.HEADING_CHANGES, patch_sdkjs.HEADING_RELIES_ON),
+            ('table-renamed', 'OFFICE-21', RENAME, patch_sdkjs.RENAME_CHANGES, patch_sdkjs.RENAME_RELIES_ON))
 
     def test_each_is_whole_or_left_out_and_made_once(self):
         for name, entry, text, changes, relies_on in self.EACH:
@@ -479,7 +538,7 @@ class AllOrNone(unittest.TestCase):
 
 
 class RunningEditor(unittest.TestCase):
-    TEXT = '/* ' + patch_sdkjs.BUILD + ' */' + FAULT + TIMES + INDIA + COMMAND + '/*' + '\n'.join(patch_sdkjs.FIT_RELIES_ON) + '*/' + VIEWS + WORDS + REDRAW + LEFT
+    TEXT = '/* ' + patch_sdkjs.BUILD + ' */' + FAULT + TIMES + INDIA + COMMAND + '/*' + '\n'.join(patch_sdkjs.FIT_RELIES_ON) + '*/' + VIEWS + WORDS + REDRAW + LEFT + HEADING + RENAME
 
     def run_it(self, folder, *more):
         x2t = Path(folder) / 'server/FileConverter/bin/x2t'

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Corrections to ONLYOFFICE's built spreadsheet script, made at container start (P61, register OFFICE-8, OFFICE-11, OFFICE-14
-to OFFICE-19).
+to OFFICE-21).
 
 `Filters.Read_FromBinary2` (cell/model/WorkbookElems.js) stores the *return value* of
 `AutoFilterDateElem.Read_FromBinary2`, which returns nothing. A date filter read back from the editor's own change
@@ -40,6 +40,11 @@ from a sheet filtered by words was saved with "0" and hid every row. Now they ar
 
 A redraw while the document is loaded again (30 December 2026, register OFFICE-18) is left out; the end of the loading draws.
 Rows a filter left hidden in a view after its buttons were switched off are shown again (30 December 2026, register OFFICE-19).
+
+A table whose file spells out its heading row, headerRowCount="1" (owner, 31 December 2026, register OFFICE-20): read as if it were left out,
+which means the same. Else a sort moves the headings into the rows, and a record is lost when the file is opened again.
+
+A table renamed while sheet views filter it (owner, 31 December 2026, register OFFICE-21): the views, which know a table by its name, go along.
 
 The change record: `time-of-day` and `filter-words` change its bytes; `view-without-entry` and `start-clean` change what it is applied to.
 The server makes the same changes again when it saves, so server and browsers must run the same file; they do after a restart
@@ -226,11 +231,35 @@ LEFT_CHANGES = (
     (LEFT_KEYS, LEFT_KEYS + 'var uf=J.Vf&&J.Vf.eid();uf&&uf.table.gf&&uf.table.gf.zb.r1===V.Fa&&(N=null);'),
     (LEFT_MOUSE, LEFT_MOUSE.replace('&&!da)', ')')),
 )
+# The heading row of a table (OFFICE-20). Inside the editor "no number" is a heading row and 0 is none; it sets nothing else itself. A file may
+# spell the 1 out, and then half the places (sorting, the ribbon's "Header row") take the headings for a record. Read here, once, for all of them:
+# files, a pasted table and a table in a change record come through this one reader. More than 1 counts as one row, all the editor knows.
+HEADING_READ = 'Ma.LK==jc?Vb.LK=this.stream.Ue():'
+HEADING_CHANGES = ((HEADING_READ, HEADING_READ[:-1] + '?null:0:'),)
+HEADING_RELIES_ON = (
+    'return null===this.LK||0<this.LK}', '(this.zb.ka,null===this.LK?this.zb.r1+1:this.zb.r1,',      # the two ways it is asked
+    'za.LK=null===za.LK?0:null', 'null!=Kb.LK&&this.qa.ta(Ma.LK,',                                   # the ribbon sets 0 or nothing; nothing is not written
+)
+
+# A table renamed (OFFICE-21). A view finds its filters by the table's name (Vp), and the renaming (NUd) forgot the views: rows stayed hidden and the
+# filter window showed no filter. ufRenamed gives every view of the sheet the new name, also those "start clean" keeps aside. An entry left under
+# the new name by a table that is gone goes first; when another table there has the new name, nothing is touched. Colleagues, undo, redo
+# and the server's save all come through NUd.
+RENAME_START = 'NUd:function(D,S){var wa=this.gra(D),Pa=this.Ja;'
+RENAME_DONE = 'wa.jVe(S);Pa.tVe(la.Cp,S);'
+RENAME_CHANGES = (
+    (RENAME_START, 'ufRenamed:function(D,S,T){var x=this.Ja;D===S||x.$e.some(function(t){return t!==T&&t.Cp===S})||(x.SQ||[]).concat(x.ufGone||[]).forEach('
+     'function(v){v.vT&&(v.vT=v.vT.filter(function(f){return f.Vp!==S}),v.vT.forEach(function(f){f.Vp===D&&(f.Vp=S)}))})},' + RENAME_START),
+    (RENAME_DONE, RENAME_DONE.replace('Pa.tVe', 'this.ufRenamed(la.Cp,S,wa);Pa.tVe')),
+)
+RENAME_RELIES_ON = ('Pa.Aa.Ve.Dha(S,null))return!1;var la=wa.clone(null);', 'ma.prototype.jVe=function(L){this.Cp=L}', 'if(this.vT[r].Vp===q)return this.vT[r]',
+                    'Y.prototype.D6a=function(I){var x=this.SQ;')
 
 REGISTER = {'date-filter': 'OFFICE-8', 'time-of-day': 'OFFICE-8', 'india-typed-date': 'OFFICE-11',
             'india-date-list': 'OFFICE-11', 'merged-row-height': 'OFFICE-14', 'view-without-entry': 'OFFICE-15',
             'start-clean': 'OFFICE-16', 'filter-words': 'OFFICE-17', 'redraw-while-loading': 'OFFICE-18',
-            'filter-leftovers': 'OFFICE-19'}
+            'filter-leftovers': 'OFFICE-19', 'table-heading': 'OFFICE-20',
+            'table-renamed': 'OFFICE-21'}
 
 
 def correct_one(text, fault, replacement, fixed):
@@ -309,6 +338,14 @@ def filter_leftovers(text):
     return all_or_none(text, LEFT_CHANGES, LEFT_RELIES_ON)
 
 
+def table_heading(text):
+    return all_or_none(text, HEADING_CHANGES, HEADING_RELIES_ON)
+
+
+def table_renamed(text):
+    return all_or_none(text, RENAME_CHANGES, RENAME_RELIES_ON)
+
+
 def corrected(text):
     """(new text, {correction: 'patched' | 'already' | 'unknown'})."""
     text, empty = date_filter(text)
@@ -321,9 +358,12 @@ def corrected(text):
     text, words = filter_words(text)
     text, redraw = redraw_while_loading(text)
     text, left = filter_leftovers(text)
+    text, heading = table_heading(text)
+    text, renamed = table_renamed(text)
     return text, {'date-filter': empty, 'time-of-day': times, 'india-typed-date': typed, 'india-date-list': listed,
                   'merged-row-height': fitted, 'view-without-entry': viewed, 'start-clean': clean, 'filter-words': words,
-                  'redraw-while-loading': redraw, 'filter-leftovers': left}
+                  'redraw-while-loading': redraw, 'filter-leftovers': left, 'table-heading': heading,
+                  'table-renamed': renamed}
 
 
 def refresh_gzip(target, data):
