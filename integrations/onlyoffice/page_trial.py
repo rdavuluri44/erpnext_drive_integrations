@@ -169,6 +169,12 @@ def sheets(browser, name):
     return said
 
 
+# Which of the editor's inner objects hold which others, by their shortened names: the workbook must be one and the same everywhere.
+LINKS = """()=>{const a=Asc.editor,out=[],is=x=>x&&typeof x==='object'&&!Array.isArray(x)&&!(x instanceof Node)&&x!==window;
+  const own=Object.keys(a).filter(k=>is(a[k])&&a[k]!==a);
+  for(const x of own)for(const k of Object.keys(a[x])){const v=a[x][k];if(is(v)&&v!==a)for(const y of own)if(y!==x&&a[y]===v)out.push(x+'.'+k+'='+y)}return out}"""
+
+
 def opened_again(browser, name):
     """The file is opened again in the same tab (as after a lost connection), and the window grows while the file is still on its way: rows are
     drawn that were never measured, without styles. The download is held for two seconds, as on a slow line."""
@@ -186,9 +192,12 @@ def opened_again(browser, name):
     v.js('''()=>{const f=frameElement;let n=0;f.style.height='420px';f.style.width='800px';window.GREW=0;
       Asc.editor.asc_registerCallback('asc_onCloseFile',()=>{const g=setInterval(()=>{GREW++;f.style.height=(420+n*9)+'px';f.style.width=(800+n*14)+'px';dispatchEvent(new Event('resize'));
         if(++n>45){clearInterval(g);f.style.height='';f.style.width=''}},40)})}''', wait=2)
+    links = v.js(LINKS)
     v.js('()=>{Asc.editor.asc_refreshFile(SEEN.info)}', wait=16)
     text = lambda cell: v.js('(c)=>{Asc.editor.asc_findCell(c);return Asc.editor.asc_getCellInfo().asc_getText()}', cell)
     said = {'held': len(held), 'grew': v.js('()=>GREW')}
+    after = v.js(LINKS)
+    said['links lost'], said['links new'] = [k for k in links if k not in after], [k for k in after if k not in links]
     v.js('()=>{Asc.editor.asc_showWorksheet(1)}', wait=2)
     said.update(seen(v), windows=v.window(), cell=text('H5'))
     v.picture(name)
@@ -196,6 +205,7 @@ def opened_again(browser, name):
         v.js('''()=>{const api=Asc.editor;window.CALLS=[];for(const n of ['asc_addNamedSheetView','asc_setActiveNamedSheetView','asc_deleteNamedSheetViews']){const was=api[n];api[n]=function(a){
           const said={call:n,with:typeof a==='string'?a:a===null?null:typeof a};CALLS.push(said);try{return was.apply(this,arguments)}catch(e){said.threw=String(e.stack).slice(0,900);throw e}}}}''')
         v.filter(wait=24)
+        said['active, asked by sheet'] = v.js('()=>[0,1].map(n=>Asc.editor.asc_getActiveNamedSheetView(n))')
         said.update(calls=v.js('()=>CALLS'), thrown=v.errors, **{'errors after': v.js('()=>SEEN.errors'), 'line': v.js('()=>SEEN.bar.filter(Boolean)')})
         # GetActiveSheet of their own macro language still answers for the file as it was: read the screen
         said.update(views=v.views(), filtered=v.js('()=>(document.getElementById("statusbar").innerText.match(/\\d+ of \\d+/)||[""])[0]'),

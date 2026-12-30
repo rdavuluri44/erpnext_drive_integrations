@@ -581,7 +581,7 @@ function editor(o) {
   var ed = { w: w, api: api, drawn: drawn, layouts: 0, on: on, load: function (yes) { loaded = yes; on[yes ? 'asc_onDocumentContentReady' : 'asc_onCloseFile'](); } };
   ed.sign = makeOpenSign(w, function () { ed.layouts++; });
   if (!o.unfollowed) ed.sign.follow();
-  w.addEventListener('resize', function () { api.asc_Resize(); });       /* as the editor's own listeners */
+  w.addEventListener('resize', function (e) { if (!e.isTrusted) api.asc_Resize(); });   /* as the editor's own listeners; the browser's own at a new empty frame is left out */
   return ed;
 }
 var out = {}, soon = function (f, ms) { setTimeout(f, ms); };
