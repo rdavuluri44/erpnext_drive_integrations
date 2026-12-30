@@ -145,6 +145,15 @@ def row(browser):
         print('  opened again', seen(a, 7)); a.close()
 
 
+def above(browser):
+    """Is it the row above? Rows 2 and 4 are hidden, 3 and 5 are seen: a row put in at 5 (4 is above it) and one put in at 4 (3 is above it)."""
+    for cell in ('A5', 'A4'):
+        book(ROWS); a = visit(browser, 'A'); js(a, '()=>{Asc.editor.asc_addNamedSheetView(null,true)}'); b = visit(browser, 'B')
+        js(b, '()=>{Asc.editor.asc_setActiveNamedSheetView("View1")}'); only(a, 'C1', 'y')
+        go(a, cell); js(a, '()=>{Asc.editor.asc_insertCells(Asc.c_oAscInsertOptions.InsertRows)}')
+        print('== a row put in at', cell, '\n  A', seen(a, 7), '\n  B', seen(b, 7)); a.close(); b.close()
+
+
 def rename(browser):
     for change in (True, False):
         book(ROWS); a = visit(browser, 'A'); js(a, '()=>{Asc.editor.asc_addNamedSheetView(null,true)}'); print('== renamed:', change)
