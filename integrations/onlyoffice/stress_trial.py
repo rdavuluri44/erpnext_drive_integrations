@@ -6,7 +6,7 @@ are those of filter_trial.py.
 
     stress_trial.py fixed                 the scripts below, one for each kind of fault met before
     stress_trial.py random SEED MINUTES   rounds of random steps; every failure is played again until its list of steps is short
-    stress_trial.py play '{"views": [...], "steps": [...]}'    a list that a failure printed, once more
+    stress_trial.py play '{"views": [...], "steps": [...]}'    a list that a failure printed, once more; or several in [ ]
 
 After every step: no stop in the server's log or on a screen, both people see the same cells, one person's filter leaves
 the other's rows alone, and a typed cell is there. At the end of a round: the saved file opens and holds what both saw.
@@ -383,6 +383,12 @@ def differ(one, two):
     return ''
 
 
+def top(seen, wrong):
+    """The first rows of the sheet a difference names, and every place a heading stands: what a person would look at."""
+    cells = seen['sheets'][wrong.split(':')[0]]['cells'] if wrong.split(':')[0] in seen['sheets'] else {}
+    return ' | '.join(' '.join(cells.get(f'{r},{c}', '-') for c in range(1, 8)) for r in range(2, 6)) + ' headings at ' + str({k: v for k, v in cells.items() if re.fullmatch(r'\w+ [a-d]', v)})
+
+
 class Room:
     """Both people in the workbook, and the checks after each step."""
 
@@ -499,7 +505,7 @@ class Room:
                 self.enter(w, ident=self.ident)
             now = self.agree(20)
             if wrong := differ(self.seen['A'], now['A']):
-                raise Failure('the file opened again holds something else', wrong)
+                raise Failure('the file opened again holds something else', wrong + '\nbefore: ' + top(self.seen['A'], wrong) + '\nafter:  ' + top(now['A'], wrong))
             self.seen, self.first = now, {**{n: [] for n in now['A']['sheets']}, **self.first}
             self.clean()
         else:
@@ -539,7 +545,8 @@ class Room:
         left = set(said['other']) - set(said['chosen'])
         while True:
             s = v.read()['sheets'].get(sheet)
-            wrong = [r for r in range(at[0] + 1, 71) if s and s['cells'].get(f'{r},{at[1]}') in left and r not in s['hidden']]
+            ends = next((r for r in range(at[0] + 1, 71) if s and not any(s['cells'].get(f'{r},{c}') for c in range(1, 8))), 71)     # an empty row ends a range
+            wrong = [r for r in range(at[0] + 1, ends) if s and s['cells'].get(f'{r},{at[1]}') in left and r not in s['hidden']]
             if not wrong or refused:
                 return
             if time.time() > end:
@@ -590,8 +597,9 @@ class Room:
             if 'namedSheetViews/' in part and (left := {n for n in re.findall(r'<namedSheetView [^>]*?name="([^"]*)"', text) if MADE.fullmatch(n)} - {'View1'}):
                 raise Failure('a stray view', f'in the saved file: {left}')
         for s in b if 'default' not in self.views else ():
-            if s.auto_filter.filterColumn or any(t.autoFilter and t.autoFilter.filterColumn for t in s.tables.values()):
-                raise Failure('a filter landed in Default', f'{s.title}, in the saved file')
+            columns = [c for f in (s.auto_filter, *(t.autoFilter for t in s.tables.values())) if f for c in f.filterColumn]
+            if real := [c for c in columns if c.filters or c.customFilters or c.dynamicFilter or c.top10 or c.colorFilter]:         # the rest only hide a button
+                raise Failure('a filter landed in Default', f'{s.title}, in the saved file: ' + '; '.join(re.sub(r'\s+', ' ', repr(c))[-500:] for c in real[:2]))
 
 
 def converter():
@@ -784,6 +792,8 @@ FIXED = {
         ['B', 'leave'], ['B', 'view', 'Work', 'Private - A']]),
     'a view made while Default is filtered by words': (['no view', 'no view', 'no view', 'default'], [
         ['A', 'filter', *PLACE, [1]], ['B', 'leave'], ['B', 'view', 'Work', 'Private - A'], ['A', 'reopen']]),
+    'a table sorted, the file opened again': (['none', 'none', 'none'], [
+        ['A', 'sort', *PLACE, 'Ascending'], ['A', 'reopen'], ['B', 'sort', *NAME, 'Descending'], ['B', 'sort', 'List', 'Name c', 'Ascending']]),
     'the stored views do not know the table': (['none', 'range', 'none'], [['A', 'filter', *NAME, [0]], ['B', 'filter', *NAME, [1]]]),
     'a column put in and deleted while a view lacks the table': (['none', 'none', 'none'], [
         ['A', 'inscol', 'Work', 'C5'], ['B', 'delcol', 'Work', 'C5'], ['B', 'tablecol', *NAME], ['A', 'filter', *NAME, [0]]]),
@@ -832,9 +842,13 @@ def main(which, *more):
             return fixed(browser)
         if which == 'random':
             return at_random(browser, more[0], float(more[1]))
-        failure, made, room = play(browser, json.loads(more[0]))
-        print('RESULT play', f'step {made}: {failure.kind}\n{failure.more}' if failure else 'all right')
-        return 1 if failure else 0
+        given, failed = json.loads(more[0]), 0
+        for spec in given if isinstance(given, list) else [given]:
+            failure, made, room = play(browser, spec)
+            failed += bool(failure)
+            print('PLAYED', json.dumps(spec), dict(room.done) if room else '', dict(room.refused) if room else '')
+            print('RESULT play', f'step {made}: {failure.kind}\n      ' + failure.more.replace('\n', '\n      ') if failure else 'all right', flush=True)
+        return 1 if failed else 0
 
 
 if __name__ == '__main__':
