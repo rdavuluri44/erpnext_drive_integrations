@@ -134,7 +134,11 @@ HELPER = r'''()=>{
         const v = s.GetRange('A2:R70').GetValue(), cells = {}, hidden = [];
         v.forEach((row, r) => row.forEach((x, c) => { if (x !== '' && x !== null && x !== undefined) cells[(r + 2) + ',' + (c + 1)] = String(x); }));
         for (let r = 2; r <= 70; r++) if (s.GetRange('A' + r).GetEntireRow().GetHidden()) hidden.push(r);
-        o.sheets[s.GetName()] = {cells, hidden};
+        o.sheets[s.GetName()] = {cells, hidden, view: ''};
+      }
+      for (let i = 0; i < e.asc_getWorksheetsCount(); i++) {                 // the view this person has on each sheet, also the ones not in front
+        const x = e.asc_getActiveNamedSheetView(i), s = o.sheets[e.asc_getWorksheetName(i)];
+        if (s && x) s.view = x.asc_getName();
       }
       const on = (e.asc_getNamedSheetViews() || []).filter(x => x.asc_getIsActive())[0];
       o.view = on ? on.asc_getName() : '';
@@ -387,7 +391,10 @@ def act(v, step):
             v.page.mouse.up()
     elif kind == 'type':
         v.go(a[1])
-        v.js('()=>{Asc.editor.asc_enableKeyEvents(true)}')
+        v.page.wait_for_timeout(300)                                        # a person clicks the cell: without it the keys may go nowhere
+        at, sheet = js('()=>{const c=Asc.editor.asc_getActiveCellCoord();return [c.asc_getX(),c.asc_getY(),c.asc_getWidth(),c.asc_getHeight()]}'), v.frame.locator('#ws-canvas-outer').bounding_box()
+        v.page.mouse.click(sheet['x'] + at[0] + at[2] / 2, sheet['y'] + at[1] + at[3] / 2)
+        v.page.wait_for_timeout(200)
         v.page.keyboard.type(a[2])
         v.page.keyboard.press('Enter')
         return {'typed': a[2]}
@@ -527,7 +534,7 @@ class Room:
         who, kind = step[:2]
         if kind == 'look':                                                 # for a person who reads the log
             now = {w: v.read() for w, v in self.people.items()}
-            print('\n'.join(f'  SCREEN {w} (view {now[w]["view"]!r}): {top(now[w], step[2] + ":")} hidden {now[w]["sheets"][step[2]]["hidden"]}' for w in now), flush=True)
+            print('\n'.join(f'  SCREEN {w} (view {now[w]["view"]!r}): {top(now[w], step[2] + ":")} there in {now[w]["sheets"][step[2]]["view"]!r}, hidden {now[w]["sheets"][step[2]]["hidden"]}' for w in now), flush=True)
             return
         if kind == 'leave':                                                # one goes and comes back, the other stays
             self.people.pop(who).page.close()
@@ -568,17 +575,22 @@ class Room:
                 raise Failure(f'cells lost by {kind}', str(lost))
             if kind in KEEPS and (lost := {h for h in headings(had[who]) - headings(now[who]) if h[0] in now[who]['sheets']}):
                 raise Failure(f'headings gone after {kind}', f'{sorted(lost)}\n' + '\n'.join(f'{w}: {top(now[w], sorted(lost)[0][0] + ":")}' for w in PEOPLE))
-            if kind in PRIVATE and other in now and (not PLAIN or now[who]['view'] and now[other]['view']) and not (now[who]['view'] and now[who]['view'] == now[other]['view']) and not (had[who]['view'] and had[who]['view'] == had[other]['view']):
+            if kind in PRIVATE and other in now:
                 for name in had[other]['sheets']:
+                    if name not in now[other]['sheets'] or name not in had[who]['sheets']:
+                        continue
+                    was, own = ([x[w]['sheets'][name]['view'] for w in (who, other)] for x in (had, now))      # two people in one view share its rows
+                    if any(one == two and (one or PLAIN) for one, two in (was, own)) or PLAIN and not all(own):
+                        continue
                     before, after = (x[other]['sheets'][name]['hidden'] for x in (had, now))
                     if before != after:
-                        raise Failure(f"one person's {kind} changed the other's rows", f'{name}: {before} -> {after}; views {now[who]["view"]!r} and {now[other]["view"]!r}')
+                        raise Failure(f"one person's {kind} changed the other's rows", f'{name}: {before} -> {after}; views there {own[0]!r} and {own[1]!r}')
             if 'filtered' in got and not said and not now[who]['view']:
                 raise Failure('a filter landed in Default', f'{who} on {now[who]["active"]}, views {now[who]["views"]}')
-            one, two = now[who], now.get(other, now[who])
-            name = one['active']
-            if one['view'] and (one['view'], name) == (two['view'], two['active']) and one['sheets'][name]['hidden'] != two['sheets'][name]['hidden']:
-                raise Failure('the same view shows two people other rows', f'{name}, {one["view"]}: {one["sheets"][name]["hidden"]} / {two["sheets"][name]["hidden"]}')
+            for name, one in now[who]['sheets'].items():
+                two = now.get(other, now[who])['sheets'].get(name, one)
+                if one['view'] and one['view'] == two['view'] and one['hidden'] != two['hidden']:
+                    raise Failure('the same view shows two people other rows', f'{name}, {one["view"]}: {one["hidden"]} / {two["hidden"]}')
             self.seen, self.changed = now, not got.get('pressed') and (self.changed or kind != 'resize')      # all taken back: nothing to save
             if kind in ('filter', 'clear', 'copysheet', 'movesheet', 'delsheet', 'addsheet'):
                 self.strays()
