@@ -19,7 +19,12 @@ Commands:
     keys STEP...           keys through QMP (tcpc.key_events: tap:a down:ctrl up:ctrl sleep:0.5)
     click XF YF            a left click at a place of the screen (fractions of width and height)
     move XF YF             the pointer to a place, no click
-    shot LABEL             a screenshot (shots/freeze-LABEL.png)
+    shot LABEL [HEAD]      a screenshot (shots/freeze-LABEL.png); HEAD 1: the second monitor (TC_FREEZE_HEADS=2)
+    series SECONDS EVERY LABEL SHELL...
+                           SHELL started on the PC's test shell in the background, then every EVERY s for SECONDS a
+                           quick picture of every monitor (PPM, kept in shots/): per picture the seconds since the
+                           start and, in its top right corner, how many pixels have the red of Personal's End
+                           (tcpersonal-end RED, #c62828) and how many the box stand-in's blue (#ccddee)
     ocr LABEL              a screenshot and its reading
     work                   the Desk's own address in the kiosk window before any case: the start page's Work is
                            clicked when its choice shows (a box open on the start page is closed with Esc first);
@@ -53,6 +58,7 @@ IN_PC = tcbrowser.IN_PC
 TCF = f'python3 {IN_PC}/tcf.py'
 MEMORY_MB = int(os.environ.get('TC_FREEZE_MEMORY_MB') or 3072)
 MINUTES = int(os.environ.get('TC_FREEZE_MINUTES') or 38)
+HEADS = int(os.environ.get('TC_FREEZE_HEADS') or 1)     # 2: two monitors (virtio-vga with two outputs, tcpc.PC.heads)
 SCREEN_OFF_MIN = int(os.environ.get('TC_FREEZE_SCREEN_OFF_MIN') or 3)
 
 
@@ -77,6 +83,59 @@ def move(p, xf, yf):
 WORK_CLICK = ("(() => { const b = document.getElementById('work'); if (b === null) return 'no button'; b.click(); "
               "return 'clicked'; })()")
 WORK_SECONDS = 180
+
+
+def frame(p, label, head):
+    """A quick picture of one monitor (QEMU's screendump as PPM): (width, height, RGB bytes), or None."""
+    name = f'{p.name}-{label}.ppm'
+    path = p.path('shots', name)
+    with __import__('contextlib').suppress(FileNotFoundError):
+        os.unlink(path)
+    p.hmp(f'screendump /w/shots/{name} video0 {head}' if HEADS > 1 else f'screendump /w/shots/{name}')
+    for _ in range(100):
+        try:
+            with open(path, 'rb') as f:
+                data = f.read()
+            magic, size, _depth, rest = data.split(b'\n', 3)
+            w, h = (int(v) for v in size.split())
+            if magic == b'P6' and len(rest) >= w * h * 3:
+                return w, h, rest
+        except (OSError, ValueError):
+            pass
+        time.sleep(0.03)
+    return None
+
+
+def corner_counts(fr):
+    """In the top right corner (480 x 64 pixels): pixels with End's red, and with the box stand-in's blue."""
+    w, h, rgb = fr
+    red = blue = 0
+    for y in range(0, min(h, 64), 2):
+        for x in range(max(0, w - 480), w, 2):
+            i = (y * w + x) * 3
+            r, g, b = rgb[i], rgb[i + 1], rgb[i + 2]
+            if abs(r - 0xc6) <= 28 and abs(g - 0x28) <= 28 and abs(b - 0x28) <= 28:
+                red += 1
+            elif abs(r - 0xcc) <= 10 and abs(g - 0xdd) <= 10 and abs(b - 0xee) <= 10:
+                blue += 1
+    return red, blue
+
+
+def series(p, rest):
+    secs, every, label, command = rest.split(' ', 3)
+    secs, every = float(secs), float(every)
+    p.sh(f'( {command} ) > /run/tc-test/series-{label}.txt 2>&1 &', 30)
+    start, lines, n = time.monotonic(), [], 0
+    while time.monotonic() - start < secs:
+        t = time.monotonic() - start
+        for head in range(HEADS):
+            fr = frame(p, f'{label}-{n:03d}-h{head}', head)
+            red, blue = corner_counts(fr) if fr else (None, None)
+            lines.append(f'{label} t={t:5.2f} head={head} end_red={red} blue={blue}')
+        n += 1
+        time.sleep(max(0.0, every - (time.monotonic() - start - t)))
+    lines.append(p.sh(f'cat /run/tc-test/series-{label}.txt', 30))
+    return '\n'.join(lines)
 
 
 def kiosk_targets(p):
@@ -128,7 +187,10 @@ def one(p, line, log, desk_host=''):
         move(p, xf, yf)
         return 'moved'
     if word == 'shot':
-        return p.shot(rest or 'x')
+        label, _, head = (rest or 'x').partition(' ')
+        return p.shot(label, int(head) if head.strip() else None)
+    if word == 'series':
+        return series(p, rest)
     if word == 'ocr':
         return p.read_screen(rest or 'x')
     if word == 'work':
@@ -156,6 +218,7 @@ def freeze(run, case, shell_line, kiosk_line):
     helper, names = tcbrowser.stand_in_names(2)
     names = names + [SIGNIN_HOST]
     p = run.pc(case, case, 'uefi', 'stick', f'{case}-disk', memory_mb=MEMORY_MB)
+    p.heads = HEADS
     p.kind, p.extra_kind = 'blank', '-'
     p.make_disks()
     tmp = tempfile.mkdtemp(prefix='tcf-', dir=run.work)
