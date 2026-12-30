@@ -27,6 +27,25 @@ except ImportError:   # the harness runs on Linux only
 
 
 class StandInTest(unittest.TestCase):
+    def test_the_desk_window_allows_the_apps_host_and_not_the_web_windows_sites(self):
+        """Round of 29 December 2026: the Desk's frame cases had a Web window site in the Desk's frame, which the kiosk
+        blocks ("Your organization doesn't allow you to view this site"); an app's host is allowed, as the apps are."""
+        import tcsettings
+        s = tcsettings.check(tcbrowser_pc.settings_raw(8))
+        allow = tcsettings.chromium_policy(s)['URLAllowlist']
+        self.assertIn(tcbrowser_pc.APP_DOMAIN, allow)
+        self.assertIn(tcbrowser_pc.DESK_HOST.split('.', 1)[1], allow)      # as the image gives it with none set
+        self.assertTrue(tcbrowser_pc.DESK_APP_HOST.endswith('.' + tcbrowser_pc.APP_DOMAIN))
+        for i in range(8):
+            self.assertFalse(any(tcbrowser_pc.site_host(i).endswith(h) for h in allow if '://' not in h))
+        self.assertIn(tcbrowser_pc.DESK_APP_HOST, tcbrowser_pc.stand_in_hosts(8))
+        # another site than the Desk's, so its frame has a renderer of its own (the crash case)
+        self.assertNotEqual(tcbrowser_pc.DESK_APP_HOST.split('.', 1)[1], tcbrowser_pc.DESK_HOST.split('.', 1)[1])
+        src = (TESTING / 'tcbrowser.py').read_text(encoding='utf-8')
+        # desk-tabs, app-keys, crash, and the app's frame back after the blocked-site line
+        self.assertEqual(src.count("site = f'https://{self.h.DESK_APP_HOST}/p1'"), 4)
+        self.assertIn('return mod, mod.stand_in_hosts(n)', src)
+
     def test_test_settings_pass_the_images_own_check(self):
         import tcsettings
         raw = {'desk_url': f'https://{tcbrowser_pc.DESK_HOST}/', 'web': {'sites': tcbrowser_pc.sites(8)}}
@@ -237,36 +256,308 @@ class AnswerReadingTest(unittest.TestCase):
         self.assertEqual(answer, '{"value": 1}')
 
 
+class AppKeysTest(unittest.TestCase):
+    """The apps' own keys (29 December 2026): each must reach the page with its modifiers, untouched."""
+
+    def test_the_eighteen_keys_of_mail_chat_drive_and_the_browser(self):
+        tcbrowser = harness('tcbrowser')
+        labels = {app: [k[1] for k in tcbrowser.APP_KEYS if k[0] == app] for app in ('mail', 'chat', 'drive')}
+        self.assertEqual(labels, {'mail': ['C', 'R', 'A', 'Delete', '/', 'Ctrl+Enter'],
+                                  'chat': ['Ctrl+K', 'Alt+Up', 'Alt+Down', 'Ctrl+Shift+U', 'Up', 'Ctrl+D', 'M'],
+                                  'drive': ['Ctrl+A', 'Ctrl+C', 'Ctrl+X', 'Ctrl+V', 'Space']})
+        self.assertEqual([k[0] for k in tcbrowser.RELOAD_KEYS], ['F5', 'Ctrl+R'])
+        for _app, label, steps, (_code, ctrl, alt, shift) in tcbrowser.APP_KEYS:
+            self.assertEqual(('down:ctrl' in steps, 'down:alt' in steps, 'down:shift' in steps), (ctrl, alt, shift), label)
+
+    def test_reached_stopped_and_missing(self):
+        tcbrowser = harness('tcbrowser')
+        want = ('KeyK', True, False, False)
+        key = {'kind': 'key', 'code': 'KeyK', 'ctrl': True, 'alt': False, 'shift': False, 'dp': False}
+        self.assertEqual(tcbrowser.app_key_verdict([key], want), 'reached')
+        self.assertEqual(tcbrowser.app_key_verdict([dict(key, dp=True)], want), 'stopped')
+        self.assertEqual(tcbrowser.app_key_verdict([dict(key, ctrl=False)], want), 'missing')
+        self.assertEqual(tcbrowser.app_key_verdict([dict(key, kind='desk')], want), 'missing')
+
+    def test_the_site_page_records_shift_and_a_stopped_default(self):
+        self.assertIn('shift: !!e.shiftKey, dp: !!e.defaultPrevented', tcbrowser_pc.PAGE)
+
+    def test_typing_in_a_field_and_the_reload_keys_run_with_the_app_keys(self):
+        src = (TESTING / 'tcbrowser.py').read_text(encoding='utf-8')
+        part = src[src.index('    def app_keys(self):'):src.index('    def reload_keys(self):')]
+        self.assertIn('self.typing_keys()', part)
+        self.assertIn('self.reload_keys()', part)
+        self.assertIn("('app-keys', b.app_keys)", src)
+
+
+class DeskPlaceTest(unittest.TestCase):
+    """Review of 30 December 2026: a Desk frame case passes only once the frame is proved to have the keyboard."""
+
+    def place(self, where, events=(), active=''):
+        tcbrowser = harness('tcbrowser')
+        b = object.__new__(tcbrowser.Browser)
+        b.p, b.h = mock.Mock(), tcbrowser_pc
+        clicks = []
+
+        def js(_p, _port, _page, expr):
+            return {'x': 100, 'y': 200} if 'getBoundingClientRect' in expr else active
+        with mock.patch.object(tcbrowser, 'js', js), \
+                mock.patch.object(tcbrowser, 'pcj', lambda *a, **k: clicks.append(a[1:])), \
+                mock.patch.object(tcbrowser, 'ev_mark', lambda p: 0), \
+                mock.patch.object(tcbrowser, 'events_since', lambda p, m: (list(events), 0)), \
+                mock.patch('time.sleep'):
+            return b.desk_place(9223, 'desk.tcdesk.example', where), clicks
+
+    def test_the_apps_frame_must_record_the_click_from_its_own_host(self):
+        own = {'kind': 'click', 'host': tcbrowser_pc.DESK_APP_HOST}
+        self.assertEqual(self.place('site', [own])[0], '')
+        self.assertIn('recorded no click', self.place('site', [])[0])
+        self.assertIn('recorded no click', self.place('site', [dict(own, host='www.tcsitea.example')])[0])
+        self.assertIn('recorded no click', self.place('site', [dict(own, kind='key')])[0])
+
+    def test_a_frame_without_scripts_must_be_the_desks_active_element(self):
+        for where in ('mail', 'own'):
+            self.assertEqual(self.place(where, active=where)[0], '')
+            self.assertIn('the keyboard is not in the frame', self.place(where, active='')[0])
+        self.assertEqual(self.place('desk')[0], '')
+
+    def test_every_frame_case_says_look_without_the_proof(self):
+        src = (TESTING / 'tcbrowser.py').read_text(encoding='utf-8')
+        for start, end in (('    def desk_tabs_in(', '    def desk_tabs_old('),
+                           ('    def desk_tabs_old(', '    # ------------------------------------------------------------ 5c'),
+                           ('    def app_keys(self):', '    def reload_keys(self):'),
+                           ('    def crash_keys(self):', '    def crash_try(')):
+            part = src[src.index(start):src.index(end)]
+            self.assertIn('not_there = self.desk_place(', part, start)
+            self.assertIn("LOOK, f'harness: {not_there}')", part, start)
+
+    def test_a_failed_reading_of_the_record_raises(self):
+        """Review of 30 December 2026: a mark of 0 or an empty list from a failed reading made old events new."""
+        tcbrowser = harness('tcbrowser')
+        for bad in ({'error': 'no-answer', 'text': ''}, {}, {'total': 'x'}, {'total': 3, 'events': 'x'}):
+            with mock.patch.object(tcbrowser, 'pcj', lambda *a, **k: dict(bad)):
+                self.assertRaises(RuntimeError, tcbrowser.ev_mark, None)
+                self.assertRaises(RuntimeError, tcbrowser.events_since, None, 0)
+        with mock.patch.object(tcbrowser, 'pcj', lambda *a, **k: {'total': 5, 'events': [{'kind': 'key'}]}):
+            self.assertEqual(tcbrowser.ev_mark(None), 5)
+            self.assertEqual(tcbrowser.events_since(None, 4), ([{'kind': 'key'}], 5))
+
+    def test_a_recording_never_proved_counts_no_no_key(self):
+        """Review of 30 December 2026: a failed reading now leaves the recording None (never proved), which "is False"
+        let through to PASS."""
+        tcbrowser = harness('tcbrowser')
+        b = object.__new__(tcbrowser.Browser)
+        for recording in (None, False):
+            b.recording = recording
+            self.assertEqual(b.no_key_note([])[0], tcbrowser.LOOK, recording)
+        b.recording = True
+        self.assertEqual(b.no_key_note([])[0], tcbrowser.PASS)
+        self.assertEqual(b.no_key_note([{'key': 'k'}])[0], tcbrowser.FAIL)
+        src = (TESTING / 'tcbrowser.py').read_text(encoding='utf-8')
+        self.assertIn("'over click-outside', FAIL if why2 else (LOOK if self.recording is not True else PASS)", src)
+        self.assertNotIn('recording is False', src)
+
+    def blocked(self, click=None, active='site', events=(), recording=True, record_ok=True):
+        tcbrowser = harness('tcbrowser')
+        b = object.__new__(tcbrowser.Browser)
+        b.p, b.h, b.recording = mock.Mock(), tcbrowser_pc, recording
+        b.sites = tcbrowser_pc.sites(2)
+        b.names = {s['id']: s['name'] for s in b.sites}
+        said = []
+        b.result = lambda name, verdict, text: said.append((name, verdict, text))
+
+        def js(_p, _port, _page, expr):
+            return {'x': 100, 'y': 200} if 'getBoundingClientRect' in expr else active
+
+        def pcj(_p, cmd, *a, **k):
+            if cmd == 'click':
+                return {'clicked': [100, 200]} if click is None else click
+            if not record_ok:
+                return {'error': 'no-answer'}
+            return {'total': 1, 'events': list(events)}
+        with mock.patch.object(tcbrowser, 'js', js), mock.patch.object(tcbrowser, 'pcj', pcj), \
+                mock.patch('time.sleep'):
+            b.desk_blocked_site(9223, 'desk.tcdesk.example')
+        self.assertEqual(said[-1][0], 'desk-tabs blocked-site')
+        return said[-1][1:]
+
+    def test_the_blocked_site_line_needs_the_click_the_keyboard_and_the_record(self):
+        tcbrowser = harness('tcbrowser')
+        self.assertEqual(self.blocked()[0], tcbrowser.PASS)
+        site = {'kind': 'key', 'host': tcbrowser_pc.site_host(0)}
+        self.assertEqual(self.blocked(events=[site])[0], tcbrowser.FAIL)
+        self.assertEqual(self.blocked(events=[dict(site, host=tcbrowser_pc.DESK_APP_HOST)])[0], tcbrowser.PASS)
+        for kw in ({'click': {'error': 'no-page'}}, {'active': ''}, {'record_ok': False}, {'recording': None},
+                   {'recording': False}):
+            self.assertEqual(self.blocked(**kw)[0], tcbrowser.LOOK, kw)
+
+    def test_a_web_window_site_in_a_desk_frame_and_the_real_desks_errors(self):
+        src = (TESTING / 'tcbrowser.py').read_text(encoding='utf-8')
+        self.assertIn('self.desk_blocked_site(port, page)', src)
+        self.assertIn("'desk-tabs blocked-site', FAIL if got else PASS", src)
+        self.assertIn("self.result('desk-real errors', LOOK if errs else PASS", src)
+
+
+class CrashKeysTest(unittest.TestCase):
+    """29 December 2026: the Desk's keys after the renderer with the keyboard crashed, with no click and after one."""
+
+    def test_the_helper_crashes_a_page_without_waiting_for_an_answer(self):
+        src = (TESTING / 'tcbrowser_pc.py').read_text(encoding='utf-8')
+        body = src[src.index('def crash(port, match):'):src.index('def attrs(node):')]
+        self.assertIn("'method': 'Page.crash'", body)
+        self.assertIn('ws.send(', body)
+        self.assertNotIn("ws.call('Page.crash'", body)   # a dead renderer never answers
+        self.assertIn("if cmd == 'crash':", src)
+        self.assertIn('page(port, match, frames=True)', body)   # another site's frame is a target of its own
+
+    def run_crash(self, events, fail_enable=False):
+        """crash() against a stand-in DevTools: EVENTS come after Page.crash; what it printed."""
+        sent, said = [], []
+
+        class FakeWS:
+            def __init__(self, *_a, **_k):
+                self.buf, self.s, self.queue = b'', None, []
+
+            def call(self, method, params=None):
+                if fail_enable:
+                    raise RuntimeError('DevTools closed the connection')
+                sent.append(('call', method))
+                return {}
+
+            def send(self, obj):
+                sent.append(('send', obj['method']))
+                self.queue = list(events)
+                self.buf = b'x' if self.queue else b''
+
+            def recv(self):
+                msg = self.queue.pop(0)
+                self.buf = b'x' if self.queue else b''
+                return msg
+        target = {'webSocketDebuggerUrl': 'ws://127.0.0.1:9223/devtools/page/1', 'url': 'https://x/p1', 'type': 'iframe'}
+        with mock.patch.object(tcbrowser_pc, 'WS', FakeWS), \
+                mock.patch.object(tcbrowser_pc, 'page', lambda *a, **k: target), \
+                mock.patch.object(tcbrowser_pc.select, 'select', lambda *a: ([], [], [])), \
+                mock.patch.object(tcbrowser_pc.time, 'time', mock.Mock(side_effect=[0, 0, 1, 2, 9, 9, 9])), \
+                mock.patch.object(tcbrowser_pc, 'out', said.append):
+            tcbrowser_pc.crash(9223, 'https://x/p1')
+        return sent, said[-1]
+
+    def test_crashed_only_on_the_browsers_own_word(self):
+        """Review of 30 December 2026: a crash case could pass with no crash; "crashed" needs Inspector.targetCrashed."""
+        sent, said = self.run_crash([{'method': 'Inspector.detached'}, {'method': 'Inspector.targetCrashed'}])
+        self.assertEqual(sent, [('call', 'Inspector.enable'), ('send', 'Page.crash')])
+        self.assertEqual(said, {'crashed': 'https://x/p1', 'type': 'iframe'})
+        _sent, said = self.run_crash([])            # silence
+        self.assertEqual(said.get('error'), 'no-crash-event')
+        self.assertNotIn('crashed', said)
+        _sent, said = self.run_crash([], fail_enable=True)
+        self.assertEqual(said.get('error'), 'no-crash-event')
+
+    def test_no_crash_gives_look_not_pass(self):
+        src = (TESTING / 'tcbrowser.py').read_text(encoding='utf-8')
+        part = src[src.index('    def crash_try('):src.index('    # ------------------------------------------------------------ 6 ')]
+        self.assertIn("if 'crashed' not in crashed:", part)
+        self.assertIn("LOOK, f'harness: the renderer was not crashed", part)
+
+    def test_frames_are_targets_only_when_asked(self):
+        lst = [{'type': 'page', 'url': 'https://a/'}, {'type': 'iframe', 'url': 'https://b/p1'}]
+
+        class R:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return json.dumps(lst).encode()
+        with mock.patch.object(tcbrowser_pc.urllib.request, 'urlopen', lambda *a, **k: R()):
+            self.assertEqual([t['type'] for t in tcbrowser_pc.targets(9223)], ['page'])
+            self.assertEqual([t['type'] for t in tcbrowser_pc.targets(9223, frames=True)], ['page', 'iframe'])
+
+    def test_the_real_desk_says_its_errors_when_its_home_tabs_do_not_come(self):
+        src = (TESTING / 'tcbrowser_pc.py').read_text(encoding='utf-8')
+        self.assertIn("if cmd == 'load':", src)
+        body = src[src.index('def load(port, match, url, seconds):'):src.index('def attrs(node):')]
+        for event in ('Runtime.exceptionThrown', 'Runtime.consoleAPICalled', 'Log.entryAdded'):
+            self.assertIn(event, body)
+        case = (TESTING / 'tcbrowser.py').read_text(encoding='utf-8')
+        part = case[case.index('    def desk_real(self):'):case.index('    def real_state(self, host):')]
+        self.assertIn("pcj(p, 'load', KIOSK_PORT, host", part)
+        self.assertIn('DESK_REAL_PROBE', part)
+
+    def test_both_windows_both_ways_and_last_of_the_parts(self):
+        src = (TESTING / 'tcbrowser.py').read_text(encoding='utf-8')
+        part = src[src.index('    def crash_keys(self):'):src.index('    def crash_try(')]
+        self.assertIn("for how in ('no-click', 'click'):", part)
+        self.assertIn("self.crash_try('browser'", part)
+        self.assertIn("self.crash_try('desk'", part)
+        self.assertIn("('narrow', b.narrow), ('crash', b.crash_keys)):", src)
+
+
+class ImageInPcTest(unittest.TestCase):
+    """Before any case the run records the image as the running PC has it (reviewer, 29 December 2026)."""
+
+    def test_the_build_id_and_build_info_are_read_from_the_pcs_output(self):
+        tcbrowser = harness('tcbrowser')
+        out = 'echo noise\nTCV=20261224-39b87bb\nTCI="version": "20261224-39b87bb"\n# '
+        self.assertEqual(tcbrowser.image_in_pc(out), {'version': '20261224-39b87bb', 'info': '20261224-39b87bb'})
+        self.assertEqual(tcbrowser.image_in_pc('TCV=\nTCI=\n'), {'version': '', 'info': ''})
+        self.assertIn('/run/live/medium/version', tcbrowser.IMAGE_IN_PC)
+
+    def test_no_case_runs_before_the_image_line(self):
+        src = (TESTING / 'tcbrowser.py').read_text(encoding='utf-8')
+        body = src[src.index('def browser(run, case'):]
+        self.assertLess(body.index("f'{case} image'"), body.index('b.setup()'))
+        self.assertIn("if not seen['version']:\n            return", body)
+
+
 class FindBarTest(unittest.TestCase):
-    """Ctrl+F's find bar read from the page's side (the screen reading never read its "1/1")."""
+    """Ctrl+F's find bar read from the page's side (the screen reading never read its "1/1"), before Ctrl+F and after
+    Esc only: a DevTools reading while the bar is open makes Chromium drop the found word's selection (round
+    20261224-39b87bb)."""
 
     def test_open_with_the_word_then_closed_after_esc(self):
         tcbrowser = harness('tcbrowser')
-        st, detail = tcbrowser.find_verdict('tcfindword', {'focus': True, 'sel': ''}, {'focus': False, 'sel': ''},
+        st, detail = tcbrowser.find_verdict('tcfindword', {'focus': True, 'sel': ''},
                                             {'focus': True, 'sel': 'tcfindword'}, [])
         self.assertEqual(st, tcbrowser.PASS, detail)
 
     def test_no_bar_the_page_got_the_word(self):
         tcbrowser = harness('tcbrowser')
         st, detail = tcbrowser.find_verdict('tcfindword', {'focus': True, 'sel': ''}, {'focus': True, 'sel': ''},
-                                            {'focus': True, 'sel': ''}, list('tcfindword'))
+                                            list('tcfindword'))
         self.assertEqual(st, tcbrowser.FAIL)
         self.assertIn('the page got the keys tcfindword', detail)
         self.assertIn('not found', detail)
 
     def test_the_bar_stays_after_esc(self):
         tcbrowser = harness('tcbrowser')
-        st, detail = tcbrowser.find_verdict('tcfindword', {'focus': True, 'sel': ''}, {'focus': False, 'sel': ''},
-                                            {'focus': False, 'sel': ''}, [])
+        st, detail = tcbrowser.find_verdict('tcfindword', {'focus': True, 'sel': ''}, {'focus': False, 'sel': ''}, [])
         self.assertEqual(st, tcbrowser.FAIL)
         self.assertIn('did not get the keyboard back', detail)
         self.assertNotIn('not open', detail)
 
     def test_a_page_without_the_keyboard_cannot_say(self):
         tcbrowser = harness('tcbrowser')
-        st, _ = tcbrowser.find_verdict('w', {'focus': False}, {'focus': False}, {'focus': True, 'sel': 'w'}, [])
+        st, _ = tcbrowser.find_verdict('w', {'focus': False}, {'focus': True, 'sel': 'w'}, [])
         self.assertEqual(st, tcbrowser.LOOK)
-        self.assertEqual(tcbrowser.find_verdict('w', None, None, None, [])[0], tcbrowser.LOOK)
+        self.assertEqual(tcbrowser.find_verdict('w', None, None, [])[0], tcbrowser.LOOK)
+
+    def test_the_page_is_not_read_while_the_bar_is_open(self):
+        source = (TESTING / 'tcbrowser.py').read_text(encoding='utf-8')
+        body = source[source.index('    def window_keys(self, window):'):]
+        between = body[body.index("'tap:f'"):body.index("['tap:esc']")]
+        self.assertNotIn('js(', between)
+
+    def test_the_second_page_is_reached_by_a_click_on_its_link(self):
+        # Chromium's history skips a page a script left without the person's click or key, so Back after a
+        # location.href from DevTools found nothing behind (round 20261224-39b87bb); a person clicks the link.
+        source = (TESTING / 'tcbrowser.py').read_text(encoding='utf-8')
+        body = source[source.index('    def buttons(self):'):source.index('    def narrow(self):')]
+        self.assertNotIn("location.href = ", body)
+        self.assertIn('NEXT_LINK', body)
+        self.assertIn("pcj(p, 'click', WEB_PORT, self.site_page(b)", body)
+        self.assertIn('id="next" href="/p2"', (TESTING / 'tcbrowser_pc.py').read_text(encoding='utf-8'))
 
     def test_the_words_keys_from_a_site_and_the_desk(self):
         tcbrowser = harness('tcbrowser')

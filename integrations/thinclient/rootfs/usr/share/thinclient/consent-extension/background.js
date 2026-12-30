@@ -515,6 +515,7 @@ chrome.webNavigation.onCommitted.addListener((e) => {
   if (e.frameId === 0) supportGone(e.tabId);   // Get help: a new document in the Desk's tab, whatever its address
   if (e.frameId === 0) overGone(e.tabId);      // 28 December 2026: a popup over the Web window ends with its page
   if (e.frameId === 0 && lastLook && lastLook.tab === e.tabId) lastLook = null;   // P198
+  if (e.frameId === 0) ctrlWordsTabsGone(e.tabId);   // P369: the Desk's tab loads another page (below)
   if (e.frameId !== 0 || !/^https?:/.test(e.url || '')) return;
   shown.delete(e.tabId);
   shown.add(e.tabId);
@@ -529,7 +530,7 @@ function overGone(tabId) {
   overWaiters.push(() => {});
   port.postMessage({type: 'over', on: false});
 }
-chrome.tabs.onRemoved.addListener((tabId) => { if (lastLook && lastLook.tab === tabId) lastLook = null; faultTabGone(tabId); supportGone(tabId); overGone(tabId); shown.delete(tabId); backs.delete(tabId); leftAlone.delete(tabId); });
+chrome.tabs.onRemoved.addListener((tabId) => { if (lastLook && lastLook.tab === tabId) lastLook = null; faultTabGone(tabId); supportGone(tabId); overGone(tabId); ctrlWordsTabsGone(tabId); shown.delete(tabId); backs.delete(tabId); leftAlone.delete(tabId); });
 
 // The Desk's own window: the kiosk's first (its lowest id) ordinary or app window. Pop-ups (print view, sign-in) and
 // later windows are windows the Desk opened.
@@ -822,12 +823,23 @@ chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
 // desk-link.js tells us), the words for the arrows, Enter and Esc with Ctrl held. Every frame is told when it is armed
 // and when not (ctrl-words.js takes the keys only then). Armed for CTRL_WORDS_ARMED_MS at most: a release nobody saw
 // (the keyboard between two windows) leaves nothing taken for long; the Desk's own fallback switches by itself.
+// P369 steps 3-5 (the Desk's tabs; agreed with the Desk side for this build, 28 December 2026): while the Desk's hello
+// names "tab-keys-1228", Ctrl+Tab and Ctrl+Shift+Tab in its own tab (any frame) come here from ctrl-words.js instead of
+// reaching the page, and the Desk gets "tab-next" / "tab-previous" (then the release and the words as above). Only the
+// tab whose top frame said so (tabsTab); it is forgotten when that tab loads another page or closes, so a sign-in page
+// or a Desk page from before keeps its Ctrl+Tab.
 const CTRL_WORDS_ARMED_MS = 10000;
 const DESK_KEY_WORDS = ['left', 'right', 'up', 'down', 'enter', 'cancel'];
-const ctrlWords = {armed: false, words: false, timer: 0};
+const ctrlWords = {armed: false, words: false, timer: 0, tabsTab: null};
 function ctrlWordsTell() {
-  const msg = {type: 'ctrl-words-armed', on: ctrlWords.armed, words: ctrlWords.words};
-  chrome.tabs.query({}, (tabs) => (tabs || []).forEach((t) => chrome.tabs.sendMessage(t.id, msg, () => void chrome.runtime.lastError)));
+  const msg = (t) => ({type: 'ctrl-words-armed', on: ctrlWords.armed, words: ctrlWords.words, tabs: t.id === ctrlWords.tabsTab});
+  chrome.tabs.query({}, (tabs) => (tabs || []).forEach((t) => chrome.tabs.sendMessage(t.id, msg(t), () => void chrome.runtime.lastError)));
+}
+// The tab that took the tab keys loads another page or closes (the listeners above, onCommitted and onRemoved).
+function ctrlWordsTabsGone(tabId) {
+  if (ctrlWords.tabsTab === null || tabId !== ctrlWords.tabsTab) return;
+  ctrlWords.tabsTab = null;
+  ctrlWordsTell();
 }
 function ctrlWordsArm(on) {
   clearTimeout(ctrlWords.timer);
@@ -835,6 +847,18 @@ function ctrlWordsArm(on) {
   if (on) ctrlWords.timer = setTimeout(() => ctrlWordsArm(false), CTRL_WORDS_ARMED_MS);
   ctrlWordsTell();
 }
+// The worker starts (the browser's start, or Chromium restarting it): it knows no Desk tab that takes Ctrl+Tab, so every
+// page is told to leave the key alone (a page that still took it would make Ctrl+Tab dead), and the Desk's own page is
+// asked for its hello again (desk-link.js), which tells us anew (review of 28 December 2026).
+ctrlWordsTell();
+deskReady.then(() => {
+  if (!deskOrigin) return;
+  chrome.tabs.query({}, (tabs) => (tabs || []).forEach((t) => {
+    if (!(t.url || '').startsWith(deskOrigin + '/') && t.url !== deskOrigin) return;
+    chrome.tabs.sendMessage(t.id, {type: 'desk-hello-again', origin: deskOrigin}, {frameId: 0},
+                            () => void chrome.runtime.lastError);
+  }));
+});
 // To the Desk's own page (its top frame); desk-link.js posts it to the page as {source: 'thinclient', type: 'key', key}.
 function deskKeyToDesk(key) {
   deskReady.then(() => {
@@ -879,8 +903,10 @@ function deskTypedFromWeb(text) {
 // the message was one of these.
 function ctrlWordsMessage(msg, sender, reply) {
   if (msg.type === 'ctrl-words') {
-    if (msg.what === 'hello') reply({on: ctrlWords.armed, words: ctrlWords.words});
+    const own = !!sender.tab && ctrlWords.tabsTab !== null && sender.tab.id === ctrlWords.tabsTab;
+    if (msg.what === 'hello') reply({on: ctrlWords.armed, words: ctrlWords.words, tabs: own});
     else if (msg.what === 'press') ctrlWordsArm(true);
+    else if (msg.what === 'tab' && own) { ctrlWordsArm(true); deskKeyToDesk(msg.back === true ? 'tab-previous' : 'tab-next'); }
     else if (msg.what === 'up') deskKeyUp();
     else if (msg.what === 'word' && ctrlWords.armed && ctrlWords.words && DESK_KEY_WORDS.includes(msg.word)) deskKeyToDesk(msg.word);
     return true;
@@ -892,6 +918,8 @@ function ctrlWordsMessage(msg, sender, reply) {
     deskReady.then(() => {
       if (!deskOrigin || origin !== deskOrigin || sender.frameId !== 0) return;
       ctrlWords.words = msg.words === true;
+      if (msg.tabs === true) ctrlWords.tabsTab = sender.tab.id;
+      else if (ctrlWords.tabsTab === sender.tab.id) ctrlWords.tabsTab = null;
       ctrlWordsTell();
     });
     return true;

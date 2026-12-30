@@ -51,6 +51,23 @@ discussion that led to a decision is not repeated here.
   `integrations/thinclient/rootfs/usr/share/thinclient/consent-extension/offline.js`, `desk-offline.js`;
   `tests/test_thinclient_offline_copy.py`.
 
+### Thin clients: "keys-1229" in tc-info, the browser's own keys the Desk's Shortcuts box may list (29 December 2026)
+
+- **Decided** (owner, 29 December 2026: "in brief trial in tc, i didn't see all the keyboard shortcuts in the user menu.
+  can you fix that? and apply the fix in wc too"; the word agreed with the Windows-client side the same day): the
+  thin client's `tc-info` `can` carries `keys-1229` after `over-1228`. It says that in this image Ctrl+F (the find
+  bar), Ctrl+plus, Ctrl+minus and Ctrl+0 (the page's size) work in the Desk window and in the Browser, and Ctrl+P prints
+  from the Desk window. The Desk lists those lines of its Shortcuts box only for a client that says so. The Browser
+  prints nothing (P219 and P374, 26 December 2026: printing stays off for the sites), so on the thin client the Print
+  line is the Desk window's. Esc twice (minimise) is not in it: the thin client is one kiosk on one workspace with no
+  bar and no desktop behind it (`sway/config`), so there is nothing to minimise to; the Browser's own "put away" is
+  sway's scratchpad, reached by the Desk button and Alt+Home.
+- **Why:** these keys are Chromium's own and the round proves them in both windows (the `browser key` lines), but the
+  Desk showed only the lines marked for the thin client, so the person did not see them. A word in `can` keeps an
+  older image, which says nothing, from listing keys its round has not proved.
+- **Where:** guide [thin clients](guides/thin-clients.md), "The keys of 28 December 2026"; `thinclient-consent-host`
+  (`CAN`, `KEYS_1229`); `tests/test_thinclient_power.py`, `tests/test_thinclient_desk_screens.py`.
+
 ### Thin clients report their faults by themselves: the thin client's part (owner, 28 December 2026, P198)
 
 - **Decided (owner):** "build a feature for tc and wc to send logs automatically when something unusual happens. also
@@ -95,6 +112,23 @@ discussion that led to a decision is not repeated here.
   `thinclient-profile-ctl` (`_prepare`, `kiosk_start`), the sway config (mode `thinclient-box`); guide
   [thin clients](guides/thin-clients.md), section 7, "A message box of the Desk is never left behind the Web window";
   `tests/test_thinclient_box.py`.
+
+### Thin clients: Ctrl+Tab in the Desk goes to the Desk as tab-next / tab-previous (P369, 28 December 2026)
+
+- **Decided** (coordinator, 28 December 2026, agreed with the Desk side for the build of the Desk's tabs in Chat, Mail and
+  the ERP, P369 steps 3 to 5): when the Desk's hello names `tab-keys-1228`, the kiosk takes Ctrl+Tab and Ctrl+Shift+Tab
+  in the Desk's own tab, in every frame, before the page sees them, and the Desk gets `{source: "thinclient", type: "key",
+  key: "tab-next" | "tab-previous"}`, the same message as `app-next`; `ctrl-up`, the arrows, `enter` and `cancel`
+  follow as after `app-next`. One word per press (a held key's repeats are swallowed). Without `tab-keys-1228` the key
+  stays the page's, as before. Not in the Browser window and not in the Personal profile, whose Ctrl+Tab is their own
+  tabs' (they are browsers without the kiosk's extension).
+- **Why:** until now the page inside the Desk's frame passed Ctrl+Tab on itself, so a frame with no relay of its own (a
+  mail's text, a site's frame inside an app, the editor's inner frames) made Ctrl+Tab do nothing; taking it before the
+  page also keeps a page's relay from sending it a second time. The word is asked for by the Desk, so a Desk page from
+  before keeps a working Ctrl+Tab.
+- **Where:** guide [thin clients](guides/thin-clients.md), "The keys of 28 December 2026" (the Desk's tabs);
+  `consent-extension/ctrl-words.js`, `background.js` (`tabsTab`), `desk-link.js` (`TAB_WORDS`);
+  `tests/test_thinclient_keys_1228.py`.
 
 ### Thin clients: the Desk's colour themes on our own parts (P198; owner, 28 December 2026)
 

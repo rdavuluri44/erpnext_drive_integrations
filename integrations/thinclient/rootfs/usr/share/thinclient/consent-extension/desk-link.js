@@ -37,12 +37,20 @@
 //       window of their own, asking first), this script tells the background, so Ctrl+` in the Web window no longer
 //       hides it: the Desk decides (a popup over it, or another app). Told at every hello, so a Desk without it is told
 //       false. The same message says whether the hello named "keys-1228" ({keys}), for the Web window's Alt keys.
+//   P369 steps 3-5 (the Desk's tabs; agreed with the Desk side for this build, 28 December 2026): when the Desk's hello
+//       names "tab-keys-1228", this script tells the background ({tabs: true} with desk-can), which then takes Ctrl+Tab
+//       and Ctrl+Shift+Tab in this tab's frames (ctrl-words.js); the Desk gets {source: 'thinclient', type: 'key', key}
+//       with key "tab-next" or "tab-previous", once per press, only while its can has "tab-keys-1228". Then "ctrl-up"
+//       and the words as after "app-next". A Desk without it keeps its Ctrl+Tab in the pages as before. When the
+//       background starts again it asks for {source: 'thinclient', type: 'hello'} once more (desk-hello-again), so the
+//       Desk's hello tells it anew; until then no page takes the key.
 // A message counts only when it comes from this window (event.source) and from the Desk's origin (event.origin).
 // Written with AI assistance (Claude).
 (() => {
   const OPEN_LINK_MS = 2000;   // how long the Desk has to answer an open-link
   // 28 December 2026 (commands, home: Alt+Space, Alt+Home in the Web window)
   const CTRL_WORDS = ['app-next', 'ctrl-up', 'left', 'right', 'up', 'down', 'enter', 'cancel', 'commands', 'home'];
+  const TAB_WORDS = ['tab-next', 'tab-previous'];   // P369: only while the Desk's can has "tab-keys-1228"
   const TYPED_MAX = 100;       // 28 December 2026: the letters typed after Alt+Space in the Web window
   const typedOk = (text) => typeof text === 'string' && text.length <= TYPED_MAX &&
     !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(text);
@@ -67,7 +75,8 @@
     if (e.source !== window || e.origin !== location.origin || !d || typeof d !== 'object' || d.source !== 'desk') return;
     if (d.type === 'hello' && Array.isArray(d.can)) {
       can = d.can.filter((x) => typeof x === 'string').slice(0, 50);
-      chrome.runtime.sendMessage({type: 'desk-can', words: can.includes('keys-1228')}, () => void chrome.runtime.lastError);
+      chrome.runtime.sendMessage({type: 'desk-can', words: can.includes('keys-1228'), tabs: can.includes('tab-keys-1228')},
+                                 () => void chrome.runtime.lastError);
       chrome.runtime.sendMessage({type: 'desk-over', on: can.includes('over-1228'), keys: can.includes('keys-1228')},
                                  () => void chrome.runtime.lastError);
     } else if (d.type === 'open-link' && typeof d.ok === 'boolean') {
@@ -106,6 +115,11 @@
     }
     if (msg.type === 'desk-key') {
       if (can && can.includes('keys-1228') && CTRL_WORDS.includes(msg.key)) post({type: 'key', key: msg.key});
+      else if (can && can.includes('tab-keys-1228') && TAB_WORDS.includes(msg.key)) post({type: 'key', key: msg.key});
+      return false;
+    }
+    if (msg.type === 'desk-hello-again') {   // the background started again and forgot what the Desk said
+      post({type: 'hello'});
       return false;
     }
     if (msg.type === 'desk-typed') {

@@ -42,7 +42,9 @@ page only (its origin, as for the token); a page of any other origin never reach
   answer, another desk's state is not known yet, or no answer within 15 s: the Desk gives up at 20 s, so a later yes
   arms nothing).
 - "tc-info" also gives "can": ["lock", "switch-off", "keys-1225", "support"], what this image's PC side can do (keys-1225: the
-  new keys of 25 December 2026 are in this image). An older image sends no "can".
+  new keys of 25 December 2026 are in this image). An older image sends no "can". "keys-1229" (29 December 2026):
+  Ctrl+F, Ctrl+plus, Ctrl+minus and Ctrl+0 work in both windows and Ctrl+P prints from the Desk window, so the Desk's
+  Shortcuts box may list them.
 - P198 (29 December 2026): "can" has "offline-1229": the Desk may hand over the last copy for reading without a
   connection; it stays in the extension's memory (offline.js). {"type": "uptime"} -> {"type": "uptime", "ms"}: the PC's
   milliseconds since it started, sleep included (CLOCK_BOOTTIME), the clock of the copy's 12 hours.
@@ -159,6 +161,13 @@ CAN = CAN + (tcabove.CAPABILITY,)
 # type: 'keep-offline'}, the consent extension's offline.js); its clock is "uptime" below
 OFFLINE_CAPABILITY = 'offline-1229'
 CAN = CAN + (OFFLINE_CAPABILITY,)
+# "keys-1229" (owner, 29 December 2026: the Desk's Shortcuts box showed too few keys on the thin client): in this image
+# Ctrl+F (the find bar), Ctrl+plus, Ctrl+minus and Ctrl+0 (the page's size) work in the Desk window and in the Browser,
+# and Ctrl+P prints from the Desk window (the Browser prints nothing: P219, printing off for the sites). The Desk shows
+# those lines of its Shortcuts box only for an image that says so; Esc twice (minimise) is not one (a lone kiosk has
+# nothing to minimise to).
+KEYS_1229 = 'keys-1229'
+CAN = CAN + (KEYS_1229,)
 SWITCH_OFF_ERRORS = ('not-signed-in', 'other-desk-signed-in', 'busy', 'kept-on', 'failed')   # = tcpower's
 SWITCH_OFF_ANSWER_SECONDS = 15    # = tcpower's: a later yes is no yes (the Desk gives up at 20 s)
 FAULTS_SOCK = os.environ.get('THINCLIENT_FAULTS_SOCK', '/run/thinclient/faults.sock')   # P198: thinclient-faults

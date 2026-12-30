@@ -6892,6 +6892,30 @@ page had the keyboard (the Desk, a frame of another site, a window the Desk open
 switches at once. Meanwhile, while the Desk's page says it takes them, the arrow keys, Enter and Esc with Ctrl held go to
 the Desk as words and no page sees them. A Desk page that does not say so gets the keys as before.
 
+The browser's own keys in the Desk's Shortcuts box (29 December 2026): the thin client's `tc-info` `can` has
+`keys-1229`, so the Desk lists Ctrl+F (find), Ctrl+plus, Ctrl+minus and Ctrl+0 (the page's size) for both windows and
+Ctrl+P (print) for the Desk window. The Browser prints nothing (printing stays off for the sites, P219). Esc twice
+(minimise) is the Windows client's only: the thin client has no desktop behind its one window. An image without
+`keys-1229` shows none of these lines.
+
+The Desk's tabs (P369 steps 3 to 5, 28 December 2026, agreed with the Desk side for this build): in the Desk window,
+while the Desk's page says it takes them (`tab-keys-1228` in its hello), Ctrl+Tab and Ctrl+Shift+Tab never reach a page,
+whatever frame has the keyboard (the Desk itself, Chat, a mail's text, the editor, another site's frame inside an app):
+the Desk gets them as the words `tab-next` and `tab-previous`, one for each press, and switches its tabs; letting go of
+Ctrl, the arrows, Enter and Esc then work as after Ctrl+\`. A Desk page that does not say so gets Ctrl+Tab in the page
+as before. The Browser window and the Personal profile keep Ctrl+Tab for their own tabs. `tab-keys-1228` needs
+`keys-1228` in the same hello: without it the Desk gets the presses but not `ctrl-up` or the arrows, so its popup cannot
+be moved or closed from the keyboard. If the kiosk's add-on restarts, it first lets the pages have Ctrl+Tab again and asks
+the Desk's page for its hello once more; the Desk's answer gives the key back to the Desk.
+
+| Keys, in the Desk window | With `tab-keys-1228` | Without |
+|:--|:--|:--|
+| Ctrl+Tab | The Desk hears `tab-next` (no page gets the key) | The page gets it (our pages pass it on to the Desk) |
+| Ctrl+Shift+Tab | `tab-previous` | The page gets it |
+| Ctrl+Tab held (the key repeating) | One word only, for the press | The page gets each repeat |
+| Ctrl let go, the arrows, Enter, Esc with Ctrl held | `ctrl-up`, `left`/`right`/`up`/`down`, `enter`, `cancel`, as after Ctrl+\` | As before |
+| In a window the Desk opened | The page gets it | The page gets it |
+
 **Logic.**
 
 | Rule | Who decided, when, why |
@@ -6916,6 +6940,13 @@ the Desk as words and no page sees them. A Desk page that does not say so gets t
   `consent-extension/background.js` (`ctrlWordsMessage`, `deskKeyFromWeb`; armed at most `CTRL_WORDS_ARMED_MS` 10 s; every
   frame told `ctrl-words-armed`), `consent-extension/desk-link.js` (posts `{source: 'thinclient', type: 'key', key}` to
   the Desk's own window only when its hello's `can` has `keys-1228`; tells the background `desk-can`).
+- The Desk's tabs (P369): `desk-link.js` tells `desk-can` `{tabs}` (the hello named `tab-keys-1228`) and posts
+  `tab-next` / `tab-previous` (`TAB_WORDS`) only then; `background.js` keeps the tab whose top frame said so
+  (`tabsTab`, forgotten when that tab loads another page or closes), tells each tab's frames `ctrl-words-armed {tabs}`
+  and the hello's answer `{tabs}`, and turns `{what: 'tab', back}` from that tab only into the word; `ctrl-words.js`
+  takes Ctrl+Tab and Ctrl+Shift+Tab before the page while `tabs` is true and tells one `tab` per press (repeats
+  swallowed). At its start `background.js` tells every tab `tabs` false and sends the Desk's top frame
+  `desk-hello-again`, on which `desk-link.js` posts the hello again. Tests: `tests/test_thinclient_keys_1228.py` (`KioskKeys`).
 - From the Web window: `keys.js` asks `ctrl-up` when Ctrl is let go there after Ctrl+\` -> `background.js` `st.up` ->
   the strip's eighth title word (`tabs.js`) -> `tcwindow.py` (`STRIP_TITLE`, `take_ctrl_up`, `on_ctrl_up`, after
   `on_switch`) -> `thinclient-web-ctl` (`ctrl_up`; `switch_to_desk` also tells `app-next`; `DeskKeys`, the request

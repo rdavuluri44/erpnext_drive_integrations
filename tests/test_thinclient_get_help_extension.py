@@ -383,7 +383,9 @@ const closeTab = (tabId) => onRemoved(tabId);
 (async () => {
   native.splice(0);   // the update notice's first question
   for (const s of steps) { vm.runInNewContext(s, {gate, page, hello, commit, closeTab}); for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); }
-  console.log(JSON.stringify({native: native.filter((m) => m.type !== 'update-status'), toTabs, hellos}));
+  // the keys' own start-up messages (every tab's ctrl-words-armed, the Desk's desk-hello-again) are not these routes
+  const routed = toTabs.filter(([, m]) => !['ctrl-words-armed', 'desk-hello-again'].includes(m && m.type));
+  console.log(JSON.stringify({native: native.filter((m) => m.type !== 'update-status'), toTabs: routed, hellos}));
 })();
 """
 

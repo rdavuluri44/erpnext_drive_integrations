@@ -780,11 +780,12 @@ class ConsentHostKeys(unittest.TestCase):
 
 FRAME_HARNESS = r"""
 const fs = require('fs'), vm = require('vm');
-const [script, stepsJson] = process.argv.slice(2);
+const [script, stepsJson, helloJson] = process.argv.slice(2);
 const sent = [], on = {keydown: [], keyup: []}, heard = [];
 const window = {addEventListener: (t, f) => { if (on[t]) on[t].push(f); }};
+const hello = helloJson ? JSON.parse(helloJson) : {on: false, words: false};
 const chrome = {runtime: {id: 'x', lastError: undefined, onMessage: {addListener: (f) => heard.push(f)},
-  sendMessage: (m, cb) => { sent.push(m); if (m.what === 'hello' && cb) cb({on: false, words: false}); else if (cb) cb(); }}};
+  sendMessage: (m, cb) => { sent.push(m); if (m.what === 'hello' && cb) cb(hello); else if (cb) cb(); }}};
 vm.runInNewContext(fs.readFileSync(script, 'utf8'), {window, chrome, Object});
 const key = (type, o) => { const e = Object.assign({isTrusted: true, ctrlKey: false, altKey: false, shiftKey: false,
   metaKey: false, repeat: false, stopped: 0, preventDefault() { this.stopped++; }, stopImmediatePropagation() { this.stopped++; }}, o);
@@ -801,33 +802,39 @@ const [script, stepsJson] = process.argv.slice(2);
 const toTabs = [];
 let fromNative = null, onMsg = null;
 const ev = () => ({addListener: () => {}});
+const commits = [], closes = [];
 const tabs = [{id: 1, url: 'https://desk.example.com/app/home'}, {id: 2, url: 'https://files.example.com/x'}];
 const chrome = {
   runtime: {onConnect: {addListener: () => {}},
             connectNative: () => ({onMessage: {addListener: (f) => { fromNative = f; }}, onDisconnect: ev(), postMessage: () => {}}),
             onMessage: {addListener: (f) => { onMsg = f; }}, getURL: (x) => x, id: 'x', lastError: undefined},
   tabs: {query: (q, cb) => cb(tabs), sendMessage: (id, msg, opts, cb) => toTabs.push([id, msg, typeof opts === 'function' ? null : opts]),
-         update: () => {}, onCreated: ev(), onUpdated: ev(), onRemoved: ev()},
-  webNavigation: {onErrorOccurred: ev(), onCommitted: ev()}, webRequest: {onCompleted: ev()},
+         update: () => {}, onCreated: ev(), onUpdated: ev(), onRemoved: {addListener: (f) => closes.push(f)}},
+  webNavigation: {onErrorOccurred: ev(), onCommitted: {addListener: (f) => commits.push(f)}}, webRequest: {onCompleted: ev()},
   windows: {onCreated: ev(), getAll: () => {}}};
 const fetch = () => Promise.resolve({json: () => ({desk: 'https://desk.example.com/app/home'})});
 vm.runInNewContext(fs.readFileSync(script, 'utf-8'), {chrome, fetch, URL, setTimeout: () => 0, clearTimeout: () => {},
   setInterval: () => 0, Map, Set, Date, console, Number, Array, JSON, Object, Math});
 const DESK_TOP = {tab: {id: 1}, id: 'x', origin: 'https://desk.example.com', url: 'https://desk.example.com/app/home', frameId: 0};
 const OTHER = {tab: {id: 2}, id: 'x', origin: 'https://files.example.com', url: 'https://files.example.com/x', frameId: 3};
+const IN_DESK = {tab: {id: 1}, id: 'x', origin: 'https://mail.example.com', url: 'https://mail.example.com/', frameId: 7};
+const commit = (tabId, frameId) => commits.forEach((f) => f({tabId, frameId, url: 'https://desk.example.com/x'}));
+const close = (tabId) => closes.forEach((f) => f(tabId));
 const replies = [];
 const page = (m, s) => onMsg(m, s || OTHER, (r) => replies.push(r));
 const web = (key) => fromNative({type: 'desk-key', key});
 const typed = (text) => fromNative({type: 'desk-typed', text});
 (async () => {
   for (const s of JSON.parse(stepsJson)) {
-    vm.runInNewContext(s, {page, web, typed, DESK_TOP, OTHER});
+    vm.runInNewContext(s, {page, web, typed, DESK_TOP, OTHER, IN_DESK, commit, close});
     for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
   }
   const desk = toTabs.filter(([, m]) => m.type === 'desk-key').map(([id, m, o]) => [id, m.key, m.origin, o]);
   const armed = toTabs.filter(([, m]) => m.type === 'ctrl-words-armed').map(([id, m]) => [id, m.on, m.words]);
   const letters = toTabs.filter(([, m]) => m.type === 'desk-typed').map(([id, m, o]) => [id, m.text, m.origin, o]);
-  console.log(JSON.stringify({desk, armed, replies, letters}));
+  const tabsFlag = toTabs.filter(([, m]) => m.type === 'ctrl-words-armed').map(([id, m]) => [id, m.tabs]);
+  const again = toTabs.filter(([, m]) => m.type === 'desk-hello-again').map(([id, m, o]) => [id, m.origin, o]);
+  console.log(JSON.stringify({desk, armed, replies, letters, tabsFlag, again}));
 })();
 """
 
@@ -844,7 +851,7 @@ const desk = (d) => fromPage.forEach((f) => f({source: window, origin: 'https://
 const bg = (m) => fromBg.forEach((f) => f(Object.assign({origin: 'https://desk.example.com'}, m), {id: 'x'}, () => {}));
 for (const s of JSON.parse(stepsJson)) vm.runInNewContext(s, {desk, bg});
 console.log(JSON.stringify({posted: posted.filter((m) => m.type === 'key' || m.type === 'typed'), toBg: toBg.filter((m) => m.type === 'desk-can'),
-  over: toBg.filter((m) => m.type === 'desk-over')}));
+  over: toBg.filter((m) => m.type === 'desk-over'), hellos: posted.filter((m) => m.type === 'hello').length}));
 """
 
 
@@ -852,8 +859,9 @@ console.log(JSON.stringify({posted: posted.filter((m) => m.type === 'key' || m.t
 class KioskKeys(unittest.TestCase):
     """The consent extension: ctrl-words.js in every frame, its background, and desk-link.js in the Desk's page."""
 
-    def frame(self, *steps):
-        return node(FRAME_HARNESS, str(CONSENT / 'ctrl-words.js'), json.dumps(list(steps)))
+    def frame(self, *steps, hello=None):
+        return node(FRAME_HARNESS, str(CONSENT / 'ctrl-words.js'), json.dumps(list(steps)),
+                    *([json.dumps(hello)] if hello is not None else []))
 
     def bg(self, *steps):
         return node(CONSENT_BG_HARNESS, str(CONSENT / 'background.js'), json.dumps(list(steps)))
@@ -899,25 +907,25 @@ class KioskKeys(unittest.TestCase):
                                        [1, 'down', origin, top], [1, 'ctrl-up', origin, top]])
         self.assertIn([1, True, True], out['armed'])
         self.assertEqual(out['armed'][-1][1:], [False, True])
-        self.assertEqual(out['replies'][-1], {'on': False, 'words': True})
+        self.assertEqual(out['replies'][-1], {'on': False, 'words': True, 'tabs': False})
 
     def test_desk_link_posts_the_keys_only_to_a_desk_that_takes_them(self):
         before = self.link("bg({type: 'desk-key', key: 'ctrl-up'})", "desk({type: 'hello', can: ['open-link']})",
                            "bg({type: 'desk-key', key: 'ctrl-up'})")
         self.assertEqual(before['posted'], [])
-        self.assertEqual(before['toBg'], [{'type': 'desk-can', 'words': False}])
+        self.assertEqual(before['toBg'], [{'type': 'desk-can', 'words': False, 'tabs': False}])
         after = self.link("desk({type: 'hello', can: ['keys-1228']})", "bg({type: 'desk-key', key: 'ctrl-up'})",
                           "bg({type: 'desk-key', key: 'left'})", "bg({type: 'desk-key', key: 'paste'})",
                           "bg({type: 'desk-key', key: 'ctrl-up', origin: 'https://evil.example'})")
         self.assertEqual(after['posted'], [{'source': 'thinclient', 'type': 'key', 'key': 'ctrl-up'},
                                            {'source': 'thinclient', 'type': 'key', 'key': 'left'}])
-        self.assertEqual(after['toBg'], [{'type': 'desk-can', 'words': True}])
+        self.assertEqual(after['toBg'], [{'type': 'desk-can', 'words': True, 'tabs': False}])
 
     def test_alt_keys_of_the_web_window_reach_a_desk_that_takes_them(self):
         out = self.bg("web('commands')", "web('home')", "page({type: 'ctrl-words', what: 'word', word: 'left'})")
         origin, top = 'https://desk.example.com', {'frameId': 0}
         self.assertEqual(out['desk'], [[1, 'commands', origin, top], [1, 'home', origin, top]])
-        self.assertEqual(out['armed'], [])                  # nothing is taken from the pages for them
+        self.assertEqual([a for a in out['armed'] if a[1]], [])   # nothing is taken from the pages for them
         before = self.link("desk({type: 'hello', can: ['over-1228']})", "bg({type: 'desk-key', key: 'commands'})")
         self.assertEqual(before['posted'], [])
         self.assertEqual(before['over'], [{'type': 'desk-over', 'on': True, 'keys': False}])
@@ -933,7 +941,7 @@ class KioskKeys(unittest.TestCase):
         origin, top = 'https://desk.example.com', {'frameId': 0}
         self.assertEqual(out['letters'], [[1, 'drive', origin, top], [1, '', origin, top], [1, 'Mähler 2', origin, top]])
         self.assertEqual(out['desk'], [[1, 'commands', origin, top]])
-        self.assertEqual(out['armed'], [])
+        self.assertEqual([a for a in out['armed'] if a[1]], [])
         before = self.link("bg({type: 'desk-typed', text: 'drive'})",
                            "desk({type: 'hello', can: ['over-1228']})", "bg({type: 'desk-typed', text: 'drive'})")
         self.assertEqual(before['posted'], [])
@@ -952,6 +960,135 @@ class KioskKeys(unittest.TestCase):
             self.assertNotRegex(source, r'console\.[a-z]+\([^)]*text', name)
         source = (WEBEXT / 'keys.js').read_text(encoding='utf-8')
         self.assertNotIn('console.', source)
+
+    def test_the_tab_keys_stay_the_pages_in_every_frame(self):
+        # P369 steps 3-5 (the Desk's tabs in Chat, Mail and the ERP, "build the tabs", 28 December 2026): with a Desk
+        # whose hello does not name "tab-keys-1228" (or a tab that is not the Desk's), Ctrl+Tab and Ctrl+Shift+Tab stay
+        # the page's, which passes them on to the Desk itself (the shared session script, the chat's module, the
+        # webmail's guard). The kiosk's script only arms the release, also while the Desk takes the words, and
+        # Ctrl+PageUp / Ctrl+PageDown (the editor's own again since 25 December 2026) are never touched.
+        out = self.frame("key('keydown', {ctrlKey: true, shiftKey: true, key: 'Tab', code: 'Tab'})",
+                         "key('keyup', {key: 'Control', shiftKey: true})",
+                         "tell({type: 'ctrl-words-armed', on: true, words: true})",
+                         "key('keydown', {ctrlKey: true, key: 'Tab', code: 'Tab'})",
+                         "key('keydown', {ctrlKey: true, key: 'Tab', code: 'Tab', repeat: true})",
+                         "key('keydown', {ctrlKey: true, shiftKey: true, key: 'Tab', code: 'Tab'})",
+                         "key('keydown', {ctrlKey: true, key: 'PageDown', code: 'PageDown'})",
+                         "key('keydown', {ctrlKey: true, key: 'PageUp', code: 'PageUp'})",
+                         "key('keydown', {ctrlKey: true, key: 'ArrowDown'})",          # the Desk's popup: a word
+                         "key('keyup', {key: 'Control'})")
+        self.assertEqual(out['out'], [0, 0, None, 0, 0, 0, 0, 0, 2, 0])
+        self.assertEqual([m.get('word') or m['what'] for m in out['sent']],
+                         ['hello', 'press', 'up', 'press', 'press', 'down', 'up'])
+
+    def test_with_tab_keys_1228_ctrl_tab_is_taken_before_the_page_and_told_once_per_press(self):
+        # The Desk's tab (any frame: a mail's text, the editor, another site's frame), the Desk's hello naming
+        # "tab-keys-1228": the page never sees Ctrl+Tab, the background hears one "tab" per press (repeats swallowed),
+        # Shift says back; then the release and the words as after any press.
+        out = self.frame("key('keydown', {ctrlKey: true, key: 'Tab', code: 'Tab'})",
+                         "key('keydown', {ctrlKey: true, key: 'Tab', code: 'Tab', repeat: true})",
+                         "key('keydown', {ctrlKey: true, shiftKey: true, key: 'Tab', code: 'Tab'})",
+                         "key('keydown', {ctrlKey: true, key: 'ArrowLeft'})",
+                         "key('keyup', {key: 'Tab', ctrlKey: true})",
+                         "key('keyup', {key: 'Control'})",
+                         "key('keydown', {key: 'Tab', code: 'Tab'})",                 # plain Tab: the page's
+                         "key('keydown', {ctrlKey: true, altKey: true, key: 'Tab'})",  # with Alt: the page's
+                         "key('keydown', {isTrusted: false, ctrlKey: true, key: 'Tab'})",
+                         "key('keydown', {ctrlKey: true, key: 'PageDown'})",
+                         hello={'on': False, 'words': True, 'tabs': True})
+        self.assertEqual(out['out'], [2, 2, 2, 2, 0, 0, 0, 0, 0, 0])
+        self.assertEqual([(m['what'], m.get('back'), m.get('word')) for m in out['sent']],
+                         [('hello', None, None), ('tab', False, None), ('tab', True, None), ('word', None, 'left'),
+                          ('up', None, None)])
+
+    def test_the_tab_keys_follow_what_the_background_says_for_this_tab(self):
+        out = self.frame("tell({type: 'ctrl-words-armed', on: false, words: true, tabs: true})",
+                         "key('keydown', {ctrlKey: true, key: 'Tab', code: 'Tab'})",
+                         "key('keyup', {key: 'Control'})",
+                         "tell({type: 'ctrl-words-armed', on: false, words: true, tabs: false})",   # the Desk left
+                         "key('keydown', {ctrlKey: true, key: 'Tab', code: 'Tab'})")
+        self.assertEqual(out['out'], [None, 2, 0, None, 0])
+        self.assertEqual([m['what'] for m in out['sent']], ['hello', 'tab', 'up', 'press'])
+
+    def test_the_background_tells_the_desk_tab_next_only_for_its_own_tab_that_takes_them(self):
+        origin, top = 'https://desk.example.com', {'frameId': 0}
+        out = self.bg("page({type: 'ctrl-words', what: 'tab'}, IN_DESK)",             # nothing said yet: nothing
+                      "page({type: 'desk-can', words: true, tabs: true}, OTHER)",     # not the Desk: nothing
+                      "page({type: 'ctrl-words', what: 'tab'}, OTHER)",
+                      "page({type: 'desk-can', words: true, tabs: true}, DESK_TOP)",
+                      "page({type: 'ctrl-words', what: 'hello'}, IN_DESK)",
+                      "page({type: 'ctrl-words', what: 'hello'}, OTHER)",
+                      "page({type: 'ctrl-words', what: 'tab'}, IN_DESK)",
+                      "page({type: 'ctrl-words', what: 'word', word: 'right'}, IN_DESK)",
+                      "page({type: 'ctrl-words', what: 'up'}, IN_DESK)",
+                      "page({type: 'ctrl-words', what: 'tab', back: true}, DESK_TOP)",
+                      "page({type: 'ctrl-words', what: 'tab'}, OTHER)",               # a window the Desk opened
+                      "commit(1, 4)",                                                 # a frame loads: still
+                      "page({type: 'ctrl-words', what: 'tab', back: 'yes'}, IN_DESK)",
+                      "commit(1, 0)",                                                 # the Desk's tab loads a page
+                      "page({type: 'ctrl-words', what: 'tab'}, IN_DESK)",
+                      "page({type: 'desk-can', words: true, tabs: true}, DESK_TOP)",
+                      "page({type: 'desk-can', words: true, tabs: false}, DESK_TOP)", # a Desk page from before
+                      "page({type: 'ctrl-words', what: 'tab'}, IN_DESK)",
+                      "page({type: 'desk-can', words: true, tabs: true}, DESK_TOP)", "close(1)",
+                      "page({type: 'ctrl-words', what: 'tab'}, IN_DESK)")
+        self.assertEqual(out['desk'], [[1, 'tab-next', origin, top], [1, 'right', origin, top],
+                                       [1, 'ctrl-up', origin, top], [1, 'tab-previous', origin, top],
+                                       [1, 'tab-next', origin, top]])
+        self.assertEqual(out['replies'][:2], [{'on': False, 'words': True, 'tabs': True},
+                                              {'on': False, 'words': True, 'tabs': False}])
+        self.assertIn([1, True], out['tabsFlag'])
+        self.assertNotIn([2, True], out['tabsFlag'])
+        self.assertEqual(out['tabsFlag'][-2:], [[1, False], [2, False]])   # after the close: no tab takes them
+
+    def test_a_background_that_starts_again_frees_the_key_and_asks_the_desk_again(self):
+        # Review of 28 December 2026: a worker that starts again knows no Desk tab; the pages must not go on taking
+        # Ctrl+Tab. At its start every page hears tabs false, and only the Desk's own top frame is asked for its hello.
+        out = self.bg('0')                                      # one step: the desk.json reading settles
+        self.assertEqual(out['tabsFlag'], [[1, False], [2, False]])
+        self.assertEqual(out['again'], [[1, 'https://desk.example.com', {'frameId': 0}]])
+        link = self.link("desk({type: 'hello', can: ['keys-1228', 'tab-keys-1228']})",
+                         "bg({type: 'desk-hello-again'})",
+                         "bg({type: 'desk-hello-again', origin: 'https://evil.example'})")
+        self.assertEqual(link['hellos'], 2)                    # once at the load, once when asked again
+        self.assertEqual(link['toBg'], [{'type': 'desk-can', 'words': True, 'tabs': True}])
+
+    def test_desk_link_posts_the_tab_words_only_to_a_desk_that_names_tab_keys_1228(self):
+        old = self.link("desk({type: 'hello', can: ['keys-1228']})", "bg({type: 'desk-key', key: 'tab-next'})",
+                        "bg({type: 'desk-key', key: 'ctrl-up'})")
+        self.assertEqual(old['posted'], [{'source': 'thinclient', 'type': 'key', 'key': 'ctrl-up'}])
+        self.assertEqual(old['toBg'], [{'type': 'desk-can', 'words': True, 'tabs': False}])
+        new = self.link("desk({type: 'hello', can: ['keys-1228', 'tab-keys-1228']})",
+                        "bg({type: 'desk-key', key: 'tab-next'})", "bg({type: 'desk-key', key: 'tab-previous'})",
+                        "bg({type: 'desk-key', key: 'tab-next', origin: 'https://evil.example'})",
+                        "bg({type: 'desk-key', key: 'ctrl-up'})")
+        self.assertEqual(new['posted'], [{'source': 'thinclient', 'type': 'key', 'key': 'tab-next'},
+                                         {'source': 'thinclient', 'type': 'key', 'key': 'tab-previous'},
+                                         {'source': 'thinclient', 'type': 'key', 'key': 'ctrl-up'}])
+        self.assertEqual(new['toBg'], [{'type': 'desk-can', 'words': True, 'tabs': True}])
+
+    def test_the_browser_window_and_the_personal_profile_never_load_the_kiosk_extension(self):
+        # Ctrl+Tab there belongs to their own tabs (the Web window's popup, the Personal profile's Chromium tabs).
+        s = web.settings()
+        self.assertNotIn(web.tcsettings.CONSENT_EXTENSION_DIR, ' '.join(web.tcsettings.web_flags(s)))
+        personal = web.load('tcpersonal_1228', RFS / 'usr/local/lib/thinclient/tcpersonal.py')
+        self.assertNotIn('--load-extension', ' '.join(personal.flags({'language': 'en-IN', 'display_scale': 1})))
+        self.assertIn(web.tcsettings.CONSENT_EXTENSION_DIR, ' '.join(web.tcsettings.chromium_flags(s)))
+
+    def test_no_kiosk_script_takes_a_right_click(self):
+        # P369 step 3: a right-click on a link in an ERP page opens the Desk's own menu ("Open in a new tab"); the page
+        # must get the event. Nothing of ours in the kiosk listens to it or to the mouse's buttons, and neither the
+        # policy nor the flags turn Chromium's context menu off (the page's handler runs first either way).
+        for path in sorted(CONSENT.glob('*.js')):
+            source = path.read_text(encoding='utf-8')
+            for word in ('contextmenu', 'auxclick'):
+                self.assertNotIn(word, source, f'{path.name} listens to {word}')
+            # the update notice's own buttons keep the focus on a press; nothing listens on the page itself
+            self.assertNotRegex(source, r"(window|document|documentElement|body)\s*\.\s*addEventListener\(\s*"
+                                        r"['\"](mouse|pointer)(down|up)", path.name)
+        for s in (web.tcsettings.check({'desk_url': web.DESK}), web.settings()):   # without and with the Web app
+            self.assertNotIn('context', ' '.join(web.tcsettings.chromium_flags(s)).lower())
+            self.assertFalse([k for k in web.tcsettings.chromium_policy(s) if 'context' in k.lower()])
 
     def test_desk_keys_runs_in_every_frame_at_document_start(self):
         manifest = json.loads((CONSENT / 'manifest.json').read_text(encoding='utf-8'))

@@ -11,16 +11,31 @@
 //   them) and the Desk gets the words "left", "right", "up", "down", "enter" and "cancel" (Esc) instead; only while the
 //   Desk said it takes them ("keys-1228" in its hello's can; the background knows it). A Desk page from before that
 //   gets the keys as before.
+// - Ctrl+Tab and Ctrl+Shift+Tab in the Desk's own tab (its page and every frame in it), while the Desk's hello names
+//   "tab-keys-1228" (P369 steps 3-5, the Desk's tabs in Chat, Mail and the ERP; agreed with the Desk side for this
+//   build, 28 December 2026): taken here before any page sees them, so a page's own relay never sends them a second
+//   time, and the Desk gets the word "tab-next" / "tab-previous" once for each press (a key's repeats while it is held
+//   are swallowed, not told: one press, one step). Then the release and the words as after any other press. Without
+//   "tab-keys-1228", or in any other tab (a window the Desk opened), they stay the page's as before. The Browser window
+//   and the Personal profile are browsers of their own without this extension: their Ctrl+Tab is their own tabs'.
 // Only real key presses count (isTrusted). The background tells every frame when a press elsewhere armed it, and when
-// it is over. Written with AI assistance (Claude).
+// it is over, and whether this frame's tab is the Desk's that takes the tab keys. Written with AI assistance (Claude).
 (() => {
   const WORDS = {ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', Enter: 'enter', Escape: 'cancel'};
   let armed = false;      // a press of Ctrl+` or Ctrl+Tab is waiting for Ctrl to be let go
   let words = false;      // the Desk takes the words
+  let tabKeys = false;    // this frame is in the Desk's own tab and the Desk takes Ctrl+Tab ("tab-keys-1228")
   const tell = (msg) => { try { chrome.runtime.sendMessage(Object.assign({type: 'ctrl-words'}, msg), () => void chrome.runtime.lastError); } catch (e) { /* reloaded */ } };
 
   window.addEventListener('keydown', (e) => {
     if (!e.isTrusted) return;
+    if (tabKeys && e.ctrlKey && !e.altKey && !e.metaKey && e.key === 'Tab') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      armed = true;
+      if (!e.repeat) tell({what: 'tab', back: e.shiftKey === true});
+      return;
+    }
     if (e.ctrlKey && !e.altKey && !e.metaKey && (e.code === 'Backquote' || e.key === 'Tab')) {
       armed = true;
       if (!e.repeat) tell({what: 'press'});
@@ -45,10 +60,11 @@
     if (!msg || msg.type !== 'ctrl-words-armed' || sender.id !== chrome.runtime.id) return false;
     armed = msg.on === true;
     words = msg.words === true;
+    tabKeys = msg.tabs === true;
     return false;
   });
   chrome.runtime.sendMessage({type: 'ctrl-words', what: 'hello'}, (a) => {
     void chrome.runtime.lastError;
-    if (a && typeof a === 'object') { words = a.words === true; armed = armed || a.on === true; }
+    if (a && typeof a === 'object') { words = a.words === true; tabKeys = a.tabs === true; armed = armed || a.on === true; }
   });
 })();

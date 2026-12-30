@@ -38,6 +38,28 @@ Result lines (case "browser"; about 7 minutes in all, one virtual PC with 3 GB):
                            Ctrl is let go; the same once after Ctrl+Tab (~10 s)
   browser mark             the name over the Browser as picture B: no mail address, strength 1, the tile's size
                            from the agreed numbers (~5 s)
+  browser desk-tabs WHERE  P369: with the Desk naming "tab-keys-1228", Ctrl+Tab / Ctrl+Shift+Tab pressed with the
+                           keyboard in the Desk page, another site's frame, a sandboxed text frame (a mail's text) or
+                           a sandboxed frame of the Desk's own address: the Desk hears tab-next / tab-previous once per
+                           press (quick and held), the words and one ctrl-up after; no page gets the key (~60 s)
+  browser desk-tabs old-desk   a Desk page without "tab-keys-1228": Ctrl+Tab reaches the page as before (~10 s)
+  browser desk-real CASE   only when our real Desk page was rendered into this folder (desk-real.html, tcend_try.py
+                           render): the kiosk opens it in place of the stand-in, and on its Home tabs: a quick Ctrl+Tab
+                           switches to the other tab and back again with no popup left open ("quick"); Ctrl+Tab pressed
+                           in the Desk and let go in the Browser: the popup is gone 5 seconds later ("away"); with a
+                           Desk dialog open Ctrl+Tab does nothing ("dialog") (~60 s)
+  browser app-keys APP     the apps' own keys (29 December 2026, the texts wait for the owner's yes): Mail (C, R, A,
+                           Delete, /, Ctrl+Enter), Chat (Ctrl+K, Alt+Up, Alt+Down, Ctrl+Shift+U, Up, Ctrl+D, M) and Drive
+                           (Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V, Space), pressed with the keyboard in another site's frame
+                           in the Desk window: each reaches the page with its modifiers, no kiosk script takes it or
+                           stops its default (~40 s)
+  browser app-keys browser F5 and Ctrl+R in the Browser reload the page (in the Desk window they do nothing, by design:
+                           no-reload.js) (~20 s)
+  browser crash WINDOW HOW the keys after a crashed renderer (29 December 2026, from the Windows client: no key worked
+                           there until a click): a site's renderer in the Browser, or another site's frame in the
+                           Desk window, crashes while it has the keyboard; then Ctrl+` and one more key (the Browser:
+                           Alt+Home; the Desk: Alt+Space) with no click ("no-click"), and again after a click on the
+                           window ("click"): the Desk must hear them. A report: nothing is fixed by it (~60 s)
   browser key WINDOW KEY   in the Desk window and in the Browser: Ctrl+F shows the find bar and Esc closes it,
                            Ctrl+plus, Ctrl+0, Ctrl+minus zoom, Ctrl+P (the Browser: nothing; the Desk: the print
                            preview or a print job, as the policy says) (~100 s for all ten)
@@ -92,13 +114,85 @@ MARK_STRENGTH = 1                                   # picture B: starting streng
 MARK_OPACITY_1 = 0.07
 # Ctrl+F's find bar is Chromium's own, outside the page, and the screen reading never read its small grey "1/1"
 # (round 20261224-83990ca: FAIL while the shot showed the bar, the word and "1/1"). Read through the page instead: the
-# open bar holds the keyboard (the page loses its focus and gets none of the word's keys), and Esc gives the keyboard
-# back with the found word selected (Chromium keeps the active match as the selection; the round's find2 shots show it)
+# open bar holds the keyboard (the page gets none of the word's keys), and Esc gives the keyboard back with the found
+# word selected (Chromium keeps the active match as the selection; the round's find2 shots show it). The page is read
+# only before Ctrl+F and after Esc: a DevTools reading while the bar is open makes Chromium drop that selection (round
+# 20261224-39b87bb: "after Esc the page's selection is ''"; the same PC with no reading in between: the word selected).
 FIND_STATE = '({focus: document.hasFocus(), sel: String(getSelection() || "")})'
 FIND_CLEAR = 'getSelection().removeAllRanges(); document.hasFocus()'
 PRINT_PREVIEW = r'Destination|Save as PDF|Print preview|Pages per sheet'
 
 NEEDS_DESK = 'needs the Desk page'
+TAB_KEYS = 'tab-keys-1228'          # P369: the Desk's hello word for Ctrl+Tab -> tab-next / tab-previous
+TAB_KEYS_FILE = '/usr/share/thinclient/consent-extension/desk-link.js'   # the image has it when this file names it
+# The frames the Desk tab part lays into the Desk stand-in, by where the keyboard is: another site's page, a mail's text
+# (a sandboxed frame without scripts, its text editable) and a frame of the Desk's own address, sandboxed but same-origin.
+DESK_FRAMES = '''(() => {
+  document.querySelectorAll('.tcf').forEach((f) => f.remove());
+  const mk = (id, sandbox, attrs) => { const f = document.createElement('iframe'); f.className = 'tcf'; f.id = id;
+    if (sandbox !== null) f.setAttribute('sandbox', sandbox); Object.assign(f, attrs);
+    f.style.cssText = 'display:block;width:480px;height:120px;margin:6px 40px;border:1px solid #888'; document.body.append(f); };
+  const text = '<p contenteditable style="font:18px sans-serif;min-height:80px;margin:4px">mail text</p>';
+  mk('site', null, {src: %(site)s});
+  mk('mail', '', {srcdoc: text});
+  mk('own', 'allow-same-origin', {srcdoc: text});
+  return true; })()'''
+# The apps' own keys (29 December 2026; their texts in the Desk's Shortcuts box wait for the owner's yes): app, label,
+# QEMU steps, and what the page must see (KeyboardEvent.code, ctrl, alt, shift).
+APP_KEYS = (
+    ('mail', 'C', ['tap:c'], ('KeyC', False, False, False)),
+    ('mail', 'R', ['tap:r'], ('KeyR', False, False, False)),
+    ('mail', 'A', ['tap:a'], ('KeyA', False, False, False)),
+    ('mail', 'Delete', ['tap:delete'], ('Delete', False, False, False)),
+    ('mail', '/', ['tap:slash'], ('Slash', False, False, False)),
+    ('mail', 'Ctrl+Enter', ['down:ctrl', 'tap:ret', 'up:ctrl'], ('Enter', True, False, False)),
+    ('chat', 'Ctrl+K', ['down:ctrl', 'tap:k', 'up:ctrl'], ('KeyK', True, False, False)),
+    ('chat', 'Alt+Up', ['down:alt', 'tap:up', 'up:alt'], ('ArrowUp', False, True, False)),
+    ('chat', 'Alt+Down', ['down:alt', 'tap:down', 'up:alt'], ('ArrowDown', False, True, False)),
+    ('chat', 'Ctrl+Shift+U', ['down:ctrl', 'down:shift', 'tap:u', 'up:shift', 'up:ctrl'], ('KeyU', True, False, True)),
+    ('chat', 'Up', ['tap:up'], ('ArrowUp', False, False, False)),
+    ('chat', 'Ctrl+D', ['down:ctrl', 'tap:d', 'up:ctrl'], ('KeyD', True, False, False)),
+    ('chat', 'M', ['tap:m'], ('KeyM', False, False, False)),     # the microphone in a call, by Chat's source
+    ('drive', 'Ctrl+A', ['down:ctrl', 'tap:a', 'up:ctrl'], ('KeyA', True, False, False)),
+    ('drive', 'Ctrl+C', ['down:ctrl', 'tap:c', 'up:ctrl'], ('KeyC', True, False, False)),
+    ('drive', 'Ctrl+X', ['down:ctrl', 'tap:x', 'up:ctrl'], ('KeyX', True, False, False)),
+    ('drive', 'Ctrl+V', ['down:ctrl', 'tap:v', 'up:ctrl'], ('KeyV', True, False, False)),
+    ('drive', 'Space', ['tap:spc'], ('Space', False, False, False)),
+)
+RELOAD_KEYS = (('F5', ['tap:f5']), ('Ctrl+R', ['down:ctrl', 'tap:r', 'up:ctrl']))
+PENDING_YES = "counts after the owner's yes to the texts"
+# A text field laid into the Desk page: while somebody types, Mail's letters are text and Drive's Ctrl+C/X/V edit it.
+TYPE_FIELD = '''(() => { document.getElementById('tcin')?.remove(); const i = document.createElement('input');
+  i.id = 'tcin'; i.style.cssText = 'position:fixed;left:200px;top:420px;width:400px;font:20px sans-serif;z-index:9';
+  document.body.append(i); const r = i.getBoundingClientRect(); return {x: r.left + 40, y: r.top + r.height / 2}; })()'''
+FIELD_VALUE = "document.getElementById('tcin') ? document.getElementById('tcin').value : null"
+SELECT_ALL = "(() => { const i = document.getElementById('tcin'); i.focus(); i.select(); return i.value; })()"
+CURSOR_END = "(() => { const i = document.getElementById('tcin'); i.focus(); const n = i.value.length; i.setSelectionRange(n, n); return n; })()"
+
+
+def app_key_verdict(evs, want):
+    """'reached', 'stopped' (a script before the page called preventDefault) or 'missing', for the site's key events
+    of one press."""
+    code, ctrl, alt, shift = want
+    hits = [e for e in evs if e.get('kind') == 'key' and e.get('code') == code and bool(e.get('ctrl')) == ctrl and
+            bool(e.get('alt')) == alt and bool(e.get('shift')) == shift]
+    if not hits:
+        return 'missing'
+    return 'stopped' if any(e.get('dp') for e in hits) else 'reached'
+
+
+# Our real Desk page (desk-real.html beside this file, rendered by tcend_try.py render): pushed under another name, laid
+# in place (the stand-in then serves it as the Desk, tcbrowser_pc.py DESK_REAL) only during the desk-real part.
+DESK_REAL_HERE = os.path.join(HERE, 'desk-real.html')
+DESK_REAL_STATE = '''(() => { const v = document.getElementById('ph-homeview'), b = document.getElementById('ph-tabswitch');
+  return {tab: v ? v.dataset.tab || '' : null, popup: !!b && !b.hidden,
+          dialog: [...document.querySelectorAll('dialog[open]')].map((d) => d.id)}; })()'''
+# Why the Home tabs did not come: which of the page's parts exist (its script stops at the first error).
+DESK_REAL_PROBE = '''(() => ({deskTabs: typeof deskTabs, homeTabs: typeof homeTabs, root: document.documentElement.className,
+  homeview: !!document.getElementById('ph-homeview'), tab: (document.getElementById('ph-homeview') || {dataset: {}}).dataset.tab,
+  ready: document.readyState, url: location.href}))()'''
+FRAME_AT = '''(() => { const f = document.getElementById(%s); if (!f) return null; const r = f.getBoundingClientRect();
+  return {x: r.left + 60, y: r.top + 40}; })()'''
 
 
 # ---------------------------------------------------------------------------------------------------- plumbing
@@ -170,6 +264,8 @@ def bundle(cert_dir):
         tar.add(PC_HELPER, 'tcb.py')
         tar.add(os.path.join(cert_dir, 'cert.pem'), 'cert.pem')
         tar.add(os.path.join(cert_dir, 'key.pem'), 'key.pem')
+        if os.path.exists(DESK_REAL_HERE):
+            tar.add(DESK_REAL_HERE, 'desk-real-page.html')
     return base64.b64encode(buf.getvalue()).decode()
 
 
@@ -186,7 +282,29 @@ def stand_in_names(n):
     spec = importlib.util.spec_from_file_location('tcbrowser_pc', PC_HELPER)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    return mod, [mod.DESK_HOST] + [mod.site_host(i) for i in range(n)]
+    return mod, mod.stand_in_hosts(n)
+
+
+# The image as the running PC itself has it (the start menu reads the same file, tcshort.running), before any case
+# (reviewer, 29 December 2026): a record then says which image's own extension a run tried.
+IMAGE_IN_PC = ("echo TCV=$(cat /run/live/medium/version 2>/dev/null); "
+               "echo TCI=$(grep -o '\"version\": *\"[^\"]*\"' /run/live/medium/build-info.json 2>/dev/null)")
+
+
+def image_in_pc(text):
+    """The build ID from the medium's version file and the version build-info.json names ('' when absent)."""
+    v = re.search(r'^TCV=(\S*)\s*$', text, re.M)
+    i = re.search(r'^TCI=.*"version": *"([^"]*)"', text, re.M)
+    return {'version': v.group(1) if v else '', 'info': i.group(1) if i else ''}
+
+
+def harness_head():
+    try:
+        out = subprocess.run(['git', '-C', HERE, 'rev-parse', '--short=9', 'HEAD'], capture_output=True, text=True,
+                             timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return 'not a git checkout'
+    return out.stdout.strip() if out.returncode == 0 and out.stdout.strip() else 'not a git checkout'
 
 
 def push(p, text):
@@ -231,6 +349,11 @@ NAME_STATE = '''(() => {
 })()''' % {'old': json.dumps(OLD_LABEL)}
 
 
+# The site page's own link to its second page, where a person would click it (CSS pixels of the page).
+NEXT_LINK = '''(() => { const a = document.getElementById('next'); if (!a) return null;
+  const r = a.getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; })()'''
+
+
 def tabs(p):
     return js(p, WEB_PORT, STRIP, NAV_STATE) or []
 
@@ -239,13 +362,23 @@ def active_tab(state):
     return next((t for t in state if t.get('active')), None)
 
 
+def read_record(p, *since):
+    """The sites' record; raises when it cannot be read (review of 30 December 2026: an empty list or a mark of 0
+    from a failed reading made old events new, or a missing event no event at all). A part then ends as needs a
+    look."""
+    r = pcj(p, 'events', *since)
+    if 'error' in r or not isinstance(r.get('total'), int) or not isinstance(r.get('events', []), list):
+        raise RuntimeError(f"the sites' record could not be read: {r.get('error', '')} {r.get('text', '')}".strip())
+    return r
+
+
 def events_since(p, mark):
-    r = pcj(p, 'events', mark)
-    return r.get('events', []), r.get('total', mark)
+    r = read_record(p, mark)
+    return r.get('events', []), r['total']
 
 
 def ev_mark(p):
-    return pcj(p, 'events').get('total', 0)
+    return read_record(p)['total']
 
 
 def site_keys(evs):
@@ -264,20 +397,19 @@ def word_keys(evs, word):
             and not e.get('ctrl') and (e.get('key') or '').lower() in letters]
 
 
-def find_verdict(word, before, opened, closed, typed):
-    """Ctrl+F's find bar from the page's side (FIND_STATE before Ctrl+F, after the word, after Esc; typed: the word's
-    keys the page got meanwhile): (status, detail). Open: the page lost the keyboard and got none of the word; closed
-    after Esc: the page has the keyboard again with the word selected (the bar found it)."""
-    before, opened, closed = before or {}, opened or {}, closed or {}
+def find_verdict(word, before, closed, typed):
+    """Ctrl+F's find bar from the page's side (FIND_STATE before Ctrl+F and after Esc, never while the bar is open;
+    typed: the word's keys the page got meanwhile): (status, detail). Open: the page had the keyboard and got none of
+    the word; closed after Esc: the page has the keyboard again with the word selected (the bar found it)."""
+    before, closed = before or {}, closed or {}
     if before.get('focus') is not True:
         return LOOK, f'the page did not have the keyboard before Ctrl+F ({before}): the find bar cannot be read'
-    shown = opened.get('focus') is False and not typed
+    shown = not typed
     found = closed.get('sel') == word
     gone = closed.get('focus') is True
     why = []
     if not shown:
-        why.append('find bar not open after Ctrl+F and the word: ' +
-                   (f"the page got the keys {''.join(typed)}" if typed else 'the page kept the keyboard'))
+        why.append(f"find bar not open after Ctrl+F and the word: the page got the keys {''.join(typed)}")
     if not found:
         why.append(f"the word was not found (after Esc the page's selection is {closed.get('sel')!r})")
     if not gone:
@@ -321,8 +453,8 @@ class Browser:
         return wait_js(self.p, WEB_PORT, host, 'document.readyState', lambda v: v == 'complete', deadline)
 
     def no_key_note(self, keys):
-        if self.recording is False:
-            return LOOK, "the sites' recording did not work (a typed key never arrived): 'no key' cannot count"
+        if self.recording is not True:       # False: disproved; None: never proved (a failed reading)
+            return LOOK, "the sites' recording was not proved (a typed key never arrived): 'no key' cannot count"
         return (PASS, 'the site got no key') if not keys else \
             (FAIL, 'the site got ' + ', '.join(sorted({k.get('key') or k.get('code') or '?' for k in keys})))
 
@@ -350,10 +482,14 @@ class Browser:
         self.show(sid)
         self.wait_site(sid)
         time.sleep(1.5)
-        m = ev_mark(self.p)
-        self.p.key_events(['tap:k'])
-        time.sleep(1.5)
-        evs, _ = events_since(self.p, m)
+        try:
+            m = ev_mark(self.p)
+            self.p.key_events(['tap:k'])
+            time.sleep(1.5)
+            evs, _ = events_since(self.p, m)
+        except RuntimeError:
+            self.recording = None                   # never proved: every "no key" stays void
+            return None
         self.recording = any(e.get('key') == 'k' for e in site_keys(evs))
         return self.recording
 
@@ -393,7 +529,13 @@ class Browser:
             if nav['Reload']['off']:
                 why.append('Reload greyed out')
         if not missing:
-            js(p, WEB_PORT, self.site_page(b), "location.href = '/p2'; 1")
+            # The second page as a person reaches it: a click on the page's link. Chromium's history skips a page that
+            # a script left without the person's click or key (its back-button intervention), so a location.href from
+            # DevTools left nothing behind for Back (round 20261224-39b87bb: "Back did not go back (page /p2)").
+            link = js(p, WEB_PORT, self.site_page(b), NEXT_LINK) or {}
+            if not link:
+                raise RuntimeError("the site page has no link to its second page")
+            pcj(p, 'click', WEB_PORT, self.site_page(b), link['x'], link['y'])
             time.sleep(3)
             n2 = (active_tab(tabs(p)) or {}).get('nav') or {}
             if not (n2.get('Back') and not n2['Back']['off'] and n2.get('Forward') and n2['Forward']['off']):
@@ -690,7 +832,7 @@ class Browser:
                 why2.append("the popup's window stayed open")
             if not f2.get('web_visible'):
                 why2.append('the Browser left the screen')
-            self.result('over click-outside', FAIL if why2 else (LOOK if self.recording is False else PASS),
+            self.result('over click-outside', FAIL if why2 else (LOOK if self.recording is not True else PASS),
                         '; '.join(why2) or 'a click on the website closed the popup and reached no site; the Browser '
                         'stayed')
         # the Desk ends it: closes its window, then on: false; the website has the keyboard again
@@ -741,6 +883,460 @@ class Browser:
                     '; '.join(why + [f"after Ctrl+` the Desk heard: {', '.join(first) or 'nothing'}",
                                      f"after Ctrl+Tab: {', '.join(second) or 'nothing'}",
                                      f'the Desk finishing its switch on it: {NEEDS_DESK}']))
+
+    # ------------------------------------------------------------ 5b the Desk's tabs: Ctrl+Tab to the Desk (P369)
+    def desk_hello(self, port, page, can):
+        js(self.p, port, page, f"window.postMessage({{source: 'desk', type: 'hello', can: {json.dumps(can)}}}, "
+                               "location.origin); true")
+        time.sleep(1.0)
+
+    def desk_tabs(self):
+        """P369 (agreed with the Desk side for this build, 28 December 2026): with the Desk's hello naming
+        tab-keys-1228, Ctrl+Tab and Ctrl+Shift+Tab never reach a page of the Desk's tab, whatever frame has the keyboard,
+        and the Desk hears tab-next / tab-previous once per press; a Desk without the word leaves the key to the page."""
+        p = self.p
+        if 'yes' not in p.sh(f'grep -q {TAB_KEYS} {TAB_KEYS_FILE} && echo yes', 20):
+            self.result('desk-tabs', LOOK, f'this image has no {TAB_KEYS} (its consent extension is from before P369)')
+            return
+        port, page = self.front('desk')
+        site = f'https://{self.h.DESK_APP_HOST}/p1'      # an app's host: the kiosk blocks the Web window's sites
+        js(p, port, page, DESK_FRAMES % {'site': json.dumps(site)})
+        wait_js(p, port, page,
+                "document.getElementById('site') && document.getElementById('site').contentWindow ? true : false",
+                lambda v: v is True, 20)
+        time.sleep(3)                                   # the frames' pages and their content scripts
+        can = list(self.h.DESK_CAN)
+        self.desk_hello(port, page, can + [TAB_KEYS])
+        presses = (('quick', ['down:ctrl', 'tap:tab', 'up:ctrl'], ['tab-next', 'ctrl-up']),
+                   ('held', ['down:ctrl', 'down:tab', 'sleep:1.6', 'up:tab', 'sleep:0.3', 'up:ctrl'],
+                    ['tab-next', 'ctrl-up']),
+                   ('shift', ['down:ctrl', 'down:shift', 'tap:tab', 'up:shift', 'up:ctrl'], ['tab-previous', 'ctrl-up']),
+                   ('words', ['down:ctrl', 'tap:tab', 'sleep:0.4', 'tap:right', 'up:ctrl'],
+                    ['tab-next', 'right', 'ctrl-up']))
+        try:
+            for where in ('desk', 'site', 'mail', 'own'):
+                self.desk_tabs_in(port, page, where, presses)
+            self.desk_hello(port, page, can)            # a Desk page from before
+            self.desk_tabs_old(port, page)
+            self.desk_blocked_site(port, page)
+        finally:
+            js(p, port, page, "document.querySelectorAll('.tcf').forEach((f) => f.remove()); true")
+            self.desk_hello(port, page, can)
+
+    def desk_blocked_site(self, port, page):
+        """Review of 30 December 2026: a Web window site laid into a Desk frame stays blocked by the kiosk's policy:
+        its page records no click and no key."""
+        p = self.p
+        host = self.site_page(self.sites[0]['id'])
+        js(p, port, page, DESK_FRAMES % {'site': json.dumps(f'https://{host}/p1')})
+        time.sleep(3)
+        try:
+            m = ev_mark(p)
+            at = js(p, port, page, FRAME_AT % json.dumps('site'))
+            if not at:
+                why = "no frame 'site' in the Desk stand-in"
+            else:
+                r = pcj(p, 'click', port, page, at['x'], at['y'])
+                time.sleep(0.3)
+                active = js(p, port, page, "document.activeElement ? document.activeElement.id : ''")
+                why = (f'the click into the frame got no answer ({r})' if 'clicked' not in r else
+                       f"the keyboard is not in the frame (the Desk page's active element: {active!r})"
+                       if active != 'site' else '')
+            if not why:
+                p.key_events(['tap:x', 'sleep:1.5'])
+                evs, _ = events_since(p, m)
+        except RuntimeError as exc:
+            why = tclib.one_line(str(exc))[:200]
+        if why:
+            self.result('desk-tabs blocked-site', LOOK, f'harness: {why}')
+        elif self.recording is not True:
+            self.result('desk-tabs blocked-site', LOOK, "the sites' recording was not proved: void")
+        else:
+            got = [e.get('kind') for e in evs if e.get('host') == host]
+            self.result('desk-tabs blocked-site', FAIL if got else PASS,
+                        f'a Web window site ({host}) in a Desk frame recorded {got or "nothing"} after a click and a '
+                        "key (the kiosk's policy blocks it)")
+        site = f'https://{self.h.DESK_APP_HOST}/p1'
+        js(p, port, page, DESK_FRAMES % {'site': json.dumps(site)})
+
+    def desk_place(self, port, page, where):
+        """A click into the place; '' once it is proved to have the keyboard, else why not (review of 30 December 2026:
+        a block page has a contentWindow too, and a click is not proof). The app's frame ('site') must record the
+        click itself, from its own host; a frame without scripts ('mail', 'own') must be the Desk page's active
+        element."""
+        p = self.p
+        if where == 'desk':
+            pcj(p, 'click', port, page, 600, 30)        # the Desk page's own text, above the frames
+            return ''
+        at = js(p, port, page, FRAME_AT % json.dumps(where))
+        if not at:
+            return f'no frame {where!r} in the Desk stand-in'
+        m = ev_mark(p)
+        pcj(p, 'click', port, page, at['x'], at['y'])
+        if where == 'site':
+            host = self.h.DESK_APP_HOST
+            for _ in range(6):                          # the frame's beacon comes a moment later
+                time.sleep(0.5)
+                evs, _ = events_since(p, m)
+                if any(e.get('kind') == 'click' and e.get('host') == host for e in evs):
+                    return ''
+            return f'the frame on {host} recorded no click of its own (not loaded, or the click went elsewhere)'
+        time.sleep(0.3)
+        active = js(p, port, page, "document.activeElement ? document.activeElement.id : ''")
+        if active != where:
+            return f"the keyboard is not in the frame {where!r} (the Desk page's active element: {active!r})"
+        return ''
+
+    def desk_tabs_in(self, port, page, where, presses):
+        p, why, heard = self.p, [], []
+        not_there = self.desk_place(port, page, where)
+        if not_there:
+            self.result(f'desk-tabs {where}', LOOK, f'harness: {not_there}')
+            return
+        time.sleep(1.0)
+        for name, keys, want in presses:
+            m = ev_mark(p)
+            p.key_events(keys + ['sleep:1.2'])
+            evs, _ = events_since(p, m)
+            got = self.desk_words(evs)
+            seen = [e for e in evs if e.get('key') == 'Tab' and (e.get('kind') == 'key' or
+                                                                (e.get('kind') == 'desk' and e.get('type') == 'keydown'))]
+            heard.append(f"{name}: {', '.join(got) or 'nothing'}")
+            if got != want:
+                why.append(f'{name}: the Desk heard {got}, wanted {want}')
+            if seen:
+                why.append(f'{name}: a page got Tab ({len(seen)}x)')
+        p.shot(f'desk-tabs-{where}')
+        sees = 'the site frame and the Desk page record keys' if where in ('desk', 'site') else \
+            'this frame runs no script of its own, so its page cannot be asked'
+        self.result(f'desk-tabs {where}', FAIL if why else PASS,
+                    '; '.join(why + heard) + f' ({sees}; shots/{self.case}-desk-tabs-{where}.png)')
+
+    def desk_tabs_old(self, port, page):
+        p, why = self.p, []
+        not_there = self.desk_place(port, page, 'site')
+        if not_there:
+            self.result('desk-tabs old-desk', LOOK, f'harness: {not_there}')
+            return
+        time.sleep(1.0)
+        m = ev_mark(p)
+        p.key_events(['down:ctrl', 'tap:tab', 'up:ctrl', 'sleep:1.2'])
+        evs, _ = events_since(p, m)
+        got = self.desk_words(evs)
+        seen = [e for e in site_keys(evs) if e.get('key') == 'Tab' and e.get('ctrl')]
+        if any(w.startswith('tab-') for w in got):
+            why.append(f'the Desk heard {got}')
+        if not seen:
+            why.append('the site frame did not get Ctrl+Tab' + ('' if self.recording else
+                                                                 " (the sites' recording was not proved)"))
+        self.result('desk-tabs old-desk', FAIL if why else PASS,
+                    '; '.join(why) or f"a Desk without {TAB_KEYS}: the site frame got Ctrl+Tab, the Desk heard "
+                                      f"{', '.join(got) or 'nothing'}")
+
+    # ------------------------------------------------------------ 5c the Desk's tabs on our real Desk page (P369)
+    def desk_real(self):
+        """Review of 28 December 2026: the tab keys on our real Desk page (its Home tabs: Home, Approvals, Tasks)."""
+        p = self.p
+        if 'yes' not in p.sh(f'test -f {IN_PC}/desk-real-page.html && echo yes', 20):
+            self.result('desk-real', LOOK, 'no real Desk page was rendered for this run (tcend_try.py render): skipped')
+            return
+        p.sh(f'cp {IN_PC}/desk-real-page.html {IN_PC}/desk-real.html', 20)
+        host = self.h.DESK_HOST
+        try:
+            ctl(p, 'desk')
+            loaded = pcj(p, 'load', KIOSK_PORT, host, f'https://{host}/?thinclient=1', 10, timeout=60)
+            state = wait_js(p, KIOSK_PORT, host, DESK_REAL_STATE, lambda v: bool(v) and v.get('tab') == 'home', 60)
+            if not state or state.get('tab') != 'home':
+                p.shot('desk-real')
+                try:
+                    probe = js(p, KIOSK_PORT, host, DESK_REAL_PROBE)
+                except RuntimeError as exc:
+                    probe = tclib.one_line(str(exc))[:160]
+                self.result('desk-real', LOOK, f'harness: the real Desk page did not show its Home tabs in 60 s '
+                                               f'({state}; {WAIT_ERROR.get(host, "")}; page: {probe}; its errors while '
+                                               f'loading: {loaded.get("errors", loaded)}; shots/{self.case}-desk-real.png)')
+                return
+            errs = loaded.get('errors', loaded)
+            self.result('desk-real errors', LOOK if errs else PASS,
+                        f'its script and console errors while loading: {errs}' if errs else
+                        'no script or console error while it loaded')
+            time.sleep(3)                               # its hello and our answer
+            pcj(p, 'click', KIOSK_PORT, host, 640, 400)  # the Home page, the keyboard in the Desk
+            time.sleep(1.0)
+            for name, fn in (('quick', self.desk_real_quick), ('away', self.desk_real_away),
+                             ('dialog', self.desk_real_dialog)):
+                try:
+                    fn(host)
+                except Exception as exc:   # noqa: BLE001
+                    self.result(f'desk-real {name}', LOOK, f'harness error: {tclib.one_line(str(exc))[:240]}')
+        finally:
+            p.sh(f'rm -f {IN_PC}/desk-real.html', 20)
+            try:
+                ctl(p, 'desk')
+                js(p, KIOSK_PORT, host, "location.replace('/'); true")
+            except Exception:   # noqa: BLE001
+                pass
+
+    def real_state(self, host):
+        return js(self.p, KIOSK_PORT, host, DESK_REAL_STATE)
+
+    def desk_real_quick(self, host):
+        p, seen, why = self.p, [], []
+        start = self.real_state(host)
+        for _ in range(3):
+            p.key_events(['down:ctrl', 'tap:tab', 'up:ctrl', 'sleep:1.0'])
+            seen.append(self.real_state(host))
+        tabs = [start['tab']] + [s['tab'] for s in seen]
+        if tabs[1] == tabs[0]:
+            why.append('the first quick press did not switch the tab')
+        if tabs[2] != tabs[0] or tabs[3] != tabs[1]:
+            why.append('quick presses did not swap the last two tabs')
+        if any(s['popup'] for s in seen):
+            why.append('the popup was still open after the release')
+        p.shot('desk-real-quick')
+        self.result('desk-real quick', FAIL if why else PASS,
+                    '; '.join(why + [f"Home tabs: {' -> '.join(tabs)}",
+                                     f"popup after each release: {[s['popup'] for s in seen]}"]))
+
+    def desk_real_away(self, host):
+        p, why = self.p, []
+        before = self.real_state(host)
+        p.key_events(['down:ctrl', 'tap:tab', 'sleep:0.8'])
+        held = self.real_state(host)
+        a = self.sites[0]['id']
+        self.show(a)                                    # the Browser in front, Ctrl still held
+        t0 = time.time()
+        time.sleep(0.5)
+        p.key_events(['up:ctrl'])
+        p.shot('desk-real-away')
+        gone = wait_js(p, KIOSK_PORT, host, DESK_REAL_STATE, lambda v: bool(v) and not v.get('popup'), 12)
+        took = time.time() - t0
+        if not held['popup']:
+            why.append('the popup was not open while Ctrl was held in the Desk')
+        if not gone or gone.get('popup'):
+            why.append('the popup was still open 12 s after the Browser came in front')
+        elif took > 8 * p.factor:
+            why.append(f'the popup closed only after {took:.0f} s')
+        self.result('desk-real away', FAIL if why else PASS,
+                    '; '.join(why + [f'popup held: {held["popup"]}', f'closed about {took:.0f} s after the Browser came '
+                                     f'in front', f"Home tab {before['tab']} -> {(gone or {}).get('tab')}",
+                                     f'shots/{self.case}-desk-real-away.png']))
+        ctl(p, 'desk')
+        time.sleep(1.5)
+        pcj(p, 'click', KIOSK_PORT, host, 640, 400)
+        time.sleep(1.0)
+
+    def desk_real_dialog(self, host):
+        p, why = self.p, []
+        opened = js(p, KIOSK_PORT, host, "(() => { const d = document.getElementById('ph-about'); "
+                                         "if (!d || !d.showModal) return false; d.showModal(); return true; })()")
+        if not opened:
+            self.result('desk-real dialog', LOOK, 'harness: no About dialog in this Desk page')
+            return
+        time.sleep(0.8)
+        before = self.real_state(host)
+        p.key_events(['down:ctrl', 'tap:tab', 'up:ctrl', 'sleep:0.8', 'down:ctrl', 'tap:tab', 'sleep:0.8'])
+        held = self.real_state(host)
+        p.key_events(['up:ctrl', 'sleep:1.0'])
+        after = self.real_state(host)
+        p.shot('desk-real-dialog')
+        if after['tab'] != before['tab']:
+            why.append(f"the tab changed ({before['tab']} -> {after['tab']})")
+        if held['popup'] or after['popup']:
+            why.append('a popup opened')
+        if 'ph-about' not in after['dialog']:
+            why.append('the dialog closed')
+        js(p, KIOSK_PORT, host, "(() => { const d = document.getElementById('ph-about'); if (d && d.open) d.close(); "
+                                "return true; })()")
+        self.result('desk-real dialog', FAIL if why else PASS,
+                    '; '.join(why + [f"Home tab {before['tab']} -> {after['tab']}, popup {held['popup']}/"
+                                     f"{after['popup']}, dialogs open {after['dialog']}",
+                                     f'shots/{self.case}-desk-real-dialog.png']))
+
+    # ------------------------------------------------------------ 5d the apps' own keys (29 December 2026)
+    def app_keys(self):
+        p = self.p
+        port, page = self.front('desk')
+        site = f'https://{self.h.DESK_APP_HOST}/p1'      # an app's host: the kiosk blocks the Web window's sites
+        js(p, port, page, DESK_FRAMES % {'site': json.dumps(site)})
+        wait_js(p, port, page,
+                "document.getElementById('site') && document.getElementById('site').contentWindow ? true : false",
+                lambda v: v is True, 20)
+        time.sleep(3)
+        try:
+            for app in ('mail', 'chat', 'drive'):
+                not_there = self.desk_place(port, page, 'site')
+                if not_there:
+                    self.result(f'app-keys {app}', LOOK, f'harness: {not_there}')
+                    continue
+                time.sleep(0.8)
+                got, why = [], []
+                for a, label, steps, want in APP_KEYS:
+                    if a != app:
+                        continue
+                    m = ev_mark(p)
+                    p.key_events(steps + ['sleep:0.6'])
+                    evs, _ = events_since(p, m)
+                    v = app_key_verdict(evs, want)
+                    got.append(f'{label}: {v}')
+                    if v != 'reached':
+                        why.append(f'{label} {v}')
+                p.key_events(['tap:esc', 'sleep:0.3'])
+                if self.recording is not True:
+                    self.result(f'app-keys {app}', LOOK, "the sites' recording was not proved: void; " + ', '.join(got))
+                    continue
+                self.result(f'app-keys {app}', FAIL if why else PASS,
+                            '; '.join(why + [', '.join(got), 'in another site\'s frame in the Desk window',
+                                             PENDING_YES]))
+        finally:
+            js(p, port, page, "document.querySelectorAll('.tcf').forEach((f) => f.remove()); true")
+        self.typing_keys()
+        self.reload_keys()
+
+    def typing_keys(self):
+        """29 December 2026: while a field has the cursor, Mail's letters type into it and Drive's Ctrl+C/X/V copy,
+        cut and paste its selected text: the kiosk takes none of them."""
+        p, steps_seen, why = self.p, [], []
+        port, page = self.front('desk')
+        try:
+            at = js(p, port, page, TYPE_FIELD)
+            pcj(p, 'click', port, page, at['x'], at['y'])
+            time.sleep(0.6)
+            p.key_events(['tap:c', 'tap:r', 'tap:a', 'tap:slash', 'tap:delete', 'sleep:0.5'])
+            typed = js(p, port, page, FIELD_VALUE)
+            steps_seen.append(f'C R A / Delete typed: {typed!r}')
+            if typed != 'cra/':
+                why.append(f"the letters did not go into the field ({typed!r}, wanted 'cra/')")
+            js(p, port, page, SELECT_ALL)
+            p.key_events(['down:ctrl', 'tap:c', 'up:ctrl', 'sleep:0.4'])
+            js(p, port, page, CURSOR_END)
+            p.key_events(['down:ctrl', 'tap:v', 'up:ctrl', 'sleep:0.5'])
+            copied = js(p, port, page, FIELD_VALUE)
+            steps_seen.append(f'selected, Ctrl+C, Ctrl+V at the end: {copied!r}')
+            if copied != 'cra/cra/':
+                why.append(f"Ctrl+C then Ctrl+V did not copy the selected text ({copied!r}, wanted 'cra/cra/')")
+            js(p, port, page, SELECT_ALL)
+            p.key_events(['down:ctrl', 'tap:x', 'up:ctrl', 'sleep:0.5'])
+            cut = js(p, port, page, FIELD_VALUE)
+            p.key_events(['down:ctrl', 'tap:v', 'up:ctrl', 'sleep:0.5'])
+            back = js(p, port, page, FIELD_VALUE)
+            steps_seen.append(f'selected, Ctrl+X: {cut!r}, Ctrl+V: {back!r}')
+            if cut != '' or back != copied:
+                why.append(f'Ctrl+X then Ctrl+V did not cut and paste ({cut!r}, {back!r})')
+            p.shot('app-keys-typing')
+        finally:
+            js(p, port, page, "document.getElementById('tcin')?.remove(); true")
+        self.result('app-keys typing', FAIL if why else PASS,
+                    '; '.join(why + steps_seen + ['a field in the Desk window', PENDING_YES,
+                                                 f'shots/{self.case}-app-keys-typing.png']))
+
+    def reload_keys(self):
+        p, got, why = self.p, [], []
+        port, page = self.front('browser')
+        for label, steps in RELOAD_KEYS:
+            js(p, port, page, 'window.__tcmark = 1; true')
+            pcj(p, 'click', port, page, 900, 500)       # the page's empty part, away from its link
+            time.sleep(0.5)
+            p.key_events(steps + ['sleep:2.0'])
+            st = wait_js(p, port, page, "document.readyState + ' ' + (window.__tcmark === 1 ? 'kept' : 'reloaded')",
+                         lambda v: v == 'complete reloaded', 10)
+            ok = st == 'complete reloaded'
+            got.append(f"{label}: {'reloaded' if ok else 'not reloaded (' + str(st) + ')'}")
+            if not ok:
+                why.append(f'{label} did not reload the page')
+        self.result('app-keys browser', FAIL if why else PASS, '; '.join(why + got + [PENDING_YES]))
+
+    # ------------------------------------------------------------ 5e the keys after a crashed renderer (29 December 2026)
+    def crash_keys(self):
+        """From the Windows client: after a site's or the editor's process crashed, no key worked until a click. Here:
+        the renderer that has the keyboard crashes (DevTools Page.crash), then the Desk's keys with no click, then
+        with a click first. The Desk's hearing them is what counts (its words, or its own page's keydown)."""
+        p = self.p
+        # the Browser: a site of its own, so the other parts keep theirs
+        sid = self.sites[2]['id']
+        self.show(sid)
+        self.wait_site(sid)
+        host = self.site_page(sid)
+        pcj(p, 'click', WEB_PORT, host, 900, 500)
+        time.sleep(0.8)
+        r = pcj(p, 'crash', WEB_PORT, host)
+        time.sleep(1.5)
+        p.shot('crash-browser')
+        for how in ('no-click', 'click'):
+            if how == 'click':
+                p.click_at(0.5, 0.6)                    # the crashed page's place in the Browser
+                time.sleep(0.8)
+            self.crash_try('browser', how, r, ['down:alt', 'tap:home', 'up:alt'], 'Alt+Home', 'home')
+            self.show(sid)                              # the Browser in front again for the next try
+            time.sleep(1.5)
+        # the Desk window: another site's frame with the keyboard
+        port, page = self.front('desk')
+        site = f'https://{self.h.DESK_APP_HOST}/p1'      # another site's frame: a renderer of its own
+        js(p, port, page, DESK_FRAMES % {'site': json.dumps(site)})
+        wait_js(p, port, page,
+                "document.getElementById('site') && document.getElementById('site').contentWindow ? true : false",
+                lambda v: v is True, 20)
+        time.sleep(3)
+        try:
+            not_there = self.desk_place(port, page, 'site')
+            if not_there:
+                for how in ('no-click', 'click'):
+                    self.result(f'crash desk {how}', LOOK, f'harness: {not_there}')
+                return
+            time.sleep(0.8)
+            r = pcj(p, 'crash', KIOSK_PORT, site)
+            time.sleep(1.5)
+            p.shot('crash-desk')
+            for how in ('no-click', 'click'):
+                if how == 'click':
+                    self.desk_place(port, page, 'site')  # a click on the crashed frame's place
+                    time.sleep(0.8)
+                self.crash_try('desk', how, r, ['down:alt', 'tap:spc', 'up:alt'], 'Alt+Space', 'commands')
+                ctl(p, 'desk')
+                time.sleep(1.0)
+        finally:
+            js(p, port, page, "document.querySelectorAll('.tcf').forEach((f) => f.remove()); true")
+
+    def crash_try(self, window, how, crashed, other_keys, other_label, other_word):
+        p, why = self.p, []
+        m = ev_mark(p)
+        p.key_events(['down:ctrl', 'tap:grave_accent', 'sleep:0.8', 'up:ctrl', 'sleep:1.2'])
+        evs, m2 = events_since(p, m)
+        words = self.desk_words(evs)
+        downs = [e.get('key') for e in self.desk_types(evs, 'keydown')]
+        heard_bq = 'app-next' in words or 'ctrl-up' in words or '`' in downs
+        # the same window and keyboard again (Ctrl+` may have switched): no click, or the click again
+        if window == 'browser':
+            self.show(self.sites[2]['id'])
+            time.sleep(1.0)
+            if how == 'click':
+                p.click_at(0.5, 0.6)
+        else:
+            ctl(p, 'desk')
+            time.sleep(1.0)
+            if how == 'click':
+                self.desk_place(*self.front('desk'), 'site')
+        time.sleep(0.6)
+        m3 = ev_mark(p)
+        p.key_events(other_keys + ['sleep:1.2'])
+        evs2, _ = events_since(p, m3)
+        words2 = self.desk_words(evs2)
+        downs2 = [e.get('key') for e in self.desk_types(evs2, 'keydown')]
+        heard_other = other_word in words2 or (window == 'desk' and ' ' in downs2)
+        p.key_events(['tap:esc', 'sleep:0.3'])
+        if 'crashed' not in crashed:
+            self.result(f'crash {window} {how}', LOOK, f'harness: the renderer was not crashed ({crashed})')
+            return
+        if not heard_bq:
+            why.append('Ctrl+` was not heard')
+        if not heard_other:
+            why.append(f'{other_label} was not heard')
+        self.result(f'crash {window} {how}', FAIL if why else PASS,
+                    '; '.join(why + [f"crashed: {crashed.get('type')} {crashed.get('crashed')}",
+                                     f"after Ctrl+` the Desk heard {words or 'no word'} (its page's keydowns: {downs})",
+                                     f"after {other_label}: {words2 or 'no word'} (keydowns: {downs2})",
+                                     'a report from the Windows client\'s finding: nothing is fixed by it',
+                                     f'shots/{self.case}-crash-{window}.png']))
 
     # ------------------------------------------------------------ 6 the name over the Browser
     def mark(self):
@@ -803,14 +1399,13 @@ class Browser:
         time.sleep(1)
         p.type(word, enter=False)
         time.sleep(1)
-        opened = js(p, port, page, FIND_STATE)
-        p.shot(f'{lab}-find1')
+        p.shot(f'{lab}-find1')               # no reading of the page here (see FIND_STATE)
         evs, _ = events_since(p, m)
         p.key_events(['tap:esc'])
         time.sleep(1)
         closed = js(p, port, page, FIND_STATE)
         p.shot(f'{lab}-find2')
-        status, detail = find_verdict(word, before, opened, closed, word_keys(evs, word))
+        status, detail = find_verdict(word, before, closed, word_keys(evs, word))
         self.result(f'key {window} ctrl+f', status, detail + f' (shots/{self.case}-{lab}-find1.png, -find2.png)')
         # zoom: the page's devicePixelRatio
         dpr = 'window.devicePixelRatio'
@@ -871,6 +1466,13 @@ def browser(run, case, shell_line, kiosk_line):
             return
         make_cert(tmp, names)
         push(p, bundle(tmp))
+        seen = image_in_pc(p.sh(IMAGE_IN_PC, 30))
+        run.result(f'{case} image', PASS if seen['version'] else FAIL,
+                   f"the PC runs {seen['version'] or 'an image it cannot name'} (read in the PC: /run/live/medium/"
+                   f"version; build-info.json: {seen['info'] or 'not on the medium'}); harness {harness_head()}; the "
+                   "cases try this image's own extension unless a 'gate' line says the branch's was laid on")
+        if not seen['version']:
+            return
         b = Browser(run, case, p, helper)
         try:
             first = b.setup()
@@ -887,7 +1489,9 @@ def browser(run, case, shell_line, kiosk_line):
         for name, fn in (('name', b.name), ('buttons', b.buttons), ('ctrl-tab', b.ctrl_tab),
                          ('ctrl-backquote', b.ctrl_backquote), ('alt-space', b.alt_space), ('alt-home', b.alt_home), ('alt-backquote', b.alt_backquote),
                          ('over', b.over),
-                         ('ctrl-up', b.ctrl_up), ('mark', b.mark), ('keys', b.keys), ('narrow', b.narrow)):
+                         ('ctrl-up', b.ctrl_up), ('desk-tabs', b.desk_tabs),
+                         ('desk-real', b.desk_real), ('app-keys', b.app_keys), ('mark', b.mark), ('keys', b.keys),
+                         ('narrow', b.narrow), ('crash', b.crash_keys)):
             b.part(name, fn)
     finally:
         p.off()
