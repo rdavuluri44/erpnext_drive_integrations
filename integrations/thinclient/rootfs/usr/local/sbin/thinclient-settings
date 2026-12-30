@@ -199,6 +199,9 @@ def load(data, signature):
     tcenrol.fill_settings(s, tcenrol.runtime_info(ROOT))
     if ignored:
         log(f"serial {s['serial']}: left out settings this version does not know: " + ', '.join(sorted(ignored)))
+    # P198 (review of eb20f82a6): the render refuses this; a PC never does, it says so and applies the file
+    for problem in tcsettings.signin_allowed_errors(s):
+        log(f"serial {s['serial']}: {problem}; applied anyway (the last copy's sign-out there may be refused)")
     return s
 
 

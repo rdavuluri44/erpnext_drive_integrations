@@ -546,7 +546,7 @@ def check_profile(profile):
     if st['spare_keyring_b64'] and not st['keyring_b64']:
         errors.append('settings.spare_keyring_b64 needs settings.keyring_b64 (the spare is kept beside the key in use)')
     try:   # the operational part goes through the same checks as on the thin client
-        tcsettings.check(operational(s))
+        errors += tcsettings.signin_allowed_errors(tcsettings.check(operational(s)))   # P198: the render only
     except tcsettings.SettingsError as exc:
         errors += [line.strip() for line in str(exc).splitlines()[1:]]
 
@@ -785,6 +785,9 @@ def rootfs_files(s):
 def settings_file(s, serial):
     """The operational settings as the signed file carries them (for sign_settings.py)."""
     out = tcsettings.check(operational(s))
+    bad = tcsettings.signin_allowed_errors(out)     # P198: never signed with it (a PC only logs it)
+    if bad:
+        raise ProfileError('the thin-client settings have problems:\n  ' + '\n  '.join(bad))
     out['serial'] = serial
     return leave_out_defaults(tcsettings.check(out))
 
@@ -826,6 +829,10 @@ def leave_out_defaults(out):
     # (and before P222, which refuse names they do not know) still take the file.
     if out.get('settings_safety_minutes') == tcsettings.DEFAULTS['settings_safety_minutes']:
         del out['settings_safety_minutes']
+    # P198 (29 December 2026): the last copy's hours only when not the default, so images built before it still take
+    # the file.
+    if out.get('offline_hours') == tcsettings.DEFAULTS['offline_hours']:
+        del out['offline_hours']
     # The Web app (P219, 10 December 2026): only the keys that are not at their defaults, and no group at all while
     # every key holds its default (no sites: the Web app is off), so images built before it still take the file.
     if 'web' in out:

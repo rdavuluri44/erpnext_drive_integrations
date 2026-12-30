@@ -4,6 +4,52 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Thin clients: the last copy without a connection, as in the Windows client (P198; owner, 29 December 2026)
+
+- **Decided** (owner, 29 December 2026: "whatever is done at one place, also changes in the other. make it this way
+  always"): the Windows client's last copy (the entry "The Windows client's first version" and "A sealed offline copy on
+  the PC (24 December 2026). Now memory only", on its branch) on the thin client too, with the same three agreed texts,
+  the same limits (the person's own decisions and tasks, no pay or amounts, at most 50 of each, at most 12 hours,
+  `offline_hours` 0 to 12) and the same clearing; also cleared, after the review of 29 December 2026, when the Desk's
+  page names another person or nobody, when Get help begins, and with the browser at every start (a lock another person
+  met ends only by a restart). Counted on CLOCK_BOOTTIME, sleep included, which nobody can set.
+- **Why:** the same behaviour in both clients; a copy that nobody can read once the person has gone.
+- **How:** the Desk's page hands the lines to the consent extension (`can` "offline-1229"), which keeps them in its
+  worker and in `chrome.storage.session` (memory only), never in a file; a cover over the Desk 5 seconds after its
+  address stopped answering; our own page for a Desk tab whose load failed.
+- **After the review of 29 December 2026:** a failed sign-out or sign-in page clears the copy and goes back to that
+  address, never to the Desk (the same person must not be signed back in); no cover over Get help's question or view;
+  the cover only in a tab that shows the Desk, asked for again every 3 s, so it never stays for good; the Desk's page
+  tests its own address too (Local Network Access); a clearing while the clock is asked is not undone. After the review
+  of f0c7f28e4: a parked tab's address outlives a worker restart (a tab it cannot place goes to the sign-out, never to
+  the Desk); only the sign-out, the sign-in page and the sign-in service are tried again, any other address goes to the
+  Desk; Get help's question and strip show on our page too. After the review of a6062137f: the sign-in gate's `sign_out`
+  and any `end-session` count as steps of the sign-out; without `signin_hosts` any address outside the Desk goes back to
+  itself.
+- **A first load without a network** (review of the live run, 29 December 2026): a first load of the Desk that fails with no
+  answer goes back to the kiosk's start page, with its own text and its own retry. Before, Chromium's own error page stayed.
+  After the review of 2a14da9e8: also the sign-in service from the Desk's own tab; 2 s later; only the Desk's start address
+  or `/login` is handed over; the start page opens only the Desk's origin or this computer's pages; a kept 15 s mark is
+  picked up only while the tab shows a step of the sign-out, and dropped otherwise.
+  After the review of 93e596614: a failed sign-out step goes on with the sign-out, never to the Desk; the 2 s wait is
+  dropped when the tab shows another page; the tab's address is read again after the clock's answer.
+  After the review of 1821257c4: on the start page a sign-out handed over opens before the Work or Personal choice.
+- **A sign-out stuck on an answer** (design of the two clients' windows, 29 December 2026, review of eb20f82a6): a step of the sign-out answered
+  (e.g. 500) and no sign-in page within 15 s restarts the kiosk through `thinclient-profile-ctl` (`signout-stuck`): the
+  Work session ends, the browser is wiped. One answered step plus 15 s, where the Windows client gives up after about five
+  error answers, because the Windows client has no kiosk to restart. Not while Personal is open, after a new Work
+  session, or twice in a minute.
+- **Sign-in hosts outside the Desk window** (reviews of c75a75446 and eb20f82a6): each `tailnet.signin_hosts` entry must
+  open in the Desk window (under the Desk's host or `allowed_hosts`), else a sign-out step there is refused and the person
+  can stay signed in. The render and the signed settings file refuse it (`thinclient.py` check and `settings_file`); a
+  thin client never does: it writes a log line and applies the file (`thinclient-settings` load), so a PC in the field
+  always starts with its settings.
+- **Swap, accepted** (review of 29 December 2026): on a PC that runs desks the copy can reach that PC's swap, which is
+  encrypted with a key that is gone at power-off. "Memory only" means we write no file; every open Desk page on such a PC
+  goes to that swap in the same way. A thin client alone has no swap.
+- **Where:** guide [thin clients](guides/thin-clients.md), "The last copy without a connection";
+  `integrations/thinclient/rootfs/usr/share/thinclient/consent-extension/offline.js`, `desk-offline.js`;
+  `tests/test_thinclient_offline_copy.py`.
 
 ### Thin clients report their faults by themselves: the thin client's part (owner, 28 December 2026, P198)
 

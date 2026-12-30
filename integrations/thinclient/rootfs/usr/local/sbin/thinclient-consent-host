@@ -43,6 +43,12 @@ page only (its origin, as for the token); a page of any other origin never reach
   arms nothing).
 - "tc-info" also gives "can": ["lock", "switch-off", "keys-1225", "support"], what this image's PC side can do (keys-1225: the
   new keys of 25 December 2026 are in this image). An older image sends no "can".
+- P198 (29 December 2026): "can" has "offline-1229": the Desk may hand over the last copy for reading without a
+  connection; it stays in the extension's memory (offline.js). {"type": "uptime"} -> {"type": "uptime", "ms"}: the PC's
+  milliseconds since it started, sleep included (CLOCK_BOOTTIME), the clock of the copy's 12 hours.
+  {"type": "signout-stuck"} (no answer): the extension's own, never a page's: a step of the Desk's sign-out was answered
+  and no sign-in page came within 15 s; thinclient-profile-ctl's "signout-stuck" ends the Work session and restarts the
+  kiosk. Nothing else is passed on.
 The texts are the Desk's; the PC shows none.
 
 The person's colour (P198; owner, 28 December 2026: "i need the same look in both places"): "tc-look" {colour, dark, user},
@@ -118,6 +124,13 @@ LINK_EVENTS = {
     'blocked-window-closed': 'a window the Desk opened went to a page the thin client may not open and was closed',
     'blocked-window-closed-desk-told': 'a window the Desk opened went to a page the thin client may not open and was '
                                        'closed; the Desk said so',
+    # P198 (29 December 2026): the last copy without a connection was cleared, and why (offline.js)
+    'offline-copy-cleared-left': 'the last copy was cleared: the Desk was signed out or left',
+    'offline-copy-cleared-other-person': 'the last copy was cleared: another person, or nobody, is signed in',
+    'offline-copy-cleared-nobody': 'the last copy was cleared: nobody is signed in',
+    'offline-copy-cleared-support': 'the last copy was cleared: a helper began to see the screen',
+    'offline-copy-cleared-old': 'the last copy was cleared: it was older than offline_hours',
+    'offline-copy-cleared-no-clock': 'the last copy was cleared: the clock since the start did not answer',
 }
 HOST = __import__('re').compile(r'^[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$')
 DESK_BT_SOCK = os.environ.get('THINCLIENT_DESK_BT_SOCK', '/run/thinclient/desk-bt.sock')   # P281, desk VMs only
@@ -142,6 +155,10 @@ CTRL_WORDS = ('app-next', 'ctrl-up', 'commands', 'home')
 TYPED_MAX = 100     # 28 December 2026: the most letters typed after Alt+Space handed to the Desk's box
 # 28 December 2026: the Desk's popups over the Web window without the flip (tcabove.py)
 CAN = CAN + (tcabove.CAPABILITY,)
+# P198 (29 December 2026): the Desk may hand over the last copy for reading without a connection ({source: 'desk',
+# type: 'keep-offline'}, the consent extension's offline.js); its clock is "uptime" below
+OFFLINE_CAPABILITY = 'offline-1229'
+CAN = CAN + (OFFLINE_CAPABILITY,)
 SWITCH_OFF_ERRORS = ('not-signed-in', 'other-desk-signed-in', 'busy', 'kept-on', 'failed')   # = tcpower's
 SWITCH_OFF_ANSWER_SECONDS = 15    # = tcpower's: a later yes is no yes (the Desk gives up at 20 s)
 FAULTS_SOCK = os.environ.get('THINCLIENT_FAULTS_SOCK', '/run/thinclient/faults.sock')   # P198: thinclient-faults
@@ -162,6 +179,18 @@ def update_answer(msg, call=None):
     keep = ('ready', 'version', 'text', 'show', 'pending', 'restart', 'later_seconds')
     out = {k: answer[k] for k in keep if k in answer}
     return dict(out, type='update-restart', ok=True) if kind == 'update-restart' else dict(out, type='update')
+
+
+def uptime_answer(clock=None):
+    """P198 (29 December 2026): {"type": "uptime", "ms"}, milliseconds since the PC started, sleep included
+    (CLOCK_BOOTTIME): nobody can set it, so the last copy's 12 hours cannot be stretched. "ms" is null when it cannot be
+    read; the extension then keeps nothing."""
+    try:
+        seconds = (clock or (lambda: time.clock_gettime(time.CLOCK_BOOTTIME)))()
+    except (OSError, AttributeError, ValueError):
+        seconds = None
+    good = isinstance(seconds, (int, float)) and not isinstance(seconds, bool) and 0 <= seconds < 2 ** 40
+    return {'type': 'uptime', 'ms': int(seconds * 1000) if good else None}
 
 
 def tc_info(line=None, medium=None):
@@ -374,6 +403,15 @@ def switch_off_answer(call=None, clock=time.monotonic):
     return {'type': 'switch-off', 'ok': True}
 
 
+def signout_stuck(call=None):
+    """P198 (design, 29 December 2026): the verb alone, nothing from the message: it can only sign out."""
+    call = call or (lambda verb, args: tcweb.Client(PROFILE_SOCK).call(verb, args)[0])
+    try:
+        call('signout-stuck', {})
+    except (tcweb.CtlError, OSError, ValueError):
+        pass        # thinclient-profile-ctl logs what it did; the idle lock still ends the session
+
+
 def support_shape(msg):
     """Get help (CONTRACT section 17): the Desk page's message for the gate, checked again here and rebuilt with only its
     own fields, or None. The extension takes these from the Desk's own address and top frame only."""
@@ -567,6 +605,10 @@ def main():
             lock_name(msg)
         elif isinstance(msg, dict) and msg.get('type') == 'tc-look':   # P198: the person's colour, for the Web window
             web_look(msg)
+        elif isinstance(msg, dict) and msg.get('type') == 'uptime':    # P198: the last copy's clock (29 December 2026)
+            write_native(out, uptime_answer(), lock)
+        elif isinstance(msg, dict) and msg.get('type') == 'signout-stuck':   # P198: a sign-out stuck on an answer
+            signout_stuck()
         elif isinstance(msg, dict) and msg.get('type') == 'tc-info':   # the Desk page's user menu (20 December 2026)
             write_native(out, tc_info(), lock)
         elif isinstance(msg, dict) and msg.get('type') == 'volume':    # the Desk bar's speaker (22 December 2026)

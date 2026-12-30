@@ -7094,3 +7094,67 @@ to the ERP by itself; the administrators find it in their alerts as the fault-lo
 
 **Setup checklist.** Nothing to set on the thin client. The ERP's side as the [fault reports guide](fault-logs.md)
 says, section 5 (the record, the site's `host_name`, the public proxy's rule for the one call).
+
+## The last copy without a connection (P198; owner, 29 December 2026)
+
+The Windows client's "last copy" (its guide, [the Windows client](desktop-client.md), "The last copy", and its CONTRACT
+section 5) on the thin client too, with the same texts, limits and clearing. The owner, 29 December 2026: "whatever is
+done at one place, also changes in the other. make it this way always."
+
+**Workflow.**
+
+| Situation | Text shown | What the person can do next |
+|:--|:--|:--|
+| The Desk was open, then its address does not answer for 5 seconds, no copy | "No connection. Trying again by itself." | read, wait |
+| The same, with a copy of decisions | "No connection. This is the last copy. Deciding needs a connection." and the decisions | read, wait |
+| The same, with a copy of tasks | "No connection. This is the last copy. Changing a task needs a connection." and the tasks | read, wait |
+| The connection is back | the cover goes; the Desk is as it was (a Desk tab whose own load failed goes back to the Desk) | work |
+| The sign-out (or the sign-in page) did not load for want of a connection | the copy is gone first; "No connection. Trying again by itself." | wait: the sign-out is tried again, never the Desk |
+| Get help's question or a helper's view is on the screen | no cover: the question, the strip and "End now" stay as they are | answer, end the view; the cover comes back after it |
+| A start without a network | the start page, as before: "Waiting for the network" (no copy: it never outlives the browser) | wait |
+
+The texts are the Windows client's, agreed by the owner with its screens on 24 December 2026 (its guide, "The person's screens"). The cover
+lies over the whole Desk window; nothing under it can be clicked or typed into. The Web window is not covered: its
+outside websites do not work without a connection, as in the Windows client.
+
+**Logic.**
+
+| Rule | Who decided, when, why |
+|:--|:--|
+| Kept: the person's own Inbox decisions and own tasks as last read, without pay or amounts (the server chooses the lines); at most 50 of each, 200 characters a text. | The Windows client, 24 December 2026; the thin client the same, 29 December 2026. |
+| In memory only: the consent extension's worker and `chrome.storage.session` (Chromium keeps it in memory, never on disk); never `chrome.storage.local`, `TC_DATA` or any file. | As the Windows client ("Now memory only", 24 December 2026). |
+| At most `offline_hours` (12), counted from its reading on the PC's clock since its start, sleep included (CLOCK_BOOTTIME), which nobody can set. Without that clock nothing is kept or shown. | As the Windows client; the clock, review of 29 December 2026. |
+| Cleared at the sign-out (the Desk's tab leaves its address or goes to `/login`, also when the server ended the session), when the Desk's page names another person or nobody (Guest), when a helper begins to see the screen (Get help), and with the browser: every kiosk or PC start, a session's idle end, Personal, a lock that another person met (its only way out is a restart). | As the Windows client; Get help, Guest and the lock, review of 29 December 2026. |
+| "No connection" 5 seconds after the Desk's address stopped answering, once the Desk was open. Tested every 15 s while a tab shows the Desk, every 2 s from a failed test, a failed load or the browser's "offline" event. A test is answered when the background's request or the Desk page's own one gets any answer (the page's own address is never stopped by Local Network Access, also for a Desk on a private address). | As the Windows client (5 seconds); the tests, 29 December 2026; the page's request, review of 29 December 2026. |
+| A first load of the Desk that fails with no answer (a network error, not an answered error page), in a tab that has not shown the Desk: the start page's test passed and then the network went, or the next person's Desk after a sign-out; or, in the Desk's own tab, a load of the sign-in service (`tailnet.signin_hosts`; without them any address outside the Desk) that fails so. 2 s later the tab goes back to the kiosk's start page (`start.html#next=`), handed only the Desk's start address, its `/login`, or, for a step of the sign-out, the sign-out (never the Desk), never the address that failed (a sign-in callback would be opened again); a tab that shows another page within the 2 s stays there. A sign-out handed over opens as soon as the Desk answers, before Work or Personal is offered. The start page shows its own text ("Waiting for the network") and opens the Desk once it answers. The start page opens only an address on the Desk's origin or a page of this computer (127.0.0.1); anything else opens the Desk. A window the Desk opened and any other tab are left alone. | Review of the live run, 29 December 2026: before, Chromium's own error page stayed. |
+| A failed load of a step of the sign-out (on the Desk's address `logout`, `finish_logout` or the sign-in gate's `sign_out`; `end-session` on any address), of the Desk's sign-in page or of the sign-in service (`tailnet.signin_hosts`) from the Desk's tab clears the copy first and goes back to that same address, at least 2 s after it failed; any other address outside the Desk clears it and goes to the Desk, or, without `signin_hosts` (the default), back to that same address too; a failed page of the Desk goes back to the Desk. Where each parked tab goes is kept in `chrome.storage.session`; a parked tab a new worker cannot place goes to the sign-out and the copy goes. Our page shows Get help's question and strip as every page does. A sign-out that never reached the server must not sign the same person back in. | Reviews of 29 December 2026. |
+| A step of the sign-out answered with a page (an error of the server's, e.g. 500) and no sign-in page (the Desk's `/login` or the sign-in service) within 15 s: the kiosk restarts through `thinclient-profile-ctl` (`signout-stuck`, with nothing in it: the Work session ends, the browser is wiped, the Desk's sign-in page follows). Each answered step starts the 15 s anew (kept in `chrome.storage.session` on the PC's clock, so a worker that starts again keeps the rest of it, and only while the tab still shows a step of the sign-out: any other mark is dropped, so it never restarts the kiosk in the next person's work); a failed load (tried again until answered) or a closed tab stops it; nothing is done while Personal is open (ending Personal restarts the kiosk anyway), when a Work session began since, or within a minute of the last such restart. The Windows client gives up after about five error answers instead: it has no kiosk to restart. Known, not covered: an error page on the sign-in service's own address (not a step of the sign-out) or on the Desk's `/login` counts as the sign-in page and stops the 15 s, so the person stays in front of it; telling its status apart would need the extension to read every answer of those addresses (a wider host permission than the sign-in callback it has). | Design, 29 December 2026 (review of eb20f82a6): nobody is left in front of a 500 page. |
+| No cover while Get help's question or a helper's view is on the screen; only a tab that shows the Desk (never its sign-in page) gets it; every tab on the Desk's address is told when it goes; the covered page asks every 3 s and takes it off at "off" or without an answer within 5 s; a worker that started again finds the Desk's tabs again. | Review of 29 December 2026: a cover must never hide Get help or stay for good. |
+
+**Code.**
+- The Desk (`public/team_tasks/inbox.js`, the Windows client's branch) asks `home?offline=1` and posts
+  `{source: 'desk', type: 'keep-offline', inbox, tasks}` on its own window when `thinclientInfo.can` has
+  `offline-1229`; two empty lists clear the copy.
+- `consent-extension/desk-offline.js` (the Desk's own page, top frame) hands it to the background with the page's user
+  (`#ph-tc-data`), tells the user at each load, and draws the cover (a modal dialog in a closed shadow root, put back if a
+  page script removes it, raised again above a dialog or popover the Desk opens), asks the background every 3 s while
+  it is up, and answers the background's `offline-probe` with the same request from the page; `offline-view.js` holds the texts and draws the lines as text only; `offline.html` and
+  `offline-page.js` are our page for a Desk tab whose own load failed (allowed in the Desk window's `URLAllowlist`,
+  `tcsettings.OFFLINE_PAGE`; it loads `content.js` too, for Get help). `desk.json` carries `offline_hours` and
+  `signin_hosts`.
+- `thinclient-profile-ctl` `signout-stuck` (`Ctl.signout_stuck`), relayed by `thinclient-consent-host` (`signout_stuck`, the verb alone); the 15 s in `offline.js` (`STUCK_MS`).
+- `tcsettings.signin_allowed_errors`: a `tailnet.signin_hosts` entry that does not open in the Desk window stops the
+  render and the signed file; on the thin client `thinclient-settings` only logs it ("applied anyway") and applies the
+  file.
+- `consent-extension/offline.js` (loaded by `background.js`): the checks of the lines, the copy, its clock and its
+  clearing, the tests of the Desk's address (a HEAD of `/api/method/ping`, no cookies) and when the cover shows.
+- `thinclient-consent-host`: `can` has `offline-1229`; `uptime` answers the milliseconds since the start (CLOCK_BOOTTIME);
+  the clearings go to the link log (`offline-copy-cleared-...`).
+- Setting: `offline_hours`, default 12, 0 to 12 (0 = none), the company's administrator in the signed settings; left out
+  of the file at its default. Numbers (constants of `offline.js`): 5 s before the cover, tests every 2 s and every 15 s,
+  4 s for one test, the copy's age looked at every minute.
+- Memory and the disk: a thin client alone has no swap (live-boot without `swap`, nothing calls `swapon`). On a PC that
+  runs desks the copy can reach that PC's swap, which is encrypted with a key that is gone at power-off
+  (`tchost.swap_commands`); "memory only" means we write no file, as for every open Desk page there.
+
+**Setup checklist.** Nothing to set (the default is 12 hours). Tests: `tests/test_thinclient_offline_copy.py`.
