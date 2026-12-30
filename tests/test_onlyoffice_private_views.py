@@ -639,6 +639,7 @@ class SheetsByTheirOwnId(unittest.TestCase):
 # Never the wrong view, and two people of the same name (review of 30 December 2026). As theirs: a delete goes by name.
 WRONG = """<script>
 %s
+var makeNameMark = function () { return function () { return ''; }; };
 function sheet() {
   var s = { views: [], deleted: [] };
   s.mk = function (name, active, refuses) { var v = { name: name, active: !!active };
