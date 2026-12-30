@@ -47,7 +47,7 @@ jobs:
           # the image starts its services twice; a file opened in between is closed again
           for i in $(seq 50); do up; [ "$(docker exec editor grep -c 'server listening' /var/log/onlyoffice/documentserver/docservice/out.log)" -ge 2 ] && break; sleep 4; done
           sleep 20; docker logs editor 2>&1 | grep -E "correction|OFFICE"
-      - run: '"$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/page_trial.py'
+      - run: '"$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/page_trial.py "in the tab"'
       - name: What the server noted
         if: always()
         run: |
