@@ -179,7 +179,7 @@ private companion) with why, the P item, the register entry and a log of every c
 3. A post stops being watched only when we no longer use that project: status `stopped` with the reason.
 
 <!-- owner-working-agreements:start -->
-<!-- Generated from the owner's working agreements (efe4cd6 2026-12-24); do not edit. -->
+<!-- Generated from the owner's working agreements (ff348b7 2026-12-26); do not edit. -->
 
 ## The owner's working agreements (public copy)
 
@@ -330,6 +330,23 @@ the owner's private operations. A project's own rules above add what is specific
   - **Each project keeps a map of where its facts live** (which file, branch, record or system answers which kind of
     question), in its private records, read at session start, so a look-up is one step.
   - A Claude Code hook (`claude/hooks/facts-first`) repeats this rule with every message the owner sends.
+- **Before I recommend anything** (owner, 26 December 2026: "i can't remember the way to ask you questions. i prefer
+  you better write a guidelines and you follow it always", after a day of costly mistakes; "go, add all seven points and
+  the reminder"):
+  1. **Compare first.** For any choice that is costly to undo (a tool, a design, a security rule), I show at least two or
+     three options in one table, including staying with what we have. If the owner names another option, it is checked too.
+  2. **Check it against the owner's plans.** Before recommending, I read what is already planned and say which plans I
+     checked, for example "Mac and Linux clients: fits".
+  3. **Say what was not checked.** Every recommendation ends with two short lines: "Compared: ..." and "Not checked: ...".
+     The owner never has to ask for them.
+  4. **Test the advice on the whole system.** If the reason holds for one part, I say why it does or does not hold for the
+     others.
+  5. **An open question stays open** until the owner answers that question. "Go ahead", "full speed" or a quoted line is
+     not an answer to it. I tell nobody that something is agreed before then.
+  6. **One question at a time,** with an example first, in plain words. No new question while the owner is still asking
+     about the last one.
+  7. **A mistake gets a check.** When a mistake is found, I look for an automatic check that would have caught it, and
+     propose it. If none is possible, I say so.
 - **A second check before what is hard to undo** (owner, 20 December 2026: "go, the cheaper version. make it
   working-agreement rule"). Before a delete, a merge or a production change, a separate helper agent gets the facts
   (not my conclusion) and is asked what I missed: what else depends on it, what it changes, what was not checked. Its
