@@ -823,11 +823,15 @@ class LockerTest(unittest.TestCase):
         self.setUp()
         self.locked_with_window()
         self.system.sway = lambda command: False    # never taken
+        covering = []
+        self.system.on_end = lambda: covering.append(self.locker.covering)
         self.locker._unlock()
+        self.assertFalse(self.locker.covering)
         for _ in range(3):
             self.now[0] += lockd.UNLOCK_RETRY_SECONDS / 3 + 0.1
             self.locker.tick()
         self.assertEqual(self.system.ended, ['unknown'], 'after about 10 s the session ends: the sign-in page comes')
+        self.assertEqual(covering, [True], 'covered again while the session ends')
 
     def test_the_cover_stays_on_until_the_kiosk_starts_again(self):
         seen = []
@@ -938,6 +942,28 @@ class LockerTest(unittest.TestCase):
         with mock.patch.object(lockd.time, 'sleep', lambda s: None):
             lockd.cover_once(Broken(), Covering())
         self.assertEqual(rounds, [1])
+
+    def test_the_kiosk_stops_before_the_cover_goes_and_then_starts(self):
+        calls = []
+
+        class Profile:
+            def call(self, verb, args=None):
+                calls.append(('profile', verb))
+                return {}, None
+
+        def run(command, **kw):
+            calls.append(tuple(command))
+            return None
+        system = object.__new__(lockd.System)
+        system.profile = Profile()
+        with mock.patch.object(lockd.subprocess, 'run', run):
+            system.end_session('idle', before_restart=lambda: calls.append('cover off'))
+        self.assertEqual(calls, [('profile', 'end'), ('systemctl', 'stop', lockd.KIOSK_UNIT), 'cover off',
+                                 ('systemctl', 'start', '--no-block', lockd.KIOSK_UNIT)])
+
+    def test_the_lock_service_is_last_for_the_out_of_memory_killer(self):
+        unit = (RFS / 'etc/systemd/system/thinclient-lock.service').read_text()
+        self.assertIn('\nOOMScoreAdjust=-900\n', unit)
 
     def test_the_lock_window_may_take_90_seconds(self):
         self.assertEqual(lockd.WINDOW_WAIT, 90)

@@ -86,6 +86,7 @@ BASE = os.environ.get('THINCLIENT_LOCK_BASE', '/run/thinclient-lock')
 DESK_URL = os.environ.get('THINCLIENT_DESK_URL_FILE', '/etc/thinclient/desk-url')
 FLAGS = os.environ.get('THINCLIENT_BROWSER_FLAGS', '/etc/thinclient/browser-flags')
 KIOSK_UNIT = 'thinclient-kiosk.service'
+CHOOM = '/usr/bin/choom'    # util-linux
 KIOSK_USER = 'kiosk'
 WINDOW_WAIT = 90        # seconds for the lock window to appear before the session ends (the screens stay covered
 # meanwhile; 30 until 30 December 2026: a slow PC took 19 of them)
@@ -103,6 +104,7 @@ UNLOCK_RETRY_SECONDS = 10   # sway refusing the unlock this long: the session en
 COVER_SECONDS = 0.25    # the cover's own reading of the monitors, besides sway's output and workspace events
 COVER_STALE_SECONDS = 30    # no finished cover round this long while locked: the session ends (the cover is stuck)
 RESTART_SECONDS = 45    # the lock page not there yet: its browser is started once more (within WINDOW_WAIT)
+KIOSK_STOP_SECONDS = 120   # at the session's end: the longest wait for the kiosk (and its sway) to stop
 EVENTS_MAX = 50         # sway events read at once by the cover before it looks at the monitors
 
 
@@ -218,9 +220,16 @@ class System:
             self.profile.call('end', {'reason': reason})
         except CtlError:
             pass
-        if before_restart:          # the cover off only now, just before the kiosk starts again
+        # The kiosk stopped first and waited for, with the cover still on: until its sway has ended, a monitor that comes
+        # back could show the Desk or Personal. Then the cover off, then the kiosk again. If this service ends in
+        # between, its state file is still there: it ends the session again when it starts.
+        try:
+            subprocess.run(['systemctl', 'stop', KIOSK_UNIT], capture_output=True, timeout=KIOSK_STOP_SECONDS)
+        except subprocess.TimeoutExpired:
+            pass
+        if before_restart:
             before_restart()
-        subprocess.run(['systemctl', 'restart', '--no-block', KIOSK_UNIT], capture_output=True)
+        subprocess.run(['systemctl', 'start', '--no-block', KIOSK_UNIT], capture_output=True)
 
     def sway(self, command):
         """A sway command of the lock's own (never filtered). False when sway refused it or is not there."""
@@ -305,6 +314,8 @@ class System:
             words = ['--kiosk', '--ozone-platform=wayland']
         command = ['/usr/bin/chromium', *lock_flags(words), f'--user-data-dir={home}/profile', '--remote-debugging-pipe',
                    f'--class={tclock.APP_ID}', '--no-first-run', '--disable-extensions', url]
+        if os.path.exists(CHOOM):           # the service's low out-of-memory score is not handed on to its browser
+            command = [CHOOM, '-n', '0', '--', *command]
         to_chrome, from_us = os.pipe()        # we write, Chromium reads on fd 3
         from_chrome, to_us = os.pipe()        # Chromium writes on fd 4, we read
 
@@ -544,6 +555,7 @@ class Locker:
             tclock.log('lock: sway did not take the unlock; sent again each round')
         if self.clock() - self.unlocking >= UNLOCK_RETRY_SECONDS:
             self.unlocking = None
+            self._cover_start()             # covered again while the session ends
             self._end('sway did not take the unlock')
 
     def _over(self):

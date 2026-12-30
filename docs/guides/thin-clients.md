@@ -5527,7 +5527,11 @@ screens and option a"), with the first name shown and no sign-out button. Decisi
   its page), sway refusing the unlock for 10 seconds, the lock's cover stopping for 30 seconds, or the lock service
   starting while the screen was locked all end
   the session: the kiosk starts again on the sign-in page. Until then the empty lock workspace stays, with no binding,
-  and every monitor stays covered until just before the kiosk starts again.
+  and every monitor stays covered until the kiosk (with its sway) has stopped; then it starts again. The lock service
+  is last for the kernel's out-of-memory killer (its own browser is not). Known limit: if the lock service itself
+  ends while the screen is locked, it is started again after about a second; in that second a monitor that is
+  switched on again is not covered (other services still cannot bring a window forward), and from its start the
+  monitors are covered again and the session ends.
   The same when `thinclient-profile-ctl` says the session is no longer open (or another one is). When it does not
   answer, nothing is known and the screen stays locked (review of 22 December 2026: before, no answer was read as "no
   session" and dropped the lock without ending the session). The lock is let go only by the unlock (sway's default
