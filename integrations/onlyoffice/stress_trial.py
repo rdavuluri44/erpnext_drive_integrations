@@ -30,7 +30,7 @@ from filter_trial import ERROR, FILES, OUT, SAVES, Host, Visit, guid, server_log
 
 PEOPLE = ['A', 'B']                         # their own views are "Private - A" and "Private - B"
 WORDS = {letter: [letter + word for word in ('khaki', 'blue', 'khan', 'green', 'red', 'white')] for letter in 'abcd'}
-TABLES = {'a': ('Work', 'A2', 28), 'b': ('Work', 'A36', 14), 'c': ('List', 'A2', 38), 'd': ('List', 'A46', 14)}   # c: a range, no table
+TABLES = {'a': ('Work', 'A2', 28), 'b': ('Main', 'A2', 14), 'c': ('List', 'A2', 38), 'd': ('List', 'A46', 14)}   # c: a range, no table; below it a table
 TEXT_COLUMNS, STYLE = ('Name', 'Place', 'Note'), 'TableStyleMedium2'
 MARK = re.compile(r'q[AB]\d{4}z')
 PRIVATE = {'filter', 'date', 'clearcol', 'clear', 'view', 'resize'}         # never seen by the other person
@@ -44,11 +44,11 @@ def views_part(kinds):
     def nsv(table, ref, inner=''):
         return '<nsvFilter filterId="%s" ref="%s" tableId="%d">%s</nsvFilter>' % (guid(), ref, table, inner)
     empty = '<columnFilter colId="3" id="%s"></columnFilter>' % guid()
-    inner = {'none': '',                                                    # knows neither table
-             'whole': nsv(1, 'A2:F30') + nsv(2, 'A36:F50'),
+    inner = {'none': '',                                                    # does not know the table
+             'whole': nsv(2, 'A2:F30'),
              'range': nsv(0, 'A2:F30'),                                     # from when the table was a range
-             'empty': nsv(1, 'A2:F30', empty),                              # a column filter with nothing inside
-             'sort': nsv(1, 'A2:F30', '<sortRules><sortRule colId="0" id="%s"><sortCondition ref="A3:A30"/></sortRule></sortRules>' % guid())}
+             'empty': nsv(2, 'A2:F30', empty),                              # a column filter with nothing inside
+             'sort': nsv(2, 'A2:F30', '<sortRules><sortRule colId="0" id="%s"><sortCondition ref="A3:A30"/></sortRule></sortRules>' % guid())}
     ns = 'xmlns="http://schemas.microsoft.com/office/spreadsheetml/2019/namedsheetviews" xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
     return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><namedSheetViews %s>%s</namedSheetViews>' % (
         ns, ''.join('<namedSheetView name="%s" id="%s">%s</namedSheetView>' % (name, guid(), inner[kind])
@@ -61,12 +61,8 @@ def book(kinds):
     b = openpyxl.Workbook()
     main = b.active
     main.title = 'Main'
-    for i in range(2, 20):
-        main.cell(i, 1, 'line %d' % i)
-    main.merge_cells('C2:E3')
-    main['C2'] = 'a merged heading'
-    for name in ('Work', 'List'):
-        s = b.create_sheet(name)
+    for name in ('Main', 'Work', 'List'):
+        s = main if name == 'Main' else b.create_sheet(name)
         s.freeze_panes = 'A3'
         s['E1'] = '=SUBTOTAL(9,E3:E30)'
         s.merge_cells('H2:I3')
@@ -154,7 +150,7 @@ HELPER = r'''()=>{
     }
   };
   e.asc_registerCallback('asc_onSetAFDialog', c => { ST.config = c; }, true);          // instead of the window: the same object
-  const name = (all, id) => Object.keys(all).find(k => all[k] === id) || String(id);
+  const name = (all, id) => Object.keys(all).filter(k => all[k] === id).sort((x, y) => y.length - x.length)[0] || String(id);  // not the short built one
   e.asc_registerCallback('asc_onError', id => { ST.told.push(name(Asc.c_oAscError.ID, id)); });
   e.asc_registerCallback('asc_onCoAuthoringDisconnect', () => { ST.told.push('DISCONNECTED'); });
 }'''
@@ -168,11 +164,11 @@ class Failure(Exception):
 
 def last_stop(before):
     """The newest stop in the server's log as a short name: the error's text and where in the script it began."""
-    said = [line for line in server_log().split('\n') if 'changesError' in line]
+    said = [entry for entry in re.split(r'\n(?=\[20)', server_log()) if 'changesError' in entry]
     if len(said) <= before:
         return None
     line = said[before]
-    text = re.search(r'changesError: (?:Error: )?(.{0,140}?)(?:\\n|\n|Script:|StackTrace|$)', line)
+    text = re.search(r'changesError: (?:Error: )?(?:Uncaught )?(.{0,140}?)(?:\\n|\n|Script:|StackTrace|$)', line)
     where = re.findall(r'at (?:new )?([\w.$<>\[\] ]+?) ?\(?[^\s(]*?sdk-all(?:-min)?\.js[^:]*:(\d+)', line.replace('\\n', '\n')) or re.findall(r'at (\w[\w.$]*)', line)[:3]
     return Failure('STOP ' + (text.group(1).strip() if text else '?') + ' | ' + ' < '.join(str(w[0] if isinstance(w, tuple) else w) for w in where[:3]), line[:2600])
 
@@ -309,11 +305,11 @@ def act(v, step):
             js('([o,n])=>{Asc.editor.asc_changeDisplayNameTable(o,n)}', [info['table'], a[2]])
         elif kind == 'torange':
             js('(t)=>{Asc.editor.asc_convertTableToRange(t)}', info['table'])
-        elif kind == 'deltablerow':
-            js('(t)=>{Asc.editor.asc_deleteInTable(t,Asc.c_oAscDeleteOptions.DeleteRows)}', info['table'])
-        else:
-            js('([t,o])=>{Asc.editor.asc_insertInTable(t,Asc.c_oAscInsertOptions[o])}',
-               [info['table'], 'InsertTableRowAbove' if kind == 'tablerow' else 'InsertTableColLeft'])
+        elif not js('''([t,k])=>{const e=Asc.editor,i=e.asc_getCellInfo().asc_getFormatTableInfo();        // grey in the menu: not possible
+            if(!{tablerow:()=>i.asc_getIsInsertRowAbove(),tablecol:()=>i.asc_getIsInsertColumnLeft(),deltablerow:()=>i.asc_getIsDeleteRow()}[k]())return false;
+            if(k==="deltablerow")e.asc_deleteCellsInTable(t,Asc.c_oAscDeleteOptions.DeleteRows);
+            else e.asc_insertCellsInTable(t,Asc.c_oAscInsertOptions[k==="tablerow"?"InsertTableRowAbove":"InsertTableColLeft"]);return true}''', [info['table'], kind]):
+            return 'skip'
     elif kind == 'newtable':
         v.go(a[1])
         js('([s,r])=>{const e=Asc.editor;e.asc_addAutoFilter(s,e.asc_getAddFormatTableOptions(r))}', [STYLE, a[1]])

@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       under:
-        description: The commit whose editor page and corrections are tried (empty is the branch itself)
+        description: The full id of the commit whose editor page and corrections are tried (empty is the branch itself)
         default: ''
       start:
         description: The first of the eight seeds
