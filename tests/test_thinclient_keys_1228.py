@@ -1072,7 +1072,11 @@ class KioskKeys(unittest.TestCase):
         s = web.settings()
         self.assertNotIn(web.tcsettings.CONSENT_EXTENSION_DIR, ' '.join(web.tcsettings.web_flags(s)))
         personal = web.load('tcpersonal_1228', RFS / 'usr/local/lib/thinclient/tcpersonal.py')
-        self.assertNotIn('--load-extension', ' '.join(personal.flags({'language': 'en-IN', 'display_scale': 1})))
+        flags = personal.flags({'language': 'en-IN', 'display_scale': 1})
+        self.assertNotIn(web.tcsettings.CONSENT_EXTENSION_DIR, ' '.join(flags))
+        # items 177-177c (end, 29 December 2026): Guest loads its own one-window extension, and only that one
+        self.assertEqual([f for f in flags if f.startswith('--load-extension')],
+                         ['--load-extension=' + personal.ONE_WINDOW_DIR])
         self.assertIn(web.tcsettings.CONSENT_EXTENSION_DIR, ' '.join(web.tcsettings.chromium_flags(s)))
 
     def test_no_kiosk_script_takes_a_right_click(self):
