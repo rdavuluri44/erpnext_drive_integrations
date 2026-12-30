@@ -257,19 +257,25 @@ st
 step "LNA, private address: the Desk on a private address (tcoff_pc.PRIVATE), the kiosk again"
 x pc private | tail -1
 x pc unitlog tcoff-sites10.service | tail -1
-x pc deskcheck private | tail -1
-for i in $(seq 1 20); do sleep 5; s=$(st); echo "$s" | grep -q 'tcdesk.example/?thinclient' && break; done
-echo "$s"
-x pc swfetch | tail -1
-x pc pagefetch | tail -1
-sleep 30
-step "LNA, private: 30 s later (cover must be false)"
-st
-shot lna-private
+x pc deskcheck private | tail -1 | tee $B/deskcheck10.json
+# "private": 0 proves nothing (systemd-run answers 0 even when the stand-in stops at once): only an answer counts
+if grep -q '"desk": "answers"' $B/deskcheck10.json; then
+  for i in $(seq 1 20); do sleep 5; s=$(st); echo "$s" | grep -q 'tcdesk.example/?thinclient' && break; done
+  echo "$s"
+  x pc swfetch | tail -1
+  x pc pagefetch | tail -1
+  sleep 30
+  step "LNA, private: 30 s later (cover must be false)"
+  st
+  shot lna-private
+else
+  step "LNA, private: NOT RUN (the stand-in on the private address does not answer)"
+fi
 x pc loopback | tail -1
 for i in $(seq 1 20); do sleep 5; s=$(st); echo "$s" | grep -q 'tcdesk.example/?thinclient' && break; done
 step "the Desk on the loopback again"
 echo "$s"
+x pc deskcheck | tail -1
 
 step "a failed first load: the start page's test passes, the Desk's load gets no answer: back to the start page"
 x pc sites leave | tail -1
