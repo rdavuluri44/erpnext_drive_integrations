@@ -117,7 +117,7 @@ class SendToken(gates.Site):
             mock.patch.object(fake, 'set_user', create=True, side_effect=self.set_user),
             mock.patch.object(fake, 'get_hooks', create=True, side_effect=lambda name: {}),
             mock.patch.object(mobile, 'clients', return_value=frozenset({'app'})),
-            mock.patch.object(late_save, 'max_days', return_value=7),
+            mock.patch.object(late_save, 'max_days', return_value=5),
             mock.patch.object(signin_service, 'phone_public_key', side_effect=lambda u: self.key),
             mock.patch.object(app_settings, 'alert', side_effect=lambda *a, **k: self.alerts.append(a)),
             mock.patch.object(signin_service, 'end_other_sessions', side_effect=lambda u, r=None: None),

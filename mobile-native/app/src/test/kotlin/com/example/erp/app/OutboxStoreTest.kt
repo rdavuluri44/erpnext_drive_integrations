@@ -772,7 +772,7 @@ class OutboxStoreTest {
 
     private val notReceived = Reply.Answer(200, fields = mapOf("received" to "false", "state" to "not_received", "keep_days" to "90"))
 
-    private fun tasks() = ServerTasks(Server(), Server(), Tracer(), store(), lateDays = { 7 }, clock = { T0 })
+    private fun tasks() = ServerTasks(Server(), Server(), Tracer(), store(), lateDays = { 5 }, clock = { T0 })
 
     @Test
     fun l1_aTaskWithoutSignalIsKeptAsALateSaveAndSentWithItsTime() {
@@ -782,7 +782,7 @@ class OutboxStoreTest {
         val kept = store().waiting.single()
         assertEquals("New task: Fix the gate", kept.what)
         assertTrue("it may have arrived: asked first", kept.tried)
-        assertEquals(7 * Outbox.ONE_DAY_MS, kept.limitMs)
+        assertEquals(5 * Outbox.ONE_DAY_MS, kept.limitMs)
         assertEquals("-3", kept.args["clock_offset_s"])
         assertEquals(Outbox.lateFields(T0, java.time.ZoneId.systemDefault(), -3)["made_at"], kept.args["made_at"])
         assertEquals("Fix the gate", kept.args["title"])

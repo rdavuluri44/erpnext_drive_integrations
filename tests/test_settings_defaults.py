@@ -352,7 +352,7 @@ class TheLateLimitAtTheRelease(unittest.TestCase):
     def run_it():
         import contextlib
         import io
-        from erpnext_drive_integrations.custom_hr.patches import late_limit_five_days
+        from erpnext_drive_integrations.operations.patches import late_limit_five_days
         said = io.StringIO()
         with contextlib.redirect_stdout(said):
             late_limit_five_days.execute()
@@ -379,7 +379,7 @@ class TheLateLimitAtTheRelease(unittest.TestCase):
 
     def test_it_runs_in_the_migrate(self):
         text = (ROOT / 'erpnext_drive_integrations/patches.txt').read_text(encoding='utf-8')
-        self.assertIn('erpnext_drive_integrations.custom_hr.patches.late_limit_five_days',
+        self.assertIn('erpnext_drive_integrations.operations.patches.late_limit_five_days',
                       text.split('[post_model_sync]', 1)[1].split())
 
 

@@ -20,7 +20,7 @@ discussion that led to a decision is not repeated here.
 - **Why:** one number for everything that comes later.
 - **Replaces:** the default of 7 days of 6 December 2026 ("Late saves from the phone"). The rest of that decision stands.
 - **Unchanged:** the mobile contract fingerprint (no call and no record changed).
-- **Where:** `custom_hr/app_settings.py`, `custom_hr/late_save.py`, Phone App Settings, `custom_hr/patches/late_limit_five_days.py`; the app's `core/AppSettings.kt`; guides
+- **Where:** `custom_hr/app_settings.py`, `custom_hr/late_save.py`, Phone App Settings, `operations/patches/late_limit_five_days.py`; the app's `core/AppSettings.kt`; guides
   `field-attendance.md`, `team-tasks-and-inbox.md`, `device-and-presence.md`, `phone-app.md`; tests `test_late_saves.py`, `test_settings_defaults.py`. AI-assisted by
   Claude Code.
 
