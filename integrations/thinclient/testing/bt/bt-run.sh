@@ -1,0 +1,214 @@
+#!/bin/bash
+# TEST ONLY: a site's passkey prompt and the PC's Bluetooth (the P415 review question) in one virtual PC kept on, on the
+# build machine as root. The PC starts from a built version's test stick; nothing of the product is laid on (the image
+# is tried as built). In each state the stand-in Desk's page (the kiosk) and a stand-in site (the Web window) ask
+# PublicKeyCredential.getClientCapabilities(), then make a passkey and use one; every prompt is photographed and read.
+#
+#   bt-run.sh --config tc.conf --work DIR --stick VERSION_TEST_DIR --tools TESTING_DIR_WITH_TCEND_TRY --btvirt FILE \
+#             --build-lock FILE --vm-lock FILE [--queue REGEX] [--since EPOCH] [--part states|clicks] [--box NAME]
+#
+#   States: a  no Bluetooth adapter (the virtual PC has none)
+#           b  a virtual adapter (hci_vhci with BlueZ's btvirt), powered on by BlueZ and the image's radio switch step
+#           c1 that adapter powered off by BlueZ (bluetoothctl power off), its radio switch not blocked
+#           c2 that adapter's radio switch blocked in software (rfkill), as a laptop that kept another system's
+#              "Bluetooth off"
+#           c1-fresh  powered off as c1, and the kiosk started again, so the browser starts with it off
+#   --part clicks (29 December 2026): b with both browsers started after the adapter came up, then c1 and c2 with the
+#           prompt's own buttons pressed: "Turn on" on the making prompt, "Use a phone or tablet" on the using prompt
+#           (a click at the place the states run's pictures show them), each followed by a picture and BlueZ's state.
+#           Before every picture a Shift tap wakes the screen: the thin client switches its monitor off when idle
+#           (thinclient-power), and DevTools steps are no input to it (the states run's b pictures were black).
+#   Two desks sharing one adapter cannot run in one virtual PC (a desk is a third level of virtualisation; two desks need
+#   16 GB): not in this run.
+#
+# Waits its turn: while a process matching --queue (the runs queued for the machine) that started before this run
+# (--since EPOCH: the time this run first joined the line) is alive, it waits; then it joins the lock queue as any
+# run does: the build lock first (the build machine then gets its memory), then the virtual-PC lock. (29 December 2026:
+# waiting for both locks to be quiet let later runs go first, because a run of turns frees them for 60 s between
+# turns.) It holds both for at most 40 minutes;
+# the PC goes down at the end in every case. One log: WORK/bt-STAMP.log. Written with AI assistance (Claude Code).
+set -u
+HERE=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$HERE/../../../.." && pwd)
+CONF= WORK= STICK= TOOLS= BTVIRT= BLOCK= VLOCK= QUEUE= SINCE=$(date +%s) PART=states BOX=tcd-bt-try
+# Debian's bluez-test-tools 5.82-1.1 (amd64), usr/bin/btvirt: the image carries BlueZ 5.82-1.1
+BTVIRT_SHA256=1d32b60851c34c2fbca88776ca1fc13fb9d104a95cd08f0a7826cf1d1d73ee9f
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --config) CONF=$2; shift 2 ;; --work) WORK=$2; shift 2 ;; --stick) STICK=$2; shift 2 ;;
+    --tools) TOOLS=$2; shift 2 ;; --btvirt) BTVIRT=$2; shift 2 ;; --build-lock) BLOCK=$2; shift 2 ;;
+    --vm-lock) VLOCK=$2; shift 2 ;; --queue) QUEUE=$2; shift 2 ;; --since) SINCE=$2; shift 2 ;; --part) PART=$2; shift 2 ;; --box) BOX=$2; shift 2 ;;
+    *) sed -n 7,9p "$0"; exit 2 ;;
+  esac
+done
+for v in CONF WORK STICK TOOLS BTVIRT BLOCK VLOCK; do [ -n "${!v}" ] || { sed -n 7,9p "$0"; exit 2; }; done
+mkdir -p "$WORK"
+LOG=$WORK/bt-$(date -u +%m%dT%H%M).log
+exec > "$LOG" 2>&1
+say() { echo "== $(date -u +%T) $*"; }
+
+busy() {   # a queued run (--queue) that started before this run (--since, default now) is still alive
+  local pid start q=""
+  [ -n "$QUEUE" ] || return 1
+  for pid in $(pgrep -f -- "$QUEUE"); do
+    ps -o args= -p "$pid" | grep -q -e 'bt-run\.sh' -e '^pgrep ' && continue    # never this run itself
+    start=$(( $(date +%s) - $(ps -o etimes= -p "$pid" 2>/dev/null || echo 0) ))
+    [ "$start" -lt "$SINCE" ] && q="$q $pid:$(ps -o args= -p "$pid" | cut -c1-80);"
+  done
+  [ -n "$q" ] && { echo "queued before this run:$q"; return 0; }
+  return 1
+}
+say "waiting for the runs queued before this one (started before $(date -u -d @"$SINCE" +%T))"
+for i in $(seq 1 1440); do        # 1440 x 30 s: 12 hours at most
+  why=$(busy) || break
+  [ $((i % 20)) = 1 ] && say "still waiting: $why"; sleep 30
+done
+busy >/dev/null && { say "gave up: the runs queued before this one still run after 12 hours"; exit 1; }
+say "taking the build lock, then the virtual-PC lock"
+exec 8>>"$BLOCK"; flock 8
+exec 9>>"$VLOCK"; flock 9
+# up to 10 minutes: the build machine's host grows its memory in steps once the build lock is held (29 December 2026:
+# 9.3 GB to 14.8 GB in about two minutes; 150 s was too short)
+for i in $(seq 1 120); do
+  avail=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo); [ "$avail" -ge 5000 ] && break; sleep 5
+done
+say "memory ${avail} MB; disk: $(df -h --output=pcent "$WORK" / | tr -s ' \n' ' ')"
+[ "$avail" -ge 5000 ] || { say "gave up: no memory under both locks"; exit 1; }
+T="timeout 900 python3 $HERE/tcbt_try.py --tools $TOOLS --btvirt $BTVIRT --box $BOX --config $CONF --work $WORK"
+S() { $T sh "$*"; }
+D="bash /run/tc-test/bt/btpc.sh"
+finish() { kill $WATCH 2>/dev/null; say "down"; $T down; say "both locks given back"; }
+trap finish EXIT
+trap "exit 1" TERM
+( exec 8>&- 9>&-; sleep 2400; say "40 minutes: stopping"; kill -TERM $$ ) &
+WATCH=$!
+
+HEAD_REF=$(git -C "$ROOT" rev-parse HEAD)
+say "checkout $HEAD_REF; stick $STICK ($(cat "$STICK/source-sha" 2>/dev/null))"
+say "the PC starts"
+$T up "$STICK"
+say "GATE: the harness files read inside the running PC, against this checkout ($HEAD_REF) and Debian's btvirt"
+bad=0
+want=$(sha256sum "$HERE/btpc.sh" | cut -d' ' -f1)
+got=$(S "sha256sum /run/tc-test/bt/btpc.sh" | grep -o -E '^[0-9a-f]{64}')
+[ "$want" = "$got" ] && echo "same: btpc.sh" || { echo "DIFFERENT: btpc.sh (checkout $want, PC ${got:-none})"; bad=1; }
+got=$(S "sha256sum /run/tc-test/bt/btvirt" | grep -o -E '^[0-9a-f]{64}')
+[ "$BTVIRT_SHA256" = "$got" ] && echo "same: btvirt (Debian 5.82-1.1)" || { echo "DIFFERENT: btvirt (PC ${got:-none})"; bad=1; }
+[ $bad = 0 ] || { say "GATE: DIFFERENT, stopping (this run does not count)"; exit 1; }
+say "GATE: the same in the PC. Nothing of the product is laid on; the image's own files against this checkout:"
+S "$D files" | while read -r sum path; do
+  case "$path" in
+    /*) w=$(sha256sum "$ROOT/integrations/thinclient/rootfs$path" 2>/dev/null | cut -d' ' -f1)
+        [ "$w" = "$sum" ] && echo "image = checkout: $path" || echo "image differs from checkout (as built): $path" ;;
+    *) echo "$sum $path" ;;
+  esac
+done
+S "$D cert"
+S "$D setup"
+sleep 5
+S "$D deskcheck" | tee "$WORK/deskcheck.txt"
+grep -q "DESK ANSWERS" "$WORK/deskcheck.txt" || { say "the stand-in Desk does not answer: stopping"; exit 1; }
+desk_up() {
+  say "$1: Work picked on the start page, until the Desk loads"
+  for i in $(seq 1 36); do
+    S "python3 /run/tc-test/tcb.py targets 9223" | grep -q '"url": "https://desk.tcdesk.example' && break
+    S "$D work" | tail -1; sleep 5
+  done
+  S "python3 /run/tc-test/tcb.py targets 9223" | cut -c1-200
+}
+web_up() {
+  S "$D show $1"
+  for i in $(seq 1 30); do S "python3 /run/tc-test/tcb.py targets 9222" | grep -q "tcsite" && break; sleep 5; done
+}
+ask() {   # STATE WINDOW PORT MATCH WHAT(make|use) [enter | click X Y NAME]
+  local label="$1-$2-$5"
+  say "CASE $1 [$2, $5]"
+  S "$D $5 $3 $4"; sleep 7
+  $T keys tap:shift; sleep 1
+  $T ocr "$label" | tee "$WORK/ocr-$label.txt" | grep -v -E '^\s*$' | head -30
+  S "$D bt"; S "$D result $3 $4"
+  if [ "${6:-}" = enter ]; then
+    say "CASE $1 [$2, $5]: Enter pressed on the prompt (its default button)"
+    $T keys tap:ret; sleep 6
+    $T ocr "$label-enter" | tee "$WORK/ocr-$label-enter.txt" | grep -v -E '^\s*$' | head -20
+    S "$D bt"; S "$D result $3 $4"
+  fi
+  if [ "${6:-}" = click ]; then
+    say "CASE $1 [$2, $5]: \"$9\" pressed (a click at $7,$8)"
+    $T keys tap:shift; sleep 1
+    $T click "$7" "$8"; sleep 8
+    $T keys tap:shift; sleep 1
+    $T ocr "$label-click" | tee "$WORK/ocr-$label-click.txt" | grep -v -E '^\s*$' | head -20
+    S "$D bt"; S "$D result $3 $4"
+  fi
+  S "$D abort $3 $4"; sleep 2
+  $T keys tap:shift; sleep 1
+  $T shot "$label-after"
+}
+round() {   # STATE [enter]
+  S "$D bt"
+  say "CASE $1 [desk]: getClientCapabilities"; S "$D caps 9223 desk.tcdesk.example"
+  ask "$1" desk 9223 desk.tcdesk.example make "${2:-}"
+  [ "${2:-}" = enter ] && { S "$D bt" | grep -q 'Powered: yes' && S "$D $3"; }
+  ask "$1" desk 9223 desk.tcdesk.example use
+  web_up site-a
+  say "CASE $1 [web]: getClientCapabilities"; S "$D caps 9222 www.tcsitea.example"
+  ask "$1" web 9222 www.tcsitea.example make
+  ask "$1" web 9222 www.tcsitea.example use
+  S "$D hide"; sleep 2
+}
+desk_up first
+
+if [ "$PART" = clicks ]; then
+  say "STATE b: a virtual adapter, both browsers started after it"
+  S "$D vhci" | tee "$WORK/vhci.txt"
+  grep -q 'Powered: yes' "$WORK/vhci.txt" || { say "the virtual adapter did not come up: stopping"; exit 1; }
+  grep -q "btvirt to run: $BTVIRT_SHA256" "$WORK/vhci.txt" || { say "GATE: the btvirt that runs is not Debian's: stopping"; exit 1; }
+  S "$D kiosk"; desk_up b-fresh
+  S "$D caps 9223 desk.tcdesk.example"
+  ask b desk 9223 desk.tcdesk.example make
+  ask b desk 9223 desk.tcdesk.example use click 556 218 "Use a phone or tablet"
+  web_up site-a; S "$D caps 9222 www.tcsitea.example"
+  ask b web 9222 www.tcsitea.example make
+  ask b web 9222 www.tcsitea.example use click 556 306 "Use a phone or tablet"
+  S "$D hide"; sleep 2
+  for st in c1 c2; do
+    if [ $st = c1 ]; then say "STATE c1: powered off by BlueZ"; off=poweroff; else say "STATE c2: radio switch blocked"; off=block; S "$D poweron"; fi
+    S "$D $off"
+    S "$D caps 9223 desk.tcdesk.example"
+    ask $st desk 9223 desk.tcdesk.example make click 802 280 "Turn on"
+    S "$D $off"
+    ask $st desk 9223 desk.tcdesk.example use click 556 218 "Use a phone or tablet"
+    S "$D $off"
+    web_up site-a; S "$D caps 9222 www.tcsitea.example"
+    ask $st web 9222 www.tcsitea.example make click 802 368 "Turn on"
+    S "$D $off"
+    ask $st web 9222 www.tcsitea.example use click 556 306 "Use a phone or tablet"
+    S "$D hide"; sleep 2
+    [ $st = c2 ] && S "$D unblock"
+  done
+  say "done"
+  exit 0
+fi
+
+say "STATE a: no Bluetooth adapter"
+round a
+say "STATE b: a virtual adapter"
+S "$D vhci" | tee "$WORK/vhci.txt"
+grep -q 'Powered: yes' "$WORK/vhci.txt" || { say "the virtual adapter did not come up: stopping (b and c not run)"; exit 1; }
+grep -q "btvirt to run: $BTVIRT_SHA256" "$WORK/vhci.txt" || { say "GATE: the btvirt that runs is not Debian's: stopping"; exit 1; }
+round b
+say "STATE c1: the adapter powered off by BlueZ"
+S "$D poweroff"
+round c1 enter poweroff
+S "$D poweroff"
+say "STATE c2: the adapter's radio switch blocked in software"
+S "$D poweron"; S "$D block"
+round c2 enter block
+S "$D unblock"
+say "STATE c1-fresh: powered off, the kiosk started again"
+S "$D poweroff"
+S "$D kiosk"
+desk_up c1-fresh
+round c1-fresh
+say "done"

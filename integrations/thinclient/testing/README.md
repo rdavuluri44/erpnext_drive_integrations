@@ -32,6 +32,7 @@ read.
 | `thinclient-testing.env.example` | The settings, with neutral placeholders |
 | `tc-delete-check` | Run before deleting any folder on the build machine: what still depends on it (read-only) |
 | `sound/` | The shared sound's cases in one virtual PC kept on (see "The shared sound's cases") |
+| `bt/` | A site's passkey prompt and the PC's Bluetooth in one virtual PC kept on (see "The passkey prompt and Bluetooth") |
 | `windows-case.sh`, `winvm/` | The Windows 11 PC with BitLocker: the harness's command and the tools that make and drive the PC (see "The Windows test PC") |
 
 Unit tests: `tests/test_thinclient_testing.py` (`python3 -m unittest tests.test_thinclient_testing`; the lock and case
@@ -179,6 +180,22 @@ behind, and the kiosk's start that removes it). It drives the PC with `tcend_try
 `tcbrowser_pc.py` of the dialogs branch (`--tools`, a testing folder that has them) until that branch joins; inside the
 PC `sound/sndpc.sh` and `sound/tcsnd_pc.py` do the steps. Nothing sent through the test shell has an exclamation mark
 (an interactive bash with history expansion).
+
+### The passkey prompt and Bluetooth (29 December 2026)
+
+`bt/bt-run.sh` answers a review question (P415): what a site's passkey prompt offers and says when the PC has no
+Bluetooth adapter, a virtual one, or one switched off. One virtual PC kept on, started from a built version's test
+stick; nothing of the product is laid on. It waits until no other run holds or waits on the build lock or the
+virtual-PC lock and no queued run (`--queue`) is alive, then takes both, holds them for at most 40 minutes and takes the
+PC down at the end. The gate compares `bt/btpc.sh` read inside the PC with the checkout and the virtual controller with
+Debian's `btvirt` (bluez-test-tools of the image's BlueZ version, `--btvirt`, kept on the build machine, not in the
+repository), and lists whether the image's Bluetooth and passkey files equal the checkout's. In each state (no adapter;
+the kernel's `hci_vhci` with `btvirt`; powered off by BlueZ; its radio switch blocked; powered off with the kiosk started
+again) the stand-in Desk and a stand-in site ask `PublicKeyCredential.getClientCapabilities()`, then make a passkey and
+use one; each prompt is photographed and read (`shots/bt-STATE-WINDOW-make.png` and its `.txt`), with BlueZ's state
+while it is up, and the page cancels its own request. Two desks sharing one adapter cannot run here (a desk is a third
+level of virtualisation). It drives the PC with `tcend_try.py`, `tcend_pc.py` and `tcbrowser_pc.py` of the dialogs
+branch (`--tools`), as the sound run.
 
 ### The round keeps its promise (P306)
 
