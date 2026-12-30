@@ -433,7 +433,7 @@ def shown(browser, name):
     return seen
 
 
-def by_words(kind, right):
+def by_words(kind, right, word='n0'):
     """Default is filtered (by words, by a month); the own view and one made by hand start from it. Saved, the one made by hand shows the
     same rows again."""
     def run(browser, name):
@@ -443,7 +443,7 @@ def by_words(kind, right):
         made = [x[:-2] for x in v.views() if x.endswith(' *')]
         seen['made'], seen['rows in the new view'] = made, rows(v)
         v.write('H5', 'before')
-        v.filter(cell='F2', word='n0')
+        v.filter(cell='F2', word=word)
         seen['views'], seen['errors'], seen['windows'] = v.views(), v.errors[:2], v.window()
         v.write('H6', 'after')
         seen['file'] = v.saved()
@@ -636,7 +636,7 @@ OURS = {
         'a column put in and taken back, own view': simple(before=lambda v: (v.filter(), column(v)), team=False),
         'OK with everything ticked, own view': simple(before=ticked, team=False),
         'filtered by words, a view made from it': by_words('words', KH),
-        'filtered by a month, a view made from it': by_words('dates', [1, 13, 25]),
+        'filtered by a month, a view made from it': by_words('dates', [1, 13, 25], 'n3'),
         'loaded again in the open tab': (loaded_again, lambda s: s['asked'] == 'asked' and s['rows'] == KH and not s['errors'] and not s['windows']),
     },
     'view': {
