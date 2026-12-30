@@ -54,6 +54,8 @@ the shift window. Stored per event: the person, the site, entered or left, the t
 3. The background sending sends each event with the send-only token and its own client ID (`fence_event`); a resend
    gets the first answer, so nothing is recorded twice. The server checks every rule again (on, key phone, own site,
    inside the shift window) and refuses anything else.
+   A time that waited on the phone longer than `late_save_max_days` (5 days by default; 7 until 30 December 2026) is lost:
+   the phone drops it without telling anybody, and it cannot be made again.
 4. A missed check-in: in **More → HR → My attendance**, "I was at the site but missed my check-in" lists the last days
    without a check-in (at most 7, within the keep days). The person chooses the day and writes a reason; the app sends
    `fence_claim` (online only). The server makes an Attendance Request (On Duty, the reason as its explanation) as the

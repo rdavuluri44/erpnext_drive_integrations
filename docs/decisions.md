@@ -16,13 +16,15 @@ discussion that led to a decision is not repeated here.
   marks (a phone that has not synced for 2 days marks nobody), and HR's entry of a missing day (until the salary is done).
 - **A site that already runs:** the patch `late_limit_five_days` turns a stored 7 into 5 once, with one line in the migrate output and the change in the page's history. Any
   other number stays. A 7 that somebody chose on purpose cannot be told from the old default and changes too; an admin can put it back.
-- **When it takes effect:** what has waited on a phone for more than 5 days is refused after the update, and the person does it again. The phone gets the new number with
-  its next start answer; until then the app uses its own default, which is still 7. The server decides either way.
+- **When it takes effect:** what has waited on a phone for more than 5 days is refused after the update. A correction, a task or a leave request the person
+  does again. A site entry or exit time cannot be made again: one that waited longer than 5 days is lost, and the phone drops it without telling anybody. The phone gets
+  the new number with its next start answer; until then the phone keeps the number it has. Something saved on the phone before the update may show a "Send by" day up to
+  two days too late. The server decides either way.
 - **Why:** one number for everything that comes later.
 - **Replaces:** the default of 7 days of 6 December 2026 ("Late saves from the phone"). The rest of that decision stands.
 - **Unchanged:** the mobile contract fingerprint (no call and no record changed).
 - **Where:** `custom_hr/app_settings.py`, `custom_hr/late_save.py`, Phone App Settings, `operations/patches/late_limit_five_days.py`; guides
-  `field-attendance.md`, `team-tasks-and-inbox.md`, `device-and-presence.md`, `phone-app.md`; tests `test_late_saves.py`, `test_settings_defaults.py`. AI-assisted by
+  `field-attendance.md`, `team-tasks-and-inbox.md`, `device-and-presence.md`, `phone-app.md`, `fence-times.md`; tests `test_late_saves.py`, `test_settings_defaults.py`. AI-assisted by
   Claude Code.
 
 ### The editor says nothing about views, and draws nothing before a file is open (owner, 30 December 2026, P61)

@@ -151,7 +151,8 @@ SETTINGS = (
             'the server refuses an older one', 1, 30),
     # Late saves (owner, 6 December 2026, OUT-1 item 3; late_save.py): a write kept on the phone without signal.
     Setting('late_save_max_days', 5, 'number', 'Days a paper made on the phone may still be sent',
-            'counted from when it was made; an older one is refused; decisions have their own, shorter limits', 1, 30),
+            'also tasks and site times; counted from when it was made; an older one is refused; decisions have their own, '
+            'shorter limits', 1, 30),
     # P416 (owner, 29 December 2026): the daily attendance closing (attendance_closing.py). Whether HR enters a day on the
     # phone is the owner's (HR records a day in the Attendance screen: 1 and 14 December 2026).
     Setting('attendance_closing', 'yes', 'yes_no', 'List the people without attendance every day',
