@@ -58,7 +58,7 @@ def views_part(kinds):
     ns = 'xmlns="http://schemas.microsoft.com/office/spreadsheetml/2019/namedsheetviews" xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
     return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><namedSheetViews %s>%s</namedSheetViews>' % (
         ns, ''.join('<namedSheetView name="%s" id="%s">%s</namedSheetView>' % (name, guid(), inner[kind])
-                    for name, kind in zip(('Private - A', 'Private - B', 'View1', *('Team %d' % n for n in range(22))), kinds + ['none'] * 22 * ('crowd' in kinds)) if kind not in ('no view', 'crowd', 'default')))
+                    for name, kind in zip(('Private - A', 'Private - B', 'View1', *('Team %d' % n for n in range(22))), kinds + ['none'] * 22 * ('crowd' in kinds)) if kind not in ('no view', 'crowd', 'default', 'spelled')))
 
 
 def book(kinds):
@@ -105,6 +105,8 @@ def book(kinds):
     with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as new:
         for name in old.namelist():
             data = old.read(name)
+            if name.startswith('xl/tables/') and 'spelled' not in kinds:   # Excel leaves this out, as it is the default; openpyxl spells it out
+                data = data.replace(b' headerRowCount="1"', b'')
             if name == '[Content_Types].xml':
                 data = data.replace(b'</Types>', ''.join(f'<Override PartName="/xl/namedSheetViews/namedSheetView{n}.xml" ContentType="{ooxml}"/>' for n in parts).encode() + b'</Types>')
             if not re.fullmatch(r'xl/worksheets/_rels/sheet[23]\.xml\.rels', name):
@@ -656,7 +658,7 @@ def play(browser, spec):
 class Dice:
     def __init__(self, seed):
         self.r, self.count, self.queue = random.Random(seed), 0, []
-        self.views = [self.r.choice(('none', 'whole', 'range', 'empty', 'sort', 'no view')) for _ in range(3)] + ['crowd'] * (CLEAN and self.r.random() < .2)
+        self.views = [self.r.choice(('none', 'whole', 'range', 'empty', 'sort', 'no view')) for _ in range(3)] + ['crowd'] * (CLEAN and self.r.random() < .2) + ['spelled'] * (self.r.random() < .15)
 
     def next(self, seen):
         if self.queue:
@@ -819,6 +821,8 @@ FIXED = {
         ['A', 'filter', *PLACE, [1]], ['B', 'leave'], ['B', 'view', 'Work', 'Private - A'], ['A', 'reopen']]),
     'a table sorted, the file opened again': (['none', 'none', 'none'], [
         ['A', 'sort', *PLACE, 'Ascending'], ['A', 'reopen'], ['B', 'sort', *NAME, 'Descending'], ['B', 'sort', 'List', 'Name c', 'Ascending']]),
+    'a table sorted whose file spells out that it has headings': (['none', 'none', 'none', 'spelled'], [
+        ['A', 'sort', *PLACE, 'Ascending'], ['A', 'filter', *NAME, [0]], ['A', 'reopen'], ['B', 'sort', *NAME, 'Descending']]),
     'the stored views do not know the table': (['none', 'range', 'none'], [['A', 'filter', *NAME, [0]], ['B', 'filter', *NAME, [1]]]),
     'a column put in and deleted while a view lacks the table': (['none', 'none', 'none'], [
         ['A', 'inscol', 'Work', 'C5'], ['B', 'delcol', 'Work', 'C5'], ['B', 'tablecol', *NAME], ['A', 'filter', *NAME, [0]]]),
