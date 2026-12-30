@@ -36,7 +36,7 @@ jobs:
           # Every correction must fit this build. On a site the editor starts without one that does not fit; here it stops the run.
           START="python3 /opt/cloud/patch_sdkjs.py || { echo 'A correction does not fit this editor build: see NOT applied above, and the register'; exit 9; }"
           docker run -d --name editor --add-host office-collaboration:172.17.0.1 -p 127.0.0.1:8080:80 \
-            -e JWT_ENABLED=false -e WOPI_ENABLED=true -e GENERATE_FONTS=false --entrypoint /bin/sh \
+            -e JWT_ENABLED=false -e JWT_SECRET=made-up -e WOPI_ENABLED=true -e GENERATE_FONTS=false --entrypoint /bin/sh \
             -v "$PWD/deployment/config/onlyoffice-local-production-linux.json:/etc/onlyoffice/documentserver/local-production-linux.json:ro" \
             -v "$PWD/integrations/onlyoffice/editor-wopi.ejs:$DS/web-apps/apps/api/wopi/editor-wopi.ejs:ro" \
             -v "$PWD/integrations/onlyoffice/patch_sdkjs.py:/opt/cloud/patch_sdkjs.py:ro" \
