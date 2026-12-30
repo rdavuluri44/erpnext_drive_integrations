@@ -14,8 +14,10 @@ the three buttons are never seen or reached. In the minutes before a planned end
   exclusive zone, never the keyboard. The personal browser's own Wayland socket (a security context) has no layer
   shell, so no page can draw over it or take its click. Its full screen stays refused (the policy and tcwindow), so the
   tab row is always there.
-- **The lock screen lies above it:** the lock window is full screen on every monitor ("fullscreen enable global"),
-  which sway draws above the top layer; and while the screen is locked (tclock) the surface is taken away anyway.
+- **Never while locked:** at the lock thinclient-lock ends this program and checks it is gone, again each round
+  while locked, and sway's loop does not start it again until the unlock (review of the join, 31 December 2026).
+  Should it still run, it takes its surface away itself while the screen is locked (tclock). The lock window does
+  not lie above the top layer: it is full screen on its own monitor only.
 - **When:** while a personal session runs (thinclient-profile-ctl's status, asked every second), and the screen is
   not locked. A status that does not come (thinclient-profile-ctl busy or hanging) is no answer, not "no session":
   End keeps what it last heard, its countdown going on by itself (review of a6c7cf359, 29 December 2026: End must not

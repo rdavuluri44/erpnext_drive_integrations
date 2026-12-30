@@ -466,6 +466,55 @@ class FakeSystem:
     def stop_browser(self, proc, cdp):
         self.stopped += 1
 
+    end_gone = True                 # what end_away answers
+    ends_away = 0
+
+    def end_away(self):
+        self.ends_away += 1
+        return self.end_gone
+
+
+class EndAwayTest(unittest.TestCase):
+    """Review of the join (31 December 2026): the lock ends Personal's red End itself."""
+
+    def fake_proc(self, root, pid, argv, state='S'):
+        d = os.path.join(root, str(pid))
+        os.makedirs(d)
+        with open(os.path.join(d, 'cmdline'), 'wb') as f:
+            f.write(b'\0'.join(a.encode() for a in argv) + b'\0')
+        with open(os.path.join(d, 'stat'), 'wb') as f:
+            f.write(f'{pid} (python3) {state} 1 1'.encode())
+        return d
+
+    def test_only_ends_own_program_never_the_loop_that_starts_it(self):
+        with tempfile.TemporaryDirectory() as root:
+            me = os.geteuid()
+            self.fake_proc(root, 101, ['/usr/bin/python3', lockd.END_PROGRAM])
+            self.fake_proc(root, 102, [lockd.END_PROGRAM])
+            self.fake_proc(root, 103, ['sh', '-c', f'while :; do {lockd.END_PROGRAM}; sleep 2; done'])
+            self.fake_proc(root, 104, ['/usr/bin/python3', lockd.END_PROGRAM], state='Z')
+            self.fake_proc(root, 105, ['/usr/bin/python3', '/usr/local/lib/thinclient/tcpower-bar'])
+            os.makedirs(os.path.join(root, 'self'))
+            system = lockd.System.__new__(lockd.System)
+            system.kiosk = mock.Mock(pw_uid=me)
+            self.assertEqual(sorted(system.end_programs(root)), [101, 102])
+            system.kiosk = mock.Mock(pw_uid=me + 1)          # another user's: never
+            self.assertEqual(system.end_programs(root), [])
+
+    def test_killed_until_gone_and_false_when_one_stays(self):
+        system = lockd.System.__new__(lockd.System)
+        left = [[7, 8], [8], []]
+        system.end_programs = lambda: left.pop(0) if len(left) > 1 else left[0]
+        with mock.patch.object(lockd.os, 'kill') as kill, mock.patch.object(lockd.time, 'sleep'):
+            self.assertTrue(system.end_away())
+        self.assertEqual(kill.call_args_list, [mock.call(7, lockd.signal.SIGKILL), mock.call(8, lockd.signal.SIGKILL),
+                                               mock.call(8, lockd.signal.SIGKILL)])
+        system.end_programs = lambda: [9]                   # it does not go (e.g. not ours to kill)
+        clock = iter([0.0, 0.5, 2.0])
+        with mock.patch.object(lockd.os, 'kill', side_effect=PermissionError), \
+                mock.patch.object(lockd.time, 'sleep'), mock.patch.object(lockd.time, 'monotonic', lambda: next(clock)):
+            self.assertFalse(system.end_away())
+
 
 class LockerTest(unittest.TestCase):
     def setUp(self):
@@ -524,7 +573,15 @@ class LockerTest(unittest.TestCase):
         self.assertTrue(said[-1].startswith('lock: locked (asked by root on the thin client)'), said)
 
     def test_win_l_hides_the_desk_at_once_then_the_lock_window_comes_in_front(self):
+        seen = []
+        away = self.system.end_away
+        self.system.end_away = lambda: seen.append((tclock.locked_pid(self.state), list(self.system.sway_cmds),
+                                                    list(self.system.started_urls))) or away()
         self.locked_with_window()
+        # Personal's End ended right after the lock command, before the lock window starts, the state already written
+        # (sway's loop does not start it again); and again in the round
+        self.assertEqual(seen[0], (0, [lockd.LOCK_SWAY], []))
+        self.assertEqual(len(seen), 2)
         self.assertEqual(self.system.sway_cmds[0], lockd.LOCK_SWAY)
         self.assertIn('Locked.%20Asha%20is%20signed%20in.', self.system.started_urls[0])
         self.assertEqual(tclock.locked_pid(self.state), 4242)
@@ -546,6 +603,29 @@ class LockerTest(unittest.TestCase):
         self.assertEqual(self.system.sway_cmds[-1], 'mode default; workspace desk')
         self.assertEqual(self.system.ended, [])
         self.assertIn(('Storage.clearCookies', {}), self.system.cdp.sent)
+
+    def test_an_end_that_does_not_go_is_logged_and_ended_again_each_round(self):
+        self.system.end_gone = False
+        said = []
+        with mock.patch.object(tclock, 'log', said.append):
+            self.locked_with_window()
+            self.locker.tick()
+        self.assertTrue(self.locker.locked)                 # the lock stays; End is ended again each round
+        self.assertEqual(self.system.ends_away, 3)
+        self.assertIn("lock: Personal's End is still there after it was ended; ended again each round", said)
+
+    def test_the_end_is_ended_on_every_way_to_the_lock(self):
+        # the idle end and a service that started while locked go through the same lock command
+        tclock.write_state(0, self.state)
+        self.locker.tick()
+        self.assertEqual(self.system.ends_away, 1)
+        self.assertEqual(self.system.ended, ['unknown'])
+
+    def test_no_end_is_touched_while_not_locked(self):
+        self.system.idle = 0
+        self.locker.tick()
+        self.locker.tick()
+        self.assertEqual(self.system.ends_away, 0)
 
     def test_personal_goes_back_to_its_workspace(self):
         self.system.cur = {'user': 'asha@example.org', 'profile': 'personal'}

@@ -13,7 +13,9 @@ unlocking by the passkey again"; screens agreed 22 December 2026, Table 6).
 - Locking: sway switches to an empty workspace of its own and to a binding mode without any key binding, so nothing of
   the Desk or the Web window is on the screen from that moment and no key does anything but type into the lock. The
   lock covers every monitor: each monitor gets an empty workspace of the lock's own (lock_sway), and the lock's
-  workspace takes the Desk's monitor. Personal's red End (tcpersonal-end) takes itself away while locked. Then the lock window opens there: a second Chromium
+  workspace takes the Desk's monitor. Personal's red End (tcpersonal-end) is ended at once and checked to be gone, and
+  again each round while locked (sway's loop does not start it again while locked). Then the lock window opens there: a
+  second Chromium
   as the kiosk user, with its own empty profile in memory, full screen on that monitor with the keyboard. While locked,
   every other service's sway commands leave out focus, full screen and workspace switches (tcwindow reads
   /run/thinclient/locked), and this service puts the lock back in front at once if anything else gets it. Its own
@@ -96,8 +98,8 @@ LOOK_SECONDS = 10       # while the sign-in service is not found, how often it i
 # monitor to an empty workspace of the lock's own; then the Desk's monitor to the lock's workspace, where the lock
 # window opens. A workspace that does not exist is made on the focused monitor and goes again once it is left empty.
 # Personal's red End is no part of it: there is no Personal bar any more (owner, 29 December 2026: "keep End only"),
-# and tcpersonal-end takes its surface away while locked. Used when sway's monitors cannot be read; lock_sway builds it
-# per monitor.
+# and tcpersonal-end is ended at once beside it (System.end_away). Used when sway's monitors cannot be read;
+# lock_sway builds it per monitor.
 LOCK_SWAY = (f'mode {tclock.MODE}; workspace {tcwindow.PERSONAL}; '
              f'workspace {tclock.WORKSPACE}-2; workspace {tcwindow.DESK}; workspace {tclock.WORKSPACE}')
 UNCOVERED_SECONDS = 5   # a monitor that still shows something else this long while locked is switched off (in sway)
@@ -107,6 +109,8 @@ COVER_STALE_SECONDS = 30    # no finished cover round this long while locked: th
 RESTART_SECONDS = 45    # the lock page not there yet: its browser is started once more (within WINDOW_WAIT)
 KIOSK_STOP_SECONDS = 120   # at the session's end: the longest wait for the kiosk (and its sway) to stop
 EVENTS_MAX = 50         # sway events read at once by the cover before it looks at the monitors
+END_PROGRAM = '/usr/local/lib/thinclient/tcpersonal-end'    # Personal's red End, as sway's loop starts it
+END_GONE_SECONDS = 1.0  # at the lock: the longest wait for End to be gone after it was killed
 
 
 def lock_own(workspace):
@@ -215,6 +219,43 @@ class System:
             raise CtlError('failed', 'thinclient-profile-ctl gave no status', 502)
         cur = answer['current']
         return cur if isinstance(cur, dict) and isinstance(cur.get('user'), str) and cur['user'] else None
+
+    def end_programs(self, proc='/proc'):
+        """The pids of Personal's red End: the kiosk user's processes whose program (or the script its interpreter
+        runs) is END_PROGRAM. Never sway's loop that starts it (a shell whose command line only names it)."""
+        pids, want = [], END_PROGRAM.encode()
+        for name in os.listdir(proc):
+            if not name.isdigit():
+                continue
+            try:
+                if os.stat(os.path.join(proc, name)).st_uid != self.kiosk.pw_uid:
+                    continue
+                with open(os.path.join(proc, name, 'cmdline'), 'rb') as handle:
+                    argv = handle.read().split(b'\0')
+                with open(os.path.join(proc, name, 'stat'), 'rb') as handle:
+                    state = handle.read().rsplit(b')', 1)[1].split()[0]
+            except (OSError, IndexError):
+                continue                    # gone meanwhile
+            if state != b'Z' and want in argv[:2]:
+                pids.append(int(name))
+        return pids
+
+    def end_away(self):
+        """Personal's red End ended (SIGKILL): its surface goes with its connection to sway. True once none is left
+        (waited up to END_GONE_SECONDS)."""
+        deadline = time.monotonic() + END_GONE_SECONDS
+        while True:
+            left = self.end_programs()
+            if not left:
+                return True
+            if time.monotonic() > deadline:
+                return False
+            for pid in left:
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+            time.sleep(0.05)
 
     def end_session(self, reason, before_restart=None):
         try:
@@ -461,6 +502,13 @@ class Locker:
         command = lock_sway(self.system.outputs(), self.system.workspaces())
         if not self.system.sway(command):
             tclock.log('lock: sway did not take all of the lock command; covered again each round')
+        self._end_away()
+
+    def _end_away(self):
+        """Personal's red End never stays while locked (review of the join, 31 December 2026): ended and
+        checked gone, at the lock and again each round; sway's loop does not start it while locked."""
+        if not self.system.end_away():
+            tclock.log("lock: Personal's End is still there after it was ended; ended again each round")
 
     def cover_round(self):
         """The cover's thread, after each of sway's output or workspace events and every COVER_SECONDS: while locked,
@@ -680,6 +728,7 @@ class Locker:
                 elif action == 'lock':
                     self.lock_screen('idle')
                 return
+            self._end_away()                        # one started meanwhile is ended again
             if self.unlocking is not None:
                 self._try_unlock()
                 return

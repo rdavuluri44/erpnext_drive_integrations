@@ -761,12 +761,14 @@ class Ctl:
             if self.stuck_at is not None and now - self.stuck_at < STUCK_EVERY_SECONDS:
                 return {'restarted': False}
             self.stuck_at = now
+            self.ends += 1                  # as end(): a Guest start still waiting opens nothing afterwards
+            starting = self._end_starting('sign-out')
             sid, _entry = self.log_.current('work')
             if sid:
                 self.log_.end(sid, 'sign-out')
             self.chosen = 'work'
             self.desk_seen = False
-        if sid:
+        if sid or starting:
             self.spawn(self.send)
         log('a sign-out step was answered without the sign-in page within 15 s; the kiosk restarts')
         self.system.restart_kiosk()
@@ -999,14 +1001,14 @@ class Ctl:
             return self.end(args.get('reason', 'sign-out'), args.get('note'))
         if verb == 'personal-end':          # "End" over the personal browser's tab row (thinclient-personal-end)
             with self.lock:
+                if self.screen_locked():        # a click that still came while locked is refused, before anything
+                    raise CtlError('locked', 'the screen is locked', 409)
                 self.ends += 1
                 if not self.personal:
                     starting = self._end_starting('sign-out')
                     if starting:
                         self.spawn(self.send)
                     return {'ended': starting}
-                if self.screen_locked():        # End is taken away while locked; a click that still came is refused
-                    raise CtlError('locked', 'the screen is locked', 409)
                 self.wipe('sign-out')
             return {'ended': True}
         if verb == 'update':                # P258: the notice's state (the kiosk's extension asks)

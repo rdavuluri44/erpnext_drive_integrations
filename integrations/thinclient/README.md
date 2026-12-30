@@ -1108,7 +1108,8 @@ desparately, they just can restart pc". The guide is `docs/guides/thin-clients.m
   monitor: one sway command (`lock_sway`, from sway's monitors, also at the session's idle end; `LOCK_SWAY` when
   they cannot be read) gives every monitor but the Desk's an empty workspace of the lock's own
   (`thinclient-lock-<monitor>`) and the Desk's monitor the lock's workspace; Personal's red End (`tcpersonal-end`)
-  takes itself away while locked. The cover has a
+  is ended and checked gone at the lock and again each round while locked
+  (`System.end_away`), and sway's loop does not start it again while `/run/thinclient/locked` exists. The cover has a
   thread and a lock of its own (`cover_round`), so the lock's network calls never hold it up: at each of sway's
   output and workspace events and every `COVER_SECONDS` (0.25), every monitor that shows anything else is covered
   again (`cover_sway`, in the log once, after sway's answer; its command ends on the lock's workspace, so the lock
@@ -1119,7 +1120,8 @@ desparately, they just can restart pc". The guide is `docs/guides/thin-clients.m
   refuses `personal-end` while locked (`locked`, 409), and other services cannot show a bar then. The unlock
   (`unlock_sway`) first stops the cover; the lock is let go only once sway takes the command, which is sent again each
   round, and after `UNLOCK_RETRY_SECONDS` (10) of refusals the session ends. It switches those monitors on, gives the Desk's monitor the Desk again
-  and, for Personal, Personal's monitor Personal (its End comes back by itself). While `/run/thinclient/locked` exists, `tcwindow` leaves the lock window alone and drops focus, full-screen
+  and, for Personal, Personal's monitor Personal (sway's loop starts its End again within seconds).
+  While `/run/thinclient/locked` exists, `tcwindow` leaves the lock window alone and drops focus, full-screen
   and workspace commands from every other service. The first name comes from the full name on the Desk's user button
   (the consent extension, Desk origin only, `tc-name` through `thinclient-consent-host`), else from the e-mail address.
 - **Unlock:** the lock window opens the sign-in service's passkey page (found by following the Desk's own redirects

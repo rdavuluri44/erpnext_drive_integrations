@@ -812,6 +812,18 @@ class StuckSignOut(unittest.TestCase):
         self.assertEqual(self.call('signout-stuck'), {'restarted': True})
         self.assertEqual(self.restarts(), 2)
 
+    def test_it_also_ends_a_guest_start_still_waiting(self):
+        # review of the join (31 December 2026): as the Desk's sign-out (end) does
+        self.sign_in()
+        guest = 'b' * 32
+        self.ctl.log_.begin(guest, 'v1.abc.' + 'x' * 40, 'personal', 'a@b.c')   # logged, its browser not open yet
+        self.later(120)
+        ends = self.ctl.ends
+        self.assertEqual(self.call('signout-stuck'), {'restarted': True})
+        self.assertEqual(self.ctl.ends, ends + 1)
+        self.assertIsNone(self.ctl.log_.current('personal')[0])
+        self.assertIn('a personal session ended while it was starting (sign-out)', self.said)
+
     def test_a_late_one_after_a_new_work_session_does_nothing(self):
         self.sign_in()
         self.later(120)

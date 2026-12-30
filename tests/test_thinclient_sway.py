@@ -11,6 +11,7 @@ import importlib.util
 import json
 import math
 import os
+import re
 import socket
 import struct
 import sys
@@ -114,7 +115,11 @@ class Config(unittest.TestCase):
             block = lines[start:]
             blocks[block[1]] = block[:block.index('colors {')]
         self.assertEqual(sorted(blocks), ['id desk', 'id onedesk', 'id power'])
-        self.assertIn("exec sh -c 'while :; do /usr/local/lib/thinclient/tcpersonal-end; sleep 2; done'", lines)
+        self.assertIn("exec sh -c 'while :; do [ -e /run/thinclient/locked ] || "
+                      "/usr/local/lib/thinclient/tcpersonal-end; sleep 2; done'", lines)
+        lock = (RFS / 'usr/local/lib/thinclient/tclock.py').read_text(encoding='utf-8')     # the file the loop reads
+        self.assertIn("RUN = os.environ.get('THINCLIENT_RUN', '/run/thinclient')", lock)
+        self.assertIn("STATE = os.path.join(RUN, 'locked')", lock)
         self.assertFalse((RFS / 'usr/local/lib/thinclient/tcpersonal-bar').exists())
         for bar, command in (('id onedesk', '/usr/local/sbin/thinclient-host onedesk'),
                              ('id power', '/usr/local/lib/thinclient/tcpower-bar'),
@@ -1165,6 +1170,35 @@ class SecurityContext(unittest.TestCase):
     def test_no_compositor(self):
         with self.assertRaises(tcwayland.WaylandError):
             tcwayland.Connection(os.path.join(self.tmp.name, 'nothing'))
+
+
+
+class BarsNamed(unittest.TestCase):
+    """Every sway command in the image that names a bar names one the sway config defines (review of the join,
+    31 December 2026)."""
+
+    COMMAND = re.compile(r"\bbar (\{[A-Za-z_.]+\}|[A-Za-z0-9_-]+) (mode|hidden_state|output|height|position)\b")
+
+    def test_no_command_names_a_bar_the_config_lacks(self):
+        defined = set(re.findall(r'^\s*id (\S+)\s*$', CONFIG.read_text(encoding='utf-8'), re.M))
+        self.assertIn('onedesk', defined)
+        tchost = (RFS / 'usr/local/lib/thinclient/tchost.py').read_text(encoding='utf-8')
+        known = {'ONEDESK_BAR': re.search(r"^ONEDESK_BAR = '([^']+)'", tchost, re.M).group(1),
+                 'tchost.ONEDESK_BAR': re.search(r"^ONEDESK_BAR = '([^']+)'", tchost, re.M).group(1)}
+        named = []
+        for path in RFS.rglob('*'):
+            if not path.is_file() or path == CONFIG:
+                continue
+            try:
+                text = path.read_text(encoding='utf-8')
+            except UnicodeDecodeError:
+                continue
+            for bar, _word in self.COMMAND.findall(text):
+                bar = known.get(bar.strip('{}'), bar) if bar.startswith('{') else bar
+                named.append((path.relative_to(RFS).as_posix(), bar))
+        self.assertTrue(named)                                  # the power, desk and onedesk bars are named
+        self.assertEqual([n for n in named if n[1] not in defined], [])
+        self.assertNotIn('personal', defined)                   # items 177-177c: End only, no Personal bar
 
 
 if __name__ == '__main__':

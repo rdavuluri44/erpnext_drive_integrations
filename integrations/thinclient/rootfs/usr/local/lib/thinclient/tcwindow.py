@@ -1259,7 +1259,7 @@ class Sway(Compositor):
             return None
         width, height = room
         if name == PERSONAL:
-            top = min(round(END_HEIGHT * browser_scale()), height - 1)
+            top = min(round(END_HEIGHT * browser_scale(log=self.log)), height - 1)
             return 0, top, width, height - top
         area = self.area() if name == DESK else None
         if area is not None:
