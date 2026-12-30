@@ -201,6 +201,7 @@ thin client next to Windows or Linux). The boot state that follows keeps each sl
 | `rootfs/usr/share/thinclient/web-extension/tabswitch.js` | P198 (the keys of 28 December 2026): the Web window's tabs popup, loaded by `background.js`: most recently used first, a quick Ctrl+Tab opens the tab used before, arrows, Enter, Esc and a click; `keys.js` draws it in the top frame of the window that has the keyboard. |
 | `rootfs/usr/share/thinclient/web-extension/keys.js`, `rootfs/usr/local/lib/thinclient/tclook.py` (`desk.json`) | P198 (the keys of 28 December 2026): Alt+Space, Alt+\` and Alt+Home in the Web window go to the Desk as `commands` and `home` (the strip's ninth title word, `thinclient-web-ctl`, `thinclient-consent-host`, `desk-link.js`), only while the Desk's hello says `keys-1228` (`desk.json` in the Web browser's runtime folder, given with the look by `thinclient-web-bt-host`); otherwise they stay the website's. For `commands` the Web window is hidden first unless the Desk says `over-1228`. |
 | `rootfs/usr/share/thinclient/consent-extension/desk-support.js`, `content.js` | Get help, the extension's part (owner, 26 December 2026; `integrations/desktop-client/CONTRACT.md` section 17): `content.js` draws the question ("{helper} wants to help you and asks to see this window. Nothing is shown unless you allow it. You can end it at any time.", Allow / Decline) and the strip ("{helper} is seeing this window." or "{helper} can't see this page.", End now), never the Desk's page; only a real click counts and a page's script cannot hide them. `desk-support.js` (top frame) carries `{source: "desk", type: "support-open" | "cover" | "support-close"}` from the Desk's own page to the gate and `{source: "thinclient", type: "cover-ok" | "support-state" | "support-ended"}` back, in their shapes only (at most 32 boxes of four numbers). `tc-info`'s `can` has `"support"`, so the Desk shows "Get help" only on an image that has it. See the guide `docs/guides/thin-clients.md`, section 33. |
+| `rootfs/usr/local/sbin/thinclient-faults`, `thinclient-faults.service`, `rootfs/usr/local/lib/thinclient/tcfaults.py`, `tctech.py`, `rootfs/usr/share/thinclient/consent-extension/alive.js` | P198 (fault reports, owner, 28 December 2026): the thin client reports its faults to the ERP by itself, as codes and numbers, signed with the start's session key; `tctech.py` is the ERP's `fault_logs/tech.py`, unchanged. See "Fault reports to the ERP" below. |
 | `rootfs/usr/share/thinclient/consent-extension/signin-reload.js` | The sign-in page (the sign-in service's flow pages, `/if/flow/...`, top frame) reloads itself once when a part of it fails to load (a script, style or lazily loaded module of its own; owner, 21 December 2026). Once per sign-in: a mark in the tab's session storage, cleared when the page is opened afresh and kept across the reload it makes, so it never loops. A part that fails again shows the agreed "The sign-in page did not load. Check the network, then press Try again." with a "Try again" button (owner, 22 December 2026, Table 8), which loads the page again. |
 | `rootfs/` | Fixed files copied into the system (kiosk, printer and status services, PAM, logind, journald, sysctl, network, initramfs). |
 
@@ -1297,6 +1298,27 @@ journal and the support report.
   `xdg-desktop-portal-wlr`. Their Debian 13 packages have open advisories rated high or critical (checked 25 December
   2026), so they wait for the owner's decision; about 11 MB compressed when added (measured from Debian's packages).
   Details, and how sound is kept on ALSA when they come: [the guide](../../docs/guides/thin-clients.md), section 23b.
+
+## Fault reports to the ERP (P198, owner, 28 December 2026)
+
+- **What:** when something unusual happens (a frozen screen, a page that does not answer or is gone, a crashed program,
+  graphics or helper, memory run out, a start or an update that did not come up, a sign-in that keeps failing, the
+  network that keeps dropping, a message box left waiting), `thinclient-faults` (root) keeps a report and sends it to
+  the ERP's one call without a sign-in, in the form both clients share
+  ([fault reports](../../docs/guides/fault-logs.md), section 3). Nothing is shown on the PC.
+- **What goes:** codes and numbers only, and the technical lines the ERP's own `tech.py` (here `tctech.py`) gives back;
+  never a text, an address, a file name, a title or a person's name. From Personal only that it hung.
+- **Signed** with the start's session key (`pc-fault-v1`, the site, the report's SHA-256), else with the Work
+  session's ticket; kept on TC_DATA (`faults/reports.json`: 20 reports, 7 days) until the ERP has it.
+- **Where it looks:** the journal of this start (the kernel, systemd, the kiosk's and the Web app's units), sway's IPC,
+  the Desk's browser through the consent extension (`alive.js`, `background.js`: the net's one heartbeat, every 2 seconds), the Browser's
+  website in front through its own extension (`alive.js` as the Desk's; its own `box.js`, the browser's events only,
+  nothing in the website's world; its word through `thinclient-web-bt-host` into the Web browser's runtime folder, part
+  `browser`), Personal's start and end from `thinclient-profile-ctl`, the default route,
+  the start before (`faults/start.json`), the buttons of the pointer while a box has waited 5 minutes.
+- **No setting:** the numbers are the shared contract's; the ERP's `cloud_features.fault_logs` turns reports off.
+- Details, what is not covered and what is not tried yet: [the guide](../../docs/guides/thin-clients.md), "Fault
+  reports to the ERP, the thin client's part". Written with AI assistance (Claude).
 
 ## LocalSend (P308, owner, 20 December 2026)
 

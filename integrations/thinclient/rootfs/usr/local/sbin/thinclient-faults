@@ -1,0 +1,589 @@
+#!/usr/bin/python3
+"""Fault reports of the thin client (P198; owner, 28 December 2026; docs/guides/fault-logs.md, the thin client's
+section): the system side that sees a fault and sends it to the ERP by itself. Nothing is shown on the screen.
+
+    thinclient-faults serve     the service (thinclient-faults.service, root)
+
+What it watches (each a code or a number, never a line of our own log, a text, an address, a title or a name):
+- the journal of this start, from the moment this service starts (`journalctl -f -n 0`; after journalctl itself
+  restarts, from the last line read, by its cursor): the kernel's lines, systemd's lines about our units, and what the
+  Desk's browser, sway and the Web app's browser write (their units' output; at most LINES_PER_SECOND of these a
+  second, the kernel's and systemd's lines always). Codes for what happened before (tcfaults.kernel_line,
+  browser_line, systemd_line), the technical lines tctech.clean lets through, and these faults: a crashed graphics
+  process or a hung graphics chip (graphics_crashed), a crashed network or other helper process of the browser, or one
+  of our programs that ended by itself (helper_crashed; part node for the private network's), memory that ran out for
+  the Desk or the Web app (out_of_memory), the Desk's browser, sway or the Web app's browser that ended by itself
+  (program_crashed: part program, screen, browser). What systemd was asked to stop (a restart, a sign-out, the
+  shutdown) is no fault;
+- the kiosk's helper (thinclient-consent-host, on /run/thinclient/faults.sock, the kiosk user only): the consent
+  extension asks every frame of the Desk's browser every 2 seconds whether it answers (one heartbeat, its net), as the
+  Windows client's main process asks its pages; it says when a top frame or the editor has not answered for 15 seconds
+  (page_hung), answers again, or is gone without a new page (page_crashed); when a message box opens and closes in the
+  Desk's window; when a sign-in came back to the sign-in gateway's empty 400 (sign_in_failed); and every 5 seconds, a
+  beat;
+- the Web window's pages (the Browser's websites): its own extension asks its page in front the same way, leaves out
+  a page with a "Leave site?" box or a print window open (box.js: the browser's own events, nothing in the website's
+  world; a page behind an alert, confirm or prompt counts as hung), and its helper (thinclient-web-bt-host, in the Web
+  sandbox) writes the word into faults.json in the Web browser's runtime folder, taken from there every 5 seconds: page_hung and page_crashed,
+  part browser, never an address or a title;
+- every 5 seconds: sway's IPC (no answer for 30 seconds: screen_frozen, part screen); the beat (none for 30 seconds
+  while the helper that beat still runs and sway answers: screen_frozen, part desk); the default route (lost 5 times
+  in 30 minutes: network_drops); Work or Personal (thinclient-profile-ctl's status);
+- a box: open for 5 minutes, then a click (only the pointer's buttons, of devices without letter keys, only while such
+  a box is open; looked at again 2 seconds later, so the click that answered it does not count): box_waits;
+- the start before this one (its mark on TC_DATA): it never showed the kiosk in 3 minutes (start_failed), or it had
+  written a new version for this start and this start runs another (update_failed, once for each version).
+
+Personal (Guest): only that it hung; nothing is noted while it runs, and what was noted is forgotten at its end
+(tcfaults.Faults.personal). thinclient-profile-ctl tells this service (root, on the same socket) before Personal's
+browser opens (waiting up to 1 second for this service's one-byte answer) and when it has ended; the 5-second
+status is the second road, and a status asked before profile-ctl's last word is dropped. While Personal runs, the Work
+Browser's words are thrown away. Nothing timed before the end, or before
+the first answer of thinclient-profile-ctl after this service starts, is taken any more; while there is no answer, the
+last known state holds (at the service's start: quiet, nothing but that it hung). A restart of this service within the
+same start (the mark's boot ID) reports nothing of the start before again. The reports wait in TC_DATA/faults (in memory without it) and go as tcfaults says, signed
+with this start's session key (tcproof) or, without one that counts, with the Work session's ticket.
+Written with AI assistance (Claude).
+"""
+import grp
+import json
+import os
+import pwd
+import select
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+
+sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
+sys.dont_write_bytecode = True
+import tcfaults  # noqa: E402
+import tcproof  # noqa: E402  this start's session key, the site, the node's name
+import tcupdate  # noqa: E402  the version written for the next start (its READY_FILE)
+import tcweb  # noqa: E402  thinclient-profile-ctl's socket
+
+RUN = os.environ.get('THINCLIENT_RUN', '/run/thinclient')
+DATA = os.environ.get('THINCLIENT_DATA', '/run/thinclient-data')
+SOCK = os.environ.get('THINCLIENT_FAULTS_SOCK', os.path.join(RUN, 'faults.sock'))
+PROFILE_SOCK = os.environ.get('THINCLIENT_PROFILE_SOCK', os.path.join(RUN, 'profile-ctl.sock'))
+SWAYSOCK = os.environ.get('THINCLIENT_SWAYSOCK', '/run/thinclient-sway/ipc.sock')
+HOST_MODE_FILE = os.environ.get('THINCLIENT_HOST_MODE_FILE', os.path.join(RUN, 'host', 'mode.json'))
+DESK_URL = os.environ.get('THINCLIENT_DESK_URL_FILE', '/etc/thinclient/desk-url')
+WEB_RUN = os.environ.get('THINCLIENT_WEB_RUN', '/run/thinclient-web/session/run')   # the Web browser's runtime folder
+FOLDER = 'faults'
+QUEUE, MARK = 'reports.json', 'start.json'
+BOOT_ID = os.environ.get('THINCLIENT_BOOT_ID', '/proc/sys/kernel/random/boot_id')
+LINES_PER_SECOND = 50     # journal lines read in one second at most (a storm of lines is not a storm of work)
+STOPPING_SECONDS = 5      # how long one answer of "is the PC shutting down" is used
+KIOSK_USER = 'kiosk'
+HELPER = b'thinclient-consent-host'
+STOPPED_SECONDS = 30      # an end within so long after systemd was asked to stop the unit was asked for
+LOOK_AGAIN = 2            # seconds after a click, whether the box is still open
+SEEN_EVERY = 60           # the mark's "seen" while the kiosk has not shown yet
+IPC_MAGIC, GET_VERSION = b'i3-ipc', 7
+JOURNAL = ['journalctl', '-b', '-f', '-n', '0', '-o', 'json', '--no-pager',
+           '--output-fields=MESSAGE,_TRANSPORT,_SYSTEMD_UNIT,_PID',
+           '_TRANSPORT=kernel', '+', f'_SYSTEMD_UNIT={tcfaults.KIOSK}', '+', f'_SYSTEMD_UNIT={tcfaults.WEB}', '+', '_PID=1']
+
+
+def log(text):
+    print('thinclient-faults: ' + text, flush=True)
+
+
+def folder():
+    """TC_DATA/faults when this device's TC_DATA is mounted, else in memory."""
+    return os.path.join(DATA if os.path.ismount(DATA) else RUN, FOLDER)
+
+
+def read_json(path):
+    try:
+        with open(path, encoding='utf-8') as handle:
+            got = json.load(handle)
+    except (OSError, ValueError):
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def origin():
+    try:
+        with open(DESK_URL, encoding='utf-8') as handle:
+            return tcproof.site(handle.read(4096).strip())
+    except OSError:
+        return ''
+
+
+def sign(data):
+    try:
+        return tcproof.sign_with_session_key(data)
+    except (tcproof.Refused, OSError):
+        return None
+
+
+def profile(verb):
+    try:
+        answer, _ = tcweb.Client(PROFILE_SOCK).call(verb)
+    except (tcweb.CtlError, OSError, ValueError):
+        return {}
+    return answer if isinstance(answer, dict) else {}
+
+
+def ticket():
+    got = tcfaults.within(lambda: profile('work-ticket'), 10, {})
+    return {'ticket': got['ticket'], 'device': got.get('device')} if got.get('ticket') else None
+
+
+def mode_now(path=None):
+    """'personal' while a Personal session runs, 'work' while a Work session is open, 'none' when neither (or there is
+    no thinclient-profile-ctl on this PC: a desks' host, a tool start); None when it did not answer (not known)."""
+    if not os.path.exists(path or PROFILE_SOCK):
+        return 'none'
+    status = tcfaults.within(lambda: profile('status'), 10, None)
+    if not isinstance(status, dict) or not status:
+        return None
+    current = status.get('current') if isinstance(status.get('current'), dict) else {}
+    if status.get('personal') or current.get('profile') == 'personal':
+        return 'personal'
+    return 'work' if current.get('profile') == 'work' else 'none'
+
+
+def sway_answers(path=None, seconds=5.0):
+    """True: sway answered; False: it took the connection and gave no answer in time; None: no sway to ask."""
+    path = path or SWAYSOCK
+    if not os.path.exists(path):
+        return None
+    conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    conn.settimeout(seconds)
+    try:
+        conn.connect(path)
+    except OSError:
+        conn.close()
+        return None
+    try:
+        conn.sendall(IPC_MAGIC + struct.pack('=II', 0, GET_VERSION))
+        head = conn.recv(len(IPC_MAGIC) + 8)
+        return head.startswith(IPC_MAGIC) or None
+    except socket.timeout:
+        return False
+    except OSError:
+        return None
+    finally:
+        conn.close()
+
+
+def helper_alive(pid):
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    try:
+        with open(f'/proc/{pid}/cmdline', 'rb') as handle:
+            return HELPER in handle.read(4096)
+    except OSError:
+        return False
+
+
+def host_only():
+    """A PC that only hosts desk VMs shows no kiosk of its own: it counts as started."""
+    return read_json(HOST_MODE_FILE).get('mode') == 'host'
+
+
+_stopping = [None, False]      # (monotonic, answer): one question in STOPPING_SECONDS
+
+
+def system_stopping():
+    now = time.monotonic()
+    if _stopping[0] is not None and 0 <= now - _stopping[0] < STOPPING_SECONDS:
+        return _stopping[1]
+    try:
+        done = subprocess.run(['systemctl', 'is-system-running'], capture_output=True, text=True, timeout=5)
+        answer = done.stdout.strip() == 'stopping'
+    except (OSError, subprocess.SubprocessError):
+        answer = False
+    _stopping[0], _stopping[1] = now, answer
+    return answer
+
+
+def boot_id(path=None):
+    try:
+        with open(path or BOOT_ID, encoding='ascii') as handle:
+            return handle.read(64).strip()
+    except OSError:
+        return ''
+
+
+def boottime():
+    try:
+        return time.clock_gettime(time.CLOCK_BOOTTIME)
+    except (AttributeError, OSError):
+        return None
+
+
+class Service:
+    def __init__(self):
+        self.folder = folder()
+        self.version = tcfaults.running_version()
+        self.faults = tcfaults.Faults(os.path.join(self.folder, QUEUE), self.version, origin, tcproof.node_device,
+                                      mode=self._mode, memory=tcfaults.memory, sign=sign, ticket=ticket,
+                                      uptime=tcfaults.uptime)
+        self.started = time.monotonic()
+        self.stops = {}
+        self.stalls, self.drops, self.box = tcfaults.Stalls(), tcfaults.Drops(), tcfaults.Box()
+        self.mode = None            # not known until thinclient-profile-ctl first answers
+        self.faults.personal(None)
+        self.later = []             # the start before's reports, made once the mode is known
+        self.word_at = None         # when thinclient-profile-ctl last spoke (monotonic)
+        self.lock = threading.Lock()
+        self.mark_path = os.path.join(self.folder, MARK)
+        self.mark = {}
+        self.counted = False
+        self.cursor = None          # the journal's last line read (its cursor)
+        self.second, self.lines = 0, 0
+
+    def _mode(self):
+        return self.mode or 'none'
+
+    # ---- the start before, and this one's mark
+
+    def begin(self):
+        """This start's mark. A restart of this service within the same start (the same boot ID) keeps it and reports
+        nothing; else what the start before left is kept for the first answer of the mode (set_mode)."""
+        before = read_json(self.mark_path)
+        told = before.get('told')
+        told = [v for v in told if isinstance(v, str)][-10:] if isinstance(told, list) else []
+        boot, now = boot_id(), time.time()
+        if boot and before.get('boot') == boot:
+            self.mark = {'version': self.version, 'boot': boot, 'told': told,
+                         'began': before['began'] if type(before.get('began')) in (int, float) else now,
+                         'seen': before['seen'] if type(before.get('seen')) in (int, float) else now,
+                         'up': before.get('up') is True,
+                         'offered': before['offered'] if isinstance(before.get('offered'), str) else ''}
+            log('the service started again within this start: nothing of the start before is reported again')
+        else:
+            for kind, part, version, at in tcfaults.after_start(before, self.version, told):
+                self.later.append((kind, part, version, at))
+                if kind == 'update_failed':
+                    told.append(before['offered'])
+            self.mark = {'version': self.version, 'boot': boot, 'began': now, 'seen': now, 'up': False, 'offered': '',
+                         'told': told}
+        self.keep_mark()
+
+    def set_mode(self, mode, now=None, asked=None):
+        """A real answer about Work and Personal: thinclient-profile-ctl's own word (asked None), or the status, asked
+        at `asked` and answered at `now`. A status whose question began before profile-ctl's last word is older than
+        that word and is dropped (a late answer never ends Personal's quiet); an end learned from the status cuts at
+        the time of the answer."""
+        now = time.monotonic() if now is None else now
+        with self.lock:
+            if asked is None:
+                self.word_at = now
+            elif self.word_at is not None and asked <= self.word_at:
+                return False
+            self._set_mode(mode, now)
+            return True
+
+    def _set_mode(self, mode, now):
+        known = self.mode is not None
+        if (mode == 'personal') != (self.faults.quiet == 'personal') or not known:
+            self.faults.personal(mode == 'personal', at=now)
+        if known and mode != self.mode:
+            if self.mode == 'work':
+                self.faults.note('signed_out')
+            if mode == 'work':
+                self.faults.note('signed_in')
+                self.faults.soon()      # a ticket may be there now
+        self.mode = mode
+        if not known:
+            for kind, part, version, at in self.later:
+                self.faults.happened(kind, part, at=at, version=version, up_s=0, mode='none', with_log=False)
+                log(f'the start before: {kind}')
+            self.later = []
+
+    def keep_mark(self):
+        try:
+            tcfaults._write(self.mark_path, json.dumps(self.mark))
+        except OSError:
+            pass
+
+    def up(self):
+        if not self.mark.get('up'):
+            self.mark['up'] = True
+            self.mark['seen'] = time.time()
+            self.keep_mark()
+
+    # ---- the journal
+
+    def entry(self, e):
+        text = e.get('MESSAGE')
+        if isinstance(text, list):
+            text = bytes(b for b in text if isinstance(b, int) and 0 <= b < 256).decode('utf-8', 'replace')
+        if not isinstance(text, str):
+            return
+        try:
+            mono = int(e['__MONOTONIC_TIMESTAMP']) / 1e6
+            wall = int(e['__REALTIME_TIMESTAMP']) / 1e6
+        except (KeyError, TypeError, ValueError):
+            mono, wall = time.monotonic(), time.time()
+        fresh = mono >= self.started
+        f = self.faults
+        if e.get('_TRANSPORT') == 'kernel':
+            code, fault = tcfaults.kernel_line(text)
+            if code:
+                f.note(code, at=mono)
+            f.tech('kernel', text, at=mono)
+            if fault and fresh:
+                f.happened(*fault, at=wall, at_mono=mono)
+        elif str(e.get('_PID')) == '1':
+            said = tcfaults.systemd_line(text)
+            if not said:
+                return
+            what, unit, _ = said
+            if what == 'stopping':
+                self.stops[unit] = mono
+            elif what == 'started' and unit == tcfaults.KIOSK:
+                f.note('program_started', at=mono)
+            fault = tcfaults.unit_fault(said)
+            if fault and not self.asked(unit, mono):
+                if what == 'failed':
+                    f.note(tcfaults.helper_code(unit), at=mono)
+                if fresh:
+                    f.happened(*fault, at=wall, at_mono=mono)
+        elif e.get('_SYSTEMD_UNIT') in (tcfaults.KIOSK, tcfaults.WEB):
+            unit = e['_SYSTEMD_UNIT']
+            code, number, fault = tcfaults.browser_line(text)
+            if code == 'program_ended' and unit != tcfaults.KIOSK:
+                code = fault = None
+            if code:
+                f.note(code, number, at=mono)
+            for source in ('window', 'graphics', 'browser'):
+                f.tech(source, text, at=mono)
+            if fault and fresh and not (code == 'program_ended' and self.asked(unit, mono)):
+                f.happened(*fault, at=wall, at_mono=mono)
+
+    def asked(self, unit, mono):
+        """systemd was asked to stop this unit just before, or the PC is shutting down."""
+        at = self.stops.get(unit)
+        return (at is not None and 0 <= mono - at < STOPPED_SECONDS) or system_stopping()
+
+    def journal_command(self):
+        if self.cursor:     # journalctl itself ended: on from the last line read, none twice
+            return [w for w in JOURNAL if w not in ('-n', '0')] + [f'--after-cursor={self.cursor}']
+        return list(JOURNAL)
+
+    @staticmethod
+    def browsers(e):
+        """A line the browsers or sway wrote (their units' output): only these are counted by too_many; the kernel's
+        and systemd's lines (a unit that ended, "stopping") always pass."""
+        return e.get('_TRANSPORT') != 'kernel' and str(e.get('_PID')) != '1' and \
+            e.get('_SYSTEMD_UNIT') in (tcfaults.KIOSK, tcfaults.WEB)
+
+    def too_many(self, now=None):
+        """More than LINES_PER_SECOND of the browsers' lines in this second: the rest of them is not read."""
+        second = int(time.monotonic() if now is None else now)
+        if second != self.second:
+            self.second, self.lines = second, 0
+        self.lines += 1
+        return self.lines > LINES_PER_SECOND
+
+    def journal(self):
+        while True:
+            try:
+                with subprocess.Popen(self.journal_command(), stdout=subprocess.PIPE,
+                                      stderr=subprocess.DEVNULL) as reader:
+                    for raw in reader.stdout:
+                        if len(raw) > 65536:
+                            continue
+                        try:
+                            e = json.loads(raw)
+                        except ValueError:
+                            continue
+                        if isinstance(e, dict) and isinstance(e.get('__CURSOR'), str) and len(e['__CURSOR']) < 512:
+                            self.cursor = e['__CURSOR']
+                        if isinstance(e, dict) and not (self.browsers(e) and self.too_many()):
+                            try:
+                                self.entry(e)
+                            except Exception as exc:   # noqa: BLE001 a fault of the reporting is never reported
+                                log(f'a journal line was not read ({exc.__class__.__name__})')
+            except OSError as exc:
+                log(f'the journal cannot be read ({exc.__class__.__name__})')
+            time.sleep(10)
+
+    # ---- the kiosk's helper
+
+    def kiosk(self, msg, pid, uid=-1):
+        """A word on the socket. True only for thinclient-profile-ctl's word about Personal (root), once taken."""
+        now = time.monotonic()
+        what = msg['what']
+        f = self.faults
+        if what == 'beat':
+            self.stalls.beat(now, pid)
+            self.up()
+        elif what == 'hung':
+            f.happened('page_hung', msg['part'])
+        elif what == 'back':
+            f.note('page_answers')
+        elif what == 'crashed':
+            f.note('page_crashed')
+            f.happened('page_crashed', msg['part'])
+        elif what == 'box':
+            if msg['open']:
+                self.box.opened(now)
+            else:
+                self.box.closed()
+        elif what == 'sign_in':
+            f.note('sign_in_failed', msg.get('n'))
+            f.happened('sign_in_failed', 'sign_in')
+        elif what == 'personal' and uid == 0:    # thinclient-profile-ctl (root): before Personal opens, and its end
+            self.set_mode('personal' if msg['on'] else 'none', now)
+            return True
+        return False
+
+    def web(self, msg):
+        """A word of the Web window's extension: its page in front hangs, answers again, or is gone. While Personal
+        runs, the Work Browser's words are thrown away."""
+        if self.faults.quiet == 'personal':
+            return
+        what = msg['what']
+        if what == 'hung':
+            self.faults.happened('page_hung', 'browser')
+        elif what == 'back':
+            self.faults.note('page_answers')
+        elif what == 'crashed':
+            self.faults.note('page_crashed')
+            self.faults.happened('page_crashed', 'browser')
+
+    def serve(self):
+        try:
+            os.unlink(SOCK)
+        except FileNotFoundError:
+            pass
+        os.makedirs(os.path.dirname(SOCK), exist_ok=True)
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(SOCK)
+        try:
+            kiosk_uid = pwd.getpwnam(KIOSK_USER).pw_uid
+            os.chown(SOCK, 0, grp.getgrnam(KIOSK_USER).gr_gid)
+        except (KeyError, OSError):
+            kiosk_uid = -1
+        os.chmod(SOCK, 0o660)
+        server.listen(16)
+        size = struct.calcsize('3i')
+        while True:
+            conn, _ = server.accept()
+            with conn:
+                try:
+                    pid, uid, _ = struct.unpack('3i', conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, size))
+                    if uid not in (0, kiosk_uid):
+                        continue
+                    conn.settimeout(2)
+                    data = b''
+                    while b'\n' not in data and len(data) < 2048:
+                        chunk = conn.recv(2048)
+                        if not chunk:
+                            break
+                        data += chunk
+                    msg = tcfaults.from_kiosk(json.loads(data.split(b'\n', 1)[0].decode('utf-8')))
+                    if msg:
+                        if self.kiosk(msg, pid, uid) is True:
+                            conn.sendall(b'1')      # profile-ctl's word taken: it opens Personal's browser now
+                except (OSError, ValueError, UnicodeDecodeError, struct.error):
+                    continue
+
+    # ---- clicks while a box waits
+
+    def clicks(self):
+        form = struct.Struct('llHHi')
+        files = {}
+        while True:
+            if not self.box.watching(time.monotonic()):
+                for fd in files:
+                    os.close(fd)
+                files = {}
+                time.sleep(1)
+                continue
+            if not files:
+                for path in tcfaults.pointer_devices():
+                    try:
+                        files[os.open(path, os.O_RDONLY | os.O_NONBLOCK)] = path
+                    except OSError:
+                        pass
+                if not files:
+                    time.sleep(5)
+                    continue
+            try:
+                ready = select.select(list(files), [], [], 1)[0]
+            except (OSError, ValueError):
+                ready = []
+            for fd in ready:
+                try:
+                    data = os.read(fd, form.size * 64)
+                except OSError:
+                    os.close(fd)
+                    files.pop(fd, None)
+                    continue
+                if tcfaults.presses(data, form.size, form.unpack):
+                    number = self.box.clicked(time.monotonic())
+                    if number is not None:
+                        threading.Timer(LOOK_AGAIN, self.box_waits, args=(number,)).start()
+
+    def box_waits(self, number):
+        if self.box.still(number):
+            self.faults.happened('box_waits', 'desk')
+
+    # ---- every 5 seconds
+
+    def tick(self):
+        now = time.monotonic()
+        self.stalls.tick(now, boottime())
+        asked = time.monotonic()
+        mode = mode_now()
+        if mode is not None:            # no answer: the last known state holds
+            self.set_mode(mode, time.monotonic(), asked=asked)
+        for word in tcfaults.web_take(os.path.join(WEB_RUN, tcfaults.WEB_FILE)):
+            self.web(word)
+        answered = sway_answers()
+        for fault in (self.stalls.sway(now, answered), self.stalls.beats(now, helper_alive, answered is not False)):
+            if fault:
+                self.faults.happened(*fault)
+        codes, fault = self.drops.route(now, tcfaults.default_route())
+        for code in codes:
+            self.faults.note(code)
+        if fault:
+            self.faults.happened(*fault)
+        counted = tcproof.counted(tcproof.read_state())
+        if counted and not self.counted:
+            self.faults.soon()
+        self.counted = counted
+        ready = tcupdate.read_ready()
+        if ready and tcfaults.VERSION.match(ready['version']) and ready['version'] != self.mark.get('offered'):
+            self.mark['offered'] = ready['version']
+            self.keep_mark()
+        if host_only():
+            self.up()
+        if not self.mark.get('up') and time.time() - self.mark.get('seen', 0) >= SEEN_EVERY:
+            self.mark['seen'] = time.time()
+            self.keep_mark()
+
+    def run(self):
+        self.begin()
+        for target in (self.journal, self.serve, self.clicks, self.faults.run):
+            threading.Thread(target=target, daemon=True).start()
+        log(f'running ({self.faults.waiting} reports waiting)')
+        while True:
+            began = time.monotonic()
+            try:
+                self.tick()
+            except Exception as exc:   # noqa: BLE001 a fault of the reporting itself is never reported
+                log(f'a round did not finish ({exc.__class__.__name__})')
+            time.sleep(max(0.5, tcfaults.EVERY - (time.monotonic() - began)))
+
+
+def main(argv):
+    if argv[1:] != ['serve']:
+        print(__doc__.split('\n\n')[1], file=sys.stderr)
+        return 2
+    Service().run()
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main(sys.argv))

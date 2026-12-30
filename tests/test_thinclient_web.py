@@ -1075,9 +1075,10 @@ class Definitions(unittest.TestCase):
         self.assertEqual(policy['NativeMessagingBlocklist'], ['*'])
         background = (ext / 'background.js').read_text()
         # the passkey's ask (P310), the counts of refused addresses (P374), "Ask admin to allow" (27 December 2026) and
-        # the person's colour (P198, 28 December 2026), all to that one helper
-        self.assertEqual(background.count('sendNativeMessage('), 4)
-        self.assertEqual(background.count("sendNativeMessage('in.unformat.thinclient_webbt'"), 4)
+        # the person's colour (P198, 28 December 2026) and the fault watch's word (P198, 29 December 2026), all to
+        # that one helper
+        self.assertEqual(background.count('sendNativeMessage('), 5)
+        self.assertEqual(background.count("sendNativeMessage('in.unformat.thinclient_webbt'"), 5)
         self.assertNotIn('connectNative', background)
         self.assertFalse((ext / 'sites.json').exists())        # written from the signed settings only
 

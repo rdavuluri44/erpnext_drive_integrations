@@ -74,10 +74,17 @@ messages from the Desk's own page (its address and top frame only) to the gate, 
 again: {"type": "support-open", "view"}, {"type": "cover", "seq", "all", "boxes"} (at most 32 boxes of four numbers)
 and {"type": "support-close"}. The gate's lines come back unchanged: "request", "withdrawn", "active", "strip"
 {covered} and "ended" for the screen, "cover-ok" {seq}, "support-state" {state, helper} and "support-ended" {reason} for
-the Desk's page; the extension decides which page gets which."""
+the Desk's page; the extension decides which page gets which.
+
+Fault reports (P198; owner, 28 December 2026; docs/guides/fault-logs.md): the extension's watch of the Desk's own
+pages, {"type": "fault", "what": "beat" | "hung" | "back" | "crashed" | "sign_in", "part", "n"}, and every box opened
+or closed (as for thinclient-web-ctl), go to thinclient-faults (/run/thinclient/faults.sock, the kiosk user's
+group) in tcfaults.from_kiosk's fixed form: a word, a part and a number, never an address or a text. Nothing comes
+back; a faults service that is not there changes nothing."""
 import json
 import math
 import os
+import queue
 import socket
 import struct
 import sys
@@ -88,6 +95,7 @@ sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient')
 sys.dont_write_bytecode = True
 import tcabove  # noqa: E402  the Desk's popups over the Web window
 import tcbox  # noqa: E402  28 December 2026: a box in the Desk
+import tcfaults  # noqa: E402  P198: fault reports (the words thinclient-faults takes)
 import tclook  # noqa: E402  P198: the person's colour for the Web window
 import tcshort  # noqa: E402  the short number (tc_version)
 import tcweb  # noqa: E402  P258: thinclient-profile-ctl's socket
@@ -136,6 +144,7 @@ TYPED_MAX = 100     # 28 December 2026: the most letters typed after Alt+Space h
 CAN = CAN + (tcabove.CAPABILITY,)
 SWITCH_OFF_ERRORS = ('not-signed-in', 'other-desk-signed-in', 'busy', 'kept-on', 'failed')   # = tcpower's
 SWITCH_OFF_ANSWER_SECONDS = 15    # = tcpower's: a later yes is no yes (the Desk gives up at 20 s)
+FAULTS_SOCK = os.environ.get('THINCLIENT_FAULTS_SOCK', '/run/thinclient/faults.sock')   # P198: thinclient-faults
 
 
 def update_answer(msg, call=None):
@@ -299,10 +308,31 @@ def box_tell(msg, call=None):
     if msg['open']:
         args.update(kind=tcbox.kind_of(msg.get('kind')), support=msg.get('support') is True,
                     place=tcbox.place_of(msg.get('place')))
+    # P198: box_waits (a box open for 5 minutes, then a click). A Desk that does not answer (kind "other", the net in
+    # background.js) is the fault reports' "hung" already, raised or only noted (tcbox.NET_RAISE): its "open" is never
+    # a waiting box. Its "closed" may go (Box.closed is harmless without an open).
+    if not msg['open'] or args['kind'] != 'other':
+        fault_tell({'what': 'box', 'open': msg['open']})
     call = call or (lambda verb, a: tcweb.Client().call(verb, a))
     try:
         call('box', args)
     except (tcweb.CtlError, OSError, ValueError):
+        return False
+    return True
+
+
+def fault_tell(msg, path=None):
+    """P198: one word of the extension's watch, in tcfaults.from_kiosk's form, to thinclient-faults; True when it took it.
+    Anything else is not passed on."""
+    word = tcfaults.from_kiosk(msg)
+    if word is None:
+        return False
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(2)
+            conn.connect(path or FAULTS_SOCK)
+            conn.sendall(json.dumps(word).encode('utf-8') + b'\n')
+    except OSError:
         return False
     return True
 
@@ -504,8 +534,23 @@ def main():
 
     threading.Thread(target=from_gate, daemon=True).start()
     threading.Thread(target=keys_from_web, args=(lambda msg: write_native(out, msg, lock),), daemon=True).start()
+    work = queue.Queue()
+
+    def from_extension():
+        # P198: the fault watch's words (its beat every 5 seconds among them) go on at once, from this thread, never
+        # behind a call that takes its time (the gate, an update, the Bluetooth: up to a minute); the rest in order
+        while True:
+            msg = read_native(sys.stdin.buffer)
+            if isinstance(msg, dict) and msg.get('type') == 'fault':
+                fault_tell(msg)
+                continue
+            work.put(msg)
+            if msg is None:
+                return
+
+    threading.Thread(target=from_extension, daemon=True).start()
     while True:
-        msg = read_native(sys.stdin.buffer)
+        msg = work.get()
         if msg is None:
             return 0
         if isinstance(msg, dict) and msg.get('type') in UPDATE_VERBS:     # P258

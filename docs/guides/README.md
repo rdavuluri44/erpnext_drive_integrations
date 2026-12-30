@@ -56,6 +56,7 @@ companion. A pull request that changes a workflow's behaviour updates its guide 
 | [Team tasks and the Inbox](team-tasks-and-inbox.md) | Tasks, their levels, and the Inbox |
 | [Notifications and phone alerts](notifications-and-phone-alerts.md) | What rings, reminders, notice mail and push |
 | [The admin's alert inbox](admin-alerts.md) | Alerts from every check, and who gets them |
+| [Fault reports from our PCs](fault-logs.md) | Thin clients and Windows clients report a freeze or crash by themselves; the administrators see it grouped (P198) |
 | [Cameras](cameras.md) | Recording and watching through the business system |
 | [Insights and the front page](insights-and-website.md) | Reports and the company front page |
 | [Thin clients](thin-clients.md) | Diskless office PCs that start from the network into one full-screen browser |

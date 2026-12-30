@@ -199,5 +199,7 @@ mode "thinclient-box" {
   bindsym --to-code Ctrl+n nop
 }
 
-# The kiosk browser, as before. When it ends, sway ends, and thinclient-kiosk.service starts both again.
-exec sh -c '/usr/local/bin/thinclient-browser; swaymsg exit'
+# The kiosk browser, as before. When it ends, sway ends, and thinclient-kiosk.service starts both again. Its exit
+# status goes to the journal (P198, fault reports: thinclient-faults tells a browser that ended by itself from one
+# that was stopped; tcfaults.BROWSER_ENDED).
+exec sh -c '/usr/local/bin/thinclient-browser; echo "thinclient-kiosk-browser: ended $?"; swaymsg exit'

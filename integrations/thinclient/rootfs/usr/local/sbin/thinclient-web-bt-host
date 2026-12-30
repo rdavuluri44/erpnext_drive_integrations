@@ -21,6 +21,9 @@ P198 (owner, 28 December 2026: "i need the same look in both places"): {"type": 
 folder, which thinclient-web-ctl writes from the Desk's own page: {"type": "look", "colour": name, "dark": bool}, or
 colour "" (the default) when there is none (tclook.py). 28 December 2026: the answer also carries "keys": true when
 the Desk's page takes the keys of 28 December (desk.json in the same folder; Alt+Space and Alt+Home in keys.js).
+P198 fault reports (owner, 28 December 2026): {"type": "fault", "what": "hung" | "back" | "crashed"} (a page of the
+Browser that does not answer, answers again, or is gone) goes into faults.json in the same folder, where
+thinclient-faults takes it (tcfaults.web_add, web_take); the answer is {"type": "fault", "ok"}. A word only.
 Written with AI assistance (Claude Code).
 """
 import json
@@ -33,6 +36,7 @@ sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient')
 sys.dont_write_bytecode = True
 import tcask  # noqa: E402
 import tcblocked  # noqa: E402
+import tcfaults  # noqa: E402
 import tclook  # noqa: E402
 
 SOCK = os.environ.get('THINCLIENT_WEB_BT_SOCK', '/run/thinclient-webbt/desk-bt.sock')
@@ -103,6 +107,16 @@ def look(folder=None):
     return {'type': 'look', 'colour': got['colour'], 'dark': got['dark'], 'keys': tclook.read_desk(folder)}
 
 
+def fault(msg, folder=None):
+    """P198: the extension's word about a page of the Browser, for thinclient-faults (tcfaults.web_add)."""
+    folder = runtime(folder)
+    try:
+        ok = bool(folder) and tcfaults.web_add(folder, msg)
+    except OSError:
+        ok = False
+    return {'type': 'fault', 'ok': ok}
+
+
 def read_native(stream):
     head = stream.read(4)
     if len(head) < 4:
@@ -133,6 +147,8 @@ def main():
             write_native(sys.stdout.buffer, ask(msg))
         elif isinstance(msg, dict) and msg.get('type') == 'ask-answer':
             write_native(sys.stdout.buffer, ask_answer(msg))
+        elif isinstance(msg, dict) and msg.get('type') == 'fault':
+            write_native(sys.stdout.buffer, fault(msg))
         elif isinstance(msg, dict) and msg.get('type') == 'look':
             write_native(sys.stdout.buffer, look())
         else:

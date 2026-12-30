@@ -1361,3 +1361,109 @@ chrome.tabs.onUpdated.addListener((tabId, change) => ready.then(() => {
 }));
 // The tabs popup (28 December 2026): its own file, in this worker (the tests run this file without it).
 if (typeof importScripts === 'function') importScripts('tabswitch.js');
+
+// P198 fault reports (owner, 28 December 2026: "build a feature for tc and wc to send logs automatically when something
+// unusual happens"; docs/guides/fault-logs.md and the thin-clients guide, "Fault reports to the ERP, the thin client's
+// part"). As the Windows client does for its Browser, every 5 seconds this asks the website in front whether it answers:
+// the top frame of the active tab of the window last in front. alive.js answers in every frame, with whether the page
+// is out of sight (the Web window hidden behind the Desk). Not answered for 15 seconds while in sight and with no
+// "Leave site?" box or print window open in its tab (box.js, the browser's own events only: nothing goes into a
+// website's world; an alert, confirm or prompt is not seen, and a page behind one counts as hung): "hung"; answered
+// again: "back"; a page that answered and then is gone, or refuses, twice
+// in a row, without a new page in its tab: "crashed". The word alone goes to the helper (thinclient-web-bt-host, into
+// faults.json for thinclient-faults), part "browser" there: never an address or a title. A file window does not stop
+// the page, so nothing is needed for it. Every listener is added only where the browser has it.
+const WF_EVERY = 5000, WF_HUNG = 15000, WF_MINUTE = 60000;
+const wfDocs = new Map();       // documentId -> what is known of it
+const wfBoxes = new Map();      // a frame's line -> its tab, while a box or a print window is open in it
+let wfTicked = -Infinity;
+function wfTell(what) {
+  try {
+    chrome.runtime.sendNativeMessage('in.unformat.thinclient_webbt', {type: 'fault', what}, () => void chrome.runtime.lastError);
+  } catch (e) { /* no helper: nothing */ }
+}
+function wfMoved(tabId, frameId) {
+  if (frameId !== 0) return;
+  for (const doc of wfDocs.values()) if (doc.tabId === tabId) doc.moved = true;
+}
+function wfMissed(doc) {
+  if (!doc.answered || doc.moved || doc.crashed) return;
+  doc.misses += 1;
+  if (doc.misses >= 2) {
+    doc.crashed = true;
+    wfTell('crashed');
+  }
+}
+if (chrome.runtime.onConnect) {
+  chrome.runtime.onConnect.addListener((line) => {
+    if (!line.sender || line.sender.id !== chrome.runtime.id || !line.sender.tab) return;
+    if (line.name !== 'thinclient-box' && line.name !== 'thinclient-print') return;
+    line.onMessage.addListener((msg) => {
+      if (msg && msg.open === true) wfBoxes.set(line, line.sender.tab.id);
+      else if (msg && msg.open === false) wfBoxes.delete(line);
+    });
+    line.onDisconnect.addListener(() => { wfBoxes.delete(line); });
+  });
+}
+if (chrome.webNavigation.onBeforeNavigate) chrome.webNavigation.onBeforeNavigate.addListener((d) => wfMoved(d.tabId, d.frameId));
+chrome.webNavigation.onCommitted.addListener((d) => wfMoved(d.tabId, d.frameId));
+if (chrome.tabs.onRemoved) {
+  chrome.tabs.onRemoved.addListener((tabId) => { for (const [id, doc] of wfDocs) if (doc.tabId === tabId) wfDocs.delete(id); });
+}
+async function wfRound() {
+  const now = performance.now();
+  if (now - wfTicked < WF_EVERY - 1000) return;
+  const stood = now - wfTicked > 3 * WF_EVERY;   // the PC slept, or this worker stood still
+  wfTicked = now;
+  let tab = null;
+  try {
+    const win = await chrome.windows.getLastFocused({populate: true});
+    if (win && win.state !== 'minimized') tab = (win.tabs || []).find((t) => t.active) || null;
+  } catch (e) { tab = null; }
+  let frame = null;
+  if (tab) {
+    try {
+      frame = ((await chrome.webNavigation.getAllFrames({tabId: tab.id})) || []).find((f) => f.frameId === 0) || null;
+    } catch (e) { frame = null; }
+  }
+  if (frame && !/^https?:/.test(frame.url || '')) frame = null;   // our own pages (the + tab, the refused page) only answer for themselves
+  for (const [id, doc] of wfDocs) {
+    if (frame && frame.documentId === id) continue;
+    if (!tab || doc.tabId !== tab.id || doc.moved || !doc.answered || doc.crashed) { wfDocs.delete(id); continue; }
+    wfMissed(doc);
+  }
+  if (!frame || !frame.documentId) return;
+  const boxed = new Set(wfBoxes.values());
+  const id = frame.documentId;
+  let doc = wfDocs.get(id);
+  if (!doc) {
+    doc = {tabId: tab.id, waits: false, from: now, asked: -Infinity, told: false, answered: false, misses: 0,
+           hidden: false, moved: false, crashed: false};
+    wfDocs.set(id, doc);
+  }
+  if (doc.crashed) return;
+  if (!doc.waits || stood || boxed.has(doc.tabId)) doc.from = now;
+  if (doc.waits && !doc.told && !doc.hidden && now - doc.from >= WF_HUNG) {
+    doc.told = true;
+    wfTell('hung');
+  }
+  if (doc.told && now - doc.asked < WF_MINUTE) return;   // it hangs: its questions would only pile up
+  doc.waits = true;
+  doc.asked = now;
+  chrome.tabs.sendMessage(doc.tabId, {type: 'tc-alive'}, {documentId: id}).then((a) => {
+    if (wfDocs.get(id) !== doc) return;
+    doc.waits = false;
+    doc.answered = true;
+    doc.misses = 0;
+    doc.hidden = !!(a && a.hidden);
+    if (doc.told) {
+      doc.told = false;
+      wfTell('back');
+    }
+  }, () => {
+    if (wfDocs.get(id) !== doc) return;
+    doc.waits = false;   // a no is an answer too: that page has gone
+    wfMissed(doc);
+  });
+}
+setInterval(() => { wfRound().catch(() => {}); }, WF_EVERY);

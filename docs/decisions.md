@@ -4,6 +4,32 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+
+### Thin clients report their faults by themselves: the thin client's part (owner, 28 December 2026, P198)
+
+- **Decided (owner):** "build a feature for tc and wc to send logs automatically when something unusual happens. also
+  build a mechanism they're analyzed and sent for admin review". The ERP's side and the Windows client's came first;
+  this is the thin client's, in the same form and with the same numbers.
+- **How:** a root service, never a page, reads what the system itself says (the journal, sway, the network, the start
+  before) and asks the Desk's pages through the consent extension whether they answer (one heartbeat: the net of the
+  Desk's box marks, every frame every 2 seconds; 15 seconds without an answer is a hang). It sends codes and
+  numbers only, signed with the start's session key (else the Work session's ticket), and keeps unsent reports on the
+  stick's data partition. Personal sends only that it hung.
+- **Why so:** a page that hangs cannot report itself; the system side sees it, and the journal already carries the
+  crash lines. The same numbers as the Windows client, so the administrators read both alike.
+- **The Browser's websites** are asked too, part `browser` and no address, as the Windows client does (the Windows
+  client's window, 29 December 2026), and left alone while "Leave site?" or a print window is open in their tab. Nothing
+  of ours runs in a website's own world (review of 29 December 2026): the Browser hears only the browser's own events,
+  and a website that stands still behind an `alert`, `confirm` or `prompt` is reported as hung.
+- **Left out:** Personal's pages are not asked (Personal carries no extension of ours); a frozen screen is still sent
+  from it. Personal is cut off by time, told by `thinclient-profile-ctl` before its browser opens (it waits up to 1
+  second for the answer) and at its end; a status asked before that word is dropped.
+- **Alternative:** sending the whole log of the start: it holds addresses and names, which may not leave the PC.
+- **State:** built on the thin client's branch; not tried on a PC yet; in no image or update yet.
+- **Where:** guide `docs/guides/thin-clients.md`, "Fault reports to the ERP, the thin client's part", and
+  `docs/guides/fault-logs.md`; `integrations/thinclient/rootfs/usr/local/sbin/thinclient-faults`,
+  `lib/thinclient/tcfaults.py`.
+
 ### Thin clients: a message box of the Desk comes to the front; a seat "idle" does not outlive a new session (28 December 2026)
 
 - **Decided:** when a page of the Desk's window (whatever its address: the Desk, a frame of another site, the start page

@@ -448,9 +448,9 @@ const chrome = {
   webNavigation: {onErrorOccurred: {addListener: () => {}}, onCommitted: {addListener: () => {}}}, webRequest: {onCompleted: {addListener: () => {}}},
   windows: {onCreated: {addListener: () => {}}},
 };
-let intervals = 0;
+const intervals = [];   // every setInterval's period (P198's fault round has its own)
 vm.runInNewContext(fs.readFileSync(script, 'utf-8'), {chrome, fetch: () => Promise.reject(new Error('no')),
-  setTimeout: () => 0, setInterval: (f, ms) => { intervals = ms; }, Map, Date, URL, console});
+  setTimeout: () => 0, setInterval: (f, ms) => { intervals.push(ms); }, Map, Date, URL, console});
 const tab = {tab: {id: 1}, id: 'x'};
 native({type: 'update', ready: true, show: true, version: 'v2'});
 native({type: 'update', ready: true, show: true, version: 'v2'});     // unchanged: not sent again
@@ -515,7 +515,7 @@ class Extension(unittest.TestCase):
 
     def test_background_passes_the_notice_on(self):
         out = self.node(BACKGROUND, str(EXTENSION / 'background.js'))
-        self.assertEqual(out['intervals'], 30000)
+        self.assertEqual(out['intervals'].count(30000), 1)   # the question every 30 seconds
         self.assertEqual(out['told'], [[1, 'update', True], [2, 'update', True]])     # once, to every tab
         self.assertEqual(out['replies'], [['hello', True], ['restart', 'after-sign-out']])
         self.assertIs(out['waits'], True)
