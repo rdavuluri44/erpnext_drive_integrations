@@ -1187,10 +1187,13 @@ class Run:
                    f'Personal shown after the end ({self.where(sc)})')
         self.pc('presence', '{}')
 
-    def case_lock_slowstop(self):
+    def case_lock_slowstop(self, cut=False):
         """lock-2-slowstop: locked, then the session's idle end with the kiosk's stop made 20 s slower (its sway runs on
         meanwhile): a screen given back while the kiosk stops must be covered (the cover goes only once sway has
-        ended); then the kiosk starts again. Also: the lock service's and its browser's out-of-memory scores."""
+        ended); then the kiosk starts again. Also: the lock service's and its browser's out-of-memory scores.
+        lock-2-cutstop: the same, but a kiosk restart is asked for while it stops (as the profile service's own planned
+        restart does), which replaces the lock's stop job: the screen must still be covered while the old sway runs."""
+        label = 'lock-2-cutstop' if cut else 'lock-2-slowstop'
         sc = self.screens()
         outs = sorted([o for o in sc['outputs'] if o['active']], key=lambda o: (o['rect']['x'], o['rect']['y']))
         self.need(len(outs) >= 2, 'not two screens')
@@ -1207,29 +1210,40 @@ class Run:
         self.check('service -900' in oom, f'the lock service is not at -900: {oom.strip()}')
         self.check('browser' in oom and 'browser -900' not in oom, f'the lock browser has the service\'s score: {oom}')
         self.pc('slowstop', '20')
-        self.pc('presence', json.dumps({'signed_in': True, 'idle_seconds': 99999}))
-        stopping = False
-        for _ in range(15):                 # the end has reached the kiosk's stop (its sway still there)
-            time.sleep(1)
-            state = self.sh('systemctl is-active thinclient-kiosk || true').strip().splitlines()[-1:]
-            if state == ['deactivating']:
-                stopping = True
-                break
-        self.need(stopping, 'the kiosk did not go into its (slow) stop')
-        self.give_back_covered(other['name'], 'lock-2-slowstop')
-        self.pc('slowstop', '0')
-        for _ in range(60):
-            time.sleep(1)
-            try:
-                sc = self.screens()
-            except NotRun:
-                continue
-            if not [x for x in sc['outputs'] if x['active'] and str(x['shows']).startswith('thinclient-lock')]:
-                break
-        self.note('after the end: ' + self.where(sc))
-        jl = self.sh('journalctl -b -u thinclient-lock --no-pager -o cat | tail -n 4 || true')
-        self.note('the lock: ' + json.dumps(jl[-300:]))
-        self.pc('presence', '{}')
+        try:                                # the drop-in goes also when the case breaks off half way
+            self.pc('presence', json.dumps({'signed_in': True, 'idle_seconds': 99999}))
+            stopping = False
+            for _ in range(15):                 # the end has reached the kiosk's stop (its sway still there)
+                time.sleep(1)
+                state = self.sh('systemctl is-active thinclient-kiosk || true').strip().splitlines()[-1:]
+                if state == ['deactivating']:
+                    stopping = True
+                    break
+            self.need(stopping, 'the kiosk did not go into its (slow) stop')
+            if cut:
+                self.sh('systemctl restart --no-block thinclient-kiosk; sleep 1; systemctl list-jobs --no-legend | '
+                        'grep thinclient-kiosk || true')
+                self.note('restart asked while stopping: '
+                          + self.sh('systemctl is-active thinclient-kiosk || true').strip()[-40:])
+            self.give_back_covered(other['name'], label)
+            self.pc('slowstop', '0')
+            for _ in range(60):
+                time.sleep(1)
+                try:
+                    sc = self.screens()
+                except NotRun:
+                    continue
+                if not [x for x in sc['outputs'] if x['active'] and str(x['shows']).startswith('thinclient-lock')]:
+                    break
+            self.note('after the end: ' + self.where(sc))
+            jl = self.sh('journalctl -b -u thinclient-lock --no-pager -o cat | tail -n 4 || true')
+            self.note('the lock: ' + json.dumps(jl[-300:]))
+        finally:
+            for command in (('slowstop', '0'), ('presence', '{}')):
+                try:
+                    self.pc(*command)
+                except Exception as e:      # noqa: BLE001 - the PC may be gone; the case's own result stands
+                    self.note(f'cleanup {command[0]}: {e}')
 
     def bar_mode(self):
         got = self.sh("SWAYSOCK=/run/thinclient-sway/ipc.sock swaymsg -t get_bar_config personal -r | "
@@ -1532,7 +1546,8 @@ CASES = {'top-row': lambda r: r.case_top_row(), 'scales-1.25': lambda r: r.case_
          'lock-2-stall': lambda r: r.case_lock_stall(),
          'lock-2-endstall': lambda r: r.case_lock_end_stall(),
          'lock-2-restart': lambda r: r.case_lock_end_stall(restart=True),
-         'lock-2-slowstop': lambda r: r.case_lock_slowstop()}
+         'lock-2-slowstop': lambda r: r.case_lock_slowstop(),
+         'lock-2-cutstop': lambda r: r.case_lock_slowstop(cut=True)}
 DOCS = {'top-row': Run.case_top_row, 'scales-1.25': Run.case_scales, 'scales-1.5': Run.case_scales,
         'small': Run.case_small, 'zoomed': Run.case_zoomed, 'both': Run.case_both, '1': Run.case_open_file,
         '2-save': Run.case_save, '2-print': Run.case_print, '3': Run.case_clicks_behind, '5': Run.case_reopen,
@@ -1541,12 +1556,12 @@ DOCS = {'top-row': Run.case_top_row, 'scales-1.25': Run.case_scales, 'scales-1.5
         'lock-2-plug': Run.case_lock_plug, 'lock-2-flash': Run.case_lock_flash,
         'lock-2-bar': Run.case_lock_bar, 'lock-2-stall': Run.case_lock_stall,
         'lock-2-endstall': Run.case_lock_end_stall, 'lock-2-restart': Run.case_lock_end_stall,
-        'lock-2-slowstop': Run.case_lock_slowstop}
+        'lock-2-slowstop': Run.case_lock_slowstop, 'lock-2-cutstop': Run.case_lock_slowstop}
 NAMES = {'8': '8 (stand-in unlock; real unlock untried)',
          'zoomed': 'zoomed (the Desk at 125 % zoom, its report without a show)'}
 ORDER = ['top-row', 'scales-1.25', 'scales-1.5', 'small', 'zoomed', 'both', '1', '2-save', '2-print', '3', '5', '7',
          '8', '9', '10', '12', 'lock-2', 'lock-2-personal', 'lock-2-plug', 'lock-2-flash', 'lock-2-bar', 'lock-2-stall', 'lock-2-endstall', 'lock-2-restart',
-         'lock-2-slowstop', 'lock-2-end']     # lock-2*: a PC up with heads=2
+         'lock-2-slowstop', 'lock-2-cutstop', 'lock-2-end']     # lock-2*: a PC up with heads=2
 NOT_HERE = {'4': 'Save as over an existing file: not written yet', '6': '"Leave site?" and permissions: not written yet',
             '11': 'a support view needs the support service: not written yet', '13': 'several desks: not written yet'}
 
