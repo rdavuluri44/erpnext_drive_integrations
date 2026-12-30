@@ -1002,7 +1002,7 @@ sites visited, page titles or anything typed. The guide is `docs/guides/thin-cli
                                                                                |  start, beats, end --> the ERP
                        Work: the Desk as before                                |  (queued, sent again)
                        Personal: the Desk signs out at once; the personal browser starts
-                                  (user tcpersonal, workspace "personal", the "Personal" bar)
+                                  (user tcpersonal, workspace "personal", one row: its tabs and the red "End")
 ```
 
 - **The offer:** every minute and at every kiosk start, `thinclient-profile-ctl` asks the ERP (`offer`, no sign-in:
@@ -1029,9 +1029,11 @@ sites visited, page titles or anything typed. The guide is `docs/guides/thin-cli
   DNS filter (`thinclient-personal-dns`, the block list and the company's names answered "no such name", by suffix);
   the policy (`tcpersonal.policy`: the company's names blocked, `DnsOverHttpsMode` off, the person's own Google sign-in
   allowed, extensions from the Web Store, filtered by the ERP's lists); its own Wayland socket with a security context;
-  the browser (`thinclient-personal.service`). sway shows it on the workspace `personal` with the "Personal" bar.
-- **The end:** "End Personal" on the bar or the last window closed (`sign-out`), no key or mouse for the ERP's
-  `idle_minutes` (`idle`), restricted hours beginning, after a warning on the bar five minutes before
+  the browser (`thinclient-personal.service`). sway shows it on the workspace `personal`, one row only: the browser's tab row with the red "End" over its right end
+  (`tcpersonal-end`; items 177-177c, owner, 28 December 2026, replacing the "Personal" bar of 13 December 2026); the
+  person sees "Guest". Our extension (`personal-extension`) keeps every new window a tab of the first.
+- **The end:** "End" (on its press) or the last window closed (`sign-out`), no key or mouse for the ERP's
+  `idle_minutes` (`idle`), restricted hours beginning, after End counts down from "End (5 min)"
   (`restricted-hours`), a short session during restricted hours ending, after a one-minute warning (`short-session`),
   the admin switching the site off or taking the person's role away (`sign-out`, at the next beat), every kiosk start and shutdown
   (`restart`). The wipe stops the browser and the DNS filter, kills every process of `tcpersonal`, unmounts and
@@ -1046,11 +1048,12 @@ sites visited, page titles or anything typed. The guide is `docs/guides/thin-cli
 | `rootfs/usr/local/lib/thinclient/tcpersonal.py` | The firewall rule, the policy and flags, the block list's matching, the DNS packets |
 | `rootfs/usr/local/sbin/thinclient-personal-dns` (+ `thinclient-personal-dns.service`) | The DNS filter (127.0.0.1:5353, its own user) |
 | `rootfs/etc/systemd/system/thinclient-personal.service`, `rootfs/usr/local/bin/thinclient-personal-browser` | The sandbox (user `tcpersonal`, its home and policy from the session, no kiosk, Web, settings or printer files) |
-| `rootfs/usr/local/lib/thinclient/tcpersonal-bar`, `sway/config` (`bar personal`) | The "Personal" bar: the notice, the time left, "End Personal" |
-| `rootfs/usr/share/thinclient/pages/start.html` | Work or Personal |
+| `rootfs/usr/local/lib/thinclient/tcpersonal-end`, `sway/config` (`exec`) | The red "End" over the browser's tab row, its own program (a layer surface on sway's top layer); "End (N min)" before a planned end |
+| `rootfs/usr/share/thinclient/personal-extension/` | The personal browser's one window: a page's new window opens as a tab, linked to its opener; stray windows' tabs are moved into the first |
+| `rootfs/usr/share/thinclient/pages/start.html` | Work or Guest |
 | `rootfs/usr/share/thinclient/personal/start.html` | The personal browser's first page: the notice |
 | `rootfs/usr/local/sbin/thinclient-web-helper` | `/choose`, `/session/status`, `/session/begin`, `/session/end` (P172: with the one note `other-computer`, the Work session was ended by the person's sign-in on another computer; `thinclient-profile-ctl` keeps it in `/run/thinclient/signin-note` until the next sign-in here, and `thinclient-browser` then opens the Desk with `signed_out=other-computer`, so the sign-in page shows the agreed line; guide `docs/guides/thin-clients.md`, section 25) |
-| `rootfs/usr/local/lib/thinclient/tcwindow.py` | Personal windows on their workspace (tabbed, never full screen); the bar shown and hidden |
+| `rootfs/usr/local/lib/thinclient/tcwindow.py` | Personal windows on their workspace (no title row, never full screen; a window that is not a tab floats over the first) |
 
 Refusals of `/session/begin` for Personal: `not-offered` (409), `busy` (409), `not-available` (409, an image without
 sway), `no-answer` (503: the ERP did not take the start; Personal never opens without it), `not-allowed` (403),

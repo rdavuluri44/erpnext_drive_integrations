@@ -175,6 +175,61 @@ discussion that led to a decision is not repeated here.
   [Work and Personal](guides/thin-client-personal.md); `tests/test_thinclient_sound.py` (`SharedSound`); register
   THINCLIENT-27.
 
+### Thin clients: Guest shows one row, its tabs, with a red End (items 177-177c; owner, 28 December 2026)
+
+- **Decided** (owner, 28 December 2026: "go, build" for items 177-177c; then "lets just keep End only", all other rows
+  gone; texts as agreed that day, word for word): in the personal profile the person sees one row only, the personal
+  browser's own tab row, with a red **End** at its right end; "End (5 min)" counting down before a planned end (five
+  minutes before restricted hours, one minute before a short session's end). The person sees **Guest** wherever the
+  thin client's screens said Personal; internal names stay (`profile=personal`, the role, the codes).
+- **Replaces** the purple "Personal" bar of 13 December 2026 (P236: "Personal", "Nothing is saved.", "End Personal",
+  and "Personal ends in N min (...)"), sway's tabbed title row and the browser's own minimise, maximise and close
+  buttons; the start screen's "Personal" / "A private browser for your own use, after your company sign-in. Nothing
+  is saved." and the first page's notice and list.
+- **How, and why so:**
+  - **End is its own program** (`tcpersonal-end`, the kiosk user, a wlr-layer-shell surface on sway's top layer at the
+    top right corner), never part of the browser: it is drawn and pressed while the browser hangs (tried with every
+    browser process stopped). It calls `thinclient-profile-ctl`'s `personal-end`, the kiosk user's right the bar had;
+    the personal browser's socket still has no layer shell, so no page can cover End or take its press.
+  - **Over the browser's three window buttons:** Chromium keeps the right end of its tab row free for them; End lies
+    exactly there, so tabs get narrower and never go under it (measured with 1, 30 and 60 tabs). Their order is fixed
+    in the profile (`gtk-decoration-layout=:minimize,maximize,close`): the widest free corner of the layouts tried
+    (an empty layout left about 58 px, ":close" about 90 px, all three about 100 px).
+  - **On the press**, not the release: in the trial sway's first press on a newly shown surface re-arranged the
+    screen and lost the release.
+  - **Full screen stays refused** (P236): a full-screen page lies under End and could paint around it.
+  - **One window, always tabs** (the owner's choice (c) that day, with the condition that a page keeps its link to the
+    page that opened it, or sign-ins with Google and bank payments would break): our extension in the personal browser
+    opens a page's new window as a tab (`window.open` without its size words; the opener link stays) and moves stray
+    windows' tabs into the first. A window it cannot move floats over the first, the whole screen, so End still covers
+    its buttons. Sway's tabbed layout is gone, so there is no title row.
+  - **Dialogs** (the file chooser, Save as) float above the Guest window, below End (their box starts End's height
+    down; the review of 29 December 2026 found GTK's chooser reaching under End at 1280 x 800, where a click on its
+    close button would have ended the session): see "Dialog windows stay above their window" below.
+  - **End never goes away for a slow server** (review of 29 December 2026): `thinclient-profile-ctl` waits for the
+    company's server outside its lock, so `status` and `personal-end` are answered meanwhile; End reads a status that
+    does not come as no answer and keeps what it last heard, counting on. Before, sending the log held the lock for up
+    to 10 seconds and End, after 3 seconds without an answer, read "no session" and hid.
+  - **The planned end counts on a clock nobody can set:** from the server's `now` in the same answer (the ERP's
+    policy carries it, from the ERP branch), on the steady clock; the PC's own date and time do not move it.
+  - **A sign-out during a Guest start stops it** (review of 29 December 2026): while the start waits for the server,
+    a sign-out or End ends the session in the log, and the start then opens nothing. Before the session is logged
+    (the start still waits for another send or for the offer), a counter that every sign-out, End, kiosk start and Work
+    sign-in raises refuses it (a Guest start the page gave up on never closes a Work session begun after it). Such a sign-out is a sign-out in every other way too: the Desk counts as signed out and the
+    start screen comes back.
+  - **The personal browser's output goes nowhere** (`StandardOutput=null`, `StandardError=null`): nothing of it on the
+    stick's journal.
+  - **The lock screen above End:** End is on the top layer, the lock window is full screen on every monitor, which
+    sway draws above it; End is also taken away while the screen is locked.
+- **Alternatives set aside:** End inside the browser (an extension's toolbar button or page: hangs with the browser, a
+  page could imitate it); End on the overlay layer (would lie above the lock screen); a bar or reserved strip beside
+  the tab row (a second row, against "keep End only"); Chromium's own title bar off without client-side decorations
+  (sway's title row comes back); several windows side by side (the left window's buttons stay visible).
+- **Where:** guide `docs/guides/thin-client-personal.md` (section 3a); `integrations/thinclient/` (`tcpersonal-end`,
+  `personal-extension/`, `tcpersonal.py`, `thinclient-profile-ctl`, `tcwindow.py`, `sway/config`, the two start
+  pages); register entry P236 in `docs/upstream-customizations.md`; `tests/test_thinclient_personal.py`,
+  `tests/test_thinclient_sway.py`; the virtual-PC tools `testing/tcend_try.py`, `testing/tcend_pc.py`.
+
 ### Thin clients: dialog windows stay above their window (owner, 28 December 2026)
 
 - **Decided** (28 December 2026; the rule agreed that day): every dialog window (the file chooser of a site's upload
@@ -12848,6 +12903,8 @@ check themselves in keep their existing workflows.
 - **Alternatives set aside:** the setting in the thin clients' signed settings (cannot follow a person's role); the
   person's own Desk session kept in Personal (would carry the company's cookies); a URL policy for the block list (the
   1000-entry limit); a second sway output (one screen per PC; a workspace and its own bar suffice).
+- **Replaced in part** (28 December 2026, items 177-177c): the "Personal" bar, sway's tabbed layout for its windows and
+  the start screens' Personal texts; see "Guest shows one row, its tabs, with a red End".
 - **Where:** guide `docs/guides/thin-client-personal.md`; SOP `docs/sop/thin-client-personal.md`;
   `erpnext_drive_integrations/thinclient_sessions/`, its doctypes, `www/thin-client-sessions.html`, the Desk page's
   "P236" block in `www/place_holder.html`; `integrations/thinclient/` (`thinclient-profile-ctl`, `tcsession.py`,

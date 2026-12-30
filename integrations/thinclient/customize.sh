@@ -81,7 +81,7 @@ in_root systemctl enable thinclient-localsend.service
 
 echo "== Work and Personal (P236): the personal profile's user (no home on disk, no shell), its services"
 chmod 755 "$root/usr/local/sbin/thinclient-profile-ctl" "$root/usr/local/sbin/thinclient-personal-dns" \
-  "$root/usr/local/bin/thinclient-personal-browser" "$root/usr/local/lib/thinclient/tcpersonal-bar"
+  "$root/usr/local/bin/thinclient-personal-browser" "$root/usr/local/lib/thinclient/tcpersonal-end"
 in_root useradd --system --user-group --no-create-home --home-dir /home/tcpersonal --shell /usr/sbin/nologin \
   --groups video,render tcpersonal
 mkdir -p "$root/etc/thinclient-personal/policy.d"

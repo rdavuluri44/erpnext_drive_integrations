@@ -9,10 +9,12 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import socket
 import struct
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 from pathlib import Path
@@ -53,7 +55,7 @@ def load(name, path):
 ctl_mod = load('thinclient_profile_ctl', RFS / 'usr/local/sbin/thinclient-profile-ctl')
 dns_mod = load('thinclient_personal_dns', RFS / 'usr/local/sbin/thinclient-personal-dns')
 helper_mod = load('thinclient_web_helper_p236', RFS / 'usr/local/sbin/thinclient-web-helper')
-bar_mod = load('tcpersonal_bar', LIB / 'tcpersonal-bar')
+end_mod = load('tcpersonal_end', LIB / 'tcpersonal-end')
 blocklist_mod = load('blocklist_tool', MODULE / 'blocklist.py')
 SID, SID2 = 'a' * 32, 'b' * 32
 TICKET = 'v1.' + 'e' * 40 + '.' + 's' * 43
@@ -117,7 +119,10 @@ class StartPage(unittest.TestCase):
         self.assertIn('href="http://127.0.0.1:8768/choose?profile=personal"', self.PAGE)
         # P236 follow-up (owner, 15 December 2026): the time-record notice is no longer shown; the record goes on
         self.assertNotIn('recorded', self.PAGE)
-        self.assertIn('<br>Nothing is saved.</small>', self.PAGE)
+        # items 177-177c (owner, 28 December 2026): "Guest" on the screen, the agreed texts word for word
+        self.assertIn('<b>Guest</b>\n      <small>Your own browsing. Sign in first. Nothing is saved on this PC.</small>',
+                      self.PAGE)
+        self.assertNotIn('<b>Personal</b>', self.PAGE)
         self.assertIn('.choose{display:none', self.PAGE)
         # an offer that ends while the choice is on screen: straight on to the Desk
         self.assertIn("setInterval(async () => { if (!(await sign('personal-offered.js'))) location.replace(next); }, 5000);",
@@ -139,7 +144,12 @@ class StartPage(unittest.TestCase):
 
     def test_the_personal_notice_page(self):
         page = (RFS / 'usr/share/thinclient/personal/start.html').read_text(encoding='utf-8')
-        self.assertIn('<strong>Nothing is saved.</strong>', page)
+        self.assertIn('<title>Guest</title>', page)
+        self.assertIn('<h1>Guest</h1>', page)
+        self.assertIn('<strong>Nothing is saved on this PC.</strong>', page)
+        self.assertIn('<p>Press <strong>End</strong> when you finish.</p>', page)    # its last line
+        shown = page[page.index('<main>'):]
+        self.assertNotIn('Personal', shown)
         self.assertNotIn('recorded', page, 'P236 follow-up: no notice that time or use is recorded')
 
 
@@ -571,6 +581,19 @@ class WorkSessions(CtlCase):
             self.ctl.end('because')
 
 
+def spawn_kept(threads, call):
+    """The control's spawn in a test with real threads, each kept so the test can wait for it."""
+    thread = threading.Thread(target=call, daemon=True)
+    threads.append(thread)
+    thread.start()
+
+
+def join_kept(threads, seconds=5):
+    """Wait for every kept thread, also those started while waiting."""
+    while threads:
+        threads.pop(0).join(seconds)
+
+
 class PersonalSessions(CtlCase):
     def test_start_the_seal_and_the_policy(self):
         self.assertEqual(self.personal(extensions_allowed=['a' * 32])['profile'], 'personal')
@@ -584,13 +607,20 @@ class PersonalSessions(CtlCase):
         for host in ('desk.example.com', 'sso.example.org', 'settings.example.net'):
             self.assertIn(host, policy['URLBlocklist'])
         self.assertEqual(policy['ExtensionInstallBlocklist'], ['*'])
-        self.assertEqual(policy['ExtensionInstallAllowlist'], ['a' * 32])
+        # items 177-177c: our one-window extension stays allowed under the admin's "only these"
+        self.assertEqual(policy['ExtensionInstallAllowlist'], ['a' * 32, tcpersonal.ONE_WINDOW_ID])
         self.assertEqual((policy['BrowserSignin'], policy['DnsOverHttpsMode']), (1, 'off'))
+        for gtk in ('gtk-3.0', 'gtk-4.0'):      # the window's own buttons in a fixed order, End over them
+            self.assertEqual((session / 'home' / '.config' / gtk / 'settings.ini').read_text(),
+                             '[Settings]\ngtk-decoration-layout=:minimize,maximize,close\n')
+        self.assertEqual(self.ctl.status()['personal']['scale'], 1.25)   # End's size follows the browser's scale
         self.assertTrue((session / 'policy' / 'zz-ca.json').exists())    # the image's extra policy
         env = (session / 'env').read_text()
         self.assertIn('--lang=de-DE', env)
         self.assertIn('--force-device-scale-factor=1.25', env)
         self.assertIn('--class=thinclient-personal', env)
+        self.assertIn('--load-extension=/usr/share/thinclient/personal-extension', env)
+        self.assertIn('--disable-features=DisableLoadExtensionCommandLineSwitch', env)
         self.assertNotIn('--app', env)                                     # a normal window: tabs, address bar
         names = Path(self.ctl.base, 'company-names').read_text().split()
         self.assertIn('desk.example.com', names)
@@ -610,11 +640,18 @@ class PersonalSessions(CtlCase):
         with self.assertRaises(tcweb.CtlError) as e:
             self.personal()
         self.assertEqual(e.exception.code, 'not-offered')
+        self.assertEqual(e.exception.message, 'Guest is off on this computer.')     # the agreed Guest texts
+        self.offer = {'personal': True, 'until': self.clock.now - 1}               # restricted hours began
+        self.ctl.refresh_offer()
+        with self.assertRaises(tcweb.CtlError) as e:
+            self.personal()
+        self.assertEqual((e.exception.code, e.exception.message), ('not-offered', 'Guest is closed at this hour.'))
         self.offer = {'personal': True, 'until': None}
         self.ctl.refresh_offer()
         with self.assertRaises(tcweb.CtlError) as e:
             self.personal(allowed=False)
         self.assertEqual(e.exception.code, 'not-allowed')
+        self.assertEqual(e.exception.message, 'Guest is not open to you. Ask your administrator.')
         self.personal(SID2)
         with self.assertRaises(tcweb.CtlError) as e:
             self.personal('c' * 32)
@@ -631,7 +668,7 @@ class PersonalSessions(CtlCase):
         self.ctl.send()
         self.assertEqual(self.posted[-1], ('end', reason))
 
-    def test_end_personal_on_the_bar(self):
+    def test_end_over_the_tab_row(self):
         self.personal()
         self.assertEqual(self.ctl.dispatch(1000, {'verb': 'personal-end'}), {'ended': True})
         self.assert_wiped('sign-out')
@@ -714,8 +751,10 @@ class PersonalSessions(CtlCase):
         self.ctl.tick()
         state = self.ctl.status()['personal']
         self.assertEqual((state['warning'], state['left'], state['reason']), (True, 300, 'restricted-hours'))
-        window = [b for b in bar_mod.blocks(state) if b['name'] == 'window'][0]
-        self.assertEqual(window['full_text'], 'Personal ends in 5 min (restricted hours begin)')
+        self.assertEqual(end_mod.label(state), 'End (5 min)')         # 177c: End counts down
+        self.clock.now = ends - 61
+        self.ctl.tick()
+        self.assertEqual(end_mod.label(self.ctl.status()['personal']), 'End (2 min)')
         self.clock.now = ends - 1
         self.ctl.tick()
         self.assertIsNotNone(self.ctl.personal)
@@ -733,11 +772,214 @@ class PersonalSessions(CtlCase):
         self.ctl.tick()
         state = self.ctl.status()['personal']
         self.assertEqual((state['warning'], state['reason']), (True, 'short-session'))
-        window = [b for b in bar_mod.blocks(state) if b['name'] == 'window'][0]
-        self.assertEqual(window['full_text'], 'Personal ends in 1 min (short session)')
+        self.assertEqual(end_mod.label(state), 'End (1 min)')
         self.clock.now = ends
         self.ctl.tick()
         self.assert_wiped('short-session')
+
+    def test_the_planned_end_counts_on_a_clock_nobody_can_set(self):
+        # Review of a6c7cf359 (SHOULD 4): the PC's own date and time do not move the end; it counts from the server's
+        # "now" in the same answer, on the steady clock.
+        steady = Clock()
+        steady.now = 50
+        self.ctl.steady = steady
+        server_now = self.clock.now - 1000                               # the PC's clock is 1000 seconds ahead
+        self.personal(ends_at=server_now + 900, end_reason='restricted-hours', warn_seconds=300, now=server_now)
+        self.assertEqual(self.ctl.status()['personal']['left'], 900)
+        self.clock.now += 5000                                           # someone sets the PC's clock forward
+        self.ctl.tick()
+        self.assertIsNotNone(self.ctl.personal)
+        self.assertEqual(self.ctl.status()['personal']['left'], 900)
+        steady.now += 600
+        self.ctl.tick()
+        self.assertEqual(end_mod.label(self.ctl.status()['personal']), 'End (5 min)')
+        self.clock.now -= 9000                                           # and back
+        steady.now += 299
+        self.ctl.tick()
+        self.assertIsNotNone(self.ctl.personal)
+        steady.now += 1
+        self.ctl.tick()
+        self.assert_wiped('restricted-hours')
+
+    def test_an_answer_without_the_servers_time_counts_on_the_pcs_clock(self):
+        self.personal(ends_at=self.clock.now + 120, end_reason='short-session', warn_seconds=60)
+        self.assertEqual(self.ctl.status()['personal']['left'], 120)
+        self.clock.now += 120
+        self.ctl.tick()
+        self.assert_wiped('short-session')
+
+    def test_status_and_end_are_answered_while_the_company_server_is_slow(self):
+        # Review of a6c7cf359 (MUST 1): sending the log waits for the server outside the service's lock, so End's
+        # status and its press are answered meanwhile (before, End heard nothing for 10 seconds and went away).
+        self.personal()
+        self.ctl.spawn = lambda call: threading.Thread(target=call, daemon=True).start()     # as in the service
+        entered, release = threading.Event(), threading.Event()
+
+        def slow(event):
+            entered.set()
+            release.wait(5)
+            return 'retry', None
+        self.ctl.post = slow
+        self.log.beat(SID)
+        sender = threading.Thread(target=ctl_mod.Ctl.send, args=(self.ctl,), kwargs={'force': True}, daemon=True)
+        sender.start()
+        self.assertTrue(entered.wait(2))
+        answers = []
+        asker = threading.Thread(target=lambda: answers.append(self.ctl.dispatch(1000, {'verb': 'status'})),
+                                 daemon=True)
+        asker.start()
+        asker.join(1)
+        self.assertEqual(len(answers), 1, 'the status waited for the company server')
+        self.assertIsNotNone(answers[0]['personal'])
+        ender = threading.Thread(target=lambda: answers.append(self.ctl.dispatch(1000, {'verb': 'personal-end'})),
+                                 daemon=True)
+        ender.start()
+        ender.join(1)
+        self.assertEqual(answers[-1], {'ended': True})
+        release.set()
+        sender.join(5)
+        self.assertFalse(sender.is_alive())
+        self.assertIsNone(self.ctl.personal)
+        self.assertTrue(self.log.stuck)                                  # tried again later, nothing lost
+        self.assertEqual([e['kind'] for e in self.log.queue][:1], ['beat'])
+
+    def test_status_is_answered_while_the_start_is_sent(self):
+        # The start of a Personal session waits for the company's server outside the lock too: the status (End, the
+        # start page) is answered meanwhile, and the session opens on the answer.
+        self.answers[SID] = {'allowed': True, 'idle_minutes': 10, 'ends_at': None, 'extensions_allowed': [],
+                             'extensions_blocked': []}
+        self.ctl.spawn = lambda call: threading.Thread(target=call, daemon=True).start()
+        entered, release = threading.Event(), threading.Event()
+        plain = self.ctl.post
+
+        def slow(event):
+            if event['kind'] == 'start':
+                entered.set()
+                release.wait(5)
+            return plain(event)
+        self.ctl.post = slow
+        self.ctl.choose('personal')
+        got = []
+        starter = threading.Thread(target=lambda: got.append(self.ctl.begin(SID, TICKET, 'personal', 'a@example.com')),
+                                   daemon=True)
+        starter.start()
+        self.assertTrue(entered.wait(2))
+        answers = []
+        asker = threading.Thread(target=lambda: answers.append(self.ctl.status()), daemon=True)
+        asker.start()
+        asker.join(1)
+        self.assertEqual(len(answers), 1, 'the status waited for the start to be sent')
+        self.assertIsNone(answers[0]['personal'])
+        release.set()
+        starter.join(5)
+        self.assertEqual(got, [{'session_id': SID, 'profile': 'personal'}])
+        self.assertIsNotNone(self.ctl.status()['personal'])
+
+    def test_a_sign_out_while_the_start_waits_opens_nothing(self):
+        # Review of 3cb4e2002 (MUST 1): a sign-out (the Desk's end, or End) while the start waits for the server ends
+        # the session in the log; the server's yes then opens nothing in the name of somebody who has gone.
+        for verb in ('end', 'personal-end'):
+            sid = (SID[:-1] + ('1' if verb == 'end' else '2'))
+            self.answers[sid] = {'allowed': True, 'idle_minutes': 10, 'ends_at': None, 'extensions_allowed': [],
+                                 'extensions_blocked': []}
+            self.ctl.spawn = lambda call: threading.Thread(target=call, daemon=True).start()
+            entered, release = threading.Event(), threading.Event()
+            plain = self.ctl.post
+
+            def slow(event, entered=entered, release=release, plain=plain):
+                if event['kind'] == 'start':
+                    entered.set()
+                    release.wait(5)
+                return plain(event)
+            self.ctl.post = slow
+            self.ctl.choose('personal')
+            errors = []
+
+            def start(sid=sid, errors=errors):
+                try:
+                    self.ctl.begin(sid, TICKET, 'personal', 'a@example.com')
+                except ctl_mod.CtlError as exc:
+                    errors.append(exc.code)
+            starter = threading.Thread(target=start, daemon=True)
+            starter.start()
+            self.assertTrue(entered.wait(2))
+            answer = self.ctl.dispatch(1000, {'verb': verb, 'args': {'reason': 'sign-out'} if verb == 'end' else {}})
+            self.assertEqual(answer, {'ended': True}, verb)
+            release.set()
+            starter.join(5)
+            self.assertEqual(errors, ['busy'], verb)
+            self.assertIsNone(self.ctl.personal, verb)
+            self.assertNotIn(sid, self.log.open, verb)
+            self.assertNotIn(ctl_mod.UNIT, self.system.units, verb)
+            self.ctl.post = plain
+
+    def test_a_sign_out_before_the_start_is_logged_opens_nothing(self):
+        # Review of 6ff309265 (MUST): the start waits for send_lock behind a slow heartbeat, before anything of the
+        # session is logged; a sign-out, End or kiosk start meanwhile refuses it when it goes on.
+        for verb, uid in (('end', 1000), ('personal-end', 1000), ('kiosk-start', 0), ('work', None)):
+            sid = SID[:-1] + {'end': '3', 'personal-end': '4', 'kiosk-start': '5', 'work': '7'}[verb]
+            self.answers[sid] = {'allowed': True, 'idle_minutes': 10, 'ends_at': None, 'extensions_allowed': [],
+                                 'extensions_blocked': []}
+            spawned = []
+            self.ctl.spawn = lambda call, spawned=spawned: spawn_kept(spawned, call)
+            self.ctl.choose('personal')
+            self.log.begin(SID[:-1] + '9', TICKET, 'work', 'b@example.com')   # something to send: a heartbeat
+            entered, release = threading.Event(), threading.Event()
+            plain = self.ctl.post
+
+            def slow(event, entered=entered, release=release, plain=plain):
+                if event['kind'] in ('start', 'beat') and not entered.is_set():
+                    entered.set()
+                    release.wait(5)
+                return plain(event)
+            self.ctl.post = slow
+            sender = threading.Thread(target=ctl_mod.Ctl.send, args=(self.ctl,), kwargs={'force': True}, daemon=True)
+            sender.start()
+            self.assertTrue(entered.wait(2), verb)
+            errors = []
+
+            def start(sid=sid, errors=errors):
+                try:
+                    self.ctl.begin(sid, TICKET, 'personal', 'a@example.com')
+                except ctl_mod.CtlError as exc:
+                    errors.append(exc.code)
+            starter = threading.Thread(target=start, daemon=True)
+            starter.start()
+            time.sleep(0.2)                                  # it waits for send_lock: nothing logged yet
+            self.assertNotIn(sid, self.log.open, verb)
+            if verb == 'work':      # the page's helper gave up on the Guest start; the person went on to Work
+                work_sid = SID[:-1] + '8'
+                self.ctl.begin(work_sid, TICKET, 'work', 'a@example.com')
+            else:
+                self.ctl.dispatch(uid, {'verb': verb, 'args': {'reason': 'sign-out'} if verb == 'end' else {}})
+            release.set()
+            sender.join(5)
+            starter.join(5)
+            self.assertEqual(errors, ['busy'], verb)
+            if verb == 'work':      # the late Guest start did not close Work
+                self.assertIn(work_sid, self.log.open)
+            self.assertIsNone(self.ctl.personal, verb)
+            self.assertNotIn(sid, self.log.open, verb)
+            self.assertNotIn(ctl_mod.UNIT, self.system.units, verb)
+            # a send this pass spawned (End's, the refusal's) still waiting for send_lock would send the next pass's
+            # heartbeat with the plain post before its slow one is in place, and that pass's sender would find nothing
+            # (GitHub's run 52457238594): every one has ended before the next pass
+            join_kept(spawned)
+            self.ctl.post = plain
+            for other in list(self.log.open):
+                self.log.end(other, 'sign-out')
+
+    def test_a_sign_out_during_a_start_is_a_sign_out(self):
+        # Review of 6ff309265 (SHOULD): ending a waiting start still does what a Work sign-out does: the Desk counts
+        # as signed out (power-off and Switch off do not wait) and the start screen comes back.
+        self.ctl.desk_seen = True
+        sid = SID[:-1] + '6'
+        self.log.begin(sid, TICKET, 'personal', 'a@example.com')          # as during a waiting start
+        self.system.calls.clear()
+        self.assertEqual(self.ctl.end('sign-out'), {'ended': True})
+        self.assertFalse(self.ctl.desk_seen)
+        self.assertNotIn(sid, self.log.open)
+        self.assertIn(('restart-kiosk', ctl_mod.RESTART_AFTER_SIGNOUT), self.system.calls)
 
     def test_the_plan_from_an_answer(self):
         self.assertEqual(tcpersonal.plan({'ends_at': 50}), (50, 'restricted-hours', 300))
@@ -827,6 +1069,9 @@ class Seal(unittest.TestCase):
         p = tcpersonal.policy(s, {'extensions_blocked': ['b' * 32, 'not-an-id']}, ['desk.example.com'])
         self.assertEqual(p['ExtensionInstallBlocklist'], ['b' * 32])
         self.assertNotIn('ExtensionInstallAllowlist', p)
+        # our one-window extension is never on a blocklist
+        p2 = tcpersonal.policy(s, {'extensions_blocked': [tcpersonal.ONE_WINDOW_ID, 'b' * 32]}, [])
+        self.assertEqual(p2['ExtensionInstallBlocklist'], ['b' * 32])
         self.assertEqual(p['ExtensionInstallSources'], ['https://ext.example.net/*'])
         self.assertIn('desk.example.com', p['URLBlocklist'])
         self.assertEqual((p['PrintingEnabled'], p['FullscreenAllowed'], p['BlockExternalExtensions']),
@@ -1033,23 +1278,117 @@ class Presence(CtlCase):
 
 # ---------- the bar, the windows and the files ----------
 
-class Bar(unittest.TestCase):
-    def test_blocks_and_clicks(self):
-        blocks = bar_mod.blocks({'warning': False, 'left': None})
-        self.assertEqual([b['name'] for b in blocks], ['title', 'notice', 'end'])
-        self.assertEqual(blocks[1]['full_text'], 'Nothing is saved.')
-        self.assertEqual(bar_mod.clicked('[\n'), None)
-        self.assertEqual(bar_mod.clicked(',{"name": "end", "button": 1}'), 'end')
-        self.assertEqual(bar_mod.clicked('{"name": "notice"}'), 'notice')
-        self.assertEqual(bar_mod.clicked('garbage'), None)
+class End(unittest.TestCase):
+    """Items 177-177c (owner, 28 December 2026): the red End over the browser's tab row, its own program."""
+
+    def test_its_words(self):
+        self.assertIsNone(end_mod.label(None))                       # no personal session: nothing shown
+        self.assertEqual(end_mod.label({'warning': False, 'left': None}), 'End')
+        self.assertEqual(end_mod.label({'warning': False, 'left': 900}), 'End')
+        self.assertEqual(end_mod.label({'warning': True, 'left': 300}), 'End (5 min)')
+        self.assertEqual(end_mod.label({'warning': True, 'left': 241}), 'End (5 min)')
+        self.assertEqual(end_mod.label({'warning': True, 'left': 59}), 'End (1 min)')
+        self.assertEqual(end_mod.label({'warning': True, 'left': 0}), 'End (1 min)')
+
+    def test_its_size_over_the_three_window_buttons(self):
+        self.assertEqual(end_mod.size(30, 1.0), (104, 40))
+        self.assertEqual(end_mod.size(30, 1.25), (130, 50))
+        self.assertEqual(end_mod.size(30, 1.5), (156, 60))
+        self.assertEqual(end_mod.size(100, 1.0), (128, 40))          # longer words: wider, never cut
+        self.assertEqual(end_mod.HEIGHT, tcwindow.END_HEIGHT)         # Guest's dialogs stand below it
+        self.assertEqual(end_mod.scale_of({'scale': 1.25}), 1.25)
+        for odd in (None, {}, {'scale': 'x'}, {'scale': True}, {'scale': 9}):
+            self.assertEqual(end_mod.scale_of(odd), 1.0)
+
+    def test_where_and_how_it_lives(self):
+        self.assertEqual(end_mod.TOP_LAYER, 2)          # under a full-screen window: the lock screen lies above it
+        self.assertEqual(end_mod.TOP_RIGHT, 1 | 8)
+        source = (LIB / 'tcpersonal-end').read_text(encoding='utf-8')
+        self.assertIn("struct.pack('=I', 0)))                   # keyboard: never", source)
+        self.assertIn("text = None if screen_locked() else label(state)", source)
+        self.assertIn("elif what == 'press' and", source)           # on the press, not the release
+        self.assertIn("'personal-end'", source)
+
+    @unittest.skipUnless(hasattr(socket, 'AF_UNIX') and os.name == 'posix', 'needs Unix sockets')
+    def test_it_asks_thinclient_profile_ctl_and_never_waits_long(self):
+        path = os.path.join(TMP.name, 'end-ctl.sock')
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(path)
+        server.listen(4)
+        heard = []
+
+        def answer():
+            for reply in ({'ok': True, 'personal': {'warning': False}}, None):
+                conn, _ = server.accept()
+                with conn, conn.makefile('rb') as stream:
+                    heard.append(tcweb.read_header(stream)['verb'])
+                    if reply is not None:
+                        tcweb.send_header(conn, reply)
+                    else:
+                        time.sleep(0.6)            # never answers in time
+        thread = threading.Thread(target=answer, daemon=True)
+        thread.start()
+        try:
+            self.assertEqual(end_mod.call('status', path), {'ok': True, 'personal': {'warning': False}})
+            started = time.monotonic()
+            self.assertIsNone(end_mod.call('status', path, timeout=0.2))           # never answers: no answer
+            self.assertLess(time.monotonic() - started, 0.5)
+            thread.join(2)
+            self.assertEqual(heard, ['status', 'status'])
+            self.assertIsNone(end_mod.call('status', os.path.join(TMP.name, 'none.sock')))
+        finally:
+            server.close()
+
+    def test_no_answer_is_not_no_session(self):
+        # Review of a6c7cf359 (MUST 1): a status that does not come keeps End as it was, its countdown going on.
+        clock = Clock()
+        heard = end_mod.Heard(clock)
+        self.assertIsNone(end_mod.label(heard.now()))
+        heard.answer({'ok': True, 'personal': {'warning': False, 'left': None}})
+        heard.answer(None)
+        self.assertEqual(end_mod.label(heard.now()), 'End')
+        heard.answer({'ok': True, 'personal': {'warning': True, 'left': 300}})
+        clock.now += 130
+        heard.answer(None)                                   # thinclient-profile-ctl busy: End stays, counting on
+        self.assertEqual(end_mod.label(heard.now()), 'End (3 min)')
+        clock.now += 1000
+        self.assertEqual(heard.now()['left'], 0)
+        heard.answer({'ok': True, 'personal': {'warning': False, 'left': 400, 'warn': 300}})
+        clock.now += 101
+        heard.answer(None)                                   # no answer before the warning: End counts down anyway
+        self.assertEqual(end_mod.label(heard.now()), 'End (5 min)')
+        heard.answer({'ok': True, 'personal': None})         # the answer "no session": End goes
+        self.assertIsNone(end_mod.label(heard.now()))
+        source = (LIB / 'tcpersonal-end').read_text(encoding='utf-8')
+        self.assertIn("threading.Thread(target=asker", source)                       # beside the drawing
+        self.assertIn("threading.Thread(target=call, args=('personal-end',)", source)
+
+    def test_the_words_are_drawn(self):
+        try:
+            font = end_mod.tcmark.Font.load()
+        except end_mod.tcmark.FontError:
+            self.skipTest('no DejaVu font here')
+        w, h = end_mod.size(end_mod.text_width(font, 'End (5 min)', 1.0), 1.0)
+        rows = end_mod.picture(font, 'End (5 min)', w, h, 1.0)
+        self.assertEqual((len(rows), len(rows[0])), (h, 4 * w))
+        self.assertEqual(rows[0][:4], bytes((0x28, 0x28, 0xc6, 255)))       # red at the corner
+        self.assertIn(bytes((255, 255, 255, 255)), b''.join(rows))           # white letters
 
 
 class Windows(unittest.TestCase):
     def test_personal_windows_go_to_their_workspace_and_are_never_closed(self):
         sent = []
 
+        windows = [{'id': 7, 'pid': 1}]
+
         class Ipc:
             def request(self, kind, payload=''):
+                if kind == tcwindow.GET_TREE:
+                    return {'type': 'root', 'nodes': [{'type': 'workspace', 'name': 'personal', 'nodes': windows}]}
+                if kind == tcwindow.GET_WORKSPACES:
+                    return [{'name': 'desk', 'output': 'V-1', 'rect': {'width': 1280, 'height': 800}}]
+                if kind == tcwindow.GET_OUTPUTS:
+                    return [{'name': 'V-1', 'scale': 1.0}]
                 sent.append(payload)
                 return [{'success': True}] if kind == tcwindow.RUN_COMMAND else []
 
@@ -1062,7 +1401,14 @@ class Windows(unittest.TestCase):
         try:
             cmd = sway.place({'id': 7, 'pid': 1}, 1100, 1000)
             self.assertIn('move container to workspace personal', cmd)
-            self.assertIn('layout tabbed', cmd)
+            # items 177-177c: one window fills its workspace with no title row of sway's (no tabbed layout)
+            self.assertNotIn('layout tabbed', cmd)
+            self.assertIn('[con_id=7] floating disable', cmd)
+            # a further window our extension could not make a tab (a page's popup): over the first, the whole screen
+            windows.append({'id': 9, 'pid': 1})
+            cmd = sway.place({'id': 9, 'pid': 1}, 1100, 1000)
+            self.assertIn('[con_id=9] floating enable; [con_id=9] resize set width 1280 px height 800 px; '
+                          '[con_id=9] move position 0 0; [con_id=9] focus', cmd)
             self.assertNotIn('kill', cmd)
             self.assertEqual(sway.place({'id': 8, 'pid': 2}, 1100, 1000), '[con_id=8] kill')   # a stranger's
             self.assertEqual(sway.refuse_fullscreen({'id': 7, 'pid': 1, 'fullscreen_mode': 1}, 1100, 1000),
@@ -1071,8 +1417,9 @@ class Windows(unittest.TestCase):
             tcwindow.owner_uid = orig
         sway.show_personal()
         sway.end_personal()
-        self.assertIn('workspace personal; bar personal mode dock', sent)
-        self.assertIn('bar personal mode invisible; workspace desk', sent)
+        self.assertIn('workspace personal', sent)
+        self.assertIn('workspace desk', sent)
+        self.assertFalse([c for c in sent if 'bar personal' in c])      # items 177-177c: no bar any more
         with self.assertRaises(tcwindow.NotAvailable):
             tcwindow.Cage().show_personal()
 
@@ -1086,7 +1433,8 @@ class Definitions(unittest.TestCase):
         for line in ('User=tcpersonal', 'ProtectHome=tmpfs', 'ProtectSystem=strict', 'NoNewPrivileges=yes',
                      'BindPaths=/run/thinclient-personal/session/home:/home/tcpersonal',
                      'BindReadOnlyPaths=/run/thinclient-personal/session/policy:/etc/chromium/policies/managed',
-                     'DeviceAllow=char-drm rw', 'KillMode=control-group'):
+                     'DeviceAllow=char-drm rw', 'KillMode=control-group',
+                     'StandardOutput=null', 'StandardError=null'):     # nothing of the browser's in the journal
             self.assertIn(line, unit.splitlines())
         for hidden in ('/run/thinclient ', '/run/thinclient-web', '/etc/thinclient ', '/run/thinclient-data',
                        '/run/thinclient-vault', '/etc/chromium/native-messaging-hosts', 'io.systemd.Resolve'):

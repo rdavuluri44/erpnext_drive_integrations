@@ -770,7 +770,7 @@ class TheBeat(unittest.TestCase):
                     self.log_.beat(sid)""", ctl)
         # a session leaves the open list only by an end the thin client itself writes (never by an ERP answer)
         session = (LIB / 'tcsession.py').read_text(encoding='utf-8')
-        send = session[session.index('    def send(self, post):'):session.index('def post_event')]
+        send = session[session.index('    def send(self, post'):session.index('def post_event')]
         self.assertNotIn('self.open', send)
 
 

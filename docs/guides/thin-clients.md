@@ -7369,7 +7369,9 @@ own window and need nothing of ours (a notification question was seen working in
   pixels times the browsers' display scale (`--force-device-scale-factor` in the browsers' flags, read by the same
   helper End uses; 1.0, said once in the log, when the flags cannot be read). Until 29 December 2026 it was 44 at
   every scale, and a Desk chooser opened before the first report covered part of the row at 1.25 and 1.5 (live
-  dialog case "small"). Guest's box is its workspace. The dialog is placed once more half a second later. One that
+  dialog case "small"). Guest's box starts below End (`tcwindow.END_HEIGHT`, 40 pixels at display scale 1, times the
+  browsers' display scale from the kiosk's flags), across the whole width: a click on the dialog's corner never lands
+  on End (review of the End branch, 29 December 2026). The dialog is placed once more half a second later. One that
   grew past its box or was dragged out of it is put back only at the next time it, or a window of its program, gets
   the keyboard, and when the Web app is shown (GTK's chooser asks for 822 pixels again on an 800-pixel screen when it
   gets the keyboard back); not while it is being dragged.
