@@ -235,9 +235,11 @@ class WhileLockedTest(unittest.TestCase):
         self.assertEqual(tclock.while_locked('[con_id=5] move container to workspace desk; [con_id=5] focus'),
                          '[con_id=5] move container to workspace desk')
         self.assertEqual(tclock.while_locked('[con_id=5] fullscreen enable'), '')
-        self.assertEqual(tclock.while_locked('workspace desk; bar personal mode dock'), 'bar personal mode dock')
+        self.assertEqual(tclock.while_locked('workspace desk; bar personal mode dock'), '')     # no bar shown either
         self.assertEqual(tclock.while_locked('[con_id=7] move scratchpad'), '[con_id=7] move scratchpad')
         self.assertEqual(tclock.while_locked('mode default'), '')
+        self.assertEqual(tclock.while_locked('workspace personal; bar personal mode dock'), '')
+        self.assertEqual(tclock.while_locked('bar personal mode invisible; workspace desk'), 'bar personal mode invisible')
         self.assertEqual(tclock.while_locked('[con_id=5] fullscreen disable'), '[con_id=5] fullscreen disable')
 
     def test_tcwindow_keeps_to_it(self):
@@ -333,6 +335,78 @@ class FakeCdp:
         self.closed = True
 
 
+class SwayModel:
+    """sway's workspace rules, as a model (sway 1.10's sources): "workspace X" shows X on its monitor and focuses that
+    monitor, or makes X on the focused one; a workspace left empty and not shown goes. A monitor taken away moves its
+    workspaces to another one (an empty one shown there goes); given back, the workspaces made on it come back to it
+    and it shows one of them."""
+    KEEP = ('desk', 'personal')     # workspaces with windows
+
+    def __init__(self, shown, focus, hidden=()):
+        self.order, self.shown = list(shown), dict(shown)
+        self.where = {ws: mon for mon, ws in shown.items()}
+        self.where.update(dict(hidden))
+        self.home = dict(self.where)
+        self.focus, self.gone, self.off, self.bar, self.stuck = focus, set(), set(), 'dock', set()
+
+    def outputs_and_workspaces(self):
+        return self.outputs(), self.workspaces()
+
+    def outputs(self):
+        return [{'name': m, 'active': m not in self.gone, 'focused': m == self.focus,
+                 'current_workspace': None if m in self.gone else self.shown.get(m)} for m in self.order]
+
+    def workspaces(self):
+        return [{'name': ws, 'output': mon} for ws, mon in self.where.items()]
+
+    def switch(self, name):
+        mon = self.where.get(name, self.focus)
+        if mon in self.stuck:
+            return False
+        left = self.shown.get(mon)
+        if left and left != name and left not in self.KEEP:
+            self.where.pop(left, None)
+        self.shown[mon], self.where[name], self.focus = name, mon, mon
+        self.home.setdefault(name, mon)
+        return True
+
+    def run(self, command):
+        ok = True
+        for part in command.split('; '):
+            words = part.replace('"', '').split(' ')
+            if words[:2] == ['focus', 'output']:
+                self.focus = words[2]
+            elif words[0] == 'workspace':
+                ok = self.switch(words[1]) and ok
+            elif words[0] == 'output' and words[2:] == ['power', 'off']:
+                self.off.add(words[1])
+            elif words[0] == 'output' and words[2:] == ['power', 'on']:
+                self.off.discard(words[1])
+            elif words[0] == 'bar':
+                self.bar = words[3]
+        return ok
+
+    def unplug(self, mon):
+        other = [m for m in self.order if m != mon and m not in self.gone][0]
+        shown = self.shown.pop(mon, None)
+        for ws, m in list(self.where.items()):
+            if m == mon:
+                if ws == shown and ws not in self.KEEP and ws != 'thinclient-lock':
+                    del self.where[ws]
+                else:
+                    self.where[ws] = other
+        self.gone.add(mon)
+        self.focus = other if self.focus == mon else self.focus
+
+    def plug(self, mon):
+        self.gone.discard(mon)
+        back = [ws for ws, m in self.where.items() if self.home.get(ws) == mon]
+        for ws in back:
+            self.where[ws] = mon
+        self.shown[mon] = sorted(back, key=lambda ws: ws not in self.KEEP)[0] if back else '9'
+        self.where.setdefault(self.shown[mon], mon)
+
+
 class FakeSystem:
     def __init__(self):
         self.signed_in, self.idle, self.cur = True, 0, {'user': 'asha@example.org', 'profile': 'work'}
@@ -352,12 +426,20 @@ class FakeSystem:
         self.ended.append(reason)
         self.cur, self.signed_in = None, False
 
+    model = None                    # a SwayModel when a test needs sway's monitors
+
     def sway(self, command):
         self.sway_cmds.append(command)
-        return True
+        return self.model.run(command) if self.model else True
 
     def views(self):
         return self.views_
+
+    def outputs(self):
+        return self.model.outputs() if self.model else []
+
+    def workspaces(self):
+        return self.model.workspaces() if self.model else []
 
     def desk_url(self):
         return 'https://erp.example.org/place_holder'
@@ -417,7 +499,7 @@ class LockerTest(unittest.TestCase):
         self.assertEqual(self.system.sway_cmds[0], lockd.LOCK_SWAY)
         self.assertIn('Locked.%20Asha%20is%20signed%20in.', self.system.started_urls[0])
         self.assertEqual(tclock.locked_pid(self.state), 4242)
-        self.assertEqual(self.system.sway_cmds[-1], '[con_id=9] fullscreen enable global; [con_id=9] focus')
+        self.assertEqual(self.system.sway_cmds[-1], '[con_id=9] fullscreen enable; [con_id=9] focus')
         self.assertIn(('Target.setDiscoverTargets', {'discover': True}), self.system.cdp.sent)
 
     def test_the_same_persons_passkey_unlocks_back_where_they_were(self):
@@ -442,7 +524,7 @@ class LockerTest(unittest.TestCase):
         self.system.me = {'user': {'pk': 7, 'email': 'asha@example.org'}}
         self.system.cdp.page('T1', 'https://sso.example.org/api/v3/core/users/me/')
         self.locker.tick()
-        self.assertEqual(self.system.sway_cmds[-1], 'mode default; workspace desk; workspace personal')
+        self.assertEqual(self.system.sway_cmds[-1], 'mode default; workspace desk; workspace personal; bar personal mode dock')
 
     def test_another_persons_passkey_keeps_it_locked(self):
         self.locked_with_window()
@@ -539,17 +621,27 @@ class LockerTest(unittest.TestCase):
         self.assertEqual(self.system.ended, ['idle'])
 
     def test_the_lock_covers_every_monitor_in_one_command(self):
-        self.assertEqual(lockd.LOCK_SWAY, 'mode thinclient-lock; workspace personal; workspace thinclient-lock-2; '
-                                          'workspace desk; workspace thinclient-lock')
+        self.assertEqual(lockd.LOCK_SWAY, 'mode thinclient-lock; bar personal mode invisible; workspace personal; '
+                                          'workspace thinclient-lock-2; workspace desk; workspace thinclient-lock')
+        self.assertEqual(lockd.lock_sway(
+            [{'name': 'A', 'active': True}, {'name': 'B', 'active': True, 'focused': True}],
+            [{'name': 'desk', 'output': 'A'}, {'name': '1', 'output': 'B'}]),
+            'mode thinclient-lock; bar personal mode invisible; focus output "B"; workspace "thinclient-lock-B"; '
+            'focus output "A"; workspace thinclient-lock')
+        self.assertEqual(lockd.lock_sway([], []), lockd.LOCK_SWAY)          # the monitors not known
         self.assertNotIn('global', lockd.LOCK_SWAY)
         for profile in ('work', 'personal'):        # the idle lock (and Win+L, the same lock_screen)
             system = FakeSystem()
+            system.model = SwayModel({'A': 'desk', 'B': 'personal' if profile == 'personal' else '1'}, 'B')
             system.cur, system.idle = {'user': 'asha@example.org', 'profile': profile}, 15 * 60
             locker = lockd.Locker(system, clock=lambda: 1000.0, settings=lambda: dict(tclock.DEFAULTS),
                                   state=os.path.join(self.tmp.name, f'locked-{profile}'))
             locker.tick()
             self.assertTrue(locker.locked)
-            self.assertEqual(system.sway_cmds[0], lockd.LOCK_SWAY, profile)
+            self.assertEqual(system.sway_cmds[0], lockd.lock_sway(*SwayModel(
+                {'A': 'desk', 'B': 'personal' if profile == 'personal' else '1'}, 'B').outputs_and_workspaces()))
+            self.assertEqual(system.model.shown, {'A': 'thinclient-lock', 'B': 'thinclient-lock-B'}, profile)
+            self.assertEqual(system.model.bar, 'invisible')
 
     def test_the_idle_end_covers_every_monitor_too(self):
         # tick(): past the session's idle end while not locked, the screen goes out of sight before the session ends
@@ -558,66 +650,102 @@ class LockerTest(unittest.TestCase):
         self.assertEqual(self.system.sway_cmds, [lockd.LOCK_SWAY])
         self.assertEqual(self.system.ended, ['idle'])
 
+    def model_cases(self):
+        # (what each monitor shows, the focused one, workspaces with windows not shown, the profile)
+        return [({'A': 'desk'}, 'A', (), 'work'),                                   # one monitor
+                ({'A': 'desk', 'B': '1'}, 'B', (), 'work'),                         # the last click on the second
+                ({'A': 'desk', 'B': 'personal'}, 'B', (), 'personal'),              # Personal on the second monitor
+                ({'A': 'desk', 'B': 'personal'}, 'A', (), 'personal'),
+                ({'A': 'personal', 'B': '1'}, 'B', (('desk', 'A'),), 'personal'),   # Personal over the Desk, click B
+                ({'A': 'desk', 'B': 'personal', 'C': '1'}, 'C', (), 'personal'),    # three monitors
+                ({'A': '1', 'B': 'desk', 'C': 'personal'}, 'A', (), 'personal'),
+                ({'A': 'desk', 'B': '1', 'C': 'thinclient-lock-B'}, 'C', (), 'work')]   # an old empty one on C
+
     def test_the_lock_command_leaves_no_monitor_showing_the_desk_or_personal(self):
-        # sway's workspace rule, as a model: "workspace X" shows X on its monitor and focuses that monitor, or makes X
-        # on the focused monitor; a workspace left empty and not shown goes
-        def lock(shown, focus, extra=()):
-            shown = dict(shown)
-            where = {ws: mon for mon, ws in shown.items()}
-            where.update(dict(extra))               # a workspace with windows, not shown (Personal over the Desk)
-            for part in lockd.LOCK_SWAY.split('; '):
-                verb, _, name = part.partition(' ')
-                if verb != 'workspace':
-                    continue
-                mon = where.get(name, focus)
-                left = shown.get(mon)
-                if left and left != name and left not in ('desk', 'personal'):
-                    where.pop(left, None)           # empty (the lock's own, or the second monitor's first): goes
-                shown[mon], where[name], focus = name, mon, mon
-            return shown, focus
-        cases = [({'A': 'desk'}, 'A', ()),                                   # one monitor
-                 ({'A': 'desk', 'B': '1'}, 'B', ()),                         # the last click on the second monitor
-                 ({'A': 'desk', 'B': 'personal'}, 'B', ()),                  # Personal opened on the second monitor
-                 ({'A': 'desk', 'B': 'personal'}, 'A', ()),
-                 ({'A': 'personal', 'B': '1'}, 'B', (('desk', 'A'),))]       # Personal over the Desk, click on B
-        for shown, focus, extra in cases:
-            after, on = lock(shown, focus, extra)
-            self.assertFalse({'desk', 'personal'} & set(after.values()), (shown, focus, after))
-            self.assertEqual(after['A'], 'thinclient-lock', (shown, focus, after))    # the Desk's monitor
-            self.assertEqual(on, 'A', 'the lock window opens on the focused monitor: the Desk\'s')
+        for shown, focus, hidden, _profile in self.model_cases():
+            sway = SwayModel(shown, focus, hidden)
+            command = lockd.lock_sway(*sway.outputs_and_workspaces())
+            steps = []
+            for part in command.split('; '):        # no step on the way shows the Desk or Personal anywhere new
+                sway.run(part)
+                steps.append(dict(sway.shown))
+            self.assertFalse({'desk', 'personal'} & set(sway.shown.values()), (shown, focus, sway.shown))
+            self.assertTrue(all(lockd.lock_own(ws) for ws in sway.shown.values()), (shown, sway.shown))
+            desk_on = dict(hidden).get('desk') or [m for m, ws in shown.items() if ws == 'desk'][0]
+            self.assertEqual(sway.shown[desk_on], 'thinclient-lock', (shown, focus, sway.shown))
+            self.assertEqual(sway.focus, desk_on, 'the lock window opens on the focused monitor: the Desk\'s')
+            self.assertEqual(lockd.cover_sway(sway.outputs(), sway.workspaces()), ([], ''))
+            for i, step in enumerate(steps):
+                for mon, ws in step.items():
+                    if ws in ('desk', 'personal'):
+                        self.assertEqual(shown.get(mon), ws, (shown, 'step', i, step))
 
     def test_the_unlock_gives_every_monitor_back_what_it_showed(self):
         self.assertEqual(lockd.unlock_sway('work'), 'mode default; workspace desk')
-        self.assertEqual(lockd.unlock_sway('personal'), 'mode default; workspace desk; workspace personal')
-
-        def run(command, shown, focus, where):
-            for part in command.split('; '):
-                verb, _, name = part.partition(' ')
-                if verb != 'workspace':
-                    continue
-                mon = where.get(name, focus)
-                left = shown.get(mon)
-                if left and left != name and left not in ('desk', 'personal'):
-                    where.pop(left, None)           # an empty workspace left: it goes
-                shown[mon], where[name], focus = name, mon, mon
-            return focus
-        cases = [({'A': 'desk'}, 'A', {}, 'work'),
-                 ({'A': 'desk', 'B': '1'}, 'B', {}, 'work'),
-                 ({'A': 'desk', 'B': 'personal'}, 'B', {}, 'personal'),
-                 ({'A': 'desk', 'B': 'personal'}, 'A', {}, 'personal'),
-                 ({'A': 'personal', 'B': '1'}, 'B', {'desk': 'A'}, 'personal')]
-        for before, focus, hidden, profile in cases:
-            shown = dict(before)
-            where = {ws: mon for mon, ws in shown.items()}
-            where.update(hidden)
-            focus = run(lockd.LOCK_SWAY, shown, focus, where)
-            self.assertFalse({'desk', 'personal'} & set(shown.values()), (before, shown))
-            run(lockd.unlock_sway(profile), shown, focus, where)
+        self.assertEqual(lockd.unlock_sway('personal'),
+                         'mode default; workspace desk; workspace personal; bar personal mode dock')
+        self.assertEqual(lockd.unlock_sway('work', ['B']), 'mode default; output "B" power on; workspace desk')
+        for before, focus, hidden, profile in self.model_cases():
+            sway = SwayModel(before, focus, hidden)
+            sway.run(lockd.lock_sway(*sway.outputs_and_workspaces()))
+            sway.run(lockd.unlock_sway(profile))
             for mon, ws in before.items():
                 if ws in ('desk', 'personal'):          # what the person had on each monitor is back
-                    self.assertEqual(shown[mon], ws, (before, profile, shown))
+                    self.assertEqual(sway.shown[mon], ws, (before, profile, sway.shown))
                 else:                                   # an empty one stays empty (the lock's own, or as it was)
-                    self.assertNotIn(shown[mon], ('desk', 'personal'), (before, profile, shown))
+                    self.assertNotIn(sway.shown[mon], ('desk', 'personal'), (before, profile, sway.shown))
+            self.assertEqual(sway.bar, 'dock' if profile == 'personal' else 'invisible')
+
+    def locked_on(self, sway, profile='work'):
+        self.system.model = sway
+        self.system.cur = {'user': 'asha@example.org', 'profile': profile}
+        self.locked_with_window()
+        self.assertTrue(all(lockd.lock_own(ws) for ws in sway.shown.values()), sway.shown)
+
+    def test_a_monitor_that_comes_back_while_locked_is_covered_again(self):
+        for gone in ('B', 'A'):                     # Personal's monitor, then the Desk's (the lock window's)
+            self.setUp()
+            sway = SwayModel({'A': 'desk', 'B': 'personal'}, 'B')
+            self.locked_on(sway, 'personal')
+            sway.unplug(gone)
+            self.locker.tick()
+            sway.plug(gone)                         # sway puts the workspaces made on it back, and shows one
+            self.assertIn(sway.shown[gone], ('desk', 'personal'))
+            self.locker.tick()
+            self.assertTrue(all(lockd.lock_own(ws) for ws in sway.shown.values()), (gone, sway.shown))
+            if gone == 'A':                         # the lock window's workspace, shown where it is
+                self.assertEqual(sway.shown['A'], 'thinclient-lock')
+            self.assertEqual(sway.off, set())
+
+    def test_a_monitor_that_stays_uncovered_is_switched_off_until_the_unlock(self):
+        now = self.now
+        sway = SwayModel({'A': 'desk', 'B': 'personal'}, 'B')
+        self.locked_on(sway, 'personal')
+        sway.unplug('B')
+        sway.plug('B')
+        sway.stuck.add('B')                         # sway does not take the workspace switch there
+        self.locker.tick()
+        self.assertEqual(sway.off, set())
+        now[0] += lockd.UNCOVERED_SECONDS
+        self.locker.tick()
+        self.assertEqual(sway.off, {'B'})
+        self.assertNotIn('ended', self.system.ended)
+        self.assertEqual(self.system.ended, [], 'the session is kept')
+        self.locker._unlock()
+        self.assertEqual(sway.off, set())
+        self.assertIn('output "B" power on', self.system.sway_cmds[-1])
+
+    def test_the_unlock_is_sent_again_when_sway_refuses_it(self):
+        self.locked_with_window()
+        answers = [False, True]
+        sent = []
+
+        def sway(command):
+            sent.append(command)
+            return answers.pop(0) if answers else True
+        self.system.sway = sway
+        self.locker._unlock()
+        self.assertEqual(sent, ['mode default; workspace desk'] * 2)
 
     def test_idle_with_nobody_signed_in_does_nothing(self):
         self.system.signed_in, self.system.cur, self.system.idle = False, None, 10 * 3600

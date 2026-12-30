@@ -5530,9 +5530,11 @@ screens and option a"), with the first name shown and no sign-out button. Decisi
   mode and the person's workspace) or, after the session's end, once no session or a new one is open (sway's default
   mode; the workspace is left to the new kiosk, so the ended Desk never comes back).
 - **Nothing else comes forward.** While locked, sway is in a binding mode without any acting binding (Win+L does
-  nothing there), the lock covers every monitor (the monitor that shows Personal gets an empty workspace of the
-  lock's own, the Desk's monitor the lock's workspace, in one sway command; the unlock gives each monitor back what it
-  showed), the lock window is full screen on the
+  nothing there), the lock covers every monitor (in one sway command, each monitor gets an empty workspace of the
+  lock's own and the Desk's monitor the lock's workspace; the Personal bar is hidden and its **End Personal** is
+  refused while locked; every few seconds the lock checks what each monitor shows and covers again one that shows
+  anything else, such as a monitor switched on again, and one it cannot cover is switched off until the unlock; the
+  unlock gives each monitor back what it showed), the lock window is full screen on the
   Desk's monitor with the keyboard and is put back in front at once if anything else gets it, and every other service's sway commands leave out focus, full screen and workspace
   switches. Ctrl+\`, Ctrl+Tab and Alt+Tab are not sway bindings: in the lock window they reach only the lock page. The keys that close a
   Chromium window or tab or quit it (Ctrl+W, Ctrl+Shift+W, Ctrl+F4, Ctrl+Q, Ctrl+Shift+Q, Alt+F4) are bound to "nop"

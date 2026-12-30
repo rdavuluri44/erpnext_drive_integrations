@@ -619,6 +619,19 @@ class PersonalSessions(CtlCase):
         self.assertEqual(self.ctl.dispatch(1000, {'verb': 'personal-end'}), {'ended': True})
         self.assert_wiped('sign-out')
 
+    def test_end_personal_is_refused_while_the_screen_is_locked(self):
+        self.personal()
+        self.ctl.lock_state = os.path.join(self.tmp.name, 'locked')
+        with open(self.ctl.lock_state, 'w', encoding='utf-8') as handle:
+            handle.write('{"pid": 4242}')
+        with self.assertRaises(ctl_mod.CtlError) as caught:
+            self.ctl.dispatch(1000, {'verb': 'personal-end'})
+        self.assertEqual((caught.exception.code, caught.exception.status), ('locked', 409))
+        self.assertNotIn(('restart-kiosk', 0), self.system.calls)        # the session is kept
+        os.unlink(self.ctl.lock_state)
+        self.assertEqual(self.ctl.dispatch(1000, {'verb': 'personal-end'}), {'ended': True})
+        self.assert_wiped('sign-out')
+
     def test_its_last_window_closed(self):
         self.personal()
         self.system.units.discard(ctl_mod.UNIT)
