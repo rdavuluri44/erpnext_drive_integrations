@@ -169,11 +169,12 @@ ask() {   # STATE WINDOW PORT MATCH WHAT(make|use) [enter | click X Y NAME | pho
   fi
   if [ "${6:-}" = phone ]; then
     # the click is proof only when the prompt shows its list ("Use a phone or tablet", or, as the Web window's reading
-    # garbles that line, the list's heading and its security key line) and no QR sheet yet
+    # garbles that line, the list's heading and its security key line, read as "USB secur..", "WS8 secur..") and no
+    # QR sheet yet
     o=$WORK/ocr-$label.txt
     if grep -q 'Scan this QR' "$o"; then
       say "CASE $1 [$2, $5]: NOT PROOF: the QR sheet already shows before the click; the click is not made"
-    elif ! { grep -q 'Use a phone or tablet' "$o" || { grep -q 'Use a saved passkey' "$o" && grep -q -E 'USB secur' "$o"; }; }; then
+    elif ! { grep -q 'Use a phone or tablet' "$o" || { grep -q 'Use a saved passkey' "$o" && grep -q -i 'secur' "$o"; }; }; then
       say "CASE $1 [$2, $5]: NOT PROOF: no list with \"Use a phone or tablet\" on the prompt; the click is not made"
     else
       say "CASE $1 [$2, $5]: the prompt shows its list (\"Use a phone or tablet\") and no QR sheet; it is pressed (a click at $7,$8)"
