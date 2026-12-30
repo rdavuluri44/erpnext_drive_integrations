@@ -11,6 +11,9 @@ on:
       start:
         description: The first of the eight seeds
         default: '1'
+      parts:
+        description: Which jobs, as a list
+        default: '["fixed","0","1","2","3","4","5","6","7"]'
       without_view_correction:
         description: Take OFFICE-15 out again, to see that the trial finds its fault
         type: boolean
@@ -26,7 +29,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ inputs.under }}-${{ inputs.start }}-${{ inputs.without_view_correction }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ inputs.under }}-${{ inputs.start }}-${{ inputs.without_view_correction }}-${{ inputs.parts }}
   cancel-in-progress: true
 jobs:
   trial:
@@ -36,7 +39,7 @@ jobs:
       fail-fast: false
       matrix:
         # fixed: the kinds of fault met before. A number: random rounds, that far from the first seed.
-        part: ${{ fromJSON(github.event_name != 'workflow_dispatch' && '["fixed"]' || inputs.play != '' && '["play"]' || '["fixed","0","1","2","3","4","5","6","7"]') }}
+        part: ${{ fromJSON(github.event_name != 'workflow_dispatch' && '["fixed"]' || inputs.play != '' && '["play"]' || inputs.parts) }}
     env:
       PART: ${{ matrix.part }}
       START_SEED: ${{ inputs.start }}
