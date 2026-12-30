@@ -248,7 +248,10 @@ def evaluate(match, expr, port=PORT, gesture=True):
     r = ws.call('Runtime.evaluate', {'expression': expr, 'returnByValue': True, 'awaitPromise': True,
                                      'userGesture': gesture})
     if r.get('exceptionDetails'):
-        return out({'error': 'exception', 'text': str(r['exceptionDetails'])[:300]})
+        d = r['exceptionDetails']
+        # the error's own message in full (29 December 2026: cut at 300 characters it never reached the log)
+        said = (d.get('exception') or {}).get('description') or d.get('text')
+        return out({'error': 'exception', 'text': str(said)[:2000], 'at': [d.get('lineNumber'), d.get('columnNumber')]})
     return out({'value': (r.get('result') or {}).get('value'), 'url': t.get('url')})
 
 

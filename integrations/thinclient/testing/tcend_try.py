@@ -11,7 +11,7 @@ as root, under the virtual-PC lock; the PC starts from the test stick of a built
     tcend_try.py ... click X Y                                  a left click at screen pixels X, Y
     tcend_try.py ... keys STEP...                               keys (tcpc.PC.key_events steps)
     tcend_try.py ... down                                       the PC off, the container gone
-    tcend_try.py ... render TEMPLATE                            our Desk page (the ERP's www/place_holder.html, Jinja)
+    tcend_try.py ... render TEMPLATE [browser] [recorder]       our Desk page (the ERP's www/place_holder.html, Jinja)
                                                                 rendered with neutral stand-in values into
                                                                 desk-real.html, pushed with the helpers: the stand-in
                                                                 Desk then serves it, one app ("Drive") whose page has a
@@ -92,13 +92,43 @@ status:r.status};if(!r.ok)last=0}).catch(e=>{window.tcTopSent={top:n,status:Stri
 const soon=()=>{if(!timer)timer=setTimeout(send,50)};addEventListener('resize',soon);setInterval(soon,1000);soon()})();
 </script>"""
 
+# Harness only: watches the page's own fetches to /web/top (the body and the answer, or the error), kept in
+# localStorage "tcTopLog" across reloads; it changes nothing the page does. Put at the top of <head> by with_recorder.
+RECORD_TOP = """<script>/* harness recorder: the page's own /web/top, and the page's script errors of this load */(()=>{
+const F=window.fetch.bind(window);localStorage.setItem('tcErrors','[]');
+const E=m=>{try{const l=JSON.parse(localStorage.getItem('tcErrors')||'[]');l.push(m);localStorage.setItem('tcErrors',JSON.stringify(l.slice(-20)))}catch(_){}};
+addEventListener('error',e=>E({t:Date.now(),msg:String(e.message),line:e.lineno,col:e.colno}));
+addEventListener('unhandledrejection',e=>E({t:Date.now(),msg:'rejection '+String(e.reason&&e.reason.stack||e.reason).slice(0,300)}));
+const L=()=>{try{return JSON.parse(localStorage.getItem('tcTopLog')||'[]')}catch(_){return[]}};
+const add=r=>{const l=L();l.push(r);localStorage.setItem('tcTopLog',JSON.stringify(l.slice(-40)))};
+window.fetch=function(u,i){const s=String(u&&u.url||u);if(!s.includes('/web/top'))return F(u,i);
+const r={t:Date.now(),body:i&&typeof i.body==='string'?i.body:String(i&&i.body)};
+return F(u,i).then(x=>{r.status=x.status;add(r);return x},e=>{r.error=String(e);add(r);throw e})}})();</script>"""
 
-def render(template):
+
+def with_recorder(page):
+    return page.replace('<head>', '<head>' + RECORD_TOP, 1) if '<head>' in page else RECORD_TOP + page
+
+
+# The Desk with its Browser part (the review of the zoomed FAIL, 30 December 2026): the Desk's report of its row
+# (/web/top) is in that part only (its code runs for a thin client with the Browser button, menu and settings), so a page
+# rendered with web_app None never sends it. Used for the round with the Desk's own /web/top; the other cases keep the
+# page without the Browser part.
+DESK_WEB_APP = {'downloads_check_seconds': 4, 'handover_max_mb': 100}
+
+
+def render_page(template, browser=False, recorder=False):
     import jinja2
     env = jinja2.Environment(autoescape=False)
-    page = env.from_string(open(template, encoding='utf-8').read()).render(**DESK_CONTEXT)
+    context = dict(DESK_CONTEXT, web_app=DESK_WEB_APP) if browser else DESK_CONTEXT
+    page = env.from_string(open(template, encoding='utf-8').read()).render(**context)
     if '/web/top' not in page:
         page = page.replace('</body>', STAND_IN_TOP + '</body>', 1) if '</body>' in page else page + STAND_IN_TOP
+    return with_recorder(page) if recorder else page
+
+
+def render(template, browser=False, recorder=False):
+    page = render_page(template, browser, recorder)
     with open(os.path.join(HERE, 'desk-real.html'), 'w', encoding='utf-8') as f:
         f.write(page)
     return {'rendered': len(page)}
@@ -139,7 +169,7 @@ def main(argv):
     work = os.path.abspath(a.work)
     os.makedirs(work, mode=0o700, exist_ok=True)
     if a.cmd == 'render':
-        print(json.dumps(render(a.rest[0])))
+        print(json.dumps(render(a.rest[0], 'browser' in a.rest[1:], 'recorder' in a.rest[1:])))
         return 0
     if a.cmd == 'up':
         version_dir = os.path.abspath(a.rest[0])

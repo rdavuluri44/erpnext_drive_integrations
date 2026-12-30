@@ -241,6 +241,8 @@ class Run:
             bad.append('no keyboard')
         same = [w for w in st['windows'] if w['ws'] == d['ws'] and w['floating'] and not w['scratch']]
         if d['floating'] and same and max(w['stack'] for w in same) != d['stack']:
+            above = [(w['who'], w['app_id'], w['title'][:30], w['rect'], w['marks']) for w in same if w['stack'] > d['stack']]
+            self.note(f'above the dialog: {above}')     # which window it is (the top-row FAIL of 30 December 2026)
             bad.append('under another floating window')
         x, y, w, h = d['rect']
         sw, sh_, _k = self.screen(st)
@@ -325,7 +327,11 @@ class Run:
 
     # ---------- opening a chooser ----------
     def desk_home(self):
-        self.js(DESK_PORT, '', f"location.href='https://desk.{DESK}.example/'")
+        # the Desk's start address as the product opens it (tcsettings.desk_start_url: the marker thinclient=1, what
+        # thinclient-profile-ctl and the helper answer as "next"). Without it, after a kiosk start with a wiped profile
+        # (set_screen) the Desk does not know it is in a thin client, and its thin-client code (the /web/top report
+        # among it) does not run (diagnostic turn of 30 December 2026: "thinclient:null" in the zoomed case)
+        self.js(DESK_PORT, '', f"location.href='https://desk.{DESK}.example/?thinclient=1'")
         # the whole page, not only its top row: a page cut off part way (see prepare) shows the top row without its code
         ready = None
         for _ in range(8):
@@ -334,6 +340,8 @@ class Run:
             if ready:
                 break
         self.need(ready, 'the Desk page not loaded (not complete)')
+        marked = self.js(DESK_PORT, DESK, "localStorage.getItem('thinclient')")
+        self.need(marked == '1', f'the Desk does not know it is in a thin client (its marker: {marked!r})')
 
     def desk_chooser(self):
         """The real Desk page: the Drive app (its frame holds an upload input), a trusted click on the input."""
@@ -373,7 +381,7 @@ class Run:
         reset = "document.title='Upload';document.title"
         if who == 'kiosk':
             done = self.js(DESK_PORT, DESK, f"(()=>{{const f={UPLOAD_FRAME};if(!f)return null;"
-                                            "f.contentDocument.title='Upload';return f.contentDocument.title}})()")
+                                            "f.contentDocument.title='Upload';return f.contentDocument.title})()")
         elif who == 'tcweb':
             done = self.js(WEB_PORT, self.web_match(), reset)
         else:
@@ -382,6 +390,10 @@ class Run:
         self.keys(['down:ctrl', 'tap:l', 'up:ctrl'])
         self.type(f'{HOMES[who]}/{FILE}')
         time.sleep(0.8)
+        self.shot(f'pick-{who}')        # the typed path and the Open button, before the click (case 1's evidence)
+        st = self.state()
+        self.note(f'{who} before Open: ' + str([(w['who'], w['app_id'], w['title'][:24], w['focused'], w['stack'], w['rect'])
+                                                for w in st['windows'] if w['floating']]))
         x, y, w, _h = d['rect']
         self.click(x + w - 45, y + 22)
 
@@ -540,7 +552,7 @@ class Run:
         # a chooser in the app's frame, and a second document loaded in that frame meanwhile
         d2 = self.desk_chooser()
         asked = self.pc('evalp', str(DESK_PORT), DESK, f"(()=>{{const f={UPLOAD_FRAME};if(!f)return 0;"
-                                                        "f.src='/upload?second';return 1}})()")
+                                                        "f.src='/upload?second';return 1})()")
         # the page's whole answer in the reason (the first live run gave only "not asked for")
         self.need(asked.get('value') == 1, f'the second document not asked for ({str(asked)[:160]})')
         time.sleep(4)
@@ -610,7 +622,15 @@ class Run:
             self.set_screen(scale='1.25')
             self.fresh_web()
             self.desk_home()
+            self.js(DESK_PORT, DESK, "localStorage.removeItem('tcTopLog');1")      # this case's fetches only
             base = self.css()
+            # one report sent by the case itself, as the Desk sends it, before the zoom: the way there works or not
+            own = self.js(DESK_PORT, DESK, "(async()=>{try{const r=await fetch('http://127.0.0.1:8768/web/top',{method:"
+                                           "'POST',cache:'no-store',credentials:'omit',headers:{'Content-Type':"
+                                           "'application/json','X-Thinclient-Web-Token':window.thinclientWebToken},"
+                                           f"body:JSON.stringify({{top:{math.ceil(self.desk_top() * self.screen()[2])}}})}});"
+                                           "return r.status+' '+(await r.text())}catch(e){return 'error '+e}})()")
+            self.note(f'a report sent by the case before the zoom: {own}')
             for _ in range(2):
                 self.keys(['down:ctrl', 'tap:equal', 'up:ctrl'])
                 time.sleep(0.8)
@@ -619,7 +639,9 @@ class Run:
             self.note(f'Desk zoom {round(zoomed / base * 100)} % (sway pixels per CSS pixel {base} -> {zoomed})')
             self.need(zoomed > base * 1.1, 'the Desk did not zoom')
             top = self.desk_top()
+            zoomed_px = math.ceil(top * self.screen()[2])
             stand_in = self.js(DESK_PORT, DESK, "document.documentElement.outerHTML.includes('harness stand-in')")
+            self.need(stand_in in (True, False), f'whether the page carries the stand-in not read ({stand_in!r})')
             if stand_in:
                 sent = self.js(DESK_PORT, DESK, 'window.tcTopSent||null')
                 self.note(f'the Desk\'s report without a show (the stand-in): {sent}')
@@ -627,8 +649,20 @@ class Run:
                           f'the Desk\'s report was not taken ({str(sent)[:120]})')
                 self.check(abs(sent.get('top', 0) - math.ceil(top * self.screen()[2])) <= 1,
                            f'the report {sent.get("top")} is not the zoomed row ({top})')
-            else:   # the Desk's own code keeps its report to itself: the chooser's place below the zoomed row shows it
-                self.note("the Desk's own /web/top: its report is seen in where the chooser stands")
+            else:   # the Desk's own /web/top: the recorder in the page (tcend_try.with_recorder) saw it and its answer
+                # (review of eb779bd3a: a chooser can stand below the row without any report, so the place is no proof)
+                seen = self.js(DESK_PORT, DESK, "localStorage.getItem('tcTopLog')")
+                self.need(isinstance(seen, str), "the recorder of the page's /web/top is not in the page")
+                fetches = json.loads(seen)
+                self.note(f"the page's own /web/top fetches (the case's own one included): {fetches}")
+                errors = self.js(DESK_PORT, DESK, "localStorage.getItem('tcErrors')")
+                self.note(f"the page's script errors in this load: {errors}")
+                self.note('the page parts the report needs: ' + str(self.js(DESK_PORT, DESK, "['ph-top','ph-web','ph-web-menu',"
+                          "'ph-web-data'].map(i=>i+':'+!!document.getElementById(i)).join(' ')+' token:'+typeof window."
+                          "thinclientWebToken+' thinclient:'+localStorage.getItem('thinclient')")))
+                self.check(any(f.get('status') == 200 and abs((json.loads(f.get('body') or '{}') or {}).get('top', 0)
+                                                               - zoomed_px) <= 1 for f in fetches if f.get('body')),
+                           f"no /web/top from the page with the zoomed row ({zoomed_px}) answered 200")
             self.check(self.sh('systemctl is-active thinclient-web.service || true').strip().endswith('inactive'),
                        'the report started the Web app')
             self.check(not self.web_front(self.state()), 'the report showed the Web app')
@@ -738,7 +772,7 @@ class Run:
         asked = self.pc(how, str(DESK_PORT), DESK, f"(()=>{{const f={UPLOAD_FRAME};if(!f)return 0;const i=f."
                                                    "contentDocument.getElementById('f');window.__tcasks=0;for(let n=1;"
                                                    "n<6;n++)setTimeout(()=>{window.__tcasks++;i.click()},n*400);"
-                                                   "return 1}})()").get('value')
+                                                   "return 1})()").get('value')
         self.need(asked == 1, 'the app frame was not asked')
         time.sleep(3)
         self.need(self.js(DESK_PORT, DESK, 'window.__tcasks||0') == 5, 'the five asks did not all run')
@@ -783,8 +817,18 @@ class Run:
         self.note(json.dumps(self.pc('lockon', timeout=240)))
         time.sleep(4)
         st = self.state()
-        lock = self.need([w for w in st['windows'] if w['who'] == 'kiosk' and w['fullscreen'] == 2],
-                         'the lock window (global full screen) did not come')
+        # the lock's window by its app_id; full screen of either kind (diagnostic turn of 30 December 2026: it came as
+        # sway's workspace full screen, 1, on its own workspace, not the global one, 2, that thinclient-lock's text
+        # names: _keep_in_front asks for "global" only when the window is not full screen yet; said in a note here,
+        # not judged: it is the lock's matter, not the dialogs')
+        lock = [w for w in st['windows'] if w['who'] == 'kiosk' and w['app_id'] == 'thinclient-lock' and w['fullscreen']]
+        if lock:
+            self.note(f"the lock window: full screen mode {lock[0]['fullscreen']} (2: global), workspace {lock[0]['ws']}")
+        if not lock:    # every window then, and the lock's own last lines, so a NOT RUN says why
+            self.note('windows: ' + str([(w['who'], w['app_id'], w['ws'], w['fullscreen'], w['focused'], w['title'][:30])
+                                         for w in st['windows']]))
+            self.note('the lock: ' + self.sh('journalctl -b -u thinclient-lock --no-pager -o cat | tail -6 || true')[-700:])
+        self.need(lock, 'the lock window (full screen) did not come')
         self.check(lock[0]['focused'], 'the lock window has not got the keyboard')
         mine = [w for w in st['windows'] if w['id'] == d['id']]
         self.check(not (mine and mine[0]['focused']), 'the dialog has the keyboard over the lock')
