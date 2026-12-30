@@ -309,7 +309,7 @@ def act(v, step):
         if not at:
             return 'skip'
         said = js('([k,p])=>ST.choose(k,p)', ['text' if kind == 'filter' else a[2], a[2] if kind == 'filter' else [a[3]]])
-        return {'filtered': (a[0], at, said, js('()=>ST.info()')['table'])} if said and kind == 'filter' and said['chosen'] else 'skip' if not said else {}
+        return {'filtered': (a[0], at, said)} if said and kind == 'filter' and said['chosen'] else 'skip' if not said else {}
     if kind in ('clearcol', 'sort'):
         if not open_filter(v, a[0], a[1]):
             return 'skip'
@@ -619,14 +619,14 @@ class Room:
         self.told()
         self.done[kind] += 1
 
-    def took(self, v, sheet, at, said, table, refused):
+    def took(self, v, sheet, at, said, refused):
         """The filter works: no row with a value that was left out is seen. The first one on a sheet waits for the own view."""
         end = time.time() + 26
         left = set(said['other']) - set(said['chosen'])
         while True:
             s = v.read()['sheets'].get(sheet)
             ends = next((r for r in range(at[0] + 1, 71) if s and not any(s['cells'].get(f'{r},{c}') for c in range(1, 8))), 71)     # an empty row ends a range
-            if s and not table:                                            # a range set over the whole row ends where a table stands beside it
+            if s:                                                          # a range or table set over the whole row ends where a table stands beside it
                 ends = min([ends, *(int(k.split(',')[0]) for k, x in s['cells'].items() if int(k.split(',')[1]) > 7 and re.fullmatch(r'Column\d+', x) and int(k.split(',')[0]) > at[0])])
             wrong = [r for r in range(at[0] + 1, ends) if s and s['cells'].get(f'{r},{at[1]}') in left and r not in s['hidden']]
             if not wrong or refused:
@@ -728,6 +728,23 @@ def headings_known(failure, spec):
     """ONLYOFFICE's own fault, known and not yet corrected: only in a file that spells out that a table has headings."""
     return 'spelled' in spec['views'] and (failure.kind.startswith('headings gone after') or failure.kind == 'the file opened again holds something else'
         and 'sort' in json.dumps(spec['steps']) and bool(re.search(r"', '(No|Date|Place|Name|Amount|Note) [a-d]'\)", failure.more)))
+
+
+SAME_VIEW = 'the same view shows two people other rows'
+
+
+def view_known(failure, spec):
+    """ONLYOFFICE's own, for two people in one view: a row just put in is seen only by who put it in; a renamed table is lost to its views."""
+    if failure.kind != SAME_VIEW or not spec['steps']:
+        return False
+    flat = [one for step in spec['steps'] for one in (step[1:] if step[0] == 'both' else [step])]
+    lists = [set(json.loads(x)) for x in re.findall(r'\[[\d, ]*\]', failure.more)[-2:]]
+    last = flat[-1]
+    if len(lists) == 2 and last[1] == 'insrow':
+        rows = [int(n) for n in re.findall(r'\d+', last[3])]
+        if lists[0] ^ lists[1] <= set(range(rows[0], rows[-1] + 1)):
+            return True
+    return any(one[1] == 'rename' for one in flat)
 
 
 # ---- at random --------------------------------------------------------------------------------------------------------------
@@ -862,6 +879,9 @@ def at_random(browser, seed, minutes):
         print(f'round {seed}/{number}: {len(steps)} steps, ' + (f'FAILED: {failure.kind}' if failure else 'all right'), flush=True)
         if not failure:
             continue
+        if view_known(failure, {**spec, 'steps': steps}):
+            print('      known: two people in one view, after a new row or a renamed table: ' + failure.more[:300], flush=True)
+            continue
         if headings_known(failure, spec):
             print('      known: the headings sorted in with the rows, a file that spells them out', flush=True)
             continue
@@ -912,6 +932,10 @@ FIXED = {
         ['A', 'filter', 'Work', 'Note a', [1, 0]], ['B', 'buttons', *PLACE], ['B', 'wide', *PLACE], ['B', 'filter', *PLACE, [3]]]),
     'views made by hand, a filter in each': (['none', 'none', 'none'], [
         ['A', 'newview', 'Work'], ['B', 'newview', 'Work'], ['A', 'filter', *NAME, [0]], ['B', 'filter', *PLACE, [1]]]),
+    'a row put in while a colleague looks into the same view': (['none', 'none', 'none'], [
+        ['A', 'filter', 'List', 'Note c', [0]], ['B', 'view', 'List', 'Private - A'], ['A', 'insrow', 'List', 'A25:B25']]),
+    'a table renamed, then a colleague opens the view': (['none', 'none', 'none'], [
+        ['A', 'filter', *NAME, [0]], ['A', 'rename', *NAME, 'New1'], ['B', 'view', 'Work', 'Private - A']]),
     'the stored views do not know the table': (['none', 'range', 'none'], [['A', 'filter', *NAME, [0]], ['B', 'filter', *NAME, [1]]]),
     'a column put in and deleted while a view lacks the table': (['none', 'none', 'none'], [
         ['A', 'inscol', 'Work', 'C5'], ['B', 'delcol', 'Work', 'C5'], ['B', 'tablecol', *NAME], ['A', 'filter', *NAME, [0]]]),
@@ -932,8 +956,12 @@ FIXED = {
         ['A', 'filter', *NAME, [0]], ['A', 'copysheet', 'Work', 'Copy1'], ['A', 'filter', 'Copy1', 'Name a', [1]], ['B', 'delsheet', 'Work'], ['B', 'filter', 'Copy1', 'Name a', [0]]]),
 }
 # ONLYOFFICE's own, the same on their untouched editor (10.0.0 build 169, 30 December 2026). When an update changes it, the case fails and says so.
-UNDO_TWO = 'a sort taken back with the undo button, two people'
-UNDO_KIND = 'undo did not take the step back'
+KNOWN = {
+    'a sort taken back with the undo button, two people': 'undo did not take the step back',
+    'a row put in while a colleague looks into the same view': SAME_VIEW,
+    'a table renamed, then a colleague opens the view': SAME_VIEW,
+}
+assert KNOWN.keys() <= FIXED.keys()
 SHAKEN = [{'views': ['whole', 'whole', 'whole'], 'steps': [], 'shake': True}] * 4
 
 
@@ -944,9 +972,9 @@ def fixed(browser):
         missed = room and [s[1] for s in spec['steps'] if s[0] != 'both' and s[1] not in ('undo', 'redo') and not room.done[s[1]]]
         if not failure and missed:                                         # a script that does nothing proves nothing
             failure = Failure('steps that found nothing to do', str(missed))
-        known = failure and (headings_known(failure, spec) or name == UNDO_TWO and failure.kind == UNDO_KIND)
-        if name == UNDO_TWO and not failure:
-            failure = Failure('a known fault is gone', 'ONLYOFFICE now takes the sort back with two people in the file: take this case off the known list')
+        known = failure and (headings_known(failure, spec) or failure.kind == KNOWN.get(name))
+        if name in KNOWN and not failure:
+            failure = Failure('a known fault is gone', 'the editor now does this right: take the case off the known list')
         elif 'spelled' in spec['views'] and not failure:
             print('      note: the known fault of the headings did not show', flush=True)
         print(('ok    ' if not failure else 'KNOWN ' if known else 'WRONG ') + name + ('' if not failure else f'\n      step {made} of {len(spec["steps"])}: {failure.kind}\n      ' + failure.more.replace('\\n', '\n      ')[:1500]), flush=True)
