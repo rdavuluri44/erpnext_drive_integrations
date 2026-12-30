@@ -354,7 +354,7 @@ class SortQuestionTests(unittest.TestCase):
 
     def test_the_page_asks_and_no_text_promises_private_sorting(self):
         block = re.search(BLOCK_RE, EJS, re.S).group(1)
-        self.assertIn("var keeper = makePrivateViewKeeper(api, name, w, makeSortQuestion(doc), file, makeFilterNotice(doc, w));", EJS)
+        self.assertIn("var keeper = makePrivateViewKeeper(api, name, w, makeSortQuestion(doc), file, makeFilterNotice(doc, w), makeNameMark(w, user));", EJS)
         self.assertIn("var SORT_CALLS = ['asc_sortColFilter', 'asc_sortCells', 'asc_setSortProps'];", block)
         self.assertNotIn("innerHTML", re.search(r"var makeSortQuestion = (.*?)var makePrivateViewKeeper", block, re.S).group(1))
         self.assertNotIn("filters and sorting you change", EJS)
@@ -636,6 +636,96 @@ class SheetsByTheirOwnId(unittest.TestCase):
         self.assertEqual(self.result["again_applied"], ["Private - Asha:one", "Private - Asha:two"])
 
 
+# Never the wrong view, and two people of the same name (review of 30 December 2026). As theirs: a delete goes by name.
+WRONG = """<script>
+%s
+function sheet() {
+  var s = { views: [], deleted: [] };
+  s.mk = function (name, active, refuses) { var v = { name: name, active: !!active };
+    v.asc_getName = function () { return v.name; }; v.asc_getIsActive = function () { return v.active; };
+    v.asc_setName = function (x) { v.asked = x; if (!refuses) setTimeout(function () { v.name = x; }, 300); }; return v; };
+  s.pick = function (name) { s.views.forEach(function (v) { v.active = v.name === name; }); };
+  s.names = function () { return s.views.map(function (v) { return v.name; }); };
+  return s;
+}
+function person(s, o) {
+  var api = { applied: [], asc_getNamedSheetViews: function () { return s.views.slice(); }, asc_isProtectedSheet: function () { return false; },
+    asc_addNamedSheetView: function () { if (o.none) return; s.pick(null); s.views.push(s.mk('View1', true, o.unnamed)); },
+    asc_setActiveNamedSheetView: s.pick, asc_registerCallback: function () {},
+    asc_deleteNamedSheetViews: function (list) { if (o.undeleted && !o.undeleted()) return;
+      list.forEach(function (d) { s.deleted.push(d.name); for (var i = 0; i < s.views.length; i++) if (s.views[i].name === d.name) { s.views.splice(i, 1); break; } }); },
+    asc_applyAutoFilter: function () { var a = s.views.filter(function (v) { return v.active; })[0]; api.applied.push(a ? a.name : 'Default'); } };
+  var keeper = makePrivateViewKeeper(api, 'Private - Asha', window, null, '', null, o.mark);
+  keeper.run(); return api;
+}
+var out = {}, start = Date.now();
+/* a colleague's new view comes while ours is refused, and the person goes into it */
+var theirs = sheet(), one = person(theirs, { none: true }); one.asc_applyAutoFilter();
+var his = theirs.mk('View9', false);
+setTimeout(function () { theirs.views.push(his); }, 1000); setTimeout(function () { theirs.pick('View9'); }, 2000);
+/* a colleague's view gets the same name in the same moment; later it has its own */
+var same = sheet(), two = person(same, { unnamed: true }), other = same.mk('View1', false);
+two.asc_applyAutoFilter(); setTimeout(function () { same.views.push(other); }, 100);
+setTimeout(function () { out.same_early = [same.names(), same.deleted.slice()]; other.name = 'Private - Ravi'; }, 15000);
+/* the person names the view that is to go; and one that still waits for its name */
+var named = sheet(), three = person(named, { unnamed: true, undeleted: function () { return Date.now() - start > 9000; } }); three.asc_applyAutoFilter();
+setTimeout(function () { named.views[0].name = 'My look'; }, 8000);
+var early = sheet(), four = person(early, { unnamed: true }); four.asc_applyAutoFilter();
+setTimeout(function () { early.views[0].name = 'My look'; }, 1500);
+/* two people of one name in a file, the second comes later; the same person in two windows */
+var people = [], asPerson = function (id) { return makeNameMark({ SSE: { getCollection: function () { return people; } } }, { id: id, fullname: 'Asha' }); };
+var enters = function (id, name) { people.push({ get: function (k) { return k === 'username' ? name : id; } }); };
+var twins = sheet(), first, second, again;
+enters('u-1', 'Asha'); enters('u-3', 'Ravi');
+first = person(twins, { mark: asPerson('u-1') }); first.asc_applyAutoFilter();
+setTimeout(function () { enters('u-2', 'Asha'); twins.pick(null); second = person(twins, { mark: asPerson('u-2') });
+  out.second_starts_in = twins.views.filter(function (v) { return v.active; }).length; second.asc_applyAutoFilter(); }, 3000);
+setTimeout(function () { twins.pick('Private - Asha'); first.asc_applyAutoFilter(); again = person(twins, { mark: asPerson('u-2') }); }, 7000);
+setTimeout(function () { out.marks = [asPerson('u-1')(), asPerson('u-2')(), asPerson('u-2')()]; out.twins = twins.names(); out.first = first.applied; out.second = second.applied;
+  out.back = twins.views.filter(function (v) { return v.active; })[0].name;
+  people = []; enters('u-1', 'Asha'); enters('u-1', 'Asha'); out.alone = asPerson('u-1')(); }, 11000);
+setTimeout(function () { out.theirs = [theirs.names(), his.asked || '', theirs.deleted, one.applied]; out.same = [same.names(), two.applied];
+  out.named = [named.names(), named.deleted]; out.early = [early.names(), early.deleted, early.views[0].asked, four.applied]; document.title = JSON.stringify(out); }, 26000);
+</script>"""
+
+
+@unittest.skipUnless(CHROME, "Chrome is not installed")
+class NeverTheWrongView(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.result = in_chrome(WRONG % re.search(BLOCK_RE, EJS, re.S).group(1))
+
+    def test_a_colleagues_new_view_is_never_taken_for_ours(self):
+        self.assertEqual(self.result["theirs"], [["View9"], "", [], []])
+
+    def test_nothing_is_deleted_while_another_view_has_the_same_name(self):
+        self.assertEqual(self.result["same_early"], [["View1", "View1"], []])
+        self.assertEqual(self.result["same"], [["Private - Ravi"], []])
+
+    def test_a_view_the_person_named_stays_and_keeps_its_name(self):
+        self.assertEqual(self.result["named"], [["My look"], []])
+        self.assertEqual(self.result["early"], [["My look"], [], "Private - Asha", []])
+
+    def test_two_people_of_one_name_never_share_a_view(self):
+        first, second, again = self.result["marks"]
+        self.assertEqual(second, again)
+        self.assertNotEqual(first, second)
+        self.assertRegex(second, r"^ \([0-9a-z]{4}\)$")
+        self.assertEqual(self.result["second_starts_in"], 0)
+        self.assertEqual(self.result["twins"], ["Private - Asha", "Private - Asha" + second])
+        self.assertEqual((self.result["first"], self.result["second"]), (["Private - Asha"] * 2, ["Private - Asha" + second]))
+        self.assertEqual(self.result["back"], "Private - Asha" + second)
+
+    def test_one_person_in_two_windows_is_one_person(self):
+        self.assertEqual(self.result["alone"], "")
+
+    def test_missing_parts_of_the_editor_are_waited_for(self):
+        step = EJS[EJS.index("var cloudEditorReady = function"):EJS.index("cloudLogoAbout(doc);")]
+        self.assertIn("if (++tries === 600)", step)
+        self.assertIn("timer = setInterval(step, 3000);", step)
+        self.assertIn("if (tries >= 600 && !told)", step)
+
+
 @unittest.skipUnless(CHROME, "Chrome is not installed")
 class NoDrawingBeforeTheDocumentIsOpen(unittest.TestCase):
     @classmethod
@@ -696,7 +786,7 @@ class PrivateSheetViewTests(unittest.TestCase):
         self.assertNotIn("MAX_VIEWS", EJS)
 
     def test_the_block_is_what_the_editor_page_uses(self):
-        self.assertIn("var keeper = makePrivateViewKeeper(api, name, w, makeSortQuestion(doc), file, makeFilterNotice(doc, w));", EJS)
+        self.assertIn("var keeper = makePrivateViewKeeper(api, name, w, makeSortQuestion(doc), file, makeFilterNotice(doc, w), makeNameMark(w, user));", EJS)
         self.assertIn("registerCallback('asc_onActiveSheetChanged', keeper.schedule)", EJS)
 
 

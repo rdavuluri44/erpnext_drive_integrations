@@ -78,7 +78,12 @@ saves and recovers stuck files.
 - ~~**A sheet already has 20 views:** no view is added, and the person works in the normal view~~ (22 November 2026; replaced 30 December 2026: the filter then reached
   everybody, and private views no longer stay in the file). An own view is made however many there are.
 - **The new view cannot get its name** (refused twice, about 6 seconds): it is deleted again, the filter is not applied, and the same line shows.
-- **A protected sheet that allows filters:** no own view; the filter is for everybody. The same for a slicer, a macro and the filter buttons switched on or off.
+- **Two people with the same full name are in the file:** the second one's view gets a short mark behind the name, "Private - <name> (k3f9)", always the same for that
+  person. Without it they would share one view, and one's filter would change the other's rows.
+- **A person gives the new view a name of their own before it has ours:** it is theirs; the page leaves it alone, the filter is not applied, and the same line shows.
+- **A protected sheet that allows filters:** no own view; the filter is for everybody. The same for a slicer and a macro.
+- **Somebody switches the filter buttons of a table off:** ONLYOFFICE removes that table's filter from every view, so everybody's private filter on it is gone too, also
+  after the buttons are switched on again. Each person filters again.
 - **A planned host reboot:** stop the editor first (`docker stop -t 300`), because Docker gives containers only
   15 seconds at shutdown.
 

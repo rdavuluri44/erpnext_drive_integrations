@@ -59,6 +59,9 @@ class Host(t.Host):
     def answer(self, code=200, body=b'', kind='application/json', **heads):
         if b'"UserCanWrite"' in body and self.path.split('?')[0].split('/')[-1] in READ_ONLY:
             body = json.dumps(dict(json.loads(body), UserCanWrite=False, ReadOnly=True)).encode()
+        if b'"UserFriendlyName"' in body:        # "Tester~2" is another person (another id) with the same name
+            said = json.loads(body)
+            body = json.dumps(dict(said, UserFriendlyName=said['UserFriendlyName'].split('~')[0])).encode()
         super().answer(code, body, kind, **heads)
 
 
@@ -142,6 +145,26 @@ def colleagues_view(browser, name):
     v.picture(name)
     b.page.close()
     said['file'] = saved_views(v)
+    return said
+
+
+def same_name(browser, name):
+    """Two people with the same full name in one file: the second one's filter leaves the first one's rows alone."""
+    v = t.Visit(browser, t.book())
+    v.filter()
+    b = t.Visit(browser, None, v.ident, who='Tester~2')
+    b.rest(4)
+    said = {'the second starts with': t.rows(b)}
+    b.open_filter('F2')
+    b.frame.click('#id-sd-cell-search input')
+    b.page.keyboard.type('n0', delay=80)
+    b.rest(2)
+    b.frame.locator('.filter-dlg.autofilter .btn.primary, .filter-dlg.autofilter button.primary').first.click()
+    b.rest(8)
+    said.update(seen(b), first=t.rows(v), second=t.rows(b), views=b.views(), windows=v.window() + b.window())
+    b.picture(name)
+    b.page.close()
+    v.page.close()
     return said
 
 
@@ -306,6 +329,8 @@ CASES = {
     'the first filter of a visit': (first_filter, lambda s: quiet(s) and s['views'] == ['Private - Tester *'] and s['rows'] == [4, 6, 10, 12] and not s['bar'] and not s['windows']),
     'a filter in a colleague\'s view': (colleagues_view, lambda s: quiet(s) and s['in theirs'] == [4, 6, 10, 12] == s['theirs'] and s['rows'] == [2, 6, 10, 14] and not s['bar'] and not s['windows']
                                         and s['file']['Sheet1'] == {'Private - Second': ['khaki', 'khan'], 'Private - Tester': ['n0']}),
+    'two people with the same name': (same_name, lambda s: quiet(s) and not s['bar'] and not s['windows'] and s['the second starts with'] == [1, 2, 3, 4] and s['first'] == [4, 6, 10, 12]
+                                       and s['second'] == [2, 6, 10, 14] and len(s['views']) == 2 and s['views'][0] == t.OWN and re.fullmatch(re.escape(t.OWN) + r' \([0-9a-z]{4}\) \*', s['views'][1])),
     'sheets put in, moved, copied, deleted': (sheets, lambda s: quiet(s) and not s['bar'] and not s['windows'] and s['file'] == {'Main': {}, 'Copy of Main': {}, 'Sheet1': {'Private - Tester': ['khaki', 'khan']}}),
     **{'the file opened again in the tab' + n: (opened_again, lambda s: not s['errors'] and not s['windows'] and s['opened'] == 2 and s['cell'] == 'before' and not s['tip']
                                          and s['held'] and s['grew'] > 20 and s.get('filtered') == '616 of 1848' and s['views'] == ['Private - Tester *'] and -20 < s['sheet'] <= 0 and not s['thrown']) for n in ('', ', 2nd', ', 3rd')},

@@ -22,6 +22,10 @@ discussion that led to a decision is not repeated here.
   open) and the person closes the file before that ends, that one stays.
 - **Where a filter still reaches everybody:** on a protected sheet that allows filters (as decided on 22 December 2026), through a slicer, a macro or a plugin, and when somebody
   switches the filter buttons on or off.
+- **Two people with the same name** no longer share one private view: the second one's gets a short mark made from their own id. It is there only while the other is in the file.
+- **Only the page's own view is ever renamed or deleted.** A view first seen while nobody was in it is a colleague's; a view the person named is theirs; and nothing is
+  deleted while another view has the same name, because ONLYOFFICE deletes by name.
+- **Switching a table's filter buttons off** removes its filter from every view, everybody's private ones too. That is ONLYOFFICE's; the guide says so.
 - **Sheets are known by their own id,** not by their place: after a sheet was put in or moved, sheets nobody had filtered got a view.
 - **No drawing before the file is open.** Our page asked for a redraw in four places, and a window that changed its size drew as well. When a file is opened again in the
   same tab (after a lost connection), the editor has no styles for a while: by the code it could stop there;
