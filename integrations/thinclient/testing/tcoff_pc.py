@@ -244,19 +244,33 @@ def serve10():
     srv.serve_forever()
 
 
-def private():
-    run(f'ip addr add {PRIVATE}/32 dev lo')
-    run('systemctl stop tcoff-sites10.service')
-    r = run(['systemd-run', '--unit', 'tcoff-sites10', '--collect', sys.executable, os.path.abspath(__file__), 'serve10'])
+def hosts_to(old, new):
     for path in ('/etc/hosts', '/etc/thinclient-web/hosts'):
         try:
             text = open(path).read()
         except OSError:
             continue
-        text = text.replace(f'127.0.0.1\t{tcb.DESK_HOST}\n', f'{PRIVATE}\t{tcb.DESK_HOST}\n')
-        open(path, 'w').write(text)
+        open(path, 'w').write(text.replace(f'{old}\t{tcb.DESK_HOST}\n', f'{new}\t{tcb.DESK_HOST}\n'))
+
+
+def private():
+    # The image has no iproute2; its busybox has the ip applet (the 12:36 run's stand-in could not bind: errno 99).
+    a = run(f'ip addr add {PRIVATE}/32 dev lo 2>/dev/null || busybox ip addr add {PRIVATE}/32 dev lo')
+    run('systemctl stop tcoff-sites10.service')
+    r = run(['systemd-run', '--unit', 'tcoff-sites10', '--collect', sys.executable, os.path.abspath(__file__), 'serve10'])
+    hosts_to('127.0.0.1', PRIVATE)
     rk = run('systemctl restart thinclient-kiosk.service').returncode
-    out({'private': r.returncode, 'kiosk': rk, 'hosts': run(f'grep {tcb.DESK_HOST} /etc/hosts').stdout.strip()})
+    out({'address': a.returncode, 'address_err': a.stderr.strip()[-160:], 'private': r.returncode, 'kiosk': rk,
+         'hosts': run(f'grep {tcb.DESK_HOST} /etc/hosts').stdout.strip()})
+
+
+def loopback():
+    """After the private case: the Desk on the loopback again, so the later cases have their Desk."""
+    run('systemctl stop tcoff-sites10.service')
+    hosts_to(PRIVATE, '127.0.0.1')
+    a = run(f'ip addr del {PRIVATE}/32 dev lo 2>/dev/null || busybox ip addr del {PRIVATE}/32 dev lo')
+    rk = run('systemctl restart thinclient-kiosk.service').returncode
+    out({'loopback': a.returncode, 'kiosk': rk, 'hosts': run(f'grep {tcb.DESK_HOST} /etc/hosts').stdout.strip()})
 
 
 class Sink(tcb.http.server.BaseHTTPRequestHandler):
@@ -484,7 +498,7 @@ def main(argv):
     table = {'lay': lay, 'sums': lambda: out(sums()), 'state': state, 'keep': lambda: keep(rest[0]), 'cut': cut,
              'back': back, 'swfetch': swfetch, 'pagefetch': pagefetch, 'swstop': swstop, 'nav': lambda: nav(rest[0]),
              'navtab': lambda: navtab(rest[0], rest[1]), 'gateserve': gateserve, 'gate': gate,
-             'gatesend': lambda: gatesend(rest[0]), 'serve10': serve10, 'private': private,
+             'gatesend': lambda: gatesend(rest[0]), 'serve10': serve10, 'private': private, 'loopback': loopback,
              'journal': lambda: journal(rest[0]), 'sinkserve': sinkserve, 'throttle': lambda: throttle(rest[0]),
              'upload': lambda: upload(rest[0]), 'uploaded': uploaded, 'cert': cert,
              'deskcheck': lambda: deskcheck(*rest[:1]), 'serve500': serve500, 'sites': lambda: sites(rest[0]),

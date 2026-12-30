@@ -266,6 +266,10 @@ sleep 30
 step "LNA, private: 30 s later (cover must be false)"
 st
 shot lna-private
+x pc loopback | tail -1
+for i in $(seq 1 20); do sleep 5; s=$(st); echo "$s" | grep -q 'tcdesk.example/?thinclient' && break; done
+step "the Desk on the loopback again"
+echo "$s"
 
 step "a failed first load: the start page's test passes, the Desk's load gets no answer: back to the start page"
 x pc sites leave | tail -1
