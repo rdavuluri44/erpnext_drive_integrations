@@ -3780,6 +3780,11 @@ on the pinned image 26 November 2026).
   their untouched page, 29 December 2026). So a harmless error is milder only once theirs took itself off.
 - **No lock-out:** the own view is opened by itself at every opening. When that fails, the page remembers it (this browser tab, this file and sheet) and leaves
   the person in Default the next time, with a line in the log, so they can delete the view. Only this switch is left out.
+- **No browser keeps the old script after a restart** (holds for every correction in `sdk-all.js`, also the earlier ones): the image's start script makes a new
+  address for the editor's files at every start, from the minute of the start (`documentserver-flush-cache.sh`, `cache_tag` in `ds-cache.conf`). So the year a browser
+  keeps files is for one start of the editor only. Seen on 30 December 2026: another address after each of two restarts. Two starts within the same minute would share one.
+  **What stays is the tab that is open during the restart:** it goes on with the old script until it is loaded again. Until 30 December 2026 only a written step
+  ("wait until no file is open") stood against that. Now `tools/editor_safety.py open` asks the editor and refuses (exit 2) while a tab has a file open or it cannot be told.
 - **Never unnoticed:** `tools/editor_safety.py watch` asks the running editor every five minutes (`patch_sdkjs.py --check`, writes nothing). A correction
   that is not in, or an older compressed copy for the browsers, is an alarm to the administrators (`editor-safety`, critical).
 - **On a site only with no file open, and every tab loaded again afterwards; the same on the way back.** The server and all browsers must run the same script: an

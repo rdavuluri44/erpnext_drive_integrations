@@ -19,6 +19,7 @@ discussion that led to a decision is not repeated here.
 - **Alternatives:** keep the views and only repair them at opening (a fault we do not know yet would come back with the file); remove them by a script over all files
   (touches files nobody opened; new ones would follow); no private views (filters would mix again, against 26 November 2026).
 - **On a site:** only with no file open; the editor's container made anew, every tab loaded again. Server and browsers read the same script and must have the same one.
+  `tools/editor_safety.py open` refuses (exit 2) while a tab has a file open or when it cannot be told; it is a step of the promotion plan.
 - **State:** built; tried in the real editor on GitHub with made-up files, not on the test site.
 - **Where:** `integrations/onlyoffice/patch_sdkjs.py`, `filter_trial.py`; guide `docs/guides/office-editor.md`; register OFFICE-15 to OFFICE-18.
 

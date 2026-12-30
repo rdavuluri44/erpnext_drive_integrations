@@ -44,7 +44,7 @@ jobs:
           START="python3 /opt/cloud/patch_sdkjs.py || { echo 'A correction does not fit this editor build: see NOT applied above, and the register'; exit 9; }"
           [ "$WHICH" != fault ] || START="$START; python3 /opt/cloud/filter_trial.py uncorrect $DS/sdkjs/cell/sdk-all.js || exit 9"
           docker run -d --name editor --add-host office-collaboration:172.17.0.1 -p 127.0.0.1:8080:80 \
-            -e JWT_ENABLED=false -e WOPI_ENABLED=true -e GENERATE_FONTS=false --entrypoint /bin/sh \
+            -e JWT_ENABLED=false -e JWT_SECRET=made-up -e WOPI_ENABLED=true -e GENERATE_FONTS=false --entrypoint /bin/sh \
             -v "$PWD/deployment/config/onlyoffice-local-production-linux.json:/etc/onlyoffice/documentserver/local-production-linux.json:ro" \
             -v "$PWD/integrations/onlyoffice/editor-wopi.ejs:$DS/web-apps/apps/api/wopi/editor-wopi.ejs:ro" \
             -v "$PWD/integrations/onlyoffice/patch_sdkjs.py:/opt/cloud/patch_sdkjs.py:ro" \
@@ -61,6 +61,15 @@ jobs:
           [ "$LACKS" = "$WANT" ] || { echo "the check should say $WANT"; exit 1; }
           sleep 20; docker logs editor 2>&1 | grep -E "correction|OFFICE-15"
       - run: '"$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/filter_trial.py "${{ matrix.which }}"'
+      - name: The check before a release, and another script address after a restart
+        if: matrix.which == 'clean'
+        run: |
+          check() { python3 tools/editor_safety.py --config out/check.json open; }
+          check | tee before.txt; tail -1 before.txt | grep -qx 'no file is open'
+          sleep 61; docker restart -t 300 editor
+          for i in $(seq 60); do check > after.txt && break; sleep 5; done; cat after.txt
+          tail -1 after.txt | grep -qx 'no file is open'
+          [ "$(head -1 before.txt)" != "$(head -1 after.txt)" ]
       - name: What the server noted
         if: always()
         run: |

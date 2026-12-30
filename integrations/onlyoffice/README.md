@@ -228,6 +228,10 @@ files. It never deletes a parked document or a Drive file.
 - `unstick KEY`: shows how many people have the document open, forces a save to Drive and
   rescues parked edits. With `--yes` it then closes the document for everyone (the next
   opening loads Drive's latest version) and rescues again.
+- `open`: run right before the editor is replaced or restarted for a changed script. Exit 0: no file
+  is open. Exit 2: a tab has a file open, or it cannot be told; do not replace the editor. It asks the
+  document service inside the container (`/info/info.json`, open connections for editing and reading)
+  and names the script's address (`cache_tag`), which the image makes anew at every start.
 - `watch` (systemd timer every five minutes): counts new editor log lines for failed saves
   to Drive (`PutFile` errors, also from the Drive editor bridge), edits the editor could
   not apply (`changesError`) and parked documents (`storeForgotten`); names the document

@@ -196,7 +196,7 @@ saves and recovers stuck files.
 | Patched start page and the unchanged original | `integrations/onlyoffice/editor-wopi.ejs`, `editor-wopi.original.ejs`, `upstream.json` |
 | Stack and editor config | `deployment/stacks/editor-onlyoffice.compose.json`, `deployment/config/onlyoffice-local-production-linux.json` |
 | Drive's side while the editor is open | `integrations/drive/workspace.js` (the Open dialog: its last block, P275) |
-| File safety | `tools/editor_safety.py` (`forgotten`, `rescue`, `unstick KEY [--yes]`, `watch`), examples in `integrations/onlyoffice/` |
+| File safety | `tools/editor_safety.py` (`forgotten`, `rescue`, `unstick KEY [--yes]`, `open`, `watch`), examples in `integrations/onlyoffice/` |
 | Repair of unreadable sheet views | `sheetview_sanitize.py` |
 | Upgrade helper | `tools/refresh_editor_original.py` |
 | Filters in sheet views, tried in the real editor | `integrations/onlyoffice/filter_trial.py`, run by `.github/workflows/editor-filter-trial.yml` |

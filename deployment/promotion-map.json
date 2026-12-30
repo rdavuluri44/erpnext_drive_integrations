@@ -60,7 +60,7 @@
       "name": "Office editor",
       "paths": ["integrations/onlyoffice/editor-wopi.ejs", "integrations/onlyoffice/patch_sdkjs.py", "deployment/config/onlyoffice-local-production-linux.json", "deployment/stacks/editor-onlyoffice.compose.json"],
       "stacks": ["editor"],
-      "steps": ["wait until no file is open in the editor (open tabs keep the old script)", "render the editor stack and redeploy it", "people reload the editor page (the browser may keep the old start page)", "tools/editor_safety.py watch names no missing correction"],
+      "steps": ["render the editor stack", "tools/editor_safety.py open, right before the redeploy: go on only at exit 0 (no file is open; open tabs keep the old script) and note the script address", "redeploy the editor stack", "tools/editor_safety.py open again: the script address is another one", "people load the editor page again", "tools/editor_safety.py watch names no missing correction"],
       "restart": ["editor (it saves open documents first; up to five minutes)"]
     },
     {

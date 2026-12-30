@@ -624,8 +624,34 @@ def in_log():
 ERROR = 'An error occurred during the work with the document.'
 TWO = lambda s, name, default: (s['rows'] == KH and not s['windows'] and not s['errors'] and (s['file']['H5'], s['file']['H6']) == ('before', 'after')
                                 and s['file']['views'].get(name) == ['khaki', 'khan'] and s['file']['default filter'] == default)
+
+
+def asked_first(browser, name):
+    """What an operator asks before the editor is replaced (tools/editor_safety.py open): no while a file is open, for editing or reading."""
+    settings = OUT / 'check.json'
+    settings.write_text('{"editor_container": "editor"}')
+
+    def said():
+        return subprocess.run([sys.executable, 'tools/editor_safety.py', '--config', str(settings), 'open'], capture_output=True, text=True, timeout=120)
+    one = Visit(browser, book())
+    two_open = Visit(browser, None, one.ident, who='Second')
+    seen = {'two open': (lambda r: [r.returncode, r.stdout.splitlines()[-1:]])(said())}
+    two_open.page.close()
+    one.rest(3)
+    seen['one open'] = said().returncode
+    one.page.close()
+    for _ in range(12):
+        time.sleep(5)
+        last = said()
+        if last.returncode == 0:
+            break
+    seen['closed'] = [last.returncode, last.stdout.splitlines()[-1:]]
+    return seen
+
+
 OURS = {
     'clean': {
+        'asked before a release': (asked_first, lambda s: s == {'two open': [2, ['do NOT replace the editor: 2 open tab(s)']], 'one open': 2, 'closed': [0, ['no file is open']]}),
         'start clean': (start_clean, clean),
         'only private views, one cell typed': (only_private, lambda s: s['views'] == [] == s['views, opened again'] and s['rows'] == ALL == s['rows, opened again']
                                               and s['file']['saved'] and s['file']['views'] == {} and s['value'] == 'before' and not s['changed']
