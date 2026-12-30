@@ -535,6 +535,26 @@ CTL_STALL = '/run/tc-test/ctl-stall'   # while it exists: the stand-in waits its
 # that hangs, 30 December 2026); one connection at a time, so every call of the lock waits
 
 
+EVREC = '/run/tc-test/ev-mono.jsonl'
+
+
+def evrec():
+    """TEST ONLY: sway's output and workspace events, each with this PC's monotonic time (the journal's
+    short-monotonic clock), one JSON line each, until stopped."""
+    import tcwindow
+    ipc = tcwindow.SwayIPC('/run/thinclient-sway/ipc.sock')
+    ipc.request(tcwindow.SUBSCRIBE, json.dumps(['output', 'workspace']))
+    ipc.sock.settimeout(None)
+    with open(EVREC, 'a') as f:
+        while True:
+            kind, ev = ipc.receive()
+            cur = ev.get('current') or {} if isinstance(ev, dict) else {}
+            f.write(json.dumps({'t': round(time.monotonic(), 3), 'type': 'output' if kind & 0x7f == 1 else 'workspace',
+                                'change': ev.get('change') if isinstance(ev, dict) else None,
+                                'name': cur.get('name'), 'output': cur.get('output')}) + '\n')
+            f.flush()
+
+
 def ctl():
     """The stand-in of thinclient-profile-ctl for End: status from CTL_STATE; personal-end logged, the browser stopped."""
     import socket
@@ -779,6 +799,8 @@ def main(argv):
         return lockprep(*argv[2:3])
     if cmd == 'presence':
         return presence(argv[2])
+    if cmd == 'evrec':
+        return evrec()
     if cmd == 'lockon':
         return lockon()
     if cmd == 'unlockstub':

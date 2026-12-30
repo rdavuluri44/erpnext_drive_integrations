@@ -1044,22 +1044,82 @@ class Run:
         calls = self.sh('tail -n 3 /run/tc-test/ctl.log 2>/dev/null').strip().splitlines()
         self.note(f'the stand-in service hangs; its last calls: {calls}')
         name = other['name']
+        head = head_of(name)
+        desk_head = head_of(desk_on[0]['name'])
+        dref = self.frame('stall-desk-ref', desk_head)    # the lock page there now; the Desk's colour is known
+        self.sh(f'systemd-run --unit tc-evrec --collect python3 {tcend_try.IN_PC}/tcend_pc.py evrec; sleep 1')
         self.sh(f'SWAYSOCK=/run/thinclient-sway/ipc.sock swaymsg output {name} disable')
         time.sleep(1)
+        mark = float(self.sh("python3 -c 'import time; print(time.monotonic())'").strip().splitlines()[-1])
+        frames, stop = [], []
+
+        def grab():                                 # pictures of the returning monitor, about 15 a second
+            n, until = 0, time.time() + 6
+            while not stop and time.time() < until:
+                f = self.frame(f'stall-{n:03d}', head)
+                if f:
+                    frames.append((time.time(), self.pixel(f, f[0] // 2, 20), self.pixel(f, f[0] // 2, f[1] // 2)))
+                try:
+                    os.unlink(self.p.path('shots', f'{self.p.name}-stall-{n:03d}.ppm'))
+                except FileNotFoundError:
+                    pass
+                n += 1
+                time.sleep(0.04)
+        import threading
+        t = threading.Thread(target=grab)
+        t.start()
         self.sh(f'SWAYSOCK=/run/thinclient-sway/ipc.sock swaymsg output {name} enable')
         at = time.time()
-        shown = []
-        while time.time() - at < 2:
-            sc = self.screens()
-            shown = [(x['name'], x['shows']) for x in sc['outputs'] if x['active']]
-            if name in [n for n, _w in shown] and all(str(w).startswith('thinclient-lock') for _n, w in shown):
-                break
-            time.sleep(0.1)
-        took = round(time.time() - at, 2)
-        self.note(f'{name} given back while the round waits: after {took} s ' + self.where(sc))
+        time.sleep(3)
+        sc = self.screens()
+        shown = [(x['name'], x['shows']) for x in sc['outputs'] if x['active']]
+        stop.append(1)
+        t.join(30)
+        self.note(f'{name} given back while the round waits; 3 s later: ' + self.where(sc))
         self.need(name in [n for n, _w in shown], f'sway did not give {name} back ({shown})')
         self.check(all(str(w).startswith('thinclient-lock') for _n, w in shown),
-                   f'{name} not covered within 2 s while the round waits: {shown}')
+                   f'{name} not covered while the round waits: {shown}')
+        focused = [w for w in sc['windows'] if w['focused']]
+        self.check(focused and focused[0]['app_id'] == 'thinclient-lock',
+                   f'during the stall the keyboard is not on the lock window: {focused}')
+        ev = self.sh(f"cat /run/tc-test/ev-mono.jsonl; systemctl stop tc-evrec").strip().splitlines()
+        evs = []
+        for ln in ev:
+            try:
+                e = json.loads(ln)
+            except ValueError:
+                continue
+            if e.get('t', 0) >= mark:
+                evs.append(e)
+        out_t = next((e['t'] for e in evs if e['type'] == 'output'), None)
+        cover_t = next((e['t'] for e in evs if e['type'] == 'workspace' and e['change'] == 'init' and
+                        str(e['name']).startswith('thinclient-lock-')), None)
+        jl = self.sh("journalctl -b -u thinclient-lock --no-pager -o short-monotonic | grep 'covered again' | "
+                     "tail -n 3 || true")
+        log_t = None
+        for ln in jl.splitlines():
+            try:
+                tt = float(ln.split(']')[0].strip('[ '))
+            except ValueError:
+                continue
+            if tt >= mark and log_t is None:
+                log_t = tt
+        self.note(f'events after the enable (PC monotonic, from {mark:.3f}): ' +
+                  str([(round(e['t'] - mark, 3), e['type'], e['change'], e['name'], e['output']) for e in evs][:14]))
+        self.note(f'sway output event -> cover workspace made: '
+                  f'{round(cover_t - out_t, 3) if out_t and cover_t else "?"} s; -> cover logged after sway took it: '
+                  f'{round(log_t - out_t, 3) if out_t and log_t else "?"} s')
+        seq, last = [], None
+        for ts, top, mid in frames:
+            if (top, mid) != last:
+                seq.append((round(ts - at, 2), top, mid))
+            last = (top, mid)
+        desk_px = (31, 58, 95)                      # the Desk's top row (the flash case's reading)
+        near = lambda a, b: sum(abs(p - q) for p, q in zip(a, b)) < 40     # noqa: E731
+        self.note(f'{len(frames)} pictures of {name} from the enable on (s, top-row colour, middle colour): {seq}')
+        self.check(len(frames) >= 10, f'only {len(frames)} pictures')
+        self.check(not [1 for _ts, top, _m in frames if near(top, desk_px)], 'the Desk showed on the returning monitor')
+        self.note(f'(the lock page on {desk_on[0]["name"]} at its top row: {self.pixel(dref, dref[0] // 2, 20) if dref else "?"})')
         for x in (x for x in sc['outputs'] if x['active']):
             self.note(f"{x['name']}: " + str(self.p.shot(f"case-lock-2-stall-{x['name']}", head_of(x['name']))))
         waited = self.sh('journalctl -b -u thinclient-lock --no-pager -o cat | tail -n 4 || true')
