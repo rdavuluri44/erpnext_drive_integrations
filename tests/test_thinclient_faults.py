@@ -1043,19 +1043,22 @@ def _net_with_faults():
     """The freeze branch's harness of the Desk extension's net (tests/test_thinclient_box.py, NET), with the fault words
     it sent and a page that answers that it is hidden."""
     from tests import test_thinclient_box as box
-    # node FILE A B: process.argv is [node, FILE, A, B]; the harness's script and steps are argv[2] and argv[3]
-    net = box.NET.replace('process.argv.slice(1)', 'process.argv.slice(2)')
-    out = "console.log(JSON.stringify({box: native.filter((m) => m.type === 'box'), asked, counts: out}));"
-    assert out in net and "if (answering.has(id)) return Promise.resolve({alive: true});" in net
+    # node FILE A B: process.argv is [node, FILE, A, B]; the harness reads its script and steps as argv[2] and argv[3]
+    net = box.NET
+    out = "console.log(JSON.stringify({box: native.filter((m) => m.type === 'box'), asked, counts: out,"
+    for part in (out, "if (answering.has(id)) return Promise.resolve({alive: true});", "const waiting = new Map(),",
+                 "vm.runInNewContext(s, {show, live, deaf, leave, drop, again});", "process.argv.slice(2)",
+                 "out.push(native.filter((m) => m.type === 'box').length)"):
+        assert part in net, part
     net = net.replace("if (answering.has(id)) return Promise.resolve({alive: true});",
                       "if (answering.has(id)) return Promise.resolve({alive: true, hidden: hidden.has(id)});")
     net = net.replace("const waiting = new Map(),", "const hidden = new Set(), waiting = new Map(),")
-    net = net.replace("vm.runInNewContext(s, {show, live, deaf, leave});",
-                      "vm.runInNewContext(s, {show, live, deaf, leave, hide: (id) => hidden.add(id)});")
+    net = net.replace("vm.runInNewContext(s, {show, live, deaf, leave, drop, again});",
+                      "vm.runInNewContext(s, {show, live, deaf, leave, drop, again, hide: (id) => hidden.add(id)});")
     net = net.replace("out.push(native.filter((m) => m.type === 'box').length)",
                       "out.push(native.filter((m) => m.type === 'fault' && m.what !== 'beat').length)")
     return net.replace(out, "console.log(JSON.stringify({faults: native.filter((m) => m.type === 'fault' && "
-                            "m.what !== 'beat'), asked, counts: out}));")
+                            "m.what !== 'beat'), asked, counts: out,")
 
 
 @unittest.skipUnless(shutil.which('node'), 'needs node')

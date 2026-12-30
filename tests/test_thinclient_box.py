@@ -27,7 +27,8 @@ EXTENSION = base.EXTENSION
 SWAY_CONFIG = base.RFS / 'usr/share/thinclient/sway/config'
 DEAF_SNIPPET = base.RFS / 'usr/share/thinclient/sway/deaf-mode.conf'
 DEAF_INCLUDE = 'include /usr/share/thinclient/sway/deaf-mode.conf'
-KIOSK_EXEC = "exec sh -c '/usr/local/bin/thinclient-browser; swaymsg exit'"
+KIOSK_EXEC = ("exec sh -c '/usr/local/bin/thinclient-browser; echo \"thinclient-kiosk-browser: ended $?\"; "
+              "swaymsg exit'")
 
 
 def config_with_yes():
