@@ -34,12 +34,14 @@ INCIDENT = '\n'.join([
 
 class FakeDocker:
     def __init__(self, containers=('onlyoffice-abc', 'collaboration-abc', 'ocis-abc', 'db-abc'), forgotten=None,
-                 logs=None, used=40, cache_kb=200 * 1024, bridge_log='', corrections='[]'):
+                 logs=None, used=40, cache_kb=200 * 1024, bridge_log='', corrections='[]', count='',
+                 tag='set $cache_tag "1ded7954";'):
         self.containers = list(containers)
         self.parked = dict(forgotten if forgotten is not None else {'doc-shared-1': b'PK workbook with edits'})
         self.logs = dict(logs if logs is not None else {OUT_LOG: INCIDENT, ERR_LOG: ''})
         self.used, self.cache_kb, self.bridge_log = used, cache_kb, bridge_log
         self.calls, self.commands, self.corrections = [], [], corrections
+        self.count, self.tag = count, tag
 
     def __call__(self, args, data=None):
         self.calls.append((list(args), data))
@@ -66,6 +68,10 @@ class FakeDocker:
             assert json.loads(base64.urlsafe_b64decode(payload + '=='))['payload'] == body
             self.commands.append(body)
             return json.dumps(self.answer(body)).encode()
+        if inner[-1] == es.COUNT_URL:
+            return self.count.encode()
+        if inner == ['cat', es.CACHE_TAG]:
+            return self.tag.encode()
         if inner[0] == 'curl':
             key = unquote(re.search(r'/forgotten/([^/]+)/', inner[-1]).group(1))
             assert inner[-1].startswith('http://localhost/'), inner[-1]
@@ -201,6 +207,30 @@ class EditorSafetyTests(unittest.TestCase):
             self.assertEqual(es.watch(self.config), 0, 'a shorter file (rotated or recreated) is read from the start')
         bridge_calls = [a for a, d in docker.calls if a[0] == 'sh' and 'docker logs' in a[2]]
         self.assertTrue(all(re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', a[4]) for a in bridge_calls))
+
+    def test_the_editor_is_replaced_only_when_no_file_is_open(self):
+        def said(edit, view):
+            return json.dumps({'quota': {'edit': {'connectionsCount': edit}, 'view': {'connectionsCount': view}}})
+        for count, code, words in ((said(0, 0), 0, 'no file is open'), (said(2, 0), 2, '2 open tab(s)'), (said(0, 1), 2, '1 open tab(s)'),
+                                   (said(None, 0), 2, 'cannot be told'), (said('0', 0), 2, 'cannot be told'), ('{}', 2, 'cannot be told'),
+                                   ('[]', 2, 'cannot be told'), ('<html>', 2, 'cannot be told'), ('', 2, 'cannot be told')):
+            with self.subTest(count):
+                self.use(FakeDocker(count=count))
+                printed = io.StringIO()
+                with contextlib.redirect_stdout(printed):
+                    self.assertEqual(es.main(['open']), code)
+                self.assertIn(words, printed.getvalue())
+                self.assertEqual('do NOT replace the editor' in printed.getvalue(), code == 2)
+        for docker in (FakeDocker(count=said(0, 0), containers=[]), FakeDocker(count=said(0, 0), tag='')):
+            self.use(docker)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(es.main(['open']), 2, 'no editor found, or no address: not told, so not replaced')
+
+    def test_the_script_has_another_address_after_the_restart(self):
+        for old, tag, code in (('0abc', 'set $cache_tag "1ded7954";', 0), ('1ded7954', 'set $cache_tag "1ded7954";', 2), ('0abc', '', 2)):
+            self.use(FakeDocker(tag=tag))
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(es.main(['address', '--not', old]), code)
 
     def test_disk_and_cache_alarms(self):
         self.use(FakeDocker(forgotten={}, logs={OUT_LOG: '', ERR_LOG: ''}, used=85, cache_kb=3 * 1024 * 1024))

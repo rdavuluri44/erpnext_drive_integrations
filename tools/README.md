@@ -42,7 +42,7 @@ refresh worker) do not change; this index groups them by module.
 
 ## ONLYOFFICE editor (`onlyoffice-editor`)
 
-- `editor_safety.py` — Editor file safety (P61): list and rescue parked edits, unstick a document, and a five-minute watch for failed saves, disk and cache; never deletes a document.
+- `editor_safety.py` — Editor file safety (P61): list and rescue parked edits, unstick a document, tell whether a file is open before the editor is replaced, and a five-minute watch for failed saves, disk and cache; never deletes a document.
 - `refresh_editor_original.py` — On an image change, copy the new image's own start page to `editor-wopi.original.ejs` without starting it, and record image and checksum in `integrations/onlyoffice/upstream.json` (P91).
 
 ## Reproducible build and deployment (`deployment`)
