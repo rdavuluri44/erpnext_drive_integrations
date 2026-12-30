@@ -658,7 +658,12 @@ def three_steps(together):
                            and not s['windows'] and not s['errors'] and s['file']['H5'] == 'before' and s['file']['default filter'] == [])
 
 
-def by_hand(browser, name):
+# The rows and columns of the sheet's own range filter, by this build's short names; null without one.
+RANGE = """()=>{const s=Object.values(Asc.editor.getJsApi().GetActiveSheet()).find(x=>x&&typeof x==='object'&&Array.isArray(x.$e)&&'gf' in x);
+  if(!s)return 'no sheet found';return s.gf&&[s.gf.zb.r1,s.gf.zb.ka,s.gf.zb.sa]}"""
+
+
+def hidden_by_hand(browser, name):
     """In a view, rows of the table are hidden by hand and a group is closed. Filter buttons put on another list change nothing of that,
     whoever puts them there."""
     v = Visit(browser, book('notes below', view_xml('', *TEAM)))
@@ -669,13 +674,18 @@ def by_hand(browser, name):
     v.js('()=>{Asc.editor.asc_hideRows()}', wait=3)
     v.go('A7:A8')
     v.js('()=>{Asc.editor.asc_changeGroupDetails(false)}', wait=5)
-    seen = {'rows': [rows(v), rows(b)]}
+    both = lambda: [x.js(RANGE) for x in (v, b)]
+    seen = {'rows': [rows(v), rows(b)], 'the range filter': [both()]}
     button(b, 'J102:K102')
     v.rest(5)
+    seen['the range filter'].append(both())
     seen['a colleague puts buttons on'] = [rows(v), rows(b)]
     button(v, 'J102')
+    b.rest(5)
+    seen['the range filter'].append(both())
     button(v, 'J102:K102')
     b.rest(5)
+    seen['the range filter'].append(both())
     seen['the person, off and on'] = [rows(v), rows(b)]
     v.picture(name)
     seen['windows'], seen['errors'] = v.window() + b.window(), v.errors[:2] + b.errors[:2]
@@ -747,7 +757,8 @@ OURS = {
         'buttons off and on, a plain range': simple('range', before=off_and_on('A2:F2')),
         'buttons off and on by a colleague, then a filter': three_steps(False),
         'the same, while the first person filters': three_steps(True),
-        'rows hidden by hand and a closed group stay': (by_hand, lambda s: s['rows'][0] == [1, 3, 4, 7] and s['rows'] == s['a colleague puts buttons on'] == s['the person, off and on']
+        'rows hidden by hand and a closed group stay': (hidden_by_hand, lambda s: s['rows'][0] == [1, 3, 4, 7] and s['rows'] == s['a colleague puts buttons on'] == s['the person, off and on']
+                                                        and s['the range filter'] == [[None] * 2, [[101, 9, 10]] * 2, [None] * 2, [[101, 9, 10]] * 2]
                                                         and not s['windows'] and not s['errors']),
     },
 }
