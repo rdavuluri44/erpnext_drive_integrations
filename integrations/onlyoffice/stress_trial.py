@@ -309,7 +309,7 @@ def act(v, step):
         if not at:
             return 'skip'
         said = js('([k,p])=>ST.choose(k,p)', ['text' if kind == 'filter' else a[2], a[2] if kind == 'filter' else [a[3]]])
-        return {'filtered': (a[0], at, said, js('()=>ST.info()')['table'])} if said and kind == 'filter' and said['chosen'] else 'skip' if not said else {}
+        return {'filtered': (a[0], at, said)} if said and kind == 'filter' and said['chosen'] else 'skip' if not said else {}
     if kind in ('clearcol', 'sort'):
         if not open_filter(v, a[0], a[1]):
             return 'skip'
@@ -619,14 +619,14 @@ class Room:
         self.told()
         self.done[kind] += 1
 
-    def took(self, v, sheet, at, said, table, refused):
+    def took(self, v, sheet, at, said, refused):
         """The filter works: no row with a value that was left out is seen. The first one on a sheet waits for the own view."""
         end = time.time() + 26
         left = set(said['other']) - set(said['chosen'])
         while True:
             s = v.read()['sheets'].get(sheet)
             ends = next((r for r in range(at[0] + 1, 71) if s and not any(s['cells'].get(f'{r},{c}') for c in range(1, 8))), 71)     # an empty row ends a range
-            if s and not table:                                            # a range set over the whole row ends where a table stands beside it
+            if s:                                                          # a range or table set over the whole row ends where a table stands beside it
                 ends = min([ends, *(int(k.split(',')[0]) for k, x in s['cells'].items() if int(k.split(',')[1]) > 7 and re.fullmatch(r'Column\d+', x) and int(k.split(',')[0]) > at[0])])
             wrong = [r for r in range(at[0] + 1, ends) if s and s['cells'].get(f'{r},{at[1]}') in left and r not in s['hidden']]
             if not wrong or refused:
