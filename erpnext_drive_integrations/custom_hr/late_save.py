@@ -8,7 +8,7 @@ The phone app may keep a write it could not send (no signal) and send it later. 
   phone, in seconds), as the own check-in sends it.
 
 The server corrects the time (`made_at + clock_offset_s`) and refuses a write made longer ago than the admin setting
-`late_save_max_days` (default 7, 1 to 30): `too_old_to_save`. A corrected time in the future beyond the clock
+`late_save_max_days` (default 5, 1 to 30): `too_old_to_save`. A corrected time in the future beyond the clock
 tolerance (two minutes, as the own check-in) is refused `time_future`; an unreadable time `time_invalid`; an offset
 that is no number or larger than the limit itself `clock_invalid`. The corrected time is kept beside the server's own
 arrival time (the request ID row's `creation`) as `made_on_phone_at` on the App Request row.
@@ -29,7 +29,7 @@ from datetime import datetime, timedelta, tzinfo
 from erpnext_drive_integrations.custom_hr.domain import CLOCK_TOLERANCE, GPS_FRESHNESS, RuleError
 
 SETTING = 'late_save_max_days'
-DEFAULT_MAX_DAYS = 7  # the default; the admin setting `late_save_max_days` (Phone App Settings, 1 to 30) decides
+DEFAULT_MAX_DAYS = 5  # the default; the admin setting `late_save_max_days` (Phone App Settings, 1 to 30) decides
 FIELD = 'made_on_phone_at'
 TOO_OLD = 'too_old_to_save'
 ONLINE_ONLY = 'online_only'

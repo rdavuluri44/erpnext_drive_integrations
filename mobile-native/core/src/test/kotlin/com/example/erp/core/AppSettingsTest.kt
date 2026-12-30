@@ -494,7 +494,7 @@ class AppSettingsTest {
             "chat_announcement_posters" to listOf("HR User"), "chat_pin_announcements" to "yes", "chat_pinned_rooms" to emptyList<String>(), "chat_own_site_first" to "yes",
             "chat_archive_hours" to 72, "chat_keep_days" to 7, "chat_make_task" to "managers", "mail_save_attachments" to "no", "auto_check_out_hours" to 12,
             "location_max_age_minutes" to 5, "photo_max_side_px" to 1280, "key_unused_days" to 7, "trace_visible_to" to "admin", "date_format" to "d MMM yyyy",
-            "time_format" to "24h", "check_in_offline_allowed" to "yes", "late_save_max_days" to 7, "match_line" to 0.45, "match_margin" to 0.05, "resembles_floor" to 0.3, "reregistration_attempts" to 3, "reregistration_days" to 7,
+            "time_format" to "24h", "check_in_offline_allowed" to "yes", "late_save_max_days" to 5, "match_line" to 0.45, "match_margin" to 0.05, "resembles_floor" to 0.3, "reregistration_attempts" to 3, "reregistration_days" to 7,
             "reregistration_min_hours" to 1, "attempt_window_minutes" to 10, "picks_before_block" to 5, "failed_checks_mark_by_hand" to 5,
             "hand_marks_before_reregistration" to 3, "hand_mark_review_percent" to 10, "days_without_sync_stop" to 2, "days_without_contact_wipe" to 7,
             "attestation_list_max_days" to 3, "adaptive_templates" to 3, "identify_per_hour" to 120, "capture_per_hour" to 120, "enrol_per_hour" to 40,

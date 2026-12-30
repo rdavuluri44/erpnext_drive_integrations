@@ -448,10 +448,10 @@
   },
   {
    "fieldname": "late_save_max_days",
-   "label": "Days a save kept on the phone without signal may be sent later",
+   "label": "Days a paper may be typed in or sent later",
    "fieldtype": "Int",
-   "default": "7",
-   "description": "Default 7; allowed 1 to 30. The server refuses an older one; decisions are never saved late."
+   "default": "5",
+   "description": "Default 5; allowed 1 to 30. Counted from when it was made on the phone; an older one is refused; decisions have their own, shorter limits."
   },
   {
    "fieldname": "face_approve_on_phone",

@@ -39,7 +39,7 @@ normal session and never an OAuth token: Frappe does not know it, and only `auth
 
 **What it is tied to.** The person, the key phone's sign-in it was issued from (the phone app's sign-in in the
 sign-in registry, by a digest of its browser: no session identifier is stored), the phone key enrolled at the time
-(a digest of its public key) and a lifetime of `late_save_max_days` (default 7) at most, never past the phone
+(a digest of its public key) and a lifetime of `late_save_max_days` (default 5) at most, never past the phone
 sign-in's own maximum age. One live token per person and device: issuing again replaces the old one.
 
 **What ends it** (each written on its record, `end_reason`, and in the Activity Log, subject `send-token`):

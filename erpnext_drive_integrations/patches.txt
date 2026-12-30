@@ -26,3 +26,4 @@ erpnext_drive_integrations.file_links.patches.old_file_mailboxes
 erpnext_drive_integrations.support_help.patches.no_secret
 erpnext_drive_integrations.custom_hr.patches.face_reports_without_administrators
 erpnext_drive_integrations.portal.patches.name_strength
+erpnext_drive_integrations.custom_hr.patches.late_limit_five_days

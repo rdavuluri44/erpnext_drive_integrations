@@ -145,7 +145,7 @@ frappe = fake_frappe()
 from erpnext_drive_integrations.custom_hr import domain, fence_rules as rules, late_save  # noqa: E402
 import erpnext_drive_integrations.custom_hr as package  # noqa: E402
 
-SETTINGS = {'fence_times': 'yes', 'fence_shift_margin_minutes': 30, 'fence_keep_days': 45, 'late_save_max_days': 7}
+SETTINGS = {'fence_times': 'yes', 'fence_shift_margin_minutes': 30, 'fence_keep_days': 45, 'late_save_max_days': 5}
 
 
 class Fakes:

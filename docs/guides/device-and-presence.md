@@ -426,7 +426,7 @@ for a **send-only token** and keeps it sealed by a second hardware key that need
 BG-1c). When the network returns, Android's job scheduler (BG-1d) sends what waits, with the phone locked or the app
 closed, using only that token. Nothing is shown, read, downloaded or decided that way; decisions stay with the app
 open and unlocked. At sign-out the app ends the token. Setup: nothing beyond the phone app's sign-in; the token's
-longest life is the admin setting `late_save_max_days` (Phone App Settings, default 7, 1 to 30), the same limit as a
+longest life is the admin setting `late_save_max_days` (Phone App Settings, default 5, 1 to 30), the same limit as a
 late save, so a token never outlives the entries it may send.
 
 **Logic.**
@@ -494,7 +494,7 @@ signature: `send_token.late_signature_problem` with `presence_rules.LATE_KINDS` 
 `send_token_issue`, `send_token_revoke` (POST); the header `X-Unformat-Send-Token`; what each takes and answers:
 [API.md](../../erpnext_drive_integrations/custom_hr/API.md), "Sending while the phone is locked". Refusal codes:
 `send_only`, `send_token_invalid`, `phone_only`, `key_suspended`, `key_check_unavailable`, `signature_needed`,
-`signature_invalid`, `signature_mismatch`, `late_signature_off`. Settings: `late_save_max_days` (admin; 7; 1 to 30),
+`signature_invalid`, `signature_mismatch`, `late_signature_off`. Settings: `late_save_max_days` (admin; 5; 1 to 30),
 `late_signature_kinds` (owner; all three kinds). Tests:
 `tests/test_send_token.py`, `tests/test_late_saves.py` and `tests/test_team_tasks.py` (`SendOnlyToken`).
 

@@ -65,7 +65,7 @@ Each thing appears once.
 - **A task belongs to nobody who can act:** the department head or project manager reassigns it.
 - **The phone resends after a lost answer:** the same `request_id` returns the first answer and changes nothing.
 - **No signal on the phone:** the phone keeps the new task or the action and sends it later with the time it was made
-  (`made_at`, `clock_offset_s`); the server takes it up to `late_save_max_days` after it was made (7 by default) and
+  (`made_at`, `clock_offset_s`); the server takes it up to `late_save_max_days` after it was made (5 by default) and
   refuses it after that (`too_old_to_save`): the person does it again. A checker's `confirm` or `reopen` is never kept
   for later (`online_only`).
 
@@ -140,6 +140,9 @@ Projects and departments are two dimensions: the project manager is top in their
   from the phone"). Why: a field person often has no signal where the work is done; the write should not be lost,
   and the time it was really made is kept beside its arrival. A checker's `confirm` and `reopen` are decisions and
   are refused when sent late (`online_only`). Replaces: every write had to be sent at once.
+- **One limit of 5 days for everything that comes later** (owner, 30 December 2026: "go, one limit of 5 days for everything"), and the
+  shorter limits stay ("go, keep the shorter limits"): signed decisions, own check-ins, team marks. Replaces: 7 days. Decision "One
+  limit of 5 days for what comes later".
 - **Only approvals ring;** given and overdue work arrives with the normal sound (owner, 29 November 2026; see
   [notifications-and-phone-alerts.md](notifications-and-phone-alerts.md)).
 - **"Make a task" on a chat message,** for managers, once per message (owner, 29 November 2026).
@@ -196,7 +199,7 @@ answer is kept gets that answer, whatever its age now.
 | Proof photo | at most about 3 MB; re-encoded as JPEG, at most 1280 px a side | fixed in code |
 | Turnaround window | the last 30 days | fixed in code |
 | `finished` | `days=30`, `limit=50` | per call |
-| `late_save_max_days` | 7 (1 to 30) | admin, Phone App Settings |
+| `late_save_max_days` | 5 (1 to 30) | admin, Phone App Settings |
 
 ## 6. SOPs and related guides
 

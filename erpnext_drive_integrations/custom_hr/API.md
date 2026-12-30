@@ -231,7 +231,7 @@ stores a JPEG of at most 1280 pixels.
 | `clock_offset_s` | no (0) | server minus phone, in seconds, measured at the last connection, as for an offline capture; at most `late_save_max_days` days either way, else `clock_invalid` |
 
 The server corrects the time (`made_at` + `clock_offset_s`) and refuses it when it is older than
-`late_save_max_days` (a setting, 7 by default, 1 to 30; `too_old_to_save`; a save made exactly that long ago is still
+`late_save_max_days` (a setting, 5 by default, 1 to 30; `too_old_to_save`; a save made exactly that long ago is still
 taken), more than 2 minutes in the future (`time_future`), or unreadable (`time_invalid`). The corrected time is kept
 on the request ID's row (`App Request.made_on_phone_at`), beside the row's own time of arrival. A write without
 `made_at` is made now, as before. A resend of a late save the server already answered gets its first answer, whatever
@@ -388,7 +388,7 @@ each key by its type and never falls back to its own default for a value it mere
 | `mail_company_domains` | list of texts | domain names in lower case; **left out** when empty | `[]` |
 | `auto_check_out_hours` | whole number | 1 to 24 | `12` |
 | `location_max_age_minutes` | whole number | 1 to 30 | `5` |
-| `late_save_max_days` | whole number | 1 to 30 | `7` |
+| `late_save_max_days` | whole number | 1 to 30 | `5` |
 | `face_approve_on_phone` | text, `"yes"` or `"no"` | `"yes"`, `"no"` | `"no"` |
 | `exception_record_day_on_phone` | text, `"yes"` or `"no"` | `"yes"`, `"no"` | `"no"` |
 | `hr_attendance_on_phone` | text, `"yes"` or `"no"` | `"yes"`, `"no"` | `"no"` |
@@ -3950,7 +3950,7 @@ Takes nothing. Only from the key phone's own app sign-in (the app's token whose 
 laptop signed in by QR code, an Apple sign-in and the phone's browser session are refused `phone_only`). Issuing again
 replaces the person's live token (one per person and phone). **Answers** `token` (given once; the server keeps only
 its SHA-256 digest), `header` (`X-Unformat-Send-Token`), `expires_at` (server time: `late_save_max_days` from now,
-default 7, and never past the phone sign-in's own maximum age), `max_days` and `calls` (the calls below).
+default 5, and never past the phone sign-in's own maximum age), `max_days` and `calls` (the calls below).
 **Refusals:** `phone_only`, `key_suspended`, `key_check_unavailable` (the sign-in service could not say which phone
 key is enrolled; try again), `send_only` (asked with a send-only token).
 

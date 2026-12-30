@@ -757,14 +757,14 @@ class LateSaves(AppAdditions):
 
     def test_add_takes_a_late_save_and_keeps_its_time(self):
         self.as_user(HEAD)
-        made = self.add('late-add-000000001', made_at=self.ago(days=6, hours=23), clock_offset_s=60)
+        made = self.add('late-add-000000001', made_at=self.ago(days=4, hours=23), clock_offset_s=60)
         self.assertTrue(made['ok'])
         (row,) = self.log.by_id('late-add-000000001')
-        self.assertEqual(row.made_on_phone_at, self.NOW - datetime.timedelta(days=6, hours=23, seconds=-60))
+        self.assertEqual(row.made_on_phone_at, self.NOW - datetime.timedelta(days=4, hours=23, seconds=-60))
 
     def test_add_refuses_a_too_old_save_as_an_answer_and_keeps_nothing(self):
         self.as_user(HEAD)
-        out = self.add('late-add-000000002', made_at=self.ago(days=7, seconds=1))
+        out = self.add('late-add-000000002', made_at=self.ago(days=5, seconds=1))
         self.assertEqual((out['ok'], out['code']), (False, 'too_old_to_save'))
         self.assertEqual(self.log.by_id('late-add-000000002'), [])
         self.assertFalse(any(t.get('title') == 'Fix the fence' for t in SITE.store['Team Task'].values()))
@@ -781,7 +781,7 @@ class LateSaves(AppAdditions):
         self.as_user(HEAD)
         name = self.add('late-act-000000000')['name']
         self.as_user(MECH)
-        old = api.act(name, 'start', revision=0, request_id='late-act-000000001', made_at=self.ago(days=8))
+        old = api.act(name, 'start', revision=0, request_id='late-act-000000001', made_at=self.ago(days=6))
         self.assertEqual((old['ok'], old['code']), (False, 'too_old_to_save'))
         self.assertEqual(SITE.store['Team Task'][name]['state'], rules.OPEN, 'nothing changed')
         late = api.act(name, 'start', revision=0, request_id='late-act-000000002', made_at=self.ago(days=2))

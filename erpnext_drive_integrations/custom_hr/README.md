@@ -432,7 +432,7 @@ engineer assignment changes.
   `review_many` as `rule`). Details: `API.md`. A site gets the new record with `bench migrate`.
 - **Late saves (owner, 6 December 2026, "go with recommendation 1 to 5", item 3):** the phone may keep a write it
   could not send (no signal) and send it later with `made_at` (its own clock) and `clock_offset_s`. `late_save.py`
-  corrects the time and refuses one older than `late_save_max_days` (default 7, 1 to 30; `too_old_to_save`) or in
+  corrects the time and refuses one older than `late_save_max_days` (default 5, 1 to 30; `too_old_to_save`) or in
   the future (`time_future`); the corrected time is kept on the `App Request` row as `made_on_phone_at`, beside its
   arrival. Taken by `self_correct`, the team tasks' `add` and `act`, and leave from the phone (`leave_apply`,
   `leave_cancel`; P145); never by a decision (online only). Details: `API.md`, "A late save".
@@ -968,7 +968,7 @@ list.
 | `mail_company_domains` |  | domain names | The company's mail domains: one per line; left out when empty, so the app uses its own default. |
 | `auto_check_out_hours` | 12 | 1 to 24 | Hours after a check-in before the automatic check-out: the server checks out at this time; fixed for each entry at its check-in. |
 | `location_max_age_minutes` | 5 | 1 to 30 | Minutes a location may be old at a capture: the server refuses an older one. |
-| `late_save_max_days` | 7 | 1 to 30 | Days a save kept on the phone without signal may be sent later: the server refuses an older one (`too_old_to_save`); decisions are never saved late (owner, 6 December 2026). Also the longest life of the phone's send-only token (BG-1b, "Sending while the phone is locked" below). |
+| `late_save_max_days` | 5 | 1 to 30 | Days a paper may be typed in or sent later, counted from when it was made on the phone: the server refuses an older one (`too_old_to_save`); decisions have their own, shorter limits (owner, 6 December 2026; 5 instead of 7 since 30 December 2026). Also the longest life of the phone's send-only token (BG-1b, "Sending while the phone is locked" below). |
 | `exception_record_day_on_phone` | no | yes or no | **Owner only.** P243 (R18): yes: HR (the site's HR Exec or the HR Head) may record or link an exception's worked day on the key phone (`attendance_exception_record_day`). No: refused with `record_day_off`; HR records the day in its Attendance screen and the project manager links it, as before. OWNER-AGENT: off until the owner turns it on. |
 | `hr_attendance_on_phone` | no | yes or no | **Owner only.** Q4 (owner's answer on #383, 15 December 2026): yes: HR may mark and correct an office employee's day on the key phone (`hr_attendance_mark`, `hr_attendance_correct`; Work From Home only on an approved work-from-home day). No: both refused with `hr_attendance_off` and the app offers neither; HR marks days in its Attendance screen. |
 | `attendance_closing` | yes | yes or no | P416 (29 December 2026): yes: the people without attendance are listed after a site's last shift and HR and the project managers of the site are told. no: nothing new is listed and nobody is told; the lists there stay readable, and the days while it was off are never made up. |

@@ -280,7 +280,7 @@ class Site(unittest.TestCase):
         (row,) = self.log.by_id('leave-request-00000001')
         self.assertEqual(row.made_on_phone_at, NOW - timedelta(days=2) + timedelta(seconds=60))
         self.assertEqual(self.code(api.leave_apply, self.payload(request_id='leave-request-00000002',
-                                                                 made_at=(NOW - timedelta(days=8)).isoformat())),
+                                                                 made_at=(NOW - timedelta(days=6)).isoformat())),
                          'too_old_to_save')
         self.assertEqual(len(Site.made), 1)
 

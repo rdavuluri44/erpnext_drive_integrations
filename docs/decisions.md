@@ -4,6 +4,26 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### One limit of 5 days for what comes later (owner, 30 December 2026)
+
+- **Decided (owner, 30 December 2026):** "go, one limit of 5 days for everything", and "go, keep the shorter limits". Built on the owner's word of 31 December 2026:
+  "build the 5-day limit into the current build".
+- **What:** the setting `late_save_max_days` has the default 5 instead of 7. Its name and its range (1 to 30) stay; its label is now "Days a paper may be typed in or
+  sent later". Today it is the limit for a correction of one's own attendance, a task, a leave request and a site time made on the phone without signal; the phone's
+  send-only token lives as long at most.
+- **Shorter limits stay as they are:** a signed decision (24 hours; 4 hours for money papers; payments only with signal), one's own check-in without signal (one day), team
+  marks (a phone that has not synced for 2 days marks nobody), and HR's entry of a missing day (until the salary is done).
+- **A site that already runs:** the patch `late_limit_five_days` turns a stored 7 into 5 once, with one line in the migrate output and the change in the page's history. Any
+  other number stays. A 7 that somebody chose on purpose cannot be told from the old default and changes too; an admin can put it back.
+- **When it takes effect:** what has waited on a phone for more than 5 days is refused after the update, and the person does it again. The phone gets the new number with
+  its next start answer; the app's own default, used only before that, is 5 as well.
+- **Why:** one number for everything that comes later.
+- **Replaces:** the default of 7 days of 6 December 2026 ("Late saves from the phone"). The rest of that decision stands.
+- **Unchanged:** the mobile contract fingerprint (no call and no record changed).
+- **Where:** `custom_hr/app_settings.py`, `custom_hr/late_save.py`, Phone App Settings, `custom_hr/patches/late_limit_five_days.py`; the app's `core/AppSettings.kt`; guides
+  `field-attendance.md`, `team-tasks-and-inbox.md`, `device-and-presence.md`, `phone-app.md`; tests `test_late_saves.py`, `test_settings_defaults.py`. AI-assisted by
+  Claude Code.
+
 ### The editor says nothing about views, and draws nothing before a file is open (owner, 30 December 2026, P61)
 
 - **Decided (owner, 30 December 2026):** "go, build start clean", and "not to show popup about private filters".
@@ -5850,7 +5870,7 @@ wrote from the first boot entry. The rest stands.*
 - **Decision (owner, 6 December 2026: "go with recommendation 1 to 5", item 3):** the phone app may keep a write it
   could not send (no signal) and send it later. The write carries `made_at` (the phone's clock) and
   `clock_offset_s` (server minus phone, as the own check-in sends it); the server corrects the time, refuses one made
-  longer ago than the new admin setting `late_save_max_days` (default 7, 1 to 30; `too_old_to_save`) or in the future
+  longer ago than the new admin setting `late_save_max_days` (default 7, since 30 December 2026 default 5; 1 to 30; `too_old_to_save`) or in the future
   beyond the two-minute tolerance (`time_future`), and keeps the corrected time beside the arrival time
   (`made_on_phone_at` on the request ID's `App Request` row). A write without `made_at` is made now, as before
   (additive; older apps keep working). Taken by `self_correct` and the team tasks' `add` and `act`. **Decisions

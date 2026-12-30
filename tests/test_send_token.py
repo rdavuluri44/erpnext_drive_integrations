@@ -188,13 +188,13 @@ class Issue(SendToken):
         raw = answer['token']
         self.assertGreaterEqual(len(raw), 43)  # 32 random bytes
         self.assertEqual(answer['header'], 'X-Unformat-Send-Token')
-        self.assertEqual(answer['max_days'], 7)
+        self.assertEqual(answer['max_days'], 5)
         self.assertIn('self_check_in', answer['calls'])
         self.assertIn('team_tasks.act', answer['calls'])
         row = self.row()
         self.assertEqual(row['token_hash'], hashlib.sha256(raw.encode()).hexdigest())
         self.assertEqual((row['user'], row['device'], row['status']), ('pm@x', 'phone', 'Live'))
-        self.assertEqual(row['expires_at'], gates.NOW[0] + datetime.timedelta(days=7))
+        self.assertEqual(row['expires_at'], gates.NOW[0] + datetime.timedelta(days=5))
         # Never the token, nor the browser or the session it came from.
         for value in row.values():
             self.assertNotIn(raw, str(value))
@@ -481,7 +481,7 @@ class WhatEndsIt(SendToken):
         self.assertIn(f'send-token: ended ({why})', self.store.log)
 
     def test_expiry(self):
-        gates.NOW[0] += datetime.timedelta(days=7)
+        gates.NOW[0] += datetime.timedelta(days=5)
         self.ended('expired')
 
     def test_the_hourly_job_marks_expired_ones(self):

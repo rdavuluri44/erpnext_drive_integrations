@@ -397,7 +397,7 @@ tap leads to a finished screen. This folder currently holds the foundation every
   registration and money never: "Needs a connection."). A QUEUE save without signal, or whose answer was lost, is kept
   sealed in the safe with its request ID and exactly what it sends: the own check-in and check-out, and as late saves
   (OUT-1, owner 6 Dec; contract cc5065183fe5) a new task and a step on one's own task, with `made_at` (the phone's clock
-  with its zone) and `clock_offset_s`, within `late_save_max_days` (B68, 7 by default); `confirm`, `reopen` and every
+  with its zone) and `clock_offset_s`, within `late_save_max_days` (B68, 5 by default); `confirm`, `reopen` and every
   decision stay online only, and `too_old_to_save`, `time_invalid`, `time_future`, `clock_invalid` and `online_only`
   have their sentences. It is sent by itself when the network returns, at start and at unlock, oldest first per
   document, `request_status` first for anything that may have left already (`in_progress` waits), never past the

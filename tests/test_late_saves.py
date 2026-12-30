@@ -167,9 +167,9 @@ class Site(SiteBase):
 
     def test_the_setting_has_a_default_and_a_range(self):
         setting = app_settings.BY_KEY['late_save_max_days']
-        self.assertEqual((setting.default, setting.low, setting.high, setting.kind), (7, 1, 30, 'number'))
+        self.assertEqual((setting.default, setting.low, setting.high, setting.kind), (5, 1, 30, 'number'))
         self.assertTrue(setting.phone, 'the phone gets it in bootstrap')
-        self.assertEqual(late_save.max_days(), 7, 'the default before anything is stored')
+        self.assertEqual(late_save.max_days(), 5, 'the default before anything is stored')
         with mock.patch.object(app_settings, '_stored', return_value=({'late_save_max_days': '3'}, [])):
             self.assertEqual(late_save.max_days(), 3)
         for bad in ('0', '31', 'x'):
@@ -198,16 +198,48 @@ class Site(SiteBase):
         self.assertEqual(row.made_on_phone_at, made)
 
     def test_self_correct_refuses_a_too_old_correction_and_keeps_nothing(self):
-        made_at = (NOW - timedelta(days=8)).isoformat()
+        made_at = (NOW - timedelta(days=6)).isoformat()
         with self.assertRaises(Refused) as refused:
             api.self_correct(self.payload(made_at=made_at))
-        self.assertIn('no longer accepted', str(refused.exception))
+        self.assertEqual(str(refused.exception),
+                         'Saves made on the phone more than 5 days ago are no longer accepted. Do it again now.')
         self.assertEqual(self.log.response.get('code'), 'too_old_to_save')
         self.assertEqual(self.corrected, [])
         self.assertEqual(self.log.by_id('late-correction-0001'), [], 'a refused save keeps its ID unused')
         with self.assertRaises(Refused):
             api.self_correct(self.payload(made_at=(NOW + timedelta(hours=1)).isoformat()))
         self.assertEqual(self.log.response.get('code'), 'time_future')
+
+    def test_exactly_five_days_ago_is_taken(self):
+        api.self_correct(self.payload(made_at=(NOW - timedelta(days=5)).isoformat()))
+        self.assertEqual([made for _, made in self.corrected], [NOW - timedelta(days=5)])
+
+    def test_the_shorter_limits_do_not_follow_it(self):
+        """Owner, 30 December 2026: "go, keep the shorter limits". Each stays as it was, whatever this setting holds."""
+        from erpnext_drive_integrations.custom_hr import closing_rules as closing
+        from erpnext_drive_integrations.custom_hr import domain, face_offline, face_settings, presence_rules
+        for days in ('1', '5', '30'):
+            with self.subTest(days=days), \
+                    mock.patch.object(app_settings, '_stored', return_value=({'late_save_max_days': days}, [])):
+                self.assertEqual(late_save.max_days(), int(days))
+                values = app_settings.resolve({'late_save_max_days': days})
+                hours = {kind: presence_rules.window_hours(kind, values.get) for kind in presence_rules.DECISION_KINDS}
+                self.assertEqual(hours, dict(attendance=24, team_marks=24, leave=24, tasks=24, machinery_hours=24,
+                                             petty_cash=4, purchases=4, expenses=4, store_issues=4, payments=0))
+                # An own check-in without signal: one day.
+                day = NOW - timedelta(days=1)
+                self.assertEqual(domain.corrected_time(NOW, True, day, 0), day)
+                self.assertEqual(code(domain.corrected_time, NOW, True, day - timedelta(seconds=1), 0), 'offline_too_old')
+                # Team marks: two days without a sync.
+                sync = face_settings.resolve({})['days_without_sync_stop']
+                self.assertEqual(sync, 2)
+                face_offline.sync_fresh(NOW, NOW - timedelta(days=2), sync)
+                self.assertEqual(code(face_offline.sync_fresh, NOW, NOW - timedelta(days=2, seconds=1), sync),
+                                 'phone_sync_too_old')
+                # A missing day: HR may enter it until the salary is done.
+                known = dict(hr=True, allowed_here=True, employed=True, own=None)
+                self.assertIsNone(closing.why_not(closing.judge(), paid=False, **known))
+                self.assertEqual(closing.why_not(closing.judge(), paid=True, **known), 'payroll_done')
 
     def test_self_correct_without_made_at_is_made_now(self):
         api.self_correct(self.payload())
@@ -217,7 +249,7 @@ class Site(SiteBase):
         self.assertNotIn('made_on_phone_at', row)
 
     def test_a_resend_of_an_accepted_late_save_gets_its_first_answer_whatever_its_age(self):
-        payload = self.payload(made_at=(NOW - timedelta(days=6, hours=23)).isoformat())
+        payload = self.payload(made_at=(NOW - timedelta(days=4, hours=23)).isoformat())
         first = api.self_correct(dict(payload))
         with mock.patch.object(app_settings, '_stored', return_value=({'late_save_max_days': '1'}, [])):
             again = api.self_correct(dict(payload))

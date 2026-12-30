@@ -343,6 +343,46 @@ class fake_site:
             patch.stop()
 
 
+class TheLateLimitAtTheRelease(unittest.TestCase):
+    """One limit of 5 days (owner, 30 December 2026): a stored 7, the old default, becomes 5; anything else stays."""
+
+    PAGE, FIELD = 'Phone App Settings', 'late_save_max_days'
+
+    @staticmethod
+    def run_it():
+        import contextlib
+        import io
+        from erpnext_drive_integrations.custom_hr.patches import late_limit_five_days
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            late_limit_five_days.execute()
+        return said.getvalue().splitlines()
+
+    def test_seven_becomes_five_with_one_line_and_again_changes_nothing(self):
+        with fake_site({self.PAGE: {self.FIELD: '7', 'lock_misses': '7'}}) as site:
+            lines = self.run_it()
+            self.assertEqual(site.values[self.PAGE], {self.FIELD: 5, 'lock_misses': '7'}, 'only this box')
+            self.assertEqual(len(lines), 1)
+            self.assertIn('late_save_max_days: 7 -> 5: set', lines[0])
+            version, _ = site.logged
+            self.assertEqual(json.loads(version['data'])['changed'], [[self.FIELD, '7', 5]])
+            self.run_it()
+            self.assertEqual((site.values[self.PAGE][self.FIELD], len(site.logged)), (5, 2), 'twice is once')
+
+    def test_another_number_and_none_stay(self):
+        from erpnext_drive_integrations.custom_hr import app_settings
+        for stored in ({self.FIELD: '3'}, {self.FIELD: '30'}, {self.FIELD: ''}, {}):
+            with self.subTest(stored=stored), fake_site({self.PAGE: stored}) as site:
+                self.run_it()
+                self.assertEqual((site.values[self.PAGE], site.logged), (stored, []))
+        self.assertEqual(app_settings.resolve({})[self.FIELD], 5, 'nothing stored reads as the new default')
+
+    def test_it_runs_in_the_migrate(self):
+        text = (ROOT / 'erpnext_drive_integrations/patches.txt').read_text(encoding='utf-8')
+        self.assertIn('erpnext_drive_integrations.custom_hr.patches.late_limit_five_days',
+                      text.split('[post_model_sync]', 1)[1].split())
+
+
 class TheDecidedValuesAtTheRelease(unittest.TestCase):
     """The five values of 23 December 2026: set by a one-time patch in the update's migrate, before the fill."""
 

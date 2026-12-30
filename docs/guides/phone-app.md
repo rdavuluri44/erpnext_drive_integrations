@@ -491,7 +491,7 @@ when a row is missing or differs from the code. What a setting does: its label o
 | `mail_company_domains` | Phone App Settings | none | domain names |
 | `auto_check_out_hours` | Phone App Settings | 12 | 1 to 24 |
 | `location_max_age_minutes` | Phone App Settings | 5 | 1 to 30 |
-| `late_save_max_days` | Phone App Settings | 7 | 1 to 30 |
+| `late_save_max_days` | Phone App Settings | 5 | 1 to 30 |
 | `face_approve_on_phone` | Phone App Settings | no | yes or no |
 | `exception_record_day_on_phone` | Phone App Settings (owner) | no | yes or no |
 | `leave_allocation_second_approver_days` | Phone App Settings (owner) | 0 | 0 to 366 |
