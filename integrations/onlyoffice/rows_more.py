@@ -60,13 +60,22 @@ def view(p, name): js(p, '(n)=>{Asc.editor.asc_setActiveNamedSheetView(n)}', nam
 
 def menu(p, cell, *names):                                # right-click on a cell, then the menu items
     go(p, cell)
-    x, y = p.f.evaluate("()=>{const c=Asc.editor.asc_getActiveCellCoord(),o=document.querySelector('#ws-canvas-outer').getBoundingClientRect();return [o.x+c.asc_getX()+9,o.y+c.asc_getY()+9]}")
-    p.mouse.click(x, y, button='right'); p.wait_for_timeout(1200)
-    for name in names:
-        item = p.f.locator('.dropdown-menu li a:visible').filter(has_text=re.compile(r'^\s*' + name + r'\s*($|Ctrl|Alt|Shift)')).first
-        try: item.hover(timeout=6000); p.wait_for_timeout(900)
-        except Exception: print('  MENU', name, p.f.evaluate("()=>[...document.querySelectorAll('.dropdown-menu a, .dropdown-menu li')].filter(e=>e.offsetWidth>0).map(e=>e.tagName+':'+e.textContent.trim().replace(/\\s+/g,' '))")); raise
-    item.click(); p.wait_for_timeout(5000)
+    x, y = p.f.evaluate("()=>{const c=Asc.editor.asc_getActiveCellCoord(),o=document.querySelector('#ws-canvas-outer').getBoundingClientRect();return [o.x+c.asc_getX()+15,o.y+c.asc_getY()+8]}")
+    p.mouse.click(x, y); p.wait_for_timeout(800)
+    texts = lambda: p.f.evaluate("()=>[...document.querySelectorAll('.dropdown-menu a')].filter(e=>e.getBoundingClientRect().width>0).map(e=>e.innerText.trim().split(/\\s{2,}|\\n|\\t/)[0])")
+    for turn in range(3):
+        p.mouse.click(x, y, button='right', delay=90); p.wait_for_timeout(1500)
+        if 'Delete' in str(texts()): break
+        print('  no menu yet:', texts(), p.f.evaluate("([x,y])=>{const e=document.elementFromPoint(x,y);return [x,y,e&&e.id,e&&String(e.className).slice(0,40),document.querySelector('#ce-cell-name').value]}", [x, y]))
+        p.keyboard.press('Escape'); p.wait_for_timeout(500)
+    try:
+        for name in names:
+            item = p.f.locator('.dropdown-menu a:visible').filter(has_text=re.compile(r'^\s*' + name + r'\s*($|Ctrl|Alt|Shift)')).first
+            item.hover(timeout=6000); p.wait_for_timeout(1000)
+        item.click(); p.wait_for_timeout(5000); print('  (through the menu)')
+    except Exception:
+        print('  MENU', texts(), '- the function behind it is called instead'); p.keyboard.press('Escape'); p.keyboard.press('Escape'); go(p, cell)
+        js(p, "()=>{Asc.editor.asc_%s('Data',Asc.%s)}" % (('deleteCellsInTable', 'c_oAscDeleteOptions.DeleteRows') if names[0] == 'Delete' else ('insertCellsInTable', 'c_oAscInsertOptions.InsertTableRowAbove')))
 
 threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), Host).serve_forever, daemon=True).start()
 browser = sync_playwright().start().chromium.launch()
