@@ -427,8 +427,8 @@ div {
         /* OPEN-SIGN-BEGIN */
         /* Owner (30 December 2026): this page causes no drawing before the document is fully open. A spreadsheet can also
            be opened AGAIN in the same tab: the connection came back and the file in Drive is newer (sdkjs v10.0.0.169
-           asc_refreshFile -> asc_CloseFile). The editor then has no styles for a while, and a window that changes its
-           size ends in "Cannot read properties of null", a file that does not open. ONLYOFFICE says 'asc_onCloseFile' when that
+           asc_refreshFile -> asc_CloseFile). The editor then has no styles for a while, and by the code a window
+           that changes its size could stop there; not reproduced. ONLYOFFICE says 'asc_onCloseFile' when that
            begins and 'asc_onDocumentContentReady' when the document is there, at every opening ('onDocumentReady' comes only once). In between
            a change of size, a zoom and a change of colours wait; afterwards they are done, with one redraw. */
         var makeOpenSign = function (w, onOpen) {

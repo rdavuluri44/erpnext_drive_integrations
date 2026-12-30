@@ -3429,7 +3429,8 @@ on the pinned image 26 November 2026).
   at every upgrade; **silent** if it goes (the tip shows again when a person enters their view). Since 30 December 2026 it is set while the file loads.
 - **No drawing before the file is open** (owner, 30 December 2026): the page listens to `asc_onDocumentContentReady` and `asc_onCloseFile` on `Asc.editor`, wraps
   `asc_Resize`, `asc_setZoom` and `asc_setSkin`, and stops `resize` on the frame's window, all only while a file is opened again in the same tab (sdkjs v10.0.0.169
-  `asc_refreshFile` -> `asc_CloseFile`: the styles are gone until the file is read, and `WorkbookView.resize` draws without them). **Re-check** at every
+  `asc_refreshFile` -> `asc_CloseFile`: the styles are gone until the file is read, and `WorkbookView.resize` draws without them;
+  by the code it could stop there; not reproduced). **Re-check** at every
   upgrade with `page_trial.py`, which GitHub runs when the page changes. **Limit:** a change of size in the 0.15 seconds before the file is closed still draws,
   because the sheet's own listener waits that long; the script part (OFFICE-18) covers it. To retire when ONLYOFFICE does not draw a closed file.
 - **Only together with OFFICE-16** (30 December 2026): the page makes an own view however many a sheet has. Without the script part that leaves private views out at

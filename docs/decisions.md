@@ -24,7 +24,8 @@ discussion that led to a decision is not repeated here.
   switches the filter buttons on or off.
 - **Sheets are known by their own id,** not by their place: after a sheet was put in or moved, sheets nobody had filtered got a view.
 - **No drawing before the file is open.** Our page asked for a redraw in four places, and a window that changed its size drew as well. When a file is opened again in the
-  same tab (after a lost connection), the editor has no styles for a while and stopped there. Now all of that waits for ONLYOFFICE's own sign, then there is one redraw.
+  same tab (after a lost connection), the editor has no styles for a while: by the code it could stop there;
+  not reproduced. Now all of that waits for ONLYOFFICE's own sign, then there is one redraw.
   Our layout is made in the same step as the opening, not a second later.
 - **ONLYOFFICE's tip about Sheet View mode** is switched off while the file loads, not after it.
 - **Kept:** a person who already has an own view on a sheet is moved into it, and a view that could not be opened is left alone the next time. Both are still

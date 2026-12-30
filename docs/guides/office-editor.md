@@ -115,7 +115,8 @@ saves and recovers stuck files.
 - **Nothing on the screen says in which view a person is** (owner, 30 December 2026; decision "The editor says nothing about views, and draws nothing before a
   file is open"). ~~"You are in "<view name>", another person’s view ..." and "You are in the shared Default view ..." with "Back to my view"~~ (owner, 23 November
   2026). ONLYOFFICE's own tip about Sheet View mode is off too (owner, 22 December 2026).
-- **Nothing is drawn before a file is open, also when it is opened again in the same tab** (owner, 30 December 2026; same decision). Why: the editor stopped there.
+- **Nothing is drawn before a file is open, also when it is opened again in the same tab** (owner, 30 December 2026; same decision). Why: a file opened
+  again has no styles for a while, and by the code the editor could stop there; not reproduced.
 - **One header row in every editor; a new view is recognised by being new** (owner, 28 November 2026; decision
   "One header row in every office editor", P117). The "Editing" mode button of text documents is hidden, and
   Track changes stays on the Collaboration tab.

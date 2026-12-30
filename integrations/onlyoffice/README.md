@@ -83,7 +83,8 @@ Editor (this module, `editor-wopi.ejs`):
   A view the page made and could not name in two tries is deleted again, by the object itself (`throwAway`, `emptyBin`), never one a person made.
 - **No drawing before the file is open** (30 Dec 2026, owner; `makeOpenSign`): every redraw our page wants goes through `cloudSign(w).redraw()`, which waits for
   ONLYOFFICE's `asc_onDocumentContentReady` and then asks for one. A spreadsheet can also be opened again in the same tab (a newer file after a lost
-  connection: `asc_onCloseFile`, then the ready sign again); in between a change of size, zoom or colours waits. New code here never dispatches `resize`
+  connection: `asc_onCloseFile`, then the ready sign again); in between a change of size, zoom or colours waits: the
+  styles are gone then, and by the code the editor could stop there; not reproduced. New code here never dispatches `resize`
   itself. `page_trial.py` tries it in the real editor (`.github/workflows/editor-page-trial.yml`).
 - **Licence notice:** the About panel keeps ONLYOFFICE's notices and adds that
   this is a modified version based on ONLYOFFICE by Ascensio System SIA
