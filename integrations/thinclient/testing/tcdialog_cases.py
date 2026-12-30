@@ -1025,6 +1025,53 @@ class Run:
         self.pc('presence', '{}')
         self.note(json.dumps(self.pc('unlockstub', 'desk', timeout=240)))
 
+    def case_lock_stall(self):
+        """lock-2-stall: locked (the idle lock, the last click on the second screen), then the stand-in profile service
+        hangs (30 s before each answer: the lock's round waits in its call), and the second screen is taken away and
+        given back with sway's "output NAME disable" / "enable" (the stand-in for a cable). Within 2 s it must show the
+        lock's own workspace again, although the round still waits; then the service answers again and the unlock."""
+        sc = self.screens()
+        outs = sorted([o for o in sc['outputs'] if o['active']], key=lambda o: (o['rect']['x'], o['rect']['y']))
+        self.need(len(outs) >= 2, 'not two screens')
+        self.desk_home()
+        desk_on = [o for o in outs if o['shows'] == 'desk']
+        self.need(desk_on, 'the Desk not shown')
+        other = [o for o in outs if o['name'] != desk_on[0]['name']][0]
+        sc = self.lock_idle_after_click(outs, other)
+        self.note('locked: ' + self.where(sc))
+        self.sh('echo 30 > /run/tc-test/ctl-stall')
+        time.sleep(4)                           # the lock's round is now inside a call that waits
+        calls = self.sh('tail -n 3 /run/tc-test/ctl.log 2>/dev/null').strip().splitlines()
+        self.note(f'the stand-in service hangs; its last calls: {calls}')
+        name = other['name']
+        self.sh(f'SWAYSOCK=/run/thinclient-sway/ipc.sock swaymsg output {name} disable')
+        time.sleep(1)
+        self.sh(f'SWAYSOCK=/run/thinclient-sway/ipc.sock swaymsg output {name} enable')
+        at = time.time()
+        shown = []
+        while time.time() - at < 2:
+            sc = self.screens()
+            shown = [(x['name'], x['shows']) for x in sc['outputs'] if x['active']]
+            if name in [n for n, _w in shown] and all(str(w).startswith('thinclient-lock') for _n, w in shown):
+                break
+            time.sleep(0.1)
+        took = round(time.time() - at, 2)
+        self.note(f'{name} given back while the round waits: after {took} s ' + self.where(sc))
+        self.need(name in [n for n, _w in shown], f'sway did not give {name} back ({shown})')
+        self.check(all(str(w).startswith('thinclient-lock') for _n, w in shown),
+                   f'{name} not covered within 2 s while the round waits: {shown}')
+        for x in (x for x in sc['outputs'] if x['active']):
+            self.note(f"{x['name']}: " + str(self.p.shot(f"case-lock-2-stall-{x['name']}", head_of(x['name']))))
+        waited = self.sh('journalctl -b -u thinclient-lock --no-pager -o cat | tail -n 4 || true')
+        self.note('the lock: ' + json.dumps(waited[-300:]))
+        self.sh('rm -f /run/tc-test/ctl-stall')
+        time.sleep(35)                          # the waiting call ends, the round goes on
+        sc = self.screens()
+        self.check([w for w in sc['windows'] if w['app_id'] == 'thinclient-lock' and w['visible']],
+                   f'the lock window is gone after the service answered again ({self.where(sc)})')
+        self.pc('presence', '{}')
+        self.note(json.dumps(self.pc('unlockstub', 'desk', timeout=240)))
+
     def bar_mode(self):
         got = self.sh("SWAYSOCK=/run/thinclient-sway/ipc.sock swaymsg -t get_bar_config personal -r | "
                       "python3 -c 'import json,sys; print(json.load(sys.stdin).get(\"mode\"))'").strip()
@@ -1322,18 +1369,19 @@ CASES = {'top-row': lambda r: r.case_top_row(), 'scales-1.25': lambda r: r.case_
          '10': lambda r: r.case_sizes(), '12': lambda r: r.case_ordinary(),
          'lock-2': lambda r: r.case_lock_two('idle'), 'lock-2-personal': lambda r: r.case_lock_two('personal'),
          'lock-2-end': lambda r: r.case_lock_two('end'), 'lock-2-plug': lambda r: r.case_lock_plug(),
-         'lock-2-flash': lambda r: r.case_lock_flash(), 'lock-2-bar': lambda r: r.case_lock_bar()}
+         'lock-2-flash': lambda r: r.case_lock_flash(), 'lock-2-bar': lambda r: r.case_lock_bar(),
+         'lock-2-stall': lambda r: r.case_lock_stall()}
 DOCS = {'top-row': Run.case_top_row, 'scales-1.25': Run.case_scales, 'scales-1.5': Run.case_scales,
         'small': Run.case_small, 'zoomed': Run.case_zoomed, 'both': Run.case_both, '1': Run.case_open_file,
         '2-save': Run.case_save, '2-print': Run.case_print, '3': Run.case_clicks_behind, '5': Run.case_reopen,
         '7': Run.case_two_sites, '8': Run.case_lock, '9': Run.case_restart, '10': Run.case_sizes, '12': Run.case_ordinary,
         'lock-2': Run.case_lock_two, 'lock-2-personal': Run.case_lock_two, 'lock-2-end': Run.case_lock_two,
         'lock-2-plug': Run.case_lock_plug, 'lock-2-flash': Run.case_lock_flash,
-        'lock-2-bar': Run.case_lock_bar}
+        'lock-2-bar': Run.case_lock_bar, 'lock-2-stall': Run.case_lock_stall}
 NAMES = {'8': '8 (stand-in unlock; real unlock untried)',
          'zoomed': 'zoomed (the Desk at 125 % zoom, its report without a show)'}
 ORDER = ['top-row', 'scales-1.25', 'scales-1.5', 'small', 'zoomed', 'both', '1', '2-save', '2-print', '3', '5', '7',
-         '8', '9', '10', '12', 'lock-2', 'lock-2-personal', 'lock-2-plug', 'lock-2-flash', 'lock-2-bar', 'lock-2-end']     # lock-2*: a PC up with heads=2
+         '8', '9', '10', '12', 'lock-2', 'lock-2-personal', 'lock-2-plug', 'lock-2-flash', 'lock-2-bar', 'lock-2-stall', 'lock-2-end']     # lock-2*: a PC up with heads=2
 NOT_HERE = {'4': 'Save as over an existing file: not written yet', '6': '"Leave site?" and permissions: not written yet',
             '11': 'a support view needs the support service: not written yet', '13': 'several desks: not written yet'}
 

@@ -531,6 +531,8 @@ CTL_LOG = '/run/tc-test/ctl.log'
 CTL_CURRENT = '/run/tc-test/ctl-current.json'   # who the stand-in says is signed in (the lock reads it): null or {user}
 LOCK_DROPIN = '/run/systemd/system/thinclient-lock.service.d/tc-test.conf'
 CTL_PRESENCE = '/run/tc-test/ctl-presence.json'  # the stand-in's answer to the lock's "presence" (signed in, idle seconds)
+CTL_STALL = '/run/tc-test/ctl-stall'   # while it exists: the stand-in waits its seconds before each answer (a network
+# that hangs, 30 December 2026); one connection at a time, so every call of the lock waits
 
 
 def ctl():
@@ -554,6 +556,12 @@ def ctl():
                 continue
             with open(CTL_LOG, 'a') as f:
                 f.write(f'{time.monotonic():.3f} {verb}\n')
+            try:
+                stall = float(open(CTL_STALL).read().strip() or 0)
+            except (OSError, ValueError):
+                stall = 0
+            if stall > 0:
+                time.sleep(min(stall, 120))
             if verb == 'personal-end':
                 with open(CTL_STATE, 'w') as f:
                     f.write('null')
