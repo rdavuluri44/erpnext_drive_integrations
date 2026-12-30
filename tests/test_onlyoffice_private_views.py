@@ -109,8 +109,9 @@ function lockingEditor(createLock, renameLock) {
   var applied = [];
   return { api: api, views: views, applied: applied };
 }
-function start(factory, createLock, renameLock) {
-  var ed = lockingEditor(createLock, renameLock), k = factory(ed.api, 'Private - Test User', window);
+function start(factory, createLock, renameLock, doc) {
+  var ed = lockingEditor(createLock, renameLock);
+  var k = factory(ed.api, 'Private - Test User', window, null, '', doc && makeFilterNotice(doc, window));
   ed.api.asc_registerCallback('asc_onActiveSheetChanged', k.schedule); k.run(); ed.keeper = k;
   ed.api.asc_applyAutoFilter({});   /* the person's first filter on the sheet */
   return ed;
@@ -120,30 +121,25 @@ var names = function (ed) { return ed.views.map(function (v) { return v.visible 
 var out = {};
 var c1 = start(makePrivateViewKeeper, 6000, 0), c0 = start(makeOnce, 6000, 0);       /* creation refused at first */
 var r1 = start(makePrivateViewKeeper, 0, 9000), r0 = start(makeOnce, 0, 9000);       /* rename refused at first */
-/* while the rename is refused the person is in their own (still unnamed) view: no notice */
-var frame = document.createElement('iframe'); document.body.appendChild(frame);
-var rn = makeViewNotice(r1.api, r1.keeper, frame.contentDocument); setInterval(rn.check, 1500);
-/* the notice, in the real page: person works in their own view, then picks Default */
-var nv = start(makePrivateViewKeeper, 0, 0), notice = makeViewNotice(nv.api, nv.keeper, document);
-setInterval(notice.check, 1500);
-var bar = function () { var b = document.getElementById('cloud-view-notice'); return b && b.style.display !== 'none' ? b.firstChild.textContent : ''; };
-setTimeout(function () { out.own_view_bar = bar(); nv.views.forEach(function (v) { v.active = false; }); }, 4000);
-setTimeout(function () { out.default_bar = bar(); document.querySelector('#cloud-view-notice button').click(); }, 11000);
-setTimeout(function () { out.after_back = names(nv); out.after_back_bar = bar(); }, 13000);
-setTimeout(function () { out.r1_early = names(r1); var b = frame.contentDocument.getElementById('cloud-view-notice');
-  out.r1_early_bar = b && b.style.display !== 'none' ? b.firstChild.textContent : ''; }, 8000);
-/* creation refused for longer than the retries: the filter is never applied, and the notice says so */
-var never = start(makePrivateViewKeeper, 1e9, 0), nn = makeViewNotice(never.api, never.keeper, document.createElement('iframe') && (function () {
-  var f = document.createElement('iframe'); document.body.appendChild(f); return f.contentDocument; })());
-setInterval(nn.check, 1500);
+/* the person picks Default by hand after their filter: nothing on the screen says anything about views */
+var nv = start(makePrivateViewKeeper, 0, 0, document);
+var bar = function (d) { var b = d.getElementById('cloud-view-notice'); return b && b.style.display !== 'none' ? b.textContent : ''; };
+setTimeout(function () { nv.views.forEach(function (v) { v.active = false; }); }, 4000);
+setTimeout(function () { out.default_bar = bar(document); }, 11000);
+setTimeout(function () { out.r1_early = names(r1); }, 8000);
+/* creation refused for longer than a filter waits: it is never applied, one line says so and goes by itself */
+var frames = [0, 1].map(function () { var f = document.createElement('iframe'); document.body.appendChild(f); return f.contentDocument; });
+var never = start(makePrivateViewKeeper, 1e9, 0, frames[0]), again = start(makePrivateViewKeeper, 25000, 0, frames[1]);
+setTimeout(function () { out.never_bar = bar(frames[0]); out.never_buttons = frames[0].querySelectorAll('button').length; }, 22000);
+setTimeout(function () { out.never_gone = bar(frames[0]); }, 28500);
+/* the next filter takes the line away at once, and it works */
+setTimeout(function () { out.again_before = bar(frames[1]); again.api.asc_applyAutoFilter({}); out.again_after = bar(frames[1]); }, 23000);
 setTimeout(function () {
   out.create_new = names(c1); out.create_old = names(c0); out.rename_new = names(r1); out.rename_old = names(r0);
   out.create_applied = where(c1); out.rename_applied = where(r1);
 }, 30000);
 setTimeout(function () {
-  out.never_views = names(never); out.never_applied = where(never);
-  var b = never.keeper && document.querySelectorAll('iframe')[1].contentDocument.getElementById('cloud-view-notice');
-  out.never_bar = b && b.style.display !== 'none' ? b.firstChild.textContent : '';
+  out.never_views = names(never); out.never_applied = where(never); out.again_applied = where(again);
   document.title = JSON.stringify(out);
 }, 50000);
 </script>"""
@@ -152,7 +148,7 @@ setTimeout(function () {
 @unittest.skipUnless(CHROME, "Chrome is not installed")
 class RefusedViewChangeTests(unittest.TestCase):
     """When ONLYOFFICE refuses a create or rename (another person in View manager), the keeper tries again
-    instead of leaving the person in the shared Default view; a notice shows when they are not in their own view."""
+    instead of leaving the person in the shared Default view; one line tells a filter that could not be applied, nothing else."""
 
     @classmethod
     def setUpClass(cls):
@@ -172,16 +168,18 @@ class RefusedViewChangeTests(unittest.TestCase):
         self.assertEqual(self.result["rename_old"], ["Temporary View 1*"], "old keeper left an unnamed view")
         self.assertEqual(self.result["rename_new"], ["Private - Test User*"])
 
-    def test_no_notice_in_ones_own_view_even_before_it_is_renamed(self):
+    def test_nothing_on_the_screen_says_in_which_view_a_person_is(self):
+        # Owner, 30 December 2026, replacing the notice of 23 November 2026 with its button "Back to my view".
         self.assertEqual(self.result["r1_early"], ["Temporary View 1*"])
-        self.assertEqual(self.result["r1_early_bar"], "")
-        self.assertEqual(self.result["own_view_bar"], "")
+        self.assertEqual(self.result["default_bar"], "")
+        for gone in ("Back to my view", "shared Default view", "person\u2019s view", "makeViewNotice", "keeper.back"):
+            self.assertNotIn(gone, EJS)
 
-    def test_notice_in_the_shared_view_and_its_button_returns_to_ones_own(self):
-        self.assertEqual(self.result["default_bar"],
-                         "You are in the shared Default view: filters you change here change it for everyone.")
-        self.assertEqual(self.result["after_back"], ["Private - Test User*"])
-        self.assertEqual(self.result["after_back_bar"], "")
+    def test_the_one_line_has_no_button_and_goes_by_itself_or_at_the_next_filter(self):
+        line = "Your filter did not work just now. Try again."
+        self.assertEqual((self.result["never_bar"], self.result["never_buttons"], self.result["never_gone"]), (line, 0, ""))
+        self.assertEqual((self.result["again_before"], self.result["again_after"]), (line, ""))
+        self.assertEqual(self.result["again_applied"], ["Private - Test User"])
 
     def test_a_new_view_is_recognised_by_being_new_not_by_its_name(self):
         # 28 November 2026: the editor named new views "ViewN"; the keeper only knew "Temporary View N",
@@ -200,12 +198,9 @@ class RefusedViewChangeTests(unittest.TestCase):
     def test_a_filter_is_never_applied_outside_ones_own_view_and_the_notice_says_so(self):
         self.assertEqual(self.result["never_views"], [])
         self.assertEqual(self.result["never_applied"], [])
-        self.assertEqual(self.result["never_bar"], "Your filter did not work just now. Try again.")
 
-    def test_the_page_starts_the_notice(self):
-        self.assertIn("var notice = makeViewNotice(api, keeper, doc);", EJS)
-        self.assertIn("w.setInterval(notice.check, 1500);", EJS)
-        self.assertNotIn("innerHTML", re.search(r"var makeViewNotice = (.*?)return \{ check: check \};", EJS, re.S).group(1))
+    def test_the_line_is_plain_text(self):
+        self.assertNotIn("innerHTML", re.search(r"var makeFilterNotice = (.*?)PRIVATE-VIEWS-END", EJS, re.S).group(1))
 
 
 # Sorting is shared (owner, 22 December 2026): ONLYOFFICE's sort rewrites the cells in every view. The first sort
@@ -234,15 +229,14 @@ function page() {
   var f = document.createElement('iframe'); document.body.appendChild(f);
   var d = f.contentDocument; d.body.innerHTML = '<textarea id="sheet"></textarea>';
   d.addEventListener('keydown', function () { ed.api.keys++; });   /* the editor's own key listener */
-  var ed = editor(), k = makePrivateViewKeeper(ed.api, 'Private - Asha', window, makeSortQuestion(d));
-  var n = makeViewNotice(ed.api, k, d); k.run(); setInterval(n.check, 1500);
+  var ed = editor(), k = makePrivateViewKeeper(ed.api, 'Private - Asha', window, makeSortQuestion(d), '', makeFilterNotice(d, window)); k.run();
   var q = function () { return d.getElementById('cloud-sort-question'); };
   ed.question = function () { var b = q(); return b ? b.querySelector('p').textContent : ''; };
   ed.buttons = function () { var b = q(); return b ? [].map.call(b.querySelectorAll('button'), function (x) { return x.textContent; }) : []; };
   ed.focused = function () { return d.activeElement ? d.activeElement.textContent || d.activeElement.id : ''; };
   ed.press = function (label) { [].filter.call(q().querySelectorAll('button'), function (x) { return x.textContent === label; })[0].click(); };
   ed.key = function (key) { var t = d.activeElement || q(); t.dispatchEvent(new KeyboardEvent('keydown', { key: key, bubbles: true })); };
-  ed.bar = function () { var b = d.getElementById('cloud-view-notice'); return b && b.style.display !== 'none' ? b.firstChild.textContent : ''; };
+  ed.bar = function () { var b = d.getElementById('cloud-view-notice'); return b && b.style.display !== 'none' ? b.textContent : ''; };
   ed.role = function () { var b = q(); return b ? b.firstChild.getAttribute('role') + '/' + b.firstChild.getAttribute('aria-modal') : ''; };
   return ed;
 }
@@ -337,14 +331,11 @@ class SortQuestionTests(unittest.TestCase):
 
     def test_the_page_asks_and_no_text_promises_private_sorting(self):
         block = re.search(BLOCK_RE, EJS, re.S).group(1)
-        self.assertIn("var keeper = makePrivateViewKeeper(api, name, w, makeSortQuestion(doc), file);", EJS)
+        self.assertIn("var keeper = makePrivateViewKeeper(api, name, w, makeSortQuestion(doc), file, makeFilterNotice(doc, w));", EJS)
         self.assertIn("var SORT_CALLS = ['asc_sortColFilter', 'asc_sortCells', 'asc_setSortProps'];", block)
         self.assertNotIn("innerHTML", re.search(r"var makeSortQuestion = (.*?)var makePrivateViewKeeper", block, re.S).group(1))
         self.assertNotIn("filters and sorting you change", EJS)
         self.assertNotIn("filters and sorting do not change", EJS)
-        self.assertIn("""show(active ? 'You are in "' + active.asc_getName() + '", another person’s view: filters you change """
-                      """here change it for them.'""", EJS)
-        self.assertIn("""'You are in the shared Default view: filters you change here change it for everyone.'""", EJS)
         guide = " ".join((ROOT / "docs/guides/office-editor.md").read_text(encoding="utf-8").split())
         self.assertIn("each person works in their own sheet view, so their filters don't change what others see. "
                       "Sorting changes the row order for everyone. Before a person's first sort in a file, the editor "
@@ -366,7 +357,7 @@ function page(o) {
     v.asc_setName = function (x) { if (o.fails === 'rename') throw new Error('rename'); setTimeout(function () { v.visible = x; }, 300); }; return v; };
   if (o.own) views.push(mk('Private - Asha', o.own === 'active'));
   var fail = function (what) { out.applied++; if (o.fails === what) throw new TypeError(what + ' broke'); };
-  var on = {}, said = null, store = o.store || {};
+  var on = {}, heardBy = [], said = function () { var a = arguments; heardBy.forEach(function (f) { f.apply(null, a); }); }, store = o.store || {};
   var api = {
     asc_getNamedSheetViews: function () { if (o.fails === 'read' && ++reads > 3) throw new Error('read'); return views.slice(); },
     asc_isProtectedSheet: function () { return false; },
@@ -374,11 +365,11 @@ function page(o) {
       views.forEach(function (v) { v.active = false; }); views.push(mk('View1', true)); },
     asc_setActiveNamedSheetView: function (name) { if (o.fails === 'switch') throw new Error('switch');
       views.forEach(function (v) { v.active = v.visible === name; }); },
-    asc_registerCallback: function (name, f) { if (name === 'asc_onError') said = f; },
+    asc_registerCallback: function (name, f) { if (name === 'asc_onError') heardBy.push(f); },
     asc_applyAutoFilter: function () { fail('filter'); },
     asc_sortColFilter: function () { fail('sort'); },
     asc_coAuthoringDisconnect: function () { out.calls.push('read only'); },
-    sendEvent: function (name, id, level) { out.calls.push(name + ' ' + id + ' ' + level); if (said) said(id, level); }
+    sendEvent: function (name, id, level) { out.calls.push(name + ' ' + id + ' ' + level); said(id, level); }
   };
   var w = { console: { error: function () {} }, setTimeout: setTimeout.bind(window), clearTimeout: clearTimeout.bind(window),
             setInterval: setInterval.bind(window), clearInterval: clearInterval.bind(window),
@@ -389,15 +380,15 @@ function page(o) {
             sessionStorage: { getItem: function (k) { return store[k] || null; }, setItem: function (k, v) { store[k] = v; }, removeItem: function (k) { delete store[k]; } } };
   out.store = store;
   var f = document.createElement('iframe'); document.body.appendChild(f);
-  var k = makePrivateViewKeeper(api, 'Private - Asha', w, o.ask ? function (go) { setTimeout(go, 100); } : null, 'https://drive.example.com/wopi/files/one');
+  var k = makePrivateViewKeeper(api, 'Private - Asha', w, o.ask ? function (go) { setTimeout(go, 100); } : null, 'https://drive.example.com/wopi/files/one', makeFilterNotice(f.contentDocument, window));
   (o.heard || []).forEach(function (h) { setTimeout(function () { h(on, api, said, out); }, 3000); });
   if (o.quiet) { k.run(); setTimeout(function () { out.last = views.filter(function (v) { return v.active; }).length; }, 9000); return out; }
   if (!o.late) k.run();
   if (o.leave) views.forEach(function (v) { v.active = false; });
-  var n = makeViewNotice(api, k, f.contentDocument); setInterval(n.check, 1500);
   try { api[o.ask ? 'asc_sortColFilter' : 'asc_applyAutoFilter']({}); } catch (e) { out.thrown = String(e); }
-  var bar = function () { var b = f.contentDocument.getElementById('cloud-view-notice'); return b && b.style.display !== 'none' ? b.firstChild.textContent : ''; };
-  setTimeout(function () { out.first = out.applied; out.early = bar(); k.back(); try { api.asc_applyAutoFilter({}); } catch (e) { out.thrown = String(e); } }, 12000);
+  var bar = function () { var b = f.contentDocument.getElementById('cloud-view-notice'); return b && b.style.display !== 'none' ? b.textContent : ''; };
+  setTimeout(function () { out.early = bar(); }, 2500);
+  setTimeout(function () { out.first = out.applied; try { api.asc_applyAutoFilter({}); } catch (e) { out.thrown = String(e); } }, 12000);
   setTimeout(function () { out.bar = bar(); out.last = out.applied; }, 18000);
   return out;
 }
@@ -503,10 +494,152 @@ class ErrorsEndTheEditing(unittest.TestCase):
 
     def test_every_changing_call_of_the_block_goes_through_act(self):
         block = re.search(BLOCK_RE, EJS, re.S).group(1)
-        keeper = re.sub(r"/\*.*?\*/", "", block[block.index("var makePrivateViewKeeper"):block.index("var makeViewNotice")], flags=re.S)
+        keeper = re.sub(r"/\*.*?\*/", "", block[block.index("var makePrivateViewKeeper"):block.index("var makeFilterNotice")], flags=re.S)
         for call in ("asc_setActiveNamedSheetView(", "asc_addNamedSheetView(", ".asc_setName(", "original.apply("):
             for line in [x for x in keeper.splitlines() if call in x]:
-                self.assertRegex(line, r"act\(function \(\) \{|try \{ api.asc_setActiveNamedSheetView\(name\); \} catch \(e\) \{ switchFailed\(key, true\); throw e; \}", line.strip())
+                self.assertRegex(line, r"act\(function \(\) \{|try \{ api.asc_setActiveNamedSheetView\(name\); \} catch \(e\) \{ switchFailed\(true\); throw e; \}", line.strip())
+
+
+# Sheets by their own id, somebody else's view, and a file opened again in the same tab (owner, 30 December 2026).
+SHEETS = """<script>
+%s
+function book() {
+  var n = 0, on = {}, sheets = ['a', 'b', 'c'].map(function (id) { return { id: id, views: [] }; }), at = 0;
+  var fire = function (name) { (on[name] || []).forEach(function (f) { f(); }); };
+  var mk = function (name, active, filters) { var v = { name: name, active: active, filters: filters || [] };
+    v.asc_getName = function () { return v.name; }; v.asc_getIsActive = function () { return v.active; };
+    v.asc_setName = function (x) { setTimeout(function () { v.name = x; }, 300); }; return v; };
+  var ed = { applied: [], active: function () { return sheets[at].views.filter(function (v) { return v.active; })[0]; }, mk: mk,
+    sheets: function () { return sheets; }, go: function (id) { at = sheets.map(function (s) { return s.id; }).indexOf(id); fire('asc_onActiveSheetChanged'); },
+    put: function (id, place) { sheets.splice(place, 0, { id: id, views: [] }); at = place; fire('asc_onActiveSheetChanged'); },
+    reopen: function () { fire('asc_onCloseFile'); var old = sheets; sheets = null;
+      setTimeout(function () { sheets = old.map(function (s) { return { id: 'new-' + s.id, views: [] }; }); at = 0; fire('asc_onDocumentContentReady'); }, 2000); } };
+  ed.api = {
+    asc_getActiveWorksheetId: function () { return sheets[at].id; }, asc_getActiveWorksheetIndex: function () { return at; },
+    asc_getNamedSheetViews: function () { return sheets[at].views.slice(); }, asc_isProtectedSheet: function () { return false; },
+    asc_addNamedSheetView: function () { var from = ed.active(); sheets[at].views.forEach(function (v) { v.active = false; });
+      sheets[at].views.push(mk('View' + (++n), true, from ? from.filters.slice() : [])); },     /* as theirs: a copy of the active view */
+    asc_setActiveNamedSheetView: function (name) { sheets[at].views.forEach(function (v) { v.active = v.name === name; }); },
+    asc_registerCallback: function (e, f) { (on[e] = on[e] || []).push(f); },
+    asc_applyAutoFilter: function (what) { var v = ed.active(); ed.applied.push((v ? v.name : 'Default') + ':' + what); if (v) v.filters.push(what); }
+  };
+  ed.keeper = makePrivateViewKeeper(ed.api, 'Private - Asha', window, null, '', makeFilterNotice(document, window));
+  ed.api.asc_registerCallback('asc_onActiveSheetChanged', ed.keeper.schedule); ed.keeper.run();
+  ed.names = function () { var o = {}; sheets.forEach(function (s) { o[s.id] = s.views.map(function (v) { return v.name + (v.active ? '*' : '') + ':' + v.filters.join('+'); }); }); return o; };
+  return ed;
+}
+var out = {}, moved = book(), theirs = book(), full = book(), again = book(), left = book();
+moved.api.asc_applyAutoFilter('one');
+setTimeout(function () { moved.put('x', 0); }, 2000);                    /* every sheet has another place now */
+['a', 'b', 'c', 'x', 'b'].forEach(function (id, i) { setTimeout(function () { moved.go(id); }, 4000 + i * 1500); });
+theirs.sheets()[0].views.push(theirs.mk('Private - Ravi', true, ['his']));
+theirs.api.asc_applyAutoFilter('mine');
+for (var i = 0; i < MAX_VIEWS; i++) full.sheets()[0].views.push(full.mk('Private - Person ' + i, i === 0, ['his']));
+full.api.asc_applyAutoFilter('mine');
+/* the filter waited, the person went to another sheet: it is dropped, and no view is made when they come back */
+left.api.asc_addNamedSheetView = function () {}; left.api.asc_applyAutoFilter('one'); setTimeout(function () { left.go('b'); }, 500);
+again.api.asc_applyAutoFilter('one');
+setTimeout(function () { again.reopen(); out.closed = again.applied.slice(); again.api.asc_applyAutoFilter('lost'); 
+  out.line = document.getElementById('cloud-view-notice').textContent; }, 3000);
+setTimeout(function () { out.opened_again = again.names(); again.api.asc_applyAutoFilter('two'); }, 9000);
+setTimeout(function () { var made = 0; left.api.asc_addNamedSheetView = function () { made++; }; left.go('a'); setTimeout(function () { out.left = [made, left.applied]; }, 3000); }, 11000);
+setTimeout(function () { out.moved = moved.names(); out.theirs = theirs.names().a; out.theirs_applied = theirs.applied; out.full = full.names().a[0];
+  out.full_count = full.names().a.length; out.full_applied = full.applied; out.again = again.names(); out.again_applied = again.applied;
+  document.title = JSON.stringify(out); }, 15000);
+</script>"""
+
+SIGN = """<script>
+%s
+function editor(o) {
+  var on = {}, drawn = [], heard = [], w = document.createElement('iframe'); document.body.appendChild(w); w = w.contentWindow;
+  var loaded = o.loaded, api = { asc_registerCallback: function (e, f) { on[e] = f; },
+    asc_Resize: function () { drawn.push(loaded ? 'resize' : 'TOO EARLY'); }, asc_setSkin: function (x) { drawn.push(loaded ? 'skin ' + x : 'TOO EARLY'); }, asc_setZoom: function (x) { drawn.push(loaded ? 'zoom ' + x : 'TOO EARLY'); } };
+  w.Asc = { editor: api };
+  var ed = { w: w, api: api, drawn: drawn, layouts: 0, on: on, load: function (yes) { loaded = yes; on[yes ? 'asc_onDocumentContentReady' : 'asc_onCloseFile'](); } };
+  ed.sign = makeOpenSign(w, function () { ed.layouts++; });
+  if (!o.unfollowed) ed.sign.follow();
+  w.addEventListener('resize', function () { api.asc_Resize(); });       /* as the editor's own listeners */
+  return ed;
+}
+var out = {}, soon = function (f, ms) { setTimeout(f, ms); };
+var first = editor({}), text = editor({ unfollowed: true });
+first.sign.redraw(); first.sign.redraw(); first.sign.whenOpen(function () { first.api.asc_setSkin('ours'); }); text.sign.redraw();
+soon(function () { out.before = first.drawn.slice(); out.text_before = text.drawn.length;
+  first.load(true); first.sign.redraw(); first.sign.redraw(); out.at_once = first.drawn.slice();
+  Promise.resolve().then(function () {}).then(function () {}).then(function () { out.before_the_paint = first.drawn.slice(); });
+  text.sign.ready(); }, 100);
+soon(function () { out.after = first.drawn.slice(); out.layouts = first.layouts; out.text_after = text.drawn.length;
+  first.drawn.length = 0; first.w.dispatchEvent(new Event('resize')); first.api.asc_setZoom(1); out.open = first.drawn.slice();
+  first.drawn.length = 0; first.load(false); first.sign.redraw(); first.w.dispatchEvent(new Event('resize')); first.api.asc_Resize();
+  first.api.asc_setZoom(2); first.api.asc_setSkin('theirs'); first.sign.whenOpen(function () { first.api.asc_setSkin('ours'); }); }, 300);
+soon(function () { out.reading = first.drawn.slice(); first.load(true); }, 500);
+soon(function () { out.read = first.drawn.slice(); document.title = JSON.stringify(out); }, 700);
+</script>"""
+
+
+def in_chrome(html):
+    with tempfile.TemporaryDirectory() as tmp:
+        page = Path(tmp) / "page.html"
+        page.write_text("<!doctype html><title>x</title><body></body>" + html, encoding="utf-8")
+        out = subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--virtual-time-budget=30000",
+                              "--dump-dom", page.as_uri()], capture_output=True, text=True, timeout=120).stdout
+    return json.loads(re.search(r"<title>(\{.*?\})</title>", out, re.S).group(1).replace("&quot;", '"').replace("&gt;", ">"))
+
+
+@unittest.skipUnless(CHROME, "Chrome is not installed")
+class SheetsByTheirOwnId(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.result = in_chrome(SHEETS % re.search(BLOCK_RE, EJS, re.S).group(1))
+
+    def test_a_sheet_put_in_makes_no_view_on_sheets_nobody_filtered(self):
+        self.assertEqual(self.result["moved"], {"x": [], "a": ["Private - Asha*:one"], "b": [], "c": []})
+
+    def test_a_filter_in_somebody_elses_view_goes_into_a_fresh_own_one(self):
+        self.assertEqual(self.result["theirs"], ["Private - Ravi:his", "Private - Asha*:mine"])
+        self.assertEqual(self.result["theirs_applied"], ["Private - Asha:mine"])
+
+    def test_at_the_cap_it_goes_into_the_normal_view_not_into_theirs(self):
+        self.assertEqual((self.result["full_applied"], self.result["full"], self.result["full_count"]), (["Default:mine"], "Private - Person 0:his", 20))
+
+    def test_a_filter_dropped_with_its_sheet_leaves_no_view_behind(self):
+        self.assertEqual(self.result["left"], [0, []])
+
+    def test_a_file_opened_again_in_the_tab_starts_clean(self):
+        self.assertEqual(self.result["closed"], ["Private - Asha:one"])
+        self.assertEqual(self.result["line"], "Your filter did not work just now. Try again.")
+        self.assertEqual(self.result["opened_again"], {"new-a": [], "new-b": [], "new-c": []})
+        self.assertEqual(self.result["again"]["new-a"], ["Private - Asha*:two"])
+        self.assertEqual(self.result["again_applied"], ["Private - Asha:one", "Private - Asha:two"])
+
+
+@unittest.skipUnless(CHROME, "Chrome is not installed")
+class NoDrawingBeforeTheDocumentIsOpen(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.result = in_chrome(SIGN % re.search(r"/\* OPEN-SIGN-BEGIN \*/(.*?)/\* OPEN-SIGN-END \*/", EJS, re.S).group(1))
+
+    def test_it_waits_for_the_document_and_draws_once_before_the_paint(self):
+        self.assertEqual((self.result["before"], self.result["at_once"]), ([], []))
+        self.assertEqual(self.result["before_the_paint"], ["skin ours", "resize"])
+        self.assertEqual(self.result["after"], ["skin ours", "resize"])
+        self.assertEqual(self.result["layouts"], 1)
+
+    def test_texts_and_slides_wait_for_their_ready_event(self):
+        self.assertEqual((self.result["text_before"], self.result["text_after"]), (0, 1))
+
+    def test_an_open_document_is_left_alone(self):
+        self.assertEqual(self.result["open"], ["resize", "zoom 1"])
+
+    def test_a_file_opened_again_is_not_drawn_while_it_is_read(self):
+        self.assertEqual(self.result["reading"], [])
+        self.assertEqual(self.result["read"], ["zoom 2", "skin theirs", "skin ours", "resize"])
+
+    def test_the_page_has_one_place_that_redraws(self):
+        self.assertEqual(EJS.count("dispatchEvent(new w.Event('resize'))"), 1)
+        block = EJS[EJS.index("OPEN-SIGN-BEGIN"):EJS.index("OPEN-SIGN-END")]
+        self.assertIn("dispatchEvent(new w.Event('resize'))", block)
+        self.assertEqual(EJS.count("cloudSign(w).redraw();"), 4)
 
 
 @unittest.skipUnless(CHROME, "Chrome is not installed")
@@ -543,7 +676,7 @@ class PrivateSheetViewTests(unittest.TestCase):
         self.assertEqual(result["below"], ["Private - Asha"], "below the cap the person still gets one")
 
     def test_the_block_is_what_the_editor_page_uses(self):
-        self.assertIn("var keeper = makePrivateViewKeeper(api, name, w, makeSortQuestion(doc), file);", EJS)
+        self.assertIn("var keeper = makePrivateViewKeeper(api, name, w, makeSortQuestion(doc), file, makeFilterNotice(doc, w));", EJS)
         self.assertIn("registerCallback('asc_onActiveSheetChanged', keeper.schedule)", EJS)
 
 
