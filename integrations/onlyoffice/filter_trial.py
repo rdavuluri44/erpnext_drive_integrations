@@ -803,14 +803,14 @@ def uncorrect(path):
     print('OFFICE-15 to 17 taken out again')
 
 
-def main(which):
+def main(which, cases=None):
     from playwright.sync_api import sync_playwright
     OUT.mkdir(exist_ok=True)
     threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), Host).serve_forever, daemon=True).start()
     failed, before = [], in_log()
     with sync_playwright() as p:
         browser = p.chromium.launch()
-        for number, (name, (run, right)) in enumerate({**OURS, 'fault': FAULT}[which].items(), 1):
+        for number, (name, (run, right)) in enumerate((cases or {**OURS, 'fault': FAULT}[which]).items(), 1):
             for attempt in (1, 2):               # a page now and then fails to load on a slow runner; a wrong answer is not asked twice
                 try:
                     seen = run(browser, f'{which}-{number:02}')
@@ -824,7 +824,7 @@ def main(which):
             print(('ok    ' if good else 'WRONG ') + name + '\n      ' + json.dumps(seen), flush=True)
             if not good:
                 failed.append(name)
-    if which != 'fault' and in_log() != before:
+    if not which.endswith('fault') and in_log() != before:
         failed.append("the server's log has a changesError")
     print('RESULT', which, 'wrong: ' + '; '.join(failed) if failed else 'all right')
     return 1 if failed else 0

@@ -159,9 +159,15 @@ saves and recovers stuck files.
 - **One check for every sheet view** (owner, 30 December 2026; P61, register OFFICE-15). A view that lacks a table gets it; a column with nothing inside is left
   out; an entry for a table that is gone does nothing. Views made by hand too.
 - **A filter in one's own view works also after a table was renamed** (owner, 29 December 2026; P61, register OFFICE-15). A view that does not know
-  a table gets what it lacks at the first filter. A filter it held under the table's old name is not taken over: filter again. If an editor upgrade
+  a table gets what it lacks at the first filter. ~~A filter it held under the table's old name is not taken over: filter again.~~ (replaced 31 December 2026: "filter again" did not
+  work, the window offered only the words still shown; now the filter goes along, see "Renaming a table" below) If an editor upgrade
   changes ONLYOFFICE's code, the administrators get the alarm "the editor runs without our correction" within five minutes; until it is fixed the way out is: View, Sheet View, Default; the same menu, View
   manager, delete the own view "Private - ..."; filter again.
+- **Renaming a table keeps everybody's filters in it** (owner, 31 December 2026; P61, register OFFICE-21). The filter window offers every word again, to everybody in the file, and
+  "Clear" works; nobody has to filter again. With two people in the file Ctrl+Z does not take a renaming back
+  (ONLYOFFICE's own): rename the table back by hand.
+- **Sorting keeps a table's headings on top,** also in files other programs made (owner, 31 December 2026; P61, register OFFICE-20). A file sorted before that may have its headings
+  among the records and miss one: take it from an earlier version in Drive.
 - **An error ends the editing, it never passes unseen** (owner, 29 December 2026; P61). When a filter, a sort or the own view fails inside the editor,
   ONLYOFFICE's error window opens, the document can only be read, and the server's log has a `changesError` line. Open the file again to go on.
   An error in our own layout only gets a line in the log, "editing goes on". ONLYOFFICE itself may still end the editing at a harmless error (OFFICE-15).
@@ -222,13 +228,13 @@ saves and recovers stuck files.
 | Repair of unreadable sheet views | `sheetview_sanitize.py` |
 | Upgrade helper | `tools/refresh_editor_original.py` |
 | The opening and views, tried in the real editor | `integrations/onlyoffice/page_trial.py`, run by `.github/workflows/editor-page-trial.yml`; a file opened again (`tab`) and a lost line (`line`) only when started by hand |
-| Filters in sheet views, tried in the real editor | `integrations/onlyoffice/filter_trial.py`, run by `.github/workflows/editor-filter-trial.yml` |
+| Filters in sheet views, headings and renamed tables, tried in the real editor | `integrations/onlyoffice/filter_trial.py`, `table_trial.py`, run by `.github/workflows/editor-filter-trial.yml` |
 | Date-filter re-check | `tools/onlyoffice_filter_check.py`, record `integrations/onlyoffice/filter-view-check.json` |
 | Tests | `tests/test_onlyoffice_editor.py`, `test_onlyoffice_private_views.py`, `test_onlyoffice_sheetview_filter.py`, `test_editor_safety.py`, `test_drive_open_dialog.py`, `test_site_locale.py` |
 | Locale (ERP and editor region) | `erpnext_drive_integrations/portal/site_locale.py`, Desk Web Settings, patch `portal/patches/locale_defaults.py` |
-| Date-filter correction, India typed dates (dd-mmm-yy), row height of merged cells, the check of every sheet view, start clean, words of a filter, no redraw while loading | `integrations/onlyoffice/patch_sdkjs.py`, run before the editor starts |
+| Date-filter correction, India typed dates (dd-mmm-yy), row height of merged cells, the check of every sheet view, start clean, words of a filter, no redraw while loading, headings of a table, a renamed table | `integrations/onlyoffice/patch_sdkjs.py`, run before the editor starts |
 | The editor's own browser process | the header `Origin-Agent-Cluster: ?1` in `deployment/production/office-onlyoffice.traefik.yaml` and `tools/prepare_ingress.py`; `tests/test_editor_own_process.py`; trial with the real editor `integrations/onlyoffice/own-process-test/trial.py` |
-| Upstream register | OFFICE-1 to OFFICE-19 |
+| Upstream register | OFFICE-1 to OFFICE-21 |
 
 **Settings:**
 

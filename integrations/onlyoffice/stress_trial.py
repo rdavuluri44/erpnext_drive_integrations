@@ -724,27 +724,21 @@ def play(browser, spec):
             context.close()
 
 
-def headings_known(failure, spec):
-    """ONLYOFFICE's own fault, known and not yet corrected: only in a file that spells out that a table has headings."""
-    return 'spelled' in spec['views'] and (failure.kind.startswith('headings gone after') or failure.kind == 'the file opened again holds something else'
-        and 'sort' in json.dumps(spec['steps']) and bool(re.search(r"', '(No|Date|Place|Name|Amount|Note) [a-d]'\)", failure.more)))
-
-
 SAME_VIEW = 'the same view shows two people other rows'
 
 
 def view_known(failure, spec):
-    """ONLYOFFICE's own, for two people in one view: a row just put in is seen only by who put it in; a renamed table is lost to its views."""
+    """ONLYOFFICE's own, for two people in one view: a row just put in is seen only by who put it in."""
     if failure.kind != SAME_VIEW or not spec['steps']:
         return False
-    flat = [one for step in spec['steps'] for one in (step[1:] if step[0] == 'both' else [step])]
+    steps = [step[1:] if step[0] == 'both' else [step] for step in spec['steps'] if step[0] == 'both' or step[1] != 'resize']      # a window's size changes no rows
     lists = [set(json.loads(x)) for x in re.findall(r'\[[\d, ]*\]', failure.more)[-2:]]
-    last = flat[-1]
-    if len(lists) == 2 and last[1] == 'insrow':
-        rows = [int(n) for n in re.findall(r'\d+', last[3])]
-        if lists[0] ^ lists[1] <= set(range(rows[0], rows[-1] + 1)):
-            return True
-    return any(one[1] == 'rename' for one in flat)
+    for one in steps[-1] if steps and len(lists) == 2 else []:
+        if one[1] == 'insrow':
+            rows = [int(n) for n in re.findall(r'\d+', one[3])]
+            if lists[0] ^ lists[1] <= set(range(rows[0], rows[-1] + 1)):
+                return True
+    return False
 
 
 # ---- at random --------------------------------------------------------------------------------------------------------------
@@ -783,8 +777,6 @@ class Dice:
             return [who, kind, sheet_, head, [r.randrange(9) for _ in range(r.choice((1, 2)))]]
         if kind == 'date':
             return [who, kind, *self.heading(seen, ['Date']), r.choice(('month', 'day')), r.randrange(30)]
-        if kind == 'sort' and 'spelled' in self.views:                     # the known fault of the headings has its own case; here it would hide others
-            return self.one(seen, who)
         if kind == 'sort':
             return [who, kind, sheet_, head, r.choice(('Ascending', 'Descending'))]
         if kind == 'buttons' and r.random() < .6:                          # off, on, and a filter by somebody
@@ -880,10 +872,7 @@ def at_random(browser, seed, minutes):
         if not failure:
             continue
         if view_known(failure, {**spec, 'steps': steps}):
-            print('      known: two people in one view, after a new row or a renamed table: ' + failure.more[:300], flush=True)
-            continue
-        if headings_known(failure, spec):
-            print('      known: the headings sorted in with the rows, a file that spells them out', flush=True)
+            print('      known: two people in one view, after a new row: ' + failure.more[:300], flush=True)
             continue
         known = found.setdefault(failure.kind, {'times': 0, 'more': failure.more, 'spec': spec, 'again': None})
         known['times'] += 1
@@ -959,7 +948,6 @@ FIXED = {
 KNOWN = {
     'a sort taken back with the undo button, two people': 'undo did not take the step back',
     'a row put in while a colleague looks into the same view': SAME_VIEW,
-    'a table renamed, then a colleague opens the view': SAME_VIEW,
 }
 assert KNOWN.keys() <= FIXED.keys()
 SHAKEN = [{'views': ['whole', 'whole', 'whole'], 'steps': [], 'shake': True}] * 4
@@ -972,11 +960,9 @@ def fixed(browser):
         missed = room and [s[1] for s in spec['steps'] if s[0] != 'both' and s[1] not in ('undo', 'redo') and not room.done[s[1]]]
         if not failure and missed:                                         # a script that does nothing proves nothing
             failure = Failure('steps that found nothing to do', str(missed))
-        known = failure and (headings_known(failure, spec) or failure.kind == KNOWN.get(name))
+        known = failure and failure.kind == KNOWN.get(name)
         if name in KNOWN and not failure:
             failure = Failure('a known fault is gone', 'the editor now does this right: take the case off the known list')
-        elif 'spelled' in spec['views'] and not failure:
-            print('      note: the known fault of the headings did not show', flush=True)
         print(('ok    ' if not failure else 'KNOWN ' if known else 'WRONG ') + name + ('' if not failure else f'\n      step {made} of {len(spec["steps"])}: {failure.kind}\n      ' + failure.more.replace('\\n', '\n      ')[:1500]), flush=True)
         if room and room.refused:
             print('      the editor said', dict(room.refused))

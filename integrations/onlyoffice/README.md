@@ -333,6 +333,9 @@ it stops when a correction no longer fits. It needs Docker, so run it there:
 
     gh workflow run editor-filter-trial.yml --ref <branch>
 
+`table_trial.py` belongs to the same run: a table whose file spells out its heading row (register OFFICE-20) is read like one that leaves it out, so a sort keeps
+the headings on top; and a renamed table keeps the filters of every sheet view (register OFFICE-21). Its two `-fault` parts take both corrections out again and must show the faults.
+
 `stress_trial.py` lets two made-up people work at random in one workbook and prints the shortest list of steps to a fault (`editor-stress-trial.yml`; its head says how to start and replay it).
 
 ## India: typed dates read dd-mmm-yy (register OFFICE-11)

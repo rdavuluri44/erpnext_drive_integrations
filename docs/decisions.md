@@ -4,6 +4,20 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Sorting keeps a table's headings on top, and a renamed table keeps everybody's filters (owner, 31 December 2026, P61)
+
+- **Decided (owner, 31 December 2026):** "build the heading repair into the current build" and "build the rename repair together with the heading repair".
+- **Headings:** a table whose file spells out that it has one heading row is treated like one whose file leaves that out. **Why:** a sort put the heading row among the
+  records, and the record that came to stand in its place was lost at the next opening.
+- **Where it is put right:** where the file is read, once, and not at each place that asks. **Alternative:** change each comparison (many places, each one to find
+  again at every upgrade).
+- **Renamed tables:** the filters in every sheet view go along with the new name. **Replaces** "a filter it held under the table's old name is not taken over: filter
+  again" of 29 December 2026.
+- **Not repaired:** files the first fault has already been at, also one sorted and saved but not opened since. The record is in Drive's version from before the sort.
+- **On a site:** one restart for both, only with no file open, every tab loaded again. **Way back:** the script of before, in the same way.
+- **State:** built; tried in the real editor on GitHub with made-up files, not on the test site.
+- **Where:** `integrations/onlyoffice/patch_sdkjs.py`, `table_trial.py`; guide `docs/guides/office-editor.md`; register OFFICE-20 and OFFICE-21.
+
 ### One limit of 5 days for what comes later (owner, 30 December 2026)
 
 - **Decided (owner, 30 December 2026):** "go, one limit of 5 days for everything", and "go, keep the shorter limits". Built on the owner's word of 31 December 2026:
@@ -2451,7 +2465,6 @@ affected. The points are design, not the owner's words.
   `docs/sop/vendor-number-check.md`; `mobile-native`: `AndroidManifest.xml`, `app/build.gradle.kts`
   (`blockedByPlayProtect`), `ReceiverInbox.kt`, `ReceiverScreen.kt`, `ReceiversScreen.kt`, README; tests
   `ReceiverScreenTest`, `ReceiverInboxTest`, `AdminListsScreensTest`, `tests/test_mobile_native.py`. AI-assisted by Claude Code.
-
 
 ### Outside Chat Settings: a number that was never stored is its default (24 December 2026)
 
