@@ -1835,5 +1835,996 @@
     ]
    }
   ]
+ },
+ "no-delete": {
+  "play": [
+   {
+    "views": [
+     "sort",
+     "no view",
+     "none"
+    ],
+    "shake": false,
+    "steps": [
+     [
+      "A",
+      "tablerow",
+      "Work",
+      "Place a"
+     ],
+     [
+      "B",
+      "totable",
+      "List",
+      "Place d"
+     ],
+     [
+      "A",
+      "type",
+      "List",
+      "A49",
+      "qA0004z"
+     ],
+     [
+      "both",
+      [
+       "A",
+       "view",
+       "List",
+       "Private - A"
+      ],
+      [
+       "B",
+       "clear",
+       "Main",
+       "Name b"
+      ]
+     ],
+     [
+      "A",
+      "clearcol",
+      "List",
+      "Place d"
+     ],
+     [
+      "B",
+      "type",
+      "Main",
+      "M7",
+      "qB0008z"
+     ],
+     [
+      "B",
+      "type",
+      "Main",
+      "K58",
+      "qB0009z"
+     ],
+     [
+      "B",
+      "clear",
+      "Main",
+      "Note b"
+     ],
+     [
+      "both",
+      [
+       "A",
+       "date",
+       "Work",
+       "Date a",
+       "month",
+       15
+      ],
+      [
+       "B",
+       "filter",
+       "List",
+       "Place d",
+       [
+        3
+       ]
+      ]
+     ],
+     [
+      "B",
+      "clear",
+      "List",
+      "Name c"
+     ],
+     [
+      "B",
+      "type",
+      "List",
+      "K48",
+      "qB0014z"
+     ],
+     [
+      "A",
+      "torange",
+      "List",
+      "Place c"
+     ],
+     [
+      "B",
+      "filter",
+      "List",
+      "Name d",
+      [
+       3
+      ]
+     ],
+     [
+      "B",
+      "filter",
+      "Main",
+      "Note b",
+      [
+       4,
+       6
+      ]
+     ],
+     [
+      "B",
+      "type",
+      "List",
+      "F12",
+      "qB0018z"
+     ],
+     [
+      "A",
+      "buttons",
+      "Work",
+      "Name a"
+     ],
+     [
+      "A",
+      "buttons",
+      "Work",
+      "Name a"
+     ],
+     [
+      "B",
+      "filter",
+      "Work",
+      "Name a",
+      [
+       6
+      ]
+     ],
+     [
+      "B",
+      "filter",
+      "List",
+      "Note d",
+      [
+       6,
+       8
+      ]
+     ],
+     [
+      "A",
+      "resize",
+      1418,
+      813
+     ],
+     [
+      "B",
+      "filter",
+      "List",
+      "Place c",
+      [
+       6
+      ]
+     ],
+     [
+      "both",
+      [
+       "A",
+       "copysheet",
+       "List",
+       "Copy23"
+      ],
+      [
+       "B",
+       "resize",
+       1880,
+       961
+      ]
+     ],
+     [
+      "A",
+      "type",
+      "Work",
+      "H27",
+      "qA0025z"
+     ],
+     [
+      "A",
+      "delrow",
+      "Copy23",
+      "A11:B11"
+     ],
+     [
+      "both",
+      [
+       "A",
+       "clear",
+       "List",
+       "Name c"
+      ],
+      [
+       "B",
+       "totable",
+       "Copy23",
+       "Place c"
+      ]
+     ],
+     [
+      "A",
+      "undo"
+     ],
+     [
+      "B",
+      "date",
+      "Main",
+      "Date b",
+      "month",
+      9
+     ],
+     [
+      "B",
+      "resize",
+      1710,
+      1021
+     ],
+     [
+      "A",
+      "view",
+      "Work",
+      "Private - A"
+     ],
+     [
+      "B",
+      "fill",
+      "Work",
+      "E16:E19",
+      "menu"
+     ],
+     [
+      "both",
+      [
+       "A",
+       "delcol",
+       "Work",
+       "F5"
+      ],
+      [
+       "B",
+       "type",
+       "Main",
+       "F41",
+       "qB0035z"
+      ]
+     ],
+     [
+      "A",
+      "date",
+      "Copy23",
+      "Date c",
+      "day",
+      14
+     ],
+     [
+      "A",
+      "filter",
+      "Main",
+      "Place b",
+      [
+       7,
+       3
+      ]
+     ],
+     [
+      "both",
+      [
+       "A",
+       "torange",
+       "Copy23",
+       "Name c"
+      ],
+      [
+       "B",
+       "type",
+       "Main",
+       "K43",
+       "qB0039z"
+      ]
+     ],
+     [
+      "B",
+      "date",
+      "Work",
+      "Date a",
+      "month",
+      13
+     ],
+     [
+      "both",
+      [
+       "A",
+       "date",
+       "Copy23",
+       "Date c",
+       "day",
+       5
+      ],
+      [
+       "B",
+       "undo"
+      ]
+     ],
+     [
+      "A",
+      "insrow",
+      "Work",
+      "A52:B52"
+     ],
+     [
+      "both",
+      [
+       "A",
+       "buttons",
+       "Copy23",
+       "Name c"
+      ],
+      [
+       "B",
+       "totable",
+       "Work",
+       "Name a"
+      ]
+     ],
+     [
+      "A",
+      "wide",
+      "Copy23",
+      "Name c"
+     ],
+     [
+      "A",
+      "filter",
+      "Copy23",
+      "Name c",
+      [
+       5
+      ]
+     ],
+     [
+      "A",
+      "wide",
+      "Main",
+      "Name b"
+     ],
+     [
+      "B",
+      "resize",
+      1335,
+      518
+     ],
+     [
+      "A",
+      "type",
+      "Copy23",
+      "A17",
+      "qA0050z"
+     ],
+     [
+      "B",
+      "date",
+      "List",
+      "Date c",
+      "month",
+      13
+     ],
+     [
+      "A",
+      "totable",
+      "List",
+      "Place c"
+     ],
+     [
+      "both",
+      [
+       "A",
+       "tablerow",
+       "List",
+       "Note d"
+      ],
+      [
+       "B",
+       "clear",
+       "Copy23",
+       "Place c"
+      ]
+     ],
+     [
+      "both",
+      [
+       "A",
+       "tablecol",
+       "Work",
+       "Place a"
+      ],
+      [
+       "B",
+       "tablerow",
+       "List",
+       "Note c"
+      ]
+     ],
+     [
+      "A",
+      "filter",
+      "Copy23",
+      "Place d",
+      [
+       5,
+       2
+      ]
+     ],
+     [
+      "B",
+      "inscol",
+      "Work",
+      "A5"
+     ],
+     [
+      "A",
+      "clear",
+      "List",
+      "Note d"
+     ],
+     [
+      "B",
+      "totable",
+      "List",
+      "Note d"
+     ],
+     [
+      "B",
+      "totable",
+      "Copy23",
+      "Note c"
+     ],
+     [
+      "A",
+      "view",
+      "Copy23",
+      "Private - B"
+     ]
+    ]
+   }
+  ]
+ },
+ "no-tablerows": {
+  "play": [
+   {
+    "views": [
+     "sort",
+     "no view",
+     "none"
+    ],
+    "shake": false,
+    "steps": [
+     [
+      "B",
+      "totable",
+      "List",
+      "Place d"
+     ],
+     [
+      "A",
+      "type",
+      "List",
+      "A49",
+      "qA0004z"
+     ],
+     [
+      "both",
+      [
+       "A",
+       "view",
+       "List",
+       "Private - A"
+      ],
+      [
+       "B",
+       "clear",
+       "Main",
+       "Name b"
+      ]
+     ],
+     [
+      "A",
+      "clearcol",
+      "List",
+      "Place d"
+     ],
+     [
+      "B",
+      "type",
+      "Main",
+      "M7",
+      "qB0008z"
+     ],
+     [
+      "B",
+      "type",
+      "Main",
+      "K58",
+      "qB0009z"
+     ],
+     [
+      "B",
+      "clear",
+      "Main",
+      "Note b"
+     ],
+     [
+      "both",
+      [
+       "A",
+       "date",
+       "Work",
+       "Date a",
+       "month",
+       15
+      ],
+      [
+       "B",
+       "filter",
+       "List",
+       "Place d",
+       [
+        3
+       ]
+      ]
+     ],
+     [
+      "B",
+      "clear",
+      "List",
+      "Name c"
+     ],
+     [
+      "B",
+      "type",
+      "List",
+      "K48",
+      "qB0014z"
+     ],
+     [
+      "A",
+      "torange",
+      "List",
+      "Place c"
+     ],
+     [
+      "B",
+      "filter",
+      "List",
+      "Name d",
+      [
+       3
+      ]
+     ],
+     [
+      "B",
+      "filter",
+      "Main",
+      "Note b",
+      [
+       4,
+       6
+      ]
+     ],
+     [
+      "B",
+      "type",
+      "List",
+      "F12",
+      "qB0018z"
+     ],
+     [
+      "A",
+      "buttons",
+      "Work",
+      "Name a"
+     ],
+     [
+      "A",
+      "buttons",
+      "Work",
+      "Name a"
+     ],
+     [
+      "B",
+      "filter",
+      "Work",
+      "Name a",
+      [
+       6
+      ]
+     ],
+     [
+      "B",
+      "filter",
+      "List",
+      "Note d",
+      [
+       6,
+       8
+      ]
+     ],
+     [
+      "A",
+      "resize",
+      1418,
+      813
+     ],
+     [
+      "B",
+      "filter",
+      "List",
+      "Place c",
+      [
+       6
+      ]
+     ],
+     [
+      "both",
+      [
+       "A",
+       "copysheet",
+       "List",
+       "Copy23"
+      ],
+      [
+       "B",
+       "resize",
+       1880,
+       961
+      ]
+     ],
+     [
+      "A",
+      "type",
+      "Work",
+      "H27",
+      "qA0025z"
+     ],
+     [
+      "A",
+      "delrow",
+      "Copy23",
+      "A11:B11"
+     ],
+     [
+      "both",
+      [
+       "A",
+       "clear",
+       "List",
+       "Name c"
+      ],
+      [
+       "B",
+       "totable",
+       "Copy23",
+       "Place c"
+      ]
+     ],
+     [
+      "A",
+      "undo"
+     ],
+     [
+      "B",
+      "date",
+      "Main",
+      "Date b",
+      "month",
+      9
+     ],
+     [
+      "B",
+      "resize",
+      1710,
+      1021
+     ],
+     [
+      "A",
+      "view",
+      "Work",
+      "Private - A"
+     ],
+     [
+      "B",
+      "fill",
+      "Work",
+      "E16:E19",
+      "menu"
+     ],
+     [
+      "both",
+      [
+       "A",
+       "delcol",
+       "Work",
+       "F5"
+      ],
+      [
+       "B",
+       "type",
+       "Main",
+       "F41",
+       "qB0035z"
+      ]
+     ],
+     [
+      "A",
+      "date",
+      "Copy23",
+      "Date c",
+      "day",
+      14
+     ],
+     [
+      "A",
+      "filter",
+      "Main",
+      "Place b",
+      [
+       7,
+       3
+      ]
+     ],
+     [
+      "both",
+      [
+       "A",
+       "torange",
+       "Copy23",
+       "Name c"
+      ],
+      [
+       "B",
+       "type",
+       "Main",
+       "K43",
+       "qB0039z"
+      ]
+     ],
+     [
+      "B",
+      "date",
+      "Work",
+      "Date a",
+      "month",
+      13
+     ],
+     [
+      "both",
+      [
+       "A",
+       "date",
+       "Copy23",
+       "Date c",
+       "day",
+       5
+      ],
+      [
+       "B",
+       "undo"
+      ]
+     ],
+     [
+      "A",
+      "insrow",
+      "Work",
+      "A52:B52"
+     ],
+     [
+      "both",
+      [
+       "A",
+       "buttons",
+       "Copy23",
+       "Name c"
+      ],
+      [
+       "B",
+       "totable",
+       "Work",
+       "Name a"
+      ]
+     ],
+     [
+      "A",
+      "wide",
+      "Copy23",
+      "Name c"
+     ],
+     [
+      "A",
+      "filter",
+      "Copy23",
+      "Name c",
+      [
+       5
+      ]
+     ],
+     [
+      "A",
+      "wide",
+      "Main",
+      "Name b"
+     ],
+     [
+      "B",
+      "resize",
+      1335,
+      518
+     ],
+     [
+      "A",
+      "type",
+      "Copy23",
+      "A17",
+      "qA0050z"
+     ],
+     [
+      "B",
+      "date",
+      "List",
+      "Date c",
+      "month",
+      13
+     ],
+     [
+      "A",
+      "totable",
+      "List",
+      "Place c"
+     ],
+     [
+      "B",
+      "clear",
+      "Copy23",
+      "Place c"
+     ],
+     [
+      "A",
+      "tablecol",
+      "Work",
+      "Place a"
+     ],
+     [
+      "A",
+      "filter",
+      "Copy23",
+      "Place d",
+      [
+       5,
+       2
+      ]
+     ],
+     [
+      "B",
+      "inscol",
+      "Work",
+      "A5"
+     ],
+     [
+      "A",
+      "clear",
+      "List",
+      "Note d"
+     ],
+     [
+      "B",
+      "totable",
+      "List",
+      "Note d"
+     ],
+     [
+      "B",
+      "totable",
+      "Copy23",
+      "Note c"
+     ],
+     [
+      "A",
+      "view",
+      "Copy23",
+      "Private - B"
+     ]
+    ]
+   }
+  ]
+ },
+ "short": {
+  "play": [
+   {
+    "views": [
+     "none",
+     "no view",
+     "none"
+    ],
+    "shake": false,
+    "steps": [
+     [
+      "B",
+      "filter",
+      "Work",
+      "Name a",
+      [
+       1
+      ]
+     ],
+     [
+      "A",
+      "deltablerow",
+      "Work",
+      "Name a",
+      7
+     ],
+     [
+      "A",
+      "view",
+      "Work",
+      "Private - B"
+     ]
+    ]
+   }
+  ]
+ },
+ "short-late-off": {
+  "off": "filter-leftovers table-heading table-renamed redraw-while-loading merged-row-height filter-words",
+  "play": [
+   {
+    "views": [
+     "none",
+     "no view",
+     "none"
+    ],
+    "shake": false,
+    "steps": [
+     [
+      "B",
+      "filter",
+      "Work",
+      "Name a",
+      [
+       1
+      ]
+     ],
+     [
+      "A",
+      "deltablerow",
+      "Work",
+      "Name a",
+      7
+     ],
+     [
+      "A",
+      "view",
+      "Work",
+      "Private - B"
+     ]
+    ]
+   }
+  ]
  }
 }

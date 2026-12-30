@@ -1,6 +1,6 @@
 # docker run -d -p 8080:80 --add-host files:host-gateway -e JWT_ENABLED=false -e ALLOW_PRIVATE_IP_ADDRESS=true onlyoffice/documentserver:10.0.0.1
 # pip install playwright openpyxl && playwright install chromium
-import io, json, threading, time, urllib.request
+import io, json, re, threading, time, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import openpyxl
 from openpyxl.worksheet.table import Table
@@ -58,38 +58,26 @@ def seen(p, last=10):                                     # the rows that are no
 
 def view(p, name): js(p, '(n)=>{Asc.editor.asc_setActiveNamedSheetView(n)}', name)                       # View > Sheet View > the view, or Default
 
-def saved():                                              # what the saved file holds, hidden or not
-    s = openpyxl.load_workbook(io.BytesIO(FILE['data'])).active
-    return [[c.value for c in r] for r in s.iter_rows(2, 10, 1, 3) if r[0].value is not None], [n for n in range(1, 11) if s.row_dimensions[n].hidden]
+def menu(p, cell, *names):                                # right-click on a cell, then the menu items
+    go(p, cell)
+    x, y = p.f.evaluate("()=>{const c=Asc.editor.asc_getActiveCellCoord(),o=document.querySelector('#ws-canvas-outer').getBoundingClientRect();return [o.x+c.asc_getX()+9,o.y+c.asc_getY()+9]}")
+    p.mouse.click(x, y, button='right'); p.wait_for_timeout(1200)
+    for name in names:
+        item = p.f.locator('.dropdown-menu li a:visible').filter(has_text=re.compile(r'^\s*' + name + r'\s*$')).first
+        item.hover(); p.wait_for_timeout(900)
+    item.click(); p.wait_for_timeout(5000)
 
 threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), Host).serve_forever, daemon=True).start()
 browser = sync_playwright().start().chromium.launch()
 
-DELETE, INSERT = ("()=>{Asc.editor.asc_%s('Data',Asc.%s)}" % x for x in (('deleteCellsInTable', 'c_oAscDeleteOptions.DeleteRows'), ('insertCellsInTable', 'c_oAscInsertOptions.InsertTableRowAbove')))
-for what, code in (('Delete > Table rows', DELETE), ('Insert > Table rows above', INSERT)):
-    for own_view in (True, False):
-        for people in (1, 2):
-            book(); a = visit('A'); b = None
-            if own_view: js(a, '()=>{Asc.editor.asc_addNamedSheetView(null,true)}')                      # View > Sheet View > New
-            if people == 2:
-                b = visit('B')
-                if own_view: view(b, 'View1')
-            only(a, 'C1', 'y')
-            print(f'\n{what} at A4, {"View1" if own_view else "Default"}, {people} in the file'); print('  filter Town = y  ', seen(a))
-            go(a, 'A4'); js(a, code)                                                                      # right-click > the menu item
-            print('  A sees           ', seen(a))
-            if b: print('  B sees           ', seen(b))
-            who, name = (b, 'B') if b else (a, 'A')
-            if own_view:
-                view(who, None); view(who, 'View1'); print(f'  {name} chose Default, then View1 again', seen(who))
-                if b: print('  A now sees       ', seen(a))
-            try:
-                js(a, "()=>{Asc.editor.asc_reapplyAutoFilter('Data')}"); print('  A: Reapply       ', seen(a))      # Data > Reapply
-                if b: print('  B now sees       ', seen(b))
-            except Exception as e: print('  Reapply:', str(e)[:200])
-            had = FILE['version']; a.close(); b and b.close()
-            for _ in range(40):
-                if FILE['version'] > had: break
-                time.sleep(2)
-            print('  the saved file   ', saved() if FILE['version'] > had else 'NOT SAVED', flush=True)
+
+for item in (('Delete', 'Row'), ('Insert', 'Row Above')):                # of the table, in the right-click menu
+    for where in ('Default', 'View1', 'B filters, A deletes or inserts'):
+        book(); a = visit('A'); b = None
+        if where != 'Default': js(a, '()=>{Asc.editor.asc_addNamedSheetView(null,true)}')                # View > Sheet View > New
+        if where[0] == 'B': b = visit('B'); view(a, None); view(b, 'View1')                              # A goes back to Default, B is in View1
+        reader = b or a
+        only(reader, 'C1', 'y'); print(f'\n{" > ".join(item)} at A4, {where}'); print('  filter Town = y', seen(reader))
+        menu(a, 'A4', *item); print('  afterwards     ', seen(reader), flush=True)
+        a.close(); b and b.close()
 browser.close()

@@ -40,6 +40,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        script: [rows_bare, rows_more]
         image: ['onlyoffice/documentserver:10.0.0.1', 'onlyoffice/4testing-documentserver:10.0.5.68', 'onlyoffice/4testing-documentserver:10.1.0.7']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -56,7 +57,7 @@ jobs:
           docker run -d --name editor -p 8080:80 --add-host files:host-gateway -e JWT_ENABLED=false -e ALLOW_PRIVATE_IP_ADDRESS=true "$IMAGE"
           for i in $(seq 90); do [ "$(curl -fs localhost:8080/healthcheck)" = true ] && break; sleep 4; done; sleep 40
       - name: The steps
-        run: '"$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/rows_bare.py'
+        run: '"$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/${{ matrix.script }}.py'
   trial:
     if: ${{ !inputs.untouched }}
     runs-on: ubuntu-24.04
