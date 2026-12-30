@@ -26,7 +26,12 @@
 #   The pairable check (31 December 2026, review): after the adapter comes up and at the end with no prompt (Pairable
 #           no, Discoverable no, no paired devices), with each prompt open (Discoverable no; Pairable recorded), and a
 #           few seconds after each prompt closes (Pairable no again): CHECK lines, counted in a CHECKS line at the end.
-#           No paired devices is the baseline here: no phone takes part.
+#           No paired devices is the baseline here: no phone takes part. A control first proves the check can see a
+#           "yes": a default agent registered on purpose (Pairable yes), then ended (no). Then the one case that could
+#           turn pairing on: BlueZ started again with a prompt open, read, the prompt closed, read again. The CHECKS
+#           line also counts checks with no adapter (NOT RUN) and NOT PROOF lines; a FAIL makes the run end 1.
+#           A PHONE "QR sheet: no" counts only when the picture shows "Turn on Bluetooth?" (else NOT PROOF: the
+#           click may have missed).
 #   --part rest (31 December 2026): only what runs 5 and 6 did not reach before the build machine's memory floor: the
 #           adapter up, c1's Web window "Use a phone or tablet" click, all of c2, the end readings and the CHECKS line.
 #   --pc-mem MB: the virtual PC's memory (default the driver's, 3072 MB for two Chromiums). The host backs all of it
@@ -191,7 +196,10 @@ ask() {   # STATE WINDOW PORT MATCH WHAT(make|use) [enter | click X Y NAME | pho
       grep -q 'Powered: yes' "$WORK/bt-$label.txt" && on=yes || on=no
       S "$D paired"
       S "$D check prompt $label-phone"
-      [ "$qr" = "${11:-yes}" ] && v=PASS || v=FAIL
+      if [ "$qr" != "${11:-yes}" ]; then v=FAIL
+      elif [ "$qr" = no ] && ! grep -q 'Turn on Bluetooth' "$last"; then
+        v='NOT PROOF (neither the QR sheet nor "Turn on Bluetooth?" in the picture: the click may have missed)'
+      else v=PASS; fi
       say "PHONE $1 [$2]: list without the QR sheet -> \"Use a phone or tablet\" -> QR sheet: $qr (expected ${11:-yes}): $v; adapter powered: $on"
     fi
   fi
@@ -248,14 +256,36 @@ c_state() {   # c1|c2 [webuse]: the adapter off as that state, then its cases (w
   S "$D mem"
 }
 end_readings() {
+  say "CONTROL: a default agent registered on purpose, then ended"
+  S "$D control"
+  say "CASE r [desk, use]: BlueZ started again with the prompt open"
+  S "$D poweron"
+  S "$D use 9223 desk.tcdesk.example"; sleep 7
+  $T keys tap:shift; sleep 1
+  $T ocr r-desk-use | tee "$WORK/ocr-r-desk-use.txt" | grep -v -E '^\s*$' | head -12
+  S "$D check prompt r-before-restart"
+  S "systemctl restart bluetooth; sleep 8"; S "$D bt"
+  S "$D check prompt r-after-restart"
+  $T keys tap:shift; sleep 1
+  $T ocr r-desk-use-restarted | tee "$WORK/ocr-r-desk-use-restarted.txt" | grep -v -E '^\s*$' | head -12
+  S "$D result 9223 desk.tcdesk.example"
+  S "$D abort 9223 desk.tcdesk.example"; sleep 2
+  S "$D check closed r-desk-use"
+  S "$D check idle r-after"
   say "PAIRABLE: the adapter as the image leaves it, with the kiosk's browser running, then with it stopped"
   S "$D pairable"; S "$D check idle end"
   say "PAIRABLE: a \"Pairable = false\" line in BlueZ's settings file (test only, this boot), the kiosk's browser running"
   S "$D conftry"
   say "PAIRABLE: the kiosk stopped (its browser gone)"
   S "systemctl stop thinclient-kiosk; sleep 3"; S "$D pairable"; S "$D check idle kiosk-stopped"
-  say "CHECKS: $(grep -c '^CHECK .*: PASS' "$LOG") PASS, $(grep -c '^CHECK .*: FAIL' "$LOG") FAIL; prompt readings with Pairable yes: $(grep -c '^CHECK prompt .*Pairable recorded: true' "$LOG") of $(grep -c '^CHECK prompt ' "$LOG"); PHONE: $(grep -c '^== .* PHONE .*: PASS' "$LOG") PASS, $(grep -c '^== .* PHONE .*: FAIL' "$LOG") FAIL"
+  local cp cf cn np pp pf
+  cp=$(grep -c '^CHECK .*: PASS' "$LOG"); cf=$(grep -c '^CHECK .*: FAIL' "$LOG"); cn=$(grep -c '^CHECK .*: NOT RUN' "$LOG")
+  np=$(grep -c '^== .*NOT PROOF' "$LOG"); pp=$(grep -c '^== .* PHONE .*: PASS' "$LOG"); pf=$(grep -c '^== .* PHONE .*: FAIL' "$LOG")
+  say "CHECKS: $cp PASS, $cf FAIL, $cn NOT RUN (no adapter); prompt readings with Pairable yes: $(grep -c '^CHECK prompt .*Pairable recorded: true' "$LOG") of $(grep -c '^CHECK prompt ' "$LOG"); PHONE: $pp PASS, $pf FAIL; NOT PROOF lines: $np"
+  FAILS=$((cf + pf))
 }
+FAILS=0
+ending() { say "done ($FAILS FAIL)"; [ "$FAILS" = 0 ] && exit 0; exit 1; }
 
 if [ "$PART" = rest ]; then
   say "STATE b: a virtual adapter, both browsers started after it (part rest: no b cases)"
@@ -263,8 +293,7 @@ if [ "$PART" = rest ]; then
   c_state c1 webuse
   c_state c2
   end_readings
-  say "done"
-  exit 0
+  ending
 fi
 
 if [ "$PART" = clicks ]; then
@@ -282,8 +311,7 @@ if [ "$PART" = clicks ]; then
   c_state c1
   c_state c2
   end_readings
-  say "done"
-  exit 0
+  ending
 fi
 
 say "STATE a: no Bluetooth adapter"

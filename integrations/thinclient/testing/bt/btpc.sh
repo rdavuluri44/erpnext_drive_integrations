@@ -22,6 +22,9 @@
 #                                    prompt   a prompt open: Discoverable no (else FAIL); Pairable recorded, not failed
 #                                             (the browser may register its own agent while its prompt is open)
 #                                    closed   a few seconds after the prompt closed: Pairable no again (else FAIL)
+#                                    no adapter: NOT RUN
+#   btpc.sh control                  the check's control: a default agent registered on purpose (bluetoothctl's own),
+#                                    Pairable read (yes expected), the agent ended, read again (no expected)
 #   btpc.sh pairable                 the adapter's Pairable and Discoverable as BlueZ reports them (read over D-Bus,
 #                                    with no agent of this script's own), the settings file's set lines, and
 #                                    bluetoothd's journal lines about its settings since BlueZ last started (an
@@ -195,7 +198,7 @@ paired)
 check)
   when=$2 label=$3
   a=$(ls /sys/class/bluetooth 2>/dev/null | grep -m1 -E '^hci[0-9]+$')
-  [ -n "$a" ] || { echo "CHECK $when $label: no adapter, nothing to check"; exit 0; }
+  [ -n "$a" ] || { echo "CHECK $when $label: no adapter: NOT RUN"; exit 0; }
   [ "$when" = closed ] && sleep 4
   pr=$(busctl get-property org.bluez /org/bluez/$a org.bluez.Adapter1 Pairable 2>&1 | awk '{print $2}')
   di=$(busctl get-property org.bluez /org/bluez/$a org.bluez.Adapter1 Discoverable 2>&1 | awk '{print $2}')
@@ -221,6 +224,21 @@ pairable)
   echo "bluetoothd on its settings since it last started: $(journalctl -q -b --no-pager -o cat _SYSTEMD_INVOCATION_ID=$inv | grep -i -E 'unknown (key|group)|main\.conf' | tail -5 | tr '\n' ';')"
   echo "kiosk $(systemctl is-active thinclient-kiosk)"
   ;;
+control)
+  a=$(ls /sys/class/bluetooth 2>/dev/null | grep -m1 -E '^hci[0-9]+$')
+  [ -n "$a" ] || { echo "CHECK control agent: no adapter: NOT RUN"; exit 0; }
+  f=$T/agent.fifo; rm -f $f; mkfifo $f
+  bluetoothctl < $f > $T/agent.out 2>&1 &
+  bp=$!
+  exec 7> $f
+  printf 'agent NoInputNoOutput\ndefault-agent\n' >&7; sleep 5
+  on=$(busctl get-property org.bluez /org/bluez/$a org.bluez.Adapter1 Pairable 2>&1 | awk '{print $2}')
+  exec 7>&-; sleep 1; kill $bp 2>/dev/null; wait $bp 2>/dev/null; sleep 4; rm -f $f
+  off=$(busctl get-property org.bluez /org/bluez/$a org.bluez.Adapter1 Pairable 2>&1 | awk '{print $2}')
+  echo "agent: $(grep -i -E 'agent registered|default agent' $T/agent.out | tr -d '\r' | sed 's/\x1b\[[0-9;]*m//g' | tr '\n' ';')"
+  [ "$on" = true ] && [ "$off" = false ] && v=PASS || v=FAIL
+  echo "CHECK control agent: pairable with a default agent=${on:-?}, after it ended=${off:-?}: $v"
+  ;;
 mem)
   echo "PC memory: $(awk '/^MemTotal|^MemAvailable/ {printf "%s %d MB; ", $1, $2 / 1024}' /proc/meminfo)out-of-memory kills this boot: $(journalctl -q -k -b --no-pager | grep -c -i 'out of memory: killed')"
   ;;
@@ -234,5 +252,5 @@ conftry)
   echo "the image's settings file back: $(grep -c '^Pairable' /etc/bluetooth/main.conf) Pairable lines"
   bash "$0" pairable | head -2
   ;;
-*) sed -n 2,32p "$0" ;;
+*) sed -n 2,35p "$0" ;;
 esac
