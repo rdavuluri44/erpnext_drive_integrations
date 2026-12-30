@@ -34,7 +34,8 @@
 #           click may have missed).
 #   Host memory around each click (31 December 2026: twice the build machine lost about 470 MB within 20 s of c2's
 #           "Turn on"): from the click until 30 s after it, every 2 s a HOSTMEM line with the host's available memory
-#           and its 8 largest processes by resident memory ("*" marks a process of this run's PC container), and one
+#           and its 8 largest processes by resident memory (pid, user, command line; "*" marks a process of this run's
+#           PC container), and one
 #           more line just before the screen is read, after a 2 s pause, so a drop before the reading is told apart.
 #   --part rest (31 December 2026): only what runs 5 and 6 did not reach before the build machine's memory floor: the
 #           adapter up, c1's Web window "Use a phone or tablet" click, all of c2, the end readings and the CHECKS line.
@@ -108,8 +109,9 @@ S() { $T sh "$*"; }
 hostmem() {   # one HOSTMEM line: LABEL
   local mine top
   mine=" $(docker top "$BOX" -eo pid 2>/dev/null | tail -n +2 | tr '\n' ' ') "
-  top=$(ps -eo pid=,rss=,comm= --sort=-rss | head -8 | while read -r pid rss comm; do
-          case "$mine" in *" $pid "*) m='*' ;; *) m= ;; esac; printf '%s%s %s %d MB; ' "$m" "$comm" "$pid" $((rss / 1024)); done)
+  top=$(ps -eo pid=,user=,rss=,args= --sort=-rss | head -8 | while read -r pid user rss args; do
+          case "$mine" in *" $pid "*) m='*' ;; *) m= ;; esac
+          printf '%s%s %s %s %d MB; ' "$m" "$pid" "$user" "$(echo "$args" | cut -c1-70)" $((rss / 1024)); done)
   echo "HOSTMEM $(date -u +%T) $1: available $(awk '/MemAvailable/ {print int($2 / 1024)}' /proc/meminfo) MB; top: $top"
 }
 memwatch() {  # in the background: a HOSTMEM line every 2 s for 30 s: LABEL
