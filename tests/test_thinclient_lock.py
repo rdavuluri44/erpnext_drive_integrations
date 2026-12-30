@@ -442,7 +442,7 @@ class LockerTest(unittest.TestCase):
         self.system.me = {'user': {'pk': 7, 'email': 'asha@example.org'}}
         self.system.cdp.page('T1', 'https://sso.example.org/api/v3/core/users/me/')
         self.locker.tick()
-        self.assertEqual(self.system.sway_cmds[-1], 'mode default; workspace personal')
+        self.assertEqual(self.system.sway_cmds[-1], 'mode default; workspace desk; workspace personal')
 
     def test_another_persons_passkey_keeps_it_locked(self):
         self.locked_with_window()
@@ -585,6 +585,39 @@ class LockerTest(unittest.TestCase):
             self.assertFalse({'desk', 'personal'} & set(after.values()), (shown, focus, after))
             self.assertEqual(after['A'], 'thinclient-lock', (shown, focus, after))    # the Desk's monitor
             self.assertEqual(on, 'A', 'the lock window opens on the focused monitor: the Desk\'s')
+
+    def test_the_unlock_gives_every_monitor_back_what_it_showed(self):
+        self.assertEqual(lockd.unlock_sway('work'), 'mode default; workspace desk')
+        self.assertEqual(lockd.unlock_sway('personal'), 'mode default; workspace desk; workspace personal')
+
+        def run(command, shown, focus, where):
+            for part in command.split('; '):
+                verb, _, name = part.partition(' ')
+                if verb != 'workspace':
+                    continue
+                mon = where.get(name, focus)
+                left = shown.get(mon)
+                if left and left != name and left not in ('desk', 'personal'):
+                    where.pop(left, None)           # an empty workspace left: it goes
+                shown[mon], where[name], focus = name, mon, mon
+            return focus
+        cases = [({'A': 'desk'}, 'A', {}, 'work'),
+                 ({'A': 'desk', 'B': '1'}, 'B', {}, 'work'),
+                 ({'A': 'desk', 'B': 'personal'}, 'B', {}, 'personal'),
+                 ({'A': 'desk', 'B': 'personal'}, 'A', {}, 'personal'),
+                 ({'A': 'personal', 'B': '1'}, 'B', {'desk': 'A'}, 'personal')]
+        for before, focus, hidden, profile in cases:
+            shown = dict(before)
+            where = {ws: mon for mon, ws in shown.items()}
+            where.update(hidden)
+            focus = run(lockd.LOCK_SWAY, shown, focus, where)
+            self.assertFalse({'desk', 'personal'} & set(shown.values()), (before, shown))
+            run(lockd.unlock_sway(profile), shown, focus, where)
+            for mon, ws in before.items():
+                if ws in ('desk', 'personal'):          # what the person had on each monitor is back
+                    self.assertEqual(shown[mon], ws, (before, profile, shown))
+                else:                                   # an empty one stays empty (the lock's own, or as it was)
+                    self.assertNotIn(shown[mon], ('desk', 'personal'), (before, profile, shown))
 
     def test_idle_with_nobody_signed_in_does_nothing(self):
         self.system.signed_in, self.system.cur, self.system.idle = False, None, 10 * 3600

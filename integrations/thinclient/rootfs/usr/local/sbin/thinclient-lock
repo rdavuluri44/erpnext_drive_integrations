@@ -91,6 +91,17 @@ LOOK_SECONDS = 10       # while the sign-in service is not found, how often it i
 # window opens. A workspace that does not exist is made on the focused monitor and goes again once it is left empty.
 LOCK_SWAY = (f'mode {tclock.MODE}; workspace {tcwindow.PERSONAL}; workspace {tclock.WORKSPACE}-2; '
              f'workspace {tcwindow.DESK}; workspace {tclock.WORKSPACE}')
+
+
+def unlock_sway(profile):
+    """The sway command of the unlock: every monitor back to what it showed. The Desk's monitor to the Desk first,
+    then, for Personal, Personal's monitor to Personal (on one monitor: Personal in front of the Desk, as before). The
+    lock's empty workspaces go once they are left; one on a monitor that showed only an empty workspace stays (empty)."""
+    if profile == 'personal':
+        return f'mode default; workspace {tcwindow.DESK}; workspace {tcwindow.PERSONAL}'
+    return f'mode default; workspace {tcwindow.DESK}'
+
+
 ENDING_SECONDS = 15     # after the session's end, how long the lock state is kept while the kiosk starts again
 NAMES_MAX = 16
 
@@ -307,10 +318,10 @@ class Locker:
     def _unlock(self):
         tclock.log('lock: unlocked by the signed-in person')
         self.system.stop_browser(self.proc, self.cdp)
-        workspace = 'personal' if self.profile == 'personal' else tcwindow.DESK
+        profile = self.profile
         tclock.clear_state(self.state)
         self.reset()
-        self.system.sway(f'mode default; workspace {workspace}')
+        self.system.sway(unlock_sway(profile))
 
     def _over(self):
         """After the session's end, once the kiosk has started again: the lock is let go. sway back to its default

@@ -1100,7 +1100,8 @@ desparately, they just can restart pc". The guide is `docs/guides/thin-clients.m
   on `pages/lock.html` with the organization's logo, "Locked. <first name> is signed in." and **Unlock**; full screen
   on the Desk's monitor with the keyboard, put back in front at once if anything else gets it. The lock covers every
   monitor: one sway command (`LOCK_SWAY`, also at the session's idle end) gives the monitor that shows Personal an
-  empty workspace of the lock's own (`thinclient-lock-2`) and the Desk's monitor the lock's workspace. While `/run/thinclient/locked` exists, `tcwindow` leaves the lock window alone and drops focus, full-screen
+  empty workspace of the lock's own (`thinclient-lock-2`) and the Desk's monitor the lock's workspace; the unlock
+  (`unlock_sway`) gives the Desk's monitor the Desk again and, for Personal, Personal's monitor Personal. While `/run/thinclient/locked` exists, `tcwindow` leaves the lock window alone and drops focus, full-screen
   and workspace commands from every other service. The first name comes from the full name on the Desk's user button
   (the consent extension, Desk origin only, `tc-name` through `thinclient-consent-host`), else from the e-mail address.
 - **Unlock:** the lock window opens the sign-in service's passkey page (found by following the Desk's own redirects
