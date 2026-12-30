@@ -3431,7 +3431,7 @@ on the pinned image 26 November 2026).
   `asc_Resize`, `asc_setZoom` and `asc_setSkin`, and stops `resize` on the frame's window, all only while a file is opened again in the same tab (sdkjs v10.0.0.169
   `asc_refreshFile` -> `asc_CloseFile`: the styles are gone until the file is read, and `WorkbookView.resize` draws without them;
   by the code it could stop there; not reproduced). **Re-check** at every
-  upgrade with `page_trial.py`, which GitHub runs when the page changes. **Limit:** a change of size in the 0.15 seconds before the file is closed still draws,
+  upgrade with `page_trial.py tab` and `page_trial.py line` (its workflow, started by hand; the ordinary run leaves both out). **Limit:** a change of size in the 0.15 seconds before the file is closed still draws,
   because the sheet's own listener waits that long; the script part (OFFICE-18) covers it. To retire when ONLYOFFICE does not draw a closed file.
 - **Only together with OFFICE-16** (30 December 2026): the page makes an own view however many a sheet has. Without the script part that leaves private views out at
   the opening, files would fill up with them. Release the page and the script together, and take them back together.

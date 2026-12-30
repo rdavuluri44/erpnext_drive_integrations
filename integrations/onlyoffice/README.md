@@ -85,7 +85,8 @@ Editor (this module, `editor-wopi.ejs`):
   ONLYOFFICE's `asc_onDocumentContentReady` and then asks for one. A spreadsheet can also be opened again in the same tab (a newer file after a lost
   connection: `asc_onCloseFile`, then the ready sign again); in between a change of size, zoom or colours waits: the
   styles are gone then, and by the code the editor could stop there; not reproduced. New code here never dispatches `resize`
-  itself. `page_trial.py` tries it in the real editor (`.github/workflows/editor-page-trial.yml`).
+  itself. `page_trial.py` tries the opening in the real editor (`.github/workflows/editor-page-trial.yml`); a file opened again and a lost
+  line are not in its ordinary run: start the workflow by hand with `tab` or `line`.
 - **Licence notice:** the About panel keeps ONLYOFFICE's notices and adds that
   this is a modified version based on ONLYOFFICE by Ascensio System SIA
   (additional terms 2 and 3). About is the only place these notices appear

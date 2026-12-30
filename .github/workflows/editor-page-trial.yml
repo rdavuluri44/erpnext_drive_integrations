@@ -1,8 +1,15 @@
-# Our editor page, tried in the editor we pin (P61, register OFFICE-1): the opening, sheet views and a file opened again in the tab, with
-# the made-up workbook of filter_trial.py. Nothing private, no server of ours. Runs only when the page changes; about 10 minutes.
+# Our editor page, tried in the editor we pin (P61, register OFFICE-1): the opening and sheet views, with the made-up
+# workbook of filter_trial.py. Nothing private, no server of ours. Runs only when the page changes; about 10 minutes. A file opened again in the tab and a lost
+# line are not in this run: start them by hand with "tab" or "line" (about an hour; possible once this file is on main).
 name: Editor page trial
 on:
   workflow_dispatch:
+    inputs:
+      cases:
+        description: Which cases
+        type: choice
+        options: [ordinary, line, tab]
+        default: ordinary
   push:
     branches: ['p198/**', main]
     paths: &paths ['integrations/onlyoffice/editor-wopi.ejs', 'integrations/onlyoffice/patch_sdkjs.py', 'integrations/onlyoffice/filter_trial*', 'integrations/onlyoffice/page_trial*', 'deployment/stacks/editor-onlyoffice.compose.json', 'deployment/config/onlyoffice-local-production-linux.json', '.github/workflows/editor-page-trial.yml']
@@ -16,7 +23,7 @@ concurrency:
 jobs:
   trial:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,7 +54,9 @@ jobs:
           # the image starts its services twice; a file opened in between is closed again
           for i in $(seq 50); do up; [ "$(docker exec editor grep -c 'server listening' /var/log/onlyoffice/documentserver/docservice/out.log)" -ge 2 ] && break; sleep 4; done
           sleep 20; docker logs editor 2>&1 | grep -E "correction|OFFICE"
-      - run: '"$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/page_trial.py'
+      - env:
+          CASES: ${{ inputs.cases || 'ordinary' }}
+        run: '"$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/page_trial.py "$CASES"'
       - name: What the server noted
         if: always()
         run: |
