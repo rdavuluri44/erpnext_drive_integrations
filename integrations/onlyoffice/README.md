@@ -333,6 +333,8 @@ it stops when a correction no longer fits. It needs Docker, so run it there:
 
     gh workflow run editor-filter-trial.yml --ref <branch>
 
+`stress_trial.py` lets two made-up people work at random in one workbook and prints the shortest list of steps to a fault (`editor-stress-trial.yml`; its head says how to start and replay it).
+
 ## India: typed dates read dd-mmm-yy (register OFFICE-11)
 
 With the India region (en-IN), `patch_sdkjs.py` gives a date typed as numbers (22-12-26, 22/12/2026, 2026-12-22) the
