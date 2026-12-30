@@ -21,7 +21,12 @@
 #           and no QR sheet before it (the picture is read first; otherwise the click is not made and the case says
 #           NOT PROOF). With the adapter on (b) the using prompt opens on the QR sheet itself, so b has no click; in c1
 #           and c2 the prompt opens on the list, and after the click the "Turn on Bluetooth?" step is pressed too, so
-#           c1 shows the click leading to the QR sheet with the adapter on.
+#           c1 shows the click leading to the QR sheet with the adapter on. Each PHONE line says its expected result:
+#           c1 QR sheet yes; c2 no (the browser's "Turn on" cannot lift a software block on the radio switch).
+#   The pairable check (31 December 2026, review): after the adapter comes up and at the end with no prompt (Pairable
+#           no, Discoverable no, no paired devices), with each prompt open (Discoverable no; Pairable recorded), and a
+#           few seconds after each prompt closes (Pairable no again): CHECK lines, counted in a CHECKS line at the end.
+#           No paired devices is the baseline here: no phone takes part.
 #           Before every picture a Shift tap wakes the screen: the thin client switches its monitor off when idle
 #           (thinclient-power), and DevTools steps are no input to it (the states run's b pictures were black).
 #   Two desks sharing one adapter cannot run in one virtual PC (a desk is a third level of virtualisation; two desks need
@@ -129,13 +134,14 @@ web_up() {
   S "$D show $1"
   for i in $(seq 1 30); do S "python3 /run/tc-test/tcb.py targets 9222" | grep -q "tcsite" && break; sleep 5; done
 }
-ask() {   # STATE WINDOW PORT MATCH WHAT(make|use) [enter | click X Y NAME | phone X Y TURNON_X TURNON_Y]
+ask() {   # STATE WINDOW PORT MATCH WHAT(make|use) [enter | click X Y NAME | phone X Y TURNON_X TURNON_Y EXPECT_QR]
   local label="$1-$2-$5"
   say "CASE $1 [$2, $5]"
   S "$D $5 $3 $4"; sleep 7
   $T keys tap:shift; sleep 1
   $T ocr "$label" | tee "$WORK/ocr-$label.txt" | grep -v -E '^\s*$' | head -30
   S "$D bt"; S "$D result $3 $4"
+  S "$D check prompt $label"
   if [ "${6:-}" = enter ]; then
     say "CASE $1 [$2, $5]: Enter pressed on the prompt (its default button)"
     $T keys tap:ret; sleep 6
@@ -151,13 +157,15 @@ ask() {   # STATE WINDOW PORT MATCH WHAT(make|use) [enter | click X Y NAME | pho
     S "$D bt"; S "$D result $3 $4"
   fi
   if [ "${6:-}" = phone ]; then
-    # the click is proof only when the prompt shows "Use a phone or tablet" and no QR sheet yet
-    if grep -q 'Scan this QR' "$WORK/ocr-$label.txt"; then
+    # the click is proof only when the prompt shows its list ("Use a phone or tablet", or, as the Web window's reading
+    # garbles that line, the list's heading and its security key line) and no QR sheet yet
+    o=$WORK/ocr-$label.txt
+    if grep -q 'Scan this QR' "$o"; then
       say "CASE $1 [$2, $5]: NOT PROOF: the QR sheet already shows before the click; the click is not made"
-    elif ! grep -q 'Use a phone or tablet' "$WORK/ocr-$label.txt"; then
-      say "CASE $1 [$2, $5]: NOT PROOF: no \"Use a phone or tablet\" on the prompt; the click is not made"
+    elif ! { grep -q 'Use a phone or tablet' "$o" || { grep -q 'Use a saved passkey' "$o" && grep -q -E 'USB secur' "$o"; }; }; then
+      say "CASE $1 [$2, $5]: NOT PROOF: no list with \"Use a phone or tablet\" on the prompt; the click is not made"
     else
-      say "CASE $1 [$2, $5]: the prompt shows \"Use a phone or tablet\" and no QR sheet; it is pressed (a click at $7,$8)"
+      say "CASE $1 [$2, $5]: the prompt shows its list (\"Use a phone or tablet\") and no QR sheet; it is pressed (a click at $7,$8)"
       $T keys tap:shift; sleep 1
       $T click "$7" "$8"; sleep 8
       $T keys tap:shift; sleep 1
@@ -176,10 +184,14 @@ ask() {   # STATE WINDOW PORT MATCH WHAT(make|use) [enter | click X Y NAME | pho
       S "$D bt" | tee "$WORK/bt-$label.txt"
       grep -q 'Powered: yes' "$WORK/bt-$label.txt" && on=yes || on=no
       S "$D paired"
-      say "PHONE $1 [$2]: list without the QR sheet -> \"Use a phone or tablet\" -> QR sheet: $qr; adapter powered: $on"
+      S "$D check prompt $label-phone"
+      [ "$qr" = "${11:-yes}" ] && v=PASS || v=FAIL
+      say "PHONE $1 [$2]: list without the QR sheet -> \"Use a phone or tablet\" -> QR sheet: $qr (expected ${11:-yes}): $v; adapter powered: $on"
     fi
   fi
+  case "${6:-}" in click|enter) S "$D check prompt $label-pressed" ;; esac
   S "$D abort $3 $4"; sleep 2
+  S "$D check closed $label"
   $T keys tap:shift; sleep 1
   $T shot "$label-after"
 }
@@ -202,7 +214,9 @@ if [ "$PART" = clicks ]; then
   S "$D vhci" | tee "$WORK/vhci.txt"
   grep -q 'Powered: yes' "$WORK/vhci.txt" || { say "the virtual adapter did not come up: stopping"; exit 1; }
   grep -q "btvirt to run: $BTVIRT_SHA256" "$WORK/vhci.txt" || { say "GATE: the btvirt that runs is not Debian's: stopping"; exit 1; }
+  S "$D check idle adapter-up"
   S "$D kiosk"; desk_up b-fresh
+  S "$D check idle b-browser-started"
   S "$D caps 9223 desk.tcdesk.example"
   ask b desk 9223 desk.tcdesk.example make
   # with the adapter on, the using prompt opens on the QR sheet itself: no "Use a phone or tablet" click to prove here
@@ -218,21 +232,23 @@ if [ "$PART" = clicks ]; then
     S "$D caps 9223 desk.tcdesk.example"
     ask $st desk 9223 desk.tcdesk.example make click 802 280 "Turn on"
     S "$D $off"
-    ask $st desk 9223 desk.tcdesk.example use phone 556 218 802 280
+    [ $st = c1 ] && want=yes || want=no
+    ask $st desk 9223 desk.tcdesk.example use phone 556 218 802 280 $want
     S "$D $off"
     web_up site-a; S "$D caps 9222 www.tcsitea.example"
     ask $st web 9222 www.tcsitea.example make click 802 368 "Turn on"
     S "$D $off"
-    ask $st web 9222 www.tcsitea.example use phone 556 306 802 368
+    ask $st web 9222 www.tcsitea.example use phone 556 306 802 368 $want
     S "$D hide"; sleep 2
     [ $st = c2 ] && S "$D unblock"
   done
   say "PAIRABLE: the adapter as the image leaves it, with the kiosk's browser running, then with it stopped"
-  S "$D pairable"
+  S "$D pairable"; S "$D check idle end"
   say "PAIRABLE: a \"Pairable = false\" line in BlueZ's settings file (test only, this boot), the kiosk's browser running"
   S "$D conftry"
   say "PAIRABLE: the kiosk stopped (its browser gone)"
-  S "systemctl stop thinclient-kiosk; sleep 3"; S "$D pairable"
+  S "systemctl stop thinclient-kiosk; sleep 3"; S "$D pairable"; S "$D check idle kiosk-stopped"
+  say "CHECKS: $(grep -c '^CHECK .*: PASS' "$LOG") PASS, $(grep -c '^CHECK .*: FAIL' "$LOG") FAIL; prompt readings with Pairable yes: $(grep -c '^CHECK prompt .*Pairable recorded: true' "$LOG") of $(grep -c '^CHECK prompt ' "$LOG"); PHONE: $(grep -c '^== .* PHONE .*: PASS' "$LOG") PASS, $(grep -c '^== .* PHONE .*: FAIL' "$LOG") FAIL"
   say "done"
   exit 0
 fi
