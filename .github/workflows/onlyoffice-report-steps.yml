@@ -1,0 +1,38 @@
+# The shortest steps of reports to ONLYOFFICE, on its own image as published. A trial only; nothing of ours is reached.
+name: ONLYOFFICE report steps
+on:
+  push:
+    branches: ['p61/onlyoffice-reports']
+permissions:
+  contents: read
+jobs:
+  steps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        image: ['documentserver:10.0.0.1', '4testing-documentserver:10.1.0.7']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: A browser, and a library that writes the made-up workbook
+        run: |
+          python3 -m venv "$RUNNER_TEMP/page"
+          "$RUNNER_TEMP/page/bin/pip" install -q playwright openpyxl
+          "$RUNNER_TEMP/page/bin/playwright" install --with-deps chromium > "$RUNNER_TEMP/install.txt" 2>&1 || { tail -20 "$RUNNER_TEMP/install.txt"; exit 1; }
+      - name: The editor as published
+        run: |
+          docker run -d --name editor -p 8080:80 --add-host files:host-gateway -e JWT_ENABLED=false -e ALLOW_PRIVATE_IP_ADDRESS=true "onlyoffice/${{ matrix.image }}"
+          docker image inspect -f '{{.RepoDigests}}' "onlyoffice/${{ matrix.image }}"
+          for i in $(seq 100); do [ "$(curl -fs localhost:8080/healthcheck)" = true ] && break; sleep 4; done
+          for i in $(seq 75); do [ "$(docker exec editor grep -c 'server listening' /var/log/onlyoffice/documentserver/docservice/out.log)" -ge 2 ] && break; sleep 4; done
+          sleep 15; docker exec editor head -c 700 /var/www/onlyoffice/documentserver/sdkjs/cell/sdk-all-min.js | grep -i version || true
+      - name: The steps
+        run: |
+          for c in header undo row rename line; do echo "######## $c"; timeout 900 "$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/report_steps.py $c || echo "BROKE $c"; done
+      - name: What the server noted
+        if: always()
+        run: docker exec editor cat /var/log/onlyoffice/documentserver/docservice/out.log | grep -A2 changesError | cut -c1-300 | tail -30 || true
