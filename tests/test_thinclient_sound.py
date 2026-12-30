@@ -264,5 +264,237 @@ class TheImage(unittest.TestCase):
         self.assertEqual(out['media'], {'hosts': ['chat.example.com']})
 
 
+class FakeJacks:
+    plugged = set()
+    opened = 0
+
+    def __init__(self):
+        FakeJacks.opened += 1
+
+    def on(self, name):
+        return name in FakeJacks.plugged
+
+    def close(self):
+        pass
+
+
+def card_folder(root, devices):
+    """/proc/asound/card0 with the recording devices given: {number: id}."""
+    for number, ident in devices.items():
+        d = Path(root) / 'card0' / f'pcm{number}c'
+        d.mkdir(parents=True)
+        (d / 'info').write_text(f'card: 0\ndevice: {number}\nsubdevice: 0\nstream: CAPTURE\nid: {ident}\n'
+                                f'name: \n', encoding='utf-8')
+    (Path(root) / 'card0' / 'pcm0p').mkdir(parents=True, exist_ok=True)
+
+
+class SharedSound(unittest.TestCase):
+    """28 December 2026: one sound card for every program at once. The fault: on the owner's laptop the Desk's
+    browser logged "PcmOpen: default, Device or resource busy"; ALSA has no definition for the SOF card
+    (sof-hda-dsp), so "default" was the bare device, one stream at a time.
+
+    | Situation | "default" plays to | records from |
+    | Any card | dmix on card 0, device 0 (shared by the group audio) | dsnoop on device 0, a memory per user |
+    | SOF laptop, nothing in the jack | the same | the built-in digital microphones (DMIC, device 6) |
+    | SOF laptop, a headset plugged in | the same | device 0 (the headset), for streams opened from then on |
+    | Personal (Guest) | no sound, as before (the owner's choice open; B: silent) | never |
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        FakeJacks.plugged = set()
+
+    def test_playing_is_shared_by_the_audio_group_recording_per_user(self):
+        conf = (RFS / 'etc/alsa/conf.d/60-thinclient-shared.conf').read_text(encoding='utf-8')
+        self.assertIn('pcm.!default {\n\ttype asym\n\tplayback.pcm "thinclient_out"\n\tcapture.pcm "thinclient_in"', conf)
+        speaker = conf.split('pcm.thinclient_speaker {', 1)[1].split('\n}\n', 1)[0]
+        mic = conf.split('pcm.thinclient_mic {', 1)[1].split('\n}\n', 1)[0]
+        self.assertIn('type dmix', speaker)
+        self.assertIn('type dsnoop', mic)
+        for part in (speaker, mic):
+            self.assertIn('card 0\n', part)
+            self.assertIn('device 0\n', part)
+        self.assertIn('ipc_gid audio', speaker)
+        self.assertIn('ipc_perm 0660', speaker)
+        # review of 78004d75c: each user has a microphone memory of their own (no group, mode 0600)
+        self.assertNotIn('ipc_gid', mic)
+        self.assertIn('ipc_key_add_uid yes', mic)
+        self.assertIn('ipc_perm 0600', mic)
+        self.assertIn('ipc_key 5678293', speaker)
+        self.assertIn(f'ipc_key {tcsound.MIC_IPC_KEY}', mic)
+        text = (MODULE / 'customize.sh').read_text(encoding='utf-8')
+        self.assertIn('ln -sfn /run/thinclient-sound/asound.conf "$root/etc/asound.conf"', text)
+        self.assertEqual(tcsound.SOUND_RUN, '/run/thinclient-sound')
+
+    def test_every_sandbox_sees_the_microphone_file(self):
+        # the Web window hides /run/thinclient; the file lives in a folder of its own
+        text = (RFS / 'etc/systemd/system/thinclient-web.service').read_text(encoding='utf-8')
+        hidden = ' '.join(line for line in text.splitlines() if line.startswith('InaccessiblePaths='))
+        self.assertNotIn('/run/thinclient-sound', hidden)
+        self.assertIn('SupplementaryGroups=audio', text)
+        service = (RFS / 'etc/systemd/system/thinclient-sound.service').read_text(encoding='utf-8')
+        self.assertIn('RuntimeDirectory=thinclient-sound\n', service)
+        self.assertIn('RuntimeDirectoryMode=0755\n', service)
+        self.assertIn('RuntimeDirectoryPreserve=yes\n', service)
+
+    def test_the_built_in_microphones_of_an_sof_laptop(self):
+        card_folder(self.tmp, {0: 'HDA Analog (*)', 6: 'DMIC Raw (*)', 7: 'DMIC16kHz (*)'})
+        self.assertEqual(tcsound.dmic_device(proc=self.tmp), 6)
+        self.assertEqual(tcsound.mic_device(6, plugged=False), 6)
+        self.assertEqual(tcsound.mic_device(6, plugged=True), 0)
+        self.assertEqual(tcsound.mic_device(None, plugged=False), 0)
+        other = tempfile.mkdtemp()
+        card_folder(other, {0: 'ALC892 Analog'})
+        self.assertIsNone(tcsound.dmic_device(proc=other))
+        self.assertIsNone(tcsound.dmic_device(proc=os.path.join(self.tmp, 'none')))
+
+    def test_the_file_replaces_the_microphone_only_for_another_device(self):
+        zero = tcsound.asound_conf(0)
+        self.assertNotIn('pcm.', zero)
+        six = tcsound.asound_conf(6)
+        self.assertIn('pcm.!thinclient_mic {\n\ttype dsnoop\n', six)
+        self.assertIn(f'ipc_key {tcsound.MIC_IPC_KEY + 6}\n', six)
+        self.assertIn('\t\t\tcard 0\n\t\t\tdevice 6\n', six)
+        self.assertIn('ipc_key_add_uid yes\n\tipc_perm 0600\n', six)
+        self.assertNotIn('ipc_gid', six)
+        folder = os.path.join(self.tmp, 'run')
+        self.assertTrue(tcsound.write_asound(six, folder))
+        self.assertFalse(tcsound.write_asound(six, folder))        # unchanged: not written again
+        self.assertEqual(Path(folder, 'asound.conf').read_text(encoding='utf-8'), six)
+
+    def test_personal_gets_no_sound_device(self):
+        # coordinator's review, 28 December 2026 (choice B, the owner's question open): Guest stays silent as today
+        unit = (RFS / 'etc/systemd/system/thinclient-personal.service').read_text(encoding='utf-8')
+        self.assertIn('DevicePolicy=closed\n', unit)
+        self.assertEqual([line for line in unit.splitlines() if line.startswith('DeviceAllow=')],
+                         ['DeviceAllow=char-drm rw'])
+        self.assertFalse([line for line in unit.splitlines() if line.startswith('SupplementaryGroups=')])
+        self.assertIn('\nPrivateIPC=yes\n', unit)        # its own System V memory: never the others' shared sound
+        self.assertNotIn('char-alsa', unit)
+        self.assertNotIn('/dev/snd', unit)
+        customize = (MODULE / 'customize.sh').read_text(encoding='utf-8')
+        line = next(x for x in customize.splitlines() if x.lstrip().startswith('--groups') and 'tcpersonal' in x)
+        self.assertNotIn('audio', line)
+        # nothing in the sound service sets the personal profile's devices
+        code = (LIB / 'tcsound.py').read_text(encoding='utf-8') + \
+            (RFS / 'usr/local/sbin/thinclient-sound').read_text(encoding='utf-8')
+        self.assertNotIn('set-property', code)
+        self.assertNotIn('thinclient-personal', code)
+
+    def test_share_writes_only_what_changed(self):
+        card_folder(self.tmp, {0: 'HDA Analog (*)', 6: 'DMIC Raw (*)'})
+        logs = []
+        folder = os.path.join(self.tmp, 'run')
+        share = tcsound.Share(folder=folder, proc=self.tmp, jacks=FakeJacks, log=logs.append)
+        share()
+        path = Path(folder, 'asound.conf')
+        self.assertIn('device 6', path.read_text(encoding='utf-8'))
+        first = path.stat().st_mtime_ns
+        share()
+        self.assertEqual(path.stat().st_mtime_ns, first)            # nothing changed: not written again
+        self.assertEqual(len(logs), 1)
+        FakeJacks.plugged = {'Headset Mic Jack'}                    # a headset comes in
+        share()
+        self.assertNotIn('pcm.', path.read_text(encoding='utf-8'))
+        FakeJacks.plugged = set()                                   # and goes again
+        share()
+        self.assertIn('device 6', path.read_text(encoding='utf-8'))
+        self.assertTrue(any('microphone: device 6' in line for line in logs))
+
+    def test_no_card_no_jack_reading(self):
+        FakeJacks.opened = 0
+        share = tcsound.Share(folder=os.path.join(self.tmp, 'run'), proc=self.tmp, jacks=FakeJacks)
+        share()
+        self.assertEqual(FakeJacks.opened, 0)                       # no DMIC: the jacks are not read
+        self.assertIn('Device 0', Path(self.tmp, 'run', 'asound.conf').read_text(encoding='utf-8'))
+
+    def test_share_survives_any_error(self):
+        # review of bd3df34d4: its thread also sets the level again when a card comes, so no error may end it
+        card_folder(self.tmp, {0: 'HDA Analog (*)', 6: 'DMIC Raw (*)'})
+
+        class Broken:
+            def __init__(self):
+                raise ValueError('odd card')
+        logs = []
+        share = tcsound.Share(folder=os.path.join(self.tmp, 'run'), proc=self.tmp, jacks=Broken, log=logs.append)
+        share()
+        share()
+        self.assertEqual(logs, ['microphone file: ValueError'])     # a lasting error: logged once, not every 5 s
+        Broken.__init__ = lambda self: (_ for _ in ()).throw(OSError('gone'))
+        share()
+        self.assertEqual(logs, ['microphone file: ValueError', 'microphone file: OSError'])   # a new one is logged
+        share.jacks = FakeJacks                                     # it works again
+        share()
+        self.assertTrue(logs[-1].startswith('microphone: device 6'))
+        share.jacks = Broken
+        share()
+        self.assertEqual(logs[-1], 'microphone file: OSError')     # after a good round, the same error is new again
+
+    def test_the_library_is_loaded_once(self):
+        loads = []
+
+        class Lib:
+            def __getattr__(self, name):
+                fn = lambda *a: 0               # noqa: E731
+                setattr(self, name, fn)
+                return fn
+        real_cdll, real_cache = tcsound.ctypes.CDLL, list(tcsound._CTL_LIB)
+        tcsound._CTL_LIB.clear()
+        tcsound.ctypes.CDLL = lambda name: loads.append(name) or Lib()
+        try:
+            first = tcsound.ctl_lib()
+            self.assertIs(tcsound.ctl_lib(), first)
+            self.assertEqual(len(loads), 1)
+        finally:
+            tcsound.ctypes.CDLL = real_cdll
+            tcsound._CTL_LIB[:] = real_cache
+
+    def test_unused_shared_sound_memory_goes_at_the_kiosk_start(self):
+        # review of 29 December 2026: an orphan key is removed, an attached one is kept; other programs' keys stay
+        proc = os.path.join(self.tmp, 'sysvipc')
+        os.makedirs(proc)
+        head = '       key      shmid perms                  size  cpid  lpid nattch   uid   gid  cuid  cgid      atime\n'
+        Path(proc, 'shm').write_text(head +
+                                     '   5678293      10   660   4096 1 1 2 987 29 987 29 0\n'      # in use: kept
+                                     '   5679302      11   600   4096 1 1 0 1000 1000 1000 1000 0\n'  # orphan: goes
+                                     '   5679289      12   600   4096 1 1 1 987 987 987 987 0\n'   # in use: kept
+                                     '    555555      13   600   4096 1 1 0 1000 1000 1000 1000 0\n',  # not ours
+                                     encoding='ascii')
+        Path(proc, 'sem').write_text('       key      semid perms      nsems   uid   gid  cuid  cgid      otime\n'
+                                     '   5678293      20   660 1 987 29 987 29 0\n'        # its memory in use: kept
+                                     '   5679302      21   600 1 1000 1000 1000 1000 0\n'  # its memory unused: goes
+                                     '   5678300      22   600 1 1000 1000 1000 1000 0\n',  # no memory at all: goes
+                                     encoding='ascii')
+        self.assertEqual(tcsound.ipc_orphans(proc), [('shm', 11, 5679302), ('sem', 21, 5679302), ('sem', 22, 5678300)])
+        removed, logs = [], []
+
+        def remove(kind, ident):
+            if ident == 22:
+                raise OSError(1, 'Operation not permitted')
+            removed.append((kind, ident))
+        self.assertEqual(tcsound.clear_ipc_orphans(proc, remove=remove, log=logs.append), 2)
+        self.assertEqual(removed, [('shm', 11), ('sem', 21)])
+        self.assertIn('the unused shared sound sem 5678300 stays: Operation not permitted', logs)
+        self.assertEqual(tcsound.ipc_orphans(os.path.join(self.tmp, 'none')), [])
+        kiosk = (RFS / 'etc/systemd/system/thinclient-kiosk.service').read_text(encoding='utf-8')
+        self.assertIn('\nExecStartPre=-+/usr/local/sbin/thinclient-sound clear\n', kiosk)
+        self.assertLess(kiosk.index('thinclient-sound clear'), kiosk.index('ExecStart=/usr/bin/sway'))
+        web = (RFS / 'etc/systemd/system/thinclient-web.service').read_text(encoding='utf-8')
+        self.assertNotIn('RemoveIPC=', web)       # the Web window shares the sound: never its own removal
+        self.assertIn("'clear'", (RFS / 'usr/local/sbin/thinclient-sound').read_text(encoding='utf-8'))
+
+    def test_the_watch_runs_share_every_round(self):
+        calls = []
+
+        class S:
+            def apply(self, fresh=False):
+                return True
+        tcsound.watch(S(), sleep=lambda s: None, cards=lambda: 'card', rounds=3, share=lambda: calls.append(1))
+        self.assertEqual(len(calls), 3)
+
+    def test_the_built_in_microphones_are_switched_on(self):
+        self.assertIn('Dmic0', tcsound.CAPTURE)
+
+
 if __name__ == '__main__':
     unittest.main()

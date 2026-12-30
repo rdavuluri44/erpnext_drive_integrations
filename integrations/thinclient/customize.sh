@@ -154,6 +154,10 @@ in_root systemctl enable thinclient-sound.service
 # Fault reports (P198; owner, 28 December 2026): what goes wrong goes to the ERP by itself, codes only (thinclient-faults)
 chmod 755 "$root/usr/local/sbin/thinclient-faults"
 in_root systemctl enable thinclient-faults.service
+# One sound card for every program at once (28 December 2026): ALSA's "default" shared (60-thinclient-shared.conf);
+# /etc/asound.conf is thinclient-sound's file in /run (the microphone it chose), missing until the service ran
+chmod 644 "$root/etc/alsa/conf.d/60-thinclient-shared.conf"
+ln -sfn /run/thinclient-sound/asound.conf "$root/etc/asound.conf"
 in_root systemctl enable thinclient-kiosk.service thinclient-downloads.service thinclient-printers.service thinclient-printers.timer \
   thinclient-report.timer systemd-networkd.service systemd-resolved.service systemd-timesyncd.service cups.service
 if [ "$TC_TIME_WAIT" -gt 0 ]; then

@@ -130,6 +130,51 @@ discussion that led to a decision is not repeated here.
   `consent-extension/ctrl-words.js`, `background.js` (`tabsTab`), `desk-link.js` (`TAB_WORDS`);
   `tests/test_thinclient_keys_1228.py`.
 
+### Thin clients: one sound card for every program at once, without a sound server (28 December 2026)
+
+- **The fault:** the owner's laptop logged "PcmOpen: default, Device or resource busy" from the Desk's browser four times
+  on 28 December 2026. ALSA has no definition for the SOF audio DSP of newer laptops (`sof-hda-dsp`), so its "default"
+  was the bare device: one stream at a time, so a second sound, even from the same browser, failed.
+- **Decided** (agreed between the sessions on 28 December 2026 for this build: "dmix/dsnoop shared by all users, no new
+  package, as the first step ... PipeWire later (for screen sharing)"; the review of that night: "YES to the shared
+  sound once Guest's part is out"; its second review: "MUST ... ipc_perm 0600, ipc_key_add_uid yes, and no ipc_gid for
+  the microphone"): ALSA's "default" is shared on every card (`/etc/alsa/conf.d/60-thinclient-shared.conf`: dmix for
+  playing, group `audio`, mode 0660; dsnoop for recording, a microphone memory per user, mode 0600, no group);
+  `thinclient-sound` records from an SOF laptop's built-in microphones ("DMIC", device 6) while no headset is in. The
+  Web window's devices stay as P374 set them. Personal (Guest) has no sound, as before: the owner's choice is open,
+  and until then it stays silent (review of 28 December 2026, choice B; the first build of that day gave it playing
+  and was taken back before any image carried it). Personal's unit has shared memory of its own (`PrivateIPC=yes`).
+- **Limit, the owner not yet asked** (review of 29 December 2026; nothing was agreed on it): on a PC with one microphone,
+  a Desk call and a ticked website cannot record at the same time; the second is refused; playing together works.
+  Programs of one user (the Desk, its lock window, a call) still record at once. The Windows client is not exclusive
+  there (the review's note, not checked here), so the two clients differ.
+- **Known limit:** the mix of everything played sits in shared memory of the group `audio` (not behind the device, so
+  `DevicePolicy=closed` does not hide it), and the Web browser's user is always in that group: a program that broke
+  out of the Browser's sandbox could hear what the Desk plays, with or without a ticked site; never the microphone.
+  The group stays (review of 29 December 2026): taking it away would make a new tick work only after the Browser's
+  next start.
+- **Limit of the tick:** while any site has the "Camera and microphone" tick, the whole Web browser can reach the sound
+  cards; Chromium still refuses unticked sites' microphones.
+- **Unused shared sound memory goes at every kiosk start** (review of 29 December 2026): `thinclient-sound clear`
+  removes the shared sound's memory nobody is attached to, so leftover state or a microphone key taken by another
+  program cannot hold the Desk's microphone until a restart; memory in use stays; no `RemoveIPC=` on the Web unit.
+- **Why not a sound server now:**
+
+  | | Shared ALSA (built) | PipeWire with WirePlumber |
+  |:--|:--|:--|
+  | New packages | none (dmix, dsnoop are in `libasound2`) | `pipewire`, `pipewire-alsa`, `wireplumber`, `alsa-ucm-conf` (and their libraries) |
+  | Several programs at once | playing: every user in `audio`; recording: the programs of one user | yes |
+  | The Web window's sandbox (Personal has no sound) | the unit lists the devices | a socket into the sandbox; who may record decided by its access rules, not by the device list |
+  | SOF microphones, headset jack | device 6 or 0 chosen every 5 s; a running call keeps its microphone | UCM profiles, switched at once |
+  | Echo cancelling across programs | none (Chromium cancels only its own sound) | possible (its echo-cancel module) |
+  | Screen sharing (P140) | no | needed for it |
+  | Run and upkeep | one file and a small part of an existing service | a per-user daemon (one per sandbox user) or a system-wide one, Debian's defaults to undo |
+
+  PipeWire comes with screen sharing (P140), through "Choosing a tool".
+- **Where:** guide [thin clients](guides/thin-clients.md), section 23, "One card for every program at once";
+  [Work and Personal](guides/thin-client-personal.md); `tests/test_thinclient_sound.py` (`SharedSound`); register
+  THINCLIENT-27.
+
 ### Thin clients: the Desk's colour themes on our own parts (P198; owner, 28 December 2026)
 
 - **Decided** (owner, 28 December 2026: "i asked other session to give coloured themes to wc.

@@ -160,6 +160,7 @@
         "integrations/thinclient/rootfs/etc/iwd/*",
         "integrations/thinclient/rootfs/etc/pam.d/*",
         "integrations/thinclient/rootfs/etc/sysctl.d/*",
+        "integrations/thinclient/rootfs/etc/alsa/conf.d/*",
         "integrations/thinclient/rootfs/etc/udev/rules.d/*",
         "integrations/thinclient/rootfs/etc/thinclient-web/*",
         "integrations/thinclient/templates/thinclient-browser.template",
