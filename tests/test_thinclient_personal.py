@@ -564,6 +564,19 @@ class WorkSessions(CtlCase):
             self.ctl.end('because')
 
 
+def spawn_kept(threads, call):
+    """The control's spawn in a test with real threads, each kept so the test can wait for it."""
+    thread = threading.Thread(target=call, daemon=True)
+    threads.append(thread)
+    thread.start()
+
+
+def join_kept(threads, seconds=5):
+    """Wait for every kept thread, also those started while waiting."""
+    while threads:
+        threads.pop(0).join(seconds)
+
+
 class PersonalSessions(CtlCase):
     def test_start_the_seal_and_the_policy(self):
         self.assertEqual(self.personal(extensions_allowed=['a' * 32])['profile'], 'personal')
@@ -851,7 +864,8 @@ class PersonalSessions(CtlCase):
             sid = SID[:-1] + {'end': '3', 'personal-end': '4', 'kiosk-start': '5', 'work': '7'}[verb]
             self.answers[sid] = {'allowed': True, 'idle_minutes': 10, 'ends_at': None, 'extensions_allowed': [],
                                  'extensions_blocked': []}
-            self.ctl.spawn = lambda call: threading.Thread(target=call, daemon=True).start()
+            spawned = []
+            self.ctl.spawn = lambda call, spawned=spawned: spawn_kept(spawned, call)
             self.ctl.choose('personal')
             self.log.begin(SID[:-1] + '9', TICKET, 'work', 'b@example.com')   # something to send: a heartbeat
             entered, release = threading.Event(), threading.Event()
@@ -891,6 +905,10 @@ class PersonalSessions(CtlCase):
             self.assertIsNone(self.ctl.personal, verb)
             self.assertNotIn(sid, self.log.open, verb)
             self.assertNotIn(ctl_mod.UNIT, self.system.units, verb)
+            # a send this pass spawned (End's, the refusal's) still waiting for send_lock would send the next pass's
+            # heartbeat with the plain post before its slow one is in place, and that pass's sender would find nothing
+            # (GitHub's run 52457238594): every one has ended before the next pass
+            join_kept(spawned)
             self.ctl.post = plain
             for other in list(self.log.open):
                 self.log.end(other, 'sign-out')
