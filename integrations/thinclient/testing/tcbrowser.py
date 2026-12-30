@@ -904,24 +904,69 @@ class Browser:
                 self.desk_tabs_in(port, page, where, presses)
             self.desk_hello(port, page, can)            # a Desk page from before
             self.desk_tabs_old(port, page)
+            self.desk_blocked_site(port, page)
         finally:
             js(p, port, page, "document.querySelectorAll('.tcf').forEach((f) => f.remove()); true")
             self.desk_hello(port, page, can)
 
-    def desk_place(self, port, page, where):
-        if where == 'desk':
-            pcj(self.p, 'click', port, page, 600, 30)   # the Desk page's own text, above the frames
-            return True
-        at = js(self.p, port, page, FRAME_AT % json.dumps(where))
+    def desk_blocked_site(self, port, page):
+        """Review of 30 December 2026: a Web window site laid into a Desk frame stays blocked by the kiosk's policy:
+        its page records no click and no key."""
+        p = self.p
+        host = self.site_page(self.sites[0]['id'])
+        js(p, port, page, DESK_FRAMES % {'site': json.dumps(f'https://{host}/p1')})
+        time.sleep(3)
+        m = ev_mark(p)
+        at = js(p, port, page, FRAME_AT % json.dumps('site'))
         if not at:
-            return False
-        pcj(self.p, 'click', port, page, at['x'], at['y'])
-        return True
+            self.result('desk-tabs blocked-site', LOOK, "harness: no frame 'site' in the Desk stand-in")
+            return
+        pcj(p, 'click', port, page, at['x'], at['y'])
+        p.key_events(['tap:x', 'sleep:1.5'])
+        evs, _ = events_since(p, m)
+        got = [e.get('kind') for e in evs if e.get('host') == host]
+        if self.recording is False:
+            self.result('desk-tabs blocked-site', LOOK, "the sites' recording did not work: void")
+        else:
+            self.result('desk-tabs blocked-site', FAIL if got else PASS,
+                        f'a Web window site ({host}) in a Desk frame recorded {got or "nothing"} after a click and a '
+                        "key (the kiosk's policy blocks it)")
+        site = f'https://{self.h.DESK_APP_HOST}/p1'
+        js(p, port, page, DESK_FRAMES % {'site': json.dumps(site)})
+
+    def desk_place(self, port, page, where):
+        """A click into the place; '' once it is proved to have the keyboard, else why not (review of 30 December 2026:
+        a block page has a contentWindow too, and a click is not proof). The app's frame ('site') must record the
+        click itself, from its own host; a frame without scripts ('mail', 'own') must be the Desk page's active
+        element."""
+        p = self.p
+        if where == 'desk':
+            pcj(p, 'click', port, page, 600, 30)        # the Desk page's own text, above the frames
+            return ''
+        at = js(p, port, page, FRAME_AT % json.dumps(where))
+        if not at:
+            return f'no frame {where!r} in the Desk stand-in'
+        m = ev_mark(p)
+        pcj(p, 'click', port, page, at['x'], at['y'])
+        if where == 'site':
+            host = self.h.DESK_APP_HOST
+            for _ in range(6):                          # the frame's beacon comes a moment later
+                time.sleep(0.5)
+                evs, _ = events_since(p, m)
+                if any(e.get('kind') == 'click' and e.get('host') == host for e in evs):
+                    return ''
+            return f'the frame on {host} recorded no click of its own (not loaded, or the click went elsewhere)'
+        time.sleep(0.3)
+        active = js(p, port, page, "document.activeElement ? document.activeElement.id : ''")
+        if active != where:
+            return f"the keyboard is not in the frame {where!r} (the Desk page's active element: {active!r})"
+        return ''
 
     def desk_tabs_in(self, port, page, where, presses):
         p, why, heard = self.p, [], []
-        if not self.desk_place(port, page, where):
-            self.result(f'desk-tabs {where}', LOOK, f'harness: no frame {where!r} in the Desk stand-in')
+        not_there = self.desk_place(port, page, where)
+        if not_there:
+            self.result(f'desk-tabs {where}', LOOK, f'harness: {not_there}')
             return
         time.sleep(1.0)
         for name, keys, want in presses:
@@ -944,7 +989,10 @@ class Browser:
 
     def desk_tabs_old(self, port, page):
         p, why = self.p, []
-        self.desk_place(port, page, 'site')
+        not_there = self.desk_place(port, page, 'site')
+        if not_there:
+            self.result('desk-tabs old-desk', LOOK, f'harness: {not_there}')
+            return
         time.sleep(1.0)
         m = ev_mark(p)
         p.key_events(['down:ctrl', 'tap:tab', 'up:ctrl', 'sleep:1.2'])
@@ -983,6 +1031,10 @@ class Browser:
                                                f'({state}; {WAIT_ERROR.get(host, "")}; page: {probe}; its errors while '
                                                f'loading: {loaded.get("errors", loaded)}; shots/{self.case}-desk-real.png)')
                 return
+            errs = loaded.get('errors', loaded)
+            self.result('desk-real errors', LOOK if errs else PASS,
+                        f'its script and console errors while loading: {errs}' if errs else
+                        'no script or console error while it loaded')
             time.sleep(3)                               # its hello and our answer
             pcj(p, 'click', KIOSK_PORT, host, 640, 400)  # the Home page, the keyboard in the Desk
             time.sleep(1.0)
@@ -1088,8 +1140,9 @@ class Browser:
         time.sleep(3)
         try:
             for app in ('mail', 'chat', 'drive'):
-                if not self.desk_place(port, page, 'site'):
-                    self.result(f'app-keys {app}', LOOK, "harness: no frame 'site' in the Desk stand-in")
+                not_there = self.desk_place(port, page, 'site')
+                if not_there:
+                    self.result(f'app-keys {app}', LOOK, f'harness: {not_there}')
                     continue
                 time.sleep(0.8)
                 got, why = [], []
@@ -1200,7 +1253,11 @@ class Browser:
                 lambda v: v is True, 20)
         time.sleep(3)
         try:
-            self.desk_place(port, page, 'site')
+            not_there = self.desk_place(port, page, 'site')
+            if not_there:
+                for how in ('no-click', 'click'):
+                    self.result(f'crash desk {how}', LOOK, f'harness: {not_there}')
+                return
             time.sleep(0.8)
             r = pcj(p, 'crash', KIOSK_PORT, site)
             time.sleep(1.5)

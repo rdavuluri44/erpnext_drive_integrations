@@ -34,6 +34,7 @@ import json
 import math
 import os
 import re
+import select
 import socket
 import ssl
 import struct
@@ -432,7 +433,6 @@ def click(port, match, x, y):
 def load(port, match, url, seconds):
     """Opens URL in that page and returns the script errors and the console's errors while it loads (SECONDS): why a
     page did not come up (round of 29 December 2026: the real Desk page showed no Home tabs)."""
-    import select
     t = page(port, match)
     if not t:
         return out({'error': 'no-page', 'match': match})
@@ -466,10 +466,29 @@ def crash(port, match):
     if not t:
         seen = [f"{x.get('type')} {(x.get('url') or '')[:80]}" for x in targets(port, frames=True)]
         return out({'error': 'no-page', 'match': match, 'seen': seen[:8]})
-    ws = WS(t['webSocketDebuggerUrl'], timeout=5)
-    ws.send({'id': 1, 'method': 'Page.crash', 'params': {}})
-    time.sleep(1.5)
+    # review of 30 December 2026: "crashed" only on the browser's own word (Inspector.targetCrashed), never by waiting
+    try:
+        ws = WS(t['webSocketDebuggerUrl'], timeout=5)
+        ws.call('Inspector.enable')
+        ws.send({'id': 900, 'method': 'Page.crash', 'params': {}})
+        ev = wait_event(ws, ('Inspector.targetCrashed',), 8)
+    except (RuntimeError, OSError) as exc:
+        return out({'error': 'no-crash-event', 'match': match, 'text': str(exc)[:160]})
+    if not ev:
+        return out({'error': 'no-crash-event', 'match': match, 'text': 'no Inspector.targetCrashed within 8 s'})
     out({'crashed': t.get('url'), 'type': t.get('type')})
+
+
+def wait_event(ws, names, seconds):
+    """The first DevTools event named in NAMES within SECONDS, or None."""
+    end = time.time() + float(seconds)
+    while time.time() < end:
+        if not ws.buf and not select.select([ws.s], [], [], 0.5)[0]:
+            continue
+        msg = ws.recv()
+        if msg.get('method') in names:
+            return msg
+    return None
 
 
 def attrs(node):

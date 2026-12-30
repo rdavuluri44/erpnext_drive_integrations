@@ -42,7 +42,8 @@ class StandInTest(unittest.TestCase):
         # another site than the Desk's, so its frame has a renderer of its own (the crash case)
         self.assertNotEqual(tcbrowser_pc.DESK_APP_HOST.split('.', 1)[1], tcbrowser_pc.DESK_HOST.split('.', 1)[1])
         src = (TESTING / 'tcbrowser.py').read_text(encoding='utf-8')
-        self.assertEqual(src.count("site = f'https://{self.h.DESK_APP_HOST}/p1'"), 3)
+        # desk-tabs, app-keys, crash, and the app's frame back after the blocked-site line
+        self.assertEqual(src.count("site = f'https://{self.h.DESK_APP_HOST}/p1'"), 4)
         self.assertIn('return mod, mod.stand_in_hosts(n)', src)
 
     def test_test_settings_pass_the_images_own_check(self):
@@ -288,6 +289,54 @@ class AppKeysTest(unittest.TestCase):
         self.assertIn("('app-keys', b.app_keys)", src)
 
 
+class DeskPlaceTest(unittest.TestCase):
+    """Review of 30 December 2026: a Desk frame case passes only once the frame is proved to have the keyboard."""
+
+    def place(self, where, events=(), active=''):
+        tcbrowser = harness('tcbrowser')
+        b = object.__new__(tcbrowser.Browser)
+        b.p, b.h = mock.Mock(), tcbrowser_pc
+        clicks = []
+
+        def js(_p, _port, _page, expr):
+            return {'x': 100, 'y': 200} if 'getBoundingClientRect' in expr else active
+        with mock.patch.object(tcbrowser, 'js', js), \
+                mock.patch.object(tcbrowser, 'pcj', lambda *a, **k: clicks.append(a[1:])), \
+                mock.patch.object(tcbrowser, 'ev_mark', lambda p: 0), \
+                mock.patch.object(tcbrowser, 'events_since', lambda p, m: (list(events), 0)), \
+                mock.patch('time.sleep'):
+            return b.desk_place(9223, 'desk.tcdesk.example', where), clicks
+
+    def test_the_apps_frame_must_record_the_click_from_its_own_host(self):
+        own = {'kind': 'click', 'host': tcbrowser_pc.DESK_APP_HOST}
+        self.assertEqual(self.place('site', [own])[0], '')
+        self.assertIn('recorded no click', self.place('site', [])[0])
+        self.assertIn('recorded no click', self.place('site', [dict(own, host='www.tcsitea.example')])[0])
+        self.assertIn('recorded no click', self.place('site', [dict(own, kind='key')])[0])
+
+    def test_a_frame_without_scripts_must_be_the_desks_active_element(self):
+        for where in ('mail', 'own'):
+            self.assertEqual(self.place(where, active=where)[0], '')
+            self.assertIn('the keyboard is not in the frame', self.place(where, active='')[0])
+        self.assertEqual(self.place('desk')[0], '')
+
+    def test_every_frame_case_says_look_without_the_proof(self):
+        src = (TESTING / 'tcbrowser.py').read_text(encoding='utf-8')
+        for start, end in (('    def desk_tabs_in(', '    def desk_tabs_old('),
+                           ('    def desk_tabs_old(', '    # ------------------------------------------------------------ 5c'),
+                           ('    def app_keys(self):', '    def reload_keys(self):'),
+                           ('    def crash_keys(self):', '    def crash_try(')):
+            part = src[src.index(start):src.index(end)]
+            self.assertIn('not_there = self.desk_place(', part, start)
+            self.assertIn("LOOK, f'harness: {not_there}')", part, start)
+
+    def test_a_web_window_site_in_a_desk_frame_and_the_real_desks_errors(self):
+        src = (TESTING / 'tcbrowser.py').read_text(encoding='utf-8')
+        self.assertIn('self.desk_blocked_site(port, page)', src)
+        self.assertIn("'desk-tabs blocked-site', FAIL if got else PASS", src)
+        self.assertIn("self.result('desk-real errors', LOOK if errs else PASS", src)
+
+
 class CrashKeysTest(unittest.TestCase):
     """29 December 2026: the Desk's keys after the renderer with the keyboard crashed, with no click and after one."""
 
@@ -296,9 +345,58 @@ class CrashKeysTest(unittest.TestCase):
         body = src[src.index('def crash(port, match):'):src.index('def attrs(node):')]
         self.assertIn("'method': 'Page.crash'", body)
         self.assertIn('ws.send(', body)
-        self.assertNotIn('ws.call(', body)          # a dead renderer never answers
+        self.assertNotIn("ws.call('Page.crash'", body)   # a dead renderer never answers
         self.assertIn("if cmd == 'crash':", src)
         self.assertIn('page(port, match, frames=True)', body)   # another site's frame is a target of its own
+
+    def run_crash(self, events, fail_enable=False):
+        """crash() against a stand-in DevTools: EVENTS come after Page.crash; what it printed."""
+        sent, said = [], []
+
+        class FakeWS:
+            def __init__(self, *_a, **_k):
+                self.buf, self.s, self.queue = b'', None, []
+
+            def call(self, method, params=None):
+                if fail_enable:
+                    raise RuntimeError('DevTools closed the connection')
+                sent.append(('call', method))
+                return {}
+
+            def send(self, obj):
+                sent.append(('send', obj['method']))
+                self.queue = list(events)
+                self.buf = b'x' if self.queue else b''
+
+            def recv(self):
+                msg = self.queue.pop(0)
+                self.buf = b'x' if self.queue else b''
+                return msg
+        target = {'webSocketDebuggerUrl': 'ws://127.0.0.1:9223/devtools/page/1', 'url': 'https://x/p1', 'type': 'iframe'}
+        with mock.patch.object(tcbrowser_pc, 'WS', FakeWS), \
+                mock.patch.object(tcbrowser_pc, 'page', lambda *a, **k: target), \
+                mock.patch.object(tcbrowser_pc.select, 'select', lambda *a: ([], [], [])), \
+                mock.patch.object(tcbrowser_pc.time, 'time', mock.Mock(side_effect=[0, 0, 1, 2, 9, 9, 9])), \
+                mock.patch.object(tcbrowser_pc, 'out', said.append):
+            tcbrowser_pc.crash(9223, 'https://x/p1')
+        return sent, said[-1]
+
+    def test_crashed_only_on_the_browsers_own_word(self):
+        """Review of 30 December 2026: a crash case could pass with no crash; "crashed" needs Inspector.targetCrashed."""
+        sent, said = self.run_crash([{'method': 'Inspector.detached'}, {'method': 'Inspector.targetCrashed'}])
+        self.assertEqual(sent, [('call', 'Inspector.enable'), ('send', 'Page.crash')])
+        self.assertEqual(said, {'crashed': 'https://x/p1', 'type': 'iframe'})
+        _sent, said = self.run_crash([])            # silence
+        self.assertEqual(said.get('error'), 'no-crash-event')
+        self.assertNotIn('crashed', said)
+        _sent, said = self.run_crash([], fail_enable=True)
+        self.assertEqual(said.get('error'), 'no-crash-event')
+
+    def test_no_crash_gives_look_not_pass(self):
+        src = (TESTING / 'tcbrowser.py').read_text(encoding='utf-8')
+        part = src[src.index('    def crash_try('):src.index('    # ------------------------------------------------------------ 6 ')]
+        self.assertIn("if 'crashed' not in crashed:", part)
+        self.assertIn("LOOK, f'harness: the renderer was not crashed", part)
 
     def test_frames_are_targets_only_when_asked(self):
         lst = [{'type': 'page', 'url': 'https://a/'}, {'type': 'iframe', 'url': 'https://b/p1'}]
