@@ -306,10 +306,11 @@ def two(browser, name):
 
 
 def default_first(browser, name):
-    """At 20 stored views our page makes no more: Second, who has none, filters in Default, for everyone. Then Tester
-    filters in the own view, which has no entry."""
+    """Second's filter reaches Default, for everyone, as a slicer or a macro still does: past our page, which holds every other one (until
+    30 December 2026 it let them through at 20 stored views). Then Tester filters in the own view, which has no entry."""
     v = Visit(browser, book(views=view_xml('', OWN, *('Private - Person %d' % n for n in range(19)))))
     b = Visit(browser, None, v.ident, who='Second')
+    b.js('()=>{delete Asc.editor.asc_applyAutoFilter}')
     b.filter()
     v.rest(3)
     seen = {'rows of the other': rows(b), 'rows before': rows(v)}
