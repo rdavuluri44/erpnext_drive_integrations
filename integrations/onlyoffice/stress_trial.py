@@ -26,6 +26,7 @@ from datetime import date, timedelta
 from http.server import ThreadingHTTPServer
 
 import filter_trial
+import patch_sdkjs
 from filter_trial import ERROR, FILES, OUT, SAVES, Host, Visit, guid, server_log
 
 PEOPLE = ['A', 'B']                         # their own views are "Private - A" and "Private - B"
@@ -34,7 +35,10 @@ TABLES = {'a': ('Work', 'A2', 28), 'b': ('Main', 'A2', 14), 'c': ('List', 'A2', 
 TEXT_COLUMNS, STYLE = ('Name', 'Place', 'Note'), 'TableStyleMedium2'
 MARK = re.compile(r'q[AB]\d{4}z')
 PRIVATE = {'filter', 'date', 'clearcol', 'clear', 'view', 'resize'}         # never seen by the other person
-KEEPS = PRIVATE | {'sort', 'buttons', 'insrow', 'inscol', 'rename', 'torange', 'totable', 'copysheet', 'movesheet', 'reopen'}     # loses no cell
+KEEPS = PRIVATE | {'sort', 'buttons', 'wide', 'insrow', 'inscol', 'rename', 'torange', 'totable', 'copysheet', 'addsheet', 'movesheet', 'reopen'}     # loses no cell
+
+CLEAN = 'start-clean' in patch_sdkjs.REGISTER   # the rules of OFFICE-16 hold: an opening has no private view and shows every row
+OWN, MADE = 'Private - ', re.compile(r'(View|Temporary View )\d+')           # MADE: the editor's own names; our page gives another at once
 
 
 # ---- the workbook -------------------------------------------------------------------------------------------------------
@@ -44,7 +48,7 @@ def views_part(kinds):
     def nsv(table, ref, inner=''):
         return '<nsvFilter filterId="%s" ref="%s" tableId="%d">%s</nsvFilter>' % (guid(), ref, table, inner)
     empty = '<columnFilter colId="3" id="%s"></columnFilter>' % guid()
-    inner = {'none': '',                                                    # does not know the table
+    inner = {'none': '',                                                   # does not know the table
              'whole': nsv(2, 'A2:F30'),
              'range': nsv(0, 'A2:F30'),                                     # from when the table was a range
              'empty': nsv(2, 'A2:F30', empty),                              # a column filter with nothing inside
@@ -52,11 +56,12 @@ def views_part(kinds):
     ns = 'xmlns="http://schemas.microsoft.com/office/spreadsheetml/2019/namedsheetviews" xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
     return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><namedSheetViews %s>%s</namedSheetViews>' % (
         ns, ''.join('<namedSheetView name="%s" id="%s">%s</namedSheetView>' % (name, guid(), inner[kind])
-                    for name, kind in zip(('Private - A', 'Private - B', 'View1'), kinds) if kind != 'no view'))
+                    for name, kind in zip(('Private - A', 'Private - B', 'View1', *('Team %d' % n for n in range(22))), kinds + ['none'] * 22 * ('crowd' in kinds)) if kind not in ('no view', 'crowd', 'default')))
 
 
 def book(kinds):
     import openpyxl
+    from openpyxl.worksheet.filters import AutoFilter, FilterColumn, Filters
     from openpyxl.worksheet.table import Table, TableStyleInfo
     b = openpyxl.Workbook()
     main = b.active
@@ -82,6 +87,13 @@ def book(kinds):
         else:
             table = Table(displayName='Table' + letter, ref=ref)
             table.tableStyleInfo = TableStyleInfo(name=STYLE, showRowStripes=True)
+            if letter == 'a':
+                s['L2'], s['N2'], s['L4'] = 'beside', 'the table', 'more'
+                if 'default' in kinds:                                      # filtered by words for everyone, before our pages were
+                    keep = WORDS['a'][:3]
+                    table.autoFilter = AutoFilter(ref=ref, filterColumn=[FilterColumn(colId=3, filters=Filters(filter=keep))])
+                    for i in range(1, rows + 1):
+                        s.row_dimensions[top + i].hidden = WORDS['a'][i % 6] not in keep
             s.add_table(table)
     b.active = 1
     raw, out = io.BytesIO(), io.BytesIO()
@@ -284,15 +296,16 @@ def act(v, step):
         if a[1] and a[1] not in v.read()['views']:
             return 'skip'
         js('(n)=>{Asc.editor.asc_setActiveNamedSheetView(n)}', a[1] or None)
-    elif kind in ('clear', 'buttons', 'rename', 'torange', 'totable', 'tablerow', 'tablecol', 'deltablerow'):
+    elif kind in ('clear', 'buttons', 'wide', 'rename', 'torange', 'totable', 'tablerow', 'tablecol', 'deltablerow'):
         at = v.find(a[0], a[1])
         if not at:
             return 'skip'
-        v.go(cell(at[0] + (0 if kind in ('totable', 'buttons') else 2), at[1]))
+        # 'wide': the row of headings selected across the table and the cells beside it
+        v.go(f'A{at[0]}:N{at[0]}' if kind == 'wide' else cell(at[0] + (0 if kind in ('totable', 'buttons') else 2), at[1]))
         info = js('()=>ST.info()')
         if kind == 'clear':
             js('()=>{Asc.editor.asc_clearFilter()}')
-        elif kind == 'buttons':                                             # as the button in the toolbar
+        elif kind in ('buttons', 'wide'):                                          # as the button in the toolbar
             js('([t,f])=>{if(t||f)Asc.editor.asc_changeAutoFilter(t||undefined,Asc.c_oAscChangeFilterOptions.filter,!f);else Asc.editor.asc_addAutoFilter()}',
                [info['table'], info['buttons']])
         elif kind == 'totable':
@@ -319,6 +332,9 @@ def act(v, step):
            ['asc_insert' if kind.startswith('ins') else 'asc_delete', ('Insert' if kind.startswith('ins') else 'Delete') + ('Rows' if kind.endswith('row') else 'Columns')])
     elif kind == 'copysheet':
         js('(n)=>{const e=Asc.editor;e.asc_copyWorksheet(e.asc_getActiveWorksheetIndex()+1,[n])}', a[1])
+        v.rest(1)
+    elif kind == 'addsheet':
+        js('(n)=>{Asc.editor.asc_addWorksheet(n)}', a[1])
         v.rest(1)
     elif kind == 'delsheet':
         if js('()=>Asc.editor.asc_getWorksheetsCount()') < 3:
@@ -378,6 +394,29 @@ class Room:
         self.ident = a.ident
         self.enter('B', ident=self.ident)
         self.seen = self.agree(20)
+        self.first = {name: s['hidden'] for name, s in self.seen['A']['sheets'].items()}
+        self.clean()
+
+    def clean(self):
+        """Just opened: nobody has a private view, and every row is seen (OFFICE-16)."""
+        for who, seen in self.seen.items() if CLEAN else ():
+            if any(name.startswith(OWN) for name in seen['views']):
+                raise Failure('a private view is there at the opening', f'{who}: {seen["views"]}')
+            for name, s in seen['sheets'].items():
+                if s['hidden'] != (self.first.get(name, []) if 'default' in self.views else []):
+                    raise Failure('rows are hidden at the opening', f'{who}, {name}: {s["hidden"]}')
+
+    def strays(self):
+        """A view with the editor's own name that stays: our page made it and lost it."""
+        end = time.time() + 20
+        while CLEAN:
+            left = [(who, seen['active'], name) for who, seen in self.seen.items() for name in seen['views'] if MADE.fullmatch(name) and (name != 'View1' or seen['active'] == 'Main')]
+            if not left:
+                return
+            if time.time() > end:
+                raise Failure('a stray view', str(left))
+            self.people['A'].rest(1)
+            self.seen = self.agree()
 
     def enter(self, who, shake=False, **file):
         for attempt in (1, 2):
@@ -461,7 +500,8 @@ class Room:
             now = self.agree(20)
             if wrong := differ(self.seen['A'], now['A']):
                 raise Failure('the file opened again holds something else', wrong)
-            self.seen = now
+            self.seen, self.first = now, {**{n: [] for n in now['A']['sheets']}, **self.first}
+            self.clean()
         else:
             v, other = self.people[who], 'B' if who == 'A' else 'A'
             got = act(v, step)
@@ -481,7 +521,15 @@ class Room:
                     before, after = (x[other]['sheets'][name]['hidden'] for x in (had, now))
                     if before != after:
                         raise Failure(f"one person's {kind} changed the other's rows", f'{name}: {before} -> {after}; views {now[who]["view"]!r} and {now[other]["view"]!r}')
+            if 'filtered' in got and not said and not now[who]['view']:
+                raise Failure('a filter landed in Default', f'{who} on {now[who]["active"]}, views {now[who]["views"]}')
+            one, two = now.values()
+            name = one['active']
+            if one['view'] and (one['view'], name) == (two['view'], two['active']) and one['sheets'][name]['hidden'] != two['sheets'][name]['hidden']:
+                raise Failure('the same view shows two people other rows', f'{name}, {one["view"]}: {one["sheets"][name]["hidden"]} / {two["sheets"][name]["hidden"]}')
             self.seen, self.changed = now, self.changed or kind not in ('resize',)
+            if kind in ('filter', 'clear', 'copysheet', 'movesheet', 'delsheet', 'addsheet'):
+                self.strays()
         self.told()
         self.done[kind] += 1
 
@@ -519,6 +567,7 @@ class Room:
             b = openpyxl.load_workbook(io.BytesIO(FILES[self.ident]))
         except Exception as error:
             raise Failure('the saved file does not open', repr(error)[:400])
+        self.stored(b)
         seen = self.seen['A']['sheets']
         if b.sheetnames != list(seen):
             raise Failure('the saved file has other sheets', f'{b.sheetnames} / {list(seen)}')
@@ -529,9 +578,20 @@ class Room:
             if wrong:
                 raise Failure('the saved file holds something else', f'{name}: {len(wrong)} cells, {sorted(wrong)[:3]}')
 
-    def leave(self):
-        for context in list(self.browser.contexts):
-            context.close()
+    def stored(self, b):
+        """The filters in the file: words are words (OFFICE-17), and none of ours is in Default."""
+        if not CLEAN:
+            return
+        z = zipfile.ZipFile(io.BytesIO(FILES[self.ident]))
+        for part in z.namelist():
+            text = z.read(part).decode('utf-8', 'replace') if re.search(r'namedSheetViews/|tables/|worksheets/sheet', part) else ''
+            if re.search(r'<(?:\w+:)?filter val="0"', text):               # no cell of ours is 0
+                raise Failure('the words of a filter are saved as 0', part)
+            if 'namedSheetViews/' in part and (left := {n for n in re.findall(r'<namedSheetView [^>]*?name="([^"]*)"', text) if MADE.fullmatch(n)} - {'View1'}):
+                raise Failure('a stray view', f'in the saved file: {left}')
+        for s in b if 'default' not in self.views else ():
+            if s.auto_filter.filterColumn or any(t.autoFilter and t.autoFilter.filterColumn for t in s.tables.values()):
+                raise Failure('a filter landed in Default', f'{s.title}, in the saved file')
 
 
 def converter():
@@ -563,7 +623,7 @@ def play(browser, spec):
 class Dice:
     def __init__(self, seed):
         self.r, self.count, self.queue = random.Random(seed), 0, []
-        self.views = [self.r.choice(('none', 'whole', 'range', 'empty', 'sort', 'no view')) for _ in range(3)]
+        self.views = [self.r.choice(('none', 'whole', 'range', 'empty', 'sort', 'no view')) for _ in range(3)] + ['crowd'] * (CLEAN and self.r.random() < .2)
 
     def next(self, seen):
         if self.queue:
@@ -583,8 +643,8 @@ class Dice:
 
     def one(self, seen, who):
         r = self.r
-        kind = r.choices(*zip(*{'filter': 20, 'date': 7, 'clearcol': 6, 'clear': 6, 'sort': 4, 'buttons': 6, 'insrow': 4, 'delrow': 3, 'inscol': 4, 'delcol': 3,
-                                'tablerow': 3, 'tablecol': 3, 'deltablerow': 2, 'rename': 4, 'torange': 3, 'totable': 4, 'newtable': 2, 'copysheet': 2, 'delsheet': 1,
+        kind = r.choices(*zip(*{'filter': 20, 'date': 7, 'clearcol': 6, 'clear': 6, 'sort': 4, 'buttons': 6, 'wide': 3, 'insrow': 4, 'delrow': 3, 'inscol': 4, 'delcol': 3,
+                                'tablerow': 3, 'tablecol': 3, 'deltablerow': 2, 'rename': 4, 'torange': 3, 'totable': 4, 'newtable': 2, 'copysheet': 2, 'addsheet': 1, 'delsheet': 1,
                                 'movesheet': 2, 'undo': 8, 'redo': 3, 'fill': 5, 'type': 12, 'resize': 4, 'view': 5, 'leave': 1.5, 'reopen': 1}.items()))[0]
         sheets = list(seen['sheets'])
         sheet = r.choice([s for s in sheets if s != 'Main'] or sheets)
@@ -597,10 +657,10 @@ class Dice:
         if kind == 'sort':
             return [who, kind, sheet_, head, r.choice(('Ascending', 'Descending'))]
         if kind == 'buttons' and r.random() < .6:                          # off, on, and a filter by somebody
-            self.queue = [[who, kind, sheet_, head], [r.choice(PEOPLE), 'filter', sheet_, head, [r.randrange(9)]]]
+            self.queue = [[who, r.choice(('buttons', 'wide')), sheet_, head], [r.choice(PEOPLE), 'filter', sheet_, head, [r.randrange(9)]]]
         if kind == 'rename':
             return [who, kind, sheet_, head, 'New%d' % self.count]
-        if kind in ('clearcol', 'clear', 'buttons', 'tablerow', 'tablecol', 'deltablerow', 'torange', 'totable'):
+        if kind in ('clearcol', 'clear', 'buttons', 'wide', 'tablerow', 'tablecol', 'deltablerow', 'torange', 'totable'):
             return [who, kind, sheet_, head]
         if kind in ('insrow', 'delrow'):
             row = r.randrange(3, 56)
@@ -612,6 +672,8 @@ class Dice:
             return [who, kind, sheet, f'L{row}:N{row + 3}']
         if kind == 'copysheet':
             return [who, kind, sheet, 'Copy%d' % self.count] if len(sheets) < 5 else [who, 'delsheet', sheet]
+        if kind == 'addsheet':
+            return [who, kind, sheet, 'Sheet%d' % self.count] if len(sheets) < 5 else [who, 'delsheet', sheet]
         if kind == 'movesheet':
             return [who, kind, sheet, r.randrange(len(sheets) + 1)]
         if kind == 'fill':
@@ -709,6 +771,19 @@ NAME, PLACE, DAY = ['Work', 'Name a'], ['Work', 'Place a'], ['Work', 'Date a']
 FIXED = {
     'filter buttons off and on again, then filters': (['whole', 'whole', 'whole'], [
         ['A', 'filter', *NAME, [0, 2]], ['A', 'clear', *NAME], ['A', 'buttons', *NAME], ['A', 'buttons', *NAME], ['A', 'filter', *NAME, [1]], ['B', 'filter', *PLACE, [1]]]),
+    'filter buttons off, then on with a selection wider than the table': (['whole', 'whole', 'whole'], [
+        ['A', 'buttons', *NAME], ['A', 'wide', *NAME], ['A', 'filter', *NAME, [0]], ['B', 'view', 'Work', 'View1'], ['B', 'filter', *PLACE, [1]],
+        ['A', 'view', 'Work', 'View1'], ['A', 'filter', *NAME, [1]]]),
+    'more than twenty views on the sheet': (['whole', 'none', 'none', 'crowd'], [
+        ['A', 'filter', *NAME, [0]], ['B', 'filter', *PLACE, [1]], ['A', 'view', 'Work', ''], ['A', 'filter', *PLACE, [2]]]),
+    'sheets added, moved and copied, a filter on each': (['none', 'none', 'none'], [
+        ['A', 'filter', *NAME, [0]], ['B', 'addsheet', 'Work', 'New1'], ['A', 'filter', 'List', 'Name d', [0]], ['A', 'movesheet', 'List', 0], ['A', 'filter', 'List', 'Place d', [1]],
+        ['B', 'movesheet', 'Work', 0], ['B', 'filter', *NAME, [1]], ['A', 'copysheet', 'Work', 'Copy1'], ['A', 'filter', 'Copy1', 'Name a', [2]], ['A', 'filter', *PLACE, [1]]]),
+    'a view made while a colleague\'s view is filtered by words': (['no view', 'no view', 'no view'], [
+        ['A', 'filter', *NAME, [0, 1]], ['B', 'view', 'Work', 'Private - A'], ['B', 'filter', *PLACE, [1]], ['A', 'leave'], ['A', 'view', 'Work', 'Private - B'],
+        ['B', 'leave'], ['B', 'view', 'Work', 'Private - A']]),
+    'a view made while Default is filtered by words': (['no view', 'no view', 'no view', 'default'], [
+        ['A', 'filter', *PLACE, [1]], ['B', 'leave'], ['B', 'view', 'Work', 'Private - A'], ['A', 'reopen']]),
     'the stored views do not know the table': (['none', 'range', 'none'], [['A', 'filter', *NAME, [0]], ['B', 'filter', *NAME, [1]]]),
     'a column put in and deleted while a view lacks the table': (['none', 'none', 'none'], [
         ['A', 'inscol', 'Work', 'C5'], ['B', 'delcol', 'Work', 'C5'], ['B', 'tablecol', *NAME], ['A', 'filter', *NAME, [0]]]),
