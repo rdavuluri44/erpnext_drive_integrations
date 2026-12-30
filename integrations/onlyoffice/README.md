@@ -303,10 +303,12 @@ and record the result in `filter-view-check.json`; the tests fail until the reco
 `patch_sdkjs.py` also makes "Auto fit row height" count every line of a text that is wrapped in cells merged across columns.
 It is made for exactly one build; on any other the start log says `NOT applied ... (register OFFICE-14)` and the command stays ONLYOFFICE's own.
 
-## Filters in a view that does not know the table (register OFFICE-15)
+## Sheet views: start clean, and one check (register OFFICE-15 to OFFICE-18)
 
-ONLYOFFICE stops when a person filters in a sheet view that has no entry for the table, for example after the table was renamed. `patch_sdkjs.py`
-makes the entry at that filter. Our page (`makePrivateViewKeeper` in `editor-wopi.ejs`) runs every changing call through `act`, so an error opens
+`patch_sdkjs.py` leaves stored views named "Private - ..." out when a file opens; the own view is made anew at the first filter. Every other view stays.
+ONLYOFFICE stops on a sheet view that lacks a table (for example after it was renamed) or holds a column with nothing inside. One check at the place where the
+editor looks a view's entry up puts both right, in the browser and on the server. The words of a filter are written as text into the change record.
+Server and browsers must run the same script: change it only with no file open, and have every tab loaded again. Our page (`makePrivateViewKeeper` in `editor-wopi.ejs`) runs every changing call through `act`, so an error opens
 ONLYOFFICE's error window and ends the editing; it is never dropped.
 
 `filter_trial.py` tries both in the editor we pin, with a made-up workbook. GitHub runs it when the editor's files change; after an image change

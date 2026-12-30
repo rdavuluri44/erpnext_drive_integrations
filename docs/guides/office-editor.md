@@ -66,8 +66,9 @@ saves and recovers stuck files.
   3. `unstick --yes` (closes the file for everyone);
   4. `sheetview_sanitize.py` for an unreadable sheet view, or restore an earlier version in Drive.
 - **A person's own view is made at their first filter or sort on a sheet** (owner, 22 December 2026). Opening a file
-  or moving between sheets makes no view; a person who already has a view on that sheet is moved into it. The filter
-  or sort waits until the own view exists and is applied there.
+  or moving between sheets makes no view. The filter or sort waits until the own view exists and is applied there. The view lasts until the file is
+  opened anew: then everybody starts in Default, with no private filter (owner, 30 December 2026; decision "A spreadsheet opens clean").
+  ~~A person who already has a view on that sheet is moved into it~~ (at an opening; within a visit it still holds).
 - **Another person has View manager open,** so a private view can't be made: the editor tries again every 4 s (at
   most 10 times per sheet and visit). A filter or sort waits at most 20 s; then it is not applied and the notice
   says "Your filter did not work just now. Try again." (owner, 22 December 2026; it replaced "Your filter or sort was not applied: your own view
@@ -131,6 +132,10 @@ saves and recovers stuck files.
   click on the row's lower edge. One Ctrl+Z takes it back. The row then keeps this height, as if set by hand: give the command again when the text
   grows. Hidden rows, turned text and cells merged over several rows stay as they are. If an editor upgrade changes ONLYOFFICE's code, the
   start log says "NOT applied (register OFFICE-14)" and the command shows one line again.
+- **A spreadsheet opens clean** (owner, 30 December 2026; decision of that name; P61, register OFFICE-16). A stored view whose name starts with
+  "Private - " is not loaded, and the next save leaves it out of the file. Views with any other name stay: name a view differently to keep it.
+- **One check for every sheet view** (owner, 30 December 2026; P61, register OFFICE-15). A view that lacks a table gets it; a column with nothing inside is left
+  out; an entry for a table that is gone does nothing. Views made by hand too.
 - **A filter in one's own view works also after a table was renamed** (owner, 29 December 2026; P61, register OFFICE-15). A view that does not know
   a table gets what it lacks at the first filter. A filter it held under the table's old name is not taken over: filter again. If an editor upgrade
   changes ONLYOFFICE's code, the administrators get the alarm "the editor runs without our correction" within five minutes; until it is fixed the way out is: View, Sheet View, Default; the same menu, View
@@ -198,9 +203,9 @@ saves and recovers stuck files.
 | Date-filter re-check | `tools/onlyoffice_filter_check.py`, record `integrations/onlyoffice/filter-view-check.json` |
 | Tests | `tests/test_onlyoffice_editor.py`, `test_onlyoffice_private_views.py`, `test_onlyoffice_sheetview_filter.py`, `test_editor_safety.py`, `test_drive_open_dialog.py`, `test_site_locale.py` |
 | Locale (ERP and editor region) | `erpnext_drive_integrations/portal/site_locale.py`, Desk Web Settings, patch `portal/patches/locale_defaults.py` |
-| Date-filter correction, India typed dates (dd-mmm-yy), row height of merged cells, filter in a view that does not know the table | `integrations/onlyoffice/patch_sdkjs.py`, run before the editor starts |
+| Date-filter correction, India typed dates (dd-mmm-yy), row height of merged cells, the check of every sheet view, start clean, words of a filter, no redraw while loading | `integrations/onlyoffice/patch_sdkjs.py`, run before the editor starts |
 | The editor's own browser process | the header `Origin-Agent-Cluster: ?1` in `deployment/production/office-onlyoffice.traefik.yaml` and `tools/prepare_ingress.py`; `tests/test_editor_own_process.py`; trial with the real editor `integrations/onlyoffice/own-process-test/trial.py` |
-| Upstream register | OFFICE-1 to OFFICE-15 |
+| Upstream register | OFFICE-1 to OFFICE-18 |
 
 **Settings:**
 

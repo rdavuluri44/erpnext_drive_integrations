@@ -40,7 +40,7 @@ A file will not open, shows a blank grid, or the editor says a save failed; or t
    Drive's version list.
 5. The error window comes at once, at every opening: open the file a second time in the same browser tab. It starts in Default; then View, Sheet View, View
    manager, delete the person's own view "Private - ...". The alarm "the editor runs without our correction" names the correction that is missing: tell the
-   operator (register OFFICE-8 to OFFICE-15).
+   operator (register OFFICE-8 to OFFICE-18).
 6. Edits rescued into the recovery folder are complete copies. Compare one with Drive's version and decide with the
    file's owner what to keep. Nothing is ever deleted from the recovery folder by this procedure.
 
