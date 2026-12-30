@@ -279,7 +279,7 @@ def month_of(text):
 
 KEYS = '''([x,y])=>{const e=Asc.editor,d=document,at=d.activeElement,name=n=>n?n.tagName+'#'+n.id+'.'+String(n.className).slice(0,50):null,o=d.querySelector('#ws-canvas-outer').getBoundingClientRect(),
     soft=f=>{try{return f()}catch(x){return 'error '+x.message}},seen=q=>[...d.querySelectorAll(q)].filter(n=>n.offsetWidth>0).map(name);
-    return {focus: name(at), outside: soft(()=>name(parent.document.activeElement)), page: d.hasFocus(), under: name(d.elementFromPoint(o.x+x,o.y+y)), editing: e.asc_getCellEditMode(),
+    return {focus: name(at), outside: soft(()=>name(parent.document.activeElement)), page: d.hasFocus(), under: name(d.elementFromPoint(o.x+x,o.y+y)), editing: seen('#ce-canvas-outer').length>0,
         cell: (d.querySelector('#ce-cell-name')||{}).value, line: (d.querySelector('#ce-cell-content')||{}).value, windows: seen('.asc-window, .modals-mask'), menus: seen('.dropdown-menu, .open > .dropdown-menu'),
         sheet: soft(()=>e.asc_isWorksheetLockedOrDeleted(e.asc_getActiveWorksheetIndex())), book: soft(()=>e.asc_isWorkbookLocked()), can: soft(()=>e.canEdit())}}'''
 
