@@ -64,11 +64,11 @@ class Host(t.Host):
 
 class Watched:
     """The browser, with the watch in every page it opens."""
-    def __init__(self, browser):
-        self.browser, self.contexts = browser, browser.contexts
+    def __init__(self, browser, **more):
+        self.browser, self.contexts, self.more = browser, browser.contexts, more
 
     def new_page(self, **k):
-        page = self.browser.new_page(**k)
+        page = self.browser.new_page(**k, **self.more)
         page.add_init_script(WATCH)
         return page
 
@@ -172,7 +172,8 @@ def sheets(browser, name):
 def opened_again(browser, name):
     """The file is opened again in the same tab (as after a lost connection), and the window grows while the file is still on its way: rows are
     drawn that were never measured, without styles. The download is held for two seconds, as on a slow line."""
-    v = t.Visit(browser, t.book())
+    # their service worker answers for the file from its own store, past the hold below
+    v = t.Visit(Watched(browser.browser, service_workers='block'), t.book())
     v.write('H5', 'before')
     v.rest(6)
     held = []
@@ -192,7 +193,10 @@ def opened_again(browser, name):
     said.update(seen(v), windows=v.window(), cell=text('H5'))
     v.picture(name)
     if not said['windows']:
-        v.filter()
+        v.js('''()=>{const api=Asc.editor;window.CALLS=[];for(const n of ['asc_addNamedSheetView','asc_setActiveNamedSheetView','asc_deleteNamedSheetViews']){const was=api[n];api[n]=function(a){
+          const said={call:n,with:typeof a==='string'?a:a===null?null:typeof a};CALLS.push(said);try{return was.apply(this,arguments)}catch(e){said.threw=String(e.stack).slice(0,900);throw e}}}}''')
+        v.filter(wait=24)
+        said.update(calls=v.js('()=>CALLS'), thrown=v.errors, **{'errors after': v.js('()=>SEEN.errors'), 'line': v.js('()=>SEEN.bar.filter(Boolean)')})
         # GetActiveSheet of their own macro language still answers for the file as it was: read the screen
         said.update(views=v.views(), filtered=v.js('()=>(document.getElementById("statusbar").innerText.match(/\\d+ of \\d+/)||[""])[0]'),
                     sheet=v.js('()=>Math.round(document.getElementById("ws-canvas-outer").getBoundingClientRect().right)-innerWidth'))
@@ -293,8 +297,8 @@ CASES = {
     'a filter in a colleague\'s view': (colleagues_view, lambda s: quiet(s) and s['in theirs'] == [4, 6, 10, 12] == s['theirs'] and s['rows'] == [2, 6, 10, 14] and not s['bar'] and not s['windows']
                                         and s['file']['Sheet1'] == {'Private - Second': ['khaki', 'khan'], 'Private - Tester': ['n0']}),
     'sheets put in, moved, copied, deleted': (sheets, lambda s: quiet(s) and not s['bar'] and not s['windows'] and s['file'] == {'Main': {}, 'Copy of Main': {}, 'Sheet1': {'Private - Tester': ['khaki', 'khan']}}),
-    'the file opened again in the tab': (opened_again, lambda s: not s['errors'] and not s['windows'] and s['opened'] == 2 and s['cell'] == 'before' and not s['tip']
-                                         and s['held'] and s['grew'] > 20 and s.get('filtered') == '616 of 1848' and s['views'] == ['Private - Tester *'] and -20 < s['sheet'] <= 0),
+    **{'the file opened again in the tab' + n: (opened_again, lambda s: not s['errors'] and not s['windows'] and s['opened'] == 2 and s['cell'] == 'before' and not s['tip']
+                                         and s['held'] and s['grew'] > 20 and s.get('filtered') == '616 of 1848' and s['views'] == ['Private - Tester *'] and -20 < s['sheet'] <= 0 and not s['thrown']) for n in ('', ', 2nd', ', 3rd')},
     '25 views on the sheet': (many_views, lambda s: quiet(s) and s['stored'] == 25 - STARTS_CLEAN and s['rows'] == [4, 6, 10, 12] and s['theirs'] == [1, 2, 3, 4] and s['active'] == [t.OWN + ' *']
                               and s['views'] == s['stored'] + 1 and s['filter for everybody'] == [] and s['own in the file'] == ['khaki', 'khan']
                               and set(STORED[:24]) <= set(s['opened again']) and any(n.startswith('Private - ') for n in s['opened again']) != STARTS_CLEAN),
@@ -320,7 +324,7 @@ def main():
             if ready:
                 break
         for number, (name, (run, right)) in enumerate(CASES.items(), 1):
-            for attempt in (1, 2):               # a page now and then fails to load on a slow runner; a wrong answer is not asked twice
+            for attempt in (1, 2, 3, 4):         # a page now and then fails to load on a slow runner, or comes without the watch; a wrong answer is not asked twice
                 try:
                     said = run(Watched(browser), f'page-{number}')
                     good = bool(right(said))
