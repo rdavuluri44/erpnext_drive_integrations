@@ -658,11 +658,7 @@ def lockprep(profile='work'):
         f.write('{}')
     with open(CTL_CURRENT, 'w') as f:
         json.dump({'session_id': 'f' * 32, 'user': 'tester@example.com', 'profile': profile}, f)
-    os.makedirs(os.path.dirname(LOCK_DROPIN), exist_ok=True)
-    with open(LOCK_DROPIN, 'w') as f:
-        # a runtime drop-in of the image's own lock unit, for this start: the one named exception of
-        # test_no_test_addition_any_more (tests/test_thinclient_testing.py, SERVICE_EXCEPTIONS)
-        f.write(f'[Service]\nEnvironment=THINCLIENT_PROFILE_SOCK={CTL_SOCK}\n')
+    dropin(LOCK_DROPIN, f'Environment=THINCLIENT_PROFILE_SOCK={CTL_SOCK}\n')
     run(['systemctl', 'daemon-reload'])
     run(['systemctl', 'restart', 'thinclient-lock'])
     time.sleep(3)
@@ -687,6 +683,31 @@ def lockon():
     r = run(['thinclient-lock', 'call', 'now'])
     return out({'lock': (r.stdout or r.stderr).strip()[-200:],
                 'service': run(['systemctl', 'is-active', 'thinclient-lock']).stdout.strip()})
+
+
+def dropin(path, body):
+    """A runtime drop-in of one of the image's own units, for this start only: the one named exception of
+    test_no_test_addition_any_more (tests/test_thinclient_testing.py, SERVICE_EXCEPTIONS)."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'w') as f:
+        f.write('[Service]\n' + body)
+
+
+KIOSK_SLOW_DROPIN = '/run/systemd/system/thinclient-kiosk.service.d/tc-test-slowstop.conf'
+
+
+def slowstop(seconds):
+    """TEST ONLY: the kiosk's stop made to take `seconds` longer (its sway still running meanwhile), or back to
+    normal with 0."""
+    if float(seconds) > 0:
+        dropin(KIOSK_SLOW_DROPIN, f'ExecStop=/bin/sleep {float(seconds):g}\n')
+    else:
+        try:
+            os.unlink(KIOSK_SLOW_DROPIN)
+        except FileNotFoundError:
+            pass
+    run(['systemctl', 'daemon-reload'])
+    return out({'slowstop': float(seconds)})
 
 
 def unlockstub(workspace='desk'):
@@ -802,6 +823,8 @@ def main(argv):
         return presence(argv[2])
     if cmd == 'evrec':
         return evrec()
+    if cmd == 'slowstop':
+        return slowstop(argv[2])
     if cmd == 'lockon':
         return lockon()
     if cmd == 'unlockstub':
