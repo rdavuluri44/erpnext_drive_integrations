@@ -7,10 +7,12 @@ GitHub runs it (`.github/workflows/editor-page-trial.yml`) with the made-up work
 import io
 import json
 import re
+import subprocess
 import sys
 import threading
 import time
 import traceback
+import urllib.request
 import zipfile
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -231,35 +233,78 @@ class Line:
         self.open.clear()
 
 
-def line_lost(browser, name):
-    """The real thing: the connection goes, the server saves the file, somebody else changes it, and the connection comes back."""
-    line = Line(browser.browser)
-    v = t.Visit(line, t.book())
-    v.write('H5', 'before')
-    v.rest(8)
-    links = v.js(LINKS)
-    first, line.said = line.said, []
-    line.off()
-    v.rest(45)
-    b = t.Visit(browser, None, v.ident, who='Second')
-    b.write('H6', 'after')
-    b.saved()
-    line.cut = False
-    v.rest(75)
-    v.picture(name)
-    said = {'said at first': first, 'said': line.said, 'opened': v.js('()=>SEEN.opened'), 'windows': v.window()}
-    after = v.js(LINKS)
-    said['links lost'] = [k for k in links if k not in after]
-    v.js('()=>{Asc.editor.asc_showWorksheet(1)}', wait=2)
-    said['cells'] = [v.js('(c)=>{Asc.editor.asc_findCell(c);return Asc.editor.asc_getCellInfo().asc_getText()}', c) for c in ('H5', 'H6')]
-    try:
-        v.filter(wait=24)
-    except Exception as e:
-        said['filter'] = str(e)[:200]
-    said.update(views=v.views(), errors=v.errors, line=v.js('()=>SEEN.bar.filter(Boolean)'), filtered=v.js('()=>(document.getElementById("statusbar").innerText.match(/\\d+ of \\d+/)||[""])[0]'))
-    v.picture(name + '-filtered')
-    v.page.close()
-    return said
+def server_up():
+    end = time.time() + 300
+    while time.time() < end:
+        try:
+            if urllib.request.urlopen(t.EDITOR + '/healthcheck', timeout=5).read() == b'true':
+                return time.sleep(20)
+        except OSError:
+            pass
+        time.sleep(4)
+    raise RuntimeError('the server did not come back')
+
+
+CELL = "(c)=>{Asc.editor.asc_findCell(c);return Asc.editor.asc_getCellInfo().asc_getText()}"
+
+
+def line_lost(how):
+    """The connection is really cut: is everything that was typed still there? What was typed long before the cut, just before it (not waited for), and after
+    the line came back: on this screen, on a colleague's, in the saved file. how: 5 or 60 seconds; 'restart' (the server); 'newer' (long enough
+    for the server to save, and a colleague changes the file meanwhile). Filters come last."""
+    def run(browser, name):
+        line = Line(browser.browser)
+        v = t.Visit(line, t.book())
+        v.write('H5', 'long before')
+        v.rest(8)
+        links, first, line.said = v.js(LINKS), line.said, []
+        v.go('H6')
+        v.page.keyboard.type('just before')
+        v.page.keyboard.press('Enter')
+        if how == 'restart':
+            subprocess.run(['docker', 'restart', '-t', '300', 'editor'], check=True, capture_output=True)
+            server_up()
+            v.rest(60)
+        else:
+            line.off()
+            v.rest(how if how != 'newer' else 60)
+            if how == 'newer':
+                c = t.Visit(browser, None, v.ident, who='Second')
+                c.write('H10', 'by a colleague')
+                c.saved()
+            line.cut = False
+            v.rest(75)
+        v.picture(name)
+        said = {'said at first': first, 'said': line.said, 'opened': v.js('()=>SEEN.opened'), 'window': v.window()}
+        after = v.js(LINKS)
+        said['links lost'] = [k for k in links if k not in after]
+        v.js('()=>{Asc.editor.asc_showWorksheet(1)}', wait=2)
+        for cell in ('H7', 'H8', 'H9'):
+            v.go(cell)
+            v.page.keyboard.type('after ' + cell)
+            v.page.keyboard.press('Enter')
+            v.rest(4)
+        cells = ['H5', 'H6', 'H7', 'H8', 'H9'] + (['H10'] if how == 'newer' else [])
+        said['screen'] = [v.js(CELL, c) for c in cells]
+        v.picture(name + '-typed')
+        b = t.Visit(browser, None, v.ident, who='Second')
+        said['colleague'] = [b.js(CELL, c) for c in cells]
+        b.page.close()
+        try:
+            v.filter(wait=24)
+            said['filtered'] = v.js('()=>(document.getElementById("statusbar").innerText.match(/\\d+ of \\d+/)||[""])[0]')
+            said['views'] = v.views()
+        except Exception as e:
+            said['filter'] = str(e)[:200]
+        said.update(errors=v.errors, line=v.js('()=>SEEN.bar.filter(Boolean)'))
+        v.picture(name + '-filtered')
+        v.saved()
+        again = t.Visit(browser, None, v.ident)
+        said['opened again'] = [again.js(CELL, c) for c in cells]
+        again.page.close()
+        return said
+    want = ['long before', 'just before', 'after H7', 'after H8', 'after H9'] + (['by a colleague'] if how == 'newer' else [])
+    return run, lambda s: s['screen'] == s['colleague'] == s['opened again'] == want and not s['links lost'] and not s['errors']
 
 
 def opened_again(browser, name):
@@ -399,8 +444,10 @@ CASES = {
     'sheets put in, moved, copied, deleted': (sheets, lambda s: quiet(s) and not s['bar'] and not s['windows'] and s['file'] == {'Main': {}, 'Copy of Main': {}, 'Sheet1': {'Private - Tester': ['khaki', 'khan']}}),
     **{'the file opened again in the tab' + n: (opened_again, lambda s: not s['errors'] and not s['windows'] and s['opened'] == 2 and s['cell'] == 'before' and not s['tip']
                                          and s['held'] and s['grew'] > 20 and s.get('filtered') == '616 of 1848' and s['views'] == ['Private - Tester *'] and -20 < s['sheet'] <= 0 and not s['thrown']) for n in ('', ', 2nd', ', 3rd')},
-    'the connection lost, a newer file in the tab': (line_lost, lambda s: s['opened'] == 2 and not s['links lost'] and s['cells'] == ['before', 'after'] and s['filtered'] == '616 of 1848'
-                                                     and s['views'] == ['Private - Tester *'] and not s['errors']),
+    'line cut for 5 seconds': line_lost(5),
+    'line cut for a minute': line_lost(60),
+    'line cut, a newer file': line_lost('newer'),
+    'line cut, the server started again': line_lost('restart'),
     '25 views on the sheet': (many_views, lambda s: quiet(s) and s['stored'] == 25 - STARTS_CLEAN and s['rows'] == [4, 6, 10, 12] and s['theirs'] == [1, 2, 3, 4] and s['active'] == [t.OWN + ' *']
                               and s['views'] == s['stored'] + 1 and s['filter for everybody'] == [] and s['own in the file'] == ['khaki', 'khan']
                               and set(STORED[:24]) <= set(s['opened again']) and any(n.startswith('Private - ') for n in s['opened again']) != STARTS_CLEAN),
