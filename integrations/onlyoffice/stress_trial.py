@@ -280,7 +280,7 @@ def month_of(text):
 KEYS = '''([x,y])=>{const e=Asc.editor,d=document,at=d.activeElement,name=n=>n?n.tagName+'#'+n.id+'.'+String(n.className).slice(0,50):null,o=d.querySelector('#ws-canvas-outer').getBoundingClientRect(),
     soft=f=>{try{return f()}catch(x){return 'error '+x.message}},seen=q=>[...d.querySelectorAll(q)].filter(n=>n.offsetWidth>0).map(name);
     return {focus: name(at), outside: soft(()=>name(parent.document.activeElement)), page: d.hasFocus(), under: name(d.elementFromPoint(o.x+x,o.y+y)), editing: seen('#ce-canvas-outer').length>0,
-        cell: (d.querySelector('#ce-cell-name')||{}).value, line: (d.querySelector('#ce-cell-content')||{}).value, windows: seen('.asc-window, .modals-mask'), menus: seen('.dropdown-menu, .open > .dropdown-menu'),
+        cell: (d.querySelector('#ce-cell-name')||{}).value, line: (d.querySelector('#ce-cell-content')||{}).value, windows: seen('.asc-window'), says: [...d.querySelectorAll('.asc-window')].filter(n=>n.offsetWidth>0).map(n=>n.innerText.trim().slice(0,300)), menus: seen('.dropdown-menu, .open > .dropdown-menu'),
         sheet: soft(()=>e.asc_isWorksheetLockedOrDeleted(e.asc_getActiveWorksheetIndex())), book: soft(()=>e.asc_isWorkbookLocked()), can: soft(()=>e.canEdit())}}'''
 
 
@@ -398,7 +398,7 @@ def act(v, step):
             v.page.mouse.up()
     elif kind == 'type':
         v.go(a[1])
-        lost = []
+        lost, told_first = [], ''
         for turn in (1, 2):                                                 # a person whose text does not appear clicks and types again
             v.page.wait_for_timeout(300)
             at, sheet = js('()=>{const c=Asc.editor.asc_getActiveCellCoord();return [c.asc_getX(),c.asc_getY(),c.asc_getWidth(),c.asc_getHeight()]}'), v.frame.locator('#ws-canvas-outer').bounding_box()
@@ -411,11 +411,12 @@ def act(v, step):
             told.append('after typing     ' + str(js(KEYS, spot)))
             v.page.keyboard.press('Enter')
             v.rest(1)
+            told_first = told_first or told[0]
             if a[2] in marks(v.read()):
                 break
             lost += [f'turn {turn}, {v.who} at {a[0]} {a[1]}', *told, 'after Enter      ' + str(js(KEYS, spot)), f'script errors    {v.errors[-3:]}, told {js("()=>ST.told")}']
         if lost:
-            raise Failure('typed text did not arrive', '\n'.join([*lost, 'a second click and typing ' + ('WORKS' if turn == 2 and a[2] in marks(v.read()) else 'does not work either')]))
+            raise Failure('typed text did not arrive' + (', a message stood over the sheet' if "'says': ['" in told_first else ''), '\n'.join([*lost, 'a second click and typing ' + ('WORKS' if turn == 2 and a[2] in marks(v.read()) else 'does not work either')]))
         return {'typed': a[2]}
     else:
         raise ValueError(kind)
