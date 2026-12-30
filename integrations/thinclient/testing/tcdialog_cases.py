@@ -50,6 +50,7 @@ import tcend_try  # noqa: E402
 
 DESK_PORT, WEB_PORT, GUEST_PORT = 9223, 9222, 9333
 DESK = 'tcdesk'
+DESK_HOST = 'desk.tcdesk.example'     # = tcbrowser_pc.DESK_HOST, written out (the module's address check reads text)
 GUEST_PAGE = '127.0.0.1:8001'
 FILE = 'apick.txt'
 HOMES = {'kiosk': '/home/kiosk', 'tcweb': '/home/tcweb/Files', 'tcpersonal': '/home/tcpersonal'}
@@ -331,7 +332,7 @@ class Run:
         # thinclient-profile-ctl and the helper answer as "next"). Without it, after a kiosk start with a wiped profile
         # (set_screen) the Desk does not know it is in a thin client, and its thin-client code (the /web/top report
         # among it) does not run (diagnostic turn of 30 December 2026: "thinclient:null" in the zoomed case)
-        self.js(DESK_PORT, '', f"location.href='https://desk.{DESK}.example/?thinclient=1'")
+        self.js(DESK_PORT, '', f"location.href='https://{DESK_HOST}/?thinclient=1'")
         # the whole page, not only its top row: a page cut off part way (see prepare) shows the top row without its code
         ready = None
         for _ in range(8):
@@ -1637,7 +1638,7 @@ def prepare(r):
     print(r.pc('record'))
     r.files()
     got = r.sh("for i in 1 2 3 4 5 6 7 8 9 10; do python3 -c \"import ssl,urllib.request as u; "
-               f"d=u.urlopen('https://desk.{DESK}.example/',context=ssl._create_unverified_context(),timeout=10)"
+               f"d=u.urlopen('https://{DESK_HOST}/',context=ssl._create_unverified_context(),timeout=10)"
                ".read(); print('desk answers, ph-top', b'ph-top' in d)\" 2>/dev/null && break; "
                "echo 'no answer yet'; sleep 2; done")
     print(got.strip())
