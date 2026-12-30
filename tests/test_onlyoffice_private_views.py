@@ -685,7 +685,7 @@ two.asc_applyAutoFilter(); setTimeout(function () { same.views.push(other); }, 1
 setTimeout(function () { out.same_early = [same.names(), same.deleted.slice()]; }, 11000);
 /* the person names the view that is to go; and one that still waits for its name */
 var named = sheet(), three = person(named, { unnamed: 1e9, undeleted: function () { return Date.now() - start > 9000; } }); three.asc_applyAutoFilter();
-setTimeout(function () { named.views[0].name = 'My look'; }, 8000);
+setTimeout(function () { if (named.views[0]) named.views[0].name = 'My look'; }, 8000);
 var early = sheet(), four = person(early, { unnamed: 1e9 }); four.asc_applyAutoFilter();
 setTimeout(function () { early.views[0].name = 'My look'; }, 1500);
 /* two people of one name in a file, the second comes later; the same person in two windows */
@@ -698,10 +698,10 @@ setTimeout(function () { enters('u-2', 'Asha'); twins.pick(null); second = perso
   out.second_starts_in = twins.views.filter(function (v) { return v.active; }).length; second.asc_applyAutoFilter(); }, 3000);
 setTimeout(function () { twins.pick('Private - Asha'); first.asc_applyAutoFilter(); again = person(twins, { mark: asPerson('u-2') }); }, 7000);
 setTimeout(function () { out.marks = [asPerson('u-1')(), asPerson('u-2')(), asPerson('u-2')()]; out.twins = twins.names(); out.first = first.applied; out.second = second.applied;
-  out.back = twins.views.filter(function (v) { return v.active; })[0].name;
+  out.back = (twins.views.filter(function (v) { return v.active; })[0] || {}).name;
   people = []; enters('u-1', 'Asha'); enters('u-1', 'Asha'); out.alone = asPerson('u-1')(); }, 11000);
 setTimeout(function () { out.theirs = [theirs.names(), his.asked || '', theirs.deleted, one.applied]; out.same = [same.names(), same.deleted, two.applied]; out.pair = [pair.names().sort(), asha.applied, ravi.applied];
-  out.named = [named.names(), named.deleted]; out.early = [early.names(), early.deleted, early.views[0].asked, four.applied]; document.title = JSON.stringify(out); }, 26000);
+  out.named = [named.names(), named.deleted]; out.early = [early.names(), early.deleted, (early.views[0] || {}).asked, four.applied]; document.title = JSON.stringify(out); }, 26000);
 </script>"""
 
 
