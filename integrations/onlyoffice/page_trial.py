@@ -1,0 +1,509 @@
+#!/usr/bin/env python3
+"""Our editor page tried in the real editor we pin (P61, register OFFICE-1): the opening, the views and the one line people see.
+
+GitHub runs it (`.github/workflows/editor-page-trial.yml`) with the made-up workbook, the file host and the visits of
+`filter_trial.py`; nothing of ours is reached. Every case writes what it saw to the log and a picture to `out`.
+"""
+import io
+import json
+import re
+import subprocess
+import sys
+import threading
+import time
+import traceback
+import urllib.request
+import zipfile
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+import filter_trial as t
+
+LINE = 'Your filter did not work just now. Try again.'
+# Runs in the editor's frame before any script of its own: what is painted in every frame, who asks for a redraw and when.
+WATCH = r"""
+if (/spreadsheeteditor/.test(location.pathname)) {
+  const S = window.SEEN = {frames: [], early: 0, asked: 0, opened: 0, tipOffAt: '', tip: false, bar: [], errors: []}; let open = false, masked = false;
+  addEventListener('error', e => S.errors.push(String(e.message)));
+  addEventListener('resize', e => { if (e.isTrusted) return; if (open) S.asked++; else S.early++; }, true);
+  const wide = (q, side) => { const e = document.querySelector(q); return e ? Math.round(e.getBoundingClientRect()[side]) : -1; };
+  const look = () => {
+    const api = window.Asc && Asc.editor;
+    if (api && api.asc_registerCallback && !api.watched) {
+      api.watched = true;
+      api.asc_registerCallback('asc_onDocumentContentReady', () => { open = true; S.opened++; });
+      api.asc_registerCallback('asc_onCloseFile', () => { open = false; });
+      const before = api.asc_setDocInfo; api.asc_setDocInfo = function (info) { S.info = info; return before.apply(this, arguments); };
+    }
+    try { if (!S.tipOffAt && Common.Utils.InternalSettings.get('sse-hide-sheet-view-tip')) S.tipOffAt = open ? 'after the opening' : 'while loading'; } catch (e) {}
+    const mask = document.getElementById('loading-mask'); if (mask) masked = true;
+    if (masked && !mask) {
+      const now = JSON.stringify({left: wide('#left-menu', 'width'), right: wide('#right-menu', 'width'), sheet: [wide('#ws-canvas-outer', 'left'), wide('#ws-canvas-outer', 'right'), wide('#ws-canvas-outer', 'bottom')],
+        tabs: wide('.box-tabs section.tabs', 'left'), name: (document.getElementById('box-doc-name') || {parentElement: {}}).parentElement.id, side: !!document.getElementById('cloud-strip-toggle')});
+      if (S.frames[S.frames.length - 1] !== now) S.frames.push(now);
+    }
+    for (const e of document.querySelectorAll('.synch-tip-root')) if (/Sheet View mode/.test(e.textContent) && e.getBoundingClientRect().width) S.tip = true;
+    const bar = document.getElementById('cloud-view-notice'), said = bar && getComputedStyle(bar).display !== 'none' ? bar.textContent : '';
+    if ((S.bar[S.bar.length - 1] || '') !== said) S.bar.push(said);
+    requestAnimationFrame(look);
+  };
+  requestAnimationFrame(look);
+}
+"""
+
+READ_ONLY = set()
+# Private views are left out at an opening only by the script part (register OFFICE-16); the two are released together.
+STARTS_CLEAN = 'CLEAN_OPEN' in (Path(__file__).parent / 'patch_sdkjs.py').read_text(encoding='utf-8')
+STORED = ['Team %d' % n for n in range(1, 24)] + ['View3', 'Private - Person']
+
+
+class Host(t.Host):
+    def answer(self, code=200, body=b'', kind='application/json', **heads):
+        if b'"UserCanWrite"' in body and self.path.split('?')[0].split('/')[-1] in READ_ONLY:
+            body = json.dumps(dict(json.loads(body), UserCanWrite=False, ReadOnly=True)).encode()
+        if b'"UserFriendlyName"' in body:        # "Tester~2" is another person (another id) with the same name
+            said = json.loads(body)
+            body = json.dumps(dict(said, UserFriendlyName=said['UserFriendlyName'].split('~')[0])).encode()
+        super().answer(code, body, kind, **heads)
+
+
+class Watched:
+    """The browser, with the watch in every page it opens."""
+    def __init__(self, browser, **more):
+        self.browser, self.contexts, self.more = browser, browser.contexts, more
+
+    def new_page(self, **k):
+        page = self.browser.new_page(**k, **self.more)
+        page.add_init_script(WATCH)
+        return page
+
+
+def seen(v):
+    return v.js('()=>({early:SEEN.early,asked:SEEN.asked,opened:SEEN.opened,frames:SEEN.frames,tipOffAt:SEEN.tipOffAt,tip:SEEN.tip,bar:SEEN.bar.filter(Boolean),errors:SEEN.errors})')
+
+
+def views_by_sheet(data):
+    """Every sheet's stored views and the words each one filters by."""
+    z = zipfile.ZipFile(io.BytesIO(data))
+    read = lambda n: z.read(n).decode('utf-8')
+    names = dict((rid, name) for name, rid in re.findall(r'<sheet [^>]*?name="([^"]*)"[^>]*?r:id="([^"]*)"', read('xl/workbook.xml')))
+    out = {}
+    for tag in re.findall(r'<Relationship [^>]*>', read('xl/_rels/workbook.xml.rels')):
+        rid, target = re.search(r' Id="([^"]*)"', tag).group(1), re.search(r' Target="([^"]*)"', tag).group(1).split('/')[-1]
+        rels = f'xl/worksheets/_rels/{target}.rels'
+        if rid not in names:
+            continue
+        parts = re.findall(r'(namedSheetView[^"/]*\.xml)"', read(rels)) if rels in z.namelist() else []
+        text = ''.join(read(n) for n in z.namelist() if n.split('/')[-1] in parts and '_rels' not in n)
+        out[names[rid]] = {name: sorted(re.findall(r'<x:filter val="(\w+)"', inner))
+                           for name, inner in re.findall(r'<namedSheetView [^>]*?name="([^"]*)"[^>]*?(?:/>|>(.*?)</namedSheetView>)', text, re.S)}
+    return out
+
+
+def saved_views(v):
+    v.saved()
+    return views_by_sheet(t.SAVES[v.ident][-1])
+
+
+def opening(browser, name):
+    """The first picture is the last one, nothing is drawn before the document is there, and one redraw after it."""
+    v = t.Visit(browser, t.book())
+    v.picture(name)
+    said = seen(v)
+    said['side menu'] = v.js('()=>{const b=document.querySelector("#cloud-strip-toggle button");b.click();const r=document.querySelector("#view-right-menu>.tool-menu-btns");'
+                             'const o=[...r.querySelectorAll("button")].filter(e=>e.getBoundingClientRect().height>0).map(e=>e.id||e.className.slice(0,20)).length;return o}')
+    v.picture(name + '-side-menu')
+    v.page.close()
+    return said
+
+
+def first_filter(browser, name):
+    """The first filter of a visit: into a new own view, without a tip or a word about views, also when they leave it by hand."""
+    v = t.Visit(browser, t.book())
+    v.filter()
+    said = {'views': v.views(), 'rows': t.rows(v)}
+    v.js('()=>{Asc.editor.asc_setActiveNamedSheetView(null)}', wait=12)
+    said.update(seen(v), windows=v.window())
+    v.picture(name)
+    v.page.close()
+    return said
+
+
+def colleagues_view(browser, name):
+    """Second filters; Tester goes into Second's view and filters another column there."""
+    v = t.Visit(browser, t.book())
+    b = t.Visit(browser, None, v.ident, who='Second')
+    b.filter()
+    v.rest(4)
+    v.js('()=>{Asc.editor.asc_setActiveNamedSheetView("Private - Second")}', wait=3)
+    said = {'in theirs': t.rows(v)}
+    v.open_filter('F2')
+    v.frame.click('#id-sd-cell-search input')
+    v.page.keyboard.type('n0', delay=80)
+    v.rest(2)
+    v.frame.locator('.filter-dlg.autofilter .btn.primary, .filter-dlg.autofilter button.primary').first.click()
+    v.rest(8)
+    said.update(seen(v), rows=t.rows(v), theirs=t.rows(b), views=v.views(), windows=v.window() + b.window())
+    v.picture(name)
+    b.page.close()
+    said['file'] = saved_views(v)
+    return said
+
+
+def same_name(browser, name):
+    """Two people with the same full name in one file: the second one's filter leaves the first one's rows alone."""
+    v = t.Visit(browser, t.book())
+    v.filter()
+    b = t.Visit(browser, None, v.ident, who='Tester~2')
+    b.rest(4)
+    said = {'the second starts with': t.rows(b)}
+    b.open_filter('F2')
+    b.frame.click('#id-sd-cell-search input')
+    b.page.keyboard.type('n0', delay=80)
+    b.rest(2)
+    b.frame.locator('.filter-dlg.autofilter .btn.primary, .filter-dlg.autofilter button.primary').first.click()
+    b.rest(8)
+    said.update(seen(b), first=t.rows(v), second=t.rows(b), views=b.views(), windows=v.window() + b.window())
+    b.picture(name)
+    b.page.close()
+    v.page.close()
+    return said
+
+
+def sheets(browser, name):
+    """A filter on one sheet; then sheets are put in, moved, copied and deleted, and every one is looked at."""
+    v = t.Visit(browser, t.book())
+    v.filter()
+    call = lambda code: v.js('()=>{Asc.editor.' + code + '}', wait=4)
+    at = lambda sheet: v.js('(n)=>{const e=Asc.editor;for(let i=0;i<e.asc_getWorksheetsCount();i++)if(e.asc_getWorksheetName(i)===n)e.asc_showWorksheet(i)}', sheet, wait=2)
+    everywhere = lambda: [at(n) for n in v.js('()=>{const e=Asc.editor,o=[];for(let i=0;i<e.asc_getWorksheetsCount();i++)o.push(e.asc_getWorksheetName(i));return o}')]
+    at('Main')
+    call('asc_insertWorksheet(["New"])')
+    everywhere()
+    call('asc_moveWorksheet(0,[Asc.editor.asc_getWorksheetsCount()-1])')
+    everywhere()
+    at('Main')
+    call('asc_copyWorksheet(0,["Copy of Main"],[Asc.editor.asc_getActiveWorksheetIndex()])')
+    everywhere()
+    at('New')
+    call('asc_deleteWorksheet()')
+    everywhere()
+    said = dict(seen(v), windows=v.window())
+    v.picture(name)
+    said['file'] = saved_views(v)
+    return said
+
+
+# Which of the editor's inner objects hold which others, by their shortened names: the workbook must be one and the same everywhere.
+LINKS = """()=>{const a=Asc.editor,out=[],is=x=>x&&typeof x==='object'&&!Array.isArray(x)&&!(x instanceof Node)&&x!==window;
+  const own=Object.keys(a).filter(k=>is(a[k])&&a[k]!==a);
+  for(const x of own)for(const k of Object.keys(a[x])){const v=a[x][k];if(is(v)&&v!==a)for(const y of own)if(y!==x&&a[y]===v)out.push(x+'.'+k+'='+y)}return out}"""
+
+
+class Line:
+    """The editor's connection to its server: what is said on it, and cut off when wanted."""
+    def __init__(self, browser):
+        self.browser, self.contexts, self.cut, self.said, self.open = browser, browser.contexts, False, [], []
+
+    def new_page(self, **k):
+        page = Watched(self.browser, service_workers='block').new_page(**k)
+        page.route_web_socket(re.compile('.*'), self.connect)
+        page.on('request', lambda r: 'Editor.bin' in r.url and self.said.append('download'))
+        return page
+
+    def connect(self, ws):
+        if self.cut:
+            return ws.close()
+        server = ws.connect_to_server()
+
+        def back(text):
+            for kind in ('documentOpen', 'waitAuth', 'updateversion', 'refreshFile', 'reopen'):
+                if isinstance(text, str) and kind in text:
+                    self.said.append(kind)
+            ws.send(text)
+        ws.on_message(server.send)
+        server.on_message(back)
+        self.open.append((ws, server))
+
+    def off(self, noticed=True):
+        """noticed: the server sees at once that the person is gone; otherwise it still waits for them, as after a pulled cable."""
+        self.cut = True
+        for ws, server in self.open:
+            if noticed:
+                server.close()
+            ws.close()
+        self.open.clear()
+
+
+def server_up():
+    end = time.time() + 300
+    while time.time() < end:
+        try:
+            if urllib.request.urlopen(t.EDITOR + '/healthcheck', timeout=5).read() == b'true':
+                return time.sleep(20)
+        except OSError:
+            pass
+        time.sleep(4)
+    raise RuntimeError('the server did not come back')
+
+
+CELL = "(c)=>{Asc.editor.asc_findCell(c);return Asc.editor.asc_getCellInfo().asc_getText()}"
+
+
+def line_lost(how, typed=True, noticed=False):
+    """The connection is really cut: is everything that was typed still there? What was typed long before the cut, just before it (not waited for), and after
+    the line came back: on this screen, on a colleague's, in the saved file. how: 5 or 60 seconds; 'restart' (the server); 'newer' (long enough
+    for the server to save, and a colleague changes the file meanwhile). typed: something is typed just before the cut. Filters come last."""
+    def run(browser, name):
+        line = Line(browser.browser)
+        v = t.Visit(line, t.book())
+        v.write('H5', 'long before')
+        v.rest(8)
+        links, first, line.said = v.js(LINKS), line.said, []
+        if typed:
+            v.go('H6')
+            v.page.keyboard.type('just before')
+            v.page.keyboard.press('Enter')
+            v.rest(1)
+        if how == 'restart':
+            subprocess.run(['docker', 'restart', '-t', '300', 'editor'], check=True, capture_output=True)
+            server_up()
+            v.rest(60)
+        else:
+            line.off(noticed)
+            v.rest(how if how != 'newer' else 60)
+            if how == 'newer':
+                c = t.Visit(browser, None, v.ident, who='Second')
+                c.write('H10', 'by a colleague')
+                c.saved()
+            line.cut = False
+            v.rest(75)
+        v.picture(name)
+        said = {'said at first': first, 'said': line.said, 'opened': v.js('()=>SEEN.opened'), 'window': v.window(), 'message': v.js('()=>[...document.querySelectorAll(".notification-popup,.asc-window.notification,.asc-window.alert,.asc-window.modal")].map(e=>e.innerText).join(" ").slice(0,400)')}
+        after = v.js(LINKS)
+        said['links lost'] = [k for k in links if k not in after]
+        v.js('()=>{Asc.editor.asc_showWorksheet(1)}', wait=2)
+        for cell in ('H7', 'H8', 'H9'):
+            v.go(cell)
+            v.page.keyboard.type('after ' + cell)
+            v.page.keyboard.press('Enter')
+            v.rest(4)
+        cells = ['H5', 'H6', 'H7', 'H8', 'H9'] + (['H10'] if how == 'newer' else [])
+        said['screen'] = [v.js(CELL, c) for c in cells]
+        v.picture(name + '-typed')
+        b = t.Visit(browser, None, v.ident, who='Second')
+        said['colleague'] = [b.js(CELL, c) for c in cells]
+        b.page.close()
+        try:
+            v.filter(wait=24)
+            said['filtered'] = v.js('()=>(document.getElementById("statusbar").innerText.match(/\\d+ of \\d+/)||[""])[0]')
+            said['views'] = v.views()
+        except Exception as e:
+            said['filter'] = str(e)[:200]
+        said.update(errors=v.errors, line=v.js('()=>SEEN.bar.filter(Boolean)'))
+        v.picture(name + '-filtered')
+        v.saved()
+        again = t.Visit(browser, None, v.ident)
+        said['opened again'] = [again.js(CELL, c) for c in cells]
+        again.page.close()
+        return said
+    want = ['long before', 'just before' if typed else '', 'after H7', 'after H8', 'after H9'] + (['by a colleague'] if how == 'newer' else [])
+    return run, lambda s: s['screen'] == s['colleague'] == s['opened again'] == want and not s['links lost'] and not s['errors']
+
+
+def opened_again(browser, name):
+    """The file is opened again in the same tab (as after a lost connection), and the window grows while the file is still on its way: rows are
+    drawn that were never measured, without styles. The download is held for two seconds, as on a slow line."""
+    # their service worker answers for the file from its own store, past the hold below
+    line = Line(browser.browser)
+    v = t.Visit(line, t.book())
+    v.write('H5', 'before')
+    v.rest(6)
+    held = []
+
+    def hold(route):
+        held.append(1)
+        time.sleep(2)
+        route.continue_()
+    v.page.route(re.compile(r'Editor\.bin'), hold)
+    v.js('''()=>{const f=frameElement;let n=0;f.style.height='420px';f.style.width='800px';window.GREW=0;
+      Asc.editor.asc_registerCallback('asc_onCloseFile',()=>{const g=setInterval(()=>{GREW++;f.style.height=(420+n*9)+'px';f.style.width=(800+n*14)+'px';dispatchEvent(new Event('resize'));
+        if(++n>45){clearInterval(g);f.style.height='';f.style.width=''}},40)})}''', wait=2)
+    links = v.js(LINKS)
+    v.js('()=>{Asc.editor.asc_refreshFile(SEEN.info)}', wait=16)
+    text = lambda cell: v.js('(c)=>{Asc.editor.asc_findCell(c);return Asc.editor.asc_getCellInfo().asc_getText()}', cell)
+    said = {'said': line.said, 'held': len(held), 'grew': v.js('()=>GREW')}
+    after = v.js(LINKS)
+    said['links lost'], said['links new'] = [k for k in links if k not in after], [k for k in after if k not in links]
+    v.js('()=>{Asc.editor.asc_showWorksheet(1)}', wait=2)
+    said.update(seen(v), windows=v.window(), cell=text('H5'))
+    v.picture(name)
+    if not said['windows']:
+        v.js('''()=>{const api=Asc.editor;window.CALLS=[];for(const n of ['asc_addNamedSheetView','asc_setActiveNamedSheetView','asc_deleteNamedSheetViews']){const was=api[n];api[n]=function(a){
+          const said={call:n,with:typeof a==='string'?a:a===null?null:typeof a};CALLS.push(said);try{return was.apply(this,arguments)}catch(e){said.threw=String(e.stack).slice(0,900);throw e}}}}''')
+        v.filter(wait=24)
+        said['active, asked by sheet'] = v.js('()=>[0,1].map(n=>Asc.editor.asc_getActiveNamedSheetView(n))')
+        said.update(calls=v.js('()=>CALLS'), thrown=v.errors, **{'errors after': v.js('()=>SEEN.errors'), 'line': v.js('()=>SEEN.bar.filter(Boolean)')})
+        # GetActiveSheet of their own macro language still answers for the file as it was: read the screen
+        said.update(views=v.views(), filtered=v.js('()=>(document.getElementById("statusbar").innerText.match(/\\d+ of \\d+/)||[""])[0]'),
+                    sheet=v.js('()=>Math.round(document.getElementById("ws-canvas-outer").getBoundingClientRect().right)-innerWidth'))
+        v.picture(name + '-filtered')
+    v.page.close()
+    return said
+
+
+def refused(browser, name):
+    """ONLYOFFICE makes no view (it does so while somebody else is changing views): one line, no button, gone by itself; afterwards it works."""
+    v = t.Visit(browser, t.book())
+    v.js('()=>{window.MAKE=Asc.editor.asc_addNamedSheetView;Asc.editor.asc_addNamedSheetView=function(){}}')
+    v.filter(wait=22)
+    v.picture(name)
+    said = {'rows': t.rows(v), 'line': v.js('()=>{const b=document.getElementById("cloud-view-notice");return b?[b.innerText,getComputedStyle(b).display!=="none",b.querySelectorAll("button").length]:[]}')}
+    v.rest(8)
+    said['line later'] = v.js('()=>{const b=document.getElementById("cloud-view-notice");return !!b&&getComputedStyle(b).display!=="none"}')
+    v.js('()=>{Asc.editor.asc_addNamedSheetView=MAKE}')
+    v.filter(wait=16)
+    said.update(seen(v), **{'rows, tried again': t.rows(v), 'views': v.views()})
+    v.picture(name + '-again')
+    v.page.close()
+    return said
+
+
+def many_views(browser, name):
+    """25 stored views on the sheet: the filter still goes into the person's own one, the 26th, and nobody else sees it."""
+    v = t.Visit(browser, t.book(views=t.view_xml('', *STORED)))
+    b = t.Visit(browser, None, v.ident, who='Second')
+    said = {'stored': len([n for n in v.views() if n in STORED])}
+    v.filter()
+    said.update(seen(v), rows=t.rows(v), theirs=t.rows(b), views=len(v.views()), active=[n for n in v.views() if n.endswith('*')], windows=v.window())
+    v.picture(name)
+    b.page.close()
+    file = v.saved()
+    said['filter for everybody'], said['own in the file'] = file.get('default filter'), file.get('views', {}).get(t.OWN)
+    again = t.Visit(browser, None, v.ident)
+    said['opened again'] = [n.rstrip(' *') for n in again.views()]
+    said['rows, opened again'] = t.rows(again)
+    again.page.close()
+    return said
+
+
+def no_name(browser, name):
+    """The new view never gets its name: it goes again, the filter is not applied, and the file holds only what was there."""
+    v = t.Visit(browser, t.book(views=t.view_xml('', 'View3', 'By hand')))
+    v.js('()=>{window.NAMED=0;Asc.CT_NamedSheetView.prototype.asc_setName=function(){NAMED++}}')
+    v.filter(wait=9)
+    said = {'line': seen(v)['bar'], 'names asked for': v.js('()=>NAMED'), 'rows': t.rows(v)}
+    v.picture(name)
+    v.filter(wait=12)
+    v.write('H5', 'typed')
+    said.update(seen(v), views=v.views(), windows=v.window())
+    said['file'] = saved_views(v)
+    return said
+
+
+def protected(browser, name):
+    """What is left: on a protected sheet that allows filters, our page makes no view (as agreed on 22 December 2026)."""
+    import openpyxl
+    book = openpyxl.load_workbook(io.BytesIO(t.book('range')))
+    book['Sheet1'].protection.sheet, book['Sheet1'].protection.autoFilter = True, False      # False: not locked
+    raw = io.BytesIO()
+    book.save(raw)
+    v = t.Visit(browser, raw.getvalue())
+    b = t.Visit(browser, None, v.ident, who='Second')
+    v.filter()
+    said = dict(seen(v), rows=t.rows(v), theirs=t.rows(b), views=v.views(), windows=v.window())
+    v.picture(name)
+    b.page.close()
+    v.page.close()
+    return said
+
+
+def may_not_edit(browser, name):
+    """A person without the right to edit cannot filter for others."""
+    v = t.Visit(browser, t.book())
+    READ_ONLY.add(v.ident)
+    b = t.Visit(browser, None, v.ident, who='Second')
+    try:
+        b.filter(wait=22)
+        said = {'menu': True}
+    except Exception:
+        said = {'menu': False}
+        b.js('()=>{Asc.editor.asc_reapplyAutoFilter("Data")}', wait=22)
+    said.update(seen(b), rows=t.rows(b), theirs=t.rows(v), views=v.views(), windows=b.window())
+    b.picture(name)
+    b.page.close()
+    v.page.close()
+    return said
+
+
+with_sheet = lambda s: [f for f in s['frames'] if json.loads(f)['sheet'][0] >= 0]      # before it ONLYOFFICE shows an empty window
+quiet = lambda s: s['early'] == 0 and not s['tip'] and s['tipOffAt'] == 'while loading' and not s['errors']
+CASES = {
+    'the opening': (opening, lambda s: quiet(s) and s['asked'] == 1 and len(with_sheet(s)) == 1 and s['side menu'] > 5 and not s['bar']),
+    'the first filter of a visit': (first_filter, lambda s: quiet(s) and s['views'] == ['Private - Tester *'] and s['rows'] == [4, 6, 10, 12] and not s['bar'] and not s['windows']),
+    'a filter in a colleague\'s view': (colleagues_view, lambda s: quiet(s) and s['in theirs'] == [4, 6, 10, 12] == s['theirs'] and s['rows'] == [2, 6, 10, 14] and not s['bar'] and not s['windows']
+                                        and s['file']['Sheet1'] == {'Private - Second': ['khaki', 'khan'], 'Private - Tester': ['n0']}),
+    'two people with the same name': (same_name, lambda s: quiet(s) and not s['bar'] and not s['windows'] and s['the second starts with'] == [1, 2, 3, 4] and s['first'] == [4, 6, 10, 12]
+                                       and s['second'] == [2, 6, 10, 14] and len(s['views']) == 2 and s['views'][0] == t.OWN and re.fullmatch(re.escape(t.OWN) + r' \([0-9a-z]{4}\) \*', s['views'][1])),
+    'sheets put in, moved, copied, deleted': (sheets, lambda s: quiet(s) and not s['bar'] and not s['windows'] and s['file'] == {'Main': {}, 'Copy of Main': {}, 'Sheet1': {'Private - Tester': ['khaki', 'khan']}}),
+    '25 views on the sheet': (many_views, lambda s: quiet(s) and s['stored'] == 25 - STARTS_CLEAN and s['rows'] == [4, 6, 10, 12] and s['theirs'] == [1, 2, 3, 4] and s['active'] == [t.OWN + ' *']
+                              and s['views'] == s['stored'] + 1 and s['filter for everybody'] == [] and s['own in the file'] == ['khaki', 'khan']
+                              and set(STORED[:24]) <= set(s['opened again']) and any(n.startswith('Private - ') for n in s['opened again']) != STARTS_CLEAN),
+    'the new view gets no name': (no_name, lambda s: s['line'] == [LINE] and s['rows'] == [1, 2, 3, 4] and s['names asked for'] >= 2 and not s['errors'] and not s['windows']
+                                  and s['views'] == ['View3', 'By hand'] and sorted(s['file']['Sheet1']) == ['By hand', 'View3']),
+    'left as it is: a protected sheet': (protected, lambda s: s['rows'] == [4, 6, 10, 12] == s['theirs'] and s['views'] == [] and not s['errors']),
+    'no right to edit': (may_not_edit, lambda s: s['theirs'] == [1, 2, 3, 4] and s['views'] == [] and not s['errors']),
+    'no view can be made': (refused, lambda s: s['line'] == [LINE, True, 0] and not s['line later'] and s['rows'] == [1, 2, 3, 4] and s['bar'] == [LINE] and s['rows, tried again'] == [4, 6, 10, 12]),
+}
+
+# Still being looked into, so not part of the ordinary run: `page_trial.py line` and `page_trial.py tab` run them.
+# A file opened again by a direct call leaves ONLYOFFICE with two copies of the workbook: a new view is made in one and opened in the other, and the
+# first filter is not applied (one line says so).
+BESIDE = {
+    'the file opened again in the tab': (opened_again, lambda s: not s['errors'] and not s['windows'] and s['opened'] == 2 and s['cell'] == 'before' and not s['tip']
+                                         and s['held'] and s['grew'] > 20 and s.get('filtered') == '616 of 1848' and s['views'] == ['Private - Tester *'] and -20 < s['sheet'] <= 0 and not s['thrown']),
+    'line cut for 5 seconds, nothing unsaved': line_lost(5, typed=False),
+    'line cut for a minute, nothing unsaved': line_lost(60, typed=False),
+    'line cut for 5 seconds, typed a second before': line_lost(5),
+    'line cut for a minute, typed a second before': line_lost(60),
+    'line cut, a newer file, nothing unsaved': line_lost('newer', typed=False),
+    'line cut, the server started again': line_lost('restart'),
+}
+
+
+def main():
+    from playwright.sync_api import sync_playwright
+    t.OUT.mkdir(exist_ok=True)
+    threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), Host).serve_forever, daemon=True).start()
+    failed, before = [], t.in_log()
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        for _ in range(6):                       # the first pages of a cold server came without the watch
+            v = t.Visit(Watched(browser), t.book())
+            ready = v.js('()=>!!window.SEEN')
+            v.page.close()
+            if ready:
+                break
+        asked = {n: c for n, c in BESIDE.items() if sys.argv[1:] and sys.argv[1] in n}
+        for number, (name, (run, right)) in enumerate((asked or CASES).items(), 1):
+            for attempt in (1, 2, 3, 4):         # a page now and then fails to load on a slow runner, or comes without the watch; a wrong answer is not asked twice
+                try:
+                    said = run(Watched(browser), f'page-{number}')
+                    good = bool(right(said))
+                    break
+                except Exception:
+                    said, good = {'the trial broke': traceback.format_exc()[-900:]}, False
+                    for page in [page for c in browser.contexts for page in c.pages]:
+                        page.screenshot(path=t.OUT / f'page-{number}-broke{attempt}.png')
+                        page.close()
+            print(('ok    ' if good else 'WRONG ') + name + '\n      ' + json.dumps(said), flush=True)
+            if not good:
+                failed.append(name)
+    if t.in_log() != before:
+        failed.append("the server's log has a changesError")
+    print('RESULT', 'wrong: ' + '; '.join(failed) if failed else 'all right')
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -25,7 +25,8 @@ from pathlib import Path
 
 HOST, EDITOR, OUT = 'http://office-collaboration:9000', 'http://localhost:8080', Path('out')
 FILES, SAVES, OWN, LAST = {}, {}, 'Private - Tester', 1850
-# Views made by hand. With 20 of them our page makes no more, so a person works in the one they pick: the way to try a stored fault.
+# Views made by hand: the way to try a stored fault. Our page holds every filter outside one's own view, however many there are (since 30 December 2026), so
+# the cases that work in one of these go past it (`past_our_page`), as a slicer or a macro still does.
 TEAM = ['Team %d' % n for n in range(1, 21)]
 ALL, KH = [1, 2, 3, 4], [4, 6, 10, 12]                       # the first rows shown: nothing filtered; words with "kh"
 
@@ -262,8 +263,18 @@ class Visit:
         return stored(done[-1] if len(done) > had else None)
 
 
+def past_our_page(v):
+    """Filters and sorts go straight to ONLYOFFICE, in the view the person is in: our page's own calls in front of them are taken off."""
+    v.js("()=>{for(const n of ['asc_applyAutoFilter','asc_applyAutoFilterByType','asc_reapplyAutoFilter','asc_sortColFilter','asc_clearFilter','asc_clearFilterColumn',"
+         "'asc_sortCells','asc_setSortProps'])delete Asc.editor[n]}")
+
+
 def pick(name):
-    return lambda v: v.js('(n)=>{Asc.editor.asc_setActiveNamedSheetView(n)}', name, wait=3)
+    def go(v):
+        if name in TEAM:
+            past_our_page(v)
+        v.js('(n)=>{Asc.editor.asc_setActiveNamedSheetView(n)}', name, wait=3)
+    return go
 
 
 def rows(v):
@@ -516,11 +527,12 @@ def two(browser, name):
 
 
 def default_first(browser, name):
-    """At 20 stored views our page makes no more: Second filters in Default, for everyone. Then Tester filters in a view made
+    """Second's filter reaches Default, for everyone, past our page. Then Tester filters in a view made
     by hand, which has no entry."""
     v = Visit(browser, book(views=view_xml('', *TEAM)))
     pick('Team 1')(v)
     b = Visit(browser, None, v.ident, who='Second')
+    past_our_page(b)
     b.filter()
     v.rest(3)
     seen = {'rows of the other': rows(b), 'rows before': rows(v)}

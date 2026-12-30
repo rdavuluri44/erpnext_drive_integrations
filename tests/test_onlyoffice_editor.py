@@ -231,10 +231,11 @@ class EditorFileNameTests(unittest.TestCase):
 class SheetViewTipTests(unittest.TestCase):
     """Owner, 22 December 2026: ONLYOFFICE's "You are in Sheet View mode" tip is off for everyone."""
 
-    def test_the_tip_is_switched_off_before_the_first_view_is_entered(self):
-        line = "try { w.Common.Utils.InternalSettings.set('sse-hide-sheet-view-tip', true); } catch (e) {}"
-        self.assertIn(line, PATCHED)
-        self.assertLess(PATCHED.index(line), PATCHED.index('                ensure();'))
+    def test_the_tip_is_switched_off_while_the_file_loads_and_again_when_it_is_there(self):
+        self.assertIn("w.Common.Utils.InternalSettings.set('sse-hide-sheet-view-tip', true); return true;", PATCHED)
+        early = PATCHED[PATCHED.index('EARLY-HEADER-BEGIN'):PATCHED.index('EARLY-HEADER-END')]
+        self.assertIn('cloudTipOff(w) && cloudSign(w).follow()', early)
+        self.assertLess(PATCHED.index('                cloudTipOff(w);'), PATCHED.index('                ensure();'))
 
     def test_the_key_is_the_one_the_pinned_editor_reads(self):
         # web-apps v10.0.0.169, apps/spreadsheeteditor/main/app/controller/Statusbar.js: the tip shows unless

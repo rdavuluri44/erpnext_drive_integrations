@@ -4,6 +4,39 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### The editor says nothing about views, and draws nothing before a file is open (owner, 30 December 2026, P61)
+
+- **Decided (owner, 30 December 2026):** "go, build start clean", and "not to show popup about private filters".
+- **No words about views:** the yellow notice "You are in the shared Default view ...", "You are in "...", another person's view ..." and its button
+  "Back to my view" are gone. **Replaces** the notice of 23 November 2026 ("Private sheet views isolate filters"). **Why:** nobody needs to know in which view
+  they are; their filters go into their own view anyway.
+- **One line is left:** "Your filter did not work just now. Try again.", without a button. It goes after 6 seconds or at the next filter. When it shows, no view is
+  made afterwards either; until now the page went on trying (22 December 2026).
+- **A filter in a colleague's view** goes into a fresh view of one's own. ONLYOFFICE makes a new view as a copy of the one a person is in, so our page leaves the
+  colleague's view first.
+- **The number of views no longer sends a filter to everybody.** On a sheet with 20 views our page made no more, and the filter went into the shared view. **Replaces** that
+  limit of 22 November 2026, a technical number of ours that kept files from filling up. **Why:** a filter must never reach other people, and private views no longer
+  stay in the file (register OFFICE-16). The two are only released together.
+- **A new view that ONLYOFFICE refuses to name twice is deleted again,** only the very one the page made; the filter is not applied and the one line shows. **Why:** a view is made
+  at every visit with a filter now, so each time one more "ViewN" would stay in the file. **Limit:** when ONLYOFFICE refuses the deletion too (somebody has View manager
+  open) and the person closes the file before that ends, that one stays.
+- **Where a filter still reaches everybody:** on a protected sheet that allows filters (as decided on 22 December 2026), through a slicer, a macro or a plugin, and when somebody
+  switches the filter buttons on or off.
+- **Two people with the same name** no longer share one private view: the second one's gets a short mark made from their own id. It is there only while the other is in the file.
+- **Only the page's own view is ever renamed or deleted.** A view first seen while nobody was in it is a colleague's; a view the person named is theirs; and nothing is
+  deleted while another view has the same name, because ONLYOFFICE deletes by name; the page's own view then asks for its name again.
+- **Switching a table's filter buttons off** removes its filter from every view, everybody's private ones too. That is ONLYOFFICE's; the guide says so.
+- **Sheets are known by their own id,** not by their place: after a sheet was put in or moved, sheets nobody had filtered got a view.
+- **No drawing before the file is open.** Our page asked for a redraw in four places, and a window that changed its size drew as well. When a file is opened again in the
+  same tab (after a lost connection), the editor has no styles for a while: by the code it could stop there;
+  not reproduced. Now all of that waits for ONLYOFFICE's own sign, then there is one redraw.
+  Our layout is made in the same step as the opening, not a second later.
+- **ONLYOFFICE's tip about Sheet View mode** is switched off while the file loads, not after it.
+- **Kept:** a person who already has an own view on a sheet is moved into it, and a view that could not be opened is left alone the next time. Both are still
+  needed while others keep the file open: a view made in that time is there again when the person comes back.
+- **Alternatives:** a shorter notice (still in the way); waiting a fixed time before drawing (too short for a slow file, too long for others).
+- **Where:** `integrations/onlyoffice/editor-wopi.ejs` (`makeOpenSign`, `makePrivateViewKeeper`, `makeFilterNotice`), register OFFICE-1, guide
+  `docs/guides/office-editor.md`, trial `integrations/onlyoffice/page_trial.py`, tests `tests/test_onlyoffice_private_views.py`.
 ### A spreadsheet opens clean: private views are not kept between visits (owner, 30 December 2026, P61)
 
 - **What:** when a spreadsheet opens, a stored view named "Private - ..." is not loaded. Everybody starts in Default; the own view is made anew at the
@@ -11682,6 +11715,7 @@ the biometric and the location fence, no selfie" above).
 not at every visit; see "A private sheet view only from the first filter or sort" below.
 **Replaced in part (owner, 22 December 2026):** sorting is not kept out of other people's work: ONLYOFFICE's sort
 rewrites the cells in every view; see "Sorting is shared (ONLYOFFICE limit), owner 22 December 2026" above.
+**Replaced in part (owner, 30 December 2026):** the notice with "Back to my view" is gone; see "The editor says nothing about views" above.
 
 - **Decision:** a private sheet view exists only to keep each person's filters and sorting out of everyone
   else's work. Others may see the views, and other people's cursors stay visible (they only show where someone
@@ -17335,9 +17369,9 @@ check themselves in keep their existing workflows.
   people. ~~Their sorting never reaches other people~~ (replaced the same day: "Sorting is shared (ONLYOFFICE
   limit), owner 22 December 2026"). When the view cannot be made within 20 seconds (another person has View manager open), the filter or sort
   is not applied and the notice says "Your filter did not work just now. Try again." (owner, 22 December 2026, "as recommended";
-  ~~"Your filter or sort was not applied: your own view could not be made just now. Try again in a moment."~~). At the cap (20 views on a sheet) and on a protected sheet the earlier rule stays: the
-  person works in the normal view. The notice about working outside one's own view shows only after the person
-  filtered or sorted on that sheet.
+  ~~"Your filter or sort was not applied: your own view could not be made just now. Try again in a moment."~~). ~~At the cap (20 views on a sheet)~~ (replaced 30 December 2026: no limit, a filter
+  must never reach other people) and on a protected sheet the earlier rule stays: the person works in the normal view. ~~The notice about working outside one's own view shows only after the person
+  filtered or sorted on that sheet.~~ (Replaced 30 December 2026: no such notice.)
 - **Why:** a view for every sheet anyone opened filled workbooks with views nobody used, showed ONLYOFFICE's Sheet
   View tip on every first visit, and with a date filter on a sheet made the save fail (OFFICE-8) just by opening it.
 - **Where:** `integrations/onlyoffice/editor-wopi.ejs` (`makePrivateViewKeeper`, `FILTER_CALLS`, `makeViewNotice`),

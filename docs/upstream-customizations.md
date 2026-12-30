@@ -3387,7 +3387,7 @@ on the pinned image 26 November 2026).
   type: 'mode', dark}`; a change is applied through the editor frame's `Common.UI.Themes.setTheme`, which is
   not a documented interface: **re-check** it, **silent** if it goes, the mode then changes at the next opening),
   private sheet views, the
-  view cap, the retry keeper, the AGPL "modified version" notice and the test marker
+  retry keeper, the AGPL "modified version" notice and the test marker
   (`integrations/onlyoffice/README.md`, `docs/decisions.md` P42).
 - **How:** `integrations/onlyoffice/editor-wopi.ejs` (and the unmodified
   `editor-wopi.original.ejs`), mounted read-only over
@@ -3426,7 +3426,23 @@ on the pinned image 26 November 2026).
 - **The "Sheet View mode" tip is off** (owner, 22 December 2026): before the first view is entered the page sets the
   editor's `Common.Utils.InternalSettings` key `sse-hide-sheet-view-tip` to true, as the tip's own ✕ does for one
   visit (key read in web-apps v10.0.0.169, `controller/Statusbar.js`). Not a documented setting: **re-check** the key
-  at every upgrade; **silent** if it goes (the tip shows again when a person enters their view).
+  at every upgrade; **silent** if it goes (the tip shows again when a person enters their view). Since 30 December 2026 it is set while the file loads.
+- **No drawing before the file is open** (owner, 30 December 2026): the page listens to `asc_onDocumentContentReady` and `asc_onCloseFile` on `Asc.editor`, wraps
+  `asc_Resize`, `asc_setZoom` and `asc_setSkin`, and stops `resize` on the frame's window, all only while a file is opened again in the same tab (sdkjs v10.0.0.169
+  `asc_refreshFile` -> `asc_CloseFile`: the styles are gone until the file is read, and `WorkbookView.resize` draws without them;
+  by the code it could stop there; not reproduced). **Re-check** at every
+  upgrade with `page_trial.py`, which GitHub runs when the page changes. **Limit:** a change of size in the 0.15 seconds before the file is closed still draws,
+  because the sheet's own listener waits that long; the script part (OFFICE-18) covers it. To retire when ONLYOFFICE does not draw a closed file.
+- **Only together with OFFICE-16** (30 December 2026): the page makes an own view however many a sheet has. Without the script part that leaves private views out at
+  the opening, files would fill up with them. Release the page and the script together, and take them back together.
+- **A mark behind the name** when another person of the same full name is in the file: read from the web-apps collection `Common.Collections.Users` (`username`,
+  `idOriginal`; v10.0.0.169 `common/main/lib/controller/Chat.js`). **Silent** if it goes: the two share one view again. **Re-check** with `page_trial.py`.
+- **The page's own new view** is told from a colleague's by being active from the moment it exists (`asc_addNamedSheetView`), and is not deleted while another view has its
+  name (`deleteNamedSheetViews` looks up by name); it asks for its own name again instead (`asc_setName`, by id). **Re-check** both at every upgrade.
+- **A new view that gets no name in two tries is deleted** with `asc_deleteNamedSheetViews`, recognised as the object the page made; the page counts the calls of
+  `asc_addNamedSheetView` that are not its own, so a view made by hand at that moment is never taken for it. **Limit:** a "ViewN" stays when the deletion is refused too and the
+  file is closed before that ends.
+- **A new view copies the active one** (sdkjs `asc_addNamedSheetView`): the page goes to Default first when that is somebody else's.
 - **File name at the bottom** (4 December 2026): moves `#box-doc-name` into `#status-filtered-box` (spreadsheets) or
   before the zoom group of `#statusbar` (documents, presentations) and asks the editor to measure again.
 - **Relies on (re-check at every upgrade):** the header's class and ID names, which differ between the
