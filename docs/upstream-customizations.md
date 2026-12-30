@@ -3754,8 +3754,8 @@ on the pinned image 26 November 2026).
   undefined (reading 'mMg')", mMg = createFilter). The person got "An error occurred during the work with the document" and could only read.
   Our private views make people work in views, so they meet it; it happens on ONLYOFFICE's own page too.
 - **How an entry goes missing:** seen: a table is renamed (the views keep its old name); another program saved the file and gave the tables other names and
-  numbers. By the code also: the filter buttons switched off (every view loses the entry) and on again with a selection wider than the table (the
-  views get an entry for a sheet range instead). The view stays like that in the file, so every later filter in it failed too.
+  numbers; the filter buttons are switched off (every view loses the entry) and on again with a selection wider than the table, with cells beside
+  it (the views get an entry for a sheet range instead, 30 December 2026). The view stays like that in the file, so every later filter in it failed too.
 - **A column with nothing inside:** OK in the filter window with everything ticked, on a column without a filter, left such a column in the view: `applyAutoFilter`
   takes it out only for a column that was there before. Saved, it stopped the next opening as soon as the sheet was shown ("reading 'FH'").
   Our page's guard (OFFICE-2) did not prevent it: it looks for the script every 50 ms, and the script reads the file before that. Seen on 30 December 2026 on ONLYOFFICE's page and ours.
