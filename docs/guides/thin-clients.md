@@ -5522,7 +5522,9 @@ screens and option a"), with the first name shown and no sign-out button. Decisi
   sign-in service's login stage does not end other sessions (`terminate_other_sessions: false` in the blueprint), so
   the passkey check leaves the Desk's sign-in as it was (live sign-in service: not checked).
 - **Never unlocked by a failure** (owner's rule for this build): the lock browser ending, its window missing for 3
-  seconds (or not there 30 seconds after the lock), or the lock service starting while the screen was locked all end
+  seconds (or not there 90 seconds after the lock; 30 until 30 December 2026, our own number, raised because a slow PC
+  needs part of it and the screens stay covered meanwhile), sway refusing the unlock for 10 seconds, or the lock
+  service starting while the screen was locked all end
   the session: the kiosk starts again on the sign-in page. Until then the empty lock workspace stays, with no binding.
   The same when `thinclient-profile-ctl` says the session is no longer open (or another one is). When it does not
   answer, nothing is known and the screen stays locked (review of 22 December 2026: before, no answer was read as "no
@@ -5532,9 +5534,10 @@ screens and option a"), with the first name shown and no sign-out button. Decisi
 - **Nothing else comes forward.** While locked, sway is in a binding mode without any acting binding (Win+L does
   nothing there), the lock covers every monitor (in one sway command, each monitor gets an empty workspace of the
   lock's own and the Desk's monitor the lock's workspace; the Personal bar is hidden and its **End Personal** is
-  refused while locked; every few seconds the lock checks what each monitor shows and covers again one that shows
-  anything else, such as a monitor switched on again, and one it cannot cover is switched off until the unlock; the
-  unlock gives each monitor back what it showed), the lock window is full screen on the
+  refused while locked; at each change sway reports and four times a second, on its own apart from the lock's
+  network calls, the lock checks what each monitor shows and covers again one that shows anything else, such as a
+  monitor switched on again, and one it cannot cover is switched off until the unlock; the unlock gives each monitor
+  back what it showed, and the lock is let go only once sway has taken it), the lock window is full screen on the
   Desk's monitor with the keyboard and is put back in front at once if anything else gets it, and every other service's sway commands leave out focus, full screen and workspace
   switches. Ctrl+\`, Ctrl+Tab and Alt+Tab are not sway bindings: in the lock window they reach only the lock page. The keys that close a
   Chromium window or tab or quit it (Ctrl+W, Ctrl+Shift+W, Ctrl+F4, Ctrl+Q, Ctrl+Shift+Q, Alt+F4) are bound to "nop"

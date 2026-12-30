@@ -15,10 +15,12 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import unittest
 import urllib.error
 import urllib.parse
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = ROOT / 'integrations' / 'thinclient'
@@ -353,7 +355,7 @@ class SwayModel:
         return self.outputs(), self.workspaces()
 
     def outputs(self):
-        return [{'name': m, 'active': m not in self.gone, 'focused': m == self.focus,
+        return [{'name': m, 'active': m not in self.gone, 'focused': m == self.focus, 'power': m not in self.off,
                  'current_workspace': None if m in self.gone else self.shown.get(m)} for m in self.order]
 
     def workspaces(self):
@@ -708,14 +710,38 @@ class LockerTest(unittest.TestCase):
             sway = SwayModel({'A': 'desk', 'B': 'personal'}, 'B')
             self.locked_on(sway, 'personal')
             sway.unplug(gone)
-            self.locker.tick()
+            self.locker.cover_round()
             sway.plug(gone)                         # sway puts the workspaces made on it back, and shows one
             self.assertIn(sway.shown[gone], ('desk', 'personal'))
-            self.locker.tick()
+            self.locker.cover_round()               # the cover's thread, at sway's output event
             self.assertTrue(all(lockd.lock_own(ws) for ws in sway.shown.values()), (gone, sway.shown))
             if gone == 'A':                         # the lock window's workspace, shown where it is
                 self.assertEqual(sway.shown['A'], 'thinclient-lock')
             self.assertEqual(sway.off, set())
+
+    def test_the_cover_does_not_wait_for_a_round_that_hangs(self):
+        sway = SwayModel({'A': 'desk', 'B': 'personal'}, 'B')
+        self.locked_on(sway, 'personal')
+        stalled, entered = threading.Event(), threading.Event()
+
+        def presence():                             # the network hangs (thinclient-profile-ctl does not answer)
+            entered.set()
+            stalled.wait(10)
+            return {'signed_in': True, 'idle_seconds': 0}
+        self.system.presence = presence
+        round_ = threading.Thread(target=self.locker.tick, daemon=True)
+        round_.start()
+        self.assertTrue(entered.wait(5))            # the round holds the lock's main lock, waiting
+        sway.unplug('B')
+        sway.plug('B')
+        self.assertEqual(sway.shown['B'], 'personal')
+        done = threading.Thread(target=self.locker.cover_round, daemon=True)
+        done.start()
+        done.join(2)
+        self.assertFalse(done.is_alive(), 'the cover waited for the hanging round')
+        self.assertTrue(all(lockd.lock_own(ws) for ws in sway.shown.values()), sway.shown)
+        stalled.set()
+        round_.join(5)
 
     def test_a_monitor_that_stays_uncovered_is_switched_off_until_the_unlock(self):
         now = self.now
@@ -724,28 +750,57 @@ class LockerTest(unittest.TestCase):
         sway.unplug('B')
         sway.plug('B')
         sway.stuck.add('B')                         # sway does not take the workspace switch there
-        self.locker.tick()
-        self.assertEqual(sway.off, set())
-        now[0] += lockd.UNCOVERED_SECONDS
-        self.locker.tick()
-        self.assertEqual(sway.off, {'B'})
-        self.assertNotIn('ended', self.system.ended)
+        logged = []
+        with mock.patch.object(tclock, 'log', logged.append):
+            for _ in range(4):                      # four times a second
+                self.locker.cover_round()
+            self.assertEqual(sway.off, set())
+            now[0] += lockd.UNCOVERED_SECONDS
+            self.locker.cover_round()
+            self.assertEqual(sway.off, {'B'})
+            sway.off.discard('B')                   # input after the idle time: swayidle lights every monitor again
+            self.locker.cover_round()
+            self.assertEqual(sway.off, {'B'}, 'switched off again, by what sway says of its power')
+            self.locker.cover_round()
+        covered = [ln for ln in logged if 'covered again' in ln]
+        self.assertEqual(len(covered), 1, logged)  # in the log once, not each round
         self.assertEqual(self.system.ended, [], 'the session is kept')
         self.locker._unlock()
         self.assertEqual(sway.off, set())
         self.assertIn('output "B" power on', self.system.sway_cmds[-1])
+        sway.stuck.clear()
+        sway.shown['B'] = 'personal'
+        self.locker.cover_round()                   # after the unlock the cover is off: Personal stays
+        self.assertEqual(sway.shown['B'], 'personal')
 
-    def test_the_unlock_is_sent_again_when_sway_refuses_it(self):
+    def test_a_refused_unlock_is_sent_again_each_round_then_the_session_ends(self):
         self.locked_with_window()
-        answers = [False, True]
+        answers = []
         sent = []
 
         def sway(command):
             sent.append(command)
-            return answers.pop(0) if answers else True
+            return answers.pop(0) if answers else False
         self.system.sway = sway
+        answers[:] = [False, True]
         self.locker._unlock()
+        self.assertTrue(self.locker.locked, 'not let go while sway refuses')
+        self.assertIsNotNone(tclock.locked_pid(self.state))
+        self.locker.tick()                          # the next round: taken
+        self.assertFalse(self.locker.locked)
+        self.assertIsNone(tclock.locked_pid(self.state))
         self.assertEqual(sent, ['mode default; workspace desk'] * 2)
+        self.setUp()
+        self.locked_with_window()
+        self.system.sway = lambda command: False    # never taken
+        self.locker._unlock()
+        for _ in range(3):
+            self.now[0] += lockd.UNLOCK_RETRY_SECONDS / 3 + 0.1
+            self.locker.tick()
+        self.assertEqual(self.system.ended, ['unknown'], 'after about 10 s the session ends: the sign-in page comes')
+
+    def test_the_lock_window_may_take_90_seconds(self):
+        self.assertEqual(lockd.WINDOW_WAIT, 90)
 
     def test_idle_with_nobody_signed_in_does_nothing(self):
         self.system.signed_in, self.system.cur, self.system.idle = False, None, 10 * 3600
