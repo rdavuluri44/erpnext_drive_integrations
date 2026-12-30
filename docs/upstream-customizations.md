@@ -3873,6 +3873,36 @@ on the pinned image 26 November 2026).
 - **Limit:** buttons on taken back with Ctrl+Z and then buttons off taken back too: the view has its filter again, its rows show until it is given once more. By the code.
 - **Upgrade:** **re-apply**. **Tests:** as OFFICE-16. **Upstream:** not reported yet. **Workaround to retire:** yes, when ONLYOFFICE clears the marks.
 
+### OFFICE-20 A table whose file spells out its heading row (31 December 2026; re-apply)
+
+- **What and why:** some programs write `headerRowCount="1"` for a table; Excel leaves it out, because 1 is the default. In such a file a sort moved the heading row in among
+  the records. When the file was opened again, the column names were written over the record that had come to stand in the first row: that record was lost.
+- **Cause:** inside the editor "no number" means a heading row and 0 means none. The reader keeps a 1 as it is, and then half the places ask "is there no number?":
+  `TablePart.getRangeWithoutHeaderFooter`, `getTableRangeForFormula`, the ribbon's "Header row" (tick and switch) and the place of the sort state. `isHeaderRow()` accepts a 1.
+- **How:** `patch_sdkjs.py`, `HEADING_CHANGES`: any number but 0 is read as no number, at the one place that reads a table (a file, a pasted table, a table in a change record).
+- **What stays as it is:** 0 (no heading row), the total row, the change records (none carries this number by itself). The next save leaves the number out, which means the same.
+  A file that says 2 or more is saved as one heading row; the editor knows no more than one.
+- **What it does not do:** a file the fault has been at is not repaired. One that was sorted and saved, and not opened since, still loses that record at its next
+  opening. The record is in Drive's version from before the sort.
+- **Server and browsers must run the same script.** **Way back:** the script of before, no file open; files saved in between stay good.
+- **Upgrade:** **re-apply**. **Tests:** `table_trial.py heading` and `heading-fault`, `tests/test_onlyoffice_sdk_correction.py`.
+  **Workaround to retire:** yes, when ONLYOFFICE reads 1 as the default or asks `isHeaderRow()` everywhere.
+
+### OFFICE-21 A table renamed while sheet views filter it (31 December 2026; re-apply)
+
+- **What and why:** when somebody renamed a table, everybody's filter window was stuck there: it offered only the words still shown, and "Clear" was grey, while the rows stayed
+  hidden. In a view kept in the file, the filter was gone at the next opening. With two people in the file, ONLYOFFICE does not take a renaming back (it has no reverse
+  change for it), so Ctrl+Z did not help.
+- **Cause:** a view finds its filters by the table's name (`nsvFilters[].tableId`), and `changeDisplayNameTable` (sdkjs `cell/model/autofilters.js`) renames the table, its formulas
+  and slicers, but not the views. **ONLYOFFICE's own,** the same on their untouched script; there the next filter also stopped the editor (OFFICE-15).
+- **How:** `patch_sdkjs.py`, `RENAME_CHANGES`, all or none: right after the new name, every view of the sheet gets it, also those "start clean" keeps aside. An entry left under
+  the new name by a table that is gone goes first. When another table of the sheet has that very name, nothing is touched.
+- **Colleagues, undo, redo and the server's save** come through the same function. The change record keeps its form.
+- **What it does not do:** taking a renaming back with two people in the file still does nothing: rename it back by hand, the filters go along.
+- **Server and browsers must run the same script.** **Way back:** as OFFICE-20.
+- **Upgrade:** **re-apply**. **Tests:** `table_trial.py rename` and `rename-fault`, `tests/test_onlyoffice_sdk_correction.py`. **Workaround to retire:** yes, when
+  ONLYOFFICE renames the views' entries too.
+
 ## Stalwart mail
 
 Made against: 1.1.1; re-checked on 1.2.2 and moved to 1.2.3 (P163); moved to 1.2.4 and re-checked on the test site (P254, 14 December 2026); moved to 1.3.1 and re-checked on the test

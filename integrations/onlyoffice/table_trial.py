@@ -366,12 +366,15 @@ def leave(seen, *people):
         v.page.close()
 
 
-def two_people(first):
+def two_people(first, only_look=False):
     def run(browser, name):
         a, b = pair(browser)
         one, seen = (a, b)[first], {}
         rename(one)
         seen['renamed'], seen['state'] = [look(a), look(b)], [a.js(STATE), b.js(STATE)]
+        if only_look:                                        # with the fault the window has no other word to choose
+            leave(seen, b, a)
+            return seen
         a.filter(word='blue')
         b.rest(3)
         seen['a filters again'] = [look(a), look(b)]
@@ -394,9 +397,9 @@ def two_people(first):
 def right_two(s):
     entries = {ME: ['Data2: 1'], YOU: ['Data2: 1']}
     return (s['renamed'] == [[t.KH, FULL], [RE, FULL]] and all(x == {'tables': ['Data2'], 'views': entries} for x in s['state'])
-            and s['a filters again'] == [[[2, 8, 14, 20], FULL], [RE, FULL]] and s['b clears'] == [[2, 8, 14, 20], t.ALL]
-            and s['a third person'] == [t.ALL, [6, False]] and s['the third filters'] == [[2, 8, 14, 20], t.ALL, [2, 6, 10, 14]]
-            and s['back to the old name'] == [[[2, 8, 14, 20], FULL], t.ALL, [2, 6, 10, 14]] and s['state, old name']['tables'] == ['Data']
+            and s['a filters again'] == [[[5, 11, 17, 23], FULL], [RE, FULL]] and s['b clears'] == [[5, 11, 17, 23], t.ALL]
+            and s['a third person'] == [t.ALL, [6, False]] and s['the third filters'] == [[5, 11, 17, 23], t.ALL, [2, 6, 10, 14]]
+            and s['back to the old name'] == [[[5, 11, 17, 23], FULL], t.ALL, [2, 6, 10, 14]] and s['state, old name']['tables'] == ['Data']
             and all(e[0].startswith('Data: ') and len(e) == 1 for e in s['state, old name']['views'].values())
             and s['file']['saved'] and s['file']['H5'] == 'before' and s['file']['default filter'] == [] and 'errors' not in s and 'windows' not in s)
 
@@ -524,8 +527,8 @@ def same_moment(browser, name):
 
 
 def right_same_moment(s):
-    return all('errors' not in x and 'windows' not in x and x['b'][1] == FULL and x['b'][0] in (t.KH, RE) and x['b filters again'] == [[2, 8, 14, 20], FULL]
-               and x['a filters'] == [[t.KH, FULL], [2, 8, 14, 20]] and x['file'] == ['before', 'after', []] and x['state at a']['tables'] == ['Data2'] == x['state at b']['tables']
+    return all('errors' not in x and 'windows' not in x and x['b'][1] == FULL and x['b'][0] in (t.KH, RE) and x['b filters again'] == [[5, 11, 17, 23], FULL]
+               and x['a filters'] == [[t.KH, FULL], [5, 11, 17, 23]] and x['file'] == ['before', 'after', []] and x['state at a']['tables'] == ['Data2'] == x['state at b']['tables']
                for x in s.values())
 
 
@@ -557,22 +560,22 @@ CASES = {
         'two people, the second renames': (two_people(1), right_two),
         'one person, undo and redo': (one_person, right_one),
         'a kept view, saved and opened again': (kept, right_kept),
-        'then a column put in inside the table': (then_column, lambda s: s['after'] == [[t.KH, FULL], [RE, FULL]] and s['a filters again'] == [[2, 8, 14, 20], RE] and 'errors' not in s),
+        'then a column put in inside the table': (then_column, lambda s: s['after'] == [[t.KH, FULL], [RE, FULL]] and s['a filters again'] == [[5, 11, 17, 23], RE] and 'errors' not in s),
         'an entry left under the new name, and a second table': (leftover, right_leftover),
         'a rename in the same moment as a filter': (same_moment, right_same_moment),
         'other changes with filters on': (others, lambda s: all(x[:2] == [True, True] and x[2][0] == 1 for x in s.values())),
     },
 }
 CASES['heading-fault'] = {
-    **{name: (heading(name), SHOWS) for name in BOTH}, 'a total row': (heading('', total=True), SHOWS),
+    **{name: (heading(name), SHOWS) for name in BOTH if name != 'the table copied beside itself'},      # a copy was right before too
+    'a total row': (heading('', total=True), SHOWS),
     'a table without a heading row': CASES['heading']['a table without a heading row'],
     'a file damaged twice': (damaged(2), lambda s: True), 'a file damaged once': (damaged(1), lambda s: True)}
 STUCK = lambda x: x[1] == [2, False]                         # only the words still shown, "Clear" grey
 CASES['rename-fault'] = {
-    'two people': (two_people(0), lambda s: all(STUCK(x) for x in s['renamed'])),
+    'two people': (two_people(0, only_look=True), lambda s: all(STUCK(x) for x in s['renamed'])),
     'one person, undo and redo': (one_person, lambda s: STUCK(s['renamed'])),
-    'a kept view, saved and opened again': (kept, lambda s: s['Tester'] == [t.ALL, [6, False]]),
-    'a rename in the same moment as a filter': (same_moment, lambda s: True)}
+    'a kept view, saved and opened again': (kept, lambda s: s['Tester'] == [t.ALL, [6, False]])}
 
 
 def uncorrect(path):
