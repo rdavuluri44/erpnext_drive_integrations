@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Corrections to ONLYOFFICE's built spreadsheet script, made at container start (P61, register OFFICE-8, OFFICE-11, OFFICE-14
-to OFFICE-18).
+to OFFICE-19).
 
 `Filters.Read_FromBinary2` (cell/model/WorkbookElems.js) stores the *return value* of
 `AutoFilterDateElem.Read_FromBinary2`, which returns nothing. A date filter read back from the editor's own change
@@ -39,6 +39,7 @@ The words of a filter (30 December 2026, register OFFICE-17). `Filters.Write_ToB
 from a sheet filtered by words was saved with "0" and hid every row. Now they are written as text.
 
 A redraw while the document is loaded again (30 December 2026, register OFFICE-18) is left out; the end of the loading draws.
+Rows a filter left hidden in a view after its buttons were switched off are shown again (30 December 2026, register OFFICE-19).
 
 The change record: `time-of-day` and `filter-words` change its bytes; `view-without-entry` and `start-clean` change what it is applied to.
 The server makes the same changes again when it saves, so server and browsers must run the same file; they do after a restart
@@ -201,9 +202,34 @@ REDRAW = 'g.prototype.resize=function(){if(this.yJe())'
 REDRAW_CHANGES = ((REDRAW, REDRAW.replace('{if(', '{if(!this.Rb.lX&&!AscCommonExcel.YW.Umc.font)return;if(')),)
 REDRAW_RELIES_ON = ('a.AscCommonExcel.YW=Bc;', 'Bc.Umc.font.c', 'this.Rb.lX&&!this.model.Wu')
 
+# What a filter leaves behind (OFFICE-19). A view hides rows with a mark of its own (64), which counts only while a filter lies over the
+# row. Buttons switched off take the filter away first, so the marks stay, and the next filter there hides the old rows again.
+# - ufMarks: before a filter is put there, marks that no filter of the active view explains are taken away. Each person's own screen only.
+# - a change made in a view that is gone is left out; it filtered Default, for everybody.
+# - a table's own button and window go before those of a range filter that lies over the table.
+LEFT_ON = 'wza:function(D,S,wa,Pa,la,ja){var ka=this.Ja,'
+LEFT_FIRST = 'oa||(oa=ta.filter.wza());var jb;'
+LEFT_GONE = 'if(null!==ta.filter){var za=Pa.ZJ,'
+LEFT_KEYS = 'var J=this.model,V=this.model.getSelection().Zg,sa={mka:0,id:null},N=J.gf;'
+LEFT_MOUSE = 'ha.gf&&ha.gf.zb&&ba(ha.gf,null);if(ha.$e&&ha.$e.length&&!da)for('
+LEFT_RELIES_ON = (
+    '0!==((L?64:2)&this.flags)', 'Fa=Fa?64:2;this.flags=!0===L?this.flags|Fa:this.flags&~Fa;', 'H.Moa(I)?(x(H),H.d4(!0)):x(null)}',
+    'S={table:Pa,id:wa};break}}return S}', 'd.prototype.IU=function(){var q=null;if(this.wB&&this.wB.length)for(var r=', 'Ua=Pa.D6a(D.AGa),Ga=Ua?Ua.name:null,',
+)
+LEFT_CHANGES = (
+    (LEFT_ON, 'ufMarks:function(){var S=this.Ja,v=S.D6a(S.ZJ),k=[];v&&v.vT&&v.vT.forEach(function(f){var t="0"===f.Vp?S.gf:S.$e.filter(function(x){'
+     'return x.Cp===f.Vp})[0];t&&t.zb&&f.IU()&&k.push(t.zb)});function g(R){!R||!(R.flags&64)||k.some(function(z){return R.index>=z.r1&&R.index<=z.r2})||'
+     'R.zS(!1,!0)}for(var r=0;r<=S.Eo;r++)S.r4a(r,g)},' + LEFT_ON.replace('{var', '{this.ufMarks();var')),
+    (LEFT_FIRST, 'oa||(this.ufMarks(),oa=ta.filter.wza());var jb;'),
+    (LEFT_GONE, 'if(null!==ta.filter&&(!D.AGa||Pa.D6a(D.AGa))){var za=Pa.ZJ,'),
+    (LEFT_KEYS, LEFT_KEYS + 'var uf=J.Vf&&J.Vf.eid();uf&&uf.table.gf&&uf.table.gf.zb.r1===V.Fa&&(N=null);'),
+    (LEFT_MOUSE, LEFT_MOUSE.replace('&&!da)', ')')),
+)
+
 REGISTER = {'date-filter': 'OFFICE-8', 'time-of-day': 'OFFICE-8', 'india-typed-date': 'OFFICE-11',
             'india-date-list': 'OFFICE-11', 'merged-row-height': 'OFFICE-14', 'view-without-entry': 'OFFICE-15',
-            'start-clean': 'OFFICE-16', 'filter-words': 'OFFICE-17', 'redraw-while-loading': 'OFFICE-18'}
+            'start-clean': 'OFFICE-16', 'filter-words': 'OFFICE-17', 'redraw-while-loading': 'OFFICE-18',
+            'filter-leftovers': 'OFFICE-19'}
 
 
 def correct_one(text, fault, replacement, fixed):
@@ -278,6 +304,10 @@ def redraw_while_loading(text):
     return all_or_none(text, REDRAW_CHANGES, REDRAW_RELIES_ON)
 
 
+def filter_leftovers(text):
+    return all_or_none(text, LEFT_CHANGES, LEFT_RELIES_ON)
+
+
 def corrected(text):
     """(new text, {correction: 'patched' | 'already' | 'unknown'})."""
     text, empty = date_filter(text)
@@ -289,9 +319,10 @@ def corrected(text):
     text, clean = start_clean(text)
     text, words = filter_words(text)
     text, redraw = redraw_while_loading(text)
+    text, left = filter_leftovers(text)
     return text, {'date-filter': empty, 'time-of-day': times, 'india-typed-date': typed, 'india-date-list': listed,
                   'merged-row-height': fitted, 'view-without-entry': viewed, 'start-clean': clean, 'filter-words': words,
-                  'redraw-while-loading': redraw}
+                  'redraw-while-loading': redraw, 'filter-leftovers': left}
 
 
 def refresh_gzip(target, data):

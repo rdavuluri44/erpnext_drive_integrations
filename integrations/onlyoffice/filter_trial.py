@@ -325,6 +325,8 @@ def off_and_on(cells):
         v.filter()
         button(v, 'A5')
         button(v, cells)
+        if rows(v) != ALL:                       # the view holds no filter now: nothing may be hidden (OFFICE-19)
+            raise RuntimeError('rows of the old filter are hidden again: %s' % rows(v))
     return change
 
 
@@ -626,6 +628,31 @@ TWO = lambda s, name, default: (s['rows'] == KH and not s['windows'] and not s['
                                 and s['file']['views'].get(name) == ['khaki', 'khan'] and s['file']['default filter'] == default)
 
 
+def three_steps(together):
+    """One person filters while another switches the filter buttons off, then on over the table and the cells beside it, then filters:
+    the first person's rows stay as they are."""
+    def run(browser, name):
+        v = Visit(browser, book('notes beside', view_xml('', 'View1')))
+        b = Visit(browser, None, v.ident, who='Second')
+        b.filter()                               # both in their own views
+        v.filter(cell='F2', word='n0', wait=0 if together else 8)
+        button(b, 'A5')
+        button(b, 'A2:P2')
+        v.rest(6)
+        seen = {'rows before': rows(v)}
+        b.filter(cell='C2', word='P1')
+        v.write('H5', 'before')
+        v.rest(4)
+        seen['rows'], seen['rows of the other'] = rows(v), rows(b)
+        v.picture(name)
+        seen['windows'], seen['errors'] = v.window() + b.window(), v.errors[:2] + b.errors[:2]
+        b.page.close()
+        seen['file'] = v.saved()
+        return seen
+    return run, lambda s: (s['rows before'] == s['rows'] and s['rows'] in ([ALL, [2, 6, 10, 14]] if together else [ALL]) and s['rows of the other'] == [8, 17, 26]
+                           and not s['windows'] and not s['errors'] and s['file']['H5'] == 'before' and s['file']['default filter'] == [])
+
+
 def asked_first(browser, name):
     """What an operator asks before the editor is replaced (tools/editor_safety.py open): no while a file is open, for editing or reading."""
     settings = OUT / 'check.json'
@@ -686,6 +713,9 @@ OURS = {
         'buttons off and on, A2:P2 selected': simple('notes beside', before=off_and_on('A2:P2')),
         'buttons off and on, A2:P2 selected, own view': simple('notes beside', before=off_and_on('A2:P2'), team=False),
         'buttons off, taken back': simple(before=off_and_back),
+        'buttons off and on, a plain range': simple('range', before=off_and_on('A5')),
+        'buttons off and on by a colleague, then a filter': three_steps(False),
+        'the same, while the first person filters': three_steps(True),
     },
 }
 STOPPED = lambda s: (ERROR in s['window'] and s['window'].count(ERROR) == 1 == s['logged'] and not s['typed on the screen']

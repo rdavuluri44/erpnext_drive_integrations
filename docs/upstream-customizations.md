@@ -3792,8 +3792,8 @@ on the pinned image 26 November 2026).
   open tab with the old one stops when another person's filter with the new entry reaches it.
 - **Limits:** the listener is in spreadsheets only. After a table was renamed, a filter stored in a view before is not taken over; people filter again. The entry
   under the old name does nothing and is left out at the next opening. A stored sort rule is kept, not applied.
-- **Left alone, ONLYOFFICE's own:** in a sheet view with a plain range, filter, switch the filter buttons off and on: the old filter comes back unasked, and the same
-  filter again removes it. No error, nothing lost; Default is fine. Seen on their untouched page on 29 December 2026.
+- **Left alone until 30 December 2026, now OFFICE-19:** in a sheet view, filter, switch the filter buttons off and on: the old filter's rows are hidden again, and
+  the same filter once more shows all rows.
 - **Relies on (re-check at every upgrade):** `VIEW_CHANGES` and `VIEW_RELIES_ON`, by this build's short names; in our page `sendClientLog`, `sendEvent`,
   `asc_coAuthoringDisconnect`, `asc_onError` with `EditingError` (sent by their handler only) and `c_oAscError`, by their public names.
 - **Upgrade:** **re-apply**. On a site an editor of another build starts without it and says `view-without-entry correction NOT applied ... (register
@@ -3836,6 +3836,21 @@ on the pinned image 26 November 2026).
   loading in the tab showed it, with the window resized all the time, on ONLYOFFICE's page and ours. So this is a harmless guard, not a proven repair.
 - **How:** `patch_sdkjs.py`, `REDRAW_CHANGES`: `WorkbookView.prototype.resize` does nothing while the document is not loaded and the workbook's standard font is not there.
 - **Upgrade:** **re-apply**. **Tests:** as OFFICE-16. **Workaround to retire:** yes, when ONLYOFFICE checks it.
+
+### OFFICE-19 What a filter leaves behind in a sheet view (30 December 2026; re-apply)
+
+- **What and why:** seen on 30 December 2026 in a view, with a made-up file: filter, filter buttons off, on again. The view held no filter, yet the old rows were hidden
+  again. The filter window then listed only the words still shown, all ticked, so the same filter once more showed all rows. No error, nothing lost.
+- **Cause:** a view hides rows with a mark of its own (64 in the row's flags), which counts only while a filter lies over the row. Switching the buttons off takes the
+  filter away first, so the marks are never cleared, and the next filter there makes them count again, also one a colleague puts there.
+- **How:** `patch_sdkjs.py`, `LEFT_CHANGES`, all or none:
+  1. before a filter is put on a table or range, marks that no filter of the active view explains are taken away (`ufMarks`);
+  2. a colleague's filter that names a view which is gone is left out; by the code, it filtered Default for everybody;
+  3. a table's own filter button and window go before those of a range filter that lies over the table: the window read the range's (empty) filter while the
+     filter was written to the table's.
+- **Server and browsers must run the same script:** same bytes in the change record; point 2 changes what a record does.
+- **Limit:** buttons on taken back with Ctrl+Z and then buttons off taken back too: the view has its filter again, its rows show until it is given once more. By the code.
+- **Upgrade:** **re-apply**. **Tests:** as OFFICE-16. **Upstream:** not reported yet. **Workaround to retire:** yes, when ONLYOFFICE clears the marks.
 
 ## Stalwart mail
 

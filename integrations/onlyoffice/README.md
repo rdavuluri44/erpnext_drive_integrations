@@ -309,7 +309,7 @@ and record the result in `filter-view-check.json`; the tests fail until the reco
 `patch_sdkjs.py` also makes "Auto fit row height" count every line of a text that is wrapped in cells merged across columns.
 It is made for exactly one build; on any other the start log says `NOT applied ... (register OFFICE-14)` and the command stays ONLYOFFICE's own.
 
-## Sheet views: start clean, and one check (register OFFICE-15 to OFFICE-18)
+## Sheet views: start clean, and one check (register OFFICE-15 to OFFICE-19)
 
 `patch_sdkjs.py` leaves stored views named "Private - ..." out when a file opens; the own view is made anew at the first filter. Every other view stays.
 ONLYOFFICE stops on a sheet view that lacks a table (for example after it was renamed) or holds a column with nothing inside. One check at the place where the
