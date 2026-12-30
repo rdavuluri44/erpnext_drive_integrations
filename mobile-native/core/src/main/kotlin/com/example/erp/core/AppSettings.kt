@@ -87,7 +87,7 @@ package com.example.erp.core
  * | B65 | same_network_rule                | no                 | yes         | 1               | 2             | "nein"     |
  * | B66 | same_network_check_minutes       | 15                 | 20          | 15, 30          | 14, 31        | "15"       |
  * | B67 | check_in_offline_allowed         | yes                | no          | 0               | 2             | "nein"     |
- * | B68 | late_save_max_days               | 5                  | 3           | 1, 30           | 0, 31         | "7"        |
+ * | B68 | late_save_max_days               | 7                  | 3           | 1, 30           | 0, 31         | "7"        |
  * | B69 | face_approve_on_phone            | no                 | yes         | 1               | 2             | "nein"     |
  * | B70 | signout_on_unauthorized_client   | no                 | yes         | 1               | 2             | "nein"     |
  * | B71 | private_network                  | no                 | yes         | 1               | 2             | "nein"     |
@@ -374,7 +374,7 @@ class AppSettings private constructor(private val values: Map<String, Any>, priv
         val CHECK_IN_OFFLINE_ALLOWED = YesNo("check_in_offline_allowed", "B67", "Own check-in without signal, kept on the phone and sent later", true)
 
         /** A late save (contract cc5065183fe5, API.md "A late save"): kept on the phone and sent within this many days of being made. */
-        val LATE_SAVE_MAX_DAYS = Whole("late_save_max_days", "B68", "A save without signal is sent within", 5, 1, 30, "days")
+        val LATE_SAVE_MAX_DAYS = Whole("late_save_max_days", "B68", "A save without signal is sent within", 7, 1, 30, "days")
 
         // Round 8: second devices only on the key phone's network; this phone's heartbeat (`Heartbeat`).
         val SAME_NETWORK_RULE = YesNo("same_network_rule", "B65", "Second devices only on the key phone's network", false)

@@ -141,7 +141,8 @@ Projects and departments are two dimensions: the project manager is top in their
   and the time it was really made is kept beside its arrival. A checker's `confirm` and `reopen` are decisions and
   are refused when sent late (`online_only`). Replaces: every write had to be sent at once.
 - **One limit of 5 days for everything that comes later** (owner, 30 December 2026: "go, one limit of 5 days for everything"), and the
-  shorter limits stay ("go, keep the shorter limits"): signed decisions, own check-ins, team marks. Replaces: 7 days. Decision "One
+  shorter limits stay ("go, keep the shorter limits"): signed decisions, own check-ins, team marks. Today it covers what was made on the phone; papers typed in at a
+  computer follow with the day closing. Replaces: 7 days. Decision "One
   limit of 5 days for what comes later".
 - **Only approvals ring;** given and overdue work arrives with the normal sound (owner, 29 November 2026; see
   [notifications-and-phone-alerts.md](notifications-and-phone-alerts.md)).

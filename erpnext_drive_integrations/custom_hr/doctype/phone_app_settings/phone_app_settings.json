@@ -448,10 +448,10 @@
   },
   {
    "fieldname": "late_save_max_days",
-   "label": "Days a paper may be typed in or sent later",
+   "label": "Days a paper made on the phone may still be sent",
    "fieldtype": "Int",
    "default": "5",
-   "description": "Default 5; allowed 1 to 30. Counted from when it was made on the phone; an older one is refused; decisions have their own, shorter limits."
+   "description": "Default 5; allowed 1 to 30. Counted from when it was made. An older one is refused. Decisions have their own, shorter limits."
   },
   {
    "fieldname": "face_approve_on_phone",

@@ -1,4 +1,4 @@
-"""One limit of 5 days for what is typed in or sent later (owner, 30 December 2026: "go, one limit of 5 days for everything").
+"""One limit of 5 days for what was made on the phone and is sent later (owner, 30 December 2026: "go, one limit of 5 days for everything").
 
 Until then `late_save_max_days` was 7. Saving the Phone App Settings page, or the fill after a migrate, stores every value, so the old
 default sits in the database like a choice. A stored 7 becomes 5, with one line in the migrate output and the change in the page's

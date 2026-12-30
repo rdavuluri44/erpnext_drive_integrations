@@ -313,7 +313,7 @@ the online face checks went, by day and site or one failed check at a time:
   6 December 2026: "go with recommendation 1 to 5", item 3, on the developer's OUT-1 on #225; decision "Late saves
   from the phone"). The phone keeps the correction of a returned own check-in (`self_correct`) and sends it later
   with the time it was made (`made_at`, its own clock, and `clock_offset_s`); the server takes it up to
-  `late_save_max_days` after it was made (admin setting, 5 by default, 1 to 30) and refuses it after that
+  `late_save_max_days` after it was made (admin setting "Days a paper made on the phone may still be sent", 5 by default, 1 to 30) and refuses it after that
   (`too_old_to_save`): the person corrects it again. Its location must be fresh at the time it was made, not at its
   arrival. Approving, rejecting, verifying and paying are never kept for later. Why: a person in the field often has
   no signal; the write should not be lost, and its real time is kept beside its arrival. Replaces: a correction had

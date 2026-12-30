@@ -320,9 +320,9 @@ class OutboxTest {
         val india = java.time.ZoneOffset.ofHoursMinutes(5, 30)
         assertEquals(mapOf("made_at" to "2027-01-15T13:30:00+05:30", "clock_offset_s" to "-3"), Outbox.lateFields(t0 + 400, india, -3))
         assertEquals("2027-01-15T08:00:00Z", Outbox.lateFields(t0, java.time.ZoneOffset.UTC, 0)["made_at"])
-        val task = item(method = Tasks.ACT, limit = 5 * Outbox.ONE_DAY_MS)
-        assertFalse(Outbox.tooOld(task, t0 + 5 * Outbox.ONE_DAY_MS - 1, 90))
-        assertTrue("late_save_max_days", Outbox.tooOld(task, t0 + 5 * Outbox.ONE_DAY_MS, 90))
+        val task = item(method = Tasks.ACT, limit = 7 * Outbox.ONE_DAY_MS)
+        assertFalse(Outbox.tooOld(task, t0 + 7 * Outbox.ONE_DAY_MS - 1, 90))
+        assertTrue("late_save_max_days", Outbox.tooOld(task, t0 + 7 * Outbox.ONE_DAY_MS, 90))
         assertEquals("Check in at Site A: saved on this phone too long ago, so it was not sent. Do it again.", Outbox.tooOldWords(task))
     }
 

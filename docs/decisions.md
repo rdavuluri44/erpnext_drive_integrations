@@ -8,19 +8,20 @@ discussion that led to a decision is not repeated here.
 
 - **Decided (owner, 30 December 2026):** "go, one limit of 5 days for everything", and "go, keep the shorter limits". Built on the owner's word of 31 December 2026:
   "build the 5-day limit into the current build".
-- **What:** the setting `late_save_max_days` has the default 5 instead of 7. Its name and its range (1 to 30) stay; its label is now "Days a paper may be typed in or
-  sent later". Today it is the limit for a correction of one's own attendance, a task, a leave request and a site time made on the phone without signal; the phone's
+- **What:** the setting `late_save_max_days` has the default 5 instead of 7. Its name and its range (1 to 30) stay; its label is now "Days a paper made on
+  the phone may still be sent". It is the limit for a correction of one's own attendance, a task, a leave request and a site time made on the phone without signal; the phone's
   send-only token lives as long at most.
+- **Not yet:** papers typed in at a computer are not checked against it; they follow with the day closing.
 - **Shorter limits stay as they are:** a signed decision (24 hours; 4 hours for money papers; payments only with signal), one's own check-in without signal (one day), team
   marks (a phone that has not synced for 2 days marks nobody), and HR's entry of a missing day (until the salary is done).
 - **A site that already runs:** the patch `late_limit_five_days` turns a stored 7 into 5 once, with one line in the migrate output and the change in the page's history. Any
   other number stays. A 7 that somebody chose on purpose cannot be told from the old default and changes too; an admin can put it back.
 - **When it takes effect:** what has waited on a phone for more than 5 days is refused after the update, and the person does it again. The phone gets the new number with
-  its next start answer; the app's own default, used only before that, is 5 as well.
+  its next start answer; until then the app uses its own default, which is still 7. The server decides either way.
 - **Why:** one number for everything that comes later.
 - **Replaces:** the default of 7 days of 6 December 2026 ("Late saves from the phone"). The rest of that decision stands.
 - **Unchanged:** the mobile contract fingerprint (no call and no record changed).
-- **Where:** `custom_hr/app_settings.py`, `custom_hr/late_save.py`, Phone App Settings, `operations/patches/late_limit_five_days.py`; the app's `core/AppSettings.kt`; guides
+- **Where:** `custom_hr/app_settings.py`, `custom_hr/late_save.py`, Phone App Settings, `operations/patches/late_limit_five_days.py`; guides
   `field-attendance.md`, `team-tasks-and-inbox.md`, `device-and-presence.md`, `phone-app.md`; tests `test_late_saves.py`, `test_settings_defaults.py`. AI-assisted by
   Claude Code.
 

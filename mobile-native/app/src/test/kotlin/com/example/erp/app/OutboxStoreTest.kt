@@ -772,7 +772,7 @@ class OutboxStoreTest {
 
     private val notReceived = Reply.Answer(200, fields = mapOf("received" to "false", "state" to "not_received", "keep_days" to "90"))
 
-    private fun tasks() = ServerTasks(Server(), Server(), Tracer(), store(), lateDays = { 5 }, clock = { T0 })
+    private fun tasks() = ServerTasks(Server(), Server(), Tracer(), store(), lateDays = { 7 }, clock = { T0 })
 
     @Test
     fun l1_aTaskWithoutSignalIsKeptAsALateSaveAndSentWithItsTime() {
@@ -782,7 +782,7 @@ class OutboxStoreTest {
         val kept = store().waiting.single()
         assertEquals("New task: Fix the gate", kept.what)
         assertTrue("it may have arrived: asked first", kept.tried)
-        assertEquals(5 * Outbox.ONE_DAY_MS, kept.limitMs)
+        assertEquals(7 * Outbox.ONE_DAY_MS, kept.limitMs)
         assertEquals("-3", kept.args["clock_offset_s"])
         assertEquals(Outbox.lateFields(T0, java.time.ZoneId.systemDefault(), -3)["made_at"], kept.args["made_at"])
         assertEquals("Fix the gate", kept.args["title"])
@@ -2002,15 +2002,15 @@ class OutboxStoreTest {
     fun ob11_aLateSaveStillBeingSavedPastItsDaysIsClosed() {
         store().keepClock(0)
         assertEquals(TaskResult.Lost(Outbox.KEPT, kept = true), tasks().add(NewTask("Fix the gate", null, null, requestId = "req-0000000000000009"), emptyMap()))
-        // Within its 5 days: it waits.
-        wall = T0 + 5 * Outbox.ONE_DAY_MS - 60_000
+        // Within its 7 days: it waits.
+        wall = T0 + 7 * Outbox.ONE_DAY_MS - 60_000
         val early = Server(Requests.STATUS to busy, Tasks.ADD to Reply.Answer(200, fields = mapOf("ok" to "true")))
         flush(store(), early)
         assertEquals(0, early.count(Tasks.ADD))
         assertEquals(1, store().waiting.size)
         assertTrue(store().told.isEmpty())
         // Past them: closed, never sent again.
-        wall = T0 + 5 * Outbox.ONE_DAY_MS
+        wall = T0 + 7 * Outbox.ONE_DAY_MS
         val server = Server(Requests.STATUS to busy, Tasks.ADD to Reply.Answer(200, fields = mapOf("ok" to "true")))
         flush(store(), server)
         assertEquals(0, server.count(Tasks.ADD))
