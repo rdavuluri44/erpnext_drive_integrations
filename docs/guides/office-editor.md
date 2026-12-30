@@ -75,9 +75,18 @@ saves and recovers stuck files.
   or at the next filter (owner, 30 December 2026; ~~"Back to my view", and a notice when a person stays in a view that isn't their own~~).
 - **A person is in a colleague's view** (they picked it by hand) and filters: the filter goes into a fresh view of their own, without the colleague's filters.
 - **The connection was lost and the file is newer in Drive:** the editor opens the file again in the same tab. A filter waiting at that moment is not applied (the same line).
+  - Limit: after a file is opened again in the tab the first filter may not be applied; the same line says so.
+- **The line is cut for a moment:** what happens is ONLYOFFICE's own, the same without our page and corrections (tried 30 December 2026, one run each).
+  - Nothing typed just before: the file is opened again by itself, without a message, and the person goes on working.
+  - Something typed a second before: it is kept, in the file and for colleagues. After a cut of a minute the person goes on working. After 5 seconds the sheet
+    is locked and says "Version changed. Connection has been restored, and the file version has been changed. ..."; nothing can be typed until the page is loaded again.
+  - Limit: what is typed in the very moment of the cut can be missing from the file, though the person still sees it on the screen.
+  - The editor's server is started again with something typed a second before: it is kept; the sheet is locked with "The document cannot be edited right now.
+    Trying to update file, please wait...", and still was after a minute and a half. A restart with nothing unsaved was not tried.
 - ~~**A sheet already has 20 views:** no view is added, and the person works in the normal view~~ (22 November 2026; replaced 30 December 2026: the filter then reached
   everybody, and private views no longer stay in the file). An own view is made however many there are.
-- **The new view cannot get its name** (refused twice, about 6 seconds): it is deleted again, the filter is not applied, and the same line shows.
+- **The new view cannot get its name** (refused twice, about 6 seconds): it is deleted again, the filter is not applied, and the same line shows. If that is refused too, it is tried
+  again every 4 seconds, after three tries every 30 seconds, so ONLYOFFICE's own message does not keep coming back; until then filters on that sheet are not applied.
 - **Two people with the same full name are in the file:** the second one's view gets a short mark behind the name, "Private - <name> (k3f9)", always the same for that
   person. Without it they would share one view, and one's filter would change the other's rows.
   - Limit: when the file is opened again while others keep it open, the mark can come or go. The person then starts in the normal view and gets a new view at their first filter.
@@ -207,7 +216,7 @@ saves and recovers stuck files.
 | File safety | `tools/editor_safety.py` (`forgotten`, `rescue`, `unstick KEY [--yes]`, `watch`), examples in `integrations/onlyoffice/` |
 | Repair of unreadable sheet views | `sheetview_sanitize.py` |
 | Upgrade helper | `tools/refresh_editor_original.py` |
-| The opening, views and a file opened again, tried in the real editor | `integrations/onlyoffice/page_trial.py`, run by `.github/workflows/editor-page-trial.yml` |
+| The opening and views, tried in the real editor | `integrations/onlyoffice/page_trial.py`, run by `.github/workflows/editor-page-trial.yml`; a file opened again (`tab`) and a lost line (`line`) only when started by hand |
 | Filters in sheet views, tried in the real editor | `integrations/onlyoffice/filter_trial.py`, run by `.github/workflows/editor-filter-trial.yml` |
 | Date-filter re-check | `tools/onlyoffice_filter_check.py`, record `integrations/onlyoffice/filter-view-check.json` |
 | Tests | `tests/test_onlyoffice_editor.py`, `test_onlyoffice_private_views.py`, `test_onlyoffice_sheetview_filter.py`, `test_editor_safety.py`, `test_drive_open_dialog.py`, `test_site_locale.py` |

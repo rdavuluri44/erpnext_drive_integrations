@@ -13,6 +13,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -600,11 +601,11 @@ soon(function () { out.read = first.drawn.slice(); document.title = JSON.stringi
 </script>"""
 
 
-def in_chrome(html):
+def in_chrome(html, budget=30000):
     with tempfile.TemporaryDirectory() as tmp:
         page = Path(tmp) / "page.html"
         page.write_text("<!doctype html><title>x</title><body></body>" + html, encoding="utf-8")
-        out = subprocess.run([CHROME, "--headless=new", "--disable-gpu", "--virtual-time-budget=30000",
+        out = subprocess.run([CHROME, "--headless=new", "--disable-gpu", f"--virtual-time-budget={budget}",
                               "--dump-dom", page.as_uri()], capture_output=True, text=True, timeout=120).stdout
     return json.loads(re.search(r"<title>(\{.*?\})</title>", out, re.S).group(1).replace("&quot;", '"').replace("&gt;", ">"))
 
@@ -745,6 +746,53 @@ class NeverTheWrongView(unittest.TestCase):
         self.assertIn("if (++tries === 600)", step)
         self.assertIn("timer = setInterval(step, 3000);", step)
         self.assertIn("if (tries >= 600 && !told)", step)
+
+
+STUCK = """<script>
+%s
+/* our new view never gets a name, and another one with the same name stays: when is the name asked for? */
+var asked = [], start = Date.now(), views = [], mk = function (name) { return { active: false, asc_getName: function () { return name; }, asc_getIsActive: function () { return this.active; },
+  asc_setName: function () { asked.push(Math.round((Date.now() - start) / 1000)); } }; };
+var api = { asc_getNamedSheetViews: function () { return views.slice(); }, asc_isProtectedSheet: function () { return false; }, asc_registerCallback: function () {},
+  asc_addNamedSheetView: function () { var v = mk('View1'); v.active = true; views.push(v); setTimeout(function () { views.push(mk('View1')); }, 100); },
+  asc_setActiveNamedSheetView: function () { views.forEach(function (v) { v.active = false; }); }, asc_deleteNamedSheetViews: function () { asked.push('deleted'); }, asc_applyAutoFilter: function () {} };
+makePrivateViewKeeper(api, 'Private - Asha', window, null, '', null).run(); api.asc_applyAutoFilter();
+setTimeout(function () { document.title = JSON.stringify({ asked: asked }); }, 50000);
+</script>"""
+
+
+@unittest.skipUnless(CHROME, "Chrome is not installed")
+class AskedLessOften(unittest.TestCase):
+    def test_after_three_tries_only_every_30_seconds(self):
+        asked = in_chrome(STUCK % re.search(BLOCK_RE, EJS, re.S).group(1), 60000)["asked"]
+        self.assertNotIn("deleted", asked)
+        late = [b - a for a, b in zip(asked[-4:], asked[-3:])]
+        self.assertTrue(all(4 <= x <= 6 for x in late[:2]) and 29 <= late[2] <= 32, asked)
+
+
+class WhichCasesTheTrialRuns(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(ROOT / "integrations/onlyoffice"))
+        cls.addClassCleanup(sys.path.pop, 0)
+        import page_trial
+        cls.trial = page_trial
+
+    def test_the_ordinary_run_names_what_it_leaves_out(self):
+        for args in ([], ["ordinary"]):
+            self.assertEqual(self.trial.chosen(args), self.trial.CASES)
+        left = self.trial.not_run(self.trial.CASES)
+        self.assertEqual(len(left), len(self.trial.BESIDE))
+        for name in self.trial.BESIDE:
+            self.assertTrue(any(line.startswith(f"NOT RUN {name} (") for line in left), name)
+
+    def test_line_and_tab(self):
+        self.assertEqual((len(self.trial.chosen(["line"])), len(self.trial.chosen(["tab"]))), (6, 1))
+
+    def test_a_name_that_fits_nothing_is_an_error(self):
+        for args in (["lines"], [""], ["line", "tab"]):
+            with self.assertRaises(SystemExit):
+                self.trial.chosen(args)
 
 
 @unittest.skipUnless(CHROME, "Chrome is not installed")

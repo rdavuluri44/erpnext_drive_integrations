@@ -301,6 +301,8 @@ def line_lost(how, typed=True, noticed=False):
         except Exception as e:
             said['filter'] = str(e)[:200]
         said.update(errors=v.errors, line=v.js('()=>SEEN.bar.filter(Boolean)'))
+        if how == 'newer':
+            said['NOT CHECKED'] = 'the filter: the sheet can still be locked by the colleague, in the untouched editor as well (30 Dec 2026)'
         v.picture(name + '-filtered')
         v.saved()
         again = t.Visit(browser, None, v.ident)
@@ -308,7 +310,7 @@ def line_lost(how, typed=True, noticed=False):
         again.page.close()
         return said
     want = ['long before', 'just before' if typed else '', 'after H7', 'after H8', 'after H9'] + (['by a colleague'] if how == 'newer' else [])
-    return run, lambda s: s['screen'] == s['colleague'] == s['opened again'] == want and not s['links lost'] and not s['errors']
+    return run, lambda s: s['screen'] == s['colleague'] == s['opened again'] == want and not s['links lost'] and not s['errors'] and (how == 'newer' or s.get('filtered') == '616 of 1848')
 
 
 def opened_again(browser, name):
@@ -456,9 +458,11 @@ CASES = {
     'no view can be made': (refused, lambda s: s['line'] == [LINE, True, 0] and not s['line later'] and s['rows'] == [1, 2, 3, 4] and s['bar'] == [LINE] and s['rows, tried again'] == [4, 6, 10, 12]),
 }
 
-# Still being looked into, so not part of the ordinary run: `page_trial.py line` and `page_trial.py tab` run them.
-# A file opened again by a direct call leaves ONLYOFFICE with two copies of the workbook: a new view is made in one and opened in the other, and the
-# first filter is not applied (one line says so).
+# Not part of the ordinary run: `page_trial.py line` and `page_trial.py tab` run them (a part of the name is enough).
+# tab: a file opened again by this trial's direct call leaves ONLYOFFICE with two copies of the workbook, and the first filter is not applied (one line
+# says so). After a real lost line there were never two copies (30 Dec 2026).
+# line: ONLYOFFICE's own behaviour, the same with its untouched page and script (30 Dec 2026). Two cases are WRONG there: something typed a second before a
+# cut of 5 seconds or a restart is kept, but the sheet is locked afterwards, with a message.
 BESIDE = {
     'the file opened again in the tab': (opened_again, lambda s: not s['errors'] and not s['windows'] and s['opened'] == 2 and s['cell'] == 'before' and not s['tip']
                                          and s['held'] and s['grew'] > 20 and s.get('filtered') == '616 of 1848' and s['views'] == ['Private - Tester *'] and -20 < s['sheet'] <= 0 and not s['thrown']),
@@ -471,7 +475,26 @@ BESIDE = {
 }
 
 
+WHY = {'tab': "two copies of the workbook after this trial's direct call, not seen after a real lost line; run it with: tab",
+       'line': "ONLYOFFICE's own behaviour, about an hour; run it with: line"}
+
+
+def chosen(args):
+    """The cases to run, by a part of their name; nothing or "ordinary" is the ordinary run. A name that fits no case is an error."""
+    if not args or args == ['ordinary']:
+        return CASES
+    asked = {n: c for n, c in {**CASES, **BESIDE}.items() if len(args) == 1 and args[0] and args[0] in n}
+    if not asked:
+        raise SystemExit(f'No case fits {args}. Say one of: ordinary, tab, line, or a part of a name: ' + '; '.join([*CASES, *BESIDE]))
+    return asked
+
+
+def not_run(cases):
+    return [f'NOT RUN {n} ({WHY["line" if n.startswith("line") else "tab"] if n in BESIDE else "not asked for"})' for n in [*CASES, *BESIDE] if n not in cases]
+
+
 def main():
+    cases = chosen(sys.argv[1:])
     from playwright.sync_api import sync_playwright
     t.OUT.mkdir(exist_ok=True)
     threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), Host).serve_forever, daemon=True).start()
@@ -484,8 +507,7 @@ def main():
             v.page.close()
             if ready:
                 break
-        asked = {n: c for n, c in BESIDE.items() if sys.argv[1:] and sys.argv[1] in n}
-        for number, (name, (run, right)) in enumerate((asked or CASES).items(), 1):
+        for number, (name, (run, right)) in enumerate(cases.items(), 1):
             for attempt in (1, 2, 3, 4):         # a page now and then fails to load on a slow runner, or comes without the watch; a wrong answer is not asked twice
                 try:
                     said = run(Watched(browser), f'page-{number}')
@@ -501,6 +523,7 @@ def main():
                 failed.append(name)
     if t.in_log() != before:
         failed.append("the server's log has a changesError")
+    print('\n'.join(not_run(cases)))
     print('RESULT', 'wrong: ' + '; '.join(failed) if failed else 'all right')
     return 1 if failed else 0
 
