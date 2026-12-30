@@ -5523,9 +5523,11 @@ screens and option a"), with the first name shown and no sign-out button. Decisi
   the passkey check leaves the Desk's sign-in as it was (live sign-in service: not checked).
 - **Never unlocked by a failure** (owner's rule for this build): the lock browser ending, its window missing for 3
   seconds (or not there 90 seconds after the lock; 30 until 30 December 2026, our own number, raised because a slow PC
-  needs part of it and the screens stay covered meanwhile), sway refusing the unlock for 10 seconds, or the lock
-  service starting while the screen was locked all end
-  the session: the kiosk starts again on the sign-in page. Until then the empty lock workspace stays, with no binding.
+  needs part of it and the screens stay covered meanwhile; its browser is started once more after 45 seconds without
+  its page), sway refusing the unlock for 10 seconds, the lock's cover stopping for 30 seconds, or the lock service
+  starting while the screen was locked all end
+  the session: the kiosk starts again on the sign-in page. Until then the empty lock workspace stays, with no binding,
+  and every monitor stays covered until just before the kiosk starts again.
   The same when `thinclient-profile-ctl` says the session is no longer open (or another one is). When it does not
   answer, nothing is known and the screen stays locked (review of 22 December 2026: before, no answer was read as "no
   session" and dropped the lock without ending the session). The lock is let go only by the unlock (sway's default

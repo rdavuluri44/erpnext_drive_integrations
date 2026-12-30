@@ -424,9 +424,15 @@ class FakeSystem:
             raise lockd.CtlError('failed', 'thinclient-profile-ctl did not answer', 502)
         return self.cur
 
-    def end_session(self, reason):
+    on_end = None                   # a test's look at the moment the session ends (before the kiosk restarts)
+
+    def end_session(self, reason, before_restart=None):
         self.ended.append(reason)
         self.cur, self.signed_in = None, False
+        if self.on_end:
+            self.on_end()
+        if before_restart:
+            before_restart()
 
     model = None                    # a SwayModel when a test needs sway's monitors
 
@@ -469,6 +475,13 @@ class LockerTest(unittest.TestCase):
         self.system = FakeSystem()
         self.locker = lockd.Locker(self.system, clock=lambda: self.now[0], settings=lambda: dict(tclock.DEFAULTS),
                                    state=self.state)
+        locker = self.locker
+        self.round_only = locker.tick
+
+        def tick():                 # the cover's own thread runs beside the round, as in the service
+            locker.cover_round()
+            return lockd.Locker.tick(locker)
+        locker.tick = tick
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -593,6 +606,7 @@ class LockerTest(unittest.TestCase):
                               state=os.path.join(self.tmp.name, 'l2'))
         locker.now()
         self.now[0] += lockd.WINDOW_WAIT + 1
+        locker.cover_round()
         locker.tick()
         self.assertEqual(other.ended, ['unknown'])
 
@@ -754,6 +768,9 @@ class LockerTest(unittest.TestCase):
         no_window = [w for w in workspaces if w['name'] != 'thinclient-lock']
         self.assertEqual(lockd.cover_sway(outputs, no_window)[1], 'focus output "B"; workspace "thinclient-lock-B"')
         outputs[1]['current_workspace'] = 'thinclient-lock-B'
+        # a click on the covered monitor B took the keyboard there: back to the lock window
+        self.assertEqual(lockd.cover_sway(outputs, workspaces), ([], 'workspace "thinclient-lock"'))
+        outputs[1]['focused'], outputs[0]['focused'] = False, True
         self.assertEqual(lockd.cover_sway(outputs, workspaces), ([], ''))      # nothing to cover: nothing sent
 
     def test_a_monitor_that_stays_uncovered_is_switched_off_until_the_unlock(self):
@@ -811,6 +828,116 @@ class LockerTest(unittest.TestCase):
             self.now[0] += lockd.UNLOCK_RETRY_SECONDS / 3 + 0.1
             self.locker.tick()
         self.assertEqual(self.system.ended, ['unknown'], 'after about 10 s the session ends: the sign-in page comes')
+
+    def test_the_cover_stays_on_until_the_kiosk_starts_again(self):
+        seen = []
+        self.system.on_end = lambda: seen.append(self.locker.covering)
+        for how in ('locked', 'idle end', 'restart'):
+            self.setUp()
+            seen.clear()
+            self.system.on_end = lambda: seen.append(self.locker.covering)
+            sway = SwayModel({'A': 'desk', 'B': 'personal'}, 'B')
+            self.system.model = sway
+            self.system.cur = {'user': 'asha@example.org', 'profile': 'personal'}
+            if how == 'locked':                     # the session's idle end while locked
+                self.locked_with_window()
+                self.system.idle = 60 * 60 + 60
+            elif how == 'idle end':                 # past the idle end while not locked
+                self.system.idle = 60 * 60 + 60
+            else:                                   # the service starting while the screen was locked
+                tclock.write_state(4242, self.state)
+            self.locker.tick()
+            self.assertEqual(self.system.ended, ['idle' if how != 'restart' else 'unknown'], how)
+            self.assertEqual(seen, [True], f'{how}: the cover is on while the session ends')
+            self.assertFalse(self.locker.covering, f'{how}: off just before the kiosk starts again')
+            self.assertTrue(all(lockd.lock_own(ws) for ws in sway.shown.values()), (how, sway.shown))
+
+    def test_a_monitor_the_cover_cannot_reach_is_tried_every_quarter_second_only(self):
+        sway = SwayModel({'A': 'desk', 'B': 'personal'}, 'B')
+        self.locked_on(sway, 'personal')
+        sway.unplug('B')
+        sway.plug('B')
+        sway.stuck.add('B')
+        sent = len(self.system.sway_cmds)
+        for _ in range(5):                          # its own events wake the cover at once
+            self.locker.cover_round()
+        tries = [c for c in self.system.sway_cmds[sent:] if 'thinclient-lock-B' in c]
+        self.assertEqual(len(tries), 1, tries)
+        self.now[0] += lockd.COVER_SECONDS
+        self.locker.cover_round()
+        self.assertEqual(len([c for c in self.system.sway_cmds[sent:] if 'thinclient-lock-B' in c]), 2)
+        sway.off.add('B')                           # dark: not tried
+        self.now[0] += lockd.COVER_SECONDS
+        self.locker.cover_round()
+        self.assertEqual(len([c for c in self.system.sway_cmds[sent:] if 'thinclient-lock-B' in c]), 2)
+
+    def test_a_refused_unlock_from_the_passkey_does_not_break_the_round(self):
+        self.locked_with_window()
+        self.system.cdp.cookies = [{'name': 'authentik_session', 'value': 'abc', 'domain': 'sso.example.org'}]
+        self.system.me = {'user': {'pk': 7, 'email': 'asha@example.org'}}
+        self.system.sway = lambda command: False
+        self.system.cdp.page('T1', 'https://sso.example.org/api/v3/core/users/me/')
+        logged = []
+        with mock.patch.object(tclock, 'log', logged.append):
+            self.round_only()                       # no error: the round stops at the refused unlock
+        self.assertIsNotNone(self.locker.unlocking)
+        self.assertTrue(self.locker.locked)
+        self.assertFalse([ln for ln in logged if 'unlocked by' in ln], 'not "unlocked" before sway took it')
+        self.system.sway = lambda command: True
+        with mock.patch.object(tclock, 'log', logged.append):
+            self.round_only()
+        self.assertFalse(self.locker.locked)
+        self.assertTrue([ln for ln in logged if 'unlocked by the signed-in person' in ln])
+
+    def test_a_cover_that_stops_ends_the_session(self):
+        self.locked_with_window()
+        self.now[0] += lockd.COVER_STALE_SECONDS + 1    # no cover round has finished since
+        self.round_only()
+        self.assertEqual(self.system.ended, ['unknown'])
+
+    def test_the_lock_browser_starts_once_more_when_its_page_does_not_come(self):
+        self.locker.set_name('asha@example.org', 'Asha Rao')
+        self.assertEqual(self.locker.now(), {'locked': True})
+        self.now[0] += lockd.RESTART_SECONDS + 1
+        self.locker.tick()
+        self.assertEqual(len(self.system.started_urls), 2)
+        self.assertEqual(self.system.started_urls[0], self.system.started_urls[1])
+        self.assertEqual(self.system.ended, [])
+        self.now[0] += 20
+        self.locker.tick()
+        self.assertEqual(len(self.system.started_urls), 2, 'once only')
+        self.now[0] += lockd.WINDOW_WAIT
+        self.locker.tick()
+        self.assertEqual(self.system.ended, ['unknown'], 'WINDOW_WAIT still counts from the lock')
+
+    def test_the_cover_reads_at_most_a_few_events_at_once(self):
+        class Endless:
+            reads = 0
+
+            def wait(self, seconds):
+                return True
+
+            def receive(self):
+                Endless.reads += 1
+                return 0, {}
+        system = object.__new__(lockd.System)
+        system.events = Endless()
+        self.assertTrue(system.wait_change(0.25))
+        self.assertLessEqual(Endless.reads, lockd.EVENTS_MAX + 1)
+
+    def test_the_cover_still_runs_when_waiting_for_sway_fails(self):
+        rounds = []
+
+        class Broken:
+            def wait_change(self, seconds):
+                raise ValueError('broken')
+
+        class Covering:
+            def cover_round(self):
+                rounds.append(1)
+        with mock.patch.object(lockd.time, 'sleep', lambda s: None):
+            lockd.cover_once(Broken(), Covering())
+        self.assertEqual(rounds, [1])
 
     def test_the_lock_window_may_take_90_seconds(self):
         self.assertEqual(lockd.WINDOW_WAIT, 90)
