@@ -138,7 +138,7 @@ HELPER = r'''()=>{
       }
       for (let i = 0; i < e.asc_getWorksheetsCount(); i++) {                 // the view this person has on each sheet, also the ones not in front
         const x = e.asc_getActiveNamedSheetView(i), s = o.sheets[e.asc_getWorksheetName(i)];
-        if (s && x) s.view = x.asc_getName();
+        if (s && x) s.view = x;
       }
       const on = (e.asc_getNamedSheetViews() || []).filter(x => x.asc_getIsActive())[0];
       o.view = on ? on.asc_getName() : '';
