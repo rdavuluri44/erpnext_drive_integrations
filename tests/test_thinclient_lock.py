@@ -740,8 +740,21 @@ class LockerTest(unittest.TestCase):
         done.join(2)
         self.assertFalse(done.is_alive(), 'the cover waited for the hanging round')
         self.assertTrue(all(lockd.lock_own(ws) for ws in sway.shown.values()), sway.shown)
+        self.assertEqual(sway.focus, sway.where['thinclient-lock'], 'the keyboard back on the lock window\'s monitor')
+        self.assertTrue(self.system.sway_cmds[-1].endswith('workspace "thinclient-lock"'), self.system.sway_cmds[-1])
         stalled.set()
         round_.join(5)
+
+    def test_the_cover_gives_the_keyboard_back_to_the_lock_window(self):
+        outputs = [{'name': 'A', 'active': True, 'current_workspace': 'thinclient-lock'},
+                   {'name': 'B', 'active': True, 'current_workspace': '1', 'focused': True}]
+        workspaces = [{'name': 'thinclient-lock', 'output': 'A'}, {'name': '1', 'output': 'B'}]
+        self.assertEqual(lockd.cover_sway(outputs, workspaces),
+                         (['B'], 'focus output "B"; workspace "thinclient-lock-B"; workspace "thinclient-lock"'))
+        no_window = [w for w in workspaces if w['name'] != 'thinclient-lock']
+        self.assertEqual(lockd.cover_sway(outputs, no_window)[1], 'focus output "B"; workspace "thinclient-lock-B"')
+        outputs[1]['current_workspace'] = 'thinclient-lock-B'
+        self.assertEqual(lockd.cover_sway(outputs, workspaces), ([], ''))      # nothing to cover: nothing sent
 
     def test_a_monitor_that_stays_uncovered_is_switched_off_until_the_unlock(self):
         now = self.now

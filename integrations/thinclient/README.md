@@ -1104,7 +1104,8 @@ desparately, they just can restart pc". The guide is `docs/guides/thin-clients.m
   (`thinclient-lock-<monitor>`), the Desk's monitor the lock's workspace, and hides the Personal bar. The cover has a
   thread and a lock of its own (`cover_round`), so the lock's network calls never hold it up: at each of sway's
   output and workspace events and every `COVER_SECONDS` (0.25), every monitor that shows anything else is covered
-  again (`cover_sway`, in the log once); one still uncovered after `UNCOVERED_SECONDS` (5) is switched off in sway
+  again (`cover_sway`, in the log once, after sway's answer; its command ends on the lock's workspace, so the lock
+  window keeps the keyboard); one still uncovered after `UNCOVERED_SECONDS` (5) is switched off in sway
   (`output NAME power off`, again whenever sway reports it lit, as after input) until the unlock. The lock window is full
   screen on its own monitor (never `global`, which would block the lock's workspace commands). `thinclient-profile-ctl`
   refuses `personal-end` while locked (`locked`, 409), and other services cannot show a bar then. The unlock

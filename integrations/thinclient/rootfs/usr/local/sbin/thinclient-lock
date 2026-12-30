@@ -160,6 +160,8 @@ def cover_sway(outputs, workspaces=()):
     for name in left:               # the lock window's own workspace where it is on that monitor, else an empty one
         cover = tclock.WORKSPACE if window_on == name else _cover_name(name, workspaces)
         parts += [f'focus output {_quoted(name)}', f'workspace {_quoted(cover)}']
+    if parts and window_on:         # the keyboard back to the lock window (its workspace), also while a round waits
+        parts.append(f'workspace {_quoted(tclock.WORKSPACE)}')
     return left, '; '.join(parts)
 
 
@@ -448,11 +450,12 @@ class Locker:
             self.logged &= set(left)
             if not command:
                 return
+            taken = self.system.sway(command)
             new = [n for n in left if n not in self.logged]
-            if new:
-                tclock.log('lock: a monitor showed something else; covered again: ' + ', '.join(new))
+            if new:                         # after sway's answer, so the log's time is when it was covered
+                tclock.log('lock: a monitor showed something else; covered again: ' + ', '.join(new) +
+                           ('' if taken else ' (sway did not take all of it)'))
                 self.logged.update(new)
-            self.system.sway(command)
             lit = {o['name'] for o in outputs if isinstance(o, dict) and o.get('name') and
                    o.get('power', o.get('dpms', o['name'] not in self.powered_off)) is not False}
             late = [n for n, since in self.uncovered.items() if now - since >= UNCOVERED_SECONDS and n in lit]
