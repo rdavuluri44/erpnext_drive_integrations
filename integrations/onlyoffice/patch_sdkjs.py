@@ -204,24 +204,25 @@ REDRAW_RELIES_ON = ('a.AscCommonExcel.YW=Bc;', 'Bc.Umc.font.c', 'this.Rb.lX&&!th
 
 # What a filter leaves behind (OFFICE-19). A view hides rows with a mark of its own (64), which counts only while a filter lies over the
 # row. Buttons switched off take the filter away first, so the marks stay, and the next filter there hides the old rows again.
-# - ufMarks: before a filter is put there, marks that no filter of the active view explains are taken away. Each person's own screen only.
-# - a change made in a view that is gone is left out; it filtered Default, for everybody.
+# - ufMarks: before a filter is put anywhere, marks on rows with no filter over them are taken away. They don't count at that moment, so nothing on
+#   a screen changes; a row hidden by hand or in a closed group under a filter keeps its mark.
+# - a filter, or taking one away, in a view that is gone is left out; it filtered Default, for everybody, or stopped.
 # - a table's own button and window go before those of a range filter that lies over the table.
 LEFT_ON = 'wza:function(D,S,wa,Pa,la,ja){var ka=this.Ja,'
 LEFT_FIRST = 'oa||(oa=ta.filter.wza());var jb;'
 LEFT_GONE = 'if(null!==ta.filter){var za=Pa.ZJ,'
+LEFT_CLEAR = 'fj:function(D,S){k.bu();this.Qhb=S.Qhb;switch(D){'      # every recorded change of a filter; B2g, N6e: one taken away; iwb: the view it was made in
 LEFT_KEYS = 'var J=this.model,V=this.model.getSelection().Zg,sa={mka:0,id:null},N=J.gf;'
 LEFT_MOUSE = 'ha.gf&&ha.gf.zb&&ba(ha.gf,null);if(ha.$e&&ha.$e.length&&!da)for('
 LEFT_RELIES_ON = (
     '0!==((L?64:2)&this.flags)', 'Fa=Fa?64:2;this.flags=!0===L?this.flags|Fa:this.flags&~Fa;', 'H.Moa(I)?(x(H),H.d4(!0)):x(null)}',
-    'S={table:Pa,id:wa};break}}return S}', 'd.prototype.IU=function(){var q=null;if(this.wB&&this.wB.length)for(var r=', 'Ua=Pa.D6a(D.AGa),Ga=Ua?Ua.name:null,',
+    'S={table:Pa,id:wa};break}}return S}', 'Fdd:function(D,S,wa,Pa){function la(za){', 'S.iwb?S.iwb:null);this.QKb=!1;break;', 'case AscCH.N6e:this.cdd(S.WF,S.displayName,S.iwb?S.iwb:null)', 'Ua=Pa.D6a(D.AGa),Ga=Ua?Ua.name:null,',
 )
 LEFT_CHANGES = (
-    (LEFT_ON, 'ufMarks:function(){var S=this.Ja,v=S.D6a(S.ZJ),k=[];v&&v.vT&&v.vT.forEach(function(f){var t="0"===f.Vp?S.gf:S.$e.filter(function(x){'
-     'return x.Cp===f.Vp})[0];t&&t.zb&&f.IU()&&k.push(t.zb)});function g(R){!R||!(R.flags&64)||k.some(function(z){return R.index>=z.r1&&R.index<=z.r2})||'
-     'R.zS(!1,!0)}for(var r=0;r<=S.Eo;r++)S.r4a(r,g)},' + LEFT_ON.replace('{var', '{this.ufMarks();var')),
+    (LEFT_ON, 'ufMarks:function(){var U=this,S=this.Ja;function g(R){R&&R.flags&64&&!U.Fdd(R.index)&&R.zS(!1,!0)}for(var r=0;r<=S.Eo;r++)S.r4a(r,g)},' + LEFT_ON.replace('{var', '{this.ufMarks();var')),
     (LEFT_FIRST, 'oa||(this.ufMarks(),oa=ta.filter.wza());var jb;'),
     (LEFT_GONE, 'if(null!==ta.filter&&(!D.AGa||Pa.D6a(D.AGa))){var za=Pa.ZJ,'),
+    (LEFT_CLEAR, LEFT_CLEAR.replace('{k.bu', '{if((AscCH.B2g===D||AscCH.N6e===D)&&S.iwb&&!this.Ja.D6a(S.iwb))return;k.bu')),
     (LEFT_KEYS, LEFT_KEYS + 'var uf=J.Vf&&J.Vf.eid();uf&&uf.table.gf&&uf.table.gf.zb.r1===V.Fa&&(N=null);'),
     (LEFT_MOUSE, LEFT_MOUSE.replace('&&!da)', ')')),
 )

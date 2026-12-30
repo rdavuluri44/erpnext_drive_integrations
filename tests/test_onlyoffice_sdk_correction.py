@@ -410,29 +410,30 @@ class RedrawWhileLoading(unittest.TestCase):
 # Short pieces of the editor, joined so that they run: rows with their marks, two tables, the filter put there, a change from a view.
 LEFT = ('q.prototype={constructor:q,wza:function(D,S,wa,Pa,la,ja){var ka=this.Ja,x=1;return"on"},'
         'Edc:function(D){var Pa=this.Ja,ta={filter:Pa.$e[0]},oa=ta.filter.gf;if(null!==ta.filter){var za=Pa.ZJ,ok=1;'
-        'oa||(oa=ta.filter.wza());var jb;return"done"}return"left out"}};function q(Ja){this.Ja=Ja}'
+        'oa||(oa=ta.filter.wza());var jb;return"done"}return"left out"},fj:function(D,S){k.bu();this.Qhb=S.Qhb;switch(D){case 1:}},'
+        'Fdd:function(D,S,wa,Pa){function la(za){return za}return this.Ja.$e.some(function(t){return t.gf&&D>=t.zb.r1&&D<=t.zb.r2})}};'
+        'var AscCH={B2g:7,N6e:15},k={n:0,bu:function(){k.n++}};function q(Ja){this.Ja=Ja}'
         'function keys(){var J=this.model,V=this.model.getSelection().Zg,sa={mka:0,id:null},N=J.gf;return N?"range":"table"}'
         'function mouse(ha,ba){var da=null;ha.gf&&ha.gf.zb&&ba(ha.gf,null);if(ha.$e&&ha.$e.length&&!da)for(var i=0;i<ha.$e.length;i++)ba(ha.$e[i],i)}'
         '/*' + '\n'.join(patch_sdkjs.LEFT_RELIES_ON) + '*/')
 
 
 class LeftBehind(unittest.TestCase):
-    def test_marks_without_a_filter_go_and_the_others_stay(self):
+    def test_only_marks_that_do_not_count_go(self):
         new, state = patch_sdkjs.filter_leftovers(LEFT)
         self.assertEqual(state, 'patched')
         seen = node(new + '''
-          function sheet(active,filtered){const rows=[...Array(9).keys()].map(i=>({index:i,flags:i?64|2:0,zS(h,own){own&&!h&&(this.flags&=~64)}}));
+          function sheet(){const rows=[...Array(9).keys()].map(i=>({index:i,flags:i?64|2:0,zS(h,own){own&&!h&&(this.flags&=~64)}}));
             const one={Cp:"One",zb:{r1:0,r2:4},gf:null,wza(){return this.gf={zb:this.zb}}},two={Cp:"Two",zb:{r1:5,r2:8},gf:{}};
-            const view={vT:[{Vp:"One",IU:()=>filtered},{Vp:"Two",IU:()=>true}]};
-            return {ZJ:active,gf:null,$e:[one,two],Eo:9,rows,r4a(i,f){f(rows[i]||null)},D6a:n=>n===7?view:null}}
+            return {ZJ:7,gf:null,$e:[one,two],Eo:9,rows,r4a(i,f){f(rows[i]||null)},D6a:n=>n===7?{}:null}}
           const own=s=>s.rows.filter(r=>r.flags&64).map(r=>r.index), other=s=>s.rows.filter(r=>r.flags&2).length, out=[];
-          let s=sheet(7,false);new q(s).wza();out.push(own(s),other(s));              // switched on again: only the second table's marks stay
-          s=sheet(7,true);new q(s).wza();out.push(own(s));                            // this view filters both
-          s=sheet(null,false);new q(s).wza();out.push(own(s));                        // a person in Default
-          s=sheet(7,false);out.push(new q(s).Edc({AGa:7}),own(s));                    // a colleague's filter puts the table's filter back
-          s=sheet(7,false);out.push(new q(s).Edc({AGa:8}),s.$e[0].gf,new q(s).Edc({}));   // a view that is gone; no view at all
+          let s=sheet();new q(s).wza();out.push(own(s),other(s));             // the second table has its filter: rows hidden there, by hand too, stay
+          s=sheet();s.$e[0].gf={};new q(s).wza();out.push(own(s));            // filters over all of them
+          s=sheet();out.push(new q(s).Edc({AGa:7}),own(s));                   // a colleague's filter puts the table's filter back
+          s=sheet();out.push(new q(s).Edc({AGa:8}),s.$e[0].gf,new q(s).Edc({}));   // a view that is gone; no view at all
+          for(const [what,iwb] of [[7,8],[15,8],[7,7],[7,null],[1,8]]){k.n=0;new q(s).fj(what,{iwb,Qhb:1});out.push(k.n)}  // a filter taken away: the same; buttons on: not
           console.log(JSON.stringify(out))''')
-        self.assertEqual(seen, [[5, 6, 7, 8], 8, [1, 2, 3, 4, 5, 6, 7, 8], [], 'done', [5, 6, 7, 8], 'left out', None, 'done'])
+        self.assertEqual(seen, [[5, 6, 7, 8], 8, [1, 2, 3, 4, 5, 6, 7, 8], 'done', [5, 6, 7, 8], 'left out', None, 'done', 0, 0, 1, 1, 1])
 
     def test_the_table_goes_before_a_range_that_lies_over_it(self):
         new = patch_sdkjs.filter_leftovers(LEFT)[0]

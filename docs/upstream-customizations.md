@@ -3847,8 +3847,10 @@ on the pinned image 26 November 2026).
   nothing behind. A range filter laid over a table (its headings and the cells beside them selected), saved and opened again: the same filter once more shows all rows, in
   Default too (30 December 2026).
 - **How:** `patch_sdkjs.py`, `LEFT_CHANGES`, all or none:
-  1. before a filter is put on a table or range, marks that no filter of the active view explains are taken away (`ufMarks`);
-  2. a colleague's filter that names a view which is gone is left out; by the code, it filtered Default for everybody;
+  1. before a filter is put on a table or range, marks on rows with no filter over them are taken away (`ufMarks`). They don't count at that moment, so no screen
+     changes; rows hidden by hand or in a closed group under a filter carry the same mark and keep it;
+  2. a recorded filter, or the clearing of one, that names a view which is gone is left out; by the code, the filter was applied to Default for everybody, and the
+     clearing stopped on a table with a stored sort;
   3. a table's own filter button and window go before those of a range filter that lies over the table: the window read the range's (empty) filter while the
      filter was written to the table's.
 - **Server and browsers must run the same script:** same bytes in the change record; point 2 changes what a record does.

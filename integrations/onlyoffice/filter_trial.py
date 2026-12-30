@@ -76,6 +76,11 @@ def book(kind='table', views=None):
     if kind == 'notes beside':                   # cells to the right of the table: the filter button takes in more than the table
         for i in range(2, 21):
             s.cell(i, 10, 'note %d' % i)
+    if kind == 'notes below':                    # a second list, far below the first rows; a group that can be closed
+        for i in range(102, 111):
+            s.cell(i, 10, 'note %d' % i)
+            s.cell(i, 11, i)
+        s.row_dimensions.group(7, 8)
     s.freeze_panes = 'A3'
     if kind != 'range':
         t = Table(displayName='Data', ref='A2:F%d' % LAST)
@@ -653,6 +658,32 @@ def three_steps(together):
                            and not s['windows'] and not s['errors'] and s['file']['H5'] == 'before' and s['file']['default filter'] == [])
 
 
+def by_hand(browser, name):
+    """In a view, rows of the table are hidden by hand and a group is closed. Filter buttons put on another list change nothing of that,
+    whoever puts them there."""
+    v = Visit(browser, book('notes below', view_xml('', *TEAM)))
+    b = Visit(browser, None, v.ident, who='Second')
+    pick('Team 1')(v)
+    pick('Team 2')(b)
+    v.go('A4')
+    v.js('()=>{Asc.editor.asc_hideRows()}', wait=3)
+    v.go('A7:A8')
+    v.js('()=>{Asc.editor.asc_changeGroupDetails(false)}', wait=5)
+    seen = {'rows': [rows(v), rows(b)]}
+    button(b, 'J102:K102')
+    v.rest(5)
+    seen['a colleague puts buttons on'] = [rows(v), rows(b)]
+    button(v, 'J102')
+    button(v, 'J102:K102')
+    b.rest(5)
+    seen['the person, off and on'] = [rows(v), rows(b)]
+    v.picture(name)
+    seen['windows'], seen['errors'] = v.window() + b.window(), v.errors[:2] + b.errors[:2]
+    b.page.close()
+    v.page.close()
+    return seen
+
+
 def asked_first(browser, name):
     """What an operator asks before the editor is replaced (tools/editor_safety.py open): no while a file is open, for editing or reading."""
     settings = OUT / 'check.json'
@@ -716,6 +747,8 @@ OURS = {
         'buttons off and on, a plain range': simple('range', before=off_and_on('A2:F2')),
         'buttons off and on by a colleague, then a filter': three_steps(False),
         'the same, while the first person filters': three_steps(True),
+        'rows hidden by hand and a closed group stay': (by_hand, lambda s: s['rows'][0] == [1, 3, 4, 7] and s['rows'] == s['a colleague puts buttons on'] == s['the person, off and on']
+                                                        and not s['windows'] and not s['errors']),
     },
 }
 STOPPED = lambda s: (ERROR in s['window'] and s['window'].count(ERROR) == 1 == s['logged'] and not s['typed on the screen']
