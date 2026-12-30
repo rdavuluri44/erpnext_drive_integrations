@@ -15,6 +15,13 @@
 #   btpc.sh abort PORT MATCH         the page cancels its own request (AbortController), then the result
 #   btpc.sh files                    sha256 of the image's Bluetooth and passkey files (read inside the PC)
 #   btpc.sh kiosk                    the kiosk started again (the browser starts with the state as it is now)
+#   btpc.sh paired                   the devices BlueZ has paired (phone sign-in pairs none: it scans, then the internet)
+#   btpc.sh pairable                 the adapter's Pairable and Discoverable as BlueZ reports them (read over D-Bus,
+#                                    with no agent of this script's own), the settings file's set lines, and
+#                                    bluetoothd's journal lines about its settings (an unknown key is said there)
+#   btpc.sh conftry                  BlueZ's settings file with a "Pairable = false" line added under [General], over the
+#                                    image's own for this boot only (a bind mount from memory), BlueZ started again and
+#                                    read as pairable does; then the image's file back and BlueZ started again
 T=/run/tc-test
 B=$T/bt
 P="python3 $T/tcend_pc.py"
@@ -70,7 +77,7 @@ bt_state() {
     [ -e "$r/type" ] || continue
     [ "$(cat "$r/type")" = bluetooth ] && echo "radio switch $(basename "$r") $(cat "$r/name"): soft=$(cat "$r/soft") hard=$(cat "$r/hard")"
   done
-  echo "BlueZ: $(bluetoothctl --timeout 3 show 2>&1 | grep -E 'Controller|Powered|PowerState|Discovering|No default' | tr -s ' \t' ' ' | tr '\n' ';')"
+  echo "BlueZ: $(bluetoothctl --timeout 3 show 2>&1 | grep -E 'Controller|Powered|PowerState|Discovering|Pairable|No default' | tr -s ' \t' ' ' | tr '\n' ';')"
 }
 case "$1" in
 cert)
@@ -172,5 +179,30 @@ files)
 kiosk)
   systemctl restart thinclient-kiosk; sleep 3; echo "kiosk $(systemctl is-active thinclient-kiosk)"
   ;;
-*) sed -n 2,20p "$0" ;;
+paired)
+  echo "paired devices: $(bluetoothctl --timeout 3 devices Paired 2>&1 | tr '\n' ';')"
+  ;;
+pairable)
+  for a in /sys/class/bluetooth/hci*; do
+    [ -e "$a" ] || continue
+    n=$(basename "$a")
+    echo "$n over D-Bus: pairable $(busctl get-property org.bluez /org/bluez/$n org.bluez.Adapter1 Pairable 2>&1);" \
+         "discoverable $(busctl get-property org.bluez /org/bluez/$n org.bluez.Adapter1 Discoverable 2>&1)"
+  done
+  echo "bluetoothctl: $(bluetoothctl --timeout 3 show 2>&1 | grep -E 'Pairable|Discoverable:' | tr -s ' \t' ' ' | tr '\n' ';')"
+  echo "main.conf set lines: $(grep -v -E '^[[:space:]]*(#|$)' /etc/bluetooth/main.conf | tr '\n' ' ')"
+  echo "bluetoothd on its settings: $(journalctl -q -b --no-pager -o cat -u bluetooth | grep -i -E 'unknown (key|group)|main\.conf' | tail -5 | tr '\n' ';')"
+  echo "kiosk $(systemctl is-active thinclient-kiosk)"
+  ;;
+conftry)
+  c=$T/main-pairable.conf
+  sed '/^\[General\]/a Pairable = false' /etc/bluetooth/main.conf > $c
+  mount --bind $c /etc/bluetooth/main.conf && echo "test settings file over the image's: $(grep -c '^Pairable = false' /etc/bluetooth/main.conf) Pairable line"
+  systemctl restart bluetooth; sleep 8
+  bash "$0" pairable
+  umount /etc/bluetooth/main.conf; systemctl restart bluetooth; sleep 8
+  echo "the image's settings file back: $(grep -c '^Pairable' /etc/bluetooth/main.conf) Pairable lines"
+  bash "$0" pairable | head -2
+  ;;
+*) sed -n 2,24p "$0" ;;
 esac

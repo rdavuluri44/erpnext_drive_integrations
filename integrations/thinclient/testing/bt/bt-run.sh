@@ -5,7 +5,8 @@
 # PublicKeyCredential.getClientCapabilities(), then make a passkey and use one; every prompt is photographed and read.
 #
 #   bt-run.sh --config tc.conf --work DIR --stick VERSION_TEST_DIR --tools TESTING_DIR_WITH_TCEND_TRY --btvirt FILE \
-#             --build-lock FILE --vm-lock FILE [--queue REGEX] [--since EPOCH] [--part states|clicks] [--box NAME]
+#             --build-lock FILE --vm-lock FILE [--queue REGEX] [--since EPOCH] [--part states|clicks] [--box NAME] \
+#             [--mem MB] [--mem-wait SECONDS]
 #
 #   States: a  no Bluetooth adapter (the virtual PC has none)
 #           b  a virtual adapter (hci_vhci with BlueZ's btvirt), powered on by BlueZ and the image's radio switch step
@@ -16,6 +17,11 @@
 #   --part clicks (29 December 2026): b with both browsers started after the adapter came up, then c1 and c2 with the
 #           prompt's own buttons pressed: "Turn on" on the making prompt, "Use a phone or tablet" on the using prompt
 #           (a click at the place the states run's pictures show them), each followed by a picture and BlueZ's state.
+#           "Use a phone or tablet" (31 December 2026, review): the click counts only when the prompt shows that choice
+#           and no QR sheet before it (the picture is read first; otherwise the click is not made and the case says
+#           NOT PROOF). With the adapter on (b) the using prompt opens on the QR sheet itself, so b has no click; in c1
+#           and c2 the prompt opens on the list, and after the click the "Turn on Bluetooth?" step is pressed too, so
+#           c1 shows the click leading to the QR sheet with the adapter on.
 #           Before every picture a Shift tap wakes the screen: the thin client switches its monitor off when idle
 #           (thinclient-power), and DevTools steps are no input to it (the states run's b pictures were black).
 #   Two desks sharing one adapter cannot run in one virtual PC (a desk is a third level of virtualisation; two desks need
@@ -25,12 +31,13 @@
 # (--since EPOCH: the time this run first joined the line) is alive, it waits; then it joins the lock queue as any
 # run does: the build lock first (the build machine then gets its memory), then the virtual-PC lock. (29 December 2026:
 # waiting for both locks to be quiet let later runs go first, because a run of turns frees them for 60 s between
-# turns.) It holds both for at most 40 minutes;
+# turns.) The PC starts only with --mem MB available (default 5000) within --mem-wait seconds (default 600) under
+# both locks. It holds both for at most 40 minutes;
 # the PC goes down at the end in every case. One log: WORK/bt-STAMP.log. Written with AI assistance (Claude Code).
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../../.." && pwd)
-CONF= WORK= STICK= TOOLS= BTVIRT= BLOCK= VLOCK= QUEUE= SINCE=$(date +%s) PART=states BOX=tcd-bt-try
+CONF= WORK= STICK= TOOLS= BTVIRT= BLOCK= VLOCK= QUEUE= SINCE=$(date +%s) PART=states BOX=tcd-bt-try MEM=5000 MEMWAIT=600
 # Debian's bluez-test-tools 5.82-1.1 (amd64), usr/bin/btvirt: the image carries BlueZ 5.82-1.1
 BTVIRT_SHA256=1d32b60851c34c2fbca88776ca1fc13fb9d104a95cd08f0a7826cf1d1d73ee9f
 while [ $# -gt 0 ]; do
@@ -38,10 +45,12 @@ while [ $# -gt 0 ]; do
     --config) CONF=$2; shift 2 ;; --work) WORK=$2; shift 2 ;; --stick) STICK=$2; shift 2 ;;
     --tools) TOOLS=$2; shift 2 ;; --btvirt) BTVIRT=$2; shift 2 ;; --build-lock) BLOCK=$2; shift 2 ;;
     --vm-lock) VLOCK=$2; shift 2 ;; --queue) QUEUE=$2; shift 2 ;; --since) SINCE=$2; shift 2 ;; --part) PART=$2; shift 2 ;; --box) BOX=$2; shift 2 ;;
-    *) sed -n 7,9p "$0"; exit 2 ;;
+    --mem) MEM=$2; shift 2 ;; --mem-wait) MEMWAIT=$2; shift 2 ;;
+    *) sed -n 7,10p "$0"; exit 2 ;;
   esac
 done
-for v in CONF WORK STICK TOOLS BTVIRT BLOCK VLOCK; do [ -n "${!v}" ] || { sed -n 7,9p "$0"; exit 2; }; done
+for v in CONF WORK STICK TOOLS BTVIRT BLOCK VLOCK; do [ -n "${!v}" ] || { sed -n 7,10p "$0"; exit 2; }; done
+case "$MEM$MEMWAIT" in *[!0-9]*) sed -n 7,10p "$0"; exit 2 ;; esac
 mkdir -p "$WORK"
 LOG=$WORK/bt-$(date -u +%m%dT%H%M).log
 exec > "$LOG" 2>&1
@@ -69,11 +78,11 @@ exec 8>>"$BLOCK"; flock 8
 exec 9>>"$VLOCK"; flock 9
 # up to 10 minutes: the build machine's host grows its memory in steps once the build lock is held (29 December 2026:
 # 9.3 GB to 14.8 GB in about two minutes; 150 s was too short)
-for i in $(seq 1 120); do
-  avail=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo); [ "$avail" -ge 5000 ] && break; sleep 5
+for i in $(seq 1 $(( MEMWAIT / 5 + 1 ))); do
+  avail=$(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo); [ "$avail" -ge "$MEM" ] && break; sleep 5
 done
-say "memory ${avail} MB; disk: $(df -h --output=pcent "$WORK" / | tr -s ' \n' ' ')"
-[ "$avail" -ge 5000 ] || { say "gave up: no memory under both locks"; exit 1; }
+say "memory ${avail} MB (the PC starts at $MEM MB); disk: $(df -h --output=pcent "$WORK" / | tr -s ' \n' ' ')"
+[ "$avail" -ge "$MEM" ] || { say "gave up: no memory under both locks"; exit 1; }
 T="timeout 900 python3 $HERE/tcbt_try.py --tools $TOOLS --btvirt $BTVIRT --box $BOX --config $CONF --work $WORK"
 S() { $T sh "$*"; }
 D="bash /run/tc-test/bt/btpc.sh"
@@ -120,7 +129,7 @@ web_up() {
   S "$D show $1"
   for i in $(seq 1 30); do S "python3 /run/tc-test/tcb.py targets 9222" | grep -q "tcsite" && break; sleep 5; done
 }
-ask() {   # STATE WINDOW PORT MATCH WHAT(make|use) [enter | click X Y NAME]
+ask() {   # STATE WINDOW PORT MATCH WHAT(make|use) [enter | click X Y NAME | phone X Y TURNON_X TURNON_Y]
   local label="$1-$2-$5"
   say "CASE $1 [$2, $5]"
   S "$D $5 $3 $4"; sleep 7
@@ -140,6 +149,35 @@ ask() {   # STATE WINDOW PORT MATCH WHAT(make|use) [enter | click X Y NAME]
     $T keys tap:shift; sleep 1
     $T ocr "$label-click" | tee "$WORK/ocr-$label-click.txt" | grep -v -E '^\s*$' | head -20
     S "$D bt"; S "$D result $3 $4"
+  fi
+  if [ "${6:-}" = phone ]; then
+    # the click is proof only when the prompt shows "Use a phone or tablet" and no QR sheet yet
+    if grep -q 'Scan this QR' "$WORK/ocr-$label.txt"; then
+      say "CASE $1 [$2, $5]: NOT PROOF: the QR sheet already shows before the click; the click is not made"
+    elif ! grep -q 'Use a phone or tablet' "$WORK/ocr-$label.txt"; then
+      say "CASE $1 [$2, $5]: NOT PROOF: no \"Use a phone or tablet\" on the prompt; the click is not made"
+    else
+      say "CASE $1 [$2, $5]: the prompt shows \"Use a phone or tablet\" and no QR sheet; it is pressed (a click at $7,$8)"
+      $T keys tap:shift; sleep 1
+      $T click "$7" "$8"; sleep 8
+      $T keys tap:shift; sleep 1
+      $T ocr "$label-click" | tee "$WORK/ocr-$label-click.txt" | grep -v -E '^\s*$' | head -20
+      S "$D bt"; S "$D result $3 $4"
+      last=$WORK/ocr-$label-click.txt
+      if grep -q 'Turn on Bluetooth' "$last"; then
+        say "CASE $1 [$2, $5]: \"Turn on Bluetooth?\" after the click; \"Turn on\" pressed (a click at $9,${10})"
+        $T click "$9" "${10}"; sleep 8
+        $T keys tap:shift; sleep 1
+        $T ocr "$label-turnon" | tee "$WORK/ocr-$label-turnon.txt" | grep -v -E '^\s*$' | head -20
+        S "$D result $3 $4"
+        last=$WORK/ocr-$label-turnon.txt
+      fi
+      grep -q 'Scan this QR' "$last" && qr=yes || qr=no
+      S "$D bt" | tee "$WORK/bt-$label.txt"
+      grep -q 'Powered: yes' "$WORK/bt-$label.txt" && on=yes || on=no
+      S "$D paired"
+      say "PHONE $1 [$2]: list without the QR sheet -> \"Use a phone or tablet\" -> QR sheet: $qr; adapter powered: $on"
+    fi
   fi
   S "$D abort $3 $4"; sleep 2
   $T keys tap:shift; sleep 1
@@ -167,10 +205,12 @@ if [ "$PART" = clicks ]; then
   S "$D kiosk"; desk_up b-fresh
   S "$D caps 9223 desk.tcdesk.example"
   ask b desk 9223 desk.tcdesk.example make
-  ask b desk 9223 desk.tcdesk.example use click 556 218 "Use a phone or tablet"
+  # with the adapter on, the using prompt opens on the QR sheet itself: no "Use a phone or tablet" click to prove here
+  ask b desk 9223 desk.tcdesk.example use
+  S "$D paired"
   web_up site-a; S "$D caps 9222 www.tcsitea.example"
   ask b web 9222 www.tcsitea.example make
-  ask b web 9222 www.tcsitea.example use click 556 306 "Use a phone or tablet"
+  ask b web 9222 www.tcsitea.example use
   S "$D hide"; sleep 2
   for st in c1 c2; do
     if [ $st = c1 ]; then say "STATE c1: powered off by BlueZ"; off=poweroff; else say "STATE c2: radio switch blocked"; off=block; S "$D poweron"; fi
@@ -178,15 +218,21 @@ if [ "$PART" = clicks ]; then
     S "$D caps 9223 desk.tcdesk.example"
     ask $st desk 9223 desk.tcdesk.example make click 802 280 "Turn on"
     S "$D $off"
-    ask $st desk 9223 desk.tcdesk.example use click 556 218 "Use a phone or tablet"
+    ask $st desk 9223 desk.tcdesk.example use phone 556 218 802 280
     S "$D $off"
     web_up site-a; S "$D caps 9222 www.tcsitea.example"
     ask $st web 9222 www.tcsitea.example make click 802 368 "Turn on"
     S "$D $off"
-    ask $st web 9222 www.tcsitea.example use click 556 306 "Use a phone or tablet"
+    ask $st web 9222 www.tcsitea.example use phone 556 306 802 368
     S "$D hide"; sleep 2
     [ $st = c2 ] && S "$D unblock"
   done
+  say "PAIRABLE: the adapter as the image leaves it, with the kiosk's browser running, then with it stopped"
+  S "$D pairable"
+  say "PAIRABLE: a \"Pairable = false\" line in BlueZ's settings file (test only, this boot), the kiosk's browser running"
+  S "$D conftry"
+  say "PAIRABLE: the kiosk stopped (its browser gone)"
+  S "systemctl stop thinclient-kiosk; sleep 3"; S "$D pairable"
   say "done"
   exit 0
 fi
