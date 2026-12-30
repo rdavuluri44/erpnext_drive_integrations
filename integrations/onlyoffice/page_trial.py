@@ -475,7 +475,7 @@ CASES = {
     'the first filter of a visit': (first_filter, lambda s: quiet(s) and s['views'] == ['Private - Tester *'] and s['rows'] == [4, 6, 10, 12] and not s['bar'] and not s['windows']),
     'a filter in a colleague\'s view': (colleagues_view, lambda s: quiet(s) and s['in theirs'] == [4, 6, 10, 12] == s['theirs'] and s['rows'] == [2, 6, 10, 14] and not s['bar'] and not s['windows']
                                         and s['file']['Sheet1'] == {'Private - Second': ['khaki', 'khan'], 'Private - Tester': ['n0']}),
-    'a table renamed while two people filter it': (renamed, right_renamed),
+    'renamed by one of two people who filter it': (renamed, right_renamed),
     'two people with the same name': (same_name, lambda s: quiet(s) and not s['bar'] and not s['windows'] and s['the second starts with'] == [1, 2, 3, 4] and s['first'] == [4, 6, 10, 12]
                                        and s['second'] == [2, 6, 10, 14] and len(s['views']) == 2 and s['views'][0] == t.OWN and re.fullmatch(re.escape(t.OWN) + r' \([0-9a-z]{4}\) \*', s['views'][1])),
     'sheets put in, moved, copied, deleted': (sheets, lambda s: quiet(s) and not s['bar'] and not s['windows'] and s['file'] == {'Main': {}, 'Copy of Main': {}, 'Sheet1': {'Private - Tester': ['khaki', 'khan']}}),

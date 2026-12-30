@@ -731,13 +731,13 @@ def view_known(failure, spec):
     """ONLYOFFICE's own, for two people in one view: a row just put in is seen only by who put it in."""
     if failure.kind != SAME_VIEW or not spec['steps']:
         return False
-    flat = [one for step in spec['steps'] for one in (step[1:] if step[0] == 'both' else [step])]
+    steps = [step[1:] if step[0] == 'both' else [step] for step in spec['steps'] if step[0] == 'both' or step[1] != 'resize']      # a window's size changes no rows
     lists = [set(json.loads(x)) for x in re.findall(r'\[[\d, ]*\]', failure.more)[-2:]]
-    last = flat[-1]
-    if len(lists) == 2 and last[1] == 'insrow':
-        rows = [int(n) for n in re.findall(r'\d+', last[3])]
-        if lists[0] ^ lists[1] <= set(range(rows[0], rows[-1] + 1)):
-            return True
+    for one in steps[-1] if steps and len(lists) == 2 else []:
+        if one[1] == 'insrow':
+            rows = [int(n) for n in re.findall(r'\d+', one[3])]
+            if lists[0] ^ lists[1] <= set(range(rows[0], rows[-1] + 1)):
+                return True
     return False
 
 
