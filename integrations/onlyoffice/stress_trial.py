@@ -893,6 +893,9 @@ FIXED = {
     'a sheet copied with filters on, and deleted': (['whole', 'none', 'none'], [
         ['A', 'filter', *NAME, [0]], ['A', 'copysheet', 'Work', 'Copy1'], ['A', 'filter', 'Copy1', 'Name a', [1]], ['B', 'delsheet', 'Work'], ['B', 'filter', 'Copy1', 'Name a', [0]]]),
 }
+# ONLYOFFICE's own, the same on their untouched editor (10.0.0 build 169, 30 December 2026). When an update changes it, the case fails and says so.
+UNDO_TWO = 'a sort taken back with the undo button, two people'
+UNDO_KIND = 'undo did not take the step back'
 SHAKEN = [{'views': ['whole', 'whole', 'whole'], 'steps': [], 'shake': True}] * 4
 
 
@@ -903,7 +906,11 @@ def fixed(browser):
         missed = room and [s[1] for s in spec['steps'] if s[0] != 'both' and s[1] not in ('undo', 'redo') and not room.done[s[1]]]
         if not failure and missed:                                         # a script that does nothing proves nothing
             failure = Failure('steps that found nothing to do', str(missed))
-        known = failure and headings_known(failure, spec)
+        known = failure and (headings_known(failure, spec) or name == UNDO_TWO and failure.kind == UNDO_KIND)
+        if name == UNDO_TWO and not failure:
+            failure = Failure('a known fault is gone', 'ONLYOFFICE now takes the sort back with two people in the file: take this case off the known list')
+        elif 'spelled' in spec['views'] and not failure:
+            print('      note: the known fault of the headings did not show', flush=True)
         print(('ok    ' if not failure else 'KNOWN ' if known else 'WRONG ') + name + ('' if not failure else f'\n      step {made} of {len(spec["steps"])}: {failure.kind}\n      ' + failure.more.replace('\\n', '\n      ')[:1500]), flush=True)
         if room and room.refused:
             print('      the editor said', dict(room.refused))
