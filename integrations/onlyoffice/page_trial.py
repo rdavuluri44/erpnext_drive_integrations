@@ -198,11 +198,76 @@ LINKS = """()=>{const a=Asc.editor,out=[],is=x=>x&&typeof x==='object'&&!Array.i
   for(const x of own)for(const k of Object.keys(a[x])){const v=a[x][k];if(is(v)&&v!==a)for(const y of own)if(y!==x&&a[y]===v)out.push(x+'.'+k+'='+y)}return out}"""
 
 
+class Line:
+    """The editor's connection to its server: what is said on it, and cut off when wanted."""
+    def __init__(self, browser):
+        self.browser, self.contexts, self.cut, self.said, self.open = browser, browser.contexts, False, [], []
+
+    def new_page(self, **k):
+        page = Watched(self.browser, service_workers='block').new_page(**k)
+        page.route_web_socket(re.compile('.*'), self.connect)
+        page.on('request', lambda r: 'Editor.bin' in r.url and self.said.append('download'))
+        return page
+
+    def connect(self, ws):
+        if self.cut:
+            return ws.close()
+        server = ws.connect_to_server()
+
+        def back(text):
+            for kind in ('documentOpen', 'waitAuth', 'updateversion', 'refreshFile', 'reopen'):
+                if isinstance(text, str) and kind in text:
+                    self.said.append(kind)
+            ws.send(text)
+        ws.on_message(server.send)
+        server.on_message(back)
+        self.open.append((ws, server))
+
+    def off(self):
+        self.cut = True
+        for ws, server in self.open:
+            server.close()
+            ws.close()
+        self.open.clear()
+
+
+def line_lost(browser, name):
+    """The real thing: the connection goes, the server saves the file, somebody else changes it, and the connection comes back."""
+    line = Line(browser.browser)
+    v = t.Visit(line, t.book())
+    v.write('H5', 'before')
+    v.rest(8)
+    links = v.js(LINKS)
+    first, line.said = line.said, []
+    line.off()
+    v.rest(45)
+    b = t.Visit(browser, None, v.ident, who='Second')
+    b.write('H6', 'after')
+    b.saved()
+    line.cut = False
+    v.rest(75)
+    v.picture(name)
+    said = {'said at first': first, 'said': line.said, 'opened': v.js('()=>SEEN.opened'), 'windows': v.window()}
+    after = v.js(LINKS)
+    said['links lost'] = [k for k in links if k not in after]
+    v.js('()=>{Asc.editor.asc_showWorksheet(1)}', wait=2)
+    said['cells'] = [v.js('(c)=>{Asc.editor.asc_findCell(c);return Asc.editor.asc_getCellInfo().asc_getText()}', c) for c in ('H5', 'H6')]
+    try:
+        v.filter(wait=24)
+    except Exception as e:
+        said['filter'] = str(e)[:200]
+    said.update(views=v.views(), errors=v.errors, line=v.js('()=>SEEN.bar.filter(Boolean)'), filtered=v.js('()=>(document.getElementById("statusbar").innerText.match(/\\d+ of \\d+/)||[""])[0]'))
+    v.picture(name + '-filtered')
+    v.page.close()
+    return said
+
+
 def opened_again(browser, name):
     """The file is opened again in the same tab (as after a lost connection), and the window grows while the file is still on its way: rows are
     drawn that were never measured, without styles. The download is held for two seconds, as on a slow line."""
     # their service worker answers for the file from its own store, past the hold below
-    v = t.Visit(Watched(browser.browser, service_workers='block'), t.book())
+    line = Line(browser.browser)
+    v = t.Visit(line, t.book())
     v.write('H5', 'before')
     v.rest(6)
     held = []
@@ -218,7 +283,7 @@ def opened_again(browser, name):
     links = v.js(LINKS)
     v.js('()=>{Asc.editor.asc_refreshFile(SEEN.info)}', wait=16)
     text = lambda cell: v.js('(c)=>{Asc.editor.asc_findCell(c);return Asc.editor.asc_getCellInfo().asc_getText()}', cell)
-    said = {'held': len(held), 'grew': v.js('()=>GREW')}
+    said = {'said': line.said, 'held': len(held), 'grew': v.js('()=>GREW')}
     after = v.js(LINKS)
     said['links lost'], said['links new'] = [k for k in links if k not in after], [k for k in after if k not in links]
     v.js('()=>{Asc.editor.asc_showWorksheet(1)}', wait=2)
@@ -334,6 +399,8 @@ CASES = {
     'sheets put in, moved, copied, deleted': (sheets, lambda s: quiet(s) and not s['bar'] and not s['windows'] and s['file'] == {'Main': {}, 'Copy of Main': {}, 'Sheet1': {'Private - Tester': ['khaki', 'khan']}}),
     **{'the file opened again in the tab' + n: (opened_again, lambda s: not s['errors'] and not s['windows'] and s['opened'] == 2 and s['cell'] == 'before' and not s['tip']
                                          and s['held'] and s['grew'] > 20 and s.get('filtered') == '616 of 1848' and s['views'] == ['Private - Tester *'] and -20 < s['sheet'] <= 0 and not s['thrown']) for n in ('', ', 2nd', ', 3rd')},
+    'the connection lost, a newer file in the tab': (line_lost, lambda s: s['opened'] == 2 and not s['links lost'] and s['cells'] == ['before', 'after'] and s['filtered'] == '616 of 1848'
+                                                     and s['views'] == ['Private - Tester *'] and not s['errors']),
     '25 views on the sheet': (many_views, lambda s: quiet(s) and s['stored'] == 25 - STARTS_CLEAN and s['rows'] == [4, 6, 10, 12] and s['theirs'] == [1, 2, 3, 4] and s['active'] == [t.OWN + ' *']
                               and s['views'] == s['stored'] + 1 and s['filter for everybody'] == [] and s['own in the file'] == ['khaki', 'khan']
                               and set(STORED[:24]) <= set(s['opened again']) and any(n.startswith('Private - ') for n in s['opened again']) != STARTS_CLEAN),
@@ -359,6 +426,8 @@ def main():
             if ready:
                 break
         for number, (name, (run, right)) in enumerate(CASES.items(), 1):
+            if sys.argv[1:] and sys.argv[1] not in name:      # only these
+                continue
             for attempt in (1, 2, 3, 4):         # a page now and then fails to load on a slow runner, or comes without the watch; a wrong answer is not asked twice
                 try:
                     said = run(Watched(browser), f'page-{number}')
