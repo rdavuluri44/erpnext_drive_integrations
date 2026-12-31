@@ -22,14 +22,15 @@ jobs:
       matrix: ${{ steps.parts.outputs.matrix }}
       whole: ${{ steps.parts.outputs.whole }}
     steps:
-      # The whole round, or, for a push whose commit message says so, some parts: [only rules shift] or, not on the untouched image, [only ours rules shift]
+      # The whole round, or, for a push whose commit message says so, some parts: [only rules shift] or, not on the untouched image, [only ours rules shift].
+      # [image hidden asked]: the whole round with ours, and on the untouched image only these parts, because it has answered the others before.
       - id: parts
         env:
           SAID: ${{ github.event.head_commit.message }}
         run: |
           python3 - >> "$GITHUB_OUTPUT" <<'END'
           import json, os, re
-          both = 'clean view made excel several heading rename rules shift speed one+two follow-more stay rows blocks left+again+large follow-speed cases notes undo-speed locks asked sources lock-count copies copies-undo renamed renamed-old moved headings headings-text'
+          both = 'clean view made excel several heading rename rules shift speed one two follow-more stay rows blocks left again large follow-speed cases notes undo-speed locks asked sources hidden lock-count copies copies-undo renamed renamed-old moved headings headings-text'
           ours = 'page stress random1 random2 seed71 seed72 lists near attached tables undo-more undo1 undo2 undo3 undo4 lock-fault versions start'      # the seeds and lists once found a fault
           pairs = [(way, part) for part in both.split() for way in ('ours', 'image')] + [('ours', part) for part in ours.split()] + [('image', 'fault')]
           only = re.search(r'\[only ([a-z0-9+ -]+)\]', os.environ['SAID'])
@@ -41,6 +42,10 @@ jobs:
               else:
                   pairs = [p for p in pairs if {p[1], *p[1].split('+')} & set(wanted)]
               assert pairs, 'no such part'
+          asked = re.search(r'\[image ([a-z0-9 -]+)\]', os.environ['SAID'])
+          if asked and not only:
+              assert set(asked[1].split()) <= {part for way, part in pairs if way == 'image'}, 'no such part'
+              pairs = [(way, part) for way, part in pairs if way == 'ours' or part in asked[1].split()]
           print('matrix=' + json.dumps({'include': [{'way': w, 'part': p} for w, p in pairs]}))
           print('whole=' + ('' if only else 'yes'))
           END
@@ -93,6 +98,7 @@ jobs:
           node $D/cutback.js "$RUNNER_TEMP/sdkjs"
           node $D/blocks.js "$RUNNER_TEMP/sdkjs" 40 "$GITHUB_RUN_NUMBER"
           node $D/between.js "$RUNNER_TEMP/sdkjs"
+          node $D/several.js "$RUNNER_TEMP/sdkjs" 60 "$GITHUB_RUN_NUMBER"
           node $D/lists.js "$RUNNER_TEMP/sdkjs" 40 "$GITHUB_RUN_NUMBER"
 
   # The swap in the real image, without a browser: stopped at any moment, started again, and an image that is not ours to change.

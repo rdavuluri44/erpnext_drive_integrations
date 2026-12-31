@@ -30,7 +30,7 @@ Account: `rdavuluri44`.
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4057](https://github.com/ONLYOFFICE/DocumentServer/issues/4057) | A rule of conditional formatting keeps the old cell in its formula when cells move, also in the saved file (OFFICE-28, not repaired by us yet) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0 |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4061](https://github.com/ONLYOFFICE/DocumentServer/issues/4061) | Copying a formula past its fixed row or column puts the $ on the wrong end of an area (OFFICE-34, comes with patch 45; not repaired by us yet) | P61 | waiting | 2026-12-31: posted; the same on 10.0.0.1, 10.0.5.68 and 10.1.0.7; Excel 2021 gives the right formulas |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4063](https://github.com/ONLYOFFICE/DocumentServer/issues/4063) | A formula typed while another user deletes a row keeps its old references for that user, and sometimes in the saved file (no correction of ours) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0 build 169 |
-| 2026-12-31 | [ONLYOFFICE/DocumentServer#4068](https://github.com/ONLYOFFICE/DocumentServer/issues/4068) | Deleting the visible rows of a filtered range removes comments and drop-down lists from the hidden rows that stay, and moves a chart below too far up (our correction, patch 18, is not in the build yet) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0 build 169 only |
+| 2026-12-31 | [ONLYOFFICE/DocumentServer#4068](https://github.com/ONLYOFFICE/DocumentServer/issues/4068) | Deleting the visible rows of a filtered range removes comments and drop-down lists from the hidden rows that stay, and moves a chart below too far up | P61 | waiting | 2026-12-31: posted; seen on 10.0.0 build 169 only |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4064](https://github.com/ONLYOFFICE/DocumentServer/issues/4064) | A table heading or total label typed while another user's new row or column comes in before the table leaves wrong column names or a missing label in the saved file (our correction OFFICE-36) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0 only, 10.0.5.68 and 10.1.0.7 not tried |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4054](https://github.com/ONLYOFFICE/DocumentServer/issues/4054) | A row inserted in a filtered sheet view stays hidden for the other user in the same view when the row above it is hidden (our correction OFFICE-22) | P61 | waiting | 2026-12-31: posted; no existing report found (searched insert row filter, insert row sheet view, sheet view co-editing, row hidden co-editing) |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4056](https://github.com/ONLYOFFICE/DocumentServer/issues/4056) | After deleting rows under a filter, another user's next edit appears in the wrong row, on 10.1.0.7 also in the saved file (our correction OFFICE-26) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0, 10.0.5.68 and 10.1.0.7 |
@@ -188,7 +188,9 @@ Register: OFFICE-28.
 
 - 2026-12-31: posted; seen on 10.0.0 build 169
 
-### ONLYOFFICE/DocumentServer#4068: Deleting the visible rows of a filtered range removes comments and drop-down lists from the hidden rows that stay, and moves a chart below too far up (our correction, patch 18, is not in the build yet)
+### ONLYOFFICE/DocumentServer#4068: Deleting the visible rows of a filtered range removes comments and drop-down lists from the hidden rows that stay, and moves a chart below too far up
+
+Register: OFFICE-38.
 
 - 2026-12-31: posted; seen on 10.0.0 build 169 only
 

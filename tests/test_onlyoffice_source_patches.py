@@ -12,6 +12,7 @@ FOLLOW, STAY, NOTED = ((ROOT / 'integrations/onlyoffice/source' / name).read_tex
 # error. So each bracket that is not a plain place in a list is named here, for its patch, with its reason; the object must keep its names, or be a map that our own code fills by the same key.
 BRACKETS = {
     '10-filter-follows.patch': {'maps by row number': ['newRows[row]', 'newRows[newRow]', 'row in newRows', 'res[row]', 'oSortedIndexes[row]', 'inClosedGroups[row]']},
+    '18-hidden-rows-keep-theirs.patch': {'a list, by a counted place': ['goneRows[i]']},
     '20-filters-kept.patch': {'a map by the value of a cell, as their own next line': ['Values[isText ? reader.GetString2() : reader.GetLong()]'],
                               'names that ONLYOFFICE keeps (its own exports)': ["window['AscCommonExcel']"], 'a list, by the place just looked up': ['namedSheetViews[index]']},
     '30-headings-stay.patch': {'text read from a file (JSON)': ['oParsed["headerRowCount"]']},
@@ -24,6 +25,7 @@ BRACKETS = {
                                               "removed[change.nSheetId + '|' + change.oData.nRow + '|' + change.oData.nCol]", "removed[item.SheetId + '|' + data.nRow + '|' + data.nCol]", 'places[key]', '[key]'],
         'maps of what listens to a sheet, by ids and places': ['sheetListeners[sheet]', 'Object.values(graph.areaMap)', 'Object.values(elem.listeners)'],
         'maps by the id of a validation': ['own[change.oData.id]', 'own[this.Changes[i].oData.id]'],
+        'a map by the id of a sheet, for the last check': ['copies[id]', 'id in copies'],
         'a map by the name of a lock': ['objects[sheet + "|" + id]'],
         'characters in a regular expression, not an access': ['$[0-9]', '$[A-Z]'],
         'lists, by a counted place': ['step[index]', 'Steps[steps]', 'Steps[mid]', 'Segments[lo]', 'ownChanges[index]', 'ownChanges[start]', 'reverseChanges[reverseIndex]', 'aResSerializable[firstChange]',
@@ -83,6 +85,13 @@ class SourcePatches(unittest.TestCase):
             self.assertEqual([], renamed('+' + line), line)
         self.assertEqual([], renamed('+heights[key]', '50-own-rules.patch'))
         self.assertEqual(['heights[key]'], renamed('+heights[key]', '10-filter-follows.patch'))      # allowed there, not here
+
+    def test_the_undo_goes_only_with_the_copy_that_keeps_to_itself(self):
+        # without 38, what the undo works out on a copy moves the notes on the page too (OFFICE-24)
+        names = {path.name for path in (ROOT / 'integrations/onlyoffice/source').glob('*.patch')}
+        self.assertLessEqual({'38-copy-keeps-to-itself.patch', '40-undo-own-step.patch'}, names)
+        text = (ROOT / 'integrations/onlyoffice/source/38-copy-keeps-to-itself.patch').read_text(encoding='utf-8')
+        self.assertEqual(text.count('+\t\t\tworksheetView = wb === this.wb ? wb.oApi.wb.getWorksheetById(nSheetId) : null;'), 9)
 
     def test_every_changed_file_says_so_with_the_date(self):
         # AGPL v3, section 5a

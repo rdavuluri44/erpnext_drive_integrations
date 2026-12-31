@@ -955,11 +955,13 @@
       "url": "https://github.com/ONLYOFFICE/DocumentServer/issues/4068",
       "kind": "bug report",
       "posted": "2026-12-31",
-      "summary": "Deleting the visible rows of a filtered range removes comments and drop-down lists from the hidden rows that stay, and moves a chart below too far up (our correction, patch 18, is not in the build yet)",
+      "summary": "Deleting the visible rows of a filtered range removes comments and drop-down lists from the hidden rows that stay, and moves a chart below too far up",
       "p_items": [
         "P61"
       ],
-      "register": [],
+      "register": [
+        "OFFICE-38"
+      ],
       "status": "waiting",
       "watch": true,
       "last_seen": "2026-12-31T18:19:07Z",

@@ -395,12 +395,15 @@ def drawing(puts, does=None):
                 b.p.keyboard.press('Control+a')
                 b.p.wait_for_timeout(500)
             for key in does:
-                b.p.keyboard.press(key)
+                if key in ('copy', 'paste'):
+                    b.clip(None, key)
+                else:
+                    b.p.keyboard.press(key)
                 b.p.wait_for_timeout(500)
             b.p.wait_for_timeout(5500)
             after = look()
             ask('the step reached both', after[0], after[1])
-            if 'Control+v' in does:
+            if 'paste' in does:
                 ask('they are there twice', len(after[1]), 2 * len(puts))
             else:
                 ask('it has changed every one', set(after[1]) & set(before[1]), set())
@@ -410,9 +413,17 @@ def drawing(puts, does=None):
         b.go('A1')
         b.undo()
         b.p.wait_for_timeout(6000)
-        ask('taken back', (b.js(PLACES), b.told()), (before[1], []))
+        now, said = b.js(PLACES), b.told()
+        if said and does and 'paste' in does and len(set(puts)) > 1:
+            # a chart and a picture in one paste: a part does not say which of them it belongs to, so it is refused as a whole
+            tell('refused %s %s' % (said, b.said[-1:]))
+            ask('with the text', said, [U.PLAIN])
+            before = after
+        else:
+            ask('no notice', said, [])
+        ask('refused as a whole' if said else 'taken back', now, before[1])
         a.through()
-        ask('as before, the word is there', [(p.js(PLACES), p.read()[0][2][4]) for p in (a, b)], [(before[1], 'word')] * 2)
+        ask('the word is there, and nothing else has changed', [(p.js(PLACES), p.read()[0][2][4]) for p in (a, b)], [(before[1], 'word')] * 2)
         people.close(ask)
     return steps
 
@@ -444,6 +455,16 @@ def across(where, refused):
 DAILY = """()=>{const s=Asc.editor.getJsApi().GetSheets()[0],o=[];for(let r=1;r<=34;r++){let f='',m=s.GetRange('A'+r).MergeArea.GetAddress(false,false);
     try{f=s.GetRange('D'+r).GetValidation().GetFormula1()}catch(e){}
     o.push([s.GetRange('A'+r).GetEntireRow().GetHidden()?'hidden':'',m.includes(':')?m:'',f||'',String(s.GetRange('E'+r).GetFormula())].join(' ').trim())}return o}"""
+
+
+def rules_in_file(data):
+    """The coloured rules of the first sheet: cells, kind and formulas. The editor writes them in Excel's newer form (x14) too, which openpyxl leaves out."""
+    page = zipfile.ZipFile(io.BytesIO(data)).read('xl/worksheets/sheet1.xml').decode()
+    res = []
+    for block in re.findall(r'<(?:x14:)?conditionalFormatting\b.*?</(?:x14:)?conditionalFormatting>', page, re.S):
+        where = (re.findall(r'<xm:sqref>(.*?)</xm:sqref>', block) or re.findall(r'\bsqref="(.*?)"', block))[0]
+        res += [(where, kind, re.findall(r'<(?:formula|xm:f)>(.*?)</', rule, re.S)) for kind, rule in re.findall(r'<(?:x14:)?cfRule\b[^>]*?\btype="(\w+)"[^>]*>(.*?)</(?:x14:)?cfRule>', block, re.S)]
+    return sorted(res)
 
 
 def visible_rows(alone):
@@ -479,7 +500,7 @@ def visible_rows(alone):
             s = openpyxl.load_workbook(io.BytesIO(data)).worksheets[0]
             return {'cells': [[str(s.cell(r, c).value if s.cell(r, c).value is not None else '') for c in range(1, 6)] for r in range(1, 31)],
                     'hidden': [r for r in range(1, 35) if s.row_dimensions[r].hidden], 'merged': sorted(str(x) for x in s.merged_cells.ranges), 'lists': sorted(lists_in_file(data)),
-                    'rules': sorted((str(where.sqref), rule.type, str(rule.formula)) for where, rules in s.conditional_formatting._cf_rules.items() for rule in rules)}
+                    'rules': rules_in_file(data)}
         started = in_the(out.getvalue())
         a, b = None if alone else people(), people('B')
         pages = [b] if alone else [a, b]
@@ -884,7 +905,7 @@ def the_asked():
     yield 'a picture deleted', drawing([PICTURE], ['Delete'])
     yield 'two charts moved in one step', drawing([CHART, CHART], ['ArrowRight'])
     yield 'two charts deleted in one step', drawing([CHART, CHART], ['Delete'])
-    yield 'a chart and a picture pasted at once', drawing([CHART, PICTURE], ['Control+c', 'Control+v'])
+    yield 'a chart and a picture pasted at once', drawing([CHART, PICTURE], ['copy', 'paste'])
     yield 'a cell put in across a sum, above its end', across('A4', False)
     yield 'a cell put in across a sum, at its end', across('A9', True)
     yield 'the visible rows of a filtered table deleted and taken back, one person', visible_rows(True)

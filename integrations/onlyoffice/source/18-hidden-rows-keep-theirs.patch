@@ -1,0 +1,58 @@
+diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
+index 1126e7d..6f4f205 100644
+--- a/cell/view/WorksheetView.js
++++ b/cell/view/WorksheetView.js
+@@ -18399,7 +18399,7 @@ function isAllowPasteLink(pastedWb) {
+ 		var isUpdateCols = false, isUpdateRows = false;
+ 		var isCheckChangeAutoFilter;
+ 		var functionModelAction = null;
+-		var lockRange, arrChangedRanges = [];
++		var lockRange, arrChangedRanges = [], goneRanges = [];
+ 		var isError;
+ 		let isUpdateDefaultWidth = false;
+ 
+@@ -18435,8 +18435,10 @@ function isAllowPasteLink(pastedWb) {
+ 					t.objectRender.updateSizeDrawingObjects(updateDrawingObjectsInfo);
+ 				}
+ 				if (null !== updateDrawingObjectsInfo2) {
+-					t.objectRender.updateDrawingObject(updateDrawingObjectsInfo2.bInsert,
+-						updateDrawingObjectsInfo2.operType, updateDrawingObjectsInfo2.updateRange);
++					// Changed by Unformat, 2026-12-31: deleted rows block by block, see goneRanges
++					(updateDrawingObjectsInfo2.goneRanges || [updateDrawingObjectsInfo2.updateRange]).forEach(function (range) {
++						t.objectRender.updateDrawingObject(updateDrawingObjectsInfo2.bInsert, updateDrawingObjectsInfo2.operType, range);
++					});
+ 				}
+ 				t.model.onUpdateRanges(arrChangedRanges);
+ 
+@@ -19193,19 +19195,26 @@ function isAllowPasteLink(pastedWb) {
+ 
+ 							doMultiRanges( function (start, end, updateRange) {
+ 								checkRange = t.model.autoFilters.checkDeleteAllRowsFormatTable(updateRange, true);
+-								t.cellCommentator.updateCommentsDependencies(false, val, checkRange);
+-								t.shiftCellWatches(false, val, arn);
+-								t.model.shiftDataValidation(false, val, checkRange, true);
++								// Changed by Unformat, 2026-12-31: rows that a filter hides stay. What moves with the rows goes with each block that is really
++								// deleted, from the last one up; it went by the whole choice, and the hidden rows lost their comments and lists
+ 								t.model.autoFilters.isEmptyAutoFilters(updateRange, c_oAscDeleteOptions.DeleteRows);
+ 
+ 								var bExcludeHiddenRows = t.model.autoFilters.bIsExcludeHiddenRows(checkRange, t.model.selectionRange.activeCell);
+-								t.model.removeRows(checkRange.r1, checkRange.r2, bExcludeHiddenRows);
++								var goneRows = bExcludeHiddenRows ? t.model._getNoHiddenRowsArr(checkRange.r1, checkRange.r2) : [{start: checkRange.r1, stop: checkRange.r2}];
++								for (var i = goneRows.length - 1; i >= 0; i--) {
++									var goneRange = new asc_Range(checkRange.c1, goneRows[i].start, checkRange.c2, goneRows[i].stop);
++									t.cellCommentator.updateCommentsDependencies(false, val, goneRange);
++									t.shiftCellWatches(false, val, goneRange);
++									t.model.shiftDataValidation(false, val, goneRange, true);
++									t.model.removeRows(goneRange.r1, goneRange.r2);
++									goneRanges.push(goneRange);
++								}
+ 
+ 								t._updateSlicers(updateRange);
+ 								if (updateDrawingObjectsInfo2 && updateDrawingObjectsInfo2.updateRange) {
+ 									updateDrawingObjectsInfo2.updateRange.union(updateRange);
+ 								} else {
+-									updateDrawingObjectsInfo2 = {bInsert: false, operType: val, updateRange: updateRange};
++									updateDrawingObjectsInfo2 = {bInsert: false, operType: val, updateRange: updateRange, goneRanges: goneRanges};
+ 								}
+ 								t.workbook.Api.onWorksheetChange({r1: checkRange.r1, c1 : 0, r2: checkRange.r2, c2: AscCommon.gc_nMaxCol0});
+ 							});
