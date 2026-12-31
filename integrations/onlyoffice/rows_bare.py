@@ -46,7 +46,12 @@ def go(p, cell):
     p.f.fill('#ce-cell-name', cell); p.keyboard.press('Enter'); p.wait_for_timeout(700)
 
 def window(p, heading):                                   # the filter window of a heading
-    go(p, heading); p.keyboard.press('Alt+ArrowDown'); p.f.wait_for_selector('.filter-dlg'); p.wait_for_timeout(1000)
+    p.bring_to_front()
+    for turn in range(4):
+        go(p, heading); p.keyboard.press('Alt+ArrowDown')
+        try: p.f.wait_for_selector('.filter-dlg', timeout=8000); break
+        except Exception: p.keyboard.press('Escape')      # sometimes it does not open at the first try
+    p.wait_for_timeout(1000)
 
 def only(p, heading, word):                               # filter by one word
     window(p, heading); p.f.click('#id-sd-cell-search input'); p.keyboard.type(word, delay=80); p.wait_for_timeout(1500)
