@@ -650,6 +650,52 @@
           "result": "commented; the issue had no reply from the maintainers yet"
         }
       ]
+    },
+    {
+      "id": "onlyoffice-rule-keeps-deleted-rows",
+      "url": "https://github.com/ONLYOFFICE/DocumentServer/issues/4065",
+      "kind": "bug report",
+      "posted": "2026-12-31",
+      "summary": "A conditional formatting rule keeps a range whose rows were all deleted, so the rows that move up are coloured; our undo puts the range back exactly, the fault itself is left as it is until the patch for coloured rules",
+      "p_items": [
+        "P61"
+      ],
+      "register": [
+        "OFFICE-24"
+      ],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2026-12-31T17:27:59Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2026-12-31",
+          "result": "posted; no existing report found (searched \"conditional formatting\" in titles, and with delete, rows, range, shift); Excel 2021 tried with the same steps: right"
+        }
+      ]
+    },
+    {
+      "id": "onlyoffice-rule-moves-left",
+      "url": "https://github.com/ONLYOFFICE/DocumentServer/issues/4066",
+      "kind": "bug report",
+      "posted": "2026-12-31",
+      "summary": "Deleting a cell with \"Shift cells left\" moves its part of a conditional formatting rule to the column on the left; our undo puts the rule back exactly, the fault itself is left as it is until the patch for coloured rules",
+      "p_items": [
+        "P61"
+      ],
+      "register": [
+        "OFFICE-24"
+      ],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2026-12-31T17:27:59Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2026-12-31",
+          "result": "posted; no existing report found (searched \"conditional formatting\" in titles, and with delete, rows, range, shift); Excel 2021 tried with the same steps: right"
+        }
+      ]
     }
   ]
 }

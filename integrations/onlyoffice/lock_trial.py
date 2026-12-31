@@ -24,10 +24,11 @@ from http.server import ThreadingHTTPServer
 
 import openpyxl
 import undo_trial as U
-from openpyxl.formatting.rule import ColorScaleRule, FormulaRule
+from openpyxl.formatting.rule import CellIsRule, ColorScaleRule, FormulaRule
 from openpyxl.styles import PatternFill
 from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.worksheet.datavalidation import DataValidation
+from openpyxl.worksheet.filters import AutoFilter
 from openpyxl.worksheet.table import Table
 from playwright.sync_api import sync_playwright
 
@@ -364,42 +365,155 @@ def linked(word):
     return steps
 
 
-def chart(people, ask, tell):
-    book('plain')
-    a, b = people(), people('B')
-    b.go('A1:A9')
-    b.js('()=>{Asc.editor.asc_addChartDrawingObject(Asc.editor.asc_getChartSettings())}')
-    b.p.wait_for_timeout(6000)
-    ask('a chart', [p.drawings() for p in (a, b)], [1, 1])
-    b.told()
-    a.slow = True
-    a.type('E3', 'word')
-    b.go('A1')
-    b.undo()
-    b.p.wait_for_timeout(6000)
-    ask('taken back', (b.drawings(), b.told()), (0, []))
-    a.through()
-    ask('gone, the word is there', [(p.drawings(), p.read()[0][2][4]) for p in (a, b)], [(0, 'word')] * 2)
-    people.close(ask)
+CHART = '()=>{Asc.editor.asc_addChartDrawingObject(Asc.editor.asc_getChartSettings())}'
+PICTURE = ("()=>{const c=document.createElement('canvas');c.width=c.height=60;const x=c.getContext('2d');x.fillStyle='#c00';x.fillRect(0,0,60,60);"
+           "Asc.editor.asc_addImageDrawingObject([c.toDataURL('image/png')])}")
+SHAPE = "()=>Asc.editor.asc_addShapeOnSheet('rect')"
+PLACES = """()=>Asc.editor.getJsApi().GetActiveSheet().GetAllDrawings().map(d=>[d.GetClassType(),...[d.GetPosX(),d.GetPosY(),d.GetWidth(),d.GetHeight()].map(Math.round)].join(' ')).sort()"""
 
 
-def cut_off(people, ask, tell):
-    """B puts a cell in, sideways, across cells that a sum adds up. Taking it out again would cut the sum: refused, and the sum stays."""
-    book('plain')
-    a, b = people(), people('B')
-    b.type('E12', '=SUM(A2:A9)')
-    b.p.wait_for_timeout(4000)
-    b.call('A4', U.insert('right'))
-    b.p.wait_for_timeout(5000)
-    look = lambda: [(p.grid(), p.js("()=>Asc.editor.getJsApi().GetSheets()[0].GetRange('E12').GetFormula()")) for p in (a, b)]
-    before = look()
-    ask('the sum', [x[1] for x in before], ['=SUM(A2:A9)'] * 2)
-    b.told()
-    b.undo()
-    b.p.wait_for_timeout(5000)
-    ask('B is told', b.told(), [U.PLAIN])
-    ask('nothing has changed', look(), before)
-    people.close(ask)
+def drawing(puts, does=None):
+    """B puts drawings on the sheet, or then moves them with an arrow key, copies and pastes them, or deletes them; a word of A is on its way, elsewhere. B takes the last step back.
+    A drawing that was put in last is chosen; Ctrl+A chooses them all."""
+    def steps(people, ask, tell):
+        book('plain')
+        a, b = people(), people('B')
+        look = lambda: [p.js(PLACES) for p in (a, b)]
+        counts, last = [look()], None
+        for put in puts:
+            b.go('A1:A9')
+            last = look()
+            b.js(put)
+            b.p.wait_for_timeout(6000)
+            counts.append(look())
+        ask('put in', [[len(x) for x in seen] for seen in counts], [[n, n] for n in range(len(puts) + 1)])
+        ask('both see the same', *counts[-1])
+        before = last
+        if does:
+            before = look()
+            if len(puts) > 1:
+                b.p.keyboard.press('Control+a')
+                b.p.wait_for_timeout(500)
+            for key in does:
+                b.p.keyboard.press(key)
+                b.p.wait_for_timeout(500)
+            b.p.wait_for_timeout(5500)
+            after = look()
+            ask('the step reached both', after[0], after[1])
+            if 'Control+v' in does:
+                ask('they are there twice', len(after[1]), 2 * len(puts))
+            else:
+                ask('it has changed every one', set(after[1]) & set(before[1]), set())
+        b.told()
+        a.slow = True
+        a.type('E3', 'word')
+        b.go('A1')
+        b.undo()
+        b.p.wait_for_timeout(6000)
+        ask('taken back', (b.js(PLACES), b.told()), (before[1], []))
+        a.through()
+        ask('as before, the word is there', [(p.js(PLACES), p.read()[0][2][4]) for p in (a, b)], [(before[1], 'word')] * 2)
+        people.close(ask)
+    return steps
+
+
+def across(where, refused):
+    """B puts a cell in, sideways, across cells that a sum adds up. Above the last of them it can be taken out again. At the last one that would cut the sum:
+    refused. The sum stays as it is both times."""
+    def steps(people, ask, tell):
+        book('plain')
+        a, b = people(), people('B')
+        b.type('E12', '=SUM(A2:A9)')
+        b.p.wait_for_timeout(4000)
+        look = lambda: [(p.grid(), p.js("()=>Asc.editor.getJsApi().GetSheets()[0].GetRange('E12').GetFormula()")) for p in (a, b)]
+        before = look()
+        ask('the sum', [x[1] for x in before], ['=SUM(A2:A9)'] * 2)
+        b.call(where, U.insert('right'))
+        b.p.wait_for_timeout(5000)
+        after = look()
+        ask('the cell is in', [x[0][int(where[1:]) - 1][:2] for x in after], [['', str(int(where[1:]) - 1)]] * 2)
+        b.told()
+        b.undo()
+        b.p.wait_for_timeout(5000)
+        ask('B is told', b.told(), [U.PLAIN] if refused else [])
+        ask('nothing has changed' if refused else 'as before', look(), after if refused else before)
+        people.close(ask)
+    return steps
+
+
+DAILY = """()=>{const s=Asc.editor.getJsApi().GetSheets()[0],o=[];for(let r=1;r<=34;r++){let f='',m=s.GetRange('A'+r).MergeArea.GetAddress(false,false);
+    try{f=s.GetRange('D'+r).GetValidation().GetFormula1()}catch(e){}
+    o.push([s.GetRange('A'+r).GetEntireRow().GetHidden()?'hidden':'',m.includes(':')?m:'',f||'',String(s.GetRange('E'+r).GetFormula())].join(' ').trim())}return o}"""
+
+
+def visible_rows(alone):
+    """A table with a filter; B chooses rows 3 to 10 and deletes the ones that show, in one step, while a word of A is on its way. Then B takes it back.
+    A coloured rule and another one stand over the table, merged cells, a drop-down list and a sum below it."""
+    def steps(people, ask, tell):
+        b = openpyxl.Workbook()
+        s, blue = b.active, PatternFill(bgColor='99CCFF', fill_type='solid')
+        b.create_sheet('Sheet2')
+        s.title = 'Sheet1'
+        s.append(['No', 'Name', 'Town'])
+        for n in range(1, 13):
+            s.append([n, 'name%d' % n, None])
+            s.row_dimensions[n + 1].hidden = n % 3 == 0
+            s.cell(n + 1, 3).value = 'z' if n % 3 == 0 else 'xy'[n % 2]
+        s.add_table(Table(displayName='Data', ref='A1:C13'))
+        s.tables['Data'].autoFilter = AutoFilter(ref='A1:C13')
+        s.tables['Data'].autoFilter.add_filter_column(2, ['x', 'y'])
+        s.conditional_formatting.add('A2:A13', CellIsRule(operator='greaterThan', formula=['0'], fill=blue))
+        s.conditional_formatting.add('B5:B10', FormulaRule(formula=['TRUE'], fill=blue))
+        s['A16'] = 'merged'
+        s.merge_cells('A16:B18')
+        for r, x in zip((20, 21, 22), ('red', 'green', 'blue')):
+            s['B%d' % r] = x
+        s.add_data_validation(DataValidation(type='list', formula1='$B$20:$B$22', sqref='D20:D24'))
+        s['E26'] = '=SUM(A2:A13)'
+        out = io.BytesIO()
+        b.save(out)
+        U.FILE.update(data=out.getvalue(), version=U.FILE['version'] + 1, saved=None)
+
+        def in_the(data):
+            """What the file has: values and formulas, hidden rows, merged cells, rules, lists."""
+            s = openpyxl.load_workbook(io.BytesIO(data)).worksheets[0]
+            return {'cells': [[str(s.cell(r, c).value if s.cell(r, c).value is not None else '') for c in range(1, 6)] for r in range(1, 31)],
+                    'hidden': [r for r in range(1, 35) if s.row_dimensions[r].hidden], 'merged': sorted(str(x) for x in s.merged_cells.ranges), 'lists': sorted(lists_in_file(data)),
+                    'rules': sorted((str(where.sqref), rule.type, str(rule.formula)) for where, rules in s.conditional_formatting._cf_rules.items() for rule in rules)}
+        started = in_the(out.getvalue())
+        a, b = None if alone else people(), people('B')
+        pages = [b] if alone else [a, b]
+        look = lambda p: ([row[:5] for row in p.read()[0][:30]], p.js(DAILY), p.js(RULES)[0])
+        before = look(b)
+        ask('filtered', [i + 1 for i, x in enumerate(before[1]) if x.startswith('hidden')], [4, 7, 10, 13])
+        if a:
+            ask('both see the same', look(a), before)
+            a.slow = True
+            a.type('G1', 'word')
+        b.call('3:10', U.delete('delrow'))
+        b.p.wait_for_timeout(5000)
+        after = look(b)
+        ask('only the rows that show are gone', [row[0] for row in after[0][:8]], ['No', '1', '3', '6', '9', '10', '11', '12'])
+        b.told()
+        b.undo()
+        b.p.wait_for_timeout(5000)
+        said = b.told()
+        if a:
+            a.through()
+        now = [look(p) for p in pages]
+        if said:
+            tell('refused %s %s' % (said, b.said[-1:]))
+            ask('with the text', said[0] in (U.PLAIN, U.SOMEONE), True)
+        ask('refused as a whole' if said else 'as before', now, [after if said else before] * len(pages))
+        if a:
+            ask('the word', [p.read()[0][0][6] for p in pages], ['word'] * 2)
+        people.close(ask)
+        in_file()
+        pathlib.Path('out').mkdir(exist_ok=True)
+        pathlib.Path('out', 'visible-rows-%s.xlsx' % ('alone' if alone else 'two')).write_bytes(U.FILE['saved'])
+        if not said:
+            ask('in the file', in_the(U.FILE['saved']), started)
+    return steps
 
 
 def waits(how):
@@ -486,6 +600,7 @@ def three(people, ask, tell):
     goes_on(c, a, ask, 'E9')
     b.through()                                           # B takes nothing in while its own wish to save waits
     ask('only A went on: B', [row[:4] for row in b.grid()], records('1 3 4 5 6 7 8', 4))
+    ask('B sees what A sees', b.grid(), a.grid())
     goes_on(c, b, ask, 'E3')
     b.call('3:4', U.delete('delrow'))
     b.p.wait_for_timeout(6000)
@@ -760,8 +875,20 @@ def the_asked():
     yield 'a word beside, two columns taken back', far('B:C', U.insert('inscol'), 'F20', 'D20')
     yield 'a link taken back, a word on its way into the same cell', linked('D3')
     yield 'a link taken back, a word on its way elsewhere', linked('D9')
-    yield 'a chart taken back', chart
-    yield 'a cell put in across a sum', cut_off
+    yield 'a chart taken back', drawing([CHART])
+    yield 'a picture taken back', drawing([PICTURE])
+    yield 'a shape taken back', drawing([SHAPE])
+    yield 'a second chart taken back', drawing([CHART, CHART])
+    yield 'a chart moved', drawing([CHART], ['ArrowRight'])
+    yield 'a chart deleted', drawing([CHART], ['Delete'])
+    yield 'a picture deleted', drawing([PICTURE], ['Delete'])
+    yield 'two charts moved in one step', drawing([CHART, CHART], ['ArrowRight'])
+    yield 'two charts deleted in one step', drawing([CHART, CHART], ['Delete'])
+    yield 'a chart and a picture pasted at once', drawing([CHART, PICTURE], ['Control+c', 'Control+v'])
+    yield 'a cell put in across a sum, above its end', across('A4', False)
+    yield 'a cell put in across a sum, at its end', across('A9', True)
+    yield 'the visible rows of a filtered table deleted and taken back, one person', visible_rows(True)
+    yield 'the visible rows of a filtered table deleted and taken back, while the other types', visible_rows(False)
     yield 'the answer comes after 1.5 seconds', waits('late')
     yield 'the answer comes after 5 seconds', waits('too late')
     for first in 'AB':

@@ -21,7 +21,7 @@ index c4cf71d..871f776 100644
          if (lockType === c_oAscLockTypeElem.Object) {
            drawing = g_oTableId.Get_ById(lockElem.Element["rangeOrObjectId"]);
 diff --git a/cell/model/CollaborativeEditing.js b/cell/model/CollaborativeEditing.js
-index 06af40c..65b9c1f 100644
+index 06af40c..46f2674 100644
 --- a/cell/model/CollaborativeEditing.js
 +++ b/cell/model/CollaborativeEditing.js
 @@ -31,6 +31,8 @@
@@ -94,7 +94,7 @@ index 06af40c..65b9c1f 100644
  			} else if (result["error"]) {
  				if (Asc.editor.frameManager.isLoadingOleEditor) {
  					Asc.editor.sync_closeOleEditor();
-@@ -1022,6 +1042,149 @@
+@@ -1022,6 +1042,152 @@
  			}
  			return res;
  		};
@@ -125,7 +125,7 @@ index 06af40c..65b9c1f 100644
 +				workbook.dependencyFormulas.unlockRecal();
 +			}
 +
-+			let count = history.Changes.length;
++			let count = history.Changes.length, note = {reason: ""};
 +			// isNever: this step can not be undone at all, and must not stand in the way of the ones before it
 +			let finish = function (isGiven, isNever) {
 +				if (AscCommon.CollaborativeEditing !== t)
@@ -139,7 +139,7 @@ index 06af40c..65b9c1f 100644
 +						history.OwnRanges.push(range);
 +					reverse = [];
 +					t.RefusedUndo = {isForeign: false};
-+					AscCommon.sendClientLog("debug", "undoOwnStep refused: " + (isNever ? "no lock is known for it" : isGiven ? "changes came in" : "no lock"), window["Asc"]["editor"]);
++					AscCommon.sendClientLog("debug", "undoOwnStep refused: " + (isNever ? "no lock is known for it, " + note.reason : isGiven ? "changes came in" : "no lock"), window["Asc"]["editor"]);
 +				}
 +				let state = t.PreUndo();
 +				t.oRedoObjectParam.snapshot = snapshot || null;
@@ -148,11 +148,12 @@ index 06af40c..65b9c1f 100644
 +			};
 +			let locks = null;
 +			try {
-+				locks = this.getCollaborativeEditing() ? AscCommonExcel.getUndoLocks(reverse) : [];
++				locks = this.getCollaborativeEditing() ? AscCommonExcel.getUndoLocks(reverse, note) : [];
 +				locks = locks && locks.map(function (lock) {
 +					return t.getLockInfo(lock.type, lock.subType, lock.sheet, lock.info);
 +				});
 +			} catch (e) {
++				note.reason = String(e.message || e);
 +				AscCommon.sendClientLog("error", "undoOwnStep locks: " + (e.stack || e), window["Asc"]["editor"]);
 +			}
 +			if (locks)
@@ -228,7 +229,8 @@ index 06af40c..65b9c1f 100644
 +			let others = all.filter(function (lock) {
 +				return c_oAscLockTypes.kLockTypeOther2 !== lock.getType();
 +			});
-+			let res = locks.some(function (lock) {
++			try {
++			return locks.some(function (lock) {
 +				if (true === lock || false === lock)
 +					return false;
 +				// the properties of a sheet, such as the height of a row, and a cell that somebody types in are apart, as on the server
@@ -238,13 +240,14 @@ index 06af40c..65b9c1f 100644
 +				}) : others;
 +				return false !== t.getLockIntersection(lock, c_oAscLockTypes.kLockTypeOther, false);
 +			});
-+			this.m_arrNeedUnlock = all;
-+			return res;
++			} finally {
++				this.m_arrNeedUnlock = all;
++			}
 +		};
  		CCollaborativeEditing.prototype.PreUndo = function () {
  			let res = AscCommon.CCollaborativeEditingBase.prototype.PreUndo.apply(this);
  
-@@ -1052,9 +1215,15 @@
+@@ -1052,9 +1218,15 @@
  			}
  			//todo Apply_LinkData inside UndoRedoEnd
  			AscCommon.CollaborativeEditing.Apply_LinkData();
@@ -260,7 +263,7 @@ index 06af40c..65b9c1f 100644
  		}
  
  		AscCommon.CCollaborativeHistory.prototype.CommuteRelated = function(oClass, oChange, nStartPosition)
-@@ -1073,6 +1242,118 @@
+@@ -1073,6 +1245,118 @@
  			return true;
  		};
  
@@ -379,7 +382,7 @@ index 06af40c..65b9c1f 100644
  		AscCommon.CCollaborativeHistory.prototype.saveChanges = function(changesToSend)
  		{
  			this.CoEditing.sendChanges(false, true, changesToSend);
-@@ -1089,6 +1370,7 @@
+@@ -1089,6 +1373,7 @@
  			this.Type = c_oAscLockTypes.kLockTypeNone;
  			this.UserId = null;
  			this.Element = element;
@@ -1006,10 +1009,10 @@ index ba268ee..04b48d1 100644
  		UndoRedoClassBase.call(this);
 diff --git a/cell/model/UndoTrace.js b/cell/model/UndoTrace.js
 new file mode 100644
-index 0000000..8018689
+index 0000000..542296b
 --- /dev/null
 +++ b/cell/model/UndoTrace.js
-@@ -0,0 +1,2863 @@
+@@ -0,0 +1,2975 @@
 +/*
 + * Copyright (C) 2026 Unformat. Added on 2026-12-31 to a modified version of ONLYOFFICE sdkjs
 + * (Copyright (C) Ascensio System SIA, 2009-2026). It is not part of ONLYOFFICE's release.
@@ -1138,6 +1141,8 @@ index 0000000..8018689
 +	function getDrawing(change) {
 +		if (change.oClass && change.oClass.Class)
 +			return change.oClass.Class;
++		if (!change.oClass && change.Class)
++			return change.Class;		// the opposite of a change in a list, such as the axes of a chart: it holds its object itself
 +		return change.oData && change.oData.sChangedObjectId ? AscCommon.g_oTableId.Get_ById(change.oData.sChangedObjectId) : null;
 +	}
 +	/**
@@ -2840,20 +2845,35 @@ index 0000000..8018689
 +				return null;
 +			if (isFormula.has(attached[i]) || window["Asc"]["editor"].wbModel._isValidationText(attached[i].item))
 +				continue;
-+			let item = attached[i].item, data = item.Data, type = item.Type, s = item.SheetId;
++			// from: before the step; the item itself is the last one of the step, see Workbook._joinAttached
++			let item = attached[i].item, data = item.Data, type = item.Type, s = item.SheetId, from = attached[i].first;
 +			let isShrunkRule = AscCommonExcel.g_oUndoRedoCF === item.Class;
 +			if (isShrunkRule || CH.historyitem_Worksheet_CFRuleDelete === type) {
 +				let isChanged = this.Later.some(function (later) {
 +					return later.seq >= start + count && later.change.oData && later.change.oData.id === data.id && !later.change.IsReverted();
 +				});
-+				let ranges = (isShrunkRule ? data.from : data.from.ranges).map(function (range) {
++				let before = from.ranges || from;
++				// cut cells take the rule along, and that is sent with the cells it had: its opposite above has put them back exactly, and the note is
++				// a state from the middle of the step
++				if (this.Changes.slice(start, start + attached[i].start).some(function (change) {
++					return change && change.oData && change.oData.id === data.id && (AscCommonExcel.g_oUndoRedoCF === change.oClass || (isWorksheet(change) &&
++						CH.historyitem_Worksheet_CFRuleAdd === change.nActionType));
++				})) {
++					if (isShrunkRule)
++						continue;
++					return null;
++				}
++				// the rule itself went away after other blocks: its formula has gone along with those already
++				if (!isShrunkRule && attached[i].count > 1 && hasReference(data.from))
++					return null;
++				let ranges = before.map(function (range) {
 +					return follow(s, range);
 +				});
 +				let isPlaced = !isChanged && -1 === ranges.indexOf(null);
 +				if (isShrunkRule) {
 +					// it is still there: when somebody has changed it or moved a part, it grows by itself, but only when rows or columns came out of
 +					// its middle: a first or last one that comes back stays outside
-+					if (!isPlaced && !this.IsMiddle(step, s, data.from))
++					if (!isPlaced && !this.IsMiddle(step, s, before))
 +						return null;
 +					if (isPlaced)
 +						res.push(new AscCommonExcel.UndoRedoItemSerializable(item.Class, type, s, null, new AscCommonExcel.UndoRedoData_CF(data.id, null, ranges.map(function (range) {
@@ -2869,35 +2889,84 @@ index 0000000..8018689
 +				res.push(new AscCommonExcel.UndoRedoItemSerializable(item.Class, CH.historyitem_Worksheet_CFRuleAdd, s, null, new AscCommonExcel.UndoRedoData_CF(data.id, null, rule), false));
 +				continue;
 +			}
++			// cut cells had brought it here earlier in the step: where it was before that is not in the note
++			if (step.some(function (item) {
++				let data = item.change.oData, to = CH.historyitem_Worksheet_MoveRange === item.change.nActionType && data.to;
++				return to && item.seq < start + attached[i].start && (data.sheetIdTo || item.change.nSheetId) === s &&
++					to.r1 <= from.r2 && from.r1 <= to.r2 && to.c1 <= from.c2 && from.c1 <= to.c2;
++			}))
++				return null;
 +			// sorting and moving carry them by themselves
 +			if (isSorted || step.some(function (item) {
-+				let from = CH.historyitem_Worksheet_MoveRange === item.change.nActionType && item.change.oData.from;
-+				return from && item.change.nSheetId === s && from.r1 <= data.from.r1 && data.from.r2 <= from.r2 && from.c1 <= data.from.c1 && data.from.c2 <= from.c2;
++				let moved = CH.historyitem_Worksheet_MoveRange === item.change.nActionType && item.change.oData.from;
++				return moved && item.change.nSheetId === s && moved.r1 <= from.r1 && from.r2 <= moved.r2 && moved.c1 <= from.c1 && from.c2 <= moved.c2;
 +			}))
 +				continue;
-+			let place = follow(s, data.from);
++			let place = follow(s, from);
 +			if (!place)
 +				return null;
 +			let now = null;
 +			if (data.to && null != data.to.r1) {
-+				let isFirstLost = step.some(function (item) {
-+					let zone = item.zones[0];
-+					return zone && zone.kill && zone.s === s && zone.r1 <= data.from.r1 && data.from.r1 <= zone.r2 && zone.c1 <= data.from.c1 && data.from.c1 <= zone.c2;
-+				});
-+				let isLastLost = step.some(function (item) {
-+					let zone = item.zones[0];
-+					return zone && zone.kill && zone.s === s && zone.r1 <= data.from.r2 && data.from.r2 <= zone.r2 && zone.c1 <= data.from.c2 && data.from.c2 <= zone.c2;
-+				});
-+				// cells came back in the middle: it has grown by itself
-+				if (!isFirstLost && !isLastLost)
-+					continue;
-+				let h = data.to.r2 - data.to.r1, w = data.to.c2 - data.to.c1;
-+				now = isFirstLost ? {r1: place.r2 - h, c1: place.c2 - w, r2: place.r2, c2: place.c2} : {r1: place.r1, c1: place.c1, r2: place.r1 + h, c2: place.c1 + w};
++				// what the opposite changes have made of the part that was left
++				now = this.FollowAttached(s, data.to, start + count);
++				if (!now)
++					return null;
++				if (now.r1 === place.r1 && now.c1 === place.c1 && now.r2 === place.r2 && now.c2 === place.c2)
++					continue;		// it has grown by itself
++				now = now.isGone ? null : now;
 +			}
 +			let change = data.CreateReverseChangeSpreadsheet();
 +			change.from = new BBox(now);
 +			change.to = new BBox(place);
 +			res.push(new AscCommonExcel.UndoRedoItemSerializable(item.Class, type, s, place, change, false));
++		}
++		return res;
++	};
++	/**
++	 * A merged area or a hyperlink as the editor moves it along with cells, see RangeDataManager._shiftmove
++	 * @param {string} sheet
++	 * @param {{}} box
++	 * @param {number} seq - from this change on
++	 * @returns {?{}} isGone: nothing is left; null: not known
++	 */
++	CUndoTrace.prototype.FollowAttached = function (sheet, box, seq) {
++		let res = {r1: box.r1, c1: box.c1, r2: box.r2, c2: box.c2, isGone: false};
++		for (let i = 0; i < this.Steps.length && !res.isGone; ++i) {
++			let step = this.Steps[i], change = step.change, line = this.GetLineChange(change);
++			if (step.seq < seq)
++				continue;
++			if (!line) {
++				if (step.zones.some(function (zone) {
++					return zone.s === sheet && zone.r1 <= res.r2 && res.r1 <= zone.r2 && zone.c1 <= res.c2 && res.c1 <= zone.c2;
++				}))
++					return null;
++				continue;
++			}
++			if (line.s !== sheet)
++				continue;
++			let isRow = line.isRow, end = line.at + line.n - 1, first = isRow ? res.r1 : res.c1, last = isRow ? res.r2 : res.c2;
++			let left = isRow ? res.c1 : res.r1, right = isRow ? res.c2 : res.r2;
++			if (last < line.at || right < line.b1 || line.b2 < left)
++				continue;
++			// cells beside it move and it stays where it is: its own cells are torn apart
++			if (left < line.b1 || line.b2 < right)
++				return null;
++			if (line.isAdd) {
++				first += line.at <= first ? line.n : 0;
++				last += line.n;
++			} else if (line.at <= first && last <= end) {
++				res.isGone = true;
++			} else {
++				first = first < line.at ? first : (first <= end ? line.at : first - line.n);
++				last = last <= end ? line.at - 1 : last - line.n;
++			}
++			if (isRow) {
++				res.r1 = first;
++				res.r2 = last;
++			} else {
++				res.c1 = first;
++				res.c2 = last;
++			}
 +		}
 +		return res;
 +	};
@@ -3503,6 +3572,15 @@ index 0000000..8018689
 +		return isWorksheet(change) && (CH.historyitem_Worksheet_DataValidationChange === change.nActionType || CH.historyitem_Worksheet_DataValidationDelete === change.nActionType ||
 +			CH.historyitem_Worksheet_DataValidationAdd === change.nActionType);
 +	}
++	// does a rule look at cells? In doubt yes
++	function hasReference(rule) {
++		return (rule.aRuleElements || []).some(function (element) {
++			return (element.aCFVOs || [element]).some(function (part) {
++				let text = null != part.Text ? part.Text : part.Val;
++				return null != text && /[a-z]/i.test(String(text).replace(/"[^"]*"/g, "").replace(/\b(TRUE|FALSE)\b/gi, ""));
++			});
++		});
++	}
 +	// its cells and its formulas
 +	function getState(validation) {
 +		return (validation.ranges || []).map(function (range) {
@@ -3538,27 +3616,34 @@ index 0000000..8018689
 +	 * The drawing on the sheet that an object belongs to: a text in a shape, an axis of a chart, a shape in a group
 +	 */
 +	function getTopDrawing(object) {
-+		let res = null;
++		return getOwners(object).reduce(function (res, owner) {
++			return owner.isDrawing ? owner : res;
++		}, null);
++	}
++	// the object itself and all that it lies in
++	function getOwners(object) {
++		let res = [];
 +		for (let i = 0; object && i < 50; ++i) {
-+			if (object.isDrawing)
-+				res = object;
++			res.push(object);
 +			object = object.group || object.parent || object.Parent || object.Paragraph || object.paragraph;
 +		}
 +		return res;
 +	}
++
 +	/**
 +	 * The locks that an ordinary step would take for these changes: where cells move, whole rows and columns, sheets, and the cells that are
 +	 * written. Places are those of the sheet before the first of the changes
 +	 * The rule: 1. asked is what an ordinary step with the same changes asks for, and nothing beyond it
 +	 * 2. a colleague's lock is in the way only where the server says so too (compareExcelBlock there, isLockedByOthers here)
-+	 * 3. a change whose place is not known refuses the undo; a part of a drawing that doesn't say whose it is goes along with the drawing of the step
++	 * 3. a change whose place is not known refuses the undo; a part of a drawing that doesn't say whose it is goes along with the only drawing of the step, or with the one that holds it
 +	 * @param {[]} reverse
++	 * @param {{reason: string}} note - gets the kind of the first change that is not known
 +	 * @returns {?[]} null: a kind of change, or a place, that is not known here
 +	 */
-+	function getUndoLocks(reverse) {
++	function getUndoLocks(reverse, note) {
 +		let elemType = AscCommonExcel.c_oAscLockTypeElem, subTypes = AscCommonExcel.c_oAscLockTypeElemSubType;
 +		let maxRow = AscCommon.gc_nMaxRow0, maxCol = AscCommon.gc_nMaxCol0, wb = window["Asc"]["editor"].wbModel;
-+		let sheets = new Map(), res = [], objects = {}, isKnown = true, isLoose = false, isDrawn = false;
++		let sheets = new Map(), res = [], objects = {}, isKnown = true, loose = new Set(), holders = new Map(), drawings = new Set(), previous = "";
 +		let isPlace = function (value) {
 +			return Number.isInteger(value) && value >= 0;
 +		};
@@ -3645,18 +3730,32 @@ index 0000000..8018689
 +			sheet.lines.push({from: from, count: count, before: before, isRow: isRow, isAdd: isAdd});
 +		};
 +		reverse.forEach(function (change) {
++			if (!isKnown && !note.reason)
++				note.reason = previous;
++			previous = getName(change) + (getDrawing(change) ? " drawing " + (change.oClass || change).Type : "");
 +			let oClass = change.oClass, data = change.oData, type = change.nActionType, s = change.nSheetId;
 +			// where the step begins: of no sheet
 +			if (AscCommonExcel.g_oUndoRedoCell === oClass && CH.historyitem_Unknown === type)
 +				return;
 +			if (undefined === type || !data || !oClass) {
-+				let object = getDrawing(change), drawing = getTopDrawing(object);
++				let object = getDrawing(change), drawing = getTopDrawing(object), own = oClass || change;
++				// a part and what holds it, or held it until another one took its place
++				if (own instanceof AscDFH.CChangesDrawingsObject) {
++					let above = getOwners(object).slice(1);
++					[own.Old, own.New].forEach(function (id) {
++						// not where a part is told what it lies in
++						if (id && !above.some(function (owner) {
++							return owner.Get_Id && id === owner.Get_Id();
++						}))
++							holders.set(id, object);
++					});
++				}
 +				if (drawing) {
 +					addObject("", drawing.Get_Id());
-+					isDrawn = true;
++					drawings.add(drawing.Get_Id());
 +				} else if (object) {
 +					// a part that doesn't say whose it is, such as the print settings of a chart: it goes along with the drawing of this step
-+					isLoose = true;
++					loose.add(object);
 +				} else {
 +					isKnown = false;
 +				}
@@ -3781,8 +3880,22 @@ index 0000000..8018689
 +				isKnown = false;
 +			}
 +		});
-+		if (isLoose && !isDrawn)
++		if (!isKnown && !note.reason)
++			note.reason = previous;
++		// several drawings: each part has to be one that this step has put into one of them
++		loose.forEach(function (object) {
++			let holder = object;
++			for (let i = 0; holder && !getTopDrawing(holder) && i < 50; ++i) {
++				holder = getOwners(holder).reduce(function (res, owner) {
++					return res || (owner.Get_Id && holders.get(owner.Get_Id()));
++				}, null);
++			}
++			let drawing = getTopDrawing(holder);
++			if (1 === drawings.size || (drawing && drawings.has(drawing.Get_Id())))
++				return;
 +			isKnown = false;
++			note.reason = note.reason || drawings.size + " drawings";
++		});
 +		sheets.forEach(function (sheet, id) {
 +			if (sheet.isWhole) {
 +				addSheetLock(id);
@@ -3810,6 +3923,8 @@ index 0000000..8018689
 +				addRange(id, null, area.r1, area.c1, area.r2, area.c2);
 +			});
 +		});
++		if (!isKnown && !note.reason)
++			note.reason = "a place";
 +		return isKnown ? res : null;
 +	}
 +	/**
@@ -3874,7 +3989,7 @@ index 0000000..8018689
 +	CUndoTrace.GetName = getName;
 +})(window);
 diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
-index e84cc8e..9ffac4c 100644
+index e84cc8e..6a183a4 100644
 --- a/cell/model/Workbook.js
 +++ b/cell/model/Workbook.js
 @@ -31,6 +31,8 @@
@@ -3902,11 +4017,11 @@ index e84cc8e..9ffac4c 100644
  				for (j = 0, length2 = items.length; j < length2; ++j) {
  					var item = items[j];
  					// Recalculate positions
-@@ -4596,14 +4600,88 @@
+@@ -4596,14 +4600,159 @@
  						let data = AscCommon.CCollaborativeChanges.ToBase64(item.Binary.Pos, item.Binary.Len);
  						aResData.push(data);
  						aResSerializable.push(AscCommon.History.Item_ToSerializable(item));
-+					} else if (this._isAttachedLost(item)) {
++					} else if (this._getAttachedKind(item) || this._isFormulaShift(item) || this._isValidationText(item)) {
 +						attached.push({item: item, before: aResSerializable.length - firstChange});
  					}
  				}
@@ -3954,8 +4069,79 @@ index e84cc8e..9ffac4c 100644
 +			}
 +		}
 +		let t = this;
-+		return isRemoved ? attached : attached.filter(function(elem) {
-+			return !t._isFormulaShift(elem.item) && !(AscCommonExcel.g_oUndoRedoCF === elem.item.Class && !t._isAttachedLost(elem.item, true));
++		return this._joinAttached(attached, isRemoved).filter(function(elem) {
++			return isRemoved || !t._isFormulaShift(elem.item);
++		});
++	};
++	/**
++	 * A local item: a rule of conditional formatting, a merged area or a hyperlink went along with cells, lost some or went away
++	 * @returns {string} "": something else
++	 */
++	Workbook.prototype._getAttachedKind = function(item) {
++		let data = item.Data, type = item.Type;
++		if (AscCommonExcel.g_oUndoRedoCF === item.Class) {
++			return AscCH.historyitem_CFRule_SetRanges === type && data.from && data.to ? "rule" : "";
++		}
++		if (AscCommonExcel.g_oUndoRedoWorksheet !== item.Class || !data || !data.from) {
++			return "";
++		}
++		if (AscCH.historyitem_Worksheet_CFRuleDelete === type) {
++			return "rule";
++		}
++		if (null == data.from.r1) {
++			return "";
++		}
++		return AscCH.historyitem_Worksheet_ChangeMerge === type ? "merged" : (AscCH.historyitem_Worksheet_ChangeHyperlink === type ? "link" : "");
++	};
++	/**
++	 * A step can take out several blocks of rows (the visible ones of a filtered list), and each block has its notes. An undo needs one for each
++	 * rule, merged area and hyperlink that has lost something: where it stood before the first of them, and where it stands after the last one
++	 */
++	Workbook.prototype._joinAttached = function(attached, isRemoved) {
++		let open = new Map(), res = [];
++		for (let i = 0; i < attached.length; ++i) {
++			let elem = attached[i], kind = this._getAttachedKind(elem.item), data = elem.item.Data;
++			if (!kind) {
++				res.push(elem);
++				continue;
++			}
++			// a rule has its name; an area is known by its place: where one note leaves it, the next one takes it up
++			let isRule = "rule" === kind, group = kind + elem.item.SheetId, places = open.get(group) || new Map();
++			open.set(group, places);
++			let from = data.from, key = isRule ? data.id : from.r1 * 16384 + from.c1, chain = places.get(key), before = null;
++			while (chain && !isRule && (chain.r2 !== from.r2 || chain.c2 !== from.c2)) {
++				before = chain;
++				chain = chain.next;
++			}
++			if (!chain) {
++				chain = {first: elem, last: elem, isLost: false, count: 0, r2: 0, c2: 0, next: null};
++				res.push(chain);
++			} else if (!isRule) {
++				if (before) {
++					before.next = chain.next;
++				} else if (chain.next) {
++					places.set(key, chain.next);
++				} else {
++					places.delete(key);
++				}
++			}
++			chain.last = elem;
++			chain.count++;
++			chain.isLost = chain.isLost || this._isAttachedLost(elem.item, !isRemoved);
++			if (isRule) {
++				places.set(key, chain);
++			} else if (data.to && null != data.to.r1) {
++				key = data.to.r1 * 16384 + data.to.c1;
++				chain.r2 = data.to.r2;
++				chain.c2 = data.to.c2;
++				chain.next = places.get(key) || null;
++				places.set(key, chain);
++			}
++		}
++		return res.filter(function(chain) {
++			return !chain.first || chain.isLost;
++		}).map(function(chain) {
++			return chain.first ? {item: chain.last.item, before: chain.last.before, first: chain.first.item.Data.from, start: chain.first.before, count: chain.count} : chain;
 +		});
 +	};
 +	/**
@@ -3991,7 +4177,7 @@ index e84cc8e..9ffac4c 100644
  	Workbook.prototype._getSnapshot = function() {
  		var wb = new Workbook(new AscCommonExcel.asc_CHandlersList(), this.oApi, false);
  		wb.dependencyFormulas = this.dependencyFormulas.getSnapshot(wb);
-@@ -4763,7 +4841,7 @@
+@@ -4763,7 +4912,7 @@
  			elemCur.oClass.forwardTransformationSet(elemCur.nActionType, elemCur.oData, elemCur.nSheetId, getRes);
  		}
  	};
@@ -4000,7 +4186,7 @@ index e84cc8e..9ffac4c 100644
  		if (formulas.length > 0) {
  			var i, elem, ftFormula, ws;
  			//parse formulas
-@@ -4788,6 +4866,11 @@
+@@ -4788,6 +4937,11 @@
  			}
  			//apply useful theirs changes
  			for (i = 0; i < changes.length; ++i) {
@@ -4012,7 +4198,7 @@ index e84cc8e..9ffac4c 100644
  				elem = changes[i];
  				elem.oClass.Redo(elem.nActionType, elem.oData, elem.nSheetId, wbSnapshot);
  			}
-@@ -4801,6 +4884,53 @@
+@@ -4801,6 +4955,53 @@
  			}
  		}
  	};
@@ -4066,7 +4252,7 @@ index e84cc8e..9ffac4c 100644
  	Workbook.prototype._DeserializeUndoRedoElems = function(aChanges){
  		var oThis = this;
  		var aUndoRedoElems = [];
-@@ -4911,6 +5041,7 @@
+@@ -4911,6 +5112,7 @@
  						if (!window["native"]["CheckNextChange"]())
  							break;
  					}
@@ -4074,7 +4260,7 @@ index e84cc8e..9ffac4c 100644
  					if (true === oThis.oApi.collaborativeEditing.private_AddOverallChange(item))
  					{
  						// TODO if(g_oUndoRedoGraphicObjects == item.oClass && item.oData.drawingData)
-@@ -8473,7 +8604,7 @@
+@@ -8473,7 +8675,7 @@
  			this.updatePivotOffset(oActualRange, offset);
  			this.updateUserProtectedRangesOffset(oActualRange, offset);
  		}
@@ -4083,7 +4269,7 @@ index e84cc8e..9ffac4c 100644
  			AscCommon.History.LocalChange = true;
  			this.updateSortStateOffset(oActualRange, offset);
  			this.updateSparklineGroupOffset(oActualRange, offset);
-@@ -8586,7 +8717,7 @@
+@@ -8586,7 +8788,7 @@
  			this.updatePivotOffset(oActualRange, offset);
  			this.updateUserProtectedRangesOffset(oActualRange, offset);
  		}
@@ -4092,7 +4278,7 @@ index e84cc8e..9ffac4c 100644
  			AscCommon.History.LocalChange = true;
  			this.updateSortStateOffset(oActualRange, offset);
  			this.updateSparklineGroupOffset(oActualRange, offset);
-@@ -8675,7 +8806,7 @@
+@@ -8675,7 +8877,7 @@
  			this.updatePivotOffset(oActualRange, offset);
  			this.updateUserProtectedRangesOffset(oActualRange, offset);
  		}
@@ -4101,7 +4287,7 @@ index e84cc8e..9ffac4c 100644
  			AscCommon.History.LocalChange = true;
  			this.updateSortStateOffset(oActualRange, offset);
  			this.updateSparklineGroupOffset(oActualRange, offset);
-@@ -8760,7 +8891,7 @@
+@@ -8760,7 +8962,7 @@
  			this.updatePivotOffset(oActualRange, offset);
  			this.updateUserProtectedRangesOffset(oActualRange, offset);
  		}
@@ -4110,7 +4296,7 @@ index e84cc8e..9ffac4c 100644
  			AscCommon.History.LocalChange = true;
  			this.updateSortStateOffset(oActualRange, offset);
  			this.updateSparklineGroupOffset(oActualRange, offset);
-@@ -9980,7 +10111,7 @@
+@@ -9980,7 +10182,7 @@
  	};
  	Worksheet.prototype._moveMergedAndHyperlinksPrepare = function(oBBoxFrom, oBBoxTo, copyRange, wsTo, offset) {
  		var res = {merged: [], hyperlinks: []};
@@ -4119,7 +4305,7 @@ index e84cc8e..9ffac4c 100644
  			return res;
  		}
  		var i, elem, bbox, data, wsFrom = this;
-@@ -10320,7 +10451,7 @@
+@@ -10320,7 +10522,7 @@
  		//renameDependencyNodes before move cells to store current location in history
  		var renameRes = this.renameDependencyNodes(offset, oBBox);
  		var redrawTablesArr = this.autoFilters.insertColumn( oBBox, dif );
@@ -4128,7 +4314,7 @@ index e84cc8e..9ffac4c 100644
  			AscCommon.History.LocalChange = true;
  			this.updateSortStateOffset(oBBox, offset);
  			this.updateSparklineGroupOffset(oBBox, offset);
-@@ -10586,7 +10717,7 @@
+@@ -10586,7 +10788,7 @@
  		//renameDependencyNodes before move cells to store current location in history
  		var renameRes = this.renameDependencyNodes(offset, oBBox);
  		var redrawTablesArr = this.autoFilters.insertRows("delCell", oBBox, c_oAscDeleteOptions.DeleteCellsAndShiftTop);
@@ -4137,7 +4323,7 @@ index e84cc8e..9ffac4c 100644
  			AscCommon.History.LocalChange = true;
  			this.updateSortStateOffset(oBBox, offset);
  			this.updateSparklineGroupOffset(oBBox, offset);
-@@ -10635,7 +10766,7 @@
+@@ -10635,7 +10837,7 @@
  		//renameDependencyNodes before move cells to store current location in history
  		var renameRes = this.renameDependencyNodes(offset, oBBox);
  		var redrawTablesArr = this.autoFilters.insertColumn( oBBox, dif, displayNameFormatTable );
@@ -4146,7 +4332,7 @@ index e84cc8e..9ffac4c 100644
  			AscCommon.History.LocalChange = true;
  			this.updateSortStateOffset(oBBox, offset);
  			this.updateSparklineGroupOffset(oBBox, offset);
-@@ -10735,7 +10866,7 @@
+@@ -10735,7 +10937,7 @@
  		}
  
  		this._updateFormulasParents(oActualRange.r1, oActualRange.c1, oActualRange.r2, oActualRange.c2, oBBox, offset, renameRes.shiftedShared);
@@ -4155,7 +4341,7 @@ index e84cc8e..9ffac4c 100644
  			AscCommon.History.LocalChange = true;
  			this.updateSortStateOffset(oBBox, offset);
  			this.updateSparklineGroupOffset(oBBox, offset);
-@@ -14247,7 +14378,14 @@
+@@ -14247,7 +14449,14 @@
  	Worksheet.prototype.setConditionalFormattingOffset = function (range, offset) {
  		let t = this;
  		this.forEachConditionalFormattingRules(function (oRule) {
@@ -4170,7 +4356,7 @@ index e84cc8e..9ffac4c 100644
  		});
  	};
  	Worksheet.prototype.moveConditionalFormatting = function (oBBoxFrom, oBBoxTo, copyRange, offset, wsTo, wsFrom, bTransposeTo) {
-@@ -21537,7 +21675,7 @@
+@@ -21537,7 +21746,7 @@
  		AscCommon.History.Create_NewPoint();
  		AscCommon.History.StartTransaction();
  		var oShiftGet = null;
@@ -4179,7 +4365,7 @@ index e84cc8e..9ffac4c 100644
  		{
  			AscCommon.History.LocalChange = true;
  			oShiftGet = mergeManager.shiftGet(this.bbox, true);
-@@ -21574,7 +21712,7 @@
+@@ -21574,7 +21783,7 @@
  			else
  				this.worksheet._insertColsBefore(oBBox.c1, nWidth);
  		}
@@ -4188,7 +4374,7 @@ index e84cc8e..9ffac4c 100644
  		{
  			AscCommon.History.LocalChange = true;
  			mergeManager.shift(this.bbox, !bLeft, true, oShiftGet);
-@@ -21648,7 +21786,7 @@
+@@ -21648,7 +21857,7 @@
  		AscCommon.History.Create_NewPoint();
  		AscCommon.History.StartTransaction();
  		var oShiftGet = null;
@@ -4197,7 +4383,7 @@ index e84cc8e..9ffac4c 100644
  		{
  			AscCommon.History.LocalChange = true;
  			oShiftGet = mergeManager.shiftGet(this.bbox, false);
-@@ -21685,7 +21823,7 @@
+@@ -21685,7 +21894,7 @@
  			else
  				this.worksheet._insertRowsBefore(oBBox.r1, nHeight);
  		}
@@ -4206,7 +4392,7 @@ index e84cc8e..9ffac4c 100644
  		{
  			AscCommon.History.LocalChange = true;
  			mergeManager.shift(this.bbox, !bUp, false, oShiftGet);
-@@ -22309,7 +22447,7 @@
+@@ -22309,7 +22518,7 @@
  		}
  		//only single hyperlinks are sorted, all non-single ones are left as is
  		var aSortedHyperlinks = [], hyp;
@@ -4215,7 +4401,7 @@ index e84cc8e..9ffac4c 100644
  			AscCommon.History.LocalChange = true;
  			var aHyperlinks = this.worksheet.hyperlinkManager.get(this.bbox);
  			for (i = 0, length = aHyperlinks.inner.length; i < length; i++) {
-@@ -22410,7 +22548,7 @@
+@@ -22410,7 +22619,7 @@
  			this.worksheet.workbook.handlers.trigger("changeDocument", AscCommonExcel.docChangedType.sheetContent, this.worksheet, null, this.worksheet.getId());
  		}
  
