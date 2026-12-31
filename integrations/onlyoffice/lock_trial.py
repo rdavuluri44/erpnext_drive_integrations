@@ -38,7 +38,7 @@ RULES = """()=>[0,1].map(i=>(Asc.editor.asc_getCF(Asc.c_oAscSelectionForCFType.w
 LISTS = """()=>{const s=Asc.editor.getJsApi().GetSheets()[0],o=[];for(let r=1;r<=34;r++){let f;try{f=s.GetRange('F'+r).GetValidation().GetFormula1()}catch(e){}
     if(f)o.push(r+' '+f)}return o}"""
 SOURCES = """()=>{const s=Asc.editor.getJsApi().GetSheets()[0],o=[];for(const c of 'DEFGH')for(let r=1;r<=20;r++){let f;try{f=s.GetRange(c+r).GetValidation().GetFormula1()}catch(e){}
-    if(f)o.push(c+r+' '+f)}return o}"""
+    if(f)o.push(c+r+' '+f.replace(/^=/,''))}return o}"""
 BLIND = False                                             # the fault: see `fault`
 
 
@@ -502,9 +502,12 @@ def listed(where, code, kind='list', other=None):
 
 
 def sourced(text, wanted, moves, both):
-    """`text`: what the list in F10:F14 looks at; `wanted`: its first and last cell and the text after all `moves`. Then undo, and with one person redo; with two the file, opened again."""
+    """`text`: what the list in F10:F14 looks at, {r}: the row of each cell, {r-1}: the one above; a move `cut to X`: cut there; `wanted`: its first and last cell and the text after all `moves`. Then undo, and with one person redo; with two the file, opened again."""
+    def put(text, r):
+        return text.replace('{r-1}', str(r - 1)).replace('{r}', str(r))
+
     def lists(first, last, text):
-        return ['%s%d %s' % (first[0], r, text) for r in range(int(first[1:]), int(last[1:]) + 1)]
+        return ['%s%d %s' % (first[0], r, put(text, r)) for r in range(int(first[1:]), int(last[1:]) + 1)]
 
     def steps(people, ask, tell):
         b = openpyxl.Workbook()
@@ -514,7 +517,7 @@ def sourced(text, wanted, moves, both):
             for r in range(1, 21):
                 sheet.append(['%s%d' % (c, r) for c in 'abcdef'])
         b.defined_names['Places'] = DefinedName('Places', attr_text='Sheet1!$C$5:$C$8')
-        a.add_data_validation(DataValidation(type='list', formula1=text, sqref='F10:F14'))
+        a.add_data_validation(DataValidation(type='custom' if set(text) & set('<>') else 'list', formula1=put(text, 10), sqref='F10:F14'))
         out = io.BytesIO()
         b.save(out)
         U.FILE.update(data=out.getvalue(), version=U.FILE['version'] + 1, saved=None)
@@ -527,7 +530,11 @@ def sourced(text, wanted, moves, both):
 
         def move():
             for where, code, sheet in moves:
-                last.call(where, code, sheet)
+                if code.startswith('cut to '):
+                    last.clip(where, 'cut', sheet)
+                    last.clip(code[7:], 'paste', sheet)
+                else:
+                    last.call(where, code, sheet)
                 last.p.wait_for_timeout(4000)
         look('at first', before)
         move()
@@ -548,7 +555,7 @@ def sourced(text, wanted, moves, both):
         look('moved again', after)
         people.close(ask)
         in_file()
-        ask('in the file', lists_in_file(U.FILE['saved']), [(wanted[0] + ':' + wanted[1], wanted[2])])
+        ask('in the file', lists_in_file(U.FILE['saved']), [(wanted[0] + ':' + wanted[1], put(wanted[2], int(wanted[0][1:])))])
         U.FILE.update(data=U.FILE['saved'], version=U.FILE['version'] + 1, saved=None)
         again = people()
         ask('opened again', again.js(SOURCES), after)
@@ -557,6 +564,42 @@ def sourced(text, wanted, moves, both):
         again.undo()
         again.p.wait_for_timeout(3000)
         ask('opened again, a row put in and taken back', again.js(SOURCES), after)
+        people.close(ask)
+    return steps
+
+
+def cut_between(where, to, gone, back):
+    """B deletes the last row of the list, which looks at $C10; A cuts `where` to `to`; B undoes. `gone`: the text after the cut, for the first cell; `back`: does the undo happen?"""
+    def steps(people, ask, tell):
+        b = openpyxl.Workbook()
+        a = b.active
+        a.title = 'Sheet1'
+        for r in range(1, 21):
+            a.append(['%s%d' % (c, r) for c in 'abcdef'])
+        a.add_data_validation(DataValidation(type='list', formula1='$C10', sqref='F10:F14'))
+        out = io.BytesIO()
+        b.save(out)
+        U.FILE.update(data=out.getvalue(), version=U.FILE['version'] + 1, saved=None)
+        first, second = both = [people(), people('B')]
+
+        def lists(last, text):
+            return ['F%d %s' % (r, text.replace('10', str(r))) for r in range(10, last + 1)]
+
+        def look(what, right):
+            for p in both:
+                ask('%s: %s' % (what, p.who), p.js(SOURCES), right)
+        second.call('14:14', U.delete('delrow'), 0)
+        second.p.wait_for_timeout(4000)
+        look('the last row deleted', lists(13, '$C10'))
+        first.clip(where, 'cut', 0)
+        first.clip(to, 'paste', 0)
+        first.p.wait_for_timeout(4000)
+        look('cut by the other', lists(13, gone))
+        second.told()
+        second.undo()
+        second.p.wait_for_timeout(4000)
+        ask('said', second.told(), [] if back else ["Can't undo this. Someone changed it since."])
+        look('after the undo', lists(14 if back else 13, gone))
         people.close(ask)
     return steps
 
@@ -572,8 +615,26 @@ def the_sources():
                 ('a column put in', source, ('G10', 'G14', '$D$5:$D$8'), (('A:A', U.insert('inscol'), 0),)),
                 ('all it looks at deleted', source, ('F6', 'F10', '#REF!'), (('5:8', gone, 0),)),
                 ('it looks at another sheet, rows deleted here and there', 'Sheet2!' + source, ('F9', 'F13', 'Sheet2!$C$4:$C$7'), (('2:2', gone, 0), ('2:2', gone, 1))),
-                ('it looks at a name', 'Places', ('F8', 'F12', 'Places'), (('2:3', gone, 0),))):
+                ('it looks at a name', 'Places', ('F8', 'F12', 'Places'), (('2:3', gone, 0),)),
+                # each cell looks at its own row: what is written is meant for the first cell, and that one goes away
+                ('each cell its own row, the first row deleted', '$C{r}', ('F10', 'F13', '$C{r}'), (('10:10', gone, 0),)),
+                ('each cell its own row, rows across the first one deleted', '$C{r}', ('F9', 'F11', '$C{r}'), (('9:11', gone, 0),)),
+                ('one fixed row, the first row of the list deleted', 'C$5', ('F10', 'F13', 'C$5'), (('10:10', gone, 0),)),
+                # four of the five cells it looks at move up
+                ('each cell its own row, only the first one looked at deleted', '$C{r}', ('F10', 'F14', '$C{r-1}'), (('C10', U.delete('up'), 0),)),
+                # each reference is judged alone
+                ('a fixed cell beside its own one, the fixed one deleted', 'F{r}<$A$5', ('F9', 'F13', 'F{r}<#REF!'), (('5:5', gone, 0),)),
+                ('one fixed row for all, that row deleted', 'C$5', ('F9', 'F13', '#REF!'), (('5:5', gone, 0),)),
+                ('each cell and the one above it, the row above the list deleted', 'F{r}>F{r-1}', ('F9', 'F13', 'F{r}>F{r-1}'), (('9:9', gone, 0),)),
+                ('a fixed cell beside its own one, the fixed one cut', 'F{r}<$A$5', ('F10', 'F14', 'F{r}<$H$5'), (('A5', 'cut to H5', 0),)),
+                ('each cell its own row, two of the five cells it looks at cut', '$C{r}', ('F10', 'F14', '$C{r}'), (('C10:C11', 'cut to H10', 0),)),
+                ('each cell its own row, three of the five cells it looks at cut', '$C{r}', ('F10', 'F14', '$H{r}'), (('C10:C12', 'cut to H10', 0),)),
+                ('two references, most of the cells lose only the second one to a cut', '$C{r}>$C{r-1}', ('F10', 'F14', '$C{r}>$H{r-1}'), (('C9:C11', 'cut to H9', 0),)),
+                ('a whole column, the first row deleted', '$C:$C', ('F10', 'F13', '$C:$C'), (('10:10', gone, 0),))):
             yield 'a list and its source, %s: %s' % (what, 'two people' if both else 'one person'), sourced(text, wanted, moves, both)
+    # the first and the last cell keep theirs: they don't speak for the ones between them
+    yield 'a list and its source, most of the cells it looks at cut by the other before the undo', cut_between('C11:C13', 'H11', '$H10', False)
+    yield 'a list and its source, cells elsewhere cut by the other before the undo', cut_between('A2:A3', 'K2', '$C10', True)
 
 
 def the_asked():

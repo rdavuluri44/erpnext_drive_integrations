@@ -22,10 +22,18 @@ BRACKETS = {
                                               "removed[change.nSheetId + '|' + change.oData.nRow + '|' + change.oData.nCol]", "removed[item.SheetId + '|' + data.nRow + '|' + data.nCol]", 'places[key]', '[key]'],
         'maps by the id of a validation': ['first[data.id]', 'first[ids[i]]', 'first[item.id]', 'first[live.Id]', 'isDeleted[item.id]', 'own[change.oData.id]', 'own[this.Changes[i].oData.id]'],
         'a map by the name of a lock': ['objects[sheet + "|" + id]'],
+        'characters in a regular expression, not an access': ['$[0-9]', '$[A-Z]'],
         'lists, by a counted place': ['step[index]', 'Steps[steps]', 'Steps[mid]', 'Segments[lo]', 'ownChanges[index]', 'ownChanges[start]', 'reverseChanges[reverseIndex]', 'aResSerializable[firstChange]',
                                       'Changes[range.Position + range.Length - 1 - reversed.length]', 'Changes[range.Position]', 'Changes[index]', 'ranges[index]'],
+        'the search for single cells: maps by its own text of sheet and column (or kind of line)': [
+            'Columns[key]', 'Lines[key]', "Lines[dead.s + '|' + ('col' === dead.line ? 'row' : 'col')]", 'Written[column]', "Written[place.s + '|' + place.c1]"],
+        'the search for single cells: lists, by a counted place': [
+            'all[end]', 'all[hit]', 'all[hit - 1]', 'all[last]', 'all[n]', 'blocks[hit]', 'blocks[n]', 'steps[at]', 'steps[back]', 'sums[base]', 'sums[hit]', 'sums[last + 1]', 'sums[n]'],
         "the server's answer, which ONLYOFFICE reads by this name everywhere": ['result["lock"]', 'data["locks"]', 'Object.keys(data["locks"])', '["user"]', '[key1]', '[key2]'],
     },
+    '42-lists-follow.patch': {'characters in a regular expression, not an access': ['$[0-9]', '$[A-Z]'],
+                              'lists, by a counted place': ['all[index - 1]', 'formulas[index]', 'starts[index + 1]'],
+                              'pairs, first for rows, then for columns': ['reach[axis]', 'isFixed[axis]', 'isOwn[axis]']},
     '50-own-rules.patch': {'a map by row number': ['heights[bbox.r1]', 'heights[key]', 'Object.keys(heights)']},
 }
 PLACE = re.compile(r'\d+|[ijkz]|[ijkz] [-+] 1|[\w.]+\.length - 1')

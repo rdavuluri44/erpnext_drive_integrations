@@ -105,11 +105,13 @@ def book(kind='address', table=False):
         for n in range(1, 5001):
             b.active.append([n, 'name%d' % n, 'xy'[n % 2]])
         b.active.add_table(Table(displayName='Data', ref='A1:C5001'))
-    elif kind in ('towns', 'large'):
-        rows = 8 if kind == 'towns' else 5000
+    elif kind == 'towns' or kind.startswith('large'):      # large 200 2: 200 records, every second one is a y
+        rows, every = 8 if kind == 'towns' else 5000, 2
+        if ' ' in kind:
+            rows, every = map(int, kind.split()[1:])
         b.active.append(['No', 'Name', 'Town'])
         for n in range(1, rows + 1):
-            b.active.append([n, 'name%d' % n, 'xy'[n % 2]])
+            b.active.append([n, 'name%d' % n, 'xy'[n % every == 1]])
         b.active.add_table(Table(displayName='Data', ref='A1:C%d' % (rows + 1)))
         b.active['H1'], b.active['H2'] = '=SUM(A2:A%d)' % (rows + 1), '=A4*100'
         b.defined_names['Fifth'] = DefinedName('Fifth', attr_text="'%s'!$A$5" % SHEETS[0])
@@ -884,14 +886,24 @@ def speed():
         return [[round(x / 1000, 1) for x in n] for n in now]
 
     def shows(p):
-        return p.js("""()=>{const s=Asc.editor.getJsApi().GetActiveSheet(),o=[];for(let r=2;r<=5001;r++){const x=s.GetRange('A'+r);
-            if(!x.GetEntireRow().GetHidden())o.push(String(x.GetValue()))}return o.join(' ')}""")
+        return p.js("""end=>{const s=Asc.editor.getJsApi().GetActiveSheet(),o=[];for(let r=2;r<=end;r++){const x=s.GetRange('A'+r);
+            if(!x.GetEntireRow().GetHidden())o.push(String(x.GetValue()))}return o.join(' ')}""", rows + 1)
 
     def values(p):
-        return p.js("""()=>JSON.stringify(Asc.editor.getJsApi().GetActiveSheet().GetRange('A2:C5001').GetValue())""")
+        return p.js("""end=>JSON.stringify(Asc.editor.getJsApi().GetActiveSheet().GetRange('A2:C'+end).GetValue())""", rows + 1)
+
+    def names(p):
+        """Every name with its cells, tables too, and what stands beside the table: a refused undo must not have touched them."""
+        return p.js("""end=>JSON.stringify([Asc.editor.asc_getDefinedNames(Asc.c_oAscGetDefinedNamesList.All).map(n=>n.asc_getName()+' '+n.asc_getRef()).sort(),
+            Asc.editor.getJsApi().GetActiveSheet().GetRange('G1:H'+end).GetFormula()])""", rows + 1)
     for title, kind, between, must in (('nobody else', 'blocks', None, True), ('B types beside it', 'blocks', lambda b: b.type('F3', 'by B'), True),
                                        ('B puts in a row above', 'blocks', lambda b: b.call('1:1', insert('insrow')), False),
-                                       ('each record has a formula beside it', 'large', None, False)):
+                                       ('each record has a formula beside it', 'large', None, False),
+                                       ('50 blocks, 100 formulas beside them', 'large 100 2', None, True),
+                                       ('100 blocks, 200 formulas beside them', 'large 200 2', None, False),       # just about: it says which
+                                       ('100 blocks, 5,000 formulas beside them', 'large 5000 50', None, False),
+                                       ('1,000 blocks, 2,000 formulas beside them', 'large 2000 2', None, False)):
+        rows = int(kind.split()[1]) if ' ' in kind else 5000
         book(kind=kind)
         wrong = []
         try:
@@ -903,10 +915,10 @@ def speed():
         try:
             a.only('C1', 'y')
             a.p.wait_for_timeout(4000)
-            start, seen = values(a), shows(a)
+            start, seen, called = values(a), shows(a), names(a)
             for p in (a, b):
                 p.js(BUSY)
-            a.go('A4:A5001')
+            a.go('A4:A%d' % (rows + 1))
             began = time.time()
             a.js("()=>{Asc.editor.asc_deleteCellsInTable('Data',Asc.c_oAscDeleteOptions.DeleteRows)}")
             took = time.time() - began
@@ -917,7 +929,7 @@ def speed():
             if between:
                 between(b)
                 rest(a, (a, b))
-            deleted = [values(p) for p in (a, b)]
+            deleted, renamed = [values(p) for p in (a, b)], [names(p) for p in (a, b)]
             for p in (a, b):
                 p.js('()=>{window.BUSY=[0,0]}')
             a.told()
@@ -929,6 +941,12 @@ def speed():
             print('      undo: %s; %.1f s; A and B, seconds at work and longest standstill: %s; %s' % ('all back' if back else 'NOT back', took, busy, said or 'nothing said'), flush=True)
             if said and [values(p) for p in (a, b)] != deleted:
                 wrong.append('refused, and yet something has changed')
+            if said and [names(p) for p in (a, b)] != renamed:
+                wrong.append('refused, and yet a name, a table or a formula has changed')
+            if back and not between and [names(p) for p in (a, b)] != [called] * 2:
+                wrong.append('names, tables or formulas are not as before')
+            if said and busy[1][1] > .5:
+                wrong.append('the other page stood still for a refused undo')
             if not said and not back and not (between and not must):
                 wrong.append('not all back, and nothing said')
             if must and not back:
@@ -945,8 +963,8 @@ def speed():
             if FILE['saved']:
                 print('      saved %.1f s after both have gone' % (time.time() - began), flush=True)
                 kept = openpyxl.load_workbook(io.BytesIO(FILE['saved'])).worksheets[0]
-                if back and ([kept.cell(r, 1).value for r in range(2, 5002)] != list(range(1, 5001)) or
-                             ' '.join(str(kept.cell(r, 1).value) for r in range(2, 5002) if not kept.row_dimensions[r].hidden) != seen):
+                if back and ([kept.cell(r, 1).value for r in range(2, rows + 2)] != list(range(1, rows + 1)) or
+                             ' '.join(str(kept.cell(r, 1).value) for r in range(2, rows + 2) if not kept.row_dimensions[r].hidden) != seen):
                     wrong.append('the server saved something else')
             else:
                 wrong.append('not saved within ten minutes')
