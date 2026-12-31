@@ -35,6 +35,7 @@ const STYLE = `
 .mx_IncomingCallToast_AvatarWithDetails>:first-child{flex:none}
 .mx_IncomingCallToast_AvatarWithDetails>:last-child>:first-child{display:block;max-width:100%;unicode-bidi:isolate}
 .mx_ToastContainer:popover-open{position:fixed;inset:12px auto auto 62px;width:auto;height:auto;margin:0;padding:0;border:0;overflow:visible;background:none}
+.mx_ToastContainer:popover-open:has(.mx_IncomingCallToast_buttons button:last-child:is(:disabled,[aria-disabled=true])) .mx_Toast_toast{padding-bottom:4px}
 .mx_AuthPage:has(.mx_CompleteSecurity_header){visibility:hidden!important}
 #uf-chat-pane .uf-search{display:flex;align-items:center;gap:8px;width:100%;margin:0 0 10px;padding:7px 10px;border:1px solid var(--cpd-color-border-interactive-secondary);border-radius:8px;background:var(--cpd-color-bg-canvas-default);color:var(--cpd-color-text-secondary);font:var(--cpd-font-body-md-regular);cursor:pointer;text-align:left}
 #uf-chat-pane .uf-search span{flex:1 1 auto}
@@ -454,7 +455,8 @@ if (window.AudioContext) {
         return resume.call(this);
     };
 }
-/** A call that is shown in its room lies above everything of Element's page, the window of another call too: that window goes to the browser's top layer. */
+/** A call that is shown in its room lies above everything of Element's page, the window of another call too: that window goes to the browser's top layer.
+ *  Element's hint under the grey Join stays below that layer: the window ends right under its buttons then. */
 function aboveTheCall() {
     const box = document.querySelector('.mx_ToastContainer');
     if (!box || !box.showPopover) return;
