@@ -590,7 +590,7 @@ run 51995478453; the checks are listed in [`app/README.md`](../../integrations/d
 - a real printer, and a page that calls `window.print()` by itself;
 - two monitors, sleep and a changed network;
 - Windows' own keys (Alt+Tab, the Win key, Ctrl+Alt+Del, Win+L), and the keys in a real document in the office editor;
-- notifications as a person sees them, and whether the name in the notification of a call stays in Windows' list of past notifications (Electron has no "don't keep" for this kind);
+- notifications as a person sees them, and whether the name in the notification of a call stays in Windows' list of past notifications (Electron has no "don't keep" for this kind); and whether a mail's notification that came after a call's stays when the call's is taken away;
 - a second PC and a clean PC;
 - LocalSend between two real PCs, and a helper's view through the relay;
 - a large download through the private network, and many people at once.

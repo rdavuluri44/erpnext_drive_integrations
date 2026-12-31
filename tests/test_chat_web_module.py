@@ -141,7 +141,7 @@ const event = (id, ago) => ({ getId: () => id, getRoomId: () => '!a', getType: (
     getTs: () => now - ago, getContent: () => ({ sender_ts: now - ago, lifetime: 60000, notification_type: 'ring' }) });
 const toast = (e) => ({ key: 'call__!a', priority: 100, props: { notificationEvent: e } });      // Element's key names the room, not the call
 let called = 'Ravi', chats = {}, shown = false; const names = [], document = { querySelector: () => shown };
-const room = { roomId: '!a', name: 'Accounts', getLiveTimeline: () => ({ getEvents: () => events }), getMember: (id) => called && id === '@ravi:x' ? { name: called } : null };
+const room = { roomId: '!a', name: 'Accounts', getLiveTimeline: () => ({ getEvents: () => events }), getMember: (id) => called && id === '@ravi:x' ? { name: called + ' (@ravi:x)', rawDisplayName: called } : null };
 const cli = { getUserId: () => '@me', getRoom: () => room, getRooms: () => [room], getDeviceId: () => 'HERE', getAccountData: () => ({ getContent: () => chats }), getPushActionsForEvent: () => ({ notify: true }),
     matrixRTC: { getRoomSession: () => ({ memberships: people.map((userId) => ({ userId, deviceId: userId === '@me' ? 'HERE' : 'THERE' })) }) } };
 const client = () => cli, window = { mxToastStore: { getToasts: () => toasts } };
@@ -164,6 +164,11 @@ chats = { '@ravi:x': ['!a'] };
 more('between two people', again);
 called = '@ravi:x'; more('without a name', again);
 called = ''; more('not known in the chat', again);
+// Element's own window
+const text = { nodeValue: 'Accounts' }; let person; shown = { firstChild: text, closest: () => ({ toggleAttribute: (name, on) => { person = on; } }) };
+nameTheCaller(); out['the window, between two people'] = [text.nodeValue, person];
+chats = {}; text.nodeValue = 'Accounts'; nameTheCaller(); out['the window, a room'] = [text.nodeValue, person];
+chats = { '@ravi:x': ['!a'] }; shown = false;
 toasts = []; people = []; lookAtCalls();
 const late = event('$late', 0); let elsewhere = [];
 cli.getRooms = () => [room, { roomId: '!b', getLiveTimeline: () => ({ getEvents: () => [] }) }];
@@ -178,6 +183,7 @@ console.log(JSON.stringify(out));
             'a window while the page starts': [], 'over by the look': [], 'its window is still there': [], 'a new call': ['call $rings'], 'looked for again': [],
             'called again at once': ['call-end $rings', 'call $next'], 'over': ['call-end $next'], 'not told twice': [],
             'a room': ['Accounts'], 'between two people': ['Ravi'], 'without a name': ['ravi'], 'not known in the chat': ['ravi'],
+            'the window, between two people': ['ravi', True], 'the window, a room': ['Accounts', False],
             'told after a reload': ['call $late'], 'then in another call': ['call-end $late']})
 
     def test_the_sign_in_page_is_plain_not_a_photo(self):

@@ -446,6 +446,7 @@ class App {
       s.callNotice = false;
       if (s.noticeKind === 'call') s.noticeKind = '';
       if (this.tray) { this.tray.removeBalloon(); this.log('notice: call, taken away'); }
+      if (s.noticeKind === 'signin') this.notice('signin');      // it came after the call's and went with it, and is for whoever comes
     }
   }
   // The window may have left the Desk meanwhile, for the page after a sign-in that ended: nobody hears us there, so the Desk is loaded

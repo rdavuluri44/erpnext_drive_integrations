@@ -9,6 +9,7 @@ proxy and a certificate of its own. Two people sign in, each in a headless Chrom
 
 Not as on a site: people sign in with a word made here instead of the sign-in service; Synapse keeps its data in a file (SQLite); Chrome
 gives the camera and the microphone without asking; the page is not inside the Desk; there is no real network between the two."""
+import base64
 import hashlib
 import hmac
 import importlib.util
@@ -841,9 +842,15 @@ def in_the_desk(one, two, site, direct):
     leave()
     over(direct)
 
-    print('\n8. A chat between two people has a name of its own, and the Desk is loaded again while it rings', flush=True)
+    print('\n8. A chat between two people has a name and a picture of its own, and the Desk is loaded again while it rings', flush=True)
     named = lambda name: ask('PUT', '/_matrix/client/v3/rooms/%s/state/m.room.name' % direct, {'name': name}, one.who['access_token'])
     said = named('Night shift')
+    dot = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==')
+    sent = urllib.request.Request(SYNAPSE + '/_matrix/media/v3/upload', dot, method='POST', headers={'Content-Type': 'image/png', 'Authorization': 'Bearer ' + one.who['access_token']})
+    with urllib.request.urlopen(sent, timeout=30) as answer:
+        picture = json.loads(answer.read())['content_uri']
+    pictured = lambda what: ask('PUT', '/_matrix/client/v3/rooms/%s/state/m.room.avatar' % direct, what, one.who['access_token'])
+    check('the chat has a picture', pictured({'url': picture})[0] == 200 and until(lambda: two.chat().evaluate('id => window.mxMatrixClientPeg.get().getRoom(id).getMxcAvatarUrl()', direct) == picture, 15), picture)
     check('the chat is named', said[0] == 200 and until(lambda: two.chat().evaluate('id => window.mxMatrixClientPeg.get().getRoom(id).name', direct) == 'Night shift', 15), said)
     calls('Voice call', 'Night shift', 'Asha is calling.')      # the box names the person who calls
     since = time.time()
@@ -855,7 +862,18 @@ def in_the_desk(one, two, site, direct):
         two.press_box('Decline')
         check('and Decline works', until(lambda: two.box() == [], 5), two.box())
     over(direct)
+    two.page.click('#ph-status [data-status=chat]')
+    one.room('Night shift')
+    check('the first person calls, and Chat is in front', one.press('Voice call') and one.in_call(), one.errors[-3:])
+    window = lambda: two.chat().evaluate(WINDOW).get('words', '')
+    check("Chat's own window names the person who calls", until(lambda: 'Asha' in window(), 15) and 'Night shift' not in window(), window())
+    drawn = "() => { const b = document.querySelector('.mx_IncomingCallToast_AvatarWithDetails'); return b && [b.children.length, getComputedStyle(b.firstElementChild).display] }"
+    check("and does not show the chat's picture", until(lambda: two.chat().evaluate(drawn) == [2, 'none'], 5), two.chat().evaluate(drawn))
+    two.shot('8-desk-chat-window')
+    over(direct)
+    two.page.click('[data-app-id=erpnext]')
     named('')
+    pictured({})
     one.page.wait_for_timeout(3000)
 
 

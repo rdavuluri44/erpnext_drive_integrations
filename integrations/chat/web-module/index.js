@@ -34,6 +34,7 @@ const STYLE = `
 .mx_HomePage_default_buttons,.mx_HomePage_default_wrapper>*,
 .mx_UserSettingsDialog,.mx_SpaceCreateMenu_wrapper{display:none!important}
 .mx_ToastContainer:has(.mx_IncomingCallToast){grid-template-columns:minmax(0,1fr);max-width:min(360px,calc(100vw - 24px))}
+.mx_IncomingCallToast_AvatarWithDetails[data-uf-person]>:first-child{display:none!important}
 .mx_IncomingCallToast_AvatarWithDetails>:last-child{min-width:0}
 .mx_IncomingCallToast_AvatarWithDetails>:first-child{flex:none}
 .mx_IncomingCallToast_AvatarWithDetails>:last-child>:first-child{display:block;max-width:100%;unicode-bidi:isolate}
@@ -496,6 +497,27 @@ function endCall(id) {
     callsOver.add(id);
     tell({ type: 'call-end', id });
 }
+/** Between two people a call has the name of the person who calls; a room has its own name. The same for the Desk's box and for Element's window. */
+function callName(cli, event, room) {
+    const content = (cli.getAccountData('m.direct') || { getContent: () => ({}) }).getContent();
+    const direct = Object.values(content).flat().includes(room.roomId);
+    if (!direct) return { direct, name: oneLine(room.name) };
+    const sender = event.getSender(), member = room.getMember(sender);
+    const name = oneLine(member && member.rawDisplayName);     // `name` adds the account when two people here have the same name
+    return { direct, name: !name || name === sender ? chatName(sender) : name };
+}
+/** Element's window writes the chat's name there, beside the chat's picture. The text is changed in place, so Element's page goes on with the same element;
+ *  the picture is Element's own drawing and is left out between two people. */
+function nameTheCaller() {
+    const box = document.querySelector('.mx_IncomingCallToast_AvatarWithDetails>:last-child>:first-child');
+    if (!box || !box.firstChild) return;
+    const cli = client(), top = window.mxToastStore && window.mxToastStore.getToasts()[0];
+    if (!cli || !top || !callToasts().includes(top)) return;
+    const event = top.props.notificationEvent, room = cli.getRoom(event.getRoomId());
+    const { direct, name } = room ? callName(cli, event, room) : {};
+    box.closest('.mx_IncomingCallToast_AvatarWithDetails').toggleAttribute('data-uf-person', direct === true);
+    if (direct && box.firstChild.nodeValue !== name) box.firstChild.nodeValue = name;
+}
 function callWaits(cli, event, key) {
     const id = event.getId(), room = cli.getRoom(event.getRoomId());
     if (!id || !room || waiting.has(id) || callsOver.has(id)) return;
@@ -506,13 +528,9 @@ function callWaits(cli, event, key) {
         if (other.at > call.at) return;
         endCall(other.id);
     }
-    const content = (cli.getAccountData('m.direct') || { getContent: () => ({}) }).getContent();
-    const direct = Object.values(content).flat().includes(room.roomId);
-    // Between two people the box names the person who calls; a room has its own name.
-    const sender = event.getSender(), member = direct ? room.getMember(sender) : null;
-    const name = oneLine(direct ? member && member.name : room.name);
+    const { direct, name } = callName(cli, event, room);
     waiting.set(id, call);
-    tell({ type: 'call', id, room: room.roomId, name: direct && (!name || name === sender) ? chatName(sender) : name, direct, left: call.ends - Date.now(), window: !!key });
+    tell({ type: 'call', id, room: room.roomId, name, direct, left: call.ends - Date.now(), window: !!key });
 }
 /** Element's list of pop-ups changed, or a second went by while a call waits. */
 function lookAtCalls() {
@@ -860,6 +878,7 @@ function start() {
         closeUnwanted();
         cameraOff();
         aboveTheCall();
+        nameTheCaller();
         hearCalls();
         noSource();
         narrow();
