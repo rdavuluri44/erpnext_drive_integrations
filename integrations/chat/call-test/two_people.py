@@ -841,8 +841,11 @@ def in_the_desk(one, two, site, direct):
     leave()
     over(direct)
 
-    print('\n8. The Desk is loaded again while it rings', flush=True)
-    calls('Voice call', 'Ravi', 'Asha is calling.')
+    print('\n8. A chat between two people has a name of its own, and the Desk is loaded again while it rings', flush=True)
+    named = lambda name: ask('PUT', '/_matrix/client/v3/rooms/%s/state/m.room.name' % direct, {'name': name}, one.who['access_token'])
+    said = named('Night shift')
+    check('the chat is named', said[0] == 200 and until(lambda: two.chat().evaluate('id => window.mxMatrixClientPeg.get().getRoom(id).name', direct) == 'Night shift', 15), said)
+    calls('Voice call', 'Night shift', 'Asha is calling.')      # the box names the person who calls
     since = time.time()
     two.page.reload()
     back = two.hears('box Asha is calling.', since, 45)
@@ -852,6 +855,8 @@ def in_the_desk(one, two, site, direct):
         two.press_box('Decline')
         check('and Decline works', until(lambda: two.box() == [], 5), two.box())
     over(direct)
+    named('')
+    one.page.wait_for_timeout(3000)
 
 
 def ask_calls():

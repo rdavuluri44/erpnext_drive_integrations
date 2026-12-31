@@ -136,32 +136,49 @@ clip=null;assert.deepEqual(press(),[0,1],'no room open');'''
         code = MODULE[MODULE.index("const CALL = 'org.matrix"):MODULE.index("/** Join in the Desk's box")]
         script = """
 const FRAMED = true, told = [], now = Date.now(); let toasts = [], people = [], events = [];
-const tell = (m) => told.push(m.type + ' ' + m.id), chatName = (n) => n, setInterval = () => 1, clearInterval = () => {};
-const event = (id, ago) => ({ getId: () => id, getRoomId: () => '!a', getType: () => 'org.matrix.msc4075.rtc.notification', getSender: () => '@ravi',
+const tell = (m) => { told.push(m.type + ' ' + m.id); if (m.name) names.push(m.name); }, chatName = (n) => n.slice(1).split(':')[0], setInterval = () => 1, clearInterval = () => {};
+const event = (id, ago) => ({ getId: () => id, getRoomId: () => '!a', getType: () => 'org.matrix.msc4075.rtc.notification', getSender: () => '@ravi:x',
     getTs: () => now - ago, getContent: () => ({ sender_ts: now - ago, lifetime: 60000, notification_type: 'ring' }) });
 const toast = (e) => ({ key: 'call__!a', priority: 100, props: { notificationEvent: e } });      // Element's key names the room, not the call
-const room = { roomId: '!a', name: 'Ravi', getLiveTimeline: () => ({ getEvents: () => events }) };
-const cli = { getUserId: () => '@me', getRoom: () => room, getRooms: () => [room], getAccountData: () => null, getPushActionsForEvent: () => ({ notify: true }),
-    matrixRTC: { getRoomSession: () => ({ memberships: people.map((userId) => ({ userId })) }) } };
+let called = 'Ravi', chats = {}, shown = false; const names = [], document = { querySelector: () => shown };
+const room = { roomId: '!a', name: 'Accounts', getLiveTimeline: () => ({ getEvents: () => events }), getMember: (id) => called && id === '@ravi:x' ? { name: called } : null };
+const cli = { getUserId: () => '@me', getRoom: () => room, getRooms: () => [room], getDeviceId: () => 'HERE', getAccountData: () => ({ getContent: () => chats }), getPushActionsForEvent: () => ({ notify: true }),
+    matrixRTC: { getRoomSession: () => ({ memberships: people.map((userId) => ({ userId, deviceId: userId === '@me' ? 'HERE' : 'THERE' })) }) } };
 const client = () => cli, window = { mxToastStore: { getToasts: () => toasts } };
 """ + code + """
 const step = (name, on) => { told.length = 0; on(); out[name] = [...told]; }, out = {};
 const missed = event('$missed', 20000), rings = event('$rings', 1000), next = event('$next', 0);
-step('a window while the page starts', () => { people = ['@ravi']; toasts = [toast(missed)]; lookAtCalls(); });
+step('a window while the page starts', () => { people = ['@ravi:x']; toasts = [toast(missed)]; lookAtCalls(); });
 step('over by the look', () => { people = []; events = [missed]; earlierCalls(cli); });
 step('its window is still there', () => { lookAtCalls(); });
-step('a new call', () => { people = ['@ravi']; toasts = [toast(rings)]; events = [missed, rings]; lookAtCalls(); });
+step('a new call', () => { people = ['@ravi:x']; toasts = [toast(rings)]; events = [missed, rings]; lookAtCalls(); });
 step('looked for again', () => { earlierCalls(cli); });
 step('called again at once', () => { toasts = [toast(next)]; lookAtCalls(); });
 step('over', () => { people = []; lookAtCalls(); });
-step('not told twice', () => { people = ['@ravi']; lookAtCalls(); });
+step('not told twice', () => { people = ['@ravi:x']; lookAtCalls(); });
+// the name in the box, and a call that was told after the page was loaded again
+const more = (name, on) => { names.length = 0; step(name, on); out[name] = [...names]; };
+let n = 0; const again = () => { people = ['@ravi:x']; toasts = [toast(event('$more' + n++, 0))]; lookAtCalls(); };
+more('a room', again);
+chats = { '@ravi:x': ['!a'] };
+more('between two people', again);
+called = '@ravi:x'; more('without a name', again);
+called = ''; more('not known in the chat', again);
+toasts = []; people = []; lookAtCalls();
+const late = event('$late', 0); let elsewhere = [];
+cli.getRooms = () => [room, { roomId: '!b', getLiveTimeline: () => ({ getEvents: () => [] }) }];
+cli.matrixRTC.getRoomSession = (one) => ({ memberships: one.roomId === '!b' ? elsewhere : people.map((userId) => ({ userId })) });
+step('told after a reload', () => { people = ['@ravi:x']; events = [late]; earlierCalls(cli); });
+step('then in another call', () => { shown = true; elsewhere = [{ userId: '@me', deviceId: 'HERE' }]; lookAtCalls(); });
 console.log(JSON.stringify(out));
 """
         done = subprocess.run(['node', '-'], input=script, capture_output=True, text=True, encoding='utf-8', timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(json.loads(done.stdout), {
             'a window while the page starts': [], 'over by the look': [], 'its window is still there': [], 'a new call': ['call $rings'], 'looked for again': [],
-            'called again at once': ['call-end $rings', 'call $next'], 'over': ['call-end $next'], 'not told twice': []})
+            'called again at once': ['call-end $rings', 'call $next'], 'over': ['call-end $next'], 'not told twice': [],
+            'a room': ['Accounts'], 'between two people': ['Ravi'], 'without a name': ['ravi'], 'not known in the chat': ['ravi'],
+            'told after a reload': ['call $late'], 'then in another call': ['call-end $late']})
 
     def test_the_sign_in_page_is_plain_not_a_photo(self):
         # owner, 30 November 2026: "make this white background" (P129)

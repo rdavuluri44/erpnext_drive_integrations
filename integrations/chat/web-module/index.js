@@ -479,8 +479,15 @@ function ringEnds(event) {
     return from + Math.min(Number.isFinite(lifetime) ? lifetime : 90000, 600000);
 }
 const inCall = (cli, room) => cli.matrixRTC.getRoomSession(room).memberships.map((one) => one.userId || one.sender);
+/** Is this person in a call on this very page? */
+function inCallHere(cli) {
+    if (!document.querySelector('#mx_PersistedElement_container iframe')) return false;
+    const mine = (one) => (one.userId || one.sender) === cli.getUserId() && one.deviceId === cli.getDeviceId();
+    return cli.getRooms().some((room) => cli.matrixRTC.getRoomSession(room).memberships.some(mine));
+}
 function callOver(cli, call) {
     if (Date.now() >= call.ends || !cli.getRoom(call.room.roomId)) return true;
+    if (!call.key && inCallHere(cli)) return true;     // without a window of Element nothing makes its Join grey
     const people = inCall(cli, call.room);
     return !people.length || people.includes(cli.getUserId());
 }
@@ -501,9 +508,11 @@ function callWaits(cli, event, key) {
     }
     const content = (cli.getAccountData('m.direct') || { getContent: () => ({}) }).getContent();
     const direct = Object.values(content).flat().includes(room.roomId);
-    const name = oneLine(room.name);
+    // Between two people the box names the person who calls; a room has its own name.
+    const sender = event.getSender(), member = direct ? room.getMember(sender) : null;
+    const name = oneLine(direct ? member && member.name : room.name);
     waiting.set(id, call);
-    tell({ type: 'call', id, room: room.roomId, name: direct && name.startsWith('@') ? chatName(name) : name, direct, left: call.ends - Date.now(), window: !!key });
+    tell({ type: 'call', id, room: room.roomId, name: direct && (!name || name === sender) ? chatName(sender) : name, direct, left: call.ends - Date.now(), window: !!key });
 }
 /** Element's list of pop-ups changed, or a second went by while a call waits. */
 function lookAtCalls() {

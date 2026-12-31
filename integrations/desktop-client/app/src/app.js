@@ -62,7 +62,7 @@ class App {
     this.clicks = new WeakMap();
     this.state = { deskLoaded: false, deskTrying: false, deskEver: false, deskFailed: false, deskReady: false, leftDesk: false, signIn: false, signInFailed: false, bluetooth: 'unknown', bluetoothAt: 0, bluetoothAsked: false,
       retries: 0, retryAt: 0, lostAt: 0, needsApproval: false, code: '', connected: false, open: false, paused: false, tooOld: false, updateState: '', ready: '', pauseWaits: false, pauseAt: 0, asking: false, forPause: false, thenUpdate: false,
-      unsaved: [], filesAt: 0, checkAt: 0, helper: null, calls: { port: 0, password: '' }, chatsEnd: 0, chatsGo: false, noteLeft: 0, note: '', on: null, barSaid: false, noticeKind: '', ending: false, picking: null, finding: null, bar: BAR, turn: 0 };
+      unsaved: [], filesAt: 0, checkAt: 0, helper: null, calls: { port: 0, password: '' }, chatsEnd: 0, chatsGo: false, noteLeft: 0, note: '', on: null, barSaid: false, noticeKind: '', callNotice: false, ending: false, picking: null, finding: null, bar: BAR, turn: 0 };
     this.chats = new Set();
     this.emptying = new Set();      // Chat's frames that have not become an empty page yet, after a sign-out
     this.altF4 = this.altSpace = -Infinity;
@@ -439,9 +439,14 @@ class App {
     const s = this.state, what = s.ending ? '' : this.calls.look(up(), this.away && !!this.tray, this.locked());
     if (what === 'show') {
       s.noticeKind = 'call';
+      s.callNotice = true;      // another notice may come after it, and this one is still there then
       this.tray.displayBalloon({ iconType: 'none', title: '', content: this.calls.text, noSound: false, respectQuietTime: true });
       this.log('notice: call');
-    } else if (what === 'take' && this.tray && s.noticeKind === 'call') { this.tray.removeBalloon(); s.noticeKind = ''; this.log('notice: call, taken away'); }
+    } else if (what === 'take' && s.callNotice) {
+      s.callNotice = false;
+      if (s.noticeKind === 'call') s.noticeKind = '';
+      if (this.tray) { this.tray.removeBalloon(); this.log('notice: call, taken away'); }
+    }
   }
   // The window may have left the Desk meanwhile, for the page after a sign-in that ended: nobody hears us there, so the Desk is loaded
   // again, which leads to the sign-in.
@@ -673,6 +678,8 @@ class App {
         // The next one is in before the last one's things went: those first, then the Desk again.
         if ((this.wiping || (this.due && this.due.told)) && core.isDeskPage(this.config, this.desk.webContents.getURL())) { this.loadDesk(); break; }
         s.deskReady = true;
+        this.calls.set(null);      // loaded again: it tells a call that still rings
+        this.lookAtCall();
         this.tellDesk('helper', s.helper);
         if (s.ready) this.tellDesk('update', { version: s.ready });
         if (s.on) this.tellDesk('support', { type: 'state', state: 'allowed', helper: s.on.name });

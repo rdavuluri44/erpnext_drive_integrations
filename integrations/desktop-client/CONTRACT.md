@@ -97,7 +97,7 @@ Set by the app before any page script, in the top frame of the Desk's own origin
   the window back. On the Desk's address the Desk gets `open` with the kind; when the window has left it (an expired session leads
   to the company website), the app loads the Desk again and sends no `open`
 - `call({name, room, left} | null)`: a call in Chat waits for this person's answer; `null`: none waits any more.
-  `name`: the caller's or the room's name, one line of plain text, at most 80 characters; the Desk cuts a longer one before it calls. `room`: true for a call in a room.
+  `name`: the name of the person who calls, or of the room, one line of plain text, at most 80 characters; the Desk cuts a longer one before it calls. `room`: true for a call in a room.
   `left`: whole milliseconds until its ringing ends, 1 to 600000. Anything else is refused.
   The Desk calls it when the call that comes first changes, also while Chat is in front. A new call replaces the one before.
   The app owns the two texts: "<name> is calling." and "Call started in <name>."
