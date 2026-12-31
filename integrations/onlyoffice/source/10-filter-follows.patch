@@ -1,8 +1,54 @@
+diff --git a/cell/model/History.js b/cell/model/History.js
+index 700407b..6c55304 100644
+--- a/cell/model/History.js
++++ b/cell/model/History.js
+@@ -745,6 +745,8 @@ CHistory.prototype.UndoRedoEnd = function (Point, oRedoObjectParam, bUndo) {
+ 			t.workbook.dependencyFormulas.unlockRecal();
+ 		});
+ 	});
++	// Changed by Unformat, 2026-12-31: all values are in, so rows that an undo has put back get the answer of their filter
++	t.workbook.hideRowsPutBack();
+ 	if (!bUndo && null == Point) {
+ 		Point = this.Points[this.Index];
+ 		AscCommon.CollaborativeEditing.Apply_LinkData();
 diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
-index 18ef9ef..b1e3343 100644
+index 18ef9ef..2120f97 100644
 --- a/cell/model/Workbook.js
 +++ b/cell/model/Workbook.js
-@@ -8598,7 +8598,8 @@
+@@ -4967,6 +4967,12 @@
+ 			fCallback();
+ 		}
+ 	};
++	// Changed by Unformat, 2026-12-31: see Worksheet.setRowsPutBack. Without such rows nothing happens.
++	Workbook.prototype.hideRowsPutBack = function () {
++		this.aWorksheets.forEach(function (ws) {
++			ws._hideRowsPutBack();
++		});
++	};
+ 	Workbook.prototype.DeserializeHistoryNative = function(oRedoObjectParam, data, isFull){
+ 		if(null != data)
+ 		{
+@@ -8446,6 +8452,9 @@
+ 		var offset = new AscCommon.CellBase(nDif, 0);
+ 		//renameDependencyNodes before move cells to store current location in history
+ 		var renameRes = this.renameDependencyNodes(offset, oActualRange);
++		this._moveRowsPutBack(0, gc_nMaxCol0, function (row) {
++			return row < start ? row : (row <= stop ? null : row + nDif);
++		});
+ 		var redrawTablesArr = this.autoFilters.insertRows("delCell", oActualRange, c_oAscDeleteOptions.DeleteRows);
+ 		if (false == this.workbook.bUndoChanges && false == this.workbook.bRedoChanges) {
+ 			this.updatePivotOffset(oActualRange, offset);
+@@ -8555,6 +8564,9 @@
+ 		var offset = new AscCommon.CellBase(count, 0);
+ 		//renameDependencyNodes before move cells to store current location in history
+ 		var renameRes = this.renameDependencyNodes(offset, oActualRange);
++		this._moveRowsPutBack(0, gc_nMaxCol0, function (row) {
++			return row < index ? row : row + count;
++		});
+ 		var redrawTablesArr = this.autoFilters.insertRows("insCell", oActualRange, c_oAscInsertOptions.InsertColumns);
+ 		if (false == this.workbook.bUndoChanges && false == this.workbook.bRedoChanges) {
+ 			this.updatePivotOffset(oActualRange, offset);
+@@ -8598,7 +8610,8 @@
  			this.copyCellXfRowInAllCols(index - 1, index, count);
  			//show rows and remain only cell xf property
  			this.getRange3(index, 0, index + count - 1, gc_nMaxCol0)._foreachRowNoEmpty(function(row) {
@@ -12,7 +58,7 @@ index 18ef9ef..b1e3343 100644
  			},function(cell) {
  				cell.clearDataKeepXf(borders[cell.nCol]);
  			});
-@@ -10241,6 +10242,19 @@
+@@ -10241,6 +10254,19 @@
  		this.workbook.dependencyFormulas.lockRecal();
  
  		var offset = new AscCommon.CellBase(oBBoxTo.r1 - oBBoxFrom.r1, oBBoxTo.c1 - oBBoxFrom.c1);
@@ -32,7 +78,7 @@ index 18ef9ef..b1e3343 100644
  		var prepared = this._moveMergedAndHyperlinksPrepare(oBBoxFrom, oBBoxTo, copyRange, wsTo, offset);
  		this._movePivots(oBBoxFrom, oBBoxTo, copyRange, offset, wsTo);
  		this._moveCleanRanges(oBBoxFrom, oBBoxTo, copyRange, wsTo);
-@@ -10329,11 +10343,121 @@
+@@ -10329,11 +10355,215 @@
  		}
  		//todo check if table boundaries have decreased
  	};
@@ -47,6 +93,7 @@ index 18ef9ef..b1e3343 100644
 +	 */
 +	Worksheet.prototype._moveFilterMarks = function (c1, c2, fNewRow) {
 +		var t = this;
++		this._moveRowsPutBack(c1, c2, fNewRow);
 +		var filters = [];
 +		if (this.AutoFilter && this.AutoFilter.Ref) {
 +			filters.push(this.AutoFilter);
@@ -143,6 +190,99 @@ index 18ef9ef..b1e3343 100644
 +			this.workbook.dependencyFormulas.calcTree();
 +		}
 +	};
++	/**
++	 * Rows that an undo puts back, for everyone who runs the step: they came back without the hidden marks they had. Their values
++	 * arrive with later records, so they are only remembered here and judged at the end, by Workbook.hideRowsPutBack.
++	 * @param {number} c1 first column of the cells that came back (0 for whole rows)
++	 * @param {number} c2 last column of the cells that came back (gc_nMaxCol0 for whole rows)
++	 * @param {number} r1 first row
++	 * @param {number} r2 last row
++	 */
++	Worksheet.prototype.setRowsPutBack = function (c1, c2, r1, r2) {
++		var rows = [];
++		for (var row = r1; row <= r2; ++row) {
++			rows.push(row);
++		}
++		this.rowsPutBack = this.rowsPutBack || [];
++		this.rowsPutBack.push({c1: c1, c2: c2, rows: rows});
++	};
++	// The remembered rows follow the cells that later records of the same batch move; fNewRow as in _moveFilterMarks.
++	Worksheet.prototype._moveRowsPutBack = function (c1, c2, fNewRow) {
++		if (!this.rowsPutBack) {
++			return;
++		}
++		var anywhere = new Asc.Range(c1, -1, c2, gc_nMaxRow0);
++		var res = [];
++		this.rowsPutBack.forEach(function (elem) {
++			var from = Math.max(c1, elem.c1), to = Math.min(c2, elem.c2);
++			if (from > to) {
++				res.push(elem);
++				return;
++			}
++			if (elem.c1 < from) {
++				res.push({c1: elem.c1, c2: from - 1, rows: elem.rows});
++			}
++			if (to < elem.c2) {
++				res.push({c1: to + 1, c2: elem.c2, rows: elem.rows});
++			}
++			var rows = [];
++			elem.rows.forEach(function (row) {
++				var newRow = fNewRow(row, anywhere);
++				if (null !== newRow) {
++					rows.push(newRow);
++				}
++			});
++			res.push({c1: from, c2: to, rows: rows});
++		});
++		this.rowsPutBack = res;
++	};
++	/**
++	 * Hides the remembered rows that their filter hides: in the sheet itself and in the active view, each by its own filter and by
++	 * what the cells hold now. It never shows a row, so rows hidden by hand or by a filter beside stay. No change is recorded.
++	 */
++	Worksheet.prototype._hideRowsPutBack = function () {
++		var t = this, putBack = this.rowsPutBack;
++		this.rowsPutBack = null;
++		if (!putBack) {
++			return;
++		}
++		var filters = [this.AutoFilter].concat(this.TableParts).filter(function (filter) {
++			return filter && filter.Ref && filter.getAutoFilter();
++		});
++		var minRow = null, maxRow = null;
++		var hide = function (byView) {
++			filters.forEach(function (filter) {
++				var condition = byView ? t.getNvsFilterByTableName(filter.isAutoFilter() ? null : filter.DisplayName) : filter;
++				if (!condition || !condition.isApplyAutoFilter()) {
++					return;
++				}
++				var autoFilter = filter.getAutoFilter();
++				putBack.forEach(function (elem) {
++					if (filter.Ref.c1 < elem.c1 || elem.c2 < filter.Ref.c2) {
++						return;
++					}
++					elem.rows.forEach(function (row) {
++						if (row <= autoFilter.Ref.r1 || autoFilter.Ref.r2 < row ||
++							!autoFilter.hiddenByAnotherFilter(t, null, row, autoFilter.Ref.c1, byView ? condition.columnsFilter : null)) {
++							return;
++						}
++						t._getRow(row, function (rowData) {
++							rowData.setHiddenMark(true, byView);
++						});
++						minRow = null === minRow ? row : Math.min(minRow, row);
++						maxRow = null === maxRow ? row : Math.max(maxRow, row);
++					});
++				});
++			});
++		};
++		hide(false);
++		if (null !== this.getActiveNamedSheetViewId()) {
++			hide(true);
++		}
++		if (null !== minRow && this.needRecalFormulas(minRow, maxRow)) {
++			this.workbook.dependencyFormulas.calcTree();
++		}
++	};
  	Worksheet.prototype._shiftCellsUp=function(oBBox){
  		var t = this;
  		var nTop = oBBox.r1;
@@ -154,7 +294,7 @@ index 18ef9ef..b1e3343 100644
  		var oActualRange = new Asc.Range(oBBox.c1, oBBox.r1, oBBox.c2, gc_nMaxRow0);
  		var offset = new AscCommon.CellBase(dif, 0);
  		//renameDependencyNodes before move cells to store current location in history
-@@ -10470,6 +10594,9 @@
+@@ -10470,6 +10700,9 @@
  		var nTop = oBBox.r1;
  		var nBottom = oBBox.r2;
  		var dif = nBottom - nTop + 1;
@@ -164,7 +304,7 @@ index 18ef9ef..b1e3343 100644
  		var oActualRange = new Asc.Range(oBBox.c1, oBBox.r1, oBBox.c2, gc_nMaxRow0);
  		var offset = new AscCommon.CellBase(dif, 0);
  		//renameDependencyNodes before move cells to store current location in history
-@@ -22040,6 +22167,11 @@
+@@ -22040,6 +22273,11 @@
  			}
  			oSortedIndexes[nFrom] = nTo;
  		}

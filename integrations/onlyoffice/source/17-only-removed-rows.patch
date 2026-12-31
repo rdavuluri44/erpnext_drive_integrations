@@ -1,0 +1,64 @@
+diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
+index 18ef9ef..2585944 100644
+--- a/cell/model/Workbook.js
++++ b/cell/model/Workbook.js
+@@ -8334,11 +8334,13 @@
+ 	Worksheet.prototype.getSheetViewType=function(){
+ 		return this.sheetViews && this.sheetViews.length && this.sheetViews[0].view;
+ 	};
+-	Worksheet.prototype.removeRows=function(start, stop, bExcludeHiddenRows){
++	// Changed by Unformat, 2026-12-31: opt_fRemoved is told each block of rows that is removed, from the bottom up.
++	Worksheet.prototype.removeRows=function(start, stop, bExcludeHiddenRows, opt_fRemoved){
+ 		var removeRowsArr = bExcludeHiddenRows ? this._getNoHiddenRowsArr(start, stop) : [{start: start, stop: stop}];
+ 		for(var i = removeRowsArr.length - 1; i >= 0; i--) {
+ 			var oRange = this.getRange(new CellAddress(removeRowsArr[i].start, 0, 0), new CellAddress(removeRowsArr[i].stop, gc_nMaxCol0, 0));
+ 			oRange.deleteCellsShiftUp();
++			opt_fRemoved && opt_fRemoved(removeRowsArr[i].start, removeRowsArr[i].stop);
+ 		}
+ 	};
+ 	Worksheet.prototype._getNoHiddenRowsArr=function(start, stop){
+diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
+index d9c6ea8..836ec73 100644
+--- a/cell/view/WorksheetView.js
++++ b/cell/view/WorksheetView.js
+@@ -18335,15 +18335,8 @@ function isAllowPasteLink(pastedWb) {
+ 						}
+ 						callback(isSuccess);
+ 					};
+-				} else if (c_oAscLockTypeElemSubType.DeleteRows === subType) {
+-					newCallback = function (isSuccess) {
+-						if (isSuccess) {
+-							t.collaborativeEditing.removeRowsRange(sheetId, ar.clone(true));
+-							t.collaborativeEditing.removeRows(sheetId, ar.r1, ar.r2 - ar.r1 + 1);
+-						}
+-						callback(isSuccess);
+-					};
+ 				}
++				// Changed by Unformat, 2026-12-31: DeleteRows is noted where the rows go (changeWorksheet), because rows that a filter hides stay
+             } else {
+                 if (c_oAscLockTypeElemSubType.InsertColumns === subType) {
+                     t.collaborativeEditing.addColsRange(sheetId, ar.clone(true));
+@@ -18354,9 +18347,6 @@ function isAllowPasteLink(pastedWb) {
+                 } else if (c_oAscLockTypeElemSubType.DeleteColumns === subType) {
+                     t.collaborativeEditing.removeColsRange(sheetId, ar.clone(true));
+                     t.collaborativeEditing.removeCols(sheetId, ar.c1, ar.c2 - ar.c1 + 1);
+-                } else if (c_oAscLockTypeElemSubType.DeleteRows === subType) {
+-                    t.collaborativeEditing.removeRowsRange(sheetId, ar.clone(true));
+-                    t.collaborativeEditing.removeRows(sheetId, ar.r1, ar.r2 - ar.r1 + 1);
+                 }
+             }
+         }
+@@ -19246,7 +19236,12 @@ function isAllowPasteLink(pastedWb) {
+ 								t.model.autoFilters.isEmptyAutoFilters(updateRange, c_oAscDeleteOptions.DeleteRows);
+ 
+ 								var bExcludeHiddenRows = t.model.autoFilters.bIsExcludeHiddenRows(checkRange, t.model.selectionRange.activeCell);
+-								t.model.removeRows(checkRange.r1, checkRange.r2, bExcludeHiddenRows);
++								// Changed by Unformat, 2026-12-31: only rows that really go are noted. A note for a row that stays moved the next
++								// change of a colleague into another row, for this person only.
++								t.model.removeRows(checkRange.r1, checkRange.r2, bExcludeHiddenRows, function (start, stop) {
++									t.collaborativeEditing.removeRowsRange(t.model.getId(), new asc_Range(0, start, gc_nMaxCol0, stop));
++									t.collaborativeEditing.removeRows(t.model.getId(), start, stop - start + 1);
++								});
+ 
+ 								t._updateSlicers(updateRange);
+ 								if (updateDrawingObjectsInfo2 && updateDrawingObjectsInfo2.updateRange) {

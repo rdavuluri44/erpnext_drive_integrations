@@ -38,7 +38,7 @@ PRIVATE = {'filter', 'date', 'clearcol', 'clear', 'view', 'resize'}         # ne
 KEEPS = PRIVATE | {'sort', 'buttons', 'wide', 'insrow', 'inscol', 'rename', 'torange', 'totable', 'copysheet', 'addsheet', 'movesheet', 'reopen'}     # loses no cell
 
 PLAIN = os.environ.get('GROUND') == 'untouched'  # ONLYOFFICE's own page and script, nothing of ours: no own views, so no rule about them
-CLEAN = not PLAIN                               # the rules of OFFICE-16 hold: an opening has no private view and shows every row
+CLEAN = not PLAIN and os.environ.get('WAY') != 'bare'                               # the rules of OFFICE-16 hold: an opening has no private view and shows every row
 OWN, MADE = 'Private - ', re.compile(r'(View|Temporary View )\d+')           # MADE: the editor's own names; our page gives another at once
 
 
