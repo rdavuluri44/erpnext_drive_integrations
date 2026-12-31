@@ -40,7 +40,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        script: [rows_bare]
+        script: [rows_noted_bare]
         image: ['onlyoffice/documentserver:10.0.0.1', 'onlyoffice/4testing-documentserver:10.0.5.68', 'onlyoffice/4testing-documentserver:10.1.0.7']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
