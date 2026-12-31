@@ -3,10 +3,10 @@
 // After each undo both pages are as if the steps taken back had never been done, or, when it is refused, as they were before it.
 // What is right is counted here by the names of the rows and columns, with no code of the editor. There is no redo after an undo with several people (the
 // editor empties that list), so the step is done again instead, and taken back again.
-// node several.js TREE [ROUNDS] [SEED] [SHOW]
+// node several.js TREE [ROUNDS] [SEED,SEED...] [SHOW]: so many random rounds for each seed; a seed that once found something stays in the workflow's list
 const [, , tree, rounds = 40, seed = 1, show = 3] = process.argv;
 const T = require('./pages.js')(tree);
-let q = +seed * 104729 + 1;
+let q = 1;
 const rnd = n => (q = (q * 48271) % 2147483647) % n, pick = a => a[rnd(a.length)], ROWS = 24, COLS = 16, L = i => String.fromCharCode(65 + i);
 const copy = x => JSON.parse(JSON.stringify(x));
 
@@ -32,6 +32,9 @@ const lines = (w, isRow, o) => {
 	});
 	w.items = w.items.filter(x => x.boxes.length || isRef(x));             // a formula or a name stays, as #REF!
 };
+// what a formula or a name still looks at when cells are pasted over a whole side of its area, or over all of it (Excel LTSC 2021 and ONLYOFFICE alike, 1 January 2027)
+const left = (b, t) => [0, 1].reduce((b, i) => !b || t[1 - i] > b[1 - i] || t[3 - i] < b[3 - i] || t[i] > b[i + 2] || t[i + 2] < b[i] ? b : t[i] <= b[i] && t[i + 2] >= b[i + 2] ? null :
+	t[i] <= b[i] ? b.map((x, k) => k === i ? t[i + 2] + 1 : x) : t[i + 2] >= b[i + 2] ? b.map((x, k) => k === i + 2 ? t[i] - 1 : x) : b, b);
 // false: there is no right answer for it by names (a row that it needs is not there)
 const apply = (all, o, isAfter) => {
 	const w = all[o.sheet], names = o.isRow ? w.rows : w.cols;
@@ -65,7 +68,8 @@ const apply = (all, o, isAfter) => {
 	if (box[2] - box[0] !== o.size[0] || box[3] - box[1] !== o.size[1]) return false;
 	const to = [w.rows.indexOf(o.to[0]), w.cols.indexOf(o.to[1])], [dr, dc] = [to[0] - box[0], to[1] - box[1]], moved = {};
 	if (to.includes(-1)) return false;
-	w.items.forEach(x => { x.boxes = x.boxes.map(b => b[0] >= box[0] && b[2] <= box[2] && b[1] >= box[1] && b[3] <= box[3] ? [b[0] + dr, b[1] + dc, b[2] + dr, b[3] + dc] : b); });
+	w.items.forEach(x => { x.boxes = x.boxes.map(b => b[0] >= box[0] && b[2] <= box[2] && b[1] >= box[1] && b[3] <= box[3] ? [b[0] + dr, b[1] + dc, b[2] + dr, b[3] + dc] :
+		isRef(x) ? left(b, [box[0] + dr, box[1] + dc, box[2] + dr, box[3] + dc]) : b).filter(Boolean); });
 	for (let r = box[0]; r <= box[2]; r++) for (let c = box[1]; c <= box[3]; c++) {
 		const k = w.rows[r] + ' ' + w.cols[c];
 		moved[w.rows[r + dr] + ' ' + w.cols[c + dc]] = w.vals[k];
@@ -151,6 +155,7 @@ const all2 = p => [0, 1].map(n => {
 	s.getRange3(0, 0, 90, 60)._foreachNoEmpty(c => { if (c.isFormula()) return; const v = c.getValue(); if (v) vals.push(L(c.nCol) + (c.nRow + 1) + '=' + v); });
 	return 'sheet ' + n + ' ' + items.sort().join('; ') + '\n' + vals.sort().join();
 });
+const fromTo = (p, {box: b, by}) => [[0, 0], by].map(([r, c]) => new p.S.A.Range(b[1] + c, b[0] + r, b[3] + c, b[2] + r));
 const run = (p, o) => {
 	const {A} = p.S, s = p.S.sheets[o.sheet], b = o.box;
 	if (o.kind === 'in' || o.kind === 'out') {
@@ -165,7 +170,7 @@ const run = (p, o) => {
 	if (o.kind === 'type') return s.getRange3(b[0], b[1], b[0], b[1]).setValue(o.text);
 	if (o.kind === 'merge') return s.mergeManager.add(new A.Range(b[1], b[0], b[3], b[2]), 1);
 	if (o.kind === 'unmerge') return s.mergeManager.get(new A.Range(b[1], b[0], b[3], b[2])).inner.forEach(e => s.mergeManager.removeElement(e));
-	const from = new A.Range(b[1], b[0], b[3], b[2]), to = new A.Range(b[1] + o.by[1], b[0] + o.by[0], b[3] + o.by[1], b[2] + o.by[0]);
+	const [from, to] = fromTo(p, o);
 	s._moveRange(from, to, false, s);
 	p.views[o.sheet].cellCommentator.moveRangeComments(from, to, false);
 };
@@ -181,7 +186,7 @@ const mean = (now, o) => {
 	return o.kind === 'merge' ? {...res, id: 'm' + made++} : {...res, size: [b[2] - b[0], b[3] - b[1]], to: [w.rows[b[0] + o.by[0]], w.cols[b[1] + o.by[1]]]};
 };
 
-const count = {right: 0, refused: 0, WRONG: 0, threw: 0, 'no right answer': 0, 'left out: issue 4065': 0}, why = {};
+const count = {right: 0, refused: 0, WRONG: 0, threw: 0, 'no right answer': 0, 'left out: issue 4065': 0, 'left out: a step that the window refuses': 0}, why = {};
 let shown = 0, alone = [0, 0];
 // plan: steps in their order, {mine, ops: [...] or a function of the sheet now}; then `undos` undos, and the last step once more
 const round = (title, items, plan, undos, isAgain) => {
@@ -195,6 +200,8 @@ const round = (title, items, plan, undos, isAgain) => {
 			const ops = [], me = step.mine ? B : A, you = step.mine ? A : B;
 			const list = typeof step.ops === 'function' ? step.ops(now) : step.ops;
 			if (!list || !list.length) return;
+			// pasted over a part of merged cells: the window says that it cannot (moveRangeHandle, CannotMoveRange), so nobody has done it
+			if (list.some(o => o.kind === 'cut' && me.S.sheets[o.sheet]._prepareMoveRange(...fromTo(me, o)) === -2)) return void count['left out: a step that the window refuses']++;
 			const s = me.act(() => list.forEach(o => { const m = mean(now, o); run(me, m); apply(now, m); ops.push(m); }));
 			sent.push(...s);
 			you.get(s);
@@ -275,7 +282,8 @@ for (const [title, items, plan, undos] of [
 	{id: 'Mine', kind: 'name', boxes: [[1, 2, 9, 2]]}, {id: 's1', kind: 'sum', host: 0, cell: ['r38', 'c20'], boxes: [[1, 2, 9, 2]]}, {id: 's2', kind: 'sum', host: 1, cell: ['r38', 'c20'], boxes: [[2, 2, 3, 2]]}]])
 	round(title + (more.length ? ', with notes, sums and a name' : ''), [[...items, ...more], []], plan, undos, true);
 
-for (let k = 0; k < +rounds; k++) {
+for (const one of String(seed).split(',')) for (let k = 0; k < +rounds; k++) {
+	if (!k) q = +one * 104729 + 1;
 	const items = [0, 1].map(s => {
 		const res = [];
 		for (let c = 1, n = 0; c < COLS - 3 && n < 3 + rnd(2); n++) {
@@ -332,7 +340,7 @@ for (let k = 0; k < +rounds; k++) {
 		plan.push({mine: true, ops: act(true)});
 		if (!isAlone) for (let n = rnd(3); n > 0; n--) plan.push({mine: false, ops: act(false)});
 	}
-	round('', items, plan, 1 + rnd(3), !rnd(3));
+	round('seed ' + one, items, plan, 1 + rnd(3), !rnd(3));
 }
 console.log(JSON.stringify(count), 'nothing done since: ' + alone[0] + ' taken back, ' + alone[1] + ' refused', JSON.stringify(why));
 process.exit(count.WRONG + count.threw + count['no right answer'] ? 1 : 0);
