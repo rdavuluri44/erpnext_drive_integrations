@@ -108,10 +108,10 @@ index 6c55304..aff06f9 100644
  CHistory.prototype.UndoRedoEnd = function (Point, oRedoObjectParam, bUndo) {
 diff --git a/cell/model/ShiftRun.js b/cell/model/ShiftRun.js
 new file mode 100644
-index 0000000..6fc5872
+index 0000000..b1d53c4
 --- /dev/null
 +++ b/cell/model/ShiftRun.js
-@@ -0,0 +1,477 @@
+@@ -0,0 +1,480 @@
 +/*
 + * Copyright (C) 2026 Unformat. Added on 2026-12-31 to a modified version of ONLYOFFICE sdkjs
 + * (Copyright (C) Ascensio System SIA, 2009-2026). It is not part of ONLYOFFICE's release.
@@ -527,6 +527,9 @@ index 0000000..6fc5872
 +			return AscCH.historyitem_AutoFilter_Change === type || AscCH.historyitem_AutoFilter_ChangeTableRef === type;
 +		if (AscCommonExcel.g_oUndoRedoCell === item.oClass)
 +			return AscCH.historyitem_Cell_ChangeValueUndo === type;
++		// the cells of one shared formula moved with the block; its text is not touched
++		if (AscCommonExcel.g_oUndoRedoSharedFormula === item.oClass)
++			return AscCH.historyitem_SharedFormula_ChangeShared === type;
 +		return !!item.oClass && (AscCommonExcel.g_oUndoRedoComment === item.oClass || AscCommonExcel.g_oUndoRedoCF === item.oClass);
 +	};
 +	/** @returns {?Asc.Range} */
@@ -590,7 +593,7 @@ index 0000000..6fc5872
 +	window['AscCommonExcel'].CShiftRuns = CShiftRuns;
 +})(window);
 diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
-index 96cba46..9add73b 100644
+index 96cba46..5ac99ad 100644
 --- a/cell/model/Workbook.js
 +++ b/cell/model/Workbook.js
 @@ -649,6 +649,7 @@
@@ -718,7 +721,21 @@ index 96cba46..9add73b 100644
  			AscFonts.IsCheckSymbols = false;
  
  			var oFontMap = this._generateFontMap();
-@@ -8483,10 +8537,33 @@
+@@ -7386,8 +7440,11 @@
+ 		var ws = new Worksheet(wb, this.index, this.Id);
+ 		ws.sName = this.sName;
+ 		for (var i = 0; i < this.TableParts.length; ++i) {
+-			var table = this.TableParts[i];
+-			ws.addTablePart(table.clone(null), false);
++			var table = this.TableParts[i].clone(null);
++			// Changed by Unformat, 2026-12-31: a copy tells the workbook it belongs to (see Worksheet._setHandlersTablePart). It told the
++			// one it was copied from, whose name for the table then got the range of the copy
++			table.handlers = null;
++			ws.addTablePart(table, false);
+ 		}
+ 		for (i = 0; i < this.sheetViews.length; ++i) {
+ 			ws.sheetViews.push(this.sheetViews[i].clone());
+@@ -8483,10 +8540,33 @@
  	};
  	Worksheet.prototype.removeRows=function(start, stop, bExcludeHiddenRows){
  		var removeRowsArr = bExcludeHiddenRows ? this._getNoHiddenRowsArr(start, stop) : [{start: start, stop: stop}];
@@ -755,7 +772,7 @@ index 96cba46..9add73b 100644
  	};
  	Worksheet.prototype._getNoHiddenRowsArr=function(start, stop){
  		var res = [];
-@@ -11097,6 +11174,12 @@
+@@ -11097,6 +11177,12 @@
  		return res;
  	};
  	Worksheet.prototype.renameDependencyNodes = function(offset, oBBox){
@@ -768,7 +785,7 @@ index 96cba46..9add73b 100644
  		return this.workbook.dependencyFormulas.shift(this.Id, oBBox, offset);
  	};
  	Worksheet.prototype.getAllCol = function(){
-@@ -27784,6 +27867,7 @@
+@@ -27784,6 +27870,7 @@
  	window['AscCommonExcel'].checkFormulaContainCell = checkFormulaContainCell;
  	window['AscCommonExcel'].Range = Range;
  	window['AscCommonExcel'].DefName = DefName;
