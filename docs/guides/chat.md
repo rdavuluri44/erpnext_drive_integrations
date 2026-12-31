@@ -167,6 +167,10 @@ module). The ERP's bot `@erp` keeps the spaces and rooms in step with the sites 
   `CI_CHAT_CONFIGURE_CALLS`). Voice and video with screen sharing, in one-to-one chats and rooms, through Element
   Call. ~~Over the tailnet or the office network when quality matters, through the relay on port 443 from anywhere~~
   (1 December 2026; replaced below).
+- **An incoming call is seen on the Chat page** (owner, 31 December 2026, P140; register CHAT-8). Element's own window says "Incoming voice call" or
+  "Incoming video call" with the caller's name, or "Group call started" with the room's name; the buttons are Join and Decline. "Join with video" is off until the person
+  switches it on; the microphone is on after Join. Join opens the call in its room, also when another room is open. No technical address and no other pop-up is shown. ~~All of Element's pop-ups hidden~~
+  (29 November 2026: a computer rang with nothing to press). Code: `integrations/chat/web-module/index.js`.
 - **Calls only over the private network** (owner, 25 December 2026, P140; register CHAT-11; SOP
   [calls in chat](../sop/chat-calls.md)). No relay and no public port: the call server's media port is on the server's private
   network address only, and its health check fails when it listens anywhere else. A device without the private network gets

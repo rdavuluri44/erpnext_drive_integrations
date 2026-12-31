@@ -92,12 +92,24 @@ clip=null;assert.deepEqual(press(),[0,1],'no room open');'''
 
     def test_one_left_pane_and_nothing_people_should_not_use(self):
         hidden = re.search(r'const STYLE = `\n(.*?)\{display:none!important\}', MODULE, re.S).group(1)
-        for selector in ('.mx_SpacePanel', '.mx_LeftPanel_roomListContainer>:not(#uf-chat-pane)', '.mx_ToastContainer',
+        for selector in ('.mx_SpacePanel', '.mx_LeftPanel_roomListContainer>:not(#uf-chat-pane)', '.mx_ToastContainer:not(:has(.mx_IncomingCallToast))',
                          '.mx_HomePage_default_buttons', '.mx_UserSettingsDialog', '.mx_SpaceCreateMenu_wrapper'):
             self.assertIn(selector, hidden)
         self.assertIn("'.mx_UserSettingsDialog,.mx_CreateRoomDialog,.mx_SpaceCreateMenu'", MODULE)
         for heading in ("'People'", "'Other rooms'"):
             self.assertIn(heading, MODULE)
+
+    def test_only_the_call_window_of_element_s_pop_ups_is_seen(self):
+        """Owner, 31 December 2026. Seen by a person: integrations/chat/call-test/two_people.py and tabs-test/trial.py."""
+        hidden = re.search(r'const STYLE = `\n(.*?)\{display:none!important\}', MODULE, re.S).group(1).replace('\n', '').split(',')
+        self.assertNotIn('.mx_ToastContainer', hidden, 'the call window is in there')
+        for part in ('.mx_ToastContainer:not(:has(.mx_IncomingCallToast))', '.mx_ToastContainer_stacked::before', '.mx_IncomingCallToast_expandButton',
+                     '.mx_IncomingCallToast_AvatarWithDetails>:last-child>:last-child'):
+            self.assertIn(part, hidden)
+        for stays in ('.mx_IncomingCallToast_buttons', '.mx_IncomingCallToast_actionButton'):
+            self.assertNotIn(stays, MODULE)
+        self.assertIn("if (cameraSeen.has(box)) continue;", MODULE, 'pressed once: what the person chooses afterwards stays')
+        self.assertIn("if (box.checked) box.click();", MODULE)
 
     def test_the_sign_in_page_is_plain_not_a_photo(self):
         # owner, 30 November 2026: "make this white background" (P129)

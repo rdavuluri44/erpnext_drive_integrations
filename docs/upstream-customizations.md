@@ -1978,6 +1978,12 @@ clean upload 200, the EICAR test file 400).
 - **The Desk's colour theme (P198):** the module sets the variables `--cpd-color-*` of Element's design tokens (11.3.0 read) on `body`, with
   `!important`; critical, success and info colours stay. **Upgrade: re-check** the room list, a room and a dialog in light and dark. **Silent** if a variable is renamed: that part then keeps upstream's
   colour. Test: `tests/test_desk_colours.py` (values and names; no upstream page).
+- **The window of an incoming call (owner, 31 December 2026):** the module hid all of Element's pop-ups (`mx_ToastContainer`), so a computer rang for up to 90 seconds
+  with nothing to press. The pop-up is now hidden only while it holds no `mx_IncomingCallToast`. Element shows one at a time, the highest priority first: a call has 100, every other one less (read in
+  1.12.38; only Element's older kind of call also has 100, and `use_exclusively` puts Element Call in its place). Hidden in the window: the technical address and the line of who is in the call (the last part of
+  `mx_IncomingCallToast_AvatarWithDetails`), "Expand" (`mx_IncomingCallToast_expandButton`) and the edge that shows that more pop-ups wait (`mx_ToastContainer_stacked`). "Join with video" starts on in Element, without a
+  setting; the module presses it once, before the window is painted. **Upgrade: re-check** with `integrations/chat/call-test/two_people.py` and `integrations/chat/tabs-test/trial.py`. **Loud** there; without them **silent**: a renamed switch
+  starts the camera at Join, a renamed class hides the window or shows the address. Retire the switch's part once Element has a setting.
 - **The Desk's text size (repaired 31 December 2026):** the module set `baseFontSizeV2`, which Element had already dropped before 1.12.36:
   the Desk's smaller or larger text did nothing in Chat, and nobody was told. Element's setting is now `fontSizeDelta`, the pixels more or less than the browser's own
   size (-2, 0, +2). The trial of the tabs now measures the size and the mode in the real page.

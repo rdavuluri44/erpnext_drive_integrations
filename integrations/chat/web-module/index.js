@@ -7,6 +7,8 @@
 //     filter chips and "+"), home page buttons, settings and prompts are hidden. Element's own search stays (owner,
 //     30 November 2026: "put back the apps's one search"): a "Search" button at the top of the pane opens Element's
 //     search window, Ctrl+K does the same, and a room's own message search is shown;
+//   * shows Element's window of an incoming call, and no other of its pop-ups (owner, 31 December 2026), without the caller's
+//     technical address, "Expand" and the line of who is in the call; its camera switch starts off;
 //   * gives the sign-in and sign-out page a plain page background instead of Element's photo (owner, 30 November
 //     2026: "make this white background"; P129): white in light mode, the dark canvas in dark mode, and the footer
 //     ("Powered by Matrix" only; the other links are emptied in config.json) in grey on it;
@@ -22,7 +24,8 @@ const DESK = 'https://erp.example.com';
 const FRAMED = window.self !== window.top;
 const OPEN_KEY = 'uf-chat-open-spaces';
 const STYLE = `
-.mx_SpacePanel,.mx_LeftPanel_roomListContainer>:not(#uf-chat-pane),.mx_ToastContainer,
+.mx_SpacePanel,.mx_LeftPanel_roomListContainer>:not(#uf-chat-pane),.mx_ToastContainer:not(:has(.mx_IncomingCallToast)),
+.mx_ToastContainer_stacked::before,.mx_IncomingCallToast_expandButton,.mx_IncomingCallToast_AvatarWithDetails>:last-child>:last-child,
 .mx_HomePage_default_buttons,.mx_HomePage_default_wrapper>*,
 .mx_UserSettingsDialog,.mx_SpaceCreateMenu_wrapper{display:none!important}
 .mx_AuthPage:has(.mx_CompleteSecurity_header){visibility:hidden!important}
@@ -57,6 +60,7 @@ const STYLE = `
 html.uf-chat-one-room .mx_MatrixChat>[data-group]>#left-panel,html.uf-chat-one-room .mx_MatrixChat>[data-group]>.mx_Separator,html.uf-chat-one-room .uf-chat-menu{display:none!important}
 html.uf-chat-one-room .mx_MatrixChat>[data-group]>[data-panel]:not(#left-panel){flex:1 1 auto!important;min-width:0}
 @media (max-width: 767.98px){
+.mx_ToastContainer{left:12px!important;max-width:calc(100vw - 24px)}
 .uf-chat-menu{display:inline-flex}
 .mx_MatrixChat>[data-group] .mx_Separator{display:none!important}
 .mx_RoomHeader>div:has(>.mx_FacePile),.mx_RoomHeader>.mx_FacePile{display:none!important}
@@ -390,6 +394,17 @@ function onPaneClick(event) {
     }
 }
 
+// Owner, 31 December 2026: "yes, camera off until the person switches it on". Element starts "Join with video" on, and Join skips the page before
+// the call: the camera would start at once. Element has no setting for it, so its own switch is pressed once, before the window is painted.
+const cameraSeen = new WeakSet();
+function cameraOff() {
+    for (const box of document.querySelectorAll('.mx_IncomingCallToast_content input[type="checkbox"]')) {
+        if (cameraSeen.has(box)) continue;
+        cameraSeen.add(box);
+        if (box.checked) box.click();
+    }
+}
+
 /** Element's own settings and "create" dialogs are not for people here: close them if opened. */
 let skippingIdentity = false;
 function closeUnwanted() {
@@ -668,6 +683,7 @@ function start() {
     let ready = false;
     const observer = new MutationObserver(() => {
         closeUnwanted();
+        cameraOff();
         noSource();
         narrow();
         if (!pane || !pane.isConnected) schedule();
