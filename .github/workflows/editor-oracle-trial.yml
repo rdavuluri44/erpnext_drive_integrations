@@ -3,7 +3,7 @@ name: Editor oracle trial
 on:
   push:
     branches: ['p61/editor-one-pass-joined']
-    paths: ['.github/workflows/editor-oracle-trial.yml', 'integrations/onlyoffice/source/**', 'integrations/onlyoffice/oracle_trial.py']
+    paths: ['.github/workflows/editor-oracle-trial.yml', 'integrations/onlyoffice/source/**', 'integrations/onlyoffice/oracle_trial.py', 'integrations/onlyoffice/pace_trial.py']
 permissions:
   contents: read
   actions: read
@@ -114,3 +114,39 @@ jobs:
           "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r tests/browser-requirements.txt
           "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r integrations/onlyoffice/filter_trial_requirements.txt
           "$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/oracle_trial.py compare "$RUNNER_TEMP/today" "$RUNNER_TEMP/${{ matrix.other }}"
+
+  # how long, and is an undo refused for its time? After the rounds, so that nothing else of ours runs beside it
+  pace:
+    needs: [build, trial]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {way: ours, part: own/row/2499/undo own/row/2499/undo own/entire/2499/undo rules/row/2499/undo}
+          - {way: ours, part: own/row/2499/alone own/entire/2499/alone own/row/1/alone own/row/1/undo inside/row/2499/undo named/row/1000/undo}
+          - {way: ours, part: named/entire/1000/alone own/entire/1000/alone named/entire/1000/alone own/entire/1000/alone}
+          - {way: image, part: named/entire/1000/alone own/entire/1000/alone own/row/1/alone}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n kits -D "$RUNNER_TEMP/kits"
+      - name: A browser, and a library that writes the made-up workbook
+        run: |
+          python3 -m venv "$RUNNER_TEMP/page"
+          "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r tests/browser-requirements.txt
+          "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r integrations/onlyoffice/filter_trial_requirements.txt
+          "$RUNNER_TEMP/page/bin/playwright" install --with-deps chromium > "$RUNNER_TEMP/install.txt" 2>&1 || { tail -20 "$RUNNER_TEMP/install.txt"; exit 1; }
+      - run: |
+          PY="$RUNNER_TEMP/page/bin/python -u"
+          $PY integrations/onlyoffice/faults.py --kit "$RUNNER_TEMP/kits/new" start ${{ matrix.way }}
+          $PY integrations/onlyoffice/pace_trial.py - ${{ matrix.part }}
+      - name: What the server noted
+        if: always()
+        run: |
+          docker exec editor grep -A3 -E 'changesError|undoOwnStep|ERROR' /var/log/onlyoffice/documentserver/docservice/out.log | cut -c1-500 | tail -40 || true

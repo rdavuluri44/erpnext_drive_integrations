@@ -3,7 +3,7 @@
 
     pace_trial.py MAPS KIND/COMMAND/BLOCKS[/profile|/undo|/alone[/profile]] ...     MAPS: the folder with the source maps of the build, or -
         KIND own (a formula beside each record, =A2*2), next (from the record under it), table (none),
-        inside (a column of the table, =A2*2), named (the same by the table's own words), sums (ten sums over the table); COMMAND row or entire
+        rules (as own, and ten coloured rules over the table), inside (a column of the table, =A2*2), named (the same by the table's own words), sums (ten sums over the table); COMMAND row or entire
         undo: with two people, then A takes it back; alone: one person, the step, Undo, Redo
 """
 import bisect
@@ -18,6 +18,8 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import openpyxl
+from openpyxl.formatting.rule import FormulaRule
+from openpyxl.styles import PatternFill
 from openpyxl.worksheet.table import Table
 
 import follow_trial as t
@@ -88,6 +90,15 @@ def spent(profile, maps, who):
 
 
 def book(kind, rows=5000):
+    if kind == 'rules':
+        t.book('own', rows=rows)
+        b = openpyxl.load_workbook(io.BytesIO(t.FILE['data']))
+        for n in range(10):
+            b.worksheets[0].conditional_formatting.add(f'A{n + 2}:C{rows + 1}', FormulaRule(formula=[f'$A{n + 2}={n * 7}'], fill=PatternFill('solid', bgColor='FFFF00')))
+        out = io.BytesIO()
+        b.save(out)
+        t.FILE.update(data=out.getvalue(), version=t.FILE['version'] + 1)
+        return
     if kind not in ('inside', 'named', 'sums'):
         return t.book(kind, rows=rows)
     b = openpyxl.Workbook()
