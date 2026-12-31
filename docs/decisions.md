@@ -21,6 +21,7 @@ discussion that led to a decision is not repeated here.
     faults (after lost packets with VP9, and when a picture is resumed) and brings newer parts of LiveKit's own. Not taken now; it can come with the next change of the call server.
 - **Calls:** the newer call page takes its ticket through the chat server. This works only when the token service's address is exactly the one the chat server names, so the renderer
   now makes both from the call host. The token service is not restarted while people are in a call (SOP).
+  Releasing this update restarts it too, so it is deployed when no call is running.
 - **Repaired with it:** the Desk's smaller or larger text now also counts in Chat, as decided on 29 November 2026. It had stopped working unnoticed, because Element had renamed its setting.
 - **New check:** a real call between two made-up people, in the pinned pages and servers, on GitHub ("Real call").
 - **State:** built; the call between two made-up people works on GitHub (pictures, sound, a shared screen, no new question), also between a page of 1.12.36

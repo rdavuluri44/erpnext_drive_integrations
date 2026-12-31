@@ -2111,6 +2111,11 @@ clean upload 200, the EICAR test file 400).
     asks Synapse (`/_matrix/client/unstable/io.element.msc4195/rtc/livekit/get_token`), which passes it on (MSC4512). It turns to the call host only
     where Synapse does not know the request; any other refusal ends the call. Old and new pages meet in the same call
     (tried 31 December 2026 on GitHub with 1.12.36 and 1.12.38, whichever starts: sound, picture, shared screen).
+    Both proofs stand in runs that are red as a whole, for other reasons:
+    - The old page starts, the new one joins: "Real call" run 52968581183, second job, all green. Its first job has two old pages, which do not take their
+      ticket through the chat server, and the trial asks for that.
+    - The new page starts, the old one joins: run 52969464509, second job. Its four red lines come after the token service's restart in a call between two,
+      where one hanging up ends the call for both. The trial expected otherwise; the job with two new pages fails in the same four lines.
   - **New condition:** the token service's `LIVEKIT_URL` (`CI_CHAT_CALL_AUTH_LIVEKIT_URL`) must be, letter for letter, the `url` Synapse names
     (`wss://<call host>/livekit/sfu`, without a slash at the end). Otherwise the token service answers 400 and **no call starts**. Before, it did not matter. So
     `tools/prepare_runtime.py` (`check_call_public`) makes it from `CI_CHAT_CONFIGURE_CALL_URL`, whatever a profile says.

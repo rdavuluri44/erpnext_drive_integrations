@@ -37,6 +37,9 @@ once for the camera and the microphone; allow both. To share a screen, use the s
 4. The server's firewall lets UDP `7882` in from the private network's interface (`tailscale0`) only. `check_calls.py` does not see the
    firewall.
 
+**Before a deploy of the chat stack, an update of the chat page included (operator).** Do it when no call is running: the deploy also starts the token
+service again (below).
+
 **After an update of the chat page (operator).** Make the test call under "Checks". People who still have the old page open can go on: old and
 new pages meet in the same call. After a security update ask everybody to load Chat again, because an open page keeps the old program. The token service's address (`CI_CHAT_CALL_AUTH_LIVEKIT_URL`) is made by the renderer from the call host; what a
 profile says for it is not used.
