@@ -44,7 +44,8 @@ systemd -> thinclient-kiosk.service: user "kiosk" -> sway -> Chromium --kiosk on
   (`/usr/share/thinclient/sway/config`): no key binding that does something (Alt+F4 and Ctrl+N are bound to `nop`
   since the keys of 25 December 2026, P198; see "Keys" below), Ctrl+Alt+F1 to F12 are plain keys (`srvrkeys:none`,
   no switching to a text console), no Xwayland (the build stops if the package is there), no sway messages. logind has
-  no consoles (`NAutoVTs=0`), every getty, the debug shell and Ctrl+Alt+Del are masked, root is locked, magic SysRq is
+  no consoles (`NAutoVTs=0`) and ends what the kiosk's session started when that session ends (`KillUserProcesses=yes`
+for the kiosk user only), every getty, the debug shell and Ctrl+Alt+Del are masked, root is locked, magic SysRq is
   off. When the browser is closed, sway ends and systemd starts both again. Without Web sites the screen is exactly as
   before: the Desk alone, no bar.
 - **Touchpads** (P247, owner, 14 December 2026): as on Windows. A tap clicks (`touchpad.tap`), two fingers scroll the

@@ -234,7 +234,11 @@ class RenderedFiles(unittest.TestCase):
         # test_thinclient_sway checks the file).
         self.assertIn('ExecStart=/usr/bin/sway --config /usr/share/thinclient/sway/config', kiosk)
         self.assertNotIn('/usr/bin/cage', kiosk)
-        self.assertIn('NAutoVTs=0', files['rootfs/etc/systemd/logind.conf.d/thinclient.conf'])
+        logind = files['rootfs/etc/systemd/logind.conf.d/thinclient.conf']
+        self.assertIn('NAutoVTs=0', logind)
+        # the kiosk's session takes the programs it started with it when it ends; only the kiosk user
+        self.assertIn('KillUserProcesses=yes', logind.splitlines())
+        self.assertIn('KillOnlyUsers=kiosk', logind.splitlines())
         self.assertIn('kernel.sysrq = 0', files['rootfs/etc/sysctl.d/90-thinclient.conf'])
         customize = (MODULE / 'customize.sh').read_text(encoding='utf-8')
         for unit in ('getty@.service', 'serial-getty@.service', 'autovt@.service', 'debug-shell.service',

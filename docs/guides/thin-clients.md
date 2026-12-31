@@ -5547,7 +5547,9 @@ screens and option a"), with the first name shown and no sign-out button. Decisi
   monitor switched on again, and one it cannot cover is switched off until the unlock; the unlock gives each monitor
   back what it showed, and the lock is let go only once sway has taken it), the lock window is full screen on the
   Desk's monitor with the keyboard and is put back in front at once if anything else gets it, and every other service's sway commands leave out focus, full screen and workspace
-  switches. Ctrl+\`, Ctrl+Tab and Alt+Tab are not sway bindings: in the lock window they reach only the lock page. The keys that close a
+  switches. Ctrl+\`, Ctrl+Tab and Alt+Tab are not sway bindings: in the lock window they reach only the lock page. On
+  the lock page only Enter does something: it presses Unlock, also after a click beside the button; a key held down
+  presses once. The keys that close a
   Chromium window or tab or quit it (Ctrl+W, Ctrl+Shift+W, Ctrl+F4, Ctrl+Q, Ctrl+Shift+Q, Alt+F4) are bound to "nop"
   in the lock's mode, so sway takes them and a passer-by cannot end someone's session from the lock screen (review of
   22 December 2026; before, Ctrl+W closed the lock browser and ended the session). A page cannot cancel these keys and

@@ -93,6 +93,15 @@ class TextsTest(unittest.TestCase):
         self.assertIn('logo.js', html)
         self.assertIn('textContent', html)
         self.assertNotIn('innerHTML', html)
+
+    def test_the_page_takes_only_enter_to_its_button(self):
+        html = PAGE.read_text(encoding='utf-8')
+        script = html.split('<script>', 1)[1]
+        # every key is dropped but Enter or Space on the button; Enter elsewhere presses the button; a held key once
+        self.assertIn("if (e.repeat) { e.preventDefault(); return; }", script)
+        self.assertIn("if (e.target === b && (e.key === 'Enter' || e.key === ' ')) return;", script)
+        self.assertIn("if (e.key === 'Enter') { b.focus(); b.click(); }", script)
+        self.assertLess(script.index('e.repeat'), script.index('b.click()'))
         self.assertTrue((RFS / 'usr/share/thinclient/pages/lock.html').is_file())
 
     def test_first_name(self):
