@@ -279,9 +279,9 @@ def listed(spelled=None, beside=False, apart=False, style=None, words=('No', 'Na
     if form:
         s['D4'].number_format = form
     if apart:
-        book.create_sheet('Sums')['A1'] = '=COUNTA(Data[Town])'
+        book.create_sheet('Sums')['A1'] = f'=COUNTA(Data[{words[-1]}])'
     else:
-        s['H20'] = '=COUNTA(Data[Town])'
+        s['H20'] = f'=COUNTA(Data[{words[-1]}])'
     if beside:
         for r, row in enumerate([['Nr', 'Word', 'Place']] + [[n, 'word%d' % n, 'place%d' % n] for n in range(1, 9)]):
             for c, value in enumerate(row):
