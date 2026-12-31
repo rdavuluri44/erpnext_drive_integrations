@@ -1019,6 +1019,17 @@ class Calls(unittest.TestCase):
             self.assertNotIn(name, INPUTS)
         self.assertNotRegex(json.dumps(STACK), 'TURN|5349|7881')
 
+    def test_the_token_service_has_the_very_address_the_chat_server_names(self):
+        """Any difference, a slash at the end included, and no call starts (Element Web 1.12.38, 31 December 2026)."""
+        tool = self.runtime()
+        name = 'CI_CHAT_CALL_AUTH_LIVEKIT_URL'
+        self.assertEqual(STACK['services']['call-auth']['environment']['LIVEKIT_URL'], '${%s:?Set %s}' % (name, name))
+        for url in ('https://chat-call.example.net/', 'https://chat-call.example.net'):
+            values = {'CI_CHAT_CONFIGURE_CALL_URL': url, 'CI_CHAT_CONFIGURE_CALLS': 'on', name: 'wss://elsewhere.example.net/livekit/sfu/'}
+            tool.check_call_public(ROOT, values)
+            named = configure.homeserver(configure.settings({**CALLS, 'CALL_URL': url}))['matrix_rtc']['transports'][0]['url']
+            self.assertEqual(values[name], named, 'derived, whatever the profile says')
+
     def test_people_of_other_servers_may_speak_only_with_a_public_address(self):
         tool = self.runtime()
         name = 'CI_CHAT_CALL_AUTH_REMOTE_CAN_PUBLISH'

@@ -16,13 +16,16 @@ discussion that led to a decision is not repeated here.
     [f7mj](https://github.com/matrix-org/matrix-rust-sdk/security/advisories/GHSA-f7mj-mq4w-h54w), [45gv](https://github.com/matrix-org/matrix-rust-sdk/security/advisories/GHSA-45gv-27rj-p9hg),
     [847h](https://github.com/matrix-org/matrix-rust-sdk/security/advisories/GHSA-847h-2gmw-xp5h) and [88h7](https://github.com/matrix-org/matrix-rust-sdk/security/advisories/GHSA-88h7-52fr-r3r8)
     (critical), and RUSTSEC-2026-0650: all fixed. No room of ours is encrypted.
-  - Element Call 0.30.2, matrix-js-sdk 45.4.0, lk-jwt-service 0.11.0: none open. LiveKit: none listed; we pin 1.14.0, and 1.14.1 of 16 December 2026 has not been looked into.
-- **Calls:** the newer call page takes its ticket through the chat server. This works only when `CI_CHAT_CALL_AUTH_LIVEKIT_URL` is exactly the address the chat server names. Check it
-  before the update of a site.
+  - Element Call 0.30.2, matrix-js-sdk 45.4.0, lk-jwt-service 0.11.0: none open. LiveKit: none listed; we pin 1.14.0.
+  - [LiveKit 1.14.1](https://github.com/livekit/livekit/releases/tag/v1.14.1) (16 December 2026, notes and the list of its changes read 31 December 2026): names no security fix. It repairs rare picture
+    faults (after lost packets with VP9, and when a picture is resumed) and brings newer parts of LiveKit's own. Not taken now; it can come with the next change of the call server.
+- **Calls:** the newer call page takes its ticket through the chat server. This works only when the token service's address is exactly the one the chat server names, so the renderer
+  now makes both from the call host. The token service is not restarted while people are in a call (SOP).
 - **Repaired with it:** the Desk's smaller or larger text now also counts in Chat, as decided on 29 November 2026. It had stopped working unnoticed, because Element had renamed its setting.
 - **New check:** a real call between two made-up people, in the pinned pages and servers, on GitHub ("Real call").
-- **State:** built; the call between two made-up people works on GitHub (pictures, sound, a shared screen, no new question). Not on the test site.
-- **Where:** `deployment/stacks/chat.compose.json`, `integrations/chat/` (`configure.py`, `web-module/index.js`, `web-module-base.json`, `call-test/two_people.py`, `tabs-test/trial.py`);
+- **State:** built; the call between two made-up people works on GitHub (pictures, sound, a shared screen, no new question), also between a page of 1.12.36
+  and one of 1.12.38. Not on the test site.
+- **Where:** `deployment/stacks/chat.compose.json`, `tools/prepare_runtime.py`, `integrations/chat/` (`configure.py`, `web-module/index.js`, `web-module-base.json`, `call-test/two_people.py`, `tabs-test/trial.py`);
   register CHAT-2, 7, 8, 9, 11, 12, 18 and 19; [calls in chat](sop/chat-calls.md).
 
 ### Sorting keeps a table's headings on top, and a renamed table keeps everybody's filters (owner, 31 December 2026, P61)

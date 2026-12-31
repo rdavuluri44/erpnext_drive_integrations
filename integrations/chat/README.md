@@ -161,7 +161,8 @@ person gets a ticket into a call only when joined to the call's room (P140, 22 D
 next to `homeserver.yaml`, and the same file in the `call-auth-config` volume for the token service; the call server
 never sees it). Synapse lets it ask whether a person is joined to a room (`msc4502_enabled`) and passes it the newer
 ticket requests on the chat address (`/_matrix/client/v1/rtc/livekit/`, `msc4512_enabled`). The chat page uses that way since Element Web 1.12.38;
-the token service's `LIVEKIT_URL` must then be exactly the address Synapse names, or no call starts. The company's rooms let
+the token service's `LIVEKIT_URL` must then be exactly the address Synapse names, or no call starts, so the renderer makes both from the call host. The token
+service keeps in memory only who is in a call: no restart during calls ([SOP](../../docs/sop/chat-calls.md)). The company's rooms let
 members take part in calls; the bot adds that to older rooms at its next sync.
 
 **For the phone app** (P146, P147; the developer's C1 to C12 on #212). The exact addresses go privately.

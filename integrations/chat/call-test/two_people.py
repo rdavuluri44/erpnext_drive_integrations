@@ -282,6 +282,11 @@ class Page:
         return found
 
 
+def ask_calls():
+    """The token service's own answer, through the proxy."""
+    return run('curl', '-s', '-o', '/dev/null', '-w', '%{http_code}', '--cacert', WORK / 'ca.pem', 'https://%s/livekit/jwt/healthz' % CALLS, check=False)
+
+
 def in_the_call(one, room):
     """Who is in this room's call, as the chat server knows it."""
     state = ask('GET', '/_matrix/client/v3/rooms/%s/state' % room, token=one['access_token'])[1]
@@ -348,14 +353,23 @@ def tried(launch, browser, asha, ravi, site, direct, same):
     check('the other gets a third picture', until(lambda: two.frame().evaluate(pictures) >= 3, 25), two.frame().evaluate(pictures))
     two.shot('2-screen-second')
 
-    print('\n3. The second one hangs up, and comes back', flush=True)
+    print('\n3. The token service is started again during the call', flush=True)
+    here = lambda: in_the_call(asha, site)
+    before = [who.arrived()['energy'] for who in (one, two)]
+    run('docker', 'restart', 'call-auth')
+    check('it answers again', until(lambda: ask_calls() == '200', 40), ask_calls())
+    check('nobody is thrown out', here() == sorted((asha['user_id'], ravi['user_id'])), here())
+    for who, heard, word in zip((one, two), before, ('first', 'second')):
+        check('the %s still hears the other' % word, until(lambda: who.arrived()['energy'] > heard, 20), (heard, who.arrived()))
+
+    print('\n4. The second one hangs up, and comes back', flush=True)
     two.hang_up()
     alone = lambda: in_the_call(asha, site) == [asha['user_id']]
     check('the chat server hears it', until(alone, 20), in_the_call(asha, site))
     check('and joins again', two.press('Join') and two.in_call(), last[0])
     check('and hears again', until(lambda: two.arrived()['energy'] > 0, 40))
 
-    print("\n4. The second one's page is gone without a word", flush=True)
+    print("\n5. The second one's page is gone without a word", flush=True)
     check('both are in the call', until(lambda: len(in_the_call(asha, site)) == 2, 20), in_the_call(asha, site))
     asked, outside = two.asked(), set(two.outside)
     stopped = freeze()
@@ -364,15 +378,18 @@ def tried(launch, browser, asha, ravi, site, direct, same):
     print('        after %d seconds' % (time.time() - gone), flush=True)
     check('the token service saw it by itself, without a goodbye', re.search('event=ParticipantConnectionAborted', run('docker', 'logs', 'call-auth')),
           re.findall(r'event=(\w+)', run('docker', 'logs', 'call-auth'))[-3:])
-    one.shot('4-first-alone')
+    one.shot('5-first-alone')
     run('kill', '-KILL', *stopped, check=False)
     one.hang_up()
     check('the call is over', until(lambda: not in_the_call(asha, site), 20))
 
-    two = Page(launch('--trial-third'), ravi, SECOND)
-    one_call(one, two, direct, '5. A voice call between two people', 'Voice call', '5-direct', ('Ravi', 'Asha'))
+    two = Page(launch(), ravi, SECOND)
+    one_call(one, two, direct, '6. A voice call between two people', 'Voice call', '6-direct', ('Ravi', 'Asha'))
 
-    print('\n6. What people were asked, and where the pages went', flush=True)
+    two.hang_up()
+    check('one hangs up, and a call between two is over for both', until(lambda: not in_the_call(asha, direct), 20), in_the_call(asha, direct))
+
+    print('\n7. What people were asked, and where the pages went', flush=True)
     asked += one.asked() + two.asked()
     check('no window asked anything', not asked, asked)
     outside |= one.outside | two.outside

@@ -2109,11 +2109,17 @@ clean upload 200, the EICAR test file 400).
 - **Element Call 0.28.2 -> 0.30.2** (inside Element Web 1.12.38, 31 December 2026; read in its source and lk-jwt-service's):
   - **The ticket now comes through the chat server.** Our entry has both `url` and `livekit_service_url`. 0.28.2 asked the token service at the call host; 0.30.2
     asks Synapse (`/_matrix/client/unstable/io.element.msc4195/rtc/livekit/get_token`), which passes it on (MSC4512). It turns to the call host only
-    where Synapse does not know the request; any other refusal ends the call. Old and new pages meet in the same call.
+    where Synapse does not know the request; any other refusal ends the call. Old and new pages meet in the same call
+    (tried 31 December 2026 on GitHub with 1.12.36 and 1.12.38, whichever starts: sound, picture, shared screen).
   - **New condition:** the token service's `LIVEKIT_URL` (`CI_CHAT_CALL_AUTH_LIVEKIT_URL`) must be, letter for letter, the `url` Synapse names
-    (`wss://<call host>/livekit/sfu`, without a slash at the end). Otherwise the token service answers 400 and **no call starts**. Before, it did not matter.
+    (`wss://<call host>/livekit/sfu`, without a slash at the end). Otherwise the token service answers 400 and **no call starts**. Before, it did not matter. So
+    `tools/prepare_runtime.py` (`check_call_public`) makes it from `CI_CHAT_CONFIGURE_CALL_URL`, whatever a profile says.
   - **The "has left" message** is now always handed to the token service, with a delay of one hour instead of 18 seconds. The token service sends it when the
     person's connection to the call server ends. If that failed, somebody whose browser vanished would stand in the call for up to an hour.
+  - **A restart of the token service** makes it forget these messages, which it keeps in memory only. The page renews its own every 5 minutes as well, so nobody
+    in the call is thrown out (read in Element Call's source; the trial watches for less than a minute). It can keep them in a Redis (`LIVEKIT_REDIS_URL`), but the chat
+    stack has none, and those of the business system and of the documents stack are on private networks of their own. So the SOP says: no restart during calls, and
+    everybody joins again after one.
   - **Data blobs:** these calls do not need `canUpdateOwnMetadata` (lk-jwt-service 0.11.0, `docs/configuration.md`); this answers the point above.
   - **`m.livekit`:** 0.30.2 understands both kinds. We keep announcing `livekit`, which the older pages need too.
   - **A phone app with calls** needs Element Call 0.28.1 or newer, to recognise the others in the same call.
