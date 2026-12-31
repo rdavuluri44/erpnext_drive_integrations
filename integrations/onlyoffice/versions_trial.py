@@ -35,7 +35,7 @@ OCIS = ('9.0.0-rc.3', '439fb06befcea7c8af2114ab556c0a245fbef510a5904e5fea7a90250
 DESK, DRIVE, OFFICE = ('https://%s.example.com' % n for n in ('erp', 'drive', 'office'))
 SCRIPT_AT = '/assets/apps/cloud-workspace/workspace-20261224-erp.js'
 OUT, WORK = Path('out'), Path(tempfile.mkdtemp(prefix='versions-'))
-MANAGER, EDITOR, READER = '312c0871-5ef7-4b3a-85b6-0e4074c64049', '58c63c02-1d89-4572-916a-870abc5a1b7d', 'a8d5fe5e-96e3-418d-825b-534dbdb9b4e5'
+MANAGER, EDITOR, READER = '312c0871-5ef7-4b3a-85b6-0e4074c64049', '58c63c02-1d89-4572-916a-870abc5a1b7d', 'a8d5fe5e-96e3-418d-825b-534dbdf22b99'
 PEOPLE = {n: (n, secrets.token_urlsafe(18) + 'aA1!') for n in ('asha', 'priya', 'arun')}
 PANEL, DATE = '#oc-file-versions-sidebar', '[data-testid="file-versions-file-last-modified-date"]'
 RESTORE = '[data-testid="file-versions-revert-button"]'
