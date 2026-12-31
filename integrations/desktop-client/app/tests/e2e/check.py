@@ -2690,11 +2690,25 @@ def front_facts(wc):
             time.sleep(0.0005)
     threading.Thread(target=look, daemon=True).start()
 
-    def elsewhere_():
-        win.user32.SetWindowPos(pad, -1, 40, 500, 500, 300, 0x40)
+    works = {}
+
+    def elsewhere_(note=""):
+        """The other program gets the front as a person gives it: a click on it, else Alt+Tab. Which of them did it is printed."""
+        if front() == pad:
+            return True
+        win.user32.SetWindowPos(pad, -1, 40, 500, 500, 300, 0x50)
+        time.sleep(0.2)
+        at = win.root_at(250, 700)
         win.click(250, 700)
-        until(lambda: front() == pad, 5)
+        way = "click" if until(lambda: front() == pad, 1.5) else ""
         win.user32.SetWindowPos(pad, -2, 0, 0, 0, 0, 0x13)
+        if not way:
+            win.press("alt+tab")
+            way = "alt+tab" if until(lambda: front() == pad, 2) else ""
+        if not way:
+            win.press("alt+escape")
+            way = "alt+escape" if until(lambda: front() == pad, 2) else "none"
+        works[(note, way, win.class_of(at))] = works.get((note, way, win.class_of(at)), 0) + 1
         return front() == pad
     print("lock ms:", win.front_lock(), "threads: ours", tid(wc.window), "pad", tid(pad), flush=True)
     desk("document.body.insertAdjacentHTML('beforeend', '<input id=box type=file style=\"position:fixed;left:600px;top:20px;width:200px;height:40px\">'); 0")
@@ -2724,8 +2738,9 @@ def front_facts(wc):
             return
         box = open_()[0]
         names = {box: "box", wc.window: "ours", pad: "pad", None: "nobody", 0: "nobody"}
+        thread, there = tid(box), None
         if what != "stays":
-            elsewhere_()
+            there = elsewhere_(kind)
         if what == "typed":
             win.press("a")
         if what == "back":
@@ -2741,15 +2756,16 @@ def front_facts(wc):
         time.sleep(1.2)
         told = main.run("it.seen.map(m => m.slice())")
         ends = names.get(front(), win.class_of(front()))
-        print("FACT", way, kind, what, "->", ends, "| front:", [(t - closing, names.get(h, win.class_of(h) if h else "nobody")) for t, h in looks if t >= closing - 5], flush=True)
+        print("FACT", way, kind, what, "| the other program had it:", there, "->", ends, "| front:", [(t - closing, names.get(h, win.class_of(h) if h else "nobody")) for t, h in looks if t >= closing - 5], flush=True)
         if tell:
-            print("   box thread", tid(box), "looks", [(t - closing, names.get(h, "?")) for t, h in looks], flush=True)
+            print("   box thread", thread, "looks", [(t - closing, names.get(h, "?")) for t, h in looks], flush=True)
             print("   messages", [[m[0] - closing, m[1], names.get(m[2], m[2]), names.get(m[3], m[3]), *m[4:]] for m in told] if isinstance(told, list) else told, flush=True)
-    for way in ("none", "ours", "now", "later", "app", "show"):
+    for way in ("none", "ours"):
         for kind in ("file", "message"):
             for what in ("stays", "away", "typed", "back"):
-                for n in range(3 if way in ("none", "ours") else 2):
+                for n in range(3):
                     case(way, kind, what, n == 0)
+    print("how the other program got the front:", works, flush=True)
     stop.set()
     other.terminate()
 
