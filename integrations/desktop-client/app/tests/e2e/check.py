@@ -2695,26 +2695,32 @@ def boxes(wc):
             win.user32.PostMessageW(h, 0x10, 0, 0)
         return until(lambda: not open_() and main.run("it.window.isEnabled()") is True, 10)
 
-    # Another program with a window of its own, which gets the front by a click as a person gives it.
+    # Another program with a window of its own, at the bottom on the left, where no check of ours clicks. It gets the front as a person gives it.
     other = subprocess.Popen(["notepad.exe"])
     pad = until(lambda: next((h for h in win.windows() if win.class_of(h) == "Notepad"), None), 20)
     others.add(pad)
+    check("the other program's window can be placed", win.place(pad, -2, 40, 500, 500, 200, 0x50) and win.rect(pad)[:2] == (40, 500), win.rect(pad))
+    never = []
 
     def elsewhere_():
-        win.user32.SetWindowPos(pad, -1, 40, 500, 500, 300, 0x40)       # above everything, for the click
-        win.click(250, 700)
-        until(lambda: front() == pad, 5)
-        win.user32.SetWindowPos(pad, -2, 0, 0, 0, 0, 0x13)
+        if front() != pad:
+            win.press("alt+tab")
+            until(lambda: front() == pad, 5)
+            time.sleep(0.5)      # the list of Alt+Tab goes
+        if front() != pad:
+            never.append(seen())
         return front() == pad
     elsewhere_()
 
     def ways(name):
         """Everything that brings the window to the front brings the box."""
+        # A second start and the icon's Open come here from the checks and not from a person's click, so Windows would not let them take the front from another program:
+        # they are tried with the box in front. With another program in front they are for a real PC (docs/guides/desktop-client.md).
         if not check(f"{name}: the box has the keyboard", in_front(), seen()):
             picture("24-box-" + name.replace(" ", "-"))
         left, _, right, bottom = win.rect(wc.window)
         for what, does in {"a click on the window behind it": lambda: win.click(right - 60, bottom - 60), "the same after another program was in front": lambda: (elsewhere_(), win.click(right - 60, bottom - 60)),
-                           "a second start": lambda: (elsewhere_(), subprocess.run([program / "wc.exe"], timeout=30)), "the icon's Open": lambda: main.run("(() => { it.bring() })()"),
+                           "a second start": lambda: subprocess.run([program / "wc.exe"], timeout=30), "the icon's Open": lambda: main.run("(() => { it.bring() })()"),
                            "a notification that is clicked, with the window put away": lambda: (main.run("(() => { it.putAway() })()"), until(wc.away, 5), until(wc.tray, 5), main.run("(() => { it.notice('inbox') })()"), wc.balloon())}.items():
             does()
             check(f"{name}: {what} brings it", in_front(), seen())
@@ -2757,37 +2763,47 @@ def boxes(wc):
 
     desk("desktopClient.web.hide(); 0")
     desk("document.body.insertAdjacentHTML('beforeend', '<input id=box type=file style=\"position:fixed;left:600px;top:20px;width:200px;height:40px\">'); 0")
-    # A box closes with the other program right behind our window. Ours had the front: our window has it then. The other one had it: it keeps it.
-    print("measured: for how long after a key or click Windows keeps the front for a program, in ms:", win.front_lock())
+    # A box closes with the other program right behind our window. The box had the front: our window has it then. The other program had it: it keeps it.
     def file_window():
         win.click(640, top + 40)
         return until(open_, 20) and in_front() and time.sleep(1) is None      # until it takes keys
+
     def message():
         sites.run("desk", "setTimeout(() => { window.said = confirm('Really?') }, 100); window.said = 'open'; 0")
-        return until(open_, 20) and in_front()
-    for name, opens in (("a file window", file_window), ("a message", message)):
-        got = []
-        for _ in range(4):
-            elsewhere_()
-            win.click(700, top + 400)
-            until(lambda: front() == wc.window, 5)
-            if not opens():
-                got.append("did not open")
-                break
-            win.press("escape")
-            got.append(bool(until(lambda: not open_() and front() == wc.window, 5)) or seen())
-        check(f"{name} is closed, four times, and ours had the front: our window has it", got == [True] * 4, got)
-        shut()
+        return until(open_, 20) and in_front() and time.sleep(1) is None
+
+    def box_closes(opens, person):
+        """Who has the front when the box has closed; person: where the person is by then."""
+        elsewhere_()
         win.click(700, top + 400)
-        if check(f"{name} is open once more", opens(), seen()):
-            there = elsewhere_()
+        if not until(lambda: front() == wc.window, 5) or not opens():
+            return "did not open", seen()
+        if person != "at the box" and not elsewhere_():
+            return "not in the other program", seen()
+        if person == "types there":
+            win.press("left")
+        if person == "came back":
+            left, high, right, _ = win.rect(open_()[0])
+            win.click((left + right) / 2, high + 12)
+            in_front()
+        if person in ("at the box", "came back"):
+            win.press("escape")
+        else:
             for h in open_():
                 win.user32.PostMessageW(h, 0x10, 0, 0)
-            until(lambda: not open_(), 10)
-            time.sleep(1)
-            check(f"{name} closes while the person is in another program: that one keeps the front", there and not open_() and front() == pad, seen())
-        shut()
-        win.click(700, top + 400)
+        if not until(lambda: not open_(), 10):
+            return "did not close", seen()
+        time.sleep(1)
+        return "ours" if front() == wc.window else "the other" if front() == pad else seen()
+    for name, opens in (("a file window", file_window), ("a message", message)):
+        for person, times, who_ in (("at the box", 4, "ours"), ("came back", 2, "ours"), ("in the other program", 4, "the other"), ("types there", 2, "the other")):
+            got = []
+            for _ in range(times):
+                got.append(box_closes(opens, person))
+                shut()
+            check(f"{name} closes, {times} times, the person {'is ' if person[:2] in ('at', 'in') else ''}{person}: {who_} has the front", got == [who_] * times, got)
+    win.click(700, top + 400)
+    until(lambda: front() == wc.window, 5)
     win.click(640, top + 40)
     if check("a file window opens", until(open_, 20), seen()):
         time.sleep(2)
@@ -2807,6 +2823,7 @@ def boxes(wc):
         check("Keep working: the question goes", wc.press_button("Keep working") and until(lambda: main.run("it.state.asking") is False, 5), lambda: (seen(), main.run("it.window.isEnabled()")))
         desk("desktopClient.unsaved([]); 0")
     shut()
+    check("the other program had the front each time the checks gave it to it", not never, never)
     other.terminate()
     for h in [pad]:
         win.user32.PostMessageW(h, 0x10, 0, 0)
