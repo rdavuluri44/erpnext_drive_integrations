@@ -21,7 +21,7 @@ index c4cf71d..871f776 100644
          if (lockType === c_oAscLockTypeElem.Object) {
            drawing = g_oTableId.Get_ById(lockElem.Element["rangeOrObjectId"]);
 diff --git a/cell/model/CollaborativeEditing.js b/cell/model/CollaborativeEditing.js
-index 06af40c..2abe6bc 100644
+index 06af40c..4051e4b 100644
 --- a/cell/model/CollaborativeEditing.js
 +++ b/cell/model/CollaborativeEditing.js
 @@ -31,6 +31,8 @@
@@ -263,7 +263,7 @@ index 06af40c..2abe6bc 100644
  		}
  
  		AscCommon.CCollaborativeHistory.prototype.CommuteRelated = function(oClass, oChange, nStartPosition)
-@@ -1073,6 +1245,120 @@
+@@ -1073,6 +1245,126 @@
  			return true;
  		};
  
@@ -323,15 +323,13 @@ index 06af40c..2abe6bc 100644
 +					|| (AscCommonExcel.g_oUndoRedoWorksheet === change.oClass && AscCH.historyitem_Worksheet_RemoveCell === change.nActionType);
 +			});
 +
-+			for (let index = count - 1; index >= 0; --index) {
++			let late = trace.GetHomeFormulas(), put = late.size ? new Set([].concat(...late.values())) : null;
++			let takeBack = function(index, isHome) {
 +				let change = step[index];
-+				if (!change)
-+					continue;
-+
 +				let reverse;
 +				if (change.IsContentChange()) {
 +					if (trace.IsUsedSheet(change, position + index))
-+						return null;
++						return false;
 +					reverse = [];
 +					let simpleChanges = change.Copy().ConvertToSimpleChanges();
 +					for (let i = simpleChanges.length - 1; i >= 0; --i) {
@@ -342,10 +340,10 @@ index 06af40c..2abe6bc 100644
 +						}
 +					}
 +				} else {
-+					reverse = trace.GetReverse(change, position + index, isPlain);
++					reverse = trace.GetReverse(change, position + index, isPlain, isHome);
 +				}
 +				if (!reverse)
-+					return null;
++					return false;
 +
 +				change.SetReverted(true);
 +				reversed.push(change);
@@ -353,6 +351,14 @@ index 06af40c..2abe6bc 100644
 +					trace.Accept(item, change);
 +					result.push(item);
 +				});
++				return true;
++			};
++			for (let index = count - 1; index >= 0; --index) {
++				if (!step[index] || (put && put.has(index)))
++					continue;
++				// the formulas of cells that were cut to another sheet: written when the cells are at home again
++				if (!takeBack.call(this, index, false) || !(late.get(index) || []).every(function(k) { return takeBack.call(this, k, true); }, this))
++					return null;
 +			}
 +			let validations = trace.GetReverseValidations(position, step[0] && step[0].Attached);
 +			if (!validations)
@@ -384,7 +390,7 @@ index 06af40c..2abe6bc 100644
  		AscCommon.CCollaborativeHistory.prototype.saveChanges = function(changesToSend)
  		{
  			this.CoEditing.sendChanges(false, true, changesToSend);
-@@ -1089,6 +1375,7 @@
+@@ -1089,6 +1381,7 @@
  			this.Type = c_oAscLockTypes.kLockTypeNone;
  			this.UserId = null;
  			this.Element = element;
@@ -571,6 +577,36 @@ index 6bb0944..00dbb38 100644
  	prot = CDataValidation.prototype;
  	prot['asc_getError'] = prot.getError;
  	prot['asc_getErrorStyle'] = prot.getErrorStyle;
+diff --git a/cell/model/FormulaObjects/parserFormula.js b/cell/model/FormulaObjects/parserFormula.js
+index c0a7e23..e7f1a51 100644
+--- a/cell/model/FormulaObjects/parserFormula.js
++++ b/cell/model/FormulaObjects/parserFormula.js
+@@ -31,6 +31,8 @@
+  * Public License v3.
+  *
+  * SPDX-License-Identifier: AGPL-3.0-only
++ *
++ * Modified by Unformat on 2026-12-31: undo of an own step in co-editing. Same licence.
+  */
+ 
+ "use strict";
+@@ -7566,6 +7568,8 @@ function parserFormula( formula, parent, _ws ) {
+ 		}
+ 	};
+ 	parserFormula.prototype.removeShared = function() {
++		// Changed by Unformat, 2026-12-31: until now it could have moved with others without a note, see Cell.setFormulaTemplate
++		this.isFromShared = true;
+ 		this.shared = null;
+ 	};
+ 	/**
+@@ -7728,6 +7732,7 @@ function parserFormula( formula, parent, _ws ) {
+ 		var oRes = new parserFormula(formula, parent, ws);
+ 		oRes.is3D = this.is3D;
+ 		oRes.value = this.value;
++		oRes.isFromShared = !!this.shared || !!this.isFromShared;
+ 		for (var i = 0, length = this.outStack.length; i < length; i++) {
+ 			var oCurElem = this.outStack[i];
+ 			if (oCurElem.clone) {
 diff --git a/cell/model/UndoRedo.js b/cell/model/UndoRedo.js
 index 14c0f5e..f67f5ae 100644
 --- a/cell/model/UndoRedo.js
@@ -1011,10 +1047,10 @@ index 14c0f5e..f67f5ae 100644
  		UndoRedoClassBase.call(this);
 diff --git a/cell/model/UndoTrace.js b/cell/model/UndoTrace.js
 new file mode 100644
-index 0000000..6ec2414
+index 0000000..92f6039
 --- /dev/null
 +++ b/cell/model/UndoTrace.js
-@@ -0,0 +1,3407 @@
+@@ -0,0 +1,3471 @@
 +/*
 + * Copyright (C) 2026 Unformat. Added on 2026-12-31 to a modified version of ONLYOFFICE sdkjs
 + * (Copyright (C) Ascensio System SIA, 2009-2026). It is not part of ONLYOFFICE's release.
@@ -1188,6 +1224,12 @@ index 0000000..6ec2414
 +		return val === undefined ? null : val;
 +	}
 +
++	function toPiece(sheet, box) {
++		return {s: sheet, r1: box.r1, c1: box.c1, r2: box.r2, c2: box.c2, r: box.r1, c: box.c1, dead: null};
++	}
++	function isSamePlace(piece, sheet, box) {
++		return piece.s === sheet && piece.r1 === box.r1 && piece.c1 === box.c1 && piece.r2 === box.r2 && piece.c2 === box.c2;
++	}
 +	/**
 +	 * @param {[]} changes - all changes of the document in their order
 +	 * @param {number} start - the first change of the step to undo
@@ -1789,30 +1831,74 @@ index 0000000..6ec2414
 +		return pieces;
 +	};
 +	/**
-+	 * Cells that were cut and put here: has somebody else cut any of them since? They could be found and brought back, but his step would be
-+	 * gone without a word
++	 * Cells that are cut to another sheet get their formulas written anew there: "B2" becomes "Sheet1!B2". The old text is one of the sheet they
++	 * come from, so it can only be written when they are back there
++	 * @returns {Map} the place of a cut in the step -> the places of those texts
++	 */
++	CUndoTrace.prototype.GetHomeFormulas = function () {
++		let res = new Map(), cut = null;
++		for (let i = this.Start; i < this.End; ++i) {
++			let change = this.Changes[i], data = change && change.oData;
++			if (!change)
++				continue;
++			if (isWorksheet(change) && CH.historyitem_Worksheet_MoveRange === change.nActionType) {
++				cut = !data.copyRange && data.sheetIdTo && data.sheetIdTo !== change.nSheetId ? {index: i - this.Start, s: data.sheetIdTo, to: data.to, seen: new Set()} : null;
++			} else if (isWorksheet(change) && this.GetLineChange(change)) {
++				cut = null;
++			} else if (cut && AscCommonExcel.g_oUndoRedoCell === change.oClass && isCellValueType(change.nActionType) && cut.s === change.nSheetId &&
++				cut.to.r1 <= data.nRow && data.nRow <= cut.to.r2 && cut.to.c1 <= data.nCol && data.nCol <= cut.to.c2) {
++				// only the first one: what is written there after it is a text of the new sheet
++				let key = data.nRow + '|' + data.nCol;
++				if (!cut.seen.has(key) && data.oOldVal && data.oOldVal.formula) {
++					if (!res.has(cut.index))
++						res.set(cut.index, []);
++					res.get(cut.index).push(i - this.Start);
++				}
++				cut.seen.add(key);
++			}
++		}
++		return res;
++	};
++	/**
++	 * Cells that were cut or copied and put here: has somebody else cut any of them since? They could be found and brought back, but his step
++	 * would be gone without a word. A cut that he has taken back exactly does not count
 +	 */
 +	CUndoTrace.prototype.IsMovedOn = function (sheet, range, seq) {
-+		let pieces = [{s: sheet, r1: range.r1, c1: range.c1, r2: range.r2, c2: range.c2, r: range.r1, c: range.c1, dead: null}];
++		let t = this, pieces = [toPiece(sheet, range)], open = [];		// open: cuts that have not been taken back so far
++		let refuse = function () {
++			t.Reason = "moved on";
++			t.Blocker = open[0].change;
++			return true;
++		};
 +		for (let i = 0; i < this.Steps.length; ++i) {
 +			let step = this.Steps[i], change = step.change;
 +			if (step.seq <= seq)
 +				continue;
 +			if (0 === (i & 63) && this.CheckTime())
 +				return true;
-+			let from = change.IsForeign && isWorksheet(change) && CH.historyitem_Worksheet_MoveRange === change.nActionType && change.oData.from;
-+			if (from && pieces.some(function (p) {
-+				return !p.dead && p.s === change.nSheetId && p.r1 <= from.r2 && from.r1 <= p.r2 && p.c1 <= from.c2 && from.c1 <= p.c2;
-+			})) {
-+				this.Reason = "moved on";
-+				this.Blocker = change;
-+				return true;
++			let isCut = change.IsForeign && isWorksheet(change) && CH.historyitem_Worksheet_MoveRange === change.nActionType;
++			let from = isCut && change.oData.from, last = open[open.length - 1], sTo = isCut && (change.oData.sheetIdTo || change.nSheetId);
++			// exactly the way back: everything stands again where it was before that cut
++			let isBack = last && isCut && isSamePlace(last.to, change.nSheetId, from) && isSamePlace(last.from, sTo, change.oData.to);
++			if (isBack)
++				open.pop();
++			// where the cells were and where they are now go along with the other steps, as long as each stays one piece
++			for (let k = 0; k < open.length; ++k) {
++				let was = this.Move([open[k].from], step), now = this.Move([open[k].to], step);
++				if (1 !== was.length || 1 !== now.length || was[0].dead || now[0].dead)
++					return refuse();
++				open[k].from = was[0];
++				open[k].to = now[0];
 +			}
++			if (isCut && !isBack && pieces.some(function (p) {
++				return !p.dead && p.s === change.nSheetId && p.r1 <= from.r2 && from.r1 <= p.r2 && p.c1 <= from.c2 && from.c1 <= p.c2;
++			}))
++				open.push({change: change, from: toPiece(change.nSheetId, from), to: toPiece(sTo, change.oData.to)});
 +			pieces = this.Move(pieces, step);
 +			if (pieces.length > MAX_PIECES)
 +				return true;
 +		}
-+		return false;
++		return open.length > 0 && refuse();
 +	};
 +	/**
 +	 * Where single cells are after all steps, for many cells: the same answer as CUndoTrace.Follow gives, without asking each step.
@@ -2259,9 +2345,9 @@ index 0000000..6ec2414
 +	 * @param {boolean} isPlain - the step only writes into cells: what somebody has removed since is left out
 +	 * @returns {?[]} the opposite changes (none: there is nothing to do), or null: not with certainty
 +	 */
-+	CUndoTrace.prototype.GetReverse = function (change, seq, isPlain) {
++	CUndoTrace.prototype.GetReverse = function (change, seq, isPlain, isHome) {
 +		let oClass = change.oClass, type = change.nActionType, data = change.oData, s = change.nSheetId;
-+		this.Current = seq;
++		this.Current = isHome ? -1 : seq;		// its cells have gone home since: followed like everything that has moved
 +		if (AscCommonExcel.g_oUndoRedoCell === oClass) {
 +			if (CH.historyitem_Unknown === type)
 +				return this.GetReversePoint(change);
@@ -2469,18 +2555,25 @@ index 0000000..6ec2414
 +	 * array writes the formula
 +	 */
 +	CUndoTrace.prototype.IsWholeArray = function (change, seq, area) {
-+		let t = this, count = 1, all = (area.r2 - area.r1 + 1) * (area.c2 - area.c1 + 1);
++		let t = this, count = 1, all = (area.r2 - area.r1 + 1) * (area.c2 - area.c1 + 1), first = seq, last = seq;
++		// counted once for all the cells that went with it
++		let key = [change.nSheetId, area.r1, area.c1, area.r2, area.c2].join('|'), known = (this.Arrays = this.Arrays || new Map()).get(key);
++		if (known && known.first <= seq && seq <= known.last)
++			return known.isWhole;
 +		[-1, 1].forEach(function (step) {
 +			for (let i = seq + step; count < all && i >= 0 && i < t.End; i += step) {
 +				let other = t.Changes[i];
 +				if (!other || (isWorksheet(other) && t.GetLineChange(other)) || (AscCommonExcel.g_oUndoRedoCell === other.oClass && CH.historyitem_Unknown === other.nActionType))
 +					break;
++				first = Math.min(first, i);
++				last = Math.max(last, i);
 +				let value = isWorksheet(other) && CH.historyitem_Worksheet_RemoveCell === other.nActionType && other.nSheetId === change.nSheetId && other.oData.oOldVal && other.oData.oOldVal.value;
 +				let ref = value && value.formulaRef;
 +				if (ref && ref.r1 === area.r1 && ref.c1 === area.c1 && ref.r2 === area.r2 && ref.c2 === area.c2)
 +					++count;
 +			}
 +		});
++		this.Arrays.set(key, {first: first, last: last, isWhole: count >= all});
 +		return count >= all;
 +	};
 +	CUndoTrace.prototype.GetReverseLine = function (change, seq, isRow, kind) {
@@ -2763,10 +2856,10 @@ index 0000000..6ec2414
 +			}
 +			case CH.historyitem_Worksheet_MoveRange: {
 +				let sTo = data.sheetIdTo || s;
-+				if (data.copyRange)
-+					return this.GetReverseCopy(change, seq, sTo);
 +				if (this.IsMovedOn(sTo, data.to, seq))
 +					return null;
++				if (data.copyRange)
++					return this.GetReverseCopy(change, seq, sTo);
 +				let from = this.FollowRigid(sTo, data.to, seq, WRITE.Comment);
 +				let to = from && this.FollowRigid(s, data.from, seq, WRITE_ALL & ~WRITE_LINE);
 +				if (!from || !to || !this.IsKnown(from.s, seq) || !this.IsKnown(to.s, seq) || !this.IsCertain([from.s, to.s], seq))
@@ -2838,6 +2931,13 @@ index 0000000..6ec2414
 +			return step.seq >= this.Count;
 +		}, this);
 +		if (!ws || isMoved || !this.IsKnown(place.s, seq))
++			return null;
++		// merged cells and links come along with a copy without a record of their own: they would stay behind
++		let area = new Asc.Range(place.c1, place.r1, place.c2, place.r2);
++		if ([ws.mergeManager, ws.hyperlinkManager].some(function (manager) {
++			let found = manager.get(area);
++			return found.inner.length > 0 || found.outer.length > 0;
++		}))
 +			return null;
 +		let res = [], t = this;
 +		ws.getRange3(place.r1, place.c1, place.r2, place.c2)._foreachNoEmpty(function (cell) {
@@ -3691,10 +3791,10 @@ index 0000000..6ec2414
 +			return !!change;
 +		}).reverse();
 +		numbers.reverse();
-+		// Cells that share one formula and move together with what they point to get no note of it. So the first text that was noted can be
++		// Cells that share one formula and move together with what they point to get no note of it (a formula of its own always does). So the first text that was noted can be
 +		// one from the middle of the step: the opposites of the blocks before it lead it back to what stood there before the step
 +		let firsts = chains.map(function (chain) {
-+			let at = isCell(chain.item) ? findFirst(0, numbers.length, function (k) {
++			let at = isCell(chain.item) && chain.item.Data.isOfMany ? findFirst(0, numbers.length, function (k) {
 +				return numbers[k] <= chain.seq;
 +			}) : numbers.length;
 +			if (at === numbers.length)
@@ -4423,7 +4523,7 @@ index 0000000..6ec2414
 +	CUndoTrace.GetName = getName;
 +})(window);
 diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
-index 9cae694..e5a276b 100644
+index 9cae694..c5cb456 100644
 --- a/cell/model/Workbook.js
 +++ b/cell/model/Workbook.js
 @@ -31,6 +31,8 @@
@@ -4828,7 +4928,28 @@ index 9cae694..e5a276b 100644
  		});
  	};
  	Worksheet.prototype.moveConditionalFormatting = function (oBBoxFrom, oBBoxTo, copyRange, offset, wsTo, wsFrom, bTransposeTo) {
-@@ -21556,7 +21788,7 @@
+@@ -16650,6 +16882,8 @@
+ 		if (AscCommon.History.Is_On()) {
+ 			DataOld = this.getValueData();
+ 		}
++		// Changed by Unformat, 2026-12-31: cells of one shared formula, or of an array, can have moved before in the same step without a note
++		const isOfMany = !!formulaParsed && !!(formulaParsed.getShared() || formulaParsed.isFromShared || formulaParsed.getArrayFormulaRef());
+ 
+ 		if (!formulaParsed || (formulaParsed && !formulaParsed.ca)) {
+ 			this.cleanText();
+@@ -16659,8 +16893,10 @@
+ 		if (AscCommon.History.Is_On()) {
+ 			DataNew = this.getValueData();
+ 			if (DataOld.isEqual(DataNew) === false){
++				let data = new UndoRedoData_CellSimpleData(this.nRow, this.nCol, DataOld, DataNew);
++				data.isOfMany = isOfMany;
+ 				let typeHistory = bHistoryUndo ? AscCH.historyitem_Cell_ChangeValueUndo : AscCH.historyitem_Cell_ChangeValue;
+-				AscCommon.History.Add(AscCommonExcel.g_oUndoRedoCell, typeHistory, this.ws.getId(), new Asc.Range(this.nCol, this.nRow, this.nCol, this.nRow), new UndoRedoData_CellSimpleData(this.nRow, this.nCol, DataOld, DataNew), bHistoryUndo);}
++				AscCommon.History.Add(AscCommonExcel.g_oUndoRedoCell, typeHistory, this.ws.getId(), new Asc.Range(this.nCol, this.nRow, this.nCol, this.nRow), data, bHistoryUndo);}
+ 		}
+ 	};
+ 	Cell.prototype.setFormula = function(formula, bHistoryUndo, formulaRef, caProps) {
+@@ -21556,7 +21792,7 @@
  		AscCommon.History.Create_NewPoint();
  		AscCommon.History.StartTransaction();
  		var oShiftGet = null;
@@ -4837,7 +4958,7 @@ index 9cae694..e5a276b 100644
  		{
  			AscCommon.History.LocalChange = true;
  			oShiftGet = mergeManager.shiftGet(this.bbox, true);
-@@ -21593,7 +21825,7 @@
+@@ -21593,7 +21829,7 @@
  			else
  				this.worksheet._insertColsBefore(oBBox.c1, nWidth);
  		}
@@ -4846,7 +4967,7 @@ index 9cae694..e5a276b 100644
  		{
  			AscCommon.History.LocalChange = true;
  			mergeManager.shift(this.bbox, !bLeft, true, oShiftGet);
-@@ -21667,7 +21899,7 @@
+@@ -21667,7 +21903,7 @@
  		AscCommon.History.Create_NewPoint();
  		AscCommon.History.StartTransaction();
  		var oShiftGet = null;
@@ -4855,7 +4976,7 @@ index 9cae694..e5a276b 100644
  		{
  			AscCommon.History.LocalChange = true;
  			oShiftGet = mergeManager.shiftGet(this.bbox, false);
-@@ -21704,7 +21936,7 @@
+@@ -21704,7 +21940,7 @@
  			else
  				this.worksheet._insertRowsBefore(oBBox.r1, nHeight);
  		}
@@ -4864,7 +4985,7 @@ index 9cae694..e5a276b 100644
  		{
  			AscCommon.History.LocalChange = true;
  			mergeManager.shift(this.bbox, !bUp, false, oShiftGet);
-@@ -22328,7 +22560,7 @@
+@@ -22328,7 +22564,7 @@
  		}
  		//only single hyperlinks are sorted, all non-single ones are left as is
  		var aSortedHyperlinks = [], hyp;
@@ -4873,7 +4994,7 @@ index 9cae694..e5a276b 100644
  			AscCommon.History.LocalChange = true;
  			var aHyperlinks = this.worksheet.hyperlinkManager.get(this.bbox);
  			for (i = 0, length = aHyperlinks.inner.length; i < length; i++) {
-@@ -22429,7 +22661,7 @@
+@@ -22429,7 +22665,7 @@
  			this.worksheet.workbook.handlers.trigger("changeDocument", AscCommonExcel.docChangedType.sheetContent, this.worksheet, null, this.worksheet.getId());
  		}
  
