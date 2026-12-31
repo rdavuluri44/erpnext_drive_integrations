@@ -91,6 +91,9 @@ What comes on top waits on the PC, while an open problem goes on counting; a ref
 problem. The PC keeps to the same hours and days, sends the same kind and part once in 10 minutes, keeps 20 for 7 days, sends the serious ones first and drops them last. A fault
 of the reporting itself is never reported. 120 calls a minute for each address.
 
+**A thin client that refused to start** reports it at its next good start: kind `start_failed`, part `start`, and one code in `log`: `refused_start_line` (the start asked for a system from
+elsewhere) or `refused_check` (neither version on the stick passed its check). No other word of the note on the stick is sent.
+
 ## 4. Code
 
 - `erpnext_drive_integrations/fault_logs/`: `rules.py` (the form, what happened before), `tech.py` (technical lines; the thin client carries the same file),

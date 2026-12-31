@@ -698,6 +698,8 @@ class WhatTheAdministratorsRead(Base):
             self.assertRegex(code, r'^[a-z_]{1,40}$')
             self.assertTrue(words and self.words.said(code)[0].isupper() and type(cause) is bool, code)
         self.assertEqual(self.words.said('usb_plugged', True), 'something was plugged in')
+        for code in ('refused_start_line', 'refused_check'):      # why a thin client did not start: the reason itself, not what came before it
+            self.assertIs(self.rules.EVENTS[code][1], False)
         for file in ('events.json', 'words.py'):        # the name of that browser stands in one place
             self.assertEqual((ROOT / APP / 'fault_logs' / file).read_text(encoding='utf-8').count('Personal'), int(file == 'words.py'))
 

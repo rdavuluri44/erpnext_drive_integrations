@@ -30,6 +30,15 @@ discussion that led to a decision is not repeated here.
 - **Where:** `integrations/backup/restore_drill.py`, `tools/backup_to_snapshot.py`; guide `docs/guides/operations-backups-and-recovery.md`; tests `tests/backup/test_backup.py`,
   `tests/test_backup_to_snapshot.py`. No step of an SOP changes. AI-assisted by Claude Code.
 
+### A thin client that did not start tells the administrator why (owner, 31 December 2026)
+
+- **Decided (owner, 31 December 2026):** "build the thin client start text and note into the current build". The person sees one plain sentence; the reason is kept on the stick and goes to
+  the administrator by itself at the next good start.
+- **How it goes:** as a fault report "Did not start" with one of two fixed codes, `refused_start_line` and `refused_check`. The note's words are never sent: a report holds codes only, and
+  what stands on a stick is not trusted. **Alternative:** a field for text in the report; then anything written on a stick would reach the administrator's page.
+- **State:** the ERP knows the two codes; the thin client's part is built with its own update. Not on the test site yet.
+- **Where:** `erpnext_drive_integrations/fault_logs/events.json`; guide `docs/guides/fault-logs.md`; test `tests/test_fault_logs.py`. AI-assisted by Claude Code.
+
 ### Files and tasks work in chat rooms of version 12 (owner, 31 December 2026)
 
 - **Decided (owner, 31 December 2026):** "build the chat files repair into the current build".
