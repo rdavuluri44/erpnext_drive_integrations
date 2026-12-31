@@ -108,10 +108,10 @@ index 0179446..7fc2561 100644
  CHistory.prototype.UndoRedoEnd = function (Point, oRedoObjectParam, bUndo) {
 diff --git a/cell/model/ShiftRun.js b/cell/model/ShiftRun.js
 new file mode 100644
-index 0000000..b1d53c4
+index 0000000..cc2763a
 --- /dev/null
 +++ b/cell/model/ShiftRun.js
-@@ -0,0 +1,480 @@
+@@ -0,0 +1,481 @@
 +/*
 + * Copyright (C) 2026 Unformat. Added on 2026-12-31 to a modified version of ONLYOFFICE sdkjs
 + * (Copyright (C) Ascensio System SIA, 2009-2026). It is not part of ONLYOFFICE's release.
@@ -526,7 +526,8 @@ index 0000000..b1d53c4
 +		if (AscCommonExcel.g_oUndoRedoAutoFilters === item.oClass)
 +			return AscCH.historyitem_AutoFilter_Change === type || AscCH.historyitem_AutoFilter_ChangeTableRef === type;
 +		if (AscCommonExcel.g_oUndoRedoCell === item.oClass)
-+			return AscCH.historyitem_Cell_ChangeValueUndo === type;
++			// the second: a cell that moves leaves the formula it shared with others, whose text is not touched
++			return AscCH.historyitem_Cell_ChangeValueUndo === type || AscCH.historyitem_Cell_RemoveSharedFormula === type;
 +		// the cells of one shared formula moved with the block; its text is not touched
 +		if (AscCommonExcel.g_oUndoRedoSharedFormula === item.oClass)
 +			return AscCH.historyitem_SharedFormula_ChangeShared === type;
