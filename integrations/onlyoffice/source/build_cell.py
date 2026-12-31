@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """ONLYOFFICE's spreadsheet script (sdkjs/cell) built from its public source at the tag of the image we pin (P61).
 
-    build_cell.py build SDKJS OUT [joined|small|compiled]   on a build machine; SDKJS is a checkout of the tag
-    build_cell.py put BUILT                                 inside the container, before the start: takes the two files into use
+    build_cell.py build SDKJS OUT [PATCH ...]   on a build machine; SDKJS is a clean checkout of the tag, the patches are applied in this order
+    build_cell.py same OUT OWN                  is OUT, built without a patch, the image's own file, byte for byte?
+    build_cell.py put OUT                       inside the container, before the start: takes the two files into use
 
-joined: ONLYOFFICE's own build/build.py, which only joins files. small: the same made smaller by esbuild, no name of a property changed.
-compiled: with the compiler and settings of their last public build that had one (Gruntfile.js, v9.3). ONLYOFFICE's code is AGPL v3.
+The compiler and its settings are those of ONLYOFFICE's last public build that had one (build/Gruntfile.js and package.json, v9.3): with them the
+unchanged source gives the image's own two files, byte for byte (31 December 2026). ONLYOFFICE's code is AGPL v3.
 """
 import gzip
+import hashlib
 import json
 import os
 import subprocess
@@ -22,32 +24,41 @@ NAMES = ('sdk-all-min.js', 'sdk-all.js')
 def compiled(sdkjs, out, header):
     config = json.loads((sdkjs / 'configs/cell.json').read_text(encoding='utf-8'))['sdk']
     externs = json.loads((sdkjs / 'configs/externs.json').read_text(encoding='utf-8'))['externs']
-    said = {'CompanyName': 'onlyoffice', 'ProductVersion': VERSION, 'BuildNumber': NUMBER, 'IsBeta': 'false'}
+    said = {'CompanyName': 'ONLYOFFICE', 'ProductVersion': VERSION, 'BuildNumber': NUMBER, 'IsBeta': 'false'}
     small, large = config['min'], config['common']
     args = ['--externs=' + name for name in externs]
     args += [f"--define=window.AscCommon.g_c{name}='{value}'" for name, value in said.items()]
     args += ['--rewrite_polyfills=true', '--warning_level=QUIET', '--language_out=ECMASCRIPT5', '--compilation_level=ADVANCED']
     args += ['--js=' + name for name in small] + [f'--chunk=sdk-all-min:{len(small)}', f'--chunk_wrapper=sdk-all-min:{header}\n%s']
     args += ['--js=' + name for name in large] + [f'--chunk=sdk-all:{len(large)}:sdk-all-min',
-                                                  f'--chunk_wrapper=sdk-all:{header}\n(function(window, undefined) {{%s}})(window);']
+                                                  f'--chunk_wrapper=sdk-all:{header}\n(function(window, undefined) {{%s\n}})(window);']
     subprocess.run(['java', '-Xmx10g', '-jar', os.environ['COMPILER_JAR'], *args, f'--chunk_output_path_prefix={out}/'], cwd=sdkjs, check=True)
 
 
-def build(sdkjs, out, way='joined'):
+def build(sdkjs, out, *patches):
     sdkjs, out = Path(sdkjs).resolve(), Path(out).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    subprocess.run([sys.executable, 'build/build.py', '--product', 'cell'], cwd=sdkjs, check=True,
-                   env={**os.environ, 'PRODUCT_VERSION': VERSION, 'BUILD_NUMBER': NUMBER})
-    header = (sdkjs / 'deploy/sdkjs/cell/sdk-all.js').read_text(encoding='utf-8').split('*/')[0] + '*/'
-    if way == 'compiled':
-        return compiled(sdkjs, out, header)
+    for patch in patches:
+        subprocess.run(['git', 'apply', '--whitespace=nowarn', str(Path(patch).resolve())], cwd=sdkjs, check=True)
+    header = (sdkjs / 'build/license.header').read_text(encoding='utf-8').rstrip()
+    for mark, value in {'@@AppCopyright': 'Copyright (C) Ascensio System SIA 2012-2026. All rights reserved', '@@PublisherUrl': 'https://www.onlyoffice.com/',
+                        '@@Version': VERSION, '@@Build': NUMBER}.items():
+        header = header.replace(mark, value)
+    compiled(sdkjs, out, header)
+
+
+def same(out, own):
+    """The heading counts too, but is shown on its own: it holds a year."""
+    wrong = 0
     for name in NAMES:
-        text = (sdkjs / 'deploy/sdkjs/cell' / name).read_text(encoding='utf-8')
-        if way == 'small':
-            made = subprocess.run([os.environ['ESBUILD'], '--minify', '--legal-comments=none', '--charset=utf8', '--log-level=error', '--loader=js'],
-                                  input=text.encode(), stdout=subprocess.PIPE, check=True).stdout.decode()
-            text = header + '\n' + made
-        (out / name).write_text(text, encoding='utf-8', newline='\n')
+        ours, theirs = ((Path(folder) / name).read_bytes() for folder in (out, own))
+        for data, who in ((ours, 'built'), (theirs, 'image')):
+            print(name, who, len(data), hashlib.sha256(data).hexdigest())
+        if ours != theirs:
+            wrong = 1
+            at = next((i for i, (a, b) in enumerate(zip(ours, theirs)) if a != b), min(len(ours), len(theirs)))
+            print('  NOT the same, from byte', at, ours[max(0, at - 60):at + 60], '|', theirs[max(0, at - 60):at + 60])
+    return wrong
 
 
 def put(built):
@@ -67,4 +78,4 @@ def put(built):
 
 if __name__ == '__main__':
     assert len(sys.argv) > 2, __doc__
-    sys.exit({'build': build, 'put': put}[sys.argv[1]](*sys.argv[2:]))
+    sys.exit({'build': build, 'same': same, 'put': put}[sys.argv[1]](*sys.argv[2:]))

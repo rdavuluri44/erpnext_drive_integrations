@@ -1,10 +1,11 @@
-# The spreadsheet script built from ONLYOFFICE's public source, unchanged, beside the image's own (P61). Made-up workbooks, no server of ours.
+# The spreadsheet script built from ONLYOFFICE's public source: unchanged it must be the image's own file, byte for byte; the same with our
+# repairs is tried in the editor beside it (P61). Made-up workbooks, no server of ours.
 name: Editor source trial
 on:
   workflow_dispatch:
   push:
     branches: ['p61/editor-patch-a']
-    paths: ['.github/workflows/editor-source-trial.yml', 'integrations/onlyoffice/source/build_cell.py', 'integrations/onlyoffice/source_trial.py']
+    paths: ['.github/workflows/editor-source-trial.yml', 'integrations/onlyoffice/source/**', 'integrations/onlyoffice/source_trial.py']
 permissions:
   contents: read
   actions: read
@@ -17,10 +18,6 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        way: [joined, small, compiled]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,40 +26,30 @@ jobs:
         run: |
           git clone -q --depth 1 --branch v10.0.0.169 https://github.com/ONLYOFFICE/sdkjs.git "$RUNNER_TEMP/sdkjs"
           [[ "$(git -C "$RUNNER_TEMP/sdkjs" rev-parse HEAD)" == "$SDKJS"* ]]
-      - name: Build
-        env:
-          WAY: ${{ matrix.way }}
+      - name: Build, unchanged
         run: |
           mkdir "$RUNNER_TEMP/tool"; cd "$RUNNER_TEMP/tool"; npm init -y > /dev/null
-          npm install --silent --ignore-scripts esbuild@0.25.0 google-closure-compiler-java@20240317.0.0
-          export ESBUILD="$PWD/node_modules/@esbuild/linux-x64/bin/esbuild" COMPILER_JAR="$PWD/node_modules/google-closure-compiler-java/compiler.jar"
+          npm install --silent --ignore-scripts google-closure-compiler-java@20240317.0.0
+          sha256sum node_modules/google-closure-compiler-java/compiler.jar
+          export COMPILER_JAR="$PWD/node_modules/google-closure-compiler-java/compiler.jar"
           cd "$GITHUB_WORKSPACE"
-          time python3 integrations/onlyoffice/source/build_cell.py build "$RUNNER_TEMP/sdkjs" "$RUNNER_TEMP/built" "$WAY"
-      - name: Beside the image's own files
+          time python3 integrations/onlyoffice/source/build_cell.py build "$RUNNER_TEMP/sdkjs" "$RUNNER_TEMP/built"
+      - name: The image's own files, byte for byte
         run: |
           IMAGE=$(python3 -c "import json;print(json.load(open('integrations/onlyoffice/filter-view-check.json'))['image'])")
           docker pull -q "$IMAGE"; docker create --name own "$IMAGE" > /dev/null
           mkdir "$RUNNER_TEMP/own"
           for f in sdk-all-min.js sdk-all.js; do docker cp -q "own:/var/www/onlyoffice/documentserver/sdkjs/cell/$f" "$RUNNER_TEMP/own/"; done
-          python3 - "$RUNNER_TEMP" <<'PY'
-          import gzip, re, sys
-          from pathlib import Path
-          for f in ('sdk-all-min.js', 'sdk-all.js'):
-              own, new = ((Path(sys.argv[1]) / d / f).read_bytes() for d in ('own', 'built'))
-              for who, b in (('image', own), ('built', new)):
-                  print(f, who, len(b), 'packed', len(gzip.compress(b, 9)))
-              a, b = own.split(b'*/', 1)[1].strip(), new.split(b'*/', 1)[1].strip()
-              same = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
-              print('  the same without the heading' if a == b else f'  differs from byte {same}: {a[max(0,same-60):same+120]!r} | {b[max(0,same-60):same+120]!r}')
-              words = lambda t: set(re.findall(rb'(?<![\w$])(?:asc_|Asc|put_|get_|pluginMethod_|sync_|on)[A-Za-z_]\w{3,}', t))
-              gone = sorted(words(own) - words(new))
-              print('  names for others only in the image:', len(gone), gone[:60])
-              more = sorted(words(new) - words(own))
-              print('  only in the built:', len(more), more[:60])
-          PY
+          python3 integrations/onlyoffice/source/build_cell.py same "$RUNNER_TEMP/built" "$RUNNER_TEMP/own"
+      - name: The same with our repairs
+        run: |
+          shopt -s nullglob; PATCHES=(integrations/onlyoffice/source/*.patch); [ ${#PATCHES[@]} -gt 0 ] || exit 0
+          export COMPILER_JAR="$RUNNER_TEMP/tool/node_modules/google-closure-compiler-java/compiler.jar"
+          python3 integrations/onlyoffice/source/build_cell.py build "$RUNNER_TEMP/sdkjs" "$RUNNER_TEMP/built" "${PATCHES[@]}"
+          sha256sum "$RUNNER_TEMP"/built/*
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: cell-${{ matrix.way }}
+          name: cell-built
           path: ${{ runner.temp }}/built
           retention-days: 5
   trial:
@@ -73,8 +60,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        way: [image, joined, small, compiled]
-        part: [cases, speed, stress]
+        way: [image, built]
+        part: [cases, speed]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
