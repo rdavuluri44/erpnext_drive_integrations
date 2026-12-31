@@ -80,12 +80,13 @@ jobs:
           path: ${{ runner.temp }}/kit
           retention-days: 5
       # Without a browser, on the source with our patches: fixed cases, and other random rounds in each run. After the upload, so that the trials go on when it is red.
-      - name: The undo of drop-down lists in the editor's model
+      - name: The undo of drop-down lists and coloured rules in the editor's model
         run: |
           D=integrations/onlyoffice/model_trial
           node $D/throws.js "$RUNNER_TEMP/sdkjs"
           node $D/between.js "$RUNNER_TEMP/sdkjs"
           node $D/lists.js "$RUNNER_TEMP/sdkjs" 40 "$GITHUB_RUN_NUMBER"
+          node $D/rules.js "$RUNNER_TEMP/sdkjs" 40 "$GITHUB_RUN_NUMBER"
 
   # The swap in the real image, without a browser: stopped at any moment, started again, and an image that is not ours to change.
   swap:

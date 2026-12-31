@@ -4090,6 +4090,7 @@ on the pinned image 26 November 2026).
   When a part of a rule's cells is pasted over, ONLYOFFICE makes the rule smaller and leaves a relative formula as it was (not changed here).
 - **Tests:** `undo_trial.py rule` in the real editor: each case asks everybody's window, the saved file and that file opened again; wrong on the untouched image. `source/rule_oracle.js` (in the build, without a
   browser): 20,000 random rules and moves; ONLYOFFICE's own function moves the formula of each cell by itself, and the rule must say what more than half of them say, else what the untouched editor says.
+- **Tests without a browser:** `model_trial/rules.js`, as `lists.js` for OFFICE-30: what every cell of every rule looks at before a step and after its undo, on both pages and for one who opens the file late.
 - **Upgrade:** **re-apply**; first run `undo_trial.py rule` on the untouched new version. **Upstream:** a text is ready, not posted yet. **To retire:** yes, when a release passes that part by itself.
 
 ### OFFICE-30 A drop-down list looks at the wrong cells after rows or columns were deleted (31 December 2026; re-apply)
@@ -4127,7 +4128,7 @@ on the pinned image 26 November 2026).
   A sort moves what the cells hold, not the cells: with a list or its source in the sorted block it can be undone with two people, which was refused before. The person's own later steps are taken back first and count as gone.
   The notes stay on the page that made the step. The undo itself sends a record for each list the step reached, so it holds more records than before; their form is ONLYOFFICE's own.
 - **Its own file,** so that it can be dropped alone when ONLYOFFICE repairs it. `40-undo-own-step.patch` must not be released without it: undone lists would go wrong.
-- **Limits:** a file saved with a wrong source before this repair keeps it; set the list's source anew.
+- **Limits:** a file saved with a wrong source before this repair keeps it; set the list's source anew. Where a file already has two lists on one cell, an undo with two people that reaches these cells is always refused.
 - **Tests without a browser:** `integrations/onlyoffice/model_trial/` loads ONLYOFFICE's own model from the patched source into node. `lists.js` compares the source of every cell before a step and after its undo (both pages, one who
   opens the file late, and the list as the editor writes it), with fixed cases and random rounds; `between.js` tries what a colleague does in between; `throws.js` a step that throws on the copy. They run in the build of `editor-source-trial.yml`
   and are the first thing to run on a new version of ONLYOFFICE. They don't show the page, the server or a saved xlsx.
@@ -4177,8 +4178,8 @@ on the pinned image 26 November 2026).
 - **Cause (ONLYOFFICE's own):** when the two ends of an area have passed each other, `Range.setOffsetWithAbs` changes them round, but the `$` with them only when the second end was the fixed one.
 - **How:** `integrations/onlyoffice/source/44-sign-stays.patch` (`cell/utils/utils.js`, two lines). Coloured rules and lists without `$` on both ends (OFFICE-28, OFFICE-30) are moved by the same function in some places.
 - **The change record:** no new kind; such a copied formula is recorded with its right text. A formula that is already wrong in a file stays so.
-- **Tests:** compared with plain counting for 47,040 small areas and moves: 7,000 wrong before, none after. A case in the browser with our build is still to be made.
-- **Upgrade:** **re-apply**. **Upstream:** a report is ready, not posted yet. **To retire:** yes, when a release gives the right text.
+- **Tests:** compared with plain counting for 47,040 small areas and moves: 7,000 wrong before, none after. `undo_trial.py sign` (`editor-source-trial.yml`) copies such a formula up and back in the real editor; it has not run on GitHub yet.
+- **Upgrade:** **re-apply**. **Upstream:** https://github.com/ONLYOFFICE/DocumentServer/issues/4061 (31 December 2026). Excel 2021, tried with the same steps, gives the right text. **To retire:** yes, when a release gives the right text.
 
 ### ONLYOFFICE's own faults found on the way, not repaired by us (31 December 2026; look again at every upgrade)
 
