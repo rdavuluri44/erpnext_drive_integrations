@@ -819,7 +819,7 @@ index 04b48d1..17224db 100644
  		} else if (AscCH.historyitem_Worksheet_DataValidationDelete === Type) {
  			if (bUndo) {
 diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
-index 9b76685..474d6db 100644
+index 0a188e9..3edcca3 100644
 --- a/cell/model/Workbook.js
 +++ b/cell/model/Workbook.js
 @@ -2325,6 +2325,8 @@
