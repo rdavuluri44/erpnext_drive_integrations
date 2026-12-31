@@ -339,6 +339,11 @@ class Person:
         """The names of the workbook and where they point to."""
         return self.js("()=>Asc.editor.asc_getDefinedNames(Asc.c_oAscGetDefinedNamesList.WorksheetWorkbook).map(n=>n.asc_getName()+' '+n.asc_getRef())")
 
+    def filtered(self, heading):
+        """Is a filter in force there, and the records that show."""
+        self.go(heading)
+        return 'in force %s: %s.' % (self.js('()=>{const i=Asc.editor.asc_getCellInfo().asc_getAutoFilterInfo();return !!i&&i.asc_getIsApplyAutoFilter()}'), self.seen())
+
     def validation(self, where):
         self.go(where)
         return self.js("()=>{const v=Asc.editor.asc_getDataValidationProps(),f=v&&v.asc_getFormula1&&v.asc_getFormula1();return f?String(f.asc_getValue()):''}")
@@ -814,11 +819,11 @@ def notes(case):
     def comments(p):
         return p.notes()
     for what, where, kind, spot in (('a row', '5:5', 'insrow', 'C5'), ('a column', 'C:C', 'inscol', 'C5'), ('cells', 'C5:D6', 'down', 'C5')):
-        case('A puts in %s and types, B comments there, undo twice' % what, 2, used(where, kind, spot, lambda b, spot=spot: b.comment(spot, 'by B'), comments), none)
-    for what, act in (('sets a link', lambda b: b.link('D5')),
-                      ('colours a cell', lambda b: b.call('D5', 'asc_setCellBackgroundColor(new Asc.asc_CColor(255,0,0))')),
-                      ('puts a picture', lambda b: b.call('D5', "asc_addImageDrawingObject(['http://files:9000/square.png'])"))):
-        case('A puts in a row and types, B %s there, undo twice' % what, 2, used('5:5', 'insrow', 'C5', act, lambda p: p.has('D5')), none)
+        case('A puts in %s and types, B comments there, undo twice' % what, 2, used(where, kind, spot, lambda b, spot=spot: b.comment(spot, 'by B'), comments, 'by B'), none)
+    for what, act, holds in (('sets a link', lambda b: b.link('D5'), '[True'),
+                      ('colours a cell', lambda b: b.call('D5', 'asc_setCellBackgroundColor(new Asc.asc_CColor(255,0,0))'), '255,0,0'),
+                      ('puts a picture', lambda b: b.call('D5', "asc_addImageDrawingObject(['http://files:9000/square.png'])"), ', 1]')):
+        case('A puts in a row and types, B %s there, undo twice' % what, 2, used('5:5', 'insrow', 'C5', act, lambda p: p.has('D5'), holds), none)
     for what, act, look in (('a formula', lambda b: b.type('F20', '=C5&1'), lambda p: p.formula('F20')),
                             ('a formula on the other sheet', lambda b: b.type('F20', '=Sheet1!C5&1', 1), lambda p: p.formula('F20', 1)),
                             ('a name', lambda b: b.js("()=>{Asc.editor.asc_setDefinedNames(new Asc.asc_CDefName('Mine','Sheet1!$C$5',null))}"), lambda p: p.named()),
@@ -827,7 +832,7 @@ def notes(case):
         case('A puts in a row and types, %s of B points to it, undo twice' % what, 2, used('5:5', 'insrow', 'C5', act, look, '5'), none)
     for what, where, kind in (('a column', 'C:C', 'inscol'), ('cells', 'C5:D6', 'down')):
         case('A puts in %s and types, a formula of B points there, undo twice' % what, 2, used(where, kind, 'C5', lambda b: b.type('F20', '=C5&1'), lambda p: p.formula('F20'), '5'), none)
-    case('A puts in a column in a table and types, B filters by it, undo twice', 2, used('B:B', 'inscol', 'B2', lambda b: b.only('B1', 'by'), lambda p: p.seen(), ''), none, kind='towns')
+    case('A puts in a column in a table and types, B filters by it, undo twice', 2, used('B:B', 'inscol', 'B2', lambda b: b.only('B1', 'by'), lambda p: p.filtered('B1'), 'in force True: 1.'), none, kind='towns')
     case('a comment on row 5; A deletes 4 and 5, B deletes the new row 4, undo', 2, asked(moved), none)
     case('A comments, B puts in rows above, undo', 2, asked(shifted), none)
     case('A comments, B answers, undo', 2, asked(answered), none)

@@ -3922,7 +3922,8 @@ on the pinned image 26 November 2026).
   The code lists what is known to be **harmless** (for example a sheet's name or its frozen rows); a kind of change that is not on that list refuses, so a new kind in a later version is refused, not lost.
   A picture or chart anywhere on that sheet since then refuses too, because its place is not followed.
 - **A formula that points into them refuses too,** on any sheet: in a cell, a name, a validation, a coloured rule or the target of a link. Otherwise the undo would leave `#REF!` in it without a word. A sum
-  across them refuses as well. Where the place cannot be read from the text (`INDIRECT`, `OFFSET`, formulas sorted or copied since, a chart, a sparkline or a pivot table), the undo is refused.
+  across them refuses as well. Where the place cannot be read from the text (`INDIRECT`, `OFFSET`, formulas sorted or copied since, a chart, a sparkline or a pivot table, a rule changed since, a table's name when cells moved
+  afterwards), the undo is refused. Moving cells back asks the same.
 - **Columns, and cells put in sideways,** also stay when a colleague has set any filter on that sheet since.
 - **Comments** are followed like cells: a comment that comes back stands on its own cell. An own comment that a colleague has answered or changed since stays, and the notice says so.
 - **Time:** looking for the places of one step stops after 1.5 seconds and refuses with "Can't undo this.". Putting the changes in place comes after that and is measured by the trial's part `speed`.

@@ -475,10 +475,10 @@ index 05d622d..d4b0c04 100644
  	function UndoRedoSparklines(wb) {
 diff --git a/cell/model/UndoTrace.js b/cell/model/UndoTrace.js
 new file mode 100644
-index 0000000..044260b
+index 0000000..2095c69
 --- /dev/null
 +++ b/cell/model/UndoTrace.js
-@@ -0,0 +1,1820 @@
+@@ -0,0 +1,1837 @@
 +/*
 + * Copyright (C) 2026 Unformat. Added on 2026-12-31 to a modified version of ONLYOFFICE sdkjs
 + * (Copyright (C) Ascensio System SIA, 2009-2026). It is not part of ONLYOFFICE's release.
@@ -617,11 +617,11 @@ index 0000000..044260b
 +	}
 +
 +	/**
-+	 * The sheet that a change without a known place can have an effect on, or null: any. A chart, a pivot table or a sparkline
-+	 * can take its numbers from another sheet
++	 * The sheet that a change without a known place can have an effect on, or null: any. A chart, a pivot table, a sparkline
++	 * or the formula of a coloured rule can take its numbers from another sheet
 +	 */
 +	function getReach(change) {
-+		return isWorksheet(change) || AscCommonExcel.g_oUndoRedoCF === change.oClass || AscCommonExcel.g_oUndoRedoProtectedRange === change.oClass ||
++		return isWorksheet(change) || AscCommonExcel.g_oUndoRedoProtectedRange === change.oClass ||
 +			AscCommonExcel.g_oUndoRedoUserProtectedRange === change.oClass ? getSheetId(change) : null;
 +	}
 +	// cells that a step has put somewhere: the undo takes them out, or writes over what is there
@@ -669,6 +669,7 @@ index 0000000..044260b
 +		this.IsLate = false;
 +		this.Current = -1;				// the change that is being taken back
 +		this.Filters = [];				// filters that somebody has set after the step
++		this.Tables = [];				// formulas that point to a part of a table by its name
 +		this.IsPutIn = changes.slice(start, end).some(function (change) {
 +			return change && isWorksheet(change) && PUT_IN[change.nActionType];
 +		});
@@ -694,6 +695,14 @@ index 0000000..044260b
 +			if (AscCommonExcel.g_oUndoRedoCell !== change.oClass && !(isWorksheet(change) && CH.historyitem_Worksheet_RemoveCell === change.nActionType))
 +				this.Later.push({change: change, seq: i});
 +		}
++		// where a table stands is known only as it is now: not certain when cells came, went or moved, or the table changed, after the formula
++		this.Tables.forEach(function (item) {
++			let isLater = function (other) {
++				return other.seq > item.seq;
++			};
++			if (this.Steps.some(isLater) || this.Unknown.some(isLater))
++				this.Loose.push({change: item.change, seq: item.seq, s: null});
++		}, this);
 +	}
 +	CUndoTrace.prototype.CreateSegment = function () {
 +		return {cells: new Map(), list: [], ranges: [], kinds: 0};
@@ -793,8 +802,9 @@ index 0000000..044260b
 +				if (this.HasFormulas(s) || (data.sheetIdTo && this.HasFormulas(data.sheetIdTo)))
 +					this.Loose.push({change: change, seq: seq, s: null});
 +			}
-+		} else if (AscCommonExcel.g_oUndoRedoCF === oClass && CH.historyitem_CFRule_SetRuleElements === type) {
-+			texts = this.GetRuleTexts(data.to);
++		} else if (AscCommonExcel.g_oUndoRedoCF === oClass && CH.historyitem_CFRule_SetRanges === type) {
++			// its formula is not in the record, and points elsewhere for other cells
++			this.Loose.push({change: change, seq: seq, s: null});
 +		}
 +		for (let i = 0; i < texts.length; ++i) {
 +			if (null != texts[i] && "" !== texts[i] && !this.CheckTime() && !this.AddReferencesOf(change, seq, s, String(texts[i]), ranges))
@@ -877,6 +887,7 @@ index 0000000..044260b
 +					return areas.length > 0 && areas.every(add);
 +				}
 +				case types.table:
++					t.Tables.push({change: change, seq: seq});
 +					return !!(item.area && item.area.getRange) && add(item.area.getRange());
 +				case types.error:
 +				case types.pivotTable:
@@ -1246,8 +1257,14 @@ index 0000000..044260b
 +			kinds |= isRows ? WRITE.RowProp | WRITE.RowHide | WRITE.RowStyle | WRITE.RowOutline : WRITE.ColProp | WRITE.ColStyle | WRITE.ColOutline;
 +		if (!this.Follow(sheet, range.r1, range.c1, range.r2, range.c2, seq, kinds))
 +			return false;
++		return this.IsCertain([sheet], seq, isAcross);
++	};
++	/**
++	 * No later change is of a kind whose place, or whose formula, is not known
++	 */
++	CUndoTrace.prototype.IsCertain = function (sheets, seq, isAcross) {
 +		let loose = (isAcross ? this.Loose.concat(this.Filters) : this.Loose).filter(function (item) {
-+			return item.seq > seq && !item.change.IsReverted() && (null === item.s || item.s === sheet);
++			return item.seq > seq && !item.change.IsReverted() && (null === item.s || -1 !== sheets.indexOf(item.s));
 +		})[0];
 +		if (!loose)
 +			return true;
@@ -1858,7 +1875,7 @@ index 0000000..044260b
 +					return this.GetReverseCopy(change, seq, sTo);
 +				let from = this.FollowRigid(sTo, data.to, seq, WRITE.Comment);
 +				let to = from && this.FollowRigid(s, data.from, seq, WRITE_ALL & ~WRITE_LINE);
-+				if (!from || !to || !this.IsKnown(from.s, seq) || !this.IsKnown(to.s, seq))
++				if (!from || !to || !this.IsKnown(from.s, seq) || !this.IsKnown(to.s, seq) || !this.IsCertain([from.s, to.s], seq))
 +					return null;
 +				let range = from.s === to.s ? {r1: Math.min(from.r1, to.r1), c1: Math.min(from.c1, to.c1), r2: Math.max(from.r2, to.r2), c2: Math.max(from.c2, to.c2)} : from;
 +				return [this.Create(change, type, from.s, range, new AscCommonExcel.UndoRedoData_FromTo(new BBox(from), new BBox(to), data.copyRange, to.s))];
