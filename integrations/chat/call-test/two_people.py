@@ -442,8 +442,17 @@ def in_the_desk(one, two, site, direct):
     two.shot('8-desk-joined')
     over(direct)
 
-    print('\n8. In the Desk: a call in a room', flush=True)
+    print('\n8. In the Desk: a message while Chat is hidden', flush=True)
     two.page.click('[data-app-id=erpnext]')
+    two.page.wait_for_timeout(1500)
+    new = lambda: two.chat().evaluate('id => window.mxMatrixClientPeg.get().getRoom(id).getUnreadNotificationCount()', direct)
+    before = new()
+    ask('PUT', '/_matrix/client/v3/rooms/%s/send/m.room.message/unseen' % direct, {'msgtype': 'm.text', 'body': 'A message nobody has seen yet'}, one.who['access_token'])
+    check('it arrives', until(lambda: new() == before + 1, 10), (before, new()))
+    two.page.wait_for_timeout(8000)
+    check('and stays unread, though its room is the open one', new() == before + 1, (before, new()))
+
+    print('\n8. In the Desk: a call in a room', flush=True)
     calls('Video call', 'North site', 'Call started in North site.')
     check('with Join and a cross', two.box() == ['Call started in North site.', 'Join', '×'], two.box())
     two.shot('8-desk-room')

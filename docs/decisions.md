@@ -18,6 +18,7 @@ discussion that led to a decision is not repeated here.
 
 - **Join** opens Chat in the call's room with the camera off; the other work stays as it is. One call at a time, the newest one-to-one call first.
 - **Why:** the computer rang, and only a person who had Chat in front could see who called.
+- **Found on the way:** the Desk's hidden Chat did not start at all until the person opened it, because Element holds a browser for too old when its page has no size. It has one now, unseen.
 - **A locked Windows PC shows nothing:** Windows can show a notification, and with it the name, on its lock screen. If the call still rings at unlocking, the notification comes then.
 - **Alternatives:** the Desk asks Chat every few seconds (late, and work for nothing); a notification without the name (does not say who calls).
 - **State:** built, not on the test site yet. Not covered: phones; Chat that has not signed in since the sign-in.

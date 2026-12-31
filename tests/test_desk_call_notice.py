@@ -47,6 +47,17 @@ class InABrowser(shared.Browser):
     def in_front(self, page):
         return page.evaluate("[...document.querySelectorAll('.ph-frame')].filter(f=>!f.hidden).map(f=>f.name.replace('place-holder-',''))")
 
+    def test_chat_has_its_size_while_hidden_and_nobody_sees_or_reaches_it(self):
+        page = self.open(front='')
+        how = "(()=>{const f=document.querySelector('[name=place-holder-chat]'),r=f.getBoundingClientRect(),s=getComputedStyle(f);return[f.hidden,r.width>800&&r.height>500,s.visibility,document.elementFromPoint(600,400)===f];})()"
+        self.assertEqual(page.evaluate(how), [True, True, 'hidden', False], 'Home')
+        self.front(page, 'drive')
+        self.assertEqual(page.evaluate(how), [True, True, 'hidden', False], 'another application')
+        self.assertTrue(page.locator('[name=place-holder-drive]').is_visible())
+        self.front(page, 'chat')
+        self.assertEqual(page.evaluate(how), [False, True, 'visible', True])
+        self.assertFalse(page.locator('[name=place-holder-drive]').is_visible())
+
     def test_somebody_calls_and_is_declined(self):
         page = self.open()
         self.assertEqual(self.notice(page), '')
