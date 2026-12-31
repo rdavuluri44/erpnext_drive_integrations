@@ -773,8 +773,9 @@ const fileOf=path=>{if(typeof path!=='string'||path.length>4000)return null;let 
  const id=u.searchParams.get('fileId');let name=u.pathname.split('/').filter(Boolean).pop()||'';try{name=decodeURIComponent(name);}catch(_){}
  return{key:id?'id:'+id:'path:'+u.pathname,name:name.slice(0,200),path:u.pathname+u.search};};
 /* Drive's own link to a file (/f/<file id>), as its Open dialog and P275's recent files open it: which file it is shows
-   only once Drive has opened it, so its tab appears then. */
-const linkOf=path=>{if(typeof path!=='string')return null;let u;try{u=new URL(path,'https://drive.invalid');}catch(_){return null;}const m=u.origin==='https://drive.invalid'&&u.pathname.match(LINK);return m?{key:'link:'+m[1],name:'',path:u.pathname}:null;};
+   only once Drive has opened it, so its tab appears then. Of what may follow the id only "details=versions", as it is, is
+   kept: the file's versions (P61, owner, 31 December 2026: "Version history" in the editor), shown in Drive's own tab. */
+const linkOf=path=>{if(typeof path!=='string')return null;let u;try{u=new URL(path,'https://drive.invalid');}catch(_){return null;}const m=u.origin==='https://drive.invalid'&&u.pathname.match(LINK);return m?u.search==='?details=versions'?{key:'versions:'+m[1],name:'',path:u.pathname+u.search,versions:true}:{key:'link:'+m[1],name:'',path:u.pathname}:null;};
 const files=[];let view='browser',seq=0;
 const listed=f=>!(f.link&&!f.opened),shown=()=>files.filter(listed);
 const byRef=ref=>ref?files.find(f=>f.ref===ref):undefined,byKey=key=>files.find(f=>f.key===key);
@@ -794,7 +795,7 @@ return{fileOf,linkOf,max:MAX,
  /* Drive asks before it opens a file (isBrowser: the asking page is Drive's page for browsing; link: the file was
     asked for in a new window, so it never opens in the asking page). */
  ask(ref,isBrowser,path,link){const k=fileOf(path);
-  if(!k){const l=link&&linkOf(path);if(!l)return link?[]:[{do:'here',ref,path}];if(!room())return refuse([{do:'show'}]);return[{do:'create',file:add(l,null,false,true)},{do:'show'}];}
+  if(!k){const l=link&&linkOf(path);if(!l)return link?[]:[{do:'here',ref,path}];if(l.versions){view='browser';full=false;return[{do:'browse',path:l.path},{do:'show',focus:true}];}if(!room())return refuse([{do:'show'}]);return[{do:'create',file:add(l,null,false,true)},{do:'show'}];}
   const mine=byRef(ref);
   if(!link&&mine&&mine.key===k.key)return[{do:'here',ref,path}];
   const known=byKey(k.key);if(known){view=known.key;return[...(link?[]:[{do:'elsewhere',ref,path}]),{do:'show',focus:true}];}
@@ -861,7 +862,7 @@ function run(effects){let again=false,focus=false;for(const x of effects||[]){
  else if(x.do==='promote'){if(frames.get('drive')===x.ref)frames.delete('drive');}
  else if(x.do==='demote'){if(!frames.has('drive'))frames.set('drive',x.ref);else x.ref.remove();}
  else if(x.do==='remove'){if(x.ref&&frames.get('drive')!==x.ref)x.ref.remove();}
- else if(x.do==='browse'){const b=browser();if(b)tell(b,'open',{path:x.path});}
+ else if(x.do==='browse'){let b=browser();if(b)tell(b,'open',{path:x.path});else if((b=frameFor('drive')))b.src=inside(app,x.path)||app.url;}
  else if(x.do==='show'){again=true;focus=focus||!!x.focus;}}
  if(again)deskTabs.paint(focus);}
 fileTabs={frames:()=>model.frames(),saving:()=>model.all().some(f=>f.saving),opened:()=>model.all().filter(f=>f.opened&&f.ref&&f.ref.contentWindow).map(f=>f.ref.contentWindow)};deskTabs.add('drive',owner);
