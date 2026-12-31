@@ -90,14 +90,16 @@ Follow [field project setup](../sop/field-project-setup.md) in order. In short:
 
 Owner, 29 December 2026: "build a daily attendance closure routine", so that no worker stays without attendance.
 
-1. **Two hours after a site's last shift ends** (setting) the server lists everybody who should have worked that day and has no
-   attendance, one row per person. A night shift counts for the day it began. Approved leave, holidays, weekly days off and people
+1. **At 9:00 the next morning** (setting) the server lists everybody who should have worked the day before and has no
+   attendance, day and night shift together, one row per person. Where the site's last shift ended less than two hours before (setting), the
+   list waits until those are over: a night shift that ends at 8:30 is listed at 10:30. A night shift counts for the day it began. Approved leave, holidays, weekly days off and people
    who had not joined or had left are not listed. A mark that waits for a decision is listed apart, as waiting.
 2. **HR of the site and its project managers get one notice** with the site, the day and the numbers, no names. Without an HR Exec at
    the site it goes to the HR Head.
-3. **HR enters each day** the next day, on the page **Missing attendance** in the Desk: Present, Half Day, Absent or On Leave, with a reason
+3. **HR enters each day** by noon, on the page **Missing attendance** in the Desk: Present, Half Day, Absent or On Leave, with a reason
    ([the daily attendance closing](../sop/daily-attendance-closing.md)). On Leave asks for a leave, which the leave approver decides.
-4. **At 20:00 of the next day** (setting) the HR Head is told, once per site and day, what is still open.
+4. **At noon of the next day** (setting) the HR Head is told, once per site and day, what is still open. A list that was only made at noon or later is
+   told of at noon of the day after it was made. HR may still enter the day after that, until payroll is done.
 5. **A mark that arrives after HR entered the day** (a phone without signal) is kept with its photo, place and time and changes nothing. It
    stays on the list as a late mark until HR has seen it; HR leaves the day or enters it again. The HR Head is told of one
    nobody has seen by the same hour of the next day.
@@ -359,6 +361,11 @@ the online face checks went, by day and site or one failed check at a time:
   work-from-home SOP is P172's (`docs/sop/work-from-home.md`, in the records pull request).
 
 **The daily attendance closing** (P416; owner, 29 December 2026)
+- **The list comes in the morning and the day is closed by noon** (owner, 30 December 2026: "day need to be closed by noon of next day", "its always in the
+  morning. because we need to review the operations both in day and night shifts of the previous day"). Both hours are settings. Replaces: the list two hours
+  after the last shift, also at night, and the HR Head at 20:00. The morning hour ends at 11 and the HR Head's begins at 12, so the two cannot contradict each other.
+- **Every day of the week counts,** also Sundays and holidays: whoever has a day off is not listed, and a site where nobody is missing gets no notice. The day before a day
+  off is listed on the day off.
 - **A person settles every day; the system marks nobody absent.** Without HR the day stays open and stays on the list.
 - **HR enters, the project manager only looks:** an HR Exec at their own sites, the HR Head everywhere. A project manager of any site
   enters nothing, whatever other role they hold (owner, 1 December 2026: who approves never records). Administrators neither see nor enter.
@@ -468,7 +475,8 @@ the online face checks went, by day and site or one failed check at a time:
 | Phone App Settings | `face_approve_on_phone` (the project manager may approve a face capture on the key phone; while no, a capture can only be rejected; admin) | no | yes, no |
 | Phone App Settings | `attendance_closing` (the list of people without attendance) | yes | yes, no |
 | Phone App Settings | `attendance_closing_hours` (after the site's last shift) | 2 | 0 to 12 |
-| Phone App Settings | `attendance_closing_head_hour` (the HR Head is told, next day) | 20 | 12 to 23 |
+| Phone App Settings | `attendance_closing_from_hour` (the list, next morning) | 9 | 5 to 11 |
+| Phone App Settings | `attendance_closing_head_hour` (the HR Head is told, next day) | 12 | 12 to 23 |
 | Phone App Settings | `attendance_closing_on_phone` (owner; HR may enter a missing day on the key phone) | no | yes, no |
 | Field Attendance Exception Settings | `reminder_days` | 3 | 1 to 14 |
 | Field Attendance Exception Settings | `no_location_review_count` | 3 | 1 to 7 |

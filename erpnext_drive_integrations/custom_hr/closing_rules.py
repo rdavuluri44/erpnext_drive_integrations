@@ -5,8 +5,8 @@ from datetime import datetime, time, timedelta
 
 DOCTYPE = 'Field Missing Attendance'
 CLOSING = 'Field Day Closing'
-SWITCH, HOURS, HEAD_HOUR, ON_PHONE = ('attendance_closing', 'attendance_closing_hours', 'attendance_closing_head_hour',
-                                      'attendance_closing_on_phone')
+SWITCH, HOURS, FROM_HOUR, HEAD_HOUR, ON_PHONE = ('attendance_closing', 'attendance_closing_hours', 'attendance_closing_from_hour',
+                                                 'attendance_closing_head_hour', 'attendance_closing_on_phone')
 
 MISSING, WAITING, SETTLED, LATE = 'missing', 'waiting', 'settled', 'late'
 STATES = (MISSING, WAITING, SETTLED, LATE)
@@ -51,19 +51,21 @@ def day_ends(day, shifts):
     return max(ends) if ends else _midnight(day + timedelta(days=1))
 
 
-def closes_at(day, shifts, hours):
-    return day_ends(day, shifts) + timedelta(hours=hours)
+def closes_at(day, shifts, hours, from_hour):
+    """When a site's day is closed: in the morning after it (`from_hour`), and never before the last shift is over for
+    `hours`, so the phones had time to send."""
+    return max(day_ends(day, shifts) + timedelta(hours=hours), datetime.combine(day + timedelta(days=1), time(from_hour)))
 
 
 def day_starts(day, shifts):
     return min((datetime.combine(day, start) for _name, start, _end in shifts), default=None)
 
 
-def days_to_close(now, first, closed, shifts, hours):
+def days_to_close(now, first, closed, shifts, hours, from_hour):
     """Every day from `first` (the day the closing was switched on, or the site was made) that is due and not closed
     yet, oldest first: a run missed while the server was down is made up, once."""
     day, out = first, []
-    while closes_at(day, shifts, hours) <= now:
+    while closes_at(day, shifts, hours, from_hour) <= now:
         if day not in closed:
             out.append(day)
         day += timedelta(days=1)

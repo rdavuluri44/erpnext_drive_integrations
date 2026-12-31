@@ -1802,6 +1802,7 @@ Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.
 - **How:** `custom_hr/attendance_closing.py`; three read-only fields on Attendance at permission level 1 (`custom_entered_by_hr`, `custom_entry_reason`, `custom_closing_row`; `custom_hr/setup.py`), read by HR User and HR Manager through Custom DocPerm, which copies
   HRMS's own rules for Attendance: **compare them at an upgrade**; the own-attendance rule in `custom_hr/guards.py`; `doc_events` on
   Attendance (submit, cancel) and Leave Application (cancel).
+- **When:** the list in the morning after the day (9:00) and the HR Head at noon, both settings (owner, 30 December 2026); the shifts' end times come from Shift Type.
 - **Relies on:** Attendance's `status` with Present, Half Day, Absent, On Leave and Work From Home, `leave_application`, one submitted Attendance per person and day, and
   Attendance changing the status when an approved leave covers the day (we refuse then); Leave Application's `half_day`, `half_day_date`, `status`; `get_holiday_list_for_employee(employee,
   raise_exception, as_on)` in ERPNext and `Holiday.holiday_date`; Employee's `relieving_date`; Attendance Request's `from_date`, `to_date` and drafts;

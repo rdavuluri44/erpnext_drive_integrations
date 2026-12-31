@@ -1,7 +1,7 @@
 # The daily attendance closing
 
 **Status:** built (owner, 29 December 2026; P416), not yet on the test site; the texts wait for the owner's review · **Owner of this SOP:** HR ·
-**Last reviewed:** 29 December 2026
+**Last reviewed:** 31 December 2026
 
 The workflow and its rules are in the guide [Field attendance](../guides/field-attendance.md) ("The daily attendance closing").
 
@@ -18,7 +18,8 @@ Nobody stays without attendance: for every worker without a mark, HR finds out w
 
 ## When
 
-Every working day, for the day before. The list is ready two hours after the site's last shift; what is still open at 20:00 goes to the HR Head.
+Every morning, for the day before, day and night shift together. The list is ready at 9:00, or two hours after the end of a night shift that ends later than 7:00.
+Settle it **by noon**: what is still open then goes to the HR Head. Both hours can be changed in Phone App Settings.
 
 ## Steps
 
@@ -56,4 +57,5 @@ The Attendance keeps who entered it and the reason; the row keeps when it was li
 - **Somebody worked before they were put on the site's member list:** those days are not listed. Put people on the list before their first day; else HR records
   the days in the Attendance screen.
 - **Somebody is listed every day although they work:** they have two employee records. Set the wrong one to Left.
+- **No list yet at 9:00:** the site's night shift ended late; the list comes two hours after its end.
 - **No list came:** ask the administrator to check that `attendance_closing` is yes in Phone App Settings and that the background jobs run.
