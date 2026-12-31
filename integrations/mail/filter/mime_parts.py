@@ -291,13 +291,35 @@ def _plain(value):
     return _short(value)
 
 
-LOOK_MAX = 300          # a mail of more files than this is looked at so far
-NAMES_MAX = 51          # the ERP refuses a file of more than 50 names: they are there to deceive
+LINE_MAX = 8192         # no mail program writes a longer Content-Type or Content-Disposition; the patterns below read no longer one
 _PICTURE = (b'\x89PNG\r\n', b'\xff\xd8\xff', b'GIF8')
-_NAME = re.compile(r'(?is)((?:file)?name)[ \t]*(\*[ \t]*\d+)?[ \t]*(\*)?\s*=\s*("(?:\\.|[^"\\])*"?|[^;]*)')
+_NAME = re.compile(r'(?is)(filename|name)([*\d\s]*)=("(?:\\.|[^"\\])*"?|[^;]*)')
+_LINE = re.compile(rb'(?im)^content-(?:type|disposition)[ \t]*:')
 _WORD = re.compile(r'=\?([^?]*)\?([bq])\?([^?]*)\?=', re.I)
-# A file that is only looked at: its number or None, every name it has, its type, its bytes, and in a returned mail that mail's id
-Look = namedtuple('Look', 'number names kind data returned')
+# A file that stays in the mail: its number or None, every name it has, its type, its bytes, and in a returned mail that mail's id.
+# `odd`: nobody can say what it is, and it is made so.
+Look = namedtuple('Look', 'number names kind data returned odd')
+ODD = Look(None, [], '', b'unreadable', None, True)
+
+
+def too_long(raw):
+    """Whether a line that names a file is longer than any mail program writes it. Asked before anything else reads such a line."""
+    at = 0
+    while hit := _LINE.search(raw, at):
+        end = hit.end()
+        while end - hit.start() <= LINE_MAX:
+            stop = raw.find(b'\n', end, hit.start() + LINE_MAX + 1)
+            if stop < 0:
+                if len(raw) - hit.start() <= LINE_MAX:
+                    return False
+                return True
+            end = stop + 1
+            if raw[end:end + 1] not in (b' ', b'\t'):
+                break
+        else:
+            return True
+        at = end
+    return False
 
 
 def _loose_base64(data):
@@ -340,21 +362,26 @@ def _readings(text):
 
 def every_name(values):
     """Every name these Content-Type and Content-Disposition lines can be read to give the file, as written and decoded. Mail programs
-    choose differently between two names, and a name one of them cannot read another one can."""
+    choose differently between two names, and a name one of them cannot read another one can. Of a name in pieces the first one and all together."""
     found = []
     for value in values:
-        value = re.sub(r'[\r\n]+', '', value)
-        whole = {}
+        value, pieces = re.sub(r'[\r\n]+', '', value[:LINE_MAX]), {}
         for hit in _NAME.finditer(value):
-            text, quoted = hit[4].strip(), hit[4].startswith('"')
+            text = hit[3].strip()
+            quoted = text.startswith('"')
             if quoted:
                 text = text[1:-1] if text.endswith('"') and len(text) > 1 else text[1:]
-            found += [text, re.sub(r'\\(.)', r'\1', text)] + ([] if quoted or not text else text.split()[:1])
-            if hit[2]:
-                whole.setdefault(hit[1].lower(), {}).setdefault(int(hit[2].strip('* \t')), text)
-        found += [''.join(text for _, text in sorted(pieces.items())) for pieces in whole.values()]
+            text = re.sub(r'\\(.)', r'\1', text)
+            number = re.fullmatch(r'\*0*(\d+)\*?', re.sub(r'\s+', '', hit[2]))
+            place = number and (int(number[1]) if len(number[1]) < 5 else 9999)
+            if number and place not in pieces.setdefault(hit[1].lower(), {}):
+                pieces[hit[1].lower()][place] = text
+            else:
+                found += [text] + ([] if quoted or not text else text.split()[:1])
+        for one in pieces.values():
+            found += [one[min(one)], ''.join(text for _, text in sorted(one.items()))]
     read = (_short(name) for text in dict.fromkeys(found) for name in _readings(text))
-    return list(dict.fromkeys(name for name in read if name))[:NAMES_MAX]
+    return list(dict.fromkeys(name for name in read if name))
 
 
 def part_names(part):
@@ -380,8 +407,8 @@ def _a_picture(names, data):
 
 
 def staying(raw, found, taken):
-    """The parts that stay in this mail and are neither its text nor a plain picture, as `Look`."""
-    out, numbers = [], {part.number for part in taken}
+    """The parts that stay in this mail and are neither its text nor a plain picture, as `Look`, one after the other."""
+    numbers = {part.number for part in taken}
     for part in found:
         if part.kind.startswith('multipart/') or part.number in numbers:
             continue
@@ -394,8 +421,7 @@ def staying(raw, found, taken):
             data = raw[part.body:part.end]
             data = _loose_base64(data) or data
         if data and not _a_picture(names, data):
-            out.append(Look(part.number, names, part.kind, data, None))
-    return out
+            yield Look(part.number, names, part.kind, data, None, False)
 
 
 def _bytes(message):
@@ -432,33 +458,35 @@ def every_file(raw, report):
     """The same for a mail that stays whole, signed or odd or with another mail in it, whose files count too. Each part by itself: one that is
     made to be unreadable hides none of the others. `report`: the mail has no sender, as delivery reports have; `returned` then says which
     mail such a report brings back, so that a colleague still learns that their mail did not arrive."""
-    out = []
     try:
         todo = [(email.message_from_bytes(raw, policy=email.policy.compat32), '', None)]
-    except Exception:  # noqa: BLE001 - nested so deep that nobody reads it
-        return out
-    while todo and len(out) < LOOK_MAX:
+    except RecursionError:      # hundreds of parts, one in the other
+        yield ODD
+        return
+    while todo:
         part, above, returned = todo.pop()
-        kind = part.get_content_type().lower()
-        names, data = _names(part), b''
         try:
-            if part.is_multipart():
-                inner = list(part.get_payload())
-                if kind.startswith('message/'):
-                    if report and above == 'multipart/report' and returned is None:
-                        returned = _mail_id(inner[0])
+            kind, names, data = part.get_content_type().lower(), _names(part), b''
+        except Exception:  # noqa: BLE001 - whatever its head is made to be
+            yield ODD._replace(returned=returned)
+            kind, names, data = 'multipart/mixed', [], b''
+        if part.is_multipart():
+            inner = list(part.get_payload())
+            if kind.startswith('message/'):
+                if report and above == 'multipart/report' and returned is None:
+                    returned = _mail_id(inner[0])
+                try:
                     data, again = _attached_mail(part)
                     inner = [again] if again else inner
-                    if not names and inner[0].keys():
-                        data = b''      # an attached mail without a name of its own: only its files matter
-                todo += [(one, kind, returned) for one in reversed(inner)]
-            elif names or part.get_content_disposition() == 'attachment' or kind not in ('text/plain', 'text/html'):
-                data = _bytes(part)
-        except Exception:  # noqa: BLE001 - its name still counts
-            data = b'unreadable'
+                except Exception:  # noqa: BLE001 - its name still counts, and so do its files
+                    data = b'unreadable'
+                if not names and inner[0].keys():
+                    data = b''      # an attached mail without a name of its own: only its files matter
+            todo += [(one, kind, returned) for one in reversed(inner)]
+        elif names or part.get_content_disposition() == 'attachment' or kind not in ('text/plain', 'text/html'):
+            data = _bytes(part)
         if data and not _a_picture(names, data):
-            out.append(Look(None, names, kind, data, returned))
-    return out
+            yield Look(None, names, kind, data, returned, False)
 
 
 def _new_type(part):

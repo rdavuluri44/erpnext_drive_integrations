@@ -21,6 +21,8 @@ import zipfile
 import zlib
 from collections import namedtuple
 
+from erpnext_drive_integrations.file_links import programs
+
 SCANNER_HOST = os.environ.get('CLOUD_SCANNER_HOST', 'clamav')
 SCANNER_PORT = int(os.environ.get('CLOUD_SCANNER_PORT', '3310'))
 SCAN_SECONDS = 45          # the scanner answers after about 28 s while it reloads its signatures
@@ -47,15 +49,6 @@ REFUSED_KINDS = tuple(sorted(set('''
  so py pyw pyz pl rb php apk apks xapk aab ipa iso img vhd vhdx vmdk wim cab ace arj lzh 7z rar tar gz tgz bz2 tbz xz
  txz zst html htm xhtml xht shtml mht mhtml svg svgz one onepkg rdp iqy slk mdb accdb appinstaller diagcab pyc
  sct'''.split())))
-# Of these, the programs and scripts: what runs code when it is opened on Windows, macOS, Linux or Android, and the starters
-# that begin a program. `program` below is the only one that reads it: an arriving mail with one is refused (P17). Not here: macros,
-# archives, disk images (iso, dmg), web pages, pictures, databases, `.bin` (it says nothing; the first bytes do), and what
-# opens a page or a folder and runs nothing (website, library-ms, rdp). A `.url` counts by where it leads.
-PROGRAM_KINDS = tuple(sorted(set('''
- exe com scr pif msi msix msixbundle appx appxbundle appinstaller msp mst dll sys drv cpl ocx xll wll bat cmd ps1 psm1 psd1
- ps1xml vbs vbe js jse mjs ws wsf wsh wsc sct hta jar jnlp reg inf scf lnk desktop chm hlp gadget application appref-ms msc
- settingcontent-ms diagcab app command pkg workflow scpt sh bash zsh csh ksh run deb rpm appimage flatpak flatpakref snap elf
- so py pyw pyz pyc pl rb php apk apks xapk aab ipa'''.split())))
 _STARTS = (b'MZ', b'\x7fELF', b'#!', b'\xca\xfe\xba\xbe', b'\xfe\xed\xfa\xce', b'\xfe\xed\xfa\xcf',
            b'\xce\xfa\xed\xfe', b'\xcf\xfa\xed\xfe', b'L\x00\x00\x00\x01\x14\x02\x00', b'Rar!\x1a\x07',
            b"7z\xbc\xaf'\x1c", b'MSCF', b'dex\n')
@@ -277,141 +270,11 @@ def content_problem(path):
             return 'locked_archive', 'damaged'
 
 
-_CODE = (b'\x7fELF', b'\xca\xfe\xba\xbe', b'\xfe\xed\xfa\xce', b'\xfe\xed\xfa\xcf', b'\xce\xfa\xed\xfe', b'\xcf\xfa\xed\xfe',
-         b'L\x00\x00\x00\x01\x14\x02\x00', b'dex\n', b'!<arch>\ndebian', b'\xed\xab\xee\xdb', b'xar!')
-_INSTALLER = bytes.fromhex('84100c0000000000c000000000000046')       # the class an .msi has in its first directory entry
-_LEADS_TO = re.compile(rb'(?im)^[ \t]*url[ \t]*=[ \t]*(\S*)')
-_BROKEN = (zipfile.BadZipFile, zlib.error, NotImplementedError, RuntimeError, ValueError, OSError, EOFError, struct.error, _Refused)
-HEAD = 4096
-URL_MAX = 1 << 20
-NAMES_OF_ONE = 50           # a name can be read in a few ways; nobody gives one file more
-_WORDS_TOO = ('com', 'pl', 'run')         # also the end of a web address or a sentence: "Site list www.example.com"
-
-
-def _program_bytes(head):
-    """Whether these first bytes are a program's, whatever its name. A text that begins with "MZ" or "#!" is a text."""
-    return head.startswith(_CODE) or (head.startswith(b'MZ') and b'\0' in head[:64])
-
-
-def _installer(stream):
-    """Whether an open OLE file is a Windows installer (.msi) under another name."""
-    stream.seek(0)
-    head = stream.read(52)
-    if len(head) < 52 or head[30] not in (9, 12):
-        return False
-    stream.seek((struct.unpack('<I', head[48:52])[0] + 1 << head[30]) + 80)
-    return stream.read(16) == _INSTALLER
-
-
-def _program_name(name):
-    _, dot, end = clean_name(name).rpartition('.')
-    end = end.strip().lower()
-    if not dot or end not in PROGRAM_KINDS or (end in _WORDS_TOO and (' ' in clean_name(name) or 'www.' in name.lower())):
-        return None
-    return end
-
-
-def _is_url(name):
-    return clean_name(name).lower().endswith('.url')
-
-
-def _starter(data):
-    """Whether a `.url` leads to anything but a web page: it can start a program. An ordinary one has a few lines, in one or two bytes a letter."""
-    lines = data.replace(b'\0', b'').replace(b'\r', b'\n').lstrip(b'\xef\xbb\xbf\xff\xfe')
-    return len(data) >= URL_MAX or any(not to.lower().startswith((b'http://', b'https://')) for to in _LEADS_TO.findall(lines))
-
-
-def _zip_end(source):
-    """(the zip, what its end says) also when so much was added after it that Python looks for the end in vain; (source, None) for no zip."""
-    end = zipfile._EndRecData(source)
-    if end:
-        return source, end
-    source.seek(0)
-    data = source.read(ENTRY_MAX + 1)
-    at = len(data)
-    for _ in range(50 if data.startswith(b'PK\x03\x04') else 0):
-        at = data.rfind(b'PK\x05\x06', 0, at)
-        if at < 0:
-            break
-        try:
-            cut = io.BytesIO(data[:at + 22 + struct.unpack('<H', data[at + 20:at + 22])[0]])
-            end = zipfile._EndRecData(cut)
-            if end and zipfile.ZipFile(cut).infolist():
-                return cut, end
-        except _BROKEN:
-            pass
-    return source, None
-
-
-def _program_in_zip(source, room, depth=1):
-    """All names come first, also the ones of locked files: neither a password nor another problem before it hides a program. Of
-    each file only the beginning is unpacked, and of a zip or an older Office file all of it, within the limits of `check`."""
-    source, end = _zip_end(source)
-    if not end or depth > ZIP_DEPTH or end[zipfile._ECD_ENTRIES_TOTAL] > room.names or end[zipfile._ECD_SIZE] > ZIP_LIST_MAX:
-        return None
-    with zipfile.ZipFile(source) as archive:
-        entries = [entry for entry in archive.infolist() if not entry.is_dir()]
-        room.names -= len(entries)
-        if room.names < 0:
-            return None
-        document = bool(entries) and entries[0].filename == 'mimetype'
-        for entry in entries:
-            kind = _program_name(entry.filename)
-            # LibreOffice keeps the scripts of a document in this folder: they are its macros.
-            if kind and not (document and kind in ('py', 'js') and entry.filename.startswith('Scripts/')):
-                return kind
-        for entry in entries:
-            if entry.flag_bits & 0x1:
-                continue
-            if found := _program_entry(source, archive, entry, room, depth):
-                return found
-    return None
-
-
-def _program_entry(source, archive, entry, room, depth):
-    data, url = bytearray(), _is_url(entry.filename)
-    try:
-        for block in _unpacked(source, archive, entry):
-            data += block
-            room.bytes -= len(block)
-            if room.bytes < 0 or len(data) > ENTRY_MAX or (
-                    len(data) >= (URL_MAX if url else HEAD) and not data.startswith((OLE, b'PK\x03\x04'))):
-                break
-    except _BROKEN:
-        pass            # what was read of it counts, and the next file may be readable
-    head = bytes(data[:HEAD])
-    if _program_bytes(head):
-        return 'content'
-    if url and _starter(bytes(data)):
-        return 'url'
-    if head.startswith(OLE):
-        return 'msi' if _installer(io.BytesIO(data)) else None
-    try:
-        return _program_in_zip(io.BytesIO(data), room, depth + 1) if head.startswith(b'PK\x03\x04') else None
-    except _BROKEN:
-        return None
-
-
 def program(path, *names):
-    """What makes this file a program or a zip with one: an ending of `PROGRAM_KINDS`, `url`, `names` for too many of them, or `content` for the first bytes; None
-    for every other file, also one `check` refuses for macros, a password or its size. `names`: every name the file goes by."""
-    if len(names) > NAMES_OF_ONE:
-        return 'names'
-    for name in names:
-        if _program_name(name):
-            return _program_name(name)
+    """What makes this file a program or script, or a zip with one (`programs.py`), or None. A mail with one is refused (P17); a file by
+    a link has the longer list above."""
     with open(path, 'rb') as stream:
-        head = stream.read(HEAD)
-        if _program_bytes(head):
-            return 'content'
-        if any(map(_is_url, names)) and _starter(head + stream.read(URL_MAX)):
-            return 'url'
-        try:
-            if head.startswith(OLE):
-                return 'msi' if _installer(stream) else None
-            return _program_in_zip(stream, _Room(0)) if head.startswith(b'PK\x03\x04') or zipfile.is_zipfile(path) else None
-        except _BROKEN:
-            return None
+        return programs.program(stream, [str(name) for name in names], programs.Room(size=UNPACKED_MAX, one=ENTRY_MAX))
 
 
 def answers(timeout=5):

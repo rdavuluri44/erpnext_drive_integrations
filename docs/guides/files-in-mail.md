@@ -74,7 +74,7 @@ server to show it no mail; only a short greeting is exchanged.
 | When attached files are refused, every part that is not a text counts, with a name or without. A calendar label or a signature label hides no file | after the review, 29 December 2026 |
 
 **What is a program?** Whatever runs code when it is opened on Windows, macOS, Linux or Android, and the shortcuts that start such a
-file. The list is `PROGRAM_KINDS` in `incoming.py`, a part of the kinds an upload by link refuses.
+file. The list is `KINDS` in `programs.py`, a part of the kinds an upload by link refuses.
 
 | Refused | Not refused; stays in the mail |
 |---|---|
@@ -85,15 +85,17 @@ file. The list is `PROGRAM_KINDS` in `incoming.py`, a part of the kinds an uploa
 | any other name when the first bytes are a program's (Windows, Linux, macOS, Android, Java, `lnk`, `msi`, `deb`, `rpm`, `pkg`) | web pages, `svg`, databases, `bin` |
 | a zip with one of these, up to three zips deep; in a zip with a password the names count | RAR, 7z and other archives; what a zip with a password holds under a harmless name |
 
-- **A virus comes first:** when a file of the mail has one, the answer is `infected`, also when it is a program. While the scanner or the ERP does
-  not answer, the answer is `later`.
+- **The filter finds programs by itself,** with the last switch it knows, and on before the ERP has ever answered. So the refusal waits for nobody, and it holds back no other
+  mail: with `mail_take_files` off the ERP is not asked about a mail without a program at all.
+- **A virus has an answer of its own.** When the filter finds a program it asks the ERP's scanner. If that finds a virus, the answer is `infected`. If nobody answers within 30
+  seconds, the program is refused as a program.
 - **From where makes no difference,** as long as the mail comes in without a sign-in: a vendor, a machine, a mail that somebody forwards to us.
   A mail one of us sends after signing in, also to a colleague, is another matter: `mail_refuse_files` and `mail_refuse_files_inside`.
 - **A mail attached to a mail** is looked into, and a program in it refuses the whole mail. The same for signed mails and those with an
   invitation. A delivery report that brings back a mail somebody here sent is let through, because they must learn that it did not arrive. The filter knows
-  such a mail by the fingerprint of its Message-ID, for the last 100,000 sent mails and until it restarts; after that the report counts like any mail.
+  such a mail by the fingerprint of its Message-ID, for the last 20,000 sent mails and until it restarts; after that the report counts like any mail.
 - **Every name of a file counts,** as mail programs could read it: two names in one part, a name in an unknown character set, an encoded one. More than 50 readings
-  are refused as `names`. What does not decode cleanly is looked at as a lenient mail program reads it.
+  are refused as `names`. A line of more than 8 KB that names a file, and parts nested hundreds deep, are refused as `unreadable`: no mail program writes them. What does not decode cleanly is looked at as a lenient mail program reads it.
 - **`com`, `pl` and `run` are also the end of a web address or a sentence.** With a space or `www.` in the name they do not count ("Site list www.example.com"), unless the first bytes
   are a program's.
 
@@ -219,7 +221,8 @@ Other codes come from the ERP's answer for the links, with `-` for `_` ([Files a
 ## 5. Code
 
 - `integrations/mail/filter/`: the filter. `mail_filter.py` talks with the mail server and the ERP; `reader.py` reads one mail
-  in a process of its own; `mime_parts.py` knows a mail's parts. It can only change the mail it is asked about. Its log has no
+  in a process of its own; `mime_parts.py` knows a mail's parts; `programs.py` knows a program. That one stands
+  word for word in `erpnext_drive_integrations/file_links/` too, for the ERP: change one and copy it (`tests/test_programs.py` compares them). It can only change the mail it is asked about. Its log has no
   address, file name, link or subject. Its folder `/state` holds the last known switches.
 - `integrations/mail/mail_files.py`: sets it up (`apply`, `status`, `pass-whole`, `back`, `rollback`).
 - `integrations/mail/archive_check.py`: the daily check of the archive; the ERP's side is `mail_archive.py`.
@@ -228,7 +231,7 @@ Other codes come from the ERP's answer for the links, with `-` for `_` ([Files a
   (may this person open this file: one answer for all of them), `mail_boxes.py` (who has which mailbox), `mail_queued.py` (did it leave),
   `mail_calls.py` (the signed calls).
 - Records: a mail whose files were taken is a File Request in the state `Arrived`; its files are Kept Mail File.
-- Tests: `tests/test_mail_files_filter.py`, `tests/test_mail_files_setup.py`, `tests/test_mail_files_erp.py`,
+- Tests: `tests/test_programs.py` (also a megabyte of the worst letters for each pattern, and 1500 made-up mails with odd parts around one program), `tests/test_mail_files_filter.py`, `tests/test_mail_files_setup.py`, `tests/test_mail_files_erp.py`,
   `tests/test_mail_files_boxes.py`, `tests/test_mail_archive_check.py`.
 
 ## 6. Setting it up
@@ -270,9 +273,10 @@ When a mail is missing in the archive, follow [its steps](../sop/mail-missing-in
 
 - A file inside an encrypted mail cannot be seen, so it is neither taken out nor refused.
 - A program is not seen, and arrives in its mail, when it is: under a harmless name in a zip with a password; in another archive or a disk
-  image; in `winmail.dat` or an S/MIME mail that is one sealed piece; in a mail attached as an ordinary `.eml` file; more than three zips deep or in a
-  zip of more than 5000 names; a script called `x.com`, `x.pl` or `x.run` with a space in its name; a script under a harmless ending; after the first 300 files of a mail that stays whole. The same holds for every mail
-  that passes without a look: over 110 MB, over the hour's limit, too slow to read three times, no free place to read it for 20 seconds, or while `pass-whole` is on.
+  image; in `winmail.dat` or an S/MIME mail that is one sealed piece; in a mail attached as an ordinary `.eml` file; more than three zips deep, in a
+  zip of more than 5000 names, or after the first 20,000 names of all zips of a mail; under a harmless name in a zip in a zip that unpacks to much more than the mail itself; in a zip with
+  many false end marks after its end; a script called `x.com`, `x.pl` or `x.run` with a space in its name; a script under a harmless ending. The same holds for every mail
+  that passes without a look: over 110 MB, too slow to read (such a mail passes at once), no free place to read it for 20 seconds, or while `pass-whole` is on.
 - A zip of a website or of source code holds scripts, so its mail is refused.
 - When the ERP's answer is lost, the sender's server sends the mail again and the file is kept a second time under a
   new link. The first copy goes at the end of its time.

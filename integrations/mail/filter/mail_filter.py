@@ -6,7 +6,8 @@ its answer. It does six things, each with its own switch in the ERP (File Link S
 
 * **a mail that arrives:** its files go to the ERP's store, and the mail server's script puts a link in the place of
   each (the archive's copy is made first, so the original stays as it came);
-* **an arriving mail with a program or script** is refused when the ERP finds one, also in a zip, whether files are taken or not;
+* **an arriving mail with a program or script** is refused, also in a zip (`programs.py`), whether files are taken or not and
+  also while the ERP does not answer; the ERP is asked only whether it is a virus, which has an answer of its own;
 * **a mail one of us sends with files as links:** the recipient's own lines come into the mail;
 * **a mail one of us sends with a file attached** is refused: one switch for mails to outsiders, one for mails to colleagues;
 * **a link that opens for our own people only, in a mail to an outsider**, is refused unless the app has asked;
@@ -57,7 +58,6 @@ import urllib.request
 PORT = 7360
 API = '/api/method/erpnext_drive_integrations.file_links.'
 PART_BYTES = 4 * 1024 * 1024
-FILES_MAX = 60                  # so many the ERP takes in one hand-over
 MAIL_MAX = 110 * 1024 * 1024    # above it a mail is not looked into
 FRAME_MAX = 4 * 1024 * 1024
 LINES_SECONDS = 10
@@ -75,7 +75,7 @@ CACHE = '/tmp/mail-filter'      # in memory: the image has no compiled files, an
 PLACES = {'sent': 2, 'files': 2, 'light': 2}    # so many mails of each sort are read at one time
 BEAT_SECONDS = 30
 CARRIED_MAX = 10000
-LEFT_MAX = 100000               # sent mails that are known when a delivery report comes back; none after a restart
+LEFT_MAX = 20000                # sent mails that are known when a delivery report comes back; none after a restart
 CARRIED_TRIES = 20              # so often a link that went on is told again when the ERP could not note it
 CODE = re.compile(r'[a-z0-9_]{1,40}')
 FORWARD = re.compile(r'(?i)\s*(?:fwd?|wg|tr|rv)\s*:')
@@ -84,6 +84,7 @@ ATTACHED, ATTACHED_INSIDE = 'attached-files', 'attached-inside Send the file as 
 INSIDE_MAIL = 'internal-mail Write to colleagues in Chat.'
 PROGRAM = "Programs can't be sent to us by email."      # the whole answer: the sender is a stranger, and no app reads a code here
 KIND = re.compile(r'[a-z0-9-]{1,20}')
+PROGRAM_SECONDS = 30            # so long the ERP may take to say whether a program is a virus
 INSIDE_SECONDS = 5
 INSIDE_COUNTS = {'refused': 'inside_refused', 'warn': 'inside_sent', 'allowed': 'inside_allowed', 'mixed': 'inside_mixed',
                  'unknown': 'inside_unchecked'}
@@ -91,7 +92,7 @@ NOT_AT_ALL = 0x01 | 0x02 | 0x04 | 0x08 | 0x10 | 0x20 | 0x40 | 0x200     # milter
 REFERENCE, CHECKED, FULL_COPY = 'X-Cloud-Files', 'X-Cloud-Inside-Links', 'X-Cloud-Full-Copy'
 FORWARDED = 'X-Cloud-Forwarded'           # our apps say so of a forward; an answer has the usual In-Reply-To
 DRAFT_FILES = 'X-Cloud-Draft-Files'       # the sender's own list of the files, for the drafts and the sent mail; asks for nothing
-FILES = re.compile(rb'(?i)name[*0-9 \t]*\s*=|disposition:\s*attachment|content-type:(?!\s*(?:text|multipart)/)')     # what a mail with an attached file has somewhere
+FILES = re.compile(rb'(?i)name[*0-9\s]*=|disposition:\s*attachment|content-type:(?!\s*(?:text|multipart)/)')     # what a mail with an attached file has somewhere
 ENDINGS = {'application/pdf': '.pdf', 'image/jpeg': '.jpg', 'image/png': '.png', 'text/plain': '.txt', 'text/csv': '.csv'}
 
 
@@ -398,13 +399,13 @@ class Filter:
         """Which mails our people sent: only a fingerprint of each Message-ID, in memory, for the delivery reports about them."""
         if ident := message_id(mail):
             with self.lock:
-                self.left[hashlib.sha256(ident.encode('utf-8', 'replace')).hexdigest()] = True
+                self.left[hashlib.sha256(ident.encode('utf-8', 'replace')).digest()[:8]] = True
                 while len(self.left) > LEFT_MAX:
                     self.left.popitem(last=False)
 
     def left_from_here(self, returned):
         with self.lock:
-            return bool(returned) and returned in self.left
+            return bool(returned) and bytes.fromhex(returned)[:8] in self.left
 
     def tried(self, mail):
         """Whether this mail has now had all its tries. After a restart of ours they are counted anew."""
@@ -432,28 +433,36 @@ class Filter:
 
     def arrived(self, mail, ends, gone):
         """Nothing in the mail itself is changed here: the script does that, after the archive has its copy."""
-        if self.settings is None:
-            raise Left('unknown')       # so soon after the first start that nothing can have been switched on for long
+        # Before the ERP has ever told its switches only the refusal of programs is on, as in the ERP itself.
+        known = self.settings is not None
         if self.idle():
             return []
         if mail.missing:
             raise Left(mail.missing)
-        take = self.on('take_files', 'refuse_programs') and (mail.size > SMALL or bool(FILES.search(piece(mail, 0, mail.size))))
-        question = {'work': 'arrived', 'files': take, 'take': self.on('take_files'), 'look': self.on('refuse_programs'), 'report': not mail.sender}
-        found = self.read(mail, 'files' if take else 'light', question, ends, gone)
+        take, look = known and self.on('take_files'), not known or self.on('refuse_programs')
+        files = (take or look) and (mail.size > SMALL or bool(FILES.search(piece(mail, 0, mail.size))))
+        found = self.read(mail, 'files' if files else 'light', {'work': 'arrived', 'files': files, 'take': take, 'look': look, 'report': not mail.sender},
+                          ends, gone)
+        taken = found.get('files') or []
+        programs = [row for row in found['programs'] if not self.left_from_here(row['returned'])]
+        kinds = [row['program'] for row in taken + programs if row['program']]
+        if kinds:
+            try:
+                self.store(mail, taken + programs, min(ends, time.monotonic() + PROGRAM_SECONDS), gone)
+            except (Later, Left):
+                pass        # nobody says that it is a virus
+            raise Program(kinds[0])
+        if not known:
+            raise Left('unknown')       # so soon after the first start that nothing else can have been switched on for long
         self.notice(found['links'], mail)
-        look = [dict(row, look=True) for row in found.get('look') or [] if not self.left_from_here(row['returned'])]
         if found['left']:
-            self.store(mail, look, ends, gone)
             self.count('left_' + found['left'])
             return []
-        if not found['files'] and not look:
+        if not taken:
             return []
-        files = {row['number']: row for row in found['files']}
+        files = {row['number']: row for row in taken}
         changes = []
-        for number, (link, name) in self.store(mail, found['files'] + look, ends, gone).items():
-            if number not in files:
-                continue
+        for number, (link, name) in self.store(mail, taken, ends, gone).items():
             row = files[number]
             line = (f'{row["counted"]} <p><a href="{html.escape(link)}">{html.escape(name)}</a> '
                     f'({size_text(row["size"])})</p>')
@@ -463,32 +472,25 @@ class Filter:
         return changes
 
     def store(self, mail, files, ends, gone):
-        """{part number: (address, name)}; a file the ERP does not take stays in the mail. Only looked at is a file with `look`."""
-        found = {}
-        for at in range(0, len(files), FILES_MAX):
-            found.update(self.hand_over(mail, files[at:at + FILES_MAX], ends, gone))
-        return found
-
-    def hand_over(self, mail, files, ends, gone):
+        """{part number: (address, name)}; a file the ERP does not take stays in the mail. The ERP knows the files by their place in this list."""
         upload, listed = secrets.token_hex(16), []
 
         def ask(call, question):
             if gone():
                 raise Gone
             return self.erp.good(call, dict(question, upload=upload), ends - time.monotonic())
-        for row in files:
+        for number, row in enumerate(files):
             for start in range(0, row['size'], PART_BYTES):
                 data = piece(mail, row['at'] + start, min(PART_BYTES, row['size'] - start))
-                ask('mail_arrivals.part', {'number': row['number'], 'start': start, 'data': base64.b64encode(data).decode()})
-            listed.append({'number': row['number'], 'name': row['name'] or 'file' + ENDINGS.get(row['kind'], ''),
-                           'size': row['size'], 'sha256': row['sha256'], 'names': row.get('names') or [],
-                           **({'look': True} if row.get('look') else {})})
+                ask('mail_arrivals.part', {'number': number, 'start': start, 'data': base64.b64encode(data).decode()})
+            listed.append({'number': number, 'name': row['name'] or 'file' + ENDINGS.get(row['kind'], ''),
+                           'size': row['size'], 'sha256': row['sha256'], **({'program': row['program']} if row.get('program') else {})})
         answer = ask('mail_arrivals.finish', {'files': listed, 'from': mail.sender, 'recipients': mail.recipients,
                                               'message_id': message_id(mail)})
         try:
-            return {int(row['number']): (str(row['address']), str(row['name']))
+            return {files[int(row['number'])]['number']: (str(row['address']), str(row['name']))
                     for row in answer['files'] if row.get('address')}
-        except (KeyError, TypeError, ValueError, AttributeError):
+        except (KeyError, TypeError, ValueError, AttributeError, IndexError):
             raise Later('finish form') from None
 
     def notice(self, links, mail, user='', quoted=()):

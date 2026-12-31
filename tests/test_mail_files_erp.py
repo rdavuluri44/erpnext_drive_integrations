@@ -312,11 +312,15 @@ class Arrivals(Case):
         (code, _), links = self.arrive(files)
         self.assertEqual((code, len(links)), (b'c', 0))
 
-    def test_a_virus_has_its_own_answer_first_and_a_silent_scanner_means_later(self):
+    def test_a_virus_has_its_own_answer_first_and_a_silent_scanner_holds_no_program_back(self):
         for files in ((('tool.exe', b'MZ..'), ('b.pdf', b'VIRUS')), (('tool.exe', b'a VIRUS'),)):
             self.assertEqual(self.arrive(files)[0][1], b'554 5.7.1 infected\0')
         with mock.patch.object(requests.scanner, 'silent', True):
-            self.assertEqual(self.arrive((('tool.exe', b'MZ..'),))[0][1], b'451 4.3.0 later\0')
+            self.assertEqual(self.arrive((('tool.exe', b'MZ..'),))[0][1], self.NO)
+            self.assertEqual(self.arrive((('a.pdf', PDF),))[0][1], b'451 4.3.0 later\0', 'a file to keep waits as before')
+            self.settings['mail_take_files'] = 0
+            self.filter.beat()
+            self.assertEqual(self.arrive((('a.pdf', PDF),))[0][0], b'c')
 
     def test_a_mail_that_stays_whole_is_looked_at_and_nothing_of_it_is_kept(self):
         def signed(name):
