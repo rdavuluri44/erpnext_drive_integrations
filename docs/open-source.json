@@ -1262,8 +1262,8 @@
         "chat"
       ],
       "status": "adopted",
-      "note": "the call screen, as Element Web 1.12.36 ships it (0.28.2); not pinned on its own",
-      "not_watched": "shipped inside Element Web (0.28.2 in 1.12.36), so it changes only with the pinned Element Web image, whose watch covers it"
+      "note": "the call screen, as Element Web 1.12.38 ships it (0.30.2); not pinned on its own",
+      "not_watched": "shipped inside Element Web (0.30.2 in 1.12.38), so it changes only with the pinned Element Web image, whose watch covers it"
     },
     {
       "name": "Vikunja",

@@ -264,6 +264,11 @@ def check_call_public(source,values):
                                 values.get('CI_CHAT_CONFIGURE_FEDERATION') or 'off',
                                 values.get('CI_CHAT_CONFIGURE_CALLS') or 'off')
     values['CI_CHAT_CALL_AUTH_REMOTE_CAN_PUBLISH']='*' if address else ''
+    # The token service refuses every ticket unless its own address is, letter for letter, the one the chat server names
+    # (register CHAT-11). Both come from the call host's address here; what a profile says is not used.
+    call=str(values.get('CI_CHAT_CONFIGURE_CALL_URL') or '').strip()
+    if call:
+        values['CI_CHAT_CALL_AUTH_LIVEKIT_URL']=chat.call_addresses({'CALL_URL':call if call.endswith('/') else call+'/'})[0]
 
 
 def isolation_problems(compose,project):

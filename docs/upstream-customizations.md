@@ -1884,6 +1884,7 @@ clean upload 200, the EICAR test file 400).
 - **Upgrade:** **re-check:** on the test chat, a room asked for with encryption is made without it and switching
   a room to encryption is answered 403; **silent** if Synapse renames or retires these callbacks (encryption would
   be possible again) or Element stops reading `io.element.e2ee`.
+- **Element Web 1.12.38 (31 December 2026):** still reads `io.element.e2ee` (its source, `WellKnownUtils.ts`). Nothing to do.
 - **Tests:** `tests/test_chat_stack.py`.
 
 ### CHAT-4 The business system's bot; invitations accepted automatically
@@ -1933,6 +1934,9 @@ clean upload 200, the EICAR test file 400).
   is on by default (read the release notes and `docs/config.md` of the new version; watch the browser's
   network list on the test site for addresses other than ours).
 - **Tests:** `tests/test_chat_stack.py`; live: sign in, open a room, post, sign out on the test site.
+- **Element Web 1.12.38 (31 December 2026), re-checked:** same kind of image (Alpine 3.24, nginx, same start script and health check). No
+  setting of ours is renamed. The new, larger link preview in the message field stays away through our `UIFeature.urlPreviews: false`. Addresses the pages
+  really call: see the workflows "Real Element" and "Real call".
 - **Inside the Desk (P111, P112; 28 November 2026):** the proxy sends the chat screen with
   `Content-Security-Policy: frame-ancestors 'self' https://<desk>` and without `X-Frame-Options`, and does the
   same for the chat sign-in service's host, whose pages (Matrix Authentication Service sends
@@ -1962,10 +1966,10 @@ clean upload 200, the EICAR test file 400).
   (`web`, mount `chat_web_1`). No file of Element's is replaced. The module reads Element's own objects that
   Element publishes for debugging (`window.mxMatrixClientPeg`, `mxSettingsStore`, `mxDispatcher`), Element's
   class names (`mx_SpacePanel`, `mx_LeftPanel_roomListContainer` and the others in the module's style), Element's
-  Ctrl+K shortcut for its search window, the room's file field beside its message box (`.mx_MessageComposer ~ input[type="file"]`), the settings `baseFontSizeV2`, `theme` and
+  Ctrl+K shortcut for its search window, the room's file field beside its message box (`.mx_MessageComposer ~ input[type="file"]`), the settings `fontSizeDelta`, `theme` and
   `use_system_theme`, and the translation keys `composer|placeholder`, `composer|placeholder_reply`,
   `composer|placeholder_thread`.
-- **Ctrl+Shift+U (P198):** Element 1.12.36 lists this key as "Upload a file" and sends `upload_file`, but nothing in it listens. The module opens the
+- **Ctrl+Shift+U (P198):** Element 1.12.38 lists this key as "Upload a file" and sends `upload_file`, but nothing in it listens. The module opens the
   paperclip's file field, whatever Element's language. **Upgrade: re-check** the key; **silent** if that field moves. Retire once Element's key works.
 - **The Desk's tabs (P369):** the module shows one project or one room and tells the Desk the projects, rooms and unread counts. It goes to a room by Element's own
   address (`#/room/…`) and leaves drafts and a running call to Element. Element folds the left pane while a call is open and unfolds it afterwards. **Upgrade: re-check** with
@@ -1973,8 +1977,12 @@ clean upload 200, the EICAR test file 400).
 - **The Desk's colour theme (P198):** the module sets the variables `--cpd-color-*` of Element's design tokens (11.3.0 read) on `body`, with
   `!important`; critical, success and info colours stay. **Upgrade: re-check** the room list, a room and a dialog in light and dark. **Silent** if a variable is renamed: that part then keeps upstream's
   colour. Test: `tests/test_desk_colours.py` (values and names; no upstream page).
-- **Made against:** Element Web 1.12.36 (image pinned in `deployment/stacks/chat.compose.json`), plug-in interface
-  2.5.0.
+- **The Desk's text size (repaired 31 December 2026):** the module set `baseFontSizeV2`, which Element had already dropped before 1.12.36:
+  the Desk's smaller or larger text did nothing in Chat, and nobody was told. Element's setting is now `fontSizeDelta`, the pixels more or less than the browser's own
+  size (-2, 0, +2). The trial of the tabs now measures the size and the mode in the real page.
+- **Made against:** Element Web 1.12.38 (image pinned in `deployment/stacks/chat.compose.json`), plug-in interface
+  2.7.0. **Re-checked 31 December 2026** against 1.12.36: every class name, published object, translation key and colour variable the module
+  uses is in both; `mx_SpaceCreateMenu` alone is in neither (only its frame, which the module names too).
 - **Upgrade:** **re-check every Element upgrade.** **Loud:** `tests/test_chat_web_module.py` fails when the image
   pin changes until `integrations/chat/web-module-base.json` is updated after the check; Element refuses the module
   if its plug-in interface leaves version 1 or 2. **Silent** if a class name, a published object, the dispatcher
@@ -2010,7 +2018,8 @@ clean upload 200, the EICAR test file 400).
 - **How:** `integrations/chat/configure.py` (`mas`: `clients`, `APP_REDIRECT`, the listener's resources without `compat`,
   `oauth.device_code_grant_enabled`), `integrations/chat/element-config.json` (`oidc_static_clients`),
   `tools/prepare_ingress.py` (`chat-auth-registration`).
-- **Made against:** Matrix Authentication Service 1.30.0, Element Web 1.12.36.
+- **Made against:** Matrix Authentication Service 1.30.0, Element Web 1.12.38 (`oidc_static_clients` and `no_universal_links` read in its files,
+  31 December 2026; a sign-in through the sign-in service is tried on the test site only).
 - **Upgrade:** **re-check:** **silent** if MAS adds another way for a client to appear (a new registration path or
   a setting that turns one on). **Loud for people** if Element stops honouring `oidc_static_clients` (it would try to
   register and be refused) or changes the address it returns to after sign-in (today its own address with
@@ -2086,7 +2095,7 @@ clean upload 200, the EICAR test file 400).
     proxy.
   - The bot's room rules allow `org.matrix.msc3401.call.member` at the members' level (new rooms, and older rooms
     at the next sync); the Desk's chat frame may use camera, microphone and screen sharing.
-- **Against:** Synapse 1.166.0, Element Web 1.12.36 (Element Call 0.28.2 inside), LiveKit 1.13.11,
+- **Against:** Element Web 1.12.38 (Element Call 0.30.2 inside) since 31 December 2026 (below); before it Synapse 1.166.0, Element Web 1.12.36 (Element Call 0.28.2), LiveKit 1.13.11,
   lk-jwt-service 0.10.0; the membership check against Synapse 1.167.1 and lk-jwt-service 0.11.0; LiveKit 1.14.0 since
   22 December 2026 (below).
 - **LiveKit 1.13.11 -> 1.14.0** (owner, 22 December 2026, "go, upgrade livekit to 1.14.0 in #504"): 1.14.0 fixes
@@ -2097,6 +2106,28 @@ clean upload 200, the EICAR test file 400).
   defaults are kept (`turn.per_user_relay_allocation_limit` 24, `turn.per_allocation_permission_limit` 32, webhook
   attempts time out after 10 s). Storing a LiveKit data blob now needs `canUpdateOwnMetadata`, which lk-jwt-service
   does not grant: **re-check** at the first real call that Element Call does not rely on data blobs.
+- **Element Call 0.28.2 -> 0.30.2** (inside Element Web 1.12.38, 31 December 2026; read in its source and lk-jwt-service's):
+  - **The ticket now comes through the chat server.** Our entry has both `url` and `livekit_service_url`. 0.28.2 asked the token service at the call host; 0.30.2
+    asks Synapse (`/_matrix/client/unstable/io.element.msc4195/rtc/livekit/get_token`), which passes it on (MSC4512). It turns to the call host only
+    where Synapse does not know the request; any other refusal ends the call. Old and new pages meet in the same call
+    (tried 31 December 2026 on GitHub with 1.12.36 and 1.12.38, whichever starts: sound, picture, shared screen).
+    Both proofs stand in runs that are red as a whole, for other reasons:
+    - The old page starts, the new one joins: "Real call" run 52968581183, second job, all green. Its first job has two old pages, which do not take their
+      ticket through the chat server, and the trial asks for that.
+    - The new page starts, the old one joins: run 52969464509, second job. Its four red lines come after the token service's restart in a call between two,
+      where one hanging up ends the call for both. The trial expected otherwise; the job with two new pages fails in the same four lines.
+  - **New condition:** the token service's `LIVEKIT_URL` (`CI_CHAT_CALL_AUTH_LIVEKIT_URL`) must be, letter for letter, the `url` Synapse names
+    (`wss://<call host>/livekit/sfu`, without a slash at the end). Otherwise the token service answers 400 and **no call starts**. Before, it did not matter. So
+    `tools/prepare_runtime.py` (`check_call_public`) makes it from `CI_CHAT_CONFIGURE_CALL_URL`, whatever a profile says.
+  - **The "has left" message** is now always handed to the token service, with a delay of one hour instead of 18 seconds. The token service sends it when the
+    person's connection to the call server ends. If that failed, somebody whose browser vanished would stand in the call for up to an hour.
+  - **A restart of the token service** makes it forget these messages, which it keeps in memory only. The page renews its own every 5 minutes as well, so nobody
+    in the call is thrown out (read in Element Call's source; the trial watches for less than a minute). It can keep them in a Redis (`LIVEKIT_REDIS_URL`), but the chat
+    stack has none, and those of the business system and of the documents stack are on private networks of their own. So the SOP says: no restart during calls, and
+    everybody joins again after one.
+  - **Data blobs:** these calls do not need `canUpdateOwnMetadata` (lk-jwt-service 0.11.0, `docs/configuration.md`); this answers the point above.
+  - **`m.livekit`:** 0.30.2 understands both kinds. We keep announcing `livekit`, which the older pages need too.
+  - **A phone app with calls** needs Element Call 0.28.1 or newer, to recognise the others in the same call.
 - **Only over the private network** (owner, 25 December 2026). What LiveKit 1.14.0 does by itself, and what we set:
   - **Relay off** (`turn.enabled: false`).
   - **Media over TCP off** (`rtc.tcp_port: 0`). LiveKit opens that port on every address of the host, whatever `interfaces` and `ips`
@@ -2151,7 +2182,8 @@ clean upload 200, the EICAR test file 400).
   - the `rtc_foci` key may stop being read (Element Call 0.24 already did); keep it while any app reads it.
   - at every LiveKit upgrade: `bind_addresses` still covers only the signalling port (and not the media
     port, which has its own listener); **silent** if it changes, so run `check_calls.py` on the test host.
-- **Tests:** `tests/test_chat_stack.py` (class `Calls`), `tests/test_chat_rooms.py`, `tests/test_desk_top_bar.py`;
+- **Tests:** the workflow "Real call" (`integrations/chat/call-test/two_people.py`): two made-up people in the pinned pages and servers, on GitHub's runner;
+  `tests/test_chat_stack.py` (class `Calls`), `tests/test_chat_rooms.py`, `tests/test_desk_top_bar.py`;
   live: a call of two and of three people in the Desk's chat, over the private network, with a screen
   shared (SOP [calls in chat](sop/chat-calls.md)).
 - **Upstream links:** https://github.com/element-hq/element-call/blob/main/docs/self_hosting.md,
@@ -2199,6 +2231,7 @@ clean upload 200, the EICAR test file 400).
   case; a message whose text starts with `!` arriving as an ordinary text message in the thread; a notice
   (`m.notice`) posted with `m.relates_to` of a thread showing in that thread.
 - **Made against:** Synapse 1.166.0. **Not tried on a server yet** (offline tests only, 5 December 2026).
+- **Element Web 1.12.38 (31 December 2026), by its release notes and source:** replies in a thread, edits and removals are sent in the same form.
 - **Upgrade:** **re-check:** **silent** if the marks or the filter change (members' replies would stop reaching
   outsiders, or be read twice: the log's chat-server ID stops a second sending); **silent** if a client stops
   sending replies as threads (the bot would answer "write inside a thread"); **loud** if the registration format
@@ -2229,7 +2262,7 @@ clean upload 200, the EICAR test file 400).
 - **Tests:** `tests/test_chat_files.py` (the chat server stood in for at the bot's `send`).
 - **Workaround to retire:** no. The chat server refusing a direct upload is CHAT-18.
 
-### CHAT-18 Files sent in the chat screen go to Drive; the chat server can refuse its own uploads (P181; made against Element Web 1.12.36 and Synapse 1.166.0)
+### CHAT-18 Files sent in the chat screen go to Drive; the chat server can refuse its own uploads (P181; made against Element Web 1.12.38 and Synapse 1.166.0)
 
 - **What and why:** files are kept only in Drive (owner, 4 December 2026). Our module (`integrations/chat/web-module/files.js`) hands every
   file a person sends in the chat screen to the Desk's page, which sends it to the business system (`chat_upload`), and draws the
@@ -2240,18 +2273,21 @@ clean upload 200, the EICAR test file 400).
 - **What we rely on in Synapse:** the rules module's `check_event_allowed` and `check_media_file_for_spam` (as CHAT-14). With
   `DIRECT_FILES` `off` (default `on`) a message with a file of the chat server and a sticker are refused, and an upload that is not a
   PNG, JPEG, GIF or WebP; people's and rooms' pictures stay, and files sent before stay readable.
+- **Element Web 1.12.38 (31 December 2026):** all of it is still there. New: `sendContentToRoom` takes out a picture's hidden details when the trial setting
+  `feature_strip_upload_metadata` is on. It is off, and **must stay off**: Element then swaps the file for another one, and our module would not recognise it.
 - **Upgrade:** **re-check** with `integrations/chat/files-test/trial.py` (GitHub runs it against the image we pin). **Silent** if Element
   uploads some other way: the file then goes to the chat server, or is refused there when `DIRECT_FILES` is `off`.
 - **Tests:** the trial above; `tests/test_desk_chat_files.py`, `tests/test_chat_files.py`, `tests/test_chat_stack.py`, `tests/test_virus_scanning.py`.
 - **Workaround to retire:** no.
 
-### CHAT-19 A text from Mail stands in the message field (P17; made against Element Web 1.12.36)
+### CHAT-19 A text from Mail stands in the message field (P17; made against Element Web 1.12.38)
 
 - **What and why:** "Take me to Chat" in the webmail brings the written text along ([guide](guides/mail-between-colleagues.md)). Our module (`index.js`, message
   `write`) opens or makes the chat with the person, or lets the person pick one, and puts the text into the message field. It sends nothing.
 - **Relies on:** the module interface's `composer.insertPlaintextIntoComposer`; the classes `mx_MessageComposer` and `mx_BasicMessageComposer_input`; a message
   field of its own for each room; the account data `m.direct`; `getDMInviter` for a chat somebody has asked for.
-- **Upgrade:** **re-check** with `integrations/chat/files-test/trial.py`. When something is missing, Chat says that the text is in Drafts.
+- **Upgrade:** **re-check** with `integrations/chat/files-test/trial.py`. When something is missing, Chat says that the text is in Drafts. The interface and the classes are in 1.12.38
+  (31 December 2026).
 - **Workaround to retire:** no.
 
 ### CHAT-14 Every upload scanned through Synapse's media spam-check callback (P273; made against Synapse 1.166.0)
