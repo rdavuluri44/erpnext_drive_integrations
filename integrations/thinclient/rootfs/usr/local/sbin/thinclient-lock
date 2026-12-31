@@ -420,8 +420,11 @@ def lock_flags(words):
 class Locker:
     stuck = False           # the session's end found the old kiosk still running even when killed: covered for good
 
-    def __init__(self, system, clock=time.monotonic, settings=tclock.settings, state=tclock.STATE):
+    def __init__(self, system, clock=time.monotonic, settings=tclock.settings, state=tclock.STATE, spawn=None):
         self.system, self.clock, self.settings, self.state = system, clock, settings, state
+        # how the session's end runs: in its own thread in the service (serve), so the lock is not held while it waits
+        # for the kiosk (up to KIOSK_STOP_SECONDS + KIOSK_KILL_SECONDS); at once where no spawn is given (the tests)
+        self.spawn = spawn or (lambda call: call())
         self.lock = threading.RLock()
         # The cover (every monitor kept on the lock's own workspaces) has a thread and a lock of its own, so a round
         # that waits for the network (presence, current, the sign-in service) never holds it up.
@@ -440,6 +443,7 @@ class Locker:
         self.away_since = None      # when the page left the lock page for the sign-in service
         self.started = self.seen = self.missing = self.looked = None
         self.ending = None          # when the session's end was asked for (the kiosk then starts again)
+        self.end_done = None        # when that end came back (the kiosk stopped and started again, or not)
         self.unlocking = None       # when the unlock was first sent and sway refused it (tried again each round)
         self.unlock_cmd = ''
         with self.cover_lock:
@@ -473,13 +477,15 @@ class Locker:
 
     def status(self):
         with self.lock:
-            return {'locked': self.locked, 'unlocking': self.away_since is not None}
+            return {'locked': self.locked, 'unlocking': self.away_since is not None, 'ending': self.ending is not None}
 
     # ---------- locking ----------
 
     def lock_screen(self, why):
         with self.lock:
             if self.locked:
+                # also while the session ends: answered at once, nothing is kept for later (a lock asked by the
+                # session that is ending never reaches the next one)
                 return True
             try:
                 cur = self.system.current()
@@ -584,15 +590,27 @@ class Locker:
             return sorted(self.powered_off)
 
     def _end(self, why):
-        """The session ends (never an unlock). The lock workspace stays until the kiosk has started again."""
+        """The session ends (never an unlock). The lock workspace stays until the kiosk has started again. The end
+        itself (thinclient-profile-ctl, the kiosk stopped and waited for, started again) runs through spawn, without
+        this lock, so status and the menu's Lock are answered meanwhile."""
         if self.ending is not None:
             return
-        self.ending = self.clock()
+        self.ending, self.end_done = self.clock(), None
         tclock.log(f'lock: the session ends: {why}')
         self.system.stop_browser(self.proc, self.cdp)       # the cover stays on meanwhile
         self.proc = self.cdp = None
-        if not self.system.end_session('idle' if why == 'idle' else 'unknown', before_restart=self._cover_stop):
-            self.stuck = True           # the old kiosk may still run: covered for good, nothing more is done
+        reason = 'idle' if why == 'idle' else 'unknown'
+
+        def end():
+            ended = False
+            try:
+                ended = self.system.end_session(reason, before_restart=self._cover_stop)
+            finally:
+                with self.lock:
+                    if not ended:
+                        self.stuck = True   # the old kiosk may still run: covered for good, nothing more is done
+                    self.end_done = self.clock()
+        self.spawn(end)
 
     def _unlock(self):
         tclock.log('lock: the signed-in person passed; unlocking')
@@ -729,6 +747,7 @@ class Locker:
                 action = tclock.due(False, p['signed_in'], (cur or {}).get('user'), p['idle_seconds'], s)
                 if action == 'end':
                     self.locked = True
+                    self.session = str((cur or {}).get('session_id') or '')     # the session that ends
                     tclock.write_state(0, self.state)
                     self._lock_monitors()
                     self._cover_start()
@@ -740,14 +759,17 @@ class Locker:
                 self._try_unlock()
                 return
             if self.ending is not None:
-                # the kiosk started again and the session is over (kept a little while, so the kiosk's start is seen);
-                # while thinclient-profile-ctl does not answer, the lock stays
-                if self.clock() - self.ending > ENDING_SECONDS:
+                # once the end came back: the kiosk started again and the session is over (kept a little while, so the
+                # kiosk's start is seen); while thinclient-profile-ctl does not answer, the lock stays
+                if self.end_done is not None and self.clock() - self.end_done > ENDING_SECONDS:
                     try:
-                        if self._gone(self.system.current()):
-                            self._over()
+                        cur = self.system.current()
                     except CtlError:
-                        pass
+                        return
+                    # nobody signed in, or a session that is not the one that ended (one open after the end came back
+                    # is a new one, also when the ended one was not known): the lock is let go, never kept over it
+                    if not cur or not self.session or str(cur.get('session_id') or '') != self.session:
+                        self._over()
                 return
             try:
                 gone = self._gone(self.system.current())
@@ -831,14 +853,19 @@ def make_handler(locker, kiosk_uid):
                 else:
                     raise CtlError('unknown', 'unknown request', 404)
             except CtlError as exc:
-                tcweb.send_header(self.request, {'ok': False, 'status': exc.status, **exc.body()})
+                self.reply({'ok': False, 'status': exc.status, **exc.body()})
                 return
             except Exception as exc:
                 tclock.log(f'lock: request failed: {type(exc).__name__}')
-                tcweb.send_header(self.request, {'ok': False, 'status': 500, 'error': 'failed',
-                                                 'message': 'this could not be done'})
+                self.reply({'ok': False, 'status': 500, 'error': 'failed', 'message': 'this could not be done'})
                 return
-            tcweb.send_header(self.request, {'ok': True, **answer})
+            self.reply({'ok': True, **answer})
+
+        def reply(self, answer):
+            try:
+                tcweb.send_header(self.request, answer)
+            except OSError as exc:          # the caller hung up before the answer
+                tclock.log(f'lock: the answer could not be sent ({type(exc).__name__})')
     return Handler
 
 
@@ -859,7 +886,7 @@ def cover_once(system, locker):
 
 def serve():
     system = System()
-    locker = Locker(system)
+    locker = Locker(system, spawn=lambda call: threading.Thread(target=call, daemon=True).start())
     os.makedirs(os.path.dirname(tclock.SOCK), exist_ok=True)
     try:
         os.unlink(tclock.SOCK)
