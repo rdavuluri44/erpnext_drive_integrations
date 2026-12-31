@@ -197,7 +197,7 @@ class Page:
         self.page = self.context.new_page()
         self.page.on('pageerror', lambda error: self.errors.append(str(error)[:200]))
         address = 'https://%s/' % host
-        self.page.goto(address + 'version')
+        self.page.goto(address + 'config.json')      # an address of the page's own that starts nothing
         self.page.evaluate('kept => { for (const [k, v] of Object.entries(kept)) localStorage.setItem(k, v) }', {
             'mx_hs_url': 'https://' + SERVER, 'mx_user_id': who['user_id'], 'mx_access_token': who['access_token'], 'mx_has_access_token': 'true',
             'mx_device_id': who['device_id'], 'mx_is_guest': 'false'})
@@ -400,7 +400,7 @@ def main():
                 browser.close()
     finally:
         for name in ('synapse', 'call', 'call-auth'):
-            lines = [line for line in run('docker', 'logs', name, check=False).splitlines() if name != 'synapse' or re.search(r' - ERROR | - WARNING |/rtc/', line)]
+            lines = [line for line in run('docker', 'logs', name, check=False).splitlines() if name != 'synapse' or (re.search(r' - ERROR | - WARNING |/rtc/', line) and 'logcontext' not in line and 'log context' not in line)]
             print('\n--- %s ---\n%s' % (name, '\n'.join(re.sub(r'eyJ[\w.-]+', '<ticket>', line)[:260] for line in lines[-40:])), flush=True)
     print('\n%s' % ('all good' if not failed else 'FAILED: ' + '; '.join(failed)))
     return 1 if failed else 0
