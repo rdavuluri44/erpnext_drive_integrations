@@ -231,8 +231,14 @@ class Person:
     def erp(self, path):
         self.page.evaluate("path => document.dispatchEvent(new CustomEvent('ph:open', { cancelable: true, detail: { app: 'erp', path } }))", path)
 
+    def frame_of(self, name):
+        return self.form('name => cur_frm.docname === name', name)
+
     def new_order(self, other_than=''):
-        self.erp('/desk/purchase-order/new')
+        if other_than:      # the address of a new order goes back to one that is open and not saved: a second one is made as the list's button does
+            self.frame_of(other_than).evaluate("() => { const d = frappe.model.get_new_doc('Purchase Order'); frappe.set_route('Form', 'Purchase Order', d.name); }")
+        else:
+            self.erp('/desk/purchase-order/new')
         frame = self.form("other => cur_frm.doctype === 'Purchase Order' && cur_frm.doc.__islocal && cur_frm.docname !== other", other_than)
         self.page.wait_for_timeout(1500)
         return frame
