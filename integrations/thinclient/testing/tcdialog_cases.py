@@ -1601,9 +1601,12 @@ class Run:
                 ends = self.sh("pgrep -u kiosk -f '^/usr/bin/python3 /usr/local/lib/thinclient/tcpersonal-end' | "
                                "tr '\\n' ' '").strip()
                 path = f'/run/tc-test/flash-{i}.jsonl'
-                self.sh('systemctl stop tc-test-flash 2>/dev/null; systemctl reset-failed tc-test-flash 2>/dev/null; '
-                        f'systemd-run --unit tc-test-flash python3 {tcend_try.IN_PC}/tcend_pc.py flash 24 {path}')
                 self.pc('lockprep', 'personal', timeout=120)
+                self.sh('systemctl stop tc-test-flash 2>/dev/null; systemctl reset-failed tc-test-flash 2>/dev/null; '
+                        f'systemd-run --unit tc-test-flash python3 {tcend_try.IN_PC}/tcend_pc.py flash 40 {path}')
+                guests = [(w['app_id'], w['output'], w['ws'], w['visible']) for w in self.screens()['windows']
+                          if w['who'] == 'tcpersonal']
+                self.note(f'lock {i}: Guest windows before the lock (app, screen, workspace, shown): {guests}')
                 if moved:
                     moved_answer = self.move_personal()
                     time.sleep(3)
