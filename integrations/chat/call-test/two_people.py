@@ -33,6 +33,7 @@ SECOND = 'second-' + WEB
 SYNAPSE = 'http://127.0.0.1:8008'
 ASKED = '.mx_Dialog,.mx_AppPermission'         # Element's windows, and its question before a foreign widget
 failed = []
+last = ['']      # why the last try inside until() did not work
 
 
 def load(name):
@@ -56,6 +57,7 @@ def check(what, ok, more=''):
     print(('ok      ' if ok else 'FAILED  ') + what + ('' if ok or more == '' else ' (%s)' % (more,)), flush=True)
     if not ok:
         failed.append(what)
+    return bool(ok)
 
 
 def ask(method, path, body=None, token=None):
@@ -70,14 +72,15 @@ def ask(method, path, body=None, token=None):
 
 
 def until(test, seconds, step=0.5):
+    last[0] = ''
     end = time.time() + seconds
     while time.time() < end:
         try:
             value = test()
             if value:
                 return value
-        except Exception:
-            pass
+        except Exception as error:
+            last[0] = str(error)[:700]
         time.sleep(step)
     return None
 
@@ -195,6 +198,8 @@ class Page:
         self.context.add_init_script(WATCH)
         self.context.on('request', self.went)
         self.page = self.context.new_page()
+        self.said = []
+        self.page.on('console', lambda line: self.said.append(line.text[:240]) if line.type in ('error', 'warning') else None)
         self.page.on('pageerror', lambda error: self.errors.append(str(error)[:200]))
         address = 'https://%s/' % host
         self.page.goto(address + 'config.json')      # an address of the page's own that starts nothing
@@ -286,7 +291,10 @@ def one_call(one, two, room, words, button, name, rooms):
     check('and is in the call', one.in_call(), one.errors[-3:])
     print('        what the page of the second person has about the call:', until(lambda: two.page.evaluate(CALLED), 6), flush=True)
     joined = two.press('Join', button)
-    check('the second person joins', joined and two.in_call(), (joined, two.errors[-3:]))
+    if not check('the second person joins', joined and two.in_call(), (joined, two.errors[-3:], last[0])):
+        two.shot(name + '-second-not-in')
+        print('        the page said:', *two.said[-25:], sep='\n          ', flush=True)
+        raise SystemExit('without two people there is nothing more to try')
     for who, word in ((one, 'first'), (two, 'second')):
         check('the %s hears the other' % word, until(lambda: who.arrived()['energy'] > 0, 40), who.arrived())
         if button == 'Video call':
@@ -406,6 +414,8 @@ def main():
         print(run('docker', 'ps', '-a', '--format', '{{.Names}} {{.Status}}', check=False))
         for name in ('synapse', 'call', 'call-auth', 'proxy'):
             lines = [line for line in run('docker', 'logs', name, check=False).splitlines() if name != 'synapse' or (re.search(r' - ERROR | - WARNING |/rtc/', line) and 'logcontext' not in line and 'log context' not in line)]
+            if name == 'proxy':
+                lines = [line for line in lines if not re.search(r'OPTIONS |/sync\?|" 200 .*(GET|sfu_webhook)|/(bundles|i18n|fonts|modules)/', line)]
             print('\n--- %s ---\n%s' % (name, '\n'.join(re.sub(r'eyJ[\w.-]+', '<ticket>', line)[:260] for line in lines[-40:])), flush=True)
     print('\n%s' % ('all good' if not failed else 'FAILED: ' + '; '.join(failed)))
     return 1 if failed else 0
