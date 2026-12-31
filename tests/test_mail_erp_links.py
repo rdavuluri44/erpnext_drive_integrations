@@ -611,15 +611,16 @@ class SettingsRecord(unittest.TestCase):
             form.validate()
             self.assertEqual((form.values['erp_record_types'], form.values['mail_recipients_max'],
                               form.values['erp_report_in_text'], form.values['legal_reasons']),
-                             ('Purchase Order', 20, 1, ''))
+                             ('Purchase Order', 20, 0, ''))
             for wrong in ({'erp_record_types': 'No Such Record'}, {'company_mail_domains': 'not a domain'},
                           {'mail_recipients_max': 101}, {'mail_files_max': 0}, {'erp_attachment_max_mb': 2001},
                           {'erp_attachments_per_person_day': 0}, {'erp_report_in_text': 2}, {'erp_mail_waiting_alert_minutes': 9},
                           {'legal_reasons': '\n'.join(f'Reason {i}' for i in range(31))}):
                 with self.assertRaises(fake.ValidationError, msg=wrong):
                     Form(**wrong).validate()
-        self.assertEqual(rules.settings_from({'erp_report_in_text': 0})['erp_report_in_text'], 0,
-                         'a switched-off setting is not read as the default')
+        self.assertEqual(rules.settings_from({'erp_report_in_text': 1})['erp_report_in_text'], 1,
+                         'an administrator can put the table back')
+        self.assertEqual(rules.settings_from({})['erp_report_in_text'], 0, 'nothing stored: only the link')
 
 
 class Wiring(unittest.TestCase):

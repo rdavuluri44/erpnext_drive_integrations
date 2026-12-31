@@ -420,6 +420,41 @@ class TheClosingAtNoonAtTheRelease(unittest.TestCase):
         self.assertIn('erpnext_drive_integrations.operations.patches.closing_at_noon', text.split('[post_model_sync]', 1)[1].split())
 
 
+class TheReportTableAtTheRelease(unittest.TestCase):
+    """A scheduled report's mail holds only the link (owner, 31 December 2026): a stored 1, the old default, becomes 0."""
+
+    PAGE, FIELD = 'File Link Settings', 'erp_report_in_text'
+
+    @staticmethod
+    def run_it():
+        import contextlib
+        import io
+        from erpnext_drive_integrations.operations.patches import report_table_off
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            report_table_off.execute()
+        return said.getvalue().splitlines()
+
+    def test_one_becomes_nought_with_one_line_and_again_changes_nothing(self):
+        with fake_site({self.PAGE: {self.FIELD: '1', 'mail_files_max': '10'}}) as site:
+            lines = self.run_it()
+            self.assertEqual(site.values[self.PAGE], {self.FIELD: 0, 'mail_files_max': '10'}, 'only this box')
+            self.assertEqual(len(lines), 1)
+            self.assertIn('erp_report_in_text: 1 -> 0: set', lines[0])
+            self.run_it()
+            self.assertEqual((site.values[self.PAGE][self.FIELD], len(site.logged)), (0, 2), 'twice is once')
+
+    def test_off_and_none_stay(self):
+        for stored in ({self.FIELD: '0'}, {self.FIELD: ''}, {}):
+            with self.subTest(stored=stored), fake_site({self.PAGE: stored}) as site:
+                self.run_it()
+                self.assertEqual((site.values[self.PAGE], site.logged), (stored, []))
+
+    def test_it_runs_in_the_migrate(self):
+        text = (ROOT / 'erpnext_drive_integrations/patches.txt').read_text(encoding='utf-8')
+        self.assertIn('erpnext_drive_integrations.operations.patches.report_table_off', text.split('[post_model_sync]', 1)[1].split())
+
+
 class TheDecidedValuesAtTheRelease(unittest.TestCase):
     """The five values of 23 December 2026: set by a one-time patch in the update's migrate, before the fill."""
 
