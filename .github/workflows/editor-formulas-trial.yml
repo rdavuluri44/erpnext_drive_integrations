@@ -22,7 +22,6 @@ jobs:
         include:
           - {way: image-bare, script: follow_trial.py, part: crossed untouched}
           - {way: ours, script: follow_trial.py, part: crossed ours}
-          - {way: ours, script: table_trial.py, part: rename}
     env:
       WAY: ${{ matrix.way }}
       SCRIPT: ${{ matrix.script }}

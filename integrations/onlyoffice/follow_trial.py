@@ -824,11 +824,14 @@ def large(ask):
 BUSY = "()=>{window.BUSY=0;new PerformanceObserver(l=>l.getEntries().forEach(e=>{window.BUSY+=e.duration})).observe({entryTypes:['longtask']})}"
 
 
-def crossed(first):
-    """B has put in two sheet rows and takes them back with Undo; A adds a table row above them at the same moment. An undo asks for no lock,
+def crossed(first, where='above'):
+    """B has put in two sheet rows and takes them back with Undo; A adds a table row above or below them at the same moment. An undo asks for no lock,
     so nothing refuses it. Both pages must end with the same rows, and no record may be gone.
     'A': A's row is on A's page, its way to the server is slow, B's undo comes in between: an order that a slow line gives by itself.
     'B': B's undo is made and has not reached A when A adds the row."""
+    cell, soon, end = {'above': ('A4', '1 2 - 3 4 - - 5 6 7 8', '1 2 - 3 4 5 6 7 8 - -'),
+                       'below': ('A10', '1 2 3 4 - - 5 6 - 7 8', '1 2 3 4 5 6 - 7 8 - -')}[where]
+
     def steps(ask):
         a, b = two(None, None)
         CLOSED.extend((a, b))
@@ -836,7 +839,7 @@ def crossed(first):
         b.p.wait_for_timeout(4000)
         ask('two rows put in by B: A', a.seen(last=11), '1 2 3 4 - - 5 6 7 8')
         a.p.bring_to_front()
-        a.go('A4')
+        a.go(cell)
 
         def undo():
             b.f.evaluate('()=>{Asc.editor.asc_Undo()}')
@@ -849,10 +852,10 @@ def crossed(first):
         def add():
             a.f.evaluate(ABOVE)
             for _ in range(50):
-                if a.seen(last=4) == '1 2 -':
+                if a.seen(last=12) == soon:
                     break
                 a.p.wait_for_timeout(50)
-            ask('A has added a table row', a.seen(last=12), '1 2 - 3 4 - - 5 6 7 8')
+            ask('A has added a table row', a.seen(last=12), soon)
         if first == 'A':
             a.slow = True
             add()
@@ -866,10 +869,10 @@ def crossed(first):
             ask("B's undo waited on its way", a.hear() > 0, True)
         a.p.wait_for_timeout(8000)
         for who, x in (('A', a), ('B', b)):
-            ask(f'both are done: {who}', x.seen(last=12), '1 2 - 3 4 5 6 7 8 - -')
+            ask(f'both are done: {who}', x.seen(last=12), end)
         saved()
         s = openpyxl.load_workbook(io.BytesIO(FILE['data'])).worksheets[0]
-        ask('in the file', ' '.join(str(s.cell(r, 1).value or '-') for r in range(2, 13)), '1 2 - 3 4 5 6 7 8 - -')
+        ask('in the file', ' '.join(str(s.cell(r, 1).value or '-') for r in range(2, 13)), end)
     return steps
 
 
@@ -997,7 +1000,8 @@ PARTS = {
     'speed': {'Delete > Row': many(DELETE, '1'), 'Delete > Entire row': many(ENTIRE, '1')},
     'formulas': {f'Delete > {name}, a formula from {which}': many(code, '1', kind) for kind, which in (('own', 'the record itself'), ('next', 'the record under it'))
                  for name, code in (('Row', DELETE), ('Entire row', ENTIRE))},
-    'crossed': {f"a table row and a colleague's Undo cross, {who}'s step first, time {n}": crossed(who) for who in 'AB' for n in (1, 2, 3)},
+    'crossed': {f"a table row {where} and a colleague's Undo cross, {who}'s step first, time {n}": crossed(who, where)
+                for where in ('above', 'below') for who in 'AB' for n in (1, 2, 3)},
     'again': {'hidden by hand': hand, 'closed group': group, 'button row of a closed group': button, 'outside the filter': outside},
     'one': {'delete in Default': alone(False, DELETE, '1 5 7', 8), 'delete in a view': alone(True, DELETE, '1 5 7', 8),
             'add in Default': alone(False, ABOVE, '1 - 3 5 7', 10), 'add in a view': alone(True, ABOVE, '1 - 3 5 7', 10)},
