@@ -77,7 +77,8 @@ jobs:
       - name: Trial
         run: |
           IN=integrations/onlyoffice; PY="$RUNNER_TEMP/page/bin/python -u"
-          mkdir -p out; KEEP="out/at-heading-$WAY.xlsx" $PY $IN/faults.py --kit "$RUNNER_TEMP/kits/ours" try "$WAY" "$PART"          # as the joined trial does it; red when a case is wrong with ours
+          if [ "$WAY" = image ]; then $PY $IN/faults.py start image-bare; else $PY $IN/faults.py --kit "$RUNNER_TEMP/kits/ours" start ours-bare; fi
+          $PY $IN/copy_trial.py "$PART" "one column put in before the table, Undo, Redo, the formula typed anew"
       - name: What the server noted
         if: always()
         run: |
