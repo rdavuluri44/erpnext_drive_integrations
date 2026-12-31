@@ -183,6 +183,27 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(t.EXCEL, 'Excel refuses a saved file')
         self.assertEqual((t.EXCEL, t.UNTIDY), (faults.EXCEL, faults.UNTIDY))
 
+    def test_a_table_heading_without_its_word_in_the_cell_is_refused(self):
+        import filter_trial as t
+
+        def said(cell, table='', name='Column1', strings=''):
+            with io.BytesIO() as raw:
+                with zipfile.ZipFile(raw, 'w') as z:
+                    z.writestr('xl/worksheets/_rels/sheet1.xml.rels', '<Relationships xmlns="r"><Relationship Id="a" Type="x/table" Target="../tables/table1.xml"/></Relationships>')
+                    z.writestr('xl/worksheets/sheet1.xml', f'<worksheet xmlns="s"><sheetData><row r="4">{cell}</row></sheetData></worksheet>')
+                    z.writestr('xl/tables/table1.xml', f'<table xmlns="s" displayName="Data" ref="AB4:AB9" {table}><tableColumns><tableColumn name="{name}"/></tableColumns></table>')
+                    z.writestr('xl/sharedStrings.xml', f'<sst xmlns="s"><si><r><t>Col</t></r><r><t>umn1</t></r></si>{strings}</sst>')
+                return t.refused_by_excel(raw.getvalue())
+        self.assertEqual(said('<c r="AB4" t="s"><v>0</v></c>'), '')
+        self.assertEqual(said('<c r="AB4" t="s"><v>1</v></c>', name='two_x000a_lines', strings='<si><t>two\nlines</t></si>'), '')
+        self.assertIn('the heading in AB4 is \'\'', said('<c r="AB4" s="1"/>'))
+        self.assertIn('the heading in AB4 is \'\'', said(''))
+        self.assertIn('the column is \'Town\'', said('<c r="AB4" t="s"><v>0</v></c>', name='Town'))
+        self.assertEqual(said('', table='headerRowCount="0"'), '')
+        self.assertIn('not a plain text', said('<c r="AB4"><v>2024</v></c>', name='2024'))
+        self.assertIn('not a plain text', said('<c r="AB4" t="str"><f>A1</f><v>Column1</v></c>'))
+        self.assertEqual(said('<c r="AB4" t="inlineStr"><is><t>2024</t></is></c>', name='2024'), '')
+
     def test_what_ran_only_with_ours_is_said_under_the_table(self):
         ours = self.all_right()
         image = {'side': 'image', 'version': 'x', 'said': {k: v for k, v in ours[0]['said'].items() if k != 'undo_trial.py attached'}}
@@ -196,7 +217,8 @@ class VerdictTests(unittest.TestCase):
         lines = self.broke('RuntimeError: the rows were not moved')
         self.assertEqual(faults.read(lines), {'one': 'broke'})
         cases = {**{f'case {n}': 'ok' for n in range(11)}, **faults.read(lines)}
-        self.assertEqual(faults.verdict([{'side': 'ours', 'version': 'x', 'said': {'follow_trial.py stay': {'cases': cases, 'end': 'wrong: one'}}}], 'ours', 'OFFICE-23'), ('not known', ['one']))
+        moved = {'cases': {f'case {n}': 'ok' for n in range(faults.CASES[faults.COPY, 'moved'])}, 'end': 'all right'}
+        self.assertEqual(faults.verdict([{'side': 'ours', 'version': 'x', 'said': {'follow_trial.py stay': {'cases': cases, 'end': 'wrong: one'}, 'copy_trial.py moved': moved}}], 'ours', 'OFFICE-23'), ('not known', ['one']))
         place = '(http://localhost:8080/1/sdkjs/cell/sdk-all-min.js:1:2)'
         self.assertEqual(faults.read(self.broke(f'Error: Page.evaluate: TypeError: x is null\n    at y {place}')), {'one': 'WRONG'})
 
@@ -240,7 +262,7 @@ class VerdictTests(unittest.TestCase):
     def test_the_number_of_cases_is_the_trials_own(self):
         for (script, part), number in faults.CASES.items():
             path = ROOT / 'integrations/onlyoffice' / script
-            if script in (faults.UNDO, faults.LOCK) or (script, part) == (faults.FOLLOW, 'rows'):        # their cases are made in loops; the trial itself tells the number
+            if script in (faults.UNDO, faults.LOCK, faults.COPY) or (script, part) == (faults.FOLLOW, 'rows'):        # their cases are made in loops; the trial itself tells the number
                 continue
             tree = ast.parse(path.read_text(encoding='utf-8'))
             named = {n.targets[0].id: n.value for n in tree.body if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name)}
@@ -254,13 +276,14 @@ class VerdictTests(unittest.TestCase):
     def test_the_number_of_cases_made_in_loops(self):
         """No page opens here: each case of undo_trial.py is then said to be not known, once. `more` is asked as faults.py asks it, with the published script at hand."""
         # the checks run without the library that writes workbooks; nothing of it is needed for counting, so a stand-in takes its place, here only
-        texts = [(ROOT / 'integrations/onlyoffice' / name).read_text(encoding='utf-8') for name in ('lock_trial.py', 'undo_trial.py')]
+        texts = [(ROOT / 'integrations/onlyoffice' / name).read_text(encoding='utf-8') for name in ('lock_trial.py', 'undo_trial.py', 'follow_trial.py', 'copy_trial.py')]
         library = {'openpyxl', 'openpyxl.worksheet'} | {name for text in texts for name in re.findall(r'^(?:from|import) (openpyxl[\w.]*)', text, re.M)}
         modules = mock.patch.dict(sys.modules, {name: mock.MagicMock() for name in library})
         modules.start()
         self.addCleanup(modules.stop)
-        for name in ('lock_trial', 'undo_trial'):
+        for name in ('lock_trial', 'undo_trial', 'follow_trial', 'copy_trial'):
             sys.modules.pop(name, None)
+        import copy_trial
         import lock_trial
         import undo_trial as u
 
@@ -270,6 +293,8 @@ class VerdictTests(unittest.TestCase):
             if script == faults.LOCK:
                 made = {'locks': lock_trial.the_cases, 'asked': lock_trial.the_asked, 'sources': lock_trial.the_sources}[part]()
                 self.assertEqual(len({name for name, *_ in made}), number, part)
+            elif script == faults.COPY:
+                self.assertEqual(len(copy_trial.t.PARTS[part]), number, part)
             elif script == faults.UNDO:
                 with mock.patch.object(u, 'page', closed), mock.patch.object(u, 'book'), mock.patch.object(u, 'UNKNOWN', []) as unknown, \
                         mock.patch.object(u, 'OLD', str(ROOT)), mock.patch('builtins.print'):
