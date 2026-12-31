@@ -61,24 +61,20 @@ def seen(p, last=10):                                     # the rows that are no
     return p.f.evaluate("""(n)=>{const s=Asc.editor.getJsApi().GetActiveSheet(),o=[];for(let r=2;r<=n;r++)if(!s.GetRange("A"+r).GetEntireRow().GetHidden()&&s.GetRange("A"+r).GetValue()!=='')
       o.push(r+": "+["A","B","C"].map(c=>s.GetRange(c+r).GetValue()).join(" "));return o}""", last)
 
-def view(p, name): js(p, '(n)=>{Asc.editor.asc_setActiveNamedSheetView(n)}', name)                       # View > Sheet View > the view, or Default
 
 threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), Host).serve_forever, daemon=True).start()
 browser = sync_playwright().start().chromium.launch()
 
 
 DELETE = "()=>{Asc.editor.asc_deleteCellsInTable('Data',Asc.c_oAscDeleteOptions.DeleteRows)}"            # right-click > Delete > Row
-INSERT = "()=>{Asc.editor.asc_insertCellsInTable('Data',Asc.c_oAscInsertOptions.InsertTableRowAbove)}"   # right-click > Insert > Row Above
 ENTIRE = '()=>{Asc.editor.asc_deleteCells(Asc.c_oAscDeleteOptions.DeleteRows)}'                          # right-click > Delete > Entire row
-for name, code in (('Delete > Row', DELETE), ('Insert > Row Above', INSERT), ('Delete > Entire row', ENTIRE)):
-    for where in ('A alone in Default', 'A alone in View1', 'B filters in View1, A is in Default'):
-        book(); a = visit('A'); b = None
-        if 'View1' in where: js(a, '()=>{Asc.editor.asc_addNamedSheetView(null,true)}')                  # View > Sheet View > New
-        if where[0] == 'B': b = visit('B'); view(a, None); view(b, 'View1')
-        reader = b or a
-        only(reader, 'C1', 'y'); print(f'\n{where}: {name} at A4'); print('  filter Town = y', seen(reader))
-        go(a, 'A4'); js(a, code); print('  afterwards     ', seen(reader), flush=True)
-        if name == 'Delete > Row' and not b:
-            js(a, "()=>{Asc.editor.asc_reapplyAutoFilter('Data')}"); print('  Data > Reapply ', seen(a), flush=True)
-        a.close(); b and b.close()
+CLEAR = '()=>{Asc.editor.asc_clearFilter()}'                                                              # Data > Clear
+for name, code in (('Delete > Row', DELETE), ('Delete > Entire row', ENTIRE)):
+    for where in ('Default', 'View1'):
+        book(); a = visit('A')
+        if where == 'View1': js(a, '()=>{Asc.editor.asc_addNamedSheetView(null,true)}')                  # View > Sheet View > New
+        only(a, 'C1', 'y'); print(f'\n{where}: rows 4 to 6 selected, {name}'); print('  filter Town = y ', seen(a))
+        go(a, 'A4:A6'); js(a, code); print('  afterwards      ', seen(a))
+        js(a, CLEAR); print('  filter cleared  ', seen(a), flush=True)
+        a.close()
 browser.close()
