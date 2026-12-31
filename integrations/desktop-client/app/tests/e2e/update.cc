@@ -1,5 +1,5 @@
 // Stands in for update.exe: notes each call in update.log beside it. "apply" with update.no beside it says no at once, as when
-// nothing is ready; "check" ends with the digit in update.end, if there is one; otherwise it waits, as the real one does for the app to end. The check itself starts the app again.
+// nothing is ready; "check" ends with the number in update.end, if there is one; otherwise it waits, as the real one does for the app to end. The check itself starts the app again.
 #include <windows.h>
 
 #include <string>
@@ -14,13 +14,13 @@ int wmain(int count, wchar_t** words) {
   WriteFile(f, line.data(), DWORD(line.size()), &w, nullptr);
   CloseHandle(f);
   if (asked == L"check") {
-    char end = '0';
+    char end[8] = "0";
     HANDLE e = CreateFileW((folder + L"update.end").c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
     if (e != INVALID_HANDLE_VALUE) {
-      ReadFile(e, &end, 1, &w, nullptr);
+      ReadFile(e, end, 7, &w, nullptr);
       CloseHandle(e);
     }
-    return end - '0';
+    return std::stoi(end);
   }
   if (asked != L"apply") return 0;
   if (GetFileAttributesW((folder + L"update.no").c_str()) != INVALID_FILE_ATTRIBUTES) return 1;

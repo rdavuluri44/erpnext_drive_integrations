@@ -133,7 +133,9 @@ func (s *Store) check(ctx context.Context, f Fetcher, now time.Time, p pointer, 
 		}
 		return nil
 	}
-	if s.verify(l.Version, l.Package.SHA256) != nil {
+	if err := s.verify(l.Version, l.Package.SHA256); Code(err) == "file_in_use" { // it may be whole: the next check looks again
+		return "", err
+	} else if err != nil {
 		if s.Host.Free(s.Root) < uint64(l.Package.Size)*4 {
 			return "", Error("disk_full")
 		}
@@ -251,9 +253,9 @@ func (s *Store) offer(r ready, list []byte) error {
 // was in date when it was fetched; a PC that was off for a while still finishes its update. One approved by a phone that
 // was removed since then does not count any more. setup: a person started the setup file while the program ran.
 func (s *Store) offered(v string, setup bool) (string, error) {
-	data, err := os.ReadFile(s.path(offerIn))
+	data, err := read(s.path(offerIn), "version_unsigned")
 	if err != nil {
-		return "", Error("version_unsigned")
+		return "", err
 	}
 	p, _ := s.pointer()
 	c, err := s.config(p.Current)
@@ -381,8 +383,10 @@ func (s *Store) waiting() (string, string, error) {
 	if err == nil {
 		err = s.verify(r.Version, sum)
 	}
-	if err != nil { // the next check fetches it again
-		s.removeFile(readyIn)
+	if err != nil {
+		if Code(err) != "file_in_use" { // the next check fetches it again
+			s.removeFile(readyIn)
+		}
 		return "", "", err
 	}
 	return r.Version, sum, nil
@@ -556,7 +560,11 @@ func (s *Store) Setup(p Payload, c Config, l List) (err error) {
 		}
 	}()
 	checking, err := s.lock(checkIn, time.Second)
-	if err != nil { // an update check is under way: this replaces it
+	if err != nil { // an update check is under way: this replaces it, and closes the program too
+		if err := s.fits(p, c, l); err != nil {
+			return err
+		}
+		done = s.Host.Running(s.path("versions")) > 0
 		s.Host.Stop(s.Root, 0)
 		if checking, err = s.lock(checkIn, 30*time.Second); err != nil {
 			return err
@@ -564,14 +572,12 @@ func (s *Store) Setup(p Payload, c Config, l List) (err error) {
 	}
 	defer checking()
 	old, had := s.pointer()
-	if had { // a trial stays apart from a release: remove the one before the other is installed
-		if in, err := s.config(old.Current); (err == nil && in.Channel != c.Channel) || (err != nil && c.Channel == TrialChannel) {
-			return Error("other_channel")
-		}
+	if err := s.otherChannel(old, had, c); err != nil {
+		return err
 	}
 	if !had || Compare(l.Version, old.Current) >= 0 {
 		if err := s.stage(p.Zip, l, c, nil); err != nil {
-			done = had && !s.usable(old.Current) // it was the damaged one, and its place is empty now
+			done = done || had && !s.usable(old.Current) // it was the damaged one, and its place is empty now
 			return err
 		}
 		back, err := s.keepsPhones()
@@ -607,6 +613,30 @@ func (s *Store) Setup(p Payload, c Config, l List) (err error) {
 		return startFailed(err)
 	}
 	return nil
+}
+
+// otherChannel: a trial stays apart from a release. Remove the one before the other is installed.
+func (s *Store) otherChannel(old pointer, had bool, c Config) error {
+	if !had {
+		return nil
+	}
+	if in, err := s.config(old.Current); (err == nil && in.Channel != c.Channel) || (err != nil && c.Channel == TrialChannel) {
+		return Error("other_channel")
+	}
+	return nil
+}
+
+// fits is what can be known before anything is closed: the right channel, and room on the disk.
+func (s *Store) fits(p Payload, c Config, l List) error {
+	old, had := s.pointer()
+	if err := s.otherChannel(old, had, c); err != nil || had && Compare(l.Version, old.Current) < 0 {
+		return err
+	}
+	_, total, err := CheckZip(p.Zip, l.Package.Size)
+	if err != nil || s.verify(l.Version, l.Package.SHA256) == nil {
+		return err
+	}
+	return s.room(total)
 }
 
 func (s *Store) install(l List, list []byte, had bool) error {

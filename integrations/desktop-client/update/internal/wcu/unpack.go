@@ -137,13 +137,16 @@ func (s *Store) unpack(z *zip.Reader, version, sum, dir string) error {
 
 // from tells whether a version's folder is whole and came out of the package with this SHA-256 (from a signed list).
 func (s *Store) from(version, sum string) bool {
-	c, ok := s.contents(version)
-	return ok && s.usable(version) && sum != "" && c.Package == sum
+	c, err := s.contents(version)
+	return err == nil && s.usable(version) && sum != "" && c.Package == sum
 }
 
-func (s *Store) contents(version string) (c contents, ok bool) {
-	data, err := os.ReadFile(filepath.Join(s.version(version), manifest))
-	return c, err == nil && json.Unmarshal(data, &c) == nil && c.Version == version && len(c.Files) > 0
+func (s *Store) contents(version string) (c contents, err error) {
+	data, err := read(filepath.Join(s.version(version), manifest), "version_incomplete")
+	if err == nil && (json.Unmarshal(data, &c) != nil || c.Version != version || len(c.Files) == 0) {
+		err = Error("version_incomplete")
+	}
+	return c, err
 }
 
 // verify reads every file of a version again and compares it with its manifest, and the manifest's package with the
@@ -151,9 +154,9 @@ func (s *Store) contents(version string) (c contents, ok bool) {
 // that runs as the same Windows user: that one can write the files and the manifest alike, and this program too.
 func (s *Store) verify(version, sum string) error {
 	dir := s.version(version)
-	c, ok := s.contents(version)
-	if !ok {
-		return Error("version_incomplete")
+	c, err := s.contents(version)
+	if err != nil {
+		return err
 	}
 	if sum == "" || c.Package != sum {
 		return Error("version_unsigned")
@@ -162,12 +165,9 @@ func (s *Store) verify(version, sum string) error {
 		if !safeName(name) {
 			return Error("version_damaged")
 		}
-		f, err := os.Open(filepath.Join(dir, filepath.FromSlash(name)))
-		if err != nil && Code(disk(err)) == "file_in_use" { // it could not be read, so nobody knows whether it is damaged
-			return disk(err)
-		}
-		if err != nil {
-			return Error("version_damaged")
+		var f *os.File
+		if err := retry(func() (err error) { f, err = os.Open(filepath.Join(dir, filepath.FromSlash(name))); return }); err != nil {
+			return heldOr(err, "version_damaged")
 		}
 		h := sha256.New()
 		n, err := io.Copy(h, f)

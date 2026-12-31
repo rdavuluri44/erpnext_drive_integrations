@@ -659,7 +659,7 @@ const weakensUs = variable => { const n = variable.toLowerCase(); return WEAK.ha
 const badArguments = args => args.filter(a => a !== '--autostart');
 
 // How update.exe ended, as the word of the page "too-old": only a cause that it knows (update/internal/wcu/texts.go has the same numbers).
-const CAUSES = { 2: 'disk', 3: 'network', 4: 'damaged', 5: 'open', 6: 'busy' };
+const CAUSES = { 10: 'disk', 11: 'network', 12: 'damaged', 13: 'open', 14: 'busy' };
 const updateWord = code => CAUSES[code] || 'failed';
 
 // -1, 0 or 1; "v" in front does not count.

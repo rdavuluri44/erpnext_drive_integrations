@@ -289,11 +289,18 @@ func (s *Store) versions() (out []string) {
 }
 
 func (s *Store) config(v string) (Config, error) {
-	data, err := os.ReadFile(filepath.Join(s.version(v), "config.json"))
+	data, err := read(filepath.Join(s.version(v), "config.json"), "config_missing")
 	if err != nil {
-		return Config{}, Error("config_missing")
+		return Config{}, err
 	}
 	return ParseConfig(data)
+}
+
+func (s *Store) room(total uint64) error {
+	if s.Host.Free(s.Root) < total+100<<20 {
+		return Error("disk_full")
+	}
+	return nil
 }
 
 // stage unpacks a checked package beside the running version and gives it its name at the end.
@@ -307,8 +314,8 @@ func (s *Store) stage(file io.ReaderAt, l List, c Config, ours func(Config) erro
 	if there == nil {
 		return nil // an earlier try had finished this part
 	}
-	if s.Host.Free(s.Root) < total+100<<20 {
-		return Error("disk_full")
+	if err := s.room(total); err != nil {
+		return err
 	}
 	dir := s.version(l.Version)
 	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {

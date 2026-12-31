@@ -39,7 +39,8 @@ func run(args []string) int {
 	if err != nil {
 		return 1
 	}
-	if file, err := os.Open(self); err == nil {
+	file, unread := os.Open(self)
+	if unread == nil {
 		defer file.Close()
 		if info, err := file.Stat(); err == nil {
 			if p, ok := wcu.ReadPayload(file, info.Size()); ok {
@@ -52,6 +53,16 @@ func run(args []string) int {
 	}
 	if strings.EqualFold(filepath.Base(self), "update.exe") {
 		return update(filepath.Dir(filepath.Dir(filepath.Dir(self))), args)
+	}
+	if !wcu.StarterPlace(self) { // a setup file whose end is missing has no mark: it is no starter, and it writes nothing
+		if len(args) != 1 || args[0] != "--quiet" {
+			text := wcu.TextDamaged
+			if unread != nil {
+				text = wcu.TextFailed
+			}
+			wcu.ShowError(text, "")
+		}
+		return 1
 	}
 	s := &wcu.Store{Root: filepath.Dir(self), Host: wcu.Windows{}}
 	if len(args) == 1 && args[0] == "--remove" {
@@ -115,7 +126,7 @@ func update(root string, args []string) int {
 		}
 		err = s.Apply(10 * time.Second)
 	default:
-		return 2
+		return 1
 	}
 	if err != nil {
 		answer = map[string]string{"result": "failed", "code": wcu.Code(err)}

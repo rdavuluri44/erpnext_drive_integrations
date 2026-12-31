@@ -23,14 +23,14 @@ func TestTheCauses(t *testing.T) {
 		update, start string
 		exit          int
 	}{
-		{disk(file(112)), "The disk is full. Nothing was changed.", "The disk is full. Free some space.", 2},
-		{disk(file(39)), TextDiskFull, TextFreeSpace, 2},
-		{Error("network"), "No connection. Nothing was changed.", TextNotStart, 3},
-		{Error("package_checksum"), "The file is damaged. Nothing was changed.", TextNotStart, 4},
-		{Error("approval_unknown"), TextDamaged, TextNotStart, 4},
-		{disk(file(32)), "The program is still open. Restart the PC.", TextNotStart, 5},
-		{Error("still_running"), TextStillOpen, TextNotStart, 5},
-		{Error("busy"), "An update is running. Try again in a minute.", "An update is running. Try again in a minute.", 6},
+		{disk(file(112)), "The disk is full. Nothing was changed.", "The disk is full. Free some space.", 10},
+		{disk(file(39)), TextDiskFull, TextFreeSpace, 10},
+		{Error("network"), "No connection. Nothing was changed.", TextNotStart, 11},
+		{Error("package_checksum"), "The file is damaged. Nothing was changed.", TextNotStart, 12},
+		{Error("approval_unknown"), TextDamaged, TextNotStart, 12},
+		{disk(file(32)), "The program is still open. Restart the PC.", TextNotStart, 13},
+		{Error("still_running"), TextStillOpen, TextNotStart, 13},
+		{Error("busy"), "An update is running. Try again in a minute.", "An update is running. Try again in a minute.", 14},
 		{Error("windows_too_old"), "This Windows is too old.", TextNotStart, 1},
 		{Error("version_failed"), "The update did not work. The earlier version is back.", TextNotStart, 1},
 		// Not known for certain: the sentences of before.
@@ -39,9 +39,9 @@ func TestTheCauses(t *testing.T) {
 		{Error("list_expired"), TextFailed, TextNotStart, 1},
 		{errors.New("the disk is full"), TextFailed, TextNotStart, 1}, // never by the words of an error
 		// After something was changed no text says that nothing was.
-		{changed{Error("disk_full")}, TextFreeSpace, TextFreeSpace, 2},
+		{changed{Error("disk_full")}, TextFreeSpace, TextFreeSpace, 10},
 		{changed{Error("start")}, TextNotStart, TextNotStart, 1},
-		{changed{Error("package_checksum")}, TextNotStart, TextNotStart, 4},
+		{changed{Error("package_checksum")}, TextNotStart, TextNotStart, 12},
 	} {
 		if u, s, x := UpdateText(c.err), StartText(c.err), ExitCode(c.err); u != c.update || s != c.start || x != c.exit {
 			t.Errorf("%s: %q, %q, %d", Code(c.err), u, s, x)
@@ -104,11 +104,25 @@ func TestAFileInUse(t *testing.T) {
 	w.must("check")
 	free := held(t, w.store.program("1.1.0"))
 	code(t, "held at the switch", do(w.store, w.fetch, "apply"), "file_in_use")
-	free()
-	if w.current().Current != "1.0.0" {
-		t.Error("switched")
+	if w.current().Current != "1.0.0" || !w.has(readyIn) {
+		t.Error("switched, or the waiting update is gone")
 	}
-	w.must("check", "apply", "launch")
+	for name, asked := range map[string]string{w.store.path(offerIn): "apply", filepath.Join(w.store.version("1.1.0"), manifest): "apply",
+		filepath.Join(w.store.version("1.0.0"), "config.json"): "apply"} {
+		alsoFree := held(t, name)
+		code(t, "held: "+name, do(w.store, w.fetch, asked), "file_in_use")
+		alsoFree()
+		if !w.has(readyIn) {
+			t.Errorf("the waiting update is gone: %s", name)
+		}
+	}
+	os.Remove(w.store.path(readyIn))
+	code(t, "held at a check", do(w.store, w.fetch, "check"), "file_in_use")
+	free()
+	w.must("check")
+	free = held(t, w.store.program("1.1.0")) // a virus scanner, for a moment
+	time.AfterFunc(500*time.Millisecond, free)
+	w.must("apply", "launch")
 
 	free = held(t, w.store.program("1.1.0")) // the version that runs, repaired by its setup file
 	err := do(w.store, w.fetch, "setup "+w.setupFile("1.1.0", "good"))
@@ -151,6 +165,71 @@ func TestTheEarlierVersionIsBack(t *testing.T) {
 	w.must("launch")
 	if w.store.Left != nil {
 		t.Error("said again")
+	}
+}
+
+// checked is a PC where an update check runs until the setup ends it; a disk without room before that, or from then on.
+type checked struct {
+	standin
+	free      func()
+	full      bool
+	stopped   *bool
+	fullAfter bool
+}
+
+func (h checked) Stop(dir string, grace time.Duration) bool {
+	*h.stopped = true
+	h.free()
+	return h.standin.Stop(dir, grace)
+}
+
+func (h checked) Free(string) uint64 {
+	if h.full || h.fullAfter && *h.stopped {
+		return 0
+	}
+	return 1 << 40
+}
+
+func TestASetupDuringACheck(t *testing.T) {
+	for _, before := range []bool{true, false} {
+		w := installed(t)
+		setup := w.setupFile("1.1.0", "good")
+		w.appRuns()
+		free, err := w.store.lock(checkIn, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stopped, real := false, w.store.Host.(standin)
+		w.store.Host = checked{real, free, before, &stopped, !before}
+		err = do(w.store, w.fetch, "setup "+setup)
+		if Code(err) != "disk_full" || stopped == before || w.current().Current != "1.0.0" {
+			t.Errorf("full before: %v, stopped %v: %v", before, stopped, err)
+		}
+		if said := strings.Contains(UpdateText(err), "Nothing was changed"); said != before { // the program was closed
+			t.Errorf("full before: %v: %s", before, UpdateText(err))
+		}
+		if before {
+			free()
+		}
+	}
+}
+
+func TestTheStartersPlace(t *testing.T) {
+	root, err := ProgramRoot("wc-place-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(root)
+	other := t.TempDir()
+	for file, want := range map[string]bool{filepath.Join(root, "wc.exe"): true, filepath.Join(root, "WC.EXE"): true,
+		filepath.Join(root, "setup.exe"): false, filepath.Join(other, "wc.exe"): false,
+		filepath.Join(filepath.Dir(root), "wc.exe"): false} {
+		if StarterPlace(file) != want {
+			t.Errorf("%s: %v", file, !want)
+		}
 	}
 }
 

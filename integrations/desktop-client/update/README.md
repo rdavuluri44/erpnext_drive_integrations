@@ -54,7 +54,7 @@ library used here is `golang.org/x/sys` (BSD-3-Clause), at the node's version.
 From `versions\<version>\` the app finds the others at `..\..\`. The app:
 - calls its neighbour `update.exe check` now and then. It answers with one line, `{"result":"none"}`,
   `{"result":"ready","version":"1.2.3"}` or `{"result":"failed","code":"..."}`, and ends with 0, or for failed with the cause:
-  1 none that is known, 2 the disk is full, 3 no connection, 4 damaged, 5 still open, 6 another one runs. The app shows the text by that number;
+  10 the disk is full, 11 no connection, 12 damaged, 13 still open, 14 another one runs; 1 and every other number: none that is known. The app shows the text by that number;
 - calls `update.exe apply` after its own question about unsaved work, and then ends itself. `update.exe apply --quiet` is the same without
   a person who asked for it: when the update does not come, no box says so. After 10 seconds what is left
   is ended. A `failed` within 2 seconds means that nothing was changed; a later one starts the app again by itself;

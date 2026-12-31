@@ -3590,8 +3590,8 @@ def too_old():
     updater = program / "update.exe"
     before = updater.read_bytes() if updater.exists() else None
     shutil.copy(build / "update-standin.exe", updater)
-    for end, text in ((2, "The disk is full. Nothing was changed."), (3, "No connection. Nothing was changed."), (4, "The file is damaged. Nothing was changed."),
-                      (5, "The program is still open. Restart the PC."), (6, "An update is running. Try again in a minute."), (1, "It did not work. Nothing was changed.")):
+    for end, text in ((10, "The disk is full. Nothing was changed."), (11, "No connection. Nothing was changed."), (12, "The file is damaged. Nothing was changed."),
+                      (13, "The program is still open. Restart the PC."), (14, "An update is running. Try again in a minute."), (2, "It did not work. Nothing was changed.")):
         (program / "update.end").write_text(str(end))
         check(f"its cause, by how the updater ends: {text}", wc.press_button("Try again") and until(lambda: wc.named(text), 15), win.names(wc.window))
         time.sleep(1)

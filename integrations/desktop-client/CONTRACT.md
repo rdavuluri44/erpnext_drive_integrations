@@ -133,7 +133,7 @@ puts the window away. `rights` (the bar above the full rights, section 22) reads
   `config.json`'s bytes beside the program; `missing` without a file, `unreadable` when Windows does not give it. Nothing else is in that line.
 - The updater writes `update-ready.json` (`{"version"}`) when a checked update is ready; the app reads it at start and
   every 15 minutes. `update.exe apply` ends the app, switches and starts it again. `update.exe check` looks for one.
-- `update.exe` ends with 0, or for a failure with its cause: 1 not known, 2 disk full, 3 no connection, 4 damaged, 5 still open, 6 another one runs. `update.exe apply --quiet`: an update that the app installs by itself while paused; no box says that it did not come.
+- `update.exe` ends with 0, or for a failure with its cause: 10 disk full, 11 no connection, 12 damaged, 13 still open, 14 another one runs; 1 and every other number: not known. `update.exe apply --quiet`: an update that the app installs by itself while paused; no box says that it did not come.
 - New log codes, also in `update-status.json`: `file_in_use`, `server_wrong`.
 - Installed in `%LOCALAPPDATA%\Programs\<product>\`: versions in `versions\<version>\`, app and node data in `data\`,
   a small starter `wc.exe` (the one autostart and the Start menu use), `update-ready.json` and `too-old.json`

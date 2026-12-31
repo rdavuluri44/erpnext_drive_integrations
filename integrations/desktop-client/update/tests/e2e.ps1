@@ -127,6 +127,16 @@ try {
   Says 'a damaged setup file' "$work\damaged.exe" 'The file is damaged. Nothing was changed.'
   $p.WaitForExit(30000) | Out-Null
   Check 'and it installed nothing' ($p.ExitCode -eq 1 -and -not (Test-Path $root))
+  # As after a download that broke off: alone in a folder, where nothing may be written. Its mark is at the end.
+  New-Item -ItemType Directory "$work\got" | Out-Null
+  foreach ($missing in 10, 2MB) {
+    Copy-Item $setup "$work\got\cut.exe" -Force
+    $f = [IO.File]::OpenWrite("$work\got\cut.exe"); $f.SetLength($f.Length - $missing); $f.Close()
+    $p = Start-Process "$work\got\cut.exe" -PassThru; $null = $p.Handle
+    Says "a setup file without its last $missing bytes" "$work\got\cut.exe" 'The file is damaged. Nothing was changed.'
+    $p.WaitForExit(30000) | Out-Null
+    Check 'and it wrote nothing' ($p.ExitCode -eq 1 -and -not (Test-Path $root) -and @(Get-ChildItem "$work\got" -Force).Count -eq 1)
+  }
 
   runas /machine:amd64 /trustlevel:0x20000 "`"$setup`" --quiet"   # an ordinary user's rights
   Await 'installed and started' { (Apps).Count -eq 1 -and (Starts).Count -eq 1 }
@@ -163,10 +173,12 @@ try {
   Check 'the pause stays until it runs' (Test-Path "$root\paused.json")
   Check 'the app still runs, with its helpers' ((Apps).Count -eq 1 -and (Helpers '1.0.0').Count -eq 4)
   $held = [IO.File]::Open("$root\versions\1.1.0\resources\app.asar", 'Open', 'Read', 'None')
-  Updater '1.0.0' 'apply'
+  $p = Start-Process "$root\versions\1.0.0\update.exe" 'apply' -RedirectStandardOutput "$work\answer.json" -PassThru; $null = $p.Handle
+  Says 'a file that stays in use' "$root\versions\1.0.0\update.exe" 'The program is still open. Restart the PC.'
+  $p.WaitForExit(30000) | Out-Null
   $held.Close()
-  Check 'a file in use: the app hears it, runs on, and nothing is switched' ($ended -eq 5 -and $answer.code -eq 'file_in_use' -and (Pointer).current -eq '1.0.0' -and (Apps).Count -eq 1)
-  Updater '1.0.0' 'check'; Check 'the next check gets it ready again' ($answer.result -eq 'ready')
+  $answer = Get-Content "$work\answer.json" -Raw | ConvertFrom-Json
+  Check 'nothing is switched, and the update still waits' ($p.ExitCode -eq 13 -and $answer.code -eq 'file_in_use' -and (Pointer).current -eq '1.0.0' -and (Apps).Count -eq 1 -and (Test-Path "$root\update-ready.json"))
   Updater '1.0.0' 'apply'
   Await 'the new version runs, the old one is kept' { $p = Pointer; $p.current -eq '1.1.0' -and $p.previous -eq '1.0.0' -and @(Starts)[-1] -like '1.1.0*' -and (Apps).Count -eq 1 }
   Check 'nothing of the old version runs beside it' ((Helpers '1.0.0').Count -eq 0)
@@ -192,7 +204,7 @@ try {
   Start-Sleep 2      # the status file counts in whole seconds
   $list = [IO.File]::ReadAllBytes("$pub\updates.list")
   Add-Content "$pub\updates.list" ' '
-  Updater '1.1.0' 'check'; Check 'a changed list is refused, as damaged' ($answer.code -eq 'list_damaged' -and $ended -eq 4)
+  Updater '1.1.0' 'check'; Check 'a changed list is refused, as damaged' ($answer.code -eq 'list_damaged' -and $ended -eq 12)
   $status = Get-Content "$root\update-status.json" -Raw | ConvertFrom-Json
   Check "the status file says so ($($status | ConvertTo-Json -Compress))" ($status.version -eq '1.1.0' -and $status.reason -eq 'list_damaged' -and $status.last_good -lt $status.last_try)
 
@@ -220,7 +232,7 @@ try {
   Check 'an old setup file changes nothing' ((Pointer).current -eq '1.3.0')
 
   Stop-Process $server.Id; $server.WaitForExit()
-  Updater '1.3.0' 'check'; Check 'no network' ($answer.code -eq 'network' -and $ended -eq 3 -and (Pointer).current -eq '1.3.0')
+  Updater '1.3.0' 'check'; Check 'no network' ($answer.code -eq 'network' -and $ended -eq 11 -and (Pointer).current -eq '1.3.0')
 
   cmd /c (Get-ItemProperty $entry).UninstallString
   Await 'the folder is gone' { -not (Test-Path $root) }

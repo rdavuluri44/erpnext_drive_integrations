@@ -596,6 +596,6 @@ test('no value of a class takes the name of one of its methods', () => {
 });
 
 test('how the updater ended: a cause only for the numbers that name one', () => {
-  same([2, 3, 4, 5, 6].map(c.updateWord), ['disk', 'network', 'damaged', 'open', 'busy']);
-  same([-1, 0, 1, 7, 99, undefined].map(c.updateWord), Array(6).fill('failed'));
+  same([10, 11, 12, 13, 14].map(c.updateWord), ['disk', 'network', 'damaged', 'open', 'busy']);
+  same([-1, 0, 1, 2, 3, 9, 15, undefined].map(c.updateWord), Array(8).fill('failed'));
 });

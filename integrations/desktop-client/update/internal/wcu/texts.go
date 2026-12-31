@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"net"
 	"net/url"
+	"os"
 
 	"golang.org/x/sys/windows"
 )
@@ -27,11 +28,11 @@ const (
 	TextEarlierBack = "The update did not work. The earlier version is back."
 )
 
-// The ends of "update.exe check" and "update.exe apply": 0 is good, 1 is no without a cause that we know. The app's
-// core.js has the same numbers.
+// The ends of "update.exe check" and "update.exe apply": 0 is good, 1 is no without a cause that we know. The causes start
+// at 10, because a Go program that crashes ends with 2. The app's core.js has the same numbers.
+const exitOther = 1
 const (
-	exitOther = iota + 1
-	exitDiskFull
+	exitDiskFull = iota + 10
 	exitNoNetwork
 	exitDamaged
 	exitStillOpen
@@ -113,6 +114,22 @@ func disk(err error) error {
 		return Error("file_in_use")
 	}
 	return Error("disk")
+}
+
+// heldOr: a file could not be opened. While another program holds it, nobody knows whether it is good.
+func heldOr(err error, other Error) error {
+	if disk(err) == Error("file_in_use") {
+		return Error("file_in_use")
+	}
+	return other
+}
+
+// read is for a file that a virus scanner may hold for a moment.
+func read(path string, other Error) (data []byte, err error) {
+	if err = retry(func() error { data, err = os.ReadFile(path); return err }); err != nil {
+		return nil, heldOr(err, other)
+	}
+	return data, nil
 }
 
 // diskOr: a copy failed. Was it the disk, or what was read?
