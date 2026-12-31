@@ -1567,7 +1567,7 @@ class Run:
         return self.sh(f"SWAYSOCK=/run/thinclient-sway/ipc.sock swaymsg 'workspace personal; move workspace to output "
                        f"{output}; workspace personal' 2>&1 | tr -d ' \\n' | cut -c1-120").strip()
 
-    def case_lock_guest_flash(self, locks, moved=False):
+    def case_lock_guest_flash(self, locks, moved=False, popups=()):
         """lock-2-guestflash (10 locks) and lock-2-guestflash-base (3, before the fixed lock is laid on): two screens,
         Personal (the stand-in browser, user tcpersonal) on the second, End drawn (the real tcpersonal-end, asking the
         stand-in profile service). Each lock is the idle lock; frames every 0.1 s in the PC (tcend_pc.flash) with sway's
@@ -1576,7 +1576,9 @@ class Run:
         are noted) until the unlock, no frame may show anything of Personal: no window of tcpersonal visible, no screen
         showing the personal workspace. Personal may be on either screen, the other showing something else. moved: the
         join's run A setup (move_personal before each lock) and the person's Lock (thinclient-lock now as the kiosk
-        user) in place of the idle lock. The join's run of 31 December 2026 saw Personal again on the second screen for about a
+        user) in place of the idle lock. popups: the locks during which Guest opens a pop-up while locked (run A's
+        m1b step); with them the frames are graded from the lock's start (its state file), as the frames before the
+        next lock can show a lock workspace already (one a pop-up stayed on). The join's run of 31 December 2026 saw Personal again on the second screen for about a
         second after each lock."""
         sc = self.screens()
         outs = sorted([o for o in sc['outputs'] if o['active']], key=lambda o: (o['rect']['x'], o['rect']['y']))
@@ -1620,6 +1622,14 @@ class Run:
                         came = True
                         break
                 time.sleep(3)
+                t_pop = None
+                if i in popups:
+                    t_pop = float(self.sh('python3 -c "import time; print(time.monotonic())"').strip().splitlines()[-1])
+                    opened = self.js(GUEST_PORT, GUEST_PAGE, "window.open('about:blank', '_blank', "
+                                                             "'popup,width=500,height=400') ? 1 : 0")
+                    time.sleep(3)
+                    sc = self.screens()
+                    self.note(f'lock {i}: pop-up opened while locked ({opened}); ' + self.where(sc))
                 self.pc('presence', '{}')
                 self.pc('unlockstub', 'personal', timeout=240)
                 time.sleep(3)
@@ -1634,6 +1644,11 @@ class Run:
                 switched = [x for x in frames if any(str(o[1]).startswith('thinclient-lock') for o in x['outputs'])]
                 t0 = switched[0]['t'] if switched else None
                 t_state = next((x['t'] for x in frames if x['locked']), None)
+                if popups:
+                    t_switch, t0 = t0, t_state
+                    if t_switch is not None and t_state is not None and t_switch < t_state:
+                        self.note(f'lock {i}: a lock workspace was on a screen {round(t_state - t_switch, 2)} s '
+                                  'before the lock')
                 t1 = max((x['t'] for x in frames if x['locked']), default=None)
                 during = [x for x in frames if t0 is not None and t1 is not None and t0 <= x['t'] <= t1]
 
@@ -1641,6 +1656,9 @@ class Run:
                     return [w for w in x['shown'] if w[0] == 'tcpersonal'] or [o for o in x['outputs']
                                                                                  if o[1] == 'personal']
                 bad = [x for x in during if personal(x)]
+                if t_pop is not None:
+                    self.note(f'lock {i}: frames showing Personal before the pop-up '
+                              f'{len([x for x in bad if x["t"] < t_pop])}, from it on {len([x for x in bad if x["t"] >= t_pop])}')
                 before = [x for x in frames if t_state is not None and t0 is not None and t_state <= x['t'] < t0]
                 self.note(f'lock {i}: state file to the switch {round(t0 - t_state, 2) if t0 and t_state else None} s, '
                           f'{len(before)} frames, {len([x for x in before if personal(x)])} of them showing Personal')
@@ -2167,6 +2185,7 @@ CASES = {'top-row': lambda r: r.case_top_row(), 'scales-1.25': lambda r: r.case_
          'lock-2-guestflash': lambda r: r.case_lock_guest_flash(10),
          'lock-2-guestflash-base': lambda r: r.case_lock_guest_flash(3),
          'lock-2-guestflash-moved': lambda r: r.case_lock_guest_flash(10, moved=True),
+         'lock-2-guestflash-popup': lambda r: r.case_lock_guest_flash(10, moved=True, popups=(1, 6)),
          'lock-2-endwait': lambda r: r.case_lock_end_wait()}
 DOCS = {'top-row': Run.case_top_row, 'scales-1.25': Run.case_scales, 'scales-1.5': Run.case_scales,
         'small': Run.case_small, 'zoomed': Run.case_zoomed, 'both': Run.case_both, '1': Run.case_open_file,
@@ -2181,13 +2200,13 @@ DOCS = {'top-row': Run.case_top_row, 'scales-1.25': Run.case_scales, 'scales-1.5
         'lockpage-keys': Run.case_lockpage_keys, 'kiosk-restart-locked': Run.case_kiosk_restart_locked,
         'lock-2-stuckstop': Run.case_lock_stuckstop, 'lock-2-guestflash': Run.case_lock_guest_flash,
         'lock-2-guestflash-base': Run.case_lock_guest_flash, 'lock-2-endwait': Run.case_lock_end_wait,
-        'lock-2-guestflash-moved': Run.case_lock_guest_flash}
+        'lock-2-guestflash-moved': Run.case_lock_guest_flash, 'lock-2-guestflash-popup': Run.case_lock_guest_flash}
 NAMES = {'8': '8 (stand-in unlock; real unlock untried)',
          'zoomed': 'zoomed (the Desk at 125 % zoom, its report without a show)'}
 ORDER = ['top-row', 'scales-1.25', 'scales-1.5', 'small', 'zoomed', 'both', '1', '2-save', '2-print', '3', '5', '7',
          '8', '9', '10', '12', 'lock-2', 'lock-2-personal', 'lock-2-plug', 'lock-2-flash', 'lock-2-bar', 'lock-2-stall', 'lock-2-endstall', 'lock-2-restart',
          'lock-2-slowstop', 'lock-2-cutstop', 'lock-2-unlockkey', 'lockpage-keys', 'kiosk-restart',
-         'kiosk-restart-locked', 'lock-2-stuckstop', 'lock-2-guestflash-base', 'lock-2-guestflash', 'lock-2-guestflash-moved', 'lock-2-endwait', 'lock-2-end']     # lock-2*: a PC up with heads=2
+         'kiosk-restart-locked', 'lock-2-stuckstop', 'lock-2-guestflash-base', 'lock-2-guestflash', 'lock-2-guestflash-moved', 'lock-2-guestflash-popup', 'lock-2-endwait', 'lock-2-end']     # lock-2*: a PC up with heads=2
 NOT_HERE = {'4': 'Save as over an existing file: not written yet', '6': '"Leave site?" and permissions: not written yet',
             '11': 'a support view needs the support service: not written yet', '13': 'several desks: not written yet'}
 
