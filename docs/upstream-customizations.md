@@ -3959,6 +3959,8 @@ on the pinned image 26 November 2026).
   `copy_trial.py`, part `moved`, run 53007027472, 31 December 2026, untouched image: one column hits the first column's formula, three columns or ten rows all three, one row none. The 0 is in the saved
   file and still there when it is opened again; a number that changes then repairs the formula of its own column only. With ours every number was right (the run is red all the same: it expected `Data` where the
   editor writes `Data[]`, the whole table; Excel LTSC 2021 opens that spelling without a complaint). Reported 31 December 2026, https://github.com/ONLYOFFICE/DocumentServer/issues/4067.
+  Run 53011367958, the same day, one person, a column put in before the table: untouched image 0; Undo brings 36 back, also saved and opened again; Redo gives 0 again; F2 and Enter in the formula's
+  cell, or the formula typed anew, gives 36. With ours 36 throughout. **Until repaired: Undo, or F2 and Enter in the formula's cell.**
 - **The change record:** same form; one record for each block of rows.
 - **Time and limit (measured 31 December 2026, 5,000 records with a formula beside each, 2,499 separate rows deleted at once, two people, one run):** the table's "Row" shows after 11 seconds for the one and 21 for the
   other; the editor is busy for 11.9 and 8.2 seconds (10.8 and 7.9 when the formula reads the record under its own). "Entire row": busy for 1.9 and 2.0 (2.1 and 2.2). All formulas and records were right, in the saved file too.
@@ -4049,7 +4051,7 @@ on the pinned image 26 November 2026).
 - **Pinned** in `source/lock.json`: the tag and its commit, the compiler with its checksum. `source/build_cell.py` refuses any other. Another compiler gives other short names, and so another
   file. Both are in our own copies (`tools/upstream_copies.py`).
 - **The patches,** in this order: `10-filter-follows` (OFFICE-19, 22), `15-hidden-rows-stay` (OFFICE-23), `17-only-removed-rows` (OFFICE-26), `20-filters-kept` (OFFICE-2, 8, 15, 17, 21, 27, 29, 32, 35),
-  `30-headings-stay` (OFFICE-20), `38-copy-keeps-to-itself` (OFFICE-33), `40-undo-own-step` (OFFICE-24), `42-lists-follow` (OFFICE-30), `46-heading-stays` (OFFICE-36), `50-own-rules` (OFFICE-11, 14, 16, 18: ours, not faults of theirs, except 14 and 18). Changed places carry a comment with the date and the entry; the heading of the built files says that they are changed, when, and where the patches are (AGPL v3).
+  `30-headings-stay` (OFFICE-20), `38-copy-keeps-to-itself` (OFFICE-33), `40-undo-own-step` (OFFICE-24), `42-lists-follow` (OFFICE-30), `46-heading-stays` (OFFICE-36), `47-heading-filled` (OFFICE-39), `50-own-rules` (OFFICE-11, 14, 16, 18: ours, not faults of theirs, except 14 and 18). Changed places carry a comment with the date and the entry; the heading of the built files says that they are changed, when, and where the patches are (AGPL v3).
 - **What a site gets:** the folder `integrations/onlyoffice/editor/`: the two built files, packed, `build.json` (what they are made of, their checksums and those of the image's own) and `use.py`. The
   built files are put there only for a version meant for a site (`build_cell.py pack`), and not before `10-filter-follows` is among the patches (OFFICE-19). `tools/prepare_runtime.py` refuses
   a revision without them, built without that patch, with another checksum, made for another image than the stack's, or with a file that does not belong there; `use.py` refuses such a file too and runs with `python3 -I`.
@@ -4293,11 +4295,35 @@ on the pinned image 26 November 2026).
   Four more cases: a column put in exactly at the heading; two tables side by side; both people looking at another sheet; an undo while the word is being saved, which the editor passes over, and a
   second one after it. Run 53002438690: tables side by side and the other sheet are right with ours; the other two showed the second cause above and an undo that depended on the moment, now held by the trial.
   Run 53006798695, 31 December 2026: all twelve cases of `renamed` right with ours, eight wrong on the untouched image. The undo of a changed heading with two people in the file is refused with the notice.
-  A column put in inside the table leaves the cell of its heading empty, while the table in the file calls it Column1 with ours.
+  A column put in inside the made-up table, which has no style, left the cell of its heading empty: OFFICE-39.
+  Added after that run: a table with a style; and one person: a new column undone and then another word, a renamed table, a formula on another sheet.
   Run 52988624927, 31 December 2026: on the untouched image the four cases where the word is sent last are wrong, the other four right; with the repair all eight are right, and
   both cases with an older page. With a row, the untouched image kept the old name Town, and the other person could not use the new one in a formula. The total stood right in the cells on both pages;
   only the table's own label in the file was missing (an empty one in the column to the left, when a column came in).
 - **Upgrade:** **re-apply**. **Upstream:** https://github.com/ONLYOFFICE/DocumentServer/issues/4064. **To retire:** yes, when a release passes the part `renamed` by itself.
+
+### OFFICE-39 A table's heading that is not a text with its column's name: Excel does not open the file (31 December 2026; re-apply)
+
+- **What and why:** Excel LTSC 2021 opens a file only if every heading cell of a table is a text cell with exactly its column's name (tried on 31 December 2026: an empty cell, another word, and the number
+  2024 under a column called 2024 are refused, also a space more at the end; the text 2024 opens, and capitals do not matter). The untouched editor breaks this in three ways, with one person alone (seen, run 53013596346):
+  1. A table without any style (files made by other programs can be so) gets a new column, and the cell of its heading stays empty.
+  2. A heading that reads like a date or a percentage, "Jan-26", "5%": whenever a row or a column is put into the table, every heading is written anew as if somebody typed it. "Jan-26" becomes the
+     number of a day, for the reader too and for a colleague, "5%" becomes 0.05. A year, 12.50 and 007 (shown as 12.5 and 7) stay as they are.
+  3. A macro writes into a heading cell, or numbers are pasted over headings: the table's list of columns does not hear of it.
+
+  Beside it, seen by the reader only: a list whose headings are dates or amounts is made a table, and "Jan-26" becomes the bare number of the day. The file opens. Not part of this patch: formulas that read such a heading change with it.
+- **Cause (ONLYOFFICE's own):** `_setColorStyleTable` (`cell/model/autofilters.js`) writes the headings with `setValue` and turns the result into a text afterwards, and only when the table has a style.
+- **How:** `integrations/onlyoffice/source/47-heading-filled.patch`: headings and the total row's words are written as the text they are, with or without a style, and one that is right already is left alone.
+  And a net for everything else, also for files that are so already (`headingsForFile`, called by `cell/model/Serialize.js`): while a file is written, a heading that is not right becomes a text and its column
+  gets that name: a text as it is, without what a format of the cell adds; a number, a date or a formula as it shows. An empty heading, or one that says the same as another, gets the column's name, or that
+  with a number. Formulas and slicers that name the column go along. Afterwards the page is as it was, also when the writing stops with an error.
+- **The change record:** no new kind. A heading is sent as a text cell, as before after a rename. A page with the script of before reads it.
+- **Tests:** `copy_trial.py`, parts `headings` (columns put in, a heading emptied or pasted over, the heading row off and on, Undo and Redo; with a style, without one, one without a name) and `headings-text`
+  (years, months, amounts, a formula, two equal headings, two lines, a text format, macros, slicers, files that are wrong already, a write that stops halfway, two people). `filter_trial.headings_unlike` looks at every workbook that any trial gets back.
+  Run 53013596346, the version before the last changes: with the patch every case was right, except two whose expectation was wrong in the trial and which end the same in the untouched editor: a column
+  put in to the left of a table's first one moves the whole table (the editor's own way), and the heading row of a table without a style can't be switched, so nothing was tried there.
+  Excel LTSC 2021 itself opened all 37 saved files of ours without a repair; of the untouched editor's 37 it refused 11, the same 11 that `headings_unlike` names.
+- **Upgrade:** **re-apply**. **Upstream:** reported 31 December 2026, https://github.com/ONLYOFFICE/DocumentServer/issues/4069. **To retire:** yes, when a release passes both parts by itself.
 
 ### ONLYOFFICE's own faults found on the way, not repaired by us (31 December 2026; look again at every upgrade)
 

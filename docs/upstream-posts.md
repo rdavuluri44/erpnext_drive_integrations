@@ -30,6 +30,7 @@ Account: `rdavuluri44`.
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4057](https://github.com/ONLYOFFICE/DocumentServer/issues/4057) | A rule of conditional formatting keeps the old cell in its formula when cells move, also in the saved file (OFFICE-28, not repaired by us yet) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0 |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4061](https://github.com/ONLYOFFICE/DocumentServer/issues/4061) | Copying a formula past its fixed row or column puts the $ on the wrong end of an area (OFFICE-34, comes with patch 45; not repaired by us yet) | P61 | waiting | 2026-12-31: posted; the same on 10.0.0.1, 10.0.5.68 and 10.1.0.7; Excel 2021 gives the right formulas |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4063](https://github.com/ONLYOFFICE/DocumentServer/issues/4063) | A formula typed while another user deletes a row keeps its old references for that user, and sometimes in the saved file (no correction of ours) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0 build 169 |
+| 2026-12-31 | [ONLYOFFICE/DocumentServer#4068](https://github.com/ONLYOFFICE/DocumentServer/issues/4068) | Deleting the visible rows of a filtered range removes comments and drop-down lists from the hidden rows that stay, and moves a chart below too far up (our correction, patch 18, is not in the build yet) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0 build 169 only |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4064](https://github.com/ONLYOFFICE/DocumentServer/issues/4064) | A table heading or total label typed while another user's new row or column comes in before the table leaves wrong column names or a missing label in the saved file (our correction OFFICE-36) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0 only, 10.0.5.68 and 10.1.0.7 not tried |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4054](https://github.com/ONLYOFFICE/DocumentServer/issues/4054) | A row inserted in a filtered sheet view stays hidden for the other user in the same view when the row above it is hidden (our correction OFFICE-22) | P61 | waiting | 2026-12-31: posted; no existing report found (searched insert row filter, insert row sheet view, sheet view co-editing, row hidden co-editing) |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4056](https://github.com/ONLYOFFICE/DocumentServer/issues/4056) | After deleting rows under a filter, another user's next edit appears in the wrong row, on 10.1.0.7 also in the saved file (our correction OFFICE-26) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0, 10.0.5.68 and 10.1.0.7 |
@@ -38,6 +39,7 @@ Account: `rdavuluri44`.
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#3822](https://github.com/ONLYOFFICE/DocumentServer/issues/3822#issuecomment-8257868382) | A second file stays grey when only some of the editor's scripts come from the browser's cache: files that build on a part without naming it. How often on 10.0.0, and which files still lack names with their pull request 3228 (our repair OFFICE-37) | P61 | waiting | 2026-12-31: added to it (https://github.com/ONLYOFFICE/DocumentServer/issues/3822#issuecomment-8260166397): two more files, Main.js of the text and the presentation editor; and that our 12 rounds ran without the editor's service worker, with it 2 of 120 openings failed |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4067](https://github.com/ONLYOFFICE/DocumentServer/issues/4067) | A formula with a structured reference shows 0 after a column or rows are inserted before the table, also in the saved file (our correction OFFICE-23) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0 only, 10.0.5.68 and 10.1.0.7 not tried; #4012 is near, but another fault |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4053](https://github.com/ONLYOFFICE/DocumentServer/issues/4053) | Sorting a table whose file spells out headerRowCount="1" moves the header row into the data; a record is lost on reopening (our correction OFFICE-20); gone in their test build 10.1.0.7, still in 10.0.5.68 | P61 | waiting | 2026-12-31: posted; no existing report found (searched headerRowCount, table sort header, openpyxl table, sort heading) |
+| 2026-12-31 | [ONLYOFFICE/DocumentServer#4069](https://github.com/ONLYOFFICE/DocumentServer/issues/4069) | A table's header cell and its column name go apart, and Excel does not open the saved file (our correction OFFICE-39) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0 build 169, newer test builds not tried; Excel 2021 refused each of the saved files in which they differ |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4055](https://github.com/ONLYOFFICE/DocumentServer/issues/4055) | Deleting or inserting a table row in a filtered table leaves the wrong rows visible; Reapply hides more (our correction OFFICE-22) | P61 | waiting | 2026-12-31: posted; no existing report found (searched delete table row filter, reapply filter hidden rows, filtered table delete row) |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4058](https://github.com/ONLYOFFICE/DocumentServer/issues/4058) | Two sheet views of one sheet can get the same name, by a rename or by two people at once, and Excel does not open the saved file (our correction OFFICE-27) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0. A duplicated view with a name of 127 characters is in it by the code only |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4059](https://github.com/ONLYOFFICE/DocumentServer/issues/4059) | An undo of inserted rows that crosses another user's Shift cells down leaves that user's screen without a record; the saved file is right (our correction OFFICE-24, the locks in patch 40) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0, 10.0.5.68 and 10.1.0.7, without a table |
@@ -186,6 +188,10 @@ Register: OFFICE-28.
 
 - 2026-12-31: posted; seen on 10.0.0 build 169
 
+### ONLYOFFICE/DocumentServer#4068: Deleting the visible rows of a filtered range removes comments and drop-down lists from the hidden rows that stay, and moves a chart below too far up (our correction, patch 18, is not in the build yet)
+
+- 2026-12-31: posted; seen on 10.0.0 build 169 only
+
 ### ONLYOFFICE/DocumentServer#4064: A table heading or total label typed while another user's new row or column comes in before the table leaves wrong column names or a missing label in the saved file (our correction OFFICE-36)
 
 Register: OFFICE-36.
@@ -235,6 +241,12 @@ Register: OFFICE-20.
 Next: when a release holds the fix, drop source/30-headings-stay.patch (OFFICE-20)
 
 - 2026-12-31: posted; no existing report found (searched headerRowCount, table sort header, openpyxl table, sort heading)
+
+### ONLYOFFICE/DocumentServer#4069: A table's header cell and its column name go apart, and Excel does not open the saved file (our correction OFFICE-39)
+
+Register: OFFICE-39.
+
+- 2026-12-31: posted; seen on 10.0.0 build 169, newer test builds not tried; Excel 2021 refused each of the saved files in which they differ
 
 ### ONLYOFFICE/DocumentServer#4055: Deleting or inserting a table row in a filtered table leaves the wrong rows visible; Reapply hides more (our correction OFFICE-22)
 
