@@ -324,7 +324,7 @@ the image's own files with the missing names added, and `editor/use.py` puts all
 
     python3 source/start_files.py make APPS      make them from the image's own web-apps/apps folder
     python3 source/start_files.py proves         nothing in them but our two additions?
-    python3 start_trial.py [ROUNDS]              all four editors in Chrome, with some scripts from the cache and some not
+    python3 start_trial.py [ROUNDS]              spreadsheet, text, presentation, PDF, a form and the phone's view, in Chrome, with some scripts from the cache and some not
 
 ## Date filters and sheet views (register OFFICE-8)
 
