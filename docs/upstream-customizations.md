@@ -4138,7 +4138,7 @@ on the pinned image 26 November 2026).
 - **Second cause, in the formulas (ONLYOFFICE's own, reported by somebody else as https://github.com/ONLYOFFICE/DocumentServer/issues/4012, answered as repaired for a coming version):** a formula keeps the
   number of the column it names beside the name. A new column inside the table changes the numbers, and the formula's stayed as it was (`cStrucTable.changeTableRef`). The next heading that got another word
   gave such a formula the name of the column that had its old number by then: `Data[Town]` became `Data[Column1]`. One person alone is enough. The same patch looks the number up again by the name
-  (`cell/model/FormulaObjects/parserFormula.js`).
+  (`cell/model/FormulaObjects/parserFormula.js`). **This part goes when a release has their own repair of 4012**; the rest of patch 46 stays until 4064 is repaired as well.
 - **The change record:** the same fields; only the numbers are other ones, in the case that was wrong. A page with the script of before reads it. What such a page sends itself is as wrong as before.
 - **Tests:** `copy_trial.py`, part `renamed`: a heading and a total, a row and a column, each in both orders; both pages, the table in the saved file. Part `renamed-old`: one page with the script of before (`faults.py` takes the untouched image's).
   Four more cases: a column put in exactly at the heading; two tables side by side; both people looking at another sheet; an undo while the word is being saved, which the editor passes over, and a

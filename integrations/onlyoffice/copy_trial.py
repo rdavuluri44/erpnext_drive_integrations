@@ -446,8 +446,8 @@ NAMED = {'H21': '=SUM(Data[No])', 'H22': '=COUNTIF(Data[Name],"name3")', 'H23': 
 
 
 def moved(put, chosen, right, down):
-    """One person. Formulas name the three columns of a table, and the table goes `right` or `down` by so many. Do they still look at its cells? At once, when
-    the file is opened again, and when a number in the table changes after that."""
+    """One person. Formulas name the three columns of a table, and the table goes `right` or `down` by so many. Do they still look at its cells? At once,
+    when a number in the table changes, in the saved file, when that is opened again, and when the number changes once more."""
     def steps(ask):
         listed()
         a = Person('A')
@@ -459,14 +459,16 @@ def moved(put, chosen, right, down):
         at = lambda cell: openpyxl.utils.get_column_letter(openpyxl.utils.column_index_from_string(cell[0]) + right) + str(int(cell[1:]) + down)
         there = [at(cell) for cell in NAMED]
         ask('after it', a.read('Sheet', there), ['36', '1', '4', '8'])
-        t.saved()
-        file = lambda only: [openpyxl.load_workbook(io.BytesIO(t.FILE['data']), data_only=only)['Sheet'][cell].value for cell in there]
-        ask('saved: what they show', [str(x) for x in file(True)], ['36', '1', '4', '8'])
-        a = Person('A')
-        t.CLOSED.append(a)
-        ask('opened again', a.read('Sheet', there), ['36', '1', '4', '8'])
         a.type(at('B5'), '101')
         ask('the first number is 101 now', a.read('Sheet', there), ['136', '1', '4', '8'])
+        t.saved()
+        file = lambda only: [openpyxl.load_workbook(io.BytesIO(t.FILE['data']), data_only=only)['Sheet'][cell].value for cell in there]
+        ask('saved: what they show', [str(x) for x in file(True)], ['136', '1', '4', '8'])
+        a = Person('A')
+        t.CLOSED.append(a)
+        ask('opened again', a.read('Sheet', there), ['136', '1', '4', '8'])
+        a.type(at('B5'), '201')
+        ask('the first number is 201 now', a.read('Sheet', there), ['236', '1', '4', '8'])
         ask('the formulas', a.read('Sheet', there, 'GetFormula'), list(NAMED.values()))
         t.saved()
         ask('saved: the formulas', file(False), list(NAMED.values()))
