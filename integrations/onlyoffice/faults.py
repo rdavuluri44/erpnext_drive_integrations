@@ -45,6 +45,10 @@ FAULTS = {
     'OFFICE-29': ('several views deleted at once: wrong ones go', ((FILTER, 'several'),), ()),
     'OFFICE-26': ("rows or columns deleted: a colleague's text lands in another row", ((FOLLOW, 'rows'), (FOLLOW, 'blocks')), ()),
 }
+# Faults we know and do not repair yet: always a line of the table, never tried here, no reason for a red round. When the repair joins, its line moves up to FAULTS.
+NOT_REPAIRED = {
+    'OFFICE-28': "a coloured rule's formula keeps the old cell when cells move",
+}
 # How many cases each part has. A part with another number, or without its closing RESULT line, proves nothing: it was cut off or changed.
 CASES = {(FILTER, 'view'): 8, (FILTER, 'clean'): 11, (FILTER, 'made'): 12, (FILTER, 'excel'): 9, (FILTER, 'several'): 2, (TABLE, 'heading'): 13, (TABLE, 'rename'): 8, (RULES, 'rules'): 2, (UNDO, 'cases'): 14, (UNDO, 'attached'): 15,
          (UNDO, 'tables'): 14, (UNDO, 'more'): 5, (UNDO, 'notes'): 22, (FOLLOW, 'left'): 5, (FOLLOW, 'one'): 4, (FOLLOW, 'two'): 6, (FOLLOW, 'more'): 10, (FOLLOW, 'again'): 4,
@@ -221,6 +225,7 @@ def table(founds, only=()):
         lines.append(f'| {entry} | {fault} | {version} | {untouched[0]} | {ours[0] if "ours" in tried else "not tried"} | {needed} |')
         if 'ours' in tried and ours[0] != 'gone':
             bad.append(f'- {entry}: {ours[0]}' + (' (' + '; '.join(ours[1]) + ')' if ours[1] else ''))
+    lines += [f'| {entry} | {fault} | {version} | known, not tried here | not repaired | yes |' for entry, fault in NOT_REPAIRED.items() if not only or entry in only]
     others = unnamed(founds)
     trials = {side: {trial for f in founds if f['side'] == side for trial in f['said']} for side in ('image', 'ours')}
     alone = sorted(trials['ours'] - trials['image']) if trials['image'] else []

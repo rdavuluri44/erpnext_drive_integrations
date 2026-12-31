@@ -4046,6 +4046,15 @@ on the pinned image 26 November 2026).
 - **Upgrade:** **re-apply** (it is part of patch 20). **Tests:** `filter_trial.py`, part `excel`, and the check above in every part. Excel itself is not in the trial. **Upstream:** https://github.com/ONLYOFFICE/DocumentServer/issues/4058 (two views of one name); the report about the column without a filter is ready, not posted yet.
   **To retire:** yes, when a release passes the part `excel` by itself.
 
+### OFFICE-28 A coloured rule's formula keeps the old cell when cells move: known, NOT repaired (31 December 2026; re-check)
+
+- **What and why:** a rule of conditional formatting that looks at a cell (`$C$5`) keeps that text when cells move (rows, columns or cells put in or deleted, cells cut and pasted). On the screen the colour
+  goes along, but the rule's own window, the saved file and the file opened again still name the old cell, so the colour can be wrong for the next person who opens it. One person and no Undo are enough.
+- **Cause (ONLYOFFICE's own):** the parsed formula of a rule is told when cells move, its text is not (`CConditionalFormattingFormulaParent.onFormulaEvent` leaves out `ChangeFormula`).
+- **State:** no patch of ours. A repair (`45-rules-follow`) was written and its trials still found faults in it, so it joins later as a step of its own. Until then the table of `faults.py` lists it as "not repaired".
+- **Until then, for people:** after rows, columns or cells were put in, deleted or moved, look at the rule once (Conditional formatting, Manage rules) and correct the cell in it.
+- **Upgrade:** **re-check** by hand on the new version. **Upstream:** https://github.com/ONLYOFFICE/DocumentServer/issues/4057. **To retire:** yes, when a release keeps the rule right by itself.
+
 ### OFFICE-29 Several sheet views deleted at once: wrong ones go (31 December 2026; re-apply)
 
 - **What and why:** `Worksheet.deleteNamedSheetViews` (`cell/model/Workbook.js`) looks up each view's place by its name in the list as it is by then, and still subtracts the number of views already taken out.
