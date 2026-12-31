@@ -244,7 +244,7 @@ def first_start():
 def bridge(wc):
     said = desk("[desktopClient.version, Object.isFrozen(desktopClient), Object.keys(desktopClient).sort().join()]")
     # The answer itself, and how often the Desk loaded: a second question would hide what the first one met.
-    check("the Desk has its bridge", said == ["v0.1.0", True, "can,escaped,helper,keepOffline,lock,look,notify,on,putAway,restartForUpdate,rights,signedOut,support,unsaved,version,web"],
+    check("the Desk has its bridge", said == ["v0.1.0", True, "call,can,escaped,helper,keepOffline,lock,look,notify,on,putAway,restartForUpdate,rights,signedOut,support,unsaved,version,web"],
           (said, log()[-900:]))
     desk("try { window.desktopClient = 1 } catch (e) {} try { delete window.desktopClient } catch (e) {} 0")
     check("what the app can do is told, and cannot be changed", desk("[desktopClient.can, Object.isFrozen(desktopClient.can)]") == [["lock", "keys-1225", "web", "support", "over-web", "put-away", "full-rights"], True], desk("desktopClient.can"))
