@@ -77,4 +77,37 @@ for name, cells, code, right in (('rows 2 and 3 deleted', '2:3', 'asc_deleteCell
     do(p, cells, code)
     print('  after     ', offers(p, right[0]), ' right is red, green, blue, black')
     print('  saved     ', saved(p), ' right is', *right, flush=True)
+
+# each cell of the list looks at its own row ($C10), and the row of the first one is deleted
+for name, cells, right in (('the first row of the list deleted, source $C10', '10:10', ('F10:F13', '$C10', 'word 11, word 12')),
+                           ('rows 9 to 11 deleted, source $C10', '9:11', ('F9:F11', '$C9', 'word 12, word 13'))):
+    book()
+    b = openpyxl.load_workbook(io.BytesIO(FILE['data'])); s = b.active
+    for r in range(8, 16): s['C%d' % r] = 'word %d' % r
+    s.data_validations.dataValidation = []
+    s.add_data_validation(DataValidation(type='list', formula1='$C10', sqref='F10:F14'))
+    out = io.BytesIO(); b.save(out); FILE.update(data=out.getvalue(), version=FILE['version'] + 1)
+    p = visit(); do(p, cells, 'asc_deleteCells(Asc.c_oAscDeleteOptions.DeleteRows)')
+    first = int(right[0][1:].split(':')[0])
+    print('\n%s\n  after     ' % name, [offers(p, 'F%d' % r) for r in (first, first + 1)], ' right is', right[2])
+    print('  saved     ', saved(p), ' right is', *right[:2], flush=True)
+
+# a formula with one fixed row is copied upwards, past its fixed row
+def clip(p, cell, what):
+    p.f.fill('#ce-cell-name', cell); p.keyboard.press('Enter'); p.wait_for_timeout(700)
+    p.f.evaluate("""what=>{Asc.editor.asc_enableKeyEvents(true);if(what!=='paste')window.held=new DataTransfer();
+        document.dispatchEvent(new ClipboardEvent(what,{clipboardData:window.held,bubbles:true,cancelable:true}))}""", what)
+    p.wait_for_timeout(2500)
+
+print('\ncopied from E10 to E6, four rows up')
+for text, right in (('=SUM(A$5:A7)', '=SUM(A3:A$5)'), ('=SUM(A5:A$7)', '=SUM(A1:A$7)'), ('=SUM(A5:A7)', '=SUM(A1:A3)')):
+    b = openpyxl.Workbook(); s = b.active
+    for r in range(1, 15): s['A%d' % r] = 10 ** (r % 5) + r
+    s['E10'] = text
+    out = io.BytesIO(); b.save(out); FILE.update(data=out.getvalue(), version=FILE['version'] + 1)
+    p = visit(); clip(p, 'E10', 'copy'); clip(p, 'E6', 'paste')
+    f = p.f.evaluate("()=>Asc.editor.getJsApi().GetActiveSheet().GetRange('E6').GetFormula()")
+    clip(p, 'E6', 'copy'); clip(p, 'E10', 'paste')         # and back again: it must be the first one
+    again = p.f.evaluate("()=>Asc.editor.getJsApi().GetActiveSheet().GetRange('E10').GetFormula()")
+    print('  %-14s -> %-16s right is %-14s copied back: %s' % (text, f, right, again), flush=True); p.close()
 browser.close()
