@@ -1,0 +1,35 @@
+# Only to read the built scripts of the pinned editor; this branch is never joined.
+name: Editor second file run
+on:
+  push:
+    branches: ['p61/editor-second-file-run']
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+jobs:
+  files:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          image="$(python3 -c "import json; print(json.load(open('integrations/onlyoffice/filter-view-check.json'))['image'])")"
+          at=/var/www/onlyoffice/documentserver/web-apps
+          docker create --name editor "$image" > /dev/null
+          mkdir -p out/main out/lib
+          for f in app.js code.js index.html index_loader.html index_internal.html; do docker cp "editor:$at/apps/spreadsheeteditor/main/$f" out/main/ || true; done
+          docker cp "editor:$at/apps/common/main/lib" out/lib/common || true
+          docker cp "editor:$at/vendor/requirejs/require.js" out/ || true
+          docker cp "editor:$at/apps/spreadsheeteditor/main/locale/en.json" out/ || true
+          docker cp "editor:/etc/nginx/includes" out/nginx || true
+          docker export editor | tar -t | grep "documentserver/web-apps/" | grep -v "/resources/\|/locale/" > out/files.txt || true
+          wc -l out/files.txt; ls -l out/main
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: editor-built-scripts
+          path: out
+          retention-days: 5
