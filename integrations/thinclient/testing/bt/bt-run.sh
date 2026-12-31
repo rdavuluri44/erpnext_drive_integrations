@@ -47,8 +47,9 @@
 #           idle), the CHECKS line.
 #   --join-head SHA --join-list FILE (31 December 2026): the stick's test add-on lays a joined tree's product files on
 #           at start (/root/tc-join-live in the PC). The gate then also needs the PC's file list (overlay.sha256) to be
-#           the same file as FILE, and btpc.sh join HEAD to say JOIN GATE: PASS (laid-on line, every file's sha256,
-#           deleted files absent, head SHA); otherwise the run stops.
+#           the same file as FILE, its exec.txt the same as the one next to FILE, and btpc.sh join HEAD to say JOIN
+#           GATE: PASS (laid-on line, every file's sha256, the exec.txt files executable, deleted files absent, head
+#           SHA); otherwise the run stops.
 #   --pc-mem MB: the virtual PC's memory (default the driver's, 3072 MB for two Chromiums). The host backs all of it
 #           once the guest has touched it, about 20 minutes in; the guest's own memory and its out-of-memory kills are
 #           read at each state (btpc.sh mem).
@@ -155,6 +156,10 @@ if [ -n "$JOINHEAD" ]; then
   got=$(S "sha256sum /root/tc-join-live/overlay.sha256" | grep -o -E '^[0-9a-f]{64}')
   [ "$(sha256sum "$JOINLIST" | cut -d' ' -f1)" = "$got" ] && echo "same: the join's file list in the PC and $JOINLIST" \
     || { echo "DIFFERENT: the join's file list in the PC (${got:-none}) and $JOINLIST"; bad=1; }
+  got=$(S "sha256sum /root/tc-join-live/exec.txt" | grep -o -E '^[0-9a-f]{64}')
+  [ "$(sha256sum "$(dirname "$JOINLIST")/exec.txt" | cut -d' ' -f1)" = "$got" ] \
+    && echo "same: the join's executable list in the PC and $(dirname "$JOINLIST")/exec.txt" \
+    || { echo "DIFFERENT: the join's executable list in the PC (${got:-none}) and $(dirname "$JOINLIST")/exec.txt"; bad=1; }
   grep -q '^JOIN GATE: .*: PASS$' "$WORK/join.txt" || bad=1
   [ $bad = 0 ] || { say "GATE: the join's files DIFFERENT, stopping (this run does not count)"; exit 1; }
   say "GATE: the same in the PC. The join's product files are laid on; the PC's Bluetooth files against this checkout:"
