@@ -156,8 +156,8 @@ class ANewerComputerSignIn(Rule):
         for number, claim in enumerate((None, 'qr')):
             with self.subTest(claim):
                 pc = self.on('', claim, sid=f'pc{number}')
+                self.app_token(pc, f'code{number}', table='mobile_codes')       # first the code, then its token, as they come
                 self.app_token(pc, f'token{number}')
-                self.app_token(pc, f'code{number}', table='mobile_codes')
                 self.on('', None, sid=f'b{number}')
                 self.assertTrue(self.ended(pc))
 
