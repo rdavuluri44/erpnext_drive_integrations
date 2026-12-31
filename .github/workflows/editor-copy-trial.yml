@@ -38,6 +38,7 @@ jobs:
           for kit in without ours; do
             PATCHES=(); for p in $SOURCE/*.patch; do [ $kit = without ] && [[ $p = */38-* ]] || PATCHES+=("$p"); done
             echo "$kit: ${PATCHES[*]}"
+            git -C "$RUNNER_TEMP/sdkjs" checkout -q -- . && git -C "$RUNNER_TEMP/sdkjs" clean -qfd
             python3 $BUILD build "$RUNNER_TEMP/sdkjs" "$RUNNER_TEMP/built-$kit" "${PATCHES[@]}"
             cp -r integrations/onlyoffice/editor "$RUNNER_TEMP/kits/$kit"
             python3 $BUILD pack "$RUNNER_TEMP/built-$kit" "$RUNNER_TEMP/own" "$RUNNER_TEMP/kits/$kit" "${PATCHES[@]}"
