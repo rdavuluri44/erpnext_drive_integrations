@@ -9,7 +9,7 @@ discussion that led to a decision is not repeated here.
 - **Decided (owner, 31 December 2026):** "build the chat files repair into the current build".
 - **What:** a room of version 12 is named by a hash alone, without the server's name. Sending a file there and making a task from a message answered "This is not a chat room." and "That
   chat message cannot be found." Both kinds of names are accepted now. **Why:** version 12 is what the chat server gives new rooms on the test site.
-- **How strict:** without a server's name exactly the 43 characters of such a hash. Who may read or send is checked as before: the business system and the person must be in the room.
+- **How strict:** without a server's name exactly the 43 characters of such a hash. Who may send or open a file, and who may make a task, is checked as before.
   **Alternative:** accept anything after the "!"; then a wrong name is only found by asking the chat server.
 - **State:** built, not on the test site yet.
 - **Where:** `erpnext_drive_integrations/file_links/inside_rules.py`, `erpnext_drive_integrations/team_tasks/api.py`; guide `docs/guides/files-and-links.md`; tests `tests/test_chat_files.py`,

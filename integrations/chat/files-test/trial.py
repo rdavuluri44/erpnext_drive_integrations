@@ -213,7 +213,7 @@ with sync_playwright() as pw:
         check('Element is there', False, str(errors[:3]) + '\n'.join(logs[-30:])); sys.exit(1)
     asked = lambda call: [a for a in page.evaluate('asked') if a['call'] == call]
     words = lambda: frame().locator('.mx_RoomView_MessageList, .mx_RoomView_messagePanel').first.inner_text()
-    go = lambda name: (frame().evaluate("h=>{location.hash=h}", '#/room/' + rid(name)), wait(lambda: name in frame().url and frame().locator('.mx_BasicMessageComposer_input').is_visible()), page.wait_for_timeout(700))
+    go = lambda name: (frame().evaluate("h=>{location.hash=h}", '#/room/' + rid(name)), wait(lambda: rid(name) in urllib.parse.unquote(frame().url) and frame().locator('.mx_BasicMessageComposer_input').is_visible()), page.wait_for_timeout(700))
     choose = lambda name, kind, body: (frame().locator('input[type=file]').first.set_input_files({'name': name, 'mimeType': kind, 'buffer': body}))
     def confirm(): frame().locator('.mx_Dialog [data-testid="dialog-primary-button"], .mx_Dialog .mx_Dialog_primary').first.click(timeout=8000)
     dialog = lambda: ' '.join(frame().locator('.mx_Dialog').all_inner_texts())
