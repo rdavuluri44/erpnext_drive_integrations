@@ -48,7 +48,11 @@ def dates(browser, name):
 
 def heights(browser, name):
     def tall():
-        return [round(v.js('(c)=>Asc.editor.getJsApi().GetActiveSheet().GetRange(c).GetRowHeight()', c)) for c in ('A1', 'A4', 'A6')]     # row 1 holds one line; an empty row has no height of its own
+        said = []
+        for cell in ('A1', 'A4', 'A6'):          # as drawn; the macro's GetRowHeight knows only a height that was set
+            v.go(cell)
+            said.append(round(v.js('()=>Asc.editor.asc_getRowHeight()')))
+        return said
     v = t.Visit(browser, book())
     v.go('A4:A6')
     v.js('()=>{Asc.editor.asc_autoFitRowHeight()}', wait=3)
