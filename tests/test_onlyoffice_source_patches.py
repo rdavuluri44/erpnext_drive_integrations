@@ -23,6 +23,13 @@ BRACKETS = {
                                       'Changes[range.Position + range.Length - 1 - reversed.length]'],
     },
     '50-own-rules.patch': {'a map by row number': ['heights[bbox.r1]', 'heights[key]', 'Object.keys(heights)']},
+    '60-one-pass.patch': {
+        'names that ONLYOFFICE keeps (its own exports)': ['window["Asc"]', '["editor"]', "window['AscCH']", "window['AscCommonExcel']"],
+        'maps by the id of a sheet, a formula or a place': ['sheetListeners[sheetId]', 'cellIndex in sheetContainer.cellMap', 'cellMap[cellIndex]', 'areaIndex in sheetContainer.areaMap', 'areaMap[areaIndex]',
+                                                            'listenerId in elem.listeners', 'listenerId in listeners', 'listeners[listenerId]', 'changed[parsed.getListenerId()]', 'changed[formula.getListenerId()]'],
+        'lists, by a counted place': ['aUndoRedoElems[index]', 'reverseChanges[index]', 'items[isUndo ? count - 1 - index : index]', 'blocks[mid]', 'blocks[this.next]', 'offsets[this.next]', 'sums[limit + 1]',
+                                      'blocks[this.isDelete ? last : from]', 'blocks[this.isDelete ? limit : from]', 'outStack[change.index]', 'outStack[item.index]'],
+    },
 }
 PLACE = re.compile(r'\d+|[ijkz]|[ijkz] [-+] 1|[\w.]+\.length - 1')
 

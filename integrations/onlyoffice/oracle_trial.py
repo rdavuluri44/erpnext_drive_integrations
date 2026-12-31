@@ -1,0 +1,247 @@
+#!/usr/bin/env python3
+"""Does moving what points at deleted rows once give the same as moving it block by block (P61, OFFICE-23)? Made-up workbooks, on GitHub only.
+
+    oracle_trial.py run OUT FIRST BOOKS     the editor that is started now; writes down everything that is seen after each step
+    oracle_trial.py compare ONE OTHER       the same steps on two builds: every difference, and how many rounds were alike
+
+A book has 12 sheets, each with a filtered table and random formulas around it; every sheet is one round: delete, Undo, Redo, and for half of
+them Undo again. The same number gives the same book and the same steps on every build.
+"""
+import io
+import json
+import random
+import re
+import sys
+import threading
+import time
+import zipfile
+from collections import Counter
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+import openpyxl
+from openpyxl.chart import BarChart, Reference
+from openpyxl.formatting.rule import FormulaRule
+from openpyxl.styles import PatternFill
+from openpyxl.utils import get_column_letter as letter
+from openpyxl.workbook.defined_name import DefinedName
+from openpyxl.worksheet.datavalidation import DataValidation
+from openpyxl.worksheet.filters import AutoFilter, FilterColumn, Filters
+from openpyxl.worksheet.formula import ArrayFormula
+from openpyxl.worksheet.table import Table
+
+import follow_trial as t
+
+SHEETS, ROWS, COLUMNS = 12, 34, 14
+SEEN = """([names,rows,columns])=>{const api=Asc.editor.getJsApi(),o={};for(const n of names){const s=api.GetSheet(n);for(let r=1;r<=rows;r++)for(let c=0;c<columns;c++){
+const x=s.GetRangeByNumber(r-1,c),f=String(x.GetFormula()),v=String(x.GetValue());if(f!==''||v!=='')o[n+'!'+String.fromCharCode(65+c)+r]=f===v?v:f+' -> '+v}
+let h='';for(let r=1;r<=rows;r++)h+=s.GetRange('A'+r).GetHidden()?'#':'.';o[n+' hidden']=h}
+for(const d of Asc.editor.asc_getDefinedNames(0)||[])o['name '+d.asc_getName()+' '+d.asc_getScope()]=String(d.asc_getRef());return o}"""
+
+
+def make(seed):
+    """One sheet's plan: the table, what stands around it, and the step."""
+    r = random.Random(seed)
+    n = seed % SHEETS
+    top, left, rows = r.randint(1, 3), r.randint(1, 3), r.randint(5, 16)
+    p = {'name': 'S%d' % n, 'table': 'Data_%d' % n, 'top': top, 'left': left, 'rows': rows, 'towns': [r.choice('xy') for _ in range(rows)],
+         'inside': r.choice([None, None, 'cell', 'named', 'above', 'fixed']), 'command': r.choice(['row', 'row', 'row', 'entire', 'entire', 'up']),
+         'again': r.random() < .5, 'extra': r.sample(['rule', 'list', 'merge', 'chart', 'array'], r.randint(0, 2))}
+    p['towns'][0] = 'y'
+    first = r.randint(0, rows - 2)
+    p['chosen'] = (top + 1 + first, top + 1 + r.randint(first + 1, rows - 1))
+    wide = 4 if p['inside'] else 3
+    p['wide'] = wide
+    own = "'%s'!" % p['name']
+
+    def cell(sheet=''):
+        return sheet + r.choice(['', '$']) + letter(r.randint(max(1, left - 1), left + wide)) + r.choice(['', '$']) + str(r.randint(1, top + rows + 4))
+
+    def area(sheet=''):
+        a, b = sorted([r.randint(1, top + rows + 4), r.randint(1, top + rows + 4)])
+        c, d = sorted([r.randint(max(1, left - 1), left + wide), r.randint(max(1, left - 1), left + wide)])
+        kind = r.random()
+        if kind < .1:
+            return f'{sheet}{letter(c)}:{letter(d)}'
+        if kind < .15:
+            return f'{sheet}{a}:{b}'
+        s, e = r.choice(['', '$']), r.choice(['', '$'])
+        return f'{sheet}{s}{letter(c)}{s}{a}:{e}{letter(d)}{e}{b}'
+
+    def formula(sheet=''):
+        return r.choice([lambda: '=' + cell(sheet), lambda: '=%s+1' % cell(sheet), lambda: '=SUM(%s)' % area(sheet), lambda: '=SUM(%s,%s)' % (area(sheet), cell(sheet)),
+                         lambda: '=COUNTA(%s)' % area(sheet), lambda: '=SUM(%s[No])' % p['table'], lambda: '=SUM(%s[No])+%s' % (p['table'], cell(sheet)), lambda: '=Sum_%d+1' % n,
+                         lambda: '=SUM(Sum_%d,%s)' % (n, area(sheet)), lambda: '=SUM(INDEX(%s,1):%s)' % (area(sheet), cell(sheet)), lambda: '=SUM(OFFSET(%s,1,0))' % cell(sheet),
+                         lambda: '=IF(%s="","-",%s)' % (cell(sheet), cell(sheet)), lambda: '=ROWS(%s)' % area(sheet)])()
+    # kept off the table's own columns, except under and above it
+    p['cells'] = {}
+    right = left + wide + 1
+    for _ in range(r.randint(2, 9)):
+        p['cells'][letter(r.randint(right, right + 3)) + str(r.randint(1, top + rows + 5))] = formula(r.choice(['', '', own]))
+    if r.random() < .5:                                   # the same formula beside each record
+        move, by = r.choice([-1, 0, 0, 0, 1, 2]), r.choice(['=%s%d*2', '=$%s%d*2', '=SUM(%s$%d:%s%d)'])
+        for k in range(rows):
+            at = max(1, top + 1 + k + move)
+            p['cells'][letter(right + 4) + str(top + 1 + k)] = by % ((letter(left), at) if by.count('%') == 2 else (letter(left), top + 1, letter(left), max(at, top + 1)))
+    if r.random() < .4:
+        p['cells'][letter(left) + str(top + rows + 3)] = '=SUM(%s%d:%s%d)' % (letter(left), top + 1, letter(left), top + rows)
+    p['far'] = {letter(1 + n) + str(k + 1): formula(own) for k in range(r.randint(0, 6))}
+    p['named'] = own + '$%s$%d:$%s$%d' % (letter(left), r.randint(1, top + rows), letter(left), top + rows + r.randint(0, 3))
+    return p
+
+
+def book(number):
+    b = openpyxl.Workbook()
+    b.remove(b.active)
+    plans = [make(number * SHEETS + n) for n in range(SHEETS)]
+    far = {}
+    for n, p in enumerate(plans):
+        s, top, left = b.create_sheet(p['name']), p['top'], p['left']
+        for c, word in enumerate(['No', 'Name', 'Town', 'More'][:p['wide']]):
+            s.cell(top, left + c, word)
+        for k, town in enumerate(p['towns']):
+            at, no = top + 1 + k, letter(left)
+            s.cell(at, left, k + 1), s.cell(at, left + 1, 'name%d' % (k + 1)), s.cell(at, left + 2, town)
+            if p['inside']:
+                s.cell(at, left + 3, {'cell': f'={no}{at}*2', 'named': f"={p['table']}[[#This Row],[No]]*2", 'above': f'=SUM({no}${top + 1}:{no}{at})', 'fixed': f'=${no}${top + 1}+{no}{at}'}[p['inside']])
+            s.row_dimensions[at].hidden = town != 'y'
+        end = f"{letter(left + p['wide'] - 1)}{top + p['rows']}"
+        table = Table(displayName=p['table'], ref=f'{letter(left)}{top}:{end}')
+        table.autoFilter = AutoFilter(ref=table.ref, filterColumn=[FilterColumn(colId=2, filters=Filters(filter=['y']))])
+        s.add_table(table)
+        for at, what in p['cells'].items():
+            s[at] = what
+        right, last = left + p['wide'] + 1, top + p['rows']
+        no = f'{letter(left)}{top + 1}:{letter(left)}{last}'
+        if 'rule' in p['extra']:
+            s.conditional_formatting.add(f'{letter(left)}{top + 1}:{end}', FormulaRule(formula=[f'${letter(left)}{top + 1}>3'], fill=PatternFill('solid', bgColor='FFCC00')))
+        if 'list' in p['extra']:
+            v = DataValidation(type='list', formula1='$%s$%d:$%s$%d' % (letter(left + 1), top + 1, letter(left + 1), last))
+            v.add(f'{letter(left + 2)}{top + 1}:{letter(left + 2)}{last}')
+            s.add_data_validation(v)
+        if 'merge' in p['extra']:
+            s.merge_cells(f'{letter(left)}{last + 6}:{letter(left + 1)}{last + 7}')
+        if 'chart' in p['extra']:
+            chart = BarChart()
+            chart.add_data(Reference(s, min_col=left, min_row=top + 1, max_row=last))
+            s.add_chart(chart, 'R2')
+        if 'array' in p['extra']:
+            s[f'{letter(right + 5)}{top}'] = ArrayFormula(f'{letter(right + 5)}{top}:{letter(right + 5)}{top + 2}', f'={letter(left)}{top + 1}:{letter(left)}{top + 3}*2')
+        b.defined_names['Sum_%d' % n] = DefinedName('Sum_%d' % n, attr_text=p['named'])
+        far.update(p['far'])
+    s = b.create_sheet('Far')
+    for at, what in far.items():
+        s[at] = what
+    out = io.BytesIO()
+    b.save(out)
+    t.FILE.update(data=out.getvalue(), version=t.FILE['version'] + 1)
+    return plans
+
+
+def in_file(data):
+    """What the saved file holds: the parts that show references, without what differs from save to save."""
+    b, said = openpyxl.load_workbook(io.BytesIO(data)), {}
+    for s in b.worksheets:
+        for row in s.iter_rows():
+            for c in row:
+                if c.value is not None:
+                    v = c.value
+                    said[f'{s.title}!{c.coordinate}'] = f'{{{v.text}}} {v.ref}' if isinstance(v, ArrayFormula) else str(v)
+        said[s.title + ' tables'] = str(sorted((x.displayName, x.ref) for x in s.tables.values()))
+        said[s.title + ' merged'] = str(sorted(str(x) for x in s.merged_cells.ranges))
+        said[s.title + ' rules'] = str(sorted((str(x.sqref), [y.formula for y in x.rules]) for x in s.conditional_formatting))
+        said[s.title + ' lists'] = str(sorted((str(x.sqref), x.formula1) for x in s.data_validations.dataValidation))
+        said[s.title + ' hidden'] = str(sorted(k for k, x in s.row_dimensions.items() if x.hidden))
+    said['names'] = str(sorted((k, x.attr_text) for k, x in b.defined_names.items()))
+    z = zipfile.ZipFile(io.BytesIO(data))
+    said['charts'] = str([re.findall(r'<c:f>([^<]*)', z.read(x).decode()) for x in sorted(z.namelist()) if re.search(r'charts/chart\d+\.xml$', x)])
+    return said
+
+
+def run(out, first, books):
+    with open(out, 'w', encoding='utf-8') as f:
+        def note(**what):
+            f.write(json.dumps(what, sort_keys=True) + '\n')
+            f.flush()
+        for number in range(first, first + books):
+            plans, sent = book(number), []
+            a = t.Person('A')
+            hears = a.p
+            hears.on('pageerror', lambda e: sent.append('page error ' + str(e)[:200]))
+            for n, p in enumerate(plans):
+                key = number * SHEETS + n
+                began = time.time()
+                a.f.evaluate('(n)=>{Asc.editor.asc_showWorksheet(n)}', n)
+                hears.wait_for_timeout(150)
+                area = f"{letter(p['left'])}{p['chosen'][0]}:{letter(p['left'])}{p['chosen'][1]}"
+                a.f.evaluate("(x)=>{Asc.editor.getJsApi().GetActiveSheet().GetRange(x).Select()}", area)
+                do = {'row': "()=>{Asc.editor.asc_deleteCellsInTable('%s',Asc.c_oAscDeleteOptions.DeleteRows)}" % p['table'], 'entire': t.ENTIRE, 'up': t.UP}[p['command']]
+                steps = [('before', None), ('step', do), ('Undo', '()=>{Asc.editor.asc_Undo()}'), ('Redo', '()=>{Asc.editor.asc_Redo()}')] + [('Undo again', '()=>{Asc.editor.asc_Undo()}')] * p['again']
+                for what, code in steps:
+                    if code:
+                        try:
+                            a.f.evaluate(code)
+                        except Exception as e:
+                            note(key=key, what=what + ' error', seen=str(e)[:300])
+                        hears.wait_for_timeout(150)
+                    note(key=key, what=what, command=p['command'], inside=p['inside'], extra=p['extra'], seen=a.f.evaluate(SEEN, [[p['name'], 'Far'], ROWS, COLUMNS]))
+                if sent:
+                    note(key=key, what='errors', seen=sent[:])
+                    sent.clear()
+            version = t.FILE['version']
+            hears.wait_for_timeout(3000)
+            a.close()
+            for c in t.browser.contexts:
+                c.close()
+            for _ in range(90):
+                if t.FILE['version'] != version:
+                    break
+                time.sleep(1)
+            note(key='book %d' % number, what='file', seen=in_file(t.FILE['data']) if t.FILE['version'] != version else 'not saved')
+            print('book %d: done, the last round took %.1f s' % (number, time.time() - began), flush=True)
+
+
+def compare(one, other):
+    def read(folder):
+        said = {}
+        for path in sorted(Path(folder).rglob('*.jsonl')):
+            for line in path.read_text(encoding='utf-8').splitlines():
+                x = json.loads(line)
+                said[str(x['key']), x['what']] = x
+        return said
+    a, b = read(one), read(other)
+    wrong, rounds, moved, kinds, shown = set(), set(), 0, Counter(), 0
+    for key in sorted(a.keys() | b.keys(), key=lambda k: (len(k[0]), k)):
+        x, y = a.get(key), b.get(key)
+        rounds.add(key[0])
+        if key[1] == 'step' and x and a.get((key[0], 'before'), {}).get('seen') != x['seen']:
+            moved += 1
+        if x and y and x['seen'] == y['seen']:
+            continue
+        wrong.add(key[0])
+        info = x or y
+        kinds[key[1], info.get('command'), info.get('inside')] += 1
+        shown += 1
+        if shown > 60:
+            continue
+        print('DIFFERENT', key, {k: v for k, v in info.items() if k in ('command', 'inside', 'extra')})
+        if x and y and isinstance(x['seen'], dict) and isinstance(y['seen'], dict):
+            for k in [k for k in sorted(x['seen'].keys() | y['seen'].keys()) if x['seen'].get(k) != y['seen'].get(k)][:8]:
+                print('   %s: today %s | new %s' % (k, x['seen'].get(k), y['seen'].get(k)))
+        else:
+            print('   today %s | new %s' % (str(x and x['seen'])[:300], str(y and y['seen'])[:300]))
+    errors = [x for x in b.values() if 'error' in x['what']]
+    print('RESULT %d rounds and files, %d steps that changed something, %d not alike, %d errors on the new build' % (len(rounds), moved, len(wrong), len(errors)))
+    for kind, n in kinds.most_common(20):
+        print('   ', n, kind)
+    return 1 if wrong or not moved else 0
+
+
+if __name__ == '__main__':
+    if sys.argv[1] == 'compare':
+        sys.exit(compare(*sys.argv[2:4]))
+    from playwright.sync_api import sync_playwright
+    threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), t.Host).serve_forever, daemon=True).start()
+    with sync_playwright() as play:
+        t.browser = play.chromium.launch()
+        run(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]))
