@@ -473,6 +473,32 @@ def blocks(do, marks, typed, right, first):
     return steps
 
 
+def busy(cells):
+    """No filter. B is typing in F13 and has not pressed Enter; A deletes entire rows, row 13 among them: refused, and possible once B is done."""
+    def steps(ask):
+        a, b = two(None, None, 'blocks')
+        CLOSED.extend((a, b))
+
+        def marks(held): return ' '.join(v for k, v in held if v in list('EFGH') or re.fullmatch(r'r1\d', str(v)))
+        b.p.bring_to_front()
+        b.go('F13')
+        b.p.keyboard.type('word')
+        b.p.wait_for_timeout(3000)
+        a.at(cells, ENTIRE)
+        ask('B is typing in F13, A deletes: nothing goes, for A', marks(a.f.evaluate(HELD)), 'E F G H r11 r12 r13 r14')
+        b.p.bring_to_front()
+        b.p.keyboard.press('Enter')
+        b.p.wait_for_timeout(6000)
+        ask('B is done, the word: A and B', stands('word', a, b), ['13', '13'])
+        a.at(cells, ENTIRE)
+        left = 'E F G H r12 r14' if ',' in cells else 'E F G H r11 r12 r14'
+        ask('A deletes again: A and B', [marks(x.f.evaluate(HELD)) for x in (a, b)], [left, left])
+        saved()
+        s = openpyxl.load_workbook(io.BytesIO(FILE['data'])).worksheets[0]
+        ask('in the file', marks([(c.coordinate, c.value) for row in s.iter_rows() for c in row]), left)
+    return steps
+
+
 COLUMNS = '()=>{Asc.editor.asc_deleteCells(Asc.c_oAscDeleteOptions.DeleteColumns)}'
 
 
@@ -801,7 +827,9 @@ PARTS = {
                'rows deleted by a macro, step first': blocks(lambda a: a.js(MACRO % "s.GetRange('A11:XFD12').Delete('up')"), 'E F G H r13 r14', 'F16', 'F14', 'A'),
                'rows put in by a macro, word first': blocks(lambda a: a.js(MACRO % "s.GetRange('A11:XFD12').Insert('down')"), '', 'F16', 'F18', 'B'),
                'one block of rows put in, word first': blocks(on('E11:E12', ROW), '', 'F16', 'F18', 'B'),
-               'a table row deleted, a word under it on its way': blocks(on('A4', DELETE), '', 'B12', '', 'B')},
+               'a table row deleted, a word under it on its way': blocks(on('A4', DELETE), '', 'B12', '', 'B'),
+               'all rows of a table deleted, word first': blocks(on('A2:A9', ENTIRE), 'E F G H r11 r12 r13 r14', 'F16', 'F9', 'B'),
+               'a colleague typing in the lower of two blocks': busy('E11,E13'), 'a colleague typing in the only block': busy('E13')},
     'near': {'Delete key': near('B4:B6 chosen, Delete key', keys(('B4:B6', 'Delete'))),
              'cut': near('A4:C6 cut, pasted at E12', keys(('A4:C6', 'Control+x'), ('E12', 'Control+v'))),
              'paste over': near('B2:B4 copied (two rows show), pasted over from B6', keys(('B2:B4', 'Control+c'), ('B6', 'Control+v'))),
