@@ -238,7 +238,7 @@
       "watch": [
         "onlyoffice/documentserver"
       ],
-      "note": "Changed by us (P61): the patches of its spreadsheet source, ONLYOFFICE/sdkjs, tag v10.0.0.169, in integrations/onlyoffice/source; and about 30 lines copied from its cell/api.js in integrations/onlyoffice/model_trial/classes.js, for the checks only, not shipped. Both stay under its AGPL-3.0, with its notice and the date of our change."
+      "note": "Changed by us (P61): the patches of its spreadsheet source, ONLYOFFICE/sdkjs, tag v10.0.0.169, in integrations/onlyoffice/source; ten files of the editors' start page, ONLYOFFICE/web-apps as in the image we pin, in integrations/onlyoffice/editor/start (names of parts added, register OFFICE-37); and about 30 lines copied from its cell/api.js in integrations/onlyoffice/model_trial/classes.js, for the checks only, not shipped. All stay under its AGPL-3.0, with its notice and the date of our change."
     },
     {
       "name": "Closure Compiler",
