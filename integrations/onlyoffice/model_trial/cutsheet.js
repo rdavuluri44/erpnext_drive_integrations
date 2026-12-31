@@ -95,6 +95,15 @@ for (const [box, first, last] of [['B2:B3', 2, 3], ['B4:B5', 4, 5], ['B3:B4', 3,
 	const home = p => ['B10', 'B11', 'B12', 'B13'].map(c => { const x = p.S.sheets[0].getRange2(c); return x.getFormula().replace(/^=/, '') + ' = ' + x.getValue(); }).join(', ');
 	for (const p of [A, B]) judge('formulas cut along, undone', home(p), 'B9*2 = 6, Sheet1!B9*2 = 6, SUM(Sheet1!B9:B10) = 9, SUM(B9:B10)+A9 = 109');
 }
+// only formulas are cut, and what they look at stays: after the undo they look at their own sheet again, not at the one they come back from
+{
+	const [A, B] = [page(), page()], at = (p, sheet, cells) => cells.map(c => { const x = p.S.sheets[sheet].getRange2(c); return x.getFormula().replace(/^=/, '') + ' = ' + x.getValue(); }).join(', ');
+	for (const p of [A, B]) { const [s] = p.S.sheets; s.getRange2('B7').setValue('=B2'); s.getRange2('B8').setValue('=SUM(B2:B5)'); s.getRange2('B9').setValue('=Sheet1!B2'); }
+	A.get(cut(B, 'B7:B9', 20));
+	for (const p of [A, B]) judge('only formulas cut', at(p, 1, ['B20', 'B21', 'B22']), 'Sheet1!B2 = 5, SUM(Sheet1!B2:B5) = 36, Sheet1!B2 = 5');
+	A.get(B.undo());
+	for (const p of [A, B]) judge('only formulas cut, undone', at(p, 0, ['B7', 'B8', 'B9']), 'B2 = 5, SUM(B2:B5) = 36, Sheet1!B2 = 5');
+}
 // cut there and back again, and from the second sheet to the third
 {
 	const [A, B] = [page(), page()], before = seen(B);
