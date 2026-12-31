@@ -4041,12 +4041,15 @@ on the pinned image 26 November 2026).
   does take it). A rule that was never evaluated (no colour, a sheet nobody has open) was not told at all, and nor was the value of a scale, a bar or a set of icons in the file.
 - **How:** `integrations/onlyoffice/source/45-rules-follow.patch`. The formulas of a rule listen from the moment the rule is on a sheet until it is taken off, and what they become is kept as their
   text: formula rules, "between", scales, bars and icons with a formula. Top, bottom and average rules hold none.
-- **The cell it looks at is deleted:** `#REF!`, as in a validation; undo brings the formula back. A relative formula (`$C15` for rows 15 to 18) that loses its first row is written for the row that is first then.
+- **The cell it looks at is deleted:** `#REF!`, as in a validation; undo brings the formula back.
+- **A relative formula** (`A2=A3` for A2 to A100) keeps one text for the whole rule. When cells move under a part of it only, the text is written for the way of looking that most cells have afterwards.
+  **Known limit:** Excel cuts the rule in two there; ours is wrong for the few cells at the edge: with a row put in at 3, A2 and A3; two rows at 50, A49 to A51. Compared with what Excel LTSC 2021 saves, nine cases.
+- **A rule with several places** loses the one whose cells are deleted; ONLYOFFICE left it, over the cells that came there.
 - **Also put right on the way:** a copied sheet shared its rules with the first one, so a row put in on one moved the rules of both. Each has its own now.
 - **The change record keeps its bytes;** each person's editor shifts the formula by itself. An own undo with two people sends a lost formula back in ONLYOFFICE's own record for "the formula of a rule is changed".
 - **Undo (OFFICE-24):** a deleted rule, or a rule's old formula, is no longer brought back when cells have moved since: it would point to the wrong cell. The undo is refused.
 - **Limits:** a file already saved with the wrong cell cannot be mended by us: it does not say which cell was meant. A rule made by one person at the very moment another one moves cells is not covered, as with a validation.
-  When some cells of a rule with a relative formula are cut and pasted elsewhere, and its first cell is among them, the formula stays as it was (not changed here).
+  When a part of a rule's cells is pasted over, ONLYOFFICE makes the rule smaller and leaves a relative formula as it was (not changed here).
 - **Tests:** `undo_trial.py rule` in the real editor: each case asks everybody's window, the saved file and that file opened again; wrong on the untouched image.
 - **Upgrade:** **re-apply**; first run `undo_trial.py rule` on the untouched new version. **Upstream:** a text is ready, not posted yet. **To retire:** yes, when a release passes that part by itself.
 

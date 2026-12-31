@@ -1,5 +1,5 @@
 diff --git a/cell/model/ConditionalFormatting.js b/cell/model/ConditionalFormatting.js
-index 31ffb4e..5629077 100644
+index 31ffb4e..f8f6ebb 100644
 --- a/cell/model/ConditionalFormatting.js
 +++ b/cell/model/ConditionalFormatting.js
 @@ -31,6 +31,8 @@
@@ -24,16 +24,19 @@ index 31ffb4e..5629077 100644
  		}
  	};
  	CConditionalFormattingFormulaParent.prototype.clone = function () {
-@@ -118,6 +126,8 @@
+@@ -118,6 +126,11 @@
  
  		this.isLock = null;
  
-+		this.rewritten = null; // see shiftRelativeFormula
++		// see shiftRelativeFormula and onChangeFormula
++		this.rewritten = null;
++		this.isFirstGone = false;
++		this.record = null;
 +
  		return this;
  	}
  
-@@ -510,10 +520,14 @@
+@@ -510,10 +523,14 @@
  		if (!compareElements(this.aRuleElements, val.aRuleElements)) {
  			if (addToHistory) {
  				History.Add(AscCommonExcel.g_oUndoRedoCF, AscCH.historyitem_CFRule_SetRuleElements,
@@ -49,7 +52,7 @@ index 31ffb4e..5629077 100644
  		}
  
  		if ((this.dxf && val.dxf && !this.dxf.isEqual(val.dxf)) || (this.dxf && !val.dxf) || (!this.dxf && val.dxf)) {
-@@ -544,7 +558,7 @@
+@@ -544,7 +561,7 @@
  			History.Add(AscCommonExcel.g_oUndoRedoCF, AscCH.historyitem_CFRule_SetRanges,
  				ws.getId(), this.getUnionRange(location), new AscCommonExcel.UndoRedoData_CF(this.id, getUndoRedoRange(this.ranges), getUndoRedoRange(location)));
  		}
@@ -58,7 +61,41 @@ index 31ffb4e..5629077 100644
  		if (ws) {
  			ws.cleanConditionalFormattingRangeIterator();
  		}
-@@ -646,7 +660,7 @@
+@@ -561,7 +578,8 @@
+ 		return propOld;
+ 	};
+ 
+-	CConditionalFormattingRule.prototype.setOffset = function (offset, range, ws, addToHistory) {
++	// Changed by Unformat, 2026-12-31: counted apart: the formula has to know which cell is the first one afterwards
++	CConditionalFormattingRule.prototype.getShiftedRanges = function (offset, range, ws) {
+ 		var newRanges = [];
+ 		var isChange = false;
+ 
+@@ -617,6 +635,10 @@
+ 					} else {
+ 						isChange = true;
+ 					}
++				} else if (offset.row < 0 || offset.col < 0) {
++					// Changed by Unformat, 2026-12-31: its cells are deleted. It stayed, and coloured the cells that came there
++					isChange = true;
++					continue;
+ 				}
+ 				newRanges.push(newRange);
+ 			} else {
+@@ -633,7 +655,11 @@
+ 				}
+ 			}
+ 		}
+-		if (isChange) {
++		return isChange && newRanges.length > 0 ? newRanges : null;
++	};
++	CConditionalFormattingRule.prototype.setOffset = function (offset, range, ws, addToHistory) {
++		let newRanges = this.getShiftedRanges(offset, range, ws);
++		if (newRanges) {
+ 			this.setLocation(newRanges, ws, addToHistory);
+ 			if (ws) {
+ 				ws.setDirtyConditionalFormatting(new AscCommonExcel.MultiplyRange(newRanges))
+@@ -646,7 +672,7 @@
  			for (let i = 0; i < this.aRuleElements.length; i++) {
  				let _formula = this.aRuleElements[i] && this.aRuleElements[i]._f && this.aRuleElements[i].getFormula && this.aRuleElements[i].getFormula(ws);
  				if (_formula && _formula.Formula && this.aRuleElements[i] && this.aRuleElements[i].Text && this.aRuleElements[i].Text !== _formula.Formula) {
@@ -67,7 +104,7 @@ index 31ffb4e..5629077 100644
  				}
  			}
  		}
-@@ -670,6 +684,7 @@
+@@ -670,6 +696,7 @@
  					var cfvo = elem.aCFVOs[j];
  					if (cfvo && cfvo.formula) {
  						cfvo.formula.setOffset(offset, ws);
@@ -75,7 +112,7 @@ index 31ffb4e..5629077 100644
  					}
  				}
  			}
-@@ -975,6 +990,157 @@
+@@ -975,6 +1002,266 @@
  			}
  		}
  	};
@@ -153,87 +190,196 @@ index 31ffb4e..5629077 100644
 +		});
 +	};
 +	CConditionalFormattingRule.prototype.onChangeFormula = function (parsed, text, ws) {
++		// a relative one can keep its text and still stand for other cells: undo has to know
 +		let t = this, isRewritten = this.rewritten === parsed;
 +		this.rewritten = null;
 +		this.forEachFormula(function (formula, value) {
-+			// a relative one can keep its text and still stand for other cells: undo has to know
 +			if (formula._f !== parsed || (formula.Text === text && !isRewritten)) {
 +				return;
 +			}
-+			let from = t.cloneRuleElements();
++			// for undo here only, never sent: the others shift by themselves. Once for a step, however many blocks of rows it has: undo takes
++			// back the first change last
++			let point = History.CanAddChanges() ? History.Points[History.Index] : null;
++			if (point && (!t.record || t.record.point !== point)) {
++				let data = new AscCommonExcel.UndoRedoData_CF(t.id, t.cloneRuleElements(), null);
++				data.rule = t;
++				t.record = {point: point, data: data};
++				History.Add(AscCommonExcel.g_oUndoRedoCF, AscCH.historyitem_CFRule_ChangeFormulaUndo, ws.getId(), null, data, true);
++			}
++			if (point && isRewritten && t.isFirstGone) {
++				t.record.data.isFirstGone = true;
++			}
 +			formula.Text = text;
 +			if (value) {
 +				value.Val = text;
 +			}
-+			// for undo here only, never sent: the others shift by themselves
-+			History.Add(AscCommonExcel.g_oUndoRedoCF, AscCH.historyitem_CFRule_ChangeFormulaUndo, ws.getId(), null,
-+				new AscCommonExcel.UndoRedoData_CF(t.id, from, t.cloneRuleElements()), true);
 +		});
 +	};
 +	/**
-+	 * A relative reference of a rule is written for its first cell and goes along for the others. When only some of the cells it stands for
-+	 * move or go away, it stays; when the first cell goes away, it is written for the one that is first then
++	 * The step is over: what the formulas are after it
++	 */
++	CConditionalFormattingRule.prototype.closeRecord = function (data) {
++		data.to = this.cloneRuleElements();
++		data.rule = null;
++		this.record = null;
++	};
++	/**
++	 * A relative reference of a rule is written for its first cell and goes along for the others. Cells can move under some of them only, and
++	 * then they no longer look equally far. A rule has one formula: it is written for the way of looking that most cells have afterwards
 +	 * @returns {boolean} true: done here
 +	 */
 +	CConditionalFormattingRule.prototype.shiftRelativeFormula = function (parsed, data, ws) {
-+		let types = AscCommon.c_oNotifyType, type = data.type, bbox = this.getBBox(), ranges = this.ranges, area = data.bbox;
-+		if ((types.Shift !== type && types.Move !== type && types.Delete !== type) || !bbox || !area || !parsed.hasRelativeRefs()) {
++		let types = AscCommon.c_oNotifyType, type = data.type, bbox = this.getBBox(), area = data.bbox, offset = data.offset;
++		let isShift = types.Shift === type, isMove = types.Move === type;
++		if ((!isShift && !isMove && types.Delete !== type) || data.isTableCreated || !bbox || !area || !parsed.hasRelativeRefs()) {
 +			return false;
 +		}
-+		let isRemoved = types.Shift === type && (data.offset.row < 0 || data.offset.col < 0);
-+		if (isRemoved && data.sheetId === ws.getId()) {
-+			let isRow = data.offset.row < 0;
-+			let isFirst = isRow ? (area.c1 <= bbox.c1 && bbox.c2 <= area.c2 && area.r1 <= bbox.r1 && bbox.r1 <= area.r2) :
-+				(area.r1 <= bbox.r1 && bbox.r2 <= area.r2 && area.c1 <= bbox.c1 && bbox.c1 <= area.c2);
-+			let left = !isFirst ? [] : ranges.filter(function (range) {
-+				return isRow ? range.r2 > area.r2 : range.c2 > area.c2;
-+			}).map(function (range) {
-+				range = range.clone();
-+				if (isRow) {
-+					range.r1 = Math.max(range.r1, area.r2 + 1);
-+				} else {
-+					range.c1 = Math.max(range.c1, area.c2 + 1);
-+				}
-+				return range;
-+			});
-+			if (left.length > 0) {
-+				let first = left.reduce(function (res, range) {
-+					return Math.min(res, isRow ? range.r1 : range.c1);
-+				}, isRow ? AscCommon.gc_nMaxRow0 : AscCommon.gc_nMaxCol0);
-+				parsed.changeOffset(isRow ? new AscCommon.CellBase(first - bbox.r1, 0) : new AscCommon.CellBase(0, first - bbox.c1), null, true);
-+				ranges = left;
-+				if (isRow) {
-+					bbox.r1 = first;
-+				} else {
-+					bbox.c1 = first;
-+				}
++		let isOwn = data.sheetId === ws.getId(), isOtherSheet = isMove && !!data.sheetIdTo && data.sheetIdTo !== data.sheetId;
++		// where an area is afterwards; null: gone
++		let follow = function (range) {
++			let res = range.clone();
++			if (isShift) {
++				return !area.isIntersectForShift(range, offset) || res.forShift(area, offset) ? res : null;
 +			}
-+		}
-+		this.rewritten = isRemoved || types.Shift !== type ? parsed : null;
-+		let types2 = AscCommonExcel.cElementType, kept = [];
-+		if (types.Shift !== type || isRemoved) {
-+			parsed.outStack.forEach(function (elem, index) {
-+				let isRef = types2.cell === elem.type || types2.cellsRange === elem.type || types2.cell3D === elem.type || types2.cellsRange3D === elem.type;
-+				let place = isRef && elem.getBBox0();
-+				if (place && !place.isAbsAll() && !parsed.extendBBoxCF({bbox: bbox, ranges: ranges}, place).every(function (range) {
-+					return area.containsRange(range);
-+				})) {
-+					kept.push({index: index, elem: elem.clone()});
++			if (area.containsRange(range)) {
++				if (!isMove) {
++					return null;
 +				}
-+			});
-+		}
-+		parsed.processNotify(data);
-+		kept.forEach(function (item) {
-+			if (types.Shift !== type || types2.error === parsed.outStack[item.index].type) {
-+				parsed.outStack[item.index] = item.elem;
++				res.setOffset(offset);
++			}
++			return res;
++		};
++		let followPlace = function (place) {
++			return isOwn && !isOtherSheet ? follow(place) : place;
++		};
++		let elemTypes = AscCommonExcel.cElementType, refs = [];
++		parsed.outStack.forEach(function (elem) {
++			let isPlain = elemTypes.cell === elem.type || elemTypes.cellsRange === elem.type || elemTypes.cell3D === elem.type;
++			let isRange3D = elemTypes.cellsRange3D === elem.type && elem.isSingleSheet();
++			let range = (isPlain || isRange3D) && elem.isValid() && elem.getBBox0();
++			if (range) {
++				refs.push({range: range, isHere: data.sheetId === (isPlain ? elem.getWsId() : elem.wsFrom.getId())});
 +			}
 +		});
++		let rows = [area.r1, area.r2 + 1], cols = [area.c1, area.c2 + 1];
++		refs.forEach(function (ref) {
++			let range = ref.range;
++			[range.isAbsRow(range.refType1) ? null : range.r1, range.isAbsRow(range.refType2) ? null : range.r2].forEach(function (row) {
++				if (null !== row) {
++					rows.push(area.r1 - row + bbox.r1, area.r2 + 1 - row + bbox.r1);
++				}
++			});
++			[range.isAbsCol(range.refType1) ? null : range.c1, range.isAbsCol(range.refType2) ? null : range.c2].forEach(function (col) {
++				if (null !== col) {
++					cols.push(area.c1 - col + bbox.c1, area.c2 + 1 - col + bbox.c1);
++				}
++			});
++		});
++		let cut = function (places, from, to) {
++			let starts = places.filter(function (place) {
++				return from < place && place <= to;
++			}).concat(from).sort(function (a, b) {
++				return a - b;
++			}).filter(function (place, index, all) {
++				return !index || all[index - 1] !== place;
++			});
++			return starts.map(function (start, index) {
++				return {from: start, to: index + 1 < starts.length ? starts[index + 1] - 1 : to};
++			});
++		};
++		// what the cell looks at afterwards, seen from where it is then
++		let getWay = function (place, placeTo) {
++			return refs.map(function (ref) {
++				let range = ref.range.clone();
++				range.setOffsetWithAbs(new AscCommon.CellBase(place.r1 - bbox.r1, place.c1 - bbox.c1), false, true);
++				range = ref.isHere ? follow(range) : range;
++				return !range ? "#" : [range.r1 - (range.isAbsRow(range.refType1) ? 0 : placeTo.r1), range.c1 - (range.isAbsCol(range.refType1) ? 0 : placeTo.c1),
++					range.r2 - (range.isAbsRow(range.refType2) ? 0 : placeTo.r1), range.c2 - (range.isAbsCol(range.refType2) ? 0 : placeTo.c1)].join();
++			}).join("|");
++		};
++		let ways = new Map(), best = null;
++		this.ranges.forEach(function (range) {
++			let bands = cut(cols, range.c1, range.c2);
++			cut(rows, range.r1, range.r2).forEach(function (rowBand) {
++				bands.forEach(function (colBand) {
++					let place = new Asc.Range(colBand.from, rowBand.from, colBand.from, rowBand.from), placeTo = followPlace(place);
++					if (!placeTo) {
++						return;
++					}
++					let way = getWay(place, placeTo), count = (rowBand.to - rowBand.from + 1) * (colBand.to - colBand.from + 1);
++					if (count > 1) {
++						let last = new Asc.Range(colBand.to, rowBand.to, colBand.to, rowBand.to), lastTo = followPlace(last);
++						if (!lastTo || getWay(last, lastTo) !== way) {
++							count = 1;
++						}
++					}
++					let found = ways.get(way);
++					if (!found) {
++						found = {count: 0, place: place, placeTo: placeTo};
++						ways.set(way, found);
++					}
++					found.count += count;
++					if (!best || found.count > best.count) {
++						best = found;
++					}
++				});
++			});
++		});
++		if (!best) {
++			return false;
++		}
++		let ranges = this.ranges;
++		if (isOwn && isShift) {
++			ranges = this.getShiftedRanges(offset, area, ws) || ranges;
++		} else if (isOwn && isMove && !isOtherSheet) {
++			ranges = ranges.reduce(function (res, range) {
++				let part = range.intersection(area);
++				if (!part) {
++					return res.concat(range);
++				}
++				part.setOffset(offset);
++				return res.concat(area.difference(range), part);
++			}, []);
++		}
++		let row = ranges[0].r1, col = ranges[0].c1;
++		ranges.forEach(function (range) {
++			row = Math.min(row, range.r1);
++			col = Math.min(col, range.c1);
++		});
++		let firstTo = followPlace(new Asc.Range(bbox.c1, bbox.r1, bbox.c1, bbox.r1));
++		let countErrors = function () {
++			return parsed.outStack.filter(function (elem) {
++				return elemTypes.error === elem.type;
++			}).length;
++		};
++		let write = function (rowOffset, colOffset) {
++			let count = countErrors();
++			if (rowOffset || colOffset) {
++				parsed.changeOffset(new AscCommon.CellBase(rowOffset, colOffset), null, true);
++			}
++			return count === countErrors();
++		};
++		let before = parsed.outStack.map(function (elem) {
++			return elem.clone ? elem.clone() : elem;
++		});
++		let isWritten = write(best.place.r1 - bbox.r1, best.place.c1 - bbox.c1);
++		if (isWritten) {
++			parsed.processNotify(data);
++			isWritten = write(row - best.placeTo.r1, col - best.placeTo.c1);
++		}
++		if (!isWritten) {
++			// over the edge of the sheet
++			parsed.outStack = before;
++			parsed.processNotify(data);
++		}
++		this.rewritten = parsed;
++		this.isFirstGone = !firstTo || firstTo.r1 !== row || firstTo.c1 !== col;
 +		return true;
 +	};
  	CConditionalFormattingRule.prototype.getBBox = function () {
  		var bbox = null;
  		if (this.ranges && this.ranges.length > 0) {
-@@ -2214,8 +2380,9 @@
+@@ -2214,8 +2501,9 @@
  			}
  		} else {
  			if (opt_parent && !this._f.parent) {
@@ -266,10 +412,20 @@ index 6c55304..0517963 100644
  	window['AscCH'].historyitem_Protected_SetSqref = 1;
  	window['AscCH'].historyitem_Protected_SetName = 2;
 diff --git a/cell/model/UndoRedo.js b/cell/model/UndoRedo.js
-index 90cda16..6e2ffaf 100644
+index 90cda16..7eacc11 100644
 --- a/cell/model/UndoRedo.js
 +++ b/cell/model/UndoRedo.js
-@@ -6085,14 +6085,27 @@ function (window, undefined) {
+@@ -2759,6 +2759,9 @@ function (window, undefined) {
+ 		this.id = id;
+ 		this.from = from;
+ 		this.to = to;
++		// Changed by Unformat, 2026-12-31: not sent, see CConditionalFormattingRule.onChangeFormula
++		this.rule = null;
++		this.isFirstGone = false;
+ 	}
+ 	UndoRedoData_CF.prototype.CreateReverseChangeSpreadsheet = function () {
+ 		return new UndoRedoData_CF(this.id, this.to, this.from);
+@@ -6085,14 +6088,27 @@ function (window, undefined) {
  						return ascRanges;
  					};
  
@@ -300,7 +456,7 @@ index 90cda16..6e2ffaf 100644
  				}
  			}
 diff --git a/cell/model/UndoTrace.js b/cell/model/UndoTrace.js
-index 4ebedcc..ff6c21e 100644
+index 4ebedcc..224c603 100644
 --- a/cell/model/UndoTrace.js
 +++ b/cell/model/UndoTrace.js
 @@ -1259,6 +1259,13 @@
@@ -333,7 +489,7 @@ index 4ebedcc..ff6c21e 100644
  				res.push(new AscCommonExcel.UndoRedoItemSerializable(item.Class, CH.historyitem_Worksheet_CFRuleAdd, s, null, new AscCommonExcel.UndoRedoData_CF(data.id, null, rule), false));
  				continue;
  			}
-@@ -1587,6 +1603,20 @@
+@@ -1587,6 +1603,21 @@
  		}
  		// one formula can be rewritten several times in a step: what it was at first, and at last
  		let chains = [], places = {}, t = this;
@@ -345,16 +501,17 @@ index 4ebedcc..ff6c21e 100644
 +				return true;
 +			let key = item.SheetId + '|' + data.id;
 +			if (!ruleIds[key]) {
-+				ruleIds[key] = {id: data.id, s: item.SheetId, before: data.from, after: data.to};
++				ruleIds[key] = {id: data.id, s: item.SheetId, before: data.from, after: data.to, isFirstGone: false};
 +				rules.push(ruleIds[key]);
 +			}
 +			ruleIds[key].after = data.to;
++			ruleIds[key].isFirstGone = ruleIds[key].isFirstGone || data.isFirstGone;
 +			return false;
 +		});
  		formulas.forEach(function (elem) {
  			let item = elem.item, data = item.Data, seq = start + elem.before - 1, place = null, key;
  			if (isCell(item)) {
-@@ -1616,6 +1646,17 @@
+@@ -1616,6 +1647,17 @@
  			return new AscCommonExcel.UndoRedoItemSerializable(AscCommonExcel.g_oUndoRedoCell, CH.historyitem_Cell_ChangeValue, chain.item.SheetId || (step[0] && step[0].change.nSheetId),
  				null, new AscCommonExcel.UndoRedoData_CellSimpleData(0, 0, null, value), false);
  		});
@@ -372,12 +529,15 @@ index 4ebedcc..ff6c21e 100644
  		let isOtherSheet = false;
  		let opposite = step.map(function (item) {
  			let change = item.change;
-@@ -1660,6 +1701,25 @@
+@@ -1660,6 +1702,28 @@
  			this.Formulas.push({change: change, seq: start - 1});
  			res.push(change);
  		}
 +		for (let i = 0; i < rules.length; ++i) {
 +			let rule = rules[i], before = this.GetRuleTexts(rule.before);
++			// the same way of looking from the same first cell: it comes back by itself
++			if (!rule.isFirstGone && plain(before.join("|")) === plain(this.GetRuleTexts(rule.after).join("|")))
++				continue;
 +			if (rule.probes.every(function (probe, index) {
 +				return plain(probe.oData.oNewVal.formula) === plain(before[index]);
 +			}))
@@ -399,7 +559,7 @@ index 4ebedcc..ff6c21e 100644
  	};
  	/**
 diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
-index d275e7d..86c1e59 100644
+index d275e7d..1d60e26 100644
 --- a/cell/model/Workbook.js
 +++ b/cell/model/Workbook.js
 @@ -645,6 +645,7 @@
@@ -446,7 +606,46 @@ index d275e7d..86c1e59 100644
  		},
  		calcTree: function(callback, forceRecal) {
  			if (this.lockCounter > 0) {
-@@ -3356,7 +3372,7 @@
+@@ -2325,6 +2341,19 @@
+ 		_shiftMoveDelete: function(notifyType, sheetId, bbox, offset, sheetIdTo, isTableCreated) {
+ 			var listeners = {};
+ 			var res = {changed: listeners, shiftedShared: {}};
++			// Changed by Unformat, 2026-12-31: a relative formula of a rule also changes when only the cells of the rule move
++			let wsRules = this.wb.getWorksheetById(sheetId);
++			let areaRules = c_oNotifyType.Shift === notifyType ? AscCommonExcel.shiftGetBBox(bbox, 0 !== offset.col) : bbox;
++			wsRules && wsRules.forEachConditionalFormattingRules(function(rule) {
++				if (rule.ranges && rule.ranges.some(function(range) {return areaRules.isIntersect(range);})) {
++					rule.forEachFormula(function(formula, value) {
++						let parsed = formula._f;
++						if (!value && parsed && parsed.isInDependencies && parsed.hasRelativeRefs()) {
++							listeners[parsed.getListenerId()] = parsed;
++						}
++					});
++				}
++			});
+ 			var sheetContainer = this.sheetListeners[sheetId];
+ 			if (sheetContainer) {
+ 				var bboxShift;
+@@ -2360,12 +2389,12 @@
+ 						}
+ 					}
+ 				}
+-				var notifyData = {
+-					type: notifyType, sheetId: sheetId, sheetIdTo: sheetIdTo, bbox: bbox, offset: offset, shiftedShared: res.shiftedShared, isTableCreated: isTableCreated
+-				};
+-				for (var listenerId in listeners) {
+-					listeners[listenerId].notify(notifyData);
+-				}
++			}
++			var notifyData = {
++				type: notifyType, sheetId: sheetId, sheetIdTo: sheetIdTo, bbox: bbox, offset: offset, shiftedShared: res.shiftedShared, isTableCreated: isTableCreated
++			};
++			for (var listenerId in listeners) {
++				listeners[listenerId].notify(notifyData);
+ 			}
+ 			return res;
+ 		},
+@@ -3356,7 +3385,7 @@
  			elem && elem.initPostOpen && elem.initPostOpen();
  		});
  		this.forEach(function (ws) {
@@ -455,7 +654,7 @@ index d275e7d..86c1e59 100644
  		});
  		if (bSnapshot) {
  			this.snapshot = this._getSnapshot();
-@@ -4147,6 +4163,10 @@
+@@ -4147,6 +4176,10 @@
  		this._insertTablePartsName(sheet);
  		//restore the list of cells with formulas for sheet
  		sheet._BuildDependencies(sheet.getCwf());
@@ -466,7 +665,17 @@ index d275e7d..86c1e59 100644
  		this.sortDependency();
  	};
  	Workbook.prototype._insertTablePartsName = function (sheet) {
-@@ -4625,6 +4645,9 @@
+@@ -4601,6 +4634,9 @@
+ 						aResData.push(data);
+ 						aResSerializable.push(AscCommon.History.Item_ToSerializable(item));
+ 					} else if (this._isAttachedLost(item)) {
++						if (item.Data.rule) {
++							item.Data.rule.closeRecord(item.Data);
++						}
+ 						attached.push({item: item, before: aResSerializable.length - firstChange});
+ 					}
+ 				}
+@@ -4625,6 +4661,9 @@
  		if (AscCommonExcel.g_oUndoRedoWorkbook === item.Class) {
  			return AscCH.historyitem_Workbook_DefinedNamesChangeUndo === item.Type && !!data.from && !!data.from.ref && !!data.to;
  		}
@@ -476,7 +685,7 @@ index d275e7d..86c1e59 100644
  		return AscCommonExcel.g_oUndoRedoSharedFormula === item.Class && AscCH.historyitem_SharedFormula_ChangeFormula === item.Type;
  	};
  	/**
-@@ -7499,7 +7522,12 @@
+@@ -7499,7 +7538,12 @@
  		if (wsFrom.isConditionalFormattingRules()) {
  			let t = this;
  			wsFrom.forEachConditionalFormattingRules(function (val) {
@@ -490,7 +699,7 @@ index d275e7d..86c1e59 100644
  			})
  		}
  		if (wsFrom.sheetPr)
-@@ -14216,10 +14244,14 @@
+@@ -14216,10 +14260,14 @@
  		}
  		this.aConditionalFormattingRules[rule.id] = rule;
  	};
@@ -507,7 +716,7 @@ index d275e7d..86c1e59 100644
  		});
  	};
  
-@@ -14262,6 +14294,7 @@
+@@ -14262,6 +14310,7 @@
  
  		val.recalcInterfaceFormula(this);
  		this.addConditionalFormattingRule(val);
@@ -515,7 +724,7 @@ index d275e7d..86c1e59 100644
  		this.cleanConditionalFormattingRangeIterator();
  		if (addToHistory) {
  			AscCommon.History.Add(AscCommonExcel.g_oUndoRedoWorksheet, AscCH.historyitem_Worksheet_CFRuleAdd, this.getId(), val.getUnionRange(), new AscCommonExcel.UndoRedoData_CF(val.id, null, val.clone ? val.clone() : val));
-@@ -14315,6 +14348,7 @@
+@@ -14315,6 +14364,7 @@
  		let oRule = this.getCFRuleById(id);
  		if (oRule) {
  			delete this.aConditionalFormattingRules[id];

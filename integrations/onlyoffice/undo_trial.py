@@ -7,6 +7,7 @@
     undo_trial.py more                  the notice of a refused undo; redo; point 7 of #4044; one person still has the script as published
     undo_trial.py notes                 comments; what a colleague puts into new rows, columns and cells: they are not taken out any more
     undo_trial.py rule                  do the formulas of coloured rules go along when cells move: in the panel, in the saved file, in the file opened again
+    undo_trial.py rulespeed             1,000 coloured rules: how long a row put in, and 2,499 blocks of rows deleted, take. It tells, and is read by a person
     undo_trial.py speed                 2,499 blocks of rows deleted in one step and taken back: how long A, B and the save are at it
     undo_trial.py open                  does a page always get ready: opened many times, with the service worker, without it, and blocked by the browser
     undo_trial.py random SEED MINUTES   mixes of both people's steps and undos, compared with what the sheet should be
@@ -93,7 +94,7 @@ def name(r, c):
     return '%s%d' % (chr(65 + c), r + 1)
 
 
-def book(kind='address', table=False):
+def book(kind='address', table=False, rules=False):
     """address: every cell holds its own address, as in #4044; words: the same as sortable words; small: five rows to sort; towns: a table with
     records 1 to 8 (or 5,000), so that the filter "y" shows 1, 3, 5, 7, and two sums beside it."""
     b = openpyxl.Workbook()
@@ -109,6 +110,12 @@ def book(kind='address', table=False):
         for n in range(1, 5001):
             b.active.append([n, 'name%d' % n, 'xy'[n % 2]])
         b.active.add_table(Table(displayName='Data', ref='A1:C5001'))
+        if rules:                                          # 990 look at their own record, 10 go along the whole table
+            fill = PatternFill(bgColor='99CCFF', fill_type='solid')
+            for n in range(990):
+                b.active.conditional_formatting.add('B%d' % (n * 5 + 2), FormulaRule(formula=['$A$%d>%d' % (n * 5 + 2, n) if n % 2 else '$A%d>%d' % (n * 5 + 2, n)], fill=fill))
+            for n in range(10):
+                b.active.conditional_formatting.add('C2:C5001', FormulaRule(formula=['$A2=$A3+%d' % n], fill=fill))
     elif kind in ('towns', 'large'):
         rows = 8 if kind == 'towns' else 5000
         b.active.append(['No', 'Name', 'Town'])
@@ -146,6 +153,9 @@ def book(kind='address', table=False):
                     a['H%d' % r] = n
                 a.add_table(Table(displayName='Data', ref='H30:H32'))
                 a.conditional_formatting.add('F27', FormulaRule(formula=['SUM(Data[No])>1'], fill=blue))
+        if kind.startswith('one '):                        # one rule: 'one A2:A100 | A2=A3'
+            where, formula = kind[4:].split(' | ')
+            b.active.conditional_formatting.add(where, FormulaRule(formula=[formula], fill=PatternFill(bgColor='99CCFF', fill_type='solid')))
         if kind == 'attached':
             b.active.merge_cells('B20:C21')
             b.active['D22'].hyperlink = Hyperlink(ref='D22', location='Sheet2!A1')
@@ -898,12 +908,79 @@ def rule():
         case('the cell is cut and pasted, undone, done again', people, [(cut, cutaway), (undo, moved()), (cut, cutaway)])
         case('the sheet it looks at is renamed, undone, renamed again', people,
              [(do('A1', "asc_renameWorksheet('My data')"), moved(sheet="'My data'")), (undo, moved()), (do('A1', "asc_renameWorksheet('My data')"), moved(sheet="'My data'"))])
+    def one(kind, where, act, want):
+        def steps(both, last, wait, ask):
+            places, formula = kind.split(' | ')
+            start, after = [[','.join(sorted(places.split())), formula]], [list(want)]
+            for what, step, right in (('before', None, start), ('done', do(where, act), after), ('undone', undo, start), ('redone', redo, after)):
+                if step:
+                    step(last)
+                    wait()
+                ask(what, [p.js(PLACED) for p in both], [right] * len(both))
+            ask('no error', [e for p in both for e in p.errors], [])
+            for p in both:
+                p.close()
+            both.clear()
+            ask('the saved file', in_file(saved())[0], [want[1]])
+            FILE.update(data=FILE['saved'], version=FILE['version'] + 1, saved=None)
+            both.append(page('A'))
+            both[0].p.wait_for_timeout(4000)
+            ask('opened again', both[0].js(PLACED), after)
+        return steps
+    for n, (kind, where, act, want) in enumerate(PLACES, 1):
+        for people in (1, 2) if n in (1, 3, 4, 5, 9) else (1,):
+            case('as Excel, %d: %s' % (n, kind.replace(' | ', ' looks with ')), people, one(kind, where, act, want), 'one ' + kind)
     case('columns put in and deleted', 1, [(do('A:A', insert('inscol')), moved(col='D')), (do('A:A', delete('delcol')), moved()), (do('A:A', delete('delcol')), moved(col='B'))])
     case('a name it uses is renamed', 1, [(lambda p: p.js("()=>{Asc.editor.asc_editDefinedNames(new Asc.asc_CDefName('Limit','Sheet1!$C$5',null),new Asc.asc_CDefName('Floor','Sheet1!$C$5',null))}"), named)])
     case('a table it uses is renamed', 1, [(do('H31', "asc_changeDisplayNameTable('Data','Fruit')"), [sorted(fruit[0] + ['SUM(Fruit[No])>1']), fruit[1]])], table=True)
     case('the cells it looks at are sorted', 1, [(do('C5:C8', SORT), moved())])
     case('a copy of the sheet, and a row put in there', 1, [(lambda p: p.js("()=>{Asc.editor.asc_copyWorksheet(2,['Copy'])}"), [*moved(), moved()[0]]), (do('1:1', insert('insrow'), 2), [*moved(), down[0]])])
     return bad
+
+
+# What Excel LTSC 2021 saves for the same workbook and step stands beside each. Excel cuts a rule in two where some cells look at another place afterwards; here a
+# rule stays one, and its formula is right for all cells but the few at the edge (named in the register).
+PLACES = (
+    ('A2:A100 | A2=A3', '3:3', insert('insrow'), ('A2:A101', 'A2=A3')),                    # A4:A101: A4=A5; A2:A3: A2=A4
+    ('B2:C10 | B2>5', 'B2', insert('down'), ('B3:B11,C2:C10', 'B2>5')),                    # C2:C10 B3:B11: B2>5
+    ('A2:A100 | A2=A5', '3:3', delete('delrow'), ('A2:A99', 'A2=A5')),                     # A3:A99: A3=A6; A2: A2=A4
+    ('A1:A2 C5:C6 | A1>0', '1:2', delete('delrow'), ('C3:C4', 'C3>0')),                    # C3:C4: C3>0
+    ('C15:C18 | $C14="x"', '15:15', insert('insrow'), ('C16:C19', '$C15="x"')),            # C17:C19: $C16="x"; C16: $C14="x"
+    ('F20 | $C$5="go"', '1:1', insert('insrow'), ('F21', '$C$6="go"')),                    # the same
+    ('F20 | $C$5="go"', '5:5', delete('delrow'), ('F19', '#REF!="go"')),                   # the same
+    ('A2:A100 | A2=A3', '2:2', delete('delrow'), ('A2:A99', 'A2=A3')),                     # the same
+    ('A2:A100 | A2=A3', '50:51', insert('insrow'), ('A2:A102', 'A2=A3')),                  # A2:A48 A52:A102: A2=A3; A49:A51: A49=A52
+)
+PLACED = """()=>(Asc.editor.asc_getCF(Asc.c_oAscSelectionForCFType.worksheet)[0]||[]).map(r=>[String(r.asc_getLocation()[1]).replace(/[$=]/g,'').split(/[,;]/).sort().join(','),
+    String(r.asc_getValue1()).replace(/^=/,'')])"""
+
+
+def rulespeed():
+    for title, act in (('one row put in', lambda p: p.call('3:3', insert('insrow'))),
+                       ('2,499 blocks deleted', lambda p: p.js("()=>{Asc.editor.asc_deleteCellsInTable('Data',Asc.c_oAscDeleteOptions.DeleteRows)}"))):
+        for rules in (False, True):
+            book(kind='blocks', rules=rules)
+            a = page('A')
+            a.p.wait_for_timeout(5000)
+            if 'blocks' in title:
+                a.only('C1', 'y')
+                a.p.wait_for_timeout(4000)
+                a.go('A4:A5001')
+            a.js(BUSY)
+            for what in ('done', 'undone'):
+                a.js('()=>{window.BUSY=[0,0]}')
+                began = time.time()
+                act(a) if what == 'done' else a.undo()
+                took, was = time.time() - began, None
+                for _ in range(90):
+                    now = a.js('()=>window.BUSY')
+                    if now == was:
+                        break
+                    was = now
+                    a.p.wait_for_timeout(4000)
+                print('      %s, %s, %s: %.1f s; at work %.1f s, longest standstill %.1f s' % (title, '1,000 rules' if rules else 'no rule', what, took, now[0] / 1000, now[1] / 1000), flush=True)
+            a.close()
+    return []
 
 
 def notes(case):
@@ -1598,7 +1675,7 @@ if __name__ == '__main__':
     threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), Host).serve_forever, daemon=True).start()
     browser = sync_playwright().start().chromium.launch()
     named = sys.argv[1] in ('cases', 'tables', 'attached', 'more', 'notes')
-    failed = opened(12) if sys.argv[1] == 'open' else speed() if sys.argv[1] == 'speed' else rule() if sys.argv[1] == 'rule' else cases(sys.argv[1]) if named else ['%d undos' % n for n in [random_walk(int(sys.argv[2]), float(sys.argv[3]))] if n]
+    failed = opened(12) if sys.argv[1] == 'open' else speed() if sys.argv[1] == 'speed' else rule() if sys.argv[1] == 'rule' else rulespeed() if sys.argv[1] == 'rulespeed' else cases(sys.argv[1]) if named else ['%d undos' % n for n in [random_walk(int(sys.argv[2]), float(sys.argv[3]))] if n]
     browser.close()
     # the last line: a trial that was cut off has none, and so cannot be read as all right
     log = subprocess.run(['docker', 'exec', 'editor', 'cat', '/var/log/onlyoffice/documentserver/docservice/out.log'], check=True, capture_output=True).stdout

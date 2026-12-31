@@ -55,6 +55,7 @@ discussion that led to a decision is not repeated here.
 - **Decided (owner, 31 December 2026):** every fault we find goes into the one patch until ONLYOFFICE's next release. This one was found while trying the undo.
 - **What:** the text of a rule's formula moves with its cells, for every kind of rule that holds one, also on a sheet that is not open. When its cell is deleted, it says `#REF!`, as a validation does.
 - **Why at the cause:** the text is what the window shows and the file keeps. **Alternative, not taken:** write the text anew only when saving; the window would still show the old cell, and the server saves without a browser.
+- **One rule stays one:** where cells move under a part of it, its formula is right for all cells but the few at the edge. **Alternative, not taken now:** cut the rule in two there, as Excel does; much more to change and to try.
 - **Not repaired:** files already saved with a wrong rule; nothing in them says which cell was meant.
 - **On a site:** with the rest of the script: no file open, every tab loaded anew. **Way back:** the script of before.
 - **Where:** `integrations/onlyoffice/source/45-rules-follow.patch`, `undo_trial.py rule`; guide `docs/guides/office-editor.md`; register OFFICE-28.

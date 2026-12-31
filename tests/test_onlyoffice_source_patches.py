@@ -22,8 +22,8 @@ BRACKETS = {
         'lists, by a counted place': ['step[index]', 'Steps[steps]', 'Steps[mid]', 'Segments[lo]', 'ownChanges[index]', 'ownChanges[start]', 'reverseChanges[reverseIndex]', 'aResSerializable[firstChange]',
                                       'Changes[range.Position + range.Length - 1 - reversed.length]'],
     },
-    '45-rules-follow.patch': {'names that ONLYOFFICE keeps (its own exports)': ['window["Asc"]', '["editor"]', "window['AscCH']"], 'lists, by a counted place': ['outStack[item.index]', 'before[index]'],
-                              'a map by the id of a rule': ['ruleIds[key]']},
+    '45-rules-follow.patch': {'names that ONLYOFFICE keeps (its own exports)': ['window["Asc"]', '["editor"]', "window['AscCH']"], 'lists, by a counted place': ['before[index]', 'all[index - 1]', 'starts[index + 1]', 'Points[History.Index]'],
+                              'maps by an id': ['ruleIds[key]', 'listeners[parsed.getListenerId()]', 'listeners[listenerId]', 'listenerId in listeners']},
     '50-own-rules.patch': {'a map by row number': ['heights[bbox.r1]', 'heights[key]', 'Object.keys(heights)']},
 }
 PLACE = re.compile(r'\d+|[ijkz]|[ijkz] [-+] 1|[\w.]+\.length - 1')
