@@ -96,6 +96,16 @@ Set by the app before any page script, in the top frame of the Desk's own origin
   shows one only while the window is put away; it shows nothing for a `count` that did not grow. A click on any of them brings
   the window back. On the Desk's address the Desk gets `open` with the kind; when the window has left it (an expired session leads
   to the company website), the app loads the Desk again and sends no `open`
+- `call({name, room, left} | null)`: a call in Chat waits for this person's answer; `null`: none waits any more.
+  `name`: the caller's or the room's name, one line of plain text, at most 80 characters; the Desk cuts a longer one before it calls. `room`: true for a call in a room.
+  `left`: whole milliseconds until its ringing ends, 1 to 600000. Anything else is refused.
+  The Desk calls it when the call that comes first changes, also while Chat is in front. A new call replaces the one before.
+  The app owns the two texts: "<name> is calling." and "Call started in <name>."
+  The app shows the notice only while the window is put away and the PC is not locked. A lock state that can't be read counts as locked.
+  If the PC is unlocked while the call still rings, the notice comes then. It is taken away when the PC is locked, at `null`, when `left` is over, at sign-out, and when the window comes back.
+  A click brings the window back and sends the Desk `open` with the kind `call`.
+  The name goes into no log, no fault report and not into `notify`; `notify('call')` is refused.
+  An app without `call` breaks nothing in the Desk, and a Desk that never calls it breaks nothing in the app
 - `unsaved(names)`: the apps with unsaved work (`[]` when none), for the question on Quit
 - `keepOffline(inbox, tasks)`: the last-read lists, already without pay and amounts, kept in the app's memory only; each
   is at most 50 of `{title, detail}`, strings of up to 200 characters; two empty lists clear the copy
