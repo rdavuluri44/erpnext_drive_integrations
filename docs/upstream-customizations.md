@@ -3959,7 +3959,7 @@ on the pinned image 26 November 2026).
   |---|---|---|
   | Rows deleted, some or all chosen rows hidden by a filter (T, part `rows`) | wrong: hidden rows are noted | right |
   | Rows deleted, several blocks chosen with Ctrl (T) | wrong: one block is noted | right |
-  | Rows deleted, all rows of a table chosen (one stays) | wrong: one row too many is noted | right |
+  | Rows deleted, all rows of a table chosen (one stays; T) | wrong: one row too many is noted | right |
   | Columns deleted, one block | right: a filter hides none, and those hidden by hand go too | right |
   | Columns deleted, several blocks chosen with Ctrl (T) | wrong: one block is noted | right |
   | Rows or columns put in, one block (T) or several chosen | right: only the last block chosen gets new ones, and that one is noted | right |
@@ -3968,7 +3968,10 @@ on the pinned image 26 November 2026).
   | Cells put in or deleted with a shift by a macro | wrong: neither noted nor locked | the same, not repaired |
   | Undo and redo | right: noted from the record itself | the same |
 
-- **Not repaired:** when several blocks of rows are deleted, only one block is locked for the others (columns: all). By the code only.
+- **Every block of rows is locked:** with several blocks chosen, `WorksheetView.changeWorksheet` locked only the topmost for the others (columns: all). A colleague could be typing in a row of another block
+  while it was deleted. Now all are locked, so the deletion is refused as with one block, and possible once the colleague is done.
+- **Known limit, not repaired:** a macro that shifts cells (not entire rows or columns) takes no lock and makes no note, so a colleague's text that crosses it on its way can stand in the wrong
+  cell. By the code only, not tried. It needs a lock for macros, which is another kind of change.
 - **The change record:** the same bytes. The numbers that go along with it, for the locks and next changes of the others, now name what really moved.
 - **Upgrade:** **re-apply**. **Tests:** `follow_trial.py`, part `blocks` (see the table) and part `rows` (a hidden row chosen; the colleague's words sent before and after the deletion, each reaching the other late; the undo, when the repair of
   Undo is in the build). **Upstream:** a report is ready, not posted yet. **To retire:** yes, when a release holds the fix.

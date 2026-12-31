@@ -170,7 +170,8 @@ saves and recovers stuck files.
   Default and in every view, whoever did it. A new row stays visible to everybody who is in that view until the filter is given again; who comes into the view later sees it only when it matches. A value typed into a row that no longer matches leaves the row
   there until then. "Reapply" (Data tab) hides what no longer matches and shows what matches again.
 - **Deleting table rows leaves hidden records alone** (owner, 31 December 2026; P61, register OFFICE-23): with rows chosen across a filter, only those that show are deleted, as with "Entire row".
-- **A colleague's text stays beside its record** (owner, 31 December 2026: every fault we find goes into the one patch; P61, register OFFICE-26), also when somebody deletes rows across a filter, or several blocks of rows or columns, at the same moment.
+- **A colleague's text stays beside its record** (owner, 31 December 2026: every fault we find goes into the one patch; P61, register OFFICE-26), also when somebody deletes rows across a filter, or several blocks of rows or columns, at the same moment. Rows in which a colleague is typing are not deleted, whichever block they are in; delete them again when the colleague is done.
+  **Known limit:** a macro that shifts cells (not entire rows or columns) is not covered.
 - **Sorting keeps a table's headings on top,** also in files other programs made (owner, 31 December 2026; P61, register OFFICE-20). A file sorted before that may have its headings
   among the records and miss one: take it from an earlier version in Drive.
 - **An error ends the editing, it never passes unseen** (owner, 29 December 2026; P61). When a filter, a sort or the own view fails inside the editor,

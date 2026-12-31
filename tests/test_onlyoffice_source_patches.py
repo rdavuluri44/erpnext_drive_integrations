@@ -39,6 +39,10 @@ class SourcePatches(unittest.TestCase):
                          set(re.findall(r'\n\+\t\tthis\._noteOwnShift\(AscCH\.historyitem_Worksheet_(\w+),', NOTED)))
         self.assertNotRegex(NOTED, r'\n\+[^\n]*collaborativeEditing\.(?:add|remove)')
 
+    def test_every_block_of_rows_is_locked_before_it_is_deleted(self):
+        self.assertRegex(NOTED, r'\n-\t+t\._isLockedCells\(lockRange, c_oAscLockTypeElemSubType\.DeleteRows,')
+        self.assertRegex(NOTED, r'\n\+\t+t\._isLockedCells\(arrChangedRanges, c_oAscLockTypeElemSubType\.DeleteRows,')
+
 
 if __name__ == '__main__':
     unittest.main()

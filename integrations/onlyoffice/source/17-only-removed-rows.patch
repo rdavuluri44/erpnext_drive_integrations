@@ -55,7 +55,7 @@ index 18ef9ef..aa1fccd 100644
  		this.autoFilters.redrawStylesTables(redrawTablesArr);
  		if (this.workbook.handlers) {
 diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
-index d9c6ea8..e6f454a 100644
+index d9c6ea8..7a7e92f 100644
 --- a/cell/view/WorksheetView.js
 +++ b/cell/view/WorksheetView.js
 @@ -18288,8 +18288,6 @@ function isAllowPasteLink(pastedWb) {
@@ -128,3 +128,15 @@ index d9c6ea8..e6f454a 100644
      };
  
      WorksheetView.prototype._onChangeSheetViewSettings = function (type) {
+@@ -19265,9 +19218,9 @@ function isAllowPasteLink(pastedWb) {
+ 							History.EndTransaction();
+ 						};
+ 
+-						arrChangedRanges.push(lockRange);
+ 						_checkFreezePaneOffset(val, lockRange, function () {
+-							t._isLockedCells(lockRange, c_oAscLockTypeElemSubType.DeleteRows,
++							// Changed by Unformat, 2026-12-31: every block chosen is locked, as with columns; it was only the last one
++							t._isLockedCells(arrChangedRanges, c_oAscLockTypeElemSubType.DeleteRows,
+ 								onChangeWorksheetCallback);
+ 						});
+ 						break;
