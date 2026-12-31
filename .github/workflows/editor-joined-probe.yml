@@ -41,6 +41,7 @@ jobs:
           IN=integrations/onlyoffice; ALL=($IN/source/*.patch); LESS=($IN/source/[2-9]*.patch)
           for way in all less; do
             if [ $way = all ]; then P=("${ALL[@]}"); else P=("${LESS[@]}"); fi
+            git -C "$RUNNER_TEMP/sdkjs" checkout -q -- . && git -C "$RUNNER_TEMP/sdkjs" clean -fdq
             python3 $IN/source/build_cell.py build "$RUNNER_TEMP/sdkjs" "$RUNNER_TEMP/built" "${P[@]}"
             cp -r $IN/editor "$RUNNER_TEMP/kit-$way"
             python3 $IN/source/build_cell.py pack "$RUNNER_TEMP/built" "$RUNNER_TEMP/own" "$RUNNER_TEMP/kit-$way" "${P[@]}"
