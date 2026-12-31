@@ -121,7 +121,8 @@ def book(kind='table', views=None):
 
 def refused_by_excel(data):
     """What in a saved workbook's sheet views Excel does not take (register OFFICE-27), or an empty text. Tried with Excel LTSC 2021 itself on 31 December 2026:
-    a column without a filter and two views of one name on a sheet are refused, also when the names differ only in capitals, and a view with a name over 127 characters; a column twice in one filter opens and is watched for tidiness."""
+    a column without a filter and two views of one name on a sheet are refused, also when the names differ only in capitals, and a view with a name over 127 characters; a column twice in one filter opens and is watched for tidiness.
+    A table twice in one view (OFFICE-32) was not tried with Excel: it is watched because no file should have it."""
     wrong = []
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         for part in z.namelist():
@@ -134,6 +135,8 @@ def refused_by_excel(data):
             wrong += [f'{part}: a name of {len(name.encode("utf-16-le")) // 2} characters' for name in names if len(name.encode('utf-16-le')) > 254]
             wrong += [f'{part}: two views named {name}' for name in sorted({n for n in names if names.count(n) > 1})]
             for view in tree.iter('namedSheetView'):
+                tables = [one.get('tableId') for one in view.iter('nsvFilter')]
+                wrong += [f'{part}, {view.get("name")}: table {x} twice in one view' for x in sorted({x for x in tables if tables.count(x) > 1})]
                 for one in view.iter('nsvFilter'):
                     columns = [column.get('colId') for column in one.iter('columnFilter')]
                     wrong += [f'{part}, {view.get("name")}: column {c} twice in one filter' for c in sorted({c for c in columns if columns.count(c) > 1})]
@@ -601,6 +604,85 @@ def name_back(browser, name):
     return seen
 
 
+def tables_in(data):
+    """Every view of the saved file and how many entries it holds for the tables of its sheet, sorted."""
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        parts = [z.read(part).decode('utf-8') for part in z.namelist() if re.fullmatch(r'xl/namedSheetViews/[^/]+\.xml', part)]
+    return sorted([name, len(re.findall(r'<nsvFilter\b', inner))] for text in parts for name, inner in re.findall(r'<namedSheetView [^>]*?name="([^"]*)"[^>]*>(.*?)</namedSheetView>', text, re.S))
+
+
+# Every view of this sheet and how many entries it holds, as the page has them now.
+ENTRIES = "()=>(Asc.editor.asc_getNamedSheetViews()||[]).map(v=>[v.asc_getName(),(Object.values(v).find(x=>Array.isArray(x))||[]).length]).sort()"
+DELETE = "()=>{Asc.editor.asc_deleteNamedSheetViews([Asc.editor.asc_getNamedSheetViews().find(v=>v.asc_getName()==='Team 1')])}"
+TWO_COLUMNS = ''.join('<columnFilter colId="%d" id="%s"><filter colId="%d"><x:filters>%s</x:filters></filter></columnFilter>'
+                      % (c, guid(), c, ''.join('<x:filter val="%s"/>' % w for w in words)) for c, words in ((3, ('khaki', 'khan')), (5, ('n0', 'n1', 'n2', 'n3'))))
+
+
+def seen_and_saved(v, seen, name, others=()):
+    seen['window'], seen['errors'] = v.window(), v.errors[:2]
+    v.picture(name)
+    for one in others:
+        one.page.close()
+    seen['file'] = v.saved()
+    saved = SAVES[v.ident][-1] if seen['file']['saved'] else None
+    seen['in the file'], seen['Excel'] = tables_in(saved) if saved else None, refused_by_excel(saved) if saved else 'nothing saved'
+    return seen
+
+
+def brought_back(copied):
+    """A view with filters on two columns is deleted and brought back, twice (OFFICE-32); then, with `copied`, a copy is made of it: that is sent to the server as the page has it."""
+    def run(browser, name):
+        v = Visit(browser, book(views=view_xml(entry(1, TWO_COLUMNS), 'Team 1', 'Team 2')))
+        v.write('H5', 'before')
+        seen = {'at first': v.js(ENTRIES)}
+        for step, code in (('deleted', DELETE), ('undone', '()=>{Asc.editor.asc_Undo()}'), ('redone', '()=>{Asc.editor.asc_Redo()}'), ('undone again', '()=>{Asc.editor.asc_Undo()}')):
+            v.js(code, wait=5)
+            seen[step] = v.js(ENTRIES)
+        if copied:
+            v.js("()=>{Asc.editor.asc_addNamedSheetView(Asc.editor.asc_getNamedSheetViews().find(v=>v.asc_getName()==='Team 1'))}", wait=5)
+        pick('Team 1')(v)
+        seen['rows'] = rows(v)
+        return seen_and_saved(v, seen, name)
+    both, copy = [['Team 1', 1], ['Team 2', 1]], [['Team 1 (2)', 1]] if copied else []
+    return run, lambda s: (s['at first'] == s['undone'] == s['undone again'] == both and s['deleted'] == s['redone'] == [['Team 2', 1]] and s['in the file'] == sorted(both + copy)
+                           and s['rows'] == KH and s['Excel'] == '' and s['file']['H5'] == 'before' and not s['window'] and not s['errors'])
+
+
+def sheet_copied(browser, name):
+    v = Visit(browser, book(views=view_xml(entry(1, TWO_COLUMNS), 'Team 1')))
+    v.write('H5', 'before')
+    v.js('()=>{Asc.editor.asc_copyWorksheet(0,["Copy of Sheet1"],[Asc.editor.asc_getActiveWorksheetIndex()])}', wait=8)
+    seen = {'sheet': v.js('()=>Asc.editor.asc_getWorksheetName(Asc.editor.asc_getActiveWorksheetIndex())'), 'the copy': v.js(ENTRIES)}
+    pick('Team 1')(v)
+    seen['rows'] = rows(v)
+    return seen_and_saved(v, seen, name)
+
+
+def back_with_two(browser, name):
+    """Two people: one deletes a view and presses Undo. Whether it comes back is ONLYOFFICE's affair; both pages and the file must say the same, with no table twice."""
+    a = Visit(browser, book(views=view_xml(entry(1, TWO_COLUMNS), 'Team 1', 'Team 2')))
+    b = Visit(browser, None, a.ident, who='Second')
+    seen = {}
+    for step, code in (('deleted', DELETE), ('undone', '()=>{Asc.editor.asc_Undo()}'), ('redone', '()=>{Asc.editor.asc_Redo()}'), ('undone again', '()=>{Asc.editor.asc_Undo()}')):
+        a.js(code, wait=7)
+        seen[step] = [v.js(ENTRIES) for v in (a, b)]
+    seen['windows'], seen['errors of the second'] = [v.window() for v in (a, b)], b.errors[:2]
+    for v in (a, b):                                       # a refusal stands in a window of its own
+        if v.window():
+            v.page.keyboard.press('Enter')
+            v.rest(1)
+    a.write('H5', 'before')
+    a.rest(4)
+    seen['at the end'] = [v.js(ENTRIES) for v in (a, b)]
+    return seen_and_saved(a, seen, name, [b])
+
+
+def right_with_two(s):
+    steps = [s[k] for k in ('deleted', 'undone', 'redone', 'undone again', 'at the end')]
+    return (s['deleted'][0] == [['Team 2', 1]] and all(x == y and all(n == 1 for _, n in x) for x, y in steps) and s['in the file'] == s['at the end'][0]
+            and s['Excel'] == '' and s['file']['H5'] == 'before' and not s['window'] and not s['errors'] and not s['errors of the second'])
+
+
 FULL, LONG = 'N' * 127, 'L' * 140
 
 
@@ -1054,6 +1136,11 @@ OURS = {
                                                      and s['Excel'] == '' and s['file']['H5'] == 'before' and not s['window'] and not s['errors']),
         'a file that has views of one name, one cell typed': (names_stored, lambda s: 'two views named old' in s['before'] and s['names in the file'] == ['Old', 'Old (2)', 'old (3)', 'Other']
                                                                and s['names'] == sorted(s['names in the file']) and s['Excel'] == '' and s['file']['H5'] == 'before' and not s['window'] and not s['errors']),
+        'a view deleted and brought back': brought_back(False),
+        'a view deleted and brought back, then copied': brought_back(True),
+        'a sheet copied with its view': (sheet_copied, lambda s: s['sheet'] == 'Copy of Sheet1' and s['the copy'] == [['Team 1', 1]] and s['in the file'] == [['Team 1', 1]] * 2 and s['rows'] == KH
+                                         and s['Excel'] == '' and s['file']['H5'] == 'before' and not s['window'] and not s['errors']),
+        'two people, one deletes a view and presses Undo': (back_with_two, right_with_two),
     },
 }
 STOPPED = lambda s: (ERROR in s['window'] and s['window'].count(ERROR) == 1 == s['logged'] and not s['typed on the screen']
