@@ -4108,9 +4108,10 @@ on the pinned image 26 November 2026).
   told the real workbook. The real name of the table got the range of the copy, and all formulas that use the name were worked out again, for each block of rows. The
   comments, watched cells and frozen rows on the page also moved, or went away, for steps that were only repeated on the copy.
 - **Cause (ONLYOFFICE's own):** `Worksheet.getSnapshot` clones each table together with what it tells its changes to; `setHandlers` fills that only where it is empty, so the copy never gets its own.
-  And `UndoRedoWoorksheet.UndoRedo` asks the page for the sheet by its number, also when it works on a copy.
+  And `UndoRedoWoorksheet.UndoRedo` asks the page for the sheet by its number, also when it works on a copy. `addAutoFilter` makes room for a heading row unless it runs in an undo or a repeat, and does not
+  take a copy for one: the cells went down once more there, a formula that an Undo brought back pointed one row too far, and the comments of the page moved again.
 - **How:** `integrations/onlyoffice/source/38-copy-keeps-to-itself.patch` (`Workbook.js`, one place): it is emptied in the copy, and the copy then tells itself. `UndoRedo.js`: the page is told only about
-  steps on the real workbook.
+  steps on the real workbook. `autofilters.js`: a copy (`isSnapshot`) counts as a repeat when a table is made.
 - **Its own file, before `40-undo-own-step`:** our Undo with two people makes such copies much more often, also when the Undo is refused in the end. Patch 40 must not be released without it.
 - **The change record:** the same bytes.
 - **Not part of it, and not repaired:** a formula typed while somebody else deletes the row or column it looks at can differ between the two. The editor's own step for this
@@ -4119,8 +4120,8 @@ on the pinned image 26 November 2026).
   (`WriteComment` in `Serialize.js` writes the place from `coords`, which is not brought up to date there). `copy_trial.py` says it as a note. Seen with two people in the file; one person alone
   is not tried. When a whole sheet row is deleted or put in, by one person, the saved place is right (tried on the untouched 10.0.0.1, 10.0.5.68 and 10.1.0.7).
 - **Tests:** `copy_trial.py` (`editor-source-trial.yml`, parts `copies` and `copies-undo`): a table row or column deleted while the other person types formulas with the table's name, in both orders; the own
-  Undo, made and refused; what both see, formulas typed after it, the range of the name, two comments, the saved file.
-- **Upgrade:** **re-apply**. **Upstream:** not reported yet. **To retire:** yes, when their copy tells itself.
+  Undo, made and refused; what both see, formulas typed after it, the range of the name, two comments, the saved file. A table made from cells without a heading row, then the other person's Undo of emptied formulas.
+- **Upgrade:** **re-apply**; look again for places that ask `bUndoChanges` or `bRedoChanges` and reach `Asc.editor.wb`. **Upstream:** not reported yet. **To retire:** yes, when their copy tells itself.
 
 ### OFFICE-29 Several sheet views deleted at once: wrong ones go (31 December 2026; re-apply)
 
