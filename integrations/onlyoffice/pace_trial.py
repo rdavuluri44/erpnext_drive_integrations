@@ -13,6 +13,7 @@ import bisect
 import collections
 import io
 import json
+import os
 import re
 import sys
 import threading
@@ -157,6 +158,7 @@ def one(kind, command, blocks, maps, look):
         c.close()
 
 
+KEEP = os.environ.get('KEEP_FILES')      # a folder for the saved files
 LIMIT, SLOW = 120, 20      # a page that has not got there after so many seconds is stopped; later than that is red as well
 
 
@@ -225,18 +227,30 @@ def saved(version):
 
 
 def in_file(data):
+    """As CELLS says it of a page: values with their kind, a number as a number and a text as a text; formulas always as text."""
     formulas, values = (openpyxl.load_workbook(io.BytesIO(data), data_only=only).worksheets[0] for only in (False, True))
+
+    def value(v):
+        return '' if v is None else int(v) if isinstance(v, float) and v.is_integer() else v if isinstance(v, (int, float, str)) else str(v)
     said = []
     for n in range(1, 5011):
-        rows = [['' if c.value is None else str(c.value) for c in s[f'A{n}:H{n}'][0]] for s in (values, formulas)]
-        said.append(('hidden ' if formulas.row_dimensions[n].hidden else '') + json.dumps(rows, separators=(',', ':')))
+        rows = [value(c.value) for c in values[f'A{n}:H{n}'][0]], [str(value(c.value)) for c in formulas[f'A{n}:H{n}'][0]]
+        said.append(('hidden ' if formulas.row_dimensions[n].hidden else '') + json.dumps(rows, separators=(',', ':'), ensure_ascii=False))
     return said
 
 
 def differs(who, first, now):
-    """Says what is not as before; the number of rows."""
-    off = [n for n, (one, other) in enumerate(zip(first, now, strict=True), 1) if one != other]
-    print('    %s: %s' % (who, 'NOT AS BEFORE in %d rows; row %d was %s, is %s' % (len(off), off[0], first[off[0] - 1], now[off[0] - 1]) if off
+    """Says what is not as before, by kind and column; the number of rows."""
+    off, kinds = [n for n, (one, other) in enumerate(zip(first, now, strict=True), 1) if one != other], collections.Counter()
+    for n in off:
+        (hid, one), (hides, other) = ((x.startswith('hidden '), json.loads(x.removeprefix('hidden '))) for x in (first[n - 1], now[n - 1]))
+        if hid != hides:
+            kinds['hidden rows'] += 1
+        for name, was, has in zip(('value', 'formula'), one, other):
+            for column, x, y in zip('ABCDEFGH', was, has):
+                if x != y or type(x) is not type(y):
+                    kinds[f"{name} in {column}{', only its kind' if str(x) == str(y) else ''}"] += 1
+    print('    %s: %s' % (who, 'NOT AS BEFORE in %d rows: %s; row %d was %s, is %s' % (len(off), dict(kinds), off[0], first[off[0] - 1], now[off[0] - 1]) if off
           else 'all %d rows are as before: values, formulas, hidden rows' % len(now)), flush=True)
     return len(off)
 
@@ -320,6 +334,8 @@ def back(kind, command, blocks, two, maps=None):
         data = saved(version)
         if not data:
             print('    the file: NOT saved in 120 s', flush=True)
+        elif KEEP:
+            Path(KEEP, f'{kind}-{command}-{blocks}-{version}.xlsx').write_bytes(data)
         # the file hides what the filter of the sheet hides, not that of a view of one's own; A may be in one
         bad += not data or bool(differs('the saved file, against A before the step', start[0], in_file(data)))
     for c in t.browser.contexts:

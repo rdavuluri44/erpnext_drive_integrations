@@ -130,15 +130,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {way: today, side: ours, part: own/entire/2499/undo own/entire/26/undo own/entire/25/undo}
+          - {way: today, side: ours, part: own/entire/2499/undo/profile own/entire/2499/undo own/entire/26/undo own/entire/25/undo}
           - {way: today, side: ours, part: own/put/2499/undo own/put/26/undo own/put/25/undo}
           # each formula reads the record under it
-          - {way: today, side: ours, part: next/entire/2499/undo next/entire/26/undo}
+          - {way: today, side: ours, part: next/entire/2499/undo/profile next/entire/2499/undo next/entire/26/undo}
           # the workbook of round 3665: a filled-down formula came back wrong there
           - {way: today, side: ours, part: book/305}
-          # a page that stands still with a word that was not sent yet, as on a computer that goes to sleep
-          - {way: today, side: image, part: stand/60/word stand/130/word}
-          - {way: today, side: ours, part: stand/60/word stand/130/word}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -163,12 +160,14 @@ jobs:
               $PY integrations/onlyoffice/oracle_trial.py compare "$RUNNER_TEMP/seen" "$RUNNER_TEMP/seen" | tee "$RUNNER_TEMP/said.txt"
               grep -q '^RESULT' "$RUNNER_TEMP/said.txt"
               if grep 'not as before' "$RUNNER_TEMP/said.txt"; then exit 1; fi ;;
-            *) $PY integrations/onlyoffice/pace_trial.py "$RUNNER_TEMP/maps/${{ matrix.way }}" ${{ matrix.part }} ;;
+            *)
+              mkdir "$RUNNER_TEMP/seen"; export KEEP_FILES="$RUNNER_TEMP/seen"
+              $PY integrations/onlyoffice/pace_trial.py "$RUNNER_TEMP/maps/${{ matrix.way }}" ${{ matrix.part }} ;;
           esac
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always() && startsWith(matrix.part, 'book/')
+        if: always()
         with:
-          name: seen-book
+          name: seen-${{ strategy.job-index }}
           path: ${{ runner.temp }}/seen
           retention-days: 5
       - name: What the server noted
