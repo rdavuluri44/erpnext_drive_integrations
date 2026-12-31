@@ -80,7 +80,7 @@ website_route_rules = [{"from_route": "/field-team", "to_route": "field_team"},
 scheduler_events = {"cron": {"* * * * *": ["erpnext_drive_integrations.custom_hr.checkout.close_due_entries"],
                              # P158 6(b): synced captures whose background re-check was lost
                              "*/5 * * * *": ["erpnext_drive_integrations.custom_hr.face_sync.sweep_checking"],
-                             # P416: the list of people without attendance, after a site's last shift
+                             # P416: the list of people without attendance, the next morning
                              "*/15 * * * *": ["erpnext_drive_integrations.custom_hr.attendance_closing.run"]},
                     # P141 review: settings written around their pages, told to the admin once
                     "hourly": ["erpnext_drive_integrations.custom_hr.app_settings.check_settings",

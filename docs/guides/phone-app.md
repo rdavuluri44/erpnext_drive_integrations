@@ -500,7 +500,8 @@ when a row is missing or differs from the code. What a setting does: its label o
 | `hr_attendance_on_phone` | Phone App Settings (owner) | no | yes or no |
 | `attendance_closing` | Phone App Settings | yes | yes or no |
 | `attendance_closing_hours` | Phone App Settings | 2 | 0 to 12 |
-| `attendance_closing_head_hour` | Phone App Settings | 20 | 12 to 23 |
+| `attendance_closing_from_hour` | Phone App Settings | 9 | 5 to 11 |
+| `attendance_closing_head_hour` | Phone App Settings | 12 | 12 to 23 |
 | `attendance_closing_on_phone` | Phone App Settings (owner) | no | yes or no |
 | `fence_times` | Phone App Settings (owner) | no | yes or no |
 | `fence_shift_margin_minutes` | Phone App Settings | 30 | 0 to 180 |
