@@ -384,14 +384,19 @@ let queued=false;new MutationObserver(()=>{if(!queued){queued=true;requestAnimat
 /* P61 (owner, 31 December 2026): "Version history" in the editor shows the file's versions in Drive, never in a new window
    (a browser blocked it). The editor has saved by then and says only "versions"; which file it is comes from this page's
    own address. Inside the Desk the Desk shows Drive's link to it in Drive's tab and the file stays open; without the
-   Desk (Drive in a tab of its own, a file in its own window) this page goes there itself. */
+   Desk (Drive in a tab of its own, a file in its own window) this page goes there itself. While Drive still checks the
+   file just written (the virus scan), it opens no versions for it, so this page waits for that, 30 seconds at most. */
 (()=>{if(window.__ufVersions)return;window.__ufVersions=true;
 const OFFICE='https://office.example.com',EDIT=/^\/(vault\/)?external(-[a-z0-9-]+)?\/./;
+let going=false;
+const token=()=>{try{for(const s of[localStorage,sessionStorage]){const k=Object.keys(s).find(x=>x.startsWith('oc_oAuth.user:'));if(k)return JSON.parse(s.getItem(k)||'null')?.access_token||'';}}catch(_){}return'';};
+/* Drive answers 425 for the properties of a file it still checks. No answer: the link is opened all the same. */
+const checked=async id=>{for(let i=0;i<60;i++){try{const r=await fetch('/remote.php/dav/spaces/'+encodeURIComponent(id),{method:'PROPFIND',headers:{Authorization:'Bearer '+token(),Depth:'0','X-Requested-With':'XMLHttpRequest'}});if(r.status!==425&&!(r.status===207&&/HTTP\/1\.1 425/.test(await r.text())))return;}catch(_){return;}await new Promise(f=>setTimeout(f,500));}};
 const mine=w=>{const all=[...document.querySelectorAll('iframe')].map(f=>f.contentWindow);for(let i=0;w&&i<6;i++){if(all.includes(w))return true;let p=null;try{p=w.parent;}catch(_){return false;}if(!p||p===w)return false;w=p;}return false;};
 addEventListener('message',e=>{if(e.origin!==OFFICE||e.data?.source!=='cloud-editor-ui'||e.data.type!=='versions'||!mine(e.source)||!EDIT.test(location.pathname))return;
  const id=new URLSearchParams(location.search).get('fileId')||'';if(!/^[\x21-\x7e]{1,300}$/.test(id))return;
- const path='/f/'+encodeURIComponent(id)+'?details=versions';
- if(!window.__ufOpenFile?.(path))location.assign(path);});
+ const path='/f/'+encodeURIComponent(id)+'?details=versions',at=location.href;if(going)return;going=true;
+ void checked(id).then(()=>{going=false;if(location.href===at&&!window.__ufOpenFile?.(path))location.assign(path);});});
 })();
 /* P268 (owner, 20 December 2026: "we agreed on keeping recent files on left pane of the drive. i cant find it
    anywhere", then "need this, add now"): Drive's left pane lists "Recent": the ten files the person can reach in Drive

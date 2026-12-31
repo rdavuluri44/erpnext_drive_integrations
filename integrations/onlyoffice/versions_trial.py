@@ -50,7 +50,7 @@ http {
  proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Host $host;
  server { listen 443 ssl; server_name erp.example.com; root %(w)s/desk; }
  server { listen 443 ssl; server_name drive.example.com; proxy_hide_header X-Frame-Options; location = %(at)s { alias %(w)s/workspace.js; } location / { proxy_pass http://127.0.0.1:9200; } }
- server { listen 443 ssl; server_name office.example.com; location / { proxy_pass http://127.0.0.1:8080; } }
+ server { listen 443 ssl; server_name office.example.com; location / { %(office)s; } }
 }
 """
 
@@ -75,7 +75,6 @@ class Site:
         run('sudo', 'tee', '-a', '/etc/hosts', input='127.0.0.1 erp.example.com drive.example.com office.example.com\n')
         run('openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=example.com', '-addext',
             'subjectAltName=DNS:erp.example.com,DNS:drive.example.com,DNS:office.example.com', '-keyout', str(WORK / 'key.pem'), '-out', str(WORK / 'cert.pem'))
-        (WORK / 'nginx.conf').write_text(NGINX % {'w': WORK, 'at': SCRIPT_AT})
         (WORK / 'workspace.js').write_bytes((ROOT / 'integrations/drive/workspace.js').read_bytes())
         # The Desk's page comes from this computer too: Chrome lets no page without an address of its own show one from here in a frame
         from tests import test_desk_windows_client as wc
@@ -85,7 +84,7 @@ class Site:
             assert '"drive": ["asha"]' in page
             (WORK / f'desk/{name}.html').write_text(page.replace('"drive": ["asha"]', f'"drive": ["{name}"]'), encoding='utf-8')
         run('chmod', '-R', 'a+rX', str(WORK))
-        run('sudo', 'nginx', '-c', str(WORK / 'nginx.conf'))
+        self.proxy()
         config = ROOT / 'integrations/drive/config'
         web = json.loads((config / 'web-with-picker.json').read_text())
         web.update(theme=DRIVE + '/themes/owncloud/theme.json', scripts=[{'src': SCRIPT_AT, 'async': False}],
@@ -95,7 +94,8 @@ class Site:
         self.admin = ('admin', secrets.token_urlsafe(18))
         self.env = {**os.environ, 'OCIS_BASE_DATA_PATH': str(WORK / 'data'), 'OCIS_CONFIG_DIR': str(WORK / 'config'), 'OCIS_URL': DRIVE, 'OCIS_INSECURE': 'true',
                     'PROXY_HTTP_ADDR': '127.0.0.1:9200', 'PROXY_TLS': 'false', 'PROXY_ENABLE_BASIC_AUTH': 'true', 'IDM_ADMIN_PASSWORD': self.admin[1],
-                    'OCIS_LOG_LEVEL': 'error', 'OCIS_ENABLE_PUBLIC_SHARING': 'false', 'WEB_UI_CONFIG_FILE': str(WORK / 'web.json'),
+                    'OCIS_LOG_LEVEL': 'error', 'POSTPROCESSING_DELAY': '3s',      # Drive takes this long over each written file, as with a virus scan
+                    'OCIS_ENABLE_PUBLIC_SHARING': 'false', 'WEB_UI_CONFIG_FILE': str(WORK / 'web.json'),
                     'PROXY_CSP_CONFIG_FILE_LOCATION': str(config / 'csp.yaml')}
         run(str(self.ocis), 'init', '--insecure', 'true', env=self.env)
         (WORK / 'config/app-registry.yaml').write_bytes((config / 'app-registry.yaml').read_bytes())
@@ -127,6 +127,14 @@ class Site:
         self.wait(lambda: b'OnlyOffice' in d.call(self.admin, 'GET', '/app/list')[2], 'the editor is not known to Drive')
         time.sleep(3)
 
+    def proxy(self, office=True, first=True):
+        """The names on this computer; `office`: the editor can be reached. Every connection of before is cut."""
+        (WORK / 'nginx.conf').write_text(NGINX % {'w': WORK, 'at': SCRIPT_AT, 'office': 'proxy_pass http://127.0.0.1:8080' if office else 'return 502'})
+        if not first:
+            run('sudo', 'nginx', '-c', str(WORK / 'nginx.conf'), '-s', 'stop')
+            time.sleep(2)
+        run('sudo', 'nginx', '-c', str(WORK / 'nginx.conf'))
+
     def cut(self):
         self.connector.kill()
         self.connector.wait(30)
@@ -144,12 +152,17 @@ class Site:
         time.sleep(2)
 
     def put(self, name, data):
-        """A new file of the project; its id."""
+        """A file of the project, once Drive is done with it; its id."""
         self.at = f'/dav/spaces/{self.space}/{name}'
         status = d.call(PEOPLE['asha'], 'PUT', self.at, data)[0]
         assert status in (201, 204), status
-        time.sleep(2)
-        return re.search(r'<oc:fileid>([^<]+)', d.props(PEOPLE['asha'], self.at))[1]
+        time.sleep(1)
+        for _ in range(60):
+            said = d.props(PEOPLE['asha'], self.at)
+            if '425 TOO EARLY' not in said:
+                break
+            time.sleep(.5)
+        return re.search(r'<oc:fileid>([^<]+)', said)[1]
 
     def words(self):
         """The words inside the file as Drive has it now."""
@@ -221,10 +234,19 @@ class Person:
     def open(self, ident):
         path = '/f/' + urllib.parse.quote(ident, safe='')
         self.page.goto((DESK + '/place_holder#drive:' if self.desk else DRIVE) + path)
-        self.editor = self.until(lambda: next((f for f in self.page.frames if re.search(r'/(spreadsheet|document|presentation)editor/', f.url)), None), 'no editor', 120)
+        self.ready()
+
+    def ready(self, others=()):
+        self.editor = self.until(lambda: next((f for f in self.page.frames if f not in others and re.search(r'/(spreadsheet|document|presentation)editor/', f.url)), None), 'no editor', 120)
         self.until(lambda: self.js("()=>{const n=window.SSE||window.DE||window.PE,m=n.getController('LeftMenu');"
                                    "return !document.getElementById('loading-mask')&&!!m.api&&!!m.leftMenu.getMenu('file')}"), 'the editor did not get ready', 120)
         self.rest(8)
+
+    def click(self, name):
+        """A file opened as people do: a click on it in Drive's list."""
+        others = [f for f in self.page.frames if '/spreadsheeteditor/' in f.url]
+        self.until(lambda: self.seen(f'[data-test-resource-name="{name}"] >> nth=0'), name + ' is not in the list').locator(f'[data-test-resource-name="{name}"]').first.click()
+        self.ready(others)
 
     def js(self, code, *a):
         return self.editor.evaluate(code, *a)
@@ -251,6 +273,15 @@ class Person:
 
     def unsaved(self):
         return self.js("()=>{const n=window.SSE||window.DE||window.PE,a=n.getController('LeftMenu').api;return a.asc_isDocumentModified?a.asc_isDocumentModified():a.isDocumentModified()}")
+
+    def saved(self):
+        """What was typed is with the editor's server."""
+        self.until(lambda: not self.unsaved(), 'not saved')
+        self.rest(1)
+
+    def press(self):
+        """Version history at once, as the button in the head line asks for it."""
+        self.js("()=>{const n=window.SSE||window.DE||window.PE;n.getController('LeftMenu').clickMenuFileItem(null,'history')}")
 
     def history(self, by='menu', text=None):
         """Presses Version history, with `text` typed just before. Says whether it was still unsaved at the press."""
@@ -342,7 +373,7 @@ def two(browser, name):
 
 def reader(browser, name):
     ident = SITE.put(f'{name}.xlsx', t.book())
-    d.call(PEOPLE['asha'], 'PUT', SITE.at, t.book())
+    SITE.put(f'{name}.xlsx', t.book())
     p = Person(browser, 'arun')
     p.open(ident)
     p.history()
@@ -405,6 +436,121 @@ def restored(browser, name):
     return said
 
 
+def clicked(browser, name):
+    """Every day: Drive's page is there, the file is opened from its list; again after its panel was closed; then a second file of the folder."""
+    first, second = f'{name}-a.xlsx', f'{name}-b.xlsx'
+    SITE.put(second, t.book())
+    at_second = SITE.at
+    SITE.put(first, t.book())
+    p = Person(browser)
+    p.page.goto(DESK + '/place_holder#drive')
+    f = p.until(p.drive, 'no Drive')
+    f.get_by_text('Project one', exact=True).first.click(timeout=60000)
+    p.click(first)
+    file_page = p.editor
+    p.history(text='typedbyasha')
+
+    def panel():
+        return re.sub(r'\s+', ' ', p.drive().locator('#app-sidebar').inner_text())
+    said = {'versions': p.versions(), 'windows': p.windows, 'question': p.question(), 'of the file': first in panel(), 'in the file': ['typedbyasha' in SITE.words()]}
+    f.locator('#app-sidebar .header__close:visible').first.click()
+    p.until(lambda: not p.seen(PANEL), 'the panel stayed')
+    p.page.click(f'.ph-ftab-name:has-text("{first}")')
+    p.rest(1)
+    p.js("()=>Asc.editor.asc_enableKeyEvents(true)")
+    p.write('B9', 'typedagain')
+    p.history()
+    said.update({'again': p.versions(), 'of the same file': first in panel()})
+    said['in the file'].append('typedagain' in SITE.words())
+    p.picture(name + '-again')
+    p.click(second)
+    p.history(text='typedbyasha')
+    p.until(lambda: p.seen(PANEL) and second in panel(), 'no versions of the second file')
+    said.update({'second': p.versions(), 'tabs': p.tabs(), 'editors': [file_page is not p.editor]})
+    SITE.at = at_second
+    said['in the file'].append('typedbyasha' in SITE.words())
+    p.picture(name)
+    return said
+
+
+def slow(browser, name):
+    """The server answers only after 8 seconds: Drive must not show the versions before the newest one is in it."""
+    p = Person(browser)
+    p.open(SITE.put(f'{name}.xlsx', t.book()))
+    p.type('typedbyasha')
+    p.saved()
+    run('docker', 'pause', 'editor')
+    try:
+        p.press()
+        p.rest(8)
+        early = p.tabs()
+    finally:
+        run('docker', 'unpause', 'editor')
+    said = shown(p, name)
+    said.update({'while it waits': early, 'in the file': 'typedbyasha' in SITE.words()})
+    return said
+
+
+def together(browser, name):
+    """Two people press at the same moment: the second one's change is written by the first one's press."""
+    ident = SITE.put(f'{name}.xlsx', t.book())
+    a, b = Person(browser), Person(browser, 'priya')
+    a.open(ident)
+    b.open(ident)
+    a.type('typedbyasha')
+    a.saved()
+    b.press()
+    a.press()
+    said = shown(a, name)
+    said.update({'in the file': 'typedbyasha' in SITE.words(), 'the other': b.versions()})
+    return said
+
+
+def line_lost(browser, name):
+    p = Person(browser)
+    p.open(SITE.put(f'{name}.xlsx', t.book()))
+    p.type('typedbyasha')
+    p.saved()
+    SITE.proxy(office=False, first=False)
+    try:
+        p.press()
+        p.rest(20)
+        said = {'without the line': p.tabs(), 'windows': p.windows, 'still there': p.cell('B7')}
+        p.picture(name)
+    finally:
+        SITE.proxy(first=False)
+
+    def back():
+        p.press()
+        p.rest(5)
+        return p.seen(PANEL)
+    p.until(back, 'no versions after the line came back', 120)
+    said.update({'later': p.versions(), 'in the file': 'typedbyasha' in SITE.words()})
+    return said
+
+
+def repeated(browser, name):
+    """The automatic write fails; the connection is back; pressed without any new change: the server repeats that write."""
+    p = Person(browser)
+    p.open(SITE.put(f'{name}.xlsx', t.book()))
+    p.type('typedbyasha')
+    p.saved()
+    SITE.cut()
+    try:
+        p.until(p.question, 'the automatic write did not fail', 330)
+        said = {'the editor says': p.question(), 'in the file before': 'typedbyasha' in SITE.words()}
+    finally:
+        SITE.connect()
+    p.js("()=>{const b=document.querySelector('.asc-window .btn.primary, .asc-window button.primary');b&&b.click()}")
+    p.rest(1)
+    begun = time.time()
+    p.press()
+    said.update(shown(p, name))
+    said.update({'seconds': round(time.time() - begun), 'in the file': 'typedbyasha' in SITE.words(),
+                 'status': p.js("()=>(document.querySelector('.statusbar')||{innerText:''}).innerText.replace(/\\s+/g,' ')")})
+    return said
+
+
 def outside(browser, name):
     p = Person(browser, desk=False)
     p.open(SITE.put(f'{name}.xlsx', t.book()))
@@ -424,6 +570,14 @@ CASES = {
                                             and s['still there'] == 'typedbyasha' and s['later'] > 0 and s['in the file'] == [True, True]),
     'an old version set back while the file is open': (restored, lambda s: fine(s) and s['answer while open'] == [423] and s['typed is still in the file']
                                                        and s['answer after closing'] in (201, 204) and not s['then in the file'] and not s['half a minute later']),
+    'opened from Drive\'s list, again after closing the panel, a second file': (clicked, lambda s: fine(s) and s['of the file'] and s['again'] > s['versions']
+                                                                            and s['of the same file'] and s['second'] > 0 and s['in the file'] == [True] * 3
+                                                                            and s['tabs'] == [['Drive', True], ['file', False], ['file', False]]),
+    'a slow server': (slow, lambda s: fine(s, **{'in the file': True}) and s['while it waits'][-1] == ['file', True]),
+    'two people press at once': (together, lambda s: fine(s, **{'in the file': True}) and s['the other'] > 0),
+    'the line is lost': (line_lost, lambda s: s['without the line'][-1] == ['file', True] and not s['windows'] and s['still there'] == 'typedbyasha' and s['later'] > 0 and s['in the file']),
+    'the automatic write failed before': (repeated, lambda s: fine(s, **{'in the file': True, 'in the file before': False}) and s['the editor says'] and s['seconds'] < 40
+                                          and 'Saving' not in s['status']),
     'Drive in a tab of its own, without the Desk': (outside, lambda s: fine(s, unsaved=True, **{'in the file': True}) and s['where'].startswith('/files/')),
 }
 

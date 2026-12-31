@@ -304,38 +304,85 @@ div {
         /* cloud-integrations (P61; owner, 31 December 2026): "Version history" opens the file's versions in the Drive page the person
            already has: no new window, so nothing a browser could block. ONLYOFFICE's own question there ("... leave without saving?", whose
            OK undoes every unsaved change) never comes: the changes are saved first, written to Drive, and only then Drive is told.
-           If that does not work or takes longer than a minute the person stays in the file, with the editor's own signs about saving.
+           If that does not work, the line is lost or it takes longer than a minute, the person stays in the file, with the editor's own signs.
            Drive takes the file from its own address; this page names none. */
-        var makeVersions = function (api, asc, tell, sign) {
-            var LONGEST = 60000, ANSWER = 3000, STEP = 200;
-            var busy = false, asking = false, writing = false, ended = false, failed = false;
-            var write = function (id) { return id === asc.c_oAscAsyncAction.ForceSaveButton || id === asc.c_oAscAsyncAction.ForceSaveTimeout; };
+        var makeVersions = function (api, asc, tell, sign, win, over) {
+            /* the server says when a write begins and ends, but nothing when Drive has everything already: how long to wait for a word when this
+               person's own changes are known to be in Drive (ANSWER), and when they aren't (UNSURE); AGAIN: see `stuck` */
+            var LONGEST = 60000, ANSWER = 3000, UNSURE = 15000, AGAIN = 5000, STEP = 200;
+            var action = asc.c_oAscAsyncAction, error = asc.c_oAscError.ID;
+            var busy = false, asking = false, writing = false, ended = false, failed = false, lost = false;
+            var mine = false, changed = 0, covers = 0;          /* own changes not known to be in Drive; the last one; since when a write runs that has them */
+            var write = function (id) { return id === action.ForceSaveButton || id === action.ForceSaveTimeout; };
             var modified = function () { return api.asc_isDocumentModified ? api.asc_isDocumentModified() : api.isDocumentModified(); };
-            api.asc_registerCallback('asc_onStartAction', function (type, id) { if (write(id)) writing = true; });
-            api.asc_registerCallback('asc_onEndAction', function (type, id) { if (write(id)) { writing = false; ended = true; failed = false; } });
+            var typing = function () { return !!api.asc_getCellEditMode && api.asc_getCellEditMode(); };
+            api.asc_registerCallback('asc_onDocumentModifiedChanged', function () {
+                changed = Date.now();
+                if (modified()) mine = true;
+            });
+            api.asc_registerCallback('asc_onStartAction', function (type, id) {
+                if (id === action.Disconnect) lost = true;
+                if (!write(id)) return;
+                writing = true;
+                covers = !modified() && Date.now() - changed > 2000 ? Date.now() : 0;
+            });
+            api.asc_registerCallback('asc_onEndAction', function (type, id) {
+                if (id === action.Disconnect) lost = false;
+                if (!write(id)) return;
+                writing = failed = false;
+                ended = true;
+                if (covers > changed) mine = false;
+            });
+            api.asc_registerCallback('asc_onCoAuthoringDisconnect', function () { lost = true; });
             /* after the end of a write that failed; any other error while we wait for the server's answer counts too */
             api.asc_registerCallback('asc_onError', function (id) {
-                if (asking || id === asc.c_oAscError.ID.ForceSaveButton || id === asc.c_oAscError.ID.ForceSaveTimeout) failed = true;
+                if (asking || id === error.ForceSaveButton || id === error.ForceSaveTimeout) failed = mine = true;
             });
             return function () {
                 if (busy) return;
                 busy = true;
-                var begun = Date.now(), asked = 0, written = false, timer = null;
+                var begun = Date.now(), asked = 0, again = 0, written = false, stuck = false, timer = null, long = [], own = win.setTimeout;
+                /* ONLYOFFICE's fault: a write that failed before is repeated from the server's cache, and its "begun" comes without a time after its
+                   "done". The editor then shows "Saving" for 15 minutes and an error at the end, though the file is written. We ask again: it
+                   lets us only in that state, and once more only while the write still fails. Its long timer is noted, to be ended with it. */
+                win.setTimeout = function (run, ms) {
+                    var id = own.apply(win, arguments);
+                    if (ms === asc.c_nMaxConversionTime) long.push(id);
+                    return id;
+                };
                 var stop = function (open) {
                     clearInterval(timer);
+                    win.setTimeout = own;
                     busy = asking = false;
                     if (open) tell();
                 };
+                var unstick = function () {
+                    while (long.length) win.clearTimeout(long.pop());
+                    if (writing) over();
+                    writing = false;
+                };
                 var step = function () {
-                    if (Date.now() - begun > LONGEST) return stop(false);
+                    var now = Date.now(), more = false;
+                    if (now - begun > LONGEST) {
+                        if (stuck) { unstick(); failed = true; sign(); }
+                        return stop(false);
+                    }
+                    if (typing()) return now - begun > 1000 ? stop(false) : undefined;      /* a wrong formula, or the person types on: not taken away from them */
+                    if (lost && (asked || mine || modified())) return stop(false);
                     if (asked && !written) {                        /* the server writes the file to Drive */
                         if (failed) return stop(false);             /* ONLYOFFICE has said so itself */
-                        if (writing || (!ended && Date.now() - asked < ANSWER)) return;
-                        written = true;                             /* written, or nothing newer than what Drive has */
+                        if (!ended && (writing || stuck)) {
+                            if (now - again < AGAIN) return;
+                            again = now;
+                            more = api.forceSave();
+                            if (more || !stuck) { stuck = stuck || more; return; }
+                            unstick();                              /* "nothing newer": Drive has it */
+                        } else if (!ended && now - asked < (mine ? UNSURE : ANSWER)) return;
+                        written = true;
                         asking = false;
+                        if (changed < asked) mine = false;
                     }
                     if (modified()) {                               /* ours are not with the server yet, or it is being told */
-                        if (api.asc_closeCellEditor && api.asc_getCellEditMode && api.asc_getCellEditMode()) api.asc_closeCellEditor();
                         api.asc_Save(false);
                         return;
                     }
@@ -343,12 +390,13 @@ div {
                     if (writing) return;
                     var before = failed;
                     ended = failed = false;
-                    if (api.forceSave()) { asked = Date.now(); asking = true; return; }
+                    if (api.forceSave()) { asked = again = now; asking = true; return; }
                     failed = before;                                /* nothing new since the last write; in view mode there never is */
                     if (failed) sign();
                     stop(!failed);
                 };
                 timer = setInterval(step, STEP);
+                if (typing()) api.asc_closeCellEditor();            /* once: with a wrong formula it stays open and says why */
                 step();
             };
         };
@@ -368,7 +416,8 @@ div {
                 clearInterval(timer);
                 openVersions = makeVersions(menu.api, w.Asc, function () {
                     try { window.parent.postMessage({ source: 'cloud-editor-ui', type: 'versions' }, '*'); } catch (e) {}
-                }, function () { main.onError(w.Asc.c_oAscError.ID.ForceSaveButton, w.Asc.c_oAscError.Level.NoCritical); });
+                }, function () { main.onError(w.Asc.c_oAscError.ID.ForceSaveButton, w.Asc.c_oAscError.Level.NoCritical); }, w,
+                    function () { main.onLongActionEnd(w.Asc.c_oAscAsyncActionType.Information, w.Asc.c_oAscAsyncAction.ForceSaveButton); });
                 /* the File menu's line is bound to the first function, the two buttons ask for this one */
                 var click = menu.clickMenuFileItem, fire = file.fireEvent;
                 menu.clickMenuFileItem = function (from, action) {
