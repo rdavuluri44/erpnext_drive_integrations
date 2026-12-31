@@ -625,6 +625,8 @@ def seen_and_saved(v, seen, name, others=()):
         one.page.close()
     seen['file'] = v.saved()
     saved = SAVES[v.ident][-1] if seen['file']['saved'] else None
+    if saved:
+        (OUT / (name + '.xlsx')).write_bytes(saved)      # to be opened in Excel by hand; made-up words only
     seen['in the file'], seen['Excel'] = tables_in(saved) if saved else None, refused_by_excel(saved) if saved else 'nothing saved'
     return seen
 
