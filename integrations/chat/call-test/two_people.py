@@ -533,6 +533,51 @@ def before_and_after(launch, one, ravi, direct):
         desk.browser.close()
 
 
+def the_first_press(launch, one, ravi, direct):
+    """Calls that come before the person pressed anything in the Desk. Nothing is asked of the page before that press: a question would count as one."""
+    def calls():
+        one.room('Ravi')
+        since = time.time()
+        check('the first person calls', one.press('Voice call') and one.in_call(), one.errors[-3:])
+        check('the box comes', desk.hears('box Asha is calling.', since, 15), desk.told[-5:])
+
+    def ends(how):
+        since = time.time()
+        how()
+        check('and goes', desk.hears('box', since, 15), desk.told[-5:])
+        if one.frame() and one.who['user_id'] in in_the_call(one.who, direct):
+            one.hang_up()
+        check('the call is over', until(lambda: not in_the_call(one.who, direct) and one.frame() is None, 30), in_the_call(one.who, direct))
+
+    def elsewhere():
+        said, leave = in_from_elsewhere(ravi, direct)
+        check('another device of the second person is in the call', said[0] == 200, said)
+        one.page.wait_for_timeout(3000)
+        leave()
+
+    for case in ('all calls are over', 'one call is over and one still rings'):
+        print('\n8. The first press in the Desk, when %s' % case, flush=True)
+        desk = Desk(launch('--autoplay-policy=document-user-activation-required', '--disable-features=LocalNetworkAccessChecks'), ravi)
+        calls()
+        ends(one.hang_up)
+        calls()
+        if case == 'all calls are over':
+            ends(elsewhere)
+        check('nothing was heard before the press', not [text for _, text in desk.told if text.startswith('ring')], desk.told[-5:])
+        since = time.time()
+        desk.page.click('[data-app-id=erpnext]')
+        desk.page.wait_for_timeout(4000)
+        rings = [text for at, text in desk.told if at >= since and text.startswith('ring')]
+        going = lambda: desk.chat().evaluate('window.ringing.size')
+        if case == 'all calls are over':
+            check('silence', not rings and going() == 0, (rings, going()))
+        else:
+            check('the call that still rings is heard, and it alone', rings == ['ring running'] and going() == 1, (rings, going()))
+            ends(one.hang_up)
+            check('and then silence', until(lambda: going() == 0, 5), going())
+        desk.browser.close()
+
+
 def out_of_reach(two):
     """Chat is hidden, another application is in front: neither the keyboard, the mouse, the wheel nor a screen reader gets into it."""
     chat = two.chat()
@@ -870,6 +915,7 @@ def tried(launch, browser, asha, ravi, site, direct, same):
     asked += two.asked()
     two.page.context.close()
     before_and_after(launch, one, ravi, direct)
+    the_first_press(launch, one, ravi, direct)
     # The Desk's page comes from the trial and not from an address; Chrome's rule about the way from there to a private address has no meaning here.
     third = Desk(launch('--autoplay-policy=document-user-activation-required', '--disable-features=LocalNetworkAccessChecks'), ravi)
     in_the_desk(one, third, site, direct)

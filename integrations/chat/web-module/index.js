@@ -441,6 +441,15 @@ if (window.AudioBufferSourceNode) {
         if (!ringWanted()) quiet(this);
     };
 }
+// A call that still rings at the first click is heard from then on: the page asks for the sound again while it rings.
+let held = null;
+if (window.AudioContext) {
+    const { resume } = window.AudioContext.prototype;
+    window.AudioContext.prototype.resume = function () {
+        if (ringWanted()) held = this;
+        return resume.call(this);
+    };
+}
 /** A call that is shown in its room lies above everything of Element's page, the window of another call too: that window goes to the browser's top layer. */
 function aboveTheCall() {
     const box = document.querySelector('.mx_ToastContainer');
@@ -484,6 +493,7 @@ function lookAtCalls() {
     if (!cli || !cli.getUserId()) return;
     const toasts = callToasts();
     if (ring && !ringWanted()) quiet(ring);
+    if (!ring && held && held.state === 'suspended' && ringWanted()) held.resume().catch(() => undefined);
     for (const [id, call] of waiting) {
         if ((!call.key || toasts.some((toast) => toast.key === call.key)) && !callOver(cli, call)) continue;
         waiting.delete(id);
