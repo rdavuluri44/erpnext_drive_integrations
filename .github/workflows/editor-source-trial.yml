@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['p61/editor-patch-a']
-    paths: ['.github/workflows/editor-source-trial.yml', 'integrations/onlyoffice/source/**', 'integrations/onlyoffice/editor/**', 'integrations/onlyoffice/source_trial.py', 'integrations/onlyoffice/table_trial.py', 'integrations/onlyoffice/filter_trial.py']
+    paths: ['.github/workflows/editor-source-trial.yml', 'integrations/onlyoffice/source/**', 'integrations/onlyoffice/editor/**', 'integrations/onlyoffice/*.py', 'integrations/onlyoffice/editor-wopi.ejs']
 permissions:
   contents: read
   actions: read
@@ -50,22 +50,38 @@ jobs:
           name: cell-built
           path: ${{ runner.temp }}/kit
           retention-days: 5
+
+  # The swap in the real image, without a browser: stopped at any moment, started again, and an image that is not ours to change.
+  swap:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n cell-built -D "$RUNNER_TEMP/kit"
+      - run: |
+          IMAGE=$(python3 -c "import json;print(json.load(open('integrations/onlyoffice/filter-view-check.json'))['image'])")
+          docker run --rm --entrypoint /bin/bash -v "$RUNNER_TEMP/kit:/opt/cloud/editor:ro" -v "$PWD/integrations/onlyoffice/source/swap_trial.sh:/swap_trial.sh:ro" "$IMAGE" /swap_trial.sh
+
   trial:
     needs: build
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        # built: with our repairs, everything must be right. image: untouched, the faults must show.
-        way: [built]
-        part: [clean, view, made, heading, rename, page, stress, speed]
+        # every case is judged by what is right; the untouched image must go wrong where the register names a fault (job "table")
+        way: [ours, image]
+        part: [clean, view, made, heading, rename, rules, speed]
         include:
+          - {way: ours, part: page}
+          - {way: ours, part: stress}
           - {way: image, part: fault}
-          - {way: image, part: heading-fault}
-          - {way: image, part: rename-fault}
-          - {way: image, part: speed}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -74,46 +90,25 @@ jobs:
         if: matrix.way != 'image'
         env:
           GH_TOKEN: ${{ github.token }}
-          WAY: ${{ matrix.way }}
-        run: gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n "cell-$WAY" -D "$RUNNER_TEMP/kit"
+        run: gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n cell-built -D "$RUNNER_TEMP/kit"
       - name: A browser, and a library that writes the made-up workbook
         run: |
           python3 -m venv "$RUNNER_TEMP/page"
           "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r tests/browser-requirements.txt
           "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r integrations/onlyoffice/filter_trial_requirements.txt
           "$RUNNER_TEMP/page/bin/playwright" install --with-deps chromium > "$RUNNER_TEMP/install.txt" 2>&1 || { tail -20 "$RUNNER_TEMP/install.txt"; exit 1; }
-      - name: The editor we pin, with this script
+      - name: Trial
         env:
           WAY: ${{ matrix.way }}
           PART: ${{ matrix.part }}
         run: |
-          IMAGE=$(python3 -c "import json;print(json.load(open('integrations/onlyoffice/filter-view-check.json'))['image'])")
-          docker pull -q "$IMAGE"; mkdir -p "$RUNNER_TEMP/kit"
-          DS=/var/www/onlyoffice/documentserver
-          START="python3 /opt/cloud/editor/use.py || exit 9"; [ "$WAY" != image ] || START=true
-          PAGE=(-v "$PWD/integrations/onlyoffice/editor-wopi.ejs:$DS/web-apps/apps/api/wopi/editor-wopi.ejs:ro")
-          docker run -d --name editor --add-host office-collaboration:172.17.0.1 -p 127.0.0.1:8080:80 \
-            -e JWT_ENABLED=false -e WOPI_ENABLED=true -e GENERATE_FONTS=false --entrypoint /bin/sh \
-            -v "$PWD/deployment/config/onlyoffice-local-production-linux.json:/etc/onlyoffice/documentserver/local-production-linux.json:ro" \
-            "${PAGE[@]}" -v "$RUNNER_TEMP/kit:/opt/cloud/editor:ro" \
-            -v "$PWD/integrations/onlyoffice/plugins/visiblecells:$DS/sdkjs-plugins/visiblecells:ro" \
-            "$IMAGE" -c "$START; exec /app/ds/run-document-server.sh"
-          up() { docker inspect -f '{{.State.Running}}' editor | grep -q true || { docker logs editor 2>&1 | grep -v '^$' | tail -20; exit 1; }; }
-          for i in $(seq 90); do up; [ "$(curl -fs localhost:8080/healthcheck)" = true ] && break; sleep 4; done
-          # the image starts its services twice; a file opened in between is closed again
-          for i in $(seq 50); do up; [ "$(docker exec editor grep -c 'server listening' /var/log/onlyoffice/documentserver/docservice/out.log)" -ge 2 ] && break; sleep 4; done
-          sleep 15; docker exec editor ls -la $DS/sdkjs/cell; [ "$WAY" = image ] || docker exec editor python3 /opt/cloud/editor/use.py --which
-      - name: Trial
-        env:
-          PART: ${{ matrix.part }}
-        run: |
-          PY="$RUNNER_TEMP/page/bin/python -u integrations/onlyoffice"
+          IN=integrations/onlyoffice; PY="$RUNNER_TEMP/page/bin/python -u"; FAULTS="$PY $IN/faults.py --kit $RUNNER_TEMP/kit"
           case "$PART" in
-            stress) $PY/stress_trial.py fixed ;;
-            page) $PY/page_trial.py ordinary ;;
-            speed) $PY/source_trial.py speed ;;
-            heading*|rename*) $PY/table_trial.py "$PART" ;;
-            *) $PY/filter_trial.py "$PART" ;;
+            stress) $FAULTS start "$WAY"; $PY $IN/stress_trial.py fixed ;;
+            page) $FAULTS start "$WAY"; $PY $IN/page_trial.py ordinary ;;
+            speed) $FAULTS start "$WAY"; $PY $IN/source_trial.py speed ;;
+            fault) $FAULTS start "$WAY"; $PY $IN/filter_trial.py fault ;;
+            *) $FAULTS try "$WAY" "$PART" ;;
           esac
       - name: What the server noted
         if: always()
@@ -126,3 +121,19 @@ jobs:
           path: out
           if-no-files-found: ignore
           retention-days: 5
+
+  table:
+    needs: trial
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -p 'source-*' -D all
+          python3 integrations/onlyoffice/faults.py table all/*/faults-*.json && right=0 || right=1
+          cat out/faults.md >> "$GITHUB_STEP_SUMMARY"; exit $right
