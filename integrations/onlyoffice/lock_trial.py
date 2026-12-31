@@ -568,6 +568,42 @@ def sourced(text, wanted, moves, both):
     return steps
 
 
+def cut_between(where, to, gone, back):
+    """B deletes the last row of the list, which looks at $C10; A cuts `where` to `to`; B undoes. `gone`: the text after the cut, for the first cell; `back`: does the undo happen?"""
+    def steps(people, ask, tell):
+        b = openpyxl.Workbook()
+        a = b.active
+        a.title = 'Sheet1'
+        for r in range(1, 21):
+            a.append(['%s%d' % (c, r) for c in 'abcdef'])
+        a.add_data_validation(DataValidation(type='list', formula1='$C10', sqref='F10:F14'))
+        out = io.BytesIO()
+        b.save(out)
+        U.FILE.update(data=out.getvalue(), version=U.FILE['version'] + 1, saved=None)
+        first, second = both = [people(), people('B')]
+
+        def lists(last, text):
+            return ['F%d %s' % (r, text.replace('10', str(r))) for r in range(10, last + 1)]
+
+        def look(what, right):
+            for p in both:
+                ask('%s: %s' % (what, p.who), p.js(SOURCES), right)
+        second.call('14:14', U.delete('delrow'), 0)
+        second.p.wait_for_timeout(4000)
+        look('the last row deleted', lists(13, '$C10'))
+        first.clip(where, 'cut', 0)
+        first.clip(to, 'paste', 0)
+        first.p.wait_for_timeout(4000)
+        look('cut by the other', lists(13, gone))
+        second.told()
+        second.undo()
+        second.p.wait_for_timeout(4000)
+        ask('said', second.told(), [] if back else ["Can't undo this. Someone changed it since."])
+        look('after the undo', lists(14 if back else 13, gone))
+        people.close(ask)
+    return steps
+
+
 def the_sources():
     source, put_in, gone = '$C$5:$C$8', U.insert('insrow'), U.delete('delrow')
     for both in (False, True):
@@ -596,6 +632,9 @@ def the_sources():
                 ('two references, most of the cells lose only the second one to a cut', '$C{r}>$C{r-1}', ('F10', 'F14', '$C{r}>$H{r-1}'), (('C9:C11', 'cut to H9', 0),)),
                 ('a whole column, the first row deleted', '$C:$C', ('F10', 'F13', '$C:$C'), (('10:10', gone, 0),))):
             yield 'a list and its source, %s: %s' % (what, 'two people' if both else 'one person'), sourced(text, wanted, moves, both)
+    # the first and the last cell keep theirs: they don't speak for the ones between them
+    yield 'a list and its source, most of the cells it looks at cut by the other before the undo', cut_between('C11:C13', 'H11', '$H10', False)
+    yield 'a list and its source, cells elsewhere cut by the other before the undo', cut_between('A2:A3', 'K2', '$C10', True)
 
 
 def the_asked():
