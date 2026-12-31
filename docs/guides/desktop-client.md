@@ -143,6 +143,7 @@ on 25 December 2026, the pause and Lock once more that day; the texts are in `ap
 | A helper sees the window | "<name> is seeing this window." On a page the helper may not see: "<name> can't see this page." | "End now" |
 | Quit, with unsaved work | "You have unsaved work in <app>. If you close now, it will be lost." | "Keep working", "Close anyway" |
 | Something waits, window put away | "An approval is waiting for you." "You have new mail." "You have a new chat message." "A task is overdue." "Someone wants to send you a file." "Someone is seeking help." "Sign in again to keep getting notifications." | click it |
+| Somebody calls in Chat, or a call starts in a room, window put away | "Ravi is calling." "Call started in Accounts." | click it: the window opens with the call's message |
 
 **When a cause is named.** Only when Windows or our own check says it for certain, never by the words of an error: the disk is full (Windows' errors 112 and 39), a file is in use (32) or a program
 of ours does not end, there is no connection or it broke off, a signature, checksum or size does not fit. Everything else keeps "It did not work. Nothing was changed." or "The program could not
@@ -160,7 +161,8 @@ unless a line says otherwise.
 | Same experience as the thin client: tabs, Admin's tabs, the Ctrl+Tab strip, the session message and the update notice are the Desk's own, shared. **Every change of a thin-client screen also names what happens in the Windows client** | Owner: "i want experience to be simiar on both platforms" |
 | Full screen, ~~only a Close button. Close puts the window away~~ no window button: Esc twice puts it away (replaced 28 December 2026: the row took room of the screen), ~~and Alt+F4~~ (Alt+F4 does nothing since 25 December 2026); it stays on the taskbar and in Alt+Tab | Owner: "it starts on full screen with only close button, no minimize", "its always available on alt+tab". A window that is only beside the clock would leave Alt+Tab, so it is minimised too |
 | Installs and starts with Windows without asking | Owner. Pinning to the taskbar cannot be done without Windows asking the person, so starting with Windows takes its place |
-| Notifications on by default, only while the window is put away, no names and no amounts | Owner: "so the user knows if something is waiting for him"; other people can see the screen |
+| Notifications on by default, only while the window is put away, no names and no amounts, but for a call (next line) | Owner: "so the user knows if something is waiting for him"; other people can see the screen |
+| The notification of a call names the caller or the room (owner, 31 December 2026). **While the PC is locked, a call shows nothing there.** If it still rings when the PC is unlocked, the notification comes then; one that is shown goes when the PC is locked. When the program can't read whether the PC is locked, it counts as locked | A person must know who calls; Windows can show a notification on its lock screen, to anybody |
 | Sign-in by phone only | As on thin clients; no secret on the PC |
 | Electron, with Chromium's sandbox on for every page and no Node.js in any page (owner, 26 December 2026, after a trial; sections 5 and 6) | The sandbox keeps a page that exploits a flaw away from the person's files |
 | Only our own sites load in the Desk. Another address the person clicks goes to the Desk, one per click: a listed website opens inside the window, for any other the person can ask. An address may be typed in a new tab (owner, 27 December 2026). Nothing opens in the PC's own browser (owner, 26 December 2026) | One rule for thin clients and Windows clients |
@@ -602,7 +604,7 @@ run 51995478453; the checks are listed in [`app/README.md`](../../integrations/d
 - a real printer, and a page that calls `window.print()` by itself;
 - two monitors, sleep and a changed network;
 - Windows' own keys (Alt+Tab, the Win key, Ctrl+Alt+Del, Win+L), and the keys in a real document in the office editor;
-- notifications as a person sees them;
+- notifications as a person sees them, and whether the name in the notification of a call stays in Windows' list of past notifications (Electron has no "don't keep" for this kind); and whether a mail's notification that came after a call's stays when the call's is taken away;
 - a second PC and a clean PC;
 - LocalSend between two real PCs, and a helper's view through the relay;
 - a large download through the private network, and many people at once.

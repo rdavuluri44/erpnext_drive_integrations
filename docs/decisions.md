@@ -4,6 +4,49 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### A call is seen in every application of the Desk (owner, 31 December 2026, P140)
+
+- **Decided (owner, 31 December 2026):** "build the call notice into the current build".
+- **What people see:**
+
+  | Situation | Shown | The person can |
+  |---|---|---|
+  | Somebody calls, another application is in front | "Ravi is calling." in the Desk's top bar | Join, Decline |
+  | The Windows client is put away | a Windows notification "Ravi is calling." | click it: the window opens with the message |
+  | A call starts in a room | "Call started in Accounts." | Join, or close it |
+  | The call is over or was answered on another device | the message goes | |
+
+- **Join** opens Chat in the call's room with the camera off; the other work stays as it is. One call at a time, the newest one-to-one call first.
+- **Why:** the computer rang, and only a person who had Chat in front could see who called.
+- **Changes what the Desk's page does:** the hidden Chat has a size now, unseen and out of reach of keyboard, mouse and screen reader. Without one it did not start at all until the person opened it, because Element holds the browser for too old. The other applications stay as they were.
+- **A locked Windows PC shows nothing:** Windows can show a notification, and with it the name, on its lock screen. If the call still rings at unlocking, the notification comes then.
+- **Alternatives:** the Desk asks Chat every few seconds (late, and work for nothing); a notification without the name (does not say who calls).
+- **State:** built, not on the test site yet. Not covered: phones; Chat that has not signed in since the sign-in.
+- **Where:** `integrations/chat/web-module/index.js`, `erpnext_drive_integrations/www/place_holder.html` (`DESK-CALL`), `integrations/desktop-client/app/src/core.js` and `app.js`; guides `docs/guides/chat.md`,
+  `docs/guides/desk-portal.md`, `docs/guides/desktop-client.md`; register CHAT-8; tests `tests/test_desk_call_notice.py`, `integrations/chat/call-test/two_people.py`, `integrations/chat/tabs-test/trial.py`,
+  `integrations/desktop-client/app/tests/`. AI-assisted by Claude Code.
+
+### An incoming call is seen on the Chat page (owner, 31 December 2026, P140)
+
+- **Decided (owner, 31 December 2026):** "build the call window repair into the current build"; on the camera: "yes, camera off until the person switches it on".
+- **What people see while the Chat page is shown,** in Element's own window and words:
+
+  | Situation | Shown | The person can |
+  |---|---|---|
+  | A person calls | "Incoming voice call" or "Incoming video call", the caller's name and picture | Join, Decline |
+  | A call starts in a room | "Group call started", the room's name and picture | Join, Decline |
+  | Any video call | the switch "Join with video", off | switch the camera on before Join |
+  | A call comes while the person is in another one | the same window; Join is grey, and "Ongoing call" stands beside it under the mouse | Decline |
+
+- **Not shown:** the technical address under the name, "Expand", the line of who is in the call, every other pop-up of Element, and any sign that one waits.
+- **After Join in this window,** or in the Desk's message (the entry above), the microphone is on and the camera off, unless the person switched it on. This holds for these two alone, not for the call button of a room. With the camera off Element opens the call as it opens voice calls: in its small window over the room.
+- **Why:** the module hid all of Element's pop-ups, the incoming call among them. The computer rang for up to 90 seconds with nothing to press.
+- **Alternatives:** a window of our own (a second one to keep, for what Element has); leaving the camera switch on, as Element does (Join would start the camera at once).
+- **Changes** the decision of 29 November 2026 "Chat: one left pane with a drop-down per space": prompts stay hidden, except the window of a call.
+- **State:** built, not on the test site yet. A call while another application of the Desk is in front: the entry above.
+- **Where:** `integrations/chat/web-module/index.js`; register CHAT-8; guide `docs/guides/chat.md`; tests `tests/test_chat_web_module.py`, `integrations/chat/call-test/two_people.py`,
+  `integrations/chat/tabs-test/trial.py`. AI-assisted by Claude Code.
+
 ### A form that was not saved comes back after the next sign-in (owner, 31 December 2026)
 
 - **Decided (owner, 31 December 2026):** "build the private copy of unsaved forms into the current build".
@@ -12125,7 +12168,7 @@ check themselves in keep their existing workflows.
 - **Layout:** a module of Element Web's own plug-in interface, mounted into the unchanged image (no file of
   Element's is replaced, and nothing has to be built): one left pane with the spaces as headings and their rooms in
   drop-downs, "People" for one-to-one chats; Element's space strip, room list (with its search box, filter chips and
-  "+"), space page, settings screen and prompts are hidden; the message box says "Send a message…". Inside the
+  "+"), space page, settings screen and prompts are hidden (since 31 December 2026 the window of an incoming call is shown); the message box says "Send a message…". Inside the
   Desk it follows the Desk's mode and font size, runs Element's own message search for the Desk's search (P53), and
   ends its session on the Desk's sign-out. Register entry CHAT-8.
 - **Clients:** MAS knows exactly two clients, the Desk's chat screen and our phone app; the old-style login other

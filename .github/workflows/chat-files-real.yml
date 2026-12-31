@@ -38,7 +38,7 @@ jobs:
         run: mkdir "$RUNNER_TEMP/pictures/12" && python integrations/chat/files-test/trial.py "$RUNNER_TEMP/element" "$RUNNER_TEMP/pictures/12" 12
       - name: Tabs
         if: ${{ !cancelled() }}
-        run: python integrations/chat/tabs-test/trial.py "$RUNNER_TEMP/element"
+        run: python integrations/chat/tabs-test/trial.py "$RUNNER_TEMP/element" "$RUNNER_TEMP/pictures"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:

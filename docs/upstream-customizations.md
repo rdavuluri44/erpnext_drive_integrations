@@ -1990,6 +1990,21 @@ clean upload 200, the EICAR test file 400).
 - **The Desk's colour theme (P198):** the module sets the variables `--cpd-color-*` of Element's design tokens (11.3.0 read) on `body`, with
   `!important`; critical, success and info colours stay. **Upgrade: re-check** the room list, a room and a dialog in light and dark. **Silent** if a variable is renamed: that part then keeps upstream's
   colour. Test: `tests/test_desk_colours.py` (values and names; no upstream page).
+- **The window of an incoming call (owner, 31 December 2026):** the module hid all of Element's pop-ups (`mx_ToastContainer`), so a computer rang for up to 90 seconds
+  with nothing to press. The pop-up is now hidden only while it holds no `mx_IncomingCallToast`. Element shows one at a time, the highest priority first: a call has 100, every other one less (read in
+  1.12.38; only Element's older kind of call also has 100, and `use_exclusively` puts Element Call in its place). Hidden in the window: the technical address and the line of who is in the call (the last part of
+  `mx_IncomingCallToast_AvatarWithDetails`), "Expand" (`mx_IncomingCallToast_expandButton`) and the edge that shows that more pop-ups wait (`mx_ToastContainer_stacked`). "Join with video" starts on in Element, without a
+  setting; the module presses it once, before the window is painted. Element's setting `user_notice` makes a pop-up of priority 100 too; we don't set it: whoever does must look at it again, for it could stand before a call.
+  The window is at most 360 pixels wide and the name is cut and isolated (`unicode-bidi`) by our style. **Upgrade: re-check** with `integrations/chat/call-test/two_people.py` and `integrations/chat/tabs-test/trial.py`. **Loud** there; without them **silent**: a renamed switch
+  starts the camera at Join, a renamed class hides the window or shows the address. Retire the switch's part once Element has a setting.
+- **A call is told to the Desk (owner, 31 December 2026):** the module reads Element's list of pop-ups (`window.mxToastStore`: `getToasts`, `dismissToast`, its event `update`; keys that begin with `call_`, priority 100), so
+  whatever Element does not ring for is not told. Element does not ring again after its page is loaded again: such a call is looked for once, by the event `org.matrix.msc4075.rtc.notification` and the person's own push rules.
+  Join sends Element's `view_room` with `view_call`, `skipLobby` and `voiceOnly` (camera off); Decline presses Element's button or calls `sendRtcDecline`.
+  In a chat between two people the window names the person who calls, as the Desk's box does (`callName`, `nameTheCaller`: the text of `.mx_IncomingCallToast_AvatarWithDetails>:last-child>:first-child`), and shows no picture. **Upgrade: re-check** with the same two trials. **Silent** without them.
+- **Two faults of Element that calls meet (31 December 2026, 1.12.38), worked round in the module:** (1) the ring of a call that came and went before the person's first click starts together with the next call's ring, and goes on when that call is over too
+  (`LegacyCallHandler.play` waits for `AudioContext.resume()`, and `pause` finds nothing to stop); the module lets a looping sound go on only while the window on top rings. (2) A call shown in its room covers the window of another
+  incoming call (`#mx_PersistedElement_container` lies above `#matrixchat`), so Decline can't be pressed; the module shows that window in the browser's top layer. Posted upstream: the first as [element-web#36447](https://github.com/element-hq/element-web/issues/36447), the second as a comment on [element-web#36440](https://github.com/element-hq/element-web/issues/36440#issuecomment-8262262407), with an open repair, #36441. **Retire at the first Element release that holds #36441:** `aboveTheCall` in the module goes. **Upgrade: re-check** both in
+  `integrations/chat/call-test/two_people.py`; retire each once Element has mended it.
 - **The Desk's text size (repaired 31 December 2026):** the module set `baseFontSizeV2`, which Element had already dropped before 1.12.36:
   the Desk's smaller or larger text did nothing in Chat, and nobody was told. Element's setting is now `fontSizeDelta`, the pixels more or less than the browser's own
   size (-2, 0, +2). The trial of the tabs now measures the size and the mode in the real page.

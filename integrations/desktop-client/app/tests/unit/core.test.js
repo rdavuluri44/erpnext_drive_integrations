@@ -297,6 +297,32 @@ test('what the Desk may say', () => {
   same([t.tell('mail', 2, false), t.tell('mail', 2, true), t.tell('mail', 3, true), t.tell('mail', 1, true), t.tell('task', 1, true), t.tell('chat', 0, true)], [false, false, true, false, true, false]);
 });
 
+test('the notice of a call', () => {
+  const ok = a => c.parseDeskCall('call', [a]), call = (name, room = false, left = 90000) => ok({ name, room, left });
+  same(ok(null), { what: 'call', call: null });
+  same(call('Ravi'), { what: 'call', call: { name: 'Ravi', room: false, left: 90000 } });
+  for (const bad of [{}, 'Ravi', { name: 'Ravi', room: 1, left: 5 }, { name: 'Ravi', room: true }, { name: 'Ravi', room: true, left: 0 }, { name: 'Ravi', room: true, left: 600001 }, { name: 'Ravi', room: true, left: 1.5 },
+    { name: ' \u200b\n', room: true, left: 5 }, { name: 'x'.repeat(201), room: true, left: 5 }]) assert.equal(ok(bad), null, JSON.stringify(bad));
+  assert.equal(c.parseDeskCall('call', []), null);
+  same(call('A\n\u202eB' + 'c'.repeat(100)).call.name, 'A B' + 'c'.repeat(77));
+  assert.equal(c.noticeText('call'), null);      // never without its own words
+  const n = new c.CallNotice(), set = (name, now, room = false, left = 90000) => n.set({ name, room, left }, now);
+  set('Ravi', 0);
+  same([n.look(1, false, false), n.look(2, true, false), n.text, n.look(3, true, false)], ['', 'show', 'Ravi is calling.', '']);
+  n.set(null);
+  same([n.look(4, true, false), n.look(5, true, false)], ['take', '']);
+  set('Accounts', 10, true);
+  same([n.look(11, true, true), n.look(12, true, false), n.text], ['', 'show', 'Call started in Accounts.']);      // locked, then unlocked
+  same([n.look(13, true, true), n.look(14, true, false), n.look(15, false, false)], ['take', 'show', 'take']);
+  same([n.look(90010, true, false), n.text], ['', '']);      // its time is up
+  set('Ravi', 100000);
+  same([n.look(100001, true, true), n.look(190000, true, false)], ['', '']);      // unlocked too late
+  set('Ravi', 200000);
+  n.look(200001, true, false);
+  set('Meera', 200002);
+  same([n.look(200003, true, false), n.text], ['show', 'Meera is calling.']);
+});
+
 test('what our own pages may say', () => {
   const say = (page, ...a) => c.parsePageCall(page, 'act', a);
   same(say('support-ask', 'allow', 's1'), { what: 'act', act: 'allow', id: 's1' });
