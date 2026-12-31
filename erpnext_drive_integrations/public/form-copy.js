@@ -17,6 +17,7 @@
     try { return (await navigator.locks.query()).held.map(l => l.name).filter(n => n.startsWith(LOCK)).map(n => n.slice(LOCK.length)); } catch (_) { return null; }
   };
   const wait = ms => new Promise(r => setTimeout(r, ms));
+  const within = (ms, what) => Promise.race([what, wait(ms).then(() => { throw Error('too long'); })]);
   // The person this page was opened for. The server refuses the page under anybody else's sign-in.
   let who = '';
   const person = () => who || (who = frappe.session?.user || '');
@@ -24,7 +25,7 @@
   let stopped = false;
   async function post(name, body, more = {}) {
     const headers = { Accept: 'application/json', 'Content-Type': 'application/json', 'X-Frappe-CSRF-Token': String(frappe.csrf_token || '') };
-    const r = await fetch(API + name, { method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'manual', headers, body: JSON.stringify(body), ...more });
+    const r = await fetch(API + name, { method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'manual', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(more.most || 60000) });
     if (r.status >= 400 && r.status < 500 && r.status !== 429) {
       const over = [401, 403].includes(r.status) || r.status === 400 && /CSRFTokenError/.test(await r.text().catch(() => ''));   // this page's sign-in is over
       if (over) stopped = true;
@@ -69,8 +70,10 @@
   }
 
   // ---------- while the person types ----------
-  // id -> {base: as it was before the person's first touch, stamp: of which saved state, sent: what the server has, no: what it refused, at: when it was sent}
+  // id -> {base: as it was before the person's first touch, stamp: of which saved state, sent: what the server has, no: what it refused, at: when it was sent,
+  // took: the key of the lost copy this form was opened from, until the server has a new one}
   const seen = new Map();
+  const over = new Map();      // forms whose copy is needed no more, with `took`, until the server has heard it
   let timer = 0, first = 0, running = null;
   const stamp = doc => String(doc.modified || '');
   const quiet = () => !frappe.request?.ajax_count;
@@ -91,7 +94,7 @@
   }
   for (const kind of ['pointerdown', 'keydown', 'paste', 'drop', 'input', 'change']) document.addEventListener(kind, touched, { capture: true, passive: true });
   function run() {
-    if (running) return;
+    if (running) { timer = setTimeout(run, 700); return; }
     // A rate or a tax that is being fetched belongs to the row: waited for, at most 15 seconds more.
     if (!quiet() && Date.now() - first < EVERY + 15000) { timer = setTimeout(run, 700); return; }
     first = 0;
@@ -101,19 +104,21 @@
     }).then(() => { running = null; });
   }
   async function look() {
-    const now = held(), gone = [];
+    const now = held();
     for (const [key, s] of [...seen]) {
       if (stopped) return;
       const doc = now.get(key);
-      if (!doc || !doc.__unsaved) { seen.delete(key); if (s.sent) gone.push(key); continue; }
+      if (!doc || !doc.__unsaved) { seen.delete(key); if (s.sent) over.set(key, s.took); continue; }
       const text = JSON.stringify(content(doc));
-      if (text === s.base || text.length > MOST) { if (s.sent) { gone.push(key); s.sent = null; } continue; }   // as before, or too large: no copy
+      if (text === s.base || text.length > MOST) { if (s.sent) { over.set(key, s.took); s.sent = s.took = null; } continue; }   // as before, or too large: no copy
       if (text === s.sent || text === s.no || s.no === true) continue;
       const left = s.at + EVERY - Date.now();
       if (left > 0) { setTimeout(soon, left, 0); continue; }
       await send(s, doc, text);
     }
-    if (gone.length && !stopped) await post('drop', { person: person(), window: own, forms: forms(gone) }).catch(() => {});
+    if (!over.size || stopped) return;
+    const gone = [...over.keys()];
+    try { if ((await post('drop', { person: person(), window: own, forms: forms(gone), keys: [...over.values()].filter(Boolean) })).dropped) gone.forEach(key => over.delete(key)); } catch (_) { /* with the next one */ }
   }
   // Of a saved document the copy says what the person changed: only that goes over the document as it is when the form is opened again.
   function changes(s, doc, now) {
@@ -135,25 +140,25 @@
     let said;
     try {
       said = await post('keep', { person: person(), window: own, kind: doc.doctype, form: String(doc.name), new: !!doc.__islocal,
-        base: doc.__islocal ? null : String(doc.modified || ''), content: changes(s, doc, JSON.parse(text)) });
-    } catch (_) { setTimeout(soon, EVERY, 0); return false; }
-    if (said.kept) { s.sent = text; return true; }
+        base: doc.__islocal ? null : String(doc.modified || ''), content: changes(s, doc, JSON.parse(text)), took: s.took || over.get(id(doc.doctype, doc.name)) || null });
+    } catch (_) { setTimeout(soon, EVERY, 0); return; }
+    if (said.kept) { s.sent = text; s.took = null; over.delete(id(doc.doctype, doc.name)); return; }
     if (said.code === 'left_out') s.no = true;
     else if (['no_right', 'too_big', 'saved', 'bad_request', 'skipped'].includes(said.code)) s.no = text;
     else setTimeout(soon, EVERY, 0);
-    return false;
   }
   setInterval(() => {
-    if (stopped || running || !seen.size) return;
+    if (stopped || running || !seen.size && !over.size) return;
     const now = held();
-    if ([...seen].some(([key, s]) => s.sent && !now.get(key)?.__unsaved)) soon(0);
+    if (over.size || [...seen].some(([key, s]) => s.sent && !now.get(key)?.__unsaved)) soon(0);
   }, 5000);
   // The page's own save names its copy, so the server drops it with the save, even if the answer never comes back.
   jQuery(document).ajaxSend((_e, xhr, options) => {
     if (!seen.size || !/frappe\.desk\.form\.save\.savedocs/.test(options.url || '')) return;
     try {
       const doc = JSON.parse(new URLSearchParams(options.data).get('doc'));
-      if (seen.has(id(doc.doctype, doc.name))) xhr.setRequestHeader('X-Form-Copy', [own, encodeURIComponent(doc.doctype), encodeURIComponent(doc.name)].join('|'));
+      const s = seen.get(id(doc.doctype, doc.name));
+      if (s) xhr.setRequestHeader('X-Form-Copy', [own, encodeURIComponent(doc.doctype), encodeURIComponent(doc.name), s.took || ''].join('|'));
     } catch (_) { /* then the page drops it when the form is saved */ }
   });
 
@@ -171,7 +176,9 @@
     stopped = true;
     clearTimeout(timer);
     await Promise.race([running, wait(1000)]);
-    if (seen.size) await Promise.race([post('drop', { person: person(), window: own, forms: null }).catch(() => {}), wait(1500)]);
+    const all = [...new Set([...seen.keys(), ...over.keys()])], keys = [...[...seen.values()].map(s => s.took), ...over.values()].filter(Boolean);
+    // `leave`: a copy that is still on its way is refused when it arrives.
+    if (all.length) await Promise.race([post('drop', { person: person(), window: own, forms: forms(all), keys, leave: true }).catch(() => {}), wait(1500)]);
     seen.clear();
   }
   // Nothing goes when the page itself goes: the PC may be shutting down, the client may be updating, the browser may be closed for the person.
@@ -248,9 +255,9 @@
     return false;
   }
   // Puts back until the form shows what was left and nothing can change it any more.
-  async function asLeft(name, was) {
+  async function asLeft(name, was, left) {
     for (let turn = 0; turn < 4; turn++) {
-      const calm = await settled(name, turn ? 5000 : 20000);
+      const calm = await settled(name, left(turn ? 5000 : 20000));
       if (!shows(name)) return false;
       if (!putBack(window.cur_frm.doc, was) && calm) return true;
       window.cur_frm.refresh_fields();
@@ -259,25 +266,30 @@
   }
   // A form that could not be shown as it was left must not be saved by mistake: it leaves the screen and the page. The copy stays.
   async function takeOff(kind, name) {
-    const doc = window.locals?.[kind]?.[name];
+    const doc = window.locals?.[kind]?.[name], page = window.cur_frm?.docname === name ? jQuery(window.cur_frm.wrapper) : null;
+    const there = () => shows(name) || !!page && frappe.container?.page === page[0];
     seen.delete(id(kind, name));
     if (doc) doc.__unsaved = 0;
     try {
-      if (window.cur_frm?.docname === name) removeEventListener('beforeunload', window.cur_frm.beforeUnloadListener, { capture: true });
-      if (shows(name)) await Promise.race([frappe.set_route('List', kind), wait(10000)]);
+      if (page) removeEventListener('beforeunload', window.cur_frm.beforeUnloadListener, { capture: true });
+      if (there()) { void frappe.set_route('List', kind); for (let i = 0; i < 30 && there(); i++) await wait(100); }
+      if (there()) page?.hide();      // the list does not come either: nothing can be saved here until the page is new
       frappe.model.remove_from_locals(kind, name);
     } catch (_) { /* then the page is loaded anew */ }
-    if (shows(name) || window.locals?.[kind]?.[name]) setTimeout(() => location.assign('/desk'), 0);
+    if (there() || window.locals?.[kind]?.[name]) setTimeout(() => location.assign('/desk'), 0);
   }
   const type = kind => Promise.race([new Promise(r => frappe.model.with_doctype(kind, r)), wait(20000)]).then(() => !!frappe.get_meta(kind));
   let opening = false;
   addEventListener('keydown', e => { if (opening) { e.preventDefault(); e.stopImmediatePropagation(); } }, { capture: true });     // no Ctrl+S before it is right
   // 'open': the form shows as it was left; 'gone': there is nothing to open for this person any more; 'failed': not now, the copy is kept.
-  // The old copy goes only when this page has one of its own.
+  // The old copy stays until the server has a new one of this page, or the save: it goes in the same step. Meanwhile the page holds a lock of
+  // its key, so nobody is asked about it.
+  // Nothing is waited for longer than 30 seconds, and all of it not longer than a minute. Then screen and keys are free again.
   async function open(key) {
     if (stopped || opening || !person()) return 'failed';
     let head, right = false, put = false;
-    try { head = await post('show', { key, live: await live() }); } catch (_) { return 'failed'; }
+    const end = Date.now() + 60000, left = most => Math.max(0, Math.min(most, end - Date.now()));
+    try { head = await post('show', { key, live: await live() }, { most: 30000 }); } catch (_) { return 'failed'; }
     if (head.code === 'gone') return 'gone';
     const { kind, name } = head;
     if (!kind || window.locals?.[kind]?.[name]?.__unsaved) return 'failed';     // the second: open and changed in this page already
@@ -291,7 +303,7 @@
         (frappe.model.docinfo[kind] = frappe.model.docinfo[kind] || {})[name] = {};
       } else {
         frappe.model.clear_doc(kind, name);     // the document as it is saved now, then what the person had changed
-        doc = await frappe.model.with_doc(kind, name).catch(() => null);
+        doc = await within(left(30000), frappe.model.with_doc(kind, name));
         if (!doc) return 'failed';
         base = JSON.stringify(content(doc));
         doc.modified = head.base;               // changed by somebody meanwhile: Frappe says so when it is saved
@@ -301,18 +313,18 @@
       fill(doc, head);
       frappe.model.add_to_locals(doc);
       const was = photo(doc);
-      await frappe.set_route('Form', kind, name);
-      if (!(await asLeft(name, was))) return 'failed';
+      await within(left(30000), frappe.set_route('Form', kind, name));
+      if (!(await asLeft(name, was, left))) return 'failed';
       window.cur_frm.dirty();
-      const s = { base, stamp: stamp(window.cur_frm.doc), sent: null, no: null, at: 0 };
-      seen.set(id(kind, name), s);
+      seen.set(id(kind, name), { base, stamp: stamp(window.cur_frm.doc), sent: 'opened', no: null, at: 0, took: key });
+      await new Promise(r => { try { navigator.locks.request(LOCK + key, { ifAvailable: true }, () => { r(); return new Promise(() => {}); }).catch(r); } catch (_) { r(); } });
       right = true;
-      if (await send(s, window.cur_frm.doc, JSON.stringify(content(window.cur_frm.doc)))) await post('drop', { keys: [key] }).catch(() => {});
       return 'open';
-    } catch (_) { return right ? 'open' : 'failed'; } finally {
+    } catch (_) { return 'failed'; } finally {
       if (put && !right) await takeOff(kind, name);
       opening = false;
       frappe.dom.unfreeze();
+      if (right) soon(0);
     }
   }
   window.__formCopy = { open, forget, unsaved, live };

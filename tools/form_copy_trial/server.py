@@ -11,7 +11,7 @@ from site_words import WORD  # noqa: E402
 from trial import Browser, check  # noqa: E402
 
 A, B, CALL = 'buyer@example.com', 'other@example.com', '/api/method/erpnext_drive_integrations.form_copy.api.'
-WINDOW, SECOND = 'a' * 32, 'b' * 32
+WINDOW, SECOND, THIRD, FOURTH = 'a' * 32, 'b' * 32, 'c' * 32, 'd' * 32
 ORDER = 'Purchase Order'
 IN = '''
 import json, frappe
@@ -44,12 +44,15 @@ out = {{"token": json.loads(row[0][0]).get("csrf_token") if row else None}}''')[
         except ValueError:
             return {'http': answer.status_code}
 
-    def keep(self, form='new-purchase-order-aaaaaaaaaa', window=WINDOW, new=True, base=None, person=None, kind=ORDER, **values):
+    def keep(self, form='new-purchase-order-aaaaaaaaaa', window=WINDOW, new=True, base=None, person=None, kind=ORDER, took=None, **values):
         values = {'supplier': 'Example Supplier', **values}
         fields = {kind: [*values, 'items', 'trial_hidden', 'workflow_state', 'owner'], 'Purchase Order Item': ['item_code', 'qty', 'rate', 'trial_row_hidden']}
         rows = {'items': [{'name': 'new-row-1', 'new': True, 'values': {'item_code': 'Cement', 'qty': 3, 'rate': 7, 'trial_row_hidden': 'no'}}]}
-        return self.call('keep', person=person or self.user, window=window, kind=kind, form=form, new=new, base=base,
+        return self.call('keep', person=person or self.user, window=window, kind=kind, form=form, new=new, base=base, took=took,
                          content={'fields': fields, 'values': {**values, 'trial_hidden': 'no', 'owner': 'Administrator'}, 'rows': rows})
+
+    def show(self, key, live=()):
+        return self.call('show', key=key, live=list(live))
 
     def lost(self, live=()):
         return self.call('newest', live=None if live is None else list(live)).get('lost')
@@ -82,7 +85,7 @@ def main():
 
     print('Only the person')
     check('the other person is asked nothing', b.lost() is None)
-    check('and gets nothing with the key', b.call('show', key=found['key'], live=[]).get('code') == 'gone')
+    check('and gets nothing with the key', b.show(found['key']).get('code') == 'gone')
     b.call('drop', keys=[found['key']])
     check('and deletes nothing', a.lost() is not None)
     site(f'from frappe.utils.password import update_password\nupdate_password("Administrator", {WORD!r})\nout = 1')
@@ -121,26 +124,28 @@ out = 1''')
     a, b = Person(A), Person(B)
 
     print("Open, with today's rights")
-    said = a.call('show', key=found['key'], live=[])
+    said = a.show(found['key'])
     check('the form as it was left', (said.get('kind'), said.get('new')) == (ORDER, True) and said['content']['values'] == {'supplier': 'Example Supplier'}
           and said['content']['rows']['items'][0]['values'] == {'item_code': 'Cement', 'qty': 3, 'rate': 7}, said)
+    check('while a page has it open nobody is asked about it', a.lost([THIRD, found['key']]) is None and a.show(found['key'], [found['key']]).get('code') == 'gone')
+    check('and it is asked about when that page is gone too', (a.lost() or {}).get('key') == found['key'])
     text = json.dumps(said)
     check('a field without a right is not even named', not [w for w in ('trial_hidden', 'trial_row_hidden', 'owner', 'workflow_state') if w in text], text[:600])
     roles(A, ['Item Manager'])
     check('without the right to make an order: not asked', a.lost() is None)
-    check('and not opened', a.call('show', key=found['key'], live=[]).get('code') == 'gone')
+    check('and not opened', a.show(found['key']).get('code') == 'gone')
     roles(A, ['Purchase User', 'Purchase Manager', 'Stock User', 'Item Manager'])
     check('with it again: asked', a.lost() is not None)
 
     row = found['key']
     site(f'frappe.db.sql("update `tabUnsaved Form` set user=%s, session=%s where name=%s", ({B!r}, "x", {row!r}))\nout = 1')
-    check('moved to another person: it opens for nobody', b.lost() is None and b.call('show', key=row, live=[]).get('code') == 'gone')
+    check('moved to another person: it opens for nobody', b.lost() is None and b.show(row).get('code') == 'gone')
     site(f'frappe.db.sql("update `tabUnsaved Form` set user=%s where name=%s", ({A!r}, {row!r}))\nout = 1')
     check('back with its own person it does', (a.lost() or {}).get('key') == row)
     a.keep(form='new-purchase-order-dddddddddd', trial_note='of another')
     site(f'''other = frappe.db.sql("select content from `tabUnsaved Form` where name!=%s", ({row!r},))[0][0]
 frappe.db.sql("update `tabUnsaved Form` set content=%s where name=%s", (other, {row!r}))\nout = 1''')
-    check('nor with the content of another row', a.call('show', key=row, live=[]).get('code') == 'gone')
+    check('nor with the content of another row', a.show(row).get('code') == 'gone')
 
     print('Several')
     site('frappe.db.sql("update `tabUnsaved Form` set at=at-10")\nout = 1')
@@ -148,8 +153,13 @@ frappe.db.sql("update `tabUnsaved Form` set content=%s where name=%s", (other, {
         a.keep(form=f'new-purchase-order-bbbbbbbb{n:02}', window=SECOND)
     check('at most twenty for a person, the oldest go', site(f'out = frappe.db.count("Unsaved Form", {{"user": {A!r}}})') == 20)
     check('one still open is not asked about', a.lost([SECOND]) is None)
-    a.call('drop', person=A, window=SECOND, forms=None)
-    check('the whole window dropped', a.lost() is None)
+    a.call('drop', person=A, window=SECOND, forms=[[ORDER, f'new-purchase-order-bbbbbbbb{n:02}'] for n in range(1, 24)])
+    check('all forms of the window dropped', a.lost() is None)
+    check('a form that was only dropped is kept again when it is changed again', a.keep(form='new-purchase-order-bbbbbbbb01', window=SECOND) == {'kept': True})
+    a.call('drop', person=A, window=SECOND, forms=[[ORDER, 'new-purchase-order-bbbbbbbb01']], leave=True)
+    said = a.keep(form='new-purchase-order-bbbbbbbb01', window=SECOND)
+    check('given up with the page: what was still on its way is refused', said.get('code') == 'saved' and a.lost() is None, said)
+    site('frappe.db.sql("delete from `tabUnsaved Form`")\nout = 1')
 
     limit = 'from erpnext_drive_integrations.custom_hr import app_settings\nfrappe.db.set_single_value("Phone App Settings", "unsaved_form_person_mb", %s)\nfrappe.clear_cache()\nout = app_settings.value("unsaved_form_person_mb")'
     check('one MB for a person', site(limit % 1) == 1)
@@ -159,7 +169,7 @@ frappe.db.sql("update `tabUnsaved Form` set content=%s where name=%s", (other, {
     sizes = site(f'out = frappe.db.sql("select size, length(content) from `tabUnsaved Form` where user=%s", ({A!r},))')
     check('together not above the limit, the newest stays', 0 < len(sizes) < 3 and sum(size for size, _ in sizes) <= 1_000_000 and all(size == there for size, there in sizes), sizes)
     site(limit % 10)
-    a.call('drop', person=A, window=WINDOW, forms=None)
+    site('frappe.db.sql("delete from `tabUnsaved Form`")\nout = 1')
 
     print('A save whose copy cannot be deleted at that moment')
     a.keep(form='new-purchase-order-ffffffffff', trial_note='a word of the form')
@@ -169,14 +179,17 @@ frappe.db.sql("update `tabUnsaved Form` set content=%s where name=%s", (other, {
             'items': [{'doctype': 'Purchase Order Item', 'name': 'new-row-1', '__islocal': 1, 'item_code': 'Cement', 'qty': 3, 'rate': 7, 'schedule_date': '2030-01-01', 'uom': 'Nos', 'conversion_factor': 1}]}
     said = a.keep(form='new-purchase-order-ffffffffff', trial_note='a word of the form too')
     check('a copy says so and comes again', said.get('code') == 'busy', said)
+    began = time.time()
     answer = a.http.post(trial.WEB + '/api/method/frappe.desk.form.save.savedocs', data={'doc': json.dumps(held), 'action': 'Save'}, timeout=300,
                          headers={'X-Frappe-CSRF-Token': a.token, 'X-Form-Copy': f'{WINDOW}|Purchase%20Order|new-purchase-order-ffffffffff'})
+    took = time.time() - began
     check('the save itself is stored', answer.status_code == 200 and site('out = frappe.db.count("Purchase Order")') == 1, answer.text[-600:])
+    check(f'and its answer does not wait for the lock: {took:.0f} seconds', took < 30, took)
     logs = site('from frappe.deferred_insert import save_to_db\nsave_to_db()\nout = frappe.get_all("Error Log", fields=["*"], limit=0)')
     ours = [each for each in logs if 'was not deleted' in str(each)]
     check('the fault stands in the error log, once', len(ours) == 1 and 'QueryTimeoutError' in str(ours), (len(logs), [each.get('method') for each in logs]))
     check('and nothing there has a value of the form', not [each for each in logs if 'a word of the form' in str(each) or 'Cement' in str(each)], [each.get('method') for each in logs])
-    a.call('drop', person=A, window=WINDOW, forms=None)
+    time.sleep(max(0, 80 - (time.time() - began)))       # until the lock is gone
     site('frappe.db.sql("delete from `tabPurchase Order`"); frappe.db.sql("delete from `tabPurchase Order Item`"); frappe.db.sql("delete from `tabError Log`"); frappe.db.sql("delete from `tabUnsaved Form`")\nout = 1')
 
     print('A save that arrived')
@@ -192,11 +205,27 @@ frappe.db.sql("update `tabUnsaved Form` set content=%s where name=%s", (other, {
     name, modified = site('out = frappe.db.sql("select name, cast(modified as char) from `tabPurchase Order`")[0]')
     said = a.keep(form=name, new=False, base=modified)
     check('a changed saved order is kept', said == {'kept': True}, said)
-    said = a.call('show', key=(a.lost() or {}).get('key'), live=[])
+    said = a.show((a.lost() or {}).get('key'))
     check('with the time it was read at', said.get('base') == modified and not said.get('new'), said)
     a.http.post(trial.WEB + '/api/method/frappe.desk.form.save.savedocs', data={'doc': json.dumps({**order, 'supplier': 'Nobody'}), 'action': 'Save'}, timeout=60,
                 headers={'X-Frappe-CSRF-Token': a.token, 'X-Form-Copy': f'{WINDOW}|Purchase%20Order|{name}'})
     check('a save that was refused leaves it', a.lost() is not None)
+
+    print('Opened in another window')
+    key = a.lost()['key']
+    said = a.keep(form=name, window=THIRD, new=False, base=modified, trial_note='typed anew without opening it')
+    check('a page that did not open it leaves it alone', site('out = frappe.db.count("Unsaved Form", {"content": ("is", "set")})') == 2, said)
+    said = a.keep(form='new-purchase-order-aaaaaaaaaa', window=FOURTH, took=key)
+    check('nor does it go with another form', site(f'out = frappe.db.exists("Unsaved Form", {key!r})') == key, said)
+    a.call('drop', person=A, window=FOURTH, forms=[[ORDER, 'new-purchase-order-aaaaaaaaaa']])
+    said = a.keep(form=name, window=THIRD, new=False, base=modified, trial_note='from the new page', took=key)
+    rows = site('out = frappe.db.sql("select name from `tabUnsaved Form` where saved is null")')
+    check('the first copy of the new page takes the place of the old one', said == {'kept': True} and len(rows) == 1 and rows[0][0] != key, (said, rows))
+    fresh = site(f'out = frappe.get_doc("Purchase Order", {name!r}).as_dict()')
+    answer = a.http.post(trial.WEB + '/api/method/frappe.desk.form.save.savedocs', data={'doc': json.dumps({**fresh, 'trial_note': 'saved', '__unsaved': 1}), 'action': 'Save'}, timeout=60,
+                         headers={'X-Frappe-CSRF-Token': a.token, 'X-Form-Copy': f'{FOURTH}|Purchase%20Order|{name}|{rows[0][0]}'})
+    check('saved before any copy of the new page arrived: the old one is gone', answer.status_code == 200 and a.lost() is None, answer.text[-600:])
+    a.keep()
 
     print('The end of a copy')
     site('frappe.db.sql("update `tabUnsaved Form` set at=at-7*86400-5")\nout = 1')

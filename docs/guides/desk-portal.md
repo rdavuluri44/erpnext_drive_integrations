@@ -855,7 +855,7 @@ questions of the Desk count every changed form of the page now, also one behind 
 - **Today's rights count again at Open.** Who may no longer make or change the document is not asked. A field whose right is gone is left out.
 - **No copy** of: the set-up of the system (accounts, roles, scripts, connections, workflows, settings pages), every type with a password field, a form of more than
   2,000,000 characters or 5,000 rows. More types: the hook `form_copy_left_out`, a list of type names in any app's `hooks.py`. At most 20 copies for a person, and
-  `unsaved_form_person_mb` together; the oldest go, never the newest.
+  `unsaved_form_person_mb` together; the oldest go, never the newest. A form whose copy went that way has one again at its next change.
 - **Salary forms are kept too:** encrypted, and only for the person who typed them.
 - Small windows that open over a form ("quick entry", a dialog) are no forms: what is typed there is not kept.
 
@@ -871,11 +871,14 @@ site's configuration file, can still read them. A report on the table shows who 
 - The form's own scripts run when a form shows, and could set today's price or tax. The page waits until they are done and puts back what the person left: rows and
   sums together. Saving calculates as always, with today's price rules, as for any
   form. A form that cannot be shown as it was left does not stay on the screen; the copy is kept.
+- **Nothing is waited for longer than 30 seconds,** and an Open not longer than about a minute. Then the message comes, and screen and keys are free again.
+- **The old copy stays until there is something newer:** it goes in one step with the first new copy that arrives, with the save, or when the person gives the form up.
+  While the page that opened it is open, nobody is asked about it. An Open that failed changes nothing.
 - **Into a saved document goes only what the person had changed,** a table's rows by their names. What somebody else changed there meanwhile stays.
 - **A saved document that somebody changed meanwhile:** the copy opens over the document as it is now, and Frappe's own message comes at saving ("... has been modified
   after you have opened it"). Nothing is written over.
 - **The save arrived but its answer was lost:** the page names its copy with every save, and the server drops the copy right after the save is stored. So nobody is asked
-  about a form that is there already.
+  about a form that is there already. The save's answer waits at most about three seconds for a copy that is locked.
 - **Files:** a file in a field of a new form is on the server already (Frappe attaches it to the form's temporary name) and joins the document when the opened form is
   saved, because the form keeps that name. Other attachments need a saved form in Frappe, so there are none to lose. A file nobody ever saves a form for stays on the server, as before.
 

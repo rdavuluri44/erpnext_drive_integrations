@@ -159,6 +159,7 @@ class TheCalls(unittest.TestCase):
             with mock.patch.object(service, '_end_of_copy', side_effect=error('a word of the form')) as end:
                 service._saved('a@example.com', None, 'Order', 'new-1', True, '1')
             self.assertEqual((end.call_count, self.frappe.db.rollback.call_count, len(self.logged)), (tries, tries, 1), error)
+            self.assertIn('lock_wait_timeout=DEFAULT', self.frappe.db.sql.call_args.args[0], 'the short wait ends with it')
             self.assertNotIn('word', str(self.logged))
             self.assertIn(error.__name__, self.logged[0][1])
             self.assertIs(self.local.form_dict, form, 'the request has its values again')

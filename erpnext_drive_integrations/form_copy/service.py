@@ -18,8 +18,9 @@ import frappe
 from erpnext_drive_integrations.form_copy import rules
 
 DOCTYPE = 'Unsaved Form'
-HEADER = 'X-Form-Copy'      # a save says which copy it makes needless: window, type, name
+HEADER = 'X-Form-Copy'      # a save says which copy it makes needless: window, type, name, and the lost copy it was opened from
 DAYS, TOTAL = 'unsaved_form_days', 'unsaved_form_person_mb'
+WAIT = 3     # seconds a person's save waits, at most, for a copy that is locked
 
 
 def enabled():
@@ -139,8 +140,9 @@ def _checked(kind, name, new, content):
 
 # ---------- the calls ----------
 
-def keep(person, window, kind, name, new, base, content):
-    """The form as it stands in that window, in place of the copy before. `base`: when the saved document was changed last, as the page knows it."""
+def keep(person, window, kind, name, new, base, content, took=None):
+    """The form as it stands in that window, in place of the copy before. `base`: when the saved document was changed last, as the page knows it.
+    `took`: the key of the lost copy this form was opened from; it goes with this one."""
     user = me()
     if person != user:      # a page of somebody who was signed in on this computer before
         raise rules.Refused('other_person')
@@ -163,15 +165,17 @@ def keep(person, window, kind, name, new, base, content):
     again = ', '.join(f'`{column}`=VALUES(`{column}`)' for column in values if column not in ('name', 'creation'))
     frappe.db.sql(f"INSERT INTO `tab{DOCTYPE}` ({columns}) VALUES ({', '.join(['%s'] * len(values))}) ON DUPLICATE KEY UPDATE {again}", tuple(values.values()))
     # Not more than so many, and not more than so much together: the oldest go, never the one just written.
-    others = frappe.db.sql(f'SELECT `name`, `size` FROM `tab{DOCTYPE}` WHERE `user`=%s AND `saved` IS NULL AND `name`!=%s ORDER BY `at` DESC, `name`', (user, row))
-    old = rules.too_many(others, len(text), _setting(TOTAL) * 1_000_000)
+    others = frappe.db.sql(f'SELECT `name`, `size`, `form` FROM `tab{DOCTYPE}` WHERE `user`=%s AND `saved` IS NULL AND `name`!=%s ORDER BY `at` DESC, `name`', (user, row))
+    old = [each[0] for each in others if (each[0], each[2]) == (took, form)]
+    old += rules.too_many([each[:2] for each in others if each[0] not in old], len(text), _setting(TOTAL) * 1_000_000)
     if old:
         frappe.db.delete(DOCTYPE, {'name': ('in', old)})
     return row
 
 
 def _lost(user, live):
-    """The person's copies whose window is gone without a choice of theirs, the newest first. `live`: the windows of this browser that are open; None: unknown."""
+    """The person's copies whose window is gone without a choice of theirs, the newest first. `live`: the windows of this browser that are
+    open, and the keys of copies opened in them; None: unknown."""
     from frappe.sessions import get_expired_threshold
     rows = frappe.db.sql(f'SELECT `name`, `window`, `session`, `form`, `at`, `head` FROM `tab{DOCTYPE}` WHERE `user`=%s AND `saved` IS NULL AND `at`>%s ORDER BY `at` DESC, `name`',
                          (user, _now() - _days() * 86400), as_dict=True)
@@ -183,7 +187,7 @@ def _lost(user, live):
     mine = _session()
 
     def there(row):
-        if live is not None and row.window in live:
+        if live is not None and (row.window in live or row.name in live):
             return True
         return row.session in signed and (row.session != mine or live is None)
     here = {row.form for row in rows if there(row)}     # open again in a window: that one counts
@@ -223,7 +227,7 @@ def newest(live):
 
 
 def show(key, live):
-    """The form as it was left, for the person's own page. The copy stays until that page has one of its own."""
+    """The form as it was left, for the person's own page. The copy stays until that page has one of its own, or saved the form."""
     user = me()
     row = next((row for row in _lost(user, _windows(live)) if row.name == key), None)
     opened = _opened(row, user) if row else None
@@ -233,17 +237,20 @@ def show(key, live):
     return {**{name: head[name] for name in ('kind', 'name', 'new', 'base')}, 'content': content}
 
 
-def drop(person, keys, window, forms):
-    """Copies the person needs no more: by key, or by the form in their window (`forms`: [[type, name]], or None for all of that window)."""
+def drop(person, keys, window, forms, leave=False):
+    """Copies the person needs no more: by key, or by the form in their window (`forms`: [[type, name]]). `leave`: the page ends by the person's
+    choice, so a copy of these forms that is still on its way is refused."""
     user = me()
     if window and person != user:
         raise rules.Refused('other_person')
     names = [key for key in keys or () if isinstance(key, str)][:rules.MOST_COPIES]
     if isinstance(window, str) and rules.WINDOW.fullmatch(window):
-        if forms is None:
-            frappe.db.sql(f'DELETE FROM `tab{DOCTYPE}` WHERE `user`=%s AND `window`=%s AND `saved` IS NULL', (user, window))
-        else:
-            names += [_key(user, window, *form) for form in forms[:200] if isinstance(form, list) and len(form) == 2 and all(isinstance(each, str) for each in form)]
+        meant = [form for form in (forms if isinstance(forms, list) else [])[:200] if isinstance(form, list) and len(form) == 2 and all(isinstance(each, str) for each in form)]
+        if meant:
+            frappe.db.sql(f'DELETE FROM `tab{DOCTYPE}` WHERE `user`=%s AND `window`=%s AND `form` IN %s AND `saved` IS NULL',
+                          (user, window, tuple(_key(user, *form) for form in meant)))
+        for form in meant if leave else ():
+            _mark(user, window, *form, '9')
     if names:
         frappe.db.sql(f'DELETE FROM `tab{DOCTYPE}` WHERE `user`=%s AND `name` IN %s AND `saved` IS NULL', (user, tuple(names)))
 
@@ -261,19 +268,21 @@ def saved(doc, method=None):
             return
         user, kind, name, stamp = frappe.session.user, doc.doctype, before or doc.name, str(doc.get('modified') or '')
         window, _bar, rest = (header or '').partition('|')
-        meant = [urllib.parse.unquote(each) for each in rest.split('|')] == [kind, str(name)] and bool(rules.WINDOW.fullmatch(window))
+        said = [urllib.parse.unquote(each) for each in rest.split('|')]
+        meant, took = said[:2] == [kind, str(name)] and bool(rules.WINDOW.fullmatch(window)), (said[2:3] or [None])[0]
         if meant or before:
-            frappe.db.after_commit.add(lambda: _saved(user, window if meant else None, kind, str(name), bool(before), stamp))
+            frappe.db.after_commit.add(lambda: _saved(user, window if meant else None, kind, str(name), bool(before), stamp, took if meant else None))
     except Exception as error:  # noqa: BLE001 - never the save
         _log('Unsaved forms: the copy of a saved form was not looked for', error)
 
 
-def _saved(user, window, kind, name, new, stamp):
+def _saved(user, window, kind, name, new, stamp, took=None):
     """After the save is stored. Whatever fails here ends here: the save stands, and nobody else writes about it."""
     for last in (False, True):
         try:
             frappe.db.commit()      # what other parts still had to do after this save goes first, so a rollback below takes nothing of theirs
-            _end_of_copy(user, window, kind, name, new, stamp)
+            frappe.db.sql(f'SET SESSION innodb_lock_wait_timeout={WAIT}, SESSION lock_wait_timeout={WAIT}')      # the answer to the save waits with it
+            _end_of_copy(user, window, kind, name, new, stamp, took)
             frappe.db.commit()
             return
         except Exception as error:  # noqa: BLE001
@@ -283,16 +292,27 @@ def _saved(user, window, kind, name, new, stamp):
                 last = True
             if last or not isinstance(error, frappe.QueryDeadlockError):
                 return _log('Unsaved forms: the copy of a saved form was not deleted', error)
+        finally:
+            try:
+                frappe.db.sql('SET SESSION innodb_lock_wait_timeout=DEFAULT, SESSION lock_wait_timeout=DEFAULT')
+            except Exception:  # noqa: BLE001 - the database is gone
+                pass
 
 
-def _end_of_copy(user, window, kind, name, new, stamp):
+def _end_of_copy(user, window, kind, name, new, stamp, took):
     if new:     # the name of a new form is made up in the page and never twice
         frappe.db.delete(DOCTYPE, {'user': user, 'form': _key(user, kind, name)})
     if window:
-        # The mark: a copy that was on its way when the form was saved comes too late.
-        frappe.db.sql(f"INSERT INTO `tab{DOCTYPE}` (`name`, `owner`, `creation`, `user`, `window`, `form`, `at`, `saved`) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
-                      "ON DUPLICATE KEY UPDATE `saved`=VALUES(`saved`), `at`=VALUES(`at`), `head`=NULL, `content`=NULL, `size`=0",
-                      (_key(user, window, kind, name), user, frappe.utils.now(), user, window, _key(user, kind, name), _now(), stamp or '9'))
+        if took:
+            frappe.db.delete(DOCTYPE, {'name': took, 'user': user, 'form': _key(user, kind, name)})
+        _mark(user, window, kind, name, stamp or '9')
+
+
+def _mark(user, window, kind, name, stamp):
+    """A copy of this form that is still on its way from this window comes too late."""
+    frappe.db.sql(f"INSERT INTO `tab{DOCTYPE}` (`name`, `owner`, `creation`, `user`, `window`, `form`, `at`, `saved`) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
+                  "ON DUPLICATE KEY UPDATE `saved`=VALUES(`saved`), `at`=VALUES(`at`), `head`=NULL, `content`=NULL, `size`=0",
+                  (_key(user, window, kind, name), user, frappe.utils.now(), user, window, _key(user, kind, name), _now(), stamp))
 
 
 # ---------- the end of a copy ----------

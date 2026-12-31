@@ -8,6 +8,7 @@ import ssl
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 from playwright.sync_api import Error, sync_playwright
@@ -97,6 +98,10 @@ def copies():
     return site(f'out = frappe.db.count("Unsaved Form", {{"user": {A!r}, "content": ("is", "set")}})')
 
 
+def keys():
+    return site(f'out = frappe.get_all("Unsaved Form", {{"user": {A!r}, "content": ("is", "set")}}, pluck="name")')
+
+
 # ---------- the person ----------
 
 SEEN = '''() => {
@@ -155,6 +160,11 @@ SIGN_IN = '''async ([usr, pwd]) => {
 }'''
 SHOWN = "name => window.cur_frm && cur_frm.docname === name && cur_frm.doc.__unsaved && !document.querySelector('#freeze')"
 STORED = '() => !cur_frm.doc.__islocal && !cur_frm.doc.__unsaved'
+
+
+KEY = "() => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'F5', bubbles: true, cancelable: true }))"      # false: held
+FROZEN = "() => !!document.querySelector('#freeze')"
+KEEP = '**/*form_copy.api.keep'
 
 
 def kept(answer):
@@ -443,6 +453,54 @@ def saved_orders(me, name):
     me.press('Delete')
     check('Delete deletes it and nothing is asked any more', until(me, lambda: copies() == 0, 10) and me.asked(3) is None, copies())
 
+    print('The network stands still while a form opens', flush=True)
+    was = change_and_lose('changed in a bad hour')
+    me.erp('/desk/purchase-order')
+    frame = me.shell()
+    check('asked', me.asked(20) == QUESTION)
+    held = []
+    calls = re.compile(r'/api/method/(?!erpnext_drive_integrations)')
+    me.page.route(calls, held.append)
+    began = time.monotonic()
+    me.press('Open')
+    me.page.wait_for_timeout(5000)
+    check('the document is waited for, the keys are held', bool(held) and not frame.evaluate(KEY) and frame.evaluate(FROZEN), len(held))
+    text, took = note(me), time.monotonic() - began
+    check(f'after {took:.0f} seconds it says so', text == 'It did not open. Try again later.' and took < 50, text)
+    check('screen and keys are free, the copy is kept', frame.evaluate(KEY) and not frame.evaluate(FROZEN) and copies() == 1, copies())
+    me.page.unroute(calls)
+    for each in held:
+        try:
+            each.continue_()
+        except Error:
+            pass
+    me.ended()
+    me.sign_in(A)
+
+    print('The first copy after an Open does not arrive', flush=True)
+    lost, stopped = keys(), []
+
+    def stop(route):
+        stopped.append(1)
+        route.abort()
+    me.page.route(KEEP, stop)
+    frame = me.again(name)
+    check('opened as it was left', *same(was, frame.evaluate(SEEN)))
+    check('its copy did not arrive', until(me, lambda: stopped, 20))
+    check('the old one is still there, and nobody is asked about it', keys() == lost and me.asked(5) is None, (lost, keys()))
+    me.page.unroute(KEEP)
+    check('the next one arrives, and the old one is gone', until(me, lambda: len(keys()) == 1 and keys() != lost, 60), (lost, keys()))
+    me.ended()
+    me.sign_in(A)
+    me.page.route(KEEP, stop)
+    frame = me.again(name)
+    frame.evaluate('() => { cur_frm.save(); }')
+    me.form(STORED)
+    check('saved before any copy arrived: the old one is gone', until(me, lambda: copies() == 0, 10), copies())
+    me.ended()
+    me.sign_in(A)
+    check('and nobody is asked', me.asked() is None)
+
 
 def answer_lost(me):
     print('The save arrived, its answer did not', flush=True)
@@ -541,7 +599,7 @@ def it_does_not_open(me):
     frame = me.shell()
     # A price still on its way after more than 20 seconds, and then another one.
     frame.evaluate('''name => { const t = setInterval(() => { const d = window.cur_frm?.docname === name && cur_frm.doc; if (!d) return; clearInterval(t); frappe.request.ajax_count++;
-        setTimeout(() => { d.items[0].rate = 1; d.grand_total = 2; frappe.request.ajax_count--; }, 23000); }, 20); }''', was['name'])
+        setTimeout(() => { d.items[0].rate = 1; d.grand_total = 2; frappe.request.ajax_count--; const w = frappe.request.waiting_for_ajax; if (!frappe.request.ajax_count) { frappe.request.waiting_for_ajax = []; w.forEach(f => f()); } }, 23000); }, 20); }''', was['name'])
     frame = me.again(was['name'])
     check('a price that comes after 23 seconds changes nothing', *same(was, frame.evaluate(SEEN)))
     me.ended()

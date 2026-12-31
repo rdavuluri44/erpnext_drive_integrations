@@ -47,13 +47,13 @@ def quietly(function):
 @frappe.whitelist(methods=['POST'])
 @quietly
 @rate_limit(limit=60, seconds=60, ip_based=False, user_based=True)
-def keep(person=None, window=None, kind=None, form=None, new=None, base=None, content=None):
+def keep(person=None, window=None, kind=None, form=None, new=None, base=None, content=None, took=None):
     request = getattr(frappe.local, 'request', None)
     if (getattr(request, 'content_length', 0) or 0) > rules.BODY_MOST:
         raise rules.Refused('too_big')
     if len(json.dumps(content, separators=(',', ':'), ensure_ascii=False)) > rules.MOST_SIZE:
         raise rules.Refused('too_big')
-    service.keep(person, window, kind, form, new, base, content)
+    service.keep(person, window, kind, form, new, base, content, took)
     return {'kept': True}
 
 
@@ -71,6 +71,6 @@ def show(key=None, live=None):
 
 @frappe.whitelist(methods=['POST'])
 @quietly
-def drop(person=None, keys=None, window=None, forms=None):
-    service.drop(person, keys, window, forms)
+def drop(person=None, keys=None, window=None, forms=None, leave=None):
+    service.drop(person, keys, window, forms, leave is True)
     return {'dropped': True}
