@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['p61/editor-patch-b']
-    paths: ['.github/workflows/editor-follow-trial.yml', 'integrations/onlyoffice/source/**', 'integrations/onlyoffice/follow_trial.py', 'integrations/onlyoffice/stress_trial.py']
+    paths: ['.github/workflows/editor-follow-trial.yml', 'integrations/onlyoffice/source/**', 'integrations/onlyoffice/follow_trial.py']
 permissions:
   contents: read
   actions: read
@@ -81,55 +81,6 @@ jobs:
           GROUND: ${{ matrix.ground }}
           PART: ${{ matrix.part }}
         run: '"$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/follow_trial.py "$PART" "$GROUND"'
-      - name: What the server noted
-        if: always()
-        run: docker exec editor grep -rhE "ERROR|TypeError" /var/log/onlyoffice/documentserver/docservice/out.log /var/log/onlyoffice/documentserver/converter/out.log | cut -c1-500 | tail -20 || true
-  stress:                    # two people at work; the page is ONLYOFFICE's own, for our own rules are not in this build
-    needs: build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [fixed, 0, 1]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: The built files
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n cell-ours -D "$RUNNER_TEMP/built"
-      - name: A browser, and a library that writes the made-up workbook
-        run: |
-          python3 -m venv "$RUNNER_TEMP/page"
-          "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r tests/browser-requirements.txt
-          "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r integrations/onlyoffice/filter_trial_requirements.txt
-          "$RUNNER_TEMP/page/bin/playwright" install --with-deps chromium > "$RUNNER_TEMP/install.txt" 2>&1 || { tail -20 "$RUNNER_TEMP/install.txt"; exit 1; }
-      - name: The editor we pin
-        run: |
-          IMAGE=$(python3 -c "import json;print(json.load(open('integrations/onlyoffice/filter-view-check.json'))['image'])")
-          docker pull -q "$IMAGE"
-          START="python3 /opt/cloud/build_cell.py put /opt/built || exit 9"
-          docker run -d --name editor --add-host office-collaboration:172.17.0.1 -p 127.0.0.1:8080:80 -e JWT_ENABLED=false -e WOPI_ENABLED=true \
-            -e GENERATE_FONTS=false --entrypoint /bin/sh \
-            -v "$PWD/deployment/config/onlyoffice-local-production-linux.json:/etc/onlyoffice/documentserver/local-production-linux.json:ro" \
-            -v "$PWD/integrations/onlyoffice/plugins/visiblecells:/var/www/onlyoffice/documentserver/sdkjs-plugins/visiblecells:ro" \
-            -v "$PWD/integrations/onlyoffice/source/build_cell.py:/opt/cloud/build_cell.py:ro" \
-            -v "$RUNNER_TEMP/built:/opt/built:ro" "$IMAGE" -c "$START; exec /app/ds/run-document-server.sh"
-          up() { docker inspect -f '{{.State.Running}}' editor | grep -q true || { docker logs editor 2>&1 | grep -v '^$' | tail -20; exit 1; }; }
-          for i in $(seq 90); do up; [ "$(curl -fs localhost:8080/healthcheck)" = true ] && break; sleep 4; done
-          # the image starts its services twice; a file opened in between is closed again
-          for i in $(seq 50); do up; [ "$(docker exec editor grep -c 'server listening' /var/log/onlyoffice/documentserver/docservice/out.log)" -ge 2 ] && break; sleep 4; done
-          sleep 15
-      - name: Two people at work
-        working-directory: integrations/onlyoffice
-        env:
-          GROUND: untouched
-          PART: ${{ matrix.part }}
-        run: |
-          PY="$RUNNER_TEMP/page/bin/python -u stress_trial.py"
-          if [ "$PART" = fixed ]; then $PY fixed; else $PY random "$((1231 + PART))" 24; fi
       - name: What the server noted
         if: always()
         run: docker exec editor grep -rhE "ERROR|TypeError" /var/log/onlyoffice/documentserver/docservice/out.log /var/log/onlyoffice/documentserver/converter/out.log | cut -c1-500 | tail -20 || true

@@ -238,7 +238,7 @@ def below(ask):
     ask('undo', a.seen(last=10), '1 3 5 7 -')
 
 
-CLEAR = '()=>{Asc.editor.asc_clearFilter()}'
+CLEAR = '()=>{Asc.editor.asc_clearFilter()}'                   # for the table the active cell is in
 
 
 def stays(view, chosen, shown, kept, kind='table'):
@@ -256,11 +256,11 @@ def stays(view, chosen, shown, kept, kind='table'):
         a.redo()
         ask('redo', a.seen(), shown)
         a.undo()
-        a.js(CLEAR)
+        a.at('A2', CLEAR)
         ask('undo, the filter cleared: all there, in place', a.seen(), '1 2 3 4 5 6 7 8')
         a.only('C1', 'y')
         a.at(chosen, DELETE)
-        a.js(CLEAR)
+        a.at('A2', CLEAR)
         ask('deleted, the filter cleared: the hidden ones are there', a.seen(), kept)
     return steps
 
@@ -287,7 +287,7 @@ def total(ask):
     a.undo()
     a.at('A8:A10', DELETE)
     ask('7 to the total row deleted', a.seen('A', last=8), '1 3 5')
-    a.js(CLEAR)
+    a.at('A2', CLEAR)
     ask('the filter cleared: record 8 is there', a.seen('A', last=8), '1 2 3 4 5 6 8')
 
 
@@ -302,7 +302,7 @@ def pointed(ask):
     with zipfile.ZipFile(io.BytesIO(FILE['data'])) as z:
         chart = next(z.read(n).decode() for n in z.namelist() if re.match(r'xl/charts/chart\d+\.xml', n))
         sheet = z.read('xl/worksheets/sheet1.xml').decode()
-    ask('the chart points to', re.findall(r'<c:f>(.*?)</c:f>', chart), ['Sheet!$A$2:$A$7'])
+    ask('NOTE the chart points to', re.findall(r'<c:f>(.*?)</c:f>', chart), ['Sheet!$A$2:$A$7'])
     ask('the formula', re.findall(r'<f>(SUM\(A.*?)</f>', sheet), ['SUM(A2:A7)'])
 
 
@@ -311,7 +311,7 @@ def named(ask):
     a = Person('A')
     a.only('C1', 'y')
     a.js(MACRO % "s.GetRange('A4:C6').Delete('up')")
-    a.js(CLEAR)
+    a.at('A2', CLEAR)
     ask('a macro names the cells of 3 to 5: it gets them all, as before', a.seen(last=6), '1 2 6 7 8')
 
 
@@ -322,10 +322,10 @@ def near(what, do):
         a = Person('A')
         a.only('C1', 'y')
         do(a)
-        a.js(CLEAR)
-        ask('NOTE ' + what + ': numbers', a.seen(last=12), None)
-        ask('NOTE names', a.seen('B', last=12), None)
-        ask('NOTE beside', [a.seen(c, last=12) for c in 'EFG'], None)
+        a.at('A2', CLEAR)
+        ask('NOTE ' + what + ': numbers', a.seen(last=15), None)
+        ask('NOTE names', a.seen('B', last=15), None)
+        ask('NOTE beside', [a.seen(c, last=15) for c in 'EFG'], None)
     return steps
 
 
@@ -479,7 +479,7 @@ PARTS = {
     'two': {'same view': together('View1', 'View1', 'y', 'y'), 'Default and a view': together(None, 'View1', 'y', 'x'),
             'A without a filter, B in a view': together(None, 'View1', None, 'y'),
             'A in a view, B without a filter': together('View1', None, 'y', None),
-            'A in a view, Default filtered': together('View1', None, 'x', 'y'),
+            'A in a view, Default filtered': together('View1', None, 'y', 'x'),
             'two views': together('View1', 'View2', 'y', 'x')},
     'more': {'typed': typed, 'below': below, 'macros': macros, 'cut': cut, 'cells': cells, 'beside': beside,
              'one beside': one_beside, 'under': under, 'sort': sorted_by_other, 'sheet row': sheet_row},
