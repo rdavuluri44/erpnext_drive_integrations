@@ -22,7 +22,7 @@ jobs:
       matrix: ${{ steps.parts.outputs.matrix }}
       whole: ${{ steps.parts.outputs.whole }}
     steps:
-      # The whole round, or, for a push whose commit message says so, some parts: [only rules shift]
+      # The whole round, or, for a push whose commit message says so, some parts: [only rules shift] or, not on the untouched image, [only ours rules shift]
       - id: parts
         env:
           SAID: ${{ github.event.head_commit.message }}
@@ -34,7 +34,12 @@ jobs:
           pairs = [(way, part) for part in both.split() for way in ('ours', 'image')] + [('ours', part) for part in ours.split()] + [('image', 'fault')]
           only = re.search(r'\[only ([a-z0-9+ -]+)\]', os.environ['SAID'])
           if only:
-              pairs = [p for p in pairs if {p[1], *p[1].split('+')} & set(only[1].split())]
+              wanted, known = only[1].split(), {x for _, part in pairs for x in part.split('+')}
+              if wanted[0] == 'ours':                # [only ours start clean+view]: not on the untouched image, and what a + joins in one job
+                  pairs = [('ours', part) for part in wanted[1:] if set(part.split('+')) <= known]
+                  assert len(pairs) == len(wanted) - 1, 'no such part'
+              else:
+                  pairs = [p for p in pairs if {p[1], *p[1].split('+')} & set(wanted)]
               assert pairs, 'no such part'
           print('matrix=' + json.dumps({'include': [{'way': w, 'part': p} for w, p in pairs]}))
           print('whole=' + ('' if only else 'yes'))
