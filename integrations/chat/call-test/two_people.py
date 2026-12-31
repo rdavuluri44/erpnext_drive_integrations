@@ -202,7 +202,7 @@ class Page:
         self.context.on('request', self.went)
         self.page = self.context.new_page()
         self.said = []
-        self.page.on('console', lambda line: self.said.append(line.text[:240]) if line.type in ('error', 'warning') else None)
+        self.page.on('console', lambda line: self.said.append('%.1f %s' % (time.time() % 1000, line.text[:300])) if 'element-call' in (line.location or {}).get('url', '') else None)
         self.page.on('pageerror', lambda error: self.errors.append(str(error)[:200]))
         address = 'https://%s/' % host
         self.page.goto(address + 'config.json')      # an address of the page's own that starts nothing
@@ -257,6 +257,8 @@ class Page:
             before = frame.get_by_test_id('lobby_joinCall')
             if before.count() and before.first.is_visible():
                 before.first.click(timeout=5000)
+                self.said.append('%.1f --- pressed: Join call' % (time.time() % 1000))
+                self.page.wait_for_timeout(1500)
             return frame.get_by_test_id('incall_leave').count() > 0
         return until(there, 60)
 
@@ -297,7 +299,7 @@ def one_call(one, two, room, words, button, name, rooms):
     joined = two.press('Join')      # the button shown while a call runs
     if not check('the second person joins', joined and two.in_call(), (joined, two.errors[-3:], last[0])):
         two.shot(name + '-second-not-in')
-        print('        the page said:', *two.said[-25:], sep='\n          ', flush=True)
+        print('        the call page said:', *[line for line in two.said if '/sync' not in line][:110], sep='\n          ', flush=True)
         raise SystemExit('without two people there is nothing more to try')
     for who, word in ((one, 'first'), (two, 'second')):
         check('the %s hears the other' % word, until(lambda: who.arrived()['energy'] > 0, 40), who.arrived())
