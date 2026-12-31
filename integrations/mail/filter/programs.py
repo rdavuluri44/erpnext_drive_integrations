@@ -53,19 +53,18 @@ class Room:
 
 
 def _end_of(name):
-    """(the ending, the letters before it) of a name's last letters, without what nobody sees and Windows leaves out."""
+    """(the ending, the letters before it) of a name's last letters, without its folder and what nobody sees and Windows leaves out."""
     tail = re.split(r'[\\/]', name[-NAME_READ:])[-1]
     tail = ''.join(' ' if one.isspace() else one for one in tail if one.isspace() or unicodedata.category(one)[0] != 'C')
     before, dot, end = tail.strip(' .<>:"|?*').rpartition('.')
-    return (end.strip().lower() if dot else ''), before
+    return (end.strip().lower() if dot else ''), before.strip()
 
 
 def by_name(name):
     """The ending that makes this name a program's, or None. The name counts as it is written and with its %20 as spaces."""
     for one in dict.fromkeys((name[-NAME_READ:], urllib.parse.unquote(name[-NAME_READ:]))):
-        end, before = _end_of(one)
-        spoken = urllib.parse.unquote(before)
-        if end in KINDS and not (end in WORDS_TOO and (' ' in spoken or 'www.' in spoken.lower())):
+        end = _end_of(one)[0]
+        if end in KINDS:
             return end
     return None
 
@@ -76,9 +75,12 @@ def by_bytes(head):
 
 
 def _only_an_address(name, end, head):
-    """Whether "order-firm.com" is no program: a PDF or a picture by its first bytes, or a name with an "@" and nothing in it that runs."""
-    return end in WORDS_TOO and (head.startswith(_SHOWN) or (head[:4] == b'RIFF' and head[8:12] == b'WEBP')
-                                 or ('@' in urllib.parse.unquote(name[-NAME_READ:]) and not by_bytes(head) and not head.startswith(b'#!')))
+    """Whether "order-firm.com" is no program: a PDF or a picture by its first bytes; or a name with a space, "www." or an "@", and nothing at
+    the beginning of the file that runs."""
+    if end not in WORDS_TOO or by_bytes(head) or head.startswith(b'#!'):
+        return False
+    spoken = _end_of(urllib.parse.unquote(name[-NAME_READ:]))[1].lower()
+    return head.startswith(_SHOWN) or (head[:4] == b'RIFF' and head[8:12] == b'WEBP') or any(one in spoken for one in (' ', 'www.', '@'))
 
 
 def _installer(source):
@@ -131,8 +133,8 @@ def _zips(source, room):
 
 
 def _records(source, most):
-    """The files of a zip whose list Python does not read, or whose list and end do not fit together: straight from the list's own lines, or,
-    when none is left, from what stands before each file. Other programs open such a zip."""
+    """The files of a zip whose list Python does not read, or whose list and end do not fit together: straight from the list's own lines, and
+    from what stands before each file, because a line may be false or missing. Other programs open such a zip."""
     source.seek(0)
     data = source.read()
     for mark, length in ((LISTED, 46), (ZIP, 30)):
@@ -155,13 +157,24 @@ def _records(source, most):
                 if one and one[-1:] != b'/':
                     yield Listed(one.decode('utf-8' if flags & 0x800 or one is not called[0] else 'cp437', 'replace'), flags, how, size, begin)
             at = data.find(mark, at + 4)
-        if seen:
-            return
 
 
 def _at(source, place):
     source.seek(place)
     return source.read(4)
+
+
+def _named_alike(source, files):
+    """Whether every line of the list says the name that stands before its file too."""
+    for one in files:
+        source.seek(max(0, one.header_offset))      # a made-up place may lie before the file
+        head = source.read(30)
+        if len(head) < 30 or head[:4] != ZIP or one.header_offset < 0:
+            return False
+        flags, length = struct.unpack('<6xH18xH', head[:28])
+        if source.read(length).decode('utf-8' if flags & 0x800 else 'cp437', 'replace') != one.orig_filename:
+            return False
+    return True
 
 
 def _listed(source, room):
@@ -176,7 +189,8 @@ def _listed(source, room):
         begins = end[zipfile._ECD_LOCATION] - end[zipfile._ECD_SIZE] - (76 if end[zipfile._ECD_SIGNATURE] == b'PK\x06\x06' else 0)
         # The end says how many files there are and where the list begins. When Python read fewer, or a list stands at another place, others may
         # read something else. Only bytes before the zip move the place too; then no list stands there.
-        if len(files) != end[zipfile._ECD_ENTRIES_TOTAL] or (begins != end[zipfile._ECD_OFFSET] and _at(one, end[zipfile._ECD_OFFSET]) == LISTED):
+        if (len(files) != end[zipfile._ECD_ENTRIES_TOTAL] or (begins != end[zipfile._ECD_OFFSET] and _at(one, end[zipfile._ECD_OFFSET]) == LISTED)
+                or not _named_alike(one, files)):
             entries += _records(one, min(ZIP_NAMES, room.names))
         return one, entries
     source.seek(0)

@@ -36,7 +36,7 @@ UNKNOWN_FROM, UNKNOWN_SECONDS = 'mail-files-boxes-unknown-from', 300
 SILENT_SECONDS = 180            # the filter speaks every 30 seconds
 HALF_HOURS = 24                 # a handed-over file whose mail never came is removed after so long
 SEEN = 'mail-files-filter-seen'
-UNREAD, UNREAD_KINDS, UNREAD_SECONDS = 'mail-files-unread', ('left_unread', 'left_slow'), 24 * 3600      # told until a day has passed without one
+UNREAD, UNREAD_KINDS, UNREAD_SECONDS = 'mail-files-unread', ('left_unread', 'left_slow', 'left_busy', 'left_error'), 24 * 3600      # told until a day has passed without one
 CALL_LEAST = 64 * 1024          # what the smallest call counts for in the hour's limit
 GUIDE = 'docs/guides/files-in-mail.md'
 SILENT = 'Mails with files are waiting. The mail filter for files does not answer.'
@@ -44,7 +44,7 @@ SILENT_OFF = 'The mail filter for files does not answer.'       # every switch i
 NO_MAILBOXES = 'Received files do not open for everyone. The mail server does not say who has which mailbox.'
 NO_BIRTH = 'Received files do not open for some people. Their mail accounts have no creation date.'
 WHICH = 'bench --site <site> execute erpnext_drive_integrations.file_links.mail_boxes.without_a_birth'
-UNSEEN = 'Some new mails were not checked for programs.'
+UNSEEN = 'Some mails were not checked.'
 UNREACHABLE = 'New mails are waiting. The mail server cannot reach one of its filters.'
 
 

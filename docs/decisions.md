@@ -18,9 +18,9 @@ discussion that led to a decision is not repeated here.
 - **Chosen with the build:** scripts such as `.py`, `.js` and `.sh` count by their ending, never by a first line `#!`; the names in a locked zip count; a `.url` counts only when it
   leads to something else than a web page; disk images (`.dmg`, `.iso`) and `.bin` do not count. A signed mail, one with an invitation and one with another mail attached are looked at too.
   Alternative: leave those out; then any mail with an invitation beside the program would pass.
-- **Every name of a file counts,** because mail programs choose differently between two names. Alternative: the usual one only. `.com`, `.pl` and `.run` do not count in a name with a space or `www.`:
-  they are also the end of web addresses. For the same reason not for a PDF or a picture, and with an `@` in the name only the first bytes decide.
-- **A zip whose list Python does not read is read line by line** (1 January 2027), and so is one whose list and end say different things. Alternative: skip it, as before; other programs open such a zip.
+- **Every name of a file counts,** because mail programs choose differently between two names. Alternative: the usual one only. `.com`, `.pl` and `.run` are also the end of web
+  addresses: they do not count for a PDF or a picture, and with a space, `www.` or an `@` in the name only when the file begins like a program.
+- **A zip whose list Python does not read is read line by line, with what stands before each file** (1 January 2027), and so is one whose list, end and files say different things. Alternative: skip it, as before; other programs open such a zip.
 - **A too long line counts only in a head.** Alternative: anywhere in the mail; then a mail that quotes one would be refused.
 - **Mails that passed unread are told to the administrators** through the counts the filter already sends to the ERP. Alternative: a new way out of the mail server's machine; it would do the same.
 - **A delivery report about our own mail passes** with what it brings back; ours is what the filter saw leave with a file. Alternative: every report passes, or none; then a program would pass, or

@@ -62,13 +62,29 @@ class Programs(unittest.TestCase):
                 ('a.odt', zipped('mimetype', 'Scripts/python/sums.py')), ('a.zip', zipped('a.pdf', 'b.xlsm')), ('a.zip', deep(3))):
             self.assertIsNone(self.program(content, name), name)
 
-    def test_names_that_only_look_like_a_program_s(self):
-        for name in ('Site list www.example.com', 'bill from www.firm.pl', 'Notes 12.run', 'www.example.com', 'Notes%2012.run', 'bill%20from%20firm.pl'):
-            self.assertIsNone(self.program(b'words', name), name)
-            self.assertIsNone(self.program(Files.zipped(name), 'a.zip'), name)
-            self.assertEqual(self.program(b'MZ\x90\0', name), 'content', name)
-        for name, kind in (('setup.com', 'com'), ('tool.pl', 'pl'), ('install.run', 'run'), ('my setup.exe', 'exe'), ('www.exe', 'exe')):
-            self.assertEqual(self.program(b'words', name), kind, name)
+    def test_com_pl_and_run_are_also_the_end_of_an_address(self):
+        """A space, "www." and an "@" weigh the same: what runs is refused under each of them, and so is what nobody can look into."""
+        def locked(name, data):
+            made = bytearray(Files.zipped(name, content=data))
+            made[made.index(b'PK\1\2') + 8] |= 1
+            return bytes(made)
+        shown = (b'%PDF-1.7\n1 0 obj', b'\x89PNG\r\n\x1a\n', b'\xff\xd8\xff\xe0', b'GIF89a', b'RIFF\1\2\3\4WEBPVP8 ')
+        for name, address in (
+                ('Site list www.example.com', True), ('my tool.pl', True), ('my tool.com', True), ('Notes 12.run', True), ('Notes%2012.run', True), ('www.b.pl', True),
+                ('WWW.B.PL', True), ('info@firm.com', True), ('info%40firm.com', True), ('a@b.pl', True), ('a/www.b.pl', True),
+                ('order-firm.com', False), ('tool.pl', False), ('night.run', False), ('my tools/tool.pl', False), ('a@b/tool.pl', False), ('www.b/tool.pl', False), ('tool .pl', False)):
+            kind = name.rsplit('.')[-1].lower()
+            for data in shown:
+                self.assertIsNone(self.program(data, name), name)
+                self.assertIsNone(self.program(Files.zipped(name, content=data), 'a.zip'), name)
+                self.assertIsNone(self.program(Files.deflated(**{name: data}), 'a.zip'), name)
+            for data, plain in ((b'MZ\x90\0', kind), (b'\x7fELF', kind), (b'#!/usr/bin/perl', kind), (b'words', None if address else kind)):
+                self.assertEqual(self.program(data, name), plain, (name, data))
+                self.assertEqual(self.program(Files.zipped(name, content=data), 'a.zip'), plain, (name, data))
+                self.assertEqual(self.program(locked(name, data), 'a.zip'), kind, (name, data, 'locked'))
+        for name in ('my setup.exe', 'www.exe', 'info@firm.exe', 'plan.exe'):
+            for data in (b'words', *shown):
+                self.assertEqual(self.program(data, name), 'exe', name)
 
     def test_every_name_counts(self):
         self.assertEqual(self.program(b'words', 'a.pdf', 'a.js'), 'js')
@@ -90,9 +106,10 @@ class Programs(unittest.TestCase):
             self.assertIsNone(self.program(Files.zipped('a.pdf') + more, 'a.zip'))
 
     def test_the_names_of_a_zip_whose_list_python_does_not_read(self):
-        """Beside these cases, on 1 January 2027: 30,000 zips with setup.exe in them and one to three bytes changed at random in the list or the end
-        (`random.Random(5)`; not in the letters of the name, the marks and the lengths, nor in the mark of a password). The old reading missed 5,434, this one none. And 1,500 whole zips
-        gave the same answers as before."""
+        """Beside these cases, on 1 January 2027, two trials with 30,000 zips each that hold setup.exe, and none was missed:
+        `random.Random(5)`: one to three bytes changed in the list or the end (not in the name, the marks, the lengths and the mark of a password); before, 5,434 were missed.
+        `random.Random(6)`: a false line added to the list, the line of setup.exe taken out, any bytes changed, the end damaged or gone; before, 23,285 were missed.
+        1,500 whole zips were refused or let through as before."""
         def zipped(*names, comment=b'', **more):
             out = io.BytesIO()
             with zipfile.ZipFile(out, 'w') as archive:
@@ -143,22 +160,17 @@ class Programs(unittest.TestCase):
             self.assertIsNone(self.program(data, 'a.zip'), data[:40])
         self.assertEqual(self.program(changed(zipped('setup.exe', 'note.txt'), b'setup.exe', 0, b'notes.txt'), 'a.zip'), 'exe', 'the list says so')
 
-    def test_a_pdf_or_a_picture_named_after_a_firm_and_a_name_with_an_at(self):
-        pdf = b'%PDF-1.7\n1 0 obj'
-        for name in ('order-firm.com', 'firm.pl', 'info@firm.com', 'info%40firm.com', 'night.run'):
-            for data in (pdf, b'\x89PNG\r\n\x1a\n', b'\xff\xd8\xff\xe0', b'GIF89a', b'RIFF\1\2\3\4WEBPVP8 '):
-                self.assertIsNone(self.program(data, name), name)
-                self.assertIsNone(self.program(Files.zipped(name, content=data), 'a.zip'), name)
-                self.assertIsNone(self.program(Files.deflated(**{name: data}), 'a.zip'), name)
-            for data, kind in ((b'MZ\x90\0', 'content'), (b'\x7fELF', 'content'), (b'#!/usr/bin/perl', name.rsplit('.')[-1]),
-                               (b'words', None if '@' in name or '%40' in name else name.rsplit('.')[-1])):
-                for found in (self.program(data, name), self.program(Files.zipped(name, content=data), 'a.zip')):
-                    self.assertIn(found, {kind, name.rsplit('.')[-1]} if kind == 'content' else {kind}, (name, data))
-        self.assertEqual(self.program(pdf, 'plan.exe'), 'exe', 'only the three that are also the end of an address')
-        self.assertEqual(self.program(b'words', 'info@firm.exe'), 'exe')
-        locked = bytearray(Files.zipped('info@firm.com'))
-        locked[locked.index(b'PK\1\2') + 8] |= 1
-        self.assertEqual(self.program(bytes(locked), 'a.zip'), 'com', 'nobody can look into it')
+    def test_a_false_line_in_the_list_hides_no_other_file(self):
+        good = Files.zipped('setup.bat')
+        start, end = good.index(b'PK\1\2'), good.rindex(b'PK\5\6')
+        other = Files.zipped('note.txt')
+        line = other[other.index(b'PK\1\2'):other.rindex(b'PK\5\6')]
+        for why, data in (('instead', good[:start] + line + good[end:]), ('before', good[:start] + line + good[start:]), ('behind', good[:end] + line + good[end:]),
+                          ('half a line', good[:start] + line[:30] + good[end:]), ('and no end', good[:start] + line)):
+            self.assertEqual(self.program(data, 'a.zip'), 'bat', why)
+        for at in (0, start):        # one name before the file, another one in the list
+            other = good[:at] + good[at:].replace(b'setup.bat', b'plan1.txt', 1)
+            self.assertEqual(self.program(other, 'a.zip'), 'bat', at)
 
     def test_a_program_in_a_zip_that_says_less_than_it_holds(self):
         lying = Files.deflated(a=b'MZ\x90\0' + bytes(500)).replace((504).to_bytes(4, 'little'), (3).to_bytes(4, 'little'))
