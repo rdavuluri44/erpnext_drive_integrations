@@ -4,7 +4,7 @@ name: Editor heading trial
 on:
   workflow_dispatch:
   push:
-    branches: ['p61/editor-patch-heading']
+    branches: ['p61/editor-heading-moved']
     paths: ['.github/workflows/editor-heading-trial.yml', 'integrations/onlyoffice/source/**', 'integrations/onlyoffice/copy_trial.py', 'integrations/onlyoffice/follow_trial.py']
 permissions:
   contents: read
@@ -56,7 +56,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{way: image, part: renamed}, {way: ours, part: renamed}]
+        include: [{way: image, part: moved}, {way: ours, part: moved}]
     env:
       WAY: ${{ matrix.way }}
       PART: ${{ matrix.part }}
