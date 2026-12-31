@@ -177,7 +177,8 @@ saves and recovers stuck files.
   Two views of a sheet never have one name, for the same reason (31 December 2026): a name that is taken, also in other capitals, gets a number behind it, "View1 (2)", as a copy does, and a name over 127 characters is cut. No message says so.
 - **Sorting keeps a table's headings on top,** also in files other programs made (owner, 31 December 2026; P61, register OFFICE-20). A file sorted before that may have its headings
   among the records and miss one: take it from an earlier version in Drive.
-- **A drop-down list goes on offering the cells it was made for** when rows or columns are deleted (P61, register OFFICE-30; ONLYOFFICE's own fault). A list that already offers the wrong cells
+- **A drop-down list goes on offering the cells it was made for** when rows or columns are deleted, or cells are cut (P61, register OFFICE-30; ONLYOFFICE's own fault). A list whose cells each look at another cell (`$C10`) keeps
+  what is right for most of them. A list that already offers the wrong cells
   in a saved file stays wrong: set its source anew.
 - **Undo takes back one's own step, also with colleagues in the file** (owner, 31 December 2026: "build the editor patch"; P61, register OFFICE-24). It finds the place again after the
   colleagues' changes and leaves these alone. When that is not certain, nothing changes, and beside the cell stands for a few seconds "Can't undo this. Someone changed it since." or "Can't undo
