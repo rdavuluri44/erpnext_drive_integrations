@@ -109,6 +109,10 @@ class VerdictTests(unittest.TestCase):
         self.assertIn('column 3 without a filter', said(t.entry(1, '<columnFilter colId="3"><filter colId="3"/></columnFilter>')))
         self.assertIn('column 0 twice', said(t.entry(1, full % (0, 0) + full % (0, 0))))
         self.assertIn('two views named a', said('', 'a', 'a'))
+        self.assertIn('two views named a', said('', 'a', 'A'))
+        self.assertEqual(said('', 'n' * 127), '')
+        self.assertIn('a name of 128 characters', said('', 'n' * 128))
+        self.assertIn('a name of 128 characters', said('', 'n' * 126 + '\U0001F600'))
         self.assertEqual(t.EXCEL, 'Excel refuses a saved file')
         self.assertEqual(t.EXCEL, faults.EXCEL)
 
@@ -155,6 +159,11 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(faults.read(['WRONG one\n', '      {}\n', 'ok    one\n']), {'one': 'WRONG'})
         self.assertEqual(faults.read([*self.broke('Timeout'), 'ok    one\n']), {'one': 'broke'})
 
+    def test_a_refusal_is_named_and_is_no_fault(self):
+        said = faults.read(['ok    one\n', "      refused ['no lock']\n", 'ok    two\n', "      B: refused ['no lock']; A: done\n"])
+        self.assertEqual(said, {'one': 'refused', 'two': 'ok'})
+        self.assertEqual(faults.unnamed([{'side': 'ours', 'said': {'x y': {'cases': said, 'end': 'all right'}}}]), [])
+
     def test_the_editors_own_error_is_the_fault_and_not_a_broken_trial(self):
         place = '(http://localhost:8080/1/sdkjs/cell/sdk-all.js:1:2)'
         self.assertEqual(faults.read(self.broke(f'Error: Page.evaluate: TypeError: x is null\n    at y {place}\n    at eval (<anonymous>:1:1)')), {'one': 'WRONG'})
@@ -164,7 +173,7 @@ class VerdictTests(unittest.TestCase):
     def test_the_number_of_cases_is_the_trials_own(self):
         for (script, part), number in faults.CASES.items():
             path = ROOT / 'integrations/onlyoffice' / script
-            if script == faults.UNDO or (script, part) == (faults.FOLLOW, 'rows'):        # their cases are made in loops; the trial itself tells the number
+            if script in (faults.UNDO, faults.LOCK) or (script, part) == (faults.FOLLOW, 'rows'):        # their cases are made in loops; the trial itself tells the number
                 continue
             tree = ast.parse(path.read_text(encoding='utf-8'))
             named = {n.targets[0].id: n.value for n in tree.body if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name)}

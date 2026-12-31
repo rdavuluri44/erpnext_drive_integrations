@@ -12,15 +12,20 @@ FOLLOW, STAY, NOTED = ((ROOT / 'integrations/onlyoffice/source' / name).read_tex
 # error. So each bracket that is not a plain place in a list is named here, for its patch, with its reason; the object must keep its names, or be a map that our own code fills by the same key.
 BRACKETS = {
     '10-filter-follows.patch': {'maps by row number': ['newRows[row]', 'newRows[newRow]', 'row in newRows', 'res[row]', 'oSortedIndexes[row]', 'inClosedGroups[row]']},
-    '20-filters-kept.patch': {'a map by the value of a cell, as their own next line': ['Values[isText ? reader.GetString2() : reader.GetLong()]']},
+    '20-filters-kept.patch': {'a map by the value of a cell, as their own next line': ['Values[isText ? reader.GetString2() : reader.GetLong()]'],
+                              'names that ONLYOFFICE keeps (its own exports)': ["window['AscCommonExcel']"], 'a list, by the place just looked up': ['namedSheetViews[index]']},
     '30-headings-stay.patch': {'text read from a file (JSON)': ['oParsed["headerRowCount"]']},
     '40-undo-own-step.patch': {
         'names that ONLYOFFICE keeps (its own exports)': ['window["Asc"]', '["editor"]', "window['AscCH']", "window['AscCommonExcel']"],
-        'maps by a number of a kind of change': ['res[type]', 'INERT_WORKSHEET[type]', 'INERT_AUTOFILTER[type]', 'NOTHING_WORKSHEET[type]', 'NOTHING_WORKBOOK[type]', 'PUT_IN[change.nActionType]'],
+        'maps by a number of a kind of change': ['res[type]', 'INERT_WORKSHEET[type]', 'INERT_AUTOFILTER[type]', 'NOTHING_WORKSHEET[type]', 'NOTHING_WORKBOOK[type]', 'PUT_IN[change.nActionType]', 'FREE_WORKSHEET[type]', 'PROPS_WORKSHEET[type]'],
         'maps by the id of a sheet or cell': ['WithFormulas[sheet]', 'sheets[change.nSheetId]', 'sheets[change.oData.sheetIdTo]', 'sheets[step.change.nSheetId]', 'sheets[step.change.oData.sheetIdTo]',
-                                              "removed[change.nSheetId + '|' + change.oData.nRow + '|' + change.oData.nCol]", "removed[item.SheetId + '|' + data.nRow + '|' + data.nCol]", 'places[key]'],
+                                              "removed[change.nSheetId + '|' + change.oData.nRow + '|' + change.oData.nCol]", "removed[item.SheetId + '|' + data.nRow + '|' + data.nCol]", 'places[key]', '[key]'],
+        'maps by the id of a validation': ['first[data.id]', 'first[ids[i]]', 'first[item.id]', 'first[live.Id]', 'isDeleted[item.id]', 'own[change.oData.id]', 'own[this.Changes[i].oData.id]'],
+        'a map by the name of a lock': ['objects[sheet + "|" + id]'],
+        'characters in a regular expression, not an access': ['$[0-9]', '$[A-Z]'],
         'lists, by a counted place': ['step[index]', 'Steps[steps]', 'Steps[mid]', 'Segments[lo]', 'ownChanges[index]', 'ownChanges[start]', 'reverseChanges[reverseIndex]', 'aResSerializable[firstChange]',
-                                      'Changes[range.Position + range.Length - 1 - reversed.length]'],
+                                      'Changes[range.Position + range.Length - 1 - reversed.length]', 'Changes[range.Position]', 'Changes[index]', 'ranges[index]'],
+        "the server's answer, which ONLYOFFICE reads by this name everywhere": ['result["lock"]', 'data["locks"]', 'Object.keys(data["locks"])', '["user"]', '[key1]', '[key2]'],
     },
     '50-own-rules.patch': {'a map by row number': ['heights[bbox.r1]', 'heights[key]', 'Object.keys(heights)']},
     '60-one-pass.patch': {

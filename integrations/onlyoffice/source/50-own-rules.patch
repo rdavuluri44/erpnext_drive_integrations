@@ -29,15 +29,6 @@ index 6a0d0c6..d4465dc 100644
  				elem.changeTableName(oldVal, newVal);
  			});
  		}
-@@ -13604,7 +13613,7 @@
- 		if (namedSheetViews && arr) {
- 			var diff = 0;
- 			for (var i = 0; i < arr.length; i++) {
--				if (!arr[i]) {
-+				if (!arr[i] || arr[i].isAside) {
- 					continue;
- 				}
- 				var index = this.getIndexNamedSheetViewByName(arr[i].name);
 @@ -13670,7 +13679,9 @@
  				}
  			}

@@ -31,6 +31,7 @@ Account: `rdavuluri44`.
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4056](https://github.com/ONLYOFFICE/DocumentServer/issues/4056) | After deleting rows under a filter, another user's next edit appears in the wrong row, on 10.1.0.7 also in the saved file (our correction OFFICE-26) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0, 10.0.5.68 and 10.1.0.7 |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4053](https://github.com/ONLYOFFICE/DocumentServer/issues/4053) | Sorting a table whose file spells out headerRowCount="1" moves the header row into the data; a record is lost on reopening (our correction OFFICE-20); gone in their test build 10.1.0.7, still in 10.0.5.68 | P61 | waiting | 2026-12-31: posted; no existing report found (searched headerRowCount, table sort header, openpyxl table, sort heading) |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4055](https://github.com/ONLYOFFICE/DocumentServer/issues/4055) | Deleting or inserting a table row in a filtered table leaves the wrong rows visible; Reapply hides more (our correction OFFICE-22) | P61 | waiting | 2026-12-31: posted; no existing report found (searched delete table row filter, reapply filter hidden rows, filtered table delete row) |
+| 2026-12-31 | [ONLYOFFICE/DocumentServer#4058](https://github.com/ONLYOFFICE/DocumentServer/issues/4058) | Two sheet views of one sheet can get the same name, by a rename or by two people at once, and Excel does not open the saved file (our correction OFFICE-27) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0. A duplicated view with a name of 127 characters is in it by the code only |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4044](https://github.com/ONLYOFFICE/DocumentServer/issues/4044#issuecomment-8235728868) | Undo after sorting a formatted table does nothing while a second user has the file open: added to another reporter's issue on undo in fast co-editing (no correction of ours) | P61 | waiting | 2026-12-31: commented; the issue had no reply from the maintainers yet |
 
 ## Log
@@ -182,6 +183,12 @@ Next: when a release holds the fix, drop source/30-headings-stay.patch (OFFICE-2
 Register: OFFICE-22.
 
 - 2026-12-31: posted; no existing report found (searched delete table row filter, reapply filter hidden rows, filtered table delete row)
+
+### ONLYOFFICE/DocumentServer#4058: Two sheet views of one sheet can get the same name, by a rename or by two people at once, and Excel does not open the saved file (our correction OFFICE-27)
+
+Register: OFFICE-27.
+
+- 2026-12-31: posted; seen on 10.0.0. A duplicated view with a name of 127 characters is in it by the code only
 
 ### ONLYOFFICE/DocumentServer#4044: Undo after sorting a formatted table does nothing while a second user has the file open: added to another reporter's issue on undo in fast co-editing (no correction of ours)
 
