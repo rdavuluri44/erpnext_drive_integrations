@@ -722,7 +722,7 @@ def out_of_reach(two):
             two.page.focus('#ph-home')
         was = two.page.evaluate(here)
         chat.evaluate('window.focus()')
-        two.page.keyboard.press('x')
+        two.page.keyboard.press('Shift')      # a key that does nothing in the Desk
         two.page.wait_for_timeout(300)
         check('%s has the keyboard, and a hidden Chat that asks for it does not get it' % had, two.page.evaluate(here) == was and chat.evaluate('reached') == [] and not chat.evaluate('document.hasFocus()'), (was, two.page.evaluate(here), chat.evaluate('reached')))
     tree = two.context.new_cdp_session(two.page).send('Accessibility.getFullAXTree')['nodes']
