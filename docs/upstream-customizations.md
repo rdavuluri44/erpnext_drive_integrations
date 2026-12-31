@@ -3967,7 +3967,7 @@ on the pinned image 26 November 2026).
 - **Pinned** in `source/lock.json`: the tag and its commit, the compiler with its checksum. `source/build_cell.py` refuses any other. Another compiler gives other short names, and so another
   file. Both are in our own copies (`tools/upstream_copies.py`).
 - **The patches,** in this order: `10-filter-follows` (OFFICE-19, 22), `15-hidden-rows-stay` (OFFICE-23), `17-only-removed-rows` (OFFICE-26), `20-filters-kept` (OFFICE-2, 8, 15, 17, 21, 27),
-  `30-headings-stay` (OFFICE-20), `40-undo-own-step` (OFFICE-24), `50-own-rules` (OFFICE-11, 14, 16, 18: ours, not faults of theirs, except 14 and 18). Changed places carry a comment with the date and the entry; the heading of the built files says that they are changed, when, and where the patches are (AGPL v3).
+  `30-headings-stay` (OFFICE-20), `40-undo-own-step` (OFFICE-24), `45-rules-follow` (OFFICE-28), `50-own-rules` (OFFICE-11, 14, 16, 18: ours, not faults of theirs, except 14 and 18). Changed places carry a comment with the date and the entry; the heading of the built files says that they are changed, when, and where the patches are (AGPL v3).
 - **What a site gets:** the folder `integrations/onlyoffice/editor/`: the two built files, packed, `build.json` (what they are made of, their checksums and those of the image's own) and `use.py`. The
   built files are put there only for a version meant for a site (`build_cell.py pack`), and not before `10-filter-follows` is among the patches (OFFICE-19). `tools/prepare_runtime.py` refuses
   a revision without them, built without that patch, with another checksum, made for another image than the stack's, or with a file that does not belong there; `use.py` refuses such a file too and runs with `python3 -I`.
@@ -4032,6 +4032,23 @@ on the pinned image 26 November 2026).
 - **The change record:** the same bytes; only the saved file differs.
 - **Upgrade:** **re-apply** (it is part of patch 20). **Tests:** `filter_trial.py`, part `excel`, and the check above in every part. Excel itself is not in the trial. **Upstream:** a report is ready, not posted yet.
   **To retire:** yes, when a release passes the part `excel` by itself.
+
+### OFFICE-28 A coloured rule's formula goes along when cells move (31 December 2026; re-apply)
+
+- **What and why:** a rule of conditional formatting that looks at a cell (`$C$5`) kept that text when cells moved. On the screen the colour went along, but the rule's own window, the saved file and the
+  file opened again still had the old cell: the colour was gone or wrong for the next person who opened it. No undo and no second person is needed.
+- **Cause (ONLYOFFICE's own):** the parsed formula of a rule is told when cells move, its text is not (`CConditionalFormattingFormulaParent.onFormulaEvent` leaves out `ChangeFormula`; a validation
+  does take it). A rule that was never evaluated (no colour, a sheet nobody has open) was not told at all, and nor was the value of a scale, a bar or a set of icons in the file.
+- **How:** `integrations/onlyoffice/source/45-rules-follow.patch`. The formulas of a rule listen from the moment the rule is on a sheet until it is taken off, and what they become is kept as their
+  text: formula rules, "between", scales, bars and icons with a formula. Top, bottom and average rules hold none.
+- **The cell it looks at is deleted:** `#REF!`, as in a validation; undo brings the formula back. A relative formula (`$C15` for rows 15 to 18) that loses its first row is written for the row that is first then.
+- **Also put right on the way:** a copied sheet shared its rules with the first one, so a row put in on one moved the rules of both. Each has its own now.
+- **The change record keeps its bytes;** each person's editor shifts the formula by itself. An own undo with two people sends a lost formula back in ONLYOFFICE's own record for "the formula of a rule is changed".
+- **Undo (OFFICE-24):** a deleted rule, or a rule's old formula, is no longer brought back when cells have moved since: it would point to the wrong cell. The undo is refused.
+- **Limits:** a file already saved with the wrong cell cannot be mended by us: it does not say which cell was meant. A rule made by one person at the very moment another one moves cells is not covered, as with a validation.
+  When some cells of a rule with a relative formula are cut and pasted elsewhere, and its first cell is among them, the formula stays as it was (not changed here).
+- **Tests:** `undo_trial.py rule` in the real editor: each case asks everybody's window, the saved file and that file opened again; wrong on the untouched image.
+- **Upgrade:** **re-apply**; first run `undo_trial.py rule` on the untouched new version. **Upstream:** a text is ready, not posted yet. **To retire:** yes, when a release passes that part by itself.
 
 ## Stalwart mail
 

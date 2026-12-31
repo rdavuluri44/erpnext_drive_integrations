@@ -174,6 +174,8 @@ saves and recovers stuck files.
   **Known limit:** a macro that shifts cells (not entire rows or columns) is not covered.
 - **A saved workbook opens in Excel, also after filters in a view were cleared** (P61, register OFFICE-27, 31 December 2026). A file saved before this repair can make Excel offer a repair that loses formats and
   pivot tables: don't take it; open the file here, type into a cell, wait until it is saved and download it again.
+- **A coloured rule goes along with the cell it looks at** (P61, register OFFICE-28, 31 December 2026): rows, columns or cells put in or deleted, cells cut and pasted, a sheet renamed. Before, the colour could be
+  wrong after the file was opened again. **A file already saved with a wrong rule can't be mended by us:** look at the rule once (Conditional formatting, Manage rules) and correct the cell in it.
 - **Sorting keeps a table's headings on top,** also in files other programs made (owner, 31 December 2026; P61, register OFFICE-20). A file sorted before that may have its headings
   among the records and miss one: take it from an earlier version in Drive.
 - **Undo takes back one's own step, also with colleagues in the file** (owner, 31 December 2026: "build the editor patch"; P61, register OFFICE-24). It finds the place again after the
@@ -252,7 +254,7 @@ saves and recovers stuck files.
 | Which faults a release has, with and without ours | `integrations/onlyoffice/faults.py`, run by `.github/workflows/editor-source-trial.yml` |
 | The editor's own browser process | the header `Origin-Agent-Cluster: ?1` in `deployment/production/office-onlyoffice.traefik.yaml` and `tools/prepare_ingress.py`; `tests/test_editor_own_process.py`; trial with the real editor `integrations/onlyoffice/own-process-test/trial.py` |
 | Undo with two people | `integrations/onlyoffice/source/40-undo-own-step.patch`; tried by `integrations/onlyoffice/undo_trial.py`, run by `.github/workflows/editor-source-trial.yml` |
-| Upstream register | OFFICE-1 to OFFICE-27 |
+| Upstream register | OFFICE-1 to OFFICE-28 |
 
 **Settings:**
 

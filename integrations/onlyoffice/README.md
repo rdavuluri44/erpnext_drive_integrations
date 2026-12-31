@@ -355,6 +355,10 @@ the headings on top; and a renamed table keeps the filters of every sheet view (
 `undo_trial.py` tries it in the editor we pin (`editor-source-trial.yml`): `cases`, `tables`, `attached`, `more` (the notice, redo, one person with the published script), `notes` (comments, and what a colleague puts into new rows, columns and cells), `speed` (2,499 blocks in one step), and `random SEED MINUTES`: two people
 at random, each undo compared with a model of the sheet. Its last line is `RESULT ... all right`, `wrong: ...`, or `not known: ...` when a page of the editor did not start.
 
+## The formula of a coloured rule goes along (register OFFICE-28)
+
+`source/45-rules-follow.patch`: when cells move, the text of a rule's formula moves with them. `undo_trial.py rule` asks each person's window, the saved file and that file opened again.
+
 ## India: typed dates read dd-mmm-yy (register OFFICE-11)
 
 With the India region (en-IN), a date typed as numbers (22-12-26, 22/12/2026, 2026-12-22) gets the
