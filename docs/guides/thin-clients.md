@@ -5799,7 +5799,10 @@ screens and option a"), with the first name shown and no sign-out button. Decisi
   the session: the kiosk starts again on the sign-in page. Until then the empty lock workspace stays, with no binding,
   and every monitor stays covered until the kiosk (with its sway) has stopped, also when a restart of the kiosk asked
   for meanwhile cuts the stop short; then it starts again. A kiosk that has not stopped after two minutes is killed;
-  if it still does not end, the screens stay covered until the PC is switched off or restarted (in the log). The lock service
+  if it still does not end, the screens stay covered until the PC is switched off or restarted (in the log). While the
+  session ends, the lock still answers at once: asked whether it is locked, it says so and that the session is ending;
+  Lock in the menu then answers "locked" and is kept for nothing, so the next person's session never starts locked. The
+  lock is let go once the end is over and the session open then is not the one that ended. The lock service
   is last for the kernel's out-of-memory killer (its own browser is not). Known limit: if the lock service itself
   ends while the screen is locked, it is started again after about a second; in that second a monitor that is
   switched on again is not covered (other services still cannot bring a window forward), and from its start the
@@ -5818,7 +5821,9 @@ screens and option a"), with the first name shown and no sign-out button. Decisi
   monitor switched on again, and one it cannot cover is switched off until the unlock; the unlock gives each monitor
   back what it showed, and the lock is let go only once sway has taken it), the lock window is full screen on the
   Desk's monitor with the keyboard and is put back in front at once if anything else gets it, and every other service's sway commands leave out focus, full screen and workspace
-  switches. Ctrl+\`, Ctrl+Tab and Alt+Tab are not sway bindings: in the lock window they reach only the lock page. The keys that close a
+  switches. Ctrl+\`, Ctrl+Tab and Alt+Tab are not sway bindings: in the lock window they reach only the lock page. On
+  the lock page only Enter does something: it presses Unlock, also after a click beside the button; a key held down
+  presses once. The keys that close a
   Chromium window or tab or quit it (Ctrl+W, Ctrl+Shift+W, Ctrl+F4, Ctrl+Q, Ctrl+Shift+Q, Alt+F4) are bound to "nop"
   in the lock's mode, so sway takes them and a passer-by cannot end someone's session from the lock screen (review of
   22 December 2026; before, Ctrl+W closed the lock browser and ended the session). A page cannot cancel these keys and

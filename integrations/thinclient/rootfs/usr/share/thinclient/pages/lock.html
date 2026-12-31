@@ -44,8 +44,14 @@ b.hidden = false;
 b.focus();
 const p = q.get('p') || '';
 if (p) { const e = document.getElementById('phone'); e.textContent = p; e.hidden = false; }
-// No other key does anything here: Enter or Space on the button opens the passkey page, as a click does.
-addEventListener('keydown', (e) => { if (e.target !== b || (e.key !== 'Enter' && e.key !== ' ')) e.preventDefault(); });
+// No other key does anything here: Enter or Space on the button opens the passkey page, as a click does. Enter also
+// presses the button when the focus is elsewhere on the page (after a click beside it); a key held down presses once.
+addEventListener('keydown', (e) => {
+  if (e.repeat) { e.preventDefault(); return; }
+  if (e.target === b && (e.key === 'Enter' || e.key === ' ')) return;
+  e.preventDefault();
+  if (e.key === 'Enter') { b.focus(); b.click(); }
+});
 </script>
 </body>
 </html>

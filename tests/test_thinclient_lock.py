@@ -93,6 +93,15 @@ class TextsTest(unittest.TestCase):
         self.assertIn('logo.js', html)
         self.assertIn('textContent', html)
         self.assertNotIn('innerHTML', html)
+
+    def test_the_page_takes_only_enter_to_its_button(self):
+        html = PAGE.read_text(encoding='utf-8')
+        script = html.split('<script>', 1)[1]
+        # every key is dropped but Enter or Space on the button; Enter elsewhere presses the button; a held key once
+        self.assertIn("if (e.repeat) { e.preventDefault(); return; }", script)
+        self.assertIn("if (e.target === b && (e.key === 'Enter' || e.key === ' ')) return;", script)
+        self.assertIn("if (e.key === 'Enter') { b.focus(); b.click(); }", script)
+        self.assertLess(script.index('e.repeat'), script.index('b.click()'))
         self.assertTrue((RFS / 'usr/share/thinclient/pages/lock.html').is_file())
 
     def test_first_name(self):
@@ -1327,6 +1336,109 @@ class LockerTest(unittest.TestCase):
     def test_without_a_name_the_email_gives_it(self):
         self.locker.now()
         self.assertIn('Locked.%20Asha%20is%20signed%20in.', self.system.started_urls[0])
+
+
+class EndingTest(unittest.TestCase):
+    """The session's end runs without the lock held (review of run B, 31 December 2026: status and the menu's Lock
+    waited up to the kiosk's stop limit, and the menu's call timed out)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.state = os.path.join(self.tmp.name, 'locked')
+        self.now = [1000.0]
+        self.system = FakeSystem()
+        self.release, self.inside = threading.Event(), threading.Event()
+        plain = self.system.end_session
+
+        def slow_end(reason, before_restart=None):      # the kiosk's stop takes its time
+            self.inside.set()
+            self.release.wait(10)
+            return plain(reason, before_restart)
+        self.system.end_session = slow_end
+        self.threads = []
+
+        def spawn(call):
+            t = threading.Thread(target=call, daemon=True)
+            self.threads.append(t)
+            t.start()
+        self.locker = lockd.Locker(self.system, clock=lambda: self.now[0], settings=lambda: dict(tclock.DEFAULTS),
+                                   state=self.state, spawn=spawn)
+
+    def tearDown(self):
+        self.release.set()
+        for t in self.threads:
+            t.join(5)
+        self.tmp.cleanup()
+
+    def timed(self, call):
+        got, t = [], threading.Thread(target=lambda: got.append(call()), daemon=True)
+        t.start()
+        t.join(2)
+        self.assertFalse(t.is_alive(), 'it waited for the session\'s end')
+        return got[0]
+
+    def test_status_and_lock_are_answered_while_the_session_ends_and_nothing_is_carried_over(self):
+        self.system.idle = 60 * 60 + 60                 # past the session's idle end: the end begins
+        self.locker.tick()
+        self.assertTrue(self.inside.wait(2))
+        self.assertEqual(self.timed(self.locker.status), {'locked': True, 'unlocking': False, 'ending': True})
+        self.assertEqual(self.timed(self.locker.now), {'locked': True})     # answered at once, nothing kept
+        self.timed(self.locker.tick)                    # a round meanwhile does not wait either
+        self.assertEqual(self.system.ended, [])
+        self.release.set()
+        for t in self.threads:
+            t.join(5)
+        self.assertEqual(self.system.ended, ['idle'])
+        # the next person signs in on the kiosk that started again: a new session, not idle
+        self.system.cur, self.system.signed_in, self.system.idle = (
+            {'user': 'ravi@example.org', 'profile': 'work', 'session_id': 'n' * 32}, True, 0)
+        self.now[0] += lockd.ENDING_SECONDS + 1
+        self.locker.tick()                              # the end is over: the lock is let go
+        self.assertFalse(self.locker.locked)
+        before = len(self.system.started_urls)
+        self.locker.tick()
+        self.assertFalse(self.locker.locked)            # the Lock asked during the end did not come back
+        self.assertEqual(len(self.system.started_urls), before)
+        self.assertEqual(self.locker.status(), {'locked': False, 'unlocking': False, 'ending': False})
+
+    def test_the_wait_after_the_end_counts_from_when_it_came_back(self):
+        self.system.idle = 60 * 60 + 60
+        self.locker.tick()
+        self.assertTrue(self.inside.wait(2))
+        self.now[0] += 200                              # the kiosk's stop took long
+        self.release.set()
+        for t in self.threads:
+            t.join(5)
+        self.system.cur = None
+        self.locker.tick()
+        self.assertTrue(self.locker.locked)             # still kept a little while, so the kiosk's start is seen
+        self.now[0] += lockd.ENDING_SECONDS + 1
+        self.locker.tick()
+        self.assertFalse(self.locker.locked)
+
+    def test_an_end_that_finds_the_kiosk_still_running_keeps_it_covered(self):
+        self.system.end_session = lambda reason, before_restart=None: False
+        self.system.idle = 60 * 60 + 60
+        self.locker.tick()
+        for t in self.threads:
+            t.join(5)
+        self.assertTrue(self.locker.stuck)
+        self.now[0] += lockd.ENDING_SECONDS + 1
+        self.locker.tick()
+        self.assertTrue(self.locker.locked)
+
+
+class HandlerTest(unittest.TestCase):
+    def test_a_caller_that_hung_up_gives_one_line_not_a_traceback(self):
+        class Gone:
+            def sendall(self, data):
+                raise BrokenPipeError(32, 'Broken pipe')
+        handler = lockd.make_handler(None, 1000).__new__(lockd.make_handler(None, 1000))
+        handler.request = Gone()
+        said = []
+        with mock.patch.object(tclock, 'log', said.append):
+            handler.reply({'ok': True})
+        self.assertEqual(said, ['lock: the answer could not be sent (BrokenPipeError)'])
 
 
 class ConsentHostTest(unittest.TestCase):
