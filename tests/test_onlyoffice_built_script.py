@@ -305,6 +305,18 @@ class KeptStartTests(unittest.TestCase):
             parts = lambda text: [line.strip(" ',") for line in text.replace('define([', '').replace('], function', '').splitlines() if line.strip()]
             self.assertEqual(parts(now), parts(theirs) + more, name)
 
+    def test_make_says_every_file_of_another_list_and_writes_none(self):
+        box = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, box)
+        names = list(self.made.FILES)
+        for name in names[:-1]:                           # the last one is missing
+            (box / 'apps' / name).parent.mkdir(parents=True, exist_ok=True)
+            (box / 'apps' / name).write_bytes(b'another' if name == names[0] else self.made.FILES[name][0].encode())
+        with mock.patch.object(self.made, 'KIT', box / 'kit'), self.assertRaises(SystemExit) as said:
+            self.made.make(box / 'apps')
+        self.assertEqual(str(said.exception).splitlines()[1:], [names[0], names[-1]])
+        self.assertFalse((box / 'kit').exists())
+
 
 class RenderTests(unittest.TestCase):
     """What tools/prepare_runtime.py refuses to put on a site."""
