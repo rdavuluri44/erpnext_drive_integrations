@@ -77,7 +77,7 @@ class Reconstruction(unittest.TestCase):
             image=json.loads((ROOT/'deployment/stacks/editor-onlyoffice.compose.json').read_text())['services']['onlyoffice']['image']
             built={name:b'made-up '+name.encode() for name in ('sdk-all-min.js','sdk-all.js')}
             for name,data in built.items():(kit/(name+'.xz')).write_bytes(lzma.compress(data))
-            record={'docker_image':image,'ours':{name:hashlib.sha256(data).hexdigest() for name,data in built.items()}}
+            record={'docker_image':image,'patches':{'10-filter-follows.patch':'made-up'},'ours':{name:hashlib.sha256(data).hexdigest() for name,data in built.items()}}
             (kit/'build.json').write_text(json.dumps(record));(kit/'use.py').write_text('made-up')
             output=Path(folder)/'runtime'
             with patch.dict(runtime_mounts.editor_dirs,{'/opt/cloud/editor':'docs'}),self.assertRaises(SystemExit):prepare(ROOT,Path(folder)/'r1',profile)

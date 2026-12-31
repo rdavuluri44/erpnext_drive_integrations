@@ -173,8 +173,18 @@ def verdict(founds, side, entry):
     return ('there', wrong) if wrong else ('not known', open_) if open_ else ('gone', [])
 
 
+def unnamed(founds):
+    """Cases that went wrong or broke with our build and that no fault names: they would be seen nowhere else."""
+    bad = []
+    for found in founds:
+        for trial, one in found['said'].items() if found['side'] == 'ours' else ():
+            named = [cases for _, trials, cases in FAULTS.values() if tuple(trial.split(' ', 1)) in trials]
+            bad += [f'- {trial}: {case}: {x}' for case, x in one['cases'].items() if x != 'ok' and not any(not cases or case in cases for cases in named)]
+    return bad
+
+
 def table(founds, only=()):
-    """One line per fault. Exit code 1 when something is not gone with our build."""
+    """One line per fault. Exit code 1 when something is not gone with our build, or another case went wrong with it."""
     version, tried = ', '.join(sorted({f['version'] for f in founds})), {f['side'] for f in founds}
     lines, bad = ['| Entry | Fault | Version | Untouched | With ours | Ours needed |', '|---|---|---|---|---|---|'], []
     for entry, (fault, _, _) in FAULTS.items():
@@ -185,11 +195,12 @@ def table(founds, only=()):
         lines.append(f'| {entry} | {fault} | {version} | {alone[0]} | {ours[0] if "ours" in tried else "not tried"} | {needed} |')
         if 'ours' in tried and ours[0] != 'gone':
             bad.append(f'- {entry}: {ours[0]}' + (' (' + '; '.join(ours[1]) + ')' if ours[1] else ''))
-    text = '\n'.join(lines + (['', 'With our build, not proven gone:', *bad] if bad else []))
+    others = unnamed(founds)
+    text = '\n'.join(lines + (['', 'With our build, not proven gone:', *bad] if bad else []) + (['', 'With our build, wrong and no fault of the list:', *others] if others else []))
     print('\n' + text)
     Path('out').mkdir(exist_ok=True)
     Path('out/faults.md').write_text(text + '\n', encoding='utf-8')
-    return 1 if bad else 0
+    return 1 if bad or others else 0
 
 
 def main():

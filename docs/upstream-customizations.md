@@ -3894,7 +3894,7 @@ on the pinned image 26 November 2026).
   faults of theirs, except 14 and 18). Changed places carry a comment with the date and the entry; the heading of the built files says that they are changed, when, and where the patches are (AGPL v3).
 - **What a site gets:** the folder `integrations/onlyoffice/editor/`: the two built files, packed, `build.json` (what they are made of, their checksums and those of the image's own) and `use.py`. The
   built files are put there only for a version meant for a site (`build_cell.py pack`), and not before `10-filter-follows` is among the patches (OFFICE-19). `tools/prepare_runtime.py` refuses
-  a revision without them, with another checksum, made for another image than the stack's, or with a file that does not belong there; `use.py` refuses such a file too and runs with `python3 -I`.
+  a revision without them, built without that patch, with another checksum, made for another image than the stack's, or with a file that does not belong there; `use.py` refuses such a file too and runs with `python3 -I`.
 - **Taken into use wholly or not at all:** `use.py` runs before every start. It replaces both files, the packed copies for browsers and the server's compiled copy, and keeps the image's own
   beside them. If it is stopped half-way, the next start puts it right; the editor never starts with one file of each kind. An image whose files are not the ones we built for is left alone.
 - **Which build runs:** `use.py --which`. `tools/editor_safety.py watch` writes it down every five minutes; the image's own script where ours should be is an alarm.

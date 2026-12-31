@@ -78,6 +78,8 @@ def editor_kit(folder, image):
         record = json.loads((Path(folder)/'build.json').read_text(encoding='utf-8'))
         if record['docker_image'] != image:
             return 'made for another editor image than the one in the stack'
+        if '10-filter-follows.patch' not in record['patches']:
+            return 'built without 10-filter-follows.patch, so a repair the sites have would be lost (OFFICE-19)'
         for packed, name in names.items():
             if hashlib.sha256(lzma.decompress((Path(folder)/packed).read_bytes())).hexdigest() != record['ours'][name]:
                 return packed + ' does not have its checksum'

@@ -188,13 +188,18 @@ class RenderTests(unittest.TestCase):
         for name, data in built.items():
             (self.kit / (name + '.xz')).write_bytes(lzma.compress(data))
         (self.kit / 'use.py').write_text('')
-        (self.kit / 'build.json').write_text(json.dumps({'docker_image': 'editor@sha256:1', 'ours': {n: sha(d) for n, d in built.items()}}))
+        (self.kit / 'build.json').write_text(json.dumps({'docker_image': 'editor@sha256:1', 'patches': {'10-filter-follows.patch': ''}, 'ours': {n: sha(d) for n, d in built.items()}}))
 
     def test_a_whole_kit_for_this_image(self):
         self.assertIsNone(editor_kit(self.kit, 'editor@sha256:1'))
 
     def test_another_image(self):
         self.assertIn('another editor image', editor_kit(self.kit, 'editor@sha256:2'))
+
+    def test_without_the_repair_that_carries_office_19(self):
+        record = json.loads((self.kit / 'build.json').read_text())
+        (self.kit / 'build.json').write_text(json.dumps({**record, 'patches': {'20-filters-kept.patch': ''}}))
+        self.assertIn('OFFICE-19', editor_kit(self.kit, 'editor@sha256:1'))
 
     def test_a_file_missing_changed_or_too_many(self):
         (self.kit / 'gzip.py').write_text('')

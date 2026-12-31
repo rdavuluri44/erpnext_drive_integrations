@@ -2,8 +2,10 @@
 import ast
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'integrations/onlyoffice'))
@@ -38,6 +40,37 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(self.say({})[0], 'not known')
         self.assertEqual(self.say({**OTHERS, 'start clean': 'ok'}, 'OFFICE-16')[0], 'not known')          # one of its two cases is missing
         self.assertEqual(faults.verdict([], 'image', 'OFFICE-20')[0], 'not known')
+
+    def all_right(self):
+        """Every trial with our build, all cases right."""
+        said = {}
+        for _, trials, cases in faults.FAULTS.values():
+            for script, part in trials:
+                said.setdefault((script, part), set()).update(cases)
+        for trial, cases in said.items():
+            cases.update(f'case {n}' for n in range(faults.CASES[trial] - len(cases)))
+        said = {' '.join(trial): {'cases': dict.fromkeys(cases, 'ok'), 'end': 'all right'} for trial, cases in said.items()}
+        return [{'side': 'ours', 'version': 'x', 'said': said}]
+
+    def in_table(self, founds):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(faults, 'Path', lambda *a: Path(folder, *a)), mock.patch('builtins.print') as said:
+            code = faults.table(founds)
+            return code, said.call_args[0][0]
+
+    def test_a_wrong_case_that_no_fault_names_is_told(self):
+        self.assertEqual(self.in_table(self.all_right())[0], 0)
+        for answer in ('WRONG', 'broke'):
+            founds = self.all_right()
+            cases = founds[0]['said']['filter_trial.py clean']['cases']
+            cases.pop('case 0')
+            cases['asked before a release'] = answer
+            founds[0]['said']['filter_trial.py clean']['end'] = 'wrong: asked before a release'
+            code, text = self.in_table(founds)
+            self.assertEqual(code, 1)
+            self.assertIn(f'filter_trial.py clean: asked before a release: {answer}', text)
+            self.assertNotIn('not proven gone', text)                       # the verdict per fault stays
+            founds[0]['side'] = 'image'
+            self.assertNotIn('asked before', self.in_table(founds)[1])      # the untouched image may be wrong
 
     def test_a_trials_last_word(self):
         self.assertEqual(faults.closing(['ok    one\n', 'RESULT clean all right\n'], 'clean', 0), 'all right')
