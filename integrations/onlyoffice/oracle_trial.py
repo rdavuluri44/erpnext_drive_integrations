@@ -208,6 +208,9 @@ def two(out, first, books):
                     for who, seen in (('A', has), ('B', sees), ('sent', a.told[:])):
                         f.write(json.dumps({'key': number * SHEETS + n, 'what': what + ', ' + who, 'command': p['command'], 'inside': p['inside'], 'extra': p['extra'], 'alike': has == sees, 'seen': seen}, sort_keys=True) + '\n')
                     f.flush()
+            for who, x in (('A', a), ('B', b)):
+                if x.errors:
+                    f.write(json.dumps({'key': 'book %d' % number, 'what': 'errors, ' + who, 'seen': x.errors}, sort_keys=True) + '\n')
             version = t.FILE['version']
             a.p.wait_for_timeout(3000)
             a.close()

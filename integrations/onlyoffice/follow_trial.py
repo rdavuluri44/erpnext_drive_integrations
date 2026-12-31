@@ -108,9 +108,15 @@ class Person:
         self.deaf, self.late = False, []                  # deaf: what the others change waits
         self.slow, self.held = False, []                  # slow: this page's own wish to save waits on its way to the server
         self.refused = []                                 # what the page told the server about an own Undo that was not made
+        self.errors = []                                  # what the page itself stumbled over
+        p.on('pageerror', lambda e: self.errors.append(str(e)[:300]))
         p.route_web_socket(re.compile('.*'), self.line)
         p.goto('http://localhost:9000/' + who)
-        p.wait_for_function('window.ready', timeout=90000)
+        try:
+            p.wait_for_function('window.ready', timeout=90000)
+        except Exception:
+            print(f'  the page of {who} did not open; its errors: {self.errors[:5]}', flush=True)
+            raise
         p.wait_for_timeout(4000)
         self.f = next(f for f in p.frames if 'spreadsheeteditor' in f.url)
 
