@@ -45,7 +45,7 @@ FAULTS = {
     'OFFICE-32': ('a deleted view brought back, or a sheet copied: the view holds its tables twice', ((FILTER, 'excel'),),
                   ('a view deleted and brought back', 'a view deleted and brought back, then copied', 'a sheet copied with its view')),
     'OFFICE-35': ('a filter asked for twice, or a column put in: a view holds a column twice, or under the old number', ((FILTER, 'excel'),),
-                  ('a filter asked for twice, a merged heading, a column put in',)),
+                  ('a filter asked for twice, a merged heading, a column put in', 'a table and two lists: buttons back on, and a filter by the value of a cell')),
     'OFFICE-29': ('several views deleted at once: wrong ones go', ((FILTER, 'several'),), ()),
     'OFFICE-30': ('a drop-down list looks at the wrong cells after rows or columns were deleted', ((LOCK, 'sources'),), ()),
     'OFFICE-33': ("a copy of the workbook changes the real one's name of a table", ((COPY, 'copies'), (COPY, 'copies-undo')), ()),
@@ -56,7 +56,7 @@ NOT_REPAIRED = {
     'OFFICE-28': "a coloured rule's formula keeps the old cell when cells move",
 }
 # How many cases each part has. A part with another number, or without its closing RESULT line, proves nothing: it was cut off or changed.
-CASES = {(FILTER, 'view'): 8, (FILTER, 'clean'): 11, (FILTER, 'made'): 12, (FILTER, 'excel'): 14, (FILTER, 'several'): 2, (TABLE, 'heading'): 13, (TABLE, 'rename'): 8, (RULES, 'rules'): 2, (UNDO, 'cases'): 14, (UNDO, 'attached'): 15,
+CASES = {(FILTER, 'view'): 8, (FILTER, 'clean'): 11, (FILTER, 'made'): 12, (FILTER, 'excel'): 15, (FILTER, 'several'): 2, (TABLE, 'heading'): 13, (TABLE, 'rename'): 8, (RULES, 'rules'): 2, (UNDO, 'cases'): 14, (UNDO, 'attached'): 15,
          (UNDO, 'tables'): 14, (UNDO, 'more'): 5, (UNDO, 'notes'): 22, (FOLLOW, 'left'): 5, (FOLLOW, 'one'): 4, (FOLLOW, 'two'): 6, (FOLLOW, 'more'): 10, (FOLLOW, 'again'): 4,
          (FOLLOW, 'large'): 1, (FOLLOW, 'stay'): 12, (FOLLOW, 'rows'): 6, (FOLLOW, 'blocks'): 12, (LOCK, 'locks'): 38, (LOCK, 'asked'): 28, (LOCK, 'sources'): 42,
          (COPY, 'copies'): 4, (COPY, 'copies-undo'): 3}

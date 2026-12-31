@@ -4191,7 +4191,7 @@ on the pinned image 26 November 2026).
 - **How:** `integrations/onlyoffice/source/20-filters-kept.patch`: a sheet's filter that is there already is not added again (`autofilters.js`); the filter's own number is written (`CT_ColumnFilter.toStream`); each column
   is written once, in a view (`CT_NsvFilter.toStream`) and in the filter of a sheet or a table (`WriteFilterColumns`, `Serialize.js`): the first entry, by which the editor filters. So a file saved before is put right by its next save.
 - **The change record:** the second request writes no record any more. The bytes of all other records are the same.
-- **Tests:** `filter_trial.py`, part `excel`, the last case; and every workbook a trial saves is looked at (`filter_trial.look_at`).
+- **Tests:** `filter_trial.py`, part `excel`, the last two cases (the second guards that a table still gets its buttons back, and that a filter by a cell's value still moves to another list); and every workbook a trial saves is looked at (`filter_trial.look_at`).
 - **Upgrade:** **re-apply** (part of patch 20). **Upstream:** not reported yet. **To retire:** yes, when a release passes the case by itself.
 
 ### ONLYOFFICE's own faults found on the way, not repaired by us (31 December 2026; look again at every upgrade)

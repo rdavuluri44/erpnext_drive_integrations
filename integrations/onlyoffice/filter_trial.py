@@ -89,6 +89,12 @@ def book(kind='table', views=None):
     if kind == 'merged headings':                # a list without a filter; two headings are one cell
         s['F2'] = None
         s.merge_cells('E2:F2')
+    if kind == 'two lists':                      # beside the table: a list with the sheet's own filter, and one without
+        for i in range(2, 21):
+            for column in (10, 14):
+                s.cell(i, column, words[i % 6] if i > 2 else 'Word')
+                s.cell(i, column + 1, i if i > 2 else 'Number')
+        s.auto_filter.ref = 'J2:K20'
     s.freeze_panes = 'A3'
     if kind == 'merged headings':
         pass
@@ -728,6 +734,33 @@ def asked_twice(browser, name):
     return seen
 
 
+BY_VALUE = '''()=>{const A=Asc,o=new A.AutoFiltersOptions(),f=new A.AutoFilterObj(),all=new A.CustomFilters(),one=new A.CustomFilter();
+one.asc_setOperator(A.c_oAscCustomAutoFilter.equals);all.asc_setCustomFilters([one]);all.asc_setAnd(true);f.asc_setFilter(all);f.asc_setType(A.c_oAscAutoFilterTypes.CustomFilters);
+o.asc_setFilterObj(f);A.editor.asc_applyAutoFilterByType(o)}'''               # as the menu "Filter by cell's value"
+
+
+def two_lists(browser, name):
+    """A sheet's own filter is there already: a table still gets its buttons back, and "Filter by cell's value" in another list moves the filter there (OFFICE-35)."""
+    v = Visit(browser, book('two lists', views=view_xml('', 'Team 1')))
+    v.write('H5', 'before')
+    pick('Team 1')(v)
+    seen = {}
+    for step, on in (('off', 'false'), ('on', 'true')):
+        v.go('A5')
+        v.js("()=>{Asc.editor.asc_changeAutoFilter('Data',Asc.c_oAscChangeFilterOptions.filter,%s)}" % on, wait=4)
+        seen['buttons ' + step] = v.js('()=>Asc.editor.asc_getCellInfo().asc_getAutoFilterInfo().asc_getIsAutoFilter()')
+    v.go('N5')
+    v.js(BY_VALUE, wait=6)
+    seen['rows'] = rows(v)
+    seen = seen_and_saved(v, seen, name)
+    saved = SAVES[v.ident][-1] if seen['file']['saved'] else None
+    if saved:
+        with zipfile.ZipFile(io.BytesIO(saved)) as z:
+            seen['filters'] = [re.findall(r'<(?:\w+:)?autoFilter\b[^>]*?ref="([^"]*)"', ''.join(z.read(part).decode('utf-8') for part in z.namelist() if part.startswith(folder) and part.endswith('.xml')))
+                               for folder in ('xl/worksheets/', 'xl/tables/')]
+    return seen
+
+
 FULL, LONG = 'N' * 127, 'L' * 140
 
 
@@ -1189,6 +1222,9 @@ OURS = {
         'a filter asked for twice, a merged heading, a column put in': (asked_twice, lambda s: s['rows'] == s['asked again'] == s['a column put in'] == s['filtered again'] == KH and s['Excel'] == '' == s['untidy']
                                                                         and sorted(s['columns']['Team 1']) == ['4', '5'] and len(s['columns']['Team 2']) == len(set(s['columns']['Team 2']))
                                                                         and s['file']['I5'] == 'before' and not s['window'] and not s['errors']),
+        'a table and two lists: buttons back on, and a filter by the value of a cell': (two_lists, lambda s: (s['buttons off'], s['buttons on']) == (False, True) and s['rows'] == [3, 9, 15, 19]
+                                                                                       and s['filters'] == [['N2:O20'], ['A2:F%d' % LAST]] and s['Excel'] == '' == s['untidy'] and s['file']['H5'] == 'before'
+                                                                                       and not s['window'] and not s['errors']),
     },
 }
 STOPPED = lambda s: (ERROR in s['window'] and s['window'].count(ERROR) == 1 == s['logged'] and not s['typed on the screen']
