@@ -470,7 +470,7 @@ class FakeSystem:
     end_gone = True                 # what end_away answers
     ends_away = 0
 
-    def end_away(self):
+    def end_away(self, seconds=None):
         self.ends_away += 1
         return self.end_gone
 
@@ -576,13 +576,15 @@ class LockerTest(unittest.TestCase):
     def test_win_l_hides_the_desk_at_once_then_the_lock_window_comes_in_front(self):
         seen = []
         away = self.system.end_away
-        self.system.end_away = lambda: seen.append((tclock.locked_pid(self.state), list(self.system.sway_cmds),
-                                                    list(self.system.started_urls))) or away()
+        self.system.end_away = lambda *a: seen.append((tclock.locked_pid(self.state), list(self.system.sway_cmds),
+                                                       list(self.system.started_urls), a)) or away(*a)
         self.locked_with_window()
-        # Personal's End ended right after the lock command, before the lock window starts, the state already written
-        # (sway's loop does not start it again); and again in the round
-        self.assertEqual(seen[0], (0, [lockd.LOCK_SWAY], []))
-        self.assertEqual(len(seen), 2)
+        # Personal's End ended first, briefly waited for, before the lock command, the state already written (sway's
+        # loop does not start it again); then checked gone after the lock command, before the lock window starts; and
+        # again in the round
+        self.assertEqual(seen[0], (0, [], [], (lockd.END_FIRST_SECONDS,)))
+        self.assertEqual(seen[1], (0, [lockd.LOCK_SWAY], [], ()))
+        self.assertEqual(len(seen), 3)
         self.assertEqual(self.system.sway_cmds[0], lockd.LOCK_SWAY)
         self.assertIn('Locked.%20Asha%20is%20signed%20in.', self.system.started_urls[0])
         self.assertEqual(tclock.locked_pid(self.state), 4242)
@@ -612,14 +614,14 @@ class LockerTest(unittest.TestCase):
             self.locked_with_window()
             self.locker.tick()
         self.assertTrue(self.locker.locked)                 # the lock stays; End is ended again each round
-        self.assertEqual(self.system.ends_away, 3)
+        self.assertEqual(self.system.ends_away, 4)          # first, after the lock command, and two rounds
         self.assertIn("lock: Personal's End is still there after it was ended; ended again each round", said)
 
     def test_the_end_is_ended_on_every_way_to_the_lock(self):
         # the idle end and a service that started while locked go through the same lock command
         tclock.write_state(0, self.state)
         self.locker.tick()
-        self.assertEqual(self.system.ends_away, 1)
+        self.assertEqual(self.system.ends_away, 2)          # before the lock command and after it
         self.assertEqual(self.system.ended, ['unknown'])
 
     def test_no_end_is_touched_while_not_locked(self):
@@ -754,6 +756,29 @@ class LockerTest(unittest.TestCase):
             self.assertEqual(system.model.shown, {'A': 'thinclient-lock', 'B': 'thinclient-lock-B'}, profile)
             # owner, 29 December 2026: "keep End only": no Personal bar to hide; tcpersonal-end takes End away
             self.assertEqual(system.model.bars, [], profile)
+
+    def test_personal_shown_again_as_end_goes_is_covered_at_the_lock(self):
+        # live, 31 December 2026: with Personal on the second monitor, Personal showed again there for about a second
+        # after the lock command (sway gives the focus back to the window behind End when End's surface goes). End now
+        # goes first, and a cover round follows the lock command at once
+        for when in (0, 1):                     # End's surface goes before the lock command, or only after it
+            system = FakeSystem()
+            system.model = SwayModel({'A': 'desk', 'B': 'personal'}, 'B')
+            system.cur, system.idle = {'user': 'asha@example.org', 'profile': 'personal'}, 15 * 60
+            calls = []
+
+            def away(seconds=None, system=system, calls=calls, when=when):
+                if len(calls) == when:
+                    system.model.switch('personal')     # Personal's window gets the focus back: shown on B
+                calls.append(seconds)
+                return True
+            system.end_away = away
+            locker = lockd.Locker(system, clock=lambda: 1000.0, settings=lambda: dict(tclock.DEFAULTS),
+                                  state=os.path.join(self.tmp.name, f'flash-{when}'))
+            locker.tick()
+            self.assertTrue(locker.locked)
+            self.assertEqual(calls[0], lockd.END_FIRST_SECONDS)
+            self.assertTrue(all(lockd.lock_own(ws) for ws in system.model.shown.values()), (when, system.model.shown))
 
     def test_the_idle_end_covers_every_monitor_too(self):
         # tick(): past the session's idle end while not locked, the screen goes out of sight before the session ends
