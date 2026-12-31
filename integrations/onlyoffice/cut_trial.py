@@ -6,6 +6,7 @@ shrinks in Excel, the editor leaves it as it was.
     cut_trial.py cut-to-sheet          in the editor, on GitHub only (`editor-source-trial.yml`)
     cut_trial.py files FOLDER          the workbook, to do the same in Excel
 """
+import html
 import io
 import json
 import pathlib
@@ -67,7 +68,7 @@ def book():
 
 
 def plain(text):
-    return re.sub(r"'(Sheet\d)'", r'\1', str(text)).lstrip('=')
+    return re.sub(r"'(Sheet\d)'", r'\1', html.unescape(str(text))).lstrip('=')
 
 
 def should(cut):
@@ -93,7 +94,7 @@ def should(cut):
     return {'formulas': {'%s %s' % at: '%s = %s' % (text(f), value[f.replace('Sheet1!', '').replace('$', '')]) for at, f in FORMULAS.items()},
             'names': {name: text(ref) for name, ref in NAMES.items()},
             'drop-down lists': {'%s %s' % at: text(f) for at, f in LISTS.items()},
-            'charts': [text(f) for f in CHARTS]}
+            'charts': sorted(text(f) for f in CHARTS)}
 
 
 def in_file(data):
@@ -106,7 +107,7 @@ def in_file(data):
     return {'formulas': {'%s %s' % (s, c): '%s = %s' % (plain(b[s][c].value), values[s][c].value) for s, c in FORMULAS},
             'names': {name: plain(b.defined_names[name].attr_text) for name in NAMES},
             'drop-down lists': lists,
-            'charts': sorted((plain(f) for name in z.namelist() if re.match(r'xl/charts/chart\d+\.xml', name) for f in re.findall('<(?:c:)?f>(.*?)</(?:c:)?f>', z.read(name).decode())), key=len),
+            'charts': sorted((plain(f) for name in z.namelist() if re.match(r'xl/charts/chart\d+\.xml', name) for f in re.findall('<(?:c:)?f>(.*?)</(?:c:)?f>', z.read(name).decode()))),
             'block': {c: say(b['Sheet2'][c].value, values['Sheet2'][c].value) for c in BLOCK_AFTER}}
 
 
@@ -190,7 +191,8 @@ def page():
                 ask('%s, undone' % title, now, before)
                 if b:
                     ask('%s, undone, page of B' % title, seen(b), before)
-                cut(a, area, column, target)
+                if value(a, 'Sheet1', area.split(':')[0]) != '':       # else nothing came back, as with two people in the untouched editor: the file is that of the first cut
+                    cut(a, area, column, target)
             errors = a.errors + (b.errors if b else [])
         finally:
             b and b.close()
@@ -223,14 +225,15 @@ def page():
             b.go('B10', 1)
             a.clip('B2:B3', 'cut', 0)
             a.go('B10', 1)
-            b.p.keyboard.type('50')
-            # both without a pause between them; `late`: B's Enter comes first
             paste = "()=>{Asc.editor.asc_enableKeyEvents(true);document.dispatchEvent(new ClipboardEvent('paste',{clipboardData:window.held,bubbles:true,cancelable:true}))}"
-            if late:
+            if late:                                       # B is typing in the cell already
+                b.p.keyboard.type('50')
                 b.p.keyboard.press('Enter')
                 a.js(paste)
-            else:
+            else:                                          # it is there for A, and on its way to B
                 a.js(paste)
+                a.f.wait_for_function("()=>String(Asc.editor.getJsApi().GetSheet('Sheet2').GetRange('B11').GetValue())==='7'", timeout=20000)
+                b.p.keyboard.type('50')
                 b.p.keyboard.press('Enter')
             a.p.wait_for_timeout(1500)
             a.agree()
@@ -242,6 +245,8 @@ def page():
             b and b.close()
             a.close()
         print('      %s: the cells are %s' % (title, cells), flush=True)
+        if not late and cells[0][:2] != ['', '']:
+            raise RuntimeError('the trial broke: the cut did not come through')
         ask('%s: both pages the same' % title, {'pages': pages[1], 'cells': cells[1]}, {'pages': pages[0], 'cells': cells[0]})
         first, second = (int(x or 0) for x in cells[0][2:])
         if cells[0][:2] == ['', '']:                       # the cut came through
@@ -250,7 +255,7 @@ def page():
             ask('%s: they name Sheet2' % title, {'texts': texts, 'names': pages[0]['names'], 'sum': pages[0]['formulas']['Sheet2 A2']},
                 {'texts': wanted, 'names': right['names'], 'sum': 'SUM(Sheet2!B10:B11) = %d' % (first + second)})
         else:                                              # refused, because B had the cell
-            ask('%s: they name Sheet2' % title, pages[0], {k: should(None)[k] for k in looks})
+            ask('%s: they name Sheet2' % title, pages[0], {k: should(None)[k] for k in looks})      # here Sheet1 still, as nothing was cut
         for _ in range(90):
             if U.FILE['saved']:
                 break
