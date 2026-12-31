@@ -316,7 +316,7 @@ div {
             var fresh = false, since = Date.now(), noted = 0;   /* the last change came while we listen; since when we do; when this person's last one was saved */
             var whole = false;                                  /* we have listened from the first moment: the changes of before are known too */
             var edits = false, own = false, lost = false, said = false, state = '';
-            var goal = 0, turn = 0, clean = false, ends = [];   /* what has to be in Drive; the last answer: our write's time, or "nothing newer"; the ends since */
+            var excused = 0, goal = 0, turn = 0, clean = false, ends = [];   /* what has to be in Drive; the last answer: our write's time, or "nothing newer"; the ends since */
             var change = function (time) {
                 if (!(time > 0)) return;
                 newest = Math.max(newest, time);
@@ -427,10 +427,16 @@ div {
                         if (typing()) return now - begun > 1000 ? stop(false) : undefined;      /* a wrong formula, or the person types on: not taken away from them */
                         if (lost && (state !== 'saving' || own || modified())) return stop(false);
                         if (state === 'failed') return stop(false, true);
-                        /* a write known to run says itself how it ends; anything else is not known to be saved */
-                        if (now - begun > LONGEST) return stop(false, state !== 'writing' && !(running && running >= goal));
+                        /* a write known to run says itself how it ends (once only for the same automatic one: its end may never come); anything else is not
+                           known to be saved */
+                        if (now - begun > LONGEST && state !== 'written') {
+                            var runs = state === 'writing' || (running && running >= goal && running !== excused);
+                            excused = running;
+                            return stop(false, !runs);
+                        }
                         if (state === 'asked' || state === 'writing' || (state === 'unsure' && now - last < AGAIN)) return;
                         if (state !== 'unsure') {
+                            if (now - begun > LONGEST && (modified() || noted > last)) return stop(false);      /* saved up to the press; they typed on */
                             if (modified()) {                       /* ours are not with the server yet, or it is being told */
                                 state = 'saving';
                                 api.asc_Save(false);

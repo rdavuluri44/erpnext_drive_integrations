@@ -120,6 +120,17 @@ class TheEditorSavesFirst(unittest.TestCase):
         self.said("saved();E.takes=70000;press();go(120000);", ['write'])
         self.said("saved();E.takes=70000;auto();press();go(120000);", ['write'])
 
+    def test_an_automatic_write_whose_end_never_comes_is_excused_once(self):
+        # the server's converter died: the second press says so
+        self.said("saved();E.takes=1e9;auto();press();go(70000);said.push('again');press();go(70000);", ['write', 'again', 'sign'])
+        self.said("saved();E.takes=1e9;press();go(70000);said.push('again');press();go(70000);", ['write', 'again', 'sign'])
+
+    def test_a_good_end_in_the_last_moment_of_the_minute_opens(self):
+        for ms in range(59300, 60200, 50):       # around the minute; each opens, or stays without a false error
+            out = run("saved();E.takes=%d;press();go(90000);" % ms)
+            self.assertNotIn('sign', out['said'], ms)
+        self.assertIn('open', run("saved();E.takes=59300;press();go(90000);")['said'])
+
     def test_a_slow_write_while_a_colleague_types_all_the_time(self):
         # never before the write has ended, no error, no second question
         out = self.said("const more=setInterval(()=>they.type(),700);saved();E.takes=20000;press();go(19500);said.push('waits');go(2000);clearInterval(more);", ['write', 'waits', 'open'])
