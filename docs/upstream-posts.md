@@ -28,6 +28,8 @@ Account: `rdavuluri44`.
 | 2026-12-16 | [ONLYOFFICE/web-apps#3241](https://github.com/ONLYOFFICE/web-apps/pull/3241) | Draft pull request to web-apps AutoFilterDialog.js implementing the keyboard request (not built from source; the same logic tested as our plugin); the CLA is for the account owner to sign | P272 | waiting | 2026-12-16: opened as a draft from the fork; CLA assistant check pending |
 | 2026-12-29 | [ONLYOFFICE/DocumentServer#4051](https://github.com/ONLYOFFICE/DocumentServer/issues/4051) | Filtering in a sheet view crashes the editor when the stored view has no entry for the table (for example after renaming the table); two neighbouring crashes; our correction of sdk-all.js named | P61 | waiting | 2026-12-31: no reply yet; we added a comment (issuecomment-8235728278): after a rename the filter window is stuck and the saved view loses its filter; all rename effects are gone in their test build 10.1.0.7, still in 10.0.5.68 |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4057](https://github.com/ONLYOFFICE/DocumentServer/issues/4057) | A rule of conditional formatting keeps the old cell in its formula when cells move, also in the saved file (OFFICE-28, not repaired by us yet) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0 |
+| 2026-12-31 | [ONLYOFFICE/DocumentServer#4061](https://github.com/ONLYOFFICE/DocumentServer/issues/4061) | Copying a formula past its fixed row or column puts the $ on the wrong end of an area (OFFICE-34, comes with patch 45; not repaired by us yet) | P61 | waiting | 2026-12-31: posted; the same on 10.0.0.1, 10.0.5.68 and 10.1.0.7; Excel 2021 gives the right formulas |
+| 2026-12-31 | [ONLYOFFICE/DocumentServer#4063](https://github.com/ONLYOFFICE/DocumentServer/issues/4063) | A formula typed while another user deletes a row keeps its old references for that user, and sometimes in the saved file (no correction of ours) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0 build 169 |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4054](https://github.com/ONLYOFFICE/DocumentServer/issues/4054) | A row inserted in a filtered sheet view stays hidden for the other user in the same view when the row above it is hidden (our correction OFFICE-22) | P61 | waiting | 2026-12-31: posted; no existing report found (searched insert row filter, insert row sheet view, sheet view co-editing, row hidden co-editing) |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4056](https://github.com/ONLYOFFICE/DocumentServer/issues/4056) | After deleting rows under a filter, another user's next edit appears in the wrong row, on 10.1.0.7 also in the saved file (our correction OFFICE-26) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0, 10.0.5.68 and 10.1.0.7 |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4053](https://github.com/ONLYOFFICE/DocumentServer/issues/4053) | Sorting a table whose file spells out headerRowCount="1" moves the header row into the data; a record is lost on reopening (our correction OFFICE-20); gone in their test build 10.1.0.7, still in 10.0.5.68 | P61 | waiting | 2026-12-31: posted; no existing report found (searched headerRowCount, table sort header, openpyxl table, sort heading) |
@@ -35,6 +37,7 @@ Account: `rdavuluri44`.
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4058](https://github.com/ONLYOFFICE/DocumentServer/issues/4058) | Two sheet views of one sheet can get the same name, by a rename or by two people at once, and Excel does not open the saved file (our correction OFFICE-27) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0. A duplicated view with a name of 127 characters is in it by the code only |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4059](https://github.com/ONLYOFFICE/DocumentServer/issues/4059) | An undo of inserted rows that crosses another user's Shift cells down leaves that user's screen without a record; the saved file is right (our correction OFFICE-24, the locks in patch 40) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0, 10.0.5.68 and 10.1.0.7, without a table |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4044](https://github.com/ONLYOFFICE/DocumentServer/issues/4044#issuecomment-8235728868) | Undo after sorting a formatted table does nothing while a second user has the file open: added to another reporter's issue on undo in fast co-editing (no correction of ours) | P61 | waiting | 2026-12-31: commented; the issue had no reply from the maintainers yet |
+| 2026-12-31 | [ONLYOFFICE/DocumentServer#4062](https://github.com/ONLYOFFICE/DocumentServer/issues/4062) | A data validation with a relative reference becomes #REF! for all its cells when the row its first cell looks at is deleted (our correction OFFICE-30) | P61 | waiting | 2026-12-31: posted; seen on 10.0.5.68 and 10.1.0.7, on 10.0.0.1 wrong in another way; Excel 2021 shows #REF! for the first cell only |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4060](https://github.com/ONLYOFFICE/DocumentServer/issues/4060) | OK with everything ticked on a column without a filter leaves an empty columnFilter in a sheet view, and Excel does not open the saved file (our correction OFFICE-27) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0, other versions not tried |
 
 ## Log
@@ -168,6 +171,14 @@ Register: OFFICE-28.
 
 - 2026-12-31: posted; seen on 10.0.0
 
+### ONLYOFFICE/DocumentServer#4061: Copying a formula past its fixed row or column puts the $ on the wrong end of an area (OFFICE-34, comes with patch 45; not repaired by us yet)
+
+- 2026-12-31: posted; the same on 10.0.0.1, 10.0.5.68 and 10.1.0.7; Excel 2021 gives the right formulas
+
+### ONLYOFFICE/DocumentServer#4063: A formula typed while another user deletes a row keeps its old references for that user, and sometimes in the saved file (no correction of ours)
+
+- 2026-12-31: posted; seen on 10.0.0 build 169
+
 ### ONLYOFFICE/DocumentServer#4054: A row inserted in a filtered sheet view stays hidden for the other user in the same view when the row above it is hidden (our correction OFFICE-22)
 
 Register: OFFICE-22.
@@ -208,6 +219,12 @@ Register: OFFICE-24.
 ### ONLYOFFICE/DocumentServer#4044: Undo after sorting a formatted table does nothing while a second user has the file open: added to another reporter's issue on undo in fast co-editing (no correction of ours)
 
 - 2026-12-31: commented; the issue had no reply from the maintainers yet
+
+### ONLYOFFICE/DocumentServer#4062: A data validation with a relative reference becomes #REF! for all its cells when the row its first cell looks at is deleted (our correction OFFICE-30)
+
+Register: OFFICE-30.
+
+- 2026-12-31: posted; seen on 10.0.5.68 and 10.1.0.7, on 10.0.0.1 wrong in another way; Excel 2021 shows #REF! for the first cell only
 
 ### ONLYOFFICE/DocumentServer#4060: OK with everything ticked on a column without a filter leaves an empty columnFilter in a sheet view, and Excel does not open the saved file (our correction OFFICE-27)
 

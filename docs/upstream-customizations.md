@@ -4202,8 +4202,9 @@ on the pinned image 26 November 2026).
 | Something is pasted over the first cells of a drop-down list or condition, or it is taken away from them (`CDataValidations.clear`): its text is not written anew for the cell that is the first one now, so a source without `$` is off for the cells that keep it | only read in the code |
 | A drop-down list is cut to a place that overlaps its old one (`_moveDataValidation` empties the new place first): cells lose the list | only read in the code |
 | Rows are deleted while hidden rows between them stay: drop-down lists below move by the whole range instead of by the rows that went | only read in the code |
+| One person types a formula while another deletes a row above the cells it names: the other person's page keeps the old references, and the saved file too when the deletion reached the server first | seen with two people on the untouched image; https://github.com/ONLYOFFICE/DocumentServer/issues/4063 |
 
-None of them is reported to ONLYOFFICE yet.
+Only the last one is reported to ONLYOFFICE.
 
 ## Stalwart mail
 

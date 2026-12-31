@@ -719,6 +719,71 @@
           "result": "commented; the issue had no reply from the maintainers yet"
         }
       ]
+    },
+    {
+      "id": "onlyoffice-dollar-on-wrong-end",
+      "url": "https://github.com/ONLYOFFICE/DocumentServer/issues/4061",
+      "kind": "bug report",
+      "posted": "2026-12-31",
+      "summary": "Copying a formula past its fixed row or column puts the $ on the wrong end of an area (OFFICE-34, comes with patch 45; not repaired by us yet)",
+      "p_items": [
+        "P61"
+      ],
+      "register": [],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2026-12-31T13:33:48Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2026-12-31",
+          "result": "posted; the same on 10.0.0.1, 10.0.5.68 and 10.1.0.7; Excel 2021 gives the right formulas"
+        }
+      ]
+    },
+    {
+      "id": "onlyoffice-validation-ref-for-all",
+      "url": "https://github.com/ONLYOFFICE/DocumentServer/issues/4062",
+      "kind": "bug report",
+      "posted": "2026-12-31",
+      "summary": "A data validation with a relative reference becomes #REF! for all its cells when the row its first cell looks at is deleted (our correction OFFICE-30)",
+      "p_items": [
+        "P61"
+      ],
+      "register": [
+        "OFFICE-30"
+      ],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2026-12-31T13:33:49Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2026-12-31",
+          "result": "posted; seen on 10.0.5.68 and 10.1.0.7, on 10.0.0.1 wrong in another way; Excel 2021 shows #REF! for the first cell only"
+        }
+      ]
+    },
+    {
+      "id": "onlyoffice-formula-typed-while-row-deleted",
+      "url": "https://github.com/ONLYOFFICE/DocumentServer/issues/4063",
+      "kind": "bug report",
+      "posted": "2026-12-31",
+      "summary": "A formula typed while another user deletes a row keeps its old references for that user, and sometimes in the saved file (no correction of ours)",
+      "p_items": [
+        "P61"
+      ],
+      "register": [],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2026-12-31T14:31:46Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2026-12-31",
+          "result": "posted; seen on 10.0.0 build 169"
+        }
+      ]
     }
   ]
 }
