@@ -34,6 +34,13 @@ BLOCK_BEFORE = {**{c: '' for c in BLOCK_AFTER}, 'C1': 'SUM(Sheet1!H2:H5) = 124'}
 CUTS = {'all of it': (2, 5), 'the upper part': (2, 3), 'the middle': (3, 4), 'one cell': (2, 2)}
 
 
+def the_cases():
+    """Each case, and how many answers it gives: the page, undone, the file, opened again; with two people both pages, twice; a colleague who types: three."""
+    cuts = [*CUTS, 'a block with its formulas']
+    return {**{'%s, one person' % kind: 4 for kind in cuts}, **{'%s, two people' % kind: 6 for kind in cuts if kind != 'one cell'},
+            **{'a colleague types there at that moment, %s first' % who: 3 for who in 'AB'}}
+
+
 def book():
     b = openpyxl.Workbook()
     b.active.title = SHEETS[0]
@@ -117,12 +124,13 @@ def on_page(p):
         got['names'][name] = plain(ref)
     for sheet, cell in LISTS:
         p.go(cell, SHEETS.index(sheet))
-        got['drop-down lists']['%s %s' % (sheet, cell)] = plain(p.validation(cell))
+        got['drop-down lists']['%s %s' % (sheet, cell)] = plain(p.js(
+            "()=>{const v=Asc.editor.asc_getDataValidationProps(),f=v&&v.asc_getFormula1&&v.asc_getFormula1();return f?String(f.asc_getValue()):''}"))
     return got
 
 
 def value(p, sheet, cell):
-    return p.js('([c,s])=>String(Asc.editor.getJsApi().GetSheet(s).GetRange(c).GetValue()??'')', [cell, sheet])
+    return p.js('([c,s])=>String(Asc.editor.getJsApi().GetSheet(s).GetRange(c).GetValue()??"")', [cell, sheet])
 
 
 def block(p):
@@ -139,7 +147,7 @@ def page():
     from playwright.sync_api import sync_playwright
     threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), U.Host).serve_forever, daemon=True).start()
     U.browser = sync_playwright().start().chromium.launch()
-    folder, wrong = pathlib.Path('out'), []
+    folder, wrong, tried = pathlib.Path('out'), [], []
     folder.mkdir(exist_ok=True)
 
     def ask(title, got, right):
@@ -261,23 +269,26 @@ def page():
             if people == 2 and kind == 'one cell':
                 continue
             area = 'B%d:B%d' % (first, last) if first != last else 'B%d' % first
-            attempt('%s, %s' % (kind, said), wrong, lambda title: visit(title, people, area, 'B', str(NUMBERS['B%d' % first]), on_page,
+            attempt('%s, %s' % (kind, said), tried, wrong, lambda title: visit(title, people, area, 'B', str(NUMBERS['B%d' % first]), on_page,
                                                                         {k: should(None)[k] for k in looks}, {k: should((first, last))[k] for k in looks}))
-        attempt('a block with its formulas, %s' % said, wrong, lambda title: visit(title, people, 'H2:H5', 'H', '3', lambda p: {'block': block(p)},
+        attempt('a block with its formulas, %s' % said, tried, wrong, lambda title: visit(title, people, 'H2:H5', 'H', '3', lambda p: {'block': block(p)},
                                                                                   {'block': BLOCK_BEFORE}, {'block': BLOCK_AFTER}))
     for late in (False, True):
-        attempt('a colleague types there at that moment, %s first' % ('B' if late else 'A'), wrong, lambda title: crossed(title, late))
+        attempt('a colleague types there at that moment, %s first' % ('B' if late else 'A'), tried, wrong, lambda title: crossed(title, late))
     U.browser.close()
     log = subprocess.run(['docker', 'exec', 'editor', 'cat', '/var/log/onlyoffice/documentserver/docservice/out.log'], check=True, capture_output=True).stdout
     if b'changesError' in log or b'undoOwnStep: ' in log:
         wrong.append("the server's log has a changesError")
     wrong += refused_so_far()
+    if set(tried) != set(the_cases()):
+        wrong.append('the cases are not the_cases(): %s' % sorted(set(tried) ^ set(the_cases())))
     print('RESULT cut-to-sheet ' + ('wrong: ' + '; '.join(wrong) if wrong else 'all right'), flush=True)
     return 1 if wrong else 0
 
 
-def attempt(title, wrong, does):
+def attempt(title, tried, wrong, does):
     """A case that could not be tried says so and does not stop the others."""
+    tried.append(title)
     try:
         does(title)
     except Exception as e:
