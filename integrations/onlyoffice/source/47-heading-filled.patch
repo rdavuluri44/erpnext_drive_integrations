@@ -1,8 +1,8 @@
 diff --git a/cell/model/Serialize.js b/cell/model/Serialize.js
-index 07aaa66..c92efcb 100644
+index 07aaa66..d76b865 100644
 --- a/cell/model/Serialize.js
 +++ b/cell/model/Serialize.js
-@@ -7852,7 +7852,27 @@
+@@ -7852,7 +7852,29 @@
  				this.Memory.WriteXmlString(this.WriteFileHeader(0, Asc.c_nVersionNoBase64));
  			}
  			AscCommonExcel.executeInR1C1Mode(false, function () {
@@ -15,7 +15,8 @@ index 07aaa66..c92efcb 100644
 +							let back = ws.autoFilters.headingsForFile();
 +							back && putBack.push(back);
 +						} catch (e) {
-+							// nothing is changed yet: this sheet is written as it is
++							// the sheet is written as it is by then: nothing is changed yet, unless headingsForFile could not put back what it had begun
++							AscCommon.sendClientLog("error", "table headings, not made right for the file: " + (e && e.name), t.wb.oApi);
 +						}
 +					});
 +					t.WriteMainTable();
@@ -25,6 +26,7 @@ index 07aaa66..c92efcb 100644
 +							putBack.pop()();
 +						} catch (e) {
 +							// the other sheets are put back all the same
++							AscCommon.sendClientLog("error", "table headings, not put back: " + (e && e.name), t.wb.oApi);
 +						}
 +					}
 +				}
@@ -32,7 +34,7 @@ index 07aaa66..c92efcb 100644
              pptx_content_writer._End();
  			if (noBase64) {
 diff --git a/cell/model/autofilters.js b/cell/model/autofilters.js
-index b92b5b0..efb2ca2 100644
+index b92b5b0..4ca25f6 100644
 --- a/cell/model/autofilters.js
 +++ b/cell/model/autofilters.js
 @@ -3891,8 +3891,7 @@
@@ -55,7 +57,7 @@ index b92b5b0..efb2ca2 100644
  									}
  									filter.TableColumns[j - tableRange.c1].setTableColumnName(generateName);
  									newVal = generateName;
-@@ -5735,6 +5733,143 @@
+@@ -5735,6 +5733,144 @@
  				return res;
  			},
  
@@ -191,6 +193,7 @@ index b92b5b0..efb2ca2 100644
 +				} catch (e) {
 +					// the file is written all the same, as it would have been
 +					putBack();
++					AscCommon.sendClientLog("error", "table headings, not made right for the file: " + (e && e.name), ws.workbook.oApi);
 +					return null;
 +				}
 +				return putBack;
@@ -199,7 +202,7 @@ index b92b5b0..efb2ca2 100644
  			//TODO remove strikethrough
  			_setColorStyleTable: function (range, options, isOpenFilter, isSetVal, isSetTotalRowType) {
  				var worksheet = this.worksheet;
-@@ -5754,7 +5889,9 @@
+@@ -5754,7 +5890,9 @@
  					totalsRowCount = options.TotalsRowCount;
  				}
  
@@ -210,7 +213,7 @@ index b92b5b0..efb2ca2 100644
  					//fill column names
  					if (true !== isOpenFilter && isSetVal && !bRedoChanges) {
  						if ((headerRowCount > 0 || totalsRowCount > 0) && options.TableColumns) {
-@@ -5763,16 +5900,14 @@
+@@ -5763,16 +5901,14 @@
  								var num = ncol - bbox.c1;
  								var tableColumn = options.TableColumns[num];
  								if (null != tableColumn && null != tableColumn.getTableColumnName() && headerRowCount > 0) {
@@ -229,7 +232,7 @@ index b92b5b0..efb2ca2 100644
  									}
  
  									var formula = tableColumn.getTotalRowFormula(options);
-@@ -5790,6 +5925,9 @@
+@@ -5790,6 +5926,9 @@
  						}
  					}
  
