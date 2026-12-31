@@ -877,16 +877,34 @@ def group(ask):
     a.go('A1')
     a.again()
     ask('Reapply leaves the group closed', a.seen(), '1 5 7')
-    a.at('A4:A6', '()=>{Asc.editor.asc_changeGroupDetails(true)}')
-    ask('the group opened', a.seen(), None)
+    a.p.bring_to_front()
+    a.go('A6')                                            # its button, on the row under it, at the left edge
+    x, y, w, h = a.f.evaluate('()=>{const c=Asc.editor.asc_getActiveCellCoord();return [c.asc_getX(),c.asc_getY(),c.asc_getWidth(),c.asc_getHeight()]}')
+    sheet = a.f.locator('#ws-canvas-outer').bounding_box()
+    a.p.mouse.click(sheet['x'] + 10, sheet['y'] + y + h / 2)
+    a.p.wait_for_timeout(3000)
+    ask('the group opened by its button shows both rows', a.seen(), '1 3 4 5 7')
     a.go('A1')
     a.again()
     ask('Reapply with the group open', a.seen(), '1 3 5 7')
 
 
+def button(ask):
+    a, _ = two(None, None)
+    a.only('C1', 'y')
+    a.at('A3:A4', '()=>{Asc.editor.asc_group(true)}')
+    a.at('A3:A4', '()=>{Asc.editor.asc_changeGroupDetails(false)}')
+    ask('rows 3 and 4 in a closed group, its button on row 5, which the filter hides', a.seen(), '1 5 7')
+    a.js(MACRO % "s.GetRange('C5').SetValue('y')")
+    a.go('A1')
+    for turn in ('once', 'twice'):
+        a.again()
+        ask(f'row 5 matches now, Reapply {turn}: row 5 shows, the group stays closed', a.seen(), '1 4 5 7')
+
+
 PARTS = {
     'speed': {'Delete > Row': many(DELETE, '1'), 'Delete > Entire row': many(ENTIRE, '1')},
-    'again': {'hidden by hand': hand, 'closed group': group, 'outside the filter': outside},
+    'again': {'hidden by hand': hand, 'closed group': group, 'button row of a closed group': button, 'outside the filter': outside},
     'one': {'delete in Default': alone(False, DELETE, '1 5 7', 8), 'delete in a view': alone(True, DELETE, '1 5 7', 8),
             'add in Default': alone(False, ABOVE, '1 - 3 5 7', 10), 'add in a view': alone(True, ABOVE, '1 - 3 5 7', 10)},
     'two': {'same view': together('View1', 'View1', 'y', 'y'), 'Default and a view': together(None, 'View1', 'y', 'x'),

@@ -3894,7 +3894,7 @@ on the pinned image 26 November 2026).
      concerned; a filter beside keeps its rows. A hidden record that goes away gets a normal "show row" change first, so that undo hides it again;
   2. a new sheet row starts without either mark (`_insertRowsBefore`); a colleague in the same view did not see it;
   3. "Reapply" shows the rows that match again, and not only hides the others. That includes a row hidden by hand inside the filter: the editor has one mark for both, and shows it too when the word is given again; before, "Reapply" left it hidden.
-     Rows that a filter beside hides and rows in a closed group stay hidden (a group whose last row a filter hides counts as closed, as its button shows). "Remove duplicates" shows and hides as before;
+     Rows that a filter beside hides and rows in a closed group stay hidden (a group whose last row a filter hides counts as closed, as its button shows). "Reapply" itself neither closes nor opens a group. "Remove duplicates" shows and hides as before;
   4. OFFICE-19 in the source, in place of `LEFT_CHANGES`;
   5. rows that an undo puts back: `Worksheet.setRowsPutBack` remembers them, `Workbook.hideRowsPutBack` hides those that their filter hides, once all values are in (`CHistory.UndoRedoEnd`): for
      each person by his own filter, and in Default. Used only by the repair of Undo (`40-undo-own-step.patch`); without it nothing calls the first and the second does nothing. It only hides, so a row
@@ -3906,6 +3906,8 @@ on the pinned image 26 November 2026).
 - **Limits:** without the repair of Undo, undoing a deletion made in a view: a record that was hidden in Default only comes back visible there until that filter is given again. Two filtered tables side by side: a row both hide is
   given to one or the other by its values. A column put in or taken out in
   the same moment as an undo: by the code, the rows put back may show until "Reapply". Putting a filter on a table beside another filtered one still shows rows the other hides (ONLYOFFICE's own); "Reapply" on the other puts it right.
+- **Time (measured 31 December 2026, 5,000 records, 2,499 separate rows deleted at once, two people):** "Entire row" takes as long as in the unchanged editor (about 1 second for the one, 2.5 for the other).
+  The table's "Row" takes 1.3 and 3.3 seconds; there the unchanged editor is quicker (0.3 and 0.9) because it deletes the hidden rows too.
 - **Upgrade:** **re-apply** (the patch must fit the new tag; then the trial). **Tests:** `follow_trial.py` (`editor-source-trial.yml`): on the untouched editor the faults must show, on ours all must be right.
   **Upstream:** https://github.com/ONLYOFFICE/DocumentServer/issues/4055 and https://github.com/ONLYOFFICE/DocumentServer/issues/4054. **To retire:** yes, when a release holds the fix.
 

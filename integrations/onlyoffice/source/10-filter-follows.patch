@@ -373,7 +373,7 @@ index 6221305..12f9592 100644
  			} else if (tailHiddenByOther) {
  				if (hiddenObj.h !== null) {
 diff --git a/cell/model/autofilters.js b/cell/model/autofilters.js
-index edda8bd..a5d9d50 100644
+index edda8bd..f2dc432 100644
 --- a/cell/model/autofilters.js
 +++ b/cell/model/autofilters.js
 @@ -850,7 +850,25 @@
@@ -499,7 +499,7 @@ index edda8bd..a5d9d50 100644
  				var worksheet = this.worksheet;
  				var bUndoChanges = worksheet.workbook.bUndoChanges;
  				var bRedoChanges = worksheet.workbook.bRedoChanges;
-@@ -1450,11 +1523,15 @@
+@@ -1450,11 +1523,19 @@
  				//open/close rows
  				if ((!bUndoChanges && !bRedoChanges) || ignoreUndoRedo) {
  					var activeNamedSheetView = worksheet.getActiveNamedSheetViewId();
@@ -509,15 +509,19 @@ index edda8bd..a5d9d50 100644
  						opt_columnsFilter = worksheet.getNvsFilterByTableName(displayName);
  					}
 -					var hiddenProps = autoFilter.setRowHidden(worksheet, null, opt_columnsFilter ? opt_columnsFilter.columnsFilter : null);
++					// "Reapply" neither closes nor opens a group
++					var oldExcludeCollapsed = worksheet.bExcludeCollapsed;
++					worksheet.bExcludeCollapsed = oldExcludeCollapsed || !opt_onlyHide;
 +					var hiddenProps = autoFilter.setRowHidden(worksheet, null, opt_columnsFilter ? opt_columnsFilter.columnsFilter : null,
 +						opt_onlyHide ? null : function (row) {
 +							inClosedGroups = inClosedGroups || t._getRowsInClosedGroups(autoFilter.Ref);
 +							return inClosedGroups[row] || t._isHiddenByOtherFilter(filter, row);
 +						});
++					worksheet.bExcludeCollapsed = oldExcludeCollapsed;
  					minChangeRow = hiddenProps.minChangeRow;
  				}
  
-@@ -1645,6 +1722,11 @@
+@@ -1645,6 +1726,11 @@
  
  			// Redo
  			Redo: function (type, data) {
