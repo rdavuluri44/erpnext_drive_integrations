@@ -19,6 +19,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -315,12 +316,17 @@ else { let up = false; setInterval(() => { try { if (!up && window.mxMatrixClien
 class Desk(Page):
     """The second person in the Desk: its real page as the server would draw it (tests/test_desk_windows_client.py), with stand-ins for the ERP and the sign-in service. Chat is the real one."""
 
-    def __init__(self, browser, who):
+    def __init__(self, browser, who, drawn=True):
+        """drawn=False: the page as it was before 31 December 2026, with a hidden Chat that has no size."""
         sys.path.insert(0, str(ROOT))
         from tests import test_desk_windows_client as desk
         self.who, self.outside, self.errors, self.said, self.told = who, set(), [], [], []
         here = lambda text: text.replace('erp.example.com', DESK).replace('sso.example.com', SIGN_IN)
         whole = here(desk.render([desk.APPS[0], {**desk.APPS[3], 'url': 'https://%s/' % SECOND}])).replace('asha.r', who['user_id'][1:].split(':')[0])
+        if not drawn:
+            whole, cut = re.subn(r'body:not\(\.ph-active\) #ph-frames:has\(>\[name=place-holder-chat\]\)\{[^}]*\}#ph-frames>\.ph-frame\[name=place-holder-chat\]\[hidden\]\{[^}]*\}', '', whole)
+            assert cut == 1
+        self.browser = browser
         self.context = browser.new_context(ignore_https_errors=True, viewport={'width': 1280, 'height': 800})
         self.context.add_init_script(WATCH)
         self.context.add_init_script(TELLS)
@@ -360,7 +366,7 @@ class Desk(Page):
             'mx_hs_url': 'https://' + SERVER, 'mx_user_id': who['user_id'], 'mx_access_token': who['access_token'], 'mx_has_access_token': 'true',
             'mx_device_id': who['device_id'], 'mx_is_guest': 'false'})
         self.page.goto('https://%s/place_holder' % DESK)
-        if not self.hears('chat is in', 0, 60):
+        if drawn and not self.hears('chat is in', 0, 60):
             self.shot('desk-chat-not-in')
             raise SystemExit("the Desk's hidden Chat did not sign in: %s" % json.dumps({'errors': self.errors[:5], 'frames': [f.url[:100] for f in self.page.frames], 'told': self.told[-5:], 'said': self.said[-25:]}, indent=1))
 
@@ -374,11 +380,81 @@ class Desk(Page):
     def front(self):
         return self.page.evaluate("[...document.querySelectorAll('.ph-frame')].filter(f => !f.hidden).map(f => f.name.replace('place-holder-', ''))")
 
+    def icon(self):
+        return self.page.locator('#ph-status [data-status=chat]').inner_text().strip()
+
+    def costs(self):
+        """Megabytes of the whole browser (shared parts counted once), and how much of one processor it takes over 30 quiet seconds."""
+        system = self.browser.new_browser_cdp_session()
+        look = lambda: system.send('SystemInfo.getProcessInfo')['processInfo']
+        first = {p['id']: p['cpuTime'] for p in look()}
+        clock[0].wait_for_timeout(30000)
+        now = look()
+        kept = 0
+        for p in now:
+            try:
+                kept += int(re.search(r'^Pss:\s+(\d+)', Path('/proc/%d/smaps_rollup' % p['id']).read_text(), re.M).group(1))
+            except OSError:
+                pass
+        return round(kept / 1024), round(sum(p['cpuTime'] - first.get(p['id'], 0) for p in now) / 30 * 100, 1)
+
     def box(self):
         return self.page.evaluate("document.getElementById('ph-notice').hidden ? [] : [document.getElementById('ph-notice-text').textContent, ...[...document.querySelectorAll('#ph-notice-acts button')].map(b => b.textContent)]")
 
     def press_box(self, word):
         self.page.locator('#ph-notice-acts').get_by_text(word, exact=True).click(timeout=5000)
+
+
+def marks(reader, event, room):
+    """Has this person's read mark reached the event, as the other people's pages are told it?"""
+    kept = json.dumps({'room': {'rooms': [room], 'timeline': {'limit': 1}}, 'presence': {'types': []}})
+    found = ask('GET', '/_matrix/client/v3/sync?' + urllib.parse.urlencode({'filter': kept}), token=reader['other'])[1]
+    events = found.get('rooms', {}).get('join', {}).get(room, {}).get('ephemeral', {}).get('events', [])
+    return any(reader['user_id'] in who for e in events if e['type'] == 'm.receipt' for who in e['content'].get(event, {}).values())
+
+
+def before_and_after(launch, one, ravi, direct):
+    """The Desk with Chat never opened: as it was, and with the hidden Chat that has a size. Numbers are printed; the page as it was is not judged."""
+    online = lambda: ask('GET', '/_matrix/client/v3/presence/%s/status' % ravi['user_id'], token=one.who['access_token'])[1]
+    one.room('Ravi')
+    for drawn in (False, True):
+        name = 'after' if drawn else 'before'
+        print('\n8. The Desk with Chat not opened yet, %s the repair' % name, flush=True)
+        until(lambda: online().get('presence') == 'offline', 90)
+        print('        nobody is there. Colleagues are told:', online(), flush=True)
+        desk = Desk(launch('--disable-features=LocalNetworkAccessChecks'), ravi, drawn)
+        clock[0].wait_for_timeout(45000)
+        print('        CHAT STARTED: %s   MEMORY AND PROCESSOR: %s MB, %s %%' % (any(text == 'chat is in' for _, text in desk.told), *desk.costs()), flush=True)
+        print('        COLLEAGUES ARE TOLD:', online(), flush=True)
+        one.shot('8-colleague-sees-' + name)
+        number = desk.icon()
+        ask('PUT', '/_matrix/client/v3/rooms/%s/send/m.room.message/icon-%s' % (direct, name), {'msgtype': 'm.text', 'body': 'Are you there?'}, one.who['access_token'])
+        until(lambda: desk.icon() != number, 10)
+        print('        THE NUMBER ON THE ICON: %r, after a message %r' % (number, desk.icon()), flush=True)
+        if drawn:
+            check('the number comes without opening Chat', desk.icon() != number, desk.icon())
+        clock[0].wait_for_timeout(200000)
+        print('        after four minutes nothing was touched. COLLEAGUES ARE TOLD:', online(), flush=True)
+        desk.browser.close()
+
+
+def out_of_reach(two):
+    """Chat is hidden, another application is in front: neither the keyboard, the mouse, the wheel nor a screen reader gets into it."""
+    chat = two.chat()
+    chat.evaluate("() => { window.reached = []; for (const kind of ['focusin', 'keydown', 'mousemove', 'mousedown', 'wheel']) addEventListener(kind, () => reached.push(kind), true) }")
+    seen = set()
+    for key in ['Tab'] * 60 + ['Shift+Tab'] * 60:
+        two.page.keyboard.press(key)
+        seen.add(two.page.evaluate("() => { const e = document.activeElement; return e ? e.tagName + ' ' + (e.name || e.id || '') : '' }"))
+    for x, y in ((300, 300), (640, 400), (1000, 700)):
+        two.page.mouse.move(x, y)
+        two.page.mouse.wheel(0, 200)
+        two.page.mouse.click(x, y)
+    check('keyboard, mouse and wheel do not get into the hidden Chat', len(seen) > 3 and not any('place-holder-chat' in e for e in seen) and chat.evaluate('reached') == [] and not chat.evaluate('document.hasFocus()'),
+          (sorted(seen), chat.evaluate('reached')))
+    tree = two.context.new_cdp_session(two.page).send('Accessibility.getFullAXTree')['nodes']
+    names = [(n.get('role', {}).get('value'), n.get('name', {}).get('value')) for n in tree if not n.get('ignored')]
+    check('a screen reader does not find it', ('Iframe', 'ERP') in names and ('Iframe', 'Chat') not in names, [n for n in names if n[0] == 'Iframe'])
 
 
 def in_the_desk(one, two, site, direct):
@@ -427,8 +503,12 @@ def in_the_desk(one, two, site, direct):
     two.page.click('[data-app-id=erpnext]')
     order = until(lambda: next(f for f in two.page.frames if f.name == 'place-holder-erpnext'), 10)
     order.evaluate('window.same = 1')
+    out_of_reach(two)
+    here = "() => { const e = document.activeElement; return e.tagName + (e.name || e.id || '') }"
+    was = two.page.evaluate(here)
     since = calls('Video call', 'Ravi', 'Asha is calling.')
     check('the ring is heard while Chat is hidden', 'ring running' in heard(since), heard(since))
+    check('the keyboard stays where it was', two.page.evaluate(here) == was and not two.chat().evaluate('document.hasFocus()'), (was, two.page.evaluate(here)))
     two.shot('8-desk-call-erp')
     two.press_box('Join')
     check('Join opens Chat', until(lambda: two.front() == ['chat'], 5), two.front())
@@ -447,10 +527,19 @@ def in_the_desk(one, two, site, direct):
     two.page.wait_for_timeout(1500)
     new = lambda: two.chat().evaluate('id => window.mxMatrixClientPeg.get().getRoom(id).getUnreadNotificationCount()', direct)
     before = new()
-    ask('PUT', '/_matrix/client/v3/rooms/%s/send/m.room.message/unseen' % direct, {'msgtype': 'm.text', 'body': 'A message nobody has seen yet'}, one.who['access_token'])
+    was = two.page.evaluate(here)
+    sent = ask('PUT', '/_matrix/client/v3/rooms/%s/send/m.room.message/unseen' % direct, {'msgtype': 'm.text', 'body': 'A message nobody has seen yet'}, one.who['access_token'])[1]['event_id']
     check('it arrives', until(lambda: new() == before + 1, 10), (before, new()))
     two.page.wait_for_timeout(8000)
+    read = lambda: marks({**two.who, 'other': one.who['access_token']}, sent, direct)
     check('and stays unread, though its room is the open one', new() == before + 1, (before, new()))
+    check('nobody sees a read mark', not read())
+    check('the keyboard stays where it was', two.page.evaluate(here) == was, (was, two.page.evaluate(here)))
+    two.page.click('#ph-status [data-status=chat]')
+    two.page.mouse.move(700, 400)
+    two.page.mouse.click(700, 300)
+    check('read, and marked as read, once the person opens Chat', until(lambda: new() == 0 and read(), 20), (new(), read()))
+    two.page.click('[data-app-id=erpnext]')
 
     print('\n8. In the Desk: a call in a room', flush=True)
     calls('Video call', 'North site', 'Call started in North site.')
@@ -667,12 +756,15 @@ def tried(launch, browser, asha, ravi, site, direct, same):
 
     call_window(one, two, site, direct)
 
+    asked += two.asked()
+    two.page.context.close()
+    before_and_after(launch, one, ravi, direct)
     # The Desk's page comes from the trial and not from an address; Chrome's rule about the way from there to a private address has no meaning here.
     third = Desk(launch('--autoplay-policy=document-user-activation-required', '--disable-features=LocalNetworkAccessChecks'), ravi)
     in_the_desk(one, third, site, direct)
 
     print('\n9. What people were asked, and where the pages went', flush=True)
-    asked += one.asked() + two.asked() + third.asked()
+    asked += one.asked() + third.asked()
     check('no window asked anything', not asked, asked)
     outside |= one.outside | two.outside | (third.outside - {DESK, SIGN_IN})
     check('no address but ours', outside <= {SERVER, WEB, SECOND, CALLS}, outside)

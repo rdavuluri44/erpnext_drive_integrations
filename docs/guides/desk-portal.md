@@ -405,6 +405,7 @@ Ctrl+Tab and its popup move between these tabs as between all others.
 | Desk → Chat | `{source:'cloud-desk', type:'call-join', id}`, `call-decline` | the button pressed in the Desk's message; an unknown id does nothing |
 
   Limits at the Desk: 20 calls, a name one line of 80 characters. 200 projects, 1000 rooms, 100 mailboxes, 50 picked rooms; an id 255 characters, a name 200.
+- **The hidden Chat keeps its size** (31 December 2026): on computers the Desk loads Chat unseen a few seconds after it opens. Its frame is laid out but invisible, and neither keyboard, mouse nor screen reader reaches it. The other applications are not laid out while hidden, as before.
 - A call: `DESK-CALL` in `place_holder.html`. Chat says when a call begins and ends; the Desk asks nothing. Test: `tests/test_desk_call_notice.py`.
 - Tests: `tests/test_desk_page_tabs.py` (the whole page in a headless browser, with stand-ins for Chat, Mail and the ERP).
 

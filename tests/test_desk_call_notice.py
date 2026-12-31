@@ -58,6 +58,29 @@ class InABrowser(shared.Browser):
         self.assertEqual(page.evaluate(how), [False, True, 'visible', True])
         self.assertFalse(page.locator('[name=place-holder-drive]').is_visible())
 
+    def test_what_is_in_front_is_as_large_as_before_and_the_keys_of_the_desk_work(self):
+        page = self.open()
+        look = "(()=>{const b=e=>{const r=e.getBoundingClientRect();return[r.x,r.y,r.width,r.height];};return[b(document.querySelector('[name=place-holder-drive]')),b(document.getElementById('ph-frames')),b(document.getElementById('ph-top')),document.documentElement.scrollWidth,document.documentElement.scrollHeight];})()"
+        seen = []
+        for old in (False, True):
+            if old:      # the same page without the rules of the hidden Chat
+                self.assertEqual(page.evaluate("(()=>{let n=0;for(const s of document.styleSheets)for(let i=s.cssRules.length;i--;)if((s.cssRules[i].selectorText||'').includes('place-holder-chat')){s.deleteRule(i);n++;}return n;})()"), 2)
+            for width, size in ((1280, '100%'), (1280, '125%'), (600, '100%'), (600, '125%'), (360, '100%')):
+                page.set_viewport_size({'width': width, 'height': 800})
+                page.evaluate("s=>{document.documentElement.style.fontSize=s;}", size)
+                self.run_on(page, 1000)
+                seen.append(page.evaluate(look))
+            page.set_viewport_size({'width': 1280, 'height': 800})
+            page.keyboard.press('Alt+Space')
+            self.assertTrue(page.evaluate("document.getElementById('ph-commands').open"))
+            page.keyboard.press('Escape')
+        self.assertEqual(seen[:5], seen[5:])
+
+    def test_without_the_right_to_chat_there_is_no_frame(self):
+        page = self.base(client=False, apps=[a for a in wc.APPS if a['id'] != 'chat'])
+        self.run_on(page, 6000)
+        self.assertEqual(page.locator('[name=place-holder-chat]').count(), 0)
+
     def test_somebody_calls_and_is_declined(self):
         page = self.open()
         self.assertEqual(self.notice(page), '')
