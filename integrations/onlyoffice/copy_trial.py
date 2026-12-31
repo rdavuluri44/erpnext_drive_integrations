@@ -4,7 +4,7 @@
     copy_trial.py PART     PART: copies (two people at the same moment), copies-undo (the own Undo with two people, only with our build),
                            typed (a formula typed while somebody else deletes the cells it looks at; ONLYOFFICE's own fault, not repaired by us),
                            renamed (a table's heading or total gets another word while somebody else puts a row or a column in before the table, OFFICE-36),
-                           renamed-old (the same, one page with the script of before: OLD_KIT, a folder with its two files), counted (two notes)
+                           renamed-old (the same, one page with the script of before: OLD_KIT, a folder with its two files), moved (one person: a formula that names a table which has moved, OFFICE-23), counted (two notes)
 
 A table "Data" of eight records, and formulas under it, outside its rows and columns, that use its name. After each step: what the formulas show for
 both, a formula typed newly, the range behind the table's name, where two comments stand, and the saved file.
@@ -352,13 +352,13 @@ def at_the_heading(ask):
     listed()
     a, b = Person('A'), Person('B')
     t.CLOSED.extend((a, b))
-    b.deaf = True
+    b.deaf = b.slow = True                                    # slow too: on a real line B's wish to save is never answered before A's column is there
     a.at('D1', COLUMN)
     a.p.wait_for_timeout(3000)
     ask('B has not heard of the column', b.read('Sheet', ['D4', 'E4']), ['Town', ''])
     b.type('D4', 'City')
-    ask('it was on its way', b.hear() > 0, True)
-    b.p.wait_for_timeout(4000)
+    ask('the column was on its way', b.hear() > 0, True)
+    ask('the word was on its way', b.arrive() > 0, True)
     new = a.read('Sheet', ['D4'])[0]                          # the editor finds the name of the new column
     ask('the new column has a name of its own', new not in ('', 'No', 'Name', 'Town', 'City'), True)
     agreed(ask, a, b, {'Data': ('B4:E13', ['No', 'Name', new, 'City'])}, {('Sheet', 'I20'): ('=COUNTA(Data[City])', '8')}, ('Sheet', 'I25', 'City'))
@@ -417,6 +417,27 @@ def undone_at_once(ask):
     agreed(ask, a, b, {'Data': ('C4:E13', ['No', 'Name', name])}, {('Sheet', 'I20'): (f'=COUNTA(Data[{name}])', '8')}, ('Sheet', 'I25', name))
 
 
+def moved(put, chosen, first, sums, then):
+    """One person. A formula names the first column of a table; the table goes so far that this column stands outside its old place. Does the formula still
+    hear of it? first, sums: where the column's heading and the formula stand afterwards; then: 'number' or 'word'."""
+    def steps(ask):
+        listed()
+        a = Person('A')
+        t.CLOSED.append(a)
+        a.type('H21', '=SUM(Data[No])')
+        a.at(chosen, put)
+        ask('the formula has gone along', (a.read('Sheet', [sums], 'GetFormula'), a.read('Sheet', [sums])), (['=SUM(Data[No])'], ['36']))
+        column, row = first[0], int(first[1:])
+        a.type(*((f'{column}{row + 1}', '101') if then == 'number' else (first, 'Key')))
+        text, shown = ('=SUM(Data[No])', '136') if then == 'number' else ('=SUM(Data[Key])', '36')
+        ask('the formula', a.read('Sheet', [sums], 'GetFormula'), [text])
+        ask('what it shows', a.read('Sheet', [sums]), [shown])
+        t.saved()
+        file = lambda only: openpyxl.load_workbook(io.BytesIO(t.FILE['data']), data_only=only)['Sheet'][sums].value
+        ask('saved: the formula, what it shows', (file(False), str(file(True))), (text, shown))
+    return steps
+
+
 def counted(ask):
     """Does the heading count along where the file spells the heading row out (OFFICE-20)?"""
     for spelled in (None, 1):
@@ -458,6 +479,9 @@ t.PARTS.update({
                 'a heading gets another word, a column put in before the table, undo as soon as the word is sent': undone_at_once},
     'renamed-old': {f'a heading gets another word, a {what} put in before the table and there first, {words}': renamed('heading', what, what, old)
                     for what in ('row', 'column') for old, words in (('A', 'the page that gets the word is on the script of before'),)},
+    'moved': {'a column put in before the table, a number in its first column changes': moved(COLUMN, 'A1', 'C4', 'I21', 'number'),
+              'a column put in before the table, its first heading gets another word': moved(COLUMN, 'A1', 'C4', 'I21', 'word'),
+              'ten rows put in above the table, a number changes': moved(t.ROW, 'A1:A10', 'B14', 'H31', 'number')},
     'counted': {'the heading row spelled out, or not': counted, 'a new table in the saved file': new_table},
     'copies': {'a table row deleted while the other types, the deletion first': at_once('row', 'A'), 'a table row deleted while the other types, the typing first': at_once('row', 'B'),
                'a table column deleted while the other types, the deletion first': at_once('column', 'A'),

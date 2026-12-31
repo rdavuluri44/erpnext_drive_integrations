@@ -39,7 +39,7 @@ FAULTS = {
     'OFFICE-20': ('a table whose file spells out its heading row: the heading is sorted along', ((TABLE, 'heading'),), ()),
     'OFFICE-21': ('a table renamed while views filter it: the filter cannot be cleared', ((TABLE, 'rename'),), ()),
     'OFFICE-22': ('hidden rows do not follow their records', ((FOLLOW, 'one'), (FOLLOW, 'two'), (FOLLOW, 'more'), (FOLLOW, 'again'), (FOLLOW, 'large')), ()),
-    'OFFICE-23': ('table rows deleted under a filter take hidden rows along', ((FOLLOW, 'stay'),), ()),
+    'OFFICE-23': ('table rows deleted under a filter take hidden rows along', ((FOLLOW, 'stay'), (COPY, 'moved')), ()),
     'OFFICE-24': ("undo with two people changes the other's cells", ((UNDO, 'cases'), (UNDO, 'attached'), (UNDO, 'tables'), (UNDO, 'more'), (UNDO, 'notes'), (LOCK, 'locks'), (LOCK, 'asked')), ()),
     'OFFICE-27': ('a column left without a filter in a view, two views of one name, or a name too long: Excel refuses the saved file', ((FILTER, 'excel'),), ()),
     'OFFICE-29': ('several views deleted at once: wrong ones go', ((FILTER, 'several'),), ()),
@@ -52,7 +52,7 @@ FAULTS = {
 CASES = {(FILTER, 'view'): 8, (FILTER, 'clean'): 11, (FILTER, 'made'): 12, (FILTER, 'excel'): 9, (FILTER, 'several'): 2, (TABLE, 'heading'): 13, (TABLE, 'rename'): 8, (RULES, 'rules'): 2, (UNDO, 'cases'): 14, (UNDO, 'attached'): 15,
          (UNDO, 'tables'): 14, (UNDO, 'more'): 5, (UNDO, 'notes'): 22, (FOLLOW, 'left'): 5, (FOLLOW, 'one'): 4, (FOLLOW, 'two'): 6, (FOLLOW, 'more'): 10, (FOLLOW, 'again'): 4,
          (FOLLOW, 'large'): 1, (FOLLOW, 'stay'): 12, (FOLLOW, 'rows'): 6, (FOLLOW, 'blocks'): 12, (LOCK, 'locks'): 38, (LOCK, 'asked'): 28, (LOCK, 'sources'): 42,
-         (COPY, 'copies'): 4, (COPY, 'copies-undo'): 6, (COPY, 'renamed'): 12, (COPY, 'renamed-old'): 2}
+         (COPY, 'copies'): 4, (COPY, 'copies-undo'): 6, (COPY, 'renamed'): 12, (COPY, 'renamed-old'): 2, (COPY, 'moved'): 3}
 # These judge ONLYOFFICE's own screens: our page would open a view of one's own at the first filter. The stress trial tries the same repairs with our page.
 BARE = (FOLLOW, UNDO, LOCK, COPY)
 LINE = re.compile(r'^(ok   |WRONG) (.+)$')
@@ -205,6 +205,44 @@ def verdict(founds, side, entry):
     return ('there', wrong) if wrong else ('not known', open_) if open_ else ('gone', [])
 
 
+def judged(found):
+    """One side's answers: what the untouched image is known for, by register entry, and what nobody may pass over. With our build that is every wrong
+    or missing case; on the untouched image every one that no entry names. A case that is refused as a whole, with nothing changed, is right."""
+    known, bad = {}, []
+    for trial, one in found['said'].items():
+        script, part = trial.split(' ', 1)
+        named = [(entry, cases) for entry, (_, trials, cases) in FAULTS.items() if (script, part) in trials]
+
+        def tell(what, entries):
+            if found['side'] == 'image' and entries:
+                known.setdefault(', '.join(entries), []).append(f'{part}: {what}')
+            else:
+                bad.append(f'{trial}: {what}')
+        for case, x in one['cases'].items():
+            if x not in ('ok', 'refused'):
+                tell(f'{case} ({x})', [entry for entry, cases in named if not cases or case in cases])
+        for what in (SERVER, EXCEL):
+            if what in (one['end'] or ''):
+                tell(what, [entry for entry, _ in named])
+        if not one['end']:
+            bad.append(f'{trial}: the trial did not come to its end')
+        elif len(one['cases']) != CASES.get((script, part)):
+            bad.append(f'{trial}: {len(one["cases"])} cases, not {CASES.get((script, part))}')
+    return known, bad
+
+
+def tell(found):
+    """The last lines of a part, and its exit code: a red case makes the job red."""
+    known, bad = judged(found)
+    for entry, cases in known.items():
+        print(f'\nKNOWN in the untouched image, {entry}:', *cases, sep='\n- ')
+    if bad:
+        print('\nNOT RIGHT:', *bad, sep='\n- ', flush=True)
+    else:
+        print('\nNothing else is wrong.' if known else '\nAll right.', flush=True)
+    return 1 if bad else 0
+
+
 def unnamed(founds):
     """Cases that went wrong or broke with our build and that no fault names: they would be seen nowhere else."""
     bad = []
@@ -252,7 +290,9 @@ def main():
         return table([json.loads(Path(p).read_text(encoding='utf-8')) for p in rest], asked.only)
     side, _, bare = (rest[:1] or [''])[0].partition('-')
     if side in ('image', 'ours') and (what == ['start'] and bare in ('', 'bare') or what == ['try'] and not bare):
-        start(side, asked.image, asked.kit, bool(bare)) if what == ['start'] else attempt(side, asked.image, asked.kit, asked.only, rest[1:])
+        if what == ['try']:
+            return tell(attempt(side, asked.image, asked.kit, asked.only, rest[1:]))
+        start(side, asked.image, asked.kit, bool(bare))
         return 0
     if what:
         parser.error('start image|ours|image-bare|ours-bare, try image|ours, table, or nothing')
