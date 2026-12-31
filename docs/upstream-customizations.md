@@ -4065,13 +4065,17 @@ on the pinned image 26 November 2026).
   `clickMenuFileItem` and the File menu's `fireEvent`, for `history` only; saves (`asc_Save`), has the server write the file (`forceSave`), waits for the answer and then sends Drive the message
   `versions`. Drive's half: `integrations/drive/workspace.js`, served as `workspace-20261231-versions.js` so that no browser keeps the old one; the Desk's: `linkOf` and `ask` in `place_holder.html`.
 - **Relies on:** the controllers `LeftMenu` and `Main` by their names; `asc_Save`, `forceSave`, `asc_isDocumentModified` / `isDocumentModified`, `asc_onStartAction`, `asc_onEndAction`, `asc_onError`
-  with the `ForceSaveButton` and `ForceSaveTimeout` numbers; Drive's link `/f/<id>?details=versions`.
+  with the `ForceSaveButton`, `ForceSaveTimeout` and `Disconnect` numbers, `asc_onDocumentModifiedChanged`, `asc_onCoAuthoringDisconnect`; that `forceSave()` may be asked again only after an answer without a
+  time; the 15 minutes of `c_nMaxConversionTime`; that Drive answers 425 for the properties of a file it still checks; Drive's link `/f/<id>?details=versions`.
 - **If it goes at an upgrade:** without the two controllers ONLYOFFICE's own question comes back and the versions don't open (**silent**).
 - **Not changed, and good to know:** while somebody edits the file, Drive refuses to set an old version back (answer 423, the file is locked) and its page tells the person nothing; the file stays as it is.
   Some seconds after everybody closed it, it works. Closing the editor can add one more version with the newest content, so the old one is then the second in the list.
-- **Order at a release:** the Desk, then Drive, then the editor's page. A new editor page with an old Drive script saves and then shows nothing.
+- **Their fault that we go round:** a write that failed is repeated from the server's cache at the next `forceSaveStart` (`applyForceSaveCache`). The answer then has no time and comes after the "done", so the editor
+  waits 15 minutes and shows an error, though the file is written. We ask again after 5 seconds and end its timer and its "Saving" sign. **To retire** when the server's answer carries the time.
+- **Order at a release:** the Desk, then Drive, then the editor's page. A new editor page with an old Drive script saves and then shows nothing. Afterwards everybody whose Drive tab was open before
+  **reloads Drive** (in the Desk: reload the page), or "Version history" does nothing there.
 - **Upgrade:** **re-check.** **Tests:** `tests/test_editor_versions.py`; `integrations/onlyoffice/versions_trial.py` with the real Drive and editor, in Chrome with its pop-up blocker on.
-  **Upstream:** nothing reported. **To retire:** no.
+  **Upstream:** the repeated write is to be reported. **To retire:** no.
 
 ## Stalwart mail
 

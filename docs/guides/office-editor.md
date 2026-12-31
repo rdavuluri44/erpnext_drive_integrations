@@ -101,6 +101,9 @@ saves and recovers stuck files.
   - Drive in a browser tab of its own, or a file in its own window: Drive shows the versions in that same tab, in place of the file.
   - Two people in the file: only the one who pressed it sees the versions; the other one goes on working.
   - Saving fails, or takes over a minute: the person stays in the file with everything they typed, and sees the editor's own signs about saving.
+  - The line to the editor is lost: the person stays in the file, with the editor's own sign. Once the line is back they press again.
+  - A cell is still open with a wrong formula: the editor says so once and the versions don't open. Put the formula right and press again.
+  - Drive checks each written file for viruses. The versions open once that is over, 30 seconds at most.
   - Somebody who may only look at the file: nothing needs saving, Drive opens at once and shows the file's details. The versions themselves Drive keeps from readers.
   - **Setting an old version back:** close the file first, everybody. While it is open for editing Drive refuses, and its page says nothing about it: "Restore" seems to do nothing
     (Drive's own behaviour, seen 31 December 2026, not changed by us). Closing can add one more version with the newest content on top of the list.
@@ -246,6 +249,11 @@ saves and recovers stuck files.
   new browser window, which a pop-up blocker stops, and with unsaved changes ONLYOFFICE first asked whether to leave without saving; its OK took every unsaved change back.
   - Saving comes first. Drive is told only when the editor's server has everything the person typed and has written it to Drive, or had nothing newer.
   - What a colleague types in that moment is not waited for; it is saved as always.
+  - **What the page can't know:** the server says nothing when Drive has everything already, and nothing either when a colleague's write that holds the changes is still running. The page follows every write it
+    hears of. When it knows the person's own changes are in Drive it waits 3 seconds for an answer, otherwise 15. If a write takes longer than that without a word, the newest version can still
+    be missing from the list; it comes with the next look. Nothing is lost.
+  - **A write that failed before** is repeated by the server when the person presses, but the editor then goes on showing "Saving" for 15 minutes and ends with an error, though the file is written (a fault of
+    ONLYOFFICE's). The page asks again after 5 seconds, sees that the file is written, takes the sign away and opens the versions. If it goes on failing for a minute, the editor's own error shows.
   - The editor tells Drive only "versions". Which file it is comes from Drive's own address, so no page can send a person to another place this way.
 
 ## 5. In the code
@@ -283,6 +291,8 @@ saves and recovers stuck files.
 | Open dialog: files changed recently | 10, newest first; search windows 7 days, 30 days, this year, last year; up to 500 results each | `workspace.js` (fixed) |
 | Open dialog size | 87% of the width and height | `workspace.js` (fixed) |
 | Version history: longest wait for saving | 60 s, then the person stays in the file | start page (fixed) |
+| Version history: wait for the server's word | 3 s when the person's own changes are known to be in Drive, else 15 s; asked again every 5 s while a write runs | start page (fixed) |
+| Version history: wait for Drive's virus scan | asked every half second, 30 s at most | `workspace.js` (fixed) |
 | Editor stop time | 5 minutes | stack |
 | Safety watch | every 5 minutes; writes down which build of the script runs; the image's own instead of ours is an alarm; disk alarm at 80 %; cache alarm at 2048 MB | `editor-safety.example.json` |
 | Cache expiry | ONLYOFFICE's own: folders older than one day, hourly | image default (not changed) |

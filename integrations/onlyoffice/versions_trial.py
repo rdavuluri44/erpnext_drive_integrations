@@ -566,8 +566,7 @@ CASES = {
     'a text document': (lambda b, n: alone(b, n, 'docx'), lambda s: fine(s, **ALONE)),
     'a presentation': (lambda b, n: alone(b, n, 'pptx'), lambda s: fine(s, **ALONE)),
     'somebody who may only read': (reader, lambda s: not s['windows'] and not s['question'] and s['tabs'][0] == ['Drive', True] and not s['restore']),
-    'the file cannot be written to Drive': (not_written, lambda s: s['the editor says'] and s['tabs'][-1] == ['file', True] and not s['windows']
-                                            and s['still there'] == 'typedbyasha' and s['later'] > 0 and s['in the file'] == [True, True]),
+    'Drive in a tab of its own, without the Desk': (outside, lambda s: fine(s, unsaved=True, **{'in the file': True}) and s['where'].startswith('/files/')),
     'an old version set back while the file is open': (restored, lambda s: fine(s) and s['answer while open'] == [423] and s['typed is still in the file']
                                                        and s['answer after closing'] in (201, 204) and not s['then in the file'] and not s['half a minute later']),
     'opened from Drive\'s list, again after closing the panel, a second file': (clicked, lambda s: fine(s) and s['of the file'] and s['again'] > s['versions']
@@ -575,10 +574,12 @@ CASES = {
                                                                             and s['tabs'] == [['Drive', True], ['file', False], ['file', False]]),
     'a slow server': (slow, lambda s: fine(s, **{'in the file': True}) and s['while it waits'][-1] == ['file', True]),
     'two people press at once': (together, lambda s: fine(s, **{'in the file': True}) and s['the other'] > 0),
+    # these cut something off, so they come last
+    'the file cannot be written to Drive': (not_written, lambda s: s['the editor says'] and s['tabs'][-1] == ['file', True] and not s['windows']
+                                            and s['still there'] == 'typedbyasha' and s['later'] > 0 and s['in the file'] == [True, True]),
     'the line is lost': (line_lost, lambda s: s['without the line'][-1] == ['file', True] and not s['windows'] and s['still there'] == 'typedbyasha' and s['later'] > 0 and s['in the file']),
     'the automatic write failed before': (repeated, lambda s: fine(s, **{'in the file': True, 'in the file before': False}) and s['the editor says'] and s['seconds'] < 40
                                           and 'Saving' not in s['status']),
-    'Drive in a tab of its own, without the Desk': (outside, lambda s: fine(s, unsaved=True, **{'in the file': True}) and s['where'].startswith('/files/')),
 }
 
 
@@ -604,6 +605,7 @@ def main():
                     break
                 except Exception:
                     said, good = {'the trial broke': traceback.format_exc()[-1500:]}, False
+                    print(f'broke {name}, attempt {attempt}: ' + str(said['the trial broke'])[-400:], flush=True)
                     for i, page in enumerate([page for c in browser.contexts for page in c.pages]):
                         page.screenshot(path=OUT / f'versions-{number}-broke{attempt}-{i}.png')
                 finally:
