@@ -912,7 +912,7 @@ def rule():
         def steps(both, last, wait, ask):
             places, formula = kind.split(' | ')
             start, after = [[','.join(sorted(places.split())), formula]], [list(want)]
-            for what, step, right in (('before', None, start), ('done', do(where, act), after), ('undone', undo, start), ('redone', redo, after)):
+            for what, step, right in (('before', None, start), ('done', act if callable(act) else do(where, act), after), ('undone', undo, start), ('redone', redo, after)):
                 if step:
                     step(last)
                     wait()
@@ -927,6 +927,40 @@ def rule():
             both[0].p.wait_for_timeout(4000)
             ask('opened again', both[0].js(PLACED), after)
         return steps
+    def over(p):
+        """Four cells cut and pasted over a side of what two rows of the rule look at."""
+        p.clip('D20:E21', 'cut')
+        p.clip('B2', 'paste')
+        p.agree()
+
+    def together(both, last, wait, ask):
+        """Two steps that are sent in one go: each has to know what the formula was after it, not after both."""
+        start, lost, typed = ([[where, text]] for where, text in (('F20', '$C$5="go"'), ('F19', '#REF!="go"'), ('F19', '$C$5="go"')))
+        last.js('()=>{Asc.editor.asc_SetFastCollaborative(false)}')
+        wait()
+        sent = len(last.sent)
+        last.call('5:5', delete('delrow'))
+        wait()
+        ask('the cell is deleted', last.js(PLACED), lost)
+        last.js("""()=>{const r=Asc.editor.asc_getCF(Asc.c_oAscSelectionForCFType.worksheet)[0][0];r.asc_setValue1('=$C$5="go"');Asc.editor.asc_setCF([[r]],[])}""")
+        wait()
+        ask('nothing is sent yet', len(last.sent) - sent, 0)
+        last.js('()=>{Asc.editor.asc_SetFastCollaborative(true)}')
+        wait()
+        ask('the formula is typed again', [p.js(PLACED) for p in both], [typed] * len(both))
+        for right in (lost, start):
+            last.undo()
+            wait()
+            ask('undone', [p.js(PLACED) for p in both], [right] * len(both))
+        ask('no error', [e for p in both for e in p.errors], [])
+        for p in both:
+            p.close()
+        both.clear()
+        ask('the saved file', in_file(saved())[0], ['$C$5="go"'])
+
+    for people in (1, 2):
+        case('cells pasted over a part of what it looks at', people, one('F2:F100 | SUM($A2:$B2)>5', None, over, ('F2:F100', 'SUM($A2:$B2)>5')), 'one F2:F100 | SUM($A2:$B2)>5')
+    case('the cell deleted and the formula typed again, sent together, both undone', 2, together, 'one F20 | $C$5="go"')
     for n, (kind, where, act, want) in enumerate(PLACES, 1):
         for people in (1, 2) if n in (1, 3, 4, 5, 9) else (1,):
             case('as Excel, %d: %s' % (n, kind.replace(' | ', ' looks with ')), people, one(kind, where, act, want), 'one ' + kind)

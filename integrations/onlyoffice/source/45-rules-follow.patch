@@ -1,5 +1,5 @@
 diff --git a/cell/model/ConditionalFormatting.js b/cell/model/ConditionalFormatting.js
-index 31ffb4e..f8f6ebb 100644
+index 31ffb4e..ecb0c25 100644
 --- a/cell/model/ConditionalFormatting.js
 +++ b/cell/model/ConditionalFormatting.js
 @@ -31,6 +31,8 @@
@@ -36,8 +36,11 @@ index 31ffb4e..f8f6ebb 100644
  		return this;
  	}
  
-@@ -510,10 +523,14 @@
+@@ -508,12 +521,17 @@
+ 
+ 
  		if (!compareElements(this.aRuleElements, val.aRuleElements)) {
++			this.closeRecord();
  			if (addToHistory) {
  				History.Add(AscCommonExcel.g_oUndoRedoCF, AscCH.historyitem_CFRule_SetRuleElements,
 -					ws.getId(), this.getUnionRange(), new AscCommonExcel.UndoRedoData_CF(this.id, this.aRuleElements, val.aRuleElements));
@@ -52,7 +55,7 @@ index 31ffb4e..f8f6ebb 100644
  		}
  
  		if ((this.dxf && val.dxf && !this.dxf.isEqual(val.dxf)) || (this.dxf && !val.dxf) || (!this.dxf && val.dxf)) {
-@@ -544,7 +561,7 @@
+@@ -544,7 +562,7 @@
  			History.Add(AscCommonExcel.g_oUndoRedoCF, AscCH.historyitem_CFRule_SetRanges,
  				ws.getId(), this.getUnionRange(location), new AscCommonExcel.UndoRedoData_CF(this.id, getUndoRedoRange(this.ranges), getUndoRedoRange(location)));
  		}
@@ -61,7 +64,7 @@ index 31ffb4e..f8f6ebb 100644
  		if (ws) {
  			ws.cleanConditionalFormattingRangeIterator();
  		}
-@@ -561,7 +578,8 @@
+@@ -561,7 +579,8 @@
  		return propOld;
  	};
  
@@ -71,7 +74,7 @@ index 31ffb4e..f8f6ebb 100644
  		var newRanges = [];
  		var isChange = false;
  
-@@ -617,6 +635,10 @@
+@@ -617,6 +636,10 @@
  					} else {
  						isChange = true;
  					}
@@ -82,7 +85,7 @@ index 31ffb4e..f8f6ebb 100644
  				}
  				newRanges.push(newRange);
  			} else {
-@@ -633,7 +655,11 @@
+@@ -633,7 +656,11 @@
  				}
  			}
  		}
@@ -95,7 +98,7 @@ index 31ffb4e..f8f6ebb 100644
  			this.setLocation(newRanges, ws, addToHistory);
  			if (ws) {
  				ws.setDirtyConditionalFormatting(new AscCommonExcel.MultiplyRange(newRanges))
-@@ -646,7 +672,7 @@
+@@ -646,7 +673,7 @@
  			for (let i = 0; i < this.aRuleElements.length; i++) {
  				let _formula = this.aRuleElements[i] && this.aRuleElements[i]._f && this.aRuleElements[i].getFormula && this.aRuleElements[i].getFormula(ws);
  				if (_formula && _formula.Formula && this.aRuleElements[i] && this.aRuleElements[i].Text && this.aRuleElements[i].Text !== _formula.Formula) {
@@ -104,7 +107,7 @@ index 31ffb4e..f8f6ebb 100644
  				}
  			}
  		}
-@@ -670,6 +696,7 @@
+@@ -670,6 +697,7 @@
  					var cfvo = elem.aCFVOs[j];
  					if (cfvo && cfvo.formula) {
  						cfvo.formula.setOffset(offset, ws);
@@ -112,7 +115,7 @@ index 31ffb4e..f8f6ebb 100644
  					}
  				}
  			}
-@@ -975,6 +1002,266 @@
+@@ -975,6 +1003,282 @@
  			}
  		}
  	};
@@ -201,6 +204,7 @@ index 31ffb4e..f8f6ebb 100644
 +			// back the first change last
 +			let point = History.CanAddChanges() ? History.Points[History.Index] : null;
 +			if (point && (!t.record || t.record.point !== point)) {
++				t.closeRecord();
 +				let data = new AscCommonExcel.UndoRedoData_CF(t.id, t.cloneRuleElements(), null);
 +				data.rule = t;
 +				t.record = {point: point, data: data};
@@ -216,12 +220,14 @@ index 31ffb4e..f8f6ebb 100644
 +		});
 +	};
 +	/**
-+	 * The step is over: what the formulas are after it
++	 * The step is over: what the formulas are after it. Several steps can be sent together, so also before the next one changes them
 +	 */
-+	CConditionalFormattingRule.prototype.closeRecord = function (data) {
-+		data.to = this.cloneRuleElements();
-+		data.rule = null;
-+		this.record = null;
++	CConditionalFormattingRule.prototype.closeRecord = function () {
++		if (this.record) {
++			this.record.data.to = this.cloneRuleElements();
++			this.record.data.rule = null;
++			this.record = null;
++		}
 +	};
 +	/**
 +	 * A relative reference of a rule is written for its first cell and goes along for the others. Cells can move under some of them only, and
@@ -246,6 +252,19 @@ index 31ffb4e..f8f6ebb 100644
 +					return null;
 +				}
 +				res.setOffset(offset);
++			} else if (!isMove && !ws.workbook.bUndoChanges && area.isIntersect(range)) {
++				// cells are pasted over one side of it: that side is cut off, as parserFormula.shiftCells does
++				let lt = area.contains(range.c1, range.r1), rt = area.contains(range.c2, range.r1);
++				let lb = area.contains(range.c1, range.r2), rb = area.contains(range.c2, range.r2);
++				if (lt && rt && area.r1 !== range.r1) {
++					res.setOffsetFirst(new AscCommon.CellBase(area.r2 - range.r1 + 1, 0));
++				} else if (rt && rb && area.c2 !== range.c2) {
++					res.setOffsetLast(new AscCommon.CellBase(0, area.c1 - range.c2 - 1));
++				} else if (rb && lb && area.r2 !== range.r2) {
++					res.setOffsetLast(new AscCommon.CellBase(area.r1 - range.r2 - 1, 0));
++				} else if (lb && lt && area.c1 !== range.c1) {
++					res.setOffsetFirst(new AscCommon.CellBase(0, area.c2 - range.c1 + 1));
++				}
 +			}
 +			return res;
 +		};
@@ -379,7 +398,7 @@ index 31ffb4e..f8f6ebb 100644
  	CConditionalFormattingRule.prototype.getBBox = function () {
  		var bbox = null;
  		if (this.ranges && this.ranges.length > 0) {
-@@ -2214,8 +2501,9 @@
+@@ -2214,8 +2518,9 @@
  			}
  		} else {
  			if (opt_parent && !this._f.parent) {
@@ -412,7 +431,7 @@ index 6c55304..0517963 100644
  	window['AscCH'].historyitem_Protected_SetSqref = 1;
  	window['AscCH'].historyitem_Protected_SetName = 2;
 diff --git a/cell/model/UndoRedo.js b/cell/model/UndoRedo.js
-index 90cda16..7eacc11 100644
+index 90cda16..14103e5 100644
 --- a/cell/model/UndoRedo.js
 +++ b/cell/model/UndoRedo.js
 @@ -2759,6 +2759,9 @@ function (window, undefined) {
@@ -425,7 +444,7 @@ index 90cda16..7eacc11 100644
  	}
  	UndoRedoData_CF.prototype.CreateReverseChangeSpreadsheet = function () {
  		return new UndoRedoData_CF(this.id, this.to, this.from);
-@@ -6085,14 +6088,27 @@ function (window, undefined) {
+@@ -6085,14 +6088,28 @@ function (window, undefined) {
  						return ascRanges;
  					};
  
@@ -439,6 +458,7 @@ index 90cda16..7eacc11 100644
  				case AscCH.historyitem_CFRule_SetRuleElements: {
 -					cfRule.aRuleElements = value;
 +					// Changed by Unformat, 2026-12-31: a copy, so that what the rule becomes later does not change the record
++					cfRule.closeRecord();
 +					cfRule.stopListening();
 +					cfRule.aRuleElements = cfRule.cloneRuleElements(value);
 +					oModel.workbook.dependencyFormulas.addToBuildDependencyRule(oModel, cfRule);
@@ -559,7 +579,7 @@ index 4ebedcc..224c603 100644
  	};
  	/**
 diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
-index d275e7d..1d60e26 100644
+index d275e7d..7dcad1a 100644
 --- a/cell/model/Workbook.js
 +++ b/cell/model/Workbook.js
 @@ -645,6 +645,7 @@
@@ -670,7 +690,7 @@ index d275e7d..1d60e26 100644
  						aResSerializable.push(AscCommon.History.Item_ToSerializable(item));
  					} else if (this._isAttachedLost(item)) {
 +						if (item.Data.rule) {
-+							item.Data.rule.closeRecord(item.Data);
++							item.Data.rule.closeRecord();
 +						}
  						attached.push({item: item, before: aResSerializable.length - firstChange});
  					}

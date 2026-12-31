@@ -4,7 +4,7 @@ name: Editor source trial
 on:
   workflow_dispatch:
   push:
-    branches: ['p61/editor-patch-a', 'p61/editor-patch-joined', 'p61/editor-patch-c-rule', 'p198/**', main]
+    branches: ['p61/editor-patch-a', 'p61/editor-patch-joined', 'p198/**', main]
     paths: &paths ['.github/workflows/editor-source-trial.yml', 'integrations/onlyoffice/source/**', 'integrations/onlyoffice/editor/**', 'integrations/onlyoffice/*.py', 'integrations/onlyoffice/failed_lists_trial.json', 'integrations/onlyoffice/editor-wopi.ejs', 'integrations/onlyoffice/filter-view-check.json', 'deployment/stacks/editor-onlyoffice.compose.json', 'deployment/config/onlyoffice-local-production-linux.json']
   pull_request:
     paths: *paths
