@@ -1,7 +1,7 @@
 # Calls in chat: only over the private network
 
 **Status:** draft, applies when built (P140; on the test site first). · **Owner of this SOP:** admin ·
-**Last reviewed:** 25 December 2026
+**Last reviewed:** 31 December 2026
 
 ## Purpose
 
@@ -37,6 +37,10 @@ once for the camera and the microphone; allow both. To share a screen, use the s
 4. The server's firewall lets UDP `7882` in from the private network's interface (`tailscale0`) only. `check_calls.py` does not see the
    firewall.
 
+**Before an update to Element Web 1.12.38 or newer (operator).** In the private profile, `CI_CHAT_CALL_AUTH_LIVEKIT_URL` must be exactly
+`wss://<call host>/livekit/sfu`, without a slash at the end: the same address that the chat server names as `url` (`matrix_rtc` in its
+`homeserver.yaml`). With any other spelling no call starts (register CHAT-11). After the update make the test call under "Checks".
+
 **Calls with people on other Matrix servers (admin, then operator).** The setting "Calls with people on other Matrix
 servers" is on the settings page of the business system. It is **No** by default, and No needs nothing. **Yes opens the
 call server to the internet.** The setting only records the admin's choice: the business system has no way to change the chat
@@ -55,6 +59,7 @@ The company's own rooms stay closed to outside people either way: such a call ne
 
 - A test call of two people on the private network: each sees the other's video within a few seconds, and the sound is
   clear for a minute.
+- One of the two closes the browser without hanging up: within two minutes the other no longer sees them in the call.
 - The same from a device without the private network: no sound and no picture.
 - `check_calls.py` ends with three times `ok`.
 
@@ -73,6 +78,7 @@ The company's own rooms stay closed to outside people either way: such a call ne
   browser's site settings, then leave and join the call again.
 - **The call opens, but nobody hears or sees anything, or it never connects:** the device is not on the private network,
   or the server's node lacks `tag:erp`. Tell the admin; the operator runs `check_calls.py`.
+- **No call works for anybody, and the log of `call-auth` answers 400:** `CI_CHAT_CALL_AUTH_LIVEKIT_URL` is not the address the chat server names (above).
 - **No call works for anybody:** the operator looks in the log of `call`. "CALLS CLOSED" means that the server has no address
   on the private network yet (or not the public one that is set). The call server waits for it and starts by itself.
 - **The container `call` is unhealthy with "CALLS OPEN":** it listens where it must not. The operator stops `call`, corrects the

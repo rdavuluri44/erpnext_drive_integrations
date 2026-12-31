@@ -148,7 +148,8 @@ reach this stack's configuration, so the operator deploys it (same SOP).
   calls still on the private network only.
 - The company's rooms stay closed to outside people either way.
 
-`call-test/` tries this with the pinned LiveKit image and a real browser, on GitHub's runner only (workflow "Call server").
+`call-test/` tries this with the pinned LiveKit image and a real browser, on GitHub's runner only (workflow "Call server"). `call-test/two_people.py`
+makes a real call between two made-up people with the pinned chat server, chat page, call server and token service (workflow "Real call").
 
 What changes with calls on: Synapse names the call server to apps, keeps a "has left" message waiting for an
 app that vanishes, serves its OpenID check and `/.well-known/matrix/server` (the token service finds it there;
@@ -159,7 +160,8 @@ person gets a ticket into a call only when joined to the call's room (P140, 22 D
 (lk-jwt-service 0.11) is registered with Synapse as an application service (`call-auth.yaml`, written by `configure`
 next to `homeserver.yaml`, and the same file in the `call-auth-config` volume for the token service; the call server
 never sees it). Synapse lets it ask whether a person is joined to a room (`msc4502_enabled`) and passes it the newer
-ticket requests on the chat address (`/_matrix/client/v1/rtc/livekit/`, `msc4512_enabled`). The company's rooms let
+ticket requests on the chat address (`/_matrix/client/v1/rtc/livekit/`, `msc4512_enabled`). The chat page uses that way since Element Web 1.12.38;
+the token service's `LIVEKIT_URL` must then be exactly the address Synapse names, or no call starts. The company's rooms let
 members take part in calls; the bot adds that to older rooms at its next sync.
 
 **For the phone app** (P146, P147; the developer's C1 to C12 on #212). The exact addresses go privately.

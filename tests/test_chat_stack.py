@@ -630,7 +630,7 @@ class Rendering(unittest.TestCase):
         self.assertEqual(web['ports'], [], 'no port on the host: only the proxy reaches it')
         self.assertEqual(web['volumes'], ['${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/chat_web_0:/app/config.json:ro',
                                           '${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/chat_web_1:/modules/cloud-desk:ro'],
-                         'its settings, and our module (CHAT-5), which the image loads from /modules')
+                         'its settings, and our module (CHAT-8), which the image loads from /modules')
         self.assertEqual(web['networks'], {'workspace': {'aliases': ['chat-web']}},
                          'static pages: not on the stack\'s own network, so it cannot reach the databases')
         self.assertEqual(web['environment'], {'ELEMENT_WEB_PORT': '8080'}, 'no secret and no setting but its port')

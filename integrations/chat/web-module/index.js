@@ -15,7 +15,7 @@
 //   * sends files to Drive and draws them from there (P181, files.js);
 //   * tells the Desk its spaces and rooms and shows the one the Desk names (P369, "tabs"), in this one running page.
 // It changes no file of Element's. It reads Element's own objects (window.mxMatrixClientPeg, mxSettingsStore,
-// mxDispatcher), which Element publishes for debugging: an upgrade is checked against this file (CHAT-5).
+// mxDispatcher), which Element publishes for debugging: an upgrade is checked against this file (CHAT-8).
 import { chatFiles, FILE_STYLE, hideSource } from './files.js';
 
 const DESK = 'https://erp.example.com';
@@ -416,7 +416,7 @@ window.addEventListener('keydown', (event) => {
     }
 }, true);
 
-// Ctrl+Shift+U, "Attach a file": Element lists the key and sends its action `upload_file`, but no part of it listens (1.12.36). So the
+// Ctrl+Shift+U, "Attach a file": Element lists the key and sends its action `upload_file`, but no part of it listens (1.12.38). So the
 // key does what the paperclip does: it opens the file field of the room's message box. Where the person may not write there is nothing
 // to type in; then, without an open room, or behind a dialog, the key does nothing.
 window.addEventListener('keydown', (event) => {
@@ -436,7 +436,7 @@ function applyLook() {
     const { font, theme } = wantedLook;
     wantedLook = null;
     try {
-        if ([0.9, 1, 1.15].includes(font)) store.setValue('baseFontSizeV2', null, 'device', Math.round(16 * font));
+        if ([0.9, 1, 1.15].includes(font)) store.setValue('fontSizeDelta', null, 'device', Math.round(16 * font) - 16);     // pixels more or less than the browser's own size
         if (theme === 'dark' || theme === 'light') {
             store.setValue('use_system_theme', null, 'device', false);
             store.setValue('theme', null, 'device', theme);

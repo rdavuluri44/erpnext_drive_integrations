@@ -1,4 +1,4 @@
-"""Our module's tabs (P369) in the real Element Web, before a new version is pinned (register CHAT-5).
+"""Our module's tabs (P369) in the real Element Web, before a new version is pinned (register CHAT-8).
 
     python integrations/chat/tabs-test/trial.py <folder of the unpacked element-vX.Y.Z.tar.gz> [folder for pictures]
     python integrations/chat/tabs-test/trial.py <the same folder> --serve http://localhost:<port of the Desk's page>
@@ -162,6 +162,12 @@ with sync_playwright() as pw:
     if not up: print('\n'.join(logs[-45:])); shot('fail'); sys.exit(1)
     frame().evaluate("window.__same='yes'")
     say = lambda **m: page.evaluate("m=>say(m)", m)
+    # The Desk's text size and mode become Element's own. The size had stopped working unseen: Element had renamed its setting.
+    size = lambda: frame().evaluate("getComputedStyle(document.documentElement).fontSize")
+    for font, theme, wanted, dark in ((1.15, 'dark', '18px', True), (0.9, 'light', '14px', False), (1, 'light', '16px', False)):
+        say(type='look', font=font, theme=theme)
+        check('text size %s and %s' % (font, theme), wait(lambda: size() == wanted and frame().evaluate("document.body.className.includes('dark')") == dark, 8),
+              (size(), frame().evaluate("document.body.className")))
     pane = lambda: frame().evaluate("[...document.querySelectorAll('#uf-chat-pane .uf-head .uf-name')].map(e=>e.textContent)")
     items = lambda: frame().evaluate("[...document.querySelectorAll('#uf-chat-pane ul:not([hidden]) .uf-room .uf-name')].map(e=>e.textContent)")
     title = lambda: frame().evaluate("(document.querySelector('.mx_RoomHeader_heading')||{}).textContent||''")

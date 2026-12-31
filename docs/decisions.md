@@ -4,6 +4,27 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### The chat screen moves to Element Web 1.12.38 (owner, 31 December 2026, P140, P198)
+
+- **Decided (owner, 31 December 2026):** "build the chat page update". On the test site first; production is a decision of its own.
+- **Why:** 1.12.38 (17 December 2026) closes security faults, critical ones among them, in the page and in its encryption part.
+- **Advisories checked (31 December 2026, at the source; none open against what we now pin):**
+  - Element Web, fixed in 1.12.38: [4crj](https://github.com/element-hq/element-web/security/advisories/GHSA-4crj-gcvp-hvww) (critical),
+    [8fmh](https://github.com/element-hq/element-web/security/advisories/GHSA-8fmh-74r3-896m) and GHSA-89q7 (high; the second one only in Element's desktop program, which we do not use),
+    p3h8, rfx9 and j29r (medium). Nothing newer is listed.
+  - Its encryption part, matrix-sdk-crypto-wasm 19.3.1:
+    [f7mj](https://github.com/matrix-org/matrix-rust-sdk/security/advisories/GHSA-f7mj-mq4w-h54w), [45gv](https://github.com/matrix-org/matrix-rust-sdk/security/advisories/GHSA-45gv-27rj-p9hg),
+    [847h](https://github.com/matrix-org/matrix-rust-sdk/security/advisories/GHSA-847h-2gmw-xp5h) and [88h7](https://github.com/matrix-org/matrix-rust-sdk/security/advisories/GHSA-88h7-52fr-r3r8)
+    (critical), and RUSTSEC-2026-0650: all fixed. No room of ours is encrypted.
+  - Element Call 0.30.2, matrix-js-sdk 45.4.0, lk-jwt-service 0.11.0: none open. LiveKit: none listed; we pin 1.14.0, and 1.14.1 of 16 December 2026 has not been looked into.
+- **Calls:** the newer call page takes its ticket through the chat server. This works only when `CI_CHAT_CALL_AUTH_LIVEKIT_URL` is exactly the address the chat server names. Check it
+  before the update of a site.
+- **Repaired with it:** the Desk's smaller or larger text now also counts in Chat, as decided on 29 November 2026. It had stopped working unnoticed, because Element had renamed its setting.
+- **New check:** a real call between two made-up people, in the pinned pages and servers, on GitHub ("Real call").
+- **State:** built; the trials on GitHub are running. Not on the test site.
+- **Where:** `deployment/stacks/chat.compose.json`, `integrations/chat/` (`configure.py`, `web-module/index.js`, `web-module-base.json`, `call-test/two_people.py`, `tabs-test/trial.py`);
+  register CHAT-2, 7, 8, 9, 11, 12, 18 and 19; [calls in chat](sop/chat-calls.md).
+
 ### Sorting keeps a table's headings on top, and a renamed table keeps everybody's filters (owner, 31 December 2026, P61)
 
 - **Decided (owner, 31 December 2026):** "build the heading repair into the current build" and "build the rename repair together with the heading repair".
