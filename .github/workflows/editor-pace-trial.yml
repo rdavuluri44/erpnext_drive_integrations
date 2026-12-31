@@ -9,7 +9,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.sha }}
   cancel-in-progress: true
 jobs:
   build:
@@ -57,9 +57,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {way: ours, part: inside/row/1 inside/row/100 inside/row/1000 inside/row/2499 inside/entire/1000 inside/entire/2499}
-          - {way: ours, part: named/row/1 named/row/100 named/row/1000 named/row/2499 named/entire/1000 named/entire/2499}
-          - {way: ours, part: sums/row/1000 sums/row/2499 sums/entire/2499 inside/row/1000/profile named/row/1000/profile}
+          - {way: ours, part: own/row/1/undo own/row/100/undo own/row/1000/undo own/row/2499/undo}
+          - {way: ours, part: own/row/1/alone own/row/100/alone own/row/1000/alone own/row/2499/alone}
+          - {way: ours, part: own/entire/1000/undo own/entire/1000/alone table/row/1000/undo table/row/1000/alone}
     env:
       WAY: ${{ matrix.way }}
       PART: ${{ matrix.part }}

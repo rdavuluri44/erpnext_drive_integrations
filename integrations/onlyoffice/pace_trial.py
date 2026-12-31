@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Where does the time go when many separate table rows are deleted at once (P61, OFFICE-23)? Made-up workbooks, a throwaway editor on this machine.
 
-    pace_trial.py MAPS KIND/COMMAND/BLOCKS[/profile] ...     MAPS: the folder with the source maps of the build, or -
+    pace_trial.py MAPS KIND/COMMAND/BLOCKS[/profile|/undo|/alone] ...     MAPS: the folder with the source maps of the build, or -
         KIND own (a formula beside each record, =A2*2), next (from the record under it), table (none),
         inside (a column of the table, =A2*2), named (the same by the table's own words), sums (ten sums over the table); COMMAND row or entire
+        undo: with two people, then A takes it back; alone: one person, the step, Undo, Redo
 """
 import bisect
 import collections
@@ -142,6 +143,38 @@ def one(kind, command, blocks, maps, look):
         c.close()
 
 
+def back(kind, command, blocks, two):
+    """The step, Undo, and alone Redo: how long is each person's page busy with each, and are all records there again?"""
+    book(kind)
+    a = t.Person('A')
+    people = [a, t.Person('B')] if two else [a]
+    a.only('C1', 'y')
+    a.p.wait_for_timeout(3000)
+    a.p.bring_to_front()
+    a.go(f'A4:A{2 * blocks + 2}')
+    for x in people:
+        x.js(t.BUSY, wait=200)
+    was, last = [0] * len(people), f"()=>Asc.editor.getJsApi().GetActiveSheet().GetRange('A{5002 - blocks}').GetValue()"
+    for what, code, empty in (('the step', {'row': t.DELETE, 'entire': t.ENTIRE}[command], True), ('Undo', '()=>{Asc.editor.asc_Undo()}', False),
+                              ('Redo', '()=>{Asc.editor.asc_Redo()}', True))[:2 if two else 3]:
+        began, has = time.time(), []
+        a.f.evaluate(code)
+        for x in people:
+            while (x.f.evaluate(last) == '') != empty and time.time() < began + 300:
+                x.p.wait_for_timeout(200)
+            has.append(time.time() - began)
+        while True:
+            now = [x.f.evaluate('()=>window.BUSY') for x in people]
+            a.p.wait_for_timeout(5000)
+            if now == [x.f.evaluate('()=>window.BUSY') for x in people]:
+                break
+        print('PACE %s, %s, %d blocks, %s: %s: busy %s s; shown after %s s' % (kind, command, blocks, 'two people' if two else 'alone', what,
+              ' / '.join('%.2f' % ((n - w) / 1000) for n, w in zip(now, was)), ' / '.join('%.1f' % n for n in has)), flush=True)
+        was = now
+    for c in t.browser.contexts:
+        c.close()
+
+
 if __name__ == '__main__':
     from playwright.sync_api import sync_playwright
     maps = {} if sys.argv[1] == '-' else {p.name[:-4]: Map(p) for p in Path(sys.argv[1]).glob('*.map')}
@@ -150,4 +183,7 @@ if __name__ == '__main__':
         t.browser = play.chromium.launch()
         for case in sys.argv[2:]:
             kind, command, blocks, *look = case.split('/')
-            one(kind, command, int(blocks), maps, bool(look))
+            if look and look[0] != 'profile':
+                back(kind, command, int(blocks), look[0] == 'undo')
+            else:
+                one(kind, command, int(blocks), maps, bool(look))
