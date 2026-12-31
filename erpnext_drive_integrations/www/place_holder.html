@@ -834,7 +834,7 @@ let F={};try{F=JSON.parse(($('ph-filetab-data')||{}).textContent||'{}')||{};}cat
 const model=fileTabsModel(F.files_open_max),NOTE='Saving… the file closes when it\'s saved.';
 /* "Open in its own window" (PCs), when the browser blocked the new window (the agreed screens, table B). */
 const BLOCKED='The window did not open: the browser blocked it. The file stays here. Allow pop-ups for this site, then try again.';let blocked=false;
-const browser=()=>frames.get('drive')||null;
+const browser=()=>frames.get('drive')||null,up=new WeakSet();
 const make=f=>{const frame=document.createElement('iframe');frame.className='ph-frame';frame.title=app.name;frame.name='place-holder-drive-file-'+f.id;frame.hidden=true;frame.src=inside(app,f.path)||app.url;frame.setAttribute('allow','fullscreen; clipboard-read; clipboard-write');frame.setAttribute('sandbox',SANDBOX);frame.addEventListener('load',()=>{sendLook(frame);for(const ms of[1500,5000])setTimeout(()=>sendLook(frame),ms);});container.append(frame);return frame;};
 const shownFrame=()=>{const v=model.view;return v==='browser'?browser():(model.all().find(f=>f.key===v)||{}).ref||null;};
 /* The file opens in a new window of the same browser and its tab leaves the row; the page here goes, the file reloads
@@ -862,12 +862,13 @@ function run(effects){let again=false,focus=false;for(const x of effects||[]){
  else if(x.do==='promote'){if(frames.get('drive')===x.ref)frames.delete('drive');}
  else if(x.do==='demote'){if(!frames.has('drive'))frames.set('drive',x.ref);else x.ref.remove();}
  else if(x.do==='remove'){if(x.ref&&frames.get('drive')!==x.ref)x.ref.remove();}
- else if(x.do==='browse'){let b=browser();if(b)tell(b,'open',{path:x.path});else if((b=frameFor('drive')))b.src=inside(app,x.path)||app.url;}
+ else if(x.do==='browse'){/* a page of Drive that is not ready yet would miss the message: it is loaded at the place itself */const b=browser();if(b&&up.has(b))tell(b,'open',{path:x.path});else{const f=b||frameFor('drive');if(f)f.src=inside(app,x.path)||app.url;}}
  else if(x.do==='show'){again=true;focus=focus||!!x.focus;}}
  if(again)deskTabs.paint(focus);}
 fileTabs={frames:()=>model.frames(),saving:()=>model.all().some(f=>f.saving),opened:()=>model.all().filter(f=>f.opened&&f.ref&&f.ref.contentWindow).map(f=>f.ref.contentWindow)};deskTabs.add('drive',owner);
 /* Drive's pages: what each shows and its questions before opening a file. */
 addEventListener('message',e=>{if(e.origin!==DRIVE_AT||e.data?.source!=='cloud-session')return;const b=browser(),ref=[b,...model.frames()].find(f=>f&&f.contentWindow===e.source);if(!ref)return;const d=e.data,isBrowser=ref===b;
+ if(d.type==='ready')up.add(ref);
  if(d.type==='ready')tell(ref,'file-tabs');
  else if(d.type==='file')run(model.report(ref,isBrowser,!isBrowser&&!!b,{open:d.open===true,path:typeof d.path==='string'?d.path:'',at:typeof d.at==='string'&&inside(app,d.at)?d.at:'',saving:d.saving===true}));
  else if(d.type==='open-file'&&typeof d.path==='string')run(model.ask(ref,isBrowser,d.path,d.link===true));
