@@ -44,7 +44,8 @@ jobs:
       fail-fast: false
       matrix:
         ground: [untouched, ours]
-        part: [one, two, more, stay, rows, blocks, again, left, near, large]   # speed: by hand, it only measures
+        # a push runs what the last change touches; started by hand: all (`speed` only measures and is not among them)
+        part: ${{ fromJSON(github.event_name == 'push' && '["one", "stay", "again"]' || '["one", "two", "more", "stay", "rows", "blocks", "again", "left", "near", "large"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
