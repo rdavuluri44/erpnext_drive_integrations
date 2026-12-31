@@ -12,6 +12,7 @@ Whatever was refused is done again when everything has arrived, as a person woul
 import html
 import io
 import json
+import pathlib
 import random
 import re
 import subprocess
@@ -37,7 +38,7 @@ RULES = """()=>[0,1].map(i=>(Asc.editor.asc_getCF(Asc.c_oAscSelectionForCFType.w
 
 
 LISTS = """()=>{const s=Asc.editor.getJsApi().GetSheets()[0],o=[];for(let r=1;r<=34;r++){let f;try{f=s.GetRange('F'+r).GetValidation().GetFormula1()}catch(e){}
-    if(f)o.push(r+' '+f)}return o}"""
+    if(f)o.push(r+' '+f.replace(/^=/,''))}return o}"""
 SOURCES = """()=>{const s=Asc.editor.getJsApi().GetSheets()[0],o=[];for(const c of 'DEFGH')for(let r=1;r<=30;r++){let f;try{f=s.GetRange(c+r).GetValidation().GetFormula1()}catch(e){}
     if(f)o.push(c+r+' '+f.replace(/^=/,''))}return o}"""
 BLIND = False                                             # the fault: see `fault`
@@ -192,7 +193,7 @@ def lists_in_file(data):
     found = re.findall(r'<(?:x14:)?dataValidation\b.*?</(?:x14:)?dataValidation>', xml, re.S)
     place = lambda x: re.search(r'sqref="([^"]*)"|<xm:sqref>(.*?)</xm:sqref>', x)
     source = lambda x: re.search(r'<(?:x14:)?formula1>(?:<xm:f>)?(.*?)<', x)
-    return [((place(x)[1] or place(x)[2]) if place(x) else '?', html.unescape(source(x)[1]).lstrip('=') if source(x) else '?') for x in found]
+    return [((place(x)[1] or place(x)[2]) if place(x) else '?', html.unescape(source(x)[1]) if source(x) else '?') for x in found]
 
 
 def crossed(first, kind, step, act, put_in, right, soon):
@@ -283,7 +284,8 @@ def goes_on(who, other, ask, where='E2'):
 
 
 def together(kind, first):
-    """Both ask before the server has heard of either. It gives both their locks; only the one that came first may go on."""
+    """Both ask before the server has heard of either. It gives both their locks; only the one that came first may go on.
+    Two undos never ask at the same moment: an undo waits until this page may save, and asks then. Both are taken back, one after the other."""
     def steps(people, ask, tell):
         book('plain')
         a, b = people(), people('B')
@@ -300,18 +302,19 @@ def together(kind, first):
             a.p.wait_for_timeout(5000)
             b.call('8:8', U.insert('insrow'))
             b.p.wait_for_timeout(5000)
-            acts, right = {'A': a.undo, 'B': b.undo}, {'A': '1 2 3 4 5 - 6 7 8', 'B': '1 2 - 3 4 5 6 7 8'}
+            acts, right = {'A': a.undo, 'B': b.undo}, dict.fromkeys('AB', '1 2 3 4 5 6 7 8')
         both = {'A': a, 'B': b}
         a.asking = b.asking = True
         for who in 'AB':
             acts[who]()
         a.p.wait_for_timeout(500)
         second = 'B' if first == 'A' else 'A'
-        ask('both have asked', [both[who].ask() > 0 for who in (first, second)], [True, True])
-        a.p.wait_for_timeout(6000)
+        asked = [both[who].ask() > 0 for who in (first, second)]
+        ask('who has asked', sum(asked) if kind == 'two undos' else asked, 1 if kind == 'two undos' else [True, True])
+        a.p.wait_for_timeout(12000 if kind == 'two undos' else 6000)
         for who in (a, b):
             who.agree()
-            ask('only %s went on: %s' % (first, who.who), who.grid(), records(right[first]))
+            ask('%s: %s' % ('both went on' if kind == 'two undos' else 'only %s went on' % first, who.who), who.grid(), records(right[first]))
         goes_on(both[second], both[first], ask)
         goes_on(both[first], both[second], ask, 'F2')
         people.close(ask)
@@ -380,8 +383,27 @@ def chart(people, ask, tell):
     people.close(ask)
 
 
+def cut_off(people, ask, tell):
+    """B puts a cell in, sideways, across cells that a sum adds up. Taking it out again would cut the sum: refused, and the sum stays."""
+    book('plain')
+    a, b = people(), people('B')
+    b.type('E12', '=SUM(A2:A9)')
+    b.p.wait_for_timeout(4000)
+    b.call('A4', U.insert('right'))
+    b.p.wait_for_timeout(5000)
+    look = lambda: [(p.grid(), p.js("()=>Asc.editor.getJsApi().GetSheets()[0].GetRange('E12').GetFormula()")) for p in (a, b)]
+    before = look()
+    ask('the sum', [x[1] for x in before], ['=SUM(A2:A9)'] * 2)
+    b.told()
+    b.undo()
+    b.p.wait_for_timeout(5000)
+    ask('B is told', b.told(), [U.PLAIN])
+    ask('nothing has changed', look(), before)
+    people.close(ask)
+
+
 def waits(how):
-    """The answer comes after 1.5 seconds, or after 5 when the undo has given up; a colleague's word comes in before it; or the line is lost."""
+    """The answer comes after 1.5 seconds, or after 5 when the undo has given up; a colleague types before it, and that word waits until the undo is through; or the line is lost."""
     def steps(people, ask, tell):
         book('plain')
         a, b = people(), people('B')
@@ -400,9 +422,12 @@ def waits(how):
         else:
             b.ask()
             b.p.wait_for_timeout(5000)
-        refused = how != 'late'
+        refused = how not in ('late', 'a word')
         ask('B is told', b.told(), [U.PLAIN] if refused else [])
         ask('the rows', b.grid()[5][0], '' if refused else '5')
+        if how == 'a word':
+            b.p.wait_for_timeout(4000)
+            ask('the word', [p.grid()[1][4] for p in (a, b)], ['word'] * 2)
         goes_on(b, a, ask, 'F2')
         goes_on(a, b, ask, 'F3')
         if how == 'too late':                             # the lock that came after all has gone back
@@ -456,10 +481,11 @@ def three(people, ask, tell):
     b.agree()
     ask('B has done nothing', b.grid(), records('1 2 3 4 5 6 7 8'))
     a.through()
-    for who in (a, b, c):
+    for who in (a, c):
         ask('only A went on: ' + who.who, who.grid(), records('1 3 4 5 6 7 8'))
     goes_on(c, a, ask, 'E9')
-    b.through()
+    b.through()                                           # B takes nothing in while its own wish to save waits
+    ask('only A went on: B', [row[:4] for row in b.grid()], records('1 3 4 5 6 7 8', 4))
     goes_on(c, b, ask, 'E3')
     b.call('3:4', U.delete('delrow'))
     b.p.wait_for_timeout(6000)
@@ -475,7 +501,7 @@ def listed(where, code, kind='list', other=None):
         a, b = people(), people('B')
 
         def state():
-            return [(p.grid(), p.js(LISTS)) for p in (a, b)]
+            return [([row[:6] for row in p.read()[0][:30]], p.js(LISTS)) for p in (a, b)]
         before = state()
         ask('the lists of the file', before[0][1], ['%d $C$5' % r for r in (*range(10, 15), *([17] if kind == 'lists' else []))])
         b.call(where, code)
@@ -499,6 +525,11 @@ def listed(where, code, kind='list', other=None):
         elif other[0] == '2:2':                           # the colleague's row above everything stays
             ask('the lists, one row lower', now[0][1], ['%d $C$6' % r for r in range(11, 16)])
         people.close(ask)
+        in_file()
+        got = lists_in_file(U.FILE['saved'])
+        ask('in the file', sorted('%d %s' % (row[0].row, source) for cells, source in got for part in cells.split() for row in openpyxl.Workbook().active[part + ('' if ':' in part else ':' + part)]), sorted(now[0][1]))
+        pathlib.Path('out').mkdir(exist_ok=True)
+        pathlib.Path('out', 'list-%s-%s.xlsx' % (re.sub(r'\W', '', where), 'deleted' if 'elete' in code else 'put-in')).write_bytes(U.FILE['saved'])       # for a look in Excel
     return steps
 
 
@@ -730,6 +761,7 @@ def the_asked():
     yield 'a link taken back, a word on its way into the same cell', linked('D3')
     yield 'a link taken back, a word on its way elsewhere', linked('D9')
     yield 'a chart taken back', chart
+    yield 'a cell put in across a sum', cut_off
     yield 'the answer comes after 1.5 seconds', waits('late')
     yield 'the answer comes after 5 seconds', waits('too late')
     for first in 'AB':
@@ -806,7 +838,7 @@ def fault():
 def locks(cases=None):
     bad = []
     for name, steps in cases or the_cases():
-        wrong, told, there = [], [], []
+        wrong, told, there, noted = [], [], [], []
 
         def ask(what, got, right):
             if got != right:
@@ -818,6 +850,7 @@ def locks(cases=None):
 
         def close(ask):
             ask('no error', [e for p in there for e in p.errors], [])
+            noted.extend('the editor of %s noted: %s' % (p.who, x) for p in there for x in p.said)
             while there:
                 there.pop().close()
         people.close = close
@@ -833,7 +866,7 @@ def locks(cases=None):
             while there:
                 there.pop().close()
         print('%-5s %s' % ('WRONG' if wrong else 'ok', name), flush=True)
-        for line in told + wrong:
+        for line in told + wrong + (noted if wrong else []):
             print('      ' + line, flush=True)
         if wrong:
             bad.append(name)

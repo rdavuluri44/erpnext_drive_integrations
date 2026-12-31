@@ -17,10 +17,12 @@ BRACKETS = {
     '30-headings-stay.patch': {'text read from a file (JSON)': ['oParsed["headerRowCount"]']},
     '38-copy-keeps-to-itself.patch': {'names that ONLYOFFICE keeps, in its own line': ["Asc['editor']"]},
     '40-undo-own-step.patch': {
+        'a lock as the server gets it, quoted by them too (getLockInfo)': ['lock["subType"]', 'Element["subType"]', 'Element["type"]'],
         'names that ONLYOFFICE keeps (its own exports)': ['window["Asc"]', '["editor"]', "window['AscCH']", "window['AscCommonExcel']"],
         'maps by a number of a kind of change': ['res[type]', 'INERT_WORKSHEET[type]', 'INERT_AUTOFILTER[type]', 'NOTHING_WORKSHEET[type]', 'NOTHING_WORKBOOK[type]', 'PUT_IN[change.nActionType]', 'FREE_WORKSHEET[type]', 'PROPS_WORKSHEET[type]'],
         'maps by the id of a sheet or cell': ['WithFormulas[sheet]', 'sheets[change.nSheetId]', 'sheets[change.oData.sheetIdTo]', 'sheets[step.change.nSheetId]', 'sheets[step.change.oData.sheetIdTo]',
                                               "removed[change.nSheetId + '|' + change.oData.nRow + '|' + change.oData.nCol]", "removed[item.SheetId + '|' + data.nRow + '|' + data.nCol]", 'places[key]', '[key]'],
+        'maps of what listens to a sheet, by ids and places': ['sheetListeners[sheet]', 'Object.values(graph.areaMap)', 'Object.values(elem.listeners)'],
         'maps by the id of a validation': ['own[change.oData.id]', 'own[this.Changes[i].oData.id]'],
         'a map by the name of a lock': ['objects[sheet + "|" + id]'],
         'characters in a regular expression, not an access': ['$[0-9]', '$[A-Z]'],

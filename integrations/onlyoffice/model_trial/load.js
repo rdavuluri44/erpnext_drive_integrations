@@ -19,5 +19,7 @@ module.exports = function (root, rows, cols) {
 		if (/\/Serialize\.js$/.test(name)) code = code.replace('function BinaryWorksheetsTableWriter(', 'window.TRIAL_WRITER = BinaryWorksheetsTableWriter; function BinaryWorksheetsTableWriter(');
 		try { vm.runInContext(code, w, {filename: name}); } catch (e) { bad.push(name + ': ' + String(e.stack).split('\n').slice(0, 2).join(' ')); }
 	}
+	// the page does this when it opens: without it every function is an unknown one, and each new result of a SUM is sent like a word that somebody typed
+	w.AscCommonExcel.getFormulasInfo();
 	return {w, bad};
 };
