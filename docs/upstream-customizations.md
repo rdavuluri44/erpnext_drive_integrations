@@ -4178,6 +4178,8 @@ on the pinned image 26 November 2026).
   Excel LTSC 2021 itself opened all 37 saved files of ours without a repair; of the untouched editor's 37 it refused 11, the same 11 that `headings_unlike` names.
   Run 53016259712, the patch before its three log lines for failures: `headings` and `renamed` right; `headings-text` right but for one case that was made wrong in the trial (its formula named a column the
   made-up table did not have; the untouched editor ended the same). The space in front of " 2,024.00" stands in the cell and in the column's name of the saved file.
+  Excel LTSC 2021 opened all 41 saved files of ours without a repair and refused 14 of the untouched editor's 41, as many as `headings_unlike` names: columns put in (6), "Jan-26" and "5%" with a row put
+  in, macros (5: a number, a word, the Accounting format, two headings that change places, two slicers) and numbers pasted over headings.
 - **Upgrade:** **re-apply**. **Upstream:** reported 31 December 2026, https://github.com/ONLYOFFICE/DocumentServer/issues/4069. **To retire:** yes, when a release passes both parts by itself.
 
 ### OFFICE-29 Several sheet views deleted at once: wrong ones go (31 December 2026; re-apply)
