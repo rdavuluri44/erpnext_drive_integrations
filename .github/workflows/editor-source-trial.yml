@@ -133,7 +133,7 @@ jobs:
             speed) $FAULTS start "$WAY"; $PY $IN/source_trial.py speed ;;
             lists) $FAULTS start "$WAY"; $PY $IN/stress_trial.py play "$(cat $IN/failed_lists_trial.json)" ;;      # each once made the editor go wrong
             near|follow-speed) $FAULTS start "$WAY-bare"; $PY $IN/follow_trial.py "${PART#follow-}" "$WAY" ;;             # they tell, and are read by a person
-            undo-speed) $FAULTS start "$WAY-bare"; if [ "$WAY" = image ]; then $PY $IN/undo_trial.py speed || true; else $PY $IN/undo_trial.py speed; fi ;;
+            undo-speed) $FAULTS start "$WAY-bare"; if [ "$WAY" = image ]; then $PY $IN/undo_trial.py speed || echo 'KNOWN in the untouched image: OFFICE-24'; else $PY $IN/undo_trial.py speed; fi ;;
             undo[0-9]) $FAULTS start "$WAY-bare"; $PY $IN/undo_trial.py random "${PART#undo}" 15 ;;
             lock-count) $FAULTS start "$WAY-bare"; $PY $IN/lock_trial.py count ;;             # it tells, and is read by a person
             lock-fault) $FAULTS start "$WAY-bare"; $PY $IN/lock_trial.py fault ;;

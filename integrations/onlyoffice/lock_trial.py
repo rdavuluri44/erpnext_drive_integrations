@@ -9,6 +9,7 @@
 
 Whatever was refused is done again when everything has arrived, as a person would.
 """
+import html
 import io
 import json
 import random
@@ -37,7 +38,7 @@ RULES = """()=>[0,1].map(i=>(Asc.editor.asc_getCF(Asc.c_oAscSelectionForCFType.w
 
 LISTS = """()=>{const s=Asc.editor.getJsApi().GetSheets()[0],o=[];for(let r=1;r<=34;r++){let f;try{f=s.GetRange('F'+r).GetValidation().GetFormula1()}catch(e){}
     if(f)o.push(r+' '+f)}return o}"""
-SOURCES = """()=>{const s=Asc.editor.getJsApi().GetSheets()[0],o=[];for(const c of 'DEFGH')for(let r=1;r<=20;r++){let f;try{f=s.GetRange(c+r).GetValidation().GetFormula1()}catch(e){}
+SOURCES = """()=>{const s=Asc.editor.getJsApi().GetSheets()[0],o=[];for(const c of 'DEFGH')for(let r=1;r<=30;r++){let f;try{f=s.GetRange(c+r).GetValidation().GetFormula1()}catch(e){}
     if(f)o.push(c+r+' '+f.replace(/^=/,''))}return o}"""
 BLIND = False                                             # the fault: see `fault`
 
@@ -191,7 +192,7 @@ def lists_in_file(data):
     found = re.findall(r'<(?:x14:)?dataValidation\b.*?</(?:x14:)?dataValidation>', xml, re.S)
     place = lambda x: re.search(r'sqref="([^"]*)"|<xm:sqref>(.*?)</xm:sqref>', x)
     source = lambda x: re.search(r'<(?:x14:)?formula1>(?:<xm:f>)?(.*?)<', x)
-    return [((place(x)[1] or place(x)[2]) if place(x) else '?', source(x)[1].lstrip('=') if source(x) else '?') for x in found]
+    return [((place(x)[1] or place(x)[2]) if place(x) else '?', html.unescape(source(x)[1]).lstrip('=') if source(x) else '?') for x in found]
 
 
 def crossed(first, kind, step, act, put_in, right, soon):
@@ -502,9 +503,9 @@ def listed(where, code, kind='list', other=None):
 
 
 def sourced(text, wanted, moves, both):
-    """`text`: what the list in F10:F14 looks at, {r}: the row of each cell, {r-1}: the one above; a move `cut to X`: cut there; `wanted`: its first and last cell and the text after all `moves`. Then undo, and with one person redo; with two the file, opened again."""
+    """`text`: what the list in F10:F14 looks at, {r}: the row of each cell, {r-1}: the one above, {r+3}: three below; a move `cut to X`: cut there; `wanted`: its first and last cell and the text after all `moves`. Then undo, and with one person redo; with two the file, opened again."""
     def put(text, r):
-        return text.replace('{r-1}', str(r - 1)).replace('{r}', str(r))
+        return text.replace('{r-1}', str(r - 1)).replace('{r+3}', str(r + 3)).replace('{r}', str(r))
 
     def lists(first, last, text):
         return ['%s%d %s' % (first[0], r, put(text, r)) for r in range(int(first[1:]), int(last[1:]) + 1)]
@@ -604,6 +605,33 @@ def cut_between(where, to, gone, back):
     return steps
 
 
+def looks_on(people, ask, tell):
+    """The smallest case: F10:F28 looks at $C23, B puts in row 15 and takes it back, A only has the file open. No cell may look one row higher afterwards."""
+    b = openpyxl.Workbook()
+    b.active.title = 'Sheet1'
+    b.active.add_data_validation(DataValidation(type='list', formula1='$C23', sqref='F10:F28'))
+    out = io.BytesIO()
+    b.save(out)
+    U.FILE.update(data=out.getvalue(), version=U.FILE['version'] + 1, saved=None)
+    both = [people(), people('B')]
+
+    def look(what, last):
+        for p in both:
+            ask('%s: %s' % (what, p.who), p.js(SOURCES), ['F%d $C%d' % (r, r + 13) for r in range(10, last + 1)])
+    look('at first', 28)
+    both[1].call('15:15', U.insert('insrow'), 0)
+    both[1].p.wait_for_timeout(4000)
+    look('a row put in', 29)
+    both[1].told()
+    both[1].undo()
+    both[1].p.wait_for_timeout(4000)
+    ask('no refusal', both[1].told(), [])
+    look('taken back', 28)
+    people.close(ask)
+    in_file()
+    ask('in the file', lists_in_file(U.FILE['saved']), [('F10:F28', '$C23')])
+
+
 def the_sources():
     source, put_in, gone = '$C$5:$C$8', U.insert('insrow'), U.delete('delrow')
     for both in (False, True):
@@ -630,8 +658,15 @@ def the_sources():
                 ('each cell its own row, two of the five cells it looks at cut', '$C{r}', ('F10', 'F14', '$C{r}'), (('C10:C11', 'cut to H10', 0),)),
                 ('each cell its own row, three of the five cells it looks at cut', '$C{r}', ('F10', 'F14', '$H{r}'), (('C10:C12', 'cut to H10', 0),)),
                 ('two references, most of the cells lose only the second one to a cut', '$C{r}>$C{r-1}', ('F10', 'F14', '$C{r}>$H{r-1}'), (('C9:C11', 'cut to H9', 0),)),
+                # two of the cells stay and what they look at moves; most go along with it
+                ('each cell looks three rows down, a row put in, twice', '$C{r+3}', ('F10', 'F16', '$C{r+3}'), (('12:12', put_in, 0), ('12:12', put_in, 0))),
+                # most of the cells lose what they look at, and the text stays as it is: the undo has to bring it back all the same
+                ('each cell its own row on another sheet, three of the five deleted there', 'Sheet2!$C{r}', ('F10', 'F14', 'Sheet2!$C{r}'), (('12:14', gone, 1),)),
+                ('each cell looks three rows down, three of the five rows deleted', '$C{r+3}', ('F10', 'F14', '$C{r+3}'), (('15:17', gone, 0),)),
+                ('each cell its own row, others cut onto three of the five', '$H{r}', ('F10', 'F14', '$H{r}'), (('A10:A12', 'cut to H10', 0),)),
                 ('a whole column, the first row deleted', '$C:$C', ('F10', 'F13', '$C:$C'), (('10:10', gone, 0),))):
             yield 'a list and its source, %s: %s' % (what, 'two people' if both else 'one person'), sourced(text, wanted, moves, both)
+    yield 'a list and its source, each cell looks 13 rows down, a row put in and taken back while the other looks on', looks_on
     # the first and the last cell keep theirs: they don't speak for the ones between them
     yield 'a list and its source, most of the cells it looks at cut by the other before the undo', cut_between('C11:C13', 'H11', '$H10', False)
     yield 'a list and its source, cells elsewhere cut by the other before the undo', cut_between('A2:A3', 'K2', '$C10', True)

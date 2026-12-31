@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Does a copy of the workbook, on which the editor works out formulas, leave the real one alone? (P61, OFFICE-33) Made-up workbooks, on GitHub only.
 
-    copy_trial.py PART     PART: copies (two people at the same moment), copies-undo (the own Undo with two people, only with our build)
+    copy_trial.py PART     PART: copies (two people at the same moment), copies-undo (the own Undo with two people, only with our build),
+                           typed (a formula typed while somebody else deletes the cells it looks at; ONLYOFFICE's own fault, not repaired by us)
 
 A table "Data" of eight records, and formulas under it, outside its rows and columns, that use its name. After each step: what the formulas show for
-both, a formula typed newly, the range behind the table's name, and the saved file.
+both, a formula typed newly, the range behind the table's name, where two comments stand, and the saved file.
 """
 import io
 import sys
@@ -12,18 +13,25 @@ import threading
 from http.server import ThreadingHTTPServer
 
 import openpyxl
+from openpyxl.comments import Comment
 from openpyxl.workbook.defined_name import DefinedName
 
 import follow_trial as t
 
 FORMULAS = {'H20': '=SUM(Data[No])', 'H21': '=COUNTA(Data[Town])', 'H22': '=ROWS(Data)', 'H23': '=SUM(A2:A9)'}
-TYPED = {'J20': '=SUM(Data[No])+100', 'J21': '=COUNTA(Data[Town])+100', 'J22': '=ROWS(Data)+100'}
+TYPED = {'J20': '=SUM(Data[No])+100', 'J21': '=COUNTA(Data[Name])+100', 'J22': '=ROWS(Data)+100'}
 NEW = {'L20': '=ROWS(Data)+200', 'L21': '=SUM(Data[No])+200'}
-# what the cells of FORMULAS, TYPED and NEW show, the name's range, the table in the file
-WHOLE = ('36 8 8 36', '136 108 108', '208 236', 'Sheet!$A$2:$C$9', 'A1:C9')
-LEFT = {'row': ('32 7 7 32', '132 107 107', '207 232', 'Sheet!$A$2:$C$8', 'A1:C8'),
-        'column': ('36 #REF! 8 36', '136 #REF! 108', '208 236', 'Sheet!$A$2:$B$9', 'A1:B9')}
-DELETE = {'row': ('A5', t.DELETE), 'column': ('C5', t.table('asc_delete', 'DeleteOptions.DeleteColumns'))}
+# what the cells of FORMULAS, TYPED and NEW show, the name's range, the table in the file, the two comments; one #REF! counts as one word, as in Excel
+WHOLE = ('36 8 8 36', '136 108 108', '208 236', 'Sheet!$A$2:$C$9', 'A1:C9', 'B15 E3')
+LEFT = {'row': ('32 7 7 32', '132 107 107', '207 232', 'Sheet!$A$2:$C$8', 'A1:C8', 'B14 E3'),
+        'last': ('28 7 7 28', '128 107 107', '207 228', 'Sheet!$A$2:$C$8', 'A1:C8', 'B14 E3'),
+        'column': ('36 1 8 36', '136 108 108', '208 236', 'Sheet!$A$2:$B$9', 'A1:B9', 'B15 D3')}
+PLACES = ('B14', 'B15', 'B16', 'C3', 'D3', 'E3', 'F3')
+# typed by B while A deletes: what they show and what they must be for both afterwards
+CROSSED = {'J20': '=SUM(A2:A9)+100', 'J21': '=A9+100', 'J22': '=COUNTA(Data[Town])+100'}
+MOVED = {'row': ('132 108 107', ['=SUM(A2:A8)+100', '=A8+100', '=COUNTA(Data[Town])+100']),
+         'column': ('136 108 101', ['=SUM(A2:A9)+100', '=A9+100', '=COUNTA(#REF!)+100'])}
+DELETE = {'row': ('A5', t.DELETE), 'last': ('A9', t.DELETE), 'column': ('C5', t.table('asc_delete', 'DeleteOptions.DeleteColumns'))}
 NAME = "()=>{const n=Asc.editor.asc_getDefinedNames(Asc.c_oAscGetDefinedNamesList.All).find(n=>n.asc_getName()==='Data');return n?n.asc_getRef():'no name'}"
 NOTICE = "()=>{window.NOTICE=[];Asc.editor.asc_registerCallback('asc_onInputMessage',(title,text)=>{text&&NOTICE.push(text)})}"
 
@@ -56,6 +64,9 @@ class Person(t.Person):
     def texts(self, cells):
         return self.f.evaluate("(c)=>{const s=Asc.editor.getJsApi().GetActiveSheet();return c.map(c=>s.GetRange(c).GetFormula())}", list(cells))
 
+    def comments(self):
+        return self.f.evaluate("(c)=>{const s=Asc.editor.getJsApi().GetActiveSheet();return c.filter(c=>s.GetRange(c).GetComment()).join(' ')}", list(PLACES))
+
 
 def open_book():
     t.book()
@@ -63,6 +74,8 @@ def open_book():
     for cell, formula in FORMULAS.items():
         b.active[cell] = formula
     b.defined_names['Kept'] = DefinedName('Kept', attr_text='Sheet!$A$5')      # the record that goes
+    for cell in ('B15', 'E3'):
+        b.active[cell].comment = Comment('note', 'Somebody')
     out = io.BytesIO()
     b.save(out)
     t.FILE['data'] = out.getvalue()
@@ -78,6 +91,7 @@ def look(ask, a, b, right, typed=True):
         if typed:
             ask(f"B's formulas: {who}", x.shows(TYPED), right[1])
         ask(f'the range of its name: {who}', x.f.evaluate(NAME), right[3])
+        ask(f'where the comments are: {who}', x.comments(), right[5])
     ask('the texts are the same for both', a.texts([*FORMULAS, *TYPED]), b.texts([*FORMULAS, *TYPED]))
     for x, (cell, formula) in zip((a, b), NEW.items()):
         x.type(cell, formula)
@@ -89,27 +103,38 @@ def look(ask, a, b, right, typed=True):
     with_values, with_texts = (openpyxl.load_workbook(io.BytesIO(t.FILE['data']), data_only=only).worksheets[0] for only in (True, False))
     ask('saved: what they show', ' '.join(str(with_values[c].value) for c in shown), ' '.join(right[:3] if typed else (right[0], right[2])))
     ask('saved: the table', with_texts.tables['Data'].ref, right[4])
+    # ONLYOFFICE's own: when a table's row or column goes, the file gets the place a comment had before (coords, Serialize.js); with a whole sheet row it is right
+    ask('NOTE saved: where the comments are, and where they belong', (' '.join(c for c in PLACES if with_texts[c].comment), right[5]), None)
     print('      saved, their texts:', [with_texts[c].value for c in shown], flush=True)
 
 
-def at_once(what, first):
+def at_once(what, first, typed=None):
     """A deletes while B types; first: whose change the server gets first. The other's page has it before its own change is on its way."""
+    formulas = typed or TYPED
+
     def steps(ask):
         a, b = open_book()
         ask('before', a.shows(FORMULAS), WHOLE[0])
         late, cell_and_code = (b if first == 'A' else a), DELETE[what]
         late.slow = True
         if first == 'A':
-            for cell, formula in TYPED.items():
+            for cell, formula in formulas.items():
                 b.type(cell, formula)
             a.at(*cell_and_code)
         else:
             a.at(*cell_and_code)
-            for cell, formula in TYPED.items():
+            for cell, formula in formulas.items():
                 b.type(cell, formula)
         a.p.wait_for_timeout(6000)
         ask('it was on its way', late.arrive() > 0, True)
-        look(ask, a, b, LEFT[what])
+        if typed is None:
+            return look(ask, a, b, LEFT[what])
+        shown, texts = MOVED[what]
+        for who, x in (('A', a), ('B', b)):
+            ask(f"B's formulas show: {who}", x.shows(typed), shown)
+            ask(f"B's formulas: {who}", x.texts(typed), texts)
+        t.saved()
+        ask("saved: B's formulas", [openpyxl.load_workbook(io.BytesIO(t.FILE['data'])).worksheets[0][c].value for c in typed], texts)
     return steps
 
 
@@ -130,9 +155,57 @@ def undone(what, spoilt):
         a.p.wait_for_timeout(5000)
         refused = a.f.evaluate('()=>NOTICE')
         ask('NOTE the notice', refused, None)
-        if what == 'row':
-            ask('the Undo is refused', bool(refused), spoilt)
+        # the last row or a column of a table: cells that come back would stand beside it, not in it (OFFICE-24)
+        ask('the Undo is refused', bool(refused), spoilt or what != 'row')
         look(ask, a, b, LEFT[what] if refused else WHOLE)
+    return steps
+
+
+def headed(pushed):
+    """B makes a table of A2:B5, which has no heading row: the editor puts one in, and the cells go down by one. Then A's Undo of an emptied cell, whose
+    formulas looked at them: the table is made once more on the copy only. pushed: something stands in the row below, and goes down too."""
+    def steps(ask):
+        b = openpyxl.Workbook()
+        s = b.active
+        s.title = 'Sheet'
+        for r in range(2, 7 if pushed else 6):
+            s[f'A{r}'], s[f'B{r}'] = r - 1, 'name%d' % r
+        formulas = {'D10': '=A2', 'D11': '=SUM(A2:A5)', **({'D12': '=A6'} if pushed else {})}
+        for cell, formula in formulas.items():
+            s[cell] = formula
+        for cell in ('B3', 'A5', *(['A6'] if pushed else [])):
+            s[cell].comment = Comment('note', 'Somebody')
+        out = io.BytesIO()
+        b.save(out)
+        t.FILE.update(data=out.getvalue(), version=t.FILE['version'] + 1)
+        a, b = Person('A'), Person('B')
+        t.CLOSED.extend((a, b))
+        a.js(NOTICE, wait=200)
+        notes = ('A4', 'A5', 'A6', 'A7', 'A8', 'B3', 'B4', 'B5', 'B6')
+        places = lambda x: x.f.evaluate("(c)=>{const s=Asc.editor.getJsApi().GetActiveSheet();return c.filter(c=>s.GetRange(c).GetComment()).join(' ')}", list(notes))
+        shown, texts, stand = ('1 10 5', ['=A3', '=SUM(A3:A6)', '=A7'], 'A6 A7 B4') if pushed else ('1 10', ['=A3', '=SUM(A3:A6)'], 'A6 B4')
+        ask('before', (a.shows(formulas), places(a)), (shown, 'A5 A6 B3' if pushed else 'A5 B3'))
+        a.at('D10:D12', '()=>{Asc.editor.asc_emptyCells(Asc.c_oAscCleanOptions.Text)}')
+        a.p.wait_for_timeout(4000)
+        ask('emptied', b.shows(formulas).strip(), '')
+        b.at('A2:B5', "()=>{const o=Asc.editor.asc_getAddFormatTableOptions('A2:B5');o.asc_setIsTitle(false);Asc.editor.asc_addAutoFilter('TableStyleMedium2',o)}")
+        b.p.wait_for_timeout(4000)
+        for who, x in (('A', a), ('B', b)):
+            ask(f'the table is made, the cells have gone down: {who}', x.shows(['A3', 'A6']), '1 4')
+            ask(f'where the comments are: {who}', places(x), stand)
+        a.p.bring_to_front()
+        a.undo()
+        a.p.wait_for_timeout(5000)
+        ask('the Undo is made', a.f.evaluate('()=>NOTICE'), [])
+        for who, x in (('A', a), ('B', b)):
+            ask(f'the formulas are back: {who}', x.texts(formulas), texts)
+            ask(f'what they show: {who}', x.shows(formulas), shown)
+            ask(f'where the comments are, after the Undo: {who}', places(x), stand)
+        t.saved()
+        s = openpyxl.load_workbook(io.BytesIO(t.FILE['data'])).worksheets[0]
+        ask('saved: the formulas', [s[c].value for c in formulas], texts)
+        ask('saved: the table', [x.ref for x in s.tables.values()], ['A2:B6'])
+        ask('NOTE saved: where the comments are, and where they belong', (' '.join(c for c in notes if s[c].comment), stand), None)
     return steps
 
 
@@ -140,7 +213,11 @@ t.PARTS.update({
     'copies': {'a table row deleted while the other types, the deletion first': at_once('row', 'A'), 'a table row deleted while the other types, the typing first': at_once('row', 'B'),
                'a table column deleted while the other types, the deletion first': at_once('column', 'A'),
                'a table column deleted while the other types, the typing first': at_once('column', 'B')},
-    'copies-undo': {'a table row deleted, undo': undone('row', False), 'a table row deleted, undo refused': undone('row', True), 'a table column deleted, undo': undone('column', False)},
+    'copies-undo': {'a table row deleted, undo': undone('row', False), 'a table row deleted, undo refused': undone('row', True), 'a table column deleted, undo refused': undone('column', False),
+                    'the last table row deleted, undo refused': undone('last', False), 'a table made without a heading row, undo': headed(False),
+                    'the same, with something in the row below, undo': headed(True)},
+    'typed': {f'a table {what} deleted while the other types formulas that look at it, {words} first': at_once(what, first, CROSSED)
+              for what in ('row', 'column') for first, words in (('A', 'the deletion'), ('B', 'the typing'))},
 })
 
 if __name__ == '__main__':
