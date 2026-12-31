@@ -210,14 +210,15 @@ with sync_playwright() as pw:
         free: join.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) } }''')
     light = lambda colour: sum(float(n) for n in re.findall(r'[\d.]+', colour)[:3]) / 3
     say(type='tab', round=8, kind='room', id=rid('acc')); wait(lambda: not frame().locator('#uf-chat-pane').is_visible(), 5)
-    say(type='look', font=1, theme='dark'); rings('nplan')
+    say(type='look', font=1, theme='dark', dark=True); rings('nplan')      # as the Desk says it: without its word 'dark' our colours stay the light ones
     check('a call in another room is seen in the tab of one room', wait(window, 15), frame().evaluate("mxToastStore.getToasts().map(t=>t.priority+' '+t.key)"))
+    wait(lambda: frame().evaluate("document.body.className.includes('dark')"), 8); page.wait_for_timeout(500)
     here = window() or {}; print('     the window:', here); shot('call-window-dark')
     check('with its words, and Join within reach', 'Group call started' in here.get('words', '') and 'North Plan' in here['words'] and '@' not in here['words'] and here['free'], here)
     check('dark: light words on a dark window', here and light(here['back']) < 60 and light(here['ink']) > 180, here)
     page.evaluate("f.style.width='360px'"); page.wait_for_timeout(700); here = window() or {}; shot('call-window-narrow')
     check('narrow: the whole window is on the screen', here and here['wide'] == 360 and here['left'] >= 0 and here['right'] <= 360 and here['free'], here)
-    page.evaluate("f.style.width='1200px'"); say(type='look', font=1, theme='light'); page.wait_for_timeout(500)
+    page.evaluate("f.style.width='1200px'"); say(type='look', font=1, theme='light', dark=False); page.wait_for_timeout(500)
     if window(): frame().locator('.mx_IncomingCallToast_buttons button').last.click(timeout=5000)
     check("Join opens the call's room", wait(lambda: title() == 'North Plan', 8), title())
     check('the pane is back, and the Desk is told the room', wait(lambda: frame().locator('#uf-chat-pane').count() and last()['current'] == {'project': rid('north'), 'room': rid('nplan')}, 6), last())
