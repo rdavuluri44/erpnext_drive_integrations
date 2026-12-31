@@ -3859,7 +3859,7 @@ on the pinned image 26 November 2026).
   (reading 'c')": the workbook's standard font is gone, the drawing still stands. **Not reproduced:** on 30 December 2026 neither a slow first opening nor a second
   loading in the tab showed it, with the window resized all the time, on ONLYOFFICE's page and ours. So this is a harmless guard, not a proven repair.
 - **How:** `integrations/onlyoffice/source/50-own-rules.patch` (OFFICE-25): `WorkbookView.prototype.resize` does nothing while the document is not loaded and the workbook's standard font is not there.
-- **Upgrade:** **re-apply**. **Tests:** as OFFICE-16. **Workaround to retire:** yes, when ONLYOFFICE checks it.
+- **Upgrade:** **re-apply**. **Tests:** none that shows the fault; the table of the round says "not tried". **Workaround to retire:** yes, when ONLYOFFICE checks it.
 
 ### OFFICE-19 What a filter leaves behind in a sheet view (30 December 2026; re-apply)
 

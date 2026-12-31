@@ -367,5 +367,12 @@ class RenderTests(unittest.TestCase):
         self.assertIn('not in this revision', editor_kit(self.kit, 'editor@sha256:1'))
 
 
+class TheKeptPair(unittest.TestCase):
+    @unittest.skipUnless((ROOT / 'integrations/onlyoffice/editor/build.json').is_file(), 'no built pair is kept in this revision')
+    def test_the_deployment_accepts_the_files_of_this_revision(self):
+        image = json.loads((ROOT / 'integrations/onlyoffice/filter-view-check.json').read_text(encoding='utf-8'))['image']
+        self.assertIsNone(editor_kit(ROOT / 'integrations/onlyoffice/editor', image))
+
+
 if __name__ == '__main__':
     unittest.main()

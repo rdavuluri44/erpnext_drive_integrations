@@ -55,6 +55,12 @@ FAULTS = {
 NOT_REPAIRED = {
     'OFFICE-28': "a coloured rule's formula keeps the old cell when cells move",
 }
+# Repairs that no trial here can judge: the fault was never seen, so a green round proves nothing about them.
+NOT_TRIED = {
+    'OFFICE-18': 'a redraw while a document is loaded again (found in the code, never reproduced)',
+}
+# A repair outside the spreadsheet script, with a trial of its own (start_trial.py, the round's part `start`): the table reads what that one printed.
+START = ('OFFICE-37', 'a file stays grey when some of the editor\'s scripts come first')
 # How many cases each part has. A part with another number, or without its closing RESULT line, proves nothing: it was cut off or changed.
 CASES = {(FILTER, 'view'): 8, (FILTER, 'clean'): 11, (FILTER, 'made'): 12, (FILTER, 'excel'): 15, (FILTER, 'several'): 2, (TABLE, 'heading'): 13, (TABLE, 'rename'): 8, (RULES, 'rules'): 2, (UNDO, 'cases'): 14, (UNDO, 'attached'): 15,
          (UNDO, 'tables'): 14, (UNDO, 'more'): 11, (UNDO, 'notes'): 22, (FOLLOW, 'left'): 5, (FOLLOW, 'one'): 4, (FOLLOW, 'two'): 6, (FOLLOW, 'more'): 10, (FOLLOW, 'again'): 4,
@@ -263,7 +269,18 @@ def unnamed(founds):
     return bad
 
 
-def table(founds, only=()):
+def start_said(path):
+    """'there', 'gone' or 'not known', from the lines of start_trial.py. None: nobody asked."""
+    if path is None:
+        return None
+    text = Path(path).read_text(encoding='utf-8') if Path(path).is_file() else ''
+    found = re.search(r'^RESULT (\d+) of (\d+) did not open', text, re.M)
+    if found and int(found[1]):
+        return 'there'
+    return 'gone' if found and int(found[2]) and not re.search('^could not be tried', text, re.M) else 'not known'
+
+
+def table(founds, only=(), start=None):
     """One line per fault. Exit code 1 when something is not gone with our build, or another case went wrong with it."""
     version, tried = ', '.join(sorted({f['version'] for f in founds})), {f['side'] for f in founds}
     lines, bad = ['| Entry | Fault | Version | Untouched | With ours | Ours needed |', '|---|---|---|---|---|---|'], []
@@ -276,6 +293,12 @@ def table(founds, only=()):
         if 'ours' in tried and ours[0] != 'gone':
             bad.append(f'- {entry}: {ours[0]}' + (' (' + '; '.join(ours[1]) + ')' if ours[1] else ''))
     lines += [f'| {entry} | {fault} | {version} | known, not tried here | not repaired | yes |' for entry, fault in NOT_REPAIRED.items() if not only or entry in only]
+    lines += [f'| {entry} | {fault} | {version} | not tried | not tried | not known |' for entry, fault in NOT_TRIED.items() if not only or entry in only]
+    if not only:
+        opens = start_said(start)
+        lines.append(f'| {START[0]} | {START[1]} | {version} | known, not tried here | {opens or "not tried"} | yes |')
+        if opens not in (None, 'gone'):
+            bad.append(f'- {START[0]}: {opens} (the part start of the round)')
     others = unnamed(founds)
     trials = {side: {trial for f in founds if f['side'] == side for trial in f['said']} for side in ('image', 'ours')}
     refused = [f'- {trial}: {case}' for f in founds if f['side'] == 'ours' for trial, one in f['said'].items() for case, x in one['cases'].items() if x == 'refused']
@@ -294,10 +317,11 @@ def main():
     parser.add_argument('--kit', default=str(HERE / 'editor'))
     parser.add_argument('--only', action='append', default=[], choices=list(FAULTS))
     parser.add_argument('--untouched', action='store_true')
+    parser.add_argument('--start', help='with table: the lines start_trial.py printed; missing or red turns the table red')
     asked = parser.parse_args()
     what, rest = asked.what[:1], asked.what[1:]
     if what == ['table']:
-        return table([json.loads(Path(p).read_text(encoding='utf-8')) for p in rest], asked.only)
+        return table([json.loads(Path(p).read_text(encoding='utf-8')) for p in rest], asked.only, asked.start)
     side, _, bare = (rest[:1] or [''])[0].partition('-')
     if side in ('image', 'ours') and (what == ['start'] and bare in ('', 'bare') or what == ['try'] and not bare):
         if what == ['try']:

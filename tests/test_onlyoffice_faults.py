@@ -98,6 +98,23 @@ class VerdictTests(unittest.TestCase):
             self.assertIn(f'| {entry} | {fault} | x | known, not tried here | not repaired | yes |', text)
             self.assertNotIn(entry, faults.FAULTS)
 
+    def test_the_repair_nobody_could_try_and_the_one_with_a_trial_of_its_own(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        said = Path(folder.name, 'start.txt')
+        self.assertEqual(faults.start_said(None), None)
+        self.assertEqual(faults.start_said(said), 'not known')              # the part never ran
+        for text, right in (('RESULT 0 of 149 did not open\n', 'gone'), ('RESULT 1 of 149 did not open: pdf, mixed cache 2\n', 'there'), ('ok    one\n', 'not known'), ('RESULT 0 of 0 did not open\n', 'not known'),
+                            ('could not be tried: text, mixed cache 1\nRESULT 0 of 149 did not open\n', 'not known')):
+            said.write_text(text, encoding='utf-8')
+            self.assertEqual(faults.start_said(said), right, text)
+        code, text = self.in_table(self.all_right())
+        self.assertEqual(code, 0)
+        self.assertIn('| not tried | not tried | not known |', next(line for line in text.splitlines() if line.startswith('| OFFICE-18 |')))
+        self.assertIn('| not tried | yes |', next(line for line in text.splitlines() if line.startswith('| OFFICE-37 |')))
+        for entry in faults.NOT_TRIED:
+            self.assertNotIn(entry, faults.FAULTS)
+
     def test_the_repair_of_coloured_rules_joins_whole_or_not_at_all(self):
         """It is a step of its own (OFFICE-28): patch, table, count and the round's parts come together."""
         workflow = (ROOT / '.github/workflows/editor-source-trial.yml').read_text(encoding='utf-8')
