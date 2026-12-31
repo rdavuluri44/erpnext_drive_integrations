@@ -30,6 +30,9 @@
 #                                    with no agent of this script's own), the settings file's set lines, and
 #                                    bluetoothd's journal lines about its settings since BlueZ last started (an
 #                                    unknown key is said there)
+#   btpc.sh join HEAD                the join's laid-on files (a test add-on's /root/tc-join-live): its laid-on line, every
+#                                    file against its overlay.sha256, the deleted files absent, its head = HEAD;
+#                                    JOIN GATE: PASS or FAIL
 #   btpc.sh mem                      the PC's own memory (total, available) and the kernel's out-of-memory kills this boot
 #   btpc.sh conftry                  BlueZ's settings file with a "Pairable = false" line added under [General], over the
 #                                    image's own for this boot only (a bind mount from memory), BlueZ started again and
@@ -241,6 +244,19 @@ control)
   [ "$on" = true ] && [ "$off" = false ] && v=PASS || v=FAIL
   echo "CHECK control agent: pairable with a default agent=${on:-?}, after it ended=${off:-?}: $v"
   ;;
+join)
+  d=/root/tc-join-live
+  [ -f $d/laid-on ] && [ -f $d/overlay.sha256 ] || { echo "JOIN GATE: no laid-on files in the PC: FAIL"; exit 0; }
+  echo "JOIN laid on: $(cat $d/laid-on)"
+  h=$(cat $d/overlay.head 2>/dev/null); n=$(grep -c . $d/overlay.sha256)
+  ok=$(cd / && sha256sum -c $d/overlay.sha256 2>/dev/null | grep -c ': OK$')
+  (cd / && sha256sum -c $d/overlay.sha256 2>&1 | grep -v ': OK$' | head -5)
+  del=0 gone=0
+  while read -r f; do [ -n "$f" ] || continue; del=$((del + 1)); [ -e "$f" ] || gone=$((gone + 1)); done < $d/deleted.txt
+  echo "JOIN files: $ok of $n as overlay.sha256 says; deleted files absent: $gone of $del"
+  [ -n "${2:-}" ] && [ "$h" = "$2" ] && [ "$n" -gt 0 ] && [ "$ok" = "$n" ] && [ "$gone" = "$del" ] && v=PASS || v=FAIL
+  echo "JOIN GATE: head ${h:-?} (wanted ${2:-?}): $v"
+  ;;
 mem)
   echo "PC memory: $(awk '/^MemTotal|^MemAvailable/ {printf "%s %d MB; ", $1, $2 / 1024}' /proc/meminfo)out-of-memory kills this boot: $(journalctl -q -k -b --no-pager | grep -c -i 'out of memory: killed')"
   ;;
@@ -254,5 +270,5 @@ conftry)
   echo "the image's settings file back: $(grep -c '^Pairable' /etc/bluetooth/main.conf) Pairable lines"
   bash "$0" pairable | head -2
   ;;
-*) sed -n 2,36p "$0" ;;
+*) sed -n 2,39p "$0" ;;
 esac

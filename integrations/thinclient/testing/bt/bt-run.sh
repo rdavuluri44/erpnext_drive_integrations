@@ -5,8 +5,8 @@
 # PublicKeyCredential.getClientCapabilities(), then make a passkey and use one; every prompt is photographed and read.
 #
 #   bt-run.sh --config tc.conf --work DIR --stick VERSION_TEST_DIR --tools TESTING_DIR_WITH_TCEND_TRY --btvirt FILE \
-#             --build-lock FILE --vm-lock FILE [--queue REGEX] [--since EPOCH] [--part states|clicks|rest|checks] \
-#             [--box NAME] [--mem MB] [--mem-wait SECONDS] [--pc-mem MB]
+#             --build-lock FILE --vm-lock FILE [--queue REGEX] [--since EPOCH] [--part states|clicks|rest|checks|restart] \
+#             [--box NAME] [--mem MB] [--mem-wait SECONDS] [--pc-mem MB] [--join-head SHA --join-list FILE]
 #
 #   States: a  no Bluetooth adapter (the virtual PC has none)
 #           b  a virtual adapter (hci_vhci with BlueZ's btvirt), powered on by BlueZ and the image's radio switch step
@@ -43,6 +43,12 @@
 #           adapter up, c1's Web window "Use a phone or tablet" click, all of c2, the end readings and the CHECKS line.
 #   --part checks (31 December 2026): only the checks, for a short run: the adapter up (idle), one Desk passkey use
 #           prompt (prompt, closed), the adapter powered off and on again (idle each), the CHECKS line.
+#   --part restart (31 December 2026): the adapter up (idle), case r (prompt before and after the BlueZ restart, closed,
+#           idle), the CHECKS line.
+#   --join-head SHA --join-list FILE (31 December 2026): the stick's test add-on lays a joined tree's product files on
+#           at start (/root/tc-join-live in the PC). The gate then also needs the PC's file list (overlay.sha256) to be
+#           the same file as FILE, and btpc.sh join HEAD to say JOIN GATE: PASS (laid-on line, every file's sha256,
+#           deleted files absent, head SHA); otherwise the run stops.
 #   --pc-mem MB: the virtual PC's memory (default the driver's, 3072 MB for two Chromiums). The host backs all of it
 #           once the guest has touched it, about 20 minutes in; the guest's own memory and its out-of-memory kills are
 #           read at each state (btpc.sh mem).
@@ -61,7 +67,7 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../../.." && pwd)
-CONF= WORK= STICK= TOOLS= BTVIRT= BLOCK= VLOCK= QUEUE= SINCE=$(date +%s) PART=states BOX=tcd-bt-try MEM=5000 MEMWAIT=600 PCMEM=
+CONF= WORK= STICK= TOOLS= BTVIRT= BLOCK= VLOCK= QUEUE= SINCE=$(date +%s) PART=states BOX=tcd-bt-try MEM=5000 MEMWAIT=600 PCMEM= JOINHEAD= JOINLIST=
 # Debian's bluez-test-tools 5.82-1.1 (amd64), usr/bin/btvirt: the image carries BlueZ 5.82-1.1
 BTVIRT_SHA256=1d32b60851c34c2fbca88776ca1fc13fb9d104a95cd08f0a7826cf1d1d73ee9f
 while [ $# -gt 0 ]; do
@@ -70,12 +76,14 @@ while [ $# -gt 0 ]; do
     --tools) TOOLS=$2; shift 2 ;; --btvirt) BTVIRT=$2; shift 2 ;; --build-lock) BLOCK=$2; shift 2 ;;
     --vm-lock) VLOCK=$2; shift 2 ;; --queue) QUEUE=$2; shift 2 ;; --since) SINCE=$2; shift 2 ;; --part) PART=$2; shift 2 ;; --box) BOX=$2; shift 2 ;;
     --mem) MEM=$2; shift 2 ;; --mem-wait) MEMWAIT=$2; shift 2 ;; --pc-mem) PCMEM=$2; shift 2 ;;
+    --join-head) JOINHEAD=$2; shift 2 ;; --join-list) JOINLIST=$2; shift 2 ;;
     *) sed -n 7,10p "$0"; exit 2 ;;
   esac
 done
 for v in CONF WORK STICK TOOLS BTVIRT BLOCK VLOCK; do [ -n "${!v}" ] || { sed -n 7,10p "$0"; exit 2; }; done
 case "$MEM$MEMWAIT$PCMEM" in *[!0-9]*) sed -n 7,10p "$0"; exit 2 ;; esac
-case "$PART" in states|clicks|rest|checks) ;; *) sed -n 7,10p "$0"; exit 2 ;; esac
+case "$PART" in states|clicks|rest|checks|restart) ;; *) sed -n 7,10p "$0"; exit 2 ;; esac
+{ [ -n "$JOINHEAD" ] && [ -f "$JOINLIST" ]; } || { [ -z "$JOINHEAD$JOINLIST" ]; } || { sed -n 7,10p "$0"; exit 2; }
 mkdir -p "$WORK"
 LOG=$WORK/bt-$(date -u +%m%dT%H%M).log
 exec > "$LOG" 2>&1
@@ -140,11 +148,24 @@ got=$(S "sha256sum /run/tc-test/bt/btpc.sh" | grep -o -E '^[0-9a-f]{64}')
 got=$(S "sha256sum /run/tc-test/bt/btvirt" | grep -o -E '^[0-9a-f]{64}')
 [ "$BTVIRT_SHA256" = "$got" ] && echo "same: btvirt (Debian 5.82-1.1)" || { echo "DIFFERENT: btvirt (PC ${got:-none})"; bad=1; }
 [ $bad = 0 ] || { say "GATE: DIFFERENT, stopping (this run does not count)"; exit 1; }
-say "GATE: the same in the PC. Nothing of the product is laid on; the image's own files against this checkout:"
+as="(as built)"
+if [ -n "$JOINHEAD" ]; then
+  say "GATE: the join's files laid on at start, against $JOINLIST and head $JOINHEAD"
+  S "$D join $JOINHEAD" | tee "$WORK/join.txt"
+  got=$(S "sha256sum /root/tc-join-live/overlay.sha256" | grep -o -E '^[0-9a-f]{64}')
+  [ "$(sha256sum "$JOINLIST" | cut -d' ' -f1)" = "$got" ] && echo "same: the join's file list in the PC and $JOINLIST" \
+    || { echo "DIFFERENT: the join's file list in the PC (${got:-none}) and $JOINLIST"; bad=1; }
+  grep -q '^JOIN GATE: .*: PASS$' "$WORK/join.txt" || bad=1
+  [ $bad = 0 ] || { say "GATE: the join's files DIFFERENT, stopping (this run does not count)"; exit 1; }
+  say "GATE: the same in the PC. The join's product files are laid on; the PC's Bluetooth files against this checkout:"
+  as="(the join's file)"
+else
+  say "GATE: the same in the PC. Nothing of the product is laid on; the image's own files against this checkout:"
+fi
 S "$D files" | while read -r sum path; do
   case "$path" in
     /*) w=$(sha256sum "$ROOT/integrations/thinclient/rootfs$path" 2>/dev/null | cut -d' ' -f1)
-        [ "$w" = "$sum" ] && echo "image = checkout: $path" || echo "image differs from checkout (as built): $path" ;;
+        [ "$w" = "$sum" ] && echo "image = checkout: $path" || echo "image differs from checkout $as: $path" ;;
     *) echo "$sum $path" ;;
   esac
 done
@@ -279,9 +300,7 @@ c_state() {   # c1|c2 [webuse]: the adapter off as that state, then its cases (w
   [ $st = c2 ] && S "$D unblock"
   S "$D mem"
 }
-end_readings() {
-  say "CONTROL: a default agent registered on purpose, then ended"
-  S "$D control"
+case_r() {   # BlueZ started again with a Desk use prompt open: prompt before and after, closed, idle
   say "CASE r [desk, use]: BlueZ started again with the prompt open"
   S "$D poweron"
   S "$D use 9223 desk.tcdesk.example"; sleep 7
@@ -296,6 +315,11 @@ end_readings() {
   S "$D abort 9223 desk.tcdesk.example"; sleep 2
   S "$D check closed r-desk-use"
   S "$D check idle r-after"
+}
+end_readings() {
+  say "CONTROL: a default agent registered on purpose, then ended"
+  S "$D control"
+  case_r
   say "PAIRABLE: the adapter as the image leaves it, with the kiosk's browser running, then with it stopped"
   S "$D pairable"; S "$D check idle end"
   say "PAIRABLE: a \"Pairable = false\" line in BlueZ's settings file (test only, this boot), the kiosk's browser running"
@@ -313,6 +337,15 @@ checks_line() {   # the CHECKS line; FAILS from CHECK and PHONE FAIL lines
 }
 FAILS=0
 ending() { say "done ($FAILS FAIL)"; [ "$FAILS" = 0 ] && exit 0; exit 1; }
+
+if [ "$PART" = restart ]; then
+  say "STATE b: a virtual adapter, both browsers started after it (part restart)"
+  adapter_up
+  case_r
+  S "$D mem"
+  checks_line
+  ending
+fi
 
 if [ "$PART" = checks ]; then
   say "STATE b: a virtual adapter, both browsers started after it (part checks)"
