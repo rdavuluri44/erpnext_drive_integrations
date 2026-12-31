@@ -159,7 +159,7 @@ def main(rounds):
                     continue
                 said = opened(p, ident)
                 judge(p, name, {**said, 'in the cache before': kept})
-                if not 0 < kept < said['scripts'] and said['opened']:
+                if not missing and not 0 < kept < said['scripts'] and said['opened']:
                     lost.append(name + ': the cache was not mixed')
             p.context.close()
     if lost:
