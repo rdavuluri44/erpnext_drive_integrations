@@ -141,7 +141,7 @@ on 25 December 2026, the pause and Lock once more that day; the texts are in `ap
 | A browser on the PC, for a person whose block is on ([sign-in](sign-in.md)) | "Use ERP Desktop on this PC to sign in. Ask your administrator if you do not have it." | |
 | A helper asks to see the window | "<name> wants to help you and asks to see this window. Nothing is shown unless you allow it. You can end it at any time." (owner, 26 December 2026) | "Allow", "Decline" |
 | A helper sees the window | "<name> is seeing this window." On a page the helper may not see: "<name> can't see this page." | "End now" |
-| Quit, with unsaved work | "You have unsaved work in <app>. If you close now, it will be lost." | "Keep working", "Close anyway" |
+| Quit, with unsaved work. It names what is still unsaved, and goes by itself when nothing is | "You have unsaved work in <app>. If you close now, it will be lost." | "Keep working", "Close anyway" |
 | Something waits, window put away | "An approval is waiting for you." "You have new mail." "You have a new chat message." "A task is overdue." "Someone wants to send you a file." "Someone is seeking help." "Sign in again to keep getting notifications." | click it |
 | Somebody calls in Chat, or a call starts in a room, window put away | "Ravi is calling." "Call started in Accounts." | click it: the window opens with the call's message |
 
@@ -253,7 +253,7 @@ unless a line says otherwise.
 for that moment either. What an input method (Chinese, Japanese) composes is not held.
 
 **A box of Windows is open** (a page's own message, a file or print window; 29 December 2026): it is in front of our window, over a website too, and has the keyboard. A click on the window behind it, a second start, the icon's Open and a
-clicked notification bring that box; the keys of the Desk do nothing until it is closed. Two messages at once come one after the other. The log says only "Desk", "local page" or "embedded page". **When a page, an editor or a website
+clicked notification bring that box; the keys of the Desk do nothing until it is closed. When it closes, our window has the front, unless the person works in another program by then. Two messages at once come one after the other. The log says only "Desk", "local page" or "embedded page". **When a page, an editor or a website
 ends by itself,** the page in front gets the keyboard back, so both pairs of keys work without a click.
 
 The tab shown last stays when applications are switched. The print window closes with Esc and its own Cancel. Windows keeps Alt+Tab, the Win key, Ctrl+Alt+Del and

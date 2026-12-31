@@ -3,12 +3,12 @@
 const test = require('node:test'), assert = require('node:assert');
 const Module = require('node:module'), { EventEmitter } = require('node:events');
 
-let shown = [], passed = 0, enabled = true, away = false, back = 0;
-const window_ = { isDestroyed: () => false, isEnabled: () => enabled, isMinimized: () => away, restore() { away = false; back++; }, getBounds: () => ({ x: 0, y: 0 }) };
+let shown = [], passed = 0, enabled = true, away = false, back = 0, asked = 0, idle = 0;
+const window_ = { isDestroyed: () => false, isEnabled: () => enabled, isMinimized: () => away, restore() { away = false; back++; }, getBounds: () => ({ x: 0, y: 0 }), isVisible: () => true, focus() { asked++; }, flashFrame() {} };
 class BaseWindow { show() {} destroy() { passed++; } }
 const dialog = { showMessageBox: (w, o) => { enabled = false; return new Promise(done => { const end = (response, checkboxChecked) => { enabled = true; done({ response, checkboxChecked }); }; shown.push({ w, o, end }); o.signal.addEventListener('abort', () => end(o.cancelId)); }); } };
 const load = Module._load;
-Module._load = function (name, ...more) { return name === 'electron' ? { BaseWindow, dialog } : load.call(this, name, ...more); };
+Module._load = function (name, ...more) { return name === 'electron' ? { BaseWindow, dialog, powerMonitor: { getSystemIdleTime: () => idle } } : load.call(this, name, ...more); };
 const { Boxes } = require('../../src/boxes.js');
 Boxes.LOOK = 5;
 const wait = ms => new Promise(done => setTimeout(done, ms));
@@ -89,4 +89,14 @@ test('the open box is brought to the front; without one nothing happens', () => 
   away = true;
   boxes.front();
   assert.deepEqual([passed, back], [1, 0], 'just brought');
+});
+
+test('a box has closed: our window asks for the front, twice; not when it was put away, when the next box is open or when nobody is there', async () => {
+  const { boxes } = make(), asks = async () => { asked = 0; boxes.closed(); await wait(5); return asked; };
+  assert.equal(await asks(), 2);
+  away = true; assert.equal(await asks(), 0); away = false;
+  enabled = false; assert.equal(await asks(), 0); enabled = true;
+  idle = 21; assert.equal(await asks(), 0); idle = 0;
+  asked = 0; boxes.closed(); enabled = false; await wait(5);
+  assert.equal(asked, 1, 'the next box came at once: it keeps the front'); enabled = true;
 });

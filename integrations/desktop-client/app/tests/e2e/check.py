@@ -2757,6 +2757,37 @@ def boxes(wc):
 
     desk("desktopClient.web.hide(); 0")
     desk("document.body.insertAdjacentHTML('beforeend', '<input id=box type=file style=\"position:fixed;left:600px;top:20px;width:200px;height:40px\">'); 0")
+    # A box closes with the other program right behind our window. Ours had the front: our window has it then. The other one had it: it keeps it.
+    print("measured: for how long after a key or click Windows keeps the front for a program, in ms:", win.front_lock())
+    def file_window():
+        win.click(640, top + 40)
+        return until(open_, 20) and in_front() and time.sleep(1) is None      # until it takes keys
+    def message():
+        sites.run("desk", "setTimeout(() => { window.said = confirm('Really?') }, 100); window.said = 'open'; 0")
+        return until(open_, 20) and in_front()
+    for name, opens in (("a file window", file_window), ("a message", message)):
+        got = []
+        for _ in range(4):
+            elsewhere_()
+            win.click(700, top + 400)
+            until(lambda: front() == wc.window, 5)
+            if not opens():
+                got.append("did not open")
+                break
+            win.press("escape")
+            got.append(bool(until(lambda: not open_() and front() == wc.window, 5)) or seen())
+        check(f"{name} is closed, four times, and ours had the front: our window has it", got == [True] * 4, got)
+        shut()
+        win.click(700, top + 400)
+        if check(f"{name} is open once more", opens(), seen()):
+            there = elsewhere_()
+            for h in open_():
+                win.user32.PostMessageW(h, 0x10, 0, 0)
+            until(lambda: not open_(), 10)
+            time.sleep(1)
+            check(f"{name} closes while the person is in another program: that one keeps the front", there and not open_() and front() == pad, seen())
+        shut()
+        win.click(700, top + 400)
     win.click(640, top + 40)
     if check("a file window opens", until(open_, 20), seen()):
         time.sleep(2)
@@ -2767,7 +2798,7 @@ def boxes(wc):
         main.run("(() => { it.quit(true, false) })()")
         check("a file window: a question of our own page behind it: still the file window", in_front(), seen())
         win.press("escape")
-        # Seen on 29 December 2026 and 1 January 2027, not at every run: Windows gives the front to the other program. Why is not known, so what is needed for it is written down.
+        # Seen on 29 December 2026 and 1 January 2027, not at every run: Windows gave the front to the other program (boxes.js, closed). Should it come again, this says what is needed.
         check("a file window: Esc closes it, and the window has the keyboard", until(lambda: not open_() and front() == wc.window, 8),
               lambda: (seen(), "takes the mouse:", main.run("it.window.isEnabled()"), "at our button:", win.class_of(win.root_at(400, 412)), "left open:", [(win.class_of(h), win.text_of(h)) for h in win.windows(wc.process.pid)]))
         win.user32.PostMessageW(pad, 0x10, 0, 0)      # the other program has done its part: it is not in the way of what follows
@@ -3019,6 +3050,15 @@ def quit_it(wc):
     check("Quit asks about unsaved work", logged("page: unsaved", at))
     check("and names the app", until(lambda: win.named(wc.window, "You have unsaved work in Mail. If you close now, it will be lost.") or win.named(wc.window, "Mail"), 15))
     picture("11-unsaved")
+    desk("desktopClient.unsaved(['Mail', 'Drive']); 0")
+    check("more unsaved work while it asks: it names both", until(lambda: "You have unsaved work in Mail, Drive." in main.run("it.slots.page.view.webContents.executeJavaScript('document.body.innerText')"), 5))
+    desk("desktopClient.unsaved(['Drive']); 0")
+    check("one of them is saved: it names the other", until(lambda: "You have unsaved work in Drive." in main.run("it.slots.page.view.webContents.executeJavaScript('document.body.innerText')"), 5))
+    desk("desktopClient.unsaved([]); 0")
+    check("all is saved: the question goes by itself, and the Desk is there", until(lambda: main.run("[it.state.asking, it.deskInFront()]") == [False, True], 5) and wc.ended(2) is None and desk("1 + 1") == 2)
+    desk("desktopClient.unsaved(['Mail']); 0")
+    wc.quit_from_tray()
+    until(lambda: win.named(wc.window, "Keep working"), 15)
     check("Keep working goes on", wc.press_button("Keep working") and wc.ended(3) is None and desk("1 + 1") == 2)
     wc.quit_from_tray()
     time.sleep(1.5)

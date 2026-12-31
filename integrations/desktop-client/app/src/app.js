@@ -172,6 +172,8 @@ class App {
     w.on('blur', () => { this.question.hidden(); this.escapes.clear(); this.switched('cancel'); });
     // After a key that no page got, the engine keeps every release to itself until the next press: Ctrl's comes from the window's own messages (WM_KEYUP, WM_SYSKEYUP).
     for (const m of [0x101, 0x105]) w.hookWindowMessage(m, key => { if (key.readUInt32LE(0) === 0x11 && this.switched('ctrl-up')) this.regain(200); });
+    // WM_ENABLE: the last box over our window closes.
+    w.hookWindowMessage(0xA, on => { if (on.readUInt32LE(0) && !s.ending) this.boxes.closed(); });
     w.on('resize', () => this.layout());
     w.on('move', () => { if (this.nameMark) this.layout(); });
     // The engine is gone the moment 'session-end' is answered; what has to be on the disk is asked for here.
@@ -690,7 +692,7 @@ class App {
         break;
       case 'notify': if (this.notices.tell(call.kind, call.count, this.away)) this.notice(call.kind); break;
       case 'call': this.calls.set(call.call, up()); this.lookAtCall(); break;
-      case 'unsaved': s.unsaved = call.names; s.givenUp = []; if (s.asking) this.refresh(); break;
+      case 'unsaved': s.unsaved = call.names; s.givenUp = []; if (s.asking) { this.stillAsks(); this.refresh(); } break;
       case 'keepOffline':
         // Not from a page whose person has left or is on the way out: an answer of the server may come after the sign-out.
         if (this.page !== this.undressed && !this.wiping && !this.out && !(this.due && this.due.told)) this.offline.keep(call.inbox, call.tasks, up());
@@ -791,6 +793,7 @@ class App {
     this.notices.clear();
     this.callGone();
     s.unsaved = s.givenUp = [];
+    this.stillAsks();
     // The node ends an open question or view by itself then, with the reason "signed_out": nothing of ours may come before it.
     this.question.clear();
     s.on = null;
@@ -1260,7 +1263,7 @@ class App {
     return leaves;
   }
 
-  started() { this.callGone(); this.block.clear(); this.copies(); this.state.unsaved = this.state.givenUp = []; this.state.chatsGo = false; this.chats.clear(); this.requests.newPage(); if (this.outside) { this.outside.hide(); this.rights.show(false); } this.closeFind(); }
+  started() { this.callGone(); this.block.clear(); this.copies(); this.state.unsaved = this.state.givenUp = []; if (this.stillAsks()) this.refresh(); this.state.chatsGo = false; this.chats.clear(); this.requests.newPage(); if (this.outside) { this.outside.hide(); this.rights.show(false); } this.closeFind(); }
   moved(address) {
     const s = this.state, a = core.parseAddress(address);
     const left = !!a && (a.origin !== this.config.deskOrigin || a.path === '/login' || a.path.startsWith('/login/')), signIn = core.atSignIn(this.config, address);
@@ -1772,6 +1775,13 @@ class App {
       if (it.alone) { this.log('update: did not work'); this.faults.update(this.state.ready); this.forgetAway(); } else this.updateFailed(code);
     });
     it.stop = stop;
+  }
+  // The question on Quit is there for unsaved work only: with none left it goes and the Desk is in front again. A pause has its own way (tick).
+  stillAsks() {
+    const s = this.state;
+    if (!s.asking || s.forPause || s.unsaved.length) return false;
+    s.asking = false;
+    return true;
   }
   // "Close anyway", and we stay open all the same: the work is still there and not saved. The Desk says its list only when it changes.
   takeBack() {

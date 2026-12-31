@@ -177,6 +177,12 @@ def root_at(x, y):
     return user32.GetAncestor(user32.WindowFromPoint(w.POINT(int(x), int(y))), 2)
 
 
+def front_lock():
+    """SPI_GETFOREGROUNDLOCKTIMEOUT"""
+    ms = w.DWORD()
+    return ms.value if user32.SystemParametersInfoW(0x2000, 0, byref(ms), 0) else None
+
+
 def _send(*inputs):
     block = (Input * len(inputs))(*inputs)
     if user32.SendInput(len(inputs), block, sizeof(Input)) != len(inputs):
