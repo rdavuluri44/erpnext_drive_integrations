@@ -106,8 +106,8 @@ try {
   # A disk that is too small, in the place of the program's folder; and a setup file with one changed byte.
   $disk = "$work\small.vhdx"
   New-Item -ItemType Directory $root | Out-Null
-  function DiskPart($lines) { $lines | Set-Content "$work\disk.txt"; diskpart /s "$work\disk.txt" | Out-Host; if ($LASTEXITCODE) { throw 'diskpart' } }
-  DiskPart "create vdisk file=`"$disk`" maximum=64", "select vdisk file=`"$disk`"", 'attach vdisk', 'create partition primary', 'format fs=exfat quick', "assign mount=`"$root`""
+  function DiskScript($lines) { $lines | Set-Content "$work\disk.txt"; diskpart /s "$work\disk.txt" | Out-Host; if ($LASTEXITCODE) { throw 'diskpart' } }
+  DiskScript "create vdisk file=`"$disk`" maximum=64", "select vdisk file=`"$disk`"", 'attach vdisk', 'create partition primary', 'format fs=exfat quick', "assign mount=`"$root`""
   try {
     $p = Start-Process $setup -PassThru; $null = $p.Handle
     Says 'the disk is full at the setup' $setup 'The disk is full. Nothing was changed.'
@@ -118,7 +118,7 @@ try {
     Check 'a disk without one free byte: a start, and an update' (-not $bad -and "$tested" -match '--- PASS: TestAFullDisk')
   } finally {
     $env:WC_SMALL_DISK = $null
-    DiskPart "select vdisk file=`"$disk`"", 'select partition 1', "remove mount=`"$root`"", 'detach vdisk'
+    DiskScript "select vdisk file=`"$disk`"", 'select partition 1', "remove mount=`"$root`"", 'detach vdisk'
     Remove-Item $root
   }
   $bytes = [IO.File]::ReadAllBytes($setup); $at = (Get-Item $setup).Length - 2MB; $bytes[$at] = $bytes[$at] -bxor 1
