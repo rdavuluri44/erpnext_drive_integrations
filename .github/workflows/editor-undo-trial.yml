@@ -35,7 +35,7 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           mkdir "$RUNNER_TEMP/patches"; cp integrations/onlyoffice/source/40-undo-own-step.patch "$RUNNER_TEMP/patches"
           if [ "$WAY" != built ]; then
-            for side in a:20-filters-kept a:30-headings-stay a:50-own-rules b-columns:10-filter-follows b-columns:15-hidden-rows-stay b-columns:17-only-removed-rows; do
+            for side in a:20-filters-kept a:30-headings-stay a:50-own-rules b-speed:10-filter-follows b-speed:15-hidden-rows-stay b-speed:17-only-removed-rows; do
               from="p61/editor-patch-${side%%:*}"
               git fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY" "$from"; echo "${side#*:} at $(git rev-parse FETCH_HEAD)"
               git show "FETCH_HEAD:integrations/onlyoffice/source/${side#*:}.patch" > "$RUNNER_TEMP/patches/${side#*:}.patch"
@@ -139,7 +139,7 @@ jobs:
           "$RUNNER_TEMP/page/bin/playwright" install --with-deps chromium > "$RUNNER_TEMP/install.txt" 2>&1 || { tail -20 "$RUNNER_TEMP/install.txt"; exit 1; }
       - name: The editor we pin, as the filter trial starts it
         run: |
-          git fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY" p61/editor-patch-b-columns; git rev-parse FETCH_HEAD
+          git fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY" p61/editor-patch-b-speed; git rev-parse FETCH_HEAD
           git show FETCH_HEAD:integrations/onlyoffice/follow_trial.py > integrations/onlyoffice/follow_trial.py
           IMAGE=$(python3 -c "import json;print(json.load(open('integrations/onlyoffice/filter-view-check.json'))['image'])")
           docker run -d --name editor --add-host office-collaboration:172.17.0.1 -p 127.0.0.1:8080:80 -e JWT_ENABLED=false -e WOPI_ENABLED=true \
@@ -176,14 +176,14 @@ jobs:
           cp integrations/onlyoffice/source/build_cell.py "$RUNNER_TEMP/"
           UNDO="'a sort taken back with the undo button, two people': 'undo did not"
           if grep -F "$UNDO" integrations/onlyoffice/stress_trial.py; then exit 1; fi        # this branch: no fault of undo is known any more
-          for side in a b-columns; do
+          for side in a b-speed; do
             git fetch -q --depth 200 "https://github.com/$GITHUB_REPOSITORY" "p61/editor-patch-$side"; echo "$side at $(git rev-parse FETCH_HEAD)"
             git show FETCH_HEAD:integrations/onlyoffice/stress_trial.py > "$RUNNER_TEMP/$side.py"
             [ "$side" != a ] || git checkout -q FETCH_HEAD -- integrations/onlyoffice deployment/config/onlyoffice-local-production-linux.json
           done
           git show bfd602180e7f2fca0190431b870496c472dcd113:integrations/onlyoffice/stress_trial.py > "$RUNNER_TEMP/base.py"
           cp "$RUNNER_TEMP/a.py" "$RUNNER_TEMP/joined.py"
-          git merge-file "$RUNNER_TEMP/joined.py" "$RUNNER_TEMP/base.py" "$RUNNER_TEMP/b-columns.py"
+          git merge-file "$RUNNER_TEMP/joined.py" "$RUNNER_TEMP/base.py" "$RUNNER_TEMP/b-speed.py"
           grep -vF "$UNDO" "$RUNNER_TEMP/joined.py" > integrations/onlyoffice/stress_trial.py
           grep -A3 '^KNOWN' integrations/onlyoffice/stress_trial.py; grep -c deltablerow integrations/onlyoffice/stress_trial.py
       - name: A browser, and a library that writes the made-up workbook

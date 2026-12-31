@@ -332,6 +332,17 @@ class Person:
         return self.js("""()=>{const i=Asc.editor.asc_getCellInfo(),f=i.asc_getXfs().asc_getFillColor();return [!!i.asc_getHyperlink(),f?[f.asc_getR(),f.asc_getG(),f.asc_getB()].join():'',
             Asc.editor.getJsApi().GetActiveSheet().GetAllDrawings().length]}""")
 
+    def formula(self, where, sheet=0):
+        return self.js('([w,s])=>Asc.editor.getJsApi().GetSheets()[s].GetRange(w).GetFormula()', [where, sheet])
+
+    def named(self):
+        """The names of the workbook and where they point to."""
+        return self.js("()=>Asc.editor.asc_getDefinedNames(Asc.c_oAscGetDefinedNamesList.WorksheetWorkbook).map(n=>n.asc_getName()+' '+n.asc_getRef())")
+
+    def validation(self, where):
+        self.go(where)
+        return self.js("()=>{const v=Asc.editor.asc_getDataValidationProps(),f=v&&v.asc_getFormula1&&v.asc_getFormula1();return f?String(f.asc_getValue()):''}")
+
     def table(self):
         """Which of the cells A8 to A11 belong to a table."""
         found = []
@@ -691,7 +702,7 @@ def none(s, e, m):
 
 
 def notes(case):
-    def used(where, kind, cell_there, act, look):
+    def used(where, kind, cell_there, act, look, holds=None):
         """A puts something in and types in it, B puts something else there, A takes back twice: the word goes, the rest stays and is said."""
         def steps(a, b, wait, ask):
             a.call(where, insert(kind))
@@ -702,6 +713,8 @@ def notes(case):
             wait(7000)
             was = look(b)
             ask('A sees what B has put there', look(a), was)
+            if holds is not None:                          # else the case would try nothing
+                ask('B has put something there: %r' % (was,), bool(was) and holds in str(was), True)
             before = a.read()
             a.told()
             a.undo()
@@ -788,10 +801,13 @@ def notes(case):
         b.comment('C20', 'elsewhere')
         wait(2000)
         b.link('D21')
+        b.type('F22', '=A20&1')
         wait()
         a.undo()
         wait()
+        start[0][19][5] = 'A181'
         ask('nothing in the new rows: they go', [p.read() for p in (a, b)], [start] * 2)
+        ask('the formula goes along', [p.formula('F20') for p in (a, b)], ['=A18&1'] * 2)
         ask('the comment goes with its cell', [p.notes() for p in (a, b)], [['C18 elsewhere 0']] * 2)
         ask('the link too', [p.has('D19')[0] for p in (a, b)], [True, True])
 
@@ -803,6 +819,15 @@ def notes(case):
                       ('colours a cell', lambda b: b.call('D5', 'asc_setCellBackgroundColor(new Asc.asc_CColor(255,0,0))')),
                       ('puts a picture', lambda b: b.call('D5', "asc_addImageDrawingObject(['http://files:9000/square.png'])"))):
         case('A puts in a row and types, B %s there, undo twice' % what, 2, used('5:5', 'insrow', 'C5', act, lambda p: p.has('D5')), none)
+    for what, act, look in (('a formula', lambda b: b.type('F20', '=C5&1'), lambda p: p.formula('F20')),
+                            ('a formula on the other sheet', lambda b: b.type('F20', '=Sheet1!C5&1', 1), lambda p: p.formula('F20', 1)),
+                            ('a name', lambda b: b.js("()=>{Asc.editor.asc_setDefinedNames(new Asc.asc_CDefName('Mine','Sheet1!$C$5',null))}"), lambda p: p.named()),
+                            ('a validation', lambda b: b.call('F20', "asc_setDataValidation((v=>(v.asc_setType(Asc.c_oAscEDataValidationType.List),v.asc_setFormula1(new Asc.CDataFormula('=$C$5')),v))(Asc.editor.asc_getDataValidationProps()))"),
+                             lambda p: p.validation('F20'))):
+        case('A puts in a row and types, %s of B points to it, undo twice' % what, 2, used('5:5', 'insrow', 'C5', act, look, '5'), none)
+    for what, where, kind in (('a column', 'C:C', 'inscol'), ('cells', 'C5:D6', 'down')):
+        case('A puts in %s and types, a formula of B points there, undo twice' % what, 2, used(where, kind, 'C5', lambda b: b.type('F20', '=C5&1'), lambda p: p.formula('F20'), '5'), none)
+    case('A puts in a column in a table and types, B filters by it, undo twice', 2, used('B:B', 'inscol', 'B2', lambda b: b.only('B1', 'by'), lambda p: p.seen(), ''), none, kind='towns')
     case('a comment on row 5; A deletes 4 and 5, B deletes the new row 4, undo', 2, asked(moved), none)
     case('A comments, B puts in rows above, undo', 2, asked(shifted), none)
     case('A comments, B answers, undo', 2, asked(answered), none)
