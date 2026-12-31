@@ -23,8 +23,8 @@ import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-CHAT = HERE.parent
-STACK = json.loads((HERE.parents[2] / 'deployment/stacks/chat.compose.json').read_text(encoding='utf-8'))['services']
+CHAT, ROOT = HERE.parent, HERE.parents[2]
+STACK = json.loads((ROOT / 'deployment/stacks/chat.compose.json').read_text(encoding='utf-8'))['services']
 OUT = Path(sys.argv[1])
 WORK = Path('/tmp/two-people')
 OWN, BRIDGE = '100.64.7.1', '172.17.0.1'      # this machine on the "private network", and Docker's own bridge
@@ -32,6 +32,7 @@ FRONT = '10.99.7.1'                            # where the proxy listens: some o
 SERVER, WEB, CALLS = 'chat.example.net', 'chat-web.example.net', 'chat-call.example.net'
 SECOND = 'second-' + WEB
 SYNAPSE = 'http://127.0.0.1:8008'
+DESK, SIGN_IN = 'erp.example.net', 'sso.example.net'      # the Desk's page: answered by the browser itself, nothing is asked over a network
 ASKED = '.mx_Dialog,.mx_AppPermission'         # Element's windows, and its question before a foreign widget
 failed = []
 clock = []       # an empty page of the browser: waiting on it lets the news of the other pages (a new frame, a request) come in
@@ -107,7 +108,7 @@ def proxy():
             'proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $up; proxy_read_timeout 600s; } ')
     (WORK / 'nginx.conf').write_text(
         'events {}\nhttp {\nmap $http_upgrade $up { default upgrade; "" close; }\n' + site % (SERVER, goes % ('/', '127.0.0.1:8008'))
-        + site % (WEB, goes % ('/', '127.0.0.1:8081')) + site % (SECOND, goes % ('/', '127.0.0.1:8082'))
+        + site % (WEB, goes % ('/', '127.0.0.1:8081')) + site % (SECOND, goes % ('/', '127.0.0.1:8082; proxy_hide_header X-Frame-Options; proxy_hide_header Content-Security-Policy'))
         + site % (CALLS, goes % ('/livekit/jwt/', '127.0.0.1:8080/') + goes % ('/livekit/sfu/', BRIDGE + ':7880/')) + '}\n')
 
 
@@ -134,6 +135,10 @@ def servers(second):
     (WORK / 'auth/registration.yaml').write_text(json.dumps(configure.call_auth(values)))
     (WORK / 'call/livekit.yaml').write_text(json.dumps(configure.call_server(values)))
     (WORK / 'call/start.sh').write_text(configure.call_start(values))
+    # The second person's page is framed by the Desk in the last part: the module speaks to that Desk alone.
+    (WORK / 'module').mkdir()
+    for file in (CHAT / 'web-module').iterdir():
+        (WORK / 'module' / file.name).write_text(file.read_text(encoding='utf-8').replace('https://erp.example.com', 'https://' + DESK), encoding='utf-8')
     page = json.loads((CHAT / 'element-config.json').read_text(encoding='utf-8'))
     page['default_server_config']['m.homeserver']['base_url'] = 'https://' + SERVER
     for part in ('oidc_static_clients', 'sso_redirect_options', 'oidc_metadata'):
@@ -158,7 +163,7 @@ def servers(second):
     run(*here, '--name', 'call-auth', '-v', '%s:/config:ro' % (WORK / 'auth'), *trust, *given(settings), STACK['call-auth']['image'])
     for name, image, port in (('web', STACK['web']['image'], 8081), ('web-second', second, 8082)):
         run(*here, '--name', name, '-e', 'ELEMENT_WEB_PORT=%d' % port, '-v', '%s:/app/config.json:ro' % (WORK / (name + '.json')),
-            '-v', '%s:/modules/cloud-desk:ro' % (CHAT / 'web-module'), image)
+            '-v', '%s:/modules/cloud-desk:ro' % (WORK / 'module'), image)
     run(*here, '--name', 'proxy', '-v', '%s:/etc/nginx/nginx.conf:ro' % (WORK / 'nginx.conf'), '-v', '%s:/own:ro' % WORK, STACK['links']['image'])
     return values
 
@@ -298,6 +303,167 @@ class Page:
             except Exception:
                 pass
         return found
+
+
+# In every page of the Desk, told by itself: a question from here would count as a person's press, and with one the browser lets the page ring.
+TELLS = """{ const say = (...a) => console.log('trial:', ...a)
+if (location.hostname === '%s' && window === top) { let was = null; setInterval(() => { const b = document.getElementById('ph-notice'), now = b && !b.hidden ? document.getElementById('ph-notice-text').textContent : ''; if (now !== was) { was = now; say('box', now) } }, 50) }
+else { let up = false; setInterval(() => { try { if (!up && window.mxMatrixClientPeg.get().isInitialSyncComplete()) { up = true; say('chat is in') } } catch (_) {} }, 200)
+  let was = ''; setInterval(() => { const now = [...(window.ringing || [])].map(s => s.context.state).join(); if (now !== was) { was = now; say('ring', now || 'none') } }, 100) } }""" % DESK
+
+
+class Desk(Page):
+    """The second person in the Desk: its real page as the server would draw it (tests/test_desk_windows_client.py), with stand-ins for the ERP and the sign-in service. Chat is the real one."""
+
+    def __init__(self, browser, who):
+        sys.path.insert(0, str(ROOT))
+        from tests import test_desk_windows_client as desk
+        self.who, self.outside, self.errors, self.said, self.told = who, set(), [], [], []
+        here = lambda text: text.replace('erp.example.com', DESK).replace('sso.example.com', SIGN_IN)
+        whole = here(desk.render([desk.APPS[0], {**desk.APPS[3], 'url': 'https://%s/' % SECOND}])).replace('asha.r', who['user_id'][1:].split(':')[0])
+        self.context = browser.new_context(ignore_https_errors=True, viewport={'width': 1280, 'height': 800})
+        self.context.add_init_script(WATCH)
+        self.context.add_init_script(TELLS)
+        self.context.on('request', self.went)
+        self.page = self.context.new_page()
+        self.page.on('console', lambda line: self.told.append((time.time(), line.text[7:])) if line.text.startswith('trial: ') else None)
+        self.page.on('pageerror', lambda error: self.errors.append(str(error)[:200]))
+        steps = []
+
+        def answer(route):
+            url = route.request.url
+            give = lambda body, kind='text/html; charset=utf-8', status=200: route.fulfill(status=status, content_type=kind, body=body)
+            if '//' + SIGN_IN in url:
+                class Ours:
+                    request, abort = route.request, route.abort
+
+                    @staticmethod
+                    def fulfill(**what):
+                        route.fulfill(**{**what, 'body': here(what['body'])})
+                return desk.silent(Ours, 'yes', steps)
+            if '/mail-signed-in' in url:
+                while steps:
+                    steps.pop().abort()
+                return give(here(desk.ANSWER_PAGE))
+            if '/api/' in url:
+                return give(json.dumps({'message': desk.HOME if 'inbox.home' in url else {'items': []}}), 'application/json')
+            if 'inbox.js' in url:
+                return give(desk.INBOX, 'text/javascript; charset=utf-8')
+            if '/place_holder' in url:
+                return give(whole)
+            return give('', status=404) if '/assets/' in url or url.endswith('.svg') else give('<!doctype html><title>ERP</title>An order, half written')
+        self.context.route(re.compile('https://(%s|%s)/' % (re.escape(DESK), re.escape(SIGN_IN))), answer)
+        self.page.goto('https://%s/config.json' % SECOND)
+        self.page.evaluate('kept => { for (const [k, v] of Object.entries(kept)) localStorage.setItem(k, v) }', {
+            'mx_hs_url': 'https://' + SERVER, 'mx_user_id': who['user_id'], 'mx_access_token': who['access_token'], 'mx_has_access_token': 'true',
+            'mx_device_id': who['device_id'], 'mx_is_guest': 'false'})
+        self.page.goto('https://%s/place_holder' % DESK)
+        if not self.hears('chat is in', 0, 60):
+            self.shot('desk-chat-not-in')
+            raise SystemExit("the Desk's hidden Chat did not sign in: %s" % self.errors[:5])
+
+    def hears(self, word, since, seconds):
+        """The first time after `since` that a page told this (a word, or the start of it)."""
+        return until(lambda: next((at for at, text in self.told if at >= since and text.startswith(word)), None), seconds, 0.1)
+
+    def chat(self):
+        return next(f for f in self.page.frames if f.url.startswith('https://' + SECOND) and '/widgets/' not in f.url)
+
+    def front(self):
+        return self.page.evaluate("[...document.querySelectorAll('.ph-frame')].filter(f => !f.hidden).map(f => f.name.replace('place-holder-', ''))")
+
+    def box(self):
+        return self.page.evaluate("document.getElementById('ph-notice').hidden ? [] : [document.getElementById('ph-notice-text').textContent, ...[...document.querySelectorAll('#ph-notice-acts button')].map(b => b.textContent)]")
+
+    def press_box(self, word):
+        self.page.locator('#ph-notice-acts').get_by_text(word, exact=True).click(timeout=5000)
+
+
+def in_the_desk(one, two, site, direct):
+    """The second person works in another application; Chat is loaded, hidden and signed in."""
+    both = sorted((one.who['user_id'], two.who['user_id']))
+
+    def calls(button, room, shown):
+        one.room(room)
+        since = time.time()
+        check('the first person calls', one.press(button) and one.in_call(), one.errors[-3:])
+        there = two.hears('box ' + shown, since, 15)
+        started = two.hears('ring', since, 1)
+        check('the box says "%s"' % shown, there, two.told[-6:])
+        if there:
+            print('        seen %.1f seconds after the caller pressed' % (there - since) + (', the ring began after %.1f' % (started - since) if started else ''), flush=True)
+        return since
+
+    def over(room):
+        for who in (two, one):
+            if who.frame() and who.who['user_id'] in in_the_call(one.who, room):
+                who.hang_up()
+                who.page.wait_for_timeout(1500)
+        check('the call is over', until(lambda: not in_the_call(one.who, room), 30), in_the_call(one.who, room))
+        until(lambda: one.frame() is None and two.frame() is None, 15)
+
+    def heard(since):
+        two.hears('ring', since, 5)
+        two.page.wait_for_timeout(1000)
+        return [text for at, text in two.told if at >= since and text.startswith('ring')]
+
+    print('\n8. In the Desk, before the person pressed anything', flush=True)
+    since = calls('Voice call', 'Ravi', 'Asha is calling.')
+    # A browser lets a page make a sound only after a press somewhere in it. Said here, not judged: the owner has to know it.
+    print('        THE RING BEFORE ANY PRESS:', heard(since), '(running: heard; suspended: silent)', flush=True)
+    check('with Join and Decline', two.box() == ['Asha is calling.', 'Join', 'Decline'], two.box())
+    check('Chat is not in front', 'chat' not in two.front(), two.front())
+    two.shot('8-desk-call')
+    since = time.time()
+    two.press_box('Decline')
+    check('Decline takes the box away', two.hears('box', since, 5) and two.box() == [], two.box())
+    check('the call is declined in Chat, while its page is hidden', until(lambda: 'words' not in two.chat().evaluate(WINDOW) and not two.chat().evaluate(WINDOW)['ringing'], 10), two.chat().evaluate(WINDOW))
+    check('and Chat did not come to the front', 'chat' not in two.front(), two.front())
+    over(direct)
+
+    print('\n8. In the Desk, at work in the ERP', flush=True)
+    two.page.click('[data-app-id=erpnext]')
+    order = until(lambda: next(f for f in two.page.frames if f.name == 'place-holder-erpnext'), 10)
+    order.evaluate('window.same = 1')
+    since = calls('Video call', 'Ravi', 'Asha is calling.')
+    check('the ring is heard while Chat is hidden', 'ring running' in heard(since), heard(since))
+    two.shot('8-desk-call-erp')
+    two.press_box('Join')
+    check('Join opens Chat', until(lambda: two.front() == ['chat'], 5), two.front())
+    check("in the call's room", until(lambda: two.chat().evaluate('decodeURIComponent(location.hash)').startswith('#/room/' + direct), 10), two.chat().evaluate('location.hash'))
+    check('and the second person is in it', two.in_call() and until(lambda: in_the_call(one.who, direct) == both, 20), (in_the_call(one.who, direct), last[0]))
+    check('and hears the other', until(lambda: two.arrived()['energy'] > 0, 40), two.arrived())
+    two.page.wait_for_timeout(4000)
+    check('no picture of the own camera is sent', two.frame().evaluate(SENT) == {'tracks': 0, 'frames': 0}, two.frame().evaluate(SENT))
+    check('no box, and no window in Chat', two.box() == [] and 'words' not in two.chat().evaluate(WINDOW), two.box())
+    check('the work in the ERP is as it was', order.evaluate('window.same') == 1)
+    two.shot('8-desk-joined')
+    over(direct)
+
+    print('\n8. In the Desk: a call in a room', flush=True)
+    two.page.click('[data-app-id=erpnext]')
+    calls('Video call', 'North site', 'Call started in North site.')
+    check('with Join and a cross', two.box() == ['Call started in North site.', 'Join', '×'], two.box())
+    two.shot('8-desk-room')
+    two.press_box('×')
+    check('the cross takes it away', until(lambda: two.box() == [], 5), two.box())
+    over(site)
+    calls('Video call', 'North site', 'Call started in North site.')
+    since = time.time()
+    over(site)
+    check('the caller hangs up: the box goes', two.hears('box', since, 15) and two.box() == [], two.box())
+
+    print('\n8. The Desk is loaded again while it rings', flush=True)
+    calls('Voice call', 'Ravi', 'Asha is calling.')
+    since = time.time()
+    two.page.reload()
+    back = two.hears('box Asha is calling.', since, 45)
+    check('the box comes back', back, two.told[-8:])
+    if back:
+        print('        after %.1f seconds' % (back - since), flush=True)
+        two.press_box('Decline')
+        check('and Decline works', until(lambda: two.box() == [], 5), two.box())
+    over(direct)
 
 
 def ask_calls():
@@ -490,10 +656,13 @@ def tried(launch, browser, asha, ravi, site, direct, same):
 
     call_window(one, two, site, direct)
 
-    print('\n8. What people were asked, and where the pages went', flush=True)
-    asked += one.asked() + two.asked()
+    third = Desk(launch('--autoplay-policy=document-user-activation-required'), ravi)
+    in_the_desk(one, third, site, direct)
+
+    print('\n9. What people were asked, and where the pages went', flush=True)
+    asked += one.asked() + two.asked() + third.asked()
     check('no window asked anything', not asked, asked)
-    outside |= one.outside | two.outside
+    outside |= one.outside | two.outside | (third.outside - {DESK, SIGN_IN})
     check('no address but ours', outside <= {SERVER, WEB, SECOND, CALLS}, outside)
     print('        page errors:', (one.errors + two.errors)[:6], flush=True)
 

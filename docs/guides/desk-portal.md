@@ -400,8 +400,12 @@ Ctrl+Tab and its popup move between these tabs as between all others.
 | Desk → page | `{source:'cloud-desk', type:'tabs?'}` | send your list |
 | Desk → page | `{source:'cloud-desk', type:'tab', round, kind, id}` | show this: `project`, `room`, `all` (Chat), `mailbox` (Mail) |
 | page → Desk | `{source:'cloud-session', type:'tabs', ready, round, current, projects, rooms}` or `mailboxes` | the whole list, at every change, at most once a second. `round` is the last one carried out; `current` counts only with the Desk's latest round |
+| Chat → Desk | `{source:'cloud-session', type:'call', id, room, name, direct, left, window}` | a call waits for this person's answer. `left`: milliseconds until its ringing ends, 1 to 600000; `window`: Chat shows its own window for it |
+| Chat → Desk | `{source:'cloud-session', type:'call-end', id}` | it waits no longer |
+| Desk → Chat | `{source:'cloud-desk', type:'call-join', id}`, `call-decline` | the button pressed in the Desk's message; an unknown id does nothing |
 
-  Limits at the Desk: 200 projects, 1000 rooms, 100 mailboxes, 50 picked rooms; an id 255 characters, a name 200.
+  Limits at the Desk: 20 calls, a name one line of 80 characters. 200 projects, 1000 rooms, 100 mailboxes, 50 picked rooms; an id 255 characters, a name 200.
+- A call: `DESK-CALL` in `place_holder.html`. Chat says when a call begins and ends; the Desk asks nothing. Test: `tests/test_desk_call_notice.py`.
 - Tests: `tests/test_desk_page_tabs.py` (the whole page in a headless browser, with stand-ins for Chat, Mail and the ERP).
 
 **Needs the test site:** the real chat page, webmail and ERP together, and a thin client.
@@ -924,6 +928,7 @@ the message gets a second line of the bar and the applications start below it. I
 
 | Message | How long it stays |
 |---|---|
+| A call in Chat, while another application is in front, before every other message (owner, 31 December 2026): "Ravi is calling." with Join and Decline, or "Call started in Accounts." with Join and × | until answered, here or on another device, over, or its ringing time is up |
 | A request for help, a file somebody offers with LocalSend | until answered, cancelled or ended |
 | A website approved or refused; a file not saved; a file back from the archive; a sender who will not send a file; a problem with a number; for the owner, a phone that may or may no longer approve updates | until opened in the list, answered or closed (×) |
 | A file saved | 6 seconds |

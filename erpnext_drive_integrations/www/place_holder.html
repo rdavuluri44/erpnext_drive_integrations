@@ -384,19 +384,20 @@ document.addEventListener('pointerdown',e=>{if(!e.target.closest('.ph-pop,.ph-te
    put({key, text, actions, stay}): the same key replaces. stay: 'act' until acted on or dropped, 'seen' until opened or closed
    (a × closes one without a button), 'short' 6 seconds. actions: [{label, run, main}]; a press takes the message away first.
    Also: bad (it went wrong), mark (makes the tick or question mark after the first `name` letters), gone (called once when the
-   person has seen, closed or answered it), go (a click on it in the list), plain (it names nothing: see the help view). */
+   person has seen, closed or answered it), go (a click on it in the list), plain (it names nothing: see the help view),
+   first (before every other: a call), close (a × beside its buttons). */
 function noticeList(changed,later,never){const list=new Map(),SHORT=6000,MOST=50;
  const drop=(key,seen)=>{const n=list.get(key);if(!n)return;list.delete(key);never(n.timer);if(seen&&n.gone)try{n.gone();}catch(_){}changed();};
  return{drop,put(n){if(!n||typeof n.text!=='string'||!n.text)return;const key=String(n.key||n.text),old=list.get(key),stay=['act','seen','short'].includes(n.stay)?n.stay:'seen';if(old)never(old.timer);list.delete(key);
    const one=Object.assign({},n,{key,stay,text:n.text.slice(0,600),actions:(Array.isArray(n.actions)?n.actions:[]).slice(0,3)});if(stay==='short')one.timer=later(()=>drop(key),SHORT);list.set(key,one);
    if(list.size>MOST){const x=[...list.values()].find(m=>m.stay!=='act');if(x){never(x.timer);list.delete(x.key);}}changed();},
-  has:key=>list.has(key),/* the newest first */all:()=>[...list.values()].reverse(),press(key,i){const n=list.get(key),a=n&&n.actions[i];if(!a)return;drop(key,true);a.run();}};}
+  has:key=>list.has(key),/* the newest first */all:()=>[...list.values()].reverse().sort((a,b)=>!!b.first-!!a.first),press(key,i){const n=list.get(key),a=n&&n.actions[i];if(!a)return;drop(key,true);a.run();}};}
 /* P198-NOTICES-END */
 const notices=noticeList(()=>paintNotices(),(f,ms)=>setTimeout(f,ms),t=>clearTimeout(t));
 let noticesFit='';
 function noticeText(box,n){const mark=typeof n.mark==='function'&&n.name?n.mark():null;if(mark){const s=document.createElement('span');s.textContent=n.name;box.replaceChildren(s,' ',mark,n.text.slice(n.name.length));}else box.textContent=n.text;}
 function noticeButtons(n){const out=n.actions.map((a,i)=>{const b=document.createElement('button');b.type='button';b.textContent=a.label;if(a.main)b.className='ph-main';b.addEventListener('click',()=>{closePops();notices.press(n.key,i);});return b;});
- if(n.stay!=='act'&&!out.length){const x=document.createElement('button');x.type='button';x.className='ph-n-x';x.textContent='×';x.setAttribute('aria-label','Close');x.addEventListener('click',()=>notices.drop(n.key,true));out.push(x);}return out;}
+ if(n.close||(n.stay!=='act'&&!out.length)){const x=document.createElement('button');x.type='button';x.className='ph-n-x';x.textContent='×';x.setAttribute('aria-label','Close');x.addEventListener('click',()=>notices.drop(n.key,true));out.push(x);}return out;}
 function paintNotices(){const all=notices.all(),box=$('ph-notice'),pop=$('ph-notices'),n=all[0];
  if(n){const text=$('ph-notice-text'),was=text.textContent;if(was!==n.text||n.mark||text.children.length)noticeText(text,n);const more=$('ph-notice-more');more.textContent='+'+(all.length-1);more.hidden=all.length<2;$('ph-notice-acts').replaceChildren(...noticeButtons(n));box.toggleAttribute('data-bad',!!n.bad);}
  else{$('ph-notice-text').textContent='';$('ph-notice-acts').replaceChildren();}
@@ -516,6 +517,32 @@ if(has.on)addEventListener('message',async e=>{const d=e.data;f=frames.get('chat
   catch(_){}clearTimeout(quiet);if(running.get(key)===stop){running.delete(key);answer(say);}return;}
  answer({code:'not_asked_right'});});}
 /* CHAT-FILES-END */
+/* DESK-CALL-BEGIN */
+/* A call in Chat while another application is in front (owner, 31 December 2026). Chat says "call" when a call waits for this person's answer and
+   "call-end" when it no longer does; nothing is asked for. One call at a time, in the fixed place for messages and before every other message there:
+   the newest one-to-one call first. While Chat itself is seen its own window tells, never both. Join opens Chat in the call's room and leaves the other work as it is.
+   The Windows client is told the same call: while the window is put away it shows a notice of its own (CONTRACT.md, section 3). Names are plain text, and go nowhere else. */
+if(!ownWindow&&manifest.has('chat')){const calls=new Map(),closed=new Set(),KEY='call';let shown='',told='',n=0,watch=0;
+ const line=v=>[...v.replace(/[\u0000-\u001f\u007f-\u009f\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\ufeff]+/g,' ').replace(/\s+/g,' ').trim()].slice(0,80).join('');
+ const chatSeen=()=>{const f=frames.get('chat');return activeTool==='chat'&&!!f&&!f.hidden&&!webForSwitch.front?.()&&!calcForSwitch.front?.();};
+ const first=not=>[...calls.values()].filter(c=>!closed.has(c.id)&&!not(c)).sort((a,b)=>b.direct-a.direct||b.at-a.at)[0]||null;
+ const say=(type,id)=>{const f=frames.get('chat');if(f)tell(f,type,{id});};
+ function look(){for(const c of calls.values())if(Date.now()>=c.ends)calls.delete(c.id);
+  const inChat=chatSeen(),box=first(c=>c.window&&inChat),any=first(()=>false),id=box?box.id:'';
+  if(id!==shown){shown=id;if(!box)notices.drop(KEY);else{const join={label:'Join',main:true,run:()=>{show('chat');say('call-join',box.id);}};
+   notices.put({key:KEY,first:true,stay:'act',close:!box.direct,text:box.direct?box.name+' is calling.':'Call started in '+box.name+'.',
+    actions:box.direct?[join,{label:'Decline',run:()=>say('call-decline',box.id)}]:[join],gone:()=>{closed.add(box.id);shown='';setTimeout(look,0);}});}}
+  if((any?any.id:'')!==told){told=any?any.id:'';wcCall('call',any?{name:any.name,room:!any.direct,left:Math.max(1,Math.round(any.ends-Date.now()))}:null);}
+  /* what is in front changes in many ways (the Web browser, the calculator): looked at while a call waits, and only then */
+  if(calls.size&&!watch)watch=setInterval(look,500);else if(!calls.size&&watch){clearInterval(watch);watch=0;}}
+ addEventListener('message',e=>{const f=frames.get('chat'),d=e.data;if(!f||e.source!==f.contentWindow||e.origin!==originOf(f)||!trusted.has(e.origin)||d?.source!=='cloud-session')return;
+  if(d.type==='ready')calls.clear();/* Chat was loaded again: what still rings is told again */
+  else if(d.type==='call-end')calls.delete(d.id);
+  else if(d.type==='call'&&typeof d.id==='string'&&d.id&&d.id.length<=300&&typeof d.name==='string'&&typeof d.direct==='boolean'&&d.left>0&&d.left<=600000&&(calls.has(d.id)||calls.size<20)){
+   const name=line(d.name.slice(0,1000));if(!name)return;calls.set(d.id,{id:d.id,name,direct:d.direct,window:d.window!==false,ends:Date.now()+d.left,at:calls.get(d.id)?.at||++n});}
+  else return;look();});
+ appShown.push(look);}
+/* DESK-CALL-END */
 /* P182: files in a mail. public/mail_files/desk.js answers the webmail; this page only hands it Mail's frame and the person's sign-in. */
 addEventListener('DOMContentLoaded',()=>window.deskMailFiles?.attach({mail:'https://mail.example.com',frame:()=>frames.get('mail'),origin:originOf,csrf:()=>String(JSON.parse($('ph-tc-data').textContent).csrf||''),chat:toChat}));
 /* P17: a mail that goes to Chat instead waits here until the person is signed in there. */

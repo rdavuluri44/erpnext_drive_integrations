@@ -211,6 +211,8 @@ with sync_playwright() as pw:
     light = lambda colour: sum(float(n) for n in re.findall(r'[\d.]+', colour)[:3]) / 3
     say(type='tab', round=8, kind='room', id=rid('acc')); wait(lambda: not frame().locator('#uf-chat-pane').is_visible(), 5)
     say(type='look', font=1, theme='dark', dark=True); rings('nplan')      # as the Desk says it: without its word 'dark' our colours stay the light ones
+    told = lambda kind: page.evaluate("k=>got.filter(m=>m.type===k)", kind)
+    check('the Desk is told of the call, with the room and its time', wait(lambda: len(told('call')) == 1, 15) and {k: told('call')[0][k] for k in ('room', 'name', 'direct', 'window')} == {'room': rid('nplan'), 'name': 'North Plan', 'direct': False, 'window': True} and 0 < told('call')[0]['left'] <= 60000, told('call'))
     check('a call in another room is seen in the tab of one room', wait(window, 15), frame().evaluate("mxToastStore.getToasts().map(t=>t.priority+' '+t.key)"))
     wait(lambda: frame().evaluate("document.body.className.includes('dark')"), 8); page.wait_for_timeout(500)
     here = window() or {}; print('     the window:', here); shot('call-window-dark')
@@ -219,9 +221,12 @@ with sync_playwright() as pw:
     page.evaluate("f.style.width='360px'"); page.wait_for_timeout(700); here = window() or {}; shot('call-window-narrow')
     check('narrow: the whole window is on the screen', here and here['wide'] == 360 and here['left'] >= 0 and here['right'] <= 360 and here['free'], here)
     page.evaluate("f.style.width='1200px'"); say(type='look', font=1, theme='light', dark=False); page.wait_for_timeout(500)
-    if window(): frame().locator('.mx_IncomingCallToast_buttons button').last.click(timeout=5000)
+    say(type='call-join', id='$nobody'); page.wait_for_timeout(700)
+    check('an unknown id does nothing', title() == 'Accounts' and bool(window()), title())
+    say(type='tab', round=9, kind='room', id=rid('acc')); say(type='call-join', id=told('call')[0]['id'])      # the Desk names its tab in the same moment
     check("Join opens the call's room", wait(lambda: title() == 'North Plan', 8), title())
     check('the pane is back, and the Desk is told the room', wait(lambda: frame().locator('#uf-chat-pane').count() and last()['current'] == {'project': rid('north'), 'room': rid('nplan')}, 6), last())
+    check('the Desk hears that nothing waits any more', wait(lambda: [m['id'] for m in told('call-end')] == [told('call')[0]['id']], 8), told('call-end'))
     check('the call opened there, and the window is gone', wait(lambda: any('element-call' in f.url for f in page.frames) and not window(), 10), window())
     there = next((f for f in page.frames if 'element-call' in f.url), None)
     if there: wait(lambda: there.evaluate('ticks') > 5, 10); there.evaluate("send('io.element.hangup',{});send('set_always_on_screen',{value:false});send('io.element.close',{})")

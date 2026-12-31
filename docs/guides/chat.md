@@ -171,6 +171,11 @@ module). The ERP's bot `@erp` keeps the spaces and rooms in step with the sites 
   "Incoming video call" with the caller's name, or "Group call started" with the room's name; the buttons are Join and Decline. "Join with video" is off until the person
   switches it on; the microphone is on after Join. Join opens the call in its room, also when another room is open. No technical address and no other pop-up is shown. ~~All of Element's pop-ups hidden~~
   (29 November 2026: a computer rang with nothing to press). Code: `integrations/chat/web-module/index.js`.
+- **A call is seen in every application of the Desk** (owner, 31 December 2026, P140), in the browser, on a thin client and in the Windows client: "Ravi is calling." with Join and
+  Decline, or "Call started in Accounts." with Join and ×. Join opens Chat in the call's room, with the microphone on and the camera off; the other work stays as it is. It goes when the call is
+  answered, here or on another device, or is over. What Chat does not ring for, the Desk does not show. While Chat is in front only Element's window is shown. After the page is loaded again the message comes back
+  if the call still rings. Limits: Chat must have signed in once since the sign-in; a browser plays the ring only after one click in the page; a locked Windows PC shows nothing until it is unlocked.
+  Guides: [the Desk](desk-portal.md), [the Windows client](desktop-client.md).
 - **Calls only over the private network** (owner, 25 December 2026, P140; register CHAT-11; SOP
   [calls in chat](../sop/chat-calls.md)). No relay and no public port: the call server's media port is on the server's private
   network address only, and its health check fails when it listens anywhere else. A device without the private network gets

@@ -52,6 +52,8 @@ class App {
     this.requests = new core.FileRequests();
     this.question = new core.SupportQuestion();
     this.notices = new core.Notices();
+    this.calls = new core.CallNotice();
+    this.pcLocked = false;
     this.offline = new core.OfflineCopy();
     this.pauseWait = new core.PauseWait(this.checks.pauseWait);
     // pages of ours: name of the slot -> {view, page, state, ready}
@@ -431,6 +433,16 @@ class App {
     this.tray.displayBalloon({ iconType: 'none', title: '', content: core.noticeText(kind), noSound: false, respectQuietTime: true });
     this.log('notice: ' + kind);
   }
+  // Not known counts as locked.
+  locked() { if (this.pcLocked) return true; try { return !['active', 'idle'].includes(powerMonitor.getSystemIdleState(60)); } catch { return true; } }
+  lookAtCall() {
+    const s = this.state, what = s.ending ? '' : this.calls.look(up(), this.away && !!this.tray, this.locked());
+    if (what === 'show') {
+      s.noticeKind = 'call';
+      this.tray.displayBalloon({ iconType: 'none', title: '', content: this.calls.text, noSound: false, respectQuietTime: true });
+      this.log('notice: call');
+    } else if (what === 'take' && this.tray && s.noticeKind === 'call') { this.tray.removeBalloon(); s.noticeKind = ''; this.log('notice: call, taken away'); }
+  }
   // The window may have left the Desk meanwhile, for the page after a sign-in that ended: nobody hears us there, so the Desk is loaded
   // again, which leads to the sign-in.
   openNotice(kind) {
@@ -631,7 +643,8 @@ class App {
     powerMonitor.on('suspend', () => this.log('window: the PC goes to sleep'));
     powerMonitor.on('resume', () => { this.log('window: the PC woke'); this.faults.woke(); });
     for (const what of ['display-added', 'display-removed']) screen.on(what, () => this.log('window: the screens changed'));
-    powerMonitor.on('lock-screen', () => { this.log('window: locked'); if (this.locks) this.locks(true); });
+    powerMonitor.on('lock-screen', () => { this.log('window: locked'); if (this.locks) this.locks(true); this.pcLocked = true; this.lookAtCall(); });
+    powerMonitor.on('unlock-screen', () => { this.log('window: unlocked'); this.pcLocked = false; this.lookAtCall(); });
   }
 
   tellPage(slot) { if (slot.ready && lives(slot.view)) slot.view.webContents.send('wc', 'state', slot.state); }
@@ -666,6 +679,7 @@ class App {
         if (this.rights.view) this.tellDesk('rights', { type: 'open', case: this.rights.case });      // the Desk loaded again
         break;
       case 'notify': if (this.notices.tell(call.kind, call.count, this.away)) this.notice(call.kind); break;
+      case 'call': this.calls.set(call.call, up()); this.lookAtCall(); break;
       case 'unsaved': s.unsaved = call.names; if (s.asking) this.refresh(); break;
       case 'keepOffline':
         // Not from a page whose person has left or is on the way out: an answer of the server may come after the sign-out.
@@ -765,6 +779,8 @@ class App {
     s.turn++;
     this.offline.clear();
     this.notices.clear();
+    this.calls.set(null);
+    this.lookAtCall();
     s.unsaved = [];
     // The node ends an open question or view by itself then, with the reason "signed_out": nothing of ours may come before it.
     this.question.clear();
@@ -1650,6 +1666,7 @@ class App {
     const s = this.state, now = up();
     if (s.ending) return;
     if (this.away && !this.tray) this.trayShown(true);
+    this.lookAtCall();
     if (s.noteLeft && !this.away && !--s.noteLeft) this.refresh();      // it waits for a person who is away
     if (!this.configured) return;
     this.copies();

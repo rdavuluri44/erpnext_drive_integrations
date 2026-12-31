@@ -111,6 +111,15 @@ clip=null;assert.deepEqual(press(),[0,1],'no room open');'''
         self.assertIn("if (cameraSeen.has(box)) continue;", MODULE, 'pressed once: what the person chooses afterwards stays')
         self.assertIn("if (box.checked) box.click();", MODULE)
 
+    def test_a_call_is_told_to_the_desk_and_answered_for_it(self):
+        """Owner, 31 December 2026. In the real Element: integrations/chat/tabs-test/trial.py and call-test/two_people.py."""
+        for word in ("type: 'call', id, room: room.roomId, name:", "tell({ type: 'call-end', id })", "data.type === 'call-join' && typeof data.id === 'string'",
+                     "data.type === 'call-decline' && typeof data.id === 'string'"):
+            self.assertIn(word, MODULE)
+        join = MODULE[MODULE.index('function joinCall(id)'):MODULE.index('function declineCall(id)')]
+        self.assertIn('voiceOnly: true', join, 'the camera stays off until the person switches it on in the call')
+        self.assertIn('if (!call || !window.mxDispatcher) return;', join, 'an unknown id does nothing')
+
     def test_the_sign_in_page_is_plain_not_a_photo(self):
         # owner, 30 November 2026: "make this white background" (P129)
         self.assertIn('.mx_AuthPage{background:var(--cpd-color-bg-canvas-default)!important}', MODULE,
