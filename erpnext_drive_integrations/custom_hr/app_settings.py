@@ -498,6 +498,8 @@ SETTINGS = (
     # Owner, 31 December 2026 (the private copy of unsaved forms): form_copy/service.py.
     Setting('unsaved_form_days', 7, 'number', 'Days the copy of an unsaved form is kept',
             'for a person whose sign-in ended before they saved; only they can open it', 1, 30, phone=False),
+    Setting('unsaved_form_person_mb', 10, 'number', 'MB of copies of unsaved forms kept for one person',
+            'the oldest go first, never the newest', 1, 100, phone=False),
     Setting('windows_client_name', 'ERP Desktop', 'text', 'Name of the Windows client',
             'as `name` in its config.json; shown on the page for its updates', pattern=SHOWN_NAME, phone=False),
 )

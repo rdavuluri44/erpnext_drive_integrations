@@ -1081,6 +1081,7 @@ list.
 | `fault_serious_pcs` | 3 | 2 to 50 | Developer's choice, 28 December 2026: so many PCs with the same fault within an hour (a failed update: a day) are serious, and the administrators get a mail at once. Not in `settings`. |
 | `fault_serious_times` | 3 | 2 to 50 | The same, 28 December 2026: so many times one PC's screen may freeze in a day before it is serious. Not in `settings`. |
 | `unsaved_form_days` | 7 | 1 to 30 | Owner, 31 December 2026 (7 days; the setting and its limits come from the brief for this work): how long the private copy of an unsaved form is kept (`form_copy/service.py`). The administrators. Not in `settings`. |
+| `unsaved_form_person_mb` | 10 | 1 to 100 | Developer's choice, 31 December 2026: so many MB of copies of unsaved forms are kept for one person, so nobody's typing fills the database; the oldest go first, never the newest. The administrators. Not in `settings`. |
 | `windows_client_name` | ERP Desktop | up to 60 characters, no `<` or `>` | P198 (owner, 26 December 2026: the name on the page comes from a setting): the shown name of the Windows client on `/admin-updates`; give it the same value as `name` in its `config.json`. The administrators. Not in `settings`. |
 
 **The person's mailboxes** (M3, `mail_reach.py`): mailboxes are shared in the present setup (owner, 26 November 2026),

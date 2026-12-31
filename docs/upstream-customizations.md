@@ -1370,8 +1370,8 @@ Made against: v16.60.0 (`886ab6a`). See also FRAPPE-5, -7, -8, -18.
 - **What and why:** when the sign-in ends before a form was saved, the person gets it back (guide `docs/guides/desk-portal.md`, "A form that was not saved comes back"). Our script
   reads the forms Frappe's page holds and puts a lost one back as an unsaved form. No file of Frappe is changed.
 - **Relies on:** `frappe.views.formview[..].frm`, `frm.opendocs`, `cur_frm`, `locals`, `__islocal`, `__unsaved`, `frappe.model.docinfo`, `add_to_locals`, `with_doc`, `clear_doc`,
-  `with_doctype`, `frappe.perm.get_perm`, `frappe.request.ajax_count`, `frm.refresh_fields`, `frm.dirty`; the address of `savedocs` and its `localname`; that a new form keeps its files by its
-  temporary name; on the server `tabSessions` with `hash_sid`, `get_expired_threshold`, `impersonated_by` in the session and `frappe.db.after_commit`.
+  `with_doctype`, `frappe.perm.get_perm`, `frappe.request.ajax_count`, `frm.refresh_fields`, `frm.dirty`, `frm.beforeUnloadListener`, `remove_from_locals`, `frappe.get_route`; the address of `savedocs` and its `localname`; that a new form keeps its files by its
+  temporary name; on the server `tabSessions` with `hash_sid`, `get_expired_threshold`, `impersonated_by` in the session, `frappe.db.after_commit`, `QueryTimeoutError`, `QueryDeadlockError` and `log_error` with `defer_insert`.
 - **How:** `public/form-copy.js`, `form_copy/`, `www/place_holder.html` (block "P198-FORMS").
 - **Upgrade:** **re-check:** the check "Unsaved forms" on GitHub (`tools/form_copy_trial/`) must pass with the new version. **Silent** without it: the page sends nothing, or a form
   opens with other prices.

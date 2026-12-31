@@ -15,7 +15,7 @@ and what stays possible are in the [guide](../../docs/guides/desk-portal.md), "A
 
 ## Requirements
 
-Frappe Framework 16 on MariaDB, `custom-hr` (the setting), `portal-sso` (`session.js` says when the page leaves although nobody clicked).
+Frappe Framework 16 on MariaDB, `custom-hr` (the settings), `portal-sso` (the sign-in).
 
 ## Reuse
 
@@ -26,6 +26,7 @@ Without our Desk the page asks by itself at its top. `www/place_holder.html`, bl
 | Setting (Phone App Settings) | Default | Range |
 |---|---|---|
 | `unsaved_form_days` | 7 | 1 to 30 |
+| `unsaved_form_person_mb` | 10 | 1 to 100 |
 
 Feature switch `form_copy` in `cloud_features`, on by default; the deletion runs also while it is off. The hook `form_copy_left_out` names more types without a copy. The size, the
 number of rows and of copies, and the 30 seconds are fixed: they are guards, not choices.

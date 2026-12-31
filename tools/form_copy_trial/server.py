@@ -2,6 +2,8 @@
 import json
 import os
 import sys
+import threading
+import time
 
 sys.path[:0] = ['/src/tools/new_site', '/src/tools/form_copy_trial']
 import trial  # noqa: E402
@@ -91,6 +93,7 @@ def main():
                      '/api/method/frappe.desk.reportview.get?doctype=Unsaved Form&fields=["*"]&view=Report', f'/api/method/frappe.client.get?doctype=Unsaved Form&name={found["key"]}',
                      '/api/method/frappe.desk.search.search_link?doctype=Unsaved Form&txt='):
             answer = browser.get(path)
+            # The built-in account gets past Frappe's rights: with the key it sees who, when, how large, and the encrypted text.
             check(f'{who}: {path[:60]}', 'Cement' not in answer.text and 'Purchase Order' not in answer.text, answer.text[:300])
     for path in ('/api/resource/Unsaved Form', '/api/method/frappe.client.get_list?doctype=Unsaved Form&fields=["*"]'):
         answer = a.get(path)
@@ -129,6 +132,16 @@ out = 1''')
     roles(A, ['Purchase User', 'Purchase Manager', 'Stock User', 'Item Manager'])
     check('with it again: asked', a.lost() is not None)
 
+    row = found['key']
+    site(f'frappe.db.sql("update `tabUnsaved Form` set user=%s, session=%s where name=%s", ({B!r}, "x", {row!r}))\nout = 1')
+    check('moved to another person: it opens for nobody', b.lost() is None and b.call('show', key=row, live=[]).get('code') == 'gone')
+    site(f'frappe.db.sql("update `tabUnsaved Form` set user=%s where name=%s", ({A!r}, {row!r}))\nout = 1')
+    check('back with its own person it does', (a.lost() or {}).get('key') == row)
+    a.keep(form='new-purchase-order-dddddddddd', trial_note='of another')
+    site(f'''other = frappe.db.sql("select content from `tabUnsaved Form` where name!=%s", ({row!r},))[0][0]
+frappe.db.sql("update `tabUnsaved Form` set content=%s where name=%s", (other, {row!r}))\nout = 1''')
+    check('nor with the content of another row', a.call('show', key=row, live=[]).get('code') == 'gone')
+
     print('Several')
     site('frappe.db.sql("update `tabUnsaved Form` set at=at-10")\nout = 1')
     for n in range(1, 24):
@@ -137,6 +150,34 @@ out = 1''')
     check('one still open is not asked about', a.lost([SECOND]) is None)
     a.call('drop', person=A, window=SECOND, forms=None)
     check('the whole window dropped', a.lost() is None)
+
+    limit = 'from erpnext_drive_integrations.custom_hr import app_settings\nfrappe.db.set_single_value("Phone App Settings", "unsaved_form_person_mb", %s)\nfrappe.clear_cache()\nout = app_settings.value("unsaved_form_person_mb")'
+    check('one MB for a person', site(limit % 1) == 1)
+    for n in range(3):
+        said = a.keep(form=f'new-purchase-order-eeeeeeeee{n}', trial_note=os.urandom(200_000).hex())
+        check('a large one is kept', said == {'kept': True}, said)
+    sizes = site(f'out = frappe.db.sql("select size, length(content) from `tabUnsaved Form` where user=%s", ({A!r},))')
+    check('together not above the limit, the newest stays', 0 < len(sizes) < 3 and sum(size for size, _ in sizes) <= 1_000_000 and all(size == there for size, there in sizes), sizes)
+    site(limit % 10)
+    a.call('drop', person=A, window=WINDOW, forms=None)
+
+    print('A save whose copy cannot be deleted at that moment')
+    a.keep(form='new-purchase-order-ffffffffff', trial_note='a word of the form')
+    threading.Thread(target=site, args=('frappe.db.sql("select name from `tabUnsaved Form` for update")\nimport time\ntime.sleep(75)\nout = 1',)).start()
+    time.sleep(12)
+    held = {'doctype': ORDER, 'name': 'new-purchase-order-ffffffffff', '__islocal': 1, '__unsaved': 1, 'supplier': 'Example Supplier', 'company': 'Example Works', 'schedule_date': '2030-01-01', 'trial_note': 'a word of the form',
+            'items': [{'doctype': 'Purchase Order Item', 'name': 'new-row-1', '__islocal': 1, 'item_code': 'Cement', 'qty': 3, 'rate': 7, 'schedule_date': '2030-01-01', 'uom': 'Nos', 'conversion_factor': 1}]}
+    said = a.keep(form='new-purchase-order-ffffffffff', trial_note='a word of the form too')
+    check('a copy says so and comes again', said.get('code') == 'busy', said)
+    answer = a.http.post(trial.WEB + '/api/method/frappe.desk.form.save.savedocs', data={'doc': json.dumps(held), 'action': 'Save'}, timeout=300,
+                         headers={'X-Frappe-CSRF-Token': a.token, 'X-Form-Copy': f'{WINDOW}|Purchase%20Order|new-purchase-order-ffffffffff'})
+    check('the save itself is stored', answer.status_code == 200 and site('out = frappe.db.count("Purchase Order")') == 1, answer.text[-600:])
+    logs = site('from frappe.deferred_insert import save_to_db\nsave_to_db()\nout = frappe.get_all("Error Log", fields=["*"], limit=0)')
+    ours = [each for each in logs if 'was not deleted' in str(each)]
+    check('the fault stands in the error log, once', len(ours) == 1 and 'QueryTimeoutError' in str(ours), (len(logs), [each.get('method') for each in logs]))
+    check('and nothing there has a value of the form', not [each for each in logs if 'a word of the form' in str(each) or 'Cement' in str(each)], [each.get('method') for each in logs])
+    a.call('drop', person=A, window=WINDOW, forms=None)
+    site('frappe.db.sql("delete from `tabPurchase Order`"); frappe.db.sql("delete from `tabPurchase Order Item`"); frappe.db.sql("delete from `tabError Log`"); frappe.db.sql("delete from `tabUnsaved Form`")\nout = 1')
 
     print('A save that arrived')
     a.keep(form='new-purchase-order-cccccccccc')

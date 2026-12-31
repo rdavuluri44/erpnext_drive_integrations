@@ -41,6 +41,16 @@ def fields(meta, read, write, masked=(), state=None):
             and int(df.permlevel or 0) in read and int(df.permlevel or 0) in write}
 
 
+def too_many(others, size, most):
+    """Names of the copies that go. `others`: (name, size) of the person's other copies, the newest first; `size`: of the one just written."""
+    gone = []
+    for number, (name, other) in enumerate(others, 2):
+        size += int(other or 0)
+        if number > MOST_COPIES or size > most:
+            gone.append(name)
+    return gone
+
+
 def _plain(value):
     return value is None or isinstance(value, (str, int, float, bool))
 
@@ -53,7 +63,10 @@ def clean(content, main, may):
     """The content with nothing but allowed fields. `may`: {type: fields()} of the form (`main`) and of its tables.
 
     content = {fields: {type: [names the page looked at]}, values: {field: value}, rows: {table: [{name, new, values}]}}. A name in `fields`
-    without a value was empty in the form. What is not in `fields` was left out and is never shown as empty."""
+    without a value was empty in the form. What is not in `fields` was left out and is never shown as empty.
+
+    Of a saved document the page says too what the person changed: `changed` (the names in the form; in a row its own) and `gone`
+    ({table: names of the rows taken out}). Only that goes over the document again."""
     if not isinstance(content, dict) or not all(isinstance(content.get(key), dict) for key in ('fields', 'values', 'rows')):
         raise Refused('bad_request')
     asked, out = content['fields'], {'fields': {}, 'values': {}, 'rows': {}}
@@ -62,6 +75,11 @@ def clean(content, main, may):
         if not isinstance(names, list):
             raise Refused('bad_request')
         out['fields'][kind] = sorted({name for name in names if isinstance(name, str) and name in allowed})
+
+    def changed(kind, given):
+        if not isinstance(given, list):
+            raise Refused('bad_request')
+        return sorted({name for name in given if isinstance(name, str) and name in out['fields'][kind]})
 
     def values(kind, given):
         if not isinstance(given, dict):
@@ -84,7 +102,13 @@ def clean(content, main, may):
             raise Refused('too_big')
         if not all(isinstance(row, dict) and _row_name(row.get('name')) for row in rows):
             raise Refused('bad_request')
-        out['rows'][table] = [{'name': row['name'], 'new': bool(row.get('new')), 'values': values(kind, row.get('values'))} for row in rows]
+        out['rows'][table] = [{'name': row['name'], 'new': bool(row.get('new')), 'values': values(kind, row.get('values')),
+                               **({'changed': changed(kind, row['changed'])} if row.get('changed') is not None else {})} for row in rows]
+    if content.get('changed') is not None:
+        gone = content.get('gone') or {}
+        if not isinstance(gone, dict) or not all(isinstance(names, list) and len(names) <= MOST_ROWS and all(map(_row_name, names)) for names in gone.values()):
+            raise Refused('bad_request')
+        out['changed'], out['gone'] = changed(main, content['changed']), {table: names for table, names in gone.items() if table in out['rows']}
     return out
 
 

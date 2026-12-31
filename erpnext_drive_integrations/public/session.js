@@ -207,12 +207,12 @@ function deskPaint(css){try{if(!deskSheet){deskSheet=new CSSStyleSheet({media:'s
   // everything waits for its answer. So this page asks nothing, and the pages inside it are taken out first, which asks nothing either.
   let leavingAlone = false;
   addEventListener('beforeunload', e => { if (leavingAlone) e.stopImmediatePropagation(); }, true);
-  const endFrames = window.__cloudEndFrames = () => { leavingAlone = window.__cloudLeftAlone = true; for (const f of document.querySelectorAll('iframe')) f.remove(); };
+  const endFrames = window.__cloudEndFrames = () => { leavingAlone = true; for (const f of document.querySelectorAll('iframe')) f.remove(); };
   // Before that the Desk lets Mail save a message somebody is writing (__cloudKeep, at most 1.5 seconds). Should this page still be here
   // after 30 seconds (no network, a sign-out page that never came), it is loaded again: it is empty, so nothing is left to lose.
   // A sign-out that was begun is asked for again instead: a page loaded in its place could sign the person in again (P133).
   const leaveAlone = window.__cloudLeaveAlone = async (to, wipe) => {
-    leavingAlone = window.__cloudLeftAlone = true;     // the copies of unsaved forms stay then (form-copy.js)
+    leavingAlone = true;
     document.documentElement.style.visibility = 'hidden';
     setInterval(() => { if (to === finish) location.replace(to); else location.reload(); }, 30000);
     try { await window.__cloudKeep?.(); } catch (_) { /* what could not be saved is lost */ }

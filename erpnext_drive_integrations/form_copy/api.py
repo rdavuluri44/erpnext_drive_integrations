@@ -4,8 +4,6 @@ What is sent leaves the request before anything else runs, so no log of a failin
 import functools
 import inspect
 import json
-import os
-import traceback
 
 import frappe
 from frappe.rate_limiter import rate_limit
@@ -39,8 +37,7 @@ def quietly(function):
         except Exception as error:  # noqa: BLE001
             frappe.db.rollback()
             frappe.clear_messages()
-            places = [f'{os.path.basename(step.filename)}:{step.lineno} {step.name}' for step in traceback.extract_tb(error.__traceback__)]
-            frappe.log_error(title=f'Unsaved forms: {function.__name__} failed', message='\n'.join([type(error).__name__, *places[-8:]]))
+            frappe.log_error(title=f'Unsaved forms: {function.__name__} failed', message=service.what_failed(error))
             frappe.db.commit()
             return {'code': 'not_available'}
     call.__signature__ = inspect.signature(function)

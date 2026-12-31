@@ -17,7 +17,7 @@ DESK, A, B = 'https://erp.example.com', 'buyer@example.com', 'other@example.com'
 SAVE = '**/api/method/frappe.desk.form.save.savedocs'
 QUESTION = 'Purchase Order not saved. Open it again?'
 SHOTS = Path(sys.argv[1]) if len(sys.argv) > 1 else Path('.')
-failed = []
+failed, gone = [], []      # gone: pages that had their orderly end
 
 
 def check(what, good, seen=''):
@@ -32,6 +32,8 @@ class Pass(http.server.BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
 
     def go(self):
+        if self.path == '/trial-left':
+            gone.append(1)
         body = self.rfile.read(int(self.headers.get('Content-Length') or 0))
         inner = http.client.HTTPConnection('127.0.0.1', 8000, timeout=120)
         try:
@@ -159,17 +161,19 @@ def kept(answer):
 
 
 class Person:
-    def __init__(self, browser, tax):
-        self.context, self.tax = browser.new_context(ignore_https_errors=True, viewport={'width': 1400, 'height': 900}), tax
-        self.page, self.wrong, self.sent = None, [], []
+    def __init__(self, play, tax):
+        self.play, self.tax, self.wrong, self.sent = play, tax, [], []
+        self.start()
+
+    def start(self):
+        self.browser = self.play.chromium.launch(channel='chrome', headless=True, args=['--host-resolver-rules=MAP erp.example.com 127.0.0.1:8443'])
+        self.context, self.page = self.browser.new_context(ignore_https_errors=True, viewport={'width': 1400, 'height': 900}), None
 
     def sign_in(self, user):
         if self.page:
             self.page.close()
         self.page = page = self.context.new_page()
-        self.sent = []
-        page.on('response', lambda answer: self.sent.append(answer) if kept(answer) else None)
-        page.on('pageerror', lambda e: self.wrong.append(str(e)[:300]))
+        self.listen()
         page.goto(DESK + '/signed-out')
         status = page.evaluate(SIGN_IN, [user, WORD])
         if status != 200:
@@ -180,6 +184,23 @@ class Person:
         except Error:
             self.shot('no-desk')
             raise SystemExit(f'STOPPED: no Desk at {page.url}') from None
+
+    def listen(self):
+        self.sent = []
+        self.page.on('response', lambda answer: self.sent.append(answer) if kept(answer) else None)
+        self.page.on('pageerror', lambda e: self.wrong.append(str(e)[:300]))
+
+    def shell(self):
+        """The business system in the Desk, whatever it shows."""
+        for _ in range(600):
+            for frame in self.page.frames:
+                try:
+                    if '/desk' in frame.url and frame.evaluate("() => !!window.__formCopy && frappe.get_route()?.[0] === 'List' && !frappe.request.ajax_count"):
+                        return frame
+                except Error:
+                    pass
+            self.page.wait_for_timeout(100)
+        raise SystemExit('STOPPED: the business system did not come')
 
     def shot(self, name):
         self.page.screenshot(path=SHOTS / f'{name}.png')
@@ -269,6 +290,17 @@ class Person:
 def same(one, two):
     differ = [(k, one[k], two[k]) for k in ('values', 'items', 'taxes', 'name') if one[k] != two[k]]
     return not differ, differ
+
+
+def note(me):
+    """What the Desk says about an Open that did not work, read and put away."""
+    try:
+        me.page.locator('#ph-notice', has_text='open').filter(has_not_text='not saved').wait_for(timeout=60000)
+        text = me.page.locator('#ph-notice-text').inner_text()
+        me.press('OK')
+        return text
+    except Error:
+        return None
 
 
 def until(me, good, seconds=60):
@@ -367,6 +399,9 @@ def saved_orders(me, name):
         return was
 
     was = change_and_lose('changed once')
+    # Something the person did not touch changes meanwhile, without a new time of change.
+    site(f'frappe.db.set_value("Purchase Order", {name!r}, "terms", "terms of the office", update_modified=False)\n'
+         f'frappe.db.sql("update `tabPurchase Order Item` set description=\'words of the office\' where parent=%s", ({name!r},))\nout = 1')
     frame = me.again(name)
     check('the changes are back', *same(was, frame.evaluate(SEEN)))
     frame.evaluate('() => { cur_frm.save(); }')
@@ -375,8 +410,15 @@ def saved_orders(me, name):
                f'from `tabPurchase Order` p where name=%s", ({name!r},), as_dict=True)[0]')
     check('saved, and what the person may not see is as it was', row == {'trial_note': 'changed once', 'trial_hidden': 'of the office', 'in_rows': 'of the row,of the row'}, row)
 
+    row = site(f'out = frappe.db.sql("select p.terms, i.idx, i.qty, i.description from `tabPurchase Order` p, `tabPurchase Order Item` i where i.parent=p.name and p.name=%s order by i.idx", ({name!r},))')
+    check('what somebody else changed there stays, in the row the person changed too', [each[0] for each in row] == ['terms of the office'] * 2 and [each[3] for each in row] == ['words of the office'] * 2
+          and [each[2] for each in row] == [3, 6], row)
+
     print('A saved order somebody else changed meanwhile', flush=True)
     change_and_lose('changed twice')
+    me.again(name)      # opened, and left by itself: still there the next time, and still only what the person changed
+    me.ended()
+    me.sign_in(A)
     site(f'doc = frappe.get_doc("Purchase Order", {name!r})\ndoc.trial_note = "by the office"\ndoc.save(ignore_permissions=True)\nout = 1')
     frame = me.again(name)
     frame.evaluate('() => { cur_frm.save().catch(() => {}); }')
@@ -445,11 +487,97 @@ def given_up(me):
     ends(A)
     me.sign_in(A)
     check('and nobody is asked', me.asked() is None)
-    me.type_order(me.new_order())
+
+
+def the_page_goes(me):
+    print('The page goes and nobody gave anything up', flush=True)
+    left = '''() => addEventListener('pagehide', () => navigator.sendBeacon('/trial-left', 'x'))'''
+    was = me.type_order(me.new_order())
+    me.page.evaluate(left)
+    before = len(gone)
+    me.page.close()
+    me.page = me.context.new_page()     # the sign-in is still good
+    check('the page had its orderly end', until(me, lambda: len(gone) > before, 10), len(gone))
+    check('the copy is kept', copies() == 1, copies())
+    me.page.goto(DESK + '/')
+    me.listen()
+    frame = me.again(was['name'])
+    check('and opens under the same sign-in', *same(was, frame.evaluate(SEEN)))
+    me.page.evaluate(left)
+    before = len(gone)
+    me.copy_goes(frame)
+    me.browser.new_browser_cdp_session().send('Browser.close')      # as when the computer or the client ends the browser
+    for _ in range(100):
+        if not me.browser.is_connected():
+            break
+        threading.Event().wait(0.1)
+    print('    the browser ended; its page said goodbye:', len(gone) > before, flush=True)
+    me.start()
+    check('a browser that is ended in order keeps it too', copies() == 1, copies())
+    me.sign_in(A)
+    frame = me.again(was['name'])
+    check('and the form is there again', *same(was, frame.evaluate(SEEN)))
     me.page.on('dialog', lambda d: d.accept())
     me.page.reload()
     me.page.wait_for_selector('#ph-top')
-    check('a reload the browser asked about: gone too', me.asked() is None and copies() == 0, copies())
+    check('a reload the browser asked about: kept, and asked about once more', me.asked(20) == QUESTION and copies() == 1, copies())
+    me.press('Delete')
+    check('until the person deletes it', until(me, lambda: copies() == 0, 10), copies())
+
+
+def it_does_not_open(me):
+    print('An Open that is slow, one that cannot be right, and one that is too late', flush=True)
+    was = me.type_order(me.new_order())
+    me.ended()
+    me.sign_in(A)
+    me.erp('/desk/purchase-order')
+    frame = me.shell()
+    # A price still on its way after more than 20 seconds, and then another one.
+    frame.evaluate('''name => { const t = setInterval(() => { const d = window.cur_frm?.docname === name && cur_frm.doc; if (!d) return; clearInterval(t); frappe.request.ajax_count++;
+        setTimeout(() => { d.items[0].rate = 1; d.grand_total = 2; frappe.request.ajax_count--; }, 23000); }, 20); }''', was['name'])
+    frame = me.again(was['name'])
+    check('a price that comes after 23 seconds changes nothing', *same(was, frame.evaluate(SEEN)))
+    me.ended()
+    me.sign_in(A)
+    me.erp('/desk/purchase-order')
+    frame = me.shell()
+    frame.evaluate('''name => { setInterval(() => { const d = window.locals?.['Purchase Order']?.[name]; if (d?.items?.[0]) d.items[0].rate = Math.random() * 100; }, 40); }''', was['name'])
+    check('asked', me.asked(20) == QUESTION)
+    me.press('Open')
+    text = note(me)
+    check('a form that is not as it was left is not shown', text == 'It did not open. Try again later.', text)
+    seen = frame.evaluate('''name => ({ route: frappe.get_route(), there: !!window.locals?.['Purchase Order']?.[name], frozen: !!document.querySelector('#freeze') })''', was['name'])
+    check('it is off the screen and out of the page', seen['route'][0] != 'Form' and not seen['there'] and not seen['frozen'], seen)
+    check('its copy is kept', copies() == 1 and me.asked(5) is None, copies())
+    me.shot('did-not-open')
+    me.ended()
+    me.sign_in(A)
+    check('asked again at the next sign-in', me.asked(20) == QUESTION)
+    site('frappe.db.sql("delete from `tabUnsaved Form`")\nout = 1')
+    me.press('Open')
+    text = note(me)
+    check('and when it is gone it says so', text == "It can't be opened any more.", text)
+
+
+def one_refused(me):
+    print('One copy the server does not take', flush=True)
+    refused = []
+
+    def refuse(route):
+        refused.append(1)
+        me.page.unroute('**/*form_copy.api.keep')
+        route.fulfill(status=413, body='too large')
+    frame = me.new_order()
+    me.page.route('**/*form_copy.api.keep', refuse)
+    me.touch(frame)
+    frame.evaluate(FILL, me.tax)
+    me.page.keyboard.press('Shift')
+    check('refused once', until(me, lambda: refused, 60))
+    frame.evaluate("() => cur_frm.set_value('trial_note', 'typed after it')")
+    check('the next one goes as before', me.copy_goes(frame).json()['message'] == {'kept': True})
+    me.ended()
+    site('frappe.db.sql("delete from `tabUnsaved Form`")\nout = 1')
+    me.sign_in(A)
 
 
 def two_and_large(me):
@@ -479,11 +607,10 @@ def main():
     serve()
     tax = site('out = frappe.get_all("Purchase Taxes and Charges Template", {"title": "Works tax"}, pluck="name")[0]')
     with sync_playwright() as play:
-        browser = play.chromium.launch(channel='chrome', headless=True, args=['--host-resolver-rules=MAP erp.example.com 127.0.0.1:8443'])
-        me = Person(browser, tax)
+        me = Person(play, tax)
         try:
             saved_orders(me, lose_and_come_back(me))
-            for part in (price_rule_at_a_save, answer_lost, file_in_a_field, given_up, two_and_large):
+            for part in (price_rule_at_a_save, answer_lost, file_in_a_field, given_up, the_page_goes, it_does_not_open, one_refused, two_and_large):
                 part(me)
         except (Error, SystemExit) as error:
             me.shot('stopped')
@@ -492,7 +619,7 @@ def main():
             ours = [e for e in me.wrong if re.search('form-copy|__formCopy', e)]
             check('no error of ours in the pages', not ours, ours)
             print('    other errors in the pages:', sorted(set(me.wrong))[:8], flush=True)
-            browser.close()
+            me.browser.close()
     print('BROWSER_FAILED: ' + '; '.join(failed) if failed else 'BROWSER_OK')
     sys.exit(bool(failed))
 

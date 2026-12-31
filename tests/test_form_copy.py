@@ -86,6 +86,23 @@ class WhatACopyHolds(unittest.TestCase):
             rules.clean(content(rows={'items': rows}), 'Order', may())
         self.assertEqual(error.exception.code, 'too_big')
 
+    def test_of_a_saved_document_the_changes_are_named(self):
+        given = content(changed=['total', 'items', 'cost', 'owner'], gone={'items': ['old-2'], 'others': ['x']})
+        given['rows']['items'][0]['changed'] = ['rate', 'margin', 'docstatus']
+        kept = rules.clean(given, 'Order', may())
+        self.assertEqual((kept['changed'], kept['gone']), (['items', 'total'], {'items': ['old-2']}), 'nothing the person may not write')
+        self.assertEqual(kept['rows']['items'][0]['changed'], ['rate'])
+        self.assertEqual(rules.clean(rules.unpack(rules.pack(kept)), 'Order', may()), kept)
+        self.assertNotIn('changed', rules.clean(content(), 'Order', may()), 'a new form is taken whole')
+        for wrong in ({'changed': 'total'}, {'changed': [], 'gone': []}, {'changed': [], 'gone': {'items': [1]}}):
+            with self.subTest(wrong), self.assertRaises(rules.Refused):
+                rules.clean(content(**wrong), 'Order', may())
+
+    def test_the_oldest_go_when_there_are_too_many_or_too_much(self):
+        self.assertEqual(rules.too_many([(n, 1) for n in range(25)], 1, 1000), list(range(19, 25)))
+        self.assertEqual(rules.too_many([('a', 40), ('b', 30), ('c', 1)], 50, 100), ['b', 'c'], 'and what is older than the first that goes')
+        self.assertEqual(rules.too_many([('a', None)], 500, 100), ['a'], 'the newest itself stays')
+
     def test_types_without_a_copy(self):
         self.assertFalse(rules.left_out(meta('Order', field('a')), [ITEM]))
         self.assertTrue(rules.left_out(ORDER, [ITEM]), 'a password field')
@@ -104,7 +121,10 @@ class TheCalls(unittest.TestCase):
         fake.db = mock.Mock()
         fake.clear_messages = lambda: None
         fake.RateLimitExceededError = type('RateLimitExceededError', (Exception,), {})
-        fake.log_error = lambda title=None, message=None, **_: self.logged.append((title, message))
+        fake.log_error = lambda title=None, message=None, **_: self.logged.append((title, message, dict(self.local.form_dict)))
+        fake._dict = dict
+        fake.session = types.SimpleNamespace(user='a@example.com')
+        fake.QueryDeadlockError, fake.QueryTimeoutError = (type(name, (Exception,), {}) for name in ('QueryDeadlockError', 'QueryTimeoutError'))
         limiter = types.ModuleType('frappe.rate_limiter')
         limiter.rate_limit = lambda **_: lambda function: function
         patch = mock.patch.dict(sys.modules, {'frappe': fake, 'frappe.rate_limiter': limiter})
@@ -130,6 +150,37 @@ class TheCalls(unittest.TestCase):
         self.assertEqual(len(self.logged), 1)
         self.assertNotIn('word', str(self.logged))
         self.assertIn('ValueError', self.logged[0][1])
+
+    def test_a_fault_after_the_save_is_written_without_a_value_and_ends_there(self):
+        service, form = self.api.service, self.local.form_dict
+        for error, tries in ((self.frappe.QueryTimeoutError, 1), (self.frappe.QueryDeadlockError, 2), (ValueError, 1)):
+            self.logged.clear()
+            self.frappe.db.reset_mock()
+            with mock.patch.object(service, '_end_of_copy', side_effect=error('a word of the form')) as end:
+                service._saved('a@example.com', None, 'Order', 'new-1', True, '1')
+            self.assertEqual((end.call_count, self.frappe.db.rollback.call_count, len(self.logged)), (tries, tries, 1), error)
+            self.assertNotIn('word', str(self.logged))
+            self.assertIn(error.__name__, self.logged[0][1])
+            self.assertIs(self.local.form_dict, form, 'the request has its values again')
+            self.assertEqual(form['content'], 'a word of the form')
+
+    def test_neither_a_log_nor_a_database_that_fails_reaches_the_save(self):
+        service = self.api.service
+        self.frappe.db.rollback.side_effect = OSError
+        self.frappe.log_error = mock.Mock(side_effect=OSError)
+        with mock.patch.object(service, '_end_of_copy', side_effect=ValueError):
+            service._saved('a@example.com', None, 'Order', 'new-1', True, '1')
+        self.local.request = object()
+        self.frappe.get_request_header = mock.Mock(side_effect=ValueError)
+        service.saved(Row(doctype='Order', name='1'))
+        self.assertEqual(self.local.form_dict['content'], 'a word of the form')
+
+    def test_what_is_looked_for_before_the_save_ends_is_quiet_too(self):
+        self.local.request = object()
+        self.frappe.get_request_header = mock.Mock(side_effect=ValueError('a word of the form'))
+        self.api.service.saved(Row(doctype='Order', name='1'))
+        self.assertEqual(len(self.logged), 1)
+        self.assertNotIn('word', str(self.logged))
 
     def test_a_refusal_is_a_code_and_the_switch_closes_every_call(self):
         with mock.patch.object(self.api.service, 'newest', side_effect=rules.Refused('gone')):
@@ -167,7 +218,10 @@ class Wiring(unittest.TestCase):
         codes = set(re.findall(r"Refused\('(\w+)'\)", code)) | set(re.findall(r"'code': '(\w+)'", code))
         self.assertEqual(codes, set(re.findall(r'^\| `(\w+)` \| (?!\d)', guide, re.M)))
         self.assertIn('| `unsaved_form_days` | 7 | 1 to 30 days |', guide)
-        self.assertIn("Setting('unsaved_form_days', 7,", self.read('erpnext_drive_integrations/custom_hr/app_settings.py'))
+        self.assertIn('| `unsaved_form_person_mb` | 10 | 1 to 100 MB |', guide)
+        settings = self.read('erpnext_drive_integrations/custom_hr/app_settings.py')
+        self.assertIn("Setting('unsaved_form_days', 7,", settings)
+        self.assertIn("Setting('unsaved_form_person_mb', 10,", settings)
         self.assertIn('2,000,000', guide)
         self.assertEqual((rules.MOST_SIZE, rules.MOST_ROWS, rules.MOST_COPIES), (2_000_000, 5000, 20))
 
@@ -179,6 +233,14 @@ class Wiring(unittest.TestCase):
         for word in ('localStorage', 'sessionStorage', 'indexedDB', 'document.cookie', 'console.'):
             self.assertNotIn(word, page, 'nothing of a copy stays in the browser')
 
+    def test_a_page_that_goes_deletes_nothing(self):
+        page = self.read('erpnext_drive_integrations/public/form-copy.js')
+        for word in ('pagehide', 'beforeunload\', e', "'unload'", 'visibilitychange', 'keepalive', 'sendBeacon'):
+            self.assertNotIn(word, page, 'giving up is the person\'s own press')
+
+    def test_a_refreshed_test_site_keeps_none(self):
+        self.assertIn("'Unsaved Form']:", self.read('erpnext_drive_integrations/operations/quarantine.py'))
+
     def test_the_logs_of_a_call_that_never_began_have_no_value_either(self):
         self.assertIn(r"re.compile(r'\.file_links\.|\.form_copy\.|", self.read('erpnext_drive_integrations/file_links/quiet.py'))
 
@@ -186,8 +248,8 @@ class Wiring(unittest.TestCase):
         for path in ('erpnext_drive_integrations/www/place_holder.html', 'erpnext_drive_integrations/public/form-copy.js'):
             text = self.read(path)
             self.assertIn("' not saved. Open it again?'", text)
-            self.assertRegex(text, r"'Open'")
-            self.assertRegex(text, r"'Delete'")
+            for word in ("It did not open. Try again later.", "be opened any more.", 'Open', 'Delete'):
+                self.assertIn(word, text)
 
 
 if __name__ == '__main__':

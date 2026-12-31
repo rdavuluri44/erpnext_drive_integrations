@@ -163,6 +163,7 @@
   "fault_serious_pcs",
   "fault_serious_times",
   "unsaved_form_days",
+  "unsaved_form_person_mb",
   "windows_client_name"
  ],
  "fields": [
@@ -1342,6 +1343,13 @@
    "fieldtype": "Int",
    "default": "7",
    "description": "Default 7; allowed 1 to 30. For a person whose sign-in ended before they saved; only they can open it."
+  },
+  {
+   "fieldname": "unsaved_form_person_mb",
+   "label": "MB of copies of unsaved forms kept for one person",
+   "fieldtype": "Int",
+   "default": "10",
+   "description": "Default 10; allowed 1 to 100. The oldest go first, never the newest."
   },
   {
    "fieldname": "windows_client_name",

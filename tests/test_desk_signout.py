@@ -115,7 +115,7 @@ class ApplicationSide(unittest.TestCase):
         # Browsers keep these scripts by their address: a changed script under the old mark reaches nobody who was here before.
         # Failed? Give the script a new mark (all places), then write its new mark and fingerprint here.
         for path, mark, fingerprint, places in (
-            ("erpnext_drive_integrations/public/session.js", "20261231-forms", "6cc005772b0f3108",
+            ("erpnext_drive_integrations/public/session.js", "20261229-reload", "41e8d6acbea609e4",
              {"erpnext_drive_integrations/portal/hooks.py": 2, "erpnext_drive_integrations/portal/sso.py": 1}),
             ("integrations/dms/cloud_session/session.js", "20261229-account", "82a1b3a1a74f18f9",
              {"integrations/dms/cloud_session/middleware.py": 1}),

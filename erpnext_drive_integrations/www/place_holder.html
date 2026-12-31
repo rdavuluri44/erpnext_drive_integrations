@@ -1911,8 +1911,10 @@ async function archiveNotes(kind,rows,still){if(!rows.size)return;const ids=[...
 async function lostForm(){if(ownWindow||!erpId()||leaving)return;let live=null;try{live=(await navigator.locks.query()).held.map(l=>l.name).filter(n=>n.startsWith('form-copy-')).map(n=>n.slice(10));}catch(_){}
  const a=await deskErp('form_copy.api.newest',{live}),f=a&&a.lost;if(!f||typeof f.key!=='string'||typeof f.type!=='string')return;
  notices.put({key:'form-copy',stay:'act',text:f.type.slice(0,140)+' not saved. Open it again?',actions:[{label:'Open',main:true,run:()=>void openForm(f.key)},{label:'Delete',run:()=>void deskErp('form_copy.api.drop',{keys:[f.key]}).then(r=>{if(r)void lostForm();})}]});}
-async function openForm(key){const id=erpId();if(deskTabs)deskTabs.openIn(id,'');show(id);for(let i=0;i<300;i++){const f=frames.get(id);let page=null;try{const w=f.contentWindow;page=w.frappe.app&&w.frappe.router.current_route&&w.__formCopy;}catch(_){}
-  if(page){if(await page.open(key))void lostForm();return;}await new Promise(r=>setTimeout(r,200));}}
+async function openForm(key){let said='failed';const id=erpId();if(deskTabs)deskTabs.openIn(id,'');show(id);for(let i=0;i<300;i++){const f=frames.get(id);let page=null;try{const w=f.contentWindow;page=w.frappe.app&&w.frappe.router.current_route&&w.__formCopy;}catch(_){}
+  if(page){try{said=await page.open(key);}catch(_){}break;}await new Promise(r=>setTimeout(r,200));}
+ if(said!=='open')notices.put({key:'form-copy-told',stay:'seen',bad:true,text:said==='gone'?'It can\'t be opened any more.':'It did not open. Try again later.',actions:[{label:'OK',run(){}}]});
+ /* a form that did not open is asked about at the next start, not again and again */if(said!=='failed')void lostForm();}
 if(!ownWindow)setTimeout(()=>void lostForm(),3000);
 /* P198-FORMS-END */
 function archiveOpen(path){const f=document.createElement('iframe'),end=()=>{clearTimeout(t);f.remove();},t=setTimeout(end,600000);f.hidden=true;f.title='';f.addEventListener('load',()=>{end();openIn(erpId(),path);});f.src=path;document.body.append(f);}

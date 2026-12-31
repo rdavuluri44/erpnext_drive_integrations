@@ -13,7 +13,10 @@ discussion that led to a decision is not repeated here.
 - **Only the person opens it:** encrypted, no role has a right on it, and today's rights count again. It is no document: no number, no approval, no report.
 - **Alternatives:** a copy in the browser (computers are shared); Frappe's own drafts, which are documents with a number and visible to others; holding the Desk until the person
   saves (the session is over, the server takes nothing).
-- **Cost:** what was typed in the last half minute can be missing; whoever has the server itself can still read a copy.
+- **Into a saved document goes only what the person changed;** a form that cannot be shown as it was left does not stay on the screen. **A page that goes deletes nothing**
+  (a shutdown, an update, a closed browser): only the save, Delete, the person's own press on the Desk's question, and the clean-up do.
+- **Cost:** what was typed in the last half minute can be missing; whoever has the server itself can still read a copy; after a reload the browser asked about, the form is
+  offered once more.
 - **State:** built, not on the test site yet.
 - **Where:** guide `docs/guides/desk-portal.md` ("A form that was not saved comes back"); `erpnext_drive_integrations/form_copy/`, `public/form-copy.js`; register FRAPPE-FORMS; tests
   `tests/test_form_copy.py`, `tools/form_copy_trial/`. AI-assisted by Claude Code.

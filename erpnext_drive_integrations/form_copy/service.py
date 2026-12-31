@@ -2,13 +2,15 @@
 
 One row for a form in a window of a person's browser. Who it belongs to, when it was made and how large it is stand there as they are; the form's type,
 its name and its content are encrypted with the site's own key. No role has a right on the rows. Only the person's own sign-in in a browser reads
-them, through `api.py`; and what the person may no longer read or write is taken out again before it is shown.
+what is in them, through `api.py`; and what the person may no longer read or write is taken out again before it is shown.
 
 It is no document: nothing here saves, numbers, validates or submits one. Written with AI assistance (Claude).
 """
 import hashlib
 import hmac
+import os
 import time
+import traceback
 import urllib.parse
 
 import frappe
@@ -17,7 +19,7 @@ from erpnext_drive_integrations.form_copy import rules
 
 DOCTYPE = 'Unsaved Form'
 HEADER = 'X-Form-Copy'      # a save says which copy it makes needless: window, type, name
-DAYS = 'unsaved_form_days'
+DAYS, TOTAL = 'unsaved_form_days', 'unsaved_form_person_mb'
 
 
 def enabled():
@@ -28,9 +30,31 @@ def _now():
     return int(time.time())
 
 
-def _days():
+def _setting(name):
     from erpnext_drive_integrations.custom_hr import app_settings
-    return int(app_settings.value(DAYS))
+    return int(app_settings.value(name))
+
+
+def _days():
+    return _setting(DAYS)
+
+
+def what_failed(error):
+    """The kind of an error and its places in the code, for the error log: never its words, which can hold a value."""
+    places = [f'{os.path.basename(step.filename)}:{step.lineno} {step.name}' for step in traceback.extract_tb(error.__traceback__)]
+    return '\n'.join([type(error).__name__, *places[-8:]])
+
+
+def _log(title, error):
+    """Written later, by Frappe's own job, so it is no part of the person's save. The log takes the request along: it is put aside meanwhile."""
+    form = getattr(frappe.local, 'form_dict', None)
+    try:
+        frappe.local.form_dict = frappe._dict()
+        frappe.log_error(title=title, message=what_failed(error), defer_insert=True)
+    except Exception:  # noqa: BLE001 - never the save
+        pass
+    finally:
+        frappe.local.form_dict = form
 
 
 def _key(*words):
@@ -124,26 +148,25 @@ def keep(person, window, kind, name, new, base, content):
         raise rules.Refused('bad_request')
     if new and not name.startswith('new-') or not new and not isinstance(base, str):
         raise rules.Refused('bad_request')
-    content = _checked(kind, name, new, content)
-    text = rules.pack(content)
     row, form, now = _key(user, window, kind, name), _key(user, kind, name), _now()
+    # The person and the row stand inside too, so what is moved to another row or another person opens nowhere.
+    text = _hide({'row': row, **_checked(kind, name, new, content)})
     try:
         there = frappe.db.sql(f'SELECT `saved` FROM `tab{DOCTYPE}` WHERE `name`=%s FOR UPDATE NOWAIT', (row,))
-    except Exception as error:  # noqa: BLE001 - the save of this very form is running
-        if frappe.db.is_timedout(error) or frappe.db.is_deadlocked(error):
-            raise rules.Refused('busy') from None
-        raise
+    except (frappe.QueryTimeoutError, frappe.QueryDeadlockError):      # the save of this very form is running
+        raise rules.Refused('busy') from None
     if there and there[0][0] and (new or str(base) < there[0][0]):
         raise rules.Refused('saved')
-    from frappe.utils.password import encrypt
     values = {'name': row, 'owner': user, 'creation': frappe.utils.now(), 'user': user, 'window': window, 'session': _session(), 'form': form, 'at': now, 'saved': None,
-              'size': len(text), 'head': _hide({'kind': kind, 'name': name, 'new': new, 'base': None if new else base}), 'content': encrypt(text)}
+              'size': len(text), 'head': _hide({'user': user, 'kind': kind, 'name': name, 'new': new, 'base': None if new else base}), 'content': text}
     columns = ', '.join(f'`{column}`' for column in values)
     again = ', '.join(f'`{column}`=VALUES(`{column}`)' for column in values if column not in ('name', 'creation'))
     frappe.db.sql(f"INSERT INTO `tab{DOCTYPE}` ({columns}) VALUES ({', '.join(['%s'] * len(values))}) ON DUPLICATE KEY UPDATE {again}", tuple(values.values()))
-    old = frappe.db.sql(f'SELECT `name` FROM `tab{DOCTYPE}` WHERE `user`=%s AND `saved` IS NULL ORDER BY `at` DESC, `name` LIMIT 1000 OFFSET {rules.MOST_COPIES}', (user,))
+    # Not more than so many, and not more than so much together: the oldest go, never the one just written.
+    others = frappe.db.sql(f'SELECT `name`, `size` FROM `tab{DOCTYPE}` WHERE `user`=%s AND `saved` IS NULL AND `name`!=%s ORDER BY `at` DESC, `name`', (user, row))
+    old = rules.too_many(others, len(text), _setting(TOTAL) * 1_000_000)
     if old:
-        frappe.db.delete(DOCTYPE, {'name': ('in', [each[0] for each in old])})
+        frappe.db.delete(DOCTYPE, {'name': ('in', old)})
     return row
 
 
@@ -175,12 +198,12 @@ def _windows(live):
     return {each for each in live if isinstance(each, str)}
 
 
-def _opened(row):
-    """(head, content) of a copy after today's rights, or None."""
+def _opened(row, user):
+    """(head, content) of this person's copy after today's rights, or None."""
     head = _show(row.head)
     kept = frappe.db.get_value(DOCTYPE, row.name, 'content')
     content = _show(kept) if head and kept else None
-    if content is None:
+    if content is None or head.get('user') != user or content.get('row') != row.name:
         return None
     try:
         return head, _checked(head['kind'], head['name'], head['new'], content)
@@ -191,8 +214,9 @@ def _opened(row):
 
 def newest(live):
     """{key, type} of the newest lost form the person may still open, or None."""
-    for row in _lost(me(), _windows(live)):
-        opened = _opened(row)
+    user = me()
+    for row in _lost(user, _windows(live)):
+        opened = _opened(row, user)
         if opened:
             return {'key': row.name, 'type': frappe._(opened[0]['kind'])}
     return None
@@ -200,12 +224,13 @@ def newest(live):
 
 def show(key, live):
     """The form as it was left, for the person's own page. The copy stays until that page has one of its own."""
-    row = next((row for row in _lost(me(), _windows(live)) if row.name == key), None)
-    opened = _opened(row) if row else None
+    user = me()
+    row = next((row for row in _lost(user, _windows(live)) if row.name == key), None)
+    opened = _opened(row, user) if row else None
     if not opened:
         raise rules.Refused('gone')
     head, content = opened
-    return {**head, 'content': content}
+    return {**{name: head[name] for name in ('kind', 'name', 'new', 'base')}, 'content': content}
 
 
 def drop(person, keys, window, forms):
@@ -229,8 +254,9 @@ def saved(doc, method=None):
     """Every document's on_update: when a page's own save of this form is stored, its copy is not lost work any more, also when the answer never
     reached the page. It runs after the save is stored and can neither stop nor change it."""
     try:
-        header = frappe.get_request_header(HEADER) if getattr(frappe.local, 'request', None) else None
-        before = doc.get('localname')
+        if not getattr(frappe.local, 'request', None):      # only a page's save has a copy
+            return
+        header, before = frappe.get_request_header(HEADER), doc.get('localname')
         if not header and not before or frappe.session.user == 'Guest':
             return
         user, kind, name, stamp = frappe.session.user, doc.doctype, before or doc.name, str(doc.get('modified') or '')
@@ -238,11 +264,28 @@ def saved(doc, method=None):
         meant = [urllib.parse.unquote(each) for each in rest.split('|')] == [kind, str(name)] and bool(rules.WINDOW.fullmatch(window))
         if meant or before:
             frappe.db.after_commit.add(lambda: _saved(user, window if meant else None, kind, str(name), bool(before), stamp))
-    except Exception:  # noqa: BLE001 - never the save
-        frappe.log_error(title='The copy of a saved form was not looked for')
+    except Exception as error:  # noqa: BLE001 - never the save
+        _log('Unsaved forms: the copy of a saved form was not looked for', error)
 
 
 def _saved(user, window, kind, name, new, stamp):
+    """After the save is stored. Whatever fails here ends here: the save stands, and nobody else writes about it."""
+    for last in (False, True):
+        try:
+            frappe.db.commit()      # what other parts still had to do after this save goes first, so a rollback below takes nothing of theirs
+            _end_of_copy(user, window, kind, name, new, stamp)
+            frappe.db.commit()
+            return
+        except Exception as error:  # noqa: BLE001
+            try:
+                frappe.db.rollback()
+            except Exception:  # noqa: BLE001 - the database is gone
+                last = True
+            if last or not isinstance(error, frappe.QueryDeadlockError):
+                return _log('Unsaved forms: the copy of a saved form was not deleted', error)
+
+
+def _end_of_copy(user, window, kind, name, new, stamp):
     if new:     # the name of a new form is made up in the page and never twice
         frappe.db.delete(DOCTYPE, {'user': user, 'form': _key(user, kind, name)})
     if window:
@@ -250,7 +293,6 @@ def _saved(user, window, kind, name, new, stamp):
         frappe.db.sql(f"INSERT INTO `tab{DOCTYPE}` (`name`, `owner`, `creation`, `user`, `window`, `form`, `at`, `saved`) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
                       "ON DUPLICATE KEY UPDATE `saved`=VALUES(`saved`), `at`=VALUES(`at`), `head`=NULL, `content`=NULL, `size`=0",
                       (_key(user, window, kind, name), user, frappe.utils.now(), user, window, _key(user, kind, name), _now(), stamp or '9'))
-    frappe.db.commit()
 
 
 # ---------- the end of a copy ----------
