@@ -82,8 +82,9 @@ bar {
 # 28 December 2026: "lets just keep End only"): its purple bar ("bar personal", 13 December 2026) is gone; the person
 # sees the personal browser's own tab row only, with our red "End" over its right end, drawn by its own program as a
 # layer surface while a personal session runs (tcpersonal-end says how). sway starts it, and again whenever it ends,
-# but not while the screen is locked: thinclient-lock ends it then (review of the join, 31 December 2026).
-exec sh -c 'while :; do [ -e /run/thinclient/locked ] || /usr/local/lib/thinclient/tcpersonal-end; sleep 2; done'
+# but not while the screen is locked: thinclient-lock ends it then (review of the join, 31 December 2026). The loop
+# ends with the sway that started it: sway's IPC socket is at a fixed place, so a new sway is told by a new socket.
+exec sh -c 's=$(stat -c %i "$SWAYSOCK"); while [ "$(stat -c %i "$SWAYSOCK" 2>/dev/null)" = "$s" ]; do [ -e /run/thinclient/locked ] || /usr/local/lib/thinclient/tcpersonal-end; sleep 2; done'
 
 # P281 (owner's agreed texts, 17 December 2026): on a host, "This PC" on the PC's own first-start and approval pages
 # (thinclient-desk show-label shows it only there). It floats over the page ("overlay"), takes no room and no input.

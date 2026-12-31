@@ -115,8 +115,9 @@ class Config(unittest.TestCase):
             block = lines[start:]
             blocks[block[1]] = block[:block.index('colors {')]
         self.assertEqual(sorted(blocks), ['id desk', 'id onedesk', 'id power'])
-        self.assertIn("exec sh -c 'while :; do [ -e /run/thinclient/locked ] || "
-                      "/usr/local/lib/thinclient/tcpersonal-end; sleep 2; done'", lines)
+        self.assertIn("exec sh -c 's=$(stat -c %i \"$SWAYSOCK\"); while [ \"$(stat -c %i \"$SWAYSOCK\" 2>/dev/null)\" = "
+                      "\"$s\" ]; do [ -e /run/thinclient/locked ] || /usr/local/lib/thinclient/tcpersonal-end; sleep 2; "
+                      "done'", lines)
         lock = (RFS / 'usr/local/lib/thinclient/tclock.py').read_text(encoding='utf-8')     # the file the loop reads
         self.assertIn("RUN = os.environ.get('THINCLIENT_RUN', '/run/thinclient')", lock)
         self.assertIn("STATE = os.path.join(RUN, 'locked')", lock)
