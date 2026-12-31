@@ -229,6 +229,9 @@ keep people signedin in more than one sessions, not counting mobile client".
 - The computer that was signed out shows the sign-in page with the one line **"You signed in on another computer, so
   you were signed out here."** until the next sign-in there. A PC browser goes there instead of the company website,
   only in this case; any other sign-out still ends on the website.
+- A page sends several calls at once, and each of them finds the sign-in ended. Where the database refuses one of them because
+  another was faster, the server does it again, three times at most (`sso.end_session_here`), so every one of them leads to the
+  sign-in page.
 - Another tab of the same browser, or signing in again on the same computer, ends nothing.
 - The ended computer's next sign-in needs the passkey again: one made before the end (the sign-in service still had
   that computer's login, one click away) is sent back to the sign-in service, which asks for the passkey once. This

@@ -86,8 +86,28 @@ def site(code):
     return json.loads(line[4:])
 
 
+PRICES = {}
+# What a page threw that is no error of its own kind: Playwright calls it only "Object".
+THROWN = """for (const kind of ['error', 'unhandledrejection']) addEventListener(kind, e => {
+  const what = kind === 'error' ? e.error : e.reason;
+  if (!what || what instanceof Error) return;
+  let said;
+  try { said = JSON.stringify(what, (_, v) => typeof v === 'function' ? undefined : v); } catch { said = Object.keys(what).join(); }
+  console.debug('trial-thrown ' + kind + ' ' + location.pathname + ' ' + String(said).slice(0, 500));
+});"""
+
+
 def ends(user):
-    site(f'from frappe.sessions import clear_sessions\nclear_sessions(user={user!r}, force=True)\nout = 1')
+    site(f"""from frappe.sessions import clear_sessions
+for left in range(9, -1, -1):
+    try:
+        clear_sessions(user={user!r}, force=True)
+        break
+    except frappe.QueryDeadlockError:       # a page used its session at this very moment
+        frappe.db.rollback()
+        if not left:
+            raise
+out = 1""")
 
 
 def orders():
@@ -179,6 +199,7 @@ class Person:
     def start(self):
         self.browser = self.play.chromium.launch(channel='chrome', headless=True, args=['--host-resolver-rules=MAP erp.example.com 127.0.0.1:8443'])
         self.context, self.page = self.browser.new_context(ignore_https_errors=True, viewport={'width': 1400, 'height': 900}), None
+        self.context.add_init_script(THROWN)
 
     def sign_in(self, user):
         if self.page:
@@ -200,6 +221,7 @@ class Person:
         self.sent = []
         self.page.on('response', lambda answer: self.sent.append(answer) if kept(answer) else None)
         self.page.on('pageerror', lambda e: self.wrong.append(str(e)[:300]))
+        self.page.on('console', lambda said: self.wrong.append(said.text) if said.text.startswith('trial-thrown ') else None)
 
     def shell(self):
         """The business system in the Desk, whatever it shows."""
@@ -339,7 +361,7 @@ def lose_and_come_back(me):
           items[0]['rate'] == 90 and items[1]['rate'] == 37 and values['total_taxes_and_charges'] and values['discount_amount'], before)
     me.shot('typed')
     # Prices change meanwhile: a form filled anew by its own scripts would show them.
-    site('frappe.db.sql("update `tabItem Price` set price_list_rate=price_list_rate*2")\nout = 1')
+    prices(2)
     price_rule(50)
     me.ended()
     check('nothing is stored as an order', orders() == 0, orders())
@@ -374,13 +396,21 @@ def lose_and_come_back(me):
     return stored[0]['name']
 
 
+def prices(times):
+    """Every price as the site was made with, times this."""
+    if not PRICES:
+        PRICES.update(site('out = dict(frappe.get_all("Item Price", fields=["name", "price_list_rate"], as_list=True))'))
+    site(f'for name, rate in {PRICES!r}.items():\n    frappe.db.set_value("Item Price", name, "price_list_rate", rate * {times})\nout = 1')
+
+
 def price_rule(percent):
     site(f'frappe.db.set_value("Pricing Rule", {{"title": "Cement ten percent"}}, "discount_percentage", {percent})\nfrappe.clear_cache()\nout = 1')
 
 
 def price_rule_at_a_save(me):
     print('A price rule that changes before the save: a form that was never lost, and one that was', flush=True)
-    site('frappe.db.sql("update `tabItem Price` set price_list_rate=price_list_rate/2")\nout = 1')
+    prices(1)       # and the rule: whatever a part before left, also one that stopped half way
+    price_rule(10)
     sums = []
     for lost in (False, True):
         frame = me.new_order()
@@ -669,6 +699,10 @@ def two_and_large(me):
     check('then the older one', len(frame.evaluate(SEEN)['items']) == 2)
 
 
+def stop(why):
+    raise SystemExit('STOPPED: ' + why)
+
+
 def main():
     serve()
     tax = site('out = frappe.get_all("Purchase Taxes and Charges Template", {"title": "Works tax"}, pluck="name")[0]')
@@ -676,7 +710,7 @@ def main():
         me = Person(play, tax)
         try:
             name = []
-            for part in (lambda me: name.append(lose_and_come_back(me)), lambda me: saved_orders(me, name[0]), price_rule_at_a_save, answer_lost, file_in_a_field, given_up,
+            for part in (lambda me: name.append(lose_and_come_back(me)), lambda me: saved_orders(me, name[0] if name else stop('no saved order: the part before did not end')), price_rule_at_a_save, answer_lost, file_in_a_field, given_up,
                          the_page_goes, it_does_not_open, one_refused, two_and_large):
                 try:
                     part(me)

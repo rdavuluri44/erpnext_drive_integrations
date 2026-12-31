@@ -59,7 +59,16 @@ out = {{"token": json.loads(row[0][0]).get("csrf_token") if row else None}}''')[
 
 
 def ends(user):
-    site(f'from frappe.sessions import clear_sessions\nclear_sessions(user={user!r}, force=True)\nout = 1')
+    site(f"""from frappe.sessions import clear_sessions
+for left in range(9, -1, -1):
+    try:
+        clear_sessions(user={user!r}, force=True)
+        break
+    except frappe.QueryDeadlockError:       # a page used its session at this very moment
+        frappe.db.rollback()
+        if not left:
+            raise
+out = 1""")
 
 
 def roles(user, names):
@@ -248,6 +257,33 @@ with sso.registry() as db:
     out.append(sso.end_older_computers(db, {A!r}, "newer"))
 out += [len(service._lost({A!r}, set())), len(frappe.db.sql("select 1 from `tabSessions` where user=%s", ({A!r},)))]''')
     check('not lost while it stands; lost once it is ended, though Frappe still has its session', said[:3] == [0, ['older'], 1] and said[3] >= 2, said)
+
+    print('The ended computer: another of its calls is at the same session at this moment')
+    said = site(f'''
+import types
+from erpnext_drive_integrations.portal import sso
+from frappe.sessions import delete_session
+ours = frappe.local.db
+frappe.connect()
+other, frappe.local.db = frappe.local.db, ours
+frappe.set_user("Administrator")
+out = []
+for what in ("used", "deleted"):
+    frappe.db.sql("insert into `tabSessions` (sid, user, sessiondata, lastupdate, status) values (%s, %s, '{{}}', now(), 'Active')", ("trial-" + what, {A!r}))
+    frappe.db.commit()
+    frappe.db.sql("select sid from `tabSessions`")       # what this call sees from now on
+    other.sql("update `tabSessions` set lastupdate=now() + interval 1 second where sid='trial-used'" if what == "used" else "delete from `tabSessions` where sid='trial-deleted'")
+    other.commit()
+    tried = []
+    def logout(row="trial-" + what):
+        tried.append(row)
+        delete_session(sid_hash=row, user={A!r}, reason="trial")
+    frappe.local.login_manager = types.SimpleNamespace(logout=logout)
+    sso.end_session_here()
+    out.append([what, len(tried), frappe.db.sql("select count(*) from `tabSessions` where sid=%s", ("trial-" + what,))[0][0]])
+other.close()''')
+    print('    which, how often tried, rows left:', said)
+    check('refused by the database once, then done', said[0] == ['used', 2, 0] and said[1][2] == 0, said)
 
     print('The end of a copy')
     site('frappe.db.sql("update `tabUnsaved Form` set at=at-7*86400-5")\nout = 1')
