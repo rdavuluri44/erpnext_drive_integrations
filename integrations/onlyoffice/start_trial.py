@@ -2,7 +2,7 @@
 """Does a file open whichever of the editor's scripts come first (P61, register OFFICE-37)? Written with AI assistance (Claude). In Chrome, on an editor that runs on this computer (faults.py start).
 
     start_trial.py [ROUNDS]     each of the four editors: every part others build on comes last once, then ROUNDS openings (12) with some of the scripts in
-                                the browser's cache and the others over the network. Ends with 1 when a file did not open.
+                                the cache of the editor's own service worker, as people have it, and the others over the network. Ends with 1 when a file did not open.
     start_trial.py kit FOLDER   a folder for `faults.py start ours --kit FOLDER`: our files of the start, with the image's own spreadsheet script
 
 It takes the example names on the runner itself, as versions_trial.py does, and needs what that one needs.
@@ -21,8 +21,10 @@ HERE = Path(__file__).resolve().parent
 SEED = 3822
 LATE = ('component/BaseView', 'component/Window', 'util/utils', 'controller/Desktop')       # what the files of the start build on without naming it
 STARTED = "()=>{const n=window.SSE||window.DE||window.PE||window.PDFE,m=n&&n.getController&&n.getController('LeftMenu');return !document.getElementById('loading-mask')&&!!(m&&m.api)}"
-SCRIPTS = "()=>performance.getEntriesByType('resource').filter(r=>/web-apps/.test(r.name)&&/\\.js(\\?|$)/.test(r.name)).map(r=>[r.name,!r.transferSize&&r.decodedBodySize>0])"
-FILL = "urls=>Promise.all(urls.map(u=>fetch(u).then(r=>r.text()))).then(all=>all.length)"
+SCRIPTS = "()=>performance.getEntriesByType('resource').filter(r=>/web-apps/.test(r.name)&&/\\.js(\\?|$)/.test(r.name)).length"
+CACHED = """async keep=>{const has=await caches.keys(),name=has.find(k=>k.startsWith('document_editor_static_'));if(!name||!navigator.serviceWorker.controller)return null;
+const cache=await caches.open(name),all=(await cache.keys()).filter(r=>/web-apps/.test(r.url)&&/\\.js(\\?|$)/.test(r.url));if(!keep)return all.map(r=>r.url);
+for(const r of all)if(!keep.includes(r.url))await cache.delete(r);return (await cache.keys()).filter(r=>/web-apps/.test(r.url)&&/\\.js(\\?|$)/.test(r.url)).length}"""
 PDF = (b'%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n'
        b'3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 300]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n')
 
@@ -48,7 +50,7 @@ def frame(p):
 
 
 def opened(p, ident, late=None, seconds=25):
-    """Opens the file; `late`: this part is held back until the others are there. Did it open, and how many scripts came from the cache?"""
+    """Opens the file; `late`: this part is held back until the others are there. Did it open?"""
     from versions_trial import DRIVE
     held, errors = [], []
 
@@ -77,11 +79,38 @@ def opened(p, ident, late=None, seconds=25):
     try:
         scripts = frame(p).evaluate(SCRIPTS)
     except Exception:
-        scripts = []
+        scripts = 0
     p.page.remove_listener('pageerror', heard)
     if late:
         p.page.unroute_all(behavior='ignoreErrors')
-    return {'opened': good, 'scripts': len(scripts), 'from the cache': sum(1 for s in scripts if s[1]), 'held back': was_held, 'errors': errors[:2]}, [s[0] for s in scripts]
+    return {'opened': good, 'scripts': scripts, 'held back': was_held, 'errors': errors[:2]}
+
+
+class Plain:
+    """A browser without the editor's service worker: what the worker fetches cannot be held back."""
+    def __init__(self, browser):
+        self.browser = browser
+
+    def new_context(self, **more):
+        return self.browser.new_context(service_workers='block', **more)
+
+
+def person(v, browser):
+    p = v.Person(browser, desk=False)
+    p.context.unroute_all(behavior='ignoreErrors')       # while Playwright answers for a site, it switches the browser's cache off
+    return p
+
+
+def filled(p, ident, judge):
+    """The scripts in the worker's cache once it has them all: it is there from the second opening on. These openings count too."""
+    names = []
+    for _ in range(6):
+        judge(opened(p, ident))
+        p.rest(4)                                        # it keeps them after the page has them
+        names = frame(p).evaluate(CACHED, None) or []
+        if len(names) > 120:
+            return names
+    raise RuntimeError(f'the cache did not fill: {len(names)}')
 
 
 def main(rounds):
@@ -93,40 +122,42 @@ def main(rounds):
     files = {'spreadsheet': ('xlsx', v.t.book()), 'text': ('docx', v.new_file('docx')), 'presentation': ('pptx', v.new_file('pptx')), 'pdf': ('pdf', PDF)}
     chance, broke, tried, lost = random.Random(SEED), [], 0, []
     with sync_playwright() as play:
-        # Chrome keeps nothing in its cache from a site whose certificate it does not trust; here it trusts this one key
+        # the worker, and Chrome's cache, need a certificate Chrome trusts; here it trusts this one key
         key = subprocess.run('openssl pkey -in key.pem -pubout -outform der | openssl dgst -sha256 -binary | openssl base64', shell=True, cwd=v.WORK, check=True, capture_output=True, text=True).stdout.strip()
         browser = play.chromium.launch(channel='chrome', args=['--ignore-certificate-errors-spki-list=' + key])
         print('Chrome', browser.version, flush=True)
+
+        def judge(p, name, said):
+            nonlocal tried
+            tried += 1
+            if not said['opened']:
+                broke.append(name)
+                p.page.screenshot(path=str(v.OUT / f'start-{len(broke)}.png'))
+            print('ok   ' if said['opened'] else 'WRONG', name, said, flush=True)
         for editor, (kind, data) in files.items():
             ident = v.SITE.put(f'start.{kind}', data)
-            p = v.Person(browser, desk=False)
-            p.context.unroute_all(behavior='ignoreErrors')       # while Playwright answers for a site, it switches the browser's cache off
-            p.page.add_init_script("performance.setResourceTimingBufferSize(3000)")
-            cache = p.context.new_cdp_session(p.page)
-            for _ in range(4):                       # one whole opening, for the list of the scripts
-                first, names = opened(p, ident)
-                if first['opened']:
-                    break
-            print(editor, 'first opening', first, flush=True)
-            if not first['opened']:
-                lost.append(editor)
+            for part in LATE:
+                p = person(v, Plain(browser))
+                said = opened(p, ident, part)
+                if not said['held back']:            # nothing was tried
+                    lost.append(f'{editor}, {part} last')
+                judge(p, f'{editor}, {part} last', said)
                 p.context.close()
-                continue
-            cases = [(f'{part} last', part, 0) for part in LATE] + [(f'mixed cache {i + 1}', None, chance.randint(11, 87)) for i in range(rounds)]
-            for name, late, some in cases:
-                cache.send('Network.clearBrowserCache')
-                if some:
-                    frame(p).evaluate(FILL, chance.sample(names, min(some, len(names))))
-                said, _ = opened(p, ident, late)
-                tried += 1
-                if late and not said['held back']:   # nothing was tried
-                    lost.append(f'{editor}, {name}')
-                if some and not 0 < said['from the cache'] < said['scripts'] and said['opened']:
-                    lost.append(f'{editor}, {name}: the cache was not mixed')
-                if not said['opened']:
-                    broke.append(f'{editor}, {name}')
-                    p.page.screenshot(path=str(v.OUT / f'start-{editor}-{len(broke)}.png'))
-                print('ok   ' if said['opened'] else 'WRONG', editor, name, said, flush=True)
+            p = person(v, browser)
+            cache = p.context.new_cdp_session(p.page)
+            for number in range(1, rounds + 1):
+                name = f'{editor}, mixed cache {number}'
+                try:
+                    names = filled(p, ident, lambda said: judge(p, name + ', before it', said))
+                    kept = frame(p).evaluate(CACHED, chance.sample(names, chance.randint(11, 87)))
+                    cache.send('Network.clearBrowserCache')
+                except Exception as problem:
+                    lost.append(f'{name}: {str(problem)[:200]}')
+                    continue
+                said = opened(p, ident)
+                judge(p, name, {**said, 'in the cache before': kept})
+                if not 0 < kept < said['scripts'] and said['opened']:
+                    lost.append(name + ': the cache was not mixed')
             p.context.close()
     if lost:
         print('could not be tried: ' + '; '.join(lost))
