@@ -2,7 +2,7 @@
 name: Editor report trial
 on:
   push:
-    branches: ['p61/editor-report-crossed']
+    branches: ['p61/editor-report-lists']
 permissions:
   contents: read
 jobs:
@@ -25,4 +25,4 @@ jobs:
           docker run -d -p 8080:80 --add-host files:host-gateway -e JWT_ENABLED=false -e ALLOW_PRIVATE_IP_ADDRESS=true ${{ matrix.image }}
           for i in $(seq 90); do [ "$(curl -s http://localhost:8080/healthcheck)" = true ] && break; sleep 4; done
           sleep 75
-          "$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/report_crossed.py
+          "$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/report_lists.py

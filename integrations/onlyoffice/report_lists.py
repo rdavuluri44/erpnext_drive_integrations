@@ -1,0 +1,73 @@
+# docker run -d -p 8080:80 --add-host files:host-gateway -e JWT_ENABLED=false -e ALLOW_PRIVATE_IP_ADDRESS=true onlyoffice/documentserver:10.0.0.1
+# pip install playwright openpyxl && playwright install chromium
+import io, json, threading, time, urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import openpyxl
+from openpyxl.worksheet.datavalidation import DataValidation
+from playwright.sync_api import sync_playwright
+
+RUN, FILE = 'k%d-' % time.time(), {'data': b'', 'version': 1}
+PAGE = """<body style="margin:0;height:100vh"><div id="e"></div><script src="http://localhost:8080/web-apps/apps/api/documents/api.js"></script><script>
+new DocsAPI.DocEditor("e",{documentType:"cell",width:"100%%",height:"100%%",document:{fileType:"xlsx",key:"%s",title:"book.xlsx",url:"http://files:9000/book.xlsx"},
+editorConfig:{callbackUrl:"http://files:9000/save",user:{id:"A",name:"A"}},events:{onDocumentReady(){window.ready=1}}})</script>"""
+
+class Host(BaseHTTPRequestHandler):                       # serves the file and the page, takes the saved file
+    def log_message(self, *a): pass
+    def reply(self, body, kind):
+        self.send_response(200); self.send_header('Content-Type', kind); self.send_header('Content-Length', str(len(body)))
+        self.end_headers(); self.wfile.write(body)
+    def do_GET(self):
+        if 'book' in self.path: return self.reply(FILE['data'], 'application/octet-stream')
+        self.reply((PAGE % (RUN + str(FILE['version']))).encode(), 'text/html')
+    def do_POST(self):
+        said = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        if said['status'] == 2 and said['key'] == RUN + str(FILE['version']):
+            FILE['data'] = urllib.request.urlopen(said['url']).read(); FILE['version'] += 1
+        self.reply(b'{"error":0}', 'application/json')
+
+def book():                                               # the colours in C5:C8, a list in F10 that offers them
+    b = openpyxl.Workbook(); s = b.active
+    for r in range(1, 15): s['A%d' % r] = 'row %d' % r
+    for r, colour in zip(range(5, 9), ('red', 'green', 'blue', 'black')): s['C%d' % r] = colour
+    s.add_data_validation(DataValidation(type='list', formula1='$C$5:$C$8', sqref='F10'))
+    out = io.BytesIO(); b.save(out)
+    FILE.update(data=out.getvalue(), version=FILE['version'] + 1)
+
+def visit():
+    p = browser.new_page(viewport={'width': 1500, 'height': 900})
+    p.goto('http://localhost:9000/A'); p.wait_for_function('window.ready', timeout=90000); p.wait_for_timeout(5000)
+    p.f = next(f for f in p.frames if 'spreadsheeteditor' in f.url)
+    return p
+
+def do(p, cells, code):
+    p.f.fill('#ce-cell-name', cells); p.keyboard.press('Enter'); p.wait_for_timeout(700)
+    p.f.evaluate('()=>{Asc.editor.%s}' % code); p.wait_for_timeout(4000)
+
+def offers(p, cell):                                      # the list as it opens under the cell with Alt+Down
+    p.f.fill('#ce-cell-name', cell); p.keyboard.press('Enter'); p.wait_for_timeout(700)
+    p.f.evaluate("()=>{window.offered=null;Asc.editor.asc_registerCallback('asc_onValidationListMenu',l=>{window.offered=(l||[]).map(x=>x&&x.asc_getText?x.asc_getText():String(x))});Asc.editor.asc_enableKeyEvents(true)}")
+    p.keyboard.press('Alt+ArrowDown'); p.wait_for_timeout(1500)
+    said = p.f.evaluate('()=>window.offered'); p.keyboard.press('Escape'); p.wait_for_timeout(500)
+    return said
+
+def saved(p):
+    p.close(); version = FILE['version']
+    for i in range(120):
+        if FILE['version'] != version: break
+        time.sleep(1)
+    else: return 'not known, it was not saved'
+    s = openpyxl.load_workbook(io.BytesIO(FILE['data'])).worksheets[0]
+    return ' '.join('%s %s' % (v.sqref, v.formula1) for v in s.data_validations.dataValidation)
+
+threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), Host).serve_forever, daemon=True).start()
+browser = sync_playwright().start().chromium.launch()
+for name, cells, code, right in (('rows 2 and 3 deleted', '2:3', 'asc_deleteCells(Asc.c_oAscDeleteOptions.DeleteRows)', ('F8', '$C$3:$C$6')),
+                                 ('column A deleted', 'A:A', 'asc_deleteCells(Asc.c_oAscDeleteOptions.DeleteColumns)', ('E10', '$B$5:$B$8')),
+                                 ('for comparison: rows 2 and 3 put in', '2:3', 'asc_insertCells(Asc.c_oAscInsertOptions.InsertRows)', ('F12', '$C$7:$C$10'))):
+    book(); p = visit()
+    print('\n%s\n  before    ' % name, offers(p, 'F10'))
+    p.close(); book(); p = visit()                        # a fresh page: opening the list is a use of it
+    do(p, cells, code)
+    print('  after     ', offers(p, right[0]), ' right is red, green, blue, black')
+    print('  saved     ', saved(p), ' right is', *right, flush=True)
+browser.close()
