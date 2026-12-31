@@ -3955,6 +3955,8 @@ on the pinned image 26 November 2026).
   blocks chosen with Ctrl were noted wrongly too (only one of them), and all rows of a table chosen (one stays).
 - **How:** `integrations/onlyoffice/source/17-only-removed-rows.patch`: `removeRows` tells each block it really removes, and `changeWorksheet` notes that block, in that order. Nothing is noted when the
   lock is given.
+- **Columns, by the code only:** one block of columns is noted rightly: a filter hides none, and those hidden by hand go too. Of several separate blocks chosen with Ctrl only the last is noted,
+  so the same fault is likely there. Not tried and not repaired.
 - **The change record:** the same bytes. The row numbers that go along with a deletion, for the locks of the others, now name the rows that went.
 - **Upgrade:** **re-apply**. **Tests:** `follow_trial.py`, part `rows` (a hidden row chosen; the colleague's words sent before and after the deletion, each reaching the other late; the undo, when the repair of
   Undo is in the build). **Upstream:** a report is ready, not posted yet. **To retire:** yes, when a release holds the fix.

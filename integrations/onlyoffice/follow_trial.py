@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Do the hidden rows of a filter follow their records? (P61, OFFICE-19, OFFICE-22, OFFICE-23) Made-up workbooks, on GitHub only (`editor-follow-trial.yml`).
+"""Do the hidden rows of a filter follow their records? (P61, OFFICE-19, OFFICE-22, OFFICE-23, OFFICE-26) Made-up workbooks, on GitHub only (`editor-follow-trial.yml`).
 
     follow_trial.py PART GROUND     PART: one, two, more, stay, rows, left, near, large; GROUND: ours (all must be right) or untouched (the faults must show)
 
@@ -415,14 +415,40 @@ def crossing(first, back):
         b.type('F12', 'later')
         ask('B types once more: A and B', stands('later', a, b), ['12', '12'])
         if back:
+            a.deaf = first == 'B'                         # a word is on its way to A when A takes the deletion back
+            if a.deaf:
+                b.type('F7', 'quick')
             a.undo()
+            if a.deaf:
+                ask('a word was on its way during the undo', a.hear() > 0, True)
+                ask('the word quick: A and B', stands('quick', a, b), ['11', '11'])
             ask('A takes the deletion back: A', a.seen(), '1 3 5 7')
             ask('B', b.seen(), '1 2 3 4 5 6 7 8')
             for word, row in (('above', '1'), ('middle', '5'), ('under', '10'), ('later', '16')):
                 ask(f'the word {word}: A and B', stands(word, a, b), [row, row])
+            b.type('F18', 'newest')
+            ask('B types after the undo: A and B', stands('newest', a, b), ['18', '18'])
         ask('saved: the numbers', saved(), '1 2 3 4 5 6 7 8' if back else '2 4 6 8 - - - -')
         ask('saved: the words', in_file('above', 'middle', 'under', 'later'), ['1', '5', '10', '16'] if back else ['1', '3', '6', '12'])
+        if back:
+            ask('saved: the last words', in_file('quick', 'newest'), ['11' if first == 'B' else '', '18'])
     return steps
+
+
+def no_filter(ask):
+    """The same with no filter: every chosen row goes. Right on the untouched editor too."""
+    a, b = two(None, None)
+    CLOSED.extend((a, b))
+    a.deaf = True
+    b.type('F10', 'under')
+    a.at('A2:A8', ENTIRE)
+    ask('something was held back', a.hear() > 0, True)
+    ask('record 8 is left: A', a.seen(last=2), '8')
+    ask('the word under: A and B', stands('under', a, b), ['3', '3'])
+    b.type('F12', 'later')
+    ask('B types once more: A and B', stands('later', a, b), ['12', '12'])
+    saved()
+    ask('in the file', in_file('under', 'later'), ['3', '12'])
 
 
 def unsent(ask):
@@ -721,7 +747,7 @@ PARTS = {
              'named': named},
     'left': {'buttons off and on': buttons, 'a filter for a view that is gone': gone_view(False), 'a filter cleared in a view that is gone': gone_view(True),
              'a range over the table, keys': over('keys'), 'a range over the table, mouse': over('mouse')},
-    'rows': {'a hidden row chosen': unsent, "B's words sent first": crossing('B', False), "A's deletion sent first": crossing('A', False),
+    'rows': {'a hidden row chosen': unsent, 'no filter': no_filter, "B's words sent first": crossing('B', False), "A's deletion sent first": crossing('A', False),
              **({} if PUTS_BACK else {"B's words sent first, undo": crossing('B', True), "A's deletion sent first, undo": crossing('A', True)})},
     'near': {'Delete key': near('B4:B6 chosen, Delete key', keys(('B4:B6', 'Delete'))),
              'cut': near('A4:C6 cut, pasted at E12', keys(('A4:C6', 'Control+x'), ('E12', 'Control+v'))),
