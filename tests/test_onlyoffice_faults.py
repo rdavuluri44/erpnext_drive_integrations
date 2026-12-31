@@ -110,6 +110,9 @@ class VerdictTests(unittest.TestCase):
         self.assertIn('column 0 twice', said(t.entry(1, full % (0, 0) + full % (0, 0))))
         self.assertIn('two views named a', said('', 'a', 'a'))
         self.assertIn('two views named a', said('', 'a', 'A'))
+        self.assertEqual(said('', 'n' * 127), '')
+        self.assertIn('a name of 128 characters', said('', 'n' * 128))
+        self.assertIn('a name of 128 characters', said('', 'n' * 126 + '\U0001F600'))
         self.assertEqual(t.EXCEL, 'Excel refuses a saved file')
         self.assertEqual(t.EXCEL, faults.EXCEL)
 

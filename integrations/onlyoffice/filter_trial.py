@@ -4,7 +4,7 @@
 GitHub runs it (`.github/workflows/editor-source-trial.yml`); nothing of ours is reached. A small file host stands in for
 Drive, a headless browser for the people.
 
-    filter_trial.py clean | view | made | excel    the editor with every correction of patch_sdkjs.py: each case must filter and save
+    filter_trial.py clean | view | made | excel | several    the editor with every correction of patch_sdkjs.py: each case must filter and save
     filter_trial.py fault    the same page, the corrections of the views (OFFICE-15 to 17) taken out again (`uncorrect`): the
                              editor stops, the person must see it, cannot type on, and the server's log has the error
     filter_trial.py uncorrect <sdk-all.js>    inside the container, before the start: puts ONLYOFFICE's own code back
@@ -121,7 +121,7 @@ def book(kind='table', views=None):
 
 def refused_by_excel(data):
     """What in a saved workbook's sheet views Excel does not take (register OFFICE-27), or an empty text. Tried with Excel LTSC 2021 itself on 31 December 2026:
-    a column without a filter and two views of one name on a sheet are refused, also when the names differ only in capitals; a column twice in one filter opens and is watched for tidiness."""
+    a column without a filter and two views of one name on a sheet are refused, also when the names differ only in capitals, and a view with a name over 127 characters; a column twice in one filter opens and is watched for tidiness."""
     wrong = []
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         for part in z.namelist():
@@ -131,6 +131,7 @@ def refused_by_excel(data):
             for elem in tree.iter():
                 elem.tag = elem.tag.split('}')[-1]
             names = [str(view.get('name')).lower() for view in tree.iter('namedSheetView')]
+            wrong += [f'{part}: a name of {len(name.encode("utf-16-le")) // 2} characters' for name in names if len(name.encode('utf-16-le')) > 254]
             wrong += [f'{part}: two views named {name}' for name in sorted({n for n in names if names.count(n) > 1})]
             for view in tree.iter('namedSheetView'):
                 for one in view.iter('nsvFilter'):
@@ -424,8 +425,13 @@ def cleared(team):
             for cell in ('F2', 'B2'):
                 v.open_filter(cell)
                 if cell == 'F2':
-                    v.frame.locator('#id-dlg-filter-values .item').first.click()      # "Select all"
-                    v.rest(.5)
+                    for _ in range(3):                     # "Select all": with some ticks out, the first click takes all out, the next one puts all in
+                        if v.js("()=>{const c=document.querySelector('#id-dlg-filter-values .item input[type=checkbox]');return c.checked&&!c.indeterminate}"):
+                            break
+                        v.frame.locator('#id-dlg-filter-values .item').first.click()
+                        v.rest(.5)
+                    else:
+                        raise RuntimeError('"Select all" could not be ticked')
                 v.frame.locator('.filter-dlg.autofilter .btn.primary, .filter-dlg.autofilter button.primary').first.click()
                 v.rest(4)
         seen = {'rows': rows(v), 'window': v.window(), 'errors': v.errors[:2]}
@@ -525,6 +531,68 @@ def right_names(s):
     taken = ['ALPHA (2)', 'Alpha']
     return (s['renamed to ALPHA'] == s['done again'] == taken and s['undone'] == ['Alpha', 'Beta'] and s['a new view'] == [*taken, 'View1'] and s['its own name in small letters'] == [*taken, 'view1']
             and s['one more'] == [*taken, 'View2', 'view1'] == s['names in the file'] and s['Excel'] == '' and s['file']['H5'] == 'before' and not s['window'] and not s['errors'])
+
+
+def several(whose):
+    """Two people, each in a new view of their own, beside five stored ones. The first deletes three in one call, as our page's clean-up is written (`emptyBin`): `whose` in that order."""
+    def run(browser, name):
+        a = Visit(browser, book(views=view_xml('', 'Stay 1', 'Go 1', 'Stay 2', 'Go 2', 'Stay 3')))
+        a.js('()=>{%s}' % NEW_VIEW, wait=6)
+        b = Visit(browser, None, a.ident, who='Second')
+        b.js('()=>{%s}' % NEW_VIEW, wait=6)
+        seen = {'before': [names(a), names(b)]}
+        a.js('(l)=>{const all=Asc.editor.asc_getNamedSheetViews();Asc.editor.asc_deleteNamedSheetViews(l.map(n=>all.find(v=>v.asc_getName()===n)))}', whose, wait=8)
+        seen['after'], seen['in'] = [names(a), names(b)], [[n for n in v.views() if n.endswith(' *')] for v in (a, b)]
+        b.write('H6', 'after')
+        a.write('H5', 'before')
+        a.rest(4)
+        seen['windows'], seen['errors'] = a.window() + b.window(), (a.errors + b.errors)[:2]
+        a.picture(name)
+        b.page.close()
+        seen['file'] = a.saved()
+        seen['names in the file'] = sorted(names_in(SAVES[a.ident][-1])) if seen['file']['saved'] else None
+        return seen
+    stay = sorted({'Stay 1', 'Go 1', 'Stay 2', 'Go 2', 'Stay 3', 'View1', 'View2'} - set(whose))
+    return run, lambda s: (s['before'] == [sorted([*stay, *whose])] * 2 and s['after'] == [stay, stay] and s['names in the file'] == stay and s['in'] == [[] if 'View1' in whose else ['View1 *'], ['View2 *']]
+                           and (s['file']['H5'], s['file']['H6']) == ('before', 'after') and not s['windows'] and not s['errors'])
+
+
+def name_back(browser, name):
+    """Two people make a view at the same moment; the first of the two views is deleted, and the second gets back the name it was given."""
+    a = Visit(browser, book())
+    b = Visit(browser, None, a.ident, who='Second')
+    at = a.js('()=>Date.now()+1500')
+    for v in (a, b):
+        v.js('(at)=>{setTimeout(()=>{%s},at-Date.now())}' % NEW_VIEW, at)
+    a.rest(9)
+    seen = {'names': [names(a), names(b)]}
+    a.js("()=>{Asc.editor.asc_deleteNamedSheetViews([Asc.editor.asc_getNamedSheetViews().find(v=>v.asc_getName()==='View1')])}", wait=8)
+    seen['after'] = [names(a), names(b)]
+    seen['in'] = sorted(n for v in (a, b) for n in v.views() if n.endswith(' *'))              # one is in the view that stayed, the other in none
+    a.write('H5', 'before')
+    a.rest(4)
+    seen['windows'], seen['errors'] = a.window() + b.window(), (a.errors + b.errors)[:2]
+    b.page.close()
+    seen['file'] = a.saved()
+    saved = SAVES[a.ident][-1] if seen['file']['saved'] else None
+    seen['names in the file'], seen['Excel'] = names_in(saved) if saved else None, refused_by_excel(saved) if saved else 'nothing saved'
+    return seen
+
+
+FULL, LONG = 'N' * 127, 'L' * 140
+
+
+def long_names(browser, name):
+    """A view with the longest name Excel opens is copied, as the View manager does it; the file also holds a name that is longer."""
+    v = Visit(browser, book(views=view_xml('', FULL, LONG)))
+    seen = {'before': refused_by_excel(FILES[v.ident])}
+    v.js("(n)=>{Asc.editor.asc_addNamedSheetView(Asc.editor.asc_getNamedSheetViews().find(v=>v.asc_getName()===n))}", FULL, wait=5)
+    seen['names'] = names(v)
+    v.write('H5', 'before')
+    seen['window'], seen['errors'], seen['file'] = v.window(), v.errors[:2], v.saved()
+    saved = SAVES[v.ident][-1] if seen['file']['saved'] else None
+    seen['names in the file'], seen['Excel'] = names_in(saved) if saved else None, refused_by_excel(saved) if saved else 'nothing saved'
+    return seen
 
 
 def names_stored(browser, name):
@@ -946,6 +1014,10 @@ OURS = {
                                                         and s['the range filter'] == [[None] * 2, [[101, 9, 10]] * 2, [None] * 2, [[101, 9, 10]] * 2]
                                                         and not s['windows'] and not s['errors']),
     },
+    'several': {
+        'three views deleted at once, in the order of the list': several(['Go 1', 'Go 2', 'View1']),
+        'three views deleted at once, the own one first': several(['View1', 'Go 2', 'Go 1']),
+    },
     'excel': {
         'columns filtered and cleared, own view': cleared(False),
         'columns filtered and cleared, a view made by hand': cleared(True),
@@ -954,6 +1026,10 @@ OURS = {
         'two people make a view at the same moment': two_new_views(),
         'two people give one name at the same moment': two_renames(),
         'a view renamed to a name that is taken': (name_taken, right_names),
+        'the first of two views deleted, the second gets its name back': (name_back, lambda s: s['names'] == [['View1', 'View1 (2)']] * 2 and s['after'] == [['View1']] * 2 and s['in'] == ['View1 *']
+                                                                           and s['names in the file'] == ['View1'] and s['Excel'] == '' and s['file']['H5'] == 'before' and not s['windows'] and not s['errors']),
+        'names as long as Excel takes, and longer': (long_names, lambda s: 'a name of 140 characters' in s['before'] and sorted(s['names in the file']) == s['names'] == ['L' * 127, 'N' * 123 + ' (2)', FULL]
+                                                     and s['Excel'] == '' and s['file']['H5'] == 'before' and not s['window'] and not s['errors']),
         'a file that has views of one name, one cell typed': (names_stored, lambda s: 'two views named old' in s['before'] and s['names in the file'] == ['Old', 'Old (2)', 'old (3)', 'Other']
                                                                and s['names'] == sorted(s['names in the file']) and s['Excel'] == '' and s['file']['H5'] == 'before' and not s['window'] and not s['errors']),
     },

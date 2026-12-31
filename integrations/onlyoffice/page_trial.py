@@ -205,6 +205,36 @@ def same_name(browser, name):
     return said
 
 
+def same_name_at_once(browser, name):
+    """Two people with the same full name filter at the very same moment, before the editor's list of people is complete: each one keeps their own view and rows, also at the next filter."""
+    v = t.Visit(browser, t.book())
+    b = t.Visit(browser, None, v.ident, who='Tester~2')
+    both = (v, 'D2', 'kh'), (b, 'F2', 'n0')
+    for x, cell, word in both:
+        x.js("()=>{const u=SSE.getCollection('Common.Collections.Users');u.filter=()=>[];setTimeout(()=>{delete u.filter},30000)}")
+        x.open_filter(cell)
+        x.frame.click('#id-sd-cell-search input')
+        x.page.keyboard.type(word, delay=80)
+        x.rest(2)
+    at = v.js('()=>Date.now()+1500')
+    for x, _, _ in both:
+        x.js("(at)=>{setTimeout(()=>{document.querySelector('.filter-dlg.autofilter .btn.primary, .filter-dlg.autofilter button.primary').click()},at-Date.now())}", at)
+    said, waited = {}, 0
+    active = lambda: [[n for n in x.views() if n.endswith(' *')] for x in (v, b)]
+    while waited < 40 and (t.rows(v) == t.ALL or t.rows(b) == t.ALL):          # one of the two may be refused at first; our page tries again
+        v.rest(2)
+        waited += 2
+    v.rest(3)
+    said.update(waited=waited, rows=[t.rows(v), t.rows(b)], **{'in': active()})
+    v.filter(word='khan')                                                      # the next filter: in the same own view
+    b.filter(cell='F2', word='n2')
+    said.update(seen(v), windows=v.window() + b.window(), **{'rows, next filter': [t.rows(v), t.rows(b)], 'in, next filter': active(), 'views': v.views(), "the second one's page": seen(b)['errors']})
+    b.picture(name)
+    b.page.close()
+    v.page.close()
+    return said
+
+
 def sheets(browser, name):
     """A filter on one sheet; then sheets are put in, moved, copied and deleted, and every one is looked at."""
     v = t.Visit(browser, t.book())
@@ -483,6 +513,9 @@ CASES = {
     'renamed by one of two people who filter it': (renamed, right_renamed),
     'two people with the same name': (same_name, lambda s: quiet(s) and not s['bar'] and not s['windows'] and s['the second starts with'] == [1, 2, 3, 4] and s['first'] == [4, 6, 10, 12]
                                        and s['second'] == [2, 6, 10, 14] and len(s['views']) == 2 and s['views'][0] == t.OWN and re.fullmatch(re.escape(t.OWN) + r' \([0-9a-z]{4}\) \*', s['views'][1])),
+    'two people with the same name filter at the same moment': (same_name_at_once, lambda s: not s['errors'] and not s["the second one's page"] and s['rows'] == [[4, 6, 10, 12], [2, 6, 10, 14]]
+                                                                and s['rows, next filter'] == [[6, 12, 18, 24], [4, 8, 12, 16]] and s['in'] == s['in, next filter'] and len(s['views']) == 2
+                                                                and len(s['in'][0]) == len(s['in'][1]) == 1 and s['in'][0] != s['in'][1]),
     'sheets put in, moved, copied, deleted': (sheets, lambda s: quiet(s) and not s['bar'] and not s['windows'] and s['file'] == {'Main': {}, 'Copy of Main': {}, 'Sheet1': {'Private - Tester': ['khaki', 'khan']}}),
     '25 views on the sheet': (many_views, lambda s: quiet(s) and s['stored'] == 25 - STARTS_CLEAN and s['rows'] == [4, 6, 10, 12] and s['theirs'] == [1, 2, 3, 4] and s['active'] == [t.OWN + ' *']
                               and s['views'] == s['stored'] + 1 and s['filter for everybody'] == [] and s['own in the file'] == ['khaki', 'khan']

@@ -4020,7 +4020,7 @@ on the pinned image 26 November 2026).
 - **Upgrade:** **re-apply**. **Tests:** `follow_trial.py`, part `blocks` (see the table) and part `rows` (a hidden row chosen; the colleague's words sent before and after the deletion, each reaching the other late; the undo, when the repair of
   Undo is in the build). **Upstream:** https://github.com/ONLYOFFICE/DocumentServer/issues/4056. **To retire:** yes, when a release holds the fix.
 
-### OFFICE-27 Excel refuses a saved file: a cleared column filter in a view, two views of one name (31 December 2026; re-apply)
+### OFFICE-27 Excel refuses a saved file: a cleared column filter in a view, two views of one name, a name too long (31 December 2026; re-apply)
 
 - **What and why:** a column filtered in a sheet view (also in one's own private view) and cleared again could stay in the view as a column without a filter. Excel LTSC 2021 ends
   itself on such a file and then offers to repair it; after the repair the formats and pivot tables are gone. Proven on 31 December 2026 with Excel itself: the same file with only these empty
@@ -4031,12 +4031,29 @@ on the pinned image 26 November 2026).
   scripts not tried). The editor could make them: two people adding a view at the same moment both got "View1" (each page looks only at the views it knows), and a rename never asked whether the name was
   taken. Now the second one gets the next free name, as a copy does ("View1 (2)"), without a message. Because every page holds the views in an order of its own, the names follow from the views' numbers,
   which are the same on every page and on the server: the lowest number keeps the name (views of the file first, in the file's order). When the first view goes or gets another name, the second gets back the
-  name it was given. An opened file that already has two such views is put right by its next save. Our page (`editor-wopi.ejs`, `sameName`) knows that such a number is not a name a person gave.
+  name it was given; when somebody types the name exactly as it is shown, with its number, it stays. An opened file that already has two such views is put right by its next save.
+- **A view's name over 127 characters** is refused by Excel too (tried with Excel LTSC 2021 itself, 31 December 2026, plain letters: 127 opens, 128 does not). ONLYOFFICE's window takes no more, but the number behind a
+  copy, or "Private - " before a long full name, went over it. The name is now cut, then the number put behind it; a longer one in a file is cut when the file is opened, and saved so.
+- **Our page** (`editor-wopi.ejs`) knows the view it made by itself, not by its name. Two people with the same full name who filter before the editor's list of people is complete ask for one name; the second
+  went into the first one's view, and the filter ran there. A number behind the name (`carries`) is not a name a person gave.
+- **A page that still runs the older script** finds views by their name: with two of one name a filter or a deletion can hit the first of the two. So everybody opens the file again after a release that changes
+  the script; our release steps close every file before it.
 - **Files saved before the repair** stay refused by Excel until then: open the file here, type into a cell, let it be saved, download it again.
-- **Every workbook the trials save** is looked at (`filter_trial.look_at`): no column without a filter, no column twice in one filter, no two views of a sheet with one name (capitals make no difference). A column twice in one filter opens in Excel (tried 31 December 2026): that check is only for tidiness. A column with only its button hidden opens too.
-- **The change record:** the same bytes; a view that waits for its name is recorded with the name it was given. A page with an older script shows two equal names until it is opened again; nothing is lost.
-- **Upgrade:** **re-apply** (it is part of patch 20). **Tests:** `filter_trial.py`, part `excel`, and the check above in every part. Excel itself is not in the trial. **Upstream:** a report is ready, not posted yet.
+- **Every workbook the trials save** is looked at (`filter_trial.look_at`): no column without a filter, no column twice in one filter, no two views of a sheet with one name (capitals make no difference), none with a name over 127 characters. A column twice in one filter opens in Excel (tried 31 December 2026): that check is only for tidiness. A column with only its button hidden opens too.
+- **The change record:** the same bytes; a view that waits for its name is recorded with the name it was given. An older script would show two equal names (see above).
+- **Upgrade:** **re-apply** (it is part of patch 20). **Tests:** `filter_trial.py`, part `excel`, and the check above in every part. Excel itself is not in the trial. **Upstream:** https://github.com/ONLYOFFICE/DocumentServer/issues/4058 (two views of one name); the report about the cleared filter is ready, not posted yet.
   **To retire:** yes, when a release passes the part `excel` by itself.
+
+### OFFICE-29 Several sheet views deleted at once: wrong ones go (31 December 2026; re-apply)
+
+- **What and why:** `Worksheet.deleteNamedSheetViews` (`cell/model/Workbook.js`) looks up each view's place by its name in the list as it is by then, and still subtracts the number of views already taken out.
+  From the second view on, another one goes than was asked for: it could be a colleague's. ONLYOFFICE's own window deletes one at a time, where this can't happen. Our page's clean-up (`editor-wopi.ejs`,
+  `emptyBin`) is written for several, but by the code never holds more than one view for a sheet. Found by reading, before anybody met it.
+- **How:** `integrations/onlyoffice/source/20-filters-kept.patch`: a view is found by its number, at its place at that moment; one that is gone already is passed over (it stopped the editor before).
+  So a view that our own rule sets aside (OFFICE-16) needs no line of its own there.
+- **The change record:** the same bytes, one record for each view.
+- **Upgrade:** **re-apply** (part of patch 20). **Tests:** `filter_trial.py`, part `several`: two people, three views in one call in two orders; the right ones go on both pages and in the file. **Upstream:** to
+  be reported. **To retire:** yes, when a release passes the part `several` by itself.
 
 ## Stalwart mail
 

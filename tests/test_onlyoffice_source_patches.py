@@ -13,7 +13,7 @@ FOLLOW, STAY, NOTED = ((ROOT / 'integrations/onlyoffice/source' / name).read_tex
 BRACKETS = {
     '10-filter-follows.patch': {'maps by row number': ['newRows[row]', 'newRows[newRow]', 'row in newRows', 'res[row]', 'oSortedIndexes[row]', 'inClosedGroups[row]']},
     '20-filters-kept.patch': {'a map by the value of a cell, as their own next line': ['Values[isText ? reader.GetString2() : reader.GetLong()]'],
-                              'names that ONLYOFFICE keeps (its own exports)': ["window['AscCommonExcel']"]},
+                              'names that ONLYOFFICE keeps (its own exports)': ["window['AscCommonExcel']"], 'a list, by the place just looked up': ['namedSheetViews[index]']},
     '30-headings-stay.patch': {'text read from a file (JSON)': ['oParsed["headerRowCount"]']},
     '40-undo-own-step.patch': {
         'names that ONLYOFFICE keeps (its own exports)': ['window["Asc"]', '["editor"]', "window['AscCH']", "window['AscCommonExcel']"],
