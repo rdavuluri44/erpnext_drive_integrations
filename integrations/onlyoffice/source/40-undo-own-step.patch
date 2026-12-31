@@ -1,5 +1,5 @@
 diff --git a/cell/model/CollaborativeEditing.js b/cell/model/CollaborativeEditing.js
-index 06af40c..4bae5e5 100644
+index 06af40c..3e89452 100644
 --- a/cell/model/CollaborativeEditing.js
 +++ b/cell/model/CollaborativeEditing.js
 @@ -32,4 +32,6 @@
@@ -9,7 +9,24 @@ index 06af40c..4bae5e5 100644
 + * Modified by Unformat on 2026-12-31: undo of an own step in co-editing. Same licence.
   */
  
-@@ -1074,4 +1076,103 @@
+@@ -1053,7 +1055,16 @@
+ 			//todo Apply_LinkData inside UndoRedoEnd
+ 			AscCommon.CollaborativeEditing.Apply_LinkData();
++			let api = window["Asc"]["editor"];
++			// rows that came back: each filter over them says whether they show
++			if (api.wbModel && api.wbModel.hideRowsPutBack)
++				api.wbModel.hideRowsPutBack();
+ 			AscCommon.History.UndoRedoEnd(Point, this.oRedoObjectParam, false);
+ 
+ 			AscCommon.CCollaborativeEditingBase.prototype.PostUndo.apply(this, arguments);
++
++			let refused = this.RefusedUndo;
++			this.RefusedUndo = null;
++			if (refused && api.wb && api.wb.showUndoRefused)
++				api.wb.showUndoRefused(refused.isForeign);
+ 		}
+ 
+@@ -1074,4 +1085,104 @@
  		};
  
 +		/**
@@ -36,6 +53,7 @@ index 06af40c..4bae5e5 100644
 +				reversed.forEach(function(change) {
 +					change.SetReverted(false);
 +				});
++				this.CoEditing.RefusedUndo = {isForeign: !!this.LastTrace && this.LastTrace.IsForeignCause(range.Position)};
 +				this.LastTrace = null;
 +				return [];
 +			}
@@ -114,7 +132,7 @@ index 06af40c..4bae5e5 100644
  		AscCommon.CCollaborativeHistory.prototype.saveChanges = function(changesToSend)
  		{
 diff --git a/cell/model/UndoRedo.js b/cell/model/UndoRedo.js
-index 05d622d..be1fe03 100644
+index 05d622d..d4b0c04 100644
 --- a/cell/model/UndoRedo.js
 +++ b/cell/model/UndoRedo.js
 @@ -32,4 +32,6 @@
@@ -179,7 +197,67 @@ index 05d622d..be1fe03 100644
 -	}
  	window['AscDFH'].CChangesPointChange = CChangesPointChange;
  
-@@ -3398,12 +3391,4 @@ function (window, undefined) {
+@@ -1161,9 +1154,13 @@ function (window, undefined) {
+ 		from: 0, to: 1, bRow: 2
+ 	};
++	// Rows that an undo puts back say so, see UndoRedoData_BBox
++	UndoRedoData_FromToRowCol.prototype.PropertiesPutBack = {
++		from: 0, to: 1, bRow: 2, isPutBack: 3
++	};
+ 	UndoRedoData_FromToRowCol.prototype.getType = function () {
+ 		return UndoRedoDataTypes.FromToRowCol;
+ 	};
+ 	UndoRedoData_FromToRowCol.prototype.getProperties = function () {
+-		return this.Properties;
++		return this.isPutBack ? this.PropertiesPutBack : this.Properties;
+ 	};
+ 	UndoRedoData_FromToRowCol.prototype.getProperty = function (nType) {
+@@ -1178,4 +1175,6 @@ function (window, undefined) {
+ 				return this.bRow;
+ 				break;
++			case this.PropertiesPutBack.isPutBack:
++				return this.isPutBack;
+ 		}
+ 		return null;
+@@ -1192,4 +1191,7 @@ function (window, undefined) {
+ 				this.bRow = value;
+ 				break;
++			case this.PropertiesPutBack.isPutBack:
++				this.isPutBack = value;
++				break;
+ 		}
+ 	};
+@@ -1513,9 +1515,13 @@ function (window, undefined) {
+ 		c1: 0, r1: 1, c2: 2, r2: 3
+ 	};
++	// Cells that an undo puts back say so, for the filters over them. Written only then: every other record keeps its form
++	UndoRedoData_BBox.prototype.PropertiesPutBack = {
++		c1: 0, r1: 1, c2: 2, r2: 3, isPutBack: 4
++	};
+ 	UndoRedoData_BBox.prototype.getType = function () {
+ 		return UndoRedoDataTypes.BBox;
+ 	};
+ 	UndoRedoData_BBox.prototype.getProperties = function () {
+-		return this.Properties;
++		return this.isPutBack ? this.PropertiesPutBack : this.Properties;
+ 	};
+ 	UndoRedoData_BBox.prototype.getProperty = function (nType) {
+@@ -1529,4 +1535,6 @@ function (window, undefined) {
+ 			case this.Properties.r2:
+ 				return this.r2;
++			case this.PropertiesPutBack.isPutBack:
++				return this.isPutBack;
+ 		}
+ 		return null;
+@@ -1546,4 +1554,7 @@ function (window, undefined) {
+ 				this.r2 = value;
+ 				break;
++			case this.PropertiesPutBack.isPutBack:
++				this.isPutBack = value;
++				break;
+ 		}
+ 	};
+@@ -3398,12 +3409,4 @@ function (window, undefined) {
  		return new UndoRedoItemSerializable(ToClass, nActionType, nSheetId, oRange, oData, LocalChange, null)
  	};
 -	UndoRedoCell.prototype.CommuteRelated = function (oActionToUndo, oActionOther) {
@@ -192,7 +270,7 @@ index 05d622d..be1fe03 100644
 -	};
  	UndoRedoCell.prototype.UndoRedo = function (Type, Data, nSheetId, bUndo) {
  		let ws = this.wb.getWorksheetById(nSheetId), t = this;
-@@ -3584,5 +3569,7 @@ function (window, undefined) {
+@@ -3584,5 +3587,7 @@ function (window, undefined) {
  			Type = AscCH.historyitem_Worksheet_ShiftCellsTop;
  		} else if (AscCH.historyitem_Worksheet_Sort === Type) {
 -			;
@@ -201,7 +279,7 @@ index 05d622d..be1fe03 100644
 +			}), Data.sortByRow);
  		} else if (AscCH.historyitem_Worksheet_MoveRange === Type || AscCH.historyitem_Worksheet_Rename === Type ||
  			AscCH.historyitem_Worksheet_Hide === Type || AscCH.historyitem_Worksheet_SetDisplayGridlines === Type ||
-@@ -3600,103 +3587,4 @@ function (window, undefined) {
+@@ -3600,103 +3605,4 @@ function (window, undefined) {
  		return new UndoRedoItemSerializable(ToClass, Type, nSheetId, oRange, Data, LocalChange);
  	};
 -	UndoRedoWoorksheet.prototype.CommuteRelated = function (oActionToUndo, oActionOther) {
@@ -305,14 +383,28 @@ index 05d622d..be1fe03 100644
 -	};
  	UndoRedoWoorksheet.prototype.Undo = function (Type, Data, nSheetId, opt_wb) {
  		this.UndoRedo(Type, Data, nSheetId, true, opt_wb);
-@@ -4627,5 +4515,5 @@ function (window, undefined) {
+@@ -3848,4 +3754,6 @@ function (window, undefined) {
+ 			} else {
+ 				ws.insertRowsBefore(from, to - from + 1);
++				if (Data.isPutBack && ws.setRowsPutBack)
++					ws.setRowsPutBack(0, gc_nMaxCol0, from, to);
+ 				bInsert = true;
+ 				operType = c_oAscInsertOptions.InsertRows;
+@@ -3982,4 +3890,6 @@ function (window, undefined) {
+ 				(false == bUndo && AscCH.historyitem_Worksheet_ShiftCellsBottom === Type)) {
+ 				range.addCellsShiftBottom();
++				if (Data.isPutBack && ws.setRowsPutBack)
++					ws.setRowsPutBack(c1, c2, r1, r2);
+ 				bInsert = true;
+ 				operType = c_oAscInsertOptions.InsertCellsAndShiftDown;
+@@ -4627,5 +4537,5 @@ function (window, undefined) {
  				}
  			} else if (isRemove) {
 -				if (index > from){
 +				if (index > to){
  					index -= len;
  				} else if (from <= index && index <= to) {
-@@ -4836,38 +4724,4 @@ function (window, undefined) {
+@@ -4836,38 +4746,4 @@ function (window, undefined) {
  		return true;
  	}
 -	UndoRedoWoorksheet.prototype.CommuteRelatedRowCol = function (oData, isRow, oActionOther) {
@@ -351,7 +443,7 @@ index 05d622d..be1fe03 100644
 -	}
  	function UndoRedoRowCol(wb, bRow) {
  		UndoRedoClassBase.call(this);
-@@ -4893,7 +4747,4 @@ function (window, undefined) {
+@@ -4893,7 +4769,4 @@ function (window, undefined) {
  		return new UndoRedoItemSerializable(ToClass, Type, nSheetId, oRange, Data, LocalChange);
  	};
 -	UndoRedoRowCol.prototype.CommuteRelated = function (oActionToUndo, oActionOther) {
@@ -359,7 +451,7 @@ index 05d622d..be1fe03 100644
 -	}
  	UndoRedoRowCol.prototype.Undo = function (Type, Data, nSheetId) {
  		this.UndoRedo(Type, Data, nSheetId, true);
-@@ -5105,6 +4956,8 @@ function (window, undefined) {
+@@ -5105,6 +4978,8 @@ function (window, undefined) {
  			if (Data.tableName) {
  				var table = ws.model.autoFilters._getFilterByDisplayName(Data.tableName);
 -				table.SortState = bUndo ? Data.from : Data.to;
@@ -370,7 +462,7 @@ index 05d622d..be1fe03 100644
 +			} else if (ws.model.AutoFilter) {
  				ws.model.AutoFilter.SortState = bUndo ? Data.from : Data.to;
  			}
-@@ -5181,17 +5034,4 @@ function (window, undefined) {
+@@ -5181,17 +5056,4 @@ function (window, undefined) {
  		return new UndoRedoItemSerializable(ToClass, type, nSheetId, oRange, data, LocalChange);
  	};
 -	UndoRedoAutoFilters.prototype.CommuteRelated = function (oActionToUndo, oActionOther) {
@@ -390,10 +482,10 @@ index 05d622d..be1fe03 100644
  	function UndoRedoSparklines(wb) {
 diff --git a/cell/model/UndoTrace.js b/cell/model/UndoTrace.js
 new file mode 100644
-index 0000000..ffa689e
+index 0000000..72f0051
 --- /dev/null
 +++ b/cell/model/UndoTrace.js
-@@ -0,0 +1,1345 @@
+@@ -0,0 +1,1391 @@
 +/*
 + * Copyright (C) 2026 Unformat. Added on 2026-12-31 to a modified version of ONLYOFFICE sdkjs
 + * (Copyright (C) Ascensio System SIA, 2009-2026). It is not part of ONLYOFFICE's release.
@@ -511,6 +603,7 @@ index 0000000..ffa689e
 +		this.Segments = [this.CreateSegment()];	// what was written between them
 +		this.Unknown = [];
 +		this.Reason = "";				// why the last place was refused, for the note
++		this.Blocker = null;			// and the change that is in the way, when it is known
 +		this.Formulas = [];
 +		for (let i = start; i < changes.length; ++i) {
 +			let change = changes[i];
@@ -674,8 +767,10 @@ index 0000000..ffa689e
 +		let unknown = this.Unknown.filter(function (item) {
 +			return item.seq > seq && !item.change.IsReverted() && (null == item.s || item.s === sheet);
 +		})[0];
-+		if (unknown)
++		if (unknown) {
 +			this.Reason = "unknown " + getName(unknown.change);
++			this.Blocker = unknown.change;
++		}
 +		return !unknown;
 +	};
 +	CUndoTrace.prototype.GetZones = function (step, piece) {
@@ -804,8 +899,11 @@ index 0000000..ffa689e
 +		if (!(segment.kinds & kind))
 +			return true;
 +		let isOther = function (write) {
-+			return write.seq > seq && (write.kind & kind) && !write.change.IsReverted();
-+		};
++			if (write.seq <= seq || !(write.kind & kind) || write.change.IsReverted())
++				return false;
++			this.Blocker = write.change;
++			return true;
++		}.bind(this);
 +		for (let i = 0; i < pieces.length; ++i) {
 +			let p = pieces[i];
 +			if (p.dead)
@@ -837,6 +935,7 @@ index 0000000..ffa689e
 +	 */
 +	CUndoTrace.prototype.Follow = function (sheet, r1, c1, r2, c2, seq, kind, line) {
 +		let pieces = [{s: sheet, r1: r1, c1: c1, r2: r2, c2: c2, r: r1, c: c1, dead: null}];
++		this.Blocker = null;
 +		let lo = 0, hi = this.Steps.length;
 +		while (lo < hi) {
 +			let mid = (lo + hi) >> 1;
@@ -857,9 +956,11 @@ index 0000000..ffa689e
 +				return null;
 +			}
 +		}
-+		this.Reason = pieces.some(function (p) {
++		let gone = pieces.filter(function (p) {
 +			return !!p.dead;
-+		}) ? "gone" : "";
++		})[0];
++		this.Reason = gone ? "gone" : "";
++		this.Blocker = gone ? gone.dead.by : null;
 +		return pieces;
 +	};
 +	/**
@@ -949,6 +1050,7 @@ index 0000000..ffa689e
 +		let first = index - 1;
 +		for (; GONE === prev && first >= 0 && first >= index - MAX; --first)
 +			prev = find(first);
++		this.Blocker = null;
 +		if (GONE === prev && first < 0) {
 +			this.Reason = "no certain place";
 +			return 0 === next ? 0 : null;
@@ -966,11 +1068,13 @@ index 0000000..ffa689e
 +	 */
 +	CUndoTrace.prototype.IsTailWhole = function (sheet, isRow, start, b1, b2, seq) {
 +		this.Reason = "cells beside it";
++		this.Blocker = null;
 +		let later = this.Later;
 +		for (let i = 0; i < later.length; ++i) {
 +			let change = later[i].change;
 +			if (later[i].seq <= seq || !isWorksheet(change))
 +				continue;
++			this.Blocker = change;
 +			let isSorted = CH.historyitem_Worksheet_Sort === change.nActionType, isMoved = CH.historyitem_Worksheet_MoveRange === change.nActionType;
 +			let line = this.GetLineChange(change);
 +			if (!line && !isSorted && !isMoved)
@@ -1022,6 +1126,7 @@ index 0000000..ffa689e
 +			}
 +		}
 +		this.Reason = "";
++		this.Blocker = null;
 +		return true;
 +	};
 +	/**
@@ -1160,6 +1265,33 @@ index 0000000..ffa689e
 +		return isRow ? {r1: from + shift, c1: 0, r2: to + shift, c2: INF} : {r1: 0, c1: from + shift, r2: INF, c2: to + shift};
 +	};
 +	/**
++	 * Is it somebody else's change that is in the way? Only said when it is certain: the change is known, or nothing of one's own came after
++	 * the step on these sheets
++	 */
++	CUndoTrace.prototype.IsForeignCause = function (start) {
++		if (this.Blocker)
++			return !!this.Blocker.IsForeign;
++		if (!this.Reason || "a formula" === this.Reason)
++			return false;
++		let sheets = {}, isForeign = false;
++		for (let i = start; i < this.Count; ++i) {
++			let change = this.Changes[i];
++			if (!change || !change.nSheetId)
++				continue;
++			if (i < this.End) {
++				sheets[change.nSheetId] = true;
++				if (change.oData && change.oData.sheetIdTo)
++					sheets[change.oData.sheetIdTo] = true;
++			} else if (sheets[change.nSheetId]) {
++				if (change.IsForeign)
++					isForeign = true;
++				else if (!change.IsReverted())
++					return false;
++			}
++		}
++		return isForeign;
++	};
++	/**
 +	 * A rule of conditional formatting: added, deleted or changed
 +	 */
 +	CUndoTrace.prototype.GetReverseRule = function (change, seq) {
@@ -1171,6 +1303,7 @@ index 0000000..ffa689e
 +				(isWorksheet(other) && (CH.historyitem_Worksheet_CFRuleAdd === other.nActionType || CH.historyitem_Worksheet_CFRuleDelete === other.nActionType)));
 +		})) {
 +			this.Reason = "written since";
++			this.Blocker = null;
 +			return null;
 +		}
 +		let follow = function (ranges) {
@@ -1250,8 +1383,10 @@ index 0000000..ffa689e
 +				if (null === start || !this.IsKnown(s, seq))
 +					return null;
 +				place = isRow ? {r1: start, c1: 0, r2: INF, c2: INF} : {r1: 0, c1: start, r2: INF, c2: INF};
-+				return [this.Create(change, isRow ? CH.historyitem_Worksheet_AddRows : CH.historyitem_Worksheet_AddCols, s, place,
-+					new AscCommonExcel.UndoRedoData_FromToRowCol(data.bRow, start, start + data.to - data.from))];
++				let lines = new AscCommonExcel.UndoRedoData_FromToRowCol(data.bRow, start, start + data.to - data.from);
++				if (isRow)
++					lines.isPutBack = true;
++				return [this.Create(change, isRow ? CH.historyitem_Worksheet_AddRows : CH.historyitem_Worksheet_AddCols, s, place, lines)];
 +			}
 +			case CH.historyitem_Worksheet_AddRows:
 +			case CH.historyitem_Worksheet_AddCols: {
@@ -1274,8 +1409,11 @@ index 0000000..ffa689e
 +					return null;
 +				n = data.r2 - data.r1;
 +				place = {r1: tail.start, c1: data.c1 + tail.x, r2: tail.start + n, c2: data.c2 + tail.x};
++				let cells = new BBox(place);
++				if (isPutBack)
++					cells.isPutBack = true;
 +				return [this.Create(change, isPutBack ? CH.historyitem_Worksheet_ShiftCellsBottom : CH.historyitem_Worksheet_ShiftCellsTop, tail.s,
-+					{r1: place.r1, c1: place.c1, r2: INF, c2: place.c2}, new BBox(place))];
++					{r1: place.r1, c1: place.c1, r2: INF, c2: place.c2}, cells)];
 +			}
 +			case CH.historyitem_Worksheet_ShiftCellsLeft:
 +			case CH.historyitem_Worksheet_ShiftCellsRight: {
@@ -1740,7 +1878,7 @@ index 0000000..ffa689e
 +	CUndoTrace.GetName = getName;
 +})(window);
 diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
-index 18ef9ef..d8f6167 100644
+index 18ef9ef..5242697 100644
 --- a/cell/model/Workbook.js
 +++ b/cell/model/Workbook.js
 @@ -32,4 +32,6 @@
@@ -1877,111 +2015,171 @@ index 18ef9ef..d8f6167 100644
 +	};
  	Workbook.prototype._DeserializeUndoRedoElems = function(aChanges){
  		var oThis = this;
-@@ -8452,5 +8554,5 @@
+@@ -4912,4 +5014,5 @@
+ 							break;
+ 					}
++					item.IsForeign = true;
+ 					if (true === oThis.oApi.collaborativeEditing.private_AddOverallChange(item))
+ 					{
+@@ -8452,5 +8555,5 @@
  			this.updateUserProtectedRangesOffset(oActualRange, offset);
  		}
 -		if (false == this.workbook.bUndoChanges && (false == this.workbook.bRedoChanges || this.workbook.bCollaborativeChanges)) {
 +		if (this.workbook.isShiftAttached()) {
  			AscCommon.History.LocalChange = true;
  			this.updateSortStateOffset(oActualRange, offset);
-@@ -8561,5 +8663,5 @@
+@@ -8561,5 +8664,5 @@
  			this.updateUserProtectedRangesOffset(oActualRange, offset);
  		}
 -		if (false == this.workbook.bUndoChanges && (false == this.workbook.bRedoChanges || this.workbook.bCollaborativeChanges)) {
 +		if (this.workbook.isShiftAttached()) {
  			AscCommon.History.LocalChange = true;
  			this.updateSortStateOffset(oActualRange, offset);
-@@ -8648,5 +8750,5 @@
+@@ -8648,5 +8751,5 @@
  			this.updateUserProtectedRangesOffset(oActualRange, offset);
  		}
 -		if (false == this.workbook.bUndoChanges && (false == this.workbook.bRedoChanges || this.workbook.bCollaborativeChanges)) {
 +		if (this.workbook.isShiftAttached()) {
  			AscCommon.History.LocalChange = true;
  			this.updateSortStateOffset(oActualRange, offset);
-@@ -8732,5 +8834,5 @@
+@@ -8732,5 +8835,5 @@
  			this.updateUserProtectedRangesOffset(oActualRange, offset);
  		}
 -		if (false == this.workbook.bUndoChanges && (false == this.workbook.bRedoChanges || this.workbook.bCollaborativeChanges)) {
 +		if (this.workbook.isShiftAttached()) {
  			AscCommon.History.LocalChange = true;
  			this.updateSortStateOffset(oActualRange, offset);
-@@ -9951,5 +10053,5 @@
+@@ -9951,5 +10054,5 @@
  	Worksheet.prototype._moveMergedAndHyperlinksPrepare = function(oBBoxFrom, oBBoxTo, copyRange, wsTo, offset) {
  		var res = {merged: [], hyperlinks: []};
 -		if (!(false == this.workbook.bUndoChanges && (false == this.workbook.bRedoChanges || this.workbook.bCollaborativeChanges))) {
 +		if (!(this.workbook.isShiftAttached())) {
  			return res;
  		}
-@@ -10278,5 +10380,5 @@
+@@ -10278,5 +10381,5 @@
  		var renameRes = this.renameDependencyNodes(offset, oBBox);
  		var redrawTablesArr = this.autoFilters.insertColumn( oBBox, dif );
 -		if (false == this.workbook.bUndoChanges && (false == this.workbook.bRedoChanges || this.workbook.bCollaborativeChanges)) {
 +		if (this.workbook.isShiftAttached()) {
  			AscCommon.History.LocalChange = true;
  			this.updateSortStateOffset(oBBox, offset);
-@@ -10340,5 +10442,5 @@
+@@ -10340,5 +10443,5 @@
  		var renameRes = this.renameDependencyNodes(offset, oBBox);
  		var redrawTablesArr = this.autoFilters.insertRows("delCell", oBBox, c_oAscDeleteOptions.DeleteCellsAndShiftTop);
 -		if (false == this.workbook.bUndoChanges && (false == this.workbook.bRedoChanges || this.workbook.bCollaborativeChanges)) {
 +		if (this.workbook.isShiftAttached()) {
  			AscCommon.History.LocalChange = true;
  			this.updateSortStateOffset(oBBox, offset);
-@@ -10389,5 +10491,5 @@
+@@ -10389,5 +10492,5 @@
  		var renameRes = this.renameDependencyNodes(offset, oBBox);
  		var redrawTablesArr = this.autoFilters.insertColumn( oBBox, dif, displayNameFormatTable );
 -		if (false == this.workbook.bUndoChanges && (false == this.workbook.bRedoChanges || this.workbook.bCollaborativeChanges)) {
 +		if (this.workbook.isShiftAttached()) {
  			AscCommon.History.LocalChange = true;
  			this.updateSortStateOffset(oBBox, offset);
-@@ -10486,5 +10588,5 @@
+@@ -10486,5 +10589,5 @@
  
  		this._updateFormulasParents(oActualRange.r1, oActualRange.c1, oActualRange.r2, oActualRange.c2, oBBox, offset, renameRes.shiftedShared);
 -		if (false == this.workbook.bUndoChanges && (false == this.workbook.bRedoChanges || this.workbook.bCollaborativeChanges)) {
 +		if (this.workbook.isShiftAttached()) {
  			AscCommon.History.LocalChange = true;
  			this.updateSortStateOffset(oBBox, offset);
-@@ -21276,5 +21378,5 @@
+@@ -21276,5 +21379,5 @@
  		AscCommon.History.StartTransaction();
  		var oShiftGet = null;
 -		if (false == this.worksheet.workbook.bUndoChanges && (false == this.worksheet.workbook.bRedoChanges || this.worksheet.workbook.bCollaborativeChanges))
 +		if (this.worksheet.workbook.isShiftAttached())
  		{
  			AscCommon.History.LocalChange = true;
-@@ -21313,5 +21415,5 @@
+@@ -21313,5 +21416,5 @@
  				this.worksheet._insertColsBefore(oBBox.c1, nWidth);
  		}
 -		if (false == this.worksheet.workbook.bUndoChanges && (false == this.worksheet.workbook.bRedoChanges || this.worksheet.workbook.bCollaborativeChanges))
 +		if (this.worksheet.workbook.isShiftAttached())
  		{
  			AscCommon.History.LocalChange = true;
-@@ -21387,5 +21489,5 @@
+@@ -21387,5 +21490,5 @@
  		AscCommon.History.StartTransaction();
  		var oShiftGet = null;
 -		if (false == this.worksheet.workbook.bUndoChanges && (false == this.worksheet.workbook.bRedoChanges || this.worksheet.workbook.bCollaborativeChanges))
 +		if (this.worksheet.workbook.isShiftAttached())
  		{
  			AscCommon.History.LocalChange = true;
-@@ -21424,5 +21526,5 @@
+@@ -21424,5 +21527,5 @@
  				this.worksheet._insertRowsBefore(oBBox.r1, nHeight);
  		}
 -		if (false == this.worksheet.workbook.bUndoChanges && (false == this.worksheet.workbook.bRedoChanges || this.worksheet.workbook.bCollaborativeChanges))
 +		if (this.worksheet.workbook.isShiftAttached())
  		{
  			AscCommon.History.LocalChange = true;
-@@ -22043,5 +22145,5 @@
+@@ -22043,5 +22146,5 @@
  		//only single hyperlinks are sorted, all non-single ones are left as is
  		var aSortedHyperlinks = [], hyp;
 -		if (false == this.worksheet.workbook.bUndoChanges && (false == this.worksheet.workbook.bRedoChanges || this.worksheet.workbook.bCollaborativeChanges)) {
 +		if (this.worksheet.workbook.isShiftAttached()) {
  			AscCommon.History.LocalChange = true;
  			var aHyperlinks = this.worksheet.hyperlinkManager.get(this.bbox);
-@@ -22144,5 +22246,5 @@
+@@ -22144,5 +22247,5 @@
  		}
  
 -		if (false == this.worksheet.workbook.bUndoChanges && (false == this.worksheet.workbook.bRedoChanges || this.worksheet.workbook.bCollaborativeChanges)) {
 +		if (this.worksheet.workbook.isShiftAttached()) {
  			AscCommon.History.LocalChange = true;
  			//restore deleted hyperlinks
+diff --git a/cell/view/WorkbookView.js b/cell/view/WorkbookView.js
+index 8346285..720eaf4 100644
+--- a/cell/view/WorkbookView.js
++++ b/cell/view/WorkbookView.js
+@@ -32,4 +32,6 @@
+  *
+  * SPDX-License-Identifier: AGPL-3.0-only
++ *
++ * Modified by Unformat on 2026-12-31: a short notice when an own step cannot be undone. Same licence.
+  */
+ 
+@@ -1387,5 +1389,36 @@
+   };
+ 
++  /**
++   * An own step cannot be undone with certainty, and nothing has changed: said beside the active cell, like the message of a data
++   * validation. It asks for nothing and leaves the focus where it is; it goes after some seconds, or when another cell is chosen
++   * @param {boolean} isForeign - somebody else's change is the reason
++   */
++  WorkbookView.prototype.showUndoRefused = function (isForeign) {
++	this._endUndoNotice();
++	let cell = this.model.getActiveWs().selectionRange.activeCell;
++	this.undoNotice = {
++		text: AscCommon.translateManager.getValue(isForeign ? "Can't undo this. Someone changed it since." : "Can't undo this."),
++		sheetId: this.model.getActiveWs().getId(), row: cell.row, col: cell.col,
++		timer: setTimeout(this._endUndoNotice.bind(this), 6000)
++	};
++	this._onInputMessage();
++  };
++  WorkbookView.prototype._endUndoNotice = function () {
++	if (!this.undoNotice)
++		return;
++	clearTimeout(this.undoNotice.timer);
++	this.undoNotice = null;
++	this._onInputMessage();
++  };
+   WorkbookView.prototype._onInputMessage = function () {
++	if (this.undoNotice) {
++		let ws = this.model.getActiveWs(), cell = ws.selectionRange.activeCell;
++		if (this.undoNotice.sheetId === ws.getId() && this.undoNotice.row === cell.row && this.undoNotice.col === cell.col) {
++			this.handlers.trigger("asc_onInputMessage", null, this.undoNotice.text);
++			return;
++		}
++		clearTimeout(this.undoNotice.timer);
++		this.undoNotice = null;
++	}
+   	var title = null, message = null;
+   	var dataValidation = this.oSelectionInfo && this.oSelectionInfo.dataValidation;
+@@ -3648,4 +3681,5 @@
+       return;
+ 
++	  this._endUndoNotice();
+ 	  if (true !== this.History.Can_Undo() && this.Api && this.CollaborativeEditing && true === this.CollaborativeEditing.Is_Fast() && true !== this.CollaborativeEditing.Is_SingleUser())
+ 	  {
 diff --git a/common/collaborativeHistory.js b/common/collaborativeHistory.js
 index effbd0a..ffd50c5 100644
 --- a/common/collaborativeHistory.js

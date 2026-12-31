@@ -4,17 +4,21 @@
     undo_trial.py cases                 the six cases of ONLYOFFICE/DocumentServer#4044 and two sort cases, one and two people
     undo_trial.py tables                rows of a table under a filter, sorting, formulas; what the server saves; 5,000 rows
     undo_trial.py attached              a merged area, a link and a coloured rule keep to their cells
+    undo_trial.py more                  the notice of a refused undo; redo; point 7 of #4044; one person still has the script as published
     undo_trial.py random SEED MINUTES   mixes of both people's steps and undos, compared with what the sheet should be
 
 What the sheet should be: every cell has an identity that travels with it. The steps are kept as "what was done to which
 identities"; after an undo they are played again without the undone step. If a later step cannot be played without it, the
 only right answer is that nothing changes. An undo may always change nothing: that is counted as refused, by kind of step.
 """
+import base64
 import collections
 import io
 import itertools
 import json
+import os
 import random
+import re
 import subprocess
 import sys
 import threading
@@ -32,6 +36,7 @@ from playwright.sync_api import sync_playwright
 
 RUN, FILE = 'u%d-' % time.time(), {'data': b'', 'version': 0}
 ROWS, COLS, SHEETS = 45, 8, ('Sheet1', 'Sheet2')
+OLD = os.environ.get('PUBLISHED_SCRIPT', '')
 PAGE = """<body style="margin:0;height:100vh"><div id="e"></div><script src="http://localhost:8080/web-apps/apps/api/documents/api.js"></script><script>
 new DocsAPI.DocEditor("e",{documentType:"cell",width:"100%%",height:"100%%",document:{fileType:"xlsx",key:"%s",title:"book.xlsx",url:"http://files:9000/book.xlsx"},
 editorConfig:{callbackUrl:"http://files:9000/save",user:{id:"%s",name:"%s"}},events:{onDocumentReady(){window.ready=1}}})</script>"""
@@ -105,10 +110,20 @@ READ = """([rows,cols])=>{const a=Asc.editor.getJsApi(),out=[];for(const s of a.
 for(let c=0;c<cols;c++)l.push(String(s.GetRange(String.fromCharCode(65+c)+(r+1)).GetValue()));g.push(l)}out.push(g)}return out}"""
 
 
+SOMEONE, PLAIN = "Can't undo this. Someone changed it since.", "Can't undo this."
+
+
 class Person:
-    def __init__(self, who):
-        self.who, self.errors = who, []
-        self.p = browser.new_context(viewport={'width': 1500, 'height': 1400}, permissions=['clipboard-read', 'clipboard-write']).new_page()
+    def __init__(self, who, old=None):
+        """`old`: a folder with the script as it is published; this person gets that one instead of the server's."""
+        self.who, self.errors, self.sent, self.served = who, [], [], []
+        self.p = browser.new_context(viewport={'width': 1500, 'height': 1400}, permissions=['clipboard-read', 'clipboard-write'], service_workers='block').new_page()
+        if old:
+            def published(route):
+                file = re.search(r'sdk-all(-min)?\.js', route.request.url).group()
+                self.served.append(file)
+                route.fulfill(path=os.path.join(old, file), content_type='text/javascript')
+            self.p.route(re.compile(r'/sdkjs/cell/sdk-all(-min)?\.js'), published)
         self.p.add_init_script('Object.defineProperty(navigator,"clipboard",{get:()=>undefined})')   # so the editor uses the events, see clip
         self.p.on('pageerror', lambda e: self.errors.append(str(e)[:200]))
         self.said = []                                                       # what the editor notes when it refuses an undo
@@ -117,8 +132,22 @@ class Person:
         self.p.wait_for_function('window.ready', timeout=120000)
         self.f = next(f for f in self.p.frames if 'spreadsheeteditor' in f.url)
         self.p.wait_for_timeout(4000)
+        # every text that comes up beside the active cell, once for each time it comes up
+        self.js("""()=>{window.told=[];let last=null;Asc.editor.asc_registerCallback('asc_onInputMessage',(t,m)=>{if(m&&m!==last)window.told.push(m);last=m||null})}""")
+
+    def told(self):
+        return self.js('()=>window.told.splice(0)')
+
+    def tip(self):
+        """The notice as it stands on the screen, or nothing."""
+        return [t for t in self.f.locator('.tooltip:visible').all_inner_texts() if 'undo' in t.lower()]
+
+    def focus(self):
+        return self.js("()=>{const e=document.activeElement;return document.hasFocus()+' '+e.tagName+' '+e.id}")
 
     def note(self, data):
+        if isinstance(data, str) and 'saveChanges' in data:
+            self.sent += [base64.b64decode(x + '=' * (-len(x) % 4)) for x in re.findall(r'\d+;([A-Za-z0-9+/]{8,}=*)', data)]
         if isinstance(data, str) and 'undoOwnStep' in data:
             self.said.append(data[data.index('undoOwnStep') + 12:].split('"')[0].strip('\\')[:90])
 
@@ -256,11 +285,11 @@ def cell(grid, where):
 def cases(part):
     bad = []
 
-    def case(title, people, steps, right, saved=False, **kind):
+    def case(title, people, steps, right, saved=False, old='', **kind):
         asked = title                                     # the name in the closing line stays the same, whatever is found
         book(**kind)
-        a = Person('A')
-        b = Person('B') if people == 2 else None
+        a = Person('A', OLD if old == 'A' else None)
+        b = Person('B', OLD if old == 'B' else None) if people == 2 else None
 
         def wait(ms=5000):
             a.p.wait_for_timeout(ms)
@@ -447,6 +476,10 @@ def cases(part):
             wait(8000)
         print('      5,000 rows, two people, ms until the undo was there (sort, 12,000 cells emptied, one row):', took, flush=True)
         return took
+    if part == 'more':
+        more(case)
+        print('%d wrong' % len(bad))
+        return bad
     if part == 'attached':
         def crossed(a, b, wait):
             a.call('12:12', delete('delrow'))
@@ -530,6 +563,138 @@ def cases(part):
             case('%s sort, undo' % ('table' if table else 'plain range'), people, small_sort(table), lambda s, e, m: s == e and m != e, kind='small', table=table)
     print('%d wrong' % len(bad))
     return bad
+
+
+def more(case):
+    def asked(steps):
+        """Steps that ask by themselves; what is not as it should be comes back."""
+        def run(a, b, wait):
+            wrong = []
+            steps(a, b, wait, lambda what, got, want: got == want or wrong.append('%s: %r, not %r' % (what, got, want)))
+            print('\n'.join('      ' + w for w in wrong), end='\n' if wrong else '', flush=True)
+            return wrong
+        return run
+
+    def none(s, e, m):
+        return not m
+
+    def ends(person, prop):
+        """Records whose last property is this one, and true: 4 is the kind `Bool`."""
+        return len([x for x in person.sent if x.endswith(bytes([prop, 4, 1]))])
+
+    def refused(a, b, wait, ask):
+        a.type('D5', 'older')
+        wait(2500)
+        a.type('B5', 'by A')
+        wait()
+        b.type('B5', 'by B')
+        wait()
+        a.go('F5')
+        focus = a.focus()
+        ask('before: nothing said', a.told() + b.told(), [])
+        a.p.keyboard.press('Control+z')
+        wait(2500)
+        ask('said once', a.told(), [SOMEONE])
+        ask('it stands on the screen', a.tip(), [SOMEONE])
+        ask('the other is told nothing', b.told() + b.tip(), [])
+        ask('the focus', a.focus(), focus)
+        ask('the cell', cell(a.read()[0], 'B5'), 'by B')
+        b.type('H9', 'B goes on')
+        wait(1500)
+        ask('it still stands while the other works', a.tip(), [SOMEONE])
+        a.p.keyboard.type('typed')
+        a.p.keyboard.press('Enter')
+        wait(2500)
+        ask('typing goes into the cell', [cell(p.read()[0], 'F5') for p in (a, b)], ['typed'] * 2)
+        ask('it goes with the next cell', a.tip(), [])
+        for where, back in (('F5', 'F5'), ('D5', 'D5')):
+            a.p.keyboard.press('Control+z')
+            wait(3000)
+            ask('undo goes on with ' + where, [cell(p.read()[0], where) for p in (a, b)], [back] * 2)
+        a.p.keyboard.press('Control+z')
+        wait(3000)
+        ask('undone, or nothing to undo: nothing said', a.told() + b.told() + a.tip(), [])
+
+    def goes(a, b, wait, ask):
+        a.type('B5', 'by A')
+        wait()
+        b.type('B5', 'by B')
+        wait()
+        a.p.keyboard.press('Control+z')
+        wait(2000)
+        ask('it stands', a.tip(), [SOMEONE])
+        wait(7000)
+        ask('it goes by itself', a.tip(), [])
+        ask('said once', a.told(), [SOMEONE])
+
+    def by_himself(a, b, wait, ask):
+        a.type('B5', 'first')
+        wait(2500)
+        a.clip('C1:C2', 'copy')
+        a.clip('B5', 'paste')
+        wait()
+        b.type('B6', 'by B')
+        wait()
+        for text in (SOMEONE, PLAIN):                      # the paste: B wrote in it; the word before it: only the own paste is in the way
+            a.undo()
+            wait(2500)
+            ask('said', a.told(), [text])
+        ask('nothing has changed', [cell(a.read()[0], c) for c in ('B5', 'B6')], ['C1', 'by B'])
+
+    def redone(a, b, wait):
+        a.type('B5', 'by A')
+        wait()
+        b.type('E9', 'by B')
+        wait()
+        a.undo()
+        wait()
+        back = cell(a.read()[0], 'B5')
+        a.js('()=>{Asc.editor.asc_Redo()}')
+        wait()
+        a.type('C6', 'goes on')
+        return back
+
+    def heights(a, b, wait):
+        a.call('B10:B11', insert('down'))
+        wait()
+        b.call('B3:B7', insert('down'))
+        wait()
+        a.undo()
+
+    def mixed(what, sheet_rows):
+        def steps(a, b, wait, ask):
+            old = a if a.served else b
+            ask('one has the script as published', bool(old.served) and not (a.served and b.served), True)
+            start = a.read()
+            a.call(*what)
+            wait()
+            ask('deleted for both', a.read() == b.read() != start, True)
+            before = ends(a, 3 if sheet_rows else 4)
+            a.undo()
+            wait()
+            ask('the put-back record says so, only from the new script', ends(a, 3 if sheet_rows else 4) - before, 0 if old is a else 1)
+            ask('all back for A', a.read() == start, True)
+            ask('all back for B', b.read() == start, True)
+            b.type('B9', 'after, by B')
+            wait(2500)
+            a.type('E12', 'after, by A')
+            wait()
+            ask('both go on', [[cell(p.read()[0], c) for c in ('B9', 'E12')] for p in (a, b)], [['after, by B', 'after, by A']] * 2)
+            ask('no error', a.errors + b.errors, [])
+        return asked(steps)
+
+    case('refused: a notice, once, the focus stays, the older steps are there', 2, asked(refused), none)
+    case('refused: the notice goes by itself', 2, asked(goes), none)
+    case('refused because of an own step', 2, asked(by_himself), none)
+    case('undo, then redo at once: both see the same', 2, redone,
+         lambda s, e, m: m == 'B5' and cell(e[0], 'B5') in ('B5', 'by A') and cell(e[0], 'E9') == 'by B' and cell(e[0], 'C6') == 'goes on')
+    case('point 7: cells put in, B puts in more above, undo', 2, heights,
+         lambda s, e, m: [r[1] for r in e[0][:33]] == [r[1] for r in s[0][:2]] + [''] * 5 + [r[1] for r in s[0][2:28]] and [r[2:] for r in e[0]] == [r[2:] for r in s[0]])
+    if os.path.isdir(OLD):
+        table_row, sheet_row = ('A4', "asc_deleteCellsInTable('Data',Asc.c_oAscDeleteOptions.DeleteRows)"), ('4:5', delete('delrow'))
+        for who in 'BA':
+            case('%s has the script as published: a table row deleted, undo' % who, 2, mixed(table_row, False), none, 'A1:C9', kind='towns', old=who)
+            case('%s has the script as published: sheet rows deleted, undo' % who, 2, mixed(sheet_row, True), none, old=who)
 
 
 # ---- the sheet as it should be ------------------------------------------------------------------------------------------
@@ -711,6 +876,7 @@ def random_walk(seed, minutes):
         book('words')
         people = {w: Person(w) for w in 'AB'}
         steps, stack, by, near, log, n, refused = [], {'A': [], 'B': []}, {}, (), [], 100, set()      # above the sheet numbers: identities start with one or the other
+        acts, made_at = [], {}                            # who did or undid something, in order
         state = play(steps)
 
         def settle(rights, patience):
@@ -736,8 +902,18 @@ def random_walk(seed, minutes):
                     rights = list(without(steps, gone))
                     texts = [shown(st) for _, st in rights]
                     log.append('%s undoes %d %s' % (who, gone, kind))
+                    noted, others = len(p.said), any(w != who for w in acts[made_at[gone]:])
+                    for w in 'AB':
+                        people[w].told()
                     p.undo()
+                    acts.append(who)
                     got = settle([t for t in texts if t != before], 4 if any(t != before for t in texts) else 2.5)
+                    told, elsewhere = p.told(), people['B' if who == 'A' else 'A'].told()
+                    for text in told:
+                        count['notice: ' + text] += 1
+                    if len(told) != len(p.said) - noted or elsewhere or (SOMEONE in told and not others) or set(told) - {SOMEONE, PLAIN}:
+                        count['WRONG notice'] += 1
+                        print('WRONG notice: seed %d: %s, after %s: said %s, noted %s, to the other %s' % (seed, log[-1], after, told, p.said[noted:], elsewhere), flush=True)
                     if got[0] == got[1] and got[0] in texts and got[0] != before:
                         near, state = rights[texts.index(got[0])]
                         steps = [x for x in steps if x[0] != gone]
@@ -786,6 +962,8 @@ def random_walk(seed, minutes):
                           for r in range(ROWS) for c in range(COLS) if not got[0][s][r][c] == got[1][s][r][c] == want[s][r][c]][:6], flush=True)
                     break
                 state, by[n] = new, who
+                made_at[n] = len(acts)
+                acts.append(who)
                 steps.append(step)
                 stack[who].append((n, step[1]))
                 count['step ' + step[1]] += 1
@@ -808,7 +986,7 @@ def random_walk(seed, minutes):
 if __name__ == '__main__':
     threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), Host).serve_forever, daemon=True).start()
     browser = sync_playwright().start().chromium.launch()
-    named = sys.argv[1] in ('cases', 'tables', 'attached')
+    named = sys.argv[1] in ('cases', 'tables', 'attached', 'more')
     failed = cases(sys.argv[1]) if named else ['%d undos' % n for n in [random_walk(int(sys.argv[2]), float(sys.argv[3]))] if n]
     browser.close()
     # the last line: a trial that was cut off has none, and so cannot be read as all right

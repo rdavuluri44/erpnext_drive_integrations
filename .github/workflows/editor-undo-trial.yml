@@ -56,7 +56,7 @@ jobs:
       fail-fast: false
       matrix:
         way: [joined]
-        part: [cases, tables, attached, '1', '2', '3', '4']
+        part: [cases, tables, attached, more, '1', '2', '3', '4']
         include:
           - way: built
             part: cases
@@ -95,10 +95,14 @@ jobs:
           LOG=/var/log/onlyoffice/documentserver/docservice/out.log
           for i in $(seq 100); do [ "$(curl -fs localhost:8080/healthcheck)" = true ] && break; sleep 4; done
           for i in $(seq 75); do [ "$(docker exec editor grep -c 'server listening' $LOG)" -ge 2 ] && break; sleep 4; done
+          docker create --name published "$IMAGE" > /dev/null; mkdir "$RUNNER_TEMP/published"          # for one person whose tab is older than the server
+          for f in sdk-all.js sdk-all-min.js; do docker cp -L "published:/var/www/onlyoffice/documentserver/sdkjs/cell/$f" "$RUNNER_TEMP/published/$f"; done
+          docker rm published > /dev/null; ls -l "$RUNNER_TEMP/published"
           sleep 10; docker exec editor ls -l /var/www/onlyoffice/documentserver/sdkjs/cell
       - name: The trial
         env:
           PART: ${{ matrix.part }}
+          PUBLISHED_SCRIPT: ${{ matrix.part == 'more' && format('{0}/published', runner.temp) || '' }}
         run: |
           case "$PART" in [0-9]*) set -- random "$PART" 15 ;; *) set -- "$PART" ;; esac
           "$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/undo_trial.py "$@"
