@@ -328,6 +328,8 @@ class Desk(Page):
         self.page = self.context.new_page()
         self.page.on('console', lambda line: self.told.append((time.time(), line.text[7:])) if line.text.startswith('trial: ') else None)
         self.page.on('pageerror', lambda error: self.errors.append(str(error)[:200]))
+        self.page.on('console', lambda line: self.said.append(line.text[:300]) if line.type in ('error', 'warning') and not line.text.startswith('trial: ') else None)
+        self.page.on('requestfailed', lambda r: self.said.append('%s %s' % (r.failure, r.url[:120])))
         steps = []
 
         def answer(route):
@@ -360,7 +362,7 @@ class Desk(Page):
         self.page.goto('https://%s/place_holder' % DESK)
         if not self.hears('chat is in', 0, 60):
             self.shot('desk-chat-not-in')
-            raise SystemExit("the Desk's hidden Chat did not sign in: %s" % self.errors[:5])
+            raise SystemExit("the Desk's hidden Chat did not sign in: %s" % json.dumps({'errors': self.errors[:5], 'frames': [f.url[:100] for f in self.page.frames], 'told': self.told[-5:], 'said': self.said[-25:]}, indent=1))
 
     def hears(self, word, since, seconds):
         """The first time after `since` that a page told this (a word, or the start of it)."""
@@ -656,7 +658,8 @@ def tried(launch, browser, asha, ravi, site, direct, same):
 
     call_window(one, two, site, direct)
 
-    third = Desk(launch('--autoplay-policy=document-user-activation-required'), ravi)
+    # The Desk's page comes from the trial and not from an address; Chrome's rule about the way from there to a private address has no meaning here.
+    third = Desk(launch('--autoplay-policy=document-user-activation-required', '--disable-features=LocalNetworkAccessChecks'), ravi)
     in_the_desk(one, third, site, direct)
 
     print('\n9. What people were asked, and where the pages went', flush=True)
