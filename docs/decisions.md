@@ -10,6 +10,8 @@ discussion that led to a decision is not repeated here.
 - **What:** the undo follows the place of the step through everything that came after it. What cannot be placed with certainty is refused as a whole, and a short notice beside the cell says so.
 - **Why refuse:** an undo that does nothing can be put right by hand; one that writes into a colleague's cells is not even noticed.
 - **Alternative, not taken:** repair the old rules one by one (each kind of change against each other kind; a missing pair would again write into the wrong cell).
+- **New rows, columns and cells go again only when unused:** the code lists what is harmless, and everything else a colleague did there refuses. **Alternative, not taken:** list what is harmful; a kind
+  nobody thought of (comments were one) would be lost without a word.
 - **Rows that come back say so in the change record** (one optional property), so that each person's own filter decides whether they show. **Alternative, not taken:** guess it from the record's
   place, which cannot tell a row put back from a new one. A script without the change passes over it.
 - **On a site:** server and browsers change together, with no file open, every tab loaded anew. **Way back:** the script of before, in the same way.

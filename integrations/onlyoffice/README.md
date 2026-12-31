@@ -341,7 +341,7 @@ the headings on top; and a renamed table keeps the filters of every sheet view (
 ## Undo with two people in a file (register OFFICE-24)
 
 `source/40-undo-own-step.patch` changes ONLYOFFICE's source so that an undo follows its own step through the colleagues' later changes, or refuses it and says so beside the cell.
-`undo_trial.py` tries it in the editor we pin (`editor-undo-trial.yml`): `cases`, `tables`, `attached`, `more` (the notice, redo, one person with the published script), and `random SEED MINUTES`: two people
+`undo_trial.py` tries it in the editor we pin (`editor-undo-trial.yml`): `cases`, `tables`, `attached`, `more` (the notice, redo, one person with the published script), `notes` (comments, and what a colleague puts into new rows, columns and cells), `speed` (2,499 blocks in one step), and `random SEED MINUTES`: two people
 at random, each undo compared with a model of the sheet. Its last line is `RESULT ... all right`, `wrong: ...`, or `not known: ...` when a page of the editor did not start.
 
 ## India: typed dates read dd-mmm-yy (register OFFICE-11)

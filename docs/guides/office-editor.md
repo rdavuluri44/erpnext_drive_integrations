@@ -170,7 +170,9 @@ saves and recovers stuck files.
   among the records and miss one: take it from an earlier version in Drive.
 - **Undo takes back one's own step, also with colleagues in the file** (owner, 31 December 2026: "build the editor patch"; P61, register OFFICE-24). It finds the place again after the
   colleagues' changes and leaves these alone. When that is not certain, nothing changes, and beside the cell stands for a few seconds "Can't undo this. Someone changed it since." or "Can't undo
-  this."; the next Ctrl+Z takes the step before. ~~An undo with two people in the file could write over the colleague's cells or do nothing~~ (ONLYOFFICE's own fault).
+  this."; the next Ctrl+Z takes the step before. Rows, columns or cells one has put in stay when a
+  colleague has put anything there since: a word, a comment, a link, a colour, a picture. A comment that a colleague has answered stays too. A step of very many parts can be refused because looking for
+  its places takes too long. ~~An undo with two people in the file could write over the colleague's cells or do nothing~~ (ONLYOFFICE's own fault).
 - **An error ends the editing, it never passes unseen** (owner, 29 December 2026; P61). When a filter, a sort or the own view fails inside the editor,
   ONLYOFFICE's error window opens, the document can only be read, and the server's log has a `changesError` line. Open the file again to go on.
   An error in our own layout only gets a line in the log, "editing goes on". ONLYOFFICE itself may still end the editing at a harmless error (OFFICE-15).

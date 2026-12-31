@@ -5,6 +5,8 @@
     undo_trial.py tables                rows of a table under a filter, sorting, formulas; what the server saves; 5,000 rows
     undo_trial.py attached              a merged area, a link and a coloured rule keep to their cells
     undo_trial.py more                  the notice of a refused undo; redo; point 7 of #4044; one person still has the script as published
+    undo_trial.py notes                 comments; what a colleague puts into new rows, columns and cells: they are not taken out any more
+    undo_trial.py speed                 2,499 blocks of rows deleted in one step and taken back: how long A, B and the save are at it
     undo_trial.py open                  does a page always get ready: opened many times, with the service worker, without it, and blocked by the browser
     undo_trial.py random SEED MINUTES   mixes of both people's steps and undos, compared with what the sheet should be
 
@@ -13,6 +15,7 @@ identities"; after an undo they are played again without the undone step. If a l
 only right answer is that nothing changes. An undo may always change nothing: that is counted as refused, by kind of step.
 """
 import base64
+import binascii
 import collections
 import io
 import itertools
@@ -20,11 +23,13 @@ import json
 import os
 import random
 import re
+import struct
 import subprocess
 import sys
 import threading
 import time
 import urllib.request
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import openpyxl
@@ -43,6 +48,14 @@ new DocsAPI.DocEditor("e",{documentType:"cell",width:"100%%",height:"100%%",docu
 editorConfig:{callbackUrl:"http://files:9000/save",user:{id:"%s",name:"%s"}},events:{onDocumentReady(){window.ready=1}}})</script>"""
 
 
+def picture():
+    """A red square, 40 by 40."""
+    def chunk(kind, data):
+        return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', binascii.crc32(kind + data))
+    return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 40, 40, 8, 2, 0, 0, 0)) + chunk(
+        b'IDAT', zlib.compress((b'\0' + b'\xff\0\0' * 40) * 40)) + chunk(b'IEND', b'')
+
+
 class Host(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -57,6 +70,8 @@ class Host(BaseHTTPRequestHandler):
     def do_GET(self):
         if 'book' in self.path:
             return self.reply(FILE['data'], 'application/octet-stream')
+        if 'square' in self.path:
+            return self.reply(picture(), 'image/png')
         self.reply((PAGE % (RUN + str(FILE['version']), self.path[-1], self.path[-1])).encode(), 'text/html')
 
     def do_POST(self):
@@ -83,6 +98,11 @@ def book(kind='address', table=False):
             b.active.append(r)
         if table:
             b.active.add_table(Table(displayName='Data', ref='A1:C5'))
+    elif kind == 'blocks':                                 # a table with nothing beside it
+        b.active.append(['No', 'Name', 'Town'])
+        for n in range(1, 5001):
+            b.active.append([n, 'name%d' % n, 'xy'[n % 2]])
+        b.active.add_table(Table(displayName='Data', ref='A1:C5001'))
     elif kind in ('towns', 'large'):
         rows = 8 if kind == 'towns' else 5000
         b.active.append(['No', 'Name', 'Town'])
@@ -282,6 +302,35 @@ class Person:
                     found[what].append(where % r)
         found['rule'] = self.js("""()=>Asc.editor.asc_getCF(Asc.c_oAscSelectionForCFType.worksheet,Asc.editor.asc_getActiveWorksheetIndex())[0].map(r=>String(r.asc_getLocation()[1]))""")
         return found
+
+    def comment(self, where, text, sheet=0):
+        self.go(where, sheet)
+        self.js("""(text)=>{const c=new Asc.asc_CCommentData();c.asc_putText(text);c.asc_putUserName('someone');
+            c.asc_putDocumentFlag(false);Asc.editor.asc_addComment(c)}""", text)
+
+    def answer(self, where, text):
+        """As the panel does it: the comment is given again, with one answer more."""
+        self.js("""([where,text])=>{const id=Asc.editor.getJsApi().GetActiveSheet().GetRange(where).GetComment().GetId(),o=Asc.editor.asc_findComment(id),
+            n=new Asc.asc_CCommentData(),a=new Asc.asc_CCommentData();n.asc_putText(o.asc_getText());n.asc_putUserId(o.asc_getUserId());
+            n.asc_putUserName(o.asc_getUserName());n.asc_putTime(o.asc_getTime());n.asc_putDocumentFlag(false);n.asc_putSolved(o.asc_getSolved());
+            for(let i=0;i<o.asc_getRepliesCount();i++)n.asc_addReply(o.asc_getReply(i));a.asc_putText(text);n.asc_addReply(a);
+            Asc.editor.asc_changeComment(id,n)}""", [where, text])
+
+    def notes(self):
+        """The comments on the sheet that shows: the cell, the text and how many answers."""
+        return self.js("""([rows,cols])=>{const s=Asc.editor.getJsApi().GetActiveSheet(),o=[];for(let r=1;r<=rows;r++)for(let c=0;c<cols;c++){
+            const w=String.fromCharCode(65+c)+r,n=s.GetRange(w).GetComment();if(n)o.push(w+' '+n.GetText()+' '+n.GetRepliesCount())}return o}""", [ROWS, COLS])
+
+    def link(self, where):
+        """A link on a cell, and no text with it."""
+        self.go(where)
+        self.js("""()=>{const h=new Asc.asc_CHyperlink();h.asc_setHyperlinkUrl('http://example.org/');h.asc_setText(null);Asc.editor.asc_insertHyperlink(h)}""")
+
+    def has(self, where):
+        """Is there a link on the cell, its colour, and the pictures of the sheet."""
+        self.go(where)
+        return self.js("""()=>{const i=Asc.editor.asc_getCellInfo(),f=i.asc_getXfs().asc_getFillColor();return [!!i.asc_getHyperlink(),f?[f.asc_getR(),f.asc_getG(),f.asc_getB()].join():'',
+            Asc.editor.getJsApi().GetActiveSheet().GetAllDrawings().length]}""")
 
     def table(self):
         """Which of the cells A8 to A11 belong to a table."""
@@ -538,6 +587,10 @@ def cases(part):
         more(case)
         print('%d wrong' % len(bad))
         return bad
+    if part == 'notes':
+        notes(case)
+        print('%d wrong' % len(bad))
+        return bad
     if part == 'attached':
         def crossed(a, b, wait):
             a.call('12:12', delete('delrow'))
@@ -623,19 +676,241 @@ def cases(part):
     return bad
 
 
+def asked(steps):
+    """Steps that ask by themselves; what is not as it should be comes back."""
+    def run(a, b, wait):
+        wrong = []
+        steps(a, b, wait, lambda what, got, want: got == want or wrong.append('%s: %r, not %r' % (what, got, want)))
+        print('\n'.join('      ' + w for w in wrong), end='\n' if wrong else '', flush=True)
+        return wrong
+    return run
+
+
+def none(s, e, m):
+    return not m
+
+
+def notes(case):
+    def used(where, kind, cell_there, act, look):
+        """A puts something in and types in it, B puts something else there, A takes back twice: the word goes, the rest stays and is said."""
+        def steps(a, b, wait, ask):
+            a.call(where, insert(kind))
+            wait()
+            a.type(cell_there, 'by A')
+            wait()
+            act(b)
+            wait(7000)
+            was = look(b)
+            ask('A sees what B has put there', look(a), was)
+            before = a.read()
+            a.told()
+            a.undo()
+            wait()
+            now = [p.read() for p in (a, b)]
+            ask('the word is taken back', [cell(g[0], cell_there) for g in now], ['', ''])
+            ask('and nothing said', a.told(), [])
+            a.undo()
+            wait()
+            ask('said once', a.told(), [SOMEONE])
+            ask('B is told nothing', b.told(), [])
+            ask('what was put in stays', [p.read() for p in (a, b)], now)
+            ask('it is a real difference', before != now[0], True)
+            ask('what B has put there stays', [look(p) for p in (a, b)], [was, was])
+            ask('no error', a.errors + b.errors, [])
+        return asked(steps)
+
+    def moved(a, b, wait, ask):
+        a.comment('C5', 'keep')
+        wait()
+        ask('before', [p.notes() for p in (a, b)], [['C5 keep 0']] * 2)
+        start = a.read()
+        a.call('4:5', delete('delrow'))
+        wait()
+        ask('gone with its row', [p.notes() for p in (a, b)], [[]] * 2)
+        b.call('4:4', delete('delrow'))
+        wait()
+        a.undo()
+        wait()
+        got = [p.read() for p in (a, b)]
+        if a.told():
+            ask('refused: nothing has changed', [p.notes() for p in (a, b)], [[]] * 2)
+            print('      refused', flush=True)
+            return
+        ask('rows 4 and 5 are back, 6 is not', got, [[start[0][:5] + start[0][6:] + [[''] * COLS], start[1]]] * 2)
+        ask('the comment is on its cell', [p.notes() for p in (a, b)], [['C5 keep 0']] * 2)
+
+    def shifted(a, b, wait, ask):
+        a.comment('C9', 'mine')
+        wait()
+        b.call('3:4', insert('insrow'))
+        wait()
+        ask('it went down', [p.notes() for p in (a, b)], [['C11 mine 0']] * 2)
+        a.undo()
+        wait()
+        ask('undo of a comment that has moved', [p.notes() for p in (a, b)], [[]] * 2)
+        ask('nothing said', a.told(), [])
+
+    def answered(a, b, wait, ask):
+        a.comment('C5', 'question')
+        wait()
+        b.answer('C5', 'answer')
+        wait()
+        ask('the answer is there', [p.notes() for p in (a, b)], [['C5 question 1']] * 2)
+        a.undo()
+        wait()
+        ask('it stays', [p.notes() for p in (a, b)], [['C5 question 1']] * 2)
+        ask('said once', a.told(), [SOMEONE])
+
+    def nobody(a, b, wait, ask):
+        a.comment('C5', 'mine')
+        wait()
+        b.type('C5', 'by B')
+        wait()
+        a.undo()
+        wait()
+        ask('an own comment goes, the word of the other stays', [(p.notes(), cell(p.read()[0], 'C5')) for p in (a, b)], [([], 'by B')] * 2)
+
+    def gone(a, b, wait, ask):
+        a.type('B12', 'by A')
+        wait()
+        b.call('10:13', delete('delrow'))
+        wait()
+        now = a.read()
+        a.undo()
+        wait()
+        ask('nothing has changed', [p.read() for p in (a, b)], [now] * 2)
+        ask('said once', a.told(), [SOMEONE])
+
+    def elsewhere(a, b, wait, ask):
+        start = a.read()
+        a.call('5:6', insert('insrow'))
+        wait()
+        b.comment('C20', 'elsewhere')
+        wait(2000)
+        b.link('D21')
+        wait()
+        a.undo()
+        wait()
+        ask('nothing in the new rows: they go', [p.read() for p in (a, b)], [start] * 2)
+        ask('the comment goes with its cell', [p.notes() for p in (a, b)], [['C18 elsewhere 0']] * 2)
+        ask('the link too', [p.has('D19')[0] for p in (a, b)], [True, True])
+
+    def comments(p):
+        return p.notes()
+    for what, where, kind, spot in (('a row', '5:5', 'insrow', 'C5'), ('a column', 'C:C', 'inscol', 'C5'), ('cells', 'C5:D6', 'down', 'C5')):
+        case('A puts in %s and types, B comments there, undo twice' % what, 2, used(where, kind, spot, lambda b, spot=spot: b.comment(spot, 'by B'), comments), none)
+    for what, act in (('sets a link', lambda b: b.link('D5')),
+                      ('colours a cell', lambda b: b.call('D5', 'asc_setCellBackgroundColor(new Asc.asc_CColor(255,0,0))')),
+                      ('puts a picture', lambda b: b.call('D5', "asc_addImageDrawingObject(['http://files:9000/square.png'])"))):
+        case('A puts in a row and types, B %s there, undo twice' % what, 2, used('5:5', 'insrow', 'C5', act, lambda p: p.has('D5')), none)
+    case('a comment on row 5; A deletes 4 and 5, B deletes the new row 4, undo', 2, asked(moved), none)
+    case('A comments, B puts in rows above, undo', 2, asked(shifted), none)
+    case('A comments, B answers, undo', 2, asked(answered), none)
+    case('A comments, B types in the cell, undo', 2, asked(nobody), none)
+    case('A types, B deletes the row, undo: it is said', 2, asked(gone), none)
+    case('A puts in rows, B comments and links elsewhere, undo', 2, asked(elsewhere), none)
+
+
+BUSY = """()=>{window.BUSY=[0,0];new PerformanceObserver(l=>l.getEntries().forEach(e=>{window.BUSY[0]+=e.duration;window.BUSY[1]=Math.max(window.BUSY[1],e.duration)}))
+    .observe({entryTypes:['longtask']})}"""
+LIMIT = 3                                                  # seconds that a page may stand still for an undo
+
+
+def speed():
+    """5,000 records, a filter by one word, all but one of the shown rows deleted in one step (2,499 blocks), undo. The case of the filter's trial."""
+    bad = []
+
+    def rest(a, people):
+        """Until no page is busy any more: seconds at work, and the longest time without a break, of each."""
+        was = None
+        for _ in range(60):
+            now = [p.js('()=>window.BUSY') for p in people]
+            if now == was:
+                break
+            was = now
+            a.p.wait_for_timeout(4000)
+        return [[round(x / 1000, 1) for x in n] for n in now]
+
+    def shows(p):
+        return p.js("""()=>{const s=Asc.editor.getJsApi().GetActiveSheet(),o=[];for(let r=2;r<=5001;r++){const x=s.GetRange('A'+r);
+            if(!x.GetEntireRow().GetHidden())o.push(String(x.GetValue()))}return o.join(' ')}""")
+
+    def values(p):
+        return p.js("""()=>JSON.stringify(Asc.editor.getJsApi().GetActiveSheet().GetRange('A2:C5001').GetValue())""")
+    for title, kind, between, must in (('nobody else', 'blocks', None, True), ('B types beside it', 'blocks', lambda b: b.type('F3', 'by B'), True),
+                                       ('B puts in a row above', 'blocks', lambda b: b.call('1:1', insert('insrow')), False),
+                                       ('each record has a formula beside it', 'large', None, False)):
+        book(kind=kind)
+        wrong = []
+        try:
+            a, b = Person('A'), Person('B')
+        except Stopped as e:
+            UNKNOWN.append(title)
+            print('NOT KNOWN %s: %s' % (title, e), flush=True)
+            continue
+        try:
+            a.only('C1', 'y')
+            a.p.wait_for_timeout(4000)
+            start, seen = values(a), shows(a)
+            for p in (a, b):
+                p.js(BUSY)
+            a.go('A4:A5001')
+            began = time.time()
+            a.js("()=>{Asc.editor.asc_deleteCellsInTable('Data',Asc.c_oAscDeleteOptions.DeleteRows)}")
+            took = time.time() - began
+            print('      %s\n      deleted: %.1f s; A and B, seconds at work and longest standstill: %s' % (title, took, rest(a, (a, b))), flush=True)
+            left = shows(a)
+            if left == seen or shows(b) != left:
+                wrong.append('the rows were not deleted for both')
+            if between:
+                between(b)
+                rest(a, (a, b))
+            deleted = [values(p) for p in (a, b)]
+            for p in (a, b):
+                p.js('()=>{window.BUSY=[0,0]}')
+            a.told()
+            began = time.time()
+            a.undo()
+            took, busy = time.time() - began, rest(a, (a, b))
+            said = a.told()
+            back = [values(p) for p in (a, b)] == [start] * 2 and [shows(p) for p in (a, b)] == [seen] * 2
+            print('      undo: %s; %.1f s; A and B, seconds at work and longest standstill: %s; %s' % ('all back' if back else 'NOT back', took, busy, said or 'nothing said'), flush=True)
+            if said and [values(p) for p in (a, b)] != deleted:
+                wrong.append('refused, and yet something has changed')
+            if not said and not back and not (between and not must):
+                wrong.append('not all back, and nothing said')
+            if must and not back:
+                wrong.append('this undo must work')
+            if max(n[1] for n in busy) > LIMIT:
+                wrong.append('a page stood still for more than %d seconds' % LIMIT)
+            if between and not must and values(a) != values(b):
+                wrong.append('the two see different cells')
+            began = time.time()
+            a.close()
+            b.close()
+            while not FILE['saved'] and time.time() < began + 600:
+                time.sleep(.5)
+            if FILE['saved']:
+                print('      saved %.1f s after both have gone' % (time.time() - began), flush=True)
+                kept = openpyxl.load_workbook(io.BytesIO(FILE['saved'])).worksheets[0]
+                if back and ([kept.cell(r, 1).value for r in range(2, 5002)] != list(range(1, 5001)) or
+                             ' '.join(str(kept.cell(r, 1).value) for r in range(2, 5002) if not kept.row_dimensions[r].hidden) != seen):
+                    wrong.append('the server saved something else')
+            else:
+                wrong.append('not saved within ten minutes')
+        except Exception as e:
+            wrong.append('could not go on: ' + str(e)[:300])
+            for p in (a, b):
+                try:
+                    p.close()
+                except Exception:
+                    pass
+        print('%-5s %s%s' % ('WRONG' if wrong else 'ok', title, ': ' + '; '.join(wrong) if wrong else ''), flush=True)
+        bad += wrong and [title]
+    return bad
+
+
 def more(case):
-    def asked(steps):
-        """Steps that ask by themselves; what is not as it should be comes back."""
-        def run(a, b, wait):
-            wrong = []
-            steps(a, b, wait, lambda what, got, want: got == want or wrong.append('%s: %r, not %r' % (what, got, want)))
-            print('\n'.join('      ' + w for w in wrong), end='\n' if wrong else '', flush=True)
-            return wrong
-        return run
-
-    def none(s, e, m):
-        return not m
-
     def ends(person, prop):
         """Records whose last property is this one, and true: 4 is the kind `Bool`."""
         return len([x for x in person.sent if x.endswith(bytes([prop, 4, 1]))])
@@ -1077,8 +1352,8 @@ def opened(minutes):
 if __name__ == '__main__':
     threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), Host).serve_forever, daemon=True).start()
     browser = sync_playwright().start().chromium.launch()
-    named = sys.argv[1] in ('cases', 'tables', 'attached', 'more')
-    failed = opened(12) if sys.argv[1] == 'open' else cases(sys.argv[1]) if named else ['%d undos' % n for n in [random_walk(int(sys.argv[2]), float(sys.argv[3]))] if n]
+    named = sys.argv[1] in ('cases', 'tables', 'attached', 'more', 'notes')
+    failed = opened(12) if sys.argv[1] == 'open' else speed() if sys.argv[1] == 'speed' else cases(sys.argv[1]) if named else ['%d undos' % n for n in [random_walk(int(sys.argv[2]), float(sys.argv[3]))] if n]
     browser.close()
     # the last line: a trial that was cut off has none, and so cannot be read as all right
     log = subprocess.run(['docker', 'exec', 'editor', 'cat', '/var/log/onlyoffice/documentserver/docservice/out.log'], check=True, capture_output=True).stdout

@@ -3918,6 +3918,12 @@ on the pinned image 26 November 2026).
   makes the opposite changes for the sheet as it is now. No recorded change is altered. What went away with the cells (merged areas, links, coloured rules, formulas) comes back for everybody.
 - **The safety net:** a place that cannot be followed with certainty (a colleague wrote there, removed it, or the change is of a kind not known here, such as renaming a table) refuses the whole step:
   nothing changes, nothing is half done. The step is given up; the next Ctrl+Z takes the step before it, and typing goes on.
+- **New rows, columns or cells are taken out again only when they are unused.** Anything a colleague has put there since refuses it: a word, comment, link, colour, merged cells, a rule, a validation, a picture.
+  The code lists what is known to be **harmless** (for example a sheet's name or its frozen rows); a kind of change that is not on that list refuses, so a new kind in a later version is refused, not lost.
+  A picture or chart anywhere on that sheet since then refuses too, because its place is not followed.
+- **Comments** are followed like cells: a comment that comes back stands on its own cell. An own comment that a colleague has answered or changed since stays, and the notice says so.
+- **Time:** looking for the places of one step stops after 1.5 seconds and refuses with "Can't undo this.". Putting the changes in place comes after that and is measured by the trial's part `speed`.
+- **When a colleague has deleted every cell of the step,** nothing is left to undo; that is said too.
 - **What the person sees then,** beside the active cell, for about six seconds or until another cell is chosen: "Can't undo this. Someone changed it since.", or "Can't undo this." when no colleague
   is the reason. It uses the editor's own message for data validation: no window, no click, and the cell stays chosen.
 - **The change record gets one optional property,** `isPutBack`, only in the record of rows or cells that an undo puts back. Filters use it to give each person's own answer for these rows (OFFICE-22).
@@ -3927,7 +3933,8 @@ on the pinned image 26 November 2026).
 - **Limits:** a colleague's newer value is never replaced by an older one, so such an undo is refused. An older server beside newer tabs was not tried. `common/collaborativeHistory.js` is shared
   with the text and slide editors; only the spreadsheet script is built and put in place, so nothing changes there, and those editors were **not tested** with it.
 - **Tests:** `undo_trial.py` in the real editor (`.github/workflows/editor-undo-trial.yml`): the cases of the issue on the untouched image (wrong) and with the repair; tables, 5,000 rows, saving and opening
-  again, redo; people at random, compared with a model of the sheet; the notice; one person with the published script. `stress_trial.py` no longer lists a sort taken back with two people as known.
+  again, redo; people at random, compared with a model of the sheet; the notice; one person with the published script; comments and what a colleague puts into new cells (`notes`); 2,499 blocks (`speed`).
+  `stress_trial.py` no longer lists a sort taken back with two people as known.
 - **Upgrade:** **re-apply** with the other patches; first run `undo_trial.py cases` on the untouched new version. **Upstream:** a text for the issue above is ready, not posted yet.
   **To retire:** yes, when a release passes `undo_trial.py` by itself.
 
