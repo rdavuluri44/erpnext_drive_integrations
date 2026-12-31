@@ -177,10 +177,10 @@ def root_at(x, y):
     return user32.GetAncestor(user32.WindowFromPoint(w.POINT(int(x), int(y))), 2)
 
 
-def front_lock():
-    """SPI_GETFOREGROUNDLOCKTIMEOUT"""
-    ms = w.DWORD()
-    return ms.value if user32.SystemParametersInfoW(0x2000, 0, byref(ms), 0) else None
+def place(window, after, left, top, width, height, how):
+    """after: -1 above everything, -2 no longer so. Without the types Windows gets half of that number and moves nothing."""
+    user32.SetWindowPos.argtypes = [c_void_p, c_void_p, *[ctypes.c_int] * 4, w.UINT]
+    return bool(user32.SetWindowPos(window, c_void_p(after), left, top, width, height, how))
 
 
 def _send(*inputs):

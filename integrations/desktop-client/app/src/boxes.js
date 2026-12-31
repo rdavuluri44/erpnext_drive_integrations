@@ -1,13 +1,13 @@
 // Boxes of Windows over our window: a page's own message (alert, confirm), our question about unsaved work, a file or print window. While one is open our
 // window takes no click and no key, so whoever brings the window to the front must get the box. Written with AI assistance (Claude).
 'use strict';
-const { BaseWindow, dialog, powerMonitor } = require('electron');
+const { BaseWindow, dialog } = require('electron');
 
 class Boxes {
   static LOOK = 200;      // ms between two looks whether the box before has gone
-  static JUST = 20;       // seconds since the last key or click at this PC, for a box that a person has closed
+  static GIVEN = 1000;    // ms from that sign to our window taking part again; it was a tenth of a second
   static NO_MORE = 'Prevent this app from creating additional dialogs';      // the engine's own words
-  #line = Promise.resolve(); #passing = false;
+  #line = Promise.resolve(); #passing = false; #given = -Infinity;
   // window(), log(text)
   constructor(app) { this.app = app; this.shown = false; }
   get open() { const w = this.app.window(); return !!w && !w.isDestroyed() && !w.isEnabled(); }
@@ -63,15 +63,14 @@ class Boxes {
     } catch { /* the window ended meanwhile */ }
   }
 
-  // The last box has closed: Windows says it (WM_ENABLE), mostly while that box still has the front. Seen twice: Windows then gave the front to another program
-  // that lay behind. So our window asks for it, now and once more when the box has gone. Only a program that has the front, or had the last key or click, gets it
-  // from Windows: a person who works in another program keeps that one. That holds for 200 seconds after a key or click, so a box that ends by itself later asks for nothing.
+  // A box that has the front and closes gives it to our window (WM_ACTIVATE, with the box as the window before). A file window does so while our window still takes
+  // nothing (it is disabled), so Windows passes the front on to whatever program lies behind, and only then lets our window take part again (WM_ENABLE). Then we ask for
+  // it back. Without that sign another program had the front as the box closed, and it keeps it: nothing is asked.
+  activated(yes, before) { if (yes && before && this.open) this.#given = performance.now(); }
   closed() {
-    const w = this.app.window(), asks = () => {
-      if (!w || w.isDestroyed() || !w.isEnabled() || !w.isVisible() || w.isMinimized() || powerMonitor.getSystemIdleTime() > Boxes.JUST) return;
-      w.focus();
-      w.flashFrame(false);      // with a no Windows lets our button in the taskbar flash
-    };
+    if (performance.now() - this.#given > Boxes.GIVEN) return;
+    this.#given = -Infinity;
+    const w = this.app.window(), asks = () => { if (w && !w.isDestroyed() && w.isEnabled() && w.isVisible() && !w.isMinimized()) w.focus(); };
     asks();
     setImmediate(asks);
   }
