@@ -41,14 +41,14 @@ def build(sdkjs, out, *patches):
     for patch in patches:
         subprocess.run(['git', 'apply', '--whitespace=nowarn', str(Path(patch).resolve())], cwd=sdkjs, check=True)
     header = (sdkjs / 'build/license.header').read_text(encoding='utf-8').rstrip()
-    for mark, value in {'@@AppCopyright': 'Copyright (C) Ascensio System SIA 2012-2026. All rights reserved', '@@PublisherUrl': 'https://www.onlyoffice.com/',
+    for mark, value in {'@@AppCopyright': 'Copyright (C) Ascensio System SIA 2009-2026. All rights reserved', '@@PublisherUrl': 'https://www.onlyoffice.com/',
                         '@@Version': VERSION, '@@Build': NUMBER}.items():
         header = header.replace(mark, value)
     compiled(sdkjs, out, header)
 
 
 def same(out, own):
-    """The heading counts too, but is shown on its own: it holds a year."""
+    """The heading counts too. It holds a year, that of the build."""
     wrong = 0
     for name in NAMES:
         ours, theirs = ((Path(folder) / name).read_bytes() for folder in (out, own))
