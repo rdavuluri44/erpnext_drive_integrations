@@ -848,7 +848,7 @@ index 04b48d1..17224db 100644
  		} else if (AscCH.historyitem_Worksheet_DataValidationDelete === Type) {
  			if (bUndo) {
 diff --git a/cell/model/UndoTrace.js b/cell/model/UndoTrace.js
-index 427969c..30bcd4b 100644
+index 427969c..2462056 100644
 --- a/cell/model/UndoTrace.js
 +++ b/cell/model/UndoTrace.js
 @@ -2351,8 +2351,9 @@
@@ -924,7 +924,7 @@ index 427969c..30bcd4b 100644
  		}
  		// one without a note that the opposite changes would move: somebody has put it in since
  		let opposite = this.Steps.filter(function (step) {
-@@ -2456,6 +2463,71 @@
+@@ -2456,6 +2463,74 @@
  			return refuse();
  		return this.CheckTime() ? null : res;
  	};
@@ -940,14 +940,17 @@ index 427969c..30bcd4b 100644
 +				!t.IsGoneAlong(later.seq);
 +		}))
 +			return null;
-+		let go = function (validation, name) {
-+			return lines.reduce(function (res, line) {
-+				return res && res.goWithLine(ws, "after" === name ? line.after : line.before);
-+			}, validation);
-+		};
++		// Somebody can delete lines and take that back: nothing says so here, it looks like new lines. What the standing one loses and gets back
++		// is a change of its own; what only the noted one loses would stay lost
++		let before = state.before, now = live ? state.after : null, isKnown = lines.every(function (line) {
++			if (!line.before.isAdd && getTaken(before, ws, line.before) !== (now ? getTaken(now, ws, line.after) : getTaken(before, ws, null)))
++				return false;
++			before = before.goWithLine(ws, line.before);
++			now = now && now.goWithLine(ws, line.after);
++			return !!before && (!live || !!now);
++		});
 +		// the one that stands there has to be exactly where the state after the step has got to
-+		let now = live && go(state.after, "after");
-+		return live && (!now || getState(now) !== getState(live.data)) ? null : go(state.before, "before");
++		return !isKnown || (live && getState(now) !== getState(live.data)) ? null : before;
 +	};
 +	/**
 +	 * The whole rows and columns of others since the step, each at two places: after - where it would be with the step and nothing of the later own ones,
@@ -996,10 +999,29 @@ index 427969c..30bcd4b 100644
  	/**
  	 * Has a sheet or a name in the formulas of a deleted validation got another name since, or gone away? One that still stands shows it itself
  	 * @returns {?{}} the change
-@@ -2812,6 +2884,29 @@
+@@ -2812,6 +2887,48 @@
  			});
  		});
  	}
++	/**
++	 * How many of the deleted rows or columns a validation has: with its cells, and with each area that its formulas look at
++	 * @param {?{}} line - null: as if none of them were its own
++	 * @returns {string}
++	 */
++	function getTaken(validation, ws, line) {
++		let count = validation.ranges.length, taken = new Set(), res = [];
++		validation.getReach(ws).forEach(function (area, index) {
++			let mine = new Set();
++			if (line && area.sheet === line.s) {
++				let from = Math.max(line.at, line.isRow ? area.r1 : area.c1), to = Math.min(line.at + line.n - 1, line.isRow ? area.r2 : area.c2);
++				for (let i = from; i <= to; ++i)
++					(index < count ? taken : mine).add(i);
++			}
++			if (index >= count)
++				res.push(mine.size);
++		});
++		return [taken.size].concat(res).join();
++	}
 +	/**
 +	 * Somebody's whole rows or columns, made after an own step: where they would be without it. The own ones go along with them
 +	 * @param {{}} line - of the other one, changed here
@@ -1026,7 +1048,7 @@ index 427969c..30bcd4b 100644
  	// its cells and its formulas
  	function getState(validation) {
  		return (validation.ranges || []).map(function (range) {
-@@ -3125,7 +3220,7 @@
+@@ -3125,7 +3242,7 @@
  			if (1 === drawings.size || (drawing && drawings.has(drawing.Get_Id())))
  				return;
  			isKnown = false;

@@ -143,7 +143,7 @@ const put = (p, all) => {
 	p.rules = all.flatMap(items => items.filter(x => x.kind === 'rule').map(x => x.id));
 	p.names = all.flatMap((items, sheet) => items.filter(x => x.kind === 'name').map(x => ({id: x.id, sheet})));
 	p.sums = all.flatMap((items, sheet) => items.filter(x => x.kind === 'sum').map(x => ({id: x.id, sheet, host: x.host, order: +x.cell[1].slice(1) - 20})));
-	p.S.sums = (t, c) => { let n = 0; t.getRange3(30, 14, 60, c.nCol)._foreachNoEmpty(o => { if (o.isFormula() && o.nCol < c.nCol) n++; }); return n; };      // they stand side by side in one row
+	p.S.sums = (t, c) => { let n = 0; t.getRange3(20, 0, 60, c.nCol)._foreachNoEmpty(o => { if (o.isFormula() && o.nCol < c.nCol) n++; }); return n; };      // they stand side by side in one row
 	p.S.start();
 };
 const seen = p => all2(p).join('\n');
@@ -156,7 +156,7 @@ const all2 = p => [0, 1].map(n => {
 	const plain = (t, own) => /#REF!/.test(t) ? '#REF!' : (/!/.test(t) ? '' : 'Sheet' + (own + 1) + '!') + t.replace(/[$']/g, '').replace(/^(.*!)?([A-Z]+\d+):\2$/, '$1$2');
 	p.names.filter(x => x.sheet === n).forEach(x => items.push('name ' + x.id + ' ' + plain(p.S.wb.dependencyFormulas.getDefNameByName(x.id, null).ref, n)));
 	// a sum stands with the sheet that it looks at; which one it is, its own number in the list of sums says
-	p.S.sheets.forEach((t, own) => t.getRange3(30, 14, 60, 60)._foreachNoEmpty(c => {
+	p.S.sheets.forEach((t, own) => t.getRange3(20, 0, 60, 60)._foreachNoEmpty(c => {
 		if (!c.isFormula()) return;
 		const x = p.sums.find(x => x.host === own && x.order === p.S.sums(t, c));
 		if (x && x.sheet === n) items.push('sum ' + x.id + ' in ' + L(c.nCol) + (c.nRow + 1) + ' ' + plain(c.getFormula().replace(/^=?SUM\((.*)\)$/, '$1'), own));
@@ -243,15 +243,15 @@ const round = (title, items, plan, undos, isAgain) => {
 			}
 			return res;
 		};
-		const takeBack = () => {
-			const step = open.pop(), before = seen(B), isAlone = !log.some((x, i) => !x.isUndone && i > log.indexOf(step));
-			const u = B.undo();
+		const takeBack = (me = B, you = A) => {
+			const step = me === B ? open.pop() : log.filter(x => !x.mine && !x.isUndone).pop(), before = seen(B), isAlone = !log.some((x, i) => !x.isUndone && i > log.indexOf(step));
+			const u = me.undo();
 			sent.push(...u);
-			A.get(u);
-			does.push(u.length ? 'undo' : 'undo refused');
+			you.get(u);
+			does.push((me === B ? '' : 'colleague: ') + (u.length ? 'undo' : 'undo refused'));
 			if (isAlone) alone[u.length ? 0 : 1]++;
 			if (u.length) step.isUndone = true;
-			else { const r = (B.log.slice(-1)[0] || '?').replace('undoOwnStep refused: ', '').slice(0, 70); why[r] = (why[r] || 0) + 1; }
+			else { const r = (me.log.slice(-1)[0] || '?').replace('undoOwnStep refused: ', '').slice(0, 70); why[r] = (why[r] || 0) + 1; }
 			const all = u.length ? worlds() : [], right = u.length ? all.map(said) : [before], got = [seen(B), seen(A)];
 			const res = !right.length ? (got[0] === got[1] ? 'no right answer' : 'WRONG') : right.includes(got[0]) && got[0] === got[1] ? (u.length ? 'right' : 'refused') : 'WRONG';
 			count[res]++;
@@ -266,8 +266,12 @@ const round = (title, items, plan, undos, isAgain) => {
 			}
 			return res;
 		};
-		plan.forEach(doStep);
-		let open = log.filter(x => x.mine);
+		let open = [];
+		for (const step of plan) {
+			if (!step.isBack) doStep(step);
+			else if (log.some(x => !x.mine && !x.isUndone) && takeBack(A, B) === 'WRONG') return;
+		}
+		open = log.filter(x => x.mine);
 		for (let i = 0; i < undos && open.length; i++) if (takeBack() === 'WRONG') return;
 		if (isAgain && plan.some(x => x.mine)) {
 			const first = plan.find(x => x.mine);
@@ -309,6 +313,15 @@ for (const [title, items, plan, undos] of [
 	['cut, and a colleague unmerges it there', [merged(2, 5)], [I(cut(merged(2, 5), 0)), you({sheet: 0, kind: 'unmerge', box: [28, 5, 31, 6]}, {sheet: 0, kind: 'type', box: [29, 6], text: 'word'})], 1],
 	['cut, and a colleague merges where it was', [merged(2, 5)], [I(cut(merged(2, 5), 0)), you({sheet: 0, kind: 'merge', box: [2, 5, 3, 6]})], 1],
 	['a row of it deleted, then the rest cut', [merged(2, 5)], [I(rows(3)), I(cut(merged(2, 4), 0))], 2],
+	['unmerged, a colleague deletes a row of it and takes that back', [merged(2, 10)], [I({sheet: 0, kind: 'unmerge', box: [1, 5, 9, 6]}), you(rows(5)), {isBack: true}], 1],
+	['unmerged, a colleague deletes its first row and takes that back', [merged(2, 10)], [I({sheet: 0, kind: 'unmerge', box: [1, 5, 9, 6]}), you(rows(2)), {isBack: true}], 1],
+	['unmerged, a colleague deletes its last rows and takes that back', [merged(2, 10)], [I({sheet: 0, kind: 'unmerge', box: [1, 5, 9, 6]}), you(rows(9, 2)), {isBack: true}], 1],
+	['unmerged, a colleague deletes all rows of it and takes that back', [merged(2, 10)], [I({sheet: 0, kind: 'unmerge', box: [1, 5, 9, 6]}), you(rows(2, 9)), {isBack: true}], 1],
+	['unmerged, a colleague deletes a column of it and takes that back', [merged(2, 10)], [I({sheet: 0, kind: 'unmerge', box: [1, 5, 9, 6]}), you(cols(6)), {isBack: true}], 1],
+	['a row of it deleted, a colleague deletes the next one and takes that back', [merged(2, 10), link(2, 10), rule(2, 10)], [I(rows(5)), you(rows(7)), {isBack: true}], 1],
+	['its last row deleted, a colleague deletes the one before and takes that back', [merged(2, 10), link(2, 10), rule(2, 10)], [I(rows(10)), you(rows(9)), {isBack: true}], 1],
+	['its column deleted, a colleague deletes a row of it and takes that back', [merged(2, 10), link(2, 10), rule(2, 10)], [I(cols(3), cols(5, 2), cols(6)), you(rows(5)), {isBack: true}], 1],
+	['cut, a colleague deletes a row where it is now and takes that back', [merged(2, 5), rule(2, 5)], [I(cut(merged(2, 5), 0)), you(rows(30)), {isBack: true}], 1],
 	['a colleague puts a row in inside, then both of mine back', [merged(2, 10), link(2, 10), rule(2, 10)], [I(rows(10)), you(rows(5, 1, true)), I(rows(9))], 2],
 ]) for (const more of [[], [{id: 'n1', kind: 'note', boxes: [[4, 2, 4, 2]]}, {id: 'n2', kind: 'note', boxes: [[9, 2, 9, 2]]}, {id: 'n3', kind: 'note', boxes: [[11, 2, 11, 2]]},
 	{id: 'Mine', kind: 'name', boxes: [[1, 2, 9, 2]]}, {id: 's1', kind: 'sum', host: 0, cell: ['r38', 'c20'], boxes: [[1, 2, 9, 2]]}, {id: 's2', kind: 'sum', host: 1, cell: ['r38', 'c20'], boxes: [[2, 2, 3, 2]]}]])
@@ -374,7 +387,7 @@ for (let k = 0; k < +rounds; k++) {
 	const plan = [], mine = 1 + rnd(3);
 	for (let i = 0; i < mine; i++) {
 		plan.push({mine: true, ops: act(true)});
-		if (!isAlone) for (let n = rnd(3); n > 0; n--) plan.push({mine: false, ops: act(false)});
+		if (!isAlone) for (let n = rnd(3); n > 0; n--) { plan.push({mine: false, ops: act(false)}); if (!rnd(3)) plan.push({isBack: true}); }
 	}
 	round('', items, plan, 1 + rnd(3), !rnd(3));
 }

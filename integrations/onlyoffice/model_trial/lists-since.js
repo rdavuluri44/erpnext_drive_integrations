@@ -58,6 +58,8 @@ const put = (p, all) => {
 const go = (p, o) => {
 	const {A} = p.S, s = p.S.sheets[o.s], I = A.c_oAscInsertOptions, D = A.c_oAscDeleteOptions;
 	if (o.kind === 'line') return T.line(p, o, o.s);
+	if (o.kind === 'sort') return s.getRange3(o.r1, o.c1, o.r2, o.c2).sort(A.c_oAscSortOptions.Ascending, o.c1);
+	if (o.kind === 'clear') return s.clearDataValidation([new A.Range(o.c1, o.r1, o.c2, o.r2)], true);
 	const B = new A.Range(o.c1, o.r1, o.c2, o.r2);
 	if (o.kind === 'cut') return s._moveRange(B, new A.Range(o.c1 + o.dc, o.r1 + o.dr, o.c2 + o.dc, o.r2 + o.dr), false, p.S.sheets[o.to]);
 	const say = (add, t) => s.shiftDataValidation(add, (add ? I : D)[t], B, true);
@@ -124,8 +126,40 @@ const wanted = (all, ops) => {
 	return JSON.stringify(Object.keys(o).sort().map(k => k + ' ' + o[k].sort().join(' ; ')));
 };
 const at0 = t => { const m = t.match(/^([A-Z]+)(\d+)(?::([A-Z]+)(\d+))?$/), r = m[2] - 1, c = num(m[1]); return {r: [r, m[4] ? m[4] - 1 : r], c: [c, m[3] ? num(m[3]) : c]}; };
-const count = {right: 0, refused: 0, WRONG: 0, 'written wrong': 0, threw: 0, 'several texts needed': 0}, by = {}, why = {};
+const count = {right: 0, refused: 0, WRONG: 0, 'written wrong': 0, threw: 0, 'several texts needed': 0, 'the colleague was refused': 0}, by = {}, why = {};
 let shown = 0;
+// a colleague deletes what only the noted list has, and takes that back: it looks like new rows then. Coming back wrong is never allowed, a refusal is
+const box = (r1, r2, c1 = 0, c2 = 16383) => ({r1, r2, c1, c2}), out = (at, n = 1, s = 0, row = true) => ({kind: 'line', s, row, add: false, at, n});
+const clear = (r1, r2) => ({kind: 'clear', s: 0, r1, r2, c1: 5, c2: 5});
+for (const [name, source, step, theirs] of [
+	['the list deleted, its first source row by the colleague and back', '$C$30:$C$34', out(9, 5), out(24)],
+	['the same with the source on the other sheet', 'Sheet2!$C$30:$C$34', out(9, 5), out(29, 1, 1)],
+	['the list deleted, its whole source and back', '$C$30:$C$34', out(9, 5), out(24, 5)],
+	['the list deleted, the column of its source and back', '$C$30:$C$34', out(9, 5), out(2, 1, 0, false)],
+	['the list cleared, a row of its cells and back', '$C$30:$C$34', clear(9, 13), out(9)],
+	['a part of the list cleared, a row of that part and back', '$C$30:$C$34', clear(9, 10), out(9)],
+	['a part of the list cleared, a row of the rest and back', '$C$30:$C$34', clear(9, 10), out(12)],
+	['the column of the list deleted, a row of its cells and back', '$C$30:$C$34', out(5, 1, 0, false), out(9)],
+	['the list deleted, a row far below and back', '$C$30:$C$34', out(9, 5), out(50)],
+	['the list deleted, its source cut to the other sheet and back', '$C$30:$C$34', out(9, 5), {kind: 'cut', s: 0, to: 1, r1: 24, r2: 28, c1: 2, c2: 2, dr: 0, dc: 0}],
+	['the list deleted, a part of its source cut and back', '$C$30:$C$34', out(9, 5), {kind: 'cut', s: 0, to: 0, r1: 24, r2: 25, c1: 2, c2: 2, dr: 0, dc: 9}],
+	['the list deleted, its source sorted and back', '$C$30:$C$34', out(9, 5), {kind: 'sort', s: 0, r1: 24, r2: 28, c1: 2, c2: 2}],
+	['two rows of the list deleted, a row of the source and back', '$C$30:$C$34', out(10, 2), out(28)],
+]) {
+	const [A, B] = [0, 1].map(T.make), all = [{s: 0, where: ['F10:F14'], f: [source]}];
+	for (const p of [A, B]) { put(p, all); for (let r = 25; r < 35; r++) p.S.sheets[0].getRange2('C' + r).setValue('w' + (90 - r)); p.S.start(); }
+	const start = page(B), text = [say(B)];
+	const next = () => text.push(say(B));
+	A.get(B.act(() => go(B, step))); next();
+	B.get(A.act(() => go(A, theirs))); next();
+	const back = A.undo();
+	B.get(back); next();
+	const before = page(B), u = B.undo();
+	A.get(u); next();
+	const want = u.length ? start : before, res = !back.length ? 'threw' : page(A) !== want || page(B) !== want ? 'WRONG' : u.length ? 'right' : 'refused';
+	count[res]++;
+	console.log(res.padEnd(7), name + ':', text.join(' -> '));
+}
 for (let k = 0; k < +rounds; k++) {
 	const all = [];
 	const source = [1 + rnd(3), 4 + rnd(20)];
@@ -151,10 +185,11 @@ for (let k = 0; k < +rounds; k++) {
 	const act = (all, o, name) => { const a = all[o.s][o.row]; if (o.add) a.splice(o.at, 0, ...Array.from({length: o.n}, (x, i) => name + i)); else a.splice(o.at, o.n); };
 	mine.slice(0, when).forEach((o, i) => { if (o.kind === 'line') act(here, o, 'm' + i + '-'); });
 	let isPlain = true;
+	const stack = [];
 	for (let i = 1 + rnd(3); i > 0 && isPlain; i--) {
 		const o = {kind: 'line', s: rnd(3) ? 0 : 1, row: rnd(5) > 0, add: rnd(2) > 0};
 		o.at = rnd(o.row ? 36 : 14); o.n = 1 + rnd(o.row ? 3 : 1);
-		const a = here[o.s][o.row], b = alone[o.s][o.row];
+		const a = here[o.s][o.row], b = alone[o.s][o.row], was = JSON.stringify([here, alone, apart]);
 		if (o.add) {
 			const x = b.indexOf(a.slice(o.at).find(n => n[0] !== 'm')), y = b.indexOf(a.slice(0, o.at).reverse().find(n => n[0] !== 'm'));
 			if (x !== y + 1) { isPlain = false; break; }                       // in the gap of my rows: before or behind them? Nobody can say
@@ -167,16 +202,26 @@ for (let k = 0; k < +rounds; k++) {
 		}
 		act(here, o, 't' + i + '-');
 		theirs.push(o);
+		stack.push(was);
+		while (stack.length && !rnd(3)) {                                     // the colleague takes the last one back
+			const [h, l, t] = JSON.parse(stack.pop());
+			here.splice(0, 2, ...h); alone.splice(0, 2, ...l); apart.splice(0, 99, ...t);
+			theirs.push({kind: 'undo'});
+		}
 	}
 	if (!isPlain || (mine.some(o => o.kind === 'cut' && !o.dr && !o.dc))) { k--; continue; }
-	const kind = mine.map(o => o.kind === 'line' ? (o.row ? 'rows ' : 'columns ') + (o.add ? 'in' : 'out') : o.kind).join('+') + (when < mine.length ? ', theirs between' : '');
+	const kind = mine.map(o => o.kind === 'line' ? (o.row ? 'rows ' : 'columns ') + (o.add ? 'in' : 'out') : o.kind).join('+') + (when < mine.length ? ', theirs between' : '') + (theirs.some(o => o.kind === 'undo') ? ', theirs taken back' : '');
 	const b = by[kind] = by[kind] || [0, 0, 0];
 	try {
 		const [A, B, late] = [0, 1, 2].map(T.make);
 		for (const p of [A, B, late]) { put(p, all); p.S.start(); }
 		if (page(B) !== wanted(all, [])) throw new Error('the trial itself: ' + page(B) + ' --- ' + wanted(all, []));
 		const sent = [], give = (to, s) => { sent.push(...s); to.get(s); }, text = [say(B)];
-		mine.forEach((o, i) => { give(A, B.act(() => go(B, o))); if (i + 1 === when) theirs.forEach(o => give(B, A.act(() => go(A, o)))); text.push(say(B)); });
+		mine.forEach((o, i) => { give(A, B.act(() => go(B, o))); if (i + 1 === when) theirs.forEach(o => {
+			const s = o.kind === 'undo' ? A.undo() : A.act(() => go(A, o));
+			if (o.kind === 'undo' && !s.length) throw null;                     // refused for the colleague: then there is another right answer
+			give(B, s);
+		}); text.push(say(B)); });
 		let want = wanted(all, apart), res = 'right';
 		if (!want) {                                                            // the editor chooses one text then: the same as where nobody else was
 			const only = T.make(); put(only, all); only.S.start();
@@ -197,6 +242,7 @@ for (let k = 0; k < +rounds; k++) {
 		b[res === 'right' ? 0 : res === 'refused' ? 1 : 2]++;
 		if (res === 'WRONG' && shown++ < (+verbose || 4)) console.log(`WRONG ${kind} for ${bad}: ${text.join(' -> ')}\n   right ${want.slice(0, 500)}\n   is    ${page(B).slice(0, 500)}\n   ${JSON.stringify([mine, theirs, apart, when])}`);
 	} catch (e) {
+		if (e === null) { count['the colleague was refused']++; continue; }
 		count.threw++;
 		if (shown++ < 3) console.log('threw', kind, String(e.stack).slice(0, 900));
 	}
