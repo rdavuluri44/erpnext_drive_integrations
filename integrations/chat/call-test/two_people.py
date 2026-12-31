@@ -32,6 +32,7 @@ OWN, BRIDGE = '100.64.7.1', '172.17.0.1'      # this machine on the "private net
 FRONT = '10.99.7.1'                            # where the proxy listens: some of GitHub's machines have a port 443 of their own
 SERVER, WEB, CALLS = 'chat.example.net', 'chat-web.example.net', 'chat-call.example.net'
 SECOND = 'second-' + WEB
+PLAIN = 'plain-' + WEB                           # Element as it is published: without our module, our texts and our settings
 SYNAPSE = 'http://127.0.0.1:8008'
 DESK, SIGN_IN = 'erp.example.net', 'sso.example.net'      # the Desk's page: answered by the browser itself, nothing is asked over a network
 ASKED = '.mx_Dialog,.mx_AppPermission'         # Element's windows, and its question before a foreign widget
@@ -96,7 +97,7 @@ def certificates():
     """One authority made here, and its certificate for the names."""
     run('openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=trial', '-keyout', WORK / 'ca.key', '-out', WORK / 'ca.pem')
     run('openssl', 'req', '-newkey', 'rsa:2048', '-nodes', '-subj', '/CN=' + SERVER, '-keyout', WORK / 'site.key', '-out', WORK / 'site.csr')
-    (WORK / 'names').write_text('subjectAltName=' + ','.join('DNS:' + name for name in (SERVER, WEB, SECOND, CALLS)))
+    (WORK / 'names').write_text('subjectAltName=' + ','.join('DNS:' + name for name in (SERVER, WEB, SECOND, PLAIN, CALLS)))
     run('openssl', 'x509', '-req', '-in', WORK / 'site.csr', '-CA', WORK / 'ca.pem', '-CAkey', WORK / 'ca.key', '-CAcreateserial', '-days', '2',
         '-extfile', WORK / 'names', '-out', WORK / 'site.pem')
 
@@ -110,7 +111,7 @@ def proxy():
     (WORK / 'nginx.conf').write_text(
         'events {}\nhttp {\nmap $http_upgrade $up { default upgrade; "" close; }\n' + site % (SERVER, goes % ('/', '127.0.0.1:8008'))
         + site % (WEB, goes % ('/', '127.0.0.1:8081')) + site % (SECOND, goes % ('/', '127.0.0.1:8082; proxy_hide_header X-Frame-Options; proxy_hide_header Content-Security-Policy'))
-        + site % (CALLS, goes % ('/livekit/jwt/', '127.0.0.1:8080/') + goes % ('/livekit/sfu/', BRIDGE + ':7880/')) + '}\n')
+        + site % (PLAIN, goes % ('/', '127.0.0.1:8083')) + site % (CALLS, goes % ('/livekit/jwt/', '127.0.0.1:8080/') + goes % ('/livekit/sfu/', BRIDGE + ':7880/')) + '}\n')
 
 
 def servers(second):
@@ -148,6 +149,7 @@ def servers(second):
     for name, host in (('web', WEB), ('web-second', SECOND)):
         page['custom_translations_url'] = texts.replace('chat-web.example.com', host)
         (WORK / (name + '.json')).write_text(json.dumps(page))
+    (WORK / 'web-plain.json').write_text(json.dumps({'default_server_config': {'m.homeserver': {'base_url': 'https://' + SERVER}}, 'element_call': {'use_exclusively': True}}))
     run('chmod', '-R', 'a+rX', WORK)
     run('chmod', '-R', 'a+rwX', WORK / 'data')
 
@@ -165,6 +167,7 @@ def servers(second):
     for name, image, port in (('web', STACK['web']['image'], 8081), ('web-second', second, 8082)):
         run(*here, '--name', name, '-e', 'ELEMENT_WEB_PORT=%d' % port, '-v', '%s:/app/config.json:ro' % (WORK / (name + '.json')),
             '-v', '%s:/modules/cloud-desk:ro' % (WORK / 'module'), image)
+    run(*here, '--name', 'web-plain', '-e', 'ELEMENT_WEB_PORT=8083', '-v', '%s:/app/config.json:ro' % (WORK / 'web-plain.json'), STACK['web']['image'])
     run(*here, '--name', 'proxy', '-v', '%s:/etc/nginx/nginx.conf:ro' % (WORK / 'nginx.conf'), '-v', '%s:/own:ro' % WORK, STACK['links']['image'])
     return values
 
@@ -389,6 +392,16 @@ def more_calls(one, two, site, direct):
     two.page.locator('.mx_IncomingCallToast_buttons').get_by_role('button', name='Decline', exact=True).click(timeout=5000)
     check('Decline sends the window away, and the running call goes on', until(gone, 10) and two.who['user_id'] in in_the_call(one.who, site) and two.frame() is not None, look())
     end()
+    end = announced(one, direct, 'ring')
+    check('called again: Join is grey', until(lambda: look().get('grey') is True, 15), look())
+    two.hang_up()
+    check('the first call is left: Join can be pressed', until(lambda: look().get('grey') is False, 15), look())
+    until(lambda: two.frame() is None, 10)
+    two.page.locator('.mx_IncomingCallToast_buttons').get_by_role('button', name='Join', exact=True).click(timeout=5000)
+    check('and the second person is in the new call', two.in_call() and until(lambda: two.who['user_id'] in in_the_call(one.who, direct), 20), (in_the_call(one.who, direct), last[0]))
+    two.hang_up()
+    end()
+    check('the new call is over', until(lambda: not in_the_call(one.who, direct), 20), in_the_call(one.who, direct))
     for who in (two, one):
         if who.frame() and who.who['user_id'] in in_the_call(one.who, site):
             who.hang_up()
@@ -577,6 +590,102 @@ def the_first_press(launch, one, ravi, direct):
             ends(one.hang_up)
             check('and then silence', until(lambda: going() == 0, 5), going())
         desk.browser.close()
+
+
+class Plain(Page):
+    """Element as it is published, in a window of its own. What it does is told by the page itself: a question from here would count as a person's press."""
+    def __init__(self, browser, who):
+        self.who, self.outside, self.errors, self.said, self.told = who, set(), [], [], []
+        self.browser = browser
+        self.context = browser.new_context(ignore_https_errors=True, viewport={'width': 1280, 'height': 800})
+        self.context.add_init_script(WATCH)
+        self.context.add_init_script(TELLS)
+        self.context.add_init_script("if (location.hostname === '%s') { for (const [k, v] of Object.entries(%s)) localStorage.setItem(k, v)\n  let was = null; setInterval(() => { const now = document.querySelector('.mx_IncomingCallToast_content') ? 'seen' : 'none'; if (now !== was) { was = now; console.log('trial:', 'window ' + now) } }, 50) }" % (PLAIN, json.dumps({
+            'mx_hs_url': 'https://' + SERVER, 'mx_user_id': who['user_id'], 'mx_access_token': who['access_token'], 'mx_has_access_token': 'true', 'mx_device_id': who['device_id'], 'mx_is_guest': 'false'})))
+        self.page = self.context.new_page()
+        self.page.on('console', lambda line: self.told.append((time.time(), line.text[7:])) if line.text.startswith('trial: ') else None)
+        self.page.on('pageerror', lambda error: self.errors.append(str(error)[:200]))
+        self.page.goto('https://%s/' % PLAIN)
+        if not self.hears('chat is in', 0, 60):
+            self.shot('10-plain-not-in')
+            raise SystemExit('the plain Element did not sign in: %s' % self.errors[:5])
+
+    hears = Desk.hears
+
+    def room(self, room_id):
+        self.page.evaluate("id => { location.hash = '#/room/' + id }", room_id)
+        self.page.locator('.mx_RoomHeader').wait_for(timeout=20000)
+
+
+def element_alone(launch, one, ravi, meera, site, direct):
+    """Two faults of Element that our module works round, in an Element without it. What is seen is printed and not judged: once Element has mended them, the workarounds go."""
+    for missed in (1, 2):
+        print('\n10. Element alone: %d missed before the first click' % missed, flush=True)
+        clock[0].wait_for_timeout(90000)      # an earlier call is announced to a new page for as long as it would have rung
+        two = Plain(launch('--autoplay-policy=document-user-activation-required'), ravi)
+        two.page.wait_for_timeout(5000)
+        for _ in range(missed):
+            since = time.time()
+            one.room('Ravi')
+            check('the first person calls', one.press('Voice call') and one.in_call(), one.errors[-3:])
+            check('its window is seen', two.hears('window seen', since, 15), two.told[-5:])
+            two.page.wait_for_timeout(3000)
+            since = time.time()
+            one.hang_up()
+            check('the caller hangs up, and the window goes', two.hears('window none', since, 15), two.told[-5:])
+            check('the call is over', until(lambda: not in_the_call(one.who, direct) and one.frame() is None, 30), in_the_call(one.who, direct))
+        print('        HEARD BEFORE THE CLICK:', [text for _, text in two.told if text.startswith('ring')], flush=True)
+        since = time.time()
+        two.page.mouse.click(700, 760)
+        two.page.wait_for_timeout(5000)
+        print('        HEARD AFTER THE CLICK:', [text for at, text in two.told if at >= since and text.startswith('ring')], flush=True)
+        two.page.wait_for_timeout(60000)
+        now = two.page.evaluate(WINDOW)
+        print('        A MINUTE LATER: rings going: %s, a window: %s' % (now['ringing'], 'words' in now), flush=True)
+        two.shot('10-element-alone-%d' % missed)
+        if missed == 1:
+            since = time.time()
+            check('the first person calls once more', one.press('Voice call') and one.in_call(), one.errors[-3:])
+            two.hears('window seen', since, 15)
+            two.page.wait_for_timeout(3000)
+            print('        THE NEXT CALL RINGS: rings going: %s' % two.page.evaluate(WINDOW)['ringing'], flush=True)
+            one.hang_up()
+            until(lambda: 'words' not in two.page.evaluate(WINDOW), 15)
+            two.page.wait_for_timeout(5000)
+            print('        AND IS OVER: rings going: %s' % two.page.evaluate(WINDOW)['ringing'], flush=True)
+            until(lambda: not in_the_call(one.who, direct) and one.frame() is None, 30)
+        two.browser.close()
+
+    print('\n10. Element alone: a second call while the person is in one', flush=True)
+    clock[0].wait_for_timeout(90000)
+    third = type('Third', (), {'who': meera})
+    pair = ask('POST', '/_matrix/client/v3/createRoom', {'preset': 'trusted_private_chat', 'is_direct': True, 'invite': [ravi['user_id']]}, meera['access_token'])[1]['room_id']
+    ask('PUT', '/_matrix/client/v3/user/%s/account_data/m.direct' % ravi['user_id'], {one.who['user_id']: [direct], meera['user_id']: [pair]}, ravi['access_token'])
+    two = Plain(launch(), ravi)
+    two.room(site)
+    one.room('North site')
+    check('the first person calls', one.press('Video call') and one.in_call(), one.errors[-3:])
+    check('the second one joins', two.press('Join') and two.in_call(), (two.errors[-3:], last[0]))
+    end = announced(third, pair, 'ring')
+    look = lambda: two.page.evaluate(WINDOW)
+    check('the window of the other call is there', until(lambda: 'words' in look(), 15), look())
+    two.page.wait_for_timeout(1500)
+    now = look()
+    print('        THE WINDOW: %r, its buttons can be reached: %s, rings going: %s' % (now.get('words'), now.get('free'), now['ringing']), flush=True)
+    print('        WHAT LIES OVER ITS BUTTONS:', two.page.evaluate("[...document.querySelectorAll('.mx_IncomingCallToast_buttons button')].map(b => { const r = b.getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return b.contains(e) ? 'nothing' : e.tagName + ' in ' + (e.closest('#mx_PersistedElement_container') ? '#mx_PersistedElement_container' : '?') })"), flush=True)
+    try:
+        two.page.locator('.mx_IncomingCallToast_buttons').get_by_role('button', name='Decline', exact=True).click(timeout=5000)
+        print('        DECLINE: could be pressed', flush=True)
+    except Exception as error:
+        print('        DECLINE: could not be pressed:', next((line.strip() for line in str(error).splitlines() if 'intercepts' in line), str(error).splitlines()[0])[:200], flush=True)
+    two.shot('10-element-alone-covered')
+    end()
+    for who in (two, one):
+        if who.frame():
+            who.hang_up()
+            who.page.wait_for_timeout(1500)
+    check('the calls are over', until(lambda: not in_the_call(one.who, site), 30), in_the_call(one.who, site))
+    two.browser.close()
 
 
 def out_of_reach(two):
@@ -867,7 +976,7 @@ def freeze():
     return sorted(found)
 
 
-def tried(launch, browser, asha, ravi, site, direct, same):
+def tried(launch, browser, asha, ravi, meera, site, direct, same):
     one, two = Page(browser, asha, WEB), Page(launch('--trial-second'), ravi, SECOND)
     for who in (one, two):
         print('        %s: Element Web %s' % (who.who['user_id'], who.page.evaluate("fetch('/version').then(r => r.text())").strip()), flush=True)
@@ -934,6 +1043,9 @@ def tried(launch, browser, asha, ravi, site, direct, same):
     outside |= one.outside | two.outside | (third.outside - {DESK, SIGN_IN})
     check('no address but ours', outside <= {SERVER, WEB, SECOND, CALLS}, outside)
     print('        page errors:', (one.errors + two.errors)[:6], flush=True)
+    third.browser.close()
+    if same:
+        element_alone(launch, one, ravi, meera, site, direct)
 
 
 def the_ticket(asha, meera, site):
@@ -961,14 +1073,14 @@ def main():
     for words in ('link add tailscale0 type dummy', 'addr add %s/32 dev tailscale0' % OWN, 'addr add %s/32 dev lo' % FRONT, 'link set tailscale0 up'):
         run('ip', *words.split())
     with open('/etc/hosts', 'a') as names:
-        names.write('\n%s %s %s %s %s\n127.0.0.1 chat-synapse chat-call-auth\n' % (FRONT, SERVER, WEB, SECOND, CALLS))
+        names.write('\n%s %s %s %s %s %s\n127.0.0.1 chat-synapse chat-call-auth\n' % (FRONT, SERVER, WEB, SECOND, PLAIN, CALLS))
     certificates()
     proxy()
     values = servers(second)
     try:
         if not until(lambda: ask('GET', '/_matrix/client/versions')[0] == 200, 90):
             raise SystemExit('the chat server does not answer')
-        for name, path in ((WEB, '/config.json'), (SECOND, '/config.json'), (SERVER, '/_matrix/client/versions'), (CALLS, '/livekit/jwt/healthz'), (CALLS, '/livekit/sfu/')):
+        for name, path in ((WEB, '/config.json'), (SECOND, '/config.json'), (PLAIN, '/config.json'), (SERVER, '/_matrix/client/versions'), (CALLS, '/livekit/jwt/healthz'), (CALLS, '/livekit/sfu/')):
             answers = lambda: run('curl', '-s', '-o', '/dev/null', '-w', '%{http_code}', '--cacert', WORK / 'ca.pem', 'https://' + name + path, check=False)
             if not until(lambda: answers() == '200', 30):
                 raise SystemExit('nothing answers at %s%s (%s)' % (name, path, answers()))
@@ -991,7 +1103,7 @@ def main():
             browser = launch()
             clock.append(browser.new_context().new_page())
             try:
-                tried(launch, browser, asha, ravi, site, direct, len(sys.argv) < 3)
+                tried(launch, browser, asha, ravi, meera, site, direct, len(sys.argv) < 3)
             finally:
                 clock.clear()
                 for number, context in enumerate(browser.contexts[1:]):
