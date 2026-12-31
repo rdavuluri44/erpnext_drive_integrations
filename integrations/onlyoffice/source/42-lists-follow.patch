@@ -1,11 +1,112 @@
 diff --git a/cell/model/DataValidation.js b/cell/model/DataValidation.js
-index 1112950..98bf20b 100644
+index aed3d40..c1907b5 100644
 --- a/cell/model/DataValidation.js
 +++ b/cell/model/DataValidation.js
-@@ -281,6 +281,27 @@
+@@ -97,11 +97,66 @@
+ 		}
+ 		return res;
+ 	};
++	/**
++	 * Changed by Unformat, 2026-12-31: a relative reference is written for the first cell of the validation and means another cell for each of
++	 * the others. When only the cell that the first one looks at goes away or is cut, the others must not lose theirs
++	 * @returns {boolean} true: the text stays as it is
++	 */
++	CDataFormula.prototype.isKept = function (data) {
++		const types = AscCommon.c_oNotifyType, formula = this._formula;
++		if (!this.owner || !this.owner.ranges || !formula || !isRelative(this.text) ||
++			(types.Shift !== data.type && types.Delete !== data.type && types.Move !== data.type)) {
++			return false;
++		}
++		if (types.Move === data.type) {
++			return !(formula.ws && formula.ws.getId() === data.sheetId && this.owner.ranges.every(function (range) {
++				return data.bbox.containsRange(range);
++			}));
++		}
++		return this.isLost(this.text, formula.ws, data);
++	};
++	/**
++	 * Changed by Unformat, 2026-12-31: would the text point to nothing after the cells have moved?
++	 */
++	CDataFormula.prototype.isLost = function (text, ws, data) {
++		const t = this, count = function (text) {
++			return text.split("#REF!").length;
++		};
++		let after = text;
++		AscCommonExcel.executeInR1C1Mode(false, function () {
++			const copy = new AscCommonExcel.parserFormula(text, t, ws);
++			copy.parse();
++			copy.processNotify(data);
++			after = copy.assemble(true);
++		});
++		return count(after) > count(text);
++	};
++	/**
++	 * Changed by Unformat, 2026-12-31: the text for another first cell. It stays when what that one looks at goes away too
++	 */
++	CDataFormula.prototype.moveText = function (ws, offset, data) {
++		if (!isRelative(this.text)) {
++			return;
++		}
++		const t = this;
++		AscCommonExcel.executeInR1C1Mode(false, function () {
++			const formula = new AscCommonExcel.parserFormula(t.text, t, ws);
++			formula.parse();
++			const text = formula.changeOffset(offset, null, true).assemble(true);
++			if (-1 === text.indexOf("#REF!") && !t.isLost(text, ws, data)) {
++				t.text = text;
++			}
++		});
++	};
+ 	CDataFormula.prototype.onFormulaEvent = function (type, eventData) {
++		if (AscCommon.c_oNotifyParentType.ProcessNotify === type) {
++			this.isKeptNow = this.isKept(eventData.notifyData);
++			return this.isKeptNow;
++		}
+ 		if (AscCommon.c_oNotifyParentType.ChangeFormula === type) {
+ 			// Changed by Unformat, 2026-12-31: noted for an own undo with others in the file, not sent
+ 			let owner = this.owner, ws = this._formula && this._formula.ws;
+-			let isNoted = owner && ws && this.text !== eventData.assemble && ws.getDataValidationById(owner.Id) && ws.getDataValidationById(owner.Id).data === owner;
++			let isNoted = owner && ws && (this.isKeptNow || this.text !== eventData.assemble) && ws.getDataValidationById(owner.Id) && ws.getDataValidationById(owner.Id).data === owner;
+ 			let before = isNoted ? owner.clone() : null;
+ 			this.text = eventData.assemble;
+ 			if (isNoted) {
+@@ -288,6 +343,60 @@
  			this.formula2._init(ws, null, doNotBuildDependencies);
  		}
  	};
++	/**
++	 * Changed by Unformat, 2026-12-31: cells are taken out and with them its first ones: its relative references are written for the cell
++	 * that becomes the first one. The rows are taken out only after this, and the references go along then
++	 * @param ws
++	 * @param {CDataValidation} from - as it was
++	 * @param type - Asc.c_oAscDeleteOptions
++	 * @param {Asc.Range} area - what is taken out
++	 */
++	CDataValidation.prototype.goToFirstCell = function (ws, from, type, area) {
++		const zero = new AscCommon.CellBase(0, 0), was = from.calculateOffset(ws, zero), first = this.calculateOffset(ws, zero);
++		if (!was || !first) {
++			return;
++		}
++		const options = Asc.c_oAscDeleteOptions;
++		const isRow = options.DeleteRows === type || options.DeleteCellsAndShiftTop === type;
++		let row = -first.row, col = -first.col;
++		if (isRow) {
++			if (row >= area.r1 && (options.DeleteRows === type || (area.c1 <= col && col <= area.c2))) {
++				row += area.r2 - area.r1 + 1;
++			}
++		} else if (col >= area.c1 && (options.DeleteColumns === type || (area.r1 <= row && row <= area.r2))) {
++			col += area.c2 - area.c1 + 1;
++		}
++		const offset = new AscCommon.CellBase(row + was.row, col + was.col);
++		if (!offset.row && !offset.col) {
++			return;
++		}
++		const data = {type: AscCommon.c_oNotifyType.Shift, sheetId: ws.getId(), bbox: area,
++			offset: new AscCommon.CellBase(isRow ? area.r1 - area.r2 - 1 : 0, isRow ? 0 : area.c1 - area.c2 - 1)};
++		[this.formula1, this.formula2].forEach(function (formula) {
++			formula && formula.moveText(ws, offset, data);
++		});
++	};
 +	/**
 +	 * Changed by Unformat, 2026-12-31: it is replaced or deleted, so its formulas do not go along with cells any more
 +	 */
@@ -30,7 +131,17 @@ index 1112950..98bf20b 100644
  	CDataValidation.prototype._buildDependencies = function (ws, doNotBuildDependencies) {
  		if (this.formula1 && this.formula1._formula) {
  			this.formula1._formula.buildDependencies();
-@@ -1336,6 +1357,10 @@
+@@ -1336,6 +1445,9 @@
+ 			} else if (isUpdate) {
+ 				var to = this.elems[i].clone();
+ 				to.ranges = isUpdate;
++				if (!bInsert) {
++					to.goToFirstCell(ws, this.elems[i], type, updateRange);
++				}
+ 				this.change(ws, this.elems[i], to, addToHistory);
+ 			}
+ 		}
+@@ -1343,6 +1455,10 @@
  
  	CDataValidations.prototype.add = function (ws, val, addToHistory) {
  		this.elems.push(val);
@@ -41,7 +152,7 @@ index 1112950..98bf20b 100644
  		if (addToHistory) {
  			History.Add(AscCommonExcel.g_oUndoRedoWorksheet, AscCH.historyitem_Worksheet_DataValidationAdd, ws.getId(), null,
  				new AscCommonExcel.UndoRedoData_DataValidation(val.Id, null, val));
-@@ -1347,9 +1372,11 @@
+@@ -1354,9 +1470,11 @@
  			return;
  		}
  		to.Id = from.Id;
@@ -53,7 +164,7 @@ index 1112950..98bf20b 100644
  			}
  		}
  		if (addToHistory) {
-@@ -1359,6 +1386,11 @@
+@@ -1366,6 +1484,11 @@
  			data.after = to.clone();
  			History.Add(AscCommonExcel.g_oUndoRedoWorksheet, AscCH.historyitem_Worksheet_DataValidationChange, ws.getId(), null, data);
  		}
@@ -65,7 +176,7 @@ index 1112950..98bf20b 100644
  	};
  
  	CDataValidations.prototype.delete = function (ws, id, addToHistory) {
-@@ -1376,6 +1408,9 @@
+@@ -1383,6 +1506,9 @@
  			History.Add(AscCommonExcel.g_oUndoRedoWorksheet, AscCH.historyitem_Worksheet_DataValidationDelete, ws.getId(), null, data);
  		}
  

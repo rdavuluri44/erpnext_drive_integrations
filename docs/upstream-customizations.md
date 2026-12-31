@@ -3939,7 +3939,9 @@ on the pinned image 26 November 2026).
   move along and no longer say where they were.
 - **Columns, and cells put in sideways,** also stay when a colleague has set any filter on that sheet since.
 - **Comments** are followed like cells: a comment that comes back stands on its own cell. An own comment that a colleague has answered or changed since stays, and the notice says so.
-- **Time:** looking for the places of one step stops after 1.5 seconds and refuses with "Can't undo this.". Putting the changes in place comes after that. Measured by the trial's
+- **Time:** looking for the places of one step stops after 1.5 seconds and refuses with "Can't undo this."; the clock is looked at inside the formulas and lists that have to be written anew too. A step in which cells
+  moving rewrote more than 20,000 formulas (each counted once for each block that rewrote it) is refused before any work. 50 blocks beside 100 formulas (about 1,200) are taken back; 100 blocks beside 200 (about 5,000) just
+  about, a busy computer refuses them; 100 blocks beside 5,000 formulas and 1,000 blocks beside 2,000 are refused at once (seen in node; the trial's part `speed` has the three sizes as cases of its own). Putting the changes in place comes after that. Measured by the trial's
   part `speed` with 5,000 records and 2,499 blocks deleted in one step: undo stops the page for about 2.5 seconds, for the colleague about 2.2. The deletion itself takes about 1.3 seconds; with a
   formula beside each record it takes about 24, and its undo is refused. That time is spent in the deletion of the blocks, not in the undo.
 - **When a colleague has deleted every cell of the step,** nothing is left to undo; that is said too.
@@ -4066,12 +4068,19 @@ on the pinned image 26 November 2026).
 - **Cause (ONLYOFFICE's own):** before the rows are taken out, the list is replaced by a copy with other cells (`CDataValidations.change`). The formula of the copy is not parsed yet, so it does not listen when the
   rows go. It starts to listen at its first use, too late.
 - **How:** `integrations/onlyoffice/source/42-lists-follow.patch` (`DataValidation.js`, `UndoRedo.js`, `History.js`). The copy listens at once and the one it replaces stops; a new list listens from the start. One person's undo
-  and redo put back the text of the source, also after `#REF!`. No change record gets other bytes.
+  and redo put back the text of the source, also after `#REF!`.
+- **A source that is not fixed with `$`** (`$C10`, `C$5`) is written for the list's first cell and means another cell for each of the others. When the first cell is deleted, the text is first written for the
+  cell that becomes the first one, then the rows go. When only the cell that the first one looks at is deleted or cut, the text stays: the others would lose theirs. A list whose cells look at **another** row or
+  column can have a few cells that look one place wrong when rows are put in or deleted between the two, as before this repair: one text can't say both. Lists that look at their own row are right in all of it.
+- **The change record:** only that of a list whose first cell was deleted and whose source is not fixed holds another text (`$C11` instead of `$C10`); the page that receives it moves it back with the rows. A page on the
+  old script would show it one row off, so: no file open while this goes in, and every tab loaded anew, as for OFFICE-24. All other records keep their bytes.
+- **An own undo with two people** is refused when a source is not fixed and a colleague has deleted the list's first cell, or the cell it looks at, since.
 - **Its own file,** so that it can be dropped alone when ONLYOFFICE repairs it. `40-undo-own-step.patch` must not be released without it: undone lists would go wrong.
 - **Limits:** a file saved with a wrong source before this repair keeps it; set the list's source anew.
 - **Tests:** `lock_trial.py sources` (`editor-source-trial.yml`): rows and columns, put in and deleted, another sheet, a name, `#REF!`, undo by one and by two people, saved and opened again, on the untouched image and with ours.
 - **Upgrade:** **re-apply**; first run `sources` on the untouched new version. **To retire:** probably soon: on 31 December 2026 ONLYOFFICE's test images 10.0.5.68 and 10.1.0.7 offered the right cells to one
-  person after rows and after a column were deleted, 10.0.0 did not (`report_lists.py`, branch `p61/editor-report-lists`). Their undo, and two people, were not tried there. Not reported to them, as it looks repaired.
+  person after rows and after a column were deleted, on the screen and in the saved file; 10.0.0 did not (`report_lists.py`, branch `p61/editor-report-lists`). Their undo, two people, and sources that are not fixed with `$`
+  were not tried there. Not reported to them, as it looks repaired. **It is dropped at the next release only after our own cases (`lock_trial.py sources` and `asked`) pass there without it.**
 
 ### OFFICE-29 Several sheet views deleted at once: wrong ones go (31 December 2026; re-apply)
 

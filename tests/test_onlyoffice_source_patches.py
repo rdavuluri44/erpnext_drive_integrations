@@ -22,6 +22,7 @@ BRACKETS = {
                                               "removed[change.nSheetId + '|' + change.oData.nRow + '|' + change.oData.nCol]", "removed[item.SheetId + '|' + data.nRow + '|' + data.nCol]", 'places[key]', '[key]'],
         'maps by the id of a validation': ['first[data.id]', 'first[ids[i]]', 'first[item.id]', 'first[live.Id]', 'isDeleted[item.id]', 'own[change.oData.id]', 'own[this.Changes[i].oData.id]'],
         'a map by the name of a lock': ['objects[sheet + "|" + id]'],
+        'characters in a regular expression, not an access': ['$[0-9]', '$[A-Z]'],
         'lists, by a counted place': ['step[index]', 'Steps[steps]', 'Steps[mid]', 'Segments[lo]', 'ownChanges[index]', 'ownChanges[start]', 'reverseChanges[reverseIndex]', 'aResSerializable[firstChange]',
                                       'Changes[range.Position + range.Length - 1 - reversed.length]', 'Changes[range.Position]', 'Changes[index]', 'ranges[index]'],
         "the server's answer, which ONLYOFFICE reads by this name everywhere": ['result["lock"]', 'data["locks"]', 'Object.keys(data["locks"])', '["user"]', '[key1]', '[key2]'],

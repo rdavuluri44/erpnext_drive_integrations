@@ -52,6 +52,10 @@ discussion that led to a decision is not repeated here.
 - **The second of two requests steps back in the browser,** also for ordinary steps. **Alternative, not taken:** compare places on the server; the server's program is not changed by this patch.
 - **The source of a drop-down list is repaired in a patch of its own** (`42-lists-follow.patch`, register OFFICE-30), and the two are released together only. **Why:** it is ONLYOFFICE's fault without any undo, and it can
   be dropped alone when they repair it; without it an undo of lists would sometimes end with a wrong source.
+- **A list whose source is not fixed with `$` keeps the text that is right for most of its cells** (register OFFICE-30): it is written for the first cell, so when that one is deleted it is written for the next one, and
+  when only the cell that the first one looks at goes away it stays. **Why:** following the reference alone turned the whole list into `#REF!`. An undo that can't be certain about such a source is refused.
+- **An undo that would have to write too many formulas anew is refused before it starts** (register OFFICE-24): more than 20,000, each counted once for each deleted block. **Why:** the page stood still for minutes and
+  then refused all the same. The number can go up when deleting many blocks writes fewer notes.
 - **On a site:** server and browsers change together, with no file open, every tab loaded anew. **Way back:** the script of before, in the same way.
 - **State:** built and tried in the real editor on GitHub with made-up files; not on the test site. The text and slide editors do not get the change and were not tested with it.
 - **Where:** `integrations/onlyoffice/source/40-undo-own-step.patch`, `undo_trial.py`; guide `docs/guides/office-editor.md`; register OFFICE-24.
