@@ -4,6 +4,18 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### The restore drill removes its databases' storage too (owner, 31 December 2026, P132)
+
+- **Decided (owner, 31 December 2026):** "build the Sunday backup test repair".
+- **What:** the drill also removes its databases' storage and fails when something of its own is left. What is left stands by name in the report (`left_behind`).
+- **Only its own:** the drill asks Docker for the storage of each container it started, and removes and checks exactly that. **Alternative:** a general clean-up of unused storage; refused, because it
+  could take something that is not the drill's.
+- **Stopped in the middle:** the drill clears up first. A drill that ends early now writes a failed report, so the alert comes at once instead of when the last good report is too old.
+- **The same in `tools/backup_to_snapshot.py`**, with its two databases; an error that came first is still the one shown.
+- **State:** built, and tried with made-up data on the test server. Not installed there yet.
+- **Where:** `integrations/backup/restore_drill.py`, `tools/backup_to_snapshot.py`; guide `docs/guides/operations-backups-and-recovery.md`; tests `tests/backup/test_backup.py`,
+  `tests/test_backup_to_snapshot.py`. No step of an SOP changes. AI-assisted by Claude Code.
+
 ### Files and tasks work in chat rooms of version 12 (owner, 31 December 2026)
 
 - **Decided (owner, 31 December 2026):** "build the chat files repair into the current build".

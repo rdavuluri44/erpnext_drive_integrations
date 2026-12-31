@@ -1,6 +1,9 @@
 """P02 backups: secrets never on the command line, bounded stops always
 restarted, consistent ordering, pinned images, restore drill restores locally."""
+import json
+import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
@@ -132,9 +135,10 @@ class BackupTests(unittest.TestCase):
 
     def test_drill_restores_into_scratch_without_lock_and_network_less_db(self):
         p = dict(self.p, tier='test', scratch='/tmp/drill')
-        argv = restore_drill._restore_argv(p, Path('/tmp/drill'))
+        argv = restore_drill._restore_argv(p, Path('/tmp/drill'), 'drill-restic')
         self.assertIn('/tmp/drill:/restore', argv); self.assertIn('--no-lock', argv)
         self.assertLess(argv.index('/tmp/drill:/restore'), argv.index(IMAGE))
+        self.assertEqual(argv[:4], ['docker', 'run', '--name', 'drill-restic'])  # its own name, so the drill can remove it
         db = restore_drill.throwaway('mariadb', 'mariadb@sha256:' + 'b' * 64, 'x', 'pw')
         self.assertEqual(db[db.index('--network') + 1], 'none')
 
@@ -174,24 +178,18 @@ class DrillImportTests(unittest.TestCase):
         self.assertIn('server closed the connection unexpectedly', text)
 
     def test_the_container_is_removed_even_when_the_import_is_cut_off(self):
-        calls = []
-
-        def run(argv, **kw):
-            calls.append(argv)
-            if 'psql' in argv:
-                return types.SimpleNamespace(returncode=2, stderr=b'psql: error: server closed the connection unexpectedly')
-            return types.SimpleNamespace(returncode=0, stderr=b'')
+        docker, left = FakeDocker(import_exit=2), []
         with tempfile.TemporaryDirectory() as tmp:
             dump = Path(tmp) / 'identity.sql'
             dump.write_text('select 1;')
-            code, errors, tables = restore_drill.import_dump('postgres', 'postgres@sha256:' + 'c' * 64, 'drill-x', dump,
-                                                             run=run, ready=lambda *a: None)
+            code, errors, tables = restore_drill.import_dump('postgres', 'postgres@sha256:' + 'c' * 64, 'drill-x', dump, left,
+                                                             run=docker, ready=lambda *a: None)
         self.assertEqual((code, tables), (2, None))
         self.assertEqual(errors, ['psql: error: server closed the connection unexpectedly'])
-        self.assertEqual(calls[-1][:3], ['docker', 'rm', '-f'])
+        self.assertEqual((left, docker.containers, docker.volumes), ([], set(), {'somebody-elses'}))
 
-    def run_drill(self, outcomes):
-        """A drill with one dump and the given import outcomes, one per attempt."""
+    def run_drill(self, outcomes, report=None):
+        """A drill with one dump and the given import outcomes, one per attempt; a fourth value is what stayed behind."""
         tmp = Path(self.tmp.name)
         scratch = tmp / 'scratch'
         p = dict(profile(self.tmp.name), tier='test', scratch=str(scratch),
@@ -204,11 +202,19 @@ class DrillImportTests(unittest.TestCase):
             dumps = scratch / 'backup' / 'staging' / 'databases'
             dumps.mkdir(parents=True, exist_ok=True)
             (dumps / 'identity.sql').write_text('select 1;')
-            return types.SimpleNamespace(returncode=0)
+            return types.SimpleNamespace(returncode=0, stdout='')
+
+        def fake_import(kind, image, name, dump, left):
+            outcome = attempts.pop(0)
+            if isinstance(outcome, BaseException):
+                left.append('volume v1')
+                raise outcome
+            left += outcome[3:]
+            return outcome[:3]
         restore_drill.subprocess.run = fake_run
-        restore_drill.import_dump = lambda kind, image, name, dump: attempts.pop(0)
+        restore_drill.import_dump = fake_import
         try:
-            return restore_drill.drill(p)
+            return restore_drill.drill(p, report)
         finally:
             restore_drill.subprocess.run, restore_drill.import_dump = real_run, real_import
 
@@ -243,9 +249,9 @@ class DrillImportTests(unittest.TestCase):
             dumps.mkdir(parents=True, exist_ok=True)
             (dumps / 'identity.sql').write_text('select 1;')
             (dumps / 'chat-mas.sql').write_text('select 1;')
-            return types.SimpleNamespace(returncode=0)
+            return types.SimpleNamespace(returncode=0, stdout='')
         restore_drill.subprocess.run = fake_run
-        restore_drill.import_dump = lambda kind, image, name, dump: (0, [], 230)
+        restore_drill.import_dump = lambda kind, image, name, dump, left: (0, [], 230)
         try:
             report = restore_drill.drill(p)
         finally:
@@ -258,6 +264,138 @@ class DrillImportTests(unittest.TestCase):
     def test_too_few_tables_still_fails(self):
         report = self.run_drill([(0, [], 3)])
         self.assertEqual((report['result'], report['too_few_tables']), ('failed', {'identity': 3}))
+        self.assertNotIn('left_behind', report)
+
+    def test_something_left_fails_a_drill_whose_imports_are_good(self):
+        report = self.run_drill([(0, [], 230, 'volume v1')])
+        self.assertEqual((report['result'], report['left_behind']), ('failed', ['volume v1']))
+        self.assertNotIn('import_failed', report)
+
+    def test_something_left_by_the_first_of_two_imports_counts(self):
+        report = self.run_drill([(2, [], None, 'volume v1'), (0, [], 230)])
+        self.assertEqual((report['result'], report['left_behind']), ('failed', ['volume v1']))
+
+    def test_a_drill_that_ends_early_still_has_its_report(self):
+        for error in (RuntimeError('Throwaway database did not start'), SystemExit(143)):
+            report = {}
+            with self.assertRaises(type(error)):
+                self.run_drill([error], report)
+            self.assertEqual((report['result'], report['left_behind'], report['ended_early']),
+                             ('failed', ['volume v1'], type(error).__name__))
+            self.assertIn('finished_at', report)
+            self.assertFalse((Path(self.tmp.name) / 'scratch').exists())
+
+
+class FakeDocker:
+    """Docker as the drill sees it: one database image that makes one volume, and a volume of somebody else.
+    [stays]: how often removing does nothing; [on]: what else happens at a command, by its word."""
+
+    def __init__(self, import_exit=0, stays=0, start=0, names=True, on=None):
+        self.containers, self.volumes, self.calls = set(), {'somebody-elses'}, []
+        self.import_exit, self.stays, self.start, self.names, self.on = import_exit, stays, start, names, on or {}
+
+    def __call__(self, argv, check=False, **kw):
+        self.calls.append(argv)
+        code, out = 0, ''
+        word = 'import' if '-i' in argv else argv[1]
+        if word == 'run':
+            code = self.start
+            if not code:
+                self.containers.add(argv[argv.index('--name') + 1]); self.volumes.add('v1')
+        elif word == 'inspect':
+            code = 0 if self.names and argv[-1] in self.containers else 1
+            out = json.dumps([{'Type': 'volume', 'Name': 'v1'}, {'Type': 'bind', 'Source': '/x'}])
+        elif word == 'ps':
+            out = '\n'.join(self.containers)
+        elif word == 'volume':
+            out = '\n'.join(self.volumes)
+        elif word == 'import':
+            code = self.import_exit
+        elif word == 'rm':
+            if self.stays:
+                self.stays -= 1
+            elif argv[-1] in self.containers:
+                self.containers.discard(argv[-1])
+                if '-v' in argv: self.volumes.discard('v1')
+        if word in self.on: self.on[word]()
+        if check and code: raise subprocess.CalledProcessError(code, argv)
+        return types.SimpleNamespace(returncode=code, stdout=out, stderr=b'psql: error: server closed the connection unexpectedly' if code else b'')
+
+
+class DrillTidyTests(unittest.TestCase):
+    """The drill also removes its databases' storage and fails when something of its own is left."""
+
+    def run_import(self, docker, ready=lambda *a: None):
+        left, count = [], restore_drill.count_tables
+        restore_drill.count_tables = lambda *a: 230
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                dump = Path(tmp) / 'identity.sql'
+                dump.write_text('select 1;')
+                restore_drill.import_dump('postgres', 'postgres@sha256:' + 'c' * 64, 'drill-x', dump, left, run=docker,
+                                          ready=ready, sleep=lambda s: None)
+        except BaseException as error:
+            return left, error
+        finally:
+            restore_drill.count_tables = count
+        return left, None
+
+    def assertTidy(self, docker, left):
+        self.assertEqual((left, docker.containers, docker.volumes), ([], set(), {'somebody-elses'}))
+
+    def test_a_container_goes_with_its_own_storage_only(self):
+        docker = FakeDocker()
+        self.assertTidy(docker, self.run_import(docker)[0])
+        self.assertIn(['docker', 'rm', '-f', '-v', 'drill-x'], docker.calls)
+        self.assertFalse([c for c in docker.calls if 'prune' in c or c[:3] == ['docker', 'volume', 'rm']])
+
+    def test_a_removal_that_takes_a_moment_is_waited_for(self):
+        docker = FakeDocker(stays=3)
+        self.assertTidy(docker, self.run_import(docker)[0])
+
+    def test_what_stays_is_named(self):
+        self.assertEqual(self.run_import(FakeDocker(stays=99))[0], ['container drill-x', 'volume v1'])
+
+    def test_storage_somebody_holds_is_named(self):
+        docker = FakeDocker()
+        docker.on = {'rm': lambda: docker.volumes.add('v1')}
+        self.assertEqual(self.run_import(docker)[0], ['volume v1'])
+
+    def test_a_list_docker_does_not_give_is_no_proof(self):
+        broken = lambda argv, **kw: types.SimpleNamespace(returncode=1, stdout='')
+        self.assertEqual(restore_drill.still_there('x', ['v1'], run=broken), ['container x', 'volume v1'])
+
+    def test_storage_docker_does_not_name_fails_too(self):
+        self.assertEqual(self.run_import(FakeDocker(names=False))[0], ['storage of drill-x (Docker did not name it)'])
+
+    def test_a_database_that_never_answers_is_removed(self):
+        def ready(*_): raise RuntimeError('Throwaway database did not start')
+        docker = FakeDocker()
+        left, error = self.run_import(docker, ready)
+        self.assertTidy(docker, left)
+        self.assertIsInstance(error, RuntimeError)
+
+    def test_a_container_that_did_not_start_leaves_nothing_and_keeps_its_error(self):
+        docker = FakeDocker(start=125)
+        left, error = self.run_import(docker)
+        self.assertTidy(docker, left)
+        self.assertIsInstance(error, subprocess.CalledProcessError)
+
+    @unittest.skipUnless(os.name == 'posix', 'signals to oneself')
+    def test_a_stop_at_any_moment_clears_up_first(self):
+        before = signal.getsignal(signal.SIGTERM)
+        try:
+            for word in ('run', 'inspect', 'import', 'rm', 'ps', 'volume'):
+                restore_drill.end_cleanly_when_stopped()
+                docker = FakeDocker(on={word: lambda: os.kill(os.getpid(), signal.SIGTERM)})
+                left, error = self.run_import(docker)
+                with self.subTest(word):
+                    self.assertTidy(docker, left)
+                    self.assertIsInstance(error, SystemExit)
+                    self.assertEqual(error.code, 128 + signal.SIGTERM)
+        finally:
+            signal.signal(signal.SIGTERM, before)
+
 
 class SnapshotGuardTests(unittest.TestCase):
     """The guard removes only its own oldest snapshots and keeps at least 7."""

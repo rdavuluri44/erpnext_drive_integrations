@@ -40,7 +40,8 @@ Follow `integrations/backup/README.md` and `docs/disaster-recovery.md`. In order
 previous one is healthy; the snapshot is uploaded; old snapshots are pruned (7 daily, 4 weekly, 6 monthly).
 
 **Every week:** the drill restores the latest snapshot on the test host and imports every dump into a throwaway
-database without network; its report says why an import failed.
+database without network; its report says why an import failed. The drill also removes its databases' storage and
+fails when something of its own is left.
 
 **Every quarter** (owner, with the operator): the recovery essentials are reviewed, the copies of the upstreams are
 pulled back and checked (see [upstream watch and copies](operations-upstream-watch-and-copies.md)), and the backup
@@ -56,6 +57,8 @@ door of every admin tool is tried.
 
 **Exceptions:**
 - **A backup or drill failed:** urgent the same day; a second missed night means there is no fresh backup.
+- **The drill names something under `left_behind`:** it is a container, a volume or a folder the drill made itself. Look
+  what still holds it, then remove exactly that name.
 - **The backup store was tampered with:** roll it back to the last good ZFS snapshot first.
 - **Hit by ransomware today:** restore yesterday's backup onto a clean server.
 
@@ -80,6 +83,10 @@ door of every admin tool is tried.
 - **The drill waits for the real database server, keeps its errors and retries once.** Decision log, 30 November 2026,
   "The restore drill waits for the real database server (P132)" (owner's go), after a drill failed with no visible
   cause.
+- **The drill removes everything it made, its databases' storage included, and fails when something of its own is left.**
+  Decision log, 31 December 2026, "The restore drill removes its databases' storage too" (owner). It never touches
+  anything it did not make. A drill that is stopped clears up first, and one that ends early writes a failed report. The
+  same clearing up is in `tools/backup_to_snapshot.py`.
 - **Backups are encrypted, off the server, protected from production, checked for missed runs, and restored in a
   drill.** Owner, 27 November 2026 (working agreements, "What every project's system has").
 - **An offline copy every month, on two disks used in turn, one always away from the office, checked at the
@@ -96,7 +103,7 @@ door of every admin tool is tried.
 | Protection | `integrations/backup/harden_storage.py` (`apply`, `policy`, `verify`), `zfs-snapshot-guard.sh` |
 | Full restore | `tools/backup_to_snapshot.py`, `tools/restore_test_data.py`, `tools/restore_identity.py` |
 | Monitors | `integrations/monitoring/job_probe.py`, `cloud-backup-monitor.*`, `cloud-restore-drill-monitor.*` |
-| Tests | `tests/backup/test_backup.py` |
+| Tests | `tests/backup/test_backup.py`, `tests/test_backup_to_snapshot.py` |
 
 **Settings:**
 

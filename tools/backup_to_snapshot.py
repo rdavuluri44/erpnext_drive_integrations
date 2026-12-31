@@ -10,7 +10,8 @@ recovery onto a test-tier stack) reuses the tested loading path.
 
 It runs on the recovery host, never contacts production, and imports the
 dumps only into throwaway, network-less, digest-pinned database containers
-that it removes afterwards. Like the exporter it leaves out the sign-in
+that it removes afterwards with their storage; it fails when something of them
+is left. Like the exporter it leaves out the sign-in
 database, ERP site configuration and application code.
 
   backup_to_snapshot.py --config C.private.json
@@ -31,7 +32,9 @@ import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(1, str(Path(__file__).resolve().parents[1] / 'integrations/backup'))
 from export_snapshot import safe_copy, tree_manifest  # noqa: E402
+from restore_drill import end_cleanly_when_stopped, running  # noqa: E402
 
 DIGEST = re.compile(r'[a-z0-9./_-]+@sha256:[0-9a-f]{64}')
 LAYOUT_KEYS = ('erp_sites', 'dms_root', 'drive_data', 'drive_config', 'mail_data',
@@ -123,25 +126,25 @@ def convert(config):
     token = secrets.token_hex(3)
     erp, dms = 'p39-snapshot-erp-' + token, 'p39-snapshot-dms-' + token
     with tempfile.TemporaryDirectory(prefix='snapshot-', dir=work) as temporary:
-        data = Path(temporary)
+        data, password, left = Path(temporary), secrets.token_urlsafe(18), []
         try:
-            password = secrets.token_urlsafe(18)
-            subprocess.run(throwaway('mariadb', config['images']['mariadb'], erp, password), check=True,
-                           stdout=subprocess.DEVNULL)
-            subprocess.run(throwaway('postgres', config['images']['postgres'], dms, password), check=True,
-                           stdout=subprocess.DEVNULL)
-            wait_ready('mariadb', erp)
-            wait_ready('postgres', dms)
-            dumps = root / 'staging' / 'databases'
-            load(erp, ['sh', '-c', 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mariadb -uroot'], dumps / 'erp.sql')
-            load(dms, ['psql', '-U', 'postgres', '-q', '-v', 'ON_ERROR_STOP=0'], dumps / 'dms.sql')
-            dms_db = dms_database(dms)
-            # The exporter's dump commands read POSTGRES_DB from the container.
-            dump_gz(erp, ERP_DUMP, data / 'erp.sql.gz', database)
-            dump_gz(dms, 'export POSTGRES_DB=' + dms_db + '; ' + DMS_DUMP, data / 'dms.sql.gz')
-            counts = _counts(erp, dms, database, dms_db)
+            with (running(throwaway('mariadb', config['images']['mariadb'], erp, password), erp, left),
+                  running(throwaway('postgres', config['images']['postgres'], dms, password), dms, left)):
+                wait_ready('mariadb', erp)
+                wait_ready('postgres', dms)
+                dumps = root / 'staging' / 'databases'
+                load(erp, ['sh', '-c', 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mariadb -uroot'], dumps / 'erp.sql')
+                load(dms, ['psql', '-U', 'postgres', '-q', '-v', 'ON_ERROR_STOP=0'], dumps / 'dms.sql')
+                dms_db = dms_database(dms)
+                # The exporter's dump commands read POSTGRES_DB from the container.
+                dump_gz(erp, ERP_DUMP, data / 'erp.sql.gz', database)
+                dump_gz(dms, 'export POSTGRES_DB=' + dms_db + '; ' + DMS_DUMP, data / 'dms.sql.gz')
+                counts = _counts(erp, dms, database, dms_db)
         finally:
-            subprocess.run(['docker', 'rm', '-f', erp, dms], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if left:  # said here too, beside an error that came first
+                print('Left behind: ' + ', '.join(left), file=sys.stderr, flush=True)
+        if left:
+            raise RuntimeError('Something of the throwaway databases is left')
         for kind in ('public', 'private'):
             directory = site / kind / 'files'
             if directory.exists():
@@ -198,4 +201,5 @@ if __name__ == '__main__':
     os.umask(0o077)
     if path.stat().st_uid != 0 or path.stat().st_mode & 0o077:
         raise SystemExit('Config must be root-owned and private')
+    end_cleanly_when_stopped()
     print(json.dumps(convert(json.loads(path.read_text())), indent=2))
