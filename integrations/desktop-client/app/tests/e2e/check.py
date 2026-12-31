@@ -2712,9 +2712,9 @@ def front_facts(wc):
         return front() == pad
     print("lock ms:", win.front_lock(), "threads: ours", tid(wc.window), "pad", tid(pad), flush=True)
     desk("document.body.insertAdjacentHTML('beforeend', '<input id=box type=file style=\"position:fixed;left:600px;top:20px;width:200px;height:40px\">'); 0")
-    main.run("""(() => { const w = it.window; it.seen = []; it.way = 'none'; const E = electron, id = () => E.powerMonitor.getSystemIdleTime();
-      const ways = { none() {}, ours() { delete it.boxes.closed; it.boxes.closed(); }, now() { w.focus(); }, later() { setImmediate(() => w.focus()); }, app() { E.app.focus(); }, show() { w.show(); } };
-      for (const m of [0x6, 0x1C, 0x86, 0x7, 0x8, 0xA]) w.hookWindowMessage(m, (a, b) => { it.seen.push([Date.now(), m.toString(16), a.readUInt32LE(0), b.readUInt32LE(0), w.isFocused(), w.isEnabled()]); if (m === 0xA && a.readUInt32LE(0)) ways[it.way](); }); })() && 0""")
+    main.run("""(() => { const w = it.window; it.seen = []; let from = -Infinity; it.way = 'none'; const E = electron, id = () => E.powerMonitor.getSystemIdleTime();
+      const ways = { none() {}, ours() { delete it.boxes.closed; it.boxes.closed(); }, now() { w.focus(); }, later() { setImmediate(() => w.focus()); }, app() { E.app.focus(); }, show() { w.show(); }, sign() { if (Date.now() - from < 1000) { w.focus(); setImmediate(() => { if (w.isEnabled()) w.focus(); }); } } };
+      for (const m of [0x6, 0x1C, 0x86, 0x7, 0x8, 0xA]) w.hookWindowMessage(m, (a, b) => { it.seen.push([Date.now(), m.toString(16), a.readUInt32LE(0), b.readUInt32LE(0), w.isFocused(), w.isEnabled()]); if (m === 6 && a.readUInt16LE(0) && b.readUInt32LE(0)) from = Date.now(); if (m === 0xA && a.readUInt32LE(0)) ways[it.way](); }); })() && 0""")
 
     def opens(kind):
         win.click(700, top + 400)
@@ -2727,7 +2727,17 @@ def front_facts(wc):
         time.sleep(1)
         return ok
 
+    def clear():
+        for _ in range(5):
+            for h in open_():
+                win.user32.PostMessageW(h, 0x10, 0, 0)
+            until(lambda: not open_(), 3)
+            time.sleep(0.3)
+            if not open_():
+                return
+
     def case(way, kind, what, tell):
+        clear()
         elsewhere_()
         main.run(f"(() => {{ it.way = '{way}' }})() && 0")
         looks.clear()
@@ -2743,9 +2753,10 @@ def front_facts(wc):
             there = elsewhere_(kind)
         if what == "typed":
             win.press("a")
-        if what == "back":
-            win.click(700, top + 400)
-            until(lambda: front() == box, 5)
+        if what == "back":      # to the box itself, by its title
+            left, high, right, _ = win.rect(box)
+            win.click((left + right) / 2, high + 12)
+            print("   back by a click on the box:", bool(until(lambda: front() == box, 3)), flush=True)
         time.sleep(0.5)
         closing = round(time.time() * 1000)
         if what in ("stays", "back"):
@@ -2760,7 +2771,17 @@ def front_facts(wc):
         if tell:
             print("   box thread", thread, "looks", [(t - closing, names.get(h, "?")) for t, h in looks], flush=True)
             print("   messages", [[m[0] - closing, m[1], names.get(m[2], m[2]), names.get(m[3], m[3]), *m[4:]] for m in told] if isinstance(told, list) else told, flush=True)
-    for way in ("none", "ours"):
+    for kind in ("file", "message"):      # with the other program in front: a click on our window behind the box
+        for click in ("none", "front"):
+            main.run("(() => { it.way = 'none'; it.window.hookWindowMessage(0x20, (w, l) => { if (l.readInt16LE(0) === -2 && [0x201, 0x204].includes(l.readUInt16LE(2))) { it.seen.push('click'); " + ("it.boxes.front(); " if click == "front" else "") + "} }) })() && 0")
+            for _ in range(3):
+                opened, there = bool(opens(kind)), elsewhere_("click " + kind)
+                main.run("(() => { it.seen.length = 0 })() && 0")
+                win.click(700, top + 400)
+                time.sleep(1.5)
+                print("CLICK", click, kind, "opened", opened, "elsewhere", there, "->", who(front()), "| told of the click:", main.run("it.seen.filter(m => m === 'click').length"), flush=True)
+                clear()
+    for way in ("none", "ours", "sign"):
         for kind in ("file", "message"):
             for what in ("stays", "away", "typed", "back"):
                 for n in range(3):
