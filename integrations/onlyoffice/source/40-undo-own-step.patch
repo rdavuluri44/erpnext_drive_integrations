@@ -390,10 +390,10 @@ index 05d622d..be1fe03 100644
  	function UndoRedoSparklines(wb) {
 diff --git a/cell/model/UndoTrace.js b/cell/model/UndoTrace.js
 new file mode 100644
-index 0000000..e2af77e
+index 0000000..ffa689e
 --- /dev/null
 +++ b/cell/model/UndoTrace.js
-@@ -0,0 +1,1342 @@
+@@ -0,0 +1,1345 @@
 +/*
 + * Copyright (C) 2026 Unformat. Added on 2026-12-31 to a modified version of ONLYOFFICE sdkjs
 + * (Copyright (C) Ascensio System SIA, 2009-2026). It is not part of ONLYOFFICE's release.
@@ -869,12 +869,14 @@ index 0000000..e2af77e
 +		let pieces = this.Follow(sheet, range.r1, range.c1, range.r2, range.c2, seq, kind);
 +		if (!pieces)
 +			return null;
++		this.Reason = "torn apart";
 +		let first = pieces[0], dr = first.r1 - first.r, dc = first.c1 - first.c;
 +		for (let i = 0; i < pieces.length; ++i) {
 +			let p = pieces[i];
 +			if (p.dead || p.s !== first.s || p.r1 - p.r !== dr || p.c1 - p.c !== dc)
 +				return null;
 +		}
++		this.Reason = "";
 +		return {s: first.s, dr: dr, dc: dc, r1: range.r1 + dr, c1: range.c1 + dc, r2: range.r2 + dr, c2: range.c2 + dc};
 +	};
 +	/**
@@ -886,6 +888,7 @@ index 0000000..e2af77e
 +		let pieces = this.Follow(sheet, range.r1, range.c1, range.r2, range.c2, seq, 0);
 +		if (!pieces)
 +			return null;
++		this.Reason = "torn apart";
 +		let items = pieces.map(function (p) {
 +			return isRows ? {a: p.r, b: p.r + p.r2 - p.r1, d: p.r1 - p.r, x: p.c1 - p.c, s: p.s, dead: p.dead} :
 +				{a: p.c, b: p.c + p.c2 - p.c1, d: p.c1 - p.c, x: p.r1 - p.r, s: p.s, dead: p.dead};

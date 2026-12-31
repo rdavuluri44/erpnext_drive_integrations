@@ -290,6 +290,8 @@ def cases(part):
                     good, title = False, title + ': the server saved something else at %s, the table is %s' % (differs[:5], size)
             if not good:
                 bad.append('%s, %d in the file' % (asked, people))
+            if isinstance(said, dict) and said.get('before') != said.get('after'):
+                print('      the rows that show: before %s, after the undo %s' % (said['before'], said['after']), flush=True)
             print('%-5s %s, %d in the file\n      differs from the start: %s%s%s' % (
                 'ok' if good else 'WRONG', title, people, '; '.join(changed[:9]) or 'nothing', '' if same else ' | THE TWO SEE DIFFERENT CELLS',
                 (' | errors %s' % a.errors[:2] if a.errors else '') + (' | the editor noted %s' % a.said if a.said else '')), flush=True)
@@ -708,7 +710,7 @@ def random_walk(seed, minutes):
     while time.time() < end:
         book('words')
         people = {w: Person(w) for w in 'AB'}
-        steps, stack, by, near, log, n = [], {'A': [], 'B': []}, {}, (), [], 100      # above the sheet numbers: identities start with one or the other
+        steps, stack, by, near, log, n, refused = [], {'A': [], 'B': []}, {}, (), [], 100, set()      # above the sheet numbers: identities start with one or the other
         state = play(steps)
 
         def settle(rights, patience):
@@ -740,9 +742,13 @@ def random_walk(seed, minutes):
                         near, state = rights[texts.index(got[0])]
                         steps = [x for x in steps if x[0] != gone]
                         count['undone ' + kind] += 1
+                        count['next undo after a refusal: went back'] += who in refused
+                        refused.discard(who)
                     elif got == [before, before] and (not texts or before in texts):
                         count['nothing to undo ' + kind] += 1
                     elif got == [before, before]:
+                        count['next undo after a refusal: refused too'] += who in refused
+                        refused.add(who)
                         count['refused ' + kind] += 1
                         count['  refused %s after %s' % (kind, after)] += 1
                         count['    noted: %s' % (p.said[-1].split(',')[0] if p.said else 'nothing')] += 1
@@ -783,6 +789,7 @@ def random_walk(seed, minutes):
                 steps.append(step)
                 stack[who].append((n, step[1]))
                 count['step ' + step[1]] += 1
+                count['step made while the last undo was refused'] += who in refused
             errors = [e for w in 'AB' for e in people[w].errors]
             if errors:
                 count['page errors'] += len(errors)
