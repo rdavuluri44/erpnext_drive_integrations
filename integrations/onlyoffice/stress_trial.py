@@ -951,9 +951,7 @@ FIXED = {
         ['A', 'filter', *NAME, [0]], ['A', 'copysheet', 'Work', 'Copy1'], ['A', 'filter', 'Copy1', 'Name a', [1]], ['B', 'delsheet', 'Work'], ['B', 'filter', 'Copy1', 'Name a', [0]]]),
 }
 # ONLYOFFICE's own, the same on their untouched editor (10.0.0 build 169, 30 December 2026). When an update changes it, the case fails and says so.
-KNOWN = {
-    'a sort taken back with the undo button, two people': 'undo did not take the step back',
-}
+KNOWN = {}
 assert KNOWN.keys() <= FIXED.keys()
 SHAKEN = [{'views': ['whole', 'whole', 'whole'], 'steps': [], 'shake': True}] * 4
 

@@ -3874,7 +3874,7 @@ on the pinned image 26 November 2026).
 - **How:** `integrations/onlyoffice/source/20-filters-kept.patch` (OFFICE-25), `changeTableNameInViews`; the views "start clean" keeps aside in `50-own-rules.patch`: right after the new name, every view of the sheet gets it, also those "start clean" keeps aside. An entry left under
   the new name by a table that is gone goes first. When another table of the sheet has that very name, nothing is touched.
 - **Colleagues, undo, redo and the server's save** come through the same function. The change record keeps its form.
-- **What it does not do:** taking a renaming back with two people in the file still does nothing: rename it back by hand, the filters go along.
+- **What it does not do:** taking a renaming back with two people in the file still does nothing (the editor now says "Can't undo this.", OFFICE-24): rename it back by hand, the filters go along.
 - **Server and browsers must run the same script.** **Way back:** as OFFICE-20.
 - **Limits:** with two people in the file, undoing a filter made before the rename does nothing (the undo looks for the old name); clear the filter instead. A table deleted, its name given to
   another and both undone: the private filter of the first is gone and its rows show. No cell is lost in either.
@@ -3916,6 +3916,40 @@ on the pinned image 26 November 2026).
   rows that show, in one step. As there, a row hidden by hand or in a closed group also stays, but only while a filter is on. A macro that names cells gets exactly these cells, as before.
 - **The change record:** same form; one record for each block of rows.
 - **Upgrade:** **re-apply**. **Tests:** `follow_trial.py`, part `stay`. **Upstream:** a report is ready, not posted yet. **To retire:** yes, when a release holds the fix.
+
+### OFFICE-24 Undo takes back the person's own step with two people in the file (31 December 2026; re-apply)
+
+- **What and why:** in fast co-editing, Ctrl+Z after a colleague's change could write over the colleague's cells, put rows back in the wrong place, bring back only a part, or do nothing
+  (after a sort). Reported by somebody else as https://github.com/ONLYOFFICE/DocumentServer/issues/4044; every case of it was seen on the untouched 10.0.0 build 169.
+- **Cause (ONLYOFFICE's own):** an undo with two people sends opposite changes, made for the sheet as it was at the step. They were moved past the later changes by rules that knew only some kinds
+  of change, counted with the wrong height (`heightUndo` was taken from the other change), and altered the records already sent.
+- **How:** `integrations/onlyoffice/source/40-undo-own-step.patch`. A new file, `cell/model/UndoTrace.js`, follows every place of the step through all later changes in their order and
+  makes the opposite changes for the sheet as it is now. No recorded change is altered. What went away with the cells (merged areas, links, coloured rules, formulas) comes back for everybody.
+- **The safety net:** a place that cannot be followed with certainty (a colleague wrote there, removed it, or the change is of a kind not known here, such as renaming a table) refuses the whole step:
+  nothing changes, nothing is half done. The step is given up; the next Ctrl+Z takes the step before it, and typing goes on.
+- **New rows, columns or cells are taken out again only when they are unused.** Anything a colleague has put there since refuses it: a word, comment, link, colour, merged cells, a rule, a validation, a picture.
+  The code lists what is known to be **harmless** (for example a sheet's name or its frozen rows); a kind of change that is not on that list refuses, so a new kind in a later version is refused, not lost.
+  A picture or chart anywhere on that sheet since then refuses too, because its place is not followed.
+- **A formula that points into them refuses too,** on any sheet: in a cell, a name, a validation, a coloured rule or the target of a link. Otherwise the undo would leave `#REF!` in it without a word. A sum
+  across them refuses as well. Where the place cannot be read from the text (`INDIRECT`, `OFFSET`, formulas sorted or copied since, a chart, a sparkline or a pivot table, a rule changed since, a table's name when cells moved
+  afterwards), the undo is refused. Moving cells back asks the same.
+- **Columns, and cells put in sideways,** also stay when a colleague has set any filter on that sheet since.
+- **Comments** are followed like cells: a comment that comes back stands on its own cell. An own comment that a colleague has answered or changed since stays, and the notice says so.
+- **Time:** looking for the places of one step stops after 1.5 seconds and refuses with "Can't undo this.". Putting the changes in place comes after that and is measured by the trial's part `speed`.
+- **When a colleague has deleted every cell of the step,** nothing is left to undo; that is said too.
+- **What the person sees then,** beside the active cell, for about six seconds or until another cell is chosen: "Can't undo this. Someone changed it since.", or "Can't undo this." when no colleague
+  is the reason. It uses the editor's own message for data validation: no window, no click, and the cell stays chosen.
+- **The change record gets one optional property,** `isPutBack`, only in the record of rows or cells that an undo puts back. Filters use it to give each person's own answer for these rows (OFFICE-22).
+  Every other record keeps its bytes. ONLYOFFICE's own script passes over it, and a record without it is read as before: tried both ways with one person on the untouched script.
+- **On a site only with no file open, and every tab loaded anew afterwards; the same on the way back** ([release SOP](sop/production-release.md)). A tab on the old script loses nothing by the new
+  record, but its own Undo still has the old fault.
+- **Limits:** a colleague's newer value is never replaced by an older one, so such an undo is refused. An older server beside newer tabs was not tried. `common/collaborativeHistory.js` is shared
+  with the text and slide editors; only the spreadsheet script is built and put in place, so nothing changes there, and those editors were **not tested** with it.
+- **Tests:** `undo_trial.py` in the real editor (`.github/workflows/editor-source-trial.yml`): the cases of the issue on the untouched image (wrong) and with the repair; tables, 5,000 rows, saving and opening
+  again, redo; people at random, compared with a model of the sheet; the notice; one person with the published script; comments and what a colleague puts into new cells (`notes`); 2,499 blocks (`speed`).
+  `stress_trial.py` no longer lists a sort taken back with two people as known.
+- **Upgrade:** **re-apply** with the other patches; first run `undo_trial.py cases` on the untouched new version. **Upstream:** a text for the issue above is ready, not posted yet.
+  **To retire:** yes, when a release passes `undo_trial.py` by itself.
 
 ### OFFICE-25 Our build of the spreadsheet script (31 December 2026; build anew at every upgrade)
 

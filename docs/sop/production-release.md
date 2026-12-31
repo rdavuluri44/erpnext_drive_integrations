@@ -63,6 +63,8 @@ when nothing that runs changed: owner, 26 November 2026, P91); never on the oper
    (`deployment/production/*.traefik.yaml`, `deployment/config/proxy/`) from main with the production hosts, compare
    them with the files installed on the proxy, and install every difference; a route on test that production lacks is
    part of this release (owner, 8 December 2026).
+   **The office editor's image, script or page** (P61): only with no file open. Ask people to close their documents, let the editor save them, change server and browser script together in one
+   restart, and have every tab with the editor or Drive loaded anew before anyone opens a file. A tab left open keeps the old script. The same on the way back.
    **ERP: put the new code on every web and worker container before its migrate begins, and restart the workers once more when it has ended.** A worker with the old
    code or an old copy of the settings would write hidden values into the search index the migrate has just built (P403). An entry
    "Personal data: ..." in the error log about the search means the index is empty or incomplete: migrate again.

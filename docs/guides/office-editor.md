@@ -165,7 +165,7 @@ saves and recovers stuck files.
   manager, delete the own view "Private - ..."; filter again.
 - **Renaming a table keeps everybody's filters in it** (owner, 31 December 2026; P61, register OFFICE-21). The filter window offers every word again, to everybody in the file, and
   "Clear" works; nobody has to filter again. With two people in the file Ctrl+Z does not take a renaming back
-  (ONLYOFFICE's own): rename the table back by hand.
+  (ONLYOFFICE's own; it says "Can't undo this."): rename the table back by hand.
 - **A filter always follows the records** (owner, 31 December 2026; P61, register OFFICE-22). After table rows are added, deleted, sorted or moved, everybody still sees the rows of their own filter, in
   Default and in every view, whoever did it. A new row stays visible to everybody who is in that view until the filter is given again; who comes into the view later sees it only when it matches. A value typed into a row that no longer matches leaves the row
   there until then. "Reapply" (Data tab) hides what no longer matches and shows what matches again, also a row hidden by hand inside the filter, as giving the filter again always did. Rows in a closed group stay hidden, and rows outside the filter's range are not touched (P61, 31 December 2026).
@@ -174,13 +174,20 @@ saves and recovers stuck files.
   **Known limit:** a macro that shifts cells (not entire rows or columns) is not covered.
 - **Sorting keeps a table's headings on top,** also in files other programs made (owner, 31 December 2026; P61, register OFFICE-20). A file sorted before that may have its headings
   among the records and miss one: take it from an earlier version in Drive.
+- **Undo takes back one's own step, also with colleagues in the file** (owner, 31 December 2026: "build the editor patch"; P61, register OFFICE-24). It finds the place again after the
+  colleagues' changes and leaves these alone. When that is not certain, nothing changes, and beside the cell stands for a few seconds "Can't undo this. Someone changed it since." or "Can't undo
+  this."; the next Ctrl+Z takes the step before. Rows, columns or cells one has put in stay when a
+  colleague has put anything there since: a word, a comment, a link, a colour, a picture; also when a colleague's formula, name or
+  rule elsewhere points into them, and new columns stay once a colleague has filtered on that sheet since. A comment that a colleague has answered stays too. **A very big undo that takes too long is given up:** the editor stops looking, nothing changes, and it says "Can't undo
+  this."; put it right by hand. ~~An undo with two people in the file could write over the colleague's cells or do nothing~~ (ONLYOFFICE's own fault).
 - **An error ends the editing, it never passes unseen** (owner, 29 December 2026; P61). When a filter, a sort or the own view fails inside the editor,
   ONLYOFFICE's error window opens, the document can only be read, and the server's log has a `changesError` line. Open the file again to go on.
   An error in our own layout only gets a line in the log, "editing goes on". ONLYOFFICE itself may still end the editing at a harmless error (OFFICE-15).
   ~~Our page dropped such an error~~ (what was typed after it was not saved).
 - **The own view fails already when the file opens:** open the file once more in the same browser tab. It then starts in Default, and the own view can be deleted
   as above. In a new tab the first opening fails once more.
-- **A change of the editor's files goes in with no file open,** and people load the page again afterwards; the same on the way back.
+- **A change of the editor's files goes in with no file open,** and people load the page again afterwards; the same on the way back. Why: everybody in a file and the server must run the same script; a
+  tab left open keeps the old one, with its old faults ([release SOP](../sop/production-release.md), step 7).
 - **The Open dialog is large, closes with Esc and lists files changed recently** (owner, 16 December 2026, "agreed,
   go"; P275, first version of P268). The size: about 75% of the screen (87% of its width and height; before, Drive's
   own 80% by 60%). "Changed", not "opened": Drive keeps no record of who opened a file, and its search has no
@@ -242,6 +249,7 @@ saves and recovers stuck files.
 | Repairs and own rules in the spreadsheet script (OFFICE-2, 8, 11, 14 to 21; 19 comes with the patch for OFFICE-22, and no built script goes to a site without it) | patches to ONLYOFFICE's source in `integrations/onlyoffice/source/`; built files and `use.py`, run before the editor starts, in `integrations/onlyoffice/editor/`; register OFFICE-25 |
 | Which faults a release has, with and without ours | `integrations/onlyoffice/faults.py`, run by `.github/workflows/editor-source-trial.yml` |
 | The editor's own browser process | the header `Origin-Agent-Cluster: ?1` in `deployment/production/office-onlyoffice.traefik.yaml` and `tools/prepare_ingress.py`; `tests/test_editor_own_process.py`; trial with the real editor `integrations/onlyoffice/own-process-test/trial.py` |
+| Undo with two people | `integrations/onlyoffice/source/40-undo-own-step.patch`; tried by `integrations/onlyoffice/undo_trial.py`, run by `.github/workflows/editor-source-trial.yml` |
 | Upstream register | OFFICE-1 to OFFICE-26 |
 
 **Settings:**
