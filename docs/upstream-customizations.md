@@ -4301,7 +4301,8 @@ Only the last one is reported to ONLYOFFICE.
   ones: tried in Node in all four editors, with a random part of the ten files ours. None failed more often than the image's own, and all ten together never failed, also with each script as the last one. The editor's server still answers under an older address. Only loading the page again gives a person all of ours.
 - **Upgrade:** **drop our files when a release has the entries.** With every new image: 1. does it have ONLYOFFICE's web-apps pull request 3228, or the names in another way? Take those files out of `start_files.py`.
   2. `start_files.py make` with the new image's own `web-apps/apps` for the rest (not the public source: the image has names and addresses filled in); it stops when a list is not the one it knows. 3. `start_trial.py` on the plain image and on ours.
-- **Tests:** `tests/test_onlyoffice_built_script.py`; `source/swap_trial.sh` in the image; `integrations/onlyoffice/start_trial.py` with all four editors in Chrome.
+- **Tests:** `tests/test_onlyoffice_built_script.py`; `source/swap_trial.sh` in the image; `integrations/onlyoffice/start_trial.py` with all four editors in Chrome,
+  and in the round of `.github/workflows/editor-source-trial.yml` as part `start`: there with the built spreadsheet script in the same new container. The trials of ours stop when these files are not in use.
 - **Upstream:** their issues 3822 (our comment of 31 December 2026) and 3815, web-apps pull request 3228 (not merged; it names five of the files; five more are needed for all four editors).
   **Workaround to retire:** yes, the whole entry.
 

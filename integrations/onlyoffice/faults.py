@@ -112,6 +112,8 @@ def start(side, image, kit, bare=False):
     print(f'editor {version}, script: {runs}', flush=True)
     if side == 'ours' and not runs.startswith('ours'):
         raise SystemExit('our build is not made for this image: build it from its source first (source/build_cell.py)')
+    if side == 'ours' and (Path(kit) / 'start').is_dir() and not runs.endswith(' start=ours'):
+        raise SystemExit('our files of the start are not in use (source/start_files.py, OFFICE-37)')
     return version
 
 
