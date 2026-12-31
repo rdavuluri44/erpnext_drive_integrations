@@ -4,16 +4,20 @@
     oracle_trial.py run OUT FIRST BOOKS     one person
     oracle_trial.py two OUT FIRST BOOKS     two people: what both see after the step and after A's own Undo, and what A's page sent; the editor that is started now; writes down everything that is seen after each step
                                             with the folder of another build in OTHER_KIT, B's page runs that one
-    oracle_trial.py compare ONE OTHER       the same steps on two builds: every difference, and how many rounds were alike
+                                            at the end of a book a third person opens it (with OTHER_KIT: on that build): it is made from the changes that the server has kept
+    oracle_trial.py compare ONE OTHER       the same steps on two builds: every difference, and how many rounds were alike. One kind is known and only counted, see known()
 
 A book has 12 sheets, each with a filtered table and random formulas around it; every sheet is one round: delete, Undo, Redo, and for half of
-them Undo again. The same number gives the same book and the same steps on every build.
+them Undo again. The same number gives the same book and the same steps on every build. With two people the editor has no Redo: that step must
+change nothing, so the saved file shows what the Undos have left.
 """
+import base64
 import io
 import json
 import os
 import random
 import re
+import struct
 import sys
 import threading
 import time
@@ -217,15 +221,23 @@ def two(out, first, books):
                     for who, seen in (('A', has), ('B', sees), ('sent', a.told[:])):
                         f.write(json.dumps({'key': number * SHEETS + n, 'what': what + ', ' + who, 'command': p['command'], 'inside': p['inside'], 'extra': p['extra'], 'alike': has == sees, 'seen': seen}, sort_keys=True) + '\n')
                     f.flush()
-            for who, x in (('A', a), ('B', b)):
+            c = t.Person('C', OTHER)
+            ask = [[p['name'] for p in plans] + ['Far'], ROWS, COLUMNS]
+            for _ in range(12):
+                has, sees = a.f.evaluate(SEEN, ask), c.f.evaluate(SEEN, ask)
+                if has == sees:
+                    break
+                a.p.wait_for_timeout(500)
+            f.write(json.dumps({'key': 'book %d' % number, 'what': 'opened later, C', 'alike': has == sees, 'seen': sees}, sort_keys=True) + '\n')
+            for who, x in (('A', a), ('B', b), ('C', c)):
                 if x.errors:
                     f.write(json.dumps({'key': 'book %d' % number, 'what': 'errors, ' + who, 'seen': x.errors}, sort_keys=True) + '\n')
             version = t.FILE['version']
             a.p.wait_for_timeout(3000)
-            a.close()
-            b.close()
-            for c in t.browser.contexts:
-                c.close()
+            for x in (a, b, c):
+                x.close()
+            for x in t.browser.contexts:
+                x.close()
             for _ in range(90):
                 if t.FILE['version'] != version:
                     break
@@ -277,6 +289,95 @@ def run(out, first, books):
             print('book %d: done, the last round took %.1f s' % (number, time.time() - began), flush=True)
 
 
+def record(text):
+    """A sent change: its action, sheet, place and data as (kind, ((number, value), ...)), see UndoRedoItemSerializable.SerializeInner."""
+    raw = base64.b64decode(text.split(';', 1)[1])
+
+    def data(at):
+        kind, size = struct.unpack_from('<Bi', raw, at)
+        at, end, got = at + 5, at + 5 + size, []
+        while at < end:
+            number, what = raw[at], raw[at + 1]
+            at += 2
+            if what in (0, 1):
+                value = None
+            elif what in (2, 3, 4, 5, 6, 7):
+                form = {2: '<b', 3: '<B', 4: '<?', 5: '<i', 6: '<I', 7: '<d'}[what]
+                value, at = struct.unpack_from(form, raw, at)[0], at + struct.calcsize(form)
+            elif what in (8, 10):
+                size = struct.unpack_from('<i', raw, at)[0]
+                value, at = raw[at + 4:at + 4 + size], at + 4 + size
+                value = value.decode('utf-16-le') if what == 8 else value
+            elif what == 9:
+                value, at = data(at)
+            else:
+                raise ValueError('a value of type %d' % what)
+            got.append((number, value))
+        if at != end:
+            raise ValueError('its length')
+        return (kind, tuple(got)), end
+    at, sheet, place = 7, None, None
+    if raw[4] != 1:
+        raise ValueError('not of a spreadsheet')
+    if raw[at]:
+        size = struct.unpack_from('<i', raw, at + 1)[0]
+        sheet, at = raw[at + 5:at + 5 + size].decode('utf-16-le'), at + 4 + size
+    at += 1
+    if raw[at]:
+        place, at = struct.unpack_from('<4i', raw, at + 1), at + 16
+    at += 1
+    what, end = data(at)
+    if end != len(raw):
+        raise ValueError('its end')
+    return raw[5], raw[6], sheet, place, what
+
+
+def known(today, new, stood):
+    """The one difference that moving once is known to make, in what A's Undo sends (OFFICE-23). '': another one.
+
+    The Undo writes each formula and name that does not come back by itself again, each once, in the order in which the delete rewrote them.
+    Moving once rewrites them in another order; and it notes for a name where it stood before the Undo, not where it stood halfway. A page
+    that receives it reads of that part only which name it is. stood: the names after the step."""
+    if len(today) != len(new):
+        return ''
+    first, last = 0, len(today)
+    while first < last and today[first] == new[first]:
+        first += 1
+    while last > first and today[last - 1] == new[last - 1]:
+        last -= 1
+    kind, sides = 'order', []
+    for part in (today[first:last], new[first:last]):
+        side = {}
+        for text in part:
+            try:
+                of, action, sheet, place, (form, values) = record(text)
+            except (ValueError, IndexError, KeyError, struct.error):
+                return ''
+            if (action, form) == (16, 0) and sheet and place:                              # a formula in a cell
+                key, value = (of, sheet, place), text
+            elif (action, form) == (7, 5) and not sheet and not place and [n for n, x in values if x is not None] == [0, 1]:      # a name: from, to
+                (was, old), (now, to) = values[0][1], values[1][1]
+                if (was, now) != (39, 39) or [x for x in old if x[0] != 1] != [x for x in to if x[0] != 1]:
+                    return ''
+                key, value = (of, dict(to)[0], dict(to)[2]), (to, dict(old)[1])
+            else:
+                return ''
+            if key in side:                                                                # written twice: then the order counts
+                return ''
+            side[key] = value
+        sides.append(side)
+    if not sides[0] or sides[0].keys() != sides[1].keys():
+        return ''
+    for key, x in sides[0].items():
+        y = sides[1][key]
+        if x == y:
+            continue
+        if isinstance(x, str) or isinstance(y, str) or x[0] != y[0] or stood.get('name %s %s' % (key[1], 'null' if key[2] is None else key[2])) != y[1]:
+            return ''
+        kind = 'where a name stood'
+    return kind
+
+
 def compare(one, other):
     def read(folder):
         said = {}
@@ -286,13 +387,30 @@ def compare(one, other):
                 said[str(x['key']), x['what']] = x
         return said
     a, b = read(one), read(other)
-    wrong, rounds, moved, kinds, shown = set(), set(), 0, Counter(), 0
+    wrong, rounds, moved, kinds, shown, harmless = set(), set(), 0, Counter(), 0, Counter()
+    apart = {k for k in a.keys() | b.keys() if not (k in a and k in b and a[k]['seen'] == b[k]['seen'])}
+
+    def is_known(key):
+        """Only when everything else of this round and of its book is as today, and both pages see the same."""
+        n, sent = key[0], (key[0], 'Undo, sent')
+        if key != sent or key not in a or key not in b or {k for k in apart if k[0] == n} != {key}:
+            return ''
+        book = 'book %d' % (int(n) // SHEETS)
+        if any(k[0] == book for k in apart) or any(isinstance(said.get((book, 'file'), {}).get('seen'), dict) is False for said in (a, b)):
+            return ''
+        if not all((n, 'Undo, ' + who) in said and said[n, 'Undo, ' + who]['alike'] for who in 'AB' for said in (a, b)):
+            return ''
+        return known(a[key]['seen'], b[key]['seen'], b[n, 'step, A']['seen'])
     for key in sorted(a.keys() | b.keys(), key=lambda k: (len(k[0]), k)):
         x, y = a.get(key), b.get(key)
         rounds.add(key[0])
         if key[1] in ('step', 'step, B') and x and a.get((key[0], key[1].replace('step', 'before')), {}).get('seen') != x['seen']:
             moved += 1
         if x and y and x['seen'] == y['seen']:
+            continue
+        why = is_known(key)
+        if why:
+            harmless[why] += 1
             continue
         wrong.add(key[0])
         info = x or y
@@ -308,8 +426,16 @@ def compare(one, other):
             print('   today %s | new %s' % (str(x and x['seen'])[:300], str(y and y['seen'])[:300]))
     errors = [x for x in b.values() if 'error' in x['what']]
     for way, said in (('today', a), ('new', b)):
-        apart = sorted(k for k, x in said.items() if x.get('alike') is False and k[1].endswith(', B'))
-        print('%s: A and B do not see the same after %d steps: %s' % (way, len(apart), apart[:20]))
+        unlike = sorted(k for k, x in said.items() if x.get('alike') is False and k[1].endswith((', B', ', C')))
+        print('%s: A does not see the same as B, or as who opens it later, after %d steps: %s' % (way, len(unlike), unlike[:20]))
+        again = [k[0] for k, x in said.items() if k[1] == 'Redo, sent' and (x['seen'] or said[k[0], 'Redo, A']['seen'] != said[k[0], 'Undo, A']['seen'])]
+        if again:                                         # then the file no longer shows what the Undos have left
+            print('%s: with two people Redo did something in %d rounds: %s' % (way, len(again), again[:20]))
+            wrong.update(again)
+        left = [k[0] for k in said if k[1] == 'Undo, A' and said[k[0], 'Undo, sent']['seen'] and said[k]['seen'] != said[k[0], 'before, A']['seen']]
+        if left:                                          # not a matter of this comparison, but nobody should miss it
+            print('%s: undone with two people, and not as before: %s' % (way, left[:20]))
+    print('KNOWN, only in what the Undo sends, everything else as today: %d %s' % (sum(harmless.values()), dict(harmless)))
     print('RESULT %d rounds and files, %d steps that changed something, %d not alike, %d errors on the new build' % (len(rounds), moved, len(wrong), len(errors)))
     for kind, n in kinds.most_common(20):
         print('   ', n, kind)

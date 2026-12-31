@@ -3974,6 +3974,9 @@ on the pinned image 26 November 2026).
   Undo and Redo of 300 blocks or more show the editor's own box, "The operation might take more time than expected. Please wait...", while they work.
   No new kind of change record.
   Tests: `oracle_trial.py` makes the same random steps on the build with and without this patch and compares cells, formulas, names, hidden rows, the saved file and what is sent; `pace_trial.py` measures.
+  Known difference, two people: the formulas and names that A's Undo writes again are sent in another order, and the note of a name says where it stood before the Undo instead of halfway. Whoever receives it reads only
+  the name from that note. In 324 rounds 53 differed in this and in nothing else: both pages, also with today's script on the receiving one, and the saved file after the Undo were as without this patch. The comparison
+  lets only this kind pass (`known()` in the trial). A third person who opens the file later in a browser: in the trial since 1 January 2027, not run yet. With two people the editor has no Redo.
 - **Upgrade:** **re-apply**. **Tests:** `follow_trial.py`, part `stay`. **Upstream:** a report is ready, not posted yet. **To retire:** yes, when a release holds the fix.
 
 ### OFFICE-38 Hidden rows keep their drop-down lists and notes when the visible rows are deleted (31 December 2026; re-apply)
