@@ -358,6 +358,8 @@ at random, each undo compared with a model of the sheet. Its last line is `RESUL
 ## The formula of a coloured rule goes along (register OFFICE-28)
 
 `source/45-rules-follow.patch`: when cells move, the text of a rule's formula moves with them. `undo_trial.py rule` asks each person's window, the saved file and that file opened again.
+A relative formula is written for what more than half of the rule's cells look at; without a majority it does what the untouched editor does. `node source/rule_oracle.js SDKJS` tries that with
+20,000 random moves, without a browser (SDKJS: ONLYOFFICE's source with our patches; the build job runs it).
 
 ## India: typed dates read dd-mmm-yy (register OFFICE-11)
 

@@ -67,6 +67,9 @@ jobs:
           cp -r integrations/onlyoffice/editor "$RUNNER_TEMP/kit"
           python3 integrations/onlyoffice/source/build_cell.py pack "$RUNNER_TEMP/built" "$RUNNER_TEMP/own" "$RUNNER_TEMP/kit" "${PATCHES[@]}"
           cat "$RUNNER_TEMP/kit/build.json"
+      - name: A coloured rule says what most of its cells say, 20,000 random moves
+        run: |
+          [ ! -e integrations/onlyoffice/source/45-rules-follow.patch ] || node integrations/onlyoffice/source/rule_oracle.js "$RUNNER_TEMP/sdkjs" 20000 28 3
       - name: The files kept for the sites are what source and patches give
         run: |
           [ -e integrations/onlyoffice/editor/build.json ] || { echo "none kept in this revision"; exit 0; }

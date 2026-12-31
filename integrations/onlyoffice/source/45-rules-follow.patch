@@ -1,5 +1,5 @@
 diff --git a/cell/model/ConditionalFormatting.js b/cell/model/ConditionalFormatting.js
-index 31ffb4e..ecb0c25 100644
+index 31ffb4e..2eb3573 100644
 --- a/cell/model/ConditionalFormatting.js
 +++ b/cell/model/ConditionalFormatting.js
 @@ -31,6 +31,8 @@
@@ -115,7 +115,7 @@ index 31ffb4e..ecb0c25 100644
  					}
  				}
  			}
-@@ -975,6 +1003,282 @@
+@@ -975,6 +1003,341 @@
  			}
  		}
  	};
@@ -231,7 +231,8 @@ index 31ffb4e..ecb0c25 100644
 +	};
 +	/**
 +	 * A relative reference of a rule is written for its first cell and goes along for the others. Cells can move under some of them only, and
-+	 * then they no longer look equally far. A rule has one formula: it is written for the way of looking that most cells have afterwards
++	 * then they no longer look equally far. A rule has one formula: it is written for the way of looking that more than half of the cells have
++	 * afterwards. Without such a majority it follows for the first cell, as any formula does
 +	 * @returns {boolean} true: done here
 +	 */
 +	CConditionalFormattingRule.prototype.shiftRelativeFormula = function (parsed, data, ws) {
@@ -245,7 +246,7 @@ index 31ffb4e..ecb0c25 100644
 +		let follow = function (range) {
 +			let res = range.clone();
 +			if (isShift) {
-+				return !area.isIntersectForShift(range, offset) || res.forShift(area, offset) ? res : null;
++				return !area.isIntersectForShift(range, offset) || res.forShift(area, offset, ws.workbook.bUndoChanges) ? res : null;
 +			}
 +			if (area.containsRange(range)) {
 +				if (!isMove) {
@@ -269,7 +270,14 @@ index 31ffb4e..ecb0c25 100644
 +			return res;
 +		};
 +		let followPlace = function (place) {
-+			return isOwn && !isOtherSheet ? follow(place) : place;
++			// cells that go to another sheet leave the rule
++			return !isOwn ? place : isOtherSheet && area.containsRange(place) ? null : isOtherSheet ? place : follow(place);
++		};
++		let isAllRows = function (range) {
++			return 0 === range.r1 && AscCommon.gc_nMaxRow0 === range.r2;
++		};
++		let isAllCols = function (range) {
++			return 0 === range.c1 && AscCommon.gc_nMaxCol0 === range.c2;
 +		};
 +		let elemTypes = AscCommonExcel.cElementType, refs = [];
 +		parsed.outStack.forEach(function (elem) {
@@ -277,20 +285,33 @@ index 31ffb4e..ecb0c25 100644
 +			let isRange3D = elemTypes.cellsRange3D === elem.type && elem.isSingleSheet();
 +			let range = (isPlain || isRange3D) && elem.isValid() && elem.getBBox0();
 +			if (range) {
-+				refs.push({range: range, isHere: data.sheetId === (isPlain ? elem.getWsId() : elem.wsFrom.getId())});
++				// whole columns stay whole in every row, whatever they are written like
++				refs.push({range: range, isHere: data.sheetId === (isPlain ? elem.getWsId() : elem.wsFrom.getId()), isPlain: isPlain,
++					isAllRows: isAllRows(range), isAllCols: isAllCols(range)});
 +			}
 +		});
++		let rowCount = AscCommon.gc_nMaxRow0 + 1, colCount = AscCommon.gc_nMaxCol0 + 1;
++		// where something changes: at the area, at the edge of the sheet and where cells are pushed over it
 +		let rows = [area.r1, area.r2 + 1], cols = [area.c1, area.c2 + 1];
++		if (isShift) {
++			rows.push(rowCount - Math.abs(offset.row));
++			cols.push(colCount - Math.abs(offset.col));
++		}
++		let rowEdges = rows.concat(0, rowCount - 1), colEdges = cols.concat(0, colCount - 1);
 +		refs.forEach(function (ref) {
 +			let range = ref.range;
-+			[range.isAbsRow(range.refType1) ? null : range.r1, range.isAbsRow(range.refType2) ? null : range.r2].forEach(function (row) {
++			(ref.isAllRows ? [] : [range.isAbsRow(range.refType1) ? null : range.r1, range.isAbsRow(range.refType2) ? null : range.r2]).forEach(function (row) {
 +				if (null !== row) {
-+					rows.push(area.r1 - row + bbox.r1, area.r2 + 1 - row + bbox.r1);
++					rowEdges.forEach(function (edge) {
++						rows.push(edge - row + bbox.r1, edge - row + bbox.r1 + rowCount);
++					});
 +				}
 +			});
-+			[range.isAbsCol(range.refType1) ? null : range.c1, range.isAbsCol(range.refType2) ? null : range.c2].forEach(function (col) {
++			(ref.isAllCols ? [] : [range.isAbsCol(range.refType1) ? null : range.c1, range.isAbsCol(range.refType2) ? null : range.c2]).forEach(function (col) {
 +				if (null !== col) {
-+					cols.push(area.c1 - col + bbox.c1, area.c2 + 1 - col + bbox.c1);
++					colEdges.forEach(function (edge) {
++						cols.push(edge - col + bbox.c1, edge - col + bbox.c1 + colCount);
++					});
 +				}
 +			});
 +		});
@@ -306,58 +327,93 @@ index 31ffb4e..ecb0c25 100644
 +				return {from: start, to: index + 1 < starts.length ? starts[index + 1] - 1 : to};
 +			});
 +		};
++		// how far away; over the edge of the sheet it goes on at the other end, as when the rule is worked out for a cell
++		let rowFrom = function (row, isAbs, place) {
++			return isAbs ? "$" + row : (row - place.r1 + rowCount) % rowCount;
++		};
++		let colFrom = function (col, isAbs, place) {
++			return isAbs ? "$" + col : (col - place.c1 + colCount) % colCount;
++		};
 +		// what the cell looks at afterwards, seen from where it is then
 +		let getWay = function (place, placeTo) {
 +			return refs.map(function (ref) {
 +				let range = ref.range.clone();
 +				range.setOffsetWithAbs(new AscCommon.CellBase(place.r1 - bbox.r1, place.c1 - bbox.c1), false, true);
++				let sheetTo = isOtherSheet && ref.isHere && ref.isPlain && area.containsRange(range) ? data.sheetIdTo : "";
 +				range = ref.isHere ? follow(range) : range;
-+				return !range ? "#" : [range.r1 - (range.isAbsRow(range.refType1) ? 0 : placeTo.r1), range.c1 - (range.isAbsCol(range.refType1) ? 0 : placeTo.c1),
-+					range.r2 - (range.isAbsRow(range.refType2) ? 0 : placeTo.r1), range.c2 - (range.isAbsCol(range.refType2) ? 0 : placeTo.c1)].join();
++				if (!range) {
++					return "#";
++				}
++				let allRows = isAllRows(range), allCols = isAllCols(range);
++				return [rowFrom(range.r1, allRows || range.isAbsRow(range.refType1), placeTo), colFrom(range.c1, allCols || range.isAbsCol(range.refType1), placeTo),
++					rowFrom(range.r2, allRows || range.isAbsRow(range.refType2), placeTo), colFrom(range.c2, allCols || range.isAbsCol(range.refType2), placeTo), sheetTo].join();
 +			}).join("|");
 +		};
-+		let ways = new Map(), best = null;
++		let ways = new Map(), best = null, total = 0;
++		// the cells of a block mostly look the same way; where each row or column differs, its first and last ones are counted on their own
++		let count = function (r1, c1, r2, c2, depth) {
++			let place = new Asc.Range(c1, r1, c1, r1), placeTo = followPlace(place);
++			if (!placeTo) {
++				return;
++			}
++			let way = getWay(place, placeTo), cells = (r2 - r1 + 1) * (c2 - c1 + 1);
++			if (cells > 1) {
++				let last = new Asc.Range(c2, r2, c2, r2), lastTo = followPlace(last);
++				if (!lastTo || getWay(last, lastTo) !== way) {
++					if (!depth) {
++						total += cells;
++					} else if (r1 < r2) {
++						count(r1, c1, r1, c2, depth - 1);
++						count(r2, c1, r2, c2, depth - 1);
++						if (r1 + 1 < r2) {
++							count(r1 + 1, c1, r2 - 1, c2, depth - 1);
++						}
++					} else {
++						count(r1, c1, r1, c1, depth - 1);
++						count(r1, c2, r1, c2, depth - 1);
++						if (c1 + 1 < c2) {
++							count(r1, c1 + 1, r1, c2 - 1, depth - 1);
++						}
++					}
++					return;
++				}
++			}
++			total += cells;
++			let found = ways.get(way);
++			if (!found) {
++				found = {count: 0, place: place, placeTo: placeTo};
++				ways.set(way, found);
++			}
++			found.count += cells;
++			if (!best || found.count > best.count) {
++				best = found;
++			}
++		};
 +		this.ranges.forEach(function (range) {
 +			let bands = cut(cols, range.c1, range.c2);
 +			cut(rows, range.r1, range.r2).forEach(function (rowBand) {
 +				bands.forEach(function (colBand) {
-+					let place = new Asc.Range(colBand.from, rowBand.from, colBand.from, rowBand.from), placeTo = followPlace(place);
-+					if (!placeTo) {
-+						return;
-+					}
-+					let way = getWay(place, placeTo), count = (rowBand.to - rowBand.from + 1) * (colBand.to - colBand.from + 1);
-+					if (count > 1) {
-+						let last = new Asc.Range(colBand.to, rowBand.to, colBand.to, rowBand.to), lastTo = followPlace(last);
-+						if (!lastTo || getWay(last, lastTo) !== way) {
-+							count = 1;
-+						}
-+					}
-+					let found = ways.get(way);
-+					if (!found) {
-+						found = {count: 0, place: place, placeTo: placeTo};
-+						ways.set(way, found);
-+					}
-+					found.count += count;
-+					if (!best || found.count > best.count) {
-+						best = found;
-+					}
++					count(rowBand.from, colBand.from, rowBand.to, colBand.to, 3);
 +				});
 +			});
 +		});
-+		if (!best) {
-+			return false;
++		this.rewritten = parsed;
++		this.isFirstGone = true;
++		if (!best || best.count * 2 <= total) {
++			parsed.processNotify(data);
++			return true;
 +		}
 +		let ranges = this.ranges;
 +		if (isOwn && isShift) {
 +			ranges = this.getShiftedRanges(offset, area, ws) || ranges;
-+		} else if (isOwn && isMove && !isOtherSheet) {
++		} else if (isOwn && isMove) {
 +			ranges = ranges.reduce(function (res, range) {
 +				let part = range.intersection(area);
 +				if (!part) {
 +					return res.concat(range);
 +				}
 +				part.setOffset(offset);
-+				return res.concat(area.difference(range), part);
++				return res.concat(area.difference(range), isOtherSheet ? [] : part);
 +			}, []);
 +		}
 +		let row = ranges[0].r1, col = ranges[0].c1;
@@ -366,17 +422,21 @@ index 31ffb4e..ecb0c25 100644
 +			col = Math.min(col, range.c1);
 +		});
 +		let firstTo = followPlace(new Asc.Range(bbox.c1, bbox.r1, bbox.c1, bbox.r1));
-+		let countErrors = function () {
-+			return parsed.outStack.filter(function (elem) {
-+				return elemTypes.error === elem.type;
-+			}).length;
-+		};
++		// false: an area over the edge of the sheet would read as whole rows or columns, no text can say it
 +		let write = function (rowOffset, colOffset) {
-+			let count = countErrors();
-+			if (rowOffset || colOffset) {
-+				parsed.changeOffset(new AscCommon.CellBase(rowOffset, colOffset), null, true);
-+			}
-+			return count === countErrors();
++			let to = new AscCommon.CellBase(rowOffset, colOffset);
++			let getAll = function (elem) {
++				let isRange = elemTypes.cellsRange === elem.type || elemTypes.cellsRange3D === elem.type;
++				let range = isRange && elem.isValid() && elem.getBBox0();
++				return range ? (isAllRows(range) ? 1 : 0) + (isAllCols(range) ? 2 : 0) : 0;
++			};
++			let all = parsed.outStack.map(getAll);
++			parsed.outStack = parsed.outStack.map(function (elem) {
++				return parsed.applyOffset(elem, to);
++			});
++			return parsed.outStack.every(function (elem, index) {
++				return getAll(elem) === all[index];
++			});
 +		};
 +		let before = parsed.outStack.map(function (elem) {
 +			return elem.clone ? elem.clone() : elem;
@@ -387,18 +447,17 @@ index 31ffb4e..ecb0c25 100644
 +			isWritten = write(row - best.placeTo.r1, col - best.placeTo.c1);
 +		}
 +		if (!isWritten) {
-+			// over the edge of the sheet
 +			parsed.outStack = before;
 +			parsed.processNotify(data);
++			return true;
 +		}
-+		this.rewritten = parsed;
 +		this.isFirstGone = !firstTo || firstTo.r1 !== row || firstTo.c1 !== col;
 +		return true;
 +	};
  	CConditionalFormattingRule.prototype.getBBox = function () {
  		var bbox = null;
  		if (this.ranges && this.ranges.length > 0) {
-@@ -2214,8 +2518,9 @@
+@@ -2214,8 +2577,9 @@
  			}
  		} else {
  			if (opt_parent && !this._f.parent) {
@@ -476,7 +535,7 @@ index 90cda16..14103e5 100644
  				}
  			}
 diff --git a/cell/model/UndoTrace.js b/cell/model/UndoTrace.js
-index 4ebedcc..224c603 100644
+index 4ebedcc..c295276 100644
 --- a/cell/model/UndoTrace.js
 +++ b/cell/model/UndoTrace.js
 @@ -1259,6 +1259,13 @@
@@ -558,7 +617,7 @@ index 4ebedcc..224c603 100644
 +			// the same way of looking from the same first cell: it comes back by itself
 +			if (!rule.isFirstGone && plain(before.join("|")) === plain(this.GetRuleTexts(rule.after).join("|")))
 +				continue;
-+			if (rule.probes.every(function (probe, index) {
++			if (!rule.isFirstGone && rule.probes.every(function (probe, index) {
 +				return plain(probe.oData.oNewVal.formula) === plain(before[index]);
 +			}))
 +				continue;

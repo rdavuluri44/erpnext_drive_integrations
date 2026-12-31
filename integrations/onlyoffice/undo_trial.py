@@ -916,6 +916,7 @@ def rule():
                 if step:
                     step(last)
                     wait()
+                    last.go('A1')                          # a step can end on the other sheet
                 ask(what, [p.js(PLACED) for p in both], [right] * len(both))
             ask('no error', [e for p in both for e in p.errors], [])
             for p in both:
@@ -932,6 +933,13 @@ def rule():
         p.clip('D20:E21', 'cut')
         p.clip('B2', 'paste')
         p.agree()
+
+    def carry(where, to, sheet=0):
+        def act(p):
+            p.clip(where, 'cut')
+            p.clip(to, 'paste', sheet)
+            p.agree()
+        return act
 
     def together(both, last, wait, ask):
         """Two steps that are sent in one go: each has to know what the formula was after it, not after both."""
@@ -960,6 +968,14 @@ def rule():
 
     for people in (1, 2):
         case('cells pasted over a part of what it looks at', people, one('F2:F100 | SUM($A2:$B2)>5', None, over, ('F2:F100', 'SUM($A2:$B2)>5')), 'one F2:F100 | SUM($A2:$B2)>5')
+        for what, kind, act, want in (
+                ('one cell it looks at is cut to another place, beside a whole column', 'F2:F100 | COUNTIF($A:$A,$A2)>1', carry('A2', 'H2'), None),
+                ('a cell is pasted over one it looks at, beside a whole column', 'F2:F100 | COUNTIF($A:$A,$A2)>1', carry('D20', 'A2'), None),
+                ('one cell it looks at is cut to the same place on another sheet', 'F2:F100 | $A2>5', carry('A2', 'A2', 1), None),
+                ('two cells that look at different places afterwards: as the first', 'F2:F3 | $A2>5', carry('A2', 'H2'), ('F2:F3', '$H2>5')),
+                ('at the end of the sheet, the last one is pushed off', 'F1048570:F1048576 | $A1048570>5', do('1:1', insert('insrow')), ('F1048571:F1048576', '$A1048571>5')),
+                ('the first row looks round to the last one', 'F1:F99 | A1048576>5', do('3:3', insert('insrow')), ('F1:F100', 'A1048576>5'))):
+            case(what, people, one(kind, None, act, want or tuple(kind.split(' | '))), 'one ' + kind)
     case('the cell deleted and the formula typed again, sent together, both undone', 2, together, 'one F20 | $C$5="go"')
     for n, (kind, where, act, want) in enumerate(PLACES, 1):
         for people in (1, 2) if n in (1, 3, 4, 5, 9) else (1,):
