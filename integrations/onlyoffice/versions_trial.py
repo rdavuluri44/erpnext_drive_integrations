@@ -176,6 +176,8 @@ class Site:
         if not first:
             run('sudo', 'nginx', '-c', str(WORK / 'nginx.conf'), '-s', 'stop')
             time.sleep(2)
+        else:       # GitHub's computer can come with an nginx that already runs and holds the addresses; without one this does nothing
+            subprocess.run(['sudo', 'systemctl', 'stop', 'nginx'], stderr=subprocess.DEVNULL)
         run('sudo', 'nginx', '-c', str(WORK / 'nginx.conf'))
 
     def cut(self):
@@ -771,19 +773,21 @@ def main():
     OUT.mkdir(exist_ok=True)
     SITE = Site()
     SITE.people()
-    failed, before = [], t.in_log()
+    failed, broke, tries, before = [], [], 0, t.in_log()
     with sync_playwright() as play:
         # Playwright switches the blocker off by itself; here it stays on
         browser = play.chromium.launch(channel='chrome', ignore_default_args=['--disable-popup-blocking'])
         print('Chrome', browser.version, flush=True)
         for number, (name, (one, right)) in enumerate(cases.items(), 1):
-            for attempt in (1, 2):               # a page now and then fails to load on a slow runner; a wrong answer is not asked twice
+            for attempt in (1, 2):               # a case that breaks is tried once more, for the log only: the run ends red all the same
+                tries += 1
                 try:
                     said = one(browser, f'versions-{number}-{attempt}')
                     good = bool(right(said))
                     break
                 except Exception:
                     said, good = {'the trial broke': traceback.format_exc()[-1500:]}, False
+                    broke.append(name)
                     print(f'broke {name}, attempt {attempt}: ' + str(said['the trial broke'])[-1400:], flush=True)
                     for i, page in enumerate([page for c in browser.contexts for page in c.pages]):
                         page.screenshot(path=OUT / f'versions-{number}-broke{attempt}-{i}.png')
@@ -798,8 +802,9 @@ def main():
     SITE.log.flush()
     if failed:
         print('Drive said last:\n' + (WORK / 'drive.log').read_text(errors='replace')[-2500:])
-    print('RESULT', 'wrong: ' + '; '.join(failed) if failed else 'all right')
-    return 1 if failed else 0
+    print(f'broke {len(broke)} of {tries}' + (': ' + '; '.join(broke) if broke else ''))
+    print('RESULT', 'wrong: ' + '; '.join(failed) if failed else 'broke, see above' if broke else 'all right')
+    return 1 if failed or broke else 0
 
 
 if __name__ == '__main__':
