@@ -317,6 +317,15 @@ the patches; built without them, it is the image's own file, byte for byte. The 
 `editor/use.py` puts both built files, the browsers' packed copies and the server's compiled copy in place before the editor starts: all or nothing, and
 nothing on another image. `use.py --which` says which build runs. Only the spreadsheet editor is changed. How to upgrade: the register entry.
 
+## Every file opens, whichever script comes first (register OFFICE-37)
+
+Ten files of the editors' start build on a part they do not name; when the browser gets them in another order, the file stays grey. `editor/start/` holds
+the image's own files with the missing names added, and `editor/use.py` puts all of them in place, or none.
+
+    python3 source/start_files.py make APPS      make them from the image's own web-apps/apps folder
+    python3 source/start_files.py proves         nothing in them but our two additions?
+    python3 start_trial.py [ROUNDS]              spreadsheet, text, presentation, PDF, a form and the phone's view, in Chrome, with some scripts from the cache and some not
+
 ## Date filters and sheet views (register OFFICE-8)
 
 In ONLYOFFICE Docs 10.0.0 build 169, a new sheet view on a sheet with an active date filter makes the save fail, and
@@ -345,15 +354,16 @@ ONLYOFFICE's error window and ends the editing; it is never dropped.
 the headings on top; and a renamed table keeps the filters of every sheet view (register OFFICE-21).
 
 `source/` holds our changes to ONLYOFFICE's own source (AGPL v3; every changed place says so, with the date): `10-filter-follows.patch` (register OFFICE-22, with OFFICE-19),
-`15-hidden-rows-stay.patch` (register OFFICE-23) and `17-only-removed-rows.patch` (register OFFICE-26). `follow_trial.py` tries them, and shows the faults on the untouched editor (`editor-source-trial.yml`).
+`15-hidden-rows-stay.patch` (register OFFICE-23), `17-only-removed-rows.patch` (register OFFICE-26) and `18-hidden-rows-keep-theirs.patch` (register OFFICE-38). `follow_trial.py` and `hidden_rows_trial.py` try them, and show the faults on the untouched editor (`editor-source-trial.yml`).
 
 `stress_trial.py` lets two made-up people work at random in one workbook and prints the shortest list of steps to a fault (`editor-stress-trial.yml`; its head says how to start and replay it).
 
 ## Undo with two people in a file (register OFFICE-24)
 
 `source/40-undo-own-step.patch` changes ONLYOFFICE's source so that an undo follows its own step through the colleagues' later changes, or refuses it and says so beside the cell.
-`undo_trial.py` tries it in the editor we pin (`editor-source-trial.yml`): `cases`, `tables`, `attached`, `more` (the notice, redo, one person with the published script), `notes` (comments, and what a colleague puts into new rows, columns and cells), `speed` (2,499 blocks in one step), and `random SEED MINUTES`: two people
+`undo_trial.py` tries it in the editor we pin (`editor-source-trial.yml`): `cases`, `tables`, `attached`, `more` (the notice, redo, one person with the published script), `notes` (comments, and what a colleague puts into new rows, columns and cells), `speed` (2,499 blocks in one step, and up to 1,000 blocks with formulas beside them), and `random SEED MINUTES`: two people
 at random, each undo compared with a model of the sheet. Its last line is `RESULT ... all right`, `wrong: ...`, or `not known: ...` when a page of the editor did not start.
+`lock_trial.py` tries an undo and a colleague's step that cross (`locks`), requests at the same moment, late answers, links, charts and drop-down lists (`asked`), hides the undo's request from the server to see that the cases notice it (`fault`), and counts refusals while a colleague types (`count`).
 
 ## India: typed dates read dd-mmm-yy (register OFFICE-11)
 

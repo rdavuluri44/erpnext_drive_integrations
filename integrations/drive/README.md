@@ -39,7 +39,7 @@ Render the example domain and deploy these public files through the native oCIS 
 | config/app-registry.yaml | Office MIME registry (default app ONLYOFFICE); DOCX/XLSX/PPTX creation enabled, ODF creation disabled |
 | config/csp.yaml | Native Web CSP; only the retained portal origin is included in the example |
 | config/apps.yaml | Native external-app registry |
-| workspace.js | Serve as `/assets/apps/cloud-workspace/workspace-20261224-erp.js` |
+| workspace.js | Serve as `/assets/apps/cloud-workspace/workspace-20261231-versions.js` |
 | mail-picker.js | Serve as `/assets/apps/office-mail-picker/bridge.js` |
 
 The native oCIS Web config and app-registry environment variables must point to these mounted files. Preserve upstream CSP directives when adapting hosts; frame ancestors, WOPI hosts and cross-window message origins must match the intended installation.
@@ -55,6 +55,10 @@ every open file keeps its own page and editor; a file Drive would open in a new 
 becomes a file tab too. The Desk's keys (P198, 25 December 2026: Ctrl + the key above Tab, Ctrl+Tab, Alt+Space, Alt + the key above Tab, Alt+Home; the reload keys and Ctrl+N do nothing) pressed in Drive go to the Desk, on a thin client and in the Windows client, and Drive tells the office editor the same; Ctrl+PageUp / Ctrl+PageDown are no longer ours. File tabs are for thin clients
 only (owner, 18 December 2026): on a PC the Desk says "new-tabs" instead, and a file about to open in Drive's page in
 the Desk opens in a new browser tab from the person's click; the page stays where it was. See `docs/guides/desk-portal.md`, "Files open at once", and register DRIVE-1.
+
+Version history (P61, 31 December 2026): the office editor saves first and then says `versions`. The workspace adapter takes that only from the editor in its own page and only while a file is
+open in it, and asks the Desk to show `/f/<id>?details=versions` in Drive's own tab; without the Desk it goes there in the same browser tab. Before that it waits until Drive has checked the file just written (30 seconds at most, 5 for one answer); if the editor says `typing` or `saving` meanwhile, the person stays in the file. No window is opened. See
+`docs/guides/office-editor.md` and register OFFICE-31.
 
 Thin clients (P190, P219): inside the Desk the workspace adapter saves a file the Desk hands over into the person's
 Personal space, folder Downloads (`save-download`), and for the Desk's "Add a file from Drive" lists the person's

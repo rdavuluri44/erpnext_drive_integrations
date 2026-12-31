@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"io/fs"
 	"os"
@@ -94,14 +95,14 @@ func CheckZip(r io.ReaderAt, size int64) (*zip.Reader, uint64, error) {
 // unpack writes a checked archive into dir, which must not exist, every file flushed to the disk, the manifest last.
 func (s *Store) unpack(z *zip.Reader, version, sum, dir string) error {
 	if err := os.Mkdir(dir, 0o700); err != nil {
-		return Error("disk")
+		return disk(err)
 	}
 	c := contents{Version: version, Package: sum, Files: map[string]fileInfo{}}
 	for _, f := range z.File {
 		s.step("unpack a file")
 		path := filepath.Join(dir, filepath.FromSlash(f.Name))
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			return Error("disk")
+			return disk(err)
 		}
 		in, err := f.Open()
 		if err != nil {
@@ -110,16 +111,19 @@ func (s *Store) unpack(z *zip.Reader, version, sum, dir string) error {
 		out, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err != nil {
 			in.Close()
-			return Error("disk")
+			return disk(err)
 		}
 		h := sha256.New()
 		n, err := io.Copy(io.MultiWriter(out, h), io.LimitReader(in, int64(f.UncompressedSize64)+1))
 		in.Close()
-		serr, cerr := out.Sync(), out.Close()
-		if serr != nil || cerr != nil {
-			return Error("disk")
+		late := errors.Join(out.Sync(), out.Close())
+		if err != nil {
+			return diskOr(err, "package_damaged")
 		}
-		if err != nil || n != int64(f.UncompressedSize64) {
+		if late != nil {
+			return disk(late)
+		}
+		if n != int64(f.UncompressedSize64) {
 			return Error("package_damaged")
 		}
 		c.Files[f.Name] = fileInfo{n, hex.EncodeToString(h.Sum(nil))}
@@ -133,13 +137,21 @@ func (s *Store) unpack(z *zip.Reader, version, sum, dir string) error {
 
 // from tells whether a version's folder is whole and came out of the package with this SHA-256 (from a signed list).
 func (s *Store) from(version, sum string) bool {
-	c, ok := s.contents(version)
-	return ok && s.usable(version) && sum != "" && c.Package == sum
+	c, err := s.contents(version)
+	return err == nil && s.usable(version) && sum != "" && c.Package == sum
 }
 
-func (s *Store) contents(version string) (c contents, ok bool) {
-	data, err := os.ReadFile(filepath.Join(s.version(version), manifest))
-	return c, err == nil && json.Unmarshal(data, &c) == nil && c.Version == version && len(c.Files) > 0
+func (s *Store) contents(version string) (contents, error) {
+	wait := heldTries
+	return s.contentsIn(version, &wait)
+}
+
+func (s *Store) contentsIn(version string, wait *tries) (c contents, err error) {
+	data, err := wait.read(filepath.Join(s.version(version), manifest), "version_incomplete")
+	if err == nil && (json.Unmarshal(data, &c) != nil || c.Version != version || len(c.Files) == 0) {
+		err = Error("version_incomplete")
+	}
+	return c, err
 }
 
 // verify reads every file of a version again and compares it with its manifest, and the manifest's package with the
@@ -147,9 +159,10 @@ func (s *Store) contents(version string) (c contents, ok bool) {
 // that runs as the same Windows user: that one can write the files and the manifest alike, and this program too.
 func (s *Store) verify(version, sum string) error {
 	dir := s.version(version)
-	c, ok := s.contents(version)
-	if !ok {
-		return Error("version_incomplete")
+	wait := heldTries
+	c, err := s.contentsIn(version, &wait)
+	if err != nil {
+		return err
 	}
 	if sum == "" || c.Package != sum {
 		return Error("version_unsigned")
@@ -158,16 +171,24 @@ func (s *Store) verify(version, sum string) error {
 		if !safeName(name) {
 			return Error("version_damaged")
 		}
-		f, err := os.Open(filepath.Join(dir, filepath.FromSlash(name)))
+		n, sum, err := wait.sumOf(filepath.Join(dir, filepath.FromSlash(name)))
 		if err != nil {
-			return Error("version_damaged")
+			return heldOr(err, "version_damaged")
 		}
-		h := sha256.New()
-		n, err := io.Copy(h, f)
-		f.Close()
-		if err != nil || n != want.Size || hex.EncodeToString(h.Sum(nil)) != want.SHA256 {
+		if n != want.Size || sum != want.SHA256 {
 			return Error("version_damaged")
 		}
 	}
 	return nil
+}
+
+func (n *tries) sumOf(path string) (int64, string, error) {
+	f, err := n.open(path)
+	if err != nil {
+		return 0, "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	size, err := io.Copy(h, f)
+	return size, hex.EncodeToString(h.Sum(nil)), err
 }

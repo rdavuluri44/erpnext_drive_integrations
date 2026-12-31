@@ -16,7 +16,8 @@ from erpnext_drive_integrations.team_tasks import rules, service
 
 # A chat message a task is made from (owner, 29 November 2026: "Make a task" on a chat message, for managers): the
 # room's and the event's Matrix identifiers, as the chat server writes them.
-CHAT_ROOM = re.compile(r'![A-Za-z0-9._~=+/-]{1,255}:[A-Za-z0-9.-]{1,255}(:[0-9]{1,5})?')
+# With the server's name (rooms up to version 11), or the 43 characters of a hash alone (version 12).
+CHAT_ROOM = re.compile(r'!(?:[A-Za-z0-9._~=+/-]{1,255}:[A-Za-z0-9.-]{1,255}(:[0-9]{1,5})?|[A-Za-z0-9_-]{43})')
 CHAT_EVENT = re.compile(r'\$[A-Za-z0-9._~=+/:-]{1,255}')
 
 

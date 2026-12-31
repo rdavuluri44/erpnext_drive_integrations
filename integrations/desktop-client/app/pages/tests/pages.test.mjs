@@ -106,6 +106,9 @@ const table = [
   ['offline', {items: {inbox: [], tasks: ['Call back']}}, `${LAST} Changing a task needs a connection.\nCall back`, {}],
   ['too-old', {}, 'This version is too old. Update it to go on.\nUpdate now', {'Update now': 'update_now'}],
   ['too-old', {code: 'failed'}, 'This version is too old. Update it to go on.\nIt did not work. Nothing was changed.\nTry again', {'Try again': 'retry'}],
+  ...[['disk', 'The disk is full. Nothing was changed.'], ['network', 'No connection. Nothing was changed.'], ['damaged', 'The file is damaged. Nothing was changed.'],
+    ['open', 'The program is still open. Restart the PC.'], ['busy', 'An update is running. Try again in a minute.']]
+    .map(([code, text]) => ['too-old', {code}, `This version is too old. Update it to go on.\n${text}\nTry again`, {'Try again': 'retry'}]),
   ['not-set-up', {}, 'This program is not set up on this PC. Ask your administrator.\nClose', {Close: 'close'}],
   ['support-ask', {name: 'A. Person'}, 'A. Person wants to help you and asks to see this window. Nothing is shown unless you allow it. You can end it at any time.\nAllow\nDecline', {Allow: 'allow', Decline: 'decline'}],
   ['support-bar', {name: 'A. Person'}, 'A. Person is seeing this window.\nEnd now', {'End now': 'end_support'}],

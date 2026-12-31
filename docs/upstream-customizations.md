@@ -224,7 +224,6 @@ Made against: frappe_docker `0ad1a11`, bench 5.31.1, Node 24.22.1, Yarn 1.22.22
 - **Upgrade:** **re-check:** move to tags when upstream publishes them; review the
   commit range by hand, because no release notes exist.
 
-
 ### BUILD-11 Face models fetched into the ERP add-on image (P95)
 
 - **What (since 29 November 2026):** OpenCV Zoo's YuNet detector (`face_detection_yunet_2023mar.onnx`, commit
@@ -1802,6 +1801,7 @@ Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.
 - **How:** `custom_hr/attendance_closing.py`; three read-only fields on Attendance at permission level 1 (`custom_entered_by_hr`, `custom_entry_reason`, `custom_closing_row`; `custom_hr/setup.py`), read by HR User and HR Manager through Custom DocPerm, which copies
   HRMS's own rules for Attendance: **compare them at an upgrade**; the own-attendance rule in `custom_hr/guards.py`; `doc_events` on
   Attendance (submit, cancel) and Leave Application (cancel).
+- **When:** the list in the morning after the day (9:00) and the HR Head at noon, both settings (owner, 30 December 2026); the shifts' end times come from Shift Type.
 - **Relies on:** Attendance's `status` with Present, Half Day, Absent, On Leave and Work From Home, `leave_application`, one submitted Attendance per person and day, and
   Attendance changing the status when an approved leave covers the day (we refuse then); Leave Application's `half_day`, `half_day_date`, `status`; `get_holiday_list_for_employee(employee,
   raise_exception, as_on)` in ERPNext and `Holiday.holiday_date`; Employee's `relieving_date`; Attendance Request's `from_date`, `to_date` and drafts;
@@ -1884,6 +1884,7 @@ clean upload 200, the EICAR test file 400).
 - **Upgrade:** **re-check:** on the test chat, a room asked for with encryption is made without it and switching
   a room to encryption is answered 403; **silent** if Synapse renames or retires these callbacks (encryption would
   be possible again) or Element stops reading `io.element.e2ee`.
+- **Element Web 1.12.38 (31 December 2026):** still reads `io.element.e2ee` (its source, `WellKnownUtils.ts`). Nothing to do.
 - **Tests:** `tests/test_chat_stack.py`.
 
 ### CHAT-4 The business system's bot; invitations accepted automatically
@@ -1933,6 +1934,9 @@ clean upload 200, the EICAR test file 400).
   is on by default (read the release notes and `docs/config.md` of the new version; watch the browser's
   network list on the test site for addresses other than ours).
 - **Tests:** `tests/test_chat_stack.py`; live: sign in, open a room, post, sign out on the test site.
+- **Element Web 1.12.38 (31 December 2026), re-checked:** same kind of image (Alpine 3.24, nginx, same start script and health check). No
+  setting of ours is renamed. The new, larger link preview in the message field stays away through our `UIFeature.urlPreviews: false`. Addresses the pages
+  really call: see the workflows "Real Element" and "Real call".
 - **Inside the Desk (P111, P112; 28 November 2026):** the proxy sends the chat screen with
   `Content-Security-Policy: frame-ancestors 'self' https://<desk>` and without `X-Frame-Options`, and does the
   same for the chat sign-in service's host, whose pages (Matrix Authentication Service sends
@@ -1962,10 +1966,10 @@ clean upload 200, the EICAR test file 400).
   (`web`, mount `chat_web_1`). No file of Element's is replaced. The module reads Element's own objects that
   Element publishes for debugging (`window.mxMatrixClientPeg`, `mxSettingsStore`, `mxDispatcher`), Element's
   class names (`mx_SpacePanel`, `mx_LeftPanel_roomListContainer` and the others in the module's style), Element's
-  Ctrl+K shortcut for its search window, the room's file field beside its message box (`.mx_MessageComposer ~ input[type="file"]`), the settings `baseFontSizeV2`, `theme` and
+  Ctrl+K shortcut for its search window, the room's file field beside its message box (`.mx_MessageComposer ~ input[type="file"]`), the settings `fontSizeDelta`, `theme` and
   `use_system_theme`, and the translation keys `composer|placeholder`, `composer|placeholder_reply`,
   `composer|placeholder_thread`.
-- **Ctrl+Shift+U (P198):** Element 1.12.36 lists this key as "Upload a file" and sends `upload_file`, but nothing in it listens. The module opens the
+- **Ctrl+Shift+U (P198):** Element 1.12.38 lists this key as "Upload a file" and sends `upload_file`, but nothing in it listens. The module opens the
   paperclip's file field, whatever Element's language. **Upgrade: re-check** the key; **silent** if that field moves. Retire once Element's key works.
 - **The Desk's tabs (P369):** the module shows one project or one room and tells the Desk the projects, rooms and unread counts. It goes to a room by Element's own
   address (`#/room/…`) and leaves drafts and a running call to Element. Element folds the left pane while a call is open and unfolds it afterwards. **Upgrade: re-check** with
@@ -1973,8 +1977,12 @@ clean upload 200, the EICAR test file 400).
 - **The Desk's colour theme (P198):** the module sets the variables `--cpd-color-*` of Element's design tokens (11.3.0 read) on `body`, with
   `!important`; critical, success and info colours stay. **Upgrade: re-check** the room list, a room and a dialog in light and dark. **Silent** if a variable is renamed: that part then keeps upstream's
   colour. Test: `tests/test_desk_colours.py` (values and names; no upstream page).
-- **Made against:** Element Web 1.12.36 (image pinned in `deployment/stacks/chat.compose.json`), plug-in interface
-  2.5.0.
+- **The Desk's text size (repaired 31 December 2026):** the module set `baseFontSizeV2`, which Element had already dropped before 1.12.36:
+  the Desk's smaller or larger text did nothing in Chat, and nobody was told. Element's setting is now `fontSizeDelta`, the pixels more or less than the browser's own
+  size (-2, 0, +2). The trial of the tabs now measures the size and the mode in the real page.
+- **Made against:** Element Web 1.12.38 (image pinned in `deployment/stacks/chat.compose.json`), plug-in interface
+  2.7.0. **Re-checked 31 December 2026** against 1.12.36: every class name, published object, translation key and colour variable the module
+  uses is in both; `mx_SpaceCreateMenu` alone is in neither (only its frame, which the module names too).
 - **Upgrade:** **re-check every Element upgrade.** **Loud:** `tests/test_chat_web_module.py` fails when the image
   pin changes until `integrations/chat/web-module-base.json` is updated after the check; Element refuses the module
   if its plug-in interface leaves version 1 or 2. **Silent** if a class name, a published object, the dispatcher
@@ -2010,7 +2018,8 @@ clean upload 200, the EICAR test file 400).
 - **How:** `integrations/chat/configure.py` (`mas`: `clients`, `APP_REDIRECT`, the listener's resources without `compat`,
   `oauth.device_code_grant_enabled`), `integrations/chat/element-config.json` (`oidc_static_clients`),
   `tools/prepare_ingress.py` (`chat-auth-registration`).
-- **Made against:** Matrix Authentication Service 1.30.0, Element Web 1.12.36.
+- **Made against:** Matrix Authentication Service 1.30.0, Element Web 1.12.38 (`oidc_static_clients` and `no_universal_links` read in its files,
+  31 December 2026; a sign-in through the sign-in service is tried on the test site only).
 - **Upgrade:** **re-check:** **silent** if MAS adds another way for a client to appear (a new registration path or
   a setting that turns one on). **Loud for people** if Element stops honouring `oidc_static_clients` (it would try to
   register and be refused) or changes the address it returns to after sign-in (today its own address with
@@ -2086,7 +2095,7 @@ clean upload 200, the EICAR test file 400).
     proxy.
   - The bot's room rules allow `org.matrix.msc3401.call.member` at the members' level (new rooms, and older rooms
     at the next sync); the Desk's chat frame may use camera, microphone and screen sharing.
-- **Against:** Synapse 1.166.0, Element Web 1.12.36 (Element Call 0.28.2 inside), LiveKit 1.13.11,
+- **Against:** Element Web 1.12.38 (Element Call 0.30.2 inside) since 31 December 2026 (below); before it Synapse 1.166.0, Element Web 1.12.36 (Element Call 0.28.2), LiveKit 1.13.11,
   lk-jwt-service 0.10.0; the membership check against Synapse 1.167.1 and lk-jwt-service 0.11.0; LiveKit 1.14.0 since
   22 December 2026 (below).
 - **LiveKit 1.13.11 -> 1.14.0** (owner, 22 December 2026, "go, upgrade livekit to 1.14.0 in #504"): 1.14.0 fixes
@@ -2097,6 +2106,28 @@ clean upload 200, the EICAR test file 400).
   defaults are kept (`turn.per_user_relay_allocation_limit` 24, `turn.per_allocation_permission_limit` 32, webhook
   attempts time out after 10 s). Storing a LiveKit data blob now needs `canUpdateOwnMetadata`, which lk-jwt-service
   does not grant: **re-check** at the first real call that Element Call does not rely on data blobs.
+- **Element Call 0.28.2 -> 0.30.2** (inside Element Web 1.12.38, 31 December 2026; read in its source and lk-jwt-service's):
+  - **The ticket now comes through the chat server.** Our entry has both `url` and `livekit_service_url`. 0.28.2 asked the token service at the call host; 0.30.2
+    asks Synapse (`/_matrix/client/unstable/io.element.msc4195/rtc/livekit/get_token`), which passes it on (MSC4512). It turns to the call host only
+    where Synapse does not know the request; any other refusal ends the call. Old and new pages meet in the same call
+    (tried 31 December 2026 on GitHub with 1.12.36 and 1.12.38, whichever starts: sound, picture, shared screen).
+    Both proofs stand in runs that are red as a whole, for other reasons:
+    - The old page starts, the new one joins: "Real call" run 52968581183, second job, all green. Its first job has two old pages, which do not take their
+      ticket through the chat server, and the trial asks for that.
+    - The new page starts, the old one joins: run 52969464509, second job. Its four red lines come after the token service's restart in a call between two,
+      where one hanging up ends the call for both. The trial expected otherwise; the job with two new pages fails in the same four lines.
+  - **New condition:** the token service's `LIVEKIT_URL` (`CI_CHAT_CALL_AUTH_LIVEKIT_URL`) must be, letter for letter, the `url` Synapse names
+    (`wss://<call host>/livekit/sfu`, without a slash at the end). Otherwise the token service answers 400 and **no call starts**. Before, it did not matter. So
+    `tools/prepare_runtime.py` (`check_call_public`) makes it from `CI_CHAT_CONFIGURE_CALL_URL`, whatever a profile says.
+  - **The "has left" message** is now always handed to the token service, with a delay of one hour instead of 18 seconds. The token service sends it when the
+    person's connection to the call server ends. If that failed, somebody whose browser vanished would stand in the call for up to an hour.
+  - **A restart of the token service** makes it forget these messages, which it keeps in memory only. The page renews its own every 5 minutes as well, so nobody
+    in the call is thrown out (read in Element Call's source; the trial watches for less than a minute). It can keep them in a Redis (`LIVEKIT_REDIS_URL`), but the chat
+    stack has none, and those of the business system and of the documents stack are on private networks of their own. So the SOP says: no restart during calls, and
+    everybody joins again after one.
+  - **Data blobs:** these calls do not need `canUpdateOwnMetadata` (lk-jwt-service 0.11.0, `docs/configuration.md`); this answers the point above.
+  - **`m.livekit`:** 0.30.2 understands both kinds. We keep announcing `livekit`, which the older pages need too.
+  - **A phone app with calls** needs Element Call 0.28.1 or newer, to recognise the others in the same call.
 - **Only over the private network** (owner, 25 December 2026). What LiveKit 1.14.0 does by itself, and what we set:
   - **Relay off** (`turn.enabled: false`).
   - **Media over TCP off** (`rtc.tcp_port: 0`). LiveKit opens that port on every address of the host, whatever `interfaces` and `ips`
@@ -2151,7 +2182,8 @@ clean upload 200, the EICAR test file 400).
   - the `rtc_foci` key may stop being read (Element Call 0.24 already did); keep it while any app reads it.
   - at every LiveKit upgrade: `bind_addresses` still covers only the signalling port (and not the media
     port, which has its own listener); **silent** if it changes, so run `check_calls.py` on the test host.
-- **Tests:** `tests/test_chat_stack.py` (class `Calls`), `tests/test_chat_rooms.py`, `tests/test_desk_top_bar.py`;
+- **Tests:** the workflow "Real call" (`integrations/chat/call-test/two_people.py`): two made-up people in the pinned pages and servers, on GitHub's runner;
+  `tests/test_chat_stack.py` (class `Calls`), `tests/test_chat_rooms.py`, `tests/test_desk_top_bar.py`;
   live: a call of two and of three people in the Desk's chat, over the private network, with a screen
   shared (SOP [calls in chat](sop/chat-calls.md)).
 - **Upstream links:** https://github.com/element-hq/element-call/blob/main/docs/self_hosting.md,
@@ -2199,6 +2231,7 @@ clean upload 200, the EICAR test file 400).
   case; a message whose text starts with `!` arriving as an ordinary text message in the thread; a notice
   (`m.notice`) posted with `m.relates_to` of a thread showing in that thread.
 - **Made against:** Synapse 1.166.0. **Not tried on a server yet** (offline tests only, 5 December 2026).
+- **Element Web 1.12.38 (31 December 2026), by its release notes and source:** replies in a thread, edits and removals are sent in the same form.
 - **Upgrade:** **re-check:** **silent** if the marks or the filter change (members' replies would stop reaching
   outsiders, or be read twice: the log's chat-server ID stops a second sending); **silent** if a client stops
   sending replies as threads (the bot would answer "write inside a thread"); **loud** if the registration format
@@ -2229,7 +2262,7 @@ clean upload 200, the EICAR test file 400).
 - **Tests:** `tests/test_chat_files.py` (the chat server stood in for at the bot's `send`).
 - **Workaround to retire:** no. The chat server refusing a direct upload is CHAT-18.
 
-### CHAT-18 Files sent in the chat screen go to Drive; the chat server can refuse its own uploads (P181; made against Element Web 1.12.36 and Synapse 1.166.0)
+### CHAT-18 Files sent in the chat screen go to Drive; the chat server can refuse its own uploads (P181; made against Element Web 1.12.38 and Synapse 1.166.0)
 
 - **What and why:** files are kept only in Drive (owner, 4 December 2026). Our module (`integrations/chat/web-module/files.js`) hands every
   file a person sends in the chat screen to the Desk's page, which sends it to the business system (`chat_upload`), and draws the
@@ -2240,18 +2273,21 @@ clean upload 200, the EICAR test file 400).
 - **What we rely on in Synapse:** the rules module's `check_event_allowed` and `check_media_file_for_spam` (as CHAT-14). With
   `DIRECT_FILES` `off` (default `on`) a message with a file of the chat server and a sticker are refused, and an upload that is not a
   PNG, JPEG, GIF or WebP; people's and rooms' pictures stay, and files sent before stay readable.
+- **Element Web 1.12.38 (31 December 2026):** all of it is still there. New: `sendContentToRoom` takes out a picture's hidden details when the trial setting
+  `feature_strip_upload_metadata` is on. It is off, and **must stay off**: Element then swaps the file for another one, and our module would not recognise it.
 - **Upgrade:** **re-check** with `integrations/chat/files-test/trial.py` (GitHub runs it against the image we pin). **Silent** if Element
   uploads some other way: the file then goes to the chat server, or is refused there when `DIRECT_FILES` is `off`.
 - **Tests:** the trial above; `tests/test_desk_chat_files.py`, `tests/test_chat_files.py`, `tests/test_chat_stack.py`, `tests/test_virus_scanning.py`.
 - **Workaround to retire:** no.
 
-### CHAT-19 A text from Mail stands in the message field (P17; made against Element Web 1.12.36)
+### CHAT-19 A text from Mail stands in the message field (P17; made against Element Web 1.12.38)
 
 - **What and why:** "Take me to Chat" in the webmail brings the written text along ([guide](guides/mail-between-colleagues.md)). Our module (`index.js`, message
   `write`) opens or makes the chat with the person, or lets the person pick one, and puts the text into the message field. It sends nothing.
 - **Relies on:** the module interface's `composer.insertPlaintextIntoComposer`; the classes `mx_MessageComposer` and `mx_BasicMessageComposer_input`; a message
   field of its own for each room; the account data `m.direct`; `getDMInviter` for a chat somebody has asked for.
-- **Upgrade:** **re-check** with `integrations/chat/files-test/trial.py`. When something is missing, Chat says that the text is in Drafts.
+- **Upgrade:** **re-check** with `integrations/chat/files-test/trial.py`. When something is missing, Chat says that the text is in Drafts. The interface and the classes are in 1.12.38
+  (31 December 2026).
 - **Workaround to retire:** no.
 
 ### CHAT-14 Every upload scanned through Synapse's media spam-check callback (P273; made against Synapse 1.166.0)
@@ -3014,7 +3050,8 @@ re-checked on the test site from main before that release, and again for the fin
   Drive's router (vue-router 4) keeps for each page (`back`, `current`, `forward`, `position`; an empty record made
   the router's next change go to `<Drive>undefined`, P138). The Desk opens
   Drive at `/files/spaces/projects`. The script's file name carries a date
-  (`workspace-20261224-erp.js` in `web-with-picker.json`, from 24 December 2026: Ctrl+Tab to the Desk's application
+  (`workspace-20261231-versions.js` in `web-with-picker.json`, from 31 December 2026: version history, P61;
+  before it `workspace-20261224-erp.js`, from 24 December 2026: Ctrl+Tab to the Desk's application
   switcher instead of Alt+Tab, P198; before it `workspace-20261222-erp.js`, from 22 December 2026: the locale region
   and the recent list without times); change it whenever the script changes, or
   browsers keep the old one. **Upgrade: re-check** each of the five points on a space's top level, a
@@ -3118,7 +3155,7 @@ re-checked on the test site from main before that release, and again for the fin
   /remote.php/dav/spaces/`, `oc:search-files`, KQL `mtime:"last 7 days"` widened to `"last year"`, folders left
   out), with the token Web keeps under `oc_oAuth.user:*`, asking as a script; "No recent files yet." or "Recent files
   could not be loaded." otherwise. A click calls `window.open('/f/<file id>')`, which P277's wrapper hands to the
-  Desk. The list shows names only (owner, 22 December 2026). The script's file name is `workspace-20261224-erp.js` (from 24 December 2026). **Upgrade: re-check** on the test site the list under
+  Desk. The list shows names only (owner, 22 December 2026). The script's file name is `workspace-20261231-versions.js` (from 31 December 2026). **Upgrade: re-check** on the test site the list under
   the pane's entries (a space, Shares, Preferences), a click inside the Desk on a PC and on a thin client, and the
   folded pane. **Silent** if `#web-nav-sidebar`, `.oc-sidebar-nav`, the token key or the KQL `mtime` values change
   (the list is not shown, or says it could not be loaded). Test: `tests/test_drive_recent.py` (node, with a
@@ -3822,7 +3859,7 @@ on the pinned image 26 November 2026).
   (reading 'c')": the workbook's standard font is gone, the drawing still stands. **Not reproduced:** on 30 December 2026 neither a slow first opening nor a second
   loading in the tab showed it, with the window resized all the time, on ONLYOFFICE's page and ours. So this is a harmless guard, not a proven repair.
 - **How:** `integrations/onlyoffice/source/50-own-rules.patch` (OFFICE-25): `WorkbookView.prototype.resize` does nothing while the document is not loaded and the workbook's standard font is not there.
-- **Upgrade:** **re-apply**. **Tests:** as OFFICE-16. **Workaround to retire:** yes, when ONLYOFFICE checks it.
+- **Upgrade:** **re-apply**. **Tests:** none that shows the fault; the table of the round says "not tried". **Workaround to retire:** yes, when ONLYOFFICE checks it.
 
 ### OFFICE-19 What a filter leaves behind in a sheet view (30 December 2026; re-apply)
 
@@ -3916,8 +3953,35 @@ on the pinned image 26 November 2026).
 - **What and why:** rows 3 to 5 chosen under a filter that hides record 4, then the table's Delete > Row: record 4 was deleted as well, unseen. Delete > Entire row leaves hidden rows alone.
 - **How:** `integrations/onlyoffice/source/15-hidden-rows-stay.patch`: `WorksheetView.af_deleteCellsInTable` asks the same question as the sheet's command (`bIsExcludeHiddenRows`) and deletes only the
   rows that show, in one step. As there, a row hidden by hand or in a closed group also stays, but only while a filter is on. A macro that names cells gets exactly these cells, as before.
+  A table that becomes longer or shorter now calls only the formulas that name it (`DependencyGraph.tableListeners`); before, every formula pointing at any cell of the table was built again for each block of rows.
+- **It also repairs a wrong sum (ONLYOFFICE's own):** a formula that names a table's column (`=SUM(Data[No])`) is told of the table's new place only if its old cells still touch the table there. A column put
+  in before the table, or ten rows above it, left the sum of the first column at 0, on the page and in the saved file, one person alone. With this patch such a formula is found by the table's name.
+  `copy_trial.py`, part `moved`, run 53007027472, 31 December 2026, untouched image: one column hits the first column's formula, three columns or ten rows all three, one row none. The 0 is in the saved
+  file and still there when it is opened again; a number that changes then repairs the formula of its own column only. With ours every number was right (the run is red all the same: it expected `Data` where the
+  editor writes `Data[]`, the whole table; Excel LTSC 2021 opens that spelling without a complaint). Reported 31 December 2026, https://github.com/ONLYOFFICE/DocumentServer/issues/4067.
+  Run 53011367958, the same day, one person, a column put in before the table: untouched image 0; Undo brings 36 back, also saved and opened again; Redo gives 0 again; F2 and Enter in the formula's
+  cell, or the formula typed anew, gives 36. With ours 36 throughout. **Until repaired: Undo, or F2 and Enter in the formula's cell.**
 - **The change record:** same form; one record for each block of rows.
+- **Time and limit (measured 31 December 2026, 5,000 records with a formula beside each, 2,499 separate rows deleted at once, two people, one run):** the table's "Row" shows after 11 seconds for the one and 21 for the
+  other; the editor is busy for 11.9 and 8.2 seconds (10.8 and 7.9 when the formula reads the record under its own). "Entire row": busy for 1.9 and 2.0 (2.1 and 2.2). All formulas and records were right, in the saved file too.
+  The untouched editor, same workbook: "Row" 0.1 and 0.2 seconds, but it deletes the hidden records too and leaves about 2,500 formulas as #REF!, in the saved file as well; "Entire row" 1.6 and 1.5 (1.7 and 1.6), all right.
+  Why "Entire row" is cheaper (from the code): equal formulas down a column are kept as one; there the formula moves together with its record, so it stays one. The table's "Row" moves the records away from
+  under the formulas, so each becomes a formula of its own and is made again for each block. The time grows with both numbers. Moving them once for all blocks is not built.
 - **Upgrade:** **re-apply**. **Tests:** `follow_trial.py`, part `stay`. **Upstream:** a report is ready, not posted yet. **To retire:** yes, when a release holds the fix.
+
+### OFFICE-38 Hidden rows keep their drop-down lists and notes when the visible rows are deleted (31 December 2026; re-apply)
+
+- **What and why:** a filtered list, rows chosen across it, Delete > Entire row. Only the rows that show are deleted, as it should be. But the hidden rows that stay lost their notes and comments, a
+  drop-down list lost as many cells as rows had been chosen, and a chart below went up by all chosen rows instead of the deleted ones. One person alone is enough. Seen on ONLYOFFICE's own image 10.0.0.169:
+  rows 3 to 11 chosen, 4, 7 and 10 hidden, a list on D2:D13: it kept 3 cells instead of 6, the notes on rows 4 and 7 were gone, and the chart stood 3 rows too high. The saved file has the same.
+- **Cause (ONLYOFFICE's own):** `WorksheetView.changeWorksheet` (delete rows) moves comments, watched cells, lists and drawings by everything that was chosen, and only `removeRows` leaves the hidden rows out.
+  Right already, because they move with each block that is deleted: coloured rules, merged cells, links, protected ranges, the print area, names and formulas.
+- **How:** `integrations/onlyoffice/source/18-hidden-rows-keep-theirs.patch`: the blocks that will really go are worked out first; each one is deleted together with what stands on it, from the last one up.
+  The drawings follow block by block.
+- **The change record:** same form; the changes of comments and lists stand beside the block they belong to.
+- **Not reached by it:** rows of a table (OFFICE-23 has done it there for comments and lists; drawings don't move with table rows), and a macro that names cells: it deletes hidden rows too, as asked.
+- **Upgrade:** **re-apply**. **Tests:** `hidden_rows_trial.py` (one person: before, deleted, taken back, done again; twelve things each time, in the saved file), `model_trial/blocks.js`.
+  Excel LTSC 2021 deletes the same rows and keeps the list, the notes, the rule and the chart's place as ours does. **Upstream:** https://github.com/ONLYOFFICE/DocumentServer/issues/4068. **To retire:** yes, when a release holds the fix.
 
 ### OFFICE-24 Undo takes back the person's own step with two people in the file (31 December 2026; re-apply)
 
@@ -3938,13 +4002,58 @@ on the pinned image 26 November 2026).
 - **A colleague's validation or coloured rule, and cells that moved after it:** refused as well. What the editor receives of them is the object it goes on using, so its cells and its formula
   move along and no longer say where they were.
 - **Columns, and cells put in sideways,** also stay when a colleague has set any filter on that sheet since.
+- **A table that lost a column, or its last row,** is not made whole by an undo with others in the file: the undo is refused. Cells that come back widen a table only between its other rows; before this, the cells came back and the
+  table stayed one row or column short, or its column came back as "Column1". A row from the middle and rows above it come back. **Tests:** `copy_trial.py copies-undo` demands the refusal for a column and for the last row.
 - **Comments** are followed like cells: a comment that comes back stands on its own cell. An own comment that a colleague has answered or changed since stays, and the notice says so.
-- **Time:** looking for the places of one step stops after 1.5 seconds and refuses with "Can't undo this.". Putting the changes in place comes after that. Measured by the trial's
+- **Time:** looking for the places of one step stops after 3 seconds and refuses with "Can't undo this."; the clock is looked at inside the formulas and lists that have to be written anew too. A step in which cells
+  moving rewrote more than 20,000 formulas (each counted once for each block that rewrote it) is refused before any work. 50 blocks beside 100 formulas (about 1,200) and 100 blocks
+  beside 200 (about 5,000) are taken back, the latter in about 0.1 seconds in node (0.9 before single cells were searched instead of followed step by step, and all formulas were brought back in one replay); 100 blocks beside 5,000 formulas and 1,000 blocks beside 2,000 are refused at once (seen in node; the trial's part `speed` has the three sizes as cases of its own). Putting the changes in place comes after that. Measured by the trial's
   part `speed` with 5,000 records and 2,499 blocks deleted in one step: undo stops the page for about 2.5 seconds, for the colleague about 2.2. The deletion itself takes about 1.3 seconds; with a
   formula beside each record it takes about 24, and its undo is refused. That time is spent in the deletion of the blocks, not in the undo.
 - **When a colleague has deleted every cell of the step,** nothing is left to undo; that is said too.
 - **What the person sees then,** beside the active cell, for about six seconds or until another cell is chosen: "Can't undo this. Someone changed it since.", or "Can't undo this." when no colleague
   is the reason. It uses the editor's own message for data validation: no window, no click, and the cell stays chosen.
+- **An undo first asks for the locks of an ordinary step** (rows, columns, cells or the sheet it touches), all of them or none, before anything is changed or sent. Until then an undo asked for
+  none, so an undo and a colleague's step that was still on its way could cross, and the pages ended with different rows. In a table that gap was **ours**: the untouched editor's undo gives up on table
+  rows, this patch makes it work. With cells moved outside a table the untouched editor has it too. When a colleague holds one of the locks, or the server has not answered within 3 seconds, nothing
+  changes, the step can be undone again later, and the person sees "Can't undo this.". One person alone in the file asks for no lock. No change record gets other bytes by this.
+  Reported without a table: https://github.com/ONLYOFFICE/DocumentServer/issues/4059.
+- **Each kind of change has its lock by name:** that of the ordinary step, for links, drop-down lists, coloured rules, comments, names, pictures and charts as well, and for the arrow that a sort leaves in a heading. For a kind that is not listed, or a lock without a
+  sheet or a place, the undo is refused while others are in the file, and the step is given up so that the ones before it can be undone. A lock without a sheet stopped the **other** person's page (a fault of ours in
+  a build that was never released; found by the trial).
+- **The rule for what it asks for** stands in the source beside it (`getUndoLocks`): what an ordinary step with the same changes asks for, nothing beyond it; a colleague's lock is in the way only where the server says so too;
+  a change whose place is not known refuses. Two faults of ours against it, in builds that were never released, found by `lock_trial.py asked`: deleted rows with a height of their own came back only while no
+  colleague was typing anywhere on the sheet, and a new chart could not be taken back with others in the file, because its print settings don't say which chart they belong to. Such a part now goes along with the drawing of the same step. With several drawings the step itself has to show which of them holds it; otherwise the undo is refused. The undo of a list inside a drawing, such as those of a chart, is a change of another form that names its object itself: it was not known here, so no chart could be taken back at all with others in the file.
+- **Open: a chart and a picture pasted in one step** can't be taken back while others are in the file. It is refused with the notice, and nothing changes. A part of one of them names no drawing, and it is not
+  known yet which part. To be looked at with the next change of `42-lists-follow` (OFFICE-30). Two charts in one step, or one picture alone, are taken back.
+- **An undo starts when the page may save,** so two undos never ask at the same moment: the second waits, and both are taken back.
+- **Cells put in, where a formula, a name, a print area, a protected range or a sparkline is covered only in part by the cells that would go again:** the undo is refused. Taking such cells out cuts the area
+  (`SUM(C9:C17)` became `SUM(C9:C12)`), in the untouched editor too. Whole rows and columns are not concerned. The same for cells cut to another sheet, when the way back covers the whole width of
+  such an area and reaches beyond one end of it.
+- **A part of a coloured rule whose cells are all deleted** stays where it stands, in the untouched editor (its own fault, https://github.com/ONLYOFFICE/DocumentServer/issues/4065, left as it is here; the later patch for coloured rules, OFFICE-28, takes the range off as Excel does). The step now notes it, so that the undo puts it back and does not push it down.
+- **A step can take out several blocks of rows** (the visible rows of a filtered list), and ONLYOFFICE moves rules, merged cells and links once for each block. The step's notes are joined for each of them: the undo puts it back
+  to where it stood before the first block. In builds of ours that were never released every block's note was put back, the last one won, and a rule on C2:C20 came back as C2:C15. A rule that went away as a whole after
+  another block, and whose formula looks at cells, refuses the undo: its formula has moved with the first block already. So does a merged area or a link that cut cells took along and that the same step then deleted.
+- **A coloured rule that lost its first or last row, where a colleague has moved cells inside it since:** refused as well; where the lost row belongs is not certain any more.
+- **A coloured rule, and a cell in it deleted sideways:** ONLYOFFICE gives the rule of the deleted cell to the cell beside it (its own fault, https://github.com/ONLYOFFICE/DocumentServer/issues/4066, left as it is here; with OFFICE-28 the cell beside it is no longer coloured, but the cell that moves into the gap isn't either, where Excel keeps the rule whole). The undo puts the rule's cells back exactly as they were noted; without
+  this it stayed one column too far left in that row, in a build of ours that was never released.
+- **Two requests at the same moment:** ONLYOFFICE's server compares only the ids of locks, so it gives both people the same cells, for ordinary steps too. Its answer lists all locks of the file. Whoever finds another
+  person's lock on the same place in it has come second and steps back; the first one never sees the second's. Changed in `cell/model/CollaborativeEditing.js` (`onCallbackAskLock`) and `common/docscoapi.js` (`_onGetLock`).
+  The second one's locks stay with it until its next save, but allow it nothing: a second try before that asks again (`isLockedByMe`). For that moment the first one can be refused on the same cells too, and when the
+  lock of a drawing goes back, the second one may briefly not see the first one's mark on it; its next request is still refused.
+- **The last check, before anything is sent** (`CUndoTrace.CheckCopy`): all changes of the undo are done on a copy of the areas that stand on cells (merged cells, links, coloured rules), with the editor's own
+  code for moving them. What the undo puts back has to stand exactly where it is expected, a change has to find what it changes, no two merged areas may lie on each other or on a table, and an area made
+  since may not grow. Otherwise the undo is refused, so a case nobody has thought of ends with a refusal. It refuses, for example, when a colleague has unmerged the cells since, or has deleted the row that was the
+  edge of a rule beside mine. Two undos in a row on one merged area left two areas on top of each other in a version that was never released; found in review. Lists have their own check (OFFICE-30).
+  - On the copy: merged cells, links and coloured rules, each with its place; tables only as places that merged cells may not touch.
+  - Not on the copy, each with its own check where its change is made: drop-down lists (the state noted before the step, OFFICE-30), notes, names, formulas, filters, tables, and pictures, shapes and charts.
+  - **Tests:** `model_trial/several.js` does several undos in a row with a colleague in between, on two sheets. After each undo it compares, on both people's pages and for one who opens the file later: values, merged cells,
+    links, coloured rules, notes, sums (also those that look at the other sheet) and names. The notes move with the editor's own code there. Not compared in it: lists (`lists.js`), filters, tables and drawings (the trials in
+    the browser: `undo_trial.py`, `lock_trial.py`).
+- **A drop-down list (validation) that only went along with rows or columns** goes back with them, with its source: exactly as noted before the step, or the undo is refused (OFFICE-30). One of several ranges deleted whole is taken out of the list's cells also when the others stand still
+  (`CDataValidation.prototype.shift`, a fault of theirs: the list then stood on cells it never had).
+- **A colleague's change that throws an error on the copy** refuses the undo and leaves nothing behind: recording, an open transaction, the mark "not sent" and the lock on calculating are put back
+  (`Workbook.prototype.transformFormulasByChanges`). Otherwise what the person types next would be neither recorded nor sent.
 - **The change record gets one optional property,** `isPutBack`, only in the record of rows or cells that an undo puts back. Filters use it to give each person's own answer for these rows (OFFICE-22).
   Every other record keeps its bytes. ONLYOFFICE's own script passes over it, and a record without it is read as before: tried both ways with one person on the untouched script.
 - **On a site only with no file open, and every tab loaded anew afterwards; the same on the way back** ([release SOP](sop/production-release.md)). A tab on the old script loses nothing by the new
@@ -3952,7 +4061,7 @@ on the pinned image 26 November 2026).
 - **Limits:** a colleague's newer value is never replaced by an older one, so such an undo is refused. An older server beside newer tabs was not tried. `common/collaborativeHistory.js` is shared
   with the text and slide editors; only the spreadsheet script is built and put in place, so nothing changes there, and those editors were **not tested** with it.
 - **Tests:** `undo_trial.py` in the real editor (`.github/workflows/editor-source-trial.yml`): the cases of the issue on the untouched image (wrong) and with the repair; tables, 5,000 rows, saving and opening
-  again, redo; people at random, compared with a model of the sheet; the notice; one person with the published script; comments and what a colleague puts into new cells (`notes`); 2,499 blocks (`speed`).
+  again, redo; `lock_trial.py locks` (an undo and a colleague's step that cross, in both orders) and `lock_trial.py asked` (two requests at the same moment, a word far from the rows, links, charts, a picture and a shape put in, pasted, moved and deleted, the visible rows of a filtered table, late answers, a lost line, drop-down lists, also as the saved file has them), `lock_trial.py fault` (the server never hears of the undo's request: the named cases must go wrong) and `lock_trial.py count` (how often an undo is refused while a colleague types); people at random, compared with a model of the sheet; the notice; one person with the published script; comments and what a colleague puts into new cells (`notes`); 2,499 blocks (`speed`).
   `stress_trial.py` no longer lists a sort taken back with two people as known.
 - **Upgrade:** **re-apply** with the other patches; first run `undo_trial.py cases` on the untouched new version. **Upstream:** a text for the issue above is ready, not posted yet.
   **To retire:** yes, when a release passes `undo_trial.py` by itself.
@@ -3966,8 +4075,10 @@ on the pinned image 26 November 2026).
   GitHub check proves that first, each time, and then builds the same with our patches.
 - **Pinned** in `source/lock.json`: the tag and its commit, the compiler with its checksum. `source/build_cell.py` refuses any other. Another compiler gives other short names, and so another
   file. Both are in our own copies (`tools/upstream_copies.py`).
-- **The patches,** in this order: `10-filter-follows` (OFFICE-19, 22), `15-hidden-rows-stay` (OFFICE-23), `17-only-removed-rows` (OFFICE-26), `20-filters-kept` (OFFICE-2, 8, 15, 17, 21, 27),
-  `30-headings-stay` (OFFICE-20), `40-undo-own-step` (OFFICE-24), `50-own-rules` (OFFICE-11, 14, 16, 18: ours, not faults of theirs, except 14 and 18). Changed places carry a comment with the date and the entry; the heading of the built files says that they are changed, when, and where the patches are (AGPL v3).
+- **The patches,** in this order: `10-filter-follows` (OFFICE-19, 22), `15-hidden-rows-stay` (OFFICE-23), `17-only-removed-rows` (OFFICE-26), `18-hidden-rows-keep-theirs` (OFFICE-38), `20-filters-kept` (OFFICE-2, 8, 15, 17, 21, 27, 29, 32, 35),
+  `30-headings-stay` (OFFICE-20), `38-copy-keeps-to-itself` (OFFICE-33), `40-undo-own-step` (OFFICE-24), `42-lists-follow` (OFFICE-30), `46-heading-stays` (OFFICE-36), `47-heading-filled` (OFFICE-39), `50-own-rules` (OFFICE-11, 14, 16, 18: ours, not faults of theirs, except 14 and 18). Changed places carry a comment with the date and the entry; the heading of the built files says that they are changed, when, and where the patches are (AGPL v3).
+- **`40-undo-own-step` and `38-copy-keeps-to-itself` only together.** To work out formulas, the undo repeats a step on a copy of the workbook. Without 38 that also reaches the page itself: the notes on the sheet
+  moved twice for the person who took the step back, and moved even when the undo was refused. Found by `model_trial/several.js` on a source without 38. A test holds that both are among the patches.
 - **What a site gets:** the folder `integrations/onlyoffice/editor/`: the two built files, packed, `build.json` (what they are made of, their checksums and those of the image's own) and `use.py`. The
   built files are put there only for a version meant for a site (`build_cell.py pack`), and not before `10-filter-follows` is among the patches (OFFICE-19). `tools/prepare_runtime.py` refuses
   a revision without them, built without that patch, with another checksum, made for another image than the stack's, or with a file that does not belong there; `use.py` refuses such a file too and runs with `python3 -I`.
@@ -4041,9 +4152,10 @@ on the pinned image 26 November 2026).
 - **A page that still runs the older script** finds views by their name: with two of one name a filter or a deletion can hit the first of the two. So everybody opens the file again after a release that changes
   the script; our release steps close every file before it.
 - **Files saved before the repair** stay refused by Excel until then: open the file here, type into a cell, let it be saved, download it again.
-- **Every workbook the trials save** is looked at (`filter_trial.look_at`): no column without a filter, no column twice in one filter, no two views of a sheet with one name (capitals make no difference), none with a name over 127 characters. A column twice in one filter opens in Excel (tried 31 December 2026): that check is only for tidiness. A column with only its button hidden opens too.
+- **Every workbook the trials save** is looked at (`filter_trial.look_at`): no column without a filter, no column twice in one filter, no two views of a sheet with one name (capitals make no difference), none with a name over 127 characters. A column twice in one filter opens in Excel (tried 31 December 2026): the trials say so in a line of its own, not as a refusal. A column with only its button hidden opens too.
 - **The change record:** the same bytes; a view that waits for its name is recorded with the name it was given. An older script would show two equal names (see above).
-- **Upgrade:** **re-apply** (it is part of patch 20). **Tests:** `filter_trial.py`, part `excel`, and the check above in every part. Excel itself is not in the trial. **Upstream:** https://github.com/ONLYOFFICE/DocumentServer/issues/4058 (two views of one name); the report about the column without a filter is ready, not posted yet.
+- **Upgrade:** **re-apply** (it is part of patch 20). **Tests:** `filter_trial.py`, part `excel`, and the check above in every part. Excel itself is not in the trial. **Upstream:** https://github.com/ONLYOFFICE/DocumentServer/issues/4058 (two views of one name) and
+  https://github.com/ONLYOFFICE/DocumentServer/issues/4060 (the column without a filter).
   **To retire:** yes, when a release passes the part `excel` by itself.
 
 ### OFFICE-28 A coloured rule's formula keeps the old cell when cells move: known, NOT repaired (31 December 2026; re-check)
@@ -4063,8 +4175,229 @@ on the pinned image 26 November 2026).
 - **How:** `integrations/onlyoffice/source/20-filters-kept.patch`: a view is found by its number, at its place at that moment; one that is gone already is passed over (it stopped the editor before).
   So a view that our own rule sets aside (OFFICE-16) needs no line of its own there.
 - **The change record:** the same bytes, one record for each view.
-- **Upgrade:** **re-apply** (part of patch 20). **Tests:** `filter_trial.py`, part `several`: two people, three views in one call in two orders; the right ones go on both pages and in the file. **Upstream:** to
-  be reported. **To retire:** yes, when a release passes the part `several` by itself.
+- **Upgrade:** **re-apply** (part of patch 20). **Tests:** `filter_trial.py`, part `several`: two people, three views in one call in two orders; the right ones go on both pages and in the file.
+- **Open: seen once, cause not proven** (31 December 2026). In one run with our build the second person's new view was never made, and the word they typed after the deletion was missing on the page and in the
+  file. In the next run both words were there. It may be that ONLYOFFICE refused the new view with its own window and that window took the word; the trial now records the window and reads the cell on both pages.
+- **Upstream:** to be reported. **To retire:** yes, when a release passes the part `several` by itself.
+
+### OFFICE-30 A drop-down list looks at the wrong cells after rows or columns were deleted (31 December 2026; re-apply)
+
+- **What and why:** a drop-down list whose choices stand in cells (`$C$5:$C$8`). Rows or columns above or left of it are deleted: the list moves with its cells, but its source keeps the old place, so it offers
+  other cells. With two people the wrong source is saved, and an undo of such a deletion could end with it. The editor says nothing.
+- **Cause (ONLYOFFICE's own):** before the rows are taken out, the list is replaced by a copy with other cells (`CDataValidations.change`). The formula of the copy is not parsed yet, so it does not listen when the
+  rows go. It starts to listen at its first use, too late.
+- **How:** `integrations/onlyoffice/source/42-lists-follow.patch` (`DataValidation.js`, `Workbook.js`, `UndoRedo.js`, `History.js`). The copy listens at once and the one it replaces stops; a new list listens from the
+  start. At each step that moves or removes cells, `Workbook.followValidations` asks every list and condition once, before the formulas of the sheet move.
+- **The rule: every reference is judged alone.** A list has one text, written for its first cell (smallest row, smallest column). Each cell that remains goes on looking at the cell it looked at, by the ordinary shift of a
+  formula; each reference is then written the way most of those cells need it. A cell that has lost what it looked at has no vote. "Same" means the same cells for the whole list (`$A$5`, and `C$5` in a list of one column),
+  "own" means another cell for each (`$C10`, and `C$10:C10`, whose ends are judged each for itself).
+
+  | What happens | "same" reference | "own" reference |
+  |---|---|---|
+  | Rows, columns or cells in or out elsewhere | as in any formula | as most of the cells need it |
+  | The first cell of the list deleted | as in any formula | written for the new first cell: F10:F14 `$C10`, row 10 out: F10:F13 `$C10` |
+  | What it looks at deleted | `#REF!` | the cells that still have theirs decide: C10:C14 `C10>C9`, row 9 out: C9:C13 `C9>C8`; none left: `#REF!` |
+  | What it looks at cut | follows | follows when more than half of the cells have theirs in the cut, else stays |
+  | Part of the list cut | unchanged | written for the new first cell |
+  | List and source cut together | follows | follows |
+  | No majority | cannot happen | for a cut, the first cell whose source stays; else the first one that still has a source |
+  | The text would reach over the edge of the sheet | cannot happen | `#REF!`, as in the untouched editor |
+
+  A source on another sheet follows what happens there, whatever the sheet is called (`Q1`, `Jan26`); a defined name in the text stays, the name itself moves. A list cut to another sheet goes there as in the untouched editor.
+- **One text can't say everything:** where the cells need different texts, the minority looks at another cell than before. A cell whose own source was deleted is checked against whatever the common text then gives.
+- **The change record:** only that of a list whose first cell was deleted and whose source is not fixed holds another text (`$C11` instead of `$C10`): it is written for the new first cell before the rows go, and the page that
+  receives it moves it with them. All other records keep their bytes. Every page works out the followed text itself, from the same state; the note of the text before and after stays on the page that made the step, for its undo. A
+  page on the old script would show such a list wrong, so: no file open while this goes in, and every tab loaded anew, as for OFFICE-24.
+- **One person's undo and redo** put back the exact text, also after `#REF!`.
+- **An own undo with two people puts back what was noted; nothing is worked out.** Every step notes the whole state (cells and both texts) of each list whose cells or sources it reaches, also when
+  the text stays as it is: with F10:F14 `$C10` and three of the five source cells deleted, the text still says `$C10`, but the rows coming back would have moved it to `$C13`. The undo writes exactly that state back when nobody has
+  touched the list, its cells or what it looks at since. In every other case it is refused, also where a colleague only put in a row above, or added a list that the undo would have to move, put another list on cells that the undo would give theirs back, or renamed or deleted the sheet or name a deleted list looks at.
+  A sort moves what the cells hold, not the cells: with a list or its source in the sorted block it can be undone with two people, which was refused before. The person's own later steps are taken back first and count as gone.
+  The notes stay on the page that made the step. The undo itself sends a record for each list the step reached, so it holds more records than before; their form is ONLYOFFICE's own.
+- **Its own file,** so that it can be dropped alone when ONLYOFFICE repairs it. `40-undo-own-step.patch` must not be released without it: undone lists would go wrong.
+- **Limits:** a file saved with a wrong source before this repair keeps it; set the list's source anew.
+- **Tests without a browser:** `integrations/onlyoffice/model_trial/` loads ONLYOFFICE's own model from the patched source into node. `locks.js` holds what an undo asks for against the lock of a colleague, `drawings.js` does the same for charts made by the editor's own code, shapes and pictures, `sides.js` and `twice.js` look at the cells of a coloured rule after cells came or went beside it or in it, `cutback.js` at sums over cells that were cut to another sheet. `blocks.js` takes several blocks of rows, and any other mix of steps, out and back at random, and compares values, rules, merged cells, links and lists with a count of its own. `lists.js` compares the source of every cell before a step and after its undo (both pages, one who
+  opens the file late, and the list as the editor writes it), with fixed cases and random rounds; `between.js` tries what a colleague does in between; `throws.js` a step that throws on the copy. They run in the build of `editor-source-trial.yml`
+  and are the first thing to run on a new version of ONLYOFFICE. They don't show the page, the server or a saved xlsx.
+- **Tests:** `lock_trial.py sources` (`editor-source-trial.yml`): rows and columns, put in and deleted, another sheet, a name, `#REF!`, undo by one and by two people, two undos in a row, most of the source cells lost while the text stays, saved and opened again, on the untouched image and with ours.
+- **Upgrade:** **re-apply**; first run `sources` on the untouched new version. **To retire:** probably soon: on 31 December 2026 ONLYOFFICE's test images 10.0.5.68 and 10.1.0.7 offered the right cells to one
+  person after rows and after a column were deleted, on the screen and in the saved file, also for a fixed cell inside a condition and for sheets called like a cell; 10.0.0 did not (`report_lists.py`, branch
+  `p61/editor-report-lists`). **They still go wrong where a source is not fixed with `$`:** C10:C14 `C10>C9` with row 9 deleted and F10:F14 `$C3` with row 3 deleted both become `#REF!` for the whole list there, and a list
+  of which the first cells were cut keeps the old text. So the patch can't simply go at the next release. Their undo and two people were not tried there. **Upstream:** the `#REF!`
+  for the whole list is https://github.com/ONLYOFFICE/DocumentServer/issues/4062. Excel 2021, tried with the same steps, shows `#REF!` only for the first cell; the others stay right. **It is dropped at the next release only after our own cases (`lock_trial.py sources` and `asked`) pass there without it.**
+
+### OFFICE-31 Version history: saved first, shown in Drive's own tab (31 December 2026; re-check)
+
+- **What and why:** ONLYOFFICE's start page opens the versions with `window.open`, long after the click, so a browser's pop-up blocker stops it. With unsaved changes its web-apps first ask whether
+  to leave without saving, and the OK of that question calls `undoAllChanges`: everything not saved yet is taken back (`LeftMenu.js`, `clickMenuFileItem`, case `history`, in all four editors).
+- **How:** `integrations/onlyoffice/editor-wopi.ejs`, the block `VERSIONS-BEGIN` to `VERSIONS-END`, called once at the end of `onAppReady`, and `onRequestHistory`. It puts itself before
+  `clickMenuFileItem` and the File menu's `fireEvent`, for `history` only; saves (`asc_Save`), asks the server to write the file (`forceSaveStart`) and waits until the end of that write is heard. For that
+  `cloudLine` puts itself before `emit`, `onevent` and `onconnect` of the editor's Socket.IO, as soon as the library is loaded, and hears each message before the editor does. Then it sends Drive the message
+  `versions`. Drive's half: `integrations/drive/workspace.js`, served as `workspace-20261231-versions.js` so that no browser keeps the old one; the Desk's: `linkOf` and `ask` in `place_holder.html`.
+- **Relies on:** the controllers `LeftMenu` and `Main` by their names; `asc_Save`, `forceSave` (asks nothing for a reader), `asc_isDocumentModified` / `isDocumentModified`, `asc_onError`, `asc_onStartAction`,
+  `asc_onEndAction` with the `Disconnect` number, `asc_onCoAuthoringDisconnect`; `require('socketio')` in the editor's frame, its `Socket` with `emit`, `onevent`, `onconnect`, and `prependAny`, which runs before
+  the editor's own listener and hands on the same object (Socket.IO 4.5.3, run in node); the server's messages `auth`, `authChanges`, `saveChanges`, `unSaveLock`, `forceSaveStart` and `forceSave` with their `code`
+  (0, 4 for "not modified"), `time`, `success`, `start`; that each `forceSaveStart` gets one answer and each end goes to everybody who edits; that Drive answers 425 for the properties of a file it still checks; Drive's
+  link `/f/<id>?details=versions`; our editor page's own `typing` and `saving` messages.
+- **If it goes at an upgrade:** without the two controllers ONLYOFFICE's own question comes back and the versions don't open (**silent**). If the messages can't be heard, the person stays in the file and gets the editor's error after a minute.
+- **Not changed, and good to know:** while somebody edits the file, Drive refuses to set an old version back (answer 423, the file is locked) and its page tells the person nothing; the file stays as it is.
+  Some seconds after everybody closed it, it works. Closing the editor can add one more version with the newest content, so the old one is then the second in the list.
+- **Their two faults that we go round, for one later report (nothing posted yet; places at v10.0.0.169):**
+  1. A write that failed is repeated at the next `forceSaveStart`, and the answer has no time and comes after the "done"; the editor then shows "Saving" for 15 minutes and an error, though the file is written.
+     Server `DocsCoServer.js`: `applyForceSaveCache` (`commandSfcCallback` is awaited, `startedForceSave` stays null) and `startForceSave` (`res.time` is set only with `startedForceSave`). Editor `docscoapi.js`:
+     `_onForceSaveStart` takes the missing time; `apiBase.js`: `onForceSave` starts the timer of `c_nMaxConversionTime`. The server gives the same answer without a time while it shuts down, though it writes nothing.
+     We hand our own question's answer on as "not modified". **To retire** when the answer carries the time.
+  2. The end of a write goes to everybody (`setForceSave`, `c_oPublishType.forceSave`), but the editor drops it unless it began that write itself (`docscoapi.js`: `_onForceSave`; `apiBase.js`: `onForceSave` only with a
+     running timer), and "not modified" says neither whether all is written or a write still runs, nor reaches any listener (`onForceSave` with `refuse`).
+- **Not known, and accepted:** a colleague's write that began before a person came and runs longer than 30 seconds after that. The newest version is then missing from the list until it is over.
+- **Order at a release:** the Desk, then Drive, then the editor's page. A new editor page with an old Drive script saves and then shows nothing. Afterwards everybody whose Drive tab was open before
+  **reloads Drive** (in the Desk: reload the page), or "Version history" does nothing there.
+- **Upgrade:** **re-check.** **Tests:** `tests/test_editor_versions.py`; `integrations/onlyoffice/versions_trial.py` with the real Drive and editor, in Chrome with its pop-up blocker on.
+  **Upstream:** the two faults above are to be reported together. **To retire:** no.
+
+### OFFICE-32 A sheet view that is brought back, or copied with its sheet, holds its tables twice (31 December 2026; re-apply)
+
+- **What and why:** Undo of a deleted sheet view gave it back with a second entry for each table and for the sheet's own filter; every further Undo of the same deletion added one more. A sheet copied with its views had
+  the same. The view uses its first entry, so nobody sees it at first, and Excel opens such a file (LTSC 2021, four made-up files, 31 December 2026). When the view's filter is then taken off by the filter buttons, only the
+  first entry goes, and the view can filter by the second one: what Default filtered at that moment (shown with the real functions outside the editor, not in it).
+- **In the saved file** (untouched 10.0.0, 31 December 2026): after Undo alone the file is right, as an undone step is taken out of the record and only the page is wrong. A copy of such a view, and a copied sheet, are saved
+  with the table two or three times. With a second person in the file the untouched editor does not bring a deleted view back at all; ours neither: both pages and the file agree, and nothing is said.
+- **Cause (ONLYOFFICE's own):** `Worksheet.addNamedSheetView` puts in an entry for each table unless it is told that the view has them already; these two callers do not say so (`UndoRedo.js`, `Workbook.copyWorksheet`).
+- **How:** `integrations/onlyoffice/source/20-filters-kept.patch`: both say so. A file that already holds such an entry loses it when it is opened (`CT_NamedSheetView.initPostOpen`); the first one stays.
+- **The change record:** the view of a copied sheet is recorded with one entry for each table instead of two; the form of the record is the same.
+- **Tests:** `filter_trial.py`, part `excel`, the four cases that end the part: undo, redo, undo again; a copy of the view; a copied sheet; two people. They count the entries on the page and in the saved file.
+- **Upgrade:** **re-apply** (part of patch 20). **Upstream:** not reported; still so in 10.0.0.176 and on their main branch (31 December 2026). **To retire:** yes, when a release passes these cases by itself.
+
+### OFFICE-33 A copy of the workbook changes the real one's name of a table (31 December 2026; re-apply)
+
+- **What and why:** the editor works out how formulas look after somebody else's change on a copy of the workbook that nobody sees. When a table on that copy became longer or shorter, or lost a column, it
+  told the real workbook. The real name of the table got the range of the copy, and all formulas that use the name were worked out again, for each block of rows. The
+  comments, watched cells and frozen rows on the page also moved, or went away, for steps that were only repeated on the copy.
+- **Cause (ONLYOFFICE's own):** `Worksheet.getSnapshot` clones each table together with what it tells its changes to; `setHandlers` fills that only where it is empty, so the copy never gets its own.
+  And `UndoRedoWoorksheet.UndoRedo` asks the page for the sheet by its number, also when it works on a copy. `addAutoFilter` makes room for a heading row unless it runs in an undo or a repeat, and does not
+  take a copy for one: the cells went down once more there, a formula that an Undo brought back pointed one row too far, and the comments of the page moved again.
+- **How:** `integrations/onlyoffice/source/38-copy-keeps-to-itself.patch` (`Workbook.js`, one place): it is emptied in the copy, and the copy then tells itself. `UndoRedo.js`: the page is told only about
+  steps on the real workbook. `autofilters.js`: a copy (`isSnapshot`) counts as a repeat when a table is made.
+- **Its own file, before `40-undo-own-step`:** our Undo with two people makes such copies much more often, also when the Undo is refused in the end. Patch 40 must not be released without it.
+- **The change record:** the same bytes.
+- **Not part of it, and not repaired:** a formula typed while somebody else deletes the row or column it looks at can differ between the two. The editor's own step for this
+  (`_forwardTransformation`) passes over the changes that are not sent yet. `copy_trial.py`, part `typed`, shows it.
+  And a comment whose cell moved because a table's row or column was deleted: the pages show it in the right place, the saved file has it at the old one, with the untouched editor too
+  (`WriteComment` in `Serialize.js` writes the place from `coords`, which is not brought up to date there). `copy_trial.py` says it as a note. Seen with two people in the file; one person alone
+  is not tried. When a whole sheet row is deleted or put in, by one person, the saved place is right (tried on the untouched 10.0.0.1, 10.0.5.68 and 10.1.0.7).
+- **Tests:** `copy_trial.py` (`editor-source-trial.yml`, parts `copies` and `copies-undo`): a table row or column deleted while the other person types formulas with the table's name, in both orders; the own
+  Undo, made and refused; what both see, formulas typed after it, the range of the name, two comments, the saved file. A table made from cells without a heading row, then
+  the other person's Undo of emptied formulas on another sheet that look at those cells. (With formulas on the same sheet the Undo is refused, and nothing is tried on a copy.)
+- **Upgrade:** **re-apply**; look again for places that ask `bUndoChanges` or `bRedoChanges` and reach `Asc.editor.wb`. **Upstream:** not reported yet. **To retire:** yes, when their copy tells itself.
+
+### OFFICE-35 A view holds a column twice, or under its old number (31 December 2026; re-apply)
+
+- **What and why:** two faults of ONLYOFFICE's own, found by the random game in one saved file and proven with the real functions of the untouched 10.0.0 outside the editor.
+  1. A sheet has one filter outside its tables. Asked for a second time (`autoFilters.addAutoFilter`, for example with the headings selected beyond a table), that filter stayed as it was, but the columns whose buttons
+     are hidden under a merged heading were added to it once more, and every view got them twice. With our OFFICE-15 (one entry for each range) the second time also replaced each view's own filter, so a view could lose it.
+  2. A column in a view is written with two numbers. When a column was put in or deleted before it, only one of them moved, so the file said, for example, column 2 outside and column 3 inside; a filter then set on
+     the new column 2 gave two entries with one number outside.
+- **In Excel:** all of them open without a repair note (LTSC 2021, tried 31 December 2026 with made-up files): a column twice in a view or in the sheet's own filter, and two different numbers. Which column Excel then filters by
+  is not known. So no file breaks; what counts is that a view could lose its filter.
+- **How:** `integrations/onlyoffice/source/20-filters-kept.patch`: a sheet's filter that is there already is not added again (`autofilters.js`); the filter's own number is written (`CT_ColumnFilter.toStream`); each column
+  is written once, in a view (`CT_NsvFilter.toStream`) and in the filter of a sheet or a table (`WriteFilterColumns`, `Serialize.js`): the first entry, by which the editor filters. So a file saved before is put right by its next save.
+- **The change record:** the second request writes no record any more. The bytes of all other records are the same.
+- **Tests:** `filter_trial.py`, part `excel`, the last two cases (the second guards that a table still gets its buttons back, and that a filter by a cell's value still moves to another list); and every workbook a trial saves is looked at (`filter_trial.look_at`).
+- **Upgrade:** **re-apply** (part of patch 20). **Upstream:** not reported yet. **To retire:** yes, when a release passes the case by itself.
+
+### OFFICE-36 A heading gets another word while a column comes in before the table: the next column gets it (31 December 2026; re-apply)
+
+- **What and why:** two people in one workbook. One gives a table's heading another word; before that is sent, the other's new column left of the table comes in. The word stood in the right cell, but the
+  table's own list of column names, on the other's page and in the saved file, had it one column too far left: headings No, Name, City, and the table's columns No, City, Town. Formulas that name a
+  column then look at another one.
+- **Cause (ONLYOFFICE's own):** a change that is not sent yet is moved along with what came in (`applyCollaborative`). `UndoRedoData_AutoFilter` moves its `activeCells`, but not `nRow` and `nCol`, the cell of
+  the heading or of the total.
+- **How:** `integrations/onlyoffice/source/46-heading-stays.patch` (`cell/model/UndoRedo.js`, one place): these two go along as well.
+- **Second cause, in the formulas (ONLYOFFICE's own, reported by somebody else as https://github.com/ONLYOFFICE/DocumentServer/issues/4012, answered as repaired for a coming version):** a formula keeps the
+  number of the column it names beside the name. A new column inside the table changes the numbers, and the formula's stayed as it was (`cStrucTable.changeTableRef`). The next heading that got another word
+  gave such a formula the name of the column that had its old number by then: `Data[Town]` became `Data[Column1]`. One person alone is enough. The same patch looks the number up again by the name
+  (`cell/model/FormulaObjects/parserFormula.js`). **This part goes when a release has their own repair of 4012**; the rest of patch 46 stays until 4064 is repaired as well.
+- **The change record:** the same fields; only the numbers are other ones, in the case that was wrong. A page with the script of before reads it. What such a page sends itself is as wrong as before.
+- **Tests:** `copy_trial.py`, part `renamed`: a heading and a total, a row and a column, each in both orders; both pages, the table in the saved file. Part `renamed-old`: one page with the script of before (`faults.py` takes the untouched image's).
+  Four more cases: a column put in exactly at the heading; two tables side by side; both people looking at another sheet; an undo while the word is being saved, which the editor passes over, and a
+  second one after it. Run 53002438690: tables side by side and the other sheet are right with ours; the other two showed the second cause above and an undo that depended on the moment, now held by the trial.
+  Run 53006798695, 31 December 2026: all twelve cases of `renamed` right with ours, eight wrong on the untouched image. The undo of a changed heading with two people in the file is refused with the notice.
+  A column put in inside the made-up table, which has no style, left the cell of its heading empty: OFFICE-39.
+  Added after that run: a table with a style; and one person: a new column undone and then another word, a renamed table, a formula on another sheet.
+  Run 52988624927, 31 December 2026: on the untouched image the four cases where the word is sent last are wrong, the other four right; with the repair all eight are right, and
+  both cases with an older page. With a row, the untouched image kept the old name Town, and the other person could not use the new one in a formula. The total stood right in the cells on both pages;
+  only the table's own label in the file was missing (an empty one in the column to the left, when a column came in).
+- **Upgrade:** **re-apply**. **Upstream:** https://github.com/ONLYOFFICE/DocumentServer/issues/4064. **To retire:** yes, when a release passes the part `renamed` by itself.
+
+### OFFICE-39 A table's heading that is not a text with its column's name: Excel does not open the file (31 December 2026; re-apply)
+
+- **What and why:** Excel LTSC 2021 opens a file only if every heading cell of a table is a text cell with exactly its column's name (tried on 31 December 2026: an empty cell, another word, and the number
+  2024 under a column called 2024 are refused, also a space more at the end; the text 2024 opens, and capitals do not matter). The untouched editor breaks this in three ways, with one person alone (seen, run 53013596346):
+  1. A table without any style (files made by other programs can be so) gets a new column, and the cell of its heading stays empty.
+  2. A heading that reads like a date or a percentage, "Jan-26", "5%": whenever a row or a column is put into the table, every heading is written anew as if somebody typed it. "Jan-26" becomes the
+     number of a day, for the reader too and for a colleague, "5%" becomes 0.05. A year, 12.50 and 007 (shown as 12.5 and 7) stay as they are.
+  3. A macro writes into a heading cell, or numbers are pasted over headings: the table's list of columns does not hear of it.
+
+  Beside it, seen by the reader only: a list whose headings are dates or amounts is made a table, and "Jan-26" becomes the bare number of the day. The file opens (seen, run 53016259712: 2024, Jan-26, 12.50 become 2024, 46023, 12.5). Not part of this patch: formulas that read such a heading change with it.
+  Excel LTSC 2021 makes the same three headings the texts 2024, Jan-26 and 12.50, and sums that read them stay unchanged (tried on 1 January 2027). Reported 1 January 2027,
+  https://github.com/ONLYOFFICE/DocumentServer/issues/4070.
+- **Cause (ONLYOFFICE's own):** `_setColorStyleTable` (`cell/model/autofilters.js`) writes the headings with `setValue` and turns the result into a text afterwards, and only when the table has a style.
+- **How:** `integrations/onlyoffice/source/47-heading-filled.patch`: headings and the total row's words are written as the text they are, with or without a style, and one that is right already is left alone.
+  And a net for everything else, also for files that are so already (`headingsForFile`, called by `cell/model/Serialize.js`): while a file is written, a heading that is not right becomes a text and its column
+  gets that name: a text as it is, without what a format of the cell adds; a number, a date or a formula as it shows. An empty heading, or one that says the same as another, gets the column's name, or that
+  with a number. Formulas and slicers that name the column go along. Afterwards the page is as it was, also when the writing stops with an error.
+- **The change record:** no new kind. A heading is sent as a text cell, as before after a rename. A page with the script of before reads it.
+- **Tests:** `copy_trial.py`, parts `headings` (columns put in, a heading emptied or pasted over, the heading row off and on, Undo and Redo; with a style, without one, one without a name) and `headings-text`
+  (years, months, amounts, a formula, two equal headings, two lines, a text format, macros, slicers, files that are wrong already, a write that stops halfway, two people). `filter_trial.headings_unlike` looks at every workbook that any trial gets back.
+  Run 53013596346, the version before the last changes: with the patch every case was right, except two whose expectation was wrong in the trial and which end the same in the untouched editor: a column
+  put in to the left of a table's first one moves the whole table (the editor's own way), and the heading row of a table without a style can't be switched, so nothing was tried there.
+  Excel LTSC 2021 itself opened all 37 saved files of ours without a repair; of the untouched editor's 37 it refused 11, the same 11 that `headings_unlike` names.
+  Run 53016259712, the patch before its three log lines for failures: `headings` and `renamed` right; `headings-text` right but for one case that was made wrong in the trial (its formula named a column the
+  made-up table did not have; the untouched editor ended the same). The space in front of " 2,024.00" stands in the cell and in the column's name of the saved file.
+  Excel LTSC 2021 opened all 41 saved files of ours without a repair and refused 14 of the untouched editor's 41, as many as `headings_unlike` names: columns put in (6), "Jan-26" and "5%" with a row put
+  in, macros (5: a number, a word, the Accounting format, two headings that change places, two slicers) and numbers pasted over headings.
+- **Upgrade:** **re-apply**. **Upstream:** reported 31 December 2026, https://github.com/ONLYOFFICE/DocumentServer/issues/4069. **To retire:** yes, when a release passes both parts by itself.
+
+### ONLYOFFICE's own faults found on the way, not repaired by us (31 December 2026; look again at every upgrade)
+
+| Fault | How we know |
+|---|---|
+| A formula in a cell, `=Sheet2!$B$12`, whose source is cut to Sheet1: it gets the new place but keeps the name Sheet2, so it shows another cell | seen, in the untouched 10.0.0 build 169 script without a browser |
+| Something is pasted over the first cells of a drop-down list or condition, or it is taken away from them (`CDataValidations.clear`): its text is not written anew for the cell that is the first one now, so a source without `$` is off for the cells that keep it | only read in the code |
+| A drop-down list is cut to a place that overlaps its old one (`_moveDataValidation` empties the new place first): cells lose the list | only read in the code |
+| Rows are deleted while hidden rows between them stay: drop-down lists below move by the whole range instead of by the rows that went | only read in the code |
+| A table that is made in the editor stands in the saved file as `$A$1:$B$5`, also its filter; Excel writes `A1:B5` | seen, the same in the untouched image and in our build (run 52988624927); Excel opened both files on 31 December 2026 without a repair note, table at A1:B5: nothing to report |
+| A renamed heading that comes in from a colleague is moved along with one's own unsent rows and columns (`UndoRedoAutoFilters.UndoRedo` writes `nRow` and `nCol` into the record itself, and asks the real workbook also when it works on a copy). If it were tried on a copy first, it would be moved twice | only read in the code; it does not happen today, because one's own unsent changes are passed over there (OFFICE-33). Tried in both orders with a row and a column: the name lands right. Look again when that is repaired |
+| A renamed or new heading is tried on a copy of the workbook (`autofilters._getColumnName`): the copy takes its own language's word for "Column", not the one in the record. Only the copy's own headings differ | only read in the code |
+| One person types a formula while another deletes a row above the cells it names: the other person's page keeps the old references, and the saved file too when the deletion reached the server first | seen with two people on the untouched image; https://github.com/ONLYOFFICE/DocumentServer/issues/4063 |
+
+Only the last one is reported to ONLYOFFICE.
+
+### OFFICE-37 Ten files of the editors' start name every part they build on (31 December 2026; drop when a release has it)
+
+- **What and why:** a file, mostly the second one, stayed grey and never opened. The browser fetches the parts of ONLYOFFICE's page one by one, and a part runs as soon as those it names are there.
+  Ten files build on a part they do not name: seven that the editors share, one of the PDF editor, and `Main.js` of the text and the presentation editor.
+  When theirs come first, they stop with an error ("extend is not a function") and the editor waits for ever.
+- **When:** when a script that others build on comes after them, which happens when some come from a cache and others over the network. Tried on the untouched image, without anything of ours, on GitHub on
+  31 December 2026, three runs of the spreadsheet, text, presentation and PDF editors: one of the four base parts held back until the others were there, 48 of 48 files did not open; nothing held back, the
+  cache filled or partly filled, 7 of 368 (texts and presentations; one of the seven because a script did not load at all). With ours 0 of these 416.
+  Where the browser does not trust the site's certificate, the editor's service worker does not run; there 3 of 12 second files did not open. **Not known:** how often people meet it on a site.
+- **How:** `integrations/onlyoffice/editor/start/` holds our copies of those ten files, for the spreadsheet, text, presentation and PDF editors. Each is the image's own with two additions: the missing names at the end of its list, and one line that
+  says it was changed (AGPL v3). `source/start_files.py` has the list, makes them (`make`) and proves that there is nothing else in them (`proves`, also in the tests); `start/files.json` has the checksums.
+- **Taken into use** by the same `use.py`, after the spreadsheet script: all ten or none, with the packed copies for browsers. The image's own stay beside them. A stop half-way is put right at the next start. If one of the
+  ten is not the file we made ours from, none is changed; the spreadsheet script does not depend on them. `use.py --check` says when the image's own run. `tools/prepare_runtime.py` refuses a
+  revision without them, with another checksum, made for another image, or with a file too many.
+- **The browser's cache:** the editor's own service worker keeps the scripts one by one, under a name with the mark of the editor's start; the mark is also in their address and is a new one at each start, to the
+  minute, so browsers fetch ours after a release. A page that is still open can hold some old files and some new
+  ones: tried in Node in these four editors, with a random part of the ten files ours. None failed more often than the image's own, and all ten together never failed, also with each script as the last one. The editor's server still answers under an older address. Only loading the page again gives a person all of ours.
+- **Upgrade:** **drop our files when a release has the entries.** With every new image: 1. does it have ONLYOFFICE's web-apps pull request 3228, or the names in another way? Take those files out of `start_files.py`.
+  2. `start_files.py make` with the new image's own `web-apps/apps` for the rest (not the public source: the image has names and addresses filled in); it stops when a list is not the one it knows. 3. `start_trial.py` on the plain image and on ours.
+- **Tests:** `tests/test_onlyoffice_built_script.py`; `source/swap_trial.sh` in the image; `integrations/onlyoffice/start_trial.py` in Chrome, with the
+  spreadsheet, text, presentation and PDF editors, an empty PDF form to fill in, and the phone's view of a text, a spreadsheet and a presentation (one opening each; the phone's view names none of the ten).
+  The round of `.github/workflows/editor-source-trial.yml` runs all of it as part `start`, with the built spreadsheet script in the same new container. The trials of ours stop when these files are not in use.
+- **Not tried:** the drawing editor with a drawing. It shares seven of the ten files. Its window came up with ours, but it refused our self-made drawing, as the image's own did; in Node it started in every order, with and without ours.
+- **Upstream:** their issues 3822 (our two comments of 31 December 2026) and 3815, web-apps pull request 3228 (not merged; it names five of the files; five more are needed for these four editors).
+  **Workaround to retire:** yes, the whole entry.
 
 ## Stalwart mail
 

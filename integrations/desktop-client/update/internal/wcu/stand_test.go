@@ -224,7 +224,7 @@ func do(s *Store, f Fetcher, job string) error {
 		_, err := s.Check(context.Background(), f, day)
 		return err
 	case "apply":
-		return s.Apply(0)
+		return s.Apply(0, nil)
 	case "launch":
 		return s.Launch(nil)
 	case "remove":

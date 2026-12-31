@@ -158,6 +158,7 @@ ending one leaves the other, and `chat_link_days` counts for chat only. When the
 the version that was sent; the chat says that the file was changed.
 
 **Exceptions (built):**
+- Rooms of every version work: also those of version 12, whose name on the server is a hash without the server's name (31 December 2026).
 - A person who is not in the room (never joined, only invited, left, removed) neither sends into it nor opens its
   files, also not with the address. Someone who leaves a room loses its files from that moment.
 - A chat the bot is not in, and the app names nobody: files cannot be sent there (`room_unknown`).
@@ -462,7 +463,7 @@ admin sets it in the private profile. Drive reads it at its start.
 | `erp_mail_links_per_person_day` | 500 | 1 to 10000 | admin |
 | `erp_attachment_max_mb` | 25 | 1 to 2000 | admin |
 | `erp_attachments_per_person_day` | 200 | 1 to 5000 | admin |
-| `erp_report_in_text` | 1 | 0 to 1 | admin; section 8 |
+| `erp_report_in_text` | 0 | 0 to 1 | admin; section 8 |
 | `erp_mail_waiting_alert_minutes` | 60 | 10 to 1440 | admin; section 8 |
 | `erp_mail_give_up_days` | 7 | 1 to 30 | admin; section 8 |
 | `erp_mail_refused_days` | 30 | 1 to 365 | admin; section 8 |
@@ -995,7 +996,7 @@ on no server yet.
 | Frappe's Error Log gets no link and no file when the mail server refuses a mail | review, 29 December |
 | The link of a colleague may go to their address outside: the ERP tells the mail server's filter so (`X-Cloud-Inside-Links`) | review, 29 December |
 | The mail waits when the file cannot be stored | owner, 29 December |
-| The table of a scheduled report: a setting, in the mail as Frappe does it | open: the owner is asked |
+| The mail of a scheduled report says "{report} is ready." and holds the link; its table is a setting, off by default | owner, 31 December (before: in the mail as Frappe does it, until the owner answered) |
 | Frappe's "Attach view link" and "Store sent PDF" are off and stay off; no backup links by mail; "Download your data" asks for the sign-in | 29 December: each opened a file without signing in, or kept a second copy |
 
 **In the code:** `erpnext_drive_integrations/file_links/erp_queue.py`, `erp_mail_rules.py`, `erp_mail.py`, `erp_senders.py`; who opens it

@@ -36,6 +36,88 @@ library used here is `golang.org/x/sys` (BSD-3-Clause), at the node's version.
 - **Removal** takes away the programs, the app's data in `data\`, the autostart and the entries. Files in the person's
   Downloads stay.
 
+## Every way into an update, and every answer
+
+The rule behind all lines: until the updater has said yes nothing is closed, and the running version and the person's work are as they were.
+"Waits" means: `update-ready.json` and the new version's folder stay, and the next start or press installs it. "Fetched again": `update-ready.json` is
+gone, and the next check brings the version anew. Trials: **T** `internal/wcu/*_test.go`, **I** `tests/e2e.ps1`, **R**, **O**, **F** the parts `restart`, `paused`
+and `fix` of `../app/tests/e2e/check.py`, **P** `../app/tests/e2e/package.ps1` (the real app with the real updater), **N** `../app/tests/unit/node.test.js`.
+
+**1. "Restart now" in the Desk** (`apply`)
+
+| Answer | The person sees | On the disk | Trial |
+|:--|:--|:--|:--|
+| unsaved work at the press | the page "You have unsaved work"; the updater is not started yet | waits | R |
+| yes | the window goes, the new version comes | switched | R, I |
+| "Close anyway", and then a no, no answer or an updater that was ended | the box as below; the work is still there, and the next "Restart now" or "Quit" asks about it again | as for that no | R |
+| yes, but there is unsaved work again since the press | the same page again; the updater is ended first. "Keep working": as before. "Close anyway": asked anew | waits | R |
+| no, 10 the disk is full (the real updater writes nothing before its yes, so this comes only in the trial) | box "The disk is full. Nothing was changed.", the Desk stays | waits | R |
+| no, 12 damaged | box "The file is damaged. Nothing was changed." | fetched again | R, T |
+| no, 13 a file is held for more than 2 seconds in all | box "The program is still open. Restart the PC." | waits; held at every look for a day: fetched again, once a day at most | R, I, T |
+| no, 14 another updater works for more than 30 seconds | box "An update is running. Try again in a minute." | waits | R, T |
+| no, any other cause (11 cannot come here: nothing is fetched) | box "It did not work. Nothing was changed." | waits; `nothing_ready`, `older` or `version_unsigned`: fetched again if it is still wanted | R, T |
+| nothing for 60 seconds in which the PC is awake | the same box; the updater is ended | waits | R, N |
+| the updater is gone or does not start | the same box | waits | N |
+| the program is closed, or Windows ends the session, before the yes | it closes and stays closed; the updater is ended | waits | R |
+| the program crashed before the yes | nothing; the yes reaches nobody, so the updater stops (`app_gone`) | waits | T |
+| the PC slept | sleep does not count for the 60 seconds, and a yes that lies there is read before the time is over | as for that yes or no | N |
+| a second press | nothing more; one updater, one answer | as for that answer | R |
+| the page is left meanwhile and wants to stay | the engine's question about unsaved work; the updater is ended first. "Close anyway": asked anew. "Keep working": as before | waits | R |
+| after the yes something fails | the program closes and the earlier version starts; the updater's box says the cause if it is known | the earlier version stays; waits, or is fetched again if damaged | T |
+| after the yes the new version does not come up twice | the earlier version, and "The update did not work. The earlier version is back." | the earlier version | I, T |
+
+**2. "Update now" and "Try again" on the page "too-old"** (`check`, then `apply`)
+
+| Answer | The person sees | On the disk | Trial |
+|:--|:--|:--|:--|
+| the check fails and nothing waits: 10, 11, 12, 13, 14 or another cause | the sentence on the page, and "Try again" | as before | O |
+| the check fails and an update waits already | no sentence about the check: it goes on with that update, as in 1 | as in 1 | |
+| the check finds nothing newer | "It did not work. Nothing was changed.", and "Try again" | as before | |
+| the check has something, then a yes or a no | as in 1, with the sentence on the page instead of a box | as in 1 | O, P |
+| a second press while it works | nothing more; one updater, one answer | as for that answer | |
+| the check brings a list by which this version may go on | the Desk comes back; from then on as in 1, with a box | as in 1 | |
+| closed, crashed, slept, no answer | as in 1; during the check no time runs, a download may take long | as in 1; a cut-off download begins anew | T |
+
+**3. The start** (`wc.exe`; no app is there that could answer)
+
+| What happens | The person sees | On the disk | Trial |
+|:--|:--|:--|:--|
+| a version waits and is good | the new version | switched | I, T |
+| a file is held | the earlier version starts, nothing is said | waits | T |
+| damaged | the earlier version starts, nothing is said | fetched again | T |
+| an old program does not end | the earlier version, and "The program is still open. Restart the PC." | waits | T |
+| the disk is full, and an update waits | the earlier version starts, and "The disk is full. Nothing was changed." | waits | T |
+| the disk is full, and a new version is on trial | nothing starts, "The disk is full. Free some space." | as before | T |
+| an updater works for more than 30 seconds | "An update is running. Try again in a minute." | as before | T |
+| a second start while the program runs | its window comes to the front; no update | waits | F |
+
+**4. A pause** (the app asks by itself: `apply --quiet`, once for each good check)
+
+| Answer | The person sees | On the disk | Trial |
+|:--|:--|:--|:--|
+| yes | the page "paused" goes, the new version comes, put away if it was | switched | F, P |
+| no, whatever the cause; no answer; the updater is gone | the page "paused" stays, no box | as in 1 | F |
+| the pause ends while the updater looks | the Desk comes back; the updater is ended, and nobody is asked, because nobody pressed anything | waits, and the Desk offers it | R |
+| "Update now" is pressed meanwhile (also too old) | the same updater goes on, and a no is said on the page | as in 1 | |
+| closed, crashed, slept | as in 1 | as in 1 | |
+
+**5. The check in the background** (every 4 hours, `check`): nothing is seen, whatever the answer; it closes nothing. A good one makes the
+Desk offer the update. A no leaves its code in `update-status.json`. The program may end or the PC may sleep meanwhile: a cut-off
+download begins anew. (T, F)
+
+**6. The setup file**
+
+| What happens | The person sees | On the disk | Trial |
+|:--|:--|:--|:--|
+| the program is closed | the new version starts | switched | I, T |
+| the program is open | it stays open, and the Desk offers the update; then as in 1 | waits | I, T |
+| a no before anything was closed | the box with its cause; the program stays open | as before | I, T |
+| a check runs at that time | room and channel are looked at first; then the program is closed, and a no after that never says that nothing was changed | the earlier version, or the new one | T |
+| an updater works for more than 30 seconds | "An update is running. Try again in a minute." | as before | T |
+| started with `--quiet` | nothing | as above | I |
+
+Not tried, but only read: the lines without a trial. The PC's sleep is tried as a program that stands still past the limit.
+
 ## The program's folder, and what the app reads
 
 `%LOCALAPPDATA%\Programs\<product>\`:
@@ -53,9 +135,14 @@ library used here is `golang.org/x/sys` (BSD-3-Clause), at the node's version.
 
 From `versions\<version>\` the app finds the others at `..\..\`. The app:
 - calls its neighbour `update.exe check` now and then. It answers with one line, `{"result":"none"}`,
-  `{"result":"ready","version":"1.2.3"}` or `{"result":"failed","code":"..."}`, and ends with 0, or 1 for failed;
-- calls `update.exe apply` after its own question about unsaved work, and then ends itself. After 10 seconds what is left
-  is ended. A `failed` within 2 seconds means that nothing was changed; a later one starts the app again by itself;
+  `{"result":"ready","version":"1.2.3"}` or `{"result":"failed","code":"..."}`, and ends with 0, or for failed with the cause:
+  10 the disk is full, 11 no connection, 12 damaged, 13 still open, 14 another one runs; 1 and every other number: none that is known. The app shows the text by that number;
+- calls `update.exe apply` after its own question about unsaved work. `update.exe apply --quiet` is the same without
+  a person who asked for it: when the update does not come, no box says so. After 10 seconds what is left
+  is ended. With `WC_UPDATE_ANSWER=1` in its environment it
+  first writes the line `{"result":"yes"}` when it is about to switch, and only then the app ends itself. Without that line nothing was changed, and
+  the app stays open. A yes that nobody reads changes nothing either (`app_gone`). For 10 seconds after the yes nothing is changed, so the app can still end the updater, as
+  it does when there is unsaved work again. A failure after the app has ended starts it again by itself. App and updater always come from the same folder, so neither meets an older one;
 - starts both outside any job object that ends them together with the app;
 - sets its Windows id (`SetCurrentProcessExplicitAppUserModelID`) to `product`: notifications and a taskbar pin need it.
 
@@ -200,14 +287,17 @@ downloaded setup file says "unknown publisher" whatever is set here: only a Wind
 - **Approval:** `approval_unknown` (no phone that counts signed it), `approval_other` (signed for another list, call or
   request), `approval_damaged`, `approval_clock` (the phone's clock is more than a day wrong), `chain_broken` (the lists of
   phones do not follow from the one this PC knows)
-- **Download:** `not_https`, `redirect` (to another host), `network`, `package_missing`, `package_size`,
-  `package_checksum`, `disk`, `disk_full`
+- **Download:** `not_https`, `redirect` (to another host), `network` (no connection, or it broke off),
+  `server_wrong` (reached, but its certificate or its answer is not right), `package_missing`, `package_size`,
+  `package_checksum`, `disk`, `disk_full`, `file_in_use` (another program holds one of our files)
 - **Package:** `package_damaged`, `package_unsafe`, `package_incomplete`, `package_product`,
   `package_phones` (an update that brings other phones), `package_channel`, `other_channel` (a trial's setup file over a release, or the reverse)
 - **Settings:** `config_missing`, `config_damaged`, `config_invalid`, `config_phones`
-- **Switching:** `nothing_ready`, `version_incomplete`, `version_damaged`, `version_unsigned` (the folder is
+- **Switching:** `nothing_ready`, `app_gone` (the app ended before the yes), `version_incomplete`, `version_damaged`, `version_unsigned` (the folder is
   not from the package in the approved list, or that list is gone), `older`, `still_running`, `start`, `register`,
   `busy`, `not_installed`, `windows_too_old` (Windows 11 23H2 is needed), `unexpected`
+
+**The texts** for a person are in `internal/wcu/texts.go` and nowhere else in this module, with the codes that name a cause. `update.log` keeps the code.
 
 ## Tests
 
@@ -216,7 +306,7 @@ downloaded setup file says "unknown publisher" whatever is set here: only a Wind
   loses what it said it had written.
 - `tests/release.ps1`: `build.ps1` with the real node and a stand-in app; it installs nothing. `cmd/testapp` makes the stand-in's folder as the
   app's build leaves the real one, and takes a real `electron.exe` too.
-- `tests/e2e.ps1`: a real installation with a stand-in app, on GitHub's Windows only (`desktop-client-update.yml`).
+- `tests/e2e.ps1`: a real installation with a stand-in app, with a small disk that is full, a damaged setup file, a file in use, no network and a version that does not start, on GitHub's Windows only (`desktop-client-update.yml`).
 
 **What it does not protect against:** a program that runs as the same person can change this folder, as it can change
 anything of that person. And the setup file itself is not signed for Windows, which may warn about it.

@@ -22,9 +22,13 @@ import table_trial as tables
 
 LINE = 'Your filter did not work just now. Try again.'
 # Runs in the editor's frame before any script of its own: what is painted in every frame, who asks for a redraw and when.
+# Our page looks into that frame early. When its document has not come yet, the browser runs this in the empty one before it, keeps the window for the
+# real one and does not run it again. So it waits for the right address, and begins once for each document.
 WATCH = r"""
-if (/spreadsheeteditor/.test(location.pathname)) {
-  const S = window.SEEN = {frames: [], early: 0, asked: 0, opened: 0, tipOffAt: '', tip: false, bar: [], errors: []}; let open = false, masked = false;
+(() => { const put = location.href.split('?')[0]; let seen = null; const begin = () => {
+  if (seen === document || !/spreadsheeteditor/.test(location.pathname)) return;
+  seen = document;
+  const S = window.SEEN = {frames: [], early: 0, asked: 0, opened: 0, tipOffAt: '', tip: false, bar: [], errors: [], put}; let open = false, masked = false;
   addEventListener('error', e => S.errors.push(String(e.message)));
   addEventListener('resize', e => { if (e.isTrusted) return; if (open) S.asked++; else S.early++; }, true);
   const wide = (q, side) => { const e = document.querySelector(q); return e ? Math.round(e.getBoundingClientRect()[side]) : -1; };
@@ -49,7 +53,7 @@ if (/spreadsheeteditor/.test(location.pathname)) {
     requestAnimationFrame(look);
   };
   requestAnimationFrame(look);
-}
+}; begin(); setInterval(begin, 2); })();
 """
 
 READ_ONLY = set()
@@ -76,11 +80,14 @@ class Watched:
     def new_page(self, **k):
         page = self.browser.new_page(**k, **self.more)
         page.add_init_script(WATCH)
+        page.loads = []                  # how often the editor's own page was asked for: once, or somebody waits twice
+        page.on('request', lambda r: r.is_navigation_request() and 'spreadsheeteditor' in r.url.split('?')[0] and page.loads.append(r.url))
         return page
 
 
 def seen(v):
-    return v.js('()=>({early:SEEN.early,asked:SEEN.asked,opened:SEEN.opened,frames:SEEN.frames,tipOffAt:SEEN.tipOffAt,tip:SEEN.tip,bar:SEEN.bar.filter(Boolean),errors:SEEN.errors})')
+    said = v.js('()=>({early:SEEN.early,asked:SEEN.asked,opened:SEEN.opened,frames:SEEN.frames,tipOffAt:SEEN.tipOffAt,tip:SEEN.tip,bar:SEEN.bar.filter(Boolean),errors:SEEN.errors,put:SEEN.put})')
+    return dict(said, loads=len(v.page.loads))
 
 
 def views_by_sheet(data):
@@ -565,7 +572,7 @@ def may_not_edit(browser, name):
 
 
 with_sheet = lambda s: [f for f in s['frames'] if json.loads(f)['sheet'][0] >= 0]      # before it ONLYOFFICE shows an empty window
-quiet = lambda s: s['early'] == 0 and not s['tip'] and s['tipOffAt'] == 'while loading' and not s['errors']
+quiet = lambda s: s['loads'] == 1 and s['early'] == 0 and not s['tip'] and s['tipOffAt'] == 'while loading' and not s['errors']
 CASES = {
     'the opening': (opening, lambda s: quiet(s) and s['asked'] == 1 and len(with_sheet(s)) == 1 and s['side menu'] > 5 and not s['bar']),
     'the first filter of a visit': (first_filter, lambda s: quiet(s) and s['views'] == ['Private - Tester *'] and s['rows'] == [4, 6, 10, 12] and not s['bar'] and not s['windows']),
@@ -578,7 +585,7 @@ CASES = {
                                                                 and s['rows, next filter'] == [[6, 12, 18, 24], [4, 8, 12, 16]] and s['in'] == s['in, next filter'] and len(s['views']) == 2
                                                                 and len(s['in'][0]) == len(s['in'][1]) == 1 and s['in'][0] != s['in'][1]),
     'everybody is in the list of people by the own id': (in_the_list, lambda s: len(s) == 4 and all(one['own'] for one in s.values()) and s['a guest by a link']['guest'] and not s['signed in']['guest']),
-    'a person of the same name joins, the list of people comes late': (late_list, lambda s: not s['errors'] and not s["the first one's page"] and not s['windows'] and not s['bar']
+    'a person of the same name joins, the list of people comes late': (late_list, lambda s: s['loads'] == 1 and not s['errors'] and not s["the first one's page"] and not s['windows'] and not s['bar']
                                                                        and s['looked while the list was not there'] and s['the second starts with'] == t.ALL and s['the second starts in'] == []
                                                                        and s['while it waits'] == [[4, 6, 10, 12], [], 1] and s['first'] == [6, 12, 18, 24] and s['second'] == [2, 6, 10, 14]
                                                                        and s['the first one is in'] == [t.OWN + ' *'] and len(s['views']) == 2

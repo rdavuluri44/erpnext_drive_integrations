@@ -58,7 +58,7 @@ func (f Fetcher) get(ctx context.Context, address string, from int64) (*http.Res
 		return nil, code
 	}
 	if err != nil {
-		return nil, Error("network")
+		return nil, unreachable(err)
 	}
 	return resp, nil
 }
@@ -77,7 +77,7 @@ func (f Fetcher) List(ctx context.Context, address string) ([]byte, error) {
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, listMax+1))
 	if err != nil {
-		return nil, Error("network")
+		return nil, unreachable(err)
 	}
 	return data, nil
 }
@@ -91,19 +91,19 @@ func (f Fetcher) Package(ctx context.Context, listAddress string, p Package, dir
 	}
 	path := filepath.Join(dir, p.SHA256+".part")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, Error("disk")
+		return nil, disk(err)
 	}
 	if file, err := openChecked(path, p); err == nil {
 		return file, nil
 	}
 	out, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		return nil, Error("disk")
+		return nil, disk(err)
 	}
 	defer out.Close()
 	have, err := out.Seek(0, io.SeekEnd)
 	if err != nil {
-		return nil, Error("disk")
+		return nil, disk(err)
 	}
 	if have >= p.Size { // whole but wrong: from the start again
 		have = 0
@@ -132,11 +132,11 @@ func (f Fetcher) Package(ctx context.Context, listAddress string, p Package, dir
 	default:
 		return nil, Error("package_missing")
 	}
-	if out.Truncate(have) != nil {
-		return nil, Error("disk")
+	if err := out.Truncate(have); err != nil {
+		return nil, disk(err)
 	}
 	if _, err := out.Seek(have, io.SeekStart); err != nil {
-		return nil, Error("disk")
+		return nil, disk(err)
 	}
 	buf := make([]byte, 256<<10)
 	for {
@@ -147,20 +147,23 @@ func (f Fetcher) Package(ctx context.Context, listAddress string, p Package, dir
 			return nil, Error("package_size")
 		}
 		if _, werr := out.Write(buf[:n]); werr != nil {
-			return nil, Error("disk")
+			return nil, disk(werr)
 		}
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
-			return nil, Error("network")
+			return nil, unreachable(err)
 		}
 	}
-	if have < p.Size {
-		return nil, Error("network")
+	if have < p.Size && resp.ContentLength >= 0 { // all that the server has: the file there is too short
+		return nil, Error("package_size")
 	}
-	if out.Sync() != nil || out.Close() != nil {
-		return nil, Error("disk")
+	if have < p.Size {
+		return nil, Error("server_wrong")
+	}
+	if err := errors.Join(out.Sync(), out.Close()); err != nil {
+		return nil, disk(err)
 	}
 	file, err := openChecked(path, p)
 	if err != nil {
@@ -189,13 +192,13 @@ func openAlone(path string) (*os.File, error) {
 
 func openChecked(path string, p Package) (*os.File, error) {
 	if s, err := os.Stat(path); err != nil {
-		return nil, Error("disk")
+		return nil, disk(err)
 	} else if s.Size() != p.Size {
 		return nil, Error("package_size")
 	}
 	file, err := openAlone(path)
 	if err != nil {
-		return nil, Error("disk")
+		return nil, disk(err)
 	}
 	if err := sameSum(file, p); err != nil {
 		file.Close()
@@ -207,7 +210,10 @@ func openChecked(path string, p Package) (*os.File, error) {
 func sameSum(r io.Reader, p Package) error {
 	h := sha256.New()
 	n, err := io.Copy(h, r)
-	if err != nil || n != p.Size || hex.EncodeToString(h.Sum(nil)) != p.SHA256 {
+	if err != nil {
+		return diskOr(err, "package_checksum")
+	}
+	if n != p.Size || hex.EncodeToString(h.Sum(nil)) != p.SHA256 {
 		return Error("package_checksum")
 	}
 	return nil

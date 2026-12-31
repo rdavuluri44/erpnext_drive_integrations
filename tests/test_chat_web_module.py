@@ -1,4 +1,4 @@
-"""Our module inside the chat screen (P73, P111, P53; register CHAT-5): read as text, as the browser gets it.
+"""Our module inside the chat screen (P73, P111, P53; register CHAT-8): read as text, as the browser gets it.
 
 The module runs only inside Element Web, so these checks are static: what it hides, what it answers the Desk, that
 it answers only the Desk, and that a new Element image cannot be pinned without checking the module against it.
@@ -27,7 +27,7 @@ class Module(unittest.TestCase):
 
     def test_a_new_element_image_needs_the_module_checked_again(self):
         self.assertEqual(STACK['services']['web']['image'], BASE['image'],
-                         'the chat screen\'s image changed: check the module on the test site (CHAT-5), then update '
+                         'the chat screen\'s image changed: check the module on the test site (CHAT-8), then update '
                          'integrations/chat/web-module-base.json')
 
     def test_it_answers_only_the_desk_that_frames_it(self):
@@ -40,7 +40,7 @@ class Module(unittest.TestCase):
                          'the module talks to nothing else')
 
     def test_the_key_of_attach_a_file_opens_the_file_window(self):
-        # Element 1.12.36 lists Ctrl+Shift+U and sends `upload_file`, and nothing in it listens. Seen in the real chat screen on 29 December 2026.
+        # Element (1.12.36, read again in 1.12.38) lists Ctrl+Shift+U and sends `upload_file`, and nothing in it listens. Seen in the real chat screen on 29 December 2026.
         node = shutil.which('node')
         if not node:
             self.skipTest('needs Node.js')
@@ -65,7 +65,9 @@ clip=null;assert.deepEqual(press(),[0,1],'no room open');'''
                       "type: 'unsaved', value: draft", "type: 'logout'"):
             self.assertIn(reply, MODULE)
         # the mode and size are Element's own settings on this device, never a page zoom
-        self.assertIn("store.setValue('baseFontSizeV2', null, 'device', Math.round(16 * font))", MODULE)
+        # Element's older name for the size (baseFontSizeV2) is gone: setting it did nothing, and nobody was told.
+        self.assertIn("store.setValue('fontSizeDelta', null, 'device', Math.round(16 * font) - 16)", MODULE)
+        self.assertNotIn('baseFontSize', MODULE)
         self.assertIn("store.setValue('use_system_theme', null, 'device', true)", MODULE)
         self.assertNotIn('zoom', MODULE)
 

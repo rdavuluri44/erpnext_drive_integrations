@@ -237,7 +237,8 @@
       "status": "adopted",
       "watch": [
         "onlyoffice/documentserver"
-      ]
+      ],
+      "note": "Changed by us (P61): the patches of its spreadsheet source, ONLYOFFICE/sdkjs, tag v10.0.0.169, in integrations/onlyoffice/source; ten files of the editors' start page, ONLYOFFICE/web-apps as in the image we pin, in integrations/onlyoffice/editor/start (names of parts added, register OFFICE-37); and about 30 lines copied from its cell/api.js in integrations/onlyoffice/model_trial/classes.js, for the checks only, not shipped. All stay under its AGPL-3.0, with its notice and the date of our change."
     },
     {
       "name": "Closure Compiler",
@@ -1262,8 +1263,8 @@
         "chat"
       ],
       "status": "adopted",
-      "note": "the call screen, as Element Web 1.12.36 ships it (0.28.2); not pinned on its own",
-      "not_watched": "shipped inside Element Web (0.28.2 in 1.12.36), so it changes only with the pinned Element Web image, whose watch covers it"
+      "note": "the call screen, as Element Web 1.12.38 ships it (0.30.2); not pinned on its own",
+      "not_watched": "shipped inside Element Web (0.30.2 in 1.12.38), so it changes only with the pinned Element Web image, whose watch covers it"
     },
     {
       "name": "Vikunja",

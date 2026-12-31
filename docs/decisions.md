@@ -4,6 +4,29 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Ten files of the editors' start name the parts they build on (31 December 2026, P61)
+
+- **What:** the patch for this ONLYOFFICE release also carries our copies of ten files of the editors' start page. A file no longer stays grey when the browser gets the scripts in an unlucky order.
+- **Why in the files and not around them:** the fault is a missing name in ONLYOFFICE's lists, so the name is added there, as in their own open pull request 3228. Loading the page again by a script of ours would have hidden it and
+  could have lost what somebody typed.
+- **How:** the image's own files with two additions each, checked against the image; all ten or none; the image stays as published.
+- **Goes** when a release of ONLYOFFICE has the names.
+- **Where:** `docs/guides/office-editor.md`, register OFFICE-37.
+
+### Version history shows in Drive's own tab, after saving (owner, 31 December 2026, P61)
+
+- **Decided:** "Version history" in the editor opens a file's versions in the Drive tab the person already has, and the editor saves first. It never throws changes away for this.
+- **Why:** browsers blocked the new window it used, and with unsaved changes the editor asked a question whose OK took them all back.
+- **How:** the editor writes the file to Drive and then tells the Drive page only "versions". Drive takes the file from its own address; the Desk shows it in Drive's tab and accepts for this one exact
+  address form. Without the Desk, Drive shows it in the same browser tab.
+- **Only when it is certain:** the versions open once the server has said that everything is written. Otherwise the person stays in the file with the editor's own signs about saving; no text of ours. This
+  replaces, before any release, the first version, which opened Drive after 15 seconds without a word: the newest version could then be missing silently, and somebody could restore an old one as the newest.
+- **What stays unknown:** a colleague's write that began before the person came. It counts as over when the server says "nothing newer" and nothing is heard for 30 seconds after the person came. If it takes longer, the
+  newest version is missing from the list until it ends. Nothing is lost.
+- **Alternatives, not taken:** a window opened with the click and filled later (still a new window, and empty while saving); ONLYOFFICE's own history view inside the editor (a much
+  larger build; Drive's page already shows and restores versions).
+- **Where:** `docs/guides/office-editor.md`, register OFFICE-31. Drive's script is now served as `workspace-20261231-versions.js`, so that no browser keeps the old one.
+
 ### The spreadsheet editor's repairs are changes to its source, built by us (owner, 31 December 2026, P61)
 
 - **Decided (owner, 31 December 2026):** one comprehensive patch for each ONLYOFFICE release, kept up to date until the next one, planned on the latest release, and "always try to find a
@@ -28,13 +51,13 @@ discussion that led to a decision is not repeated here.
 
 - **Decided (owner, 31 December 2026):** "build the editor patch": one patch for each release of the editor, made at the cause in ONLYOFFICE's source, not one workaround for each menu item.
 - **What:** the hidden marks of a filter move with the records at the four places where cells move; "Reapply" also shows; a new row is seen by everybody in the view; the table's Delete > Row
-  deletes only the rows that show; rows that a filter keeps are not counted as deleted, so a colleague's text stays beside its record; every block of rows chosen is locked before it is deleted.
+  deletes only the rows that show; the hidden rows keep their lists and notes (OFFICE-38); rows that a filter keeps are not counted as deleted, so a colleague's text stays beside its record; every block of rows chosen is locked before it is deleted.
 - **Why there:** every way to move a record (menu, macro, undo, a colleague, the server) goes through these four places. **Alternative:** give the filter again after each command: it would
   also hide a row just added or a value just typed, for a colleague too, and needs a change at every command.
 - **Unchanged:** a typed value that no longer matches leaves its row until the filter is given again.
 - **On a site:** server and browsers change together, with no file open, every tab loaded again. **Way back:** the script of before, in the same way.
 - **State:** built and tried in the real editor on GitHub with made-up files; not on the test site.
-- **Where:** `integrations/onlyoffice/source/`, `follow_trial.py`; guide `docs/guides/office-editor.md`; register OFFICE-22, OFFICE-23 and OFFICE-26.
+- **Where:** `integrations/onlyoffice/source/`, `follow_trial.py`; guide `docs/guides/office-editor.md`; register OFFICE-22, OFFICE-23, OFFICE-26 and OFFICE-38.
 
 ### Undo takes back one's own step with two people in the file, or says that it can't (owner, 31 December 2026, P61)
 
@@ -46,9 +69,131 @@ discussion that led to a decision is not repeated here.
   nobody thought of (comments were one) would be lost without a word.
 - **Rows that come back say so in the change record** (one optional property), so that each person's own filter decides whether they show. **Alternative, not taken:** guess it from the record's
   place, which cannot tell a row put back from a new one. A script without the change passes over it.
+- **An undo asks for the same locks as an ordinary step,** all or none, before it changes anything. **Why:** without them an undo and a colleague's step on its way could cross and leave the pages
+  with different rows. **Alternative, not taken:** refuse the undo of table rows whenever others are in the file; it stays the way back if the locks refuse too often.
+- **A kind of change without a known lock is refused** while others are in the file. **Why:** a refusal without need can be put right by hand; a wrong or half result is not noticed.
+- **An undo that would cut a formula, a name, a print area, a protected range or a sparkline is refused** (register OFFICE-24): cells put in sideways or downward over a part of it. **Why:** taking them out again leaves a sum with
+  fewer cells, and nobody notices. **Alternative, not taken:** put each of them back from a note of its own.
+- **The second of two requests steps back in the browser,** also for ordinary steps. **Alternative, not taken:** compare places on the server; the server's program is not changed by this patch.
+- **The source of a drop-down list is repaired in a patch of its own** (`42-lists-follow.patch`, register OFFICE-30), and the two are released together only. **Why:** it is ONLYOFFICE's fault without any undo, and it can
+  be dropped alone when they repair it; without it an undo of lists would sometimes end with a wrong source.
+- **Each reference in the text of a list or condition is judged alone and written the way most of its cells need it** (register OFFICE-30, with the table of cases). **Why:** one decision for the whole text left `F10<$A$5` on the old
+  cell when row 5 was deleted, because `F10` is not fixed; and following the reference of the first cell alone turned the whole list into `#REF!`. **Alternatives, not taken:** a list for each different text (it would tear lists
+  apart), and the way of ONLYOFFICE's coming release (`#REF!` for all cells as soon as the first one loses its source). An undo that can't be certain about such a source is refused.
+- **Looking for the places of an undo may take 3 seconds** (register OFFICE-24; 1.5 before). **Why:** a right undo after a few seconds is better for people than a refusal. The search itself was made faster too.
+- **An undo that would have to write too many formulas anew is refused before it starts** (register OFFICE-24): more than 20,000, each counted once for each deleted block. **Why:** the page stood still for minutes and
+  then refused all the same. The number can go up when deleting many blocks writes fewer notes.
 - **On a site:** server and browsers change together, with no file open, every tab loaded anew. **Way back:** the script of before, in the same way.
 - **State:** built and tried in the real editor on GitHub with made-up files; not on the test site. The text and slide editors do not get the change and were not tested with it.
 - **Where:** `integrations/onlyoffice/source/40-undo-own-step.patch`, `undo_trial.py`; guide `docs/guides/office-editor.md`; register OFFICE-24.
+
+### A scheduled report's mail holds only the link (owner, 31 December 2026, P182)
+
+- **Decided (owner, 31 December 2026):** "build scheduled reports with only the link, table off by default".
+- **What:** the mail says "{report} is ready." and holds the link to the report's file, which asks for the sign-in. The figures no longer stand in the mail.
+  **Why:** whoever gets the mail forwarded could read them. This answers the point left open on 29 December 2026.
+- **A setting:** `erp_report_in_text` (File Link Settings), default 0 instead of 1. An administrator can put the table back for all scheduled reports.
+- **A site that already runs:** the patch `report_table_off` turns a stored 1 into 0 once, with one line in the migrate output and the change in the page's
+  history. A 1 that somebody chose on purpose looks the same and changes too.
+- **Alternatives:** the table always in the mail, as Frappe does it; a choice for each report, which is easily forgotten.
+- **State:** built, not on the test site yet.
+- **Where:** `erpnext_drive_integrations/file_links/rules.py`, `erpnext_drive_integrations/file_links/erp_senders.py`,
+  `erpnext_drive_integrations/operations/patches/report_table_off.py`; guide `docs/guides/files-and-links.md`; tests `tests/test_mail_erp_links.py`,
+  `tests/test_settings_defaults.py`, `tools/new_site/erp_mails.py`. AI-assisted by Claude Code.
+
+### The restore drill removes its databases' storage (owner, 31 December 2026, P132)
+
+- **Decided (owner, 31 December 2026):** "build the Sunday backup test repair".
+- **What:** the drill removes its databases' storage and fails when something of its own is left. What is left stands by name in the report (`left_behind`).
+- **Only its own:** the drill asks Docker for the storage of each container it started, and removes and checks exactly that. **Alternative:** a general clean-up of unused storage; refused, because it
+  could take something that is not the drill's.
+- **Stopped in the middle:** the drill clears up first. A drill that ends early writes a failed report.
+- **The same in `tools/backup_to_snapshot.py`**, with its two databases; an error that came first is still the one shown.
+- **State:** built, and tried with made-up data on the test server. Installed there on 31 December 2026; its first weekly run is on 3 January 2027.
+- **Where:** `integrations/backup/restore_drill.py`, `tools/backup_to_snapshot.py`; guide `docs/guides/operations-backups-and-recovery.md`; tests `tests/backup/test_backup.py`,
+  `tests/test_backup_to_snapshot.py`. No step of an SOP changes. AI-assisted by Claude Code.
+
+### A thin client that did not start tells the administrator why (owner, 31 December 2026)
+
+- **Decided (owner, 31 December 2026):** "build the thin client start text and note into the current build". The person sees one plain sentence; the reason is kept on the stick and goes to
+  the administrator by itself at the next good start.
+- **How it goes:** as a fault report "Did not start" with one of two fixed codes, `refused_start_line` and `refused_check`. The note's words are never sent: a report holds codes only, and
+  what stands on a stick is not trusted. **Alternative:** a field for text in the report; then anything written on a stick would reach the administrator's page.
+- **State:** the ERP knows the two codes; the thin client's part is built with its own update. Not on the test site yet.
+- **Where:** `erpnext_drive_integrations/fault_logs/events.json`; guide `docs/guides/fault-logs.md`; test `tests/test_fault_logs.py`. AI-assisted by Claude Code.
+
+### The Windows client says why it did not start or update (owner, 31 December 2026, P198)
+
+- **Decided (owner, 31 December 2026):** "build the eight texts into the current build". The eight texts are in the guide's table.
+- **After the review:** a setup file whose end is missing says that it is damaged: only `wc.exe` in the product's own folder is the starter. The causes with which `update.exe` ends start at 10, because a program that crashes ends with 2. A file that another program holds is tried again for 2 seconds, and the waiting update is kept. The app now ends itself for an update only when the updater has said yes; with a no, or no answer within 60 seconds, it stays open and says why, after "Restart now" in the Desk in a box with the same sentences. Work that is not saved at the yes is asked about again. A file held for a day is fetched again. Every way in and every answer: the table in `integrations/desktop-client/update/README.md`.
+- **What:** until now every failure said "It did not work. Nothing was changed." or "The program could not start. ...". A full disk, no connection, a damaged file, a program that is still open, an update that
+  runs, a Windows that is too old and a version that gave way to the earlier one now have a sentence of their own. **Why:** a person can do something about most of them.
+- **Named only when known:** by Windows' own error numbers and by our own checks, never by the words of an error. Every other cause keeps its sentence of before. No text says which check refused a file.
+- **"Nothing was changed" only where it is true:** a setup that fails after the switch says "The program could not start. ..." instead, or that the disk is full. A setup
+  file's list of phones counts only with its version: when the switch fails, the list of before is put back as the very same file.
+- **Nothing about approving or checking an update changed.** A file that another program holds is no longer reported as damaged, and a server with a wrong certificate no longer as no connection; both are still refused.
+- **How the app learns the cause:** by the number `update.exe` ends with. Alternative: the last code in `update-status.json`; it is missing exactly when the disk is full or another update runs.
+- **Nobody at the PC:** an update that installs by itself during a pause, and a setup with `--quiet`, show no box when the update does not come.
+- **State:** built, not released. The thin client has other starts and is unchanged.
+- **Where:** `integrations/desktop-client/update/internal/wcu/texts.go`, `integrations/desktop-client/app/pages/too-old.html`, `integrations/desktop-client/app/src/main.js`; guide `docs/guides/desktop-client.md`; SOP
+  `docs/sop/windows-client-install.md`; tests `update/internal/wcu/texts_test.go`, `update/tests/e2e.ps1`. AI-assisted by Claude Code.
+
+### Files and tasks work in chat rooms of version 12 (owner, 31 December 2026)
+
+- **Decided (owner, 31 December 2026):** "build the chat files repair into the current build".
+- **What:** a room of version 12 is named by a hash alone, without the server's name. Sending a file there and making a task from a message answered "This is not a chat room." and "That
+  chat message cannot be found." Both kinds of names are accepted now. **Why:** version 12 is what the chat server gives new rooms on the test site.
+- **How strict:** without a server's name exactly the 43 characters of such a hash. Who may send or open a file, and who may make a task, is checked as before.
+  **Alternative:** accept anything after the "!"; then a wrong name is only found by asking the chat server.
+- **State:** built, not on the test site yet.
+- **Where:** `erpnext_drive_integrations/file_links/inside_rules.py`, `erpnext_drive_integrations/team_tasks/api.py`; guide `docs/guides/files-and-links.md`; tests `tests/test_chat_files.py`,
+  `tests/test_team_tasks.py`, and `integrations/chat/files-test/trial.py` in the real Element with rooms of version 10 and 12. AI-assisted by Claude Code.
+
+### The daily attendance closing: the list comes in the morning, and the day is closed by noon (owner, 30 December 2026, P416)
+
+- **Decided (owner, 30 December 2026):** "day need to be closed by noon of next day"; "its always in the morning. because we need to review the operations both in day and
+  night shifts of the previous day"; "a time set in admin panel". Built on the owner's word of 31 December 2026: "build the morning time and noon limit into the current build".
+- **The list of the day before is made at 9:00** (new setting `attendance_closing_from_hour`, 5 to 11, whole hours), day and night shift together. Where the last shift ended less than
+  `attendance_closing_hours` (2) before, it waits for those, so the phones have time to send.
+- **The HR Head is told at noon** what is still open: `attendance_closing_head_hour` has the default 12 instead of 20; its range stays 12 to 23.
+- **The two hours cannot contradict each other:** the morning ends at 11 and the HR Head's hour begins at 12. Alternative: a check between the two when they are saved; not needed
+  while the ranges do not meet.
+- **A list made at noon or later** (a night shift that ends after 9:45, as the job runs every 15 minutes; a server that was down) is told of at noon of the day after it was made. Alternative: at once; HR would have had no time.
+  One made shortly before noon is told of at noon all the same: HR's time is short then.
+- **The daily look at earlier days waits for the morning too.** It ran after midnight, and told HR at night of whoever it added.
+- **Noon closes nothing:** HR may still enter a day until payroll is done; from noon on the HR Head knows of it.
+- **Every day of the week:** Saturday is listed on Sunday morning, also where Sunday is a day off.
+- **A site that already runs:** the patch `closing_at_noon` turns a stored 20 into 12 once; any other hour stays. A 20 that somebody chose on purpose cannot be told from the old default and changes
+  too. Days that are listed already are not listed again and keep the hour they were given; a day whose list was still to come is listed in the morning.
+- **Replaces** the list two hours after the last shift and the HR Head at 20:00, both of 29 December 2026. The rest of that decision stands.
+- **Unchanged:** the calls, their answers and the mobile contract fingerprint.
+- **Where:** `custom_hr/closing_rules.py`, `custom_hr/attendance_closing.py`, `custom_hr/app_settings.py`, `operations/patches/closing_at_noon.py`; guide `docs/guides/field-attendance.md`; SOP
+  `docs/sop/daily-attendance-closing.md`; register HRMS-14; tests `tests/test_attendance_closing.py`, `tests/test_settings_defaults.py`, `tools/new_site/closing.py`. AI-assisted by Claude Code.
+
+### The chat screen moves to Element Web 1.12.38 (owner, 31 December 2026, P140, P198)
+
+- **Decided (owner, 31 December 2026):** "build the chat page update". On the test site first; production is a decision of its own.
+- **Why:** 1.12.38 (17 December 2026) closes security faults, critical ones among them, in the page and in its encryption part.
+- **Advisories checked (31 December 2026, at the source; none open against what we now pin):**
+  - Element Web, fixed in 1.12.38: [4crj](https://github.com/element-hq/element-web/security/advisories/GHSA-4crj-gcvp-hvww) (critical),
+    [8fmh](https://github.com/element-hq/element-web/security/advisories/GHSA-8fmh-74r3-896m) and GHSA-89q7 (high; the second one only in Element's desktop program, which we do not use),
+    p3h8, rfx9 and j29r (medium). Nothing newer is listed.
+  - Its encryption part, matrix-sdk-crypto-wasm 19.3.1:
+    [f7mj](https://github.com/matrix-org/matrix-rust-sdk/security/advisories/GHSA-f7mj-mq4w-h54w), [45gv](https://github.com/matrix-org/matrix-rust-sdk/security/advisories/GHSA-45gv-27rj-p9hg),
+    [847h](https://github.com/matrix-org/matrix-rust-sdk/security/advisories/GHSA-847h-2gmw-xp5h) and [88h7](https://github.com/matrix-org/matrix-rust-sdk/security/advisories/GHSA-88h7-52fr-r3r8)
+    (critical), and RUSTSEC-2026-0650: all fixed. No room of ours is encrypted.
+  - Element Call 0.30.2, matrix-js-sdk 45.4.0, lk-jwt-service 0.11.0: none open. LiveKit: none listed; we pin 1.14.0.
+  - [LiveKit 1.14.1](https://github.com/livekit/livekit/releases/tag/v1.14.1) (16 December 2026, notes and the list of its changes read 31 December 2026): names no security fix. It repairs rare picture
+    faults (after lost packets with VP9, and when a picture is resumed) and brings newer parts of LiveKit's own. Not taken now; it can come with the next change of the call server.
+- **Calls:** the newer call page takes its ticket through the chat server. This works only when the token service's address is exactly the one the chat server names, so the renderer
+  now makes both from the call host. The token service is not restarted while people are in a call (SOP).
+  Releasing this update restarts it too, so it is deployed when no call is running.
+- **Repaired with it:** the Desk's smaller or larger text now also counts in Chat, as decided on 29 November 2026. It had stopped working unnoticed, because Element had renamed its setting.
+- **New check:** a real call between two made-up people, in the pinned pages and servers, on GitHub ("Real call").
+- **State:** built; the call between two made-up people works on GitHub (pictures, sound, a shared screen, no new question), also between a page of 1.12.36
+  and one of 1.12.38. Not on the test site.
+- **Where:** `deployment/stacks/chat.compose.json`, `tools/prepare_runtime.py`, `integrations/chat/` (`configure.py`, `web-module/index.js`, `web-module-base.json`, `call-test/two_people.py`, `tabs-test/trial.py`);
+  register CHAT-2, 7, 8, 9, 11, 12, 18 and 19; [calls in chat](sop/chat-calls.md).
 
 ### Sorting keeps a table's headings on top, and a renamed table keeps everybody's filters (owner, 31 December 2026, P61)
 
@@ -207,7 +352,7 @@ discussion that led to a decision is not repeated here.
   rules for mail links; one mail for each recipient. A payslip opens for its employee only. If a PDF cannot be made or Drive is down, the mail waits.
 - **Decided with the coordinator:** an employee without an account gets a code at their own address (the rule for sensitive files, 4 December); Frappe's
   "Attach view link" and "Store sent PDF" stay off; no backup links by mail; "Download your data" asks for the sign-in; a scheduled report's
-  table is a setting, in the mail as Frappe does it, until the owner answers.
+  table is a setting; it was in the mail until the owner answered on 31 December 2026 (entry of that day).
 - **Why one place:** seven parts of the ERP write mails with files, and any app may add one. All end in Frappe's mail queue.
 - **Alternatives:** changing each sender (the next one is forgotten); the mail server's filter (it cannot make a PDF or know whose payslip it is).
 - **Not as before:** 5 December, one shared link for an ordinary file: now one for each recipient. 23 December, the owner kept
@@ -18979,6 +19124,7 @@ AI-assisted by Claude Code.
 
 ### The daily attendance closing: every day without attendance is settled by HR (P416, 29 December 2026)
 
+- *(The hours were replaced on 30 December 2026: the list in the morning, the HR Head at noon; see the entry above.)*
 - **After a site's last shift the people without attendance are listed,** HR enters each one the next day with a reason, and the HR Head is told in the evening
   what is still open (owner, 29 December 2026: "build a daily attendance closure routine").
 - **The system marks nobody absent.** Alternative: absent by itself after a day; then a phone without signal costs somebody a day's pay and nobody looks.
