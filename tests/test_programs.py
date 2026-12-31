@@ -86,6 +86,56 @@ class Programs(unittest.TestCase):
             for data in (b'words', *shown):
                 self.assertEqual(self.program(data, name), 'exe', name)
 
+    def test_an_empty_file_and_what_a_mac_keeps_beside_a_file(self):
+        beside = b'\0\5\x16\7\0\2\0\0Mac OS X'
+        for packed in (lambda name, data: Files.zipped(name, 'b.txt', content=data), lambda name, data: Files.zipped(name, content=data), lambda name, data: Files.deflated(**{name: data})):
+            self.assertIsNone(self.program(packed('Offer v2.pl', b''), 'a.zip'))
+            self.assertEqual(self.program(packed('offer.pl', b''), 'a.zip'), 'pl')
+            self.assertIsNone(self.program(packed('__MACOSX/._order-firm.com', beside), 'a.zip'))
+            for name in ('order-firm.com', 'a._b.com', '._/order-firm.com'):
+                self.assertEqual(self.program(packed(name, beside), 'a.zip'), 'com', name)
+            self.assertEqual(self.program(packed('._order-firm.com', b'words'), 'a.zip'), 'com')
+            self.assertEqual(self.program(packed('._order.exe', beside), 'a.zip'), 'exe')
+        self.assertIsNone(self.program(b'', 'Offer v2.pl'))
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, 'w', zipfile.ZIP_BZIP2) as archive:
+            archive.writestr('Offer v2.pl', b'words')
+        self.assertEqual(self.program(out.getvalue(), 'a.zip'), 'pl', 'nobody can look into it')
+
+    def test_a_file_counts_once_and_a_limit_is_told(self):
+        def many(count, name='a%d.txt'):
+            return Files.zipped(*(name % n for n in range(count)))
+
+        def found(data, **more):
+            room = programs.Room(**more)
+            return programs.program(io.BytesIO(data), ['a.zip'], room), room.names, room.unseen
+        whole = many(900)
+        for why, data in (('whole', whole), ('no end', whole[:-22]), ('another name before one file', whole.replace(b'a7.txt', b'b7.txt', 1))):
+            self.assertIn(found(data, names=2000), ((None, 1100, False), (None, 1099, False)), why)
+        real = programs._begins
+        with mock.patch.object(programs, '_begins', side_effect=real) as unpacked:
+            found(whole[:-22])
+        self.assertEqual(unpacked.call_count, 900)
+        for why, data, more in (('names', whole, {'names': 800}), ('names, no end', whole[:-22], {'names': 800}), ('names of one zip', many(programs.ZIP_NAMES + 1), {}),
+                                ('bytes', whole, {'size': 100}), ('one file', Files.zipped('b.zip', content=many(900)), {'one': 5000}),
+                                ('depth', Files.zipped('b.zip', content=Files.zipped('b.zip', content=Files.zipped('b.zip', content=Files.zipped('b.txt')))), {})):
+            answer = found(data, **more)
+            self.assertEqual((answer[0], answer[2]), (None, True), why)
+        self.assertFalse(found(Files.zipped('b.zip', content=Files.zipped('b.docx', content=Files.zipped('word/document.xml'))))[2])
+
+    def test_a_program_in_the_second_zip_of_a_mail(self):
+        def arrived(*zips):
+            sent = b'Content-Type: multipart/mixed; boundary=q\r\n\r\n' + b''.join(
+                b'--q\r\nContent-Type: application/zip; name=a.zip\r\nContent-Transfer-Encoding: base64\r\n\r\n' + base64.encodebytes(one) for one in zips) + b'--q--\r\n'
+            for take in (True, False):
+                answer = reader.arrived(sent, {'files': True, 'look': True, 'take': take}, Sink())
+                yield [row['program'] for row in answer.get('files', []) + answer['programs'] if row['program']], answer['partly']
+        first = Files.zipped(*(f'a{n}.txt' for n in range(programs.ZIP_NAMES)))
+        for one in (first, first[:-22], first.replace(b'a7.txt', b'b7.txt', 1)):
+            self.assertEqual(list(arrived(one, Files.zipped('setup.exe'))), [(['exe'], False)] * 2)
+        self.assertEqual(list(arrived(first, Files.zipped('note.txt'))), [([], False)] * 2)
+        self.assertEqual(list(arrived(*[first] * 4, Files.zipped('note.txt'))), [([], True)] * 2)
+
     def test_every_name_counts(self):
         self.assertEqual(self.program(b'words', 'a.pdf', 'a.js'), 'js')
         self.assertIsNone(self.program(b'words', *[f'{n}.pdf' for n in range(50)] * 2))

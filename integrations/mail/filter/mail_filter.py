@@ -454,6 +454,9 @@ class Filter:
             except (Later, Left):
                 pass        # nobody says that it is a virus
             raise Program(kinds[0])
+        if found.get('partly'):
+            self.count('left_partly')
+            say('not looked at to the end')
         if not known:
             raise Left('unknown')       # so soon after the first start that nothing else can have been switched on for long
         self.notice(found['links'], mail)

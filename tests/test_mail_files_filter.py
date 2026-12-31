@@ -269,6 +269,19 @@ class Arriving(Case):
         self.assertEqual(self.told(made('logo.png', PNG)), ('pass', ['a.pdf']))
         self.assertEqual(self.told(written('multipart/mixed; boundary=q', '--q\r\nContent-Type: application/x-msdownload\r\n\r\nMZ\0\0\r\n--q--\r\n')), 'program')
 
+    def test_a_zip_not_looked_at_to_the_end_is_counted(self):
+        def zipped(names):
+            out = io.BytesIO()
+            with zipfile.ZipFile(out, 'w') as archive:
+                for number in range(names):
+                    archive.writestr(f'{number}.txt', b'')
+            return raw(mail([('a.zip', out.getvalue(), 'application/zip')]))
+        self.assertEqual(self.told(zipped(5000)), ('pass', ['a.zip']))
+        self.assertNotIn('left_partly', self.filter.counts)
+        self.assertEqual(self.told(zipped(5001)), ('pass', ['a.zip']))
+        self.assertEqual(self.filter.counts['left_partly'], 1)
+        self.assertIn('not looked at to the end', self.log.getvalue())
+
     def test_with_the_switch_off_a_program_arrives(self):
         self.erp.switches['refuse_programs'] = False
         self.filter.beat()

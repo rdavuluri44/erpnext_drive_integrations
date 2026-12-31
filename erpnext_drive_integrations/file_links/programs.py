@@ -35,6 +35,7 @@ END_MARKS, LISTS_READ = 1000, 3         # after a zip's end somebody may write f
 OLE = bytes.fromhex('d0cf11e0a1b11ae1')
 ZIP, LISTED = b'PK\x03\x04', b'PK\x01\x02'         # what begins a file in a zip, and its line in the zip's list
 _SHOWN = (b'%PDF-', b'\x89PNG\r\n', b'\xff\xd8\xff', b'GIF8', b'II*\0', b'MM\0*')       # a PDF or a picture
+_OF_A_MAC = b'\0\x05\x16\7'        # what a Mac keeps beside a file, as "._" and the file's name
 _CODE = (b'\x7fELF', b'\xca\xfe\xba\xbe', b'\xfe\xed\xfa\xce', b'\xfe\xed\xfa\xcf', b'\xce\xfa\xed\xfe', b'\xcf\xfa\xed\xfe',
          b'L\x00\x00\x00\x01\x14\x02\x00', b'dex\n', b'!<arch>\ndebian', b'\xed\xab\xee\xdb', b'xar!')
 _INSTALLER = bytes.fromhex('84100c0000000000c000000000000046')       # the class an .msi has in its first directory entry
@@ -46,16 +47,18 @@ Listed = namedtuple('Listed', 'filename flag_bits compress_type compress_size he
 
 
 class Room:
-    """How many names and bytes the zips of one mail may unfold to, and how much of one file inside a zip is held at a time."""
+    """How many names and bytes the zips of one mail may unfold to, and how much of one file inside a zip is held at a time.
+    `unseen`: a limit was reached, and something was not looked at."""
 
     def __init__(self, names=20000, size=64 << 20, one=16 << 20):
-        self.names, self.bytes, self.one = names, size, one
+        self.names, self.bytes, self.one, self.unseen = names, size, one, False
 
 
 def _end_of(name):
     """(the ending, the letters before it) of a name's last letters, without its folder and what nobody sees and Windows leaves out."""
     tail = re.split(r'[\\/]', name[-NAME_READ:])[-1]
-    tail = ''.join(' ' if one.isspace() else one for one in tail if one.isspace() or unicodedata.category(one)[0] != 'C')
+    if not tail.isprintable():      # else none of them is there
+        tail = ''.join(' ' if one.isspace() else one for one in tail if one.isspace() or unicodedata.category(one)[0] != 'C')
     before, dot, end = tail.strip(' .<>:"|?*').rpartition('.')
     return (end.strip().lower() if dot else ''), before.strip()
 
@@ -79,6 +82,8 @@ def _only_an_address(name, end, head):
     the beginning of the file that runs."""
     if end not in WORDS_TOO or by_bytes(head) or head.startswith(b'#!'):
         return False
+    if head.startswith(_OF_A_MAC) and re.split(r'[\\/]', name[-NAME_READ:])[-1].startswith('._'):
+        return True
     spoken = _end_of(urllib.parse.unquote(name[-NAME_READ:]))[1].lower()
     return head.startswith(_SHOWN) or (head[:4] == b'RIFF' and head[8:12] == b'WEBP') or any(one in spoken for one in (' ', 'www.', '@'))
 
@@ -132,11 +137,11 @@ def _zips(source, room):
             yield io.BytesIO(data[:at + 22 + more])
 
 
-def _records(source, most):
+def _records(source, room):
     """The files of a zip whose list Python does not read, or whose list and end do not fit together: straight from the list's own lines, and
     from what stands before each file, because a line may be false or missing. Other programs open such a zip."""
     source.seek(0)
-    data = source.read()
+    data, most = source.read(), max(0, min(ZIP_NAMES, room.names))
     for mark, length in ((LISTED, 46), (ZIP, 30)):
         at, seen = data.find(mark), 0
         while 0 <= at <= len(data) - length and seen < most:
@@ -157,6 +162,7 @@ def _records(source, most):
                 if one and one[-1:] != b'/':
                     yield Listed(one.decode('utf-8' if flags & 0x800 or one is not called[0] else 'cp437', 'replace'), flags, how, size, begin)
             at = data.find(mark, at + 4)
+        room.unseen |= seen == most and at >= 0
 
 
 def _at(source, place):
@@ -177,6 +183,11 @@ def _named_alike(source, files):
     return True
 
 
+def _once(entries):
+    """Each name at each place once: Python, a line of the list and what stands before the file mostly say the same."""
+    return list({(entry.filename[-NAME_READ:], entry.header_offset): entry for entry in reversed(entries)}.values())[::-1]
+
+
 def _listed(source, room):
     """(the file to read, its files) of the zip in this file; no files when it is none."""
     for one in _zips(source, room):
@@ -191,11 +202,11 @@ def _listed(source, room):
         # read something else. Only bytes before the zip move the place too; then no list stands there.
         if (len(files) != end[zipfile._ECD_ENTRIES_TOTAL] or (begins != end[zipfile._ECD_OFFSET] and _at(one, end[zipfile._ECD_OFFSET]) == LISTED)
                 or not _named_alike(one, files)):
-            entries += _records(one, min(ZIP_NAMES, room.names))
+            entries += _records(one, room)
         return one, entries
     source.seek(0)
     if source.read(4) == ZIP or zipfile.is_zipfile(source):
-        return source, list(_records(source, min(ZIP_NAMES, room.names)))
+        return source, list(_records(source, room))
     return source, []
 
 
@@ -203,18 +214,27 @@ def _in_zip(source, room, depth=1):
     """All names come first, also the ones of locked files: neither a password nor another problem before it hides a program. Of
     each file only the beginning is unpacked, and of a zip or an older Office file as much as `Room.one`."""
     if depth > ZIP_DEPTH:
+        room.unseen = True
         return None
     one, entries = _listed(source, room)
-    room.names -= len(entries)
+    named = _once(entries)
+    room.names -= len(named)
     document = bool(entries) and entries[0].filename == 'mimetype'
-    for entry in entries:
+    for entry in named:
         kind = by_name(entry.filename)
         # LibreOffice keeps the scripts of a document in this folder: they are its macros.
         if kind and not (document and kind in ('py', 'js') and entry.filename.startswith('Scripts/')):
             if kind not in WORDS_TOO or entry.flag_bits & 0x1 or not _only_an_address(entry.filename, kind, _first(one, entry)):
                 return kind
+    seen = set()
     for entry in entries:
-        if not entry.flag_bits & 0x1 and room.bytes > 0:
+        # A place is unpacked again only when another line says another packing or size of it: one of them may be false.
+        place = entry.header_offset, entry.compress_type, entry.compress_size
+        if entry.flag_bits & 0x1 or place in seen:
+            continue
+        seen.add(place)
+        room.unseen |= room.bytes <= 0
+        if room.bytes > 0:
             try:
                 found = _entry(one, entry, room, depth)
             except (*_BROKEN, MemoryError):
@@ -225,9 +245,15 @@ def _in_zip(source, room, depth=1):
 
 
 def _first(source, entry):
-    """The first bytes of a file in a zip; when they cannot be read, bytes that excuse nothing."""
+    """The first bytes of a file in a zip; when they cannot be read, bytes that excuse nothing. An empty file has none: the zip goes on at once."""
     try:
-        return _begins(source, entry, HEAD).getvalue() or b'#!'
+        head = _begins(source, entry, HEAD).getvalue()
+        if not head:
+            source.seek(entry.header_offset + 26)
+            source.seek(sum(struct.unpack('<HH', source.read(4))), 1)
+            if source.read(4)[2 * (entry.compress_type == zipfile.ZIP_DEFLATED):][:2] != b'PK' or entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                return b'#!'
+        return head
     except _BROKEN:
         return b'#!'
 
@@ -262,7 +288,9 @@ def _entry(source, entry, room, depth):
         return 'content'
     whole = head.startswith((OLE, ZIP))
     if (whole or url) and len(head) == HEAD:
-        file = _begins(source, entry, min(room.one, max(HEAD, room.bytes)) if whole else URL_MAX)
+        most = min(room.one, max(HEAD, room.bytes)) if whole else URL_MAX
+        file = _begins(source, entry, most)
+        room.unseen |= whole and file.seek(0, io.SEEK_END) >= most
     room.bytes -= file.seek(0, io.SEEK_END)
     if url and _starter(file.getvalue()):
         return 'url'

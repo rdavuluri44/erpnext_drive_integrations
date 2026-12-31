@@ -254,7 +254,7 @@ class Arrivals(Case):
         for counts in (None, [], {'left_whole': 3, 'left_unread': 0}, {'left_slow': 'x'}):
             self.http.good('mail_arrivals.beat', {'counts': counts}, 5)
             self.assertFalse(told(), counts)
-        for kind in ('left_unread', 'left_slow', 'left_busy', 'left_error'):
+        for kind in ('left_unread', 'left_slow', 'left_busy', 'left_error', 'left_large', 'left_partly'):
             mail_arrivals.frappe.cache.delete_value(mail_arrivals.UNREAD)
             self.assertFalse(told())
             self.filter.count(kind)

@@ -50,7 +50,8 @@ with files and the other arriving mails have places of their own.
 `mail_files.py status` shows the counts since the filter's last start: `left_unread`, `left_slow`, `left_busy`, `left_error`, `left_late`,
 `left_limit` and so on are mails that passed without their files being taken. `refused_program` counts the mails refused for a program, and
 `refused_program_exe` and the like by its kind; `content` means that the first bytes said so. The log has a line `refused program exe`.
-The filter tells the ERP these counts every 30 seconds. When `left_unread`, `left_slow`, `left_busy` or `left_error` rises, the administrators get the alert "Some mails were not
+The filter tells the ERP these counts every 30 seconds. `left_partly` counts mails in which a zip reached one of our limits (how many names, how much unpacked, how deep), so that
+something in it was not looked at. When `left_unread`, `left_slow`, `left_busy`, `left_error`, `left_large` or `left_partly` rises, the administrators get the alert "Some mails were not
 checked."; it closes after a day without another one. No sender, name or content stands in it.
 
 **With every switch off** the mail server asks the filter nothing. If the hand-over was begun already, the filter tells the mail
@@ -90,9 +91,10 @@ file. The list is `KINDS` in `programs.py`, a part of the kinds an upload by lin
 - **The filter finds programs by itself,** with the last switch it knows, and on before the ERP has ever answered. So the refusal waits for nobody, and it holds back no other
   mail: with `mail_take_files` off the ERP is not asked about a mail without a program at all.
 - **`.com`, `.pl` and `.run` are also the end of web addresses.** Such a name does not count when the first bytes are a PDF's or a picture's. With a space, `www.` or an `@`
-  in it (`Site list www.firm.com`, `info@firm.com`) it counts only when the file begins like a program or with `#!`, or stands in a zip with a password, where nobody can look.
+  in it (`Site list www.firm.com`, `info@firm.com`) it counts only when the file begins like a program or with `#!`, or stands where nobody can look: in a zip with a password or packed in a way we cannot open (LZMA, bzip2).
 - **A zip whose list is damaged or made to be unreadable** is read from the single lines of that list and from what stands before each file. So is one whose list
-  names a file otherwise than the zip itself does. Every name found counts.
+  names a file otherwise than the zip itself does. Every name found counts; the names inside an Office file that lies unpacked in such a damaged zip count as names of the zip,
+  so a LibreOffice document with scripts as macros is refused there.
 - **A line of a head that names a file and is longer than 8 KB** makes the mail refused, because no mail program writes one. The same line quoted in a text does not.
 - **A virus has an answer of its own.** When the filter finds a program it asks the ERP's scanner. If that finds a virus, the answer is `infected`. If nobody answers within 30
   seconds, the program is refused as a program.

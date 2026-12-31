@@ -89,12 +89,18 @@ def programs_in(found, out, room):
 
 
 def arrived(raw, question, out):
+    """What `_arrived` finds, and `partly`: a limit was reached, so that something in a zip of this mail was not looked at."""
+    # A zip in a zip is no larger than the mail as long as it does not unpack to more. The reader may use five times the mail and 48 MB.
+    room = programs.Room(size=(64 << 20) + len(raw), one=(8 << 20) + len(raw) * 4 // 5)
+    found = _arrived(raw, question, out, room)
+    return {**found, 'partly': room.unseen}
+
+
+def _arrived(raw, question, out, room):
     """{links, left: why the mail stays whole or None, parts, files, programs}. A file that is a program has its kind as `program`; `programs` are
     the ones among the files that stay in the mail. The archive's check (`archive_check.py`) asks too, only for the files.
     A mail that stays whole has no `files` at all: that says nothing about what it holds."""
     question = {'take': True, 'look': False, 'report': False, **question}
-    # A zip in a zip is no larger than the mail as long as it does not unpack to more. The reader may use five times the mail and 48 MB.
-    room = programs.Room(size=(64 << 20) + len(raw), one=(8 << 20) + len(raw) * 4 // 5)
 
     def stays(links, why):
         look = question['files'] and question['look']
