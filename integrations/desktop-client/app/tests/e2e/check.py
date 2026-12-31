@@ -2667,6 +2667,64 @@ def real_desk(wc):
         desk_again()
 
 
+def person_starts(wc):
+    """Another program has the front, and a person double-clicks our shortcut in an Explorer window: Explorer has the click, so Windows lets the program that it
+    starts pass the front on. Without a box our window comes, with one the box."""
+    desk_again()
+    top, others = strip(wc), set(win.windows())
+    front = lambda: win.user32.GetForegroundWindow()
+    open_ = lambda: [h for h in win.windows(wc.process.pid) if win.class_of(h) == "#32770"]
+    # The real package beside the running one: Explorer knows nothing of the checks' settings. The same folder above it makes it a second start.
+    second = root / "versions" / "0.1.0-second"
+    shutil.copytree(package, second)
+    shutil.copy(program / "config.json", second)
+    folder = work / "shortcut"
+    folder.mkdir()
+    link = folder / "Start ours.lnk"
+    win._powershell(f"$l = (New-Object -ComObject WScript.Shell).CreateShortcut('{link}'); $l.TargetPath = '{second / 'wc.exe'}'; $l.WorkingDirectory = '{second}'; $l.Save()")
+    subprocess.Popen(["explorer.exe", str(folder)])
+    shelf = until(lambda: next((h for h in win.windows() if h not in others and win.class_of(h) == "CabinetWClass"), None), 30)
+    if not check("an Explorer window with the shortcut", shelf and until(lambda: win.named(shelf, "Start ours") or win.named(shelf, "Start ours.lnk"), 20), shelf and win.names(shelf)[:40]):
+        return
+    win.place(shelf, -2, 100, 100, 700, 500, 0x50)
+    time.sleep(1)
+    seen = lambda: (win.class_of(front()), win.text_of(front()), "ours" if front() == wc.window else "", len(open_()))
+
+    def shelf_front():
+        for _ in range(4):
+            if front() == shelf:
+                return True
+            win.press("alt+tab")
+            time.sleep(1)
+        return front() == shelf
+
+    def started(want, name):
+        if not check(f"{name}: Explorer has the front", shelf_front(), seen()):
+            return
+        found = win.named(shelf, "Start ours") or win.named(shelf, "Start ours.lnk")
+        win.click(*found[0][1:])
+        win.click(*found[0][1:])
+        check(name, until(want, 20), seen())
+        time.sleep(1)
+        check(f"{name}: and it stays so", want(), seen())
+    started(lambda: front() == wc.window, "a double click on the shortcut brings our window")
+    win.click(900, top + 700)
+    for kind, opens in (("a message", lambda: sites.run("desk", "setTimeout(() => { window.said = confirm('Really?') }, 100); window.said = 'open'; 0")),
+                        ("a file window", lambda: win.click(640, top + 20))):
+        if kind == "a file window":
+            desk("document.body.insertAdjacentHTML('beforeend', '<input id=box type=file style=\"position:fixed;left:600px;top:5px;width:200px;height:40px\">'); 0")
+        opens()
+        if check(f"{kind} is open", until(lambda: open_() and front() in open_(), 20), seen()):
+            time.sleep(1)
+            started(lambda: open_() and front() in open_(), f"{kind} is open: a double click on the shortcut brings it")
+        for h in open_():
+            win.user32.PostMessageW(h, 0x10, 0, 0)
+        until(lambda: not open_(), 10)
+        time.sleep(1)
+        win.click(900, top + 700)
+    win.user32.PostMessageW(shelf, 0x10, 0, 0)
+
+
 def in_order(wc):
     """What the part before left behind: another program's window in front, or our question over the Desk. It is said once and put away, so the next part
     checks its own things. False: the program has ended, and nothing more can be checked."""
@@ -4203,7 +4261,7 @@ def sign_in_again(wc):
 
 
 PARTS = {"window": (bridge, keys, app_keys, held_keys, find_and_zoom, sites_rule, elsewhere, sign_in_failed, print_closes, printing, away_and_back, update_ready, outside_link, quit_it),
-         "links": (esc_twice, one_window, ends_in_print), "files": (files, pdf, files_and_sign_out, node_ends, support, support_leaves, lock_windows, leaves_nothing, wipe_unfinished), "web": (outside, typed_address, name_over, popups, colours, real_desk), "shield": (shield,), "boxes": (boxes, keys_after_crash, no_connection), "rights": (full_rights, full_rights_end, sign_in_again, passkey_in_a_space), "calls": (calls, sounds, sign_outs, processes), "paused": (), "fix": (), "restart": (), "wait": (), "node": ()}
+         "links": (esc_twice, one_window, ends_in_print), "files": (files, pdf, files_and_sign_out, node_ends, support, support_leaves, lock_windows, leaves_nothing, wipe_unfinished), "web": (outside, typed_address, name_over, popups, colours, real_desk), "shield": (shield,), "boxes": (boxes, keys_after_crash, person_starts, no_connection), "rights": (full_rights, full_rights_end, sign_in_again, passkey_in_a_space), "calls": (calls, sounds, sign_outs, processes), "paused": (), "fix": (), "restart": (), "wait": (), "node": ()}
 parts = sys.argv[5:] or list(PARTS)
 work.mkdir(parents=True, exist_ok=True)
 watch = threading.Timer(1500 * len(parts) if len(parts) < 3 else 2400, too_long)
