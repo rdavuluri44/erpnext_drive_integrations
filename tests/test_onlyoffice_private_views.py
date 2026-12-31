@@ -717,6 +717,10 @@ var joined = function (comes) {
     r.second.asc_applyAutoFilter(); setTimeout(function () { r.waits = [s.names(), r.second.applied.slice()]; }, 3000); }, 2000);
   return r; };
 var late = joined(true), never = joined(false);
+/* no filter waits, the own view is there, and the list of people comes 12 seconds after the opening */
+var slow = sheet(), known = false; slow.views.push(slow.mk('Private - Asha', false)); slow.views.push(slow.mk('Private - Asha (2abc)', false));
+person(slow, { mark: function () { return known ? ' (2abc)' : null; } });
+setTimeout(function () { out.slow = [slow.views.filter(function (v) { return v.active; }).length]; known = true; }, 12000);
 /* three at once: the number behind the new view's name goes down before it has its own */
 var third = sheet(), seven = person(third, { unnamed: 1500, made: 'View1 (3)' }); seven.asc_applyAutoFilter();
 setTimeout(function () { third.views[0].name = 'View1 (2)'; }, 1000);
@@ -736,7 +740,7 @@ setTimeout(function () { out.marks = [asPerson('u-1')(), asPerson('u-2')(), asPe
   people = []; enters('u-1', 'Asha'); enters('u-1', 'Asha'); out.alone = asPerson('u-1')(); }, 11000);
 setTimeout(function () { out.theirs = [theirs.names(), his.asked || '', theirs.deleted, one.applied]; out.same = [same.names(), same.deleted, two.applied]; out.pair = [pair.names().sort(), asha.applied, ravi.applied];
   out.late = [late.starts, late.waits, late.sheet.names(), late.second.applied]; out.never = [never.starts, never.sheet.names().length, never.second.applied.length];
-  out.third = [third.names(), third.deleted, seven.applied]; out.wide = [wide.names().map(function (n) { return n.length; }), six.applied.length]; out.numbered = [numbered.names(), numbered.deleted, five.applied]; out.named = [named.names(), named.deleted]; out.early = [early.names(), early.deleted, early.views[0].asked, four.applied]; document.title = JSON.stringify(out); }, 26000);
+  out.slow.push(slow.views.filter(function (v) { return v.active; }).map(function (v) { return v.name; })); out.third = [third.names(), third.deleted, seven.applied]; out.wide = [wide.names().map(function (n) { return n.length; }), six.applied.length]; out.numbered = [numbered.names(), numbered.deleted, five.applied]; out.named = [named.names(), named.deleted]; out.early = [early.names(), early.deleted, early.views[0].asked, four.applied]; document.title = JSON.stringify(out); }, 26000);
 </script>"""
 
 
@@ -776,6 +780,9 @@ class NeverTheWrongView(unittest.TestCase):
         waiting = [["Private - Asha"], []]
         self.assertEqual(self.result["late"], [0, waiting, ["Private - Asha", "Private - Asha (2abc)"], ["Private - Asha (2abc)"]])
         self.assertEqual(self.result["never"], [0, 2, 1], "without the list a view of one's own, never the other one's")
+
+    def test_the_own_view_opens_also_when_the_list_comes_late(self):
+        self.assertEqual(self.result["slow"], [0, ["Private - Asha (2abc)"]])
 
     def test_the_mark_is_not_known_while_ones_own_entry_is_missing(self):
         self.assertEqual(self.result["not_there"], [None, ""])

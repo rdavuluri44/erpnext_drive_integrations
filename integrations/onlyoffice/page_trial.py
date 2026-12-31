@@ -64,7 +64,7 @@ class Host(t.Host):
             body = json.dumps(dict(json.loads(body), UserCanWrite=False, ReadOnly=True)).encode()
         if b'"UserFriendlyName"' in body:        # "Tester~2" is another person (another id) with the same name
             said = json.loads(body)
-            body = json.dumps(dict(said, UserFriendlyName=said['UserFriendlyName'].split('~')[0])).encode()
+            body = json.dumps(dict(said, UserFriendlyName=said['UserFriendlyName'].split('~')[0], **({'IsAnonymousUser': True} if said['UserFriendlyName'].startswith('Guest') else {}))).encode()
         super().answer(code, body, kind, **heads)
 
 
@@ -232,6 +232,28 @@ def same_name_at_once(browser, name):
     b.picture(name)
     b.page.close()
     v.page.close()
+    return said
+
+
+def in_the_list(browser, name):
+    """Our page knows the list of people is there by the person's own entry. So everybody must find themselves in it, by the id our page has: signed in, a guest by a link, without the right to edit."""
+    look = '''()=>{const u=SSE.getController('Main').appOptions.user,l=SSE.getCollection('Common.Collections.Users').map(p=>String(p.get('idOriginal')));
+      return {id:String(u.id),name:u.fullname,anonymous:!!u.anonymous,guest:!!u.guest,list:l,own:l.includes(String(u.id))}}'''
+    said, open_ones = {}, []
+    v = t.Visit(browser, t.book())
+    open_ones.append(v)
+    said['signed in'] = v.js(look)
+    for kind, who in (('the same name', 'Tester~2'), ('a guest by a link', 'Guest'), ('without the right to edit', 'Second')):
+        if who == 'Second':
+            READ_ONLY.add(v.ident)
+        x = t.Visit(browser, None, v.ident, who=who)
+        open_ones.append(x)
+        said[kind] = x.js(look)
+    x.picture(name)
+    for kind, one in said.items():
+        print(f"      IN THE LIST {kind}: {'yes' if one['own'] else 'NO'}, id {one['id']}, list {one['list']}", flush=True)
+    for x in reversed(open_ones):
+        x.page.close()
     return said
 
 
@@ -555,6 +577,7 @@ CASES = {
     'two people with the same name filter at the same moment': (same_name_at_once, lambda s: not s['errors'] and not s["the second one's page"] and s['rows'] == [[4, 6, 10, 12], [2, 6, 10, 14]]
                                                                 and s['rows, next filter'] == [[6, 12, 18, 24], [4, 8, 12, 16]] and s['in'] == s['in, next filter'] and len(s['views']) == 2
                                                                 and len(s['in'][0]) == len(s['in'][1]) == 1 and s['in'][0] != s['in'][1]),
+    'everybody is in the list of people by the own id': (in_the_list, lambda s: len(s) == 4 and all(one['own'] for one in s.values()) and s['a guest by a link']['guest'] and not s['signed in']['guest']),
     'a person of the same name joins, the list of people comes late': (late_list, lambda s: not s['errors'] and not s["the first one's page"] and not s['windows'] and not s['bar']
                                                                        and s['looked while the list was not there'] and s['the second starts with'] == t.ALL and s['the second starts in'] == []
                                                                        and s['while it waits'] == [[4, 6, 10, 12], [], 1] and s['first'] == [6, 12, 18, 24] and s['second'] == [2, 6, 10, 14]

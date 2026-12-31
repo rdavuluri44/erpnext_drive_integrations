@@ -1065,6 +1065,7 @@ div {
                             if (!sure) {
                                 if (!unsureSince) unsureSince = Date.now();
                                 if (Date.now() - unsureSince < LIST_MS) { later(300); return; }
+                                if (!held || heldKey !== key) { later(5000); return; }       /* the person's own view opens when the list comes after all */
                             }
                             if ((tries[key] || 0) >= MAX_TRIES) return;
                             if (!held || heldKey !== key) return;       /* no filter or sort waits on this sheet: no view */

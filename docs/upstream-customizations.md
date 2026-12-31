@@ -4032,7 +4032,7 @@ on the pinned image 26 November 2026).
   taken. Now the second one gets the next free name, as a copy does ("View1 (2)"), without a message. Because every page holds the views in an order of its own, the names follow from the views' numbers,
   which are the same on every page and on the server: the lowest number keeps the name (views of the file first, in the file's order). When the first view goes or gets another name, the second gets back the
   name it was given; when somebody types the name exactly as it is shown, with its number, it stays. An opened file that already has two such views is put right by its next save.
-- **A view's name over 127 characters** is refused by Excel too (tried with Excel LTSC 2021 itself, 31 December 2026, plain letters: 127 opens, 128 does not). ONLYOFFICE's window takes no more, but the number behind a
+- **A view's name over 127 characters** is refused by Excel too (tried with Excel LTSC 2021 itself, 31 December 2026, 127 opens, 128 does not; counted in UTF-16 units: 63 emoji and a letter open, 64 emoji do not). ONLYOFFICE's window takes no more, but the number behind a
   copy, or "Private - " before a long full name, went over it. The name is now cut, then the number put behind it; a longer one in a file is cut when the file is opened, and saved so.
 - **Our page** (`editor-wopi.ejs`) knows the view it made by itself, not by its name. Two people with the same full name who filter before the editor's list of people is complete ask for one name; the second
   went into the first one's view, and the filter ran there. A number behind the name (`carries`, `stillAsMade`) is not a name a person gave. While the person's own entry is missing in that list, the list is not
