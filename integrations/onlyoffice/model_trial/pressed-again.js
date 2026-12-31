@@ -24,8 +24,12 @@ for (const [name, mine, theirs, isBack, alone] of [
 		const change = A.act(() => theirs(A));
 		if (isPressedBefore) {
 			const co = B.S.C.CollaborativeEditing, ask = co.askUndoLocks, before = see(B);
-			co.askUndoLocks = (locks, callback) => callback(false);
+			let asked = 0;
+			co.askUndoLocks = (locks, callback) => { asked++; callback(false); };
 			if (B.undo().length || see(B) !== before) bad.push('the first try changed something');
+			// given up for good before that, the second press would have nothing to take back, and look the same as refused
+			if (asked !== 1) bad.push('the first try asked for its locks ' + asked + ' times');
+			if (!B.S.C.CollaborativeEditing.CoHistory.OwnRanges.length) bad.push('the first try gave the step up');
 			co.askUndoLocks = ask;
 		}
 		B.get(change);

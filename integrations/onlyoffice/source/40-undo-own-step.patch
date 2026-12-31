@@ -1011,10 +1011,10 @@ index 14c0f5e..f67f5ae 100644
  		UndoRedoClassBase.call(this);
 diff --git a/cell/model/UndoTrace.js b/cell/model/UndoTrace.js
 new file mode 100644
-index 0000000..8c6491f
+index 0000000..cb3fc72
 --- /dev/null
 +++ b/cell/model/UndoTrace.js
-@@ -0,0 +1,3314 @@
+@@ -0,0 +1,3317 @@
 +/*
 + * Copyright (C) 2026 Unformat. Added on 2026-12-31 to a modified version of ONLYOFFICE sdkjs
 + * (Copyright (C) Ascensio System SIA, 2009-2026). It is not part of ONLYOFFICE's release.
@@ -4044,7 +4044,9 @@ index 0000000..8c6491f
 +		};
 +		let addLines = function (id, from, to, isRow, isAdd) {
 +			let sheet = getSheet(id), before = getBefore(sheet, from, isRow, 1), count = to - from + 1;
-+			sheet.lines.push({from: from, count: count, before: before, isRow: isRow, isAdd: isAdd});
++			// lines that this undo takes out can have lain apart: those between them, taken out before, are part of the area
++			let end = isAdd ? before + count - 1 : getBefore(sheet, to, isRow, -1);
++			sheet.lines.push({from: from, count: count, before: before, end: end, isRow: isRow, isAdd: isAdd});
 +		};
 +		reverse.forEach(function (change) {
 +			if (!isKnown && !note.reason)
@@ -4224,7 +4226,7 @@ index 0000000..8c6491f
 +			if (sheet.isProps)
 +				addRange(id, subTypes.ChangeProperties, 0, 0, maxRow, maxCol);
 +			joinLines(sheet.lines).forEach(function (line) {
-+				let to = line.before + line.count - 1;
++				let to = line.end;
 +				// others don't see a lock of the kind "put in" when they move cells; cells shifted above these rows would cross them
 +				if (line.isAdd)
 +					addRange(id, null, line.isRow ? line.before : 0, line.isRow ? 0 : line.before, line.isRow ? to : maxRow, line.isRow ? maxCol : to);
@@ -4253,15 +4255,16 @@ index 0000000..8c6491f
 +		[true, false].forEach(function (isRow) {
 +			[true, false].forEach(function (isAdd) {
 +				let same = lines.filter(function (line) {
-+					return line.isRow === isRow && line.isAdd === isAdd;
++					// end lies before the first one: all of them are lines that this undo has put in itself
++					return line.isRow === isRow && line.isAdd === isAdd && line.end >= line.before;
 +				});
 +				if (same.length > MAX_LINES) {
-+					let first = INF, end = 0;
++					let first = INF, end = -1;
 +					same.forEach(function (line) {
 +						first = Math.min(first, line.before);
-+						end = Math.max(end, line.before + line.count);
++						end = Math.max(end, line.end);
 +					});
-+					same = [{before: first, count: end - first, isRow: isRow, isAdd: isAdd}];
++					same = [{before: first, end: end, isRow: isRow, isAdd: isAdd}];
 +				}
 +				res = res.concat(same);
 +			});

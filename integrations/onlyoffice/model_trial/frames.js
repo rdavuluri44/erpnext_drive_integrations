@@ -72,5 +72,42 @@ for (const isRow of [true, false]) {
 	trial(26, isRow, true, 7, 'in the way');
 	trial(26, isRow, true, 1, 'goes on');
 }
+// what the undo takes out, line for line, against what it asks for. steps: [put in?, first line, how many], one after the other in one step of mine
+const taken = (name, steps, isRow, gone) => {
+	const p = T.make(), {X, sheets: [s], C} = p.S, co = C.CollaborativeEditing, cell = i => isRow ? s.getCell3(i, 0) : s.getCell3(0, i), last = 120;
+	for (let i = 0; i < last; i++) cell(i).setValue('v' + (i + 1));
+	p.S.start();
+	co.m_nUseType = -1;
+	co.askUndoLocks = (all, done) => done(true);
+	p.act(() => steps.forEach(([add, at, n]) => T.line(p, {row: isRow, add, at: at - 1, n})));
+	// a mark in each line as it stands now, not recorded: the ones the undo takes out are gone afterwards
+	const history = C.History;
+	history.TurnOff();
+	for (let i = 0; i < last; i++) (isRow ? s.getCell3(i, 5) : s.getCell3(5, i)).setValue('m' + (i + 1));
+	history.TurnOn();
+	const get = X.getUndoLocks;
+	let locks = [];
+	X.getUndoLocks = (reverse, note) => locks = get(reverse, note);
+	const u = p.undo();
+	X.getUndoLocks = get;
+	const left = new Set();
+	for (let i = 0; i < last + 60; i++) left.add((isRow ? s.getCell3(i, 5) : s.getCell3(5, i)).getValue());
+	const out = [], open = [];
+	for (let i = 0; i < last; i++) if (!left.has('m' + (i + 1))) {
+		out.push(i + 1);
+		if (!locks.some(l => l.type === X.c_oAscLockTypeElem.Range && (isRow ? l.info.r1 <= i && i <= l.info.r2 : l.info.c1 <= i && i <= l.info.c2))) open.push(i + 1);
+	}
+	say(name + (isRow ? ', rows' : ', columns') + ', the undo takes out', u.length ? out.length + ' lines, without a lock: ' + (open.join(' ') || 'none') : 'refused', gone + ' lines, without a lock: none');
+};
+const many = [];
+for (let i = 0; i < 26; i++) many.unshift([true, 3 * i + 3, i === 25 ? 4 : 1]);
+for (const isRow of [true, false]) {
+	taken('one block of five put in', [[true, 3, 5]], isRow, 5);
+	taken('one more put in inside them', [[true, 3, 5], [true, 5, 1]], isRow, 6);
+	taken('two more put in inside them, and one', [[true, 3, 5], [true, 5, 2], [true, 6, 1]], isRow, 8);
+	taken('one of them deleted again', [[true, 3, 5], [false, 5, 1]], isRow, 4);
+	taken('26 blocks, the last of four lines', many, isRow, 29);
+	taken('26 blocks, the last of four lines with two more inside', [...many, [true, 105, 2]], isRow, 31);
+}
 console.log(wrong ? wrong + ' WRONG' : 'all right');
 process.exit(wrong ? 1 : 0);

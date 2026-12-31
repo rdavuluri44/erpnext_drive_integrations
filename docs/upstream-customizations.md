@@ -3986,6 +3986,8 @@ on the pinned image 26 November 2026).
 - **More than 25 blocks of whole rows or columns in one step ask for one frame** from the first block to the last, as more than 50 blocks of cells do. The editor asks for each block by itself, and the page of each colleague draws
   everything again for every single lock, about 25 ms each: 2,499 blocks that come back were 4,998 locks, and the colleague's page stood still for two minutes. **The price:** while a colleague works in a row between the first and the
   last block, the undo is refused with the notice; with 25 blocks or fewer only a block's own rows count. (`model_trial/frames.js`: the number of locks, and that they cover each place the undo writes.)
+- **Rows or columns put in by one step, and more put in inside them by the same step** (a macro does that): the undo's lock ends at the last of them. It ended as many lines too early as were put in inside, so a word that a colleague typed into
+  one of those at that moment would have been lost; a fault of ours in builds that were never released. (`model_trial/frames.js` compares the lines the undo takes out with the locks.)
 - **An undo starts when the page may save,** so two undos never ask at the same moment: the second waits, and both are taken back.
 - **Cells put in, where a formula, a name, a print area, a protected range or a sparkline is covered only in part by the cells that would go again:** the undo is refused. Taking such cells out cuts the area
   (`SUM(C9:C17)` became `SUM(C9:C12)`), in the untouched editor too. Whole rows and columns are not concerned. The same for cells cut to another sheet, when the way back covers the whole width of
