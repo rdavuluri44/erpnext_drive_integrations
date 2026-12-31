@@ -18,7 +18,26 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    outputs:
+      matrix: ${{ steps.parts.outputs.matrix }}
+      whole: ${{ steps.parts.outputs.whole }}
     steps:
+      # The whole round, or, for a push whose commit message says so, some parts: [only rules shift]
+      - id: parts
+        env:
+          SAID: ${{ github.event.head_commit.message }}
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" <<'END'
+          import json, os, re
+          pairs = [(way, part) for part in 'clean view made heading rename rules shift speed'.split() for way in ('ours', 'image')]
+          pairs += [('ours', part) for part in 'page stress random1 random2 seed71 seed72'.split()] + [('image', 'fault')]     # the seeds: two random lists that once found OFFICE-19
+          only = re.search(r'\[only ([a-z0-9 ]+)\]', os.environ['SAID'])
+          if only:
+              pairs = [p for p in pairs if p[1] in only[1].split()]
+              assert pairs, 'no such part'
+          print('matrix=' + json.dumps({'include': [{'way': w, 'part': p} for w, p in pairs]}))
+          print('whole=' + ('' if only else 'yes'))
+          END
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -80,19 +99,8 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: false
-      matrix:
-        # every case is judged by what is right; the untouched image must go wrong where the register names a fault (job "table")
-        way: [ours, image]
-        part: [clean, view, made, heading, rename, rules, speed]
-        include:
-          - {way: ours, part: page}
-          - {way: ours, part: stress}
-          - {way: ours, part: random1}
-          - {way: ours, part: random2}
-          # two random lists that once found a filter changing the other person's rows (OFFICE-19)
-          - {way: ours, part: seed71}
-          - {way: ours, part: seed72}
-          - {way: image, part: fault}
+      # Every case is judged by what is right; the untouched image must go wrong where the register names a fault (job "table").
+      matrix: ${{ fromJSON(needs.build.outputs.matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -117,6 +125,7 @@ jobs:
           case "$PART" in
             stress) $FAULTS start "$WAY"; $PY $IN/stress_trial.py fixed ;;
             random*) $FAULTS start "$WAY"; $PY $IN/stress_trial.py random "$((GITHUB_RUN_NUMBER * 10 + ${PART#random}))" 40 ;;
+            shift) $FAULTS start "$WAY"; $PY $IN/stress_trial.py shift || [ "$WAY" = image ] ;;
             seed*) $FAULTS start "$WAY"; $PY $IN/stress_trial.py random "${PART#seed}" 40 ;;
             page) $FAULTS start "$WAY"; $PY $IN/page_trial.py ordinary ;;
             speed) $FAULTS start "$WAY"; $PY $IN/source_trial.py speed ;;
@@ -136,8 +145,8 @@ jobs:
           retention-days: 5
 
   table:
-    needs: trial
-    if: ${{ !cancelled() }}
+    needs: [build, trial]
+    if: ${{ !cancelled() && needs.build.outputs.whole }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

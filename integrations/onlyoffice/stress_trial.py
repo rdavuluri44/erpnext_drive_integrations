@@ -5,6 +5,7 @@ GitHub runs it (`.github/workflows/editor-stress-trial.yml`); nothing of ours is
 are those of filter_trial.py.
 
     stress_trial.py fixed                 the scripts below, one for each kind of fault met before
+    stress_trial.py shift                 rows deleted under a filter: does a colleague's text stay in its row?
     stress_trial.py random SEED MINUTES   rounds of random steps; every failure is played again until its list of steps is short
     stress_trial.py play '{"views": [...], "steps": [...]}'    a list that a failure printed, once more; or several in [ ]
 
@@ -971,6 +972,28 @@ def fixed(browser):
     return 1 if failed else 0
 
 
+HIDES = ['A', 'filter', 'List', 'Note c', [0]]                              # shows rows 5, 8, 11, ...; 9 and 10 are hidden
+WORD = ['B', 'type', 'List', 'K43', 'qB0001z']
+SHIFT = {
+    'rows deleted without a filter, then the colleague types': [['A', 'delrow', 'List', 'A9:B10'], WORD],
+    'all chosen rows hidden, then the colleague types': [HIDES, ['A', 'delrow', 'List', 'A9:B10'], WORD],
+    'some chosen rows hidden, then the colleague types': [HIDES, ['A', 'delrow', 'List', 'A8:B11'], WORD],
+    'some chosen rows hidden, the colleague types meanwhile': [HIDES, ['both', ['A', 'delrow', 'List', 'A8:B11'], WORD]],
+}
+
+
+def shift(browser):
+    failed = []
+    for name, steps in SHIFT.items():
+        failure, made, room = play(browser, {'views': ['none', 'none', 'none'], 'steps': steps})
+        print(('WRONG ' if failure else 'ok    ') + name + (f'\n      step {made} of {len(steps)}: {failure.kind}\n      {failure.more[:900]}' if failure else '')
+              + f'\n      done {dict(room.done) if room else None}, the editor said {dict(room.refused) if room else None}', flush=True)
+        if failure:
+            failed.append(name)
+    print('RESULT shift', 'wrong: ' + '; '.join(failed) if failed else 'all right')
+    return 1 if failed else 0
+
+
 def main(which, *more):
     from playwright.sync_api import sync_playwright
     OUT.mkdir(exist_ok=True)
@@ -979,6 +1002,8 @@ def main(which, *more):
         browser = p.chromium.launch()
         if which == 'fixed':
             return fixed(browser)
+        if which == 'shift':
+            return shift(browser)
         if which == 'random':
             return at_random(browser, more[0], float(more[1]))
         given, failed = json.loads(more[0]), 0
