@@ -703,6 +703,34 @@ def dropin(path, body):
 KIOSK_SLOW_DROPIN = '/run/systemd/system/thinclient-kiosk.service.d/tc-test-slowstop.conf'
 
 
+def kids():
+    """TEST ONLY: every process of the kiosk user: its pid, start (clock ticks since boot), cgroup and command line,
+    and the kiosk unit's own cgroup and main process (the kiosk restart check, 31 December 2026)."""
+    uid = pwd.getpwnam('kiosk').pw_uid
+    procs = []
+    for name in os.listdir('/proc'):
+        if not name.isdigit():
+            continue
+        try:
+            if os.stat(f'/proc/{name}').st_uid != uid:
+                continue
+            with open(f'/proc/{name}/stat', 'rb') as f:
+                fields = f.read().rsplit(b')', 1)[1].split()
+            with open(f'/proc/{name}/cgroup') as f:
+                cgroup = f.read().strip().split('::', 1)[-1]
+            with open(f'/proc/{name}/cmdline', 'rb') as f:
+                args = f.read().replace(b'\0', b' ').decode(errors='replace').strip()
+        except (OSError, IndexError):
+            continue
+        if fields[0] == b'Z':
+            continue
+        procs.append({'pid': int(name), 'start': int(fields[19]), 'cgroup': cgroup, 'args': args[:160]})
+    unit = run(['systemctl', 'show', '-p', 'ControlGroup', '-p', 'MainPID', '-p', 'ActiveState',
+                'thinclient-kiosk']).stdout.split()
+    return out({'procs': procs, 'kiosk': dict(x.split('=', 1) for x in unit if '=' in x),
+                'now': int(float(open('/proc/uptime').read().split()[0]) * os.sysconf('SC_CLK_TCK'))})
+
+
 def slowstop(seconds):
     """TEST ONLY: a kiosk whose sway is slow to exit: on stop, systemd's signal is one sway and the browser ignore
     (SIGCONT), so sway and its browser run on until the stop's time limit, `seconds`, and are then killed. Back to
@@ -832,6 +860,8 @@ def main(argv):
         return presence(argv[2])
     if cmd == 'evrec':
         return evrec()
+    if cmd == 'kids':
+        return kids()
     if cmd == 'slowstop':
         return slowstop(argv[2])
     if cmd == 'lockon':

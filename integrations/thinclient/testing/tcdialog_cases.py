@@ -1266,6 +1266,110 @@ class Run:
                 except Exception as e:      # noqa: BLE001 - the PC may be gone; the case's own result stands
                     self.note(f'cleanup {command[0]}: {e}')
 
+    def lock_page_band(self, label, name):
+        """A shot of output `name` and the lock page's text line only, as rows of pixels (not the button: a click
+        elsewhere takes its focus ring away, which is no change of the page; first turn, 31 December 2026)."""
+        path = self.p.shot(label, head_of(name))
+        self.note(f'{label}: {path}')
+        rows = png_rows(path)
+        return rows[len(rows) * 54 // 100:len(rows) * 60 // 100]
+
+    def lock_status(self):
+        got = self.sh('thinclient-lock call status 2>&1 | tail -1').strip()
+        self.note('the lock says: ' + got[-120:])
+        return got
+
+    def case_lock_unlock_keys(self):
+        """lock-2-unlockkey: how the lock page's Unlock is reached (the joined tree's runs never unlocked, 31 December
+        2026). Locked on two screens (the idle lock); with no sign-in service the button only shows the failed text, so
+        a reached button changes the page. 1: a click on an empty part of the lock page, then Enter: nothing (the click
+        takes the focus off the button; the page drops every key that is not for the button). 2: a click on the button
+        at its place on the lock window's screen (the tablet spans both screens): the page changes. 3: locked again,
+        Enter at once (the page puts the focus on its button): the page changes."""
+        sc = self.screens()
+        outs = sorted([o for o in sc['outputs'] if o['active']], key=lambda o: (o['rect']['x'], o['rect']['y']))
+        self.need(len(outs) >= 2, 'not two screens')
+        width = max(o['rect']['x'] + o['rect']['width'] for o in outs)
+        height = max(o['rect']['y'] + o['rect']['height'] for o in outs)
+
+        def at(o, xf, yf):
+            r = o['rect']
+            return (r['x'] + r['width'] * xf + 0.5) / width, (r['y'] + r['height'] * yf + 0.5) / height
+
+        def lock_screen():
+            self.desk_home()
+            now = self.screens()
+            desk_on = [o for o in outs if o['name'] in [x['name'] for x in now['outputs'] if x['shows'] == 'desk']]
+            self.need(desk_on, 'the Desk not shown')
+            other = [o for o in outs if o['name'] != desk_on[0]['name']][0]
+            got = self.lock_idle_after_click(outs, other)
+            self.note('locked: ' + self.where(got))
+            win = [x for x in got['outputs'] if x['active'] and x['shows'] == 'thinclient-lock']
+            self.need(win, 'no screen shows the lock window')
+            return [o for o in outs if o['name'] == win[0]['name']][0]
+
+        self.note('the sign-in service: ' + self.sh('cat /etc/thinclient/desk-url 2>&1 | head -1').strip()[:80])
+        lock_on = lock_screen()
+        self.note(f"the lock window on {lock_on['name']} {lock_on['rect']}")
+        time.sleep(3)
+        base = self.lock_page_band('unlockkey-0', lock_on['name'])
+        self.clickf(*at(lock_on, 0.995, 0.012))         # where End was: an empty part of the lock page
+        self.keys(['tap:ret'])
+        time.sleep(2)
+        one = self.lock_page_band('unlockkey-1', lock_on['name'])
+        self.lock_status()
+        self.check(one == base, 'Enter after a click on an empty part changed the lock page')
+        self.clickf(*at(lock_on, 0.5, 0.664))           # the button, on the lock window's own screen
+        time.sleep(2)
+        two = self.lock_page_band('unlockkey-2', lock_on['name'])
+        self.lock_status()
+        self.check(two != base, 'a click on the button at its place did not reach it')
+        self.note(json.dumps(self.pc('unlockstub', 'desk')))
+        time.sleep(3)
+        lock_on = lock_screen()
+        time.sleep(3)
+        base = self.lock_page_band('unlockkey-3a', lock_on['name'])
+        self.keys(['tap:ret'])
+        time.sleep(2)
+        three = self.lock_page_band('unlockkey-3', lock_on['name'])
+        self.lock_status()
+        self.check(three != base, 'Enter right after the lock did not reach the button')
+        self.note(json.dumps(self.pc('unlockstub', 'desk')))
+        self.pc('presence', '{}')
+
+    def case_kiosk_restart(self):
+        """kiosk-restart: a plain `systemctl restart thinclient-kiosk` ends every process of the old kiosk (sway's exec
+        loops: End's, the browser's, swayidle and the rest); after it, none started before the restart is left outside
+        the kiosk user's own manager (user@), and End's loop runs once (the joined tree's runs saw three, 31 December
+        2026)."""
+        def listing(label):
+            got = self.pc('kids')
+            procs = got.get('procs') or []
+            loops = [x for x in procs if x['args'].startswith('sh -c') and 'tcpersonal-end' in x['args']]
+            self.note(f"{label}: {len(procs)} kiosk-user processes; kiosk {got.get('kiosk')}; End loops "
+                      f"{[(x['pid'], x['cgroup']) for x in loops]}")
+            return got, procs, loops
+        _b, before, loops_before = listing('before')
+        cg = {}
+        for x in before:
+            cg[x['cgroup']] = cg.get(x['cgroup'], 0) + 1
+        self.note('cgroups before: ' + json.dumps(cg))
+        mark = self.pc('kids').get('now') or 0       # before the restart (after it, the new kiosk counts as old)
+        self.sh('systemctl restart thinclient-kiosk')
+        for _ in range(30):
+            time.sleep(1)
+            if self.sh('systemctl is-active thinclient-kiosk || true').strip().endswith('active'):
+                break
+        time.sleep(15)
+        got, after, loops_after = listing('after')
+        # the kiosk's own processes are in its logind session (PAMName with pam_systemd: session-*.scope), not in its
+        # unit; other services of the kiosk user and its manager (user@) are not the kiosk's
+        old = [x for x in after if x['start'] < mark and '/session-' in x['cgroup']]
+        self.note('left from before the restart: ' + json.dumps([(x['pid'], x['cgroup'], x['args'][:60]) for x in old]))
+        self.check(not old, f'{len(old)} process(es) of the old kiosk outlived the restart')
+        if loops_before or loops_after:
+            self.check(len(loops_after) <= 1, f'{len(loops_after)} End loops after the restart')
+
     def bar_mode(self):
         got = self.sh("SWAYSOCK=/run/thinclient-sway/ipc.sock swaymsg -t get_bar_config personal -r | "
                       "python3 -c 'import json,sys; print(json.load(sys.stdin).get(\"mode\"))'").strip()
@@ -1545,6 +1649,45 @@ class Run:
         self.pc('end')
 
 
+def png_rows(path):
+    """The rows of an 8-bit RGB or RGBA PNG (QEMU's screendump through tcpc), unfiltered, as bytes each; no other
+    library on FX."""
+    import struct
+    import zlib
+    data = open(path, 'rb').read()
+    pos, idat, width, kind = 8, b'', 0, 2
+    while pos < len(data):
+        n, tag = struct.unpack('>I4s', data[pos:pos + 8])
+        body = data[pos + 8:pos + 8 + n]
+        if tag == b'IHDR':
+            width, _h, _depth, kind = struct.unpack('>IIBB', body[:10])
+        elif tag == b'IDAT':
+            idat += body
+        pos += 12 + n
+    bpp = 4 if kind == 6 else 3
+    raw, stride, rows, prev = zlib.decompress(idat), width * (4 if kind == 6 else 3), [], None
+    prev = bytearray(stride)
+    i = 0
+    while i < len(raw):
+        f, line = raw[i], bytearray(raw[i + 1:i + 1 + stride])
+        i += 1 + stride
+        for x in range(stride):
+            a = line[x - bpp] if x >= bpp else 0
+            b, c = prev[x], prev[x - bpp] if x >= bpp else 0
+            if f == 1:
+                line[x] = (line[x] + a) & 255
+            elif f == 2:
+                line[x] = (line[x] + b) & 255
+            elif f == 3:
+                line[x] = (line[x] + (a + b) // 2) & 255
+            elif f == 4:
+                pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+                line[x] = (line[x] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        rows.append(bytes(line))
+        prev = line
+    return rows
+
+
 def head_of(output):
     """QEMU's head of a sway output: Virtual-1 is head 0, Virtual-2 head 1 (not their order on the screen: in the
     first two-screen turn sway put Virtual-2 on the left)."""
@@ -1568,7 +1711,8 @@ CASES = {'top-row': lambda r: r.case_top_row(), 'scales-1.25': lambda r: r.case_
          'lock-2-endstall': lambda r: r.case_lock_end_stall(),
          'lock-2-restart': lambda r: r.case_lock_end_stall(restart=True),
          'lock-2-slowstop': lambda r: r.case_lock_slowstop(),
-         'lock-2-cutstop': lambda r: r.case_lock_slowstop(cut=True)}
+         'lock-2-cutstop': lambda r: r.case_lock_slowstop(cut=True),
+         'lock-2-unlockkey': lambda r: r.case_lock_unlock_keys(), 'kiosk-restart': lambda r: r.case_kiosk_restart()}
 DOCS = {'top-row': Run.case_top_row, 'scales-1.25': Run.case_scales, 'scales-1.5': Run.case_scales,
         'small': Run.case_small, 'zoomed': Run.case_zoomed, 'both': Run.case_both, '1': Run.case_open_file,
         '2-save': Run.case_save, '2-print': Run.case_print, '3': Run.case_clicks_behind, '5': Run.case_reopen,
@@ -1577,12 +1721,13 @@ DOCS = {'top-row': Run.case_top_row, 'scales-1.25': Run.case_scales, 'scales-1.5
         'lock-2-plug': Run.case_lock_plug, 'lock-2-flash': Run.case_lock_flash,
         'lock-2-bar': Run.case_lock_bar, 'lock-2-stall': Run.case_lock_stall,
         'lock-2-endstall': Run.case_lock_end_stall, 'lock-2-restart': Run.case_lock_end_stall,
-        'lock-2-slowstop': Run.case_lock_slowstop, 'lock-2-cutstop': Run.case_lock_slowstop}
+        'lock-2-slowstop': Run.case_lock_slowstop, 'lock-2-cutstop': Run.case_lock_slowstop,
+        'lock-2-unlockkey': Run.case_lock_unlock_keys, 'kiosk-restart': Run.case_kiosk_restart}
 NAMES = {'8': '8 (stand-in unlock; real unlock untried)',
          'zoomed': 'zoomed (the Desk at 125 % zoom, its report without a show)'}
 ORDER = ['top-row', 'scales-1.25', 'scales-1.5', 'small', 'zoomed', 'both', '1', '2-save', '2-print', '3', '5', '7',
          '8', '9', '10', '12', 'lock-2', 'lock-2-personal', 'lock-2-plug', 'lock-2-flash', 'lock-2-bar', 'lock-2-stall', 'lock-2-endstall', 'lock-2-restart',
-         'lock-2-slowstop', 'lock-2-cutstop', 'lock-2-end']     # lock-2*: a PC up with heads=2
+         'lock-2-slowstop', 'lock-2-cutstop', 'lock-2-unlockkey', 'kiosk-restart', 'lock-2-end']     # lock-2*: a PC up with heads=2
 NOT_HERE = {'4': 'Save as over an existing file: not written yet', '6': '"Leave site?" and permissions: not written yet',
             '11': 'a support view needs the support service: not written yet', '13': 'several desks: not written yet'}
 
