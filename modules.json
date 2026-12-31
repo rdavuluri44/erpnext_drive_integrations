@@ -1724,6 +1724,7 @@
         "tests/test_editor_safety.py",
         "tools/onlyoffice_filter_check.py",
         "tests/test_onlyoffice_sdk_correction.py",
+        "tests/test_onlyoffice_source_patches.py",
         "tests/test_onlyoffice_filter_check.py",
         "tests/test_onlyoffice_built_script.py",
         "tests/test_onlyoffice_faults.py",
@@ -1742,6 +1743,7 @@
         "tests/test_onlyoffice_built_script.py",
         "tests/test_onlyoffice_faults.py",
         "tests/test_onlyoffice_sdk_correction.py",
+        "tests/test_onlyoffice_source_patches.py",
         "tests/test_onlyoffice_visiblecells.py"
       ],
       "depends_on": [

@@ -27,8 +27,9 @@ Account: `rdavuluri44`.
 | 2026-12-16 | [ONLYOFFICE/DocumentServer#4013](https://github.com/ONLYOFFICE/DocumentServer/issues/4013) | Spreadsheet AutoFilter window with the keyboard: Tab reaches the menu, arrows and Enter work there, C clears the column's filter (our plugin does this until upstream has it) | P272 | waiting | 2026-12-31: maintainer, 16 December: feature request 86193 created |
 | 2026-12-16 | [ONLYOFFICE/web-apps#3241](https://github.com/ONLYOFFICE/web-apps/pull/3241) | Draft pull request to web-apps AutoFilterDialog.js implementing the keyboard request (not built from source; the same logic tested as our plugin); the CLA is for the account owner to sign | P272 | waiting | 2026-12-16: opened as a draft from the fork; CLA assistant check pending |
 | 2026-12-29 | [ONLYOFFICE/DocumentServer#4051](https://github.com/ONLYOFFICE/DocumentServer/issues/4051) | Filtering in a sheet view crashes the editor when the stored view has no entry for the table (for example after renaming the table); two neighbouring crashes; our correction of sdk-all.js named | P61 | waiting | 2026-12-31: no reply yet; we added a comment (issuecomment-8235728278): after a rename the filter window is stuck and the saved view loses its filter; all rename effects are gone in their test build 10.1.0.7, still in 10.0.5.68 |
-| 2026-12-31 | [ONLYOFFICE/DocumentServer#4054](https://github.com/ONLYOFFICE/DocumentServer/issues/4054) | A row inserted in a filtered sheet view stays hidden for the other user in the same view when the row above it is hidden (no correction of ours) | P61 | waiting | 2026-12-31: posted; no existing report found (searched insert row filter, insert row sheet view, sheet view co-editing, row hidden co-editing) |
+| 2026-12-31 | [ONLYOFFICE/DocumentServer#4054](https://github.com/ONLYOFFICE/DocumentServer/issues/4054) | A row inserted in a filtered sheet view stays hidden for the other user in the same view when the row above it is hidden (our correction OFFICE-22) | P61 | waiting | 2026-12-31: posted; no existing report found (searched insert row filter, insert row sheet view, sheet view co-editing, row hidden co-editing) |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4053](https://github.com/ONLYOFFICE/DocumentServer/issues/4053) | Sorting a table whose file spells out headerRowCount="1" moves the header row into the data; a record is lost on reopening (our correction OFFICE-20); gone in their test build 10.1.0.7, still in 10.0.5.68 | P61 | waiting | 2026-12-31: posted; no existing report found (searched headerRowCount, table sort header, openpyxl table, sort heading) |
+| 2026-12-31 | [ONLYOFFICE/DocumentServer#4055](https://github.com/ONLYOFFICE/DocumentServer/issues/4055) | Deleting or inserting a table row in a filtered table leaves the wrong rows visible; Reapply hides more (our correction OFFICE-22) | P61 | waiting | 2026-12-31: posted; no existing report found (searched delete table row filter, reapply filter hidden rows, filtered table delete row) |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4044](https://github.com/ONLYOFFICE/DocumentServer/issues/4044#issuecomment-8235728868) | Undo after sorting a formatted table does nothing while a second user has the file open: added to another reporter's issue on undo in fast co-editing (no correction of ours) | P61 | waiting | 2026-12-31: commented; the issue had no reply from the maintainers yet |
 
 ## Log
@@ -156,7 +157,9 @@ Next: when a release holds the fix, drop the parts of OFFICE-15 and OFFICE-21 in
 - 2026-12-29: posted; no existing report found (searched nsvFilter, renamed table, createFilter, namedSheetView); #3954 is similar
 - 2026-12-31: no reply yet; we added a comment (issuecomment-8235728278): after a rename the filter window is stuck and the saved view loses its filter; all rename effects are gone in their test build 10.1.0.7, still in 10.0.5.68
 
-### ONLYOFFICE/DocumentServer#4054: A row inserted in a filtered sheet view stays hidden for the other user in the same view when the row above it is hidden (no correction of ours)
+### ONLYOFFICE/DocumentServer#4054: A row inserted in a filtered sheet view stays hidden for the other user in the same view when the row above it is hidden (our correction OFFICE-22)
+
+Register: OFFICE-22.
 
 - 2026-12-31: posted; no existing report found (searched insert row filter, insert row sheet view, sheet view co-editing, row hidden co-editing)
 
@@ -166,6 +169,12 @@ Register: OFFICE-20.
 Next: when a release holds the fix, drop source/30-headings-stay.patch (OFFICE-20)
 
 - 2026-12-31: posted; no existing report found (searched headerRowCount, table sort header, openpyxl table, sort heading)
+
+### ONLYOFFICE/DocumentServer#4055: Deleting or inserting a table row in a filtered table leaves the wrong rows visible; Reapply hides more (our correction OFFICE-22)
+
+Register: OFFICE-22.
+
+- 2026-12-31: posted; no existing report found (searched delete table row filter, reapply filter hidden rows, filtered table delete row)
 
 ### ONLYOFFICE/DocumentServer#4044: Undo after sorting a formatted table does nothing while a second user has the file open: added to another reporter's issue on undo in fast co-editing (no correction of ours)
 

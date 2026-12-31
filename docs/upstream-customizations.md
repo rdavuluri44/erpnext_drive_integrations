@@ -3833,18 +3833,19 @@ on the pinned image 26 November 2026).
 - **ONLYOFFICE's own, on their untouched page and script:** the leftover rows in a view with a plain range (29 December 2026); in Default switching off and on leaves
   nothing behind. A range filter laid over a table (its headings and the cells beside them selected), saved and opened again: the same filter once more shows all rows, in
   Default too (30 December 2026).
-- **In the script built from source** (OFFICE-25) all three points are in `10-filter-follows.patch` (with OFFICE-22), not in 20, 30 or 50. A site must not get a built script without it: OFFICE-19
-  would come back there. Tried by `filter_trial.py made` and, one case or more for each point, `follow_trial.py left`.
-- **How, before:** `patch_sdkjs.py`, `LEFT_CHANGES`, all or none:
-  1. before a filter is put on a table or range, marks on rows with no filter over them are taken away (`ufMarks`). They don't count at that moment, so no screen
+- **How:** all three points are in ONLYOFFICE's source, `integrations/onlyoffice/source/10-filter-follows.patch` (before: `patch_sdkjs.py`, `LEFT_CHANGES`). A site must not get a built script without
+  this patch: the fault would come back there (`tools/prepare_runtime.py` refuses one):
+  1. before a filter is put on a table or range, marks on rows with no filter over them are taken away (`_clearViewMarksWithoutFilter`, in `addAutoFilter` and `applyAutoFilter`). They don't count at that moment, so no screen
      changes; rows hidden by hand or in a closed group under a filter carry the same mark and keep it;
   2. a recorded filter, or the clearing of one, that names a view which is gone is left out; by the code, the filter was applied to Default for everybody, and the
-     clearing stopped on a table with a stored sort;
+     clearing stopped on a table with a stored sort (`applyAutoFilter`, `Redo` in `autofilters.js`);
   3. a table's own filter button and window go before those of a range filter that lies over the table: the window read the range's (empty) filter while the
-     filter was written to the table's.
+     filter was written to the table's (`WorksheetView.js`: once for the keys, once for the mouse).
 - **Server and browsers must run the same script:** same bytes in the change record; point 2 changes what a record does.
 - **Limit:** buttons on taken back with Ctrl+Z and then buttons off taken back too: the view has its filter again, its rows show until it is given once more. By the code.
-- **Upgrade:** **re-apply**. **Tests:** as OFFICE-16. **Upstream:** not reported yet. **Workaround to retire:** yes, when ONLYOFFICE clears the marks.
+- **Seen on the untouched editor (31 December 2026):** point 1, point 2 for a filter that is given (it lands in Default, on the screen and in the file) and point 3 are wrong there. Clearing a filter in a view
+  that is gone was right there too; that half of point 2 is by the code only.
+- **Upgrade:** **re-apply**. **Tests:** `follow_trial.py`, part `left`, a case for each point; `filter_trial.py`, part `made`. **Upstream:** not reported yet. **Workaround to retire:** yes, when ONLYOFFICE clears the marks.
 
 ### OFFICE-20 A table whose file spells out its heading row (31 December 2026; re-apply)
 
@@ -3881,6 +3882,41 @@ on the pinned image 26 November 2026).
   **Upstream:** reported 31 December 2026, https://github.com/ONLYOFFICE/DocumentServer/issues/4051#issuecomment-8235728278. The fault no longer happens in ONLYOFFICE's test build 10.1.0.7; it still does in 10.0.5.68.
   **Workaround to retire:** yes, when a release holds the fix.
 
+### OFFICE-22 The hidden rows of a filter follow their records (31 December 2026; re-apply)
+
+- **What and why:** a filter shows records 1, 3, 5 and 7. Record 3 deleted with the table's Delete > Row: the screen showed 1, 4, 6 and 8, without a message. Adding a table row, cells
+  deleted or inserted with a shift, a macro, a colleague's sort and cutting a record to another row of the table did the same, also for a colleague who had done nothing. "Reapply" hid still more.
+  No cell was lost by this; the danger was editing or deleting a record that was not meant.
+- **Cause:** a hidden mark belongs to the row of the sheet (one mark for Default, one for the view a person is in), and the cells of a table move without their rows.
+- **How:** in ONLYOFFICE's source, `integrations/onlyoffice/source/10-filter-follows.patch`, against sdkjs `v10.0.0.169`:
+  1. one function, `Worksheet._moveFilterMarks`, moves both marks with the records. It is called at the four places where cells of a row move and the row stays (`_shiftCellsUp`,
+     `_shiftCellsBottom`, `_sortByArray`, `_moveRange`), so menus, macros, undo, redo, a colleague's change and the server's save all come through it. Only filters whose whole width moves are
+     concerned; a filter beside keeps its rows. A hidden record that goes away gets a normal "show row" change first, so that undo hides it again;
+  2. a new sheet row starts without either mark (`_insertRowsBefore`); a colleague in the same view did not see it;
+  3. "Reapply" shows the rows that match again, and not only hides the others. That includes a row hidden by hand inside the filter: the editor has one mark for both, and shows it too when the word is given again; before, "Reapply" left it hidden.
+     Rows that a filter beside hides and rows in a closed group stay hidden (a group whose last row a filter hides counts as closed, as its button shows). "Remove duplicates" shows and hides as before;
+  4. OFFICE-19 in the source, in place of `LEFT_CHANGES`;
+  5. rows that an undo puts back: `Worksheet.setRowsPutBack` remembers them, `Workbook.hideRowsPutBack` hides those that their filter hides, once all values are in (`CHistory.UndoRedoEnd`): for
+     each person by his own filter, and in Default. Used only by the repair of Undo (`40-undo-own-step.patch`); without it nothing calls the first and the second does nothing. It only hides, so a row
+     that did not match but showed (a new empty row, a value typed later) comes back hidden for a colleague.
+- **What stays as it is:** a value typed into a row that no longer matches leaves the row where it is until the filter is given again. A new row stays visible to everybody who is in that view until then;
+  who comes into the view later gets the rows its filter gives, so an empty new row or such a value is hidden for that person (ONLYOFFICE's own; no record says that a row is new).
+- **The change record:** same form, no new kind. One more "show row" record when a hidden record goes away in Default. **Server and browsers must run the same script:** each moves the marks itself; with
+  an older script on one side the rows shown differ (and in Default the file keeps the server's), the cells do not.
+- **Limits:** without the repair of Undo, undoing a deletion made in a view: a record that was hidden in Default only comes back visible there until that filter is given again. Two filtered tables side by side: a row both hide is
+  given to one or the other by its values. A column put in or taken out in
+  the same moment as an undo: by the code, the rows put back may show until "Reapply". Putting a filter on a table beside another filtered one still shows rows the other hides (ONLYOFFICE's own); "Reapply" on the other puts it right.
+- **Upgrade:** **re-apply** (the patch must fit the new tag; then the trial). **Tests:** `follow_trial.py` (`editor-source-trial.yml`): on the untouched editor the faults must show, on ours all must be right.
+  **Upstream:** https://github.com/ONLYOFFICE/DocumentServer/issues/4055 and https://github.com/ONLYOFFICE/DocumentServer/issues/4054. **To retire:** yes, when a release holds the fix.
+
+### OFFICE-23 Rows that a filter hides stay when table rows are deleted (31 December 2026; re-apply)
+
+- **What and why:** rows 3 to 5 chosen under a filter that hides record 4, then the table's Delete > Row: record 4 was deleted as well, unseen. Delete > Entire row leaves hidden rows alone.
+- **How:** `integrations/onlyoffice/source/15-hidden-rows-stay.patch`: `WorksheetView.af_deleteCellsInTable` asks the same question as the sheet's command (`bIsExcludeHiddenRows`) and deletes only the
+  rows that show, in one step. As there, a row hidden by hand or in a closed group also stays, but only while a filter is on. A macro that names cells gets exactly these cells, as before.
+- **The change record:** same form; one record for each block of rows.
+- **Upgrade:** **re-apply**. **Tests:** `follow_trial.py`, part `stay`. **Upstream:** a report is ready, not posted yet. **To retire:** yes, when a release holds the fix.
+
 ### OFFICE-25 Our build of the spreadsheet script (31 December 2026; build anew at every upgrade)
 
 - **What and why:** until 31 December 2026 our repairs changed statements in ONLYOFFICE's **built** script while the editor started, found by names that are other ones in every
@@ -3911,6 +3947,38 @@ on the pinned image 26 November 2026).
 - **Speed** (31 December 2026, GitHub, made-up file, one run each; image's own / ours): opening 2.4 / 2.25 s, 5,000 rows 2.5 / 1.8 s, 1,000 cells written 179 / 158 ms, memory 108 / 109 MB. No difference
   beyond chance.
 - **Workaround to retire:** patch by patch, as ONLYOFFICE takes them over; 11 and 16 stay ours.
+
+### OFFICE-26 A colleague's text stays beside its record when rows or columns are deleted (31 December 2026; re-apply)
+
+- **What and why:** two people in a file. One chooses a row that a filter hides on his screen, then Delete > Entire row: nothing is deleted, as it should be. The next word a colleague types stands one row
+  too high on the screen of the first, beside another record, and can go into the saved file that way (seen on ONLYOFFICE's own images, 31 December 2026: both screens on 10.0.0 and 10.1.0.7,
+  the saved file on 10.1.0.7). Met by the random rounds of the stress trial (seed 82).
+- **Cause (ONLYOFFICE's own):** each person keeps a note of the rows and columns he has put in or taken out and not sent yet, and moves what arrives from others by it. The note also goes to the others,
+  whose editors move their own next change by it before they send it. `WorksheetView._isLockedCells` made the note from what was chosen, when the lock was given, and not from what then moved.
+- **How:** `integrations/onlyoffice/source/17-only-removed-rows.patch`: the note is made where the change is recorded (`Worksheet._noteOwnShift`, called by `_removeRows`, `_insertRowsBefore`, `_removeCols`
+  and `_insertColsBefore`), once for each block that really moves. Every menu item and every macro comes through there. Undo and redo note for themselves, as before.
+- **Every place looked at (31 December 2026, by the code; the trial's part `blocks` tries those marked T):**
+
+  | Place | The editor as it is | With the repair |
+  |---|---|---|
+  | Rows deleted, some or all chosen rows hidden by a filter (T, part `rows`) | wrong: hidden rows are noted | right |
+  | Rows deleted, several blocks chosen with Ctrl (T) | wrong: one block is noted | right |
+  | Rows deleted, all rows of a table chosen (one stays; T) | wrong: one row too many is noted | right |
+  | Columns deleted, one block | right: a filter hides none, and those hidden by hand go too | right |
+  | Columns deleted, several blocks chosen with Ctrl (T) | wrong: one block is noted | right |
+  | Rows or columns put in, one block (T) or several chosen | right: only the last block chosen gets new ones, and that one is noted | right |
+  | Whole rows or columns put in or deleted by a macro (T) | wrong: nothing is noted | right |
+  | Cells put in or deleted with a shift; table rows and table columns (T: a table row) | right: nothing is noted, but every cell that would move is locked first, and a step on one in use is refused | the same |
+  | Cells put in or deleted with a shift by a macro | wrong: neither noted nor locked | the same, not repaired |
+  | Undo and redo | right: noted from the record itself | the same |
+
+- **Every block of rows is locked:** with several blocks chosen, `WorksheetView.changeWorksheet` locked only the topmost for the others (columns: all). A colleague could be typing in a row of another block
+  while it was deleted. Now all are locked, so the deletion is refused as with one block, and possible once the colleague is done.
+- **Known limit, not repaired:** a macro that shifts cells (not entire rows or columns) takes no lock and makes no note, so a colleague's text that crosses it on its way can stand in the wrong
+  cell. By the code only, not tried. It needs a lock for macros, which is another kind of change.
+- **The change record:** the same bytes. The numbers that go along with it, for the locks and next changes of the others, now name what really moved.
+- **Upgrade:** **re-apply**. **Tests:** `follow_trial.py`, part `blocks` (see the table) and part `rows` (a hidden row chosen; the colleague's words sent before and after the deletion, each reaching the other late; the undo, when the repair of
+  Undo is in the build). **Upstream:** a report is ready, not posted yet. **To retire:** yes, when a release holds the fix.
 
 ## Stalwart mail
 

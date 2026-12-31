@@ -543,11 +543,13 @@
       "url": "https://github.com/ONLYOFFICE/DocumentServer/issues/4054",
       "kind": "bug report",
       "posted": "2026-12-31",
-      "summary": "A row inserted in a filtered sheet view stays hidden for the other user in the same view when the row above it is hidden (no correction of ours)",
+      "summary": "A row inserted in a filtered sheet view stays hidden for the other user in the same view when the row above it is hidden (our correction OFFICE-22)",
       "p_items": [
         "P61"
       ],
-      "register": [],
+      "register": [
+        "OFFICE-22"
+      ],
       "status": "waiting",
       "watch": true,
       "last_seen": "2026-12-30T21:50:04Z",
@@ -556,6 +558,29 @@
         {
           "date": "2026-12-31",
           "result": "posted; no existing report found (searched insert row filter, insert row sheet view, sheet view co-editing, row hidden co-editing)"
+        }
+      ]
+    },
+    {
+      "id": "onlyoffice-table-row-under-filter",
+      "url": "https://github.com/ONLYOFFICE/DocumentServer/issues/4055",
+      "kind": "bug report",
+      "posted": "2026-12-31",
+      "summary": "Deleting or inserting a table row in a filtered table leaves the wrong rows visible; Reapply hides more (our correction OFFICE-22)",
+      "p_items": [
+        "P61"
+      ],
+      "register": [
+        "OFFICE-22"
+      ],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2026-12-31T03:08:51Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2026-12-31",
+          "result": "posted; no existing report found (searched delete table row filter, reapply filter hidden rows, filtered table delete row)"
         }
       ]
     },
