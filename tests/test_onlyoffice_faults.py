@@ -104,11 +104,12 @@ class VerdictTests(unittest.TestCase):
             self.assertEqual(faults.verdict([found], 'ours', 'OFFICE-24')[0], 'not known', last)
 
     def test_a_saved_file_that_excel_refuses_is_told_whatever_the_part(self):
-        founds = self.all_right()
-        founds[0]['said']['follow_trial.py stay']['end'] = 'wrong: ' + faults.EXCEL
-        code, text = self.in_table(founds)
-        self.assertEqual(code, 1)
-        self.assertIn('follow_trial.py stay: ' + faults.EXCEL, text)
+        for kind in (faults.EXCEL, faults.UNTIDY):
+            founds = self.all_right()
+            founds[0]['said']['follow_trial.py stay']['end'] = 'wrong: ' + kind
+            code, text = self.in_table(founds)
+            self.assertEqual(code, 1)
+            self.assertIn('follow_trial.py stay: ' + kind, text)
 
     def test_what_excel_refuses_in_a_saved_workbook(self):
         import filter_trial as t
@@ -118,18 +119,34 @@ class VerdictTests(unittest.TestCase):
             with io.BytesIO() as raw:
                 with zipfile.ZipFile(raw, 'w') as z:
                     z.writestr('xl/namedSheetViews/namedSheetView1.xml', t.view_xml(entries, *names))
-                return t.refused_by_excel(raw.getvalue())
-        self.assertEqual(said(t.entry(1, full % (0, 0) + full % (1, 1)) + t.entry(2, full % (0, 0)), 'a', 'b'), '')
-        self.assertIn('column 2 without a filter', said(t.entry(1, full % (0, 0) + t.nothing_inside())))
-        self.assertIn('column 3 without a filter', said(t.entry(1, '<columnFilter colId="3"><filter colId="3"/></columnFilter>')))
-        self.assertIn('column 0 twice', said(t.entry(1, full % (0, 0) + full % (0, 0))))
-        self.assertIn('two views named a', said('', 'a', 'a'))
-        self.assertIn('two views named a', said('', 'a', 'A'))
-        self.assertEqual(said('', 'n' * 127), '')
-        self.assertIn('a name of 128 characters', said('', 'n' * 128))
-        self.assertIn('a name of 128 characters', said('', 'n' * 126 + '\U0001F600'))
+                return t.faults_in(raw.getvalue())
+
+        def refused(*asked):
+            text, untidy = said(*asked)
+            self.assertEqual(untidy, '')
+            return text
+
+        def opened(*asked):
+            text, untidy = said(*asked)
+            self.assertEqual(text, '', 'Excel opens it')
+            return untidy
+        self.assertEqual(refused(t.entry(1, full % (0, 0) + full % (1, 1)) + t.entry(2, full % (0, 0)), 'a', 'b'), '')
+        self.assertIn('column 2 without a filter', refused(t.entry(1, full % (0, 0) + t.nothing_inside())))
+        self.assertIn('column 3 without a filter', refused(t.entry(1, '<columnFilter colId="3"><filter colId="3"/></columnFilter>')))
+        self.assertIn('column 0 twice', opened(t.entry(1, full % (0, 0) + full % (0, 0))))
+        self.assertIn('column 2 holds the filter of column 3', opened(t.entry(1, full % (2, 3))))
+        for column, end in ((7, 'xl/worksheets/sheet1.xml: column 7 twice in the filter'), (8, '')):
+            with io.BytesIO() as raw:
+                with zipfile.ZipFile(raw, 'w') as z:
+                    z.writestr('xl/worksheets/sheet1.xml', f'<worksheet><autoFilter ref="A2:N16"><filterColumn colId="7" hiddenButton="1"/><filterColumn colId="{column}" hiddenButton="1"/></autoFilter></worksheet>')
+                self.assertEqual(t.faults_in(raw.getvalue()), ('', end))
+        self.assertIn('two views named a', refused('', 'a', 'a'))
+        self.assertIn('two views named a', refused('', 'a', 'A'))
+        self.assertEqual(refused('', 'n' * 127), '')
+        self.assertIn('a name of 128 characters', refused('', 'n' * 128))
+        self.assertIn('a name of 128 characters', refused('', 'n' * 126 + '\U0001F600'))
         self.assertEqual(t.EXCEL, 'Excel refuses a saved file')
-        self.assertEqual(t.EXCEL, faults.EXCEL)
+        self.assertEqual((t.EXCEL, t.UNTIDY), (faults.EXCEL, faults.UNTIDY))
 
     def test_what_ran_only_with_ours_is_said_under_the_table(self):
         ours = self.all_right()

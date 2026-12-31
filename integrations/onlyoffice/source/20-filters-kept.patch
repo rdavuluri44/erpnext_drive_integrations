@@ -1,5 +1,5 @@
 diff --git a/cell/model/NamedSheetViews.js b/cell/model/NamedSheetViews.js
-index 3dd64ed..5d39b8d 100644
+index 3dd64ed..31a8f7e 100644
 --- a/cell/model/NamedSheetViews.js
 +++ b/cell/model/NamedSheetViews.js
 @@ -146,6 +146,7 @@
@@ -222,7 +222,7 @@ index 3dd64ed..5d39b8d 100644
  		writer.WriteString2(this.id);
  	};
  
-@@ -436,7 +532,19 @@
+@@ -436,7 +532,24 @@
  		return this;
  	}
  
@@ -238,11 +238,16 @@ index 3dd64ed..5d39b8d 100644
 +		// Only the file goes without them, the view itself stays as it is
 +		var columnsFilter = (this.columnsFilter || []).filter(function (elem) {
 +			return elem && elem.filter && !elem.filter.isAllClean();
++		}).filter(function (elem, index, all) {
++			// Changed 31 December 2026 (OFFICE-35): each column once, the entry the editor itself goes by
++			return index === all.findIndex(function (other) {
++				return other.filter.ColId === elem.filter.ColId;
++			});
 +		});
  		s.WriteUChar(AscCommon.g_nodeAttributeStart);
  		s._WriteString2(0, this.filterId);
  		if (null !== this.ref) {
-@@ -453,7 +561,7 @@
+@@ -453,7 +566,7 @@
  		s._WriteUInt2(2, this.tableIdOpen);
  		s.WriteUChar(AscCommon.g_nodeAttributeEnd);
  
@@ -251,7 +256,7 @@ index 3dd64ed..5d39b8d 100644
  		if (null !== this.sortRules) {
  			var sortRules = new CT_SortRules();
  			sortRules.sortRule = this.sortRules;
-@@ -612,6 +720,7 @@
+@@ -612,6 +725,7 @@
  			}
  		}
  		if (this.sortRules) {
@@ -259,7 +264,7 @@ index 3dd64ed..5d39b8d 100644
  			for (i = 0; i < this.sortRules.length; ++i) {
  				res.sortRules[i] = this.sortRules[i].clone();
  			}
-@@ -679,7 +788,7 @@
+@@ -679,7 +793,7 @@
  		if (this.columnsFilter && this.columnsFilter.length) {
  			for (var i = 0; i < this.columnsFilter.length; i++) {
  				var _filterColumn = this.columnsFilter[i] && this.columnsFilter[i].filter;
@@ -268,7 +273,17 @@ index 3dd64ed..5d39b8d 100644
  					res = true;
  					break;
  				}
-@@ -1136,6 +1245,7 @@
+@@ -732,7 +846,8 @@
+ 
+ 	CT_ColumnFilter.prototype.toStream = function (s) {
+ 		s.WriteUChar(AscCommon.g_nodeAttributeStart);
+-		s._WriteUInt2(0, this.colId);
++		// Changed 31 December 2026 (OFFICE-35): the filter's own number: colId stays behind when a column is put in or deleted
++		s._WriteUInt2(0, this.filter ? this.filter.ColId : this.colId);
+ 		s._WriteString2(1, this.id);
+ 		s.WriteUChar(AscCommon.g_nodeAttributeEnd);
+ 
+@@ -1136,6 +1251,7 @@
  	prot["asc_setIsActive"] = prot.asc_setIsActive;
  	prot["asc_getIsLock"] = prot.asc_getIsLock;
  
@@ -276,6 +291,21 @@ index 3dd64ed..5d39b8d 100644
  	window["Asc"]["CT_NamedSheetView"] = window['Asc'].CT_NamedSheetView = CT_NamedSheetView;
  	window["Asc"]["CT_NsvFilter"] = window['Asc'].CT_NsvFilter = CT_NsvFilter;
  	window["Asc"]["CT_ColumnFilter"] = window['Asc'].CT_ColumnFilter = CT_ColumnFilter;
+diff --git a/cell/model/Serialize.js b/cell/model/Serialize.js
+index 572598b..67a3d4d 100644
+--- a/cell/model/Serialize.js
++++ b/cell/model/Serialize.js
+@@ -2311,6 +2311,10 @@
+         this.WriteFilterColumns = function(filterColumns)
+         {
+             var oThis = this;
++            // Changed 31 December 2026 (OFFICE-35): each column once, the entry the editor itself goes by
++            filterColumns = filterColumns.filter(function(elem, index) {
++                return index === filterColumns.findIndex(function(other) {return other.ColId === elem.ColId;});
++            });
+             for(var i = 0, length = filterColumns.length; i < length; ++i)
+                 this.bs.WriteItem(c_oSer_AutoFilter.FilterColumn, function(){oThis.WriteFilterColumn(filterColumns[i]);});
+         };
 diff --git a/cell/model/UndoRedo.js b/cell/model/UndoRedo.js
 index 05d622d..5090c0d 100644
 --- a/cell/model/UndoRedo.js
@@ -449,10 +479,23 @@ index 6221305..0845d3c 100644
  	};
  	AutoFilterDateElem.prototype.clone = function() {
 diff --git a/cell/model/autofilters.js b/cell/model/autofilters.js
-index edda8bd..fe9f095 100644
+index edda8bd..8552301 100644
 --- a/cell/model/autofilters.js
 +++ b/cell/model/autofilters.js
-@@ -1181,7 +1181,8 @@
+@@ -863,6 +863,12 @@
+ 				var rangeWithoutDiff = filterInfo.rangeWithoutDiff;
+ 				var tablePartsContainsRange = filterInfo.tablePartsContainsRange;
+ 
++				// Changed 31 December 2026 (OFFICE-35): a sheet has one filter outside its tables; asked for again, that one stayed, but the
++				// columns of merged headings were added to it once more, and each view's own filter was replaced
++				if (!styleName && !tablePartsContainsRange && worksheet.AutoFilter) {
++					return;
++				}
++
+ 				//props from paste
+ 				var bWithoutFilter, displayName, tablePart, offset;
+ 				if (props) {
+@@ -1181,7 +1187,8 @@
  							_columnFilter.colId = newFilterColumn.ColId;
  							_columnFilter.filter = newFilterColumn;
  
@@ -462,7 +505,7 @@ index edda8bd..fe9f095 100644
  						} else {
  							nsvFilterIndex = newFilterColumn.index;
  							newFilterColumn = newFilterColumn.filter;
-@@ -2224,7 +2225,7 @@
+@@ -2224,7 +2231,7 @@
  							if (Asc.CT_NamedSheetView.prototype.getNsvFiltersByTableId) {
  								worksheet.forEachView(function (curView, isActive) {
  									var nsvFilter = curView.getNsvFiltersByTableId(bTablePart ? filter.DisplayName : null);
@@ -471,7 +514,7 @@ index edda8bd..fe9f095 100644
  										changeFilterColumns(nsvFilter.columnsFilter, true, isActive);
  									}
  								});
-@@ -3466,6 +3467,7 @@
+@@ -3466,6 +3473,7 @@
  				worksheet.workbook.dependencyFormulas.changeTableName(tableName, newName);
  				tablePart.changeDisplayName(newName);
  				worksheet.changeTableName(oldFilter.DisplayName, newName);

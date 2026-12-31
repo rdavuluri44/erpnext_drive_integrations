@@ -28,7 +28,7 @@ from datetime import date, timedelta
 from http.server import ThreadingHTTPServer
 
 import filter_trial
-from filter_trial import ERROR, FILES, OUT, SAVES, Host, Visit, guid, refused_by_excel, server_log
+from filter_trial import ERROR, FILES, OUT, SAVES, Host, Visit, faults_in, guid, server_log
 
 PEOPLE = ['A', 'B']                         # their own views are "Private - A" and "Private - B"
 WORDS = {letter: [letter + word for word in ('khaki', 'blue', 'khan', 'green', 'red', 'white')] for letter in 'abcd'}
@@ -675,8 +675,11 @@ class Room:
             b = openpyxl.load_workbook(io.BytesIO(FILES[self.ident]))
         except Exception as error:
             raise Failure('the saved file does not open', repr(error)[:400])
-        if why := refused_by_excel(FILES[self.ident]):
-            raise Failure('Excel refuses the saved file', why[:900])
+        refused, untidy = faults_in(FILES[self.ident])
+        if refused:
+            raise Failure('Excel refuses the saved file', refused[:900])
+        if untidy:
+            raise Failure('the saved file is not as it should be (Excel opens it)', untidy[:900])
         if self.tell:
             for s in b:
                 rows = ' | '.join(' '.join(str(s.cell(r, c).value) for c in range(1, 8)) for r in range(2, 6))
