@@ -167,6 +167,7 @@ called = ''; more('not known in the chat', again);
 // Element's own window
 const text = { nodeValue: 'Accounts' }; let person; shown = { firstChild: text, closest: () => ({ toggleAttribute: (name, on) => { person = on; } }) };
 nameTheCaller(); out['the window, between two people'] = [text.nodeValue, person];
+text.nodeValue = 'Another name'; lookAtCalls(); out['another name while it rings'] = text.nodeValue;
 chats = {}; text.nodeValue = 'Accounts'; nameTheCaller(); out['the window, a room'] = [text.nodeValue, person];
 chats = { '@ravi:x': ['!a'] }; shown = false;
 toasts = []; people = []; lookAtCalls();
@@ -183,7 +184,7 @@ console.log(JSON.stringify(out));
             'a window while the page starts': [], 'over by the look': [], 'its window is still there': [], 'a new call': ['call $rings'], 'looked for again': [],
             'called again at once': ['call-end $rings', 'call $next'], 'over': ['call-end $next'], 'not told twice': [],
             'a room': ['Accounts'], 'between two people': ['Ravi'], 'without a name': ['ravi'], 'not known in the chat': ['ravi'],
-            'the window, between two people': ['ravi', True], 'the window, a room': ['Accounts', False],
+            'the window, between two people': ['ravi', True], 'the window, a room': ['Accounts', False], 'another name while it rings': 'ravi',
             'told after a reload': ['call $late'], 'then in another call': ['call-end $late']})
 
     def test_the_sign_in_page_is_plain_not_a_photo(self):

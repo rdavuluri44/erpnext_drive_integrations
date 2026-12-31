@@ -544,6 +544,7 @@ function lookAtCalls() {
         endCall(id);
     }
     if (callsSettled) for (const toast of toasts) callWaits(cli, toast.props.notificationEvent, toast.key);
+    nameTheCaller();     // also when the chat gets another name while it rings: Element writes that into the same text, and no element comes or goes
     const look = waiting.size || toasts.length;
     if (look && !callsTimer) callsTimer = setInterval(lookAtCalls, 1000);
     if (!look && callsTimer) { clearInterval(callsTimer); callsTimer = 0; }

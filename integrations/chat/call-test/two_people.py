@@ -870,6 +870,10 @@ def in_the_desk(one, two, site, direct):
     drawn = "() => { const b = document.querySelector('.mx_IncomingCallToast_AvatarWithDetails'); return b && [b.children.length, getComputedStyle(b.firstElementChild).display] }"
     check("and does not show the chat's picture", until(lambda: two.chat().evaluate(drawn) == [2, 'none'], 5), two.chat().evaluate(drawn))
     two.shot('8-desk-chat-window')
+    said = named('Day shift')
+    check('the chat gets another name while it rings', said[0] == 200 and until(lambda: two.chat().evaluate('id => window.mxMatrixClientPeg.get().getRoom(id).name', direct) == 'Day shift', 10, 0.1), said)
+    two.page.wait_for_timeout(2000)
+    check('and the window still names the person who calls', 'Asha' in window() and 'Day shift' not in window(), window())
     over(direct)
     two.page.click('[data-app-id=erpnext]')
     named('')
