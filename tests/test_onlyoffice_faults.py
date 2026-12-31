@@ -2,6 +2,7 @@
 import ast
 import io
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -252,6 +253,14 @@ class VerdictTests(unittest.TestCase):
 
     def test_the_number_of_cases_made_in_loops(self):
         """No page opens here: each case of undo_trial.py is then said to be not known, once. `more` is asked as faults.py asks it, with the published script at hand."""
+        # the checks run without the library that writes workbooks; nothing of it is needed for counting, so a stand-in takes its place, here only
+        texts = [(ROOT / 'integrations/onlyoffice' / name).read_text(encoding='utf-8') for name in ('lock_trial.py', 'undo_trial.py')]
+        library = {'openpyxl', 'openpyxl.worksheet'} | {name for text in texts for name in re.findall(r'^(?:from|import) (openpyxl[\w.]*)', text, re.M)}
+        modules = mock.patch.dict(sys.modules, {name: mock.MagicMock() for name in library})
+        modules.start()
+        self.addCleanup(modules.stop)
+        for name in ('lock_trial', 'undo_trial'):
+            sys.modules.pop(name, None)
         import lock_trial
         import undo_trial as u
 
