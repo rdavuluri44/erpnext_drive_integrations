@@ -10,6 +10,10 @@ concurrency:
   cancel-in-progress: true
 jobs:
   trial:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [all, again]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -22,13 +26,18 @@ jobs:
           "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r integrations/onlyoffice/filter_trial_requirements.txt
           command -v nginx || { sudo apt-get update -qq; sudo apt-get install -y -qq nginx-light; sudo systemctl stop nginx; }
       - run: python3 -u integrations/onlyoffice/faults.py start image
-      - run: '"$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/versions_trial.py'
+      - if: matrix.part == 'all'
+        run: '"$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/versions_trial.py'
+      - if: matrix.part == 'again'
+        run: |
+          sed -i 's/^CASES = {$/CASES = {f"opened from the list, round {i}": (clicked, lambda s: fine(s) and s["second"] > 0) for i in range(6)}\nUNUSED = {/' integrations/onlyoffice/versions_trial.py
+          "$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/versions_trial.py
       - if: always()
         run: docker exec editor sh -c 'cat /var/log/onlyoffice/documentserver/docservice/out.log' | grep -E "ERROR|WARN" | cut -c1-500 | tail -30 || true
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: editor-versions
+          name: editor-versions-${{ matrix.part }}
           path: out
           if-no-files-found: ignore
           retention-days: 5
