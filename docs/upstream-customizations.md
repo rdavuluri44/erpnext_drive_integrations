@@ -4404,7 +4404,7 @@ Only the last one is reported to ONLYOFFICE.
 - **What and why:** B2:B3 of Sheet1 is cut and pasted on Sheet2 at B10. `=SUM(Sheet1!B2:B3)` on Sheet2 becomes `=SUM(Sheet1!B10:B11)` and shows 0: the new place, but on the old sheet. One person is enough, and nothing says so.
   Seen in the editor's own model without a page (`model_trial/cutsheet.js`, untouched source v10.0.0.169): formulas with a sheet's name in them on every sheet, a name for one cell (a name for an area is right), a chart, and formulas that are cut
   along with the cells they look at (`=H2*2` becomes `=Sheet1!H10*2`; that part is ONLYOFFICE/DocumentServer 3840). A formula without a sheet's name on the first sheet is right.
-- **What is right:** Excel LTSC 2021 with the same workbook, four cuts (1 January 2027): whatever is cut whole follows with the sheet's name, in formulas, names, the sources of drop-down lists, charts and coloured rules. Not asked of Excel: the formulas that are cut along, and the undo.
+- **What is right:** Excel LTSC 2021 with the same workbook, four cuts (1 January 2027): whatever is cut whole follows with the sheet's name, in formulas, names, the sources of drop-down lists, charts and coloured rules, and formulas that are cut along with their cells. A sheet's name that was written stays written, with the new sheet. Not asked of Excel: the undo.
 - **Cause (ONLYOFFICE's own):** `parserFormula.shiftCells` moves the area, and changes the sheet only for an area in a defined name. `convertTo3DRefs` compares places that have moved already with the old place of the block, and so gives them the old sheet.
   `WorksheetView.moveRangeHandle` tells the charts the new place on the sheet the cells came from.
 - **How:** `integrations/onlyoffice/source/49-cut-names-the-sheet.patch`: the sheet goes along at the place where the area does, for every kind of formula; a reference that is cut along belongs to the new sheet from there on; charts hear which sheet it is.
@@ -4412,7 +4412,7 @@ Only the last one is reported to ONLYOFFICE.
 - **Undo (OFFICE-24):** a cut is taken back for both people as before; one that reaches beyond one end of an area is still refused.
 - **Left as it is, a difference from Excel:** an area of which only an end is cut shrinks in Excel (B2:B5 without B2:B3 is B4:B5); the editor leaves it. The number is the same right after the cut; it differs when somebody later types into the emptied cells.
 - **Coloured rules:** what the page colours by follows with this patch. The rule's text, which its window and the saved file show, is OFFICE-28 and not among the patches yet.
-- **Tests:** `cut_trial.py cut-to-sheet` in the editor (`editor-source-trial.yml`): four cuts and a block with its own formulas, one and two people, both pages, undone, the saved file, and that file opened again. `cutsheet.js` in the build, without a browser.
+- **Tests:** `cut_trial.py cut-to-sheet` in the editor (`editor-source-trial.yml`): four cuts and a block with its own formulas, one and two people, both pages, undone, the saved file, and that file opened again; and a colleague who types into the pasted cell at that moment. `cutsheet.js` in the build, without a browser.
 - **Upgrade:** **re-apply**; first run `cut-to-sheet` on the untouched new version. ONLYOFFICE said on 17 December 2026 in 3840 that its own part is repaired for a coming version; it was not in the public source at v10.0.0.176. **To retire:** when `cut-to-sheet` is right untouched. **Upstream:** a text is ready, not posted yet.
 
 ## Stalwart mail

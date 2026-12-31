@@ -86,8 +86,8 @@ for (const [box, first, last] of [['B2:B3', 2, 3], ['B4:B5', 4, 5], ['B3:B4', 3,
 	const [A, B] = [page(), page()];
 	for (const p of [A, B]) { const [s] = p.S.sheets; s.getRange2('A9').setValue('100'); s.getRange2('B9').setValue('3'); s.getRange2('B10').setValue('=B9*2'); s.getRange2('B11').setValue('=Sheet1!B9*2'); s.getRange2('B12').setValue('=SUM(Sheet1!B9:B10)'); s.getRange2('B13').setValue('=SUM(B9:B10)+A9'); }
 	A.get(cut(B, 'B9:B13', 20));
-	const r = p => ['B21', 'B22', 'B23', 'B24'].map(c => { const x = p.S.sheets[1].getRange2(c); return x.getFormula().replace(/^=/, '').replace(/Sheet2!/g, '') + ' = ' + x.getValue(); }).join(', ');
-	const want = 'B20*2 = 6, B20*2 = 6, SUM(B20:B21) = 9, SUM(B20:B21)+Sheet1!A9 = 109';
+	const r = p => ['B21', 'B22', 'B23', 'B24'].map(c => { const x = p.S.sheets[1].getRange2(c); return x.getFormula().replace(/^=/, '') + ' = ' + x.getValue(); }).join(', ');
+	const want = 'B20*2 = 6, Sheet2!B20*2 = 6, SUM(Sheet2!B20:B21) = 9, SUM(B20:B21)+Sheet1!A9 = 109';
 	judge('formulas cut along', r(B), want);
 	judge('formulas cut along, the other person', r(A), want);
 	const u = B.undo();

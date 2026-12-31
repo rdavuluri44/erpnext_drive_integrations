@@ -29,7 +29,8 @@ LISTS = {('Sheet3', 'C1'): 'Sheet1!$B$2:$B$3', ('Sheet3', 'C2'): 'Sheet1!$B$2:$B
 CHARTS = ('Sheet1!$B$2:$B$3', 'Sheet1!$B$2:$B$5')
 # a block that is cut with its own formulas; one looks at a cell that stays (ONLYOFFICE/DocumentServer 3840)
 BLOCK = {'H2': 3, 'H3': '=H2*2', 'H4': '=Sheet1!H2*2', 'H5': '=SUM(H2:H3)+J1'}
-BLOCK_AFTER = {'H10': '3', 'H11': 'H10*2 = 6', 'H12': 'H10*2 = 6', 'H13': 'SUM(H10:H11)+Sheet1!J1 = 109'}
+BLOCK_AFTER = {'H10': '3', 'H11': 'H10*2 = 6', 'H12': 'Sheet2!H10*2 = 6', 'H13': 'SUM(H10:H11)+Sheet1!J1 = 109', 'C1': 'SUM(Sheet2!H10:H13) = 124'}     # Excel's own texts
+BLOCK_BEFORE = {**{c: '' for c in BLOCK_AFTER}, 'C1': 'SUM(Sheet1!H2:H5) = 124'}
 CUTS = {'all of it': (2, 5), 'the upper part': (2, 3), 'the middle': (3, 4), 'one cell': (2, 2)}
 
 
@@ -43,6 +44,7 @@ def book():
         one[cell] = n
     for (sheet, cell), f in FORMULAS.items():
         b[sheet][cell] = '=' + f
+    b[SHEETS[1]]['C1'] = '=SUM(Sheet1!H2:H5)'
     for name, ref in NAMES.items():
         b.defined_names[name] = DefinedName(name, attr_text=ref)
     for (sheet, cell), f in LISTS.items():
@@ -102,8 +104,7 @@ def in_file(data):
 
 
 def say(formula, value):
-    """A formula and its value; Sheet2's own name in front of a cell of Sheet2 says nothing more."""
-    return '%s = %s' % (plain(formula).replace('Sheet2!', ''), value) if str(formula).startswith('=') else str(value)
+    return '%s = %s' % (plain(formula), value) if str(formula).startswith('=') else str(value)
 
 
 def on_page(p):
@@ -205,6 +206,54 @@ def page():
             print('      page errors %s' % errors, flush=True)
             wrong.append('%s: page errors' % title)
 
+    def crossed(title, late):
+        """A pastes at B10 of Sheet2 while B types 50 into that cell. Whoever is first: both pages and the file say the same, and what looked at the cut cells looks at Sheet2 now."""
+        U.FILE.update(data=book(), version=U.FILE['version'] + 1, saved=None)
+        a, b = U.page('A'), None
+        try:
+            b = U.page('B')
+            b.go('B10', 1)
+            a.clip('B2:B3', 'cut', 0)
+            a.go('B10', 1)
+            b.p.keyboard.type('50')
+            # both without a pause between them; `late`: B's Enter comes first
+            paste = "()=>{Asc.editor.asc_enableKeyEvents(true);document.dispatchEvent(new ClipboardEvent('paste',{clipboardData:window.held,bubbles:true,cancelable:true}))}"
+            if late:
+                b.p.keyboard.press('Enter')
+                a.js(paste)
+            else:
+                a.js(paste)
+                b.p.keyboard.press('Enter')
+            a.p.wait_for_timeout(1500)
+            a.agree()
+            a.p.wait_for_timeout(6000)
+            pages = [on_page(p) for p in (a, b)]
+            cells = [[value(p, s, c) for s, c in (('Sheet1', 'B2'), ('Sheet1', 'B3'), ('Sheet2', 'B10'), ('Sheet2', 'B11'))] for p in (a, b)]
+            errors = a.errors + b.errors
+        finally:
+            b and b.close()
+            a.close()
+        print('      %s: the cells are %s' % (title, cells), flush=True)
+        ask('%s: both pages the same' % title, {'pages': pages[1], 'cells': cells[1]}, {'pages': pages[0], 'cells': cells[0]})
+        first, second = (int(x or 0) for x in cells[0][2:])
+        if cells[0][:2] == ['', '']:                       # the cut came through
+            right = should(CUTS['the upper part'])
+            texts, wanted = ({k: v.split(' = ')[0] for k, v in x['formulas'].items()} for x in (pages[0], right))
+            ask('%s: they name Sheet2' % title, {'texts': texts, 'names': pages[0]['names'], 'sum': pages[0]['formulas']['Sheet2 A2']},
+                {'texts': wanted, 'names': right['names'], 'sum': 'SUM(Sheet2!B10:B11) = %d' % (first + second)})
+        else:                                              # refused, because B had the cell
+            ask('%s: they name Sheet2' % title, pages[0], {k: should(None)[k] for k in looks})
+        for _ in range(90):
+            if U.FILE['saved']:
+                break
+            time.sleep(1)
+        if not U.FILE['saved']:
+            raise RuntimeError('the trial broke: nothing was saved')
+        ask('%s: the file' % title, in_file(U.FILE['saved']), pages[0])
+        if errors:
+            print('      page errors %s' % errors, flush=True)
+            wrong.append('%s: page errors' % title)
+
     looks = ('formulas', 'names', 'drop-down lists')
     for people in (1, 2):
         said = {1: 'one person', 2: 'two people'}[people]
@@ -215,7 +264,9 @@ def page():
             attempt('%s, %s' % (kind, said), wrong, lambda title: visit(title, people, area, 'B', str(NUMBERS['B%d' % first]), on_page,
                                                                         {k: should(None)[k] for k in looks}, {k: should((first, last))[k] for k in looks}))
         attempt('a block with its formulas, %s' % said, wrong, lambda title: visit(title, people, 'H2:H5', 'H', '3', lambda p: {'block': block(p)},
-                                                                                  {'block': {c: '' for c in BLOCK_AFTER}}, {'block': BLOCK_AFTER}))
+                                                                                  {'block': BLOCK_BEFORE}, {'block': BLOCK_AFTER}))
+    for late in (False, True):
+        attempt('a colleague types there at that moment, %s first' % ('B' if late else 'A'), wrong, lambda title: crossed(title, late))
     U.browser.close()
     log = subprocess.run(['docker', 'exec', 'editor', 'cat', '/var/log/onlyoffice/documentserver/docservice/out.log'], check=True, capture_output=True).stdout
     if b'changesError' in log or b'undoOwnStep: ' in log:
