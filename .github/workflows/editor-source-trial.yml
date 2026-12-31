@@ -108,6 +108,7 @@ jobs:
           node $D/pressed-again.js "$RUNNER_TEMP/sdkjs"
           node $D/frames.js "$RUNNER_TEMP/sdkjs"
           node $D/moved-on.js "$RUNNER_TEMP/sdkjs"
+          node $D/cut-alone.js "$RUNNER_TEMP/sdkjs"
           node $D/arrays.js "$RUNNER_TEMP/sdkjs"
           node $D/formulas.js "$RUNNER_TEMP/sdkjs" 25 "$GITHUB_RUN_NUMBER"
           node $D/cutsheet.js "$RUNNER_TEMP/sdkjs"
