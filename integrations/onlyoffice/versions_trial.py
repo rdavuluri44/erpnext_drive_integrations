@@ -176,6 +176,8 @@ class Site:
         if not first:
             run('sudo', 'nginx', '-c', str(WORK / 'nginx.conf'), '-s', 'stop')
             time.sleep(2)
+        else:       # GitHub's computer can come with an nginx that already runs and holds the addresses; without one this does nothing
+            subprocess.run(['sudo', 'systemctl', 'stop', 'nginx'], stderr=subprocess.DEVNULL)
         run('sudo', 'nginx', '-c', str(WORK / 'nginx.conf'))
 
     def cut(self):
