@@ -109,6 +109,7 @@ COVER_STALE_SECONDS = 30    # no finished cover round this long while locked: th
 RESTART_SECONDS = 45    # the lock page not there yet: its browser is started once more (within WINDOW_WAIT)
 KIOSK_STOP_SECONDS = 120   # at the session's end: the longest wait for the kiosk (and its sway) to stop
 KIOSK_POLL_SECONDS = 0.2   # how often the kiosk's state is read while waiting for it to stop
+KIOSK_KILL_SECONDS = 30   # after KIOSK_STOP_SECONDS the kiosk is killed: the longest wait for it to end then
 EVENTS_MAX = 50         # sway events read at once by the cover before it looks at the monitors
 END_PROGRAM = '/usr/local/lib/thinclient/tcpersonal-end'    # Personal's red End, as sway's loop starts it
 END_GONE_SECONDS = 1.0  # at the lock: the longest wait for End to be gone after it was killed
@@ -269,20 +270,50 @@ class System:
         # The stop can be cut short: when the profile service plans a kiosk restart of its own (the end of a session
         # with Guest offered), that restart replaces the stop job and `systemctl stop` returns while the old sway may
         # still run. So the cover stays until the kiosk is inactive or failed, or runs a new main process.
+        # A kiosk still there after KIOSK_STOP_SECONDS is killed and waited for again; one that does not end even then,
+        # or a systemd that does not answer, keeps the cover on for good (never uncovered while the old sway may run).
+        # Returns whether the kiosk ended (and was started again).
         started = time.monotonic()
         old_pid = self.kiosk_state()[1]
         try:
             subprocess.run(['systemctl', 'stop', KIOSK_UNIT], capture_output=True, timeout=KIOSK_STOP_SECONDS)
         except subprocess.TimeoutExpired:
             pass
-        while time.monotonic() - started < KIOSK_STOP_SECONDS:
-            state, pid = self.kiosk_state()
-            if state in ('inactive', 'failed') or (pid and pid != old_pid):
-                break
-            time.sleep(KIOSK_POLL_SECONDS)
+        if not self._kiosk_ended(old_pid, started, KIOSK_STOP_SECONDS):
+            tclock.log(f'lock: the kiosk did not stop in {KIOSK_STOP_SECONDS} s; it is killed')
+            self._kill_kiosk(old_pid)
+            if not self._kiosk_ended(old_pid, time.monotonic(), KIOSK_KILL_SECONDS):
+                tclock.log('lock: the kiosk did not end even when killed; the screens stay covered')
+                return False
         if before_restart:
             before_restart()
         subprocess.run(['systemctl', 'start', '--no-block', KIOSK_UNIT], capture_output=True)
+        return True
+
+    def _kiosk_ended(self, old_pid, since, seconds):
+        """Whether the kiosk became inactive or failed, or runs a new main process, within `seconds` of `since`. Not
+        known (systemd does not answer) counts as not ended."""
+        while True:
+            state, pid = self.kiosk_state()
+            if state in ('inactive', 'failed') or (pid and pid != old_pid):
+                return True
+            if time.monotonic() - since >= seconds:
+                return False
+            time.sleep(KIOSK_POLL_SECONDS)
+
+    def _kill_kiosk(self, old_pid):
+        """The kiosk's processes killed through systemd; when that fails, its old main process directly."""
+        try:
+            done = subprocess.run(['systemctl', 'kill', '--signal=SIGKILL', KIOSK_UNIT], capture_output=True,
+                                  timeout=10).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            done = False
+        if not done and old_pid:
+            tclock.log('lock: systemd did not kill the kiosk; its main process is killed')
+            try:
+                os.kill(old_pid, signal.SIGKILL)
+            except OSError:
+                pass
 
     def kiosk_state(self):
         """The kiosk unit's ActiveState and MainPID (0 when it has none); ('', 0) when systemd does not answer."""
@@ -429,6 +460,8 @@ def lock_flags(words):
 
 
 class Locker:
+    stuck = False           # the session's end found the old kiosk still running even when killed: covered for good
+
     def __init__(self, system, clock=time.monotonic, settings=tclock.settings, state=tclock.STATE):
         self.system, self.clock, self.settings, self.state = system, clock, settings, state
         self.lock = threading.RLock()
@@ -611,7 +644,8 @@ class Locker:
         tclock.log(f'lock: the session ends: {why}')
         self.system.stop_browser(self.proc, self.cdp)       # the cover stays on meanwhile
         self.proc = self.cdp = None
-        self.system.end_session('idle' if why == 'idle' else 'unknown', before_restart=self._cover_stop)
+        if not self.system.end_session('idle' if why == 'idle' else 'unknown', before_restart=self._cover_stop):
+            self.stuck = True           # the old kiosk may still run: covered for good, nothing more is done
 
     def _unlock(self):
         tclock.log('lock: the signed-in person passed; unlocking')
@@ -727,6 +761,8 @@ class Locker:
 
     def tick(self):
         with self.lock:
+            if self.stuck:
+                return
             s = self.settings()
             if not self.locked:
                 if tclock.locked_pid(self.state) is not None:     # this service ended while the screen was locked

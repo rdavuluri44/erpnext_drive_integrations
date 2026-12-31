@@ -433,6 +433,7 @@ class FakeSystem:
             self.on_end()
         if before_restart:
             before_restart()
+        return True
 
     model = None                    # a SwayModel when a test needs sway's monitors
 
@@ -1038,9 +1039,11 @@ class LockerTest(unittest.TestCase):
             lockd.cover_once(Broken(), Covering())
         self.assertEqual(rounds, [1])
 
-    def end_with_kiosk_states(self, states):
-        """end_session with the kiosk's (ActiveState, MainPID) read in this order (the last one repeats)."""
-        calls, states = [], list(states)
+    def end_with_kiosk_states(self, states, kill_works=True, clock=None):
+        """end_session with the kiosk's (ActiveState, MainPID) read in this order (the last one repeats); after a
+        SIGKILL through systemd the states go on from the marker 'killed' in the list. The calls, the log, and
+        end_session's answer."""
+        calls, states, logged, result, last = [], list(states), [], {}, [None]
 
         class Profile:
             def call(self, verb, args=None):
@@ -1049,39 +1052,99 @@ class LockerTest(unittest.TestCase):
 
         def run(command, **kw):
             if command[:2] == ['systemctl', 'show']:
-                state, pid = states.pop(0) if len(states) > 1 else states[0]
-                calls.append(('show', state))
-                return mock.Mock(stdout=f'MainPID={pid}\nActiveState={state}\n')
+                if states[0] == 'killed':           # not killed yet: the last state again
+                    state = last[0]
+                else:
+                    state = last[0] = states.pop(0) if len(states) > 1 else states[0]
+                if state is None:
+                    raise subprocess_timeout()
+                calls.append(('show', state[0]))
+                return mock.Mock(stdout=f'MainPID={state[1]}\nActiveState={state[0]}\n')
             calls.append(tuple(command))
-            return None
+            if command[:2] == ['systemctl', 'kill']:
+                if not kill_works:
+                    return mock.Mock(returncode=1)
+                while len(states) > 1 and states[0] != 'killed':
+                    states.pop(0)
+                if len(states) > 1 and states[0] == 'killed':
+                    states.pop(0)
+            return mock.Mock(returncode=0)
+
+        def subprocess_timeout():
+            return lockd.subprocess.TimeoutExpired('systemctl', 10)
         system = object.__new__(lockd.System)
         system.profile = Profile()
-        with mock.patch.object(lockd.subprocess, 'run', run), mock.patch.object(lockd.time, 'sleep'):
-            system.end_session('idle', before_restart=lambda: calls.append('cover off'))
-        return calls
+        ticks = iter(range(0, 100000, 7)) if clock is None else clock
+        with mock.patch.object(lockd.subprocess, 'run', run), mock.patch.object(lockd.time, 'sleep'), \
+                mock.patch.object(lockd.time, 'monotonic', lambda: next(ticks)), \
+                mock.patch.object(lockd.tclock, 'log', logged.append), \
+                mock.patch.object(lockd.os, 'kill', lambda pid, sig: calls.append(('kill', pid, sig))):
+            result['ended'] = system.end_session('idle', before_restart=lambda: calls.append('cover off'))
+        return calls, logged, result['ended']
+
+    START = ('systemctl', 'start', '--no-block', 'thinclient-kiosk.service')
 
     def test_the_kiosk_stops_before_the_cover_goes_and_then_starts(self):
-        calls = self.end_with_kiosk_states([('active', 41), ('inactive', 0)])
+        calls, logged, ended = self.end_with_kiosk_states([('active', 41), ('inactive', 0)])
         self.assertEqual(calls, [('profile', 'end'), ('show', 'active'), ('systemctl', 'stop', lockd.KIOSK_UNIT),
-                                 ('show', 'inactive'), 'cover off',
-                                 ('systemctl', 'start', '--no-block', lockd.KIOSK_UNIT)])
+                                 ('show', 'inactive'), 'cover off', self.START])
+        self.assertTrue(ended)
+        self.assertEqual(logged, [])
 
     def test_a_stop_cut_short_keeps_the_cover_until_the_old_sway_is_gone(self):
         # The profile service's own restart replaced the stop job: `systemctl stop` came back while the kiosk was still
         # stopping. The cover goes only once it has stopped (or failed), or runs a new main process.
         for last in (('inactive', 0), ('failed', 0), ('active', 57), ('activating', 57)):
-            calls = self.end_with_kiosk_states([('active', 41), ('deactivating', 41), ('deactivating', 41),
-                                                ('activating', 0), last])
+            calls, _logged, ended = self.end_with_kiosk_states([('active', 41), ('deactivating', 41),
+                                                                ('deactivating', 41), ('activating', 0), last])
             shows = [c[1] for c in calls if c[0] == 'show']
             self.assertEqual(shows, ['active', 'deactivating', 'deactivating', 'activating', last[0]], last)
-            self.assertEqual(calls[-2:], ['cover off', ('systemctl', 'start', '--no-block', lockd.KIOSK_UNIT)])
+            self.assertEqual(calls[-2:], ['cover off', self.START])
+            self.assertTrue(ended)
 
-    def test_a_kiosk_that_never_stops_frees_the_cover_after_the_longest_wait(self):
-        clock = iter(range(0, 10 * lockd.KIOSK_STOP_SECONDS, 7))
-        with mock.patch.object(lockd.time, 'monotonic', lambda: next(clock)):
-            calls = self.end_with_kiosk_states([('active', 41), ('deactivating', 41)])
-        self.assertLess(len(calls), 30)
-        self.assertEqual(calls[-2:], ['cover off', ('systemctl', 'start', '--no-block', lockd.KIOSK_UNIT)])
+    def test_a_kiosk_that_does_not_stop_is_killed_and_the_cover_goes_once_it_has_ended(self):
+        calls, logged, ended = self.end_with_kiosk_states([('active', 41), ('deactivating', 41), 'killed',
+                                                           ('deactivating', 41), ('failed', 0)])
+        kill = ('systemctl', 'kill', '--signal=SIGKILL', lockd.KIOSK_UNIT)
+        self.assertIn(kill, calls)
+        self.assertEqual(calls[-2:], ['cover off', self.START])
+        self.assertLess(calls.index(kill), calls.index('cover off'))
+        self.assertNotIn('cover off', calls[:calls.index(kill)])          # never uncovered before the kill
+        self.assertTrue(ended)
+        self.assertEqual(logged, [f'lock: the kiosk did not stop in {lockd.KIOSK_STOP_SECONDS} s; it is killed'])
+
+    def test_when_systemd_cannot_kill_it_the_old_main_process_is_killed(self):
+        calls, logged, ended = self.end_with_kiosk_states([('active', 41), ('deactivating', 41)], kill_works=False)
+        self.assertIn(('kill', 41, lockd.signal.SIGKILL), calls)
+        self.assertIn('lock: systemd did not kill the kiosk; its main process is killed', logged)
+
+    def test_a_kiosk_that_does_not_end_even_when_killed_keeps_the_cover_for_good(self):
+        calls, logged, ended = self.end_with_kiosk_states([('active', 41), ('deactivating', 41)])
+        self.assertFalse(ended)
+        self.assertNotIn('cover off', calls)
+        self.assertNotIn(self.START, calls)
+        self.assertEqual(logged, [f'lock: the kiosk did not stop in {lockd.KIOSK_STOP_SECONDS} s; it is killed',
+                                  'lock: the kiosk did not end even when killed; the screens stay covered'])
+
+    def test_a_silent_systemd_keeps_the_cover_for_good(self):
+        calls, logged, ended = self.end_with_kiosk_states([None])
+        self.assertFalse(ended)
+        self.assertNotIn('cover off', calls)
+        self.assertNotIn(self.START, calls)
+        self.assertNotIn(('kill', 0, lockd.signal.SIGKILL), calls)        # no main process known: nothing killed blind
+        self.assertEqual(logged[-1], 'lock: the kiosk did not end even when killed; the screens stay covered')
+
+    def test_after_a_stuck_end_the_lock_does_nothing_more_and_stays_covered(self):
+        ends = []
+        self.system.end_session = lambda reason, before_restart=None: ends.append(reason) and False
+        self.system.idle = 60 * 60 + 60
+        for _ in range(3):
+            self.locker.tick()
+            self.now[0] += 60
+        self.assertEqual(ends, ['idle'])                                   # once: nothing is tried again
+        self.assertTrue(self.locker.stuck)
+        self.assertTrue(self.locker.covering)
+        self.assertTrue(self.locker.locked)
 
     def test_no_answer_from_systemd_reads_as_unknown(self):
         system = object.__new__(lockd.System)
