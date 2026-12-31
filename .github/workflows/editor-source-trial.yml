@@ -29,7 +29,7 @@ jobs:
         run: |
           python3 - >> "$GITHUB_OUTPUT" <<'END'
           import json, os, re
-          both = 'clean view made excel several heading rename rules shift speed one+two follow-more stay rows blocks left+again+large follow-speed cases notes undo-speed'
+          both = 'clean view made excel several heading rename rules shift speed one+two follow-more stay rows blocks left+again+large follow-speed cases notes undo-speed locks lock-count'
           ours = 'page stress random1 random2 seed71 seed72 lists near attached tables undo-more undo1 undo2 undo3 undo4'      # the seeds and lists once found a fault
           pairs = [(way, part) for part in both.split() for way in ('ours', 'image')] + [('ours', part) for part in ours.split()] + [('image', 'fault')]
           only = re.search(r'\[only ([a-z0-9+ -]+)\]', os.environ['SAID'])
@@ -135,6 +135,7 @@ jobs:
             near|follow-speed) $FAULTS start "$WAY-bare"; $PY $IN/follow_trial.py "${PART#follow-}" "$WAY" ;;             # they tell, and are read by a person
             undo-speed) $FAULTS start "$WAY-bare"; if [ "$WAY" = image ]; then $PY $IN/undo_trial.py speed || true; else $PY $IN/undo_trial.py speed; fi ;;
             undo[0-9]) $FAULTS start "$WAY-bare"; $PY $IN/undo_trial.py random "${PART#undo}" 15 ;;
+            lock-count) $FAULTS start "$WAY-bare"; $PY $IN/lock_trial.py count ;;             # it tells, and is read by a person
             fault) $FAULTS start "$WAY"; $PY $IN/filter_trial.py fault ;;
             *) $FAULTS try "$WAY" ${PART//+/ } ;;
           esac

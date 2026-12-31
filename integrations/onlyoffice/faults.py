@@ -24,7 +24,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT, DS = HERE.parents[1], '/var/www/onlyoffice/documentserver'
 NAME = 'editor'                      # the trials ask for it by this name
-FILTER, TABLE, FOLLOW, UNDO, RULES = 'filter_trial.py', 'table_trial.py', 'follow_trial.py', 'undo_trial.py', 'rules_trial.py'
+FILTER, TABLE, FOLLOW, UNDO, RULES, LOCK = 'filter_trial.py', 'table_trial.py', 'follow_trial.py', 'undo_trial.py', 'rules_trial.py', 'lock_trial.py'
 # register entry: (the fault in one line, the trials and their parts, the cases that show it; none named = all of them)
 FAULTS = {
     'OFFICE-2': ('a column of a view with nothing inside: the file does not open', ((FILTER, 'view'),), ('a column with nothing inside', 'the same, shown to two people')),
@@ -40,7 +40,7 @@ FAULTS = {
     'OFFICE-21': ('a table renamed while views filter it: the filter cannot be cleared', ((TABLE, 'rename'),), ()),
     'OFFICE-22': ('hidden rows do not follow their records', ((FOLLOW, 'one'), (FOLLOW, 'two'), (FOLLOW, 'more'), (FOLLOW, 'again'), (FOLLOW, 'large')), ()),
     'OFFICE-23': ('table rows deleted under a filter take hidden rows along', ((FOLLOW, 'stay'),), ()),
-    'OFFICE-24': ("undo with two people changes the other's cells", ((UNDO, 'cases'), (UNDO, 'attached'), (UNDO, 'tables'), (UNDO, 'more'), (UNDO, 'notes')), ()),
+    'OFFICE-24': ("undo with two people changes the other's cells", ((UNDO, 'cases'), (UNDO, 'attached'), (UNDO, 'tables'), (UNDO, 'more'), (UNDO, 'notes'), (LOCK, 'locks')), ()),
     'OFFICE-27': ('a column left without a filter in a view, two views of one name, or a name too long: Excel refuses the saved file', ((FILTER, 'excel'),), ()),
     'OFFICE-29': ('several views deleted at once: wrong ones go', ((FILTER, 'several'),), ()),
     'OFFICE-26': ("rows or columns deleted: a colleague's text lands in another row", ((FOLLOW, 'rows'), (FOLLOW, 'blocks')), ()),
@@ -52,9 +52,9 @@ NOT_REPAIRED = {
 # How many cases each part has. A part with another number, or without its closing RESULT line, proves nothing: it was cut off or changed.
 CASES = {(FILTER, 'view'): 8, (FILTER, 'clean'): 11, (FILTER, 'made'): 12, (FILTER, 'excel'): 9, (FILTER, 'several'): 2, (TABLE, 'heading'): 13, (TABLE, 'rename'): 8, (RULES, 'rules'): 2, (UNDO, 'cases'): 14, (UNDO, 'attached'): 15,
          (UNDO, 'tables'): 14, (UNDO, 'more'): 5, (UNDO, 'notes'): 22, (FOLLOW, 'left'): 5, (FOLLOW, 'one'): 4, (FOLLOW, 'two'): 6, (FOLLOW, 'more'): 10, (FOLLOW, 'again'): 4,
-         (FOLLOW, 'large'): 1, (FOLLOW, 'stay'): 12, (FOLLOW, 'rows'): 6, (FOLLOW, 'blocks'): 12}
+         (FOLLOW, 'large'): 1, (FOLLOW, 'stay'): 12, (FOLLOW, 'rows'): 6, (FOLLOW, 'blocks'): 12, (LOCK, 'locks'): 38}
 # These judge ONLYOFFICE's own screens: our page would open a view of one's own at the first filter. The stress trial tries the same repairs with our page.
-BARE = (FOLLOW, UNDO)
+BARE = (FOLLOW, UNDO, LOCK)
 LINE = re.compile(r'^(ok   |WRONG) (.+)$')
 SERVER = "the server's log has a changesError"
 EXCEL = 'Excel refuses a saved file'          # every workbook a trial gets back is looked at (filter_trial.look_at), whatever the part is about

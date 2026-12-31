@@ -46,6 +46,8 @@ discussion that led to a decision is not repeated here.
   nobody thought of (comments were one) would be lost without a word.
 - **Rows that come back say so in the change record** (one optional property), so that each person's own filter decides whether they show. **Alternative, not taken:** guess it from the record's
   place, which cannot tell a row put back from a new one. A script without the change passes over it.
+- **An undo asks for the same locks as an ordinary step,** all or none, before it changes anything. **Why:** without them an undo and a colleague's step on its way could cross and leave the pages
+  with different rows. **Alternative, not taken:** refuse the undo of table rows whenever others are in the file; it stays the way back if the locks refuse too often.
 - **On a site:** server and browsers change together, with no file open, every tab loaded anew. **Way back:** the script of before, in the same way.
 - **State:** built and tried in the real editor on GitHub with made-up files; not on the test site. The text and slide editors do not get the change and were not tested with it.
 - **Where:** `integrations/onlyoffice/source/40-undo-own-step.patch`, `undo_trial.py`; guide `docs/guides/office-editor.md`; register OFFICE-24.

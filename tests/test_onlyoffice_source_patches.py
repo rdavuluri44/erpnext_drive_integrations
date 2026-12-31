@@ -21,7 +21,8 @@ BRACKETS = {
         'maps by the id of a sheet or cell': ['WithFormulas[sheet]', 'sheets[change.nSheetId]', 'sheets[change.oData.sheetIdTo]', 'sheets[step.change.nSheetId]', 'sheets[step.change.oData.sheetIdTo]',
                                               "removed[change.nSheetId + '|' + change.oData.nRow + '|' + change.oData.nCol]", "removed[item.SheetId + '|' + data.nRow + '|' + data.nCol]", 'places[key]'],
         'lists, by a counted place': ['step[index]', 'Steps[steps]', 'Steps[mid]', 'Segments[lo]', 'ownChanges[index]', 'ownChanges[start]', 'reverseChanges[reverseIndex]', 'aResSerializable[firstChange]',
-                                      'Changes[range.Position + range.Length - 1 - reversed.length]'],
+                                      'Changes[range.Position + range.Length - 1 - reversed.length]', 'Changes[range.Position]'],
+        "the server's answer, which ONLYOFFICE reads by this name everywhere": ['result["lock"]'],
     },
     '50-own-rules.patch': {'a map by row number': ['heights[bbox.r1]', 'heights[key]', 'Object.keys(heights)']},
 }
