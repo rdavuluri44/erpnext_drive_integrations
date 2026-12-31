@@ -318,6 +318,29 @@ class KeptStartTests(unittest.TestCase):
         self.assertFalse((box / 'kit').exists())
 
 
+class StartCountTests(unittest.TestCase):
+    """The count of start_trial.py: what an opening is counted as, and the rule that was set down before the count."""
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location('start_trial', ROOT / 'integrations/onlyoffice/start_trial.py')
+        self.trial = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.trial)
+
+    def test_what_came_of_an_opening(self):
+        gone = {'did not load': ['a.js: net::ERR_ABORTED, the page, after 0.1 s']}
+        for opened, errors, more, what in ((True, [], gone, 'opened'), (False, ['Script error for "a"'], gone, self.trial.MISSING), (False, ['Load timeout for modules: a'], {}, self.trial.MISSING),
+                                           (False, [], gone, self.trial.MISSING), (False, ['x.extend is not a function'], gone, 'a script came too early'), (False, [], {}, 'no error told')):
+            self.assertEqual(self.trial.went({'opened': opened, 'errors': errors, **more}), what, (errors, more))
+
+    def test_what_decides(self):
+        t = self.trial
+        for ways, starts in (((t.KEPT, t.JUST), 'a repair is due'), ((t.KEPT,), 'a repair is due'), ((t.WAITED, t.JUST), 'not decided'), ((t.JUST,), "the trial's own doing"), ((), 'it did not happen')):
+            self.assertTrue(t.decided({**{(way, 'a script came too early'): 5 for way in t.WAYS}, **{(way, t.MISSING): 1 for way in ways}}).startswith(starts), ways)
+
+    def test_each_part_is_left_out_in_all_three_ways(self):
+        self.assertEqual([{(part * 3 + n) % 3 for n in range(3)} for part in range(len(self.trial.LATE))], [{0, 1, 2}] * len(self.trial.LATE))
+        self.assertEqual(len(self.trial.WAYS), 3)
+
+
 class RenderTests(unittest.TestCase):
     """What tools/prepare_runtime.py refuses to put on a site."""
     def setUp(self):

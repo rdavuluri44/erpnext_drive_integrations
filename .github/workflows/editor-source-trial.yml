@@ -23,6 +23,7 @@ jobs:
       whole: ${{ steps.parts.outputs.whole }}
     steps:
       # The whole round, or, for a push whose commit message says so, some parts: [only rules shift] or, not on the untouched image, [only ours rules shift].
+      # [also loads1 loads2]: the whole round and these, which are never in it otherwise.
       # [image hidden asked]: on the untouched image only these parts, because it has answered the others before; with ours the whole round, or what [only ...] says.
       - id: parts
         env:
@@ -44,6 +45,10 @@ jobs:
               else:
                   pairs = [p for p in pairs if {p[1], *p[1].split('+')} & set(wanted)]
               assert pairs, 'no such part'
+          also = re.search(r'\[also ([a-z0-9 -]+)\]', os.environ['SAID'])
+          if also:
+              assert not only and set(also[1].split()) <= {part for _, part in counted}, 'no such part'
+              pairs += [p for p in counted if p[1] in also[1].split()]
           asked = re.search(r'\[image ([a-z0-9 -]+)\]', os.environ['SAID'])
           if asked:
               assert set(asked[1].split()) <= {part for way, part in pairs if way == 'image'}, 'no such part'

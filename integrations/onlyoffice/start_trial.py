@@ -5,8 +5,12 @@
                                 the cache of the editor's own service worker, as people have it, and the others over the network: three times all but one of those
                                 parts, and ROUNDS times (4) a chosen lot. Then what `others` does. Ends with 1 when a file did not open.
     start_trial.py loads ROUNDS SEED
-                                how often a script does not load at all (OFFICE-37): only the openings with a cache, every second one without clearing the
-                                browser's own cache just before. It counts, for a person to read, and ends with 1 only when nothing could be tried.
+                                how often a script does not load at all (OFFICE-37): only the openings with a cache, in three ways in turn: the browser's own
+                                cache cleared just before, cleared and five seconds waited, not cleared. Each line says the way, and why a script did not load.
+                                What decides, set down before the count, from all its jobs of one side together: a failure without clearing = a repair is due,
+                                on whichever side it shows; failures only when cleared just before = the trial's own doing; one after the wait and none without
+                                clearing = not decided; none at all = it did not come again, the cause stays open. A script that came too early is another fault.
+                                It counts, for a person to read, and ends with 1 only when nothing could be tried.
     start_trial.py others       only this: an empty PDF form to fill in and the phone's view of three files, opened once each
     start_trial.py kit FOLDER   a folder for `faults.py start ours --kit FOLDER`: our files of the start, with the image's own spreadsheet script
 
@@ -27,7 +31,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SEED = 3822
-KEPT = ", Chrome's own cache kept"
+KEPT, WAITED, JUST = WAYS = 'not cleared', 'cleared, five seconds waited', 'cleared just before'       # Chrome's own cache, before an opening
+MISSING = 'a script did not load'
 LATE = ('component/BaseView', 'component/Window', 'util/utils', 'controller/Desktop')       # what the files of the start build on without naming it
 STARTED = "()=>{const n=window.SSE||window.DE||window.PE||window.PDFE,m=n&&n.getController&&n.getController('LeftMenu');return !document.getElementById('loading-mask')&&!!(m&&m.api)}"
 SCRIPTS = "()=>performance.getEntriesByType('resource').filter(r=>/web-apps/.test(r.name)&&/\\.js(\\?|$)/.test(r.name)).length"
@@ -66,15 +71,16 @@ def frame(p):
 def opened(p, ident, late=None, seconds=25):
     """Opens the file; `late`: this part is held back until the others are there. Did it open?"""
     from versions_trial import DRIVE
-    held, errors, failed = [], [], []
+    held, errors, failed, asked = [], [], [], time.time()
 
     def heard(error):
         errors.append(str(error)[:120])
 
     def missed(request):
-        # a script that did not load at all is another fault than one that came too early: which one, why, and did the worker answer for it
+        # a script that did not load at all is another fault than one that came too early: which one, why, when, and did the worker answer for it.
+        # In the first moment it can still be one that the page of before had asked for
         if '/web-apps/' in request.url and '.js' in request.url:
-            failed.append(f"{request.url.split('/web-apps/')[-1].split('?')[0]}: {request.failure}, {'the worker' if request.service_worker else 'the page'}")
+            failed.append(f"{request.url.split('/web-apps/')[-1].split('?')[0]}: {request.failure}, {'the worker' if request.service_worker else 'the page'}, after {time.time() - asked:.1f} s")
     p.page.on('pageerror', heard)
     p.context.on('requestfailed', missed)
     if late:
@@ -104,7 +110,7 @@ def opened(p, ident, late=None, seconds=25):
     p.context.remove_listener('requestfailed', missed)
     if late:
         p.page.unroute_all(behavior='ignoreErrors')
-    return {'opened': good, 'scripts': scripts, 'held back': was_held, 'errors': errors[:2], **({'did not load': failed[:4]} if failed else {})}
+    return {'opened': good, 'scripts': scripts, 'held back': was_held, 'errors': errors[:2], **({'did not load': failed[:8]} if failed else {})}
 
 
 class Plain:
@@ -122,15 +128,34 @@ def person(v, browser):
     return p
 
 
-def filled(p, ident, judge):
-    """The scripts in the worker's cache once it has them all: it is there from the second opening on. These openings count too."""
-    names = []
+def went(said):
+    """What came of an opening. 'did not load' alone says nothing: a request of the page before is broken off too."""
+    told = ' '.join(said['errors'])
+    return 'opened' if said['opened'] else MISSING if 'Script error for' in told or 'Load timeout for' in told or not told and 'did not load' in said else \
+        'a script came too early' if told else 'no error told'
+
+
+def decided(kinds):
+    """What the count of one side says; the rule stands at the top of this file."""
+    missing = {way: kinds.get((way, MISSING), 0) for way in WAYS}
+    return ('a repair is due: it happens without clearing' if missing[KEPT] else 'not decided: it happens after the wait too' if missing[WAITED] else
+            "the trial's own doing: only when cleared just before" if missing[JUST] else 'it did not happen, the cause stays open')
+
+
+def filled(p, ident, judge, missing=None, clear=None):
+    """The scripts in the worker's cache once it has them all: it is there from the second opening on. These openings count too.
+    What Chrome takes from its own cache the worker can miss: with `clear` that cache is emptied before the next try, and five seconds waited."""
+    names, way = [], KEPT
     for _ in range(6):
-        judge(opened(p, ident))
+        judge(opened(p, ident), way)
         p.rest(4)                                        # it keeps them after the page has them
         names = frame(p).evaluate(CACHED, None) or []
-        if len(names) > 120:
+        if len(names) > 120 and (not missing or not clear or any(f'/{missing}.js' in n for n in names)):
             return names
+        if clear:
+            clear()
+            p.rest(5)
+            way = WAITED
     raise RuntimeError(f'the cache did not fill: {len(names)}')
 
 
@@ -198,17 +223,15 @@ def main(rounds, seed=SEED, count=False):
             browser = play.chromium.launch(channel='chrome', args=['--ignore-certificate-errors-spki-list=' + key])
             print('Chrome', browser.version, flush=True)
 
-        def judge(p, name, said):
+        def judge(p, name, said, way=KEPT):
             nonlocal tried
             tried += 1
-            when = "Chrome's cache just cleared" if 'in the cache before' in said and KEPT not in name else "Chrome's cache as it was"
-            kinds[when, 'opened' if said['opened'] else 'a script did not load' if 'did not load' in said or any('Script error for' in e for e in said['errors']) else
-                  'a script came too early' if said['errors'] else 'no error told'] += 1
+            kinds[way, went(said)] += 1
             if not said['opened']:
                 broke.append(name)
                 if p:
                     p.page.screenshot(path=str(v.OUT / f'start-{len(broke)}.png'))
-            print('ok   ' if said['opened'] else 'WRONG', name, said, flush=True)
+            print('ok   ' if said['opened'] else 'WRONG', name, {'Chrome\'s cache': way, **said}, flush=True)
         for editor, (kind, data) in files.items():
             ident = v.SITE.put(f'start.{kind}', data)
             for part in () if count else LATE:
@@ -221,19 +244,22 @@ def main(rounds, seed=SEED, count=False):
             p = person(v, browser)
             cache = p.context.new_cdp_session(p.page)
             for index, (missing, number) in enumerate([(part, n) for part in LATE for n in (1, 2, 3)] + [(None, n) for n in range(1, rounds + 1)]):
-                name = f'{editor}, ' + (f'all in the cache but {missing} {number}' if missing else f'mixed cache {number}') + (KEPT if count and index % 2 else '')
+                name = f'{editor}, ' + (f'all in the cache but {missing} {number}' if missing else f'mixed cache {number}')
+                way = WAYS[index % 3] if count else JUST
                 try:
-                    names = filled(p, ident, lambda said: judge(p, name + ', before it', said))
+                    names = filled(p, ident, lambda said, way: judge(p, name + ', before it', said, way), missing, (lambda: cache.send('Network.clearBrowserCache')) if count else None)
                     kept = frame(p).evaluate(CACHED, [n for n in names if f'/{missing}.js' not in n] if missing else chance.sample(names, chance.randint(11, 87)))
                     if missing and kept != len(names) - 1:
                         raise RuntimeError(f'{len(names) - kept} scripts taken out, not one')
-                    if KEPT not in name:
+                    if way != KEPT:
                         cache.send('Network.clearBrowserCache')
+                    if way == WAITED:
+                        p.rest(5)
                 except Exception as problem:
                     lost.append(f'{name}: {str(problem)[:200]}')
                     continue
                 said = opened(p, ident)
-                judge(p, name, {**said, 'in the cache before': kept})
+                judge(p, name, {**said, 'in the cache before': kept}, way)
                 if not missing and not 0 < kept < said['scripts'] and said['opened']:
                     lost.append(name + ': the cache was not mixed')
             p.context.close()
@@ -242,7 +268,9 @@ def main(rounds, seed=SEED, count=False):
     if lost:
         print('could not be tried: ' + '; '.join(lost))
     for (when, what), number in sorted(kinds.items()):
-        print(f'COUNT {when}: {what}: {number}')
+        print(f"COUNT Chrome's cache {when}: {what}: {number}")
+    if count:
+        print('DECIDED BY THIS JOB ALONE: ' + decided(kinds))
     print(f'RESULT {len(broke)} of {tried} did not open' + (': ' + '; '.join(broke) if broke else ''))
     return (0 if tried else 1) if count else 1 if broke or lost else 0
 
