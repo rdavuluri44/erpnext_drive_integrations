@@ -1,6 +1,6 @@
 // Filled-down formulas (one formula shared by a column) that look into other rows, several blocks of rows taken out in one step, and the undo: every cell has to
-// say what it said before (P61, OFFICE-24). node formulas.js TREE [ROUNDS] [SEED] [SHOW]
-const [, , tree, rounds = 0, seed = 1, show = 5] = process.argv, T = require('./pages.js')(tree);
+// say what it said before (P61, OFFICE-24). node formulas.js TREE [ROUNDS] [SEED] [SHOW] [all]: all of the fixed cases, some minutes
+const [, , tree, rounds = 0, seed = 1, show = 5, all] = process.argv, T = require('./pages.js')(tree);
 let state = +seed * 7919 + 1;
 const rnd = n => (state = (state * 1103515245 + 12345) % 2147483648) % n, L = c => String.fromCharCode(65 + c), ROWS = 26;
 // as a file brings it: one formula that knows its first cell and its area
@@ -100,8 +100,8 @@ round('each adds the one above it, five rows out, then the first one', [[0, 1, 4
 round('four blocks, the first note at the last one', [[0, 1, 4, 24, 'A5*2']], [[19, 2], [14, 2], [9, 2], [4, 1]], null, false, 'rows');
 for (const [name, text] of [['one row up', 'B4+A5'], ['one row down', 'A6*2'], ['five rows down', 'A10*2'], ['three rows up', 'A2*2'], ['a sum down to itself', 'SUM(A3:A5)'],
 	['the first cell fixed', 'SUM(A$2:A5)'], ['its own row', 'A5*2'], ['the other sheet', 'Sheet2!A6*2']])
-	for (const by of ['rows', 'cells']) {
-		for (const own of [[[0, 1, 5, 20, text]], [[0, 1, 5, 20, text, [15, 17]]]]) {
+	for (const by of all ? ['rows', 'cells'] : ['rows']) {
+		for (const own of [[[0, 1, 5, 20, text, [15, 17]]], [[0, 1, 5, 20, text]]].slice(0, all ? 2 : 1)) {
 			const what = name + (own[0][5] ? ' (pieces)' : '');
 			round(what + ', two blocks, ' + by, own, [[14, 2], [3, 5]], null, false, by);
 			round(what + ', the lower block first and far down, ' + by, own, [[12, 3], [3, 1]], null, false, by);
