@@ -533,20 +533,37 @@ def right_names(s):
             and s['one more'] == [*taken, 'View2', 'view1'] == s['names in the file'] and s['Excel'] == '' and s['file']['H5'] == 'before' and not s['window'] and not s['errors'])
 
 
+def new_view(v):
+    """The person's new view. ONLYOFFICE refuses it with a window of its own while it still holds another person's new view; what is typed then goes into that window, not into the
+    sheet, and Enter closes it. So the window is read and closed, and the view asked for again. Gives the windows seen."""
+    said = []
+    for _ in range(6):
+        v.js('()=>{%s}' % NEW_VIEW, wait=6)
+        if any(n.endswith(' *') for n in v.views()):
+            return said
+        said.append(v.window())
+        v.page.keyboard.press('Enter')
+        v.rest(4)
+    raise RuntimeError('no new view in six tries: ' + str(said))
+
+
 def several(whose):
     """Two people, each in a new view of their own, beside five stored ones. The first deletes three in one call, as our page's clean-up is written (`emptyBin`): `whose` in that order."""
     def run(browser, name):
         a = Visit(browser, book(views=view_xml('', 'Stay 1', 'Go 1', 'Stay 2', 'Go 2', 'Stay 3')))
-        a.js('()=>{%s}' % NEW_VIEW, wait=6)
+        new_view(a)
         b = Visit(browser, None, a.ident, who='Second')
-        b.js('()=>{%s}' % NEW_VIEW, wait=6)
-        seen = {'before': [names(a), names(b)]}
+        seen = {'refused at first': new_view(b)}
+        a.rest(4)
+        seen['before'] = [names(a), names(b)]
         a.js('(l)=>{const all=Asc.editor.asc_getNamedSheetViews();Asc.editor.asc_deleteNamedSheetViews(l.map(n=>all.find(v=>v.asc_getName()===n)))}', whose, wait=8)
         seen['after'], seen['in'] = [names(a), names(b)], [[n for n in v.views() if n.endswith(' *')] for v in (a, b)]
+        seen['windows'] = a.window() + b.window()
         b.write('H6', 'after')
         a.write('H5', 'before')
         a.rest(4)
-        seen['windows'], seen['errors'] = a.window() + b.window(), (a.errors + b.errors)[:2]
+        seen['typed'] = [[v.value(cell) for cell in ('H5', 'H6')] for v in (a, b)]
+        seen['windows'], seen['errors'] = seen['windows'] + a.window() + b.window(), (a.errors + b.errors)[:2]
         a.picture(name)
         b.page.close()
         seen['file'] = a.saved()
@@ -554,7 +571,7 @@ def several(whose):
         return seen
     stay = sorted({'Stay 1', 'Go 1', 'Stay 2', 'Go 2', 'Stay 3', 'View1', 'View2'} - set(whose))
     return run, lambda s: (s['before'] == [sorted([*stay, *whose])] * 2 and s['after'] == [stay, stay] and s['names in the file'] == stay and s['in'] == [[] if 'View1' in whose else ['View1 *'], ['View2 *']]
-                           and (s['file']['H5'], s['file']['H6']) == ('before', 'after') and not s['windows'] and not s['errors'])
+                           and s['typed'] == [['before', 'after']] * 2 and (s['file']['H5'], s['file']['H6']) == ('before', 'after') and not s['windows'] and not s['errors'])
 
 
 def name_back(browser, name):
