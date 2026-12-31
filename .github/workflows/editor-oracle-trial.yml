@@ -45,6 +45,24 @@ jobs:
           path: ${{ runner.temp }}/kits
           retention-days: 5
 
+  # Without a browser, on the source with all patches: the undo in the editor's model, fixed cases and other random rounds in each run
+  model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          LOCK=integrations/onlyoffice/source/lock.json; D=integrations/onlyoffice/model_trial; bad=0
+          git clone -q --depth 1 --branch "$(jq -r .source.tag $LOCK)" "https://github.com/$(jq -r .source.github $LOCK).git" "$RUNNER_TEMP/sdkjs"
+          for p in integrations/onlyoffice/source/*.patch; do git -C "$RUNNER_TEMP/sdkjs" apply --whitespace=nowarn "$PWD/$p"; done
+          for one in throws locks drawings sides twice cutback between "blocks 40" "several 60" "lists 40"; do
+            set -- $one; echo "== $1"
+            node $D/$1.js "$RUNNER_TEMP/sdkjs" ${2:+$2 $GITHUB_RUN_NUMBER} || { echo "WRONG $1"; bad=1; }
+          done
+          exit $bad
+
   trial:
     needs: build
     runs-on: ubuntu-24.04

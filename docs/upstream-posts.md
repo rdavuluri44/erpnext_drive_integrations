@@ -30,7 +30,7 @@ Account: `rdavuluri44`.
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4057](https://github.com/ONLYOFFICE/DocumentServer/issues/4057) | A rule of conditional formatting keeps the old cell in its formula when cells move, also in the saved file (OFFICE-28, not repaired by us yet) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0 |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4061](https://github.com/ONLYOFFICE/DocumentServer/issues/4061) | Copying a formula past its fixed row or column puts the $ on the wrong end of an area (OFFICE-34, comes with patch 45; not repaired by us yet) | P61 | waiting | 2026-12-31: posted; the same on 10.0.0.1, 10.0.5.68 and 10.1.0.7; Excel 2021 gives the right formulas |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4063](https://github.com/ONLYOFFICE/DocumentServer/issues/4063) | A formula typed while another user deletes a row keeps its old references for that user, and sometimes in the saved file (no correction of ours) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0 build 169 |
-| 2026-12-31 | [ONLYOFFICE/DocumentServer#4068](https://github.com/ONLYOFFICE/DocumentServer/issues/4068) | Deleting the visible rows of a filtered range removes comments and drop-down lists from the hidden rows that stay, and moves a chart below too far up (our correction, patch 18, is not in the build yet) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0 build 169 only |
+| 2026-12-31 | [ONLYOFFICE/DocumentServer#4068](https://github.com/ONLYOFFICE/DocumentServer/issues/4068) | Deleting the visible rows of a filtered range removes comments and drop-down lists from the hidden rows that stay, and moves a chart below too far up | P61 | waiting | 2026-12-31: posted; seen on 10.0.0 build 169 only |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4064](https://github.com/ONLYOFFICE/DocumentServer/issues/4064) | A table heading or total label typed while another user's new row or column comes in before the table leaves wrong column names or a missing label in the saved file (our correction OFFICE-36) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0 only, 10.0.5.68 and 10.1.0.7 not tried |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4054](https://github.com/ONLYOFFICE/DocumentServer/issues/4054) | A row inserted in a filtered sheet view stays hidden for the other user in the same view when the row above it is hidden (our correction OFFICE-22) | P61 | waiting | 2026-12-31: posted; no existing report found (searched insert row filter, insert row sheet view, sheet view co-editing, row hidden co-editing) |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4056](https://github.com/ONLYOFFICE/DocumentServer/issues/4056) | After deleting rows under a filter, another user's next edit appears in the wrong row, on 10.1.0.7 also in the saved file (our correction OFFICE-26) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0, 10.0.5.68 and 10.1.0.7 |
@@ -48,6 +48,7 @@ Account: `rdavuluri44`.
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4060](https://github.com/ONLYOFFICE/DocumentServer/issues/4060) | OK with everything ticked on a column without a filter leaves an empty columnFilter in a sheet view, and Excel does not open the saved file (our correction OFFICE-27) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0, other versions not tried |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#3815](https://github.com/ONLYOFFICE/DocumentServer/issues/3815) | By another reporter, not our post, watched only: a text document never loads after "Cannot read properties of undefined (reading 'extend')" in TextareaField.js, one of the files we repair (OFFICE-37) | P61 | waiting | 2026-12-31: open since 27 September 2026; watched from today |
 | 2026-12-31 | [ONLYOFFICE/web-apps#3228](https://github.com/ONLYOFFICE/web-apps/pull/3228) | By another author, not our post, watched only: names the missing parts in five of ONLYOFFICE's files. When a release has it, our copies of those files go (OFFICE-37) | P61 | waiting | 2026-12-31: open since 6 October 2026, not merged; tried on a scratch copy in Node: 30 of 300 random orders still fail, 0 with two more files named |
+| 2027-01-01 | [ONLYOFFICE/DocumentServer#4070](https://github.com/ONLYOFFICE/DocumentServer/issues/4070) | A list whose headings are dates or formatted numbers is made a table, and the headings become bare numbers: Jan-26 becomes 46023 (no correction of ours yet) | P61 | waiting | 2027-01-01: posted; seen on 10.0.0 build 169 only; Excel 2021 keeps the headings as they are written |
 
 ## Log
 
@@ -188,7 +189,9 @@ Register: OFFICE-28.
 
 - 2026-12-31: posted; seen on 10.0.0 build 169
 
-### ONLYOFFICE/DocumentServer#4068: Deleting the visible rows of a filtered range removes comments and drop-down lists from the hidden rows that stay, and moves a chart below too far up (our correction, patch 18, is not in the build yet)
+### ONLYOFFICE/DocumentServer#4068: Deleting the visible rows of a filtered range removes comments and drop-down lists from the hidden rows that stay, and moves a chart below too far up
+
+Register: OFFICE-38.
 
 - 2026-12-31: posted; seen on 10.0.0 build 169 only
 
@@ -293,3 +296,9 @@ Register: OFFICE-37.
 Register: OFFICE-37.
 
 - 2026-12-31: open since 6 October 2026, not merged; tried on a scratch copy in Node: 30 of 300 random orders still fail, 0 with two more files named
+
+### ONLYOFFICE/DocumentServer#4070: A list whose headings are dates or formatted numbers is made a table, and the headings become bare numbers: Jan-26 becomes 46023 (no correction of ours yet)
+
+Register: OFFICE-39.
+
+- 2027-01-01: posted; seen on 10.0.0 build 169 only; Excel 2021 keeps the headings as they are written

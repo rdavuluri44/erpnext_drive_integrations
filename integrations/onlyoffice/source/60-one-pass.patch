@@ -1,5 +1,5 @@
 diff --git a/cell/model/CollaborativeEditing.js b/cell/model/CollaborativeEditing.js
-index 46f2674..13ddfb7 100644
+index 2abe6bc..bf5ca81 100644
 --- a/cell/model/CollaborativeEditing.js
 +++ b/cell/model/CollaborativeEditing.js
 @@ -1047,12 +1047,24 @@
@@ -42,7 +42,7 @@ index 46f2674..13ddfb7 100644
  				if (AscCommon.CollaborativeEditing !== t)
  					return;						// another file by now
  				let isLate = t.haveOtherChanges() || count !== history.Changes.length || AscCommon.History.Have_Changes();
-@@ -1357,6 +1376,34 @@
+@@ -1359,6 +1378,34 @@
  			return isUpdated && !trace.CheckTime() ? result : null;
  		};
  
@@ -921,10 +921,39 @@ index a98f487..64aa2f9 100644
  	  if (this.Api.isEditVisibleAreaOleEditor) {
  		  const oOleSize = this.getOleSize();
 diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
-index f482ef3..127b583 100644
+index 3587ebe..e5d716f 100644
 --- a/cell/view/WorksheetView.js
 +++ b/cell/view/WorksheetView.js
-@@ -23474,10 +23474,17 @@ function isAllowPasteLink(pastedWb) {
+@@ -19201,13 +19201,21 @@ function isAllowPasteLink(pastedWb) {
+ 
+ 								var bExcludeHiddenRows = t.model.autoFilters.bIsExcludeHiddenRows(checkRange, t.model.selectionRange.activeCell);
+ 								var goneRows = bExcludeHiddenRows ? t.model._getNoHiddenRowsArr(checkRange.r1, checkRange.r2) : [{start: checkRange.r1, stop: checkRange.r2}];
+-								for (var i = goneRows.length - 1; i >= 0; i--) {
+-									var goneRange = new asc_Range(checkRange.c1, goneRows[i].start, checkRange.c2, goneRows[i].stop);
+-									t.cellCommentator.updateCommentsDependencies(false, val, goneRange);
+-									t.shiftCellWatches(false, val, goneRange);
+-									t.model.shiftDataValidation(false, val, goneRange, true);
+-									t.model.removeRows(goneRange.r1, goneRange.r2);
+-									goneRanges.push(goneRange);
++								// Changed by Unformat, 2026-12-31: what points at the rows is moved once for all blocks
++								var goneRun = t.model.startShiftRun(goneRows, 0, gc_nMaxCol0);
++								try {
++									for (var i = goneRows.length - 1; i >= 0; i--) {
++										var goneRange = new asc_Range(checkRange.c1, goneRows[i].start, checkRange.c2, goneRows[i].stop);
++										t.cellCommentator.updateCommentsDependencies(false, val, goneRange);
++										t.shiftCellWatches(false, val, goneRange);
++										t.model.shiftDataValidation(false, val, goneRange, true);
++										t.model.removeRows(goneRange.r1, goneRange.r2);
++										goneRanges.push(goneRange);
++									}
++								} finally {
++									if (goneRun) {
++										goneRun.End();
++									}
+ 								}
+ 
+ 								t._updateSlicers(updateRange);
+@@ -23483,10 +23491,17 @@ function isAllowPasteLink(pastedWb) {
  						shownRows = [{start: arn.r1, stop: arn.r2}];
  					}
  					var chosenRange = arn;
