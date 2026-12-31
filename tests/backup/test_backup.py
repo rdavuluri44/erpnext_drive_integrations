@@ -285,6 +285,38 @@ class DrillImportTests(unittest.TestCase):
             self.assertIn('finished_at', report)
             self.assertFalse((Path(self.tmp.name) / 'scratch').exists())
 
+    def test_a_profile_that_is_not_valid_has_its_report_and_nothing_is_touched(self):
+        keep = Path(self.tmp.name) / 'scratch'
+        keep.mkdir()
+        for wrong in ({'restic_image': 'restic/restic:latest'}, {'scratch': None}):
+            report = {}
+            with self.assertRaises((ValueError, TypeError)):
+                restore_drill.drill(dict(profile(self.tmp.name), **{'scratch': str(keep), **wrong}), report)
+            self.assertEqual((report['result'], report['databases']), ('failed', {}))
+            self.assertIn('ended_early', report)
+            self.assertIn('finished_at', report)
+            self.assertTrue(keep.exists())
+
+    @unittest.skipUnless(os.name == 'posix', 'signals to oneself')
+    def test_a_stop_while_the_folder_is_removed_still_gives_a_whole_report(self):
+        before, real = signal.getsignal(signal.SIGTERM), restore_drill.shutil.rmtree
+
+        def rmtree(path, **kw):
+            os.kill(os.getpid(), signal.SIGTERM)
+            real(path, **kw)
+        report = {}
+        restore_drill.end_cleanly_when_stopped()
+        restore_drill.shutil.rmtree = rmtree
+        try:
+            with self.assertRaises(SystemExit):
+                self.run_drill([(0, [], 230, 'volume v1')], report)
+        finally:
+            restore_drill.shutil.rmtree = real
+            signal.signal(signal.SIGTERM, before)
+        self.assertEqual((report['result'], report['left_behind'], report['ended_early']), ('failed', ['volume v1'], 'SystemExit'))
+        self.assertIn('finished_at', report)
+        self.assertFalse((Path(self.tmp.name) / 'scratch').exists())
+
 
 class FakeDocker:
     """Docker as the drill sees it: one database image that makes one volume, and a volume of somebody else.
@@ -323,7 +355,7 @@ class FakeDocker:
 
 
 class DrillTidyTests(unittest.TestCase):
-    """The drill also removes its databases' storage and fails when something of its own is left."""
+    """The drill removes its databases' storage and fails when something of its own is left."""
 
     def run_import(self, docker, ready=lambda *a: None):
         left, count = [], restore_drill.count_tables

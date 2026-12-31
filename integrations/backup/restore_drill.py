@@ -199,15 +199,32 @@ def check_sqlite(root, relative):
 
 
 def drill(profile, report=None):
-    """[report] is filled as the drill goes, so what is known is there also when it ends early."""
+    """[report] is filled as the drill goes and is complete however the drill ends: by an error, a stop or a profile
+    that is not valid."""
     report = {} if report is None else report
-    scratch = Path(profile['scratch'])
-    validate(dict(profile, tier='test', staging=profile.get('staging', str(scratch))))
-    if scratch.exists(): shutil.rmtree(scratch)
-    scratch.mkdir(parents=True, mode=0o700)
     report.update(started_at=datetime.now(timezone.utc).isoformat(), result='failed', databases={})
-    left, fetch, passed = [], 'restore-drill-restic-' + secrets.token_hex(3), False
+    left, passed = [], False
     try:
+        scratch = Path(profile['scratch'])
+        validate(dict(profile, tier='test', staging=profile.get('staging', str(scratch))))
+        passed = restore_and_import(profile, scratch, report, left)
+    except BaseException as error:
+        report['ended_early'] = type(error).__name__
+        raise
+    finally:
+        with finish_first():
+            if left: report['left_behind'] = left
+            if passed and not left: report['result'] = 'passed'
+            report['finished_at'] = datetime.now(timezone.utc).isoformat()
+    return report
+
+
+def restore_and_import(profile, scratch, report, left):
+    """The drill's work. True when every database is good; what could not be removed is added to [left]."""
+    if scratch.exists(): shutil.rmtree(scratch)
+    fetch = 'restore-drill-restic-' + secrets.token_hex(3)
+    try:
+        scratch.mkdir(parents=True, mode=0o700)
         try:
             subprocess.run(_restore_argv(profile, scratch, fetch), check=True, stdout=subprocess.DEVNULL)
         finally:
@@ -239,20 +256,13 @@ def drill(profile, report=None):
         failed = {k: v.get('import_exit', v.get('integrity', 'missing'))
                   for k, v in report['databases'].items() if 'tables' not in v}
         short = {k: v['tables'] for k, v in report['databases'].items() if 'tables' in v and v['tables'] < minimum.get(k, 1)}
-        passed = bool(report['databases']) and not short and not failed
         if short: report['too_few_tables'] = short
         if failed: report['import_failed'] = failed
-    except BaseException as error:
-        report['ended_early'] = type(error).__name__
-        raise
+        return bool(report['databases']) and not short and not failed
     finally:
         with finish_first():
             shutil.rmtree(scratch, ignore_errors=True)
-        if scratch.exists(): left.append('folder ' + str(scratch))
-        if left: report['left_behind'] = left
-        if passed and not left: report['result'] = 'passed'
-        report['finished_at'] = datetime.now(timezone.utc).isoformat()
-    return report
+            if scratch.exists(): left.append('folder ' + str(scratch))
 
 
 def _restore_argv(profile, scratch, name):
@@ -270,9 +280,10 @@ if __name__ == '__main__':
     try:
         drill(settings, result)
     finally:
-        if result:  # also when it ended early: the check of this report must not go on reading last week's
+        state = Path(settings.get('state') or '')
+        if state.is_absolute():  # however the drill ended
             with finish_first():
-                state = Path(settings['state']); state.mkdir(parents=True, exist_ok=True, mode=0o700)
+                state.mkdir(parents=True, exist_ok=True, mode=0o700)
                 (state / 'last-drill.json').write_text(json.dumps(result, indent=2) + '\n')
                 print(json.dumps(result), flush=True)
     if result['result'] != 'passed': raise SystemExit(1)

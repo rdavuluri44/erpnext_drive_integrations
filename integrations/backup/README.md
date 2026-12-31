@@ -23,8 +23,12 @@ Every dump needs its kind (`mariadb` or `postgres`) in the drill profile's
   a failed import instead of stopping with a traceback (P132). At the end it removes each container with the
   storage Docker made for it, and checks that they are gone. Anything of its own that is left is named in the
   report (`left_behind`) and fails the drill. It touches only what it made itself. When it is stopped
-  (`systemctl stop`, a shutdown) it clears up first; a drill that ends early writes a failed report
-  (`ended_early`).
+  (`systemctl stop`, a shutdown) it clears up first. A drill that ends early, a profile that is not valid
+  included, writes a failed report (`ended_early`). Without a report: a profile that cannot be read as JSON, is
+  not private to root, or names no full path for `state`; then only the service's own failure shows it.
+- **Killed hard** (a power cut, `kill -9`) the drill cannot clear up, and the next drill does not look for what an
+  earlier one left, apart from its scratch folder. Look for containers named `restore-drill-…` and their volumes by
+  hand.
 - `integrations/backup/*.example.json`: profile templates (no secrets)
 - `integrations/backup/*.service.example`, `*.timer.example`: systemd units
 - `tests/backup/test_backup.py`
