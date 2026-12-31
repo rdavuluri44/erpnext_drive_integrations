@@ -1,7 +1,9 @@
 """The private copy of an unsaved form (docs/guides/desk-portal.md): what it may hold, what it says to nobody, and that nothing is forgotten in the
 guide. Who opens it, when it is offered and what the page puts back are tried with the real Frappe and ERPNext: tools/form_copy_trial/."""
+import contextlib
 import json
 import re
+import sqlite3
 import sys
 import types
 import unittest
@@ -150,6 +152,24 @@ class TheCalls(unittest.TestCase):
         self.assertEqual(len(self.logged), 1)
         self.assertNotIn('word', str(self.logged))
         self.assertIn('ValueError', self.logged[0][1])
+
+    def test_a_session_our_sign_in_has_ended_is_not_open_although_frappe_keeps_its_row(self):
+        text = (ROOT / 'erpnext_drive_integrations/portal/sso.py').read_text(encoding='utf-8')
+        db = sqlite3.connect(':memory:')
+        db.row_factory = sqlite3.Row
+        db.executescript(text.partition("db.executescript('''")[2].partition("''')")[0].replace('PRAGMA journal_mode=WAL;', ''))
+        for browser, revoked in (('this', 0), ('shut down', 1), ('tablet', 0), ('signed out', 0)):
+            db.execute('INSERT INTO browsers(id, user, revoked, created) VALUES(?, ?, ?, 1)', (browser, 'a@example.com', revoked))
+        for name, browser in (('mine', 'this'), ('mine before', 'this'), ('old', 'shut down'), ('other', 'tablet'), ('out', 'signed out')):
+            db.execute('INSERT INTO sessions(site, hash, browser, oidc_sid, user, created) VALUES(?, ?, ?, ?, ?, 1)', ('site', name, browser, 'oidc ' + name, 'a@example.com'))
+        db.execute('INSERT INTO revoked_oidc(sid, created) VALUES(?, 1)', ('oidc out',))
+        sso = types.SimpleNamespace(enabled=lambda: True, registry=lambda: contextlib.nullcontext(db))
+        self.local.site = 'site'
+        service, asked = self.api.service, ['mine', 'mine before', 'old', 'other', 'out', 'a password only']
+        with mock.patch.dict(sys.modules, {'erpnext_drive_integrations.portal': types.SimpleNamespace(sso=sso)}), mock.patch.object(service, '_session', lambda: 'mine'):
+            self.assertEqual(service._known(asked), ({'old', 'out'}, {'mine', 'mine before'}))
+            sso.enabled = lambda: False
+            self.assertEqual(service._known(asked), (set(), set()))
 
     def test_a_fault_after_the_save_is_written_without_a_value_and_ends_there(self):
         service, form = self.api.service, self.local.form_dict

@@ -578,6 +578,8 @@ def the_page_goes(me):
         threading.Event().wait(0.1)
     print('    the browser ended; its page said goodbye:', len(gone) > before, flush=True)
     me.start()
+    # The next sign-in ends the older one, as our own sign-in does with an older computer.
+    site(f'frappe.db.set_value("User", {A!r}, "simultaneous_sessions", 1)\nfrappe.clear_cache(user={A!r})\nout = 1')
     check('a browser that is ended in order keeps it too', copies() == 1, copies())
     me.sign_in(A)
     frame = me.again(was['name'])
@@ -674,11 +676,20 @@ def main():
     with sync_playwright() as play:
         me = Person(play, tax)
         try:
-            saved_orders(me, lose_and_come_back(me))
-            for part in (price_rule_at_a_save, answer_lost, file_in_a_field, given_up, the_page_goes, it_does_not_open, one_refused, two_and_large):
-                part(me)
+            name = []
+            for part in (lambda me: name.append(lose_and_come_back(me)), lambda me: saved_orders(me, name[0]), price_rule_at_a_save, answer_lost, file_in_a_field, given_up,
+                         the_page_goes, it_does_not_open, one_refused, two_and_large):
+                try:
+                    part(me)
+                except (Error, SystemExit, IndexError) as error:      # the next part starts anew, so one run says as much as it can
+                    check('the part runs to its end', False, error)
+                    me.shot(f'stopped-{len(failed)}')
+                    ends(A)
+                    site('frappe.db.sql("delete from `tabUnsaved Form`")\nout = 1')
+                    me.browser.close()
+                    me.start()
+                    me.sign_in(A)
         except (Error, SystemExit) as error:
-            me.shot('stopped')
             check('the trial runs to its end', False, error)
         finally:
             ours = [e for e in me.wrong if re.search('form-copy|__formCopy', e)]

@@ -841,7 +841,9 @@ Several lost forms are asked about one after another, the newest first. The busi
 **Which form counts as lost:** one the person had changed and not saved, whose window is gone without their choice: the sign-in ended (by itself, by a newer one, by a
 sign-out in another window), or the browser or the PC stopped, also in good order: a shutdown, an update of the client, a browser that is closed. **A page that goes deletes
 nothing.** Not lost, so its copy is deleted: saved; given up by the person's own press on a question of the Desk ("Close anyway", the sign-out, "Switch off"). After a reload
-the browser itself had asked about, the form is offered once more: the page cannot tell that press from a shutdown. A form still open in another window is not offered. The
+the browser itself had asked about, the form is offered once more: the page cannot tell that press from a shutdown. A form still open in another window is not offered: a window of the same
+browser, or of another sign-in that still stands. An older computer that a newer sign-in has ended counts as gone at once, also when it is switched off. (Only for a sign-in with
+a password, without our sign-in service: a form left on another computer is offered when that session has ended.) The
 questions of the Desk count every changed form of the page now, also one behind the form that shows.
 
 **What a copy is**

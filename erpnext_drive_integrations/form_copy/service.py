@@ -173,6 +173,20 @@ def keep(person, window, kind, name, new, base, content, took=None):
     return row
 
 
+def _known(sessions):
+    """(ended, here) of these sessions, by our own sign-in: those it has ended, whose row Frappe keeps until that computer loads a page again
+    (it may be switched off), and those of this browser."""
+    from erpnext_drive_integrations.portal import sso
+    if not sso.enabled():
+        return set(), set()
+    with sso.registry() as db:
+        rows = db.execute("SELECT s.hash, s.browser, b.revoked OR r.sid IS NOT NULL AS ended FROM sessions s JOIN browsers b ON b.id=s.browser"
+                          f" LEFT JOIN revoked_oidc r ON r.sid=s.oidc_sid WHERE s.site=? AND s.hash IN ({','.join('?' * len(sessions))})",
+                          (frappe.local.site, *sessions)).fetchall()
+    browser = next((row['browser'] for row in rows if row['hash'] == _session()), None)
+    return {row['hash'] for row in rows if row['ended']}, {row['hash'] for row in rows if row['browser'] == browser}
+
+
 def _lost(user, live):
     """The person's copies whose window is gone without a choice of theirs, the newest first. `live`: the windows of this browser that are
     open, and the keys of copies opened in them; None: unknown."""
@@ -184,12 +198,14 @@ def _lost(user, live):
     table = frappe.qb.DocType('Sessions')      # Frappe keeps the hash of a session's id there, and so does a copy (_session)
     signed = set(frappe.qb.from_(table).select(table.sid).where(table.sid.isin({row.session for row in rows}))
                  .where(table.lastupdate > get_expired_threshold()).run(pluck=True))
-    mine = _session()
+    mine = {_session()}
+    ended, same = _known(sorted({row.session for row in rows if row.session} | mine))
+    signed, mine = signed - ended, mine | same
 
     def there(row):
         if live is not None and (row.window in live or row.name in live):
             return True
-        return row.session in signed and (row.session != mine or live is None)
+        return row.session in signed and (row.session not in mine or live is None)
     here = {row.form for row in rows if there(row)}     # open again in a window: that one counts
     return [row for row in rows if not there(row) and row.form not in here]
 
