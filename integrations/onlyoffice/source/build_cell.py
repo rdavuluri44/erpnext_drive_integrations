@@ -33,6 +33,8 @@ def compiled(sdkjs, out, header):
     args += ['--js=' + name for name in large] + [f'--chunk=sdk-all:{len(large)}:sdk-all-min',
                                                   f'--chunk_wrapper=sdk-all:{header}\n(function(window, undefined) {{%s\n}})(window);']
     subprocess.run(['java', '-Xmx10g', '-jar', os.environ['COMPILER_JAR'], *args, f'--chunk_output_path_prefix={out}/'], cwd=sdkjs, check=True)
+    last = out / 'sdk-all.js'
+    last.write_bytes(last.read_bytes().rstrip(b'\n'))          # theirs ends without a line break
 
 
 def build(sdkjs, out, *patches):
@@ -40,7 +42,7 @@ def build(sdkjs, out, *patches):
     out.mkdir(parents=True, exist_ok=True)
     for patch in patches:
         subprocess.run(['git', 'apply', '--whitespace=nowarn', str(Path(patch).resolve())], cwd=sdkjs, check=True)
-    header = (sdkjs / 'build/license.header').read_text(encoding='utf-8').rstrip()
+    header = (sdkjs / 'build/license.header').read_text(encoding='utf-8')
     for mark, value in {'@@AppCopyright': 'Copyright (C) Ascensio System SIA 2009-2026. All rights reserved', '@@PublisherUrl': 'https://www.onlyoffice.com/',
                         '@@Version': VERSION, '@@Build': NUMBER}.items():
         header = header.replace(mark, value)
@@ -57,7 +59,7 @@ def same(out, own):
         if ours != theirs:
             wrong = 1
             at = next((i for i, (a, b) in enumerate(zip(ours, theirs)) if a != b), min(len(ours), len(theirs)))
-            print('  NOT the same, from byte', at, ours[max(0, at - 60):at + 60], '|', theirs[max(0, at - 60):at + 60])
+            print('  NOT the same, from byte', at, ours[max(0, at - 60):at + 60], '|', theirs[max(0, at - 60):at + 60], '| ends', ours[-30:], theirs[-30:])
     return wrong
 
 
