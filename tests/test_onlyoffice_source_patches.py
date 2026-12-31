@@ -25,8 +25,14 @@ BRACKETS = {
         'characters in a regular expression, not an access': ['$[0-9]', '$[A-Z]'],
         'lists, by a counted place': ['step[index]', 'Steps[steps]', 'Steps[mid]', 'Segments[lo]', 'ownChanges[index]', 'ownChanges[start]', 'reverseChanges[reverseIndex]', 'aResSerializable[firstChange]',
                                       'Changes[range.Position + range.Length - 1 - reversed.length]', 'Changes[range.Position]', 'Changes[index]', 'ranges[index]'],
+        'the search for single cells: maps by its own text of sheet and column (or kind of line)': [
+            'Columns[key]', 'Lines[key]', "Lines[dead.s + '|' + ('col' === dead.line ? 'row' : 'col')]", 'Written[column]', "Written[place.s + '|' + place.c1]"],
+        'the search for single cells: lists, by a counted place': [
+            'all[end]', 'all[hit]', 'all[hit - 1]', 'all[last]', 'all[n]', 'blocks[hit]', 'blocks[n]', 'steps[at]', 'steps[back]', 'sums[base]', 'sums[hit]', 'sums[last + 1]', 'sums[n]'],
         "the server's answer, which ONLYOFFICE reads by this name everywhere": ['result["lock"]', 'data["locks"]', 'Object.keys(data["locks"])', '["user"]', '[key1]', '[key2]'],
     },
+    '42-lists-follow.patch': {'characters in a regular expression, not an access': ['$[0-9]', '$[A-Z]'],
+                              'lists, by a counted place': ['all[index - 1]', 'formulas[index]', 'starts[index + 1]']},
     '50-own-rules.patch': {'a map by row number': ['heights[bbox.r1]', 'heights[key]', 'Object.keys(heights)']},
     '60-one-pass.patch': {
         'names that ONLYOFFICE keeps (its own exports)': ['window["Asc"]', '["editor"]', "window['AscCH']", "window['AscCommonExcel']"],

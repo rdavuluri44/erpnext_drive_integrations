@@ -502,9 +502,12 @@ def listed(where, code, kind='list', other=None):
 
 
 def sourced(text, wanted, moves, both):
-    """`text`: what the list in F10:F14 looks at, {r}: the row of each cell; `wanted`: its first and last cell and the text after all `moves`. Then undo, and with one person redo; with two the file, opened again."""
+    """`text`: what the list in F10:F14 looks at, {r}: the row of each cell, {r-1}: the one above; a move `cut to X`: cut there; `wanted`: its first and last cell and the text after all `moves`. Then undo, and with one person redo; with two the file, opened again."""
+    def put(text, r):
+        return text.replace('{r-1}', str(r - 1)).replace('{r}', str(r))
+
     def lists(first, last, text):
-        return ['%s%d %s' % (first[0], r, text.replace('{r}', str(r))) for r in range(int(first[1:]), int(last[1:]) + 1)]
+        return ['%s%d %s' % (first[0], r, put(text, r)) for r in range(int(first[1:]), int(last[1:]) + 1)]
 
     def steps(people, ask, tell):
         b = openpyxl.Workbook()
@@ -514,7 +517,7 @@ def sourced(text, wanted, moves, both):
             for r in range(1, 21):
                 sheet.append(['%s%d' % (c, r) for c in 'abcdef'])
         b.defined_names['Places'] = DefinedName('Places', attr_text='Sheet1!$C$5:$C$8')
-        a.add_data_validation(DataValidation(type='list', formula1=text.replace('{r}', '10'), sqref='F10:F14'))
+        a.add_data_validation(DataValidation(type='custom' if set(text) & set('<>') else 'list', formula1=put(text, 10), sqref='F10:F14'))
         out = io.BytesIO()
         b.save(out)
         U.FILE.update(data=out.getvalue(), version=U.FILE['version'] + 1, saved=None)
@@ -527,7 +530,11 @@ def sourced(text, wanted, moves, both):
 
         def move():
             for where, code, sheet in moves:
-                last.call(where, code, sheet)
+                if code.startswith('cut to '):
+                    last.clip(where, 'cut', sheet)
+                    last.clip(code[7:], 'paste', sheet)
+                else:
+                    last.call(where, code, sheet)
                 last.p.wait_for_timeout(4000)
         look('at first', before)
         move()
@@ -548,7 +555,7 @@ def sourced(text, wanted, moves, both):
         look('moved again', after)
         people.close(ask)
         in_file()
-        ask('in the file', lists_in_file(U.FILE['saved']), [(wanted[0] + ':' + wanted[1], wanted[2].replace('{r}', wanted[0][1:]))])
+        ask('in the file', lists_in_file(U.FILE['saved']), [(wanted[0] + ':' + wanted[1], put(wanted[2], int(wanted[0][1:])))])
         U.FILE.update(data=U.FILE['saved'], version=U.FILE['version'] + 1, saved=None)
         again = people()
         ask('opened again', again.js(SOURCES), after)
@@ -577,7 +584,16 @@ def the_sources():
                 ('each cell its own row, the first row deleted', '$C{r}', ('F10', 'F13', '$C{r}'), (('10:10', gone, 0),)),
                 ('each cell its own row, rows across the first one deleted', '$C{r}', ('F9', 'F11', '$C{r}'), (('9:11', gone, 0),)),
                 ('one fixed row, the first row of the list deleted', 'C$5', ('F10', 'F13', 'C$5'), (('10:10', gone, 0),)),
-                ('each cell its own row, only the first one looked at deleted', '$C{r}', ('F10', 'F14', '$C{r}'), (('C10', U.delete('up'), 0),)),
+                # four of the five cells it looks at move up
+                ('each cell its own row, only the first one looked at deleted', '$C{r}', ('F10', 'F14', '$C{r-1}'), (('C10', U.delete('up'), 0),)),
+                # each reference is judged alone
+                ('a fixed cell beside its own one, the fixed one deleted', 'F{r}<$A$5', ('F9', 'F13', 'F{r}<#REF!'), (('5:5', gone, 0),)),
+                ('one fixed row for all, that row deleted', 'C$5', ('F9', 'F13', '#REF!'), (('5:5', gone, 0),)),
+                ('each cell and the one above it, the row above the list deleted', 'F{r}>F{r-1}', ('F9', 'F13', 'F{r}>F{r-1}'), (('9:9', gone, 0),)),
+                ('a fixed cell beside its own one, the fixed one cut', 'F{r}<$A$5', ('F10', 'F14', 'F{r}<$H$5'), (('A5', 'cut to H5', 0),)),
+                ('each cell its own row, two of the five cells it looks at cut', '$C{r}', ('F10', 'F14', '$C{r}'), (('C10:C11', 'cut to H10', 0),)),
+                ('each cell its own row, three of the five cells it looks at cut', '$C{r}', ('F10', 'F14', '$H{r}'), (('C10:C12', 'cut to H10', 0),)),
+                ('two references, most of the cells lose only the second one to a cut', '$C{r}>$C{r-1}', ('F10', 'F14', '$C{r}>$H{r-1}'), (('C9:C11', 'cut to H9', 0),)),
                 ('a whole column, the first row deleted', '$C:$C', ('F10', 'F13', '$C:$C'), (('10:10', gone, 0),))):
             yield 'a list and its source, %s: %s' % (what, 'two people' if both else 'one person'), sourced(text, wanted, moves, both)
 

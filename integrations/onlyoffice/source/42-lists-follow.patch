@@ -1,111 +1,530 @@
 diff --git a/cell/model/DataValidation.js b/cell/model/DataValidation.js
-index aed3d40..c1907b5 100644
+index aed3d40..1d7a8ee 100644
 --- a/cell/model/DataValidation.js
 +++ b/cell/model/DataValidation.js
-@@ -97,11 +97,66 @@
+@@ -60,7 +60,8 @@
+ 	 * Changed by Unformat, 2026-12-31: may the text hold a reference that is not fixed with $ in both directions? Yes in doubt
+ 	 */
+ 	function isRelative(text) {
+-		return typeof text === "string" && /(^|[^$A-Z0-9_.])(\$?[A-Z]{1,3}[0-9]+|[A-Z]{1,3}\$[0-9]+|\$?[A-Z]{1,3}:\$?[A-Z]{1,3}|\$?[0-9]+:\$?[0-9]+)(?![A-Z0-9_.(])/i.test(text.replace(/"[^"]*"/g, '""').replace(/\$[A-Z]{1,3}(\$[0-9]+|:\$[A-Z]{1,3})|\$[0-9]+:\$[0-9]+/gi, " "));
++		return typeof text === "string" && /(^|[^$A-Z0-9_.])(\$?[A-Z]{1,3}[0-9]+|[A-Z]{1,3}\$[0-9]+|\$?[A-Z]{1,3}:\$?[A-Z]{1,3}|\$?[0-9]+:\$?[0-9]+)(?![A-Z0-9_.(])/i.test(text.replace(/"[^"]*"/g, '""')
++			.replace(/'(?:[^']|'')*'!/g, " ").replace(/[^\s!'"(),;:=<>&+*\/^{}-]+(:[^\s!'"(),;:=<>&+*\/^{}-]+)?!/g, " ").replace(/\$[A-Z]{1,3}(\$[0-9]+|:\$[A-Z]{1,3})|\$[0-9]+:\$[0-9]+/gi, " "));
+ 	}
+ 
+ 	function CDataFormula(value) {
+@@ -97,20 +98,296 @@
  		}
  		return res;
  	};
 +	/**
-+	 * Changed by Unformat, 2026-12-31: a relative reference is written for the first cell of the validation and means another cell for each of
-+	 * the others. When only the cell that the first one looks at goes away or is cut, the others must not lose theirs
-+	 * @returns {boolean} true: the text stays as it is
++	 * Changed by Unformat, 2026-12-31: the area of a reference to cells of one sheet, or null (a name, a table, a number, #REF!)
 +	 */
-+	CDataFormula.prototype.isKept = function (data) {
-+		const types = AscCommon.c_oNotifyType, formula = this._formula;
-+		if (!this.owner || !this.owner.ranges || !formula || !isRelative(this.text) ||
-+			(types.Shift !== data.type && types.Delete !== data.type && types.Move !== data.type)) {
-+			return false;
++	function getArea(elem) {
++		const types = AscCommonExcel.cElementType;
++		const isPlain = types.cell === elem.type || types.cellsRange === elem.type || types.cell3D === elem.type;
++		const isRange3D = types.cellsRange3D === elem.type && elem.isSingleSheet();
++		const box = (isPlain || isRange3D) && elem.isValid() && elem.getBBox0();
++		if (!box) {
++			return null;
 +		}
-+		if (types.Move === data.type) {
-+			return !(formula.ws && formula.ws.getId() === data.sheetId && this.owner.ranges.every(function (range) {
-+				return data.bbox.containsRange(range);
-+			}));
-+		}
-+		return this.isLost(this.text, formula.ws, data);
-+	};
++		const isAllRows = 0 === box.r1 && AscCommon.gc_nMaxRow0 === box.r2, isAllCols = 0 === box.c1 && AscCommon.gc_nMaxCol0 === box.c2;
++		return {sheet: isPlain ? elem.getWsId() : elem.wsFrom.getId(), isPlain: isPlain,
++			rows: [{at: box.r1, isAbs: isAllRows || box.isAbsRow(box.refType1)}, {at: box.r2, isAbs: isAllRows || box.isAbsRow(box.refType2)}],
++			cols: [{at: box.c1, isAbs: isAllCols || box.isAbsCol(box.refType1)}, {at: box.c2, isAbs: isAllCols || box.isAbsCol(box.refType2)}],
++			isAllRows: isAllRows, isAllCols: isAllCols, box: box};
++	}
 +	/**
-+	 * Changed by Unformat, 2026-12-31: would the text point to nothing after the cells have moved?
++	 * Changed by Unformat, 2026-12-31: the same reference for a cell that is so far away. null: over the edge of the sheet.
++	 * A corner that passes the other one takes its $ along
 +	 */
-+	CDataFormula.prototype.isLost = function (text, ws, data) {
-+		const t = this, count = function (text) {
-+			return text.split("#REF!").length;
++	function moveReference(parsed, elem, rows, cols) {
++		const area = elem && getArea(elem);
++		if (!area) {
++			return null;
++		}
++		const move = function (corners, offset, last) {
++			const res = corners.map(function (corner) {
++				return {at: corner.isAbs ? corner.at : corner.at + offset, isAbs: corner.isAbs};
++			}).sort(function (a, b) {
++				return a.at - b.at;
++			});
++			return res[0].at < 0 || res[1].at > last ? null : res;
 +		};
-+		let after = text;
++		const r = move(area.rows, rows, AscCommon.gc_nMaxRow0), c = move(area.cols, cols, AscCommon.gc_nMaxCol0);
++		if (!r || !c) {
++			return null;
++		}
++		const res = elem.clone(), box = new Asc.Range(c[0].at, r[0].at, c[1].at, r[1].at);
++		const range = area.isPlain ? elem.getRange() : null;
++		if (area.isAllRows || area.isAllCols) {
++			// it is written like C:C or 5:5, with its own $
++			box.setAbs(area.box.isAbsR1(), area.isAllCols ? area.box.isAbsC1() : c[0].isAbs, area.box.isAbsR2(), area.isAllCols ? area.box.isAbsC2() : c[1].isAbs);
++			if (area.isAllCols && !area.isAllRows) {
++				box.setAbs(r[0].isAbs, area.box.isAbsC1(), r[1].isAbs, area.box.isAbsC2());
++			}
++		} else {
++			box.setAbs(r[0].isAbs, c[0].isAbs, r[1].isAbs, c[1].isAbs);
++		}
++		parsed.changeOffsetBBox(res, box, range ? range.getWorksheet() : null);
++		return res;
++	}
++	/**
++	 * Changed by Unformat, 2026-12-31: cells move, go away or are pasted over. A text is written for the first cell of a validation and goes along
++	 * for the others: each reference is written the way more than half of the cells need it that still have something to look at.
++	 * Nobody is asked cell by cell: cells between two lines where something changes look the same way
++	 * @param ws - of the validation
++	 * @param data - what happens, see DependencyGraph._shiftMoveDelete
++	 * @param {[]} parts - the cells that remain, as they are before, and how far they go: {r1, c1, r2, c2, row, col}
++	 * @param {AscCommon.CellBase} first - the first cell, for which the text is written
++	 * @param {AscCommon.CellBase} firstTo - the first cell afterwards
++	 * @returns {?{text: string, isOwn: boolean}} null: nothing to follow
++	 */
++	CDataFormula.prototype.getFollowed = function (ws, data, parts, first, firstTo) {
++		const types = AscCommon.c_oNotifyType, formula = this._formula;
++		if (!formula || !formula.outStack.some(function (elem) {
++			return getArea(elem);
++		})) {
++			return null;
++		}
++		const parent = {
++			onFormulaEvent: function (type) {
++				return AscCommon.c_oNotifyParentType.IsDefName === type ? null : undefined;
++			}
++		};
++		const one = new AscCommonExcel.parserFormula("", parent, ws);
++		const target = types.Move === data.type && !data.isTableCreated ? data.bbox.clone() : null;
++		target && target.setOffset(data.offset);
++		const isToOther = types.Move === data.type && !!data.sheetIdTo && data.sheetIdTo !== data.sheetId;
++		const isWithSheet = function (elem) {
++			return AscCommonExcel.cElementType.cell3D === elem.type || AscCommonExcel.cElementType.cellsRange3D === elem.type;
++		};
++		// the ordinary way of a formula; null: it looks at nothing any more
++		const shift = function (elem) {
++			const from = getArea(elem), wasInside = from.sheet === data.sheetId && data.bbox.containsRange(from.box);
++			if (target && from.sheet === (data.sheetIdTo || data.sheetId) && target.containsRange(from.box) && !(from.sheet === data.sheetId && data.bbox.isIntersect(from.box))) {
++				return null;		// just pasted over: that was told before the move, see _moveCleanRanges
++			}
++			one.outStack = [elem];
++			one.shiftCells(data.type, data.sheetId, data.bbox, data.offset, data.sheetIdTo, undefined, data.isTableCreated);
++			const res = getArea(one.outStack[0]) ? one.outStack[0] : null;
++			if (isToOther && res && (isWithSheet(res) && getArea(res).sheet === data.sheetId) && wasInside) {
++				// cut to another sheet: with the name of a sheet written in front, the name has to change too
++				res.changeSheet(ws.workbook.getWorksheetById(data.sheetId), ws.workbook.getWorksheetById(data.sheetIdTo));
++			}
++			return res;
++		};
++		const area = data.bbox, isMove = types.Move === data.type;
++		const cut = function (places, from, to) {
++			const starts = places.filter(function (place) {
++				return from < place && place <= to;
++			}).concat(from).sort(function (a, b) {
++				return a - b;
++			}).filter(function (place, index, all) {
++				return !index || all[index - 1] !== place;
++			});
++			return starts.map(function (start, index) {
++				return {from: start, to: index + 1 < starts.length ? starts[index + 1] - 1 : to};
++			});
++		};
++		const isRows = 0 === area.c1 && AscCommon.gc_nMaxCol0 === area.c2, isCols = 0 === area.r1 && AscCommon.gc_nMaxRow0 === area.r2;
++		const isLine = types.Shift === data.type && isRows !== isCols && data.sheetId === ws.getId();
++		const follow = function (elem) {
++			const ref = getArea(elem);
++			if (isLine && ref.sheet === data.sheetId && (isRows ? ref.rows : ref.cols).every(function (corner) {
++				return !corner.isAbs && corner.at === (isRows ? first.row : first.col);
++			})) {
++				// whole rows, and each cell looks at its own one: they go together
++				return moveReference(one, elem, firstTo.row - first.row, firstTo.col - first.col);
++			}
++			if (parts.length && ref.rows.concat(ref.cols).every(function (corner) {
++				return corner.isAbs;
++			})) {
++				return shift(moveReference(one, elem, 0, 0));		// the same cells for all of them
++			}
++			const getEdges = function (corners, isAll, edges, place) {
++				const res = [];
++				corners.forEach(function (corner) {
++					if (!corner.isAbs && !isAll) {
++						edges.forEach(function (edge) {
++							res.push(edge - corner.at + place);
++						});
++					}
++				});
++				return res;
++			};
++			let rows = [area.r1, area.r2 + 1, 0, AscCommon.gc_nMaxRow0 + 1], cols = [area.c1, area.c2 + 1, 0, AscCommon.gc_nMaxCol0 + 1];
++			target && rows.push(target.r1, target.r2 + 1) && cols.push(target.c1, target.c2 + 1);
++			// the two corners of one area can also pass each other
++			ref.rows.concat().forEach(function (corner) {
++				corner.isAbs && rows.push(corner.at, corner.at + 1);
++			});
++			ref.cols.concat().forEach(function (corner) {
++				corner.isAbs && cols.push(corner.at, corner.at + 1);
++			});
++			rows = getEdges(ref.rows, ref.isAllRows, rows, first.row);
++			cols = getEdges(ref.cols, ref.isAllCols, cols, first.col);
++			const look = function (part, row, col) {
++				const source = moveReference(one, elem, row - first.row, col - first.col), before = source && getArea(source).box.clone(), to = source && shift(source);
++				if (!to) {
++					return null;
++				}
++				const now = getArea(to);
++				const say = function (corners, place) {
++					return corners.map(function (corner) {
++						return corner.isAbs ? "$" + corner.at : String(corner.at - place);
++					}).sort().join();
++				};
++				return {way: [now.sheet, say(now.rows, row + part.row), say(now.cols, col + part.col)].join("|"), elem: to, row: row + part.row, col: col + part.col, fromRow: row, fromCol: col,
++					isStill: now.sheet === ref.sheet && now.box.isEqual(before)};
++			};
++			const ways = new Map();
++			let total = 0, early = null, earlyStill = null;
++			const isBefore = function (a, b) {
++				return !b || a.fromRow < b.fromRow || (a.fromRow === b.fromRow && a.fromCol < b.fromCol);
++			};
++			const count = function (part, r1, c1, r2, c2, depth) {
++				const from = look(part, r1, c1), cells = (r2 - r1 + 1) * (c2 - c1 + 1);
++				if (cells > 1) {
++					const last = look(part, r2, c2);
++					if ((from && from.way) !== (last && last.way)) {
++						if (!depth) {
++							total += cells;
++						} else if (r1 < r2) {
++							count(part, r1, c1, r1, c2, depth - 1);
++							count(part, r2, c1, r2, c2, depth - 1);
++							r1 + 1 < r2 && count(part, r1 + 1, c1, r2 - 1, c2, depth - 1);
++						} else {
++							count(part, r1, c1, r1, c1, depth - 1);
++							count(part, r1, c2, r1, c2, depth - 1);
++							c1 + 1 < c2 && count(part, r1, c1 + 1, r1, c2 - 1, depth - 1);
++						}
++						return;
++					}
++				}
++				if (!from) {
++					return;			// it has lost what it looked at and has no vote
++				}
++				total += cells;
++				from.count = cells + (ways.has(from.way) ? ways.get(from.way).count : 0);
++				ways.set(from.way, from);
++				early = isBefore(from, early) ? from : early;
++				earlyStill = from.isStill && isBefore(from, earlyStill) ? from : earlyStill;
++			};
++			parts.forEach(function (part) {
++				const colBands = cut(cols, part.c1, part.c2);
++				cut(rows, part.r1, part.r2).forEach(function (rowBand) {
++					colBands.forEach(function (colBand) {
++						count(part, rowBand.from, colBand.from, rowBand.to, colBand.to, 4);
++					});
++				});
++			});
++			let best = null;
++			ways.forEach(function (way) {
++				best = !best || way.count > best.count ? way : best;
++			});
++			if (best && best.count * 2 <= total) {
++				best = isMove && earlyStill || early;
++			}
++			return best && moveReference(one, best.elem, firstTo.row - best.row, firstTo.col - best.col);
++		};
++		const isSame = function (elem, other) {
++			const a = elem && getArea(elem), b = other && getArea(other);
++			return !!a && !!b && a.sheet === b.sheet && a.isPlain === b.isPlain && a.box.isEqual(b.box) && a.box.refType1 === b.box.refType1 && a.box.refType2 === b.box.refType2;
++		};
++		let isChanged = false, isOwn = false, text = this.text;
 +		AscCommonExcel.executeInR1C1Mode(false, function () {
-+			const copy = new AscCommonExcel.parserFormula(text, t, ws);
-+			copy.parse();
-+			copy.processNotify(data);
-+			after = copy.assemble(true);
++			const stack = formula.outStack.map(function (elem) {
++				if (!getArea(elem)) {
++					return elem;
++				}
++				const res = follow(elem);
++				if (!isSame(res, elem)) {
++					isChanged = true;
++				}
++				if (!isOwn && !isSame(res, shift(moveReference(one, elem, 0, 0)))) {
++					isOwn = true;		// as one formula it would go another way
++				}
++				return res || new AscCommonExcel.cError(AscCommonExcel.cErrorType.bad_reference);
++			});
++			if (isChanged) {
++				one.outStack = stack;
++				text = one.assemble(true);
++			}
 +		});
-+		return count(after) > count(text);
++		return isChanged || isOwn ? {text: text, isOwn: isOwn} : null;
 +	};
 +	/**
-+	 * Changed by Unformat, 2026-12-31: the text for another first cell. It stays when what that one looks at goes away too
++	 * Changed by Unformat, 2026-12-31: does it look at cells of this sheet?
 +	 */
-+	CDataFormula.prototype.moveText = function (ws, offset, data) {
-+		if (!isRelative(this.text)) {
++	CDataFormula.prototype.outStackHasSheet = function (sheet) {
++		return !!this._formula && this._formula.outStack.some(function (elem) {
++			const area = getArea(elem);
++			return area && area.sheet === sheet;
++		});
++	};
++	/**
++	 * Changed by Unformat, 2026-12-31: the text for another cell: what the cells look at stays the same
++	 */
++	CDataFormula.prototype.moveText = function (ws, rows, cols) {
++		if ((!rows && !cols) || this.text == null || isNum(this.text)) {
 +			return;
 +		}
 +		const t = this;
 +		AscCommonExcel.executeInR1C1Mode(false, function () {
-+			const formula = new AscCommonExcel.parserFormula(t.text, t, ws);
++			const formula = new AscCommonExcel.parserFormula(String(t.text), null, ws);
 +			formula.parse();
-+			const text = formula.changeOffset(offset, null, true).assemble(true);
-+			if (-1 === text.indexOf("#REF!") && !t.isLost(text, ws, data)) {
-+				t.text = text;
++			let isMoved = false;
++			formula.outStack = formula.outStack.map(function (elem) {
++				const area = getArea(elem);
++				if (!area || area.rows.concat(area.cols).every(function (corner) {
++					return corner.isAbs;
++				})) {
++					return elem;
++				}
++				isMoved = true;
++				return moveReference(formula, elem, rows, cols) || new AscCommonExcel.cError(AscCommonExcel.cErrorType.bad_reference);
++			});
++			if (isMoved) {
++				t.text = formula.assemble(true);
 +			}
 +		});
 +	};
  	CDataFormula.prototype.onFormulaEvent = function (type, eventData) {
-+		if (AscCommon.c_oNotifyParentType.ProcessNotify === type) {
-+			this.isKeptNow = this.isKept(eventData.notifyData);
-+			return this.isKeptNow;
-+		}
- 		if (AscCommon.c_oNotifyParentType.ChangeFormula === type) {
- 			// Changed by Unformat, 2026-12-31: noted for an own undo with others in the file, not sent
- 			let owner = this.owner, ws = this._formula && this._formula.ws;
+-		if (AscCommon.c_oNotifyParentType.ChangeFormula === type) {
+-			// Changed by Unformat, 2026-12-31: noted for an own undo with others in the file, not sent
+-			let owner = this.owner, ws = this._formula && this._formula.ws;
 -			let isNoted = owner && ws && this.text !== eventData.assemble && ws.getDataValidationById(owner.Id) && ws.getDataValidationById(owner.Id).data === owner;
-+			let isNoted = owner && ws && (this.isKeptNow || this.text !== eventData.assemble) && ws.getDataValidationById(owner.Id) && ws.getDataValidationById(owner.Id).data === owner;
- 			let before = isNoted ? owner.clone() : null;
- 			this.text = eventData.assemble;
- 			if (isNoted) {
-@@ -288,6 +343,60 @@
+-			let before = isNoted ? owner.clone() : null;
+-			this.text = eventData.assemble;
+-			if (isNoted) {
+-				let data = new AscCommonExcel.UndoRedoData_DataValidation(owner.Id, null, null);
+-				data.before = before;
+-				data.after = owner.clone();
+-				data.isText = true;
+-				History.Add(AscCommonExcel.g_oUndoRedoWorksheet, AscCH.historyitem_Worksheet_DataValidationChange, ws.getId(), null, data, true);
++		const events = AscCommon.c_oNotifyParentType, types = AscCommon.c_oNotifyType;
++		if (events.ProcessNotify === type) {
++			// done already for all cells of the validation, see CDataValidation.follow
++			const data = eventData.notifyData;
++			this.isDone = types.Shift === data.type || types.Move === data.type || types.Delete === data.type;
++			return this.isDone;
++		}
++		if (events.ChangeFormula === type) {
++			if (this.isDone) {
++				this.isDone = false;
++				return;
+ 			}
++			const owner = this.owner, ws = this._formula && this._formula.ws;
++			const before = owner && ws && this.text !== eventData.assemble ? owner.clone() : null;
++			this.text = eventData.assemble;
++			before && owner.noteTexts(ws, before);
+ 		}
+ 	};
+ 	CDataFormula.prototype.getValue = function (ws, returnRaw, local, offset) {
+@@ -288,6 +565,228 @@
  			this.formula2._init(ws, null, doNotBuildDependencies);
  		}
  	};
 +	/**
-+	 * Changed by Unformat, 2026-12-31: cells are taken out and with them its first ones: its relative references are written for the cell
-+	 * that becomes the first one. The rows are taken out only after this, and the references go along then
++	 * Changed by Unformat, 2026-12-31: a new text of its formulas is noted for an undo, not sent: every page makes it from the same cells
++	 * @param ws
++	 * @param {CDataValidation} before
++	 */
++	CDataValidation.prototype.noteTexts = function (ws, before) {
++		const live = ws.getDataValidationById(this.Id);
++		if (!live || live.data !== this) {
++			return;
++		}
++		const data = new AscCommonExcel.UndoRedoData_DataValidation(this.Id, null, null);
++		data.before = before;
++		data.after = this.clone();
++		data.isText = true;
++		History.Add(AscCommonExcel.g_oUndoRedoWorksheet, AscCH.historyitem_Worksheet_DataValidationChange, ws.getId(), null, data, true);
++	};
++	/**
++	 * Changed by Unformat, 2026-12-31: the cell for which the text of a validation with these cells is written
++	 */
++	function getFirstCell(ws, ranges) {
++		const first = CDataValidation.prototype.calculateOffset.call({ranges: ranges}, ws, new AscCommon.CellBase(0, 0));
++		return first && new AscCommon.CellBase(-first.row, -first.col);
++	}
++	/**
++	 * Changed by Unformat, 2026-12-31: cells of a validation as they were before others were taken out, and how far they go
++	 */
++	function getPartsBefore(ranges, area, isRow) {
++		const behind = AscCommonExcel.shiftGetBBox(area, !isRow), res = [];
++		const row = isRow ? area.r1 - area.r2 - 1 : 0, col = isRow ? 0 : area.c1 - area.c2 - 1;
++		ranges.forEach(function (range) {
++			const moved = behind.intersection(range);
++			(moved ? moved.difference(range) : [range]).forEach(function (other) {
++				res.push({r1: other.r1, c1: other.c1, r2: other.r2, c2: other.c2, row: 0, col: 0});
++			});
++			moved && res.push({r1: moved.r1 - row, c1: moved.c1 - col, r2: moved.r2 - row, c2: moved.c2 - col, row: row, col: col});
++		});
++		return res;
++	}
++	/**
++	 * Changed by Unformat, 2026-12-31: the cell for which the text is written until the others are taken out
++	 */
++	function getFirstBefore(ws, ranges, parts) {
++		if (!parts.some(function (part) {
++			return part.row || part.col;
++		})) {
++			return getFirstCell(ws, ranges);
++		}
++		return parts.reduce(function (first, part) {
++			return new AscCommon.CellBase(Math.min(first.row, part.r1), Math.min(first.col, part.c1));
++		}, new AscCommon.CellBase(AscCommon.gc_nMaxRow0, AscCommon.gc_nMaxCol0));
++	}
++	/**
++	 * Changed by Unformat, 2026-12-31: cells are taken out and with them its first ones: its formulas are written for the cell that becomes
++	 * the first one, still as things are now. The cells are taken out only after this, see follow
 +	 * @param ws
 +	 * @param {CDataValidation} from - as it was
 +	 * @param type - Asc.c_oAscDeleteOptions
 +	 * @param {Asc.Range} area - what is taken out
 +	 */
 +	CDataValidation.prototype.goToFirstCell = function (ws, from, type, area) {
-+		const zero = new AscCommon.CellBase(0, 0), was = from.calculateOffset(ws, zero), first = this.calculateOffset(ws, zero);
-+		if (!was || !first) {
++		const options = Asc.c_oAscDeleteOptions, was = getFirstCell(ws, from.ranges);
++		if (!was || !this.ranges.length) {
 +			return;
 +		}
-+		const options = Asc.c_oAscDeleteOptions;
 +		const isRow = options.DeleteRows === type || options.DeleteCellsAndShiftTop === type;
-+		let row = -first.row, col = -first.col;
-+		if (isRow) {
-+			if (row >= area.r1 && (options.DeleteRows === type || (area.c1 <= col && col <= area.c2))) {
-+				row += area.r2 - area.r1 + 1;
-+			}
-+		} else if (col >= area.c1 && (options.DeleteColumns === type || (area.r1 <= row && row <= area.r2))) {
-+			col += area.c2 - area.c1 + 1;
-+		}
-+		const offset = new AscCommon.CellBase(row + was.row, col + was.col);
-+		if (!offset.row && !offset.col) {
++		const first = getFirstBefore(ws, this.ranges, getPartsBefore(this.ranges, area, isRow));
++		[this.formula1, this.formula2].forEach(function (formula) {
++			formula && formula.moveText(ws, first.row - was.row, first.col - was.col);
++		});
++	};
++	/**
++	 * Changed by Unformat, 2026-12-31: cells move, go away or are pasted over, on this sheet or another one: its formulas go along
++	 * @param ws
++	 * @param data - see DependencyGraph._shiftMoveDelete
++	 */
++	CDataValidation.prototype.follow = function (ws, data) {
++		const types = AscCommon.c_oNotifyType, area = data.bbox, offset = data.offset, t = this;
++		if (!this.ranges || !this.ranges.length || (!this.formula1 && !this.formula2)) {
 +			return;
 +		}
-+		const data = {type: AscCommon.c_oNotifyType.Shift, sheetId: ws.getId(), bbox: area,
-+			offset: new AscCommon.CellBase(isRow ? area.r1 - area.r2 - 1 : 0, isRow ? 0 : area.c1 - area.c2 - 1)};
-+		[this.formula1, this.formula2].forEach(function (formula) {
-+			formula && formula.moveText(ws, offset, data);
++		this._init(ws);
++		const formulas = [this.formula1, this.formula2].filter(function (formula) {
++			return formula && formula._formula;
 +		});
++		const isHere = data.sheetId === ws.getId(), isCut = types.Move === data.type, idTo = data.sheetIdTo || data.sheetId;
++		const isThere = isCut && idTo === ws.getId();
++		if (!isHere && !isThere && !formulas.some(function (formula) {
++			return formula.outStackHasSheet(data.sheetId);
++		})) {
++			return;
++		}
++		const toPart = function (range, row, col) {
++			return {r1: range.r1, c1: range.c1, r2: range.r2, c2: range.c2, row: row, col: col};
++		};
++		const without = function (ranges, taken) {
++			return ranges.reduce(function (res, range) {
++				const common = taken.intersection(range);
++				return res.concat(common ? common.difference(range) : range);
++			}, []);
++		};
++		const stay = function (range) {
++			return toPart(range, 0, 0);
++		};
++		let first = getFirstCell(ws, this.ranges), firstTo = first, parts = this.ranges.map(stay), ranges;
++		if (types.Shift === data.type && isHere) {
++			const isRow = !!offset.row, isTaken = offset.row < 0 || offset.col < 0;
++			if (isTaken) {
++				// its cells are as they will be, and its text is written for the first one of them, as things are now
++				parts = getPartsBefore(this.ranges, area, isRow);
++				first = getFirstBefore(ws, this.ranges, parts);
++			} else {
++				const options = Asc.c_oAscInsertOptions, behind = AscCommonExcel.shiftGetBBox(area, !isRow);
++				ranges = this.shift(true, isRow ? options.InsertCellsAndShiftDown : options.InsertCellsAndShiftRight, area);
++				firstTo = ranges && -1 !== ranges ? getFirstCell(ws, ranges) : first;
++				parts = [];
++				this.ranges.forEach(function (range) {
++					const moved = behind.intersection(range);
++					(moved ? moved.difference(range) : [range]).forEach(function (other) {
++						parts.push(stay(other));
++					});
++					moved && parts.push(toPart(moved, offset.row, offset.col));
++				});
++			}
++		} else if (types.Delete === data.type && isHere) {
++			// pasted over: these cells take the validation of what comes there
++			const others = without(this.ranges, area);
++			parts = others.length ? others.map(stay) : parts;
++		} else if (isCut && (isHere || isThere)) {
++			// as _moveDataValidation does it afterwards
++			const target = area.clone();
++			target.setOffset(offset);
++			const left = isThere ? this.clear([target]) || this.ranges : this.ranges;
++			if (!left.length) {
++				return;
++			}
++			parts = (isHere ? without(left, area) : left).map(stay);
++			if (isHere && isThere) {
++				ranges = this.move.call({ranges: left}, area, false, offset) || left;
++				left.forEach(function (range) {
++					const moved = range.intersection(area);
++					moved && parts.push(toPart(moved, offset.row, offset.col));
++				});
++			} else {
++				ranges = isHere ? this.clear.call({ranges: left}, [area]) || left : left;
++				if (isHere) {
++					// with somebody else's cut the new one comes as a record of its own
++					this.cutTexts = ws.workbook.bRedoChanges ? null : this.getTextsOfCut(ws, data, first);
++				}
++			}
++			if (!ranges.length) {
++				return;
++			}
++			firstTo = getFirstCell(ws, ranges);
++		}
++		let texts = formulas.map(function (formula) {
++			return formula.getFollowed(ws, data, parts, first, firstTo);
++		});
++		if (!texts.some(function (followed, index) {
++			return followed && (followed.isOwn || followed.text !== formulas[index].text);
++		})) {
++			return;
++		}
++		const before = this.clone();
++		texts.forEach(function (followed, index) {
++			if (followed && followed.text !== formulas[index].text) {
++				formulas[index]._formula.removeDependencies();
++				formulas[index]._formula = null;
++				formulas[index].text = followed.text;
++			}
++		});
++		t._init(ws);
++		this.noteTexts(ws, before);
++	};
++	/**
++	 * Changed by Unformat, 2026-12-31: some of its cells are cut to another sheet, where they get a validation of their own: its formulas
++	 * are written for the first one of these cells and go along as any formula does
++	 */
++	CDataValidation.prototype.getTextsOfCut = function (ws, data, first) {
++		const cut = this.ranges.reduce(function (res, range) {
++			const part = range.intersection(data.bbox);
++			return part ? res.concat(part) : res;
++		}, []);
++		if (!cut.length) {
++			return null;
++		}
++		const res = this.clone(), place = getFirstCell(ws, cut);
++		[res.formula1, res.formula2].forEach(function (formula) {
++			if (!formula || formula.text == null || isNum(formula.text)) {
++				return;
++			}
++			formula.moveText(ws, place.row - first.row, place.col - first.col);
++			AscCommonExcel.executeInR1C1Mode(false, function () {
++				const parsed = new AscCommonExcel.parserFormula(String(formula.text), null, ws);
++				parsed.parse();
++				if (parsed.shiftCells(data.type, data.sheetId, data.bbox, data.offset, data.sheetIdTo, undefined, data.isTableCreated)) {
++					formula.text = parsed.assemble(true);
++				}
++			});
++		});
++		return res;
 +	};
 +	/**
 +	 * Changed by Unformat, 2026-12-31: it is replaced or deleted, so its formulas do not go along with cells any more
@@ -131,7 +550,58 @@ index aed3d40..c1907b5 100644
  	CDataValidation.prototype._buildDependencies = function (ws, doNotBuildDependencies) {
  		if (this.formula1 && this.formula1._formula) {
  			this.formula1._formula.buildDependencies();
-@@ -1336,6 +1445,9 @@
+@@ -1004,6 +1503,15 @@
+ 	};
+ 	CDataValidation.prototype.shift = function (bInsert, type, updateRange) {
+ 
++		// Changed by Unformat, 2026-12-31: the cells that are taken out do not move along with the ones behind them
++		let getMoved = function (moved, offset) {
++			let taken = !bInsert && updateRange.intersection(moved);
++			let parts = taken ? taken.difference(moved) : [moved];
++			parts.forEach(function (part) {
++				part.setOffset(offset);
++			});
++			return parts;
++		};
+ 		var _setDiff = function (_range) {
+ 			var _newRanges, offset, tempRange, intersection, otherPart, diff;
+ 
+@@ -1014,14 +1522,9 @@
+ 					if (intersection) {
+ 						diff = updateRange.r2 - updateRange.r1 + 1;
+ 
+-						_newRanges = [];
+-						//add the shifted part of the range
+-						_newRanges.push(intersection);
+ 						offset = new AscCommon.CellBase(bInsert ? diff : -diff, 0);
+-						otherPart = _newRanges[0].difference(_range);
+-						_newRanges[0].setOffset(offset);
+-						//exclude the shifted part from the range
+-						_newRanges = _newRanges.concat(otherPart);
++						otherPart = intersection.difference(_range);
++						_newRanges = getMoved(intersection, offset).concat(otherPart);
+ 
+ 					}
+ 					break;
+@@ -1031,14 +1534,9 @@
+ 					intersection = tempRange.intersection(_range);
+ 					if (intersection) {
+ 						diff = updateRange.c2 - updateRange.c1 + 1;
+-						_newRanges = [];
+-						//add the shifted part of the range
+-						_newRanges.push(intersection);
+-						offset = new AscCommon.CellBase(0, bInsert ? diff : -diff, 0);
+-						otherPart = _newRanges[0].difference(_range);
+-						_newRanges[0].setOffset(offset);
+-						//exclude the shifted part from the range
+-						_newRanges = _newRanges.concat(otherPart);
++						offset = new AscCommon.CellBase(0, bInsert ? diff : -diff);
++						otherPart = intersection.difference(_range);
++						_newRanges = getMoved(intersection, offset).concat(otherPart);
+ 					}
+ 					break;
+ 			}
+@@ -1336,6 +1834,9 @@
  			} else if (isUpdate) {
  				var to = this.elems[i].clone();
  				to.ranges = isUpdate;
@@ -141,7 +611,7 @@ index aed3d40..c1907b5 100644
  				this.change(ws, this.elems[i], to, addToHistory);
  			}
  		}
-@@ -1343,6 +1455,10 @@
+@@ -1343,6 +1844,10 @@
  
  	CDataValidations.prototype.add = function (ws, val, addToHistory) {
  		this.elems.push(val);
@@ -152,7 +622,7 @@ index aed3d40..c1907b5 100644
  		if (addToHistory) {
  			History.Add(AscCommonExcel.g_oUndoRedoWorksheet, AscCH.historyitem_Worksheet_DataValidationAdd, ws.getId(), null,
  				new AscCommonExcel.UndoRedoData_DataValidation(val.Id, null, val));
-@@ -1354,9 +1470,11 @@
+@@ -1354,9 +1859,11 @@
  			return;
  		}
  		to.Id = from.Id;
@@ -164,7 +634,7 @@ index aed3d40..c1907b5 100644
  			}
  		}
  		if (addToHistory) {
-@@ -1366,6 +1484,11 @@
+@@ -1366,6 +1873,11 @@
  			data.after = to.clone();
  			History.Add(AscCommonExcel.g_oUndoRedoWorksheet, AscCH.historyitem_Worksheet_DataValidationChange, ws.getId(), null, data);
  		}
@@ -176,7 +646,7 @@ index aed3d40..c1907b5 100644
  	};
  
  	CDataValidations.prototype.delete = function (ws, id, addToHistory) {
-@@ -1383,6 +1506,9 @@
+@@ -1383,6 +1895,9 @@
  			History.Add(AscCommonExcel.g_oUndoRedoWorksheet, AscCH.historyitem_Worksheet_DataValidationDelete, ws.getId(), null, data);
  		}
  
@@ -186,11 +656,42 @@ index aed3d40..c1907b5 100644
  		return deleteElem;
  	};
  
+@@ -1794,6 +2309,11 @@
+ 			if (changedRanges) {
+ 				var newDataValidation = this.elems[i].clone();
+ 				newDataValidation.ranges = changedRanges;
++				// Changed by Unformat, 2026-12-31: cut to another sheet: written for the first one of the cells that go, see follow
++				if (this.elems[i].cutTexts) {
++					newDataValidation.putTexts(this.elems[i].cutTexts);
++					this.elems[i].cutTexts = null;
++				}
+ 				res.push(newDataValidation);
+ 			}
+ 		}
 diff --git a/cell/model/History.js b/cell/model/History.js
-index 6c55304..0179446 100644
+index 6c55304..d576fd7 100644
 --- a/cell/model/History.js
 +++ b/cell/model/History.js
-@@ -747,6 +747,13 @@ CHistory.prototype.UndoRedoEnd = function (Point, oRedoObjectParam, bUndo) {
+@@ -730,12 +730,18 @@ CHistory.prototype.Clear_Redo = function()
+ 	}
+ CHistory.prototype.RedoExecute = function(Point, oRedoObjectParam)
+ {
++	// Changed by Unformat, 2026-12-31: the texts of validations come from the records, see Workbook.followValidations
++	this.workbook.isPlainRedo = true;
++	try {
+ 	// Execute all actions in direct order
+ 	for ( var Index = 0; Index < Point.Items.length; Index++ )
+ 	{
+ 		var Item = Point.Items[Index];
+ 		this.RedoExecuteItem(Item, oRedoObjectParam);
+ 	}
++	} finally {
++		this.workbook.isPlainRedo = false;
++	}
+ 	AscCommon.CollaborativeEditing.Apply_LinkData();
+ };
+ CHistory.prototype.UndoRedoEnd = function (Point, oRedoObjectParam, bUndo) {
+@@ -747,6 +753,13 @@ CHistory.prototype.UndoRedoEnd = function (Point, oRedoObjectParam, bUndo) {
  	});
  	// Changed by Unformat, 2026-12-31: all values are in, so rows that an undo has put back get the answer of their filter
  	t.workbook.hideRowsPutBack();
@@ -231,3 +732,179 @@ index 4102645..be7c675 100644
  			}
  		} else if (AscCH.historyitem_Worksheet_DataValidationDelete === Type) {
  			if (bUndo) {
+diff --git a/cell/model/UndoTrace.js b/cell/model/UndoTrace.js
+index a9e9a01..0f5e8ea 100644
+--- a/cell/model/UndoTrace.js
++++ b/cell/model/UndoTrace.js
+@@ -1987,6 +1987,8 @@
+ 				let text = getValidationText(item.after, k), before = getValidationText(validation, k);
+ 				if (text === before && (null === text || !AscCommonExcel.isRelativeReference(text)))
+ 					return true;
++				if (AscCommonExcel.isRelativeReference(text) || AscCommonExcel.isRelativeReference(before))
++					return false;			// it goes along for all of its cells, not as one formula: the noted text counts
+ 				let probe = createProbe(item.s, text);
+ 				if (snapshot && opposite.length > 0)
+ 					wb.transformFormulasByChanges(snapshot, [probe], opposite, t.Until);
+@@ -2009,7 +2011,10 @@
+ 				let text = getValidationText(validation, k);
+ 				if (null === text || !hasNames(text))
+ 					continue;
+-				let probe = createProbe(item.s, text);
++				let probe = createProbe(item.s, text), last = this.GetLastProbe(ws, text, was, validation.ranges, start - 1);
++				if (!last)
++					return null;
++				let probes = [probe].concat(last.probe || []);
+ 				if (done.length > 0 && (k ? item.change.oData.isListening2 : item.change.oData.isListening1)) {
+ 					// only lines and cells that were put in can be taken out of a formula again without a loss
+ 					let back = done.map(function (step) {
+@@ -2018,18 +2023,20 @@
+ 					}).reverse();
+ 					if (!snapshot || -1 !== back.indexOf(null))
+ 						return null;
+-					wb.transformFormulasByChanges(snapshot, [probe], back, this.Until);
++					wb.transformFormulasByChanges(snapshot, probes, back, this.Until);
+ 				}
+ 				if (isLossless) {
+ 					// through the step itself, what came after it and its opposite, in the order in which it all happened
+ 					if (all.length > 0 && !snapshot)
+ 						return null;
+ 					if (all.length > 0)
+-						wb.transformFormulasByChanges(snapshot, [probe], all, this.Until);
++						wb.transformFormulasByChanges(snapshot, probes, all, this.Until);
+ 				} else {
+-					this.Formulas.push({change: probe, seq: start - 1});
++					probes.forEach(function (one) {
++						t.Formulas.push({change: one, seq: start - 1});
++					});
+ 				}
+-				this.ValidationTexts.push({formula: k ? validation.formula2 : validation.formula1, probe: probe});
++				this.ValidationTexts.push({formula: k ? validation.formula2 : validation.formula1, probe: probe, last: last});
+ 			}
+ 			create(live ? CH.historyitem_Worksheet_DataValidationChange : CH.historyitem_Worksheet_DataValidationAdd, item.s, item.id, validation);
+ 		}
+@@ -2067,11 +2074,13 @@
+ 						continue;
+ 					if (!snapshot)
+ 						return null;
+-					let probe = createProbe(s, text);
+-					wb.transformFormulasByChanges(snapshot, [probe], opposite, this.Until);
++					let probe = createProbe(s, text), last = this.GetLastProbe(ws, text, live.ranges, validation.ranges, this.Count - 1);
++					if (!last)
++						return null;
++					wb.transformFormulasByChanges(snapshot, [probe].concat(last.probe || []), opposite, this.Until);
+ 					if (this.CheckTime())
+ 						return null;
+-					if (isLost(text, probe.oData.oNewVal.formula)) {
++					if (isLost(text, probe.oData.oNewVal.formula) || !isLastAlike(probe, last)) {
+ 						this.Reason = "used since";
+ 						return null;
+ 					}
+@@ -2097,11 +2106,6 @@
+ 		});
+ 		if (!isRelative)
+ 			return true;
+-		let getFirst = function (ranges) {
+-			return ranges.reduce(function (first, range) {
+-				return {r: Math.min(first.r, range.r1), c: Math.min(first.c, range.c1)};
+-			}, {r: INF, c: INF});
+-		};
+ 		let from = getFirst(was), to = getFirst(validation.ranges);
+ 		let place = this.FollowSpan(sheet, new Asc.Range(from.c, from.r, from.c, from.r), seq);
+ 		if (place && !place.isGone && place.r1 === to.r && place.c1 === to.c)
+@@ -2109,13 +2113,35 @@
+ 		this.Reason = "used since";
+ 		return false;
+ 	};
++	/**
++	 * A relative reference goes along for all cells of a validation. The first and the last one of them are followed, each as one formula: when
++	 * they come to the same text, it holds for the others too
++	 * @param ws
++	 * @param {string} text - written for the first cell
++	 * @param {[]} was - the ranges the text belongs to
++	 * @param {[]} now - the ranges after what happened since
++	 * @param {number} seq
++	 * @returns {?Object} null: not with certainty
++	 */
++	CUndoTrace.prototype.GetLastProbe = function (ws, text, was, now, seq) {
++		if (!AscCommonExcel.isRelativeReference(text))
++			return {};
++		let first = getFirst(was), to = getFirst(now), last = getLast(was), place = this.FollowSpan(ws.getId(), new Asc.Range(last.c, last.r, last.c, last.r), seq);
++		if (!place || place.isGone) {
++			this.Reason = "used since";
++			return null;
++		}
++		let formula = new Asc.CDataFormula(text);
++		formula.moveText(ws, last.r - first.r, last.c - first.c);
++		return {ws: ws, probe: createProbe(ws.getId(), formula.text), row: to.r - place.r1, col: to.c - place.c1};
++	};
+ 	/**
+ 	 * Their formulas have been followed through what others did since
+ 	 * @returns {boolean} false: a relative reference has lost the cell that the first one looks at; the others have not
+ 	 */
+ 	CUndoTrace.prototype.FinishValidations = function () {
+ 		let isLostOne = this.ValidationTexts.some(function (item) {
+-			return isLost(item.formula.text, item.probe.oData.oNewVal.formula);
++			return isLost(item.formula.text, item.probe.oData.oNewVal.formula) || !isLastAlike(item.probe, item.last);
+ 		});
+ 		if (isLostOne) {
+ 			this.Reason = "used since";
+@@ -2424,6 +2450,23 @@
+ 		};
+ 		return AscCommonExcel.isRelativeReference(before) && count(after) > count(before);
+ 	}
++	function getFirst(ranges) {
++		let first = AscCommonExcel.CDataValidation.prototype.calculateOffset.call({ranges: ranges}, null, new AscCommon.CellBase(0, 0));
++		return {r: -first.row, c: -first.col};
++	}
++	// the last cell of the last row
++	function getLast(ranges) {
++		return ranges.reduce(function (last, range) {
++			return !last || range.r2 > last.r || (range.r2 === last.r && range.c2 > last.c) ? {r: range.r2, c: range.c2} : last;
++		}, null);
++	}
++	function isLastAlike(probe, last) {
++		if (!last.probe)
++			return true;
++		let formula = new Asc.CDataFormula(last.probe.oData.oNewVal.formula);
++		formula.moveText(last.ws, last.row, last.col);
++		return plainText(formula.text) === plainText(probe.oData.oNewVal.formula);
++	}
+ 	function plainText(text) {
+ 		return String(text || "").replace(/\s/g, "").toUpperCase();
+ 	}
+diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
+index 9b76685..474d6db 100644
+--- a/cell/model/Workbook.js
++++ b/cell/model/Workbook.js
+@@ -2325,6 +2325,8 @@
+ 		_shiftMoveDelete: function(notifyType, sheetId, bbox, offset, sheetIdTo, isTableCreated) {
+ 			var listeners = {};
+ 			var res = {changed: listeners, shiftedShared: {}};
++			// Changed by Unformat, 2026-12-31: the formulas of lists and conditions, for all of their cells
++			this.wb.followValidations({type: notifyType, sheetId: sheetId, sheetIdTo: sheetIdTo, bbox: bbox, offset: offset, isTableCreated: isTableCreated});
+ 			var sheetContainer = this.sheetListeners[sheetId];
+ 			if (sheetContainer) {
+ 				var bboxShift;
+@@ -4895,6 +4897,22 @@
+ 	 * @param {[]} others
+ 	 * @param {number} [opt_until] - when this time is over it stops, and nothing is rewritten
+ 	 */
++	/**
++	 * Changed by Unformat, 2026-12-31: cells move, go away or are pasted over: what the validations of all sheets look at goes along.
++	 * An undo and a redo have the texts in their records
++	 */
++	Workbook.prototype.followValidations = function (data) {
++		if (this.bUndoChanges || this.isPlainRedo || !data.bbox) {
++			return;
++		}
++		this.aWorksheets.forEach(function (ws) {
++			if (ws.dataValidations) {
++				ws.dataValidations.elems.forEach(function (validation) {
++					validation.follow(ws, data);
++				});
++			}
++		});
++	};
+ 	Workbook.prototype.transformFormulasByChanges = function(wbSnapshot, changes, others, opt_until) {
+ 		let formulas = [];
+ 		changes.forEach(function(elem) {

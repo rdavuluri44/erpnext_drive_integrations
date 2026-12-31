@@ -927,10 +927,10 @@ index ba268ee..4102645 100644
  		UndoRedoClassBase.call(this);
 diff --git a/cell/model/UndoTrace.js b/cell/model/UndoTrace.js
 new file mode 100644
-index 0000000..b55aa83
+index 0000000..a9e9a01
 --- /dev/null
 +++ b/cell/model/UndoTrace.js
-@@ -0,0 +1,2566 @@
+@@ -0,0 +1,2769 @@
 +/*
 + * Copyright (C) 2026 Unformat. Added on 2026-12-31 to a modified version of ONLYOFFICE sdkjs
 + * (Copyright (C) Ascensio System SIA, 2009-2026). It is not part of ONLYOFFICE's release.
@@ -986,8 +986,7 @@ index 0000000..b55aa83
 +	const MAX_LOCKS = 50;			// blocks of cells to lock for one undo, for each sheet; with more than that it is one block around them
 +	const MAX_LOST = 20000;			// formulas rewritten in one step, counted once for each block that rewrote them: more do not fit into the time
 +	const MAX_COMPARED = 2000000;	// single cells beside areas, compared one by one: with more it is one area around all of them
-+	const PART = 200;				// so many formulas are followed before the clock is looked at again
-+	const MAX_TIME = 1500;			// ms to look for the places of one step; after that it is refused
++	const MAX_TIME = 3000;			// ms to look for the places of one step; after that it is refused
 +
 +	// What a change writes, and what the undo of a change writes
 +	const WRITE = {
@@ -1704,6 +1703,214 @@ index 0000000..b55aa83
 +	/**
 +	 * A step with thousands of parts, and others that moved since, can take too long: the page must not stand still for it
 +	 */
++	/**
++	 * Where single cells are after all steps, for many cells: the same answer as CUndoTrace.Follow gives, without asking each step.
++	 * A step that does not reach the column of a cell is passed over. Of blocks of rows that were taken out from below upwards, or put in
++	 * from above downwards, the first one that reaches the cell is searched, and all after it move it too
++	 * @param {CUndoTrace} trace - with all its steps; it must not get more of them while this is in use
++	 * @param {number} kind - what may not have been written there since
++	 */
++	function CCellPaths(trace, kind) {
++		this.Trace = trace;
++		this.Kind = kind;
++		this.Columns = {};				// sheet|column: the steps that reach it
++		this.Cells = new Map();			// sheet|row|column: what is still written there, and before which step
++		this.Ranges = [];
++		this.Written = {};				// sheet|column: before which steps something is written there
++		this.Back = new Map();			// a change: the step that takes it back
++		this.Lines = {};				// sheet|row or col: the steps that move whole rows or columns
++		let t = this;
++		trace.Segments.forEach(function (segment, index) {
++			if (!(segment.kinds & kind))
++				return;
++			let isLive = function (write) {
++				return !!(write.kind & kind) && !write.change.IsReverted();
++			};
++			segment.cells.forEach(function (writes, key) {
++				writes.forEach(function (write) {
++					if (!isLive(write))
++						return;
++					t.Cells.has(key) || t.Cells.set(key, []);
++					t.Cells.get(key).push({index: index, seq: write.seq});
++					let column = write.s + '|' + write.c1;
++					t.Written[column] = t.Written[column] || [];
++					t.Written[column].push(index);
++				});
++			});
++			segment.ranges.forEach(function (write) {
++				if (isLive(write))
++					t.Ranges.push({index: index, write: write});
++			});
++		});
++		trace.Steps.forEach(function (step, index) {
++			if (step.change.ReverseOf && step.base) {
++				let all = t.Back.get(step.change.ReverseOf) || [];
++				all.push(index);
++				t.Back.set(step.change.ReverseOf, all);
++			}
++			if (step.line) {
++				let key = step.change.nSheetId + '|' + step.line;
++				t.Lines[key] = t.Lines[key] || [];
++				t.Lines[key].push(index);
++			}
++		});
++	}
++	// the first one in an ordered list for which it is true, or the length of the list
++	function findFirst(from, to, isTrue) {
++		while (from < to) {
++			let mid = (from + to) >> 1;
++			if (isTrue(mid))
++				to = mid;
++			else
++				from = mid + 1;
++		}
++		return from;
++	}
++	// is one of the ordered numbers between these two?
++	function hasBetween(list, a, b) {
++		if (!list || a > b)
++			return false;
++		let i = findFirst(0, list.length, function (k) {
++			return list[k] >= a;
++		});
++		return i < list.length && list[i] <= b;
++	}
++	// a block of rows that is taken out or put in, and nothing else
++	function getBlock(step) {
++		let zones = step.zones, last = !zones.places && zones[zones.length - 1];
++		if (!last || last.kill || last.dc || last.to || INF !== last.r2)
++			return null;
++		if (1 === zones.length && last.dr > 0)
++			return {at: last.r1, n: last.dr, isAdd: true};
++		return 2 === zones.length && zones[0].kill && last.dr < 0 && zones[0].s === last.s && zones[0].r2 + 1 === last.r1 && zones[0].r1 - last.r1 === last.dr ?
++			{at: zones[0].r1, n: -last.dr, isAdd: false} : null;
++	}
++	CCellPaths.prototype.GetColumn = function (sheet, col) {
++		let key = sheet + '|' + col, res = this.Columns[key];
++		if (res)
++			return res;
++		res = this.Columns[key] = {steps: [], blocks: [], sums: [0], ends: []};
++		this.Trace.Steps.forEach(function (step, index) {
++			let zones = step.zones, box = zones.bbox;
++			if (zones.places ? zones.s === sheet && box.c1 <= col && col <= box.c2 : zones.some(function (zone) {
++				return zone.s === sheet && zone.c1 <= col && col <= zone.c2;
++			})) {
++				let block = getBlock(step);
++				res.steps.push(index);
++				res.blocks.push(block);
++				res.sums.push(res.sums[res.sums.length - 1] + (block ? block.n : 0));
++			}
++		});
++		// how far each block's ordered row of blocks goes
++		for (let i = res.blocks.length - 1; i >= 0; --i) {
++			let a = res.blocks[i], b = res.blocks[i + 1];
++			let isNext = a && b && a.isAdd === b.isAdd && (a.isAdd ? a.at + a.n <= b.at : b.at + b.n <= a.at);
++			res.ends[i] = isNext ? res.ends[i + 1] : i;
++		}
++		return res;
++	};
++	/**
++	 * Has nothing been written into the cell while it stood there?
++	 */
++	CCellPaths.prototype.IsFree = function (place, from, to, seq) {
++		let writes = this.Cells.size > 0 && this.Cells.get(place.s + '|' + place.r1 + '|' + place.c1);
++		if (writes && writes.some(function (write) {
++			return from <= write.index && write.index <= to && write.seq > seq;
++		}))
++			return false;
++		return !this.Ranges.some(function (item) {
++			let write = item.write;
++			return from <= item.index && item.index <= to && write.seq > seq && write.s === place.s && write.r1 <= place.r1 && place.r1 <= write.r2 && write.c1 <= place.c1 && place.c1 <= write.c2;
++		});
++	};
++	/**
++	 * @returns {?Object} the place; null: gone, or something has been written there since
++	 */
++	CCellPaths.prototype.Follow = function (sheet, row, col, seq) {
++		let steps = this.Trace.Steps, place = {s: sheet, r1: row, c1: col, r2: row, c2: col, r: row, c: col, dead: null};
++		let i = findFirst(0, steps.length, function (k) {
++			return steps[k].seq > seq;
++		});
++		let put = function (s, r, c) {
++			place = {s: s, r1: r, c1: c, r2: r, c2: c, r: row, c: col, dead: null};
++		};
++		while (true) {
++			let column = this.GetColumn(place.s, place.c1), all = column.steps;
++			let k = findFirst(0, all.length, function (n) {
++				return all[n] >= i;
++			});
++			if (k === all.length)
++				return this.IsFree(place, i, steps.length, seq) ? place : null;
++			let block = column.blocks[k], end = column.ends[k];
++			if (block) {
++				let sums = column.sums, r = place.r1, base = k;
++				let hit = findFirst(k, end + 1, block.isAdd ? function (n) {
++					return column.blocks[n].at > r + sums[n] - sums[base];
++				} : function (n) {
++					return column.blocks[n].at <= r;
++				});
++				if (block.isAdd) {
++					// put in from above downwards: the first ones reach it, as long as they begin above it
++					if (hit === k) {
++						if (!this.IsFree(place, i, all[end], seq))
++							return null;
++						i = all[end] + 1;
++						continue;
++					}
++					if (!this.IsFree(place, i, all[k], seq))
++						return null;
++					let last = this.IsUnwritten(place, all[k] + 1, all[hit - 1]) ? hit - 1 : k;
++					put(place.s, r + sums[last + 1] - sums[k], place.c1);
++					i = all[last] + 1;
++					continue;
++				}
++				if (hit > end) {
++					if (!this.IsFree(place, i, all[end], seq))
++						return null;
++					i = all[end] + 1;
++					continue;
++				}
++				if (!this.IsFree(place, i, all[hit], seq))
++					return null;
++				if (r >= column.blocks[hit].at + column.blocks[hit].n) {
++					// taken out from below upwards: from here on all of them move it
++					let last = this.IsUnwritten(place, all[hit] + 1, all[end]) ? end : hit;
++					put(place.s, r - sums[last + 1] + sums[hit], place.c1);
++					i = all[last] + 1;
++					continue;
++				}
++				k = hit;
++			} else if (!this.IsFree(place, i, all[k], seq)) {
++				return null;
++			}
++			let at = all[k], piece = this.Trace.Move([place], steps[at])[0], dead = piece.dead;
++			if (!dead) {
++				put(piece.s, piece.r1, piece.c1);
++				i = at + 1;
++				continue;
++			}
++			// it went away: the step that takes this back puts it there again, unless lines of the other kind have moved meanwhile
++			let back = (this.Back.get(dead.by) || []).filter(function (n) {
++				return n > at;
++			})[0];
++			if (dead.line && hasBetween(this.Lines[dead.s + '|' + ('col' === dead.line ? 'row' : 'col')], at + 1, undefined === back ? steps.length : back)) {
++				let pieces = this.Trace.Follow(sheet, row, col, row, col, seq, this.Kind);
++				return pieces && !pieces[0].dead ? pieces[0] : null;
++			}
++			if (undefined === back)
++				return null;
++			put(steps[back].base.s, steps[back].base.r + dead.r, steps[back].base.c + dead.c);
++			i = back + 1;
++		}
++	};
++	/**
++	 * Is nothing written into the column of the cell between these steps? Then nobody needs to know where it stood at each of them
++	 */
++	CCellPaths.prototype.IsUnwritten = function (place, from, to) {
++		return !hasBetween(this.Written[place.s + '|' + place.c1], from, to) && !this.Ranges.some(function (item) {
++			return from <= item.index && item.index <= to && item.write.s === place.s && item.write.c1 <= place.c1 && place.c1 <= item.write.c2;
++		});
++	};
 +	CUndoTrace.prototype.CheckTime = function () {
 +		if (!this.IsLate && Date.now() > this.Until)
 +			this.IsLate = true;
@@ -2874,16 +3081,16 @@ index 0000000..b55aa83
 +		}
 +		// one formula can be rewritten several times in a step: what it was at first, and at last
 +		let chains = [], places = {}, t = this;
-+		formulas.forEach(function (elem) {
-+			if (t.IsLate)
++		let paths = new CCellPaths(this, WRITE.Value);
++		formulas.forEach(function (elem, index) {
++			if (t.IsLate || (0 === (index & 63) && t.CheckTime()))
 +				return;
 +			let item = elem.item, data = item.Data, seq = start + elem.before - 1, place = null, key;
 +			if (isCell(item)) {
-+				let pieces = t.Follow(item.SheetId, data.nRow, data.nCol, data.nRow, data.nCol, seq, WRITE.Value);
++				place = paths.Follow(item.SheetId, data.nRow, data.nCol, seq);
 +				// somebody has written there since, or has removed the cell: that stays
-+				if (!pieces || pieces[0].dead)
++				if (!place)
 +					return;
-+				place = pieces[0];
 +				key = 'c|' + place.s + '|' + place.r1 + '|' + place.c1;
 +			} else {
 +				key = isName(item) ? 'n|' + data.from.sheetId + '|' + data.from.name : 's|' + data.index;
@@ -2915,11 +3122,9 @@ index 0000000..b55aa83
 +		}).filter(function (change) {
 +			return !!change;
 +		}).reverse();
-+		for (let i = 0; !isOtherSheet && opposite.length > 0 && i < probes.length; i += PART) {
-+			if (this.CheckTime())
-+				return null;
-+			window["Asc"]["editor"].wbModel.transformFormulasByChanges(snapshot, probes.slice(i, i + PART), opposite, this.Until);
-+		}
++		// all of them in one replay: it is the blocks that take the time
++		if (!isOtherSheet && opposite.length > 0)
++			window["Asc"]["editor"].wbModel.transformFormulasByChanges(snapshot, probes, opposite, this.Until);
 +		if (this.CheckTime())
 +			return null;
 +
@@ -3043,11 +3248,9 @@ index 0000000..b55aa83
 +		let changed = this.Formulas.map(function (item) {
 +			return item.change;
 +		});
-+		for (let i = 0; i < changed.length; i += PART) {
-+			if (this.CheckTime())
-+				return false;
-+			window["Asc"]["editor"].wbModel.transformFormulasByChanges(snapshot, changed.slice(i, i + PART), others, this.Until);
-+		}
++		if (this.CheckTime())
++			return false;
++		window["Asc"]["editor"].wbModel.transformFormulasByChanges(snapshot, changed, others, this.Until);
 +		return !this.CheckTime();
 +	};
 +	/**
