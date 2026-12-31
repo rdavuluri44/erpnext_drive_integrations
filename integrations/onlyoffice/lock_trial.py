@@ -38,7 +38,7 @@ RULES = """()=>[0,1].map(i=>(Asc.editor.asc_getCF(Asc.c_oAscSelectionForCFType.w
 LISTS = """()=>{const s=Asc.editor.getJsApi().GetSheets()[0],o=[];for(let r=1;r<=34;r++){let f;try{f=s.GetRange('F'+r).GetValidation().GetFormula1()}catch(e){}
     if(f)o.push(r+' '+f)}return o}"""
 SOURCES = """()=>{const s=Asc.editor.getJsApi().GetSheets()[0],o=[];for(const c of 'DEFGH')for(let r=1;r<=20;r++){let f;try{f=s.GetRange(c+r).GetValidation().GetFormula1()}catch(e){}
-    if(f)o.push(c+r+' '+f)}return o}"""
+    if(f)o.push(c+r+' '+f.replace(/^=/,''))}return o}"""
 BLIND = False                                             # the fault: see `fault`
 
 

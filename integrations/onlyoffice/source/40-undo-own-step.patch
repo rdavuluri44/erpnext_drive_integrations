@@ -927,10 +927,10 @@ index ba268ee..4102645 100644
  		UndoRedoClassBase.call(this);
 diff --git a/cell/model/UndoTrace.js b/cell/model/UndoTrace.js
 new file mode 100644
-index 0000000..a01be97
+index 0000000..b55aa83
 --- /dev/null
 +++ b/cell/model/UndoTrace.js
-@@ -0,0 +1,2565 @@
+@@ -0,0 +1,2566 @@
 +/*
 + * Copyright (C) 2026 Unformat. Added on 2026-12-31 to a modified version of ONLYOFFICE sdkjs
 + * (Copyright (C) Ascensio System SIA, 2009-2026). It is not part of ONLYOFFICE's release.
@@ -3306,7 +3306,8 @@ index 0000000..a01be97
 +				} else {
 +					isKnown = false;
 +				}
-+			} else if (AscCommonExcel.g_oUndoRedoRow === oClass || AscCommonExcel.g_oUndoRedoCol === oClass) {
++			} else if (AscCommonExcel.g_oUndoRedoRow === oClass || AscCommonExcel.g_oUndoRedoCol === oClass || AscCommonExcel.g_oUndoRedoSortState === oClass) {
++				// the arrow in a heading: an ordinary sort takes this one too, before the one of its cells
 +				getSheet(s).isProps = true;
 +			} else if (AscCommonExcel.g_oUndoRedoAutoFilters === oClass) {
 +				if (data.activeCells)
