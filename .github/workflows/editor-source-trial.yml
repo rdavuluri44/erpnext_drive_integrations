@@ -29,7 +29,7 @@ jobs:
         run: |
           python3 - >> "$GITHUB_OUTPUT" <<'END'
           import json, os, re
-          both = 'clean view made excel several heading rename rules shift speed one+two follow-more stay rows blocks left+again+large follow-speed cases notes undo-speed locks asked sources lock-count'
+          both = 'clean view made excel several heading rename rules shift speed one+two follow-more stay rows blocks left+again+large follow-speed cases notes undo-speed locks asked sources lock-count copies copies-undo'
           ours = 'page stress random1 random2 seed71 seed72 lists near attached tables undo-more undo1 undo2 undo3 undo4 lock-fault'      # the seeds and lists once found a fault
           pairs = [(way, part) for part in both.split() for way in ('ours', 'image')] + [('ours', part) for part in ours.split()] + [('image', 'fault')]
           only = re.search(r'\[only ([a-z0-9+ -]+)\]', os.environ['SAID'])

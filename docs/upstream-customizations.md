@@ -3939,7 +3939,9 @@ on the pinned image 26 November 2026).
   move along and no longer say where they were.
 - **Columns, and cells put in sideways,** also stay when a colleague has set any filter on that sheet since.
 - **Comments** are followed like cells: a comment that comes back stands on its own cell. An own comment that a colleague has answered or changed since stays, and the notice says so.
-- **Time:** looking for the places of one step stops after 1.5 seconds and refuses with "Can't undo this.". Putting the changes in place comes after that. Measured by the trial's
+- **Time:** looking for the places of one step stops after 1.5 seconds and refuses with "Can't undo this."; the clock is looked at inside the formulas and lists that have to be written anew too. A step in which cells
+  moving rewrote more than 20,000 formulas (each counted once for each block that rewrote it) is refused before any work. 50 blocks beside 100 formulas (about 1,200) are taken back; 100 blocks beside 200 (about 5,000) just
+  about, a busy computer refuses them; 100 blocks beside 5,000 formulas and 1,000 blocks beside 2,000 are refused at once (seen in node; the trial's part `speed` has the three sizes as cases of its own). Putting the changes in place comes after that. Measured by the trial's
   part `speed` with 5,000 records and 2,499 blocks deleted in one step: undo stops the page for about 2.5 seconds, for the colleague about 2.2. The deletion itself takes about 1.3 seconds; with a
   formula beside each record it takes about 24, and its undo is refused. That time is spent in the deletion of the blocks, not in the undo.
 - **When a colleague has deleted every cell of the step,** nothing is left to undo; that is said too.
@@ -3949,7 +3951,7 @@ on the pinned image 26 November 2026).
   none, so an undo and a colleague's step that was still on its way could cross, and the pages ended with different rows. In a table that gap was **ours**: the untouched editor's undo gives up on table
   rows, this patch makes it work. With cells moved outside a table the untouched editor has it too. When a colleague holds one of the locks, or the server has not answered within 3 seconds, nothing
   changes, the step can be undone again later, and the person sees "Can't undo this.". One person alone in the file asks for no lock. No change record gets other bytes by this.
-- **Each kind of change has its lock by name:** that of the ordinary step, for links, drop-down lists, coloured rules, comments, names, pictures and charts as well. For a kind that is not listed, or a lock without a
+- **Each kind of change has its lock by name:** that of the ordinary step, for links, drop-down lists, coloured rules, comments, names, pictures and charts as well, and for the arrow that a sort leaves in a heading. For a kind that is not listed, or a lock without a
   sheet or a place, the undo is refused while others are in the file, and the step is given up so that the ones before it can be undone. A lock without a sheet stopped the **other** person's page (a fault of ours in
   a build that was never released; found by the trial).
 - **Two requests at the same moment:** ONLYOFFICE's server compares only the ids of locks, so it gives both people the same cells, for ordinary steps too. Its answer lists all locks of the file. Whoever finds another
@@ -3980,7 +3982,7 @@ on the pinned image 26 November 2026).
 - **Pinned** in `source/lock.json`: the tag and its commit, the compiler with its checksum. `source/build_cell.py` refuses any other. Another compiler gives other short names, and so another
   file. Both are in our own copies (`tools/upstream_copies.py`).
 - **The patches,** in this order: `10-filter-follows` (OFFICE-19, 22), `15-hidden-rows-stay` (OFFICE-23), `17-only-removed-rows` (OFFICE-26), `20-filters-kept` (OFFICE-2, 8, 15, 17, 21, 27),
-  `30-headings-stay` (OFFICE-20), `40-undo-own-step` (OFFICE-24), `42-lists-follow` (OFFICE-30), `50-own-rules` (OFFICE-11, 14, 16, 18: ours, not faults of theirs, except 14 and 18). Changed places carry a comment with the date and the entry; the heading of the built files says that they are changed, when, and where the patches are (AGPL v3).
+  `30-headings-stay` (OFFICE-20), `38-copy-keeps-to-itself` (OFFICE-33), `40-undo-own-step` (OFFICE-24), `42-lists-follow` (OFFICE-30), `50-own-rules` (OFFICE-11, 14, 16, 18: ours, not faults of theirs, except 14 and 18). Changed places carry a comment with the date and the entry; the heading of the built files says that they are changed, when, and where the patches are (AGPL v3).
 - **What a site gets:** the folder `integrations/onlyoffice/editor/`: the two built files, packed, `build.json` (what they are made of, their checksums and those of the image's own) and `use.py`. The
   built files are put there only for a version meant for a site (`build_cell.py pack`), and not before `10-filter-follows` is among the patches (OFFICE-19). `tools/prepare_runtime.py` refuses
   a revision without them, built without that patch, with another checksum, made for another image than the stack's, or with a file that does not belong there; `use.py` refuses such a file too and runs with `python3 -I`.
@@ -4066,12 +4068,32 @@ on the pinned image 26 November 2026).
 - **Cause (ONLYOFFICE's own):** before the rows are taken out, the list is replaced by a copy with other cells (`CDataValidations.change`). The formula of the copy is not parsed yet, so it does not listen when the
   rows go. It starts to listen at its first use, too late.
 - **How:** `integrations/onlyoffice/source/42-lists-follow.patch` (`DataValidation.js`, `UndoRedo.js`, `History.js`). The copy listens at once and the one it replaces stops; a new list listens from the start. One person's undo
-  and redo put back the text of the source, also after `#REF!`. No change record gets other bytes.
+  and redo put back the text of the source, also after `#REF!`.
+- **A source that is not fixed with `$`** (`$C10`, `C$5`) is written for the list's first cell and means another cell for each of the others. When the first cell is deleted, the text is first written for the
+  cell that becomes the first one, then the rows go. When only the cell that the first one looks at is deleted or cut, the text stays: the others would lose theirs. A list whose cells look at **another** row or
+  column can have a few cells that look one place wrong when rows are put in or deleted between the two, as before this repair: one text can't say both. Lists that look at their own row are right in all of it.
+- **The change record:** only that of a list whose first cell was deleted and whose source is not fixed holds another text (`$C11` instead of `$C10`); the page that receives it moves it back with the rows. A page on the
+  old script would show it one row off, so: no file open while this goes in, and every tab loaded anew, as for OFFICE-24. All other records keep their bytes.
+- **An own undo with two people** is refused when a source is not fixed and a colleague has deleted the list's first cell, or the cell it looks at, since.
 - **Its own file,** so that it can be dropped alone when ONLYOFFICE repairs it. `40-undo-own-step.patch` must not be released without it: undone lists would go wrong.
 - **Limits:** a file saved with a wrong source before this repair keeps it; set the list's source anew.
 - **Tests:** `lock_trial.py sources` (`editor-source-trial.yml`): rows and columns, put in and deleted, another sheet, a name, `#REF!`, undo by one and by two people, saved and opened again, on the untouched image and with ours.
 - **Upgrade:** **re-apply**; first run `sources` on the untouched new version. **To retire:** probably soon: on 31 December 2026 ONLYOFFICE's test images 10.0.5.68 and 10.1.0.7 offered the right cells to one
-  person after rows and after a column were deleted, 10.0.0 did not (`report_lists.py`, branch `p61/editor-report-lists`). Their undo, and two people, were not tried there. Not reported to them, as it looks repaired.
+  person after rows and after a column were deleted, on the screen and in the saved file; 10.0.0 did not (`report_lists.py`, branch `p61/editor-report-lists`). Their undo, two people, and sources that are not fixed with `$`
+  were not tried there. Not reported to them, as it looks repaired. **It is dropped at the next release only after our own cases (`lock_trial.py sources` and `asked`) pass there without it.**
+
+### OFFICE-33 A copy of the workbook changes the real one's name of a table (31 December 2026; re-apply)
+
+- **What and why:** the editor works out how formulas look after somebody else's change on a copy of the workbook that nobody sees. When a table on that copy became longer or shorter, or lost a column, it
+  told the real workbook. The real name of the table got the range of the copy, and all formulas that use the name were worked out again, for each block of rows.
+- **Cause (ONLYOFFICE's own):** `Worksheet.getSnapshot` clones each table together with what it tells its changes to; `setHandlers` fills that only where it is empty, so the copy never gets its own.
+- **How:** `integrations/onlyoffice/source/38-copy-keeps-to-itself.patch` (`Workbook.js`, one place): it is emptied in the copy, and the copy then tells itself.
+- **Its own file, before `40-undo-own-step`:** our Undo with two people makes such copies much more often, also when the Undo is refused in the end. Patch 40 must not be released without it.
+- **The change record:** the same bytes. A formula with the name of a table column that somebody else deletes at the same moment is now worked out on the copy too, so its text can differ from what an older
+  script makes of it; both show an error, as the column is gone.
+- **Tests:** `copy_trial.py` (`editor-source-trial.yml`, parts `copies` and `copies-undo`): a table row or column deleted while the other person types formulas with the table's name, in both orders; the own
+  Undo, made and refused; what both see, formulas typed after it, the range of the name, the saved file.
+- **Upgrade:** **re-apply**. **Upstream:** not reported yet. **To retire:** yes, when their copy tells itself.
 
 ### OFFICE-29 Several sheet views deleted at once: wrong ones go (31 December 2026; re-apply)
 

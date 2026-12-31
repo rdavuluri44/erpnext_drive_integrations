@@ -1,0 +1,19 @@
+diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
+index e55636d..37e1e0c 100644
+--- a/cell/model/Workbook.js
++++ b/cell/model/Workbook.js
+@@ -7254,8 +7254,12 @@
+ 		var ws = new Worksheet(wb, this.index, this.Id);
+ 		ws.sName = this.sName;
+ 		for (var i = 0; i < this.TableParts.length; ++i) {
+-			var table = this.TableParts[i];
+-			ws.addTablePart(table.clone(null), false);
++			// Changed by Unformat, 2026-12-31 (OFFICE-33): a table of the copy tells the copy when it becomes longer, shorter or loses a
++			// column, see Worksheet._setHandlersTablePart. It told the workbook it was copied from, and that one's name for the table got
++			// the range of the copy
++			var table = this.TableParts[i].clone(null);
++			table.handlers = null;
++			ws.addTablePart(table, false);
+ 		}
+ 		for (i = 0; i < this.sheetViews.length; ++i) {
+ 			ws.sheetViews.push(this.sheetViews[i].clone());
