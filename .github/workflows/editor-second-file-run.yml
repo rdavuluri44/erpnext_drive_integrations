@@ -1,4 +1,4 @@
-# Only to look into the pinned editor: the files our repair would replace, and how the image makes its packed copies and the address the browser keeps them under. Never joined.
+# Only to try the repair of the editors' start (register OFFICE-37); this branch is never joined.
 name: Editor second file run
 on:
   push:
@@ -9,32 +9,60 @@ concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: true
 jobs:
-  look:
+  start:
+    strategy:
+      fail-fast: false
+      matrix:
+        way: [image-bare, ours]
+    name: start ${{ matrix.way }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: python3 -u integrations/onlyoffice/faults.py start image-bare
       - run: |
-          mkdir -p out/files out/scripts out/nginx
-          at=/var/www/onlyoffice/documentserver/web-apps/apps
-          names='common/main/lib/component/HSBColorPicker common/main/lib/component/MaskedField common/main/lib/component/TextareaField common/main/lib/component/ColorPaletteExt common/main/lib/component/DimensionPicker common/main/lib/component/ComboBoxFonts common/main/lib/view/ExtendedColorDialog pdfeditor/main/app/view/FormSettings'
-          state() {
-            for n in $names; do docker exec editor sh -c "ls -ln --time-style=full-iso $at/$n.js*; sha256sum $at/$n.js; test -f $at/$n.js.gz && gzip -dc $at/$n.js.gz | sha256sum"; done
-            docker exec editor sh -c 'cat /etc/nginx/includes/ds-cache.conf; id; ps -eo user,args | grep -E "nginx|docservice" | head'
-            curl -sI "http://localhost:8080/web-apps/apps/common/main/lib/component/TextareaField.js"
-          }
-          state > out/first-start.txt 2>&1 || true
-          for n in $names; do docker cp "editor:$at/$n.js" "out/files/$(basename $n).js"; done
-          for f in $(docker exec editor sh -c 'ls /usr/bin/documentserver-*.sh /app/ds/run-document-server.sh'); do docker cp -L "editor:$f" out/scripts/; done
-          docker cp editor:/etc/nginx/. out/nginx/ || true
-          docker restart editor > /dev/null; sleep 100
-          state > out/after-restart.txt 2>&1 || true
-          cat out/first-start.txt; echo ----; cat out/after-restart.txt
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+          python3 -m venv "$RUNNER_TEMP/page"
+          "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r tests/browser-requirements.txt
+          "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r integrations/onlyoffice/filter_trial_requirements.txt
+          command -v nginx || { sudo apt-get update -qq; sudo apt-get install -y -qq nginx-light; }
+      - run: |
+          IN=integrations/onlyoffice
+          docker pull -q "$(python3 -c "import json;print(json.load(open('$IN/filter-view-check.json'))['image'])")"
+          python3 $IN/start_trial.py kit "$RUNNER_TEMP/kit"
+          python3 -u $IN/faults.py start ${{ matrix.way }} --kit "$RUNNER_TEMP/kit"
+          # an open page asks under the address of an earlier start: is it answered?
+          curl -s -o /dev/null -w 'an older address: %{http_code}\n' http://localhost:8080/10.0.0-00000000000000000000000000000000/web-apps/apps/common/main/lib/component/TextareaField.js
+          curl -s --compressed -L http://localhost:8080/web-apps/apps/common/main/lib/component/TextareaField.js | head -1 | cut -c1-90
+      - if: matrix.way == 'ours'
+        run: docker exec editor python3 -I /opt/cloud/editor/use.py --check
+      - run: '"$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/start_trial.py 14'
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: editor-look
+          name: start-${{ matrix.way }}
           path: out
+          if-no-files-found: ignore
           retention-days: 5
+  swap:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          IN=integrations/onlyoffice
+          IMAGE=$(python3 -c "import json;print(json.load(open('$IN/filter-view-check.json'))['image'])")
+          docker pull -q "$IMAGE"
+          python3 $IN/start_trial.py kit "$RUNNER_TEMP/kit"
+          # a made-up "ours" for the script: the image's own with one line more
+          python3 - "$RUNNER_TEMP/kit" <<'PY'
+          import hashlib, json, lzma, pathlib, sys
+          kit = pathlib.Path(sys.argv[1]); record = json.loads((kit / 'build.json').read_text())
+          for name in record['image']:
+              packed = kit / (name + '.xz'); data = lzma.decompress(packed.read_bytes()) + b'\n// trial\n'
+              packed.write_bytes(lzma.compress(data, preset=0)); record['ours'] = {**record['ours'], name: hashlib.sha256(data).hexdigest()}
+          (kit / 'build.json').write_text(json.dumps(record))
+          PY
+          docker run --rm --entrypoint /bin/bash -v "$RUNNER_TEMP/kit:/opt/cloud/editor:ro" -v "$PWD/$IN/source/swap_trial.sh:/swap_trial.sh:ro" "$IMAGE" /swap_trial.sh

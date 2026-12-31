@@ -650,6 +650,75 @@
           "result": "commented; the issue had no reply from the maintainers yet"
         }
       ]
+    },
+    {
+      "id": "onlyoffice-second-file-grey",
+      "url": "https://github.com/ONLYOFFICE/DocumentServer/issues/3822#issuecomment-8257868382",
+      "kind": "comment",
+      "posted": "2026-12-31",
+      "summary": "A second file stays grey when only some of the editor's scripts come from the browser's cache: files that build on a part without naming it. How often on 10.0.0, and which files still lack names with their pull request 3228 (our repair OFFICE-37)",
+      "p_items": [
+        "P61"
+      ],
+      "register": [
+        "OFFICE-37"
+      ],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2026-12-31T15:17:55Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2026-12-31",
+          "result": "commented; the issue is open"
+        }
+      ]
+    },
+    {
+      "id": "onlyoffice-watched-3815",
+      "url": "https://github.com/ONLYOFFICE/DocumentServer/issues/3815",
+      "kind": "watched",
+      "posted": "2026-12-31",
+      "summary": "By another reporter, not our post, watched only: a text document never loads after \"Cannot read properties of undefined (reading 'extend')\" in TextareaField.js, one of the files we repair (OFFICE-37)",
+      "p_items": [
+        "P61"
+      ],
+      "register": [
+        "OFFICE-37"
+      ],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2026-09-29T09:00:36Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2026-12-31",
+          "result": "open since 27 September 2026; watched from today"
+        }
+      ]
+    },
+    {
+      "id": "onlyoffice-watched-web-apps-3228",
+      "url": "https://github.com/ONLYOFFICE/web-apps/pull/3228",
+      "kind": "watched",
+      "posted": "2026-12-31",
+      "summary": "By another author, not our post, watched only: names the missing parts in five of ONLYOFFICE's files. When a release has it, our copies of those files go (OFFICE-37)",
+      "p_items": [
+        "P61"
+      ],
+      "register": [
+        "OFFICE-37"
+      ],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2026-10-17T09:40:28Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2026-12-31",
+          "result": "open since 6 October 2026, not merged; tried on a scratch copy in Node: 30 of 300 random orders still fail, 0 with two more files named"
+        }
+      ]
     }
   ]
 }
