@@ -5,11 +5,13 @@
                            typed (a formula typed while somebody else deletes the cells it looks at; ONLYOFFICE's own fault, not repaired by us),
                            renamed (a table's heading or total gets another word while somebody else puts a row or a column in before the table, OFFICE-36),
                            renamed-old (the same, one page with the script of before: OLD_KIT, a folder with its two files), moved (one person: a formula that names a table which has moved, OFFICE-23),
-                           headings (has every new, emptied or overwritten heading a word in its cell, with and without a table style? OFFICE-39), counted (two notes)
+                           headings (has every new, emptied or overwritten heading a word in its cell, with and without a table style? OFFICE-39),
+                           headings-text (is every heading a text cell with its column's name: years, months, amounts, formulas, two equal ones; OFFICE-39), counted (two notes)
 
 A table "Data" of eight records, and formulas under it, outside its rows and columns, that use its name. After each step: what the formulas show for
 both, a formula typed newly, the range behind the table's name, where two comments stand, and the saved file.
 """
+import datetime
 import io
 import os
 import re
@@ -25,6 +27,7 @@ from openpyxl.worksheet.filters import AutoFilter
 from openpyxl.worksheet.table import Table, TableColumn, TableStyleInfo
 
 import follow_trial as t
+from filter_trial import refused_by_excel
 
 FORMULAS = {'H20': '=SUM(Data[No])', 'H21': '=COUNTA(Data[Town])', 'H22': '=ROWS(Data)', 'H23': '=SUM(A2:A9)'}
 TYPED = {'J20': '=SUM(Data[No])+100', 'J21': '=COUNTA(Data[Name])+100', 'J22': '=ROWS(Data)+100'}
@@ -255,14 +258,14 @@ def headed(pushed):
     return steps
 
 
-def listed(spelled=None, beside=False, apart=False, style=None, blank=False):
+def listed(spelled=None, beside=False, apart=False, style=None, words=('No', 'Name', 'Town'), over=None):
     """A table with a free column and free rows before it, and a total row. spelled: what the file says about its heading row; nothing, as Excel does it.
     beside: a second table, `Other`, begins in the very next column. apart: the formula stands on a sheet of its own, `Sums`.
-    style: the table's own; None: the file names none at all, as other programs write it. blank: the cell of the last heading is empty in the file already."""
+    style: the table's own; None: the file names none at all, as other programs write it. words: the columns' names. over: cells that hold something else in the file already."""
     book = openpyxl.Workbook()
     s = book.active
     s.title = 'Sheet'
-    rows = [['No', 'Name', 'Town']] + [[n, 'name%d' % n, 'xy'[n % 2]] for n in range(1, 9)] + [['Total', None, None]]
+    rows = [list(words)] + [[n, 'name%d' % n, 'xy'[n % 2]] for n in range(1, 9)] + [['Total', None, None]]
     for r, row in enumerate(rows):
         for c, value in enumerate(row):
             s.cell(r + 4, c + 2, value)
@@ -271,8 +274,8 @@ def listed(spelled=None, beside=False, apart=False, style=None, blank=False):
     table.tableColumns = [TableColumn(id=n + 1, name=name, **({} if n else {'totalsRowLabel': 'Total'})) for n, name in enumerate(rows[0])]
     table.tableStyleInfo = style
     s.add_table(table)
-    if blank:
-        s['D4'] = None
+    for cell, value in (over or {}).items():
+        s[cell] = value
     if apart:
         book.create_sheet('Sums')['A1'] = '=COUNTA(Data[Town])'
     else:
@@ -566,30 +569,37 @@ def back_and_again(a):
     a.redo()
 
 
-def headings(name, do, columns, style=None, blank=False):
+def shown_at(a):
+    return a.f.evaluate("()=>{const x=Asc.editor.getJsApi().GetActiveSheet(),o={};for(const r of ['3','4','5'])for(const c of 'BCDEF')o[c+r]=String(x.GetRange(c+r).GetValue());return o}")
+
+
+def headings(name, do, columns, blank=False, book=listed, **kind):
     """One person. After it: does every heading of the table have a word, on the page and in the saved file, the one its column has in the table? The file is
-    kept, so that Excel itself can be asked."""
+    kept, so that Excel itself can be asked. book: writes the made-up workbook; blank: a heading is empty from the beginning, and stays so on the page."""
     def steps(ask):
-        listed(style=style, blank=blank)
+        book(**kind)
         a = Person('A')
         t.CLOSED.append(a)
         a.p.bring_to_front()
-        do(a)
-        read = lambda: a.f.evaluate("()=>{const x=Asc.editor.getJsApi().GetActiveSheet(),o={};for(const r of ['3','4','5'])for(const c of 'BCDEF')o[c+r]=String(x.GetRange(c+r).GetValue());return o}")
-        page = read()
+        for what, said, right in do(a) or ():
+            ask(what, said, right)
+        page = shown_at(a)
         t.saved()
         if os.environ.get('KEEP_DIR'):
             os.makedirs(os.environ['KEEP_DIR'], exist_ok=True)
             open(os.path.join(os.environ['KEEP_DIR'], re.sub(r'\W+', '-', name) + '.xlsx'), 'wb').write(t.FILE['data'])
         s = openpyxl.load_workbook(io.BytesIO(t.FILE['data']))['Sheet']
-        data = s.tables['Data']
-        names, cells = [c.name for c in data.tableColumns], s[data.ref][0]
+        data = next(iter(s.tables.values()))
+        names, cells = [c.name.replace('_x000a_', '\n') for c in data.tableColumns], s[data.ref][0]
         ask('NOTE the table in the file, its columns', (data.ref, names), None)
         ask('so many columns', len(names), columns)
         ask('saved: the headings in the cells', [c.value for c in cells], names)
         ask(('NOTE ' if blank else '') + 'the headings on the page', [page.get(c.coordinate) for c in cells], names)
         total = [one for row in s.iter_rows() for one in row if str(one.value).startswith('=COUNTA(')]
-        ask('saved: the formula beside the table', [one.value for one in total], [f'=COUNTA(Data[{names[-2 if name.endswith("right of the last") else -1]}])'])
+        ask('saved: the formula beside the table', [one.value for one in total], [f'=COUNTA(Data[{names[-2 if name.endswith("right of the last") else -1]}])' for _ in total])
+        values = openpyxl.load_workbook(io.BytesIO(t.FILE['data']), data_only=True)['Sheet']
+        ask('saved: what it shows', [str(values[one.coordinate].value) for one in total], ['8' for _ in total])
+        ask('saved: Excel can open it', refused_by_excel(t.FILE['data']), '')
     return steps
 
 
@@ -604,7 +614,96 @@ HEADINGS = {name: headings(name, do, columns, **more) for name, do, columns, mor
         ('keys', 'an empty cell pasted over the last heading', pasted_empty, 3), ('row', 'the heading row switched off and on', lambda a: a.at('B5', HEADING_ROW), 3),
         ('back', 'a sheet column put in before the last heading, Undo, Redo', back_and_again, 4))
     if only is None or key in only]}
-HEADINGS['a file whose last heading is empty already, a word typed elsewhere'] = headings('a file whose last heading is empty already', lambda a: a.type('H2', 'x'), 3, blank=True)
+HEADINGS['a file whose last heading is empty already, a word typed elsewhere'] = headings('a file whose last heading is empty already', lambda a: a.type('H2', 'x'), 3, blank=True, over={'D4': None})
+
+
+def range_of_dates():
+    """A list that is no table yet; its headings are a year, a month and an amount, as numbers."""
+    book = openpyxl.Workbook()
+    s = book.active
+    s.title = 'Sheet'
+    for r in range(9):
+        for c in range(3):
+            s.cell(r + 4, c + 2, r * 10 + c)
+    for cell, value, form in (('B4', 2024, 'General'), ('C4', datetime.date(2026, 1, 1), 'mmm-yy'), ('D4', 12.5, '0.00')):
+        s[cell], s[cell].number_format = value, form
+    out = io.BytesIO()
+    book.save(out)
+    t.FILE.update(data=out.getvalue(), version=t.FILE['version'] + 1)
+
+
+def made_table(a):
+    before = shown_at(a)
+    a.at('B4:D12', "()=>{const e=Asc.editor;e.asc_addAutoFilter('TableStyleMedium2',e.asc_getAddFormatTableOptions())}")
+    after = shown_at(a)
+    return [('NOTE the headings before and after it became a table', [[x[c] for c in ('B4', 'C4', 'D4')] for x in (before, after)], None)]
+
+
+def then_a_row(first):
+    """A row put in inside the table: does any heading change by it?"""
+    def do(a):
+        said = first(a) or []
+        before = shown_at(a)
+        a.at('A6', t.ROW)
+        after = shown_at(a)
+        return [*said, ('the headings after a row was put in', [after[c] for c in ('B4', 'C4', 'D4')], [before[c] for c in ('B4', 'C4', 'D4')])]
+    return do
+
+
+def pressed(*keys):
+    def do(a):
+        a.p.bring_to_front()
+        a.go('D4')
+        for key in keys:
+            a.p.keyboard.press(key[1:]) if key[0] == '+' else a.p.keyboard.type(key)
+            a.p.wait_for_timeout(500)
+        a.p.keyboard.press('Enter')
+        a.p.wait_for_timeout(2500)
+    return do
+
+
+def numbers_pasted(a):
+    a.type('F2', '2024')
+    a.type('G2', '2025')
+    for cells, key in (('F2:G2', 'Control+c'), ('C4', 'Control+v')):
+        a.go(cells)
+        a.p.keyboard.press(key)
+        a.p.wait_for_timeout(2500)
+
+
+def month_for_two(ask):
+    """A gives a heading the text of a month, B puts a row in: the same heading for both, and in the file?"""
+    listed(style=MEDIUM)
+    a, b = Person('A'), Person('B')
+    t.CLOSED.extend((a, b))
+    a.type('D4', 'Jan-26')
+    a.p.wait_for_timeout(4000)
+    word = a.read('Sheet', ['D4'])
+    b.at('A6', t.ROW)
+    b.p.wait_for_timeout(6000)
+    for who, x in (('A', a), ('B', b)):
+        ask(f'the heading: {who}', x.read('Sheet', ['D4']), word)
+        ask(f'the formula: {who}', (x.read('Sheet', ['H21'], 'GetFormula'), x.read('Sheet', ['H21'])), ([f'=COUNTA(Data[{word[0]}])'], ['8']))
+    t.saved()
+    s = openpyxl.load_workbook(io.BytesIO(t.FILE['data']))['Sheet']
+    ask('saved: the heading and the column', (s['D4'].value, s.tables['Data'].tableColumns[2].name), (word[0], word[0]))
+    ask('saved: Excel can open it', refused_by_excel(t.FILE['data']), '')
+
+
+TEXTS = {name: headings(name, do, 3, **{'style': MEDIUM, **more}) for name, do, more in [
+    *((f'{word} typed over a heading', pressed(word), {}) for word in ('2024', 'Jan-26', '12.50')),
+    *((f'{word} typed over a heading, then a row put in', then_a_row(pressed(word)), {}) for word in ('2024', 'Jan-26', '12.50', '5%', '007')),
+    ('two numbers pasted over headings', numbers_pasted, {}), ('a formula typed over a heading', pressed('="ab"&"c"'), {}),
+    ('a heading in capitals', pressed('TOWN'), {}), ('a heading of two lines', pressed('two', '+Alt+Enter', 'lines'), {}),
+    ('a heading with spaces at its end', pressed('City  '), {}), ('a heading like the one beside it', pressed('Name'), {}),
+    ('a macro writes a number into a heading', lambda a: a.js(t.MACRO % "s.GetRange('D4').SetValue(2024)"), {}),
+    ('a macro writes a word into a heading', lambda a: a.js(t.MACRO % "s.GetRange('D4').SetValue('City')"), {}),
+    ('a file whose heading is a number, a word typed elsewhere', lambda a: a.type('H2', 'x'), {'words': ('No', '2024', 'Town'), 'over': {'C4': 2024}}),
+    ('a file whose heading has another word than its column, a word typed elsewhere', lambda a: a.type('H2', 'x'), {'words': ('No', 'Person', 'Town'), 'over': {'C4': 'Name'}})]}
+TEXTS.update({name: headings(name, do, 3, book=range_of_dates) for name, do in (
+    ('a list headed by a year, a month and an amount made a table', made_table),
+    ('the same, then a row put in', then_a_row(made_table)))})
+TEXTS['a month typed over a heading, a colleague puts a row in'] = month_for_two
 
 
 def counted(ask):
@@ -655,6 +754,7 @@ t.PARTS.update({
               'one column put in before the table, its first heading gets another word': moved_and_renamed(False),
               'one column put in inside the table, its first heading gets another word': moved_and_renamed(True)},
     'headings': HEADINGS,
+    'headings-text': TEXTS,
     'counted': {'the heading row spelled out, or not': counted, 'a new table in the saved file': new_table},
     'copies': {'a table row deleted while the other types, the deletion first': at_once('row', 'A'), 'a table row deleted while the other types, the typing first': at_once('row', 'B'),
                'a table column deleted while the other types, the deletion first': at_once('column', 'A'),

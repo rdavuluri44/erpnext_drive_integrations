@@ -1,60 +1,136 @@
 diff --git a/cell/model/Serialize.js b/cell/model/Serialize.js
-index 07aaa66..6376cbe 100644
+index 07aaa66..f04ff0c 100644
 --- a/cell/model/Serialize.js
 +++ b/cell/model/Serialize.js
-@@ -5328,9 +5328,12 @@
- 			var oThis = this;
- 			var hasColorFilter = false;
- 			this.wb.forEach(function (ws, index) {
-+				// Changed by Unformat, 2026-12-31: Excel does not open a file in which a table's heading cell is empty
-+				let emptyAgain = !oThis.isCopyPaste && ws.autoFilters.fillEmptyHeadings();
- 				oThis.bs.WriteItem(c_oSerWorksheetsTypes.Worksheet, function () {
- 					oThis.WriteWorksheet(ws);
- 				});
-+				emptyAgain && emptyAgain();
- 				hasColorFilter = ws.aNamedSheetViews.some(function(namedSheetView){
- 					return namedSheetView.hasColorFilter();
- 				});
+@@ -7852,7 +7852,16 @@
+ 				this.Memory.WriteXmlString(this.WriteFileHeader(0, Asc.c_nVersionNoBase64));
+ 			}
+ 			AscCommonExcel.executeInR1C1Mode(false, function () {
++				// Changed by Unformat, 2026-12-31: Excel does not open a file in which a table's heading cell is not a text with its column's name
++				let putBack = [];
++				!t.isCopyPaste && t.wb.forEach(function (ws) {
++					let back = ws.autoFilters.headingsForFile();
++					back && putBack.push(back);
++				});
+ 				t.WriteMainTable();
++				putBack.forEach(function (back) {
++					back();
++				});
+ 			});
+             pptx_content_writer._End();
+ 			if (noBase64) {
 diff --git a/cell/model/autofilters.js b/cell/model/autofilters.js
-index b92b5b0..076b163 100644
+index b92b5b0..7519c32 100644
 --- a/cell/model/autofilters.js
 +++ b/cell/model/autofilters.js
-@@ -5735,6 +5735,34 @@
+@@ -3891,8 +3891,7 @@
+ 									filter.TableColumns[j - tableRange.c1].setTableColumnName("");
+ 									generateName = this._generateNextColumnName(filter.TableColumns, val);
+ 									if (!bUndo) {
+-										cell.setValue(generateName);
+-										cell.setType(CellValueType.String);
++										this._setCellText(cell, generateName);
+ 									}
+ 									filter.TableColumns[j - tableRange.c1].setTableColumnName(generateName);
+ 									newVal = generateName;
+@@ -3912,8 +3911,7 @@
+ 									filter.TableColumns[j - tableRange.c1].setTableColumnName("");
+ 									generateName = this._generateColumnName(filter.TableColumns);
+ 									if (!bUndo) {
+-										cell.setValue(generateName);
+-										cell.setType(CellValueType.String);
++										this._setCellText(cell, generateName);
+ 									}
+ 									filter.TableColumns[j - tableRange.c1].setTableColumnName(generateName);
+ 									newVal = generateName;
+@@ -5735,6 +5733,86 @@
  				return res;
  			},
  
-+			// Added by Unformat, 2026-12-31: while the file is written, an empty heading cell holds its column's name; afterwards the page is as it was
-+			fillEmptyHeadings: function () {
-+				let ws = this.worksheet, filled = [];
++			// Added by Unformat, 2026-12-31: a heading is the text itself. Read as if it were typed, "Jan-26" becomes the number of a day and "5%" becomes 0.05:
++			// another word than the column's name, and Excel does not open the file
++			_setCellText: function (cell, text) {
++				if (!cell.isFormula() && cell.getType() === CellValueType.String && cell.getValueWithFormat() === text) {
++					return;
++				}
++				if (text === "") {
++					cell.setValue("");
++					return;
++				}
++				let value = new AscCommonExcel.CCellValue();
++				value.text = text;
++				value.type = CellValueType.String;
++				cell.setValueData(new AscCommonExcel.UndoRedoData_CellValueData(null, value));
++			},
++
++			// Added by Unformat, 2026-12-31: for the time a file is written, every heading cell is a text and its column has that name: the text the cell
++			// shows, or the column's name where the cell is empty or another column has that text. The function given back puts everything as it was
++			headingsForFile: function () {
++				let t = this, ws = this.worksheet, cells = [], tables = [];
++				let plain = function (name) {
++					return name.replace(/_x000d_/gi, "\r");
++				};
 +				this.forEachTables(function (table) {
-+					for (let i = 0; table.isHeaderRow() && table.TableColumns && i < table.TableColumns.length; i++) {
-+						let name = table.TableColumns[i].getTableColumnName();
++					let columns = table.TableColumns, renamed = [];
++					for (let i = 0; table.isHeaderRow() && columns && i < columns.length; i++) {
 +						let cell = ws.getCell3(table.Ref.r1, table.Ref.c1 + i);
-+						if (name && !cell.isFormula() && cell.getValueWithFormat() === "") {
-+							filled.push({cell: cell, name: name});
++						let name = columns[i].getTableColumnName() || "";
++						let shown = cell.getValueWithFormat();
++						let isText = !cell.isFormula() && cell.getType() === CellValueType.String;
++						if (isText && (shown === name || shown === plain(name))) {
++							continue;
++						}
++						if (shown !== name && shown !== "" && shown.length < AscCommon.c_oAscMaxTableColumnTextLength && !columns.some(function (column, j) {
++							return j !== i && column.getTableColumnName(true) === shown.toLowerCase();
++						})) {
++							renamed.push({column: columns[i], from: name, to: shown});
++							columns[i].setTableColumnName(shown);
++							name = shown;
++						}
++						if (name !== "") {
++							cells.push({cell: cell, text: name, before: cell.getValueData()});
 +						}
 +					}
++					if (renamed.length) {
++						tables.push({name: table.DisplayName, renamed: renamed});
++					}
 +				});
-+				let set = function (put) {
-+					History.TurnOff();
-+					filled.forEach(put);
-+					History.TurnOn();
-+				};
-+				set(function (one) {
-+					one.cell.setValue(one.name);
-+					one.cell.setType(CellValueType.String);
-+				});
-+				return function () {
-+					set(function (one) {
-+						one.cell.setValue("");
++				if (!cells.length) {
++					return null;
++				}
++				let tell = function (table, back) {
++					ws.handlers.trigger("changeColumnTablePart", table.name);
++					table.renamed.forEach(function (one) {
++						ws.changeTableColName(table.name, back ? one.to : one.from, back ? one.from : one.to);
 +					});
++				};
++				History.TurnOff();
++				tables.forEach(function (table) {
++					tell(table, false);
++				});
++				cells.forEach(function (one) {
++					t._setCellText(one.cell, plain(one.text));
++				});
++				History.TurnOn();
++				return function () {
++					History.TurnOff();
++					tables.forEach(function (table) {
++						table.renamed.forEach(function (one) {
++							one.column.setTableColumnName(one.from);
++						});
++						tell(table, true);
++					});
++					cells.forEach(function (one) {
++						one.before ? one.cell.setValueData(one.before) : one.cell.setValue("");
++					});
++					History.TurnOn();
 +				};
 +			},
 +
  			//TODO remove strikethrough
  			_setColorStyleTable: function (range, options, isOpenFilter, isSetVal, isSetTotalRowType) {
  				var worksheet = this.worksheet;
-@@ -5754,7 +5782,9 @@
+@@ -5754,7 +5832,9 @@
  					totalsRowCount = options.TotalsRowCount;
  				}
  
@@ -65,12 +141,32 @@ index b92b5b0..076b163 100644
  					//fill column names
  					if (true !== isOpenFilter && isSetVal && !bRedoChanges) {
  						if ((headerRowCount > 0 || totalsRowCount > 0) && options.TableColumns) {
-@@ -5790,7 +5820,7 @@
+@@ -5763,16 +5843,14 @@
+ 								var num = ncol - bbox.c1;
+ 								var tableColumn = options.TableColumns[num];
+ 								if (null != tableColumn && null != tableColumn.getTableColumnName() && headerRowCount > 0) {
+-									range.setValue(tableColumn.getTableColumnName());
+-									range.setType(CellValueType.String);
++									this._setCellText(range, tableColumn.getTableColumnName());
+ 								}
+ 
+ 								if (tableColumn !== null && totalsRowCount > 0) {
+ 									range = worksheet.getCell3(bbox.r2, ncol);
+ 
+ 									if (null !== tableColumn.TotalsRowLabel) {
+-										range.setValue(tableColumn.TotalsRowLabel);
+-										range.setType(CellValueType.String);
++										this._setCellText(range, tableColumn.TotalsRowLabel);
+ 									}
+ 
+ 									var formula = tableColumn.getTotalRowFormula(options);
+@@ -5790,6 +5868,9 @@
  						}
  					}
  
--					styleForCurTable = worksheet.workbook.TableStyles.AllStyles[style.Name];
-+					styleForCurTable = style && worksheet.workbook.TableStyles.AllStyles[style.Name];
++					if (!style) {
++						return;
++					}
+ 					styleForCurTable = worksheet.workbook.TableStyles.AllStyles[style.Name];
  					if (!styleForCurTable) {
  						return;
- 					}

@@ -4154,17 +4154,23 @@ on the pinned image 26 November 2026).
   only the table's own label in the file was missing (an empty one in the column to the left, when a column came in).
 - **Upgrade:** **re-apply**. **Upstream:** https://github.com/ONLYOFFICE/DocumentServer/issues/4064. **To retire:** yes, when a release passes the part `renamed` by itself.
 
-### OFFICE-39 A new column in a table without a style: its heading stays empty, and Excel does not open the file (31 December 2026; re-apply)
+### OFFICE-39 A table's heading that is not a text with its column's name: Excel does not open the file (31 December 2026; re-apply)
 
-- **What and why:** a table has a new column inside; the table's list calls it Column1, the cell of its heading is empty. Excel LTSC 2021 does not open such a file (tried on 31 December 2026; with the word
-  written into that cell it opens). By the code one person alone is enough, when the table has no style at all: files made by other programs can be so. The part `headings` tries it.
-- **Cause (ONLYOFFICE's own):** `_setColorStyleTable` (`cell/model/autofilters.js`) writes the headings into the cells and then paints the table, both only when the table has a style.
-- **How:** `integrations/onlyoffice/source/47-heading-filled.patch`: the headings and the total row are written whether there is a style or not. And as a net, for files that are so already: while a file is
-  written (`cell/model/Serialize.js`), an empty heading cell holds its column's name; afterwards the page is as it was. A heading cell with another word than its column is left alone and only told by our trials.
-- **The change record:** no new kind. For such a table one ordinary cell change more goes to the others, the word of the heading, as it does for tables with a style. A page with the script of before reads it.
-- **Tests:** `copy_trial.py`, part `headings`: one person; columns put in by the sheet's and by the table's own function, a heading emptied or pasted over, the heading row off and on, Undo and Redo; with a
-  style, without one, and one without a name. `filter_trial.headings_unlike` looks at every workbook that any trial gets back.
-- **Upgrade:** **re-apply**. **Upstream:** to be reported. **To retire:** yes, when a release passes the part `headings` by itself.
+- **What and why:** Excel LTSC 2021 opens a file only if every heading cell of a table is a text cell with exactly its column's name (tried on 31 December 2026: an empty cell, another word, and the number
+  2024 under a column called 2024 are refused; the text 2024 opens). By the source the editor breaks this in three ways, with one person alone:
+  1. A table without any style (files made by other programs can be so) gets a new column, and the cell of its heading stays empty.
+  2. A heading that reads like a date or an amount, "Jan-26", "5%", "12.50": whenever a row or a column is put into the table, every heading is written anew as if somebody typed it. "Jan-26" becomes the
+     number of a day, for the reader too. A year stays as it is.
+  3. A macro writes into a heading cell: the table's list of columns does not hear of it.
+- **Cause (ONLYOFFICE's own):** `_setColorStyleTable` (`cell/model/autofilters.js`) writes the headings with `setValue` and turns the result into a text afterwards, and only when the table has a style.
+- **How:** `integrations/onlyoffice/source/47-heading-filled.patch`: headings and the total row's words are written as the text they are, with or without a style, and one that is right already is left alone.
+  And a net for everything else, also for files that are so already (`headingsForFile`, called by `cell/model/Serialize.js`): while a file is written, a heading that is not right becomes a text, and its column
+  gets the text the cell shows. Where the cell is empty, or another column has that text, the cell gets the column's name. Formulas that name the column go along. Afterwards the page is as it was.
+- **The change record:** no new kind. A heading is sent as a text cell, as before after a rename. A page with the script of before reads it.
+- **Not changed:** a list whose headings are dates, made a table: the editor calls the column by the bare number of the day. The file opens.
+- **Tests:** `copy_trial.py`, parts `headings` (columns put in, a heading emptied or pasted over, the heading row off and on, Undo and Redo; with a style, without one, one without a name) and `headings-text`
+  (years, months, amounts, a formula, two equal headings, two lines, macros, files that are wrong already, two people). `filter_trial.headings_unlike` looks at every workbook that any trial gets back.
+- **Upgrade:** **re-apply**. **Upstream:** to be reported. **To retire:** yes, when a release passes both parts by itself.
 
 ### OFFICE-29 Several sheet views deleted at once: wrong ones go (31 December 2026; re-apply)
 
