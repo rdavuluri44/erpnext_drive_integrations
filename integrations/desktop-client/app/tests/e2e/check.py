@@ -1463,6 +1463,21 @@ def away_and_back(wc):
         check(f"{name}: the call's notice is taken away all the same", logged("notice: call, taken away", now))
         desk("desktopClient.call(null); 0")
         main.run("(() => { it.sayLocked = false })() && 0")
+    # The Desk's page goes while it rings: nobody says any more when the call is over.
+    ready = lambda load: until(lambda: sites.loads.get("desk") != load and main.run("it.state.deskReady && it.state.deskLoaded") is True, 60)
+    for name, what, back in (("the program is paused", "it.state.paused = true; it.stop(); it.refresh()", "it.state.paused = false; it.state.retryAt = 0; it.refresh()"),
+                             ("this version is too old", "it.state.tooOld = true; it.stop(); it.refresh()", "it.state.tooOld = false; it.state.retryAt = 0; it.refresh()"),
+                             ("the Desk's page crashes", "it.desk.webContents.forcefullyCrashRenderer()", ""),
+                             ("the Desk does not load", "it.desk.webContents.emit('did-fail-load', {}, -106, '', it.config.deskOrigin + '/', true)", "")):
+        now, load = len(log()), sites.loads.get("desk")
+        ringing("Ravi")
+        check(f"{name}: first the call's notice", logged("notice: call", now))
+        main.run(f"(() => {{ {what} }})() && 0")
+        check(f"{name}: the call's notice is taken away", logged("notice: call, taken away", now, 5), log()[now:])
+        time.sleep(2)
+        check(f"{name}: and it does not come again", log()[now:].count("notice: call") == 2, log()[now:])
+        main.run(f"(() => {{ {back} }})() && 0")
+        check(f"{name}: the Desk comes back", ready(load), log()[now:])
     now = len(log())
     ringing("Ravi")
     logged("notice: call", now)

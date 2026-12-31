@@ -447,9 +447,11 @@ class App {
       s.callNotice = false;
       if (s.noticeKind === 'call') s.noticeKind = '';
       if (this.tray) { this.tray.removeBalloon(); this.log('notice: call, taken away'); }
-      if (s.noticeKind === 'signin') this.notice('signin');      // it came after the call's and went with it, and is for whoever comes
+      if (s.noticeKind === 'signin' && !this.stopped) this.notice('signin');      // it came after the call's and went with it, and is for whoever comes
     }
   }
+  // The Desk's page went: nobody tells us any more when the call is over, and a click could not open it. A Desk that comes again tells a call that still rings.
+  callGone() { this.calls.set(null); this.lookAtCall(); }
   // The window may have left the Desk meanwhile, for the page after a sign-in that ended: nobody hears us there, so the Desk is loaded
   // again, which leads to the sign-in.
   openNotice(kind) {
@@ -680,8 +682,7 @@ class App {
         // The next one is in before the last one's things went: those first, then the Desk again.
         if ((this.wiping || (this.due && this.due.told)) && core.isDeskPage(this.config, this.desk.webContents.getURL())) { this.loadDesk(); break; }
         s.deskReady = true;
-        this.calls.set(null);      // loaded again: it tells a call that still rings
-        this.lookAtCall();
+        this.callGone();
         this.tellDesk('helper', s.helper);
         if (s.ready) this.tellDesk('update', { version: s.ready });
         if (s.on) this.tellDesk('support', { type: 'state', state: 'allowed', helper: s.on.name });
@@ -788,8 +789,7 @@ class App {
     s.turn++;
     this.offline.clear();
     this.notices.clear();
-    this.calls.set(null);
-    this.lookAtCall();
+    this.callGone();
     s.unsaved = s.givenUp = [];
     // The node ends an open question or view by itself then, with the reason "signed_out": nothing of ours may come before it.
     this.question.clear();
@@ -1227,10 +1227,10 @@ class App {
     wc.on('did-navigate-in-page', (e, address, main) => { if (main) this.moved(address); });
     // The engine's page of an error finishes too, with the address that failed: that is no page of ours, and the tries go on.
     wc.on('did-finish-load', () => { if (!this.failed) this.loaded(this.status, wc.getURL()); });
-    wc.on('did-fail-load', (e, code, text, address, main) => { if (main) { if (code === -3) { stays(); this.stayed(); } else { this.failed = true; this.pageGone(); this.watch.stays(); if (code === EMPTY) { this.wentOut(address, this.answered); this.refusedOut(this.answered); } this.loadFailed(code, address); } } });
+    wc.on('did-fail-load', (e, code, text, address, main) => { if (main) { if (code === -3) { stays(); this.stayed(); } else { this.failed = true; this.callGone(); this.pageGone(); this.watch.stays(); if (code === EMPTY) { this.wentOut(address, this.answered); this.refusedOut(this.answered); } this.loadFailed(code, address); } } });
     wc.on('page-title-updated', (e, title) => this.window.setTitle(title));
     wc.on('will-prevent-unload', e => { if (this.leaving || this.empties || this.mayLeave()) e.preventDefault(); });
-    wc.on('render-process-gone', () => { view.ground = null; this.pageGone(); if (this.empties) return; this.log('page: its process ended by itself'); this.loadFailed(0, ''); });
+    wc.on('render-process-gone', () => { view.ground = null; this.callGone(); this.pageGone(); if (this.empties) return; this.log('page: its process ended by itself'); this.loadFailed(0, ''); });
     wc.on('unresponsive', () => { this.lower(); this.watch.slow(); this.coverAgain(); this.log('page: slow to answer'); });
     wc.on('context-menu', (e, p) => this.menu(wc, p));
     wc.on('zoom-changed', (e, way) => this.zoom(wc, way === 'in' ? 1 : -1));
@@ -1238,7 +1238,7 @@ class App {
     wc.on('enter-html-full-screen', () => { this.full = view; this.layout(); });
     wc.on('leave-html-full-screen', () => { this.full = null; this.fit(); this.layout(); });
     wc.on('content-bounds-updated', e => e.preventDefault());
-    wc.on('destroyed', () => { if (this.desk !== view || s.ending) return; this.desk = null; this.pageGone(); Object.assign(s, { deskLoaded: false, deskTrying: false, deskReady: false, retryAt: up() + 1000 }); this.refresh(); });
+    wc.on('destroyed', () => { if (this.desk !== view || s.ending) return; this.desk = null; this.callGone(); this.pageGone(); Object.assign(s, { deskLoaded: false, deskTrying: false, deskReady: false, retryAt: up() + 1000 }); this.refresh(); });
   }
 
   // The engine asks once for the Desk's page and once more for the apps' frames in it; the person answers once for one way out. The answer ends when a page or a frame has gone.
@@ -1260,7 +1260,7 @@ class App {
     return leaves;
   }
 
-  started() { this.block.clear(); this.copies(); this.state.unsaved = this.state.givenUp = []; this.state.chatsGo = false; this.chats.clear(); this.requests.newPage(); if (this.outside) { this.outside.hide(); this.rights.show(false); } this.closeFind(); }
+  started() { this.callGone(); this.block.clear(); this.copies(); this.state.unsaved = this.state.givenUp = []; this.state.chatsGo = false; this.chats.clear(); this.requests.newPage(); if (this.outside) { this.outside.hide(); this.rights.show(false); } this.closeFind(); }
   moved(address) {
     const s = this.state, a = core.parseAddress(address);
     const left = !!a && (a.origin !== this.config.deskOrigin || a.path === '/login' || a.path.startsWith('/login/')), signIn = core.atSignIn(this.config, address);
@@ -1821,6 +1821,7 @@ class App {
   stop() {
     const s = this.state;
     Object.assign(s, { asking: false, forPause: false, pauseWaits: false, unsaved: [], givenUp: [], deskLoaded: false, deskTrying: false, deskReady: false });
+    this.callGone();
     this.cancelPick();
     this.closeFind();
     this.webOut().catch(() => {});      // the next wipe tries again
