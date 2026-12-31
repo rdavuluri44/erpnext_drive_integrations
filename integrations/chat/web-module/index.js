@@ -25,6 +25,9 @@ import { chatFiles, FILE_STYLE, hideSource } from './files.js';
 const DESK = 'https://erp.example.com';
 const FRAMED = window.self !== window.top;
 const OPEN_KEY = 'uf-chat-open-spaces';
+// In the Desk Chat may be hidden, and its page could still take the keyboard with this: what is typed in another app would be lost, and the Desk cannot
+// always see it. The Desk itself gives Chat the keyboard when it is opened.
+if (FRAMED) window.focus = () => undefined;
 const STYLE = `
 .mx_SpacePanel,.mx_LeftPanel_roomListContainer>:not(#uf-chat-pane),.mx_ToastContainer:not(:has(.mx_IncomingCallToast)),
 .mx_ToastContainer_stacked::before,.mx_IncomingCallToast_expandButton,.mx_IncomingCallToast_AvatarWithDetails>:last-child>:last-child,

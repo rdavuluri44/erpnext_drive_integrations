@@ -453,8 +453,8 @@ addEventListener('blur',()=>setTimeout(keepFocus,0));
 /* The watch is for a page that takes the keyboard while the Desk's window is not in front: no event tells of that. */
 const heldChanged=()=>{const s=stripOpen();container.inert=!!((s&&s.id!=='ph-keys')||menuNow());const b=heldBox();if(b&&!heldWatch)heldWatch=setInterval(keepFocus,200);else if(!b&&heldWatch){clearInterval(heldWatch);heldWatch=0;}const calc=!!$('ph-calc')?.open;if(!b){heldLast=null;setTimeout(payFocus,0);if(wasHeld||(wasCalc&&!calc))setTimeout(giveBack,0);}wasHeld=!!b;wasCalc=calc;};
 new MutationObserver(heldChanged).observe(body,{subtree:true,attributes:true,attributeFilter:['open','hidden']});
-/* The hidden Chat has a size, so its page can take the keyboard with window.focus(). It loses it again within half a second, to whoever had it.
-   A watch: no event tells of it when another page had the keyboard. */
+/* The hidden Chat has a size, so a page there can take the keyboard with window.focus(). Our module in Chat stops that; this is the second layer:
+   what is seen here of it (nothing of the Desk had the keyboard) ends within half a second. */
 let lastOn=null;document.addEventListener('focusin',e=>{lastOn=e.target;});
 function leaveHidden(){const a=document.activeElement;if(!inFrame()||!a.hidden){lastOn=a;return;}const b=lastOn;a.blur();if(b&&b!==a&&b!==body&&b.isConnected&&!b.hidden&&b.getClientRects().length)b.focus({preventScroll:true});else payFocus();}
 addEventListener('blur',()=>setTimeout(leaveHidden,0));setInterval(leaveHidden,500);

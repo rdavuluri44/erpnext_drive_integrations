@@ -63,19 +63,6 @@ class InABrowser(shared.Browser):
         self.assertEqual(page.evaluate(how), [False, True, 'visible', True])
         self.assertFalse(page.locator('[name=place-holder-drive]').is_visible())
 
-    def test_the_hidden_chat_gives_the_keyboard_back_to_whoever_had_it(self):
-        page = self.open()
-        who = "document.activeElement.name||document.activeElement.id"
-        for had, name in (("document.querySelector('[name=place-holder-drive]').focus()", 'place-holder-drive'), ("document.getElementById('ph-home').focus()", 'ph-home')):
-            page.evaluate(had)
-            self.run_on(page, 1000)
-            self.assertEqual(page.evaluate(who), name)
-            self.chat.evaluate("window.focus()")
-            page.wait_for_timeout(50)
-            self.run_on(page, 1000)
-            self.assertEqual(page.evaluate(who), name)
-            self.assertFalse(self.chat.evaluate('document.hasFocus()'))
-
     def test_what_is_in_front_is_as_large_as_before_and_the_keys_of_the_desk_work(self):
         page = self.open(client=True)      # the Desk's keys are taken in the clients, not in a plain browser
         look = "(()=>{const b=e=>{const r=e.getBoundingClientRect();return[r.x,r.y,r.width,r.height];};return[b(document.querySelector('[name=place-holder-drive]')),b(document.getElementById('ph-frames')),b(document.getElementById('ph-top')),document.documentElement.scrollWidth,document.documentElement.scrollHeight];})()"

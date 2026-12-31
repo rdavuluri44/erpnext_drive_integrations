@@ -111,6 +111,10 @@ clip=null;assert.deepEqual(press(),[0,1],'no room open');'''
         self.assertIn("if (cameraSeen.has(box)) continue;", MODULE, 'pressed once: what the person chooses afterwards stays')
         self.assertIn("if (box.checked) box.click();", MODULE)
 
+    def test_the_page_does_not_take_the_keyboard_in_the_desk(self):
+        """Chat may be hidden there. In the real page: call-test/two_people.py, section 8."""
+        self.assertIn('if (FRAMED) window.focus = () => undefined;', MODULE)
+
     def test_a_ring_does_not_outlive_its_call(self):
         """Element starts it at the first click, also when the call is over. In the real page: call-test/two_people.py, section 8."""
         self.assertIn("if (!ringWanted()) quiet(this);", MODULE)

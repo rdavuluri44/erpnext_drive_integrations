@@ -717,10 +717,14 @@ def out_of_reach(two):
     two.page.click('[data-app-id=erpnext]')
     two.page.wait_for_timeout(1000)
     here = "() => { const e = document.activeElement; return e.name || e.id || e.tagName }"
-    was = two.page.evaluate(here)
-    chat.evaluate('window.focus()')
-    two.page.wait_for_timeout(1200)
-    check('a hidden Chat that asks for the keyboard does not keep it', two.page.evaluate(here) == was and not chat.evaluate('document.hasFocus()'), (was, two.page.evaluate(here)))
+    for had in ('the application in front', 'the Desk itself'):
+        if had == 'the Desk itself':
+            two.page.focus('#ph-home')
+        was = two.page.evaluate(here)
+        chat.evaluate('window.focus()')
+        two.page.keyboard.press('x')
+        two.page.wait_for_timeout(300)
+        check('%s has the keyboard, and a hidden Chat that asks for it does not get it' % had, two.page.evaluate(here) == was and chat.evaluate('reached') == [] and not chat.evaluate('document.hasFocus()'), (was, two.page.evaluate(here), chat.evaluate('reached')))
     tree = two.context.new_cdp_session(two.page).send('Accessibility.getFullAXTree')['nodes']
     names = [(n.get('role', {}).get('value'), n.get('name', {}).get('value')) for n in tree if not n.get('ignored')]
     check('a screen reader does not find it', ('Iframe', 'ERP') in names and ('Iframe', 'Chat') not in names, [n for n in names if n[0] == 'Iframe'])
