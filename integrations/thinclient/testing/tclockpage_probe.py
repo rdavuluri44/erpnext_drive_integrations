@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """TEST ONLY (in the virtual PC, as root): the lock page's keys, counted. The pinned Chromium, headless and on its own
-(not the lock's window), opens a copy of the lock page from PAGE_DIR with an https sign-in address that goes nowhere:
-every press of Unlock is one navigation to it, caught through Chromium's remote-debugging pipe and refused, so the page
-stays and the presses can be counted. Each situation starts from a fresh load of the page. Prints one JSON object.
+(not the lock's window), opens a copy of the lock page from PAGE_DIR with an https sign-in address that goes nowhere,
+through Chromium's remote-debugging pipe. Every press of Unlock is one click event on the button, counted by a listener
+put in for the probe, which also keeps the page from leaving (first turn, 31 December 2026: counting the navigations
+through Chromium's request interception caught none). Each situation starts from a fresh load of the page. Prints one JSON object.
 Nothing reaches the network (the address is .invalid and refused before any request).
     tclockpage_probe.py PAGE_DIR
 Written with AI assistance (Claude Code)."""
@@ -112,6 +113,13 @@ def main():
             p.pump(0.5)
             p.call('Page.navigate', {'url': url})
             p.pump(1.5)
+            p.call('Runtime.evaluate', {'expression': "window.__tcn = 0; document.getElementById('unlock')"
+                                        ".addEventListener('click', (e) => { window.__tcn++; e.preventDefault(); }, "
+                                        "true); 1", 'returnByValue': True})
+
+        def presses():
+            return p.call('Runtime.evaluate', {'expression': 'window.__tcn', 'returnByValue': True})['result'].get(
+                'value')
 
         def on_button():
             return p.call('Runtime.evaluate', {'expression': "document.activeElement === document.getElementById("
@@ -138,8 +146,8 @@ def main():
             fresh()
             focus_before = on_button()
             steps()
-            count = p.pump(1.5)
-            result[name] = {'presses': count, 'focus at the start': focus_before, 'focus at the end': on_button()}
+            p.pump(1.0)
+            result[name] = {'presses': presses(), 'focus at the start': focus_before, 'focus at the end': on_button()}
 
         case('Enter on the button', lambda: (key(), key(False)))
         case('click beside, then Enter', lambda: (click_beside(), key(), key(False)))
