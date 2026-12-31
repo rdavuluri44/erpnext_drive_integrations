@@ -1,5 +1,5 @@
 diff --git a/cell/model/CollaborativeEditing.js b/cell/model/CollaborativeEditing.js
-index 06af40c..3e89452 100644
+index 06af40c..94b9323 100644
 --- a/cell/model/CollaborativeEditing.js
 +++ b/cell/model/CollaborativeEditing.js
 @@ -32,4 +32,6 @@
@@ -9,24 +9,21 @@ index 06af40c..3e89452 100644
 + * Modified by Unformat on 2026-12-31: undo of an own step in co-editing. Same licence.
   */
  
-@@ -1053,7 +1055,16 @@
+@@ -1053,7 +1055,13 @@
  			//todo Apply_LinkData inside UndoRedoEnd
  			AscCommon.CollaborativeEditing.Apply_LinkData();
-+			let api = window["Asc"]["editor"];
-+			// rows that came back: each filter over them says whether they show
-+			if (api.wbModel && api.wbModel.hideRowsPutBack)
-+				api.wbModel.hideRowsPutBack();
++			// here each filter also says whether the rows that came back show, see UndoRedoData_BBox
  			AscCommon.History.UndoRedoEnd(Point, this.oRedoObjectParam, false);
  
  			AscCommon.CCollaborativeEditingBase.prototype.PostUndo.apply(this, arguments);
 +
-+			let refused = this.RefusedUndo;
++			let api = window["Asc"]["editor"], refused = this.RefusedUndo;
 +			this.RefusedUndo = null;
 +			if (refused && api.wb && api.wb.showUndoRefused)
 +				api.wb.showUndoRefused(refused.isForeign);
  		}
  
-@@ -1074,4 +1085,104 @@
+@@ -1074,4 +1082,104 @@
  		};
  
 +		/**

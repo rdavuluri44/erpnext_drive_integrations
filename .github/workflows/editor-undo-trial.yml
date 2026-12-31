@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        way: [built, joined]                       # this repair alone; and together with the others, as it will be used
+        way: [built, joined, before]               # this repair alone; with all the others, as it will be used; with the filter repair as it was
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,9 +34,11 @@ jobs:
           export COMPILER_JAR="$PWD/node_modules/google-closure-compiler-java/compiler.jar"
           cd "$GITHUB_WORKSPACE"
           mkdir "$RUNNER_TEMP/patches"; cp integrations/onlyoffice/source/40-undo-own-step.patch "$RUNNER_TEMP/patches"
-          if [ "$WAY" = joined ]; then
+          if [ "$WAY" != built ]; then
             for side in a:20-filters-kept a:30-headings-stay a:50-own-rules b:10-filter-follows b:15-hidden-rows-stay; do
-              git fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY" "p61/editor-patch-${side%%:*}"; echo "${side#*:} at $(git rev-parse FETCH_HEAD)"
+              from="p61/editor-patch-${side%%:*}"
+              [ "$WAY:${side%%:*}" != before:b ] || from=32db4a3fbe6435b7154910e6b1ed2e6000962c99      # before it judged rows that come back: shows the fault
+              git fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY" "$from"; echo "${side#*:} at $(git rev-parse FETCH_HEAD)"
               git show "FETCH_HEAD:integrations/onlyoffice/source/${side#*:}.patch" > "$RUNNER_TEMP/patches/${side#*:}.patch"
             done
           fi
@@ -61,6 +63,8 @@ jobs:
           - way: built
             part: cases
           - way: built
+            part: tables
+          - way: before
             part: tables
           - way: image
             part: cases
@@ -109,3 +113,39 @@ jobs:
       - name: What the server noted
         if: always()
         run: docker exec editor grep -A3 -E 'changesError|undoOwnStep|ERROR' /var/log/onlyoffice/documentserver/docservice/out.log | cut -c1-500 | tail -40 || true
+  follow:                                          # the filter trial's two cases about an undo, with all repairs joined
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      WAY: joined
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The built files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n "cell-$WAY" -D "$RUNNER_TEMP/built"
+      - name: A browser, and a library that writes the made-up workbook
+        run: |
+          python3 -m venv "$RUNNER_TEMP/page"
+          "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r tests/browser-requirements.txt
+          "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r integrations/onlyoffice/filter_trial_requirements.txt
+          "$RUNNER_TEMP/page/bin/playwright" install --with-deps chromium > "$RUNNER_TEMP/install.txt" 2>&1 || { tail -20 "$RUNNER_TEMP/install.txt"; exit 1; }
+      - name: The editor we pin, as the filter trial starts it
+        run: |
+          git fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY" p61/editor-patch-b; git rev-parse FETCH_HEAD
+          git show FETCH_HEAD:integrations/onlyoffice/follow_trial.py > integrations/onlyoffice/follow_trial.py
+          IMAGE=$(python3 -c "import json;print(json.load(open('integrations/onlyoffice/filter-view-check.json'))['image'])")
+          docker run -d --name editor --add-host office-collaboration:172.17.0.1 -p 127.0.0.1:8080:80 -e JWT_ENABLED=false -e WOPI_ENABLED=true \
+            -e GENERATE_FONTS=false --entrypoint /bin/sh \
+            -v "$PWD/deployment/config/onlyoffice-local-production-linux.json:/etc/onlyoffice/documentserver/local-production-linux.json:ro" \
+            -v "$PWD/integrations/onlyoffice/source/build_cell.py:/opt/cloud/build_cell.py:ro" \
+            -v "$RUNNER_TEMP/built:/opt/built:ro" "$IMAGE" -c "python3 /opt/cloud/build_cell.py put /opt/built || exit 9; exec /app/ds/run-document-server.sh"
+          for i in $(seq 90); do [ "$(curl -fs localhost:8080/healthcheck)" = true ] && break; sleep 4; done
+          for i in $(seq 50); do [ "$(docker exec editor grep -c 'server listening' /var/log/onlyoffice/documentserver/docservice/out.log)" -ge 2 ] && break; sleep 4; done
+          sleep 15
+      - name: The trial
+        run: '"$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/follow_trial.py stay ours'
