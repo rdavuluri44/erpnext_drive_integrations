@@ -368,10 +368,14 @@ class RenderTests(unittest.TestCase):
 
 
 class TheKeptPair(unittest.TestCase):
-    @unittest.skipUnless((ROOT / 'integrations/onlyoffice/editor/build.json').is_file(), 'no built pair is kept in this revision')
-    def test_the_deployment_accepts_the_files_of_this_revision(self):
+    def test_the_deployment_takes_this_revisions_files_or_says_that_there_are_none(self):
+        folder = ROOT / 'integrations/onlyoffice/editor'
         image = json.loads((ROOT / 'integrations/onlyoffice/filter-view-check.json').read_text(encoding='utf-8'))['image']
-        self.assertIsNone(editor_kit(ROOT / 'integrations/onlyoffice/editor', image))
+        said = editor_kit(folder, image)
+        if (folder / 'build.json').is_file():
+            self.assertIsNone(said)
+        else:
+            self.assertIn('not in this revision', said)          # a site can't get a revision without the built pair
 
 
 if __name__ == '__main__':
