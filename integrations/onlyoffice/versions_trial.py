@@ -235,6 +235,9 @@ class Person:
         self.page = self.context.new_page()
         self.context.on('page', lambda p: self.windows.append(p.url or 'a window'))
         steps, self.failed = [], []
+        self.page.on('pageerror', lambda e: self.failed.append('error: ' + str(e)[:200]))
+        self.page.on('response', lambda r: self.failed.append(f'{r.status} {r.url[:120]}') if r.status >= 400 and 'office.' in r.url else None)
+        self.page.on('websocket', lambda w: w.on('close', lambda _: self.failed.append('closed ' + w.url[:90])))
         self.page.on('requestfailed', lambda r: self.failed.append(f'{r.url[:90]}: {r.failure}') if r.is_navigation_request() else None)
 
         def desk_answers(route):
@@ -271,7 +274,7 @@ class Person:
             except Exception:
                 pass
             if time.time() > end:
-                raise RuntimeError(f'{what}; frames: ' + str([f.url[:140] for f in self.page.frames]) + '; refused: ' + str(self.failed[-4:]))
+                raise RuntimeError(f'{what}; frames: ' + str([f.url[:140] for f in self.page.frames]) + '; refused: ' + str(self.failed[-12:]))
             self.rest(.3)
 
     def open(self, ident):
@@ -356,7 +359,9 @@ class Person:
 
     def back(self):
         """To the file again, by its tab."""
-        self.page.click('.ph-ftab-name >> nth=0')
+        self.page.click('.ph-ftab-name >> nth=1')     # the first is Drive
+        self.until(lambda: self.tabs()[0] == ['Drive', False], 'the file did not come back')
+        self.js("()=>Asc.editor.asc_enableKeyEvents(true)")
         self.rest(1)
 
     def question(self):
@@ -779,7 +784,7 @@ def main():
                     break
                 except Exception:
                     said, good = {'the trial broke': traceback.format_exc()[-1500:]}, False
-                    print(f'broke {name}, attempt {attempt}: ' + str(said['the trial broke'])[-400:], flush=True)
+                    print(f'broke {name}, attempt {attempt}: ' + str(said['the trial broke'])[-1400:], flush=True)
                     for i, page in enumerate([page for c in browser.contexts for page in c.pages]):
                         page.screenshot(path=OUT / f'versions-{number}-broke{attempt}-{i}.png')
                 finally:
