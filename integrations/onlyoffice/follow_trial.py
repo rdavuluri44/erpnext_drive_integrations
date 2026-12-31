@@ -19,6 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import openpyxl
+from filter_trial import look_at, refused_so_far
 from openpyxl.chart import BarChart, Reference
 from openpyxl.worksheet.filters import AutoFilter
 from openpyxl.worksheet.table import Table
@@ -50,6 +51,7 @@ class Host(BaseHTTPRequestHandler):
         said = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         if said['status'] == 2 and said['key'] == RUN + str(FILE['version']):
             FILE['data'] = urllib.request.urlopen(said['url']).read()
+            look_at(FILE['data'])
             FILE['version'] += 1
         self.reply(b'{"error":0}', 'application/json')
 
@@ -951,7 +953,7 @@ def in_log():
 
 
 def main(part, ground, names=()):
-    wrong, before = {}, in_log()
+    wrong, broke, before = {}, {}, in_log()
     for name, steps in PARTS[part].items():
         if names and name not in names:
             continue
@@ -966,6 +968,8 @@ def main(part, ground, names=()):
         try:
             steps(ask)
         except Exception as e:                            # a step that could not be done is not a proof of anything
+            if not wrong[name]:
+                broke[name] = f'{type(e).__name__}: {e}'[:900]
             wrong[name] += 1
             print('  WRONG could not go on:', str(e)[:300], flush=True)
         for c in browser.contexts:
@@ -973,10 +977,11 @@ def main(part, ground, names=()):
         CLOSED.clear()
     print()
     for name, count in wrong.items():                     # one line for each case, for the table over all trials
-        print(('WRONG ' if count else 'ok    ') + f'{part}: {name}', flush=True)
+        print(('WRONG ' if count else 'ok    ') + f'{part}: {name}' + ('\n      ' + json.dumps({'the trial broke': broke[name]}) if name in broke else ''), flush=True)
     failed = [name for name, count in wrong.items() if count]
     if in_log() != before:
         failed.append("the server's log has a changesError")
+    failed += refused_so_far()
     print('RESULT', part, 'wrong: ' + '; '.join(failed) if failed else 'all right', flush=True)
     if part in ('near', 'speed'):
         return 0

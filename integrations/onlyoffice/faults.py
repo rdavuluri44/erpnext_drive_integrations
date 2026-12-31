@@ -41,16 +41,18 @@ FAULTS = {
     'OFFICE-22': ('hidden rows do not follow their records', ((FOLLOW, 'one'), (FOLLOW, 'two'), (FOLLOW, 'more'), (FOLLOW, 'again'), (FOLLOW, 'large')), ()),
     'OFFICE-23': ('table rows deleted under a filter take hidden rows along', ((FOLLOW, 'stay'),), ()),
     'OFFICE-24': ("undo with two people changes the other's cells", ((UNDO, 'cases'), (UNDO, 'attached'), (UNDO, 'tables'), (UNDO, 'more'), (UNDO, 'notes')), ()),
+    'OFFICE-27': ('a column filter of a view cleared: Excel refuses the saved file', ((FILTER, 'excel'),), ()),
     'OFFICE-26': ("rows or columns deleted: a colleague's text lands in another row", ((FOLLOW, 'rows'), (FOLLOW, 'blocks')), ()),
 }
 # How many cases each part has. A part with another number, or without its closing RESULT line, proves nothing: it was cut off or changed.
-CASES = {(FILTER, 'view'): 8, (FILTER, 'clean'): 11, (FILTER, 'made'): 12, (TABLE, 'heading'): 13, (TABLE, 'rename'): 8, (RULES, 'rules'): 2, (UNDO, 'cases'): 14, (UNDO, 'attached'): 15,
+CASES = {(FILTER, 'view'): 8, (FILTER, 'clean'): 11, (FILTER, 'made'): 12, (FILTER, 'excel'): 3, (TABLE, 'heading'): 13, (TABLE, 'rename'): 8, (RULES, 'rules'): 2, (UNDO, 'cases'): 14, (UNDO, 'attached'): 15,
          (UNDO, 'tables'): 14, (UNDO, 'more'): 5, (UNDO, 'notes'): 22, (FOLLOW, 'left'): 5, (FOLLOW, 'one'): 4, (FOLLOW, 'two'): 6, (FOLLOW, 'more'): 10, (FOLLOW, 'again'): 4,
          (FOLLOW, 'large'): 1, (FOLLOW, 'stay'): 12, (FOLLOW, 'rows'): 6, (FOLLOW, 'blocks'): 12}
 # These judge ONLYOFFICE's own screens: our page would open a view of one's own at the first filter. The stress trial tries the same repairs with our page.
 BARE = (FOLLOW, UNDO)
 LINE = re.compile(r'^(ok   |WRONG) (.+)$')
 SERVER = "the server's log has a changesError"
+EXCEL = 'Excel refuses a saved file'          # every workbook a trial gets back is looked at (filter_trial.look_at), whatever the part is about
 WORSE = ('ok', 'broke', 'WRONG')
 
 
@@ -201,6 +203,7 @@ def unnamed(founds):
     for found in founds:
         for trial, one in found['said'].items() if found['side'] == 'ours' else ():
             named = [cases for _, trials, cases in FAULTS.values() if tuple(trial.split(' ', 1)) in trials]
+            bad += [f'- {trial}: {EXCEL}'] if EXCEL in (one['end'] or '') else []
             bad += [f'- {trial}: {case}: {x}' for case, x in one['cases'].items() if x != 'ok' and not any(not cases or case in cases for cases in named)]
     return bad
 
@@ -212,13 +215,15 @@ def table(founds, only=()):
     for entry, (fault, _, _) in FAULTS.items():
         if only and entry not in only:
             continue
-        alone, ours = verdict(founds, 'image', entry), verdict(founds, 'ours', entry)
-        needed = {'there': 'yes', 'gone': 'no', 'not known': 'not known'}[alone[0]]
-        lines.append(f'| {entry} | {fault} | {version} | {alone[0]} | {ours[0] if "ours" in tried else "not tried"} | {needed} |')
+        untouched, ours = verdict(founds, 'image', entry), verdict(founds, 'ours', entry)
+        needed = {'there': 'yes', 'gone': 'no', 'not known': 'not known'}[untouched[0]]
+        lines.append(f'| {entry} | {fault} | {version} | {untouched[0]} | {ours[0] if "ours" in tried else "not tried"} | {needed} |')
         if 'ours' in tried and ours[0] != 'gone':
             bad.append(f'- {entry}: {ours[0]}' + (' (' + '; '.join(ours[1]) + ')' if ours[1] else ''))
     others = unnamed(founds)
-    text = '\n'.join(lines + (['', 'With our build, not proven gone:', *bad] if bad else []) + (['', 'With our build, wrong and no fault of the list:', *others] if others else []))
+    trials = {side: {trial for f in founds if f['side'] == side for trial in f['said']} for side in ('image', 'ours')}
+    alone = sorted(trials['ours'] - trials['image']) if trials['image'] else []
+    text = '\n'.join(lines + (['', 'Tried only with ours, so the untouched image was not asked: ' + ', '.join(alone)] if alone else []) + (['', 'With our build, not proven gone:', *bad] if bad else []) + (['', 'With our build, wrong and no fault of the list:', *others] if others else []))
     print('\n' + text)
     Path('out').mkdir(exist_ok=True)
     Path('out/faults.md').write_text(text + '\n', encoding='utf-8')

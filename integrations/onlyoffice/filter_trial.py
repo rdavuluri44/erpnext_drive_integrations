@@ -4,7 +4,7 @@
 GitHub runs it (`.github/workflows/editor-source-trial.yml`); nothing of ours is reached. A small file host stands in for
 Drive, a headless browser for the people.
 
-    filter_trial.py clean | view | made    the editor with every correction of patch_sdkjs.py: each case must filter and save
+    filter_trial.py clean | view | made | excel    the editor with every correction of patch_sdkjs.py: each case must filter and save
     filter_trial.py fault    the same page, the corrections of the views (OFFICE-15 to 17) taken out again (`uncorrect`): the
                              editor stops, the person must see it, cannot type on, and the server's log has the error
     filter_trial.py uncorrect <sdk-all.js>    inside the container, before the start: puts ONLYOFFICE's own code back
@@ -19,12 +19,15 @@ import time
 import traceback
 import urllib.parse
 import uuid
+import xml.etree.ElementTree as ElementTree
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HOST, EDITOR, OUT = 'http://office-collaboration:9000', 'http://localhost:8080', Path('out')
 FILES, SAVES, OWN, LAST = {}, {}, 'Private - Tester', 1850
+EXCEL = 'Excel refuses a saved file'
+REFUSED = []                                     # what Excel refuses in the workbooks saved so far
 # Views made by hand: the way to try a stored fault. Our page holds every filter outside one's own view, however many there are (since 30 December 2026), so
 # the cases that work in one of these go past it (`past_our_page`), as a slicer or a macro still does.
 TEAM = ['Team %d' % n for n in range(1, 21)]
@@ -116,6 +119,45 @@ def book(kind='table', views=None):
     return out.getvalue()
 
 
+def refused_by_excel(data):
+    """What in a saved workbook's sheet views Excel does not take (register OFFICE-27), or an empty text. A column without a filter ends Excel LTSC 2021, seen with Excel itself on
+    31 December 2026; a column twice in one filter and one name for two views of a sheet are watched as well."""
+    wrong = []
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        for part in z.namelist():
+            if not re.fullmatch(r'xl/namedSheetViews/[^/]+\.xml', part):
+                continue
+            tree = ElementTree.fromstring(z.read(part))
+            for elem in tree.iter():
+                elem.tag = elem.tag.split('}')[-1]
+            names = [view.get('name') for view in tree.iter('namedSheetView')]
+            wrong += [f'{part}: two views named {name}' for name in sorted({n for n in names if names.count(n) > 1})]
+            for view in tree.iter('namedSheetView'):
+                for one in view.iter('nsvFilter'):
+                    columns = [column.get('colId') for column in one.iter('columnFilter')]
+                    wrong += [f'{part}, {view.get("name")}: column {c} twice in one filter' for c in sorted({c for c in columns if columns.count(c) > 1})]
+                    for column in one.iter('columnFilter'):
+                        held = column.find('filter')
+                        if held is None or not len(held) and set(held.keys()) <= {'colId'}:
+                            wrong.append(f'{part}, {view.get("name")}: column {column.get("colId")} without a filter')
+    return '; '.join(wrong)
+
+
+def look_at(data):
+    """Every workbook a trial gets back from the server comes by here; `refused_so_far` is asked at the end."""
+    try:
+        why = refused_by_excel(data)
+    except Exception as error:
+        why = f'cannot be read: {error!r}'[:300]
+    if why:
+        REFUSED.append(why)
+        print('  EXCEL REFUSES THE SAVED FILE:', why[:900], flush=True)
+
+
+def refused_so_far():
+    return [EXCEL] if REFUSED else []
+
+
 def stored(data):
     """What the saved file holds: the words filtered by in each view, and the two cells people typed into."""
     import openpyxl
@@ -174,6 +216,7 @@ class Host(BaseHTTPRequestHandler):
         ident = path.split('/')[3]
         if path.endswith('/contents'):
             SAVES.setdefault(ident, []).append(body)
+            look_at(body)
             FILES[ident] = body
         self.answer(body=b'{}', X_WOPI_ItemVersion=str(len(SAVES.get(ident, []))))
 
@@ -363,6 +406,44 @@ def ticked(v):
         v.rest(4)
     if v.js(EMPTY):
         raise RuntimeError('a column with nothing inside was made')
+
+
+def cleared(team):
+    """Columns of a view filtered and cleared again, each twice: by "Clear", by OK with everything ticked, and OK on a column that never had a filter."""
+    def run(browser, name):
+        v = Visit(browser, book(views=view_xml(entry(1), *TEAM) if team else None))
+        if team:
+            pick('Team 1')(v)
+        v.write('H5', 'before')
+        v.filter()                                         # this one stays
+        for _ in range(2):
+            v.filter(cell='C2', word='P1')
+            v.go('C2')
+            v.js("()=>{Asc.editor.asc_clearFilterColumn('C2','Data')}", wait=4)            # what the window's "Clear" calls
+            v.filter(cell='F2', word='n0')
+            for cell in ('F2', 'B2'):
+                v.open_filter(cell)
+                if cell == 'F2':
+                    v.frame.locator('#id-dlg-filter-values .item').first.click()      # "Select all"
+                    v.rest(.5)
+                v.frame.locator('.filter-dlg.autofilter .btn.primary, .filter-dlg.autofilter button.primary').first.click()
+                v.rest(4)
+        seen = {'rows': rows(v), 'window': v.window(), 'errors': v.errors[:2]}
+        v.picture(name)
+        seen['file'] = v.saved()
+        seen['Excel'] = refused_by_excel(SAVES[v.ident][-1]) if seen['file']['saved'] else 'nothing saved'
+        return seen
+    return run, lambda s: (s['Excel'] == '' and s['rows'] == KH and not s['window'] and not s['errors'] and s['file']['H5'] == 'before'
+                           and s['file']['views'].get('Team 1' if team else OWN) == ['khaki', 'khan'])
+
+
+def empty_ones_stored(browser, name):
+    """A file saved before our repair: its views hold columns without a filter. Nobody looks at them; one cell is typed."""
+    v = Visit(browser, book(views=view_xml(entry(1, nothing_inside(0) + nothing_inside()), *TEAM)))
+    v.write('H5', 'before')
+    seen = {'before': refused_by_excel(FILES[v.ident])[:60], 'window': v.window(), 'errors': v.errors[:2], 'file': v.saved()}
+    seen['Excel'] = refused_by_excel(SAVES[v.ident][-1]) if seen['file']['saved'] else 'nothing saved'
+    return seen
 
 
 def start_clean(browser, name):
@@ -773,6 +854,12 @@ OURS = {
                                                         and s['the range filter'] == [[None] * 2, [[101, 9, 10]] * 2, [None] * 2, [[101, 9, 10]] * 2]
                                                         and not s['windows'] and not s['errors']),
     },
+    'excel': {
+        'columns filtered and cleared, own view': cleared(False),
+        'columns filtered and cleared, a view made by hand': cleared(True),
+        'a file that holds columns without a filter, one cell typed': (empty_ones_stored, lambda s: s['before'] and s['Excel'] == '' and s['file']['H5'] == 'before' and len(s['file']['views']) == 20
+                                                                        and not s['window'] and not s['errors']),
+    },
 }
 STOPPED = lambda s: (ERROR in s['window'] and s['window'].count(ERROR) == 1 == s['logged'] and not s['typed on the screen']
                      and 'before' in (s['file'].get('H5'), s['file'].get('I5')) and not s['file'].get('H6'))      # I5: the column was put in
@@ -828,6 +915,7 @@ def main(which, cases=None):
                 failed.append(name)
     if not which.endswith('fault') and in_log() != before:
         failed.append("the server's log has a changesError")
+    failed += refused_so_far()
     print('RESULT', which, 'wrong: ' + '; '.join(failed) if failed else 'all right')
     return 1 if failed else 0
 

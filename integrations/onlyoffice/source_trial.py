@@ -85,7 +85,7 @@ def speed(browser):
     seen['saved by the server after closing, s'] = round(time.time() - start, 1) if saved else 'not saved'
     seen['H1001 in the file'] = openpyxl.load_workbook(io.BytesIO(saved[-1]))['Sheet1']['H1001'].value if saved else None
     print(json.dumps(seen, indent=1), flush=True)
-    return 0 if seen['H1001 in the file'] == 'w1001' else 1
+    return 0 if seen['H1001 in the file'] == 'w1001' and not t.refused_so_far() else 1
 
 
 if __name__ == '__main__':

@@ -1,5 +1,5 @@
 diff --git a/cell/model/NamedSheetViews.js b/cell/model/NamedSheetViews.js
-index 3dd64ed..211954d 100644
+index 3dd64ed..2ced697 100644
 --- a/cell/model/NamedSheetViews.js
 +++ b/cell/model/NamedSheetViews.js
 @@ -251,6 +251,11 @@
@@ -70,7 +70,7 @@ index 3dd64ed..211954d 100644
  		return null;
  	};
  
-@@ -436,7 +474,15 @@
+@@ -436,7 +474,19 @@
  		return this;
  	}
  
@@ -83,10 +83,14 @@ index 3dd64ed..211954d 100644
 +
  	CT_NsvFilter.prototype.toStream = function (s, tableIds) {
 +		this.removeEmptyColumns();
++		// Changed 31 December 2026 (OFFICE-27): Excel cannot open a file with a columnFilter that holds no filter; a cleared one is such a column
++		this.columnsFilter = this.columnsFilter.filter(function (elem) {
++			return !elem.filter.isAllClean();
++		});
  		s.WriteUChar(AscCommon.g_nodeAttributeStart);
  		s._WriteString2(0, this.filterId);
  		if (null !== this.ref) {
-@@ -612,6 +658,7 @@
+@@ -612,6 +662,7 @@
  			}
  		}
  		if (this.sortRules) {
@@ -94,7 +98,7 @@ index 3dd64ed..211954d 100644
  			for (i = 0; i < this.sortRules.length; ++i) {
  				res.sortRules[i] = this.sortRules[i].clone();
  			}
-@@ -679,7 +726,7 @@
+@@ -679,7 +730,7 @@
  		if (this.columnsFilter && this.columnsFilter.length) {
  			for (var i = 0; i < this.columnsFilter.length; i++) {
  				var _filterColumn = this.columnsFilter[i] && this.columnsFilter[i].filter;

@@ -33,6 +33,7 @@ import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import openpyxl
+from filter_trial import look_at, refused_so_far
 from openpyxl.formatting.rule import CellIsRule
 from openpyxl.styles import PatternFill
 from openpyxl.worksheet.hyperlink import Hyperlink
@@ -78,6 +79,7 @@ class Host(BaseHTTPRequestHandler):
         said = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         if said['status'] == 2 and said['key'] == RUN + str(FILE['version']):
             FILE['saved'] = urllib.request.urlopen(said['url']).read()
+            look_at(FILE['saved'])
         if said['status'] == 4 and said['key'] == RUN + str(FILE['version']):      # closed, and nothing has changed
             FILE['saved'] = FILE['data']
         self.reply(b'{"error":0}', 'application/json')
@@ -454,7 +456,7 @@ def cases(part):
             print('NOT KNOWN %s, %d in the file: %s' % (title, people, e), flush=True)
         except Exception as e:
             bad.append('%s, %d in the file' % (asked, people))
-            print('WRONG %s, %d in the file\n      could not go on: %s; saved: %r' % (title, people, str(e)[:300], (FILE['saved'] or b'')[:80]), flush=True)
+            print('WRONG %s, %d in the file\n      %s' % (title, people, json.dumps({'the trial broke': ('%s: %s' % (type(e).__name__, e))[:900], 'saved': repr((FILE['saved'] or b'')[:80])})), flush=True)
         if not FILE['saved']:
             a.close()
             if b:
@@ -1409,6 +1411,7 @@ if __name__ == '__main__':
     log = subprocess.run(['docker', 'exec', 'editor', 'cat', '/var/log/onlyoffice/documentserver/docservice/out.log'], check=True, capture_output=True).stdout
     if b'changesError' in log or b'undoOwnStep: ' in log:
         failed.append("the server's log has a changesError")
+    failed += refused_so_far()
     says = (['wrong: ' + '; '.join(failed)] if failed else []) + (['not known: ' + '; '.join(UNKNOWN)] if UNKNOWN else [])
     print('RESULT %s %s' % (sys.argv[1], ' | '.join(says) or 'all right'), flush=True)
     sys.exit(1 if failed else 2 if UNKNOWN else 0)

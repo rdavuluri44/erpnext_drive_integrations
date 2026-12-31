@@ -559,6 +559,7 @@ def main():
                 failed.append(name)
     if t.in_log() != before:
         failed.append("the server's log has a changesError")
+    failed += t.refused_so_far()
     print('\n'.join(not_run(cases)))
     print('RESULT', 'wrong: ' + '; '.join(failed) if failed else 'all right')
     return 1 if failed else 0

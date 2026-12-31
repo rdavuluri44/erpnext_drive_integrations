@@ -1,9 +1,11 @@
 """The table of faults per ONLYOFFICE version: what is said from which answers (P61, integrations/onlyoffice/faults.py)."""
 import ast
+import io
 import json
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -85,6 +87,47 @@ class VerdictTests(unittest.TestCase):
             end = faults.closing([f'RESULT cases {last}\n'], 'cases', code)
             found = {'side': 'ours', 'version': 'x', 'said': {'undo_trial.py cases': {'cases': said, 'end': end}}}
             self.assertEqual(faults.verdict([found], 'ours', 'OFFICE-24')[0], 'not known', last)
+
+    def test_a_saved_file_that_excel_refuses_is_told_whatever_the_part(self):
+        founds = self.all_right()
+        founds[0]['said']['follow_trial.py stay']['end'] = 'wrong: ' + faults.EXCEL
+        code, text = self.in_table(founds)
+        self.assertEqual(code, 1)
+        self.assertIn('follow_trial.py stay: ' + faults.EXCEL, text)
+
+    def test_what_excel_refuses_in_a_saved_workbook(self):
+        import filter_trial as t
+        full = '<columnFilter colId="%d"><filter colId="%d"><x:filters><x:filter val="a"/></x:filters></filter></columnFilter>'
+
+        def said(entries, *names):
+            with io.BytesIO() as raw:
+                with zipfile.ZipFile(raw, 'w') as z:
+                    z.writestr('xl/namedSheetViews/namedSheetView1.xml', t.view_xml(entries, *names))
+                return t.refused_by_excel(raw.getvalue())
+        self.assertEqual(said(t.entry(1, full % (0, 0) + full % (1, 1)) + t.entry(2, full % (0, 0)), 'a', 'b'), '')
+        self.assertIn('column 2 without a filter', said(t.entry(1, full % (0, 0) + t.nothing_inside())))
+        self.assertIn('column 3 without a filter', said(t.entry(1, '<columnFilter colId="3"><filter colId="3"/></columnFilter>')))
+        self.assertIn('column 0 twice', said(t.entry(1, full % (0, 0) + full % (0, 0))))
+        self.assertIn('two views named a', said('', 'a', 'a'))
+        self.assertEqual(t.EXCEL, 'Excel refuses a saved file')
+        self.assertEqual(t.EXCEL, faults.EXCEL)
+
+    def test_what_ran_only_with_ours_is_said_under_the_table(self):
+        ours = self.all_right()
+        image = {'side': 'image', 'version': 'x', 'said': {k: v for k, v in ours[0]['said'].items() if k != 'undo_trial.py attached'}}
+        self.assertIn('Tried only with ours, so the untouched image was not asked: undo_trial.py attached\n', self.in_table([*ours, image])[1] + '\n')
+        self.assertNotIn('Tried only with ours', self.in_table(ours)[1])
+
+    def test_a_step_that_could_not_go_on_is_a_broken_trial(self):
+        """As follow_trial.py and undo_trial.py write it; the editor's own error stays a wrong answer."""
+        for name in (faults.FOLLOW, faults.UNDO):
+            self.assertIn("json.dumps({'the trial broke': ", (ROOT / 'integrations/onlyoffice' / name).read_text(encoding='utf-8'))
+        lines = self.broke('RuntimeError: the rows were not moved')
+        self.assertEqual(faults.read(lines), {'one': 'broke'})
+        cases = {**{f'case {n}': 'ok' for n in range(11)}, **faults.read(lines)}
+        self.assertEqual(faults.verdict([{'side': 'ours', 'version': 'x', 'said': {'follow_trial.py stay': {'cases': cases, 'end': 'wrong: one'}}}], 'ours', 'OFFICE-23'), ('not known', ['one']))
+        place = '(http://localhost:8080/1/sdkjs/cell/sdk-all-min.js:1:2)'
+        self.assertEqual(faults.read(self.broke(f'Error: Page.evaluate: TypeError: x is null\n    at y {place}')), {'one': 'WRONG'})
 
     def test_two_parts_with_one_name_are_told_apart(self):
         self.assertEqual(faults.chosen([], ['undo-more']), [(faults.UNDO, 'more')])

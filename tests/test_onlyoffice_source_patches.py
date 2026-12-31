@@ -9,58 +9,64 @@ FOLLOW, STAY, NOTED = ((ROOT / 'integrations/onlyoffice/source' / name).read_tex
 
 
 # The compiler gives every property a new short name, but leaves alone what stands in brackets as text or in a variable: range['r1'] finds nothing in the built script, without an
-# error. So each bracket that is not a plain place in a list is named here with its reason; the object must keep its names, or be a map that our own code fills by the same key.
+# error. So each bracket that is not a plain place in a list is named here, for its patch, with its reason; the object must keep its names, or be a map that our own code fills by the same key.
 BRACKETS = {
-    'names that ONLYOFFICE keeps (its own exports)': ['window["Asc"]', '["editor"]', "window['AscCH']", "window['AscCommonExcel']"],
-    'text read from a file (JSON)': ['oParsed["headerRowCount"]'],
-    'maps by row number': ['newRows[row]', 'newRows[newRow]', 'res[row]', 'oSortedIndexes[row]', 'inClosedGroups[row]', 'heights[bbox.r1]', 'heights[key]'],
-    'maps by a number of a kind of change': ['res[type]', 'INERT_WORKSHEET[type]', 'INERT_AUTOFILTER[type]', 'NOTHING_WORKSHEET[type]', 'NOTHING_WORKBOOK[type]', 'PUT_IN[change.nActionType]'],
-    'maps by the id of a sheet or cell': ['WithFormulas[sheet]', 'sheets[change.nSheetId]', 'sheets[change.oData.sheetIdTo]', 'sheets[step.change.nSheetId]', 'sheets[step.change.oData.sheetIdTo]',
-                                          "removed[change.nSheetId + '|' + change.oData.nRow + '|' + change.oData.nCol]", "removed[item.SheetId + '|' + data.nRow + '|' + data.nCol]", 'places[key]'],
-    'a map by the value of a cell, as their own next line': ['Values[isText ? reader.GetString2() : reader.GetLong()]'],
-    'lists, by a counted place': ['step[index]', 'Steps[steps]', 'Steps[mid]', 'Segments[lo]', 'ownChanges[index]', 'ownChanges[start]', 'reverseChanges[reverseIndex]', 'aResSerializable[firstChange]',
-                                  'Changes[range.Position + range.Length - 1 - reversed.length]'],
+    '10-filter-follows.patch': {'maps by row number': ['newRows[row]', 'newRows[newRow]', 'row in newRows', 'res[row]', 'oSortedIndexes[row]', 'inClosedGroups[row]']},
+    '20-filters-kept.patch': {'a map by the value of a cell, as their own next line': ['Values[isText ? reader.GetString2() : reader.GetLong()]']},
+    '30-headings-stay.patch': {'text read from a file (JSON)': ['oParsed["headerRowCount"]']},
+    '40-undo-own-step.patch': {
+        'names that ONLYOFFICE keeps (its own exports)': ['window["Asc"]', '["editor"]', "window['AscCH']", "window['AscCommonExcel']"],
+        'maps by a number of a kind of change': ['res[type]', 'INERT_WORKSHEET[type]', 'INERT_AUTOFILTER[type]', 'NOTHING_WORKSHEET[type]', 'NOTHING_WORKBOOK[type]', 'PUT_IN[change.nActionType]'],
+        'maps by the id of a sheet or cell': ['WithFormulas[sheet]', 'sheets[change.nSheetId]', 'sheets[change.oData.sheetIdTo]', 'sheets[step.change.nSheetId]', 'sheets[step.change.oData.sheetIdTo]',
+                                              "removed[change.nSheetId + '|' + change.oData.nRow + '|' + change.oData.nCol]", "removed[item.SheetId + '|' + data.nRow + '|' + data.nCol]", 'places[key]'],
+        'lists, by a counted place': ['step[index]', 'Steps[steps]', 'Steps[mid]', 'Segments[lo]', 'ownChanges[index]', 'ownChanges[start]', 'reverseChanges[reverseIndex]', 'aResSerializable[firstChange]',
+                                      'Changes[range.Position + range.Length - 1 - reversed.length]'],
+    },
+    '50-own-rules.patch': {'a map by row number': ['heights[bbox.r1]', 'heights[key]', 'Object.keys(heights)']},
 }
 PLACE = re.compile(r'\d+|[ijkz]|[ijkz] [-+] 1|[\w.]+\.length - 1')
-WALKS = {'Object.keys(heights)', 'in newRows)'}          # the names of a map's keys, asked for: maps of the list above
 
 
 def added(patch):
-    return [line[1:] for line in patch.splitlines() if line.startswith('+') and not line.startswith('+++')]
+    """The lines a patch adds, without their comments."""
+    lines = '\n'.join(line[1:] for line in patch.splitlines() if line.startswith('+') and not line.startswith('+++'))
+    return re.sub(r'/\*.*?\*/|^ \* [^\n]*|(?<![:\'"])//[^\n]*', '', lines, flags=re.S | re.M).split('\n')
 
 
 def brackets(line):
-    """Each object[key] of a line, with the object's last name."""
-    line = re.sub(r'(^|\s)//.*', '', line)
-    for start in (m.end() - 1 for m in re.finditer(r'[\w$)\]]\[', line)):
+    """Each object[key] of a line, with the object's last name; object?.[key] too."""
+    for start in (m.end() - 1 for m in re.finditer(r'(?:[\w$)\]]|\?\.)\[', line)):
         depth = 0
         for end in range(start, len(line)):
             depth += {'[': 1, ']': -1}.get(line[end], 0)
             if not depth:
-                yield re.search(r'[\w$]*$', line[:start])[0] + line[start:end + 1]
+                yield re.search(r'[\w$]*(?:\?\.)?$', line[:start])[0] + line[start:end + 1]
                 break
 
 
-def renamed(patch):
-    """What the compiler may break in a patch: accesses by a name it does not see."""
-    listed = {x for places in BRACKETS.values() for x in places}
-    found = [x for line in added(patch) for x in brackets(line) if x not in listed and not PLACE.fullmatch(x[x.index('[') + 1:-1])]
+def renamed(patch, name=''):
+    """What the compiler may break in a patch: accesses by a name it does not see, except those listed for this patch."""
+    listed = {x for places in BRACKETS.get(name, {}).values() for x in places}
+    found = [x for line in added(patch) for x in brackets(line) if not PLACE.fullmatch(x[x.index('[') + 1:-1])]
     for line in added(patch):
-        found += [x for x in re.findall(r'Object\.(?:keys|entries|values)\([^)]*\)|\.hasOwnProperty\([^)]*\)|\bin [\w.]+\)(?= *\{|$)', line) if x not in WALKS]
+        found += re.findall(r'Object\.(?:keys|entries|values)\([^)]*\)|\.hasOwnProperty\([^)]*\)', line)
         found += re.findall(r"""[{,]\s*(?:'\w+'|"\w+")\s*:""", line)
-    return found
+        found += re.findall(r"""(?:'\w+'|"\w+"|[\w$.\])]+) in [\w$.]+""", re.sub(r"""'[^']* [^']*'|"[^"]* [^"]*\"""", "''", line))
+    return [x for x in found if x not in listed]
 
 
 class SourcePatches(unittest.TestCase):
     def test_no_property_is_asked_for_by_text(self):
         for path in sorted((ROOT / 'integrations/onlyoffice/source').glob('*.patch')):
-            self.assertEqual([], renamed(path.read_text(encoding='utf-8')), path.name)
+            self.assertEqual([], renamed(path.read_text(encoding='utf-8'), path.name), path.name)
 
     def test_the_check_finds_such_places(self):
-        for line in ("range['r1']", 'range[name]', 'a.b[x[i]]', 'get()[key]', 'Object.keys(range)', 'for (let k in range)', "{'r1': 2}", 'x.hasOwnProperty(n)'):
+        for line in ("range['r1']", 'range[name]', 'a.b[x[i]]', 'get()[key]', 'Object.keys(range)', 'for (let k in range)', "if ('r2' in range)", 'if (name in range)', "range?.['r2']", 'range?.[name]', "{'r1': 2}", 'x.hasOwnProperty(n)'):
             self.assertTrue(renamed('+' + line), line)
-        for line in ('ranges[i]', 'a[a.length - 1]', 'let x = [name];', "// range['r1']", 'heights[key]'):
+        for line in ('ranges[i]', 'a[a.length - 1]', 'let x = [name];', "x = 1;// range['r1'], seen in range", "say('a word in range')"):
             self.assertEqual([], renamed('+' + line), line)
+        self.assertEqual([], renamed('+heights[key]', '50-own-rules.patch'))
+        self.assertEqual(['heights[key]'], renamed('+heights[key]', '10-filter-follows.patch'))      # allowed there, not here
 
     def test_every_changed_file_says_so_with_the_date(self):
         # AGPL v3, section 5a
