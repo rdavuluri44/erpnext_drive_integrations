@@ -594,3 +594,9 @@ test('no value of a class takes the name of one of its methods', () => {
     same([...values].filter(v => methods.has(v)), [], file);
   }
 });
+
+test('how the updater ended: a cause only for the numbers that name one', () => {
+  same([10, 11, 12, 13, 14].map(c.updateWord), ['disk', 'network', 'damaged', 'open', 'busy']);
+  same([-1, 0, 1, 2, 3, 9, 15, undefined].map(c.updateWord), Array(8).fill('failed'));
+  for (const code of [10, 11, 12, 13, 14, -1]) assert.match(c.UPDATE_TEXTS[c.updateWord(code)], /\.$/);
+});

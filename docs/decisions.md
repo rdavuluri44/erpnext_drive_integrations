@@ -39,6 +39,22 @@ discussion that led to a decision is not repeated here.
 - **State:** the ERP knows the two codes; the thin client's part is built with its own update. Not on the test site yet.
 - **Where:** `erpnext_drive_integrations/fault_logs/events.json`; guide `docs/guides/fault-logs.md`; test `tests/test_fault_logs.py`. AI-assisted by Claude Code.
 
+### The Windows client says why it did not start or update (owner, 31 December 2026, P198)
+
+- **Decided (owner, 31 December 2026):** "build the eight texts into the current build". The eight texts are in the guide's table.
+- **After the review:** a setup file whose end is missing says that it is damaged: only `wc.exe` in the product's own folder is the starter. The causes with which `update.exe` ends start at 10, because a program that crashes ends with 2. A file that another program holds is tried again for 2 seconds, and the waiting update is kept. The app now ends itself for an update only when the updater has said yes; with a no, or no answer within 60 seconds, it stays open and says why, after "Restart now" in the Desk in a box with the same sentences. Work that is not saved at the yes is asked about again. A file held for a day is fetched again. Every way in and every answer: the table in `integrations/desktop-client/update/README.md`.
+- **What:** until now every failure said "It did not work. Nothing was changed." or "The program could not start. ...". A full disk, no connection, a damaged file, a program that is still open, an update that
+  runs, a Windows that is too old and a version that gave way to the earlier one now have a sentence of their own. **Why:** a person can do something about most of them.
+- **Named only when known:** by Windows' own error numbers and by our own checks, never by the words of an error. Every other cause keeps its sentence of before. No text says which check refused a file.
+- **"Nothing was changed" only where it is true:** a setup that fails after the switch says "The program could not start. ..." instead, or that the disk is full. A setup
+  file's list of phones counts only with its version: when the switch fails, the list of before is put back as the very same file.
+- **Nothing about approving or checking an update changed.** A file that another program holds is no longer reported as damaged, and a server with a wrong certificate no longer as no connection; both are still refused.
+- **How the app learns the cause:** by the number `update.exe` ends with. Alternative: the last code in `update-status.json`; it is missing exactly when the disk is full or another update runs.
+- **Nobody at the PC:** an update that installs by itself during a pause, and a setup with `--quiet`, show no box when the update does not come.
+- **State:** built, not released. The thin client has other starts and is unchanged.
+- **Where:** `integrations/desktop-client/update/internal/wcu/texts.go`, `integrations/desktop-client/app/pages/too-old.html`, `integrations/desktop-client/app/src/main.js`; guide `docs/guides/desktop-client.md`; SOP
+  `docs/sop/windows-client-install.md`; tests `update/internal/wcu/texts_test.go`, `update/tests/e2e.ps1`. AI-assisted by Claude Code.
+
 ### Files and tasks work in chat rooms of version 12 (owner, 31 December 2026)
 
 - **Decided (owner, 31 December 2026):** "build the chat files repair into the current build".

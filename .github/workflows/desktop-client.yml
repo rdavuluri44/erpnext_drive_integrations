@@ -53,7 +53,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [window, links, files, web, boxes, shield, rights, calls, paused, fix, wait, node]
+        part: [window, links, files, web, boxes, shield, rights, calls, paused, fix, restart, wait, node]
     runs-on: windows-2025
     timeout-minutes: 40
     steps:

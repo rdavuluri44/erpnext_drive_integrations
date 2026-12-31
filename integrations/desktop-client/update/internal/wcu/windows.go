@@ -49,6 +49,27 @@ func ProgramRoot(product string) (string, error) {
 	return filepath.Join(base, "Programs", product), nil
 }
 
+// StarterPlace: whether this file is the starter, wc.exe in the folder of a product, and not a file that a person got.
+func StarterPlace(file string) bool {
+	dir := filepath.Dir(file)
+	root, err := ProgramRoot(filepath.Base(dir))
+	if err != nil || !strings.EqualFold(filepath.Base(file), starter) {
+		return false
+	}
+	a, err := os.Stat(root)
+	if err != nil {
+		return false
+	}
+	b, err := os.Stat(dir)
+	return err == nil && os.SameFile(a, b)
+}
+
+// LooksInstalled: a wc.exe with versions beside it, wherever that is.
+func LooksInstalled(file string) bool {
+	info, err := os.Stat(filepath.Join(filepath.Dir(file), "versions"))
+	return err == nil && info.IsDir() && strings.EqualFold(filepath.Base(file), starter)
+}
+
 // Windows is the real Host.
 type Windows struct{}
 

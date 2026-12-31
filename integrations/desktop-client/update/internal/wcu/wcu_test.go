@@ -226,8 +226,8 @@ func TestDownloads(t *testing.T) {
 	code(t, "and again", try("", dir), "ok")
 	ctx := context.Background()
 	code(t, "http", second(fetch.List(ctx, strings.Replace(server.URL, "https", "http", 1))), "not_https")
-	code(t, "a certificate nobody knows", second(Fetcher{}.List(ctx, server.URL)), "network")
-	code(t, "another server's certificate", second(Fetcher{TLS: &tls.Config{RootCAs: fetch.TLS.RootCAs, ServerName: "other.invalid"}}.List(ctx, server.URL)), "network")
+	code(t, "a certificate nobody knows", second(Fetcher{}.List(ctx, server.URL)), "server_wrong")
+	code(t, "another server's certificate", second(Fetcher{TLS: &tls.Config{RootCAs: fetch.TLS.RootCAs, ServerName: "other.invalid"}}.List(ctx, server.URL)), "server_wrong")
 	mode = "elsewhere"
 	code(t, "the list from elsewhere", second(fetch.List(ctx, server.URL)), "redirect")
 }
